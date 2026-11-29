@@ -948,3 +948,39 @@ def test_audio_bytes_likely_heard_hybrid_tail_cap_zero_keeps_ack_cap():
         ack_tail_cap_ms=0,
     )
     assert heard == 20
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Bug: a streamed delta ending at the '.' inside an email address or "
+        "hostname is shipped as a finished sentence, splitting the address "
+        "across two TTS payloads."
+    ),
+)
+@pytest.mark.parametrize("strip_md", [False, True])
+@pytest.mark.parametrize(
+    ("deltas", "address"),
+    [
+        (("Sure thing. Please email support@example.", "com for help."), "support@example.com"),
+        (("Sure thing. Visit www.example.", "com for help."), "www.example.com"),
+    ],
+)
+async def test_stream_holds_address_dot_at_delta_end_for_lookahead(
+    strip_md: bool, deltas: tuple[str, str], address: str
+) -> None:
+    # The buffer already holds a trailing "3." / "1," (``_is_numeric_separator``),
+    # a lone-letter "e." and a trailing "https:" because the next delta may
+    # continue the token. An address is the same shape: "support@example." is
+    # never a complete email (no TLD) and "www.example." is not a finished
+    # host, yet the segmenter reports a sentence end there and the buffer
+    # queues it. TTS then speaks "...support at example." and, after a
+    # sentence pause, "com for help." The address must stay in one payload.
+    buffer, tts_queue = _stream_buffer(strip_md=strip_md)
+    for delta in deltas:
+        await buffer.add_delta(delta)
+    await buffer.flush()
+
+    payloads = _drain(tts_queue)
+    assert "".join(payloads) == "".join(deltas)
+    assert any(address in payload for payload in payloads), payloads
