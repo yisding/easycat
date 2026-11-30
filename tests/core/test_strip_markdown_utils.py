@@ -639,6 +639,48 @@ class TestStripMarkdown:
         assert "https://example.com/help" in result
 
 
+# ── GFM task-list items ────────────────────────────────────────────
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="GFM task-list checkboxes are not stripped: the bullet is removed but "
+    "`[ ]` / `[x]` is left in the TTS text",
+)
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("- [x] Pay rent\n- [ ] Book flight", "Pay rent\nBook flight"),
+        ("* [X] Done", "Done"),
+        ("+ [ ] Open", "Open"),
+        ("1. [ ] Call the bank", "Call the bank"),
+        ("Steps:\n  - [x] Nested item", "Steps:\n  Nested item"),
+    ],
+)
+def test_strip_markdown_removes_task_list_checkboxes(text: str, expected: str) -> None:
+    """A GFM task-list checkbox is list decoration, like the bullet before it.
+
+    Leaving it in hands TTS ``[x]`` / ``[ ]`` to read aloud ("bracket x
+    bracket"), which is the artefact ``strip_markdown`` exists to remove.
+    """
+    assert strip_markdown(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("- [Docs](https://example.com) here", "Docs https://example.com here"),
+        ("- [1] is the first source", "[1] is the first source"),
+        ("Reply [x] to confirm", "Reply [x] to confirm"),
+    ],
+)
+def test_strip_markdown_keeps_brackets_that_are_not_task_checkboxes(
+    text: str, expected: str
+) -> None:
+    """Only ``[ ]``/``[x]``/``[X]`` right after a list marker is a checkbox."""
+    assert strip_markdown(text) == expected
+
+
 # ── Backslash-escaped emphasis markers ─────────────────────────────
 
 
