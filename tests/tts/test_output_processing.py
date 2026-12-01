@@ -198,6 +198,57 @@ def test_default_phone_pauses_pace_phone_number_shapes(text: str, expected: str)
     assert result.format == "plain"
 
 
+@pytest.mark.xfail(
+    strict=True,
+    raises=AssertionError,
+    reason=(
+        "the '+' international shape caps each separated group at four digits, "
+        "so numbers written with a five-or-more digit group are not paced"
+    ),
+)
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # UK mobile, the national-standard 4+6 grouping.
+        (
+            "Call +44 7911 123456.",
+            "Call 4 ... 4 ... 7 ... 9 ... 1 ... 1 ... 1 ... 2 ... 3 ... 4 ... 5 ... 6.",
+        ),
+        # Indian mobile, the usual 5+5 grouping.
+        (
+            "Call +91 98765 43210.",
+            "Call 9 ... 1 ... 9 ... 8 ... 7 ... 6 ... 5 ... 4 ... 3 ... 2 ... 1 ... 0.",
+        ),
+        # German landline: area code plus an unbroken subscriber number.
+        (
+            "Call +49 30 12345678.",
+            "Call 4 ... 9 ... 3 ... 0 ... 1 ... 2 ... 3 ... 4 ... 5 ... 6 ... 7 ... 8.",
+        ),
+        # Brazilian mobile, 2+5+4.
+        (
+            "Call +55 11 91234-5678.",
+            "Call 5 ... 5 ... 1 ... 1 ... 9 ... 1 ... 2 ... 3 ... 4 ... 5 ... 6 ... 7 ... 8.",
+        ),
+    ],
+)
+def test_default_phone_pauses_pace_international_numbers_with_long_groups(
+    text: str, expected: str
+) -> None:
+    """A "+" number is paced when a separated group has five or more digits.
+
+    The same numbers are paced when written unseparated ("+447911123456") or
+    with groups of at most four digits ("+44 20 7946 0958"); only a separated
+    group of five or more digits makes the default pattern skip the number, so
+    the TTS provider reads it as large cardinals instead of digit by digit.
+    """
+    processors = default_pronunciation_processors()
+
+    result = processors[-1].process(TTSInput(text), is_final=True, is_streaming=False)
+
+    assert result.text == expected
+    assert result.format == "plain"
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
