@@ -681,6 +681,26 @@ class TestIVRDetection:
     def test_early_media_phrase_with_ivr_cue_is_still_ivr(self, text: str) -> None:
         assert classify_ivr_prompt(text) is True
 
+    @pytest.mark.xfail(
+        strict=True,
+        reason=(
+            "the 'press <digit>' / 'dial <digit>' cues have no word boundary, so they "
+            "match inside 'Express 24' and 'redial 3'"
+        ),
+    )
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Thank you for calling Express 24 Pharmacy, this is Dana speaking.",
+            "Good morning, Xpress 1 Urgent Care, how may I help you?",
+            "Hi, I just tried to redial 3 times, who is this?",
+        ],
+    )
+    def test_keypad_cue_inside_a_longer_word_is_not_ivr(self, text: str) -> None:
+        # None of these says "press" or "dial" as a word: the cue is the tail
+        # of "Express" / "Xpress" / "redial" followed by an unrelated number.
+        assert classify_ivr_prompt(text) is False
+
     def test_hold_music_detection(self) -> None:
         bus = EventBus()
         nav = IVRNavigator(bus, config=IVRNavigatorConfig(hold_silence_threshold_s=5.0))
