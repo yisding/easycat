@@ -375,7 +375,7 @@ class TestNumberHealthMonitor:
     @pytest.mark.xfail(
         strict=True,
         reason=(
-            "gh-ISSUE: capacity eviction picks the first-seen number, not the least "
+            "gh 1380: capacity eviction picks the first-seen number, not the least "
             "recently active one, so a busy number's block history is wiped"
         ),
     )
