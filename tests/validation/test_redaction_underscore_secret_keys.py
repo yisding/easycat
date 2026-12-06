@@ -15,7 +15,7 @@ from easycat.validation.redaction import (
 # Neither contains the hyphen that the bare-secret pattern requires after
 # ``sk``, so unlike an OpenAI ``sk-...`` key they are only caught when a
 # recognised key name or header sits directly in front of them.
-_CARTESIA_KEY = "sk_car_AbCdEfGhIjKlMnOpQrStUv"
+_CARTESIA_KEY = "sk_car_AbCdEfGhIjKlMnOpQrStUvWxYz012345"
 _ELEVENLABS_KEY = "sk_0123456789abcdef0123456789abcdef0123456789abcdef"
 _OPENAI_KEY = "sk-proj-abcdefghijklmnop1234"
 
