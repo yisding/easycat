@@ -16,6 +16,8 @@ from typing import Any
 
 import aiohttp
 
+from easycat._numeric import is_finite_number
+
 TELNYX_API_BASE_URL = "https://api.telnyx.com/v2"
 
 _RETRYABLE_HTTP_STATUSES = frozenset({429, 500, 502, 503, 504})
@@ -39,7 +41,8 @@ class TelnyxCallControlClient:
     Args:
         api_key: Bearer token from ``TELNYX_API_KEY``.
         base_url: Override for tests / private gateways.
-        timeout_s: Per-request timeout in seconds.
+        timeout_s: Per-request timeout in seconds. Must be finite and positive:
+            aiohttp treats a non-positive total timeout as "no timeout".
         max_retries: Maximum retry attempts after an initial transient failure.
         retry_backoff_s: Base exponential backoff delay between retries.
     """
@@ -55,6 +58,8 @@ class TelnyxCallControlClient:
     ) -> None:
         if not api_key:
             raise ValueError("api_key must be non-empty")
+        if not is_finite_number(timeout_s) or timeout_s <= 0:
+            raise ValueError("timeout_s must be a finite positive number")
         if max_retries < 0:
             raise ValueError("max_retries must be non-negative")
         if retry_backoff_s < 0:
@@ -64,7 +69,7 @@ class TelnyxCallControlClient:
             "Authorization": f"Bearer {api_key}",
             "Content-Type": "application/json",
         }
-        self._timeout_s = timeout_s
+        self._timeout_s = float(timeout_s)
         self._max_retries = max_retries
         self._retry_backoff_s = retry_backoff_s
         self._session: aiohttp.ClientSession | None = None
