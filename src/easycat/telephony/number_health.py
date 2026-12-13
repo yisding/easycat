@@ -122,6 +122,16 @@ class NumberHealthMonitor:
         # Cap per-number records to prevent unbounded growth.
         if len(records) > self._MAX_RECORDS_PER_NUMBER:
             self._records[number] = records[-self._MAX_RECORDS_PER_NUMBER :]
+        self._touch_number(number, now)
+
+    def _touch_number(self, number: str, now: float) -> None:
+        """Record activity for *number* and move it to the newest end.
+
+        Re-assigning an existing dict key keeps its original position, so pop
+        first: ``_ensure_number_capacity`` relies on ``_last_call_time`` being
+        ordered least-recently-active first.
+        """
+        self._last_call_time.pop(number, None)
         self._last_call_time[number] = now
 
     def _ensure_number_capacity(self, number: str) -> None:
@@ -131,9 +141,10 @@ class NumberHealthMonitor:
         if number in self._last_call_time or len(self._last_call_time) < self._MAX_TRACKED_NUMBERS:
             return
 
-        # At cap. ``_last_call_time`` sees every initiated and completed call, so
-        # its insertion order approximates oldest-first. Prefer evicting a
-        # completed/inactive number (no in-flight concurrency).
+        # At cap. ``_last_call_time`` sees every initiated and completed call, and
+        # ``_touch_number`` moves a refreshed number to the end, so iteration is
+        # least-recently-active first. Prefer evicting a completed/inactive
+        # number (no in-flight concurrency).
         for candidate in self._last_call_time:
             if candidate == number or self._concurrent.get(candidate, 0) > 0:
                 continue
@@ -261,7 +272,7 @@ class NumberHealthMonitor:
         self._call_sid_to_number[event.call_sid] = number
         self._ensure_number_capacity(number)
         self._concurrent[number] = self._concurrent.get(number, 0) + 1
-        self._last_call_time[number] = time.monotonic()
+        self._touch_number(number, time.monotonic())
 
         # Evict stale SID mappings (zombie calls that never ended).
         if len(self._call_sid_to_number) > self._max_sid_tracking:
