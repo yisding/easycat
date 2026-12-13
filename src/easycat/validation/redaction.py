@@ -96,7 +96,13 @@ _CAMEL_ACRONYM_BOUNDARY_RE = re.compile(r"(?<=[A-Z])(?=[A-Z][a-z])")
 _CAMEL_WORD_BOUNDARY_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
 _URL_RE = re.compile(r"(?:https?|wss?|ws)://[^\s\"')\]}]+", re.IGNORECASE)
-_URL_USERINFO_SECRET_RE = re.compile(r"(?i)((?:https?|wss?|ws)://[^/\s:@]+:)[^/\s@]+(@)")
+# The password half of ``scheme://user:password@host`` for any RFC 3986 scheme
+# (Litestream ``sftp``/``s3``/``abs`` replicas, ``postgres``, ``redis``...), not
+# only web URLs. The user may be empty (``redis://:password@host``). The scheme
+# must start at a non-scheme character so ``x-sftp://`` is matched whole.
+_URL_USERINFO_SECRET_RE = re.compile(
+    r"(?i)((?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://[^/\s:@]*:)[^/\s@]+(@)"
+)
 _URL_QUERY_SECRET_RE = re.compile(
     r"(?i)([?&](?:"
     r"[^&=#\s]*(?:api[-_]?key|access[-_]?token|refresh[-_]?token|token|secret|"
