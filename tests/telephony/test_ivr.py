@@ -1129,14 +1129,6 @@ class TestInBandDTMFDelivery:
 
 # ── Spelled-out menu keys ─────────────────────────────────────────
 
-_SPELLED_OUT_KEY_XFAIL = pytest.mark.xfail(
-    strict=True,
-    reason="classify_ivr_prompt only recognizes 'press <digit>' / 'dial <digit>'; a menu whose "
-    "STT transcript spells the key ('press one', 'press zero', 'press star') is only caught "
-    "when it happens to contain 'for <word>, press' (which also depends on the STT emitting a "
-    "comma rather than a period between options)",
-)
-
 
 class TestIVRDetectionSpelledOutKeys:
     """STT engines without numeral formatting transcribe menu keys as words."""
@@ -1154,7 +1146,6 @@ class TestIVRDetectionSpelledOutKeys:
         # Control: the same prompts are recognized when the key is a numeral.
         assert classify_ivr_prompt(text) is True
 
-    @_SPELLED_OUT_KEY_XFAIL
     @pytest.mark.parametrize(
         "text",
         [
@@ -1192,7 +1183,6 @@ class TestIVRDetectionSpelledOutKeys:
         )
         assert state == "ivr"
 
-    @_SPELLED_OUT_KEY_XFAIL
     @pytest.mark.parametrize("expect_fused_voicemail", [False, True])
     @pytest.mark.asyncio
     async def test_spelled_out_menu_routes_classifying_call_to_ivr(
