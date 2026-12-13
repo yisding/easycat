@@ -195,19 +195,17 @@ class DTMFAggregator:
         task = asyncio.current_task()
         try:
             await asyncio.sleep(self._config.timeout_ms / 1000.0)
-        except asyncio.CancelledError:
+        finally:
+            # Fired or cancelled, this task no longer waits on the timeout.
+            # Once it fires the task delivers an aggregate instead, so detach
+            # it from the pending-timer slot: the next digit (which cancels or
+            # replaces the pending timer) must not interrupt subscribers
+            # mid-delivery. _delivery_tasks keeps it reachable so a synchronous
+            # stop() can still cancel a blocked subscriber instead of allowing
+            # a stale DTMFAggregated event after teardown.
             if self._timer_task is task:
                 self._timer_task = None
-            raise
-        # The timeout fired: this task now delivers an aggregate rather than
-        # waiting on one. Detach it from the pending-timer slot so the next
-        # digit (which cancels or replaces the pending timer) cannot interrupt
-        # subscribers mid-delivery. Keep it reachable through _delivery_tasks
-        # so a synchronous stop() can still cancel a blocked subscriber instead
-        # of allowing a stale DTMFAggregated event after teardown.
-        if self._timer_task is task:
-            self._timer_task = None
-            self._tasks.cancel(_DTMF_TIMER_MEMBER)  # detaches; never cancels itself
+                self._tasks.cancel(_DTMF_TIMER_MEMBER)  # detaches; never cancels itself
         if task is not None:
             self._delivery_tasks.add(task)
         try:
