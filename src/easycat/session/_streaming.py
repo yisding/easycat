@@ -96,9 +96,10 @@ _SENTENCE_END_RE = re.compile(
     f"[.!?]{_CLOSER_RUN}[{_SENTENCE_BLANKS}]+|[。！？．]{_CLOSER_RUN}[{_SENTENCE_BLANKS}]*"
 )
 # An ATX heading opener at a line start, mirroring ``strip_markdown``'s
-# ``_HEADING_RE`` (``^#{1,6}\s+``): one to six ``#`` then whitespace, which
-# includes a newline for an empty heading.  ``#123`` or seven ``#`` is text.
-_ATX_HEADING_START_RE = re.compile(r"#{1,6}\s")
+# ``_HEADING_RE``: optional blockquote markers (``> # Title``), then one to six
+# ``#`` then whitespace, which includes a newline for an empty heading.
+# ``#123`` or seven ``#`` is text.
+_ATX_HEADING_START_RE = re.compile(r"(?:>[ \t]*)*#{1,6}\s")
 # The ASCII non-letters a tail may start with (see ``_is_safe_tail_start``).
 _SAFE_ASCII_TAIL_STARTS = frozenset("\"'([")
 

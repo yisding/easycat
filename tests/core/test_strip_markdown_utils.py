@@ -344,11 +344,6 @@ class TestStripMarkdown:
             == "Use print open paren close paren and dunder init."
         )
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="the `==` speech rule runs before `!=`, so it consumes the tail of `!==` and "
-        "leaves a bare `!`: strict inequality is spoken as '! equals equals'",
-    )
     @pytest.mark.parametrize(
         "text",
         ["Use `a !== b` here.", "The `!==` operator.", "```js\nx !== y\n```"],
@@ -661,11 +656,6 @@ class TestStripMarkdown:
 # ── GFM task-list items ────────────────────────────────────────────
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="GFM task-list checkboxes are not stripped: the bullet is removed but "
-    "`[ ]` / `[x]` is left in the TTS text",
-)
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -782,12 +772,6 @@ def test_strip_markdown_keeps_paragraph_break_inside_multi_paragraph_blockquote(
     assert strip_markdown("> Quote one.\n>\n> Quote two.") == "Quote one.\n\nQuote two."
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="both heading passes (closer at step 2c, opener at step 8) are anchored at line "
-    "start and run before the blockquote marker is stripped, so an ATX heading inside a "
-    "blockquote keeps its '#' runs in the text sent to TTS",
-)
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -1340,11 +1324,6 @@ def test_strip_markdown_tilde_runs_that_are_not_fences(text: str) -> None:
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the ordered-list pass runs after the ATX opener (and emphasis) is stripped, so a "
-    "heading whose text starts with a number like '1. ' loses that number",
-)
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -1388,11 +1367,6 @@ def test_strip_markdown_removes_setext_level_two_underline(text: str) -> None:
     assert stripped.endswith("All good.")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="setext level-1 headings are not handled: the `===` underline is left in the "
-    "TTS text and has_markdown() does not detect it, unlike the `---` level-2 form",
-)
 @pytest.mark.parametrize(
     "text",
     [
