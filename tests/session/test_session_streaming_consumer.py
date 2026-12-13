@@ -544,10 +544,6 @@ async def test_first_payload_holds_trailing_decimal_period_for_lookahead():
     assert "The estimate is 3." not in streaming
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the first TTS payload is cut at the port colon of a host:port token",
-)
 @pytest.mark.parametrize("strip_md", [False, True])
 async def test_first_payload_does_not_split_host_port(strip_md: bool):
     """A host:port address in the opening clause ships in one payload."""
@@ -558,6 +554,32 @@ async def test_first_payload_does_not_split_host_port(strip_md: bool):
     assert [text for text, _is_final in built] == [
         "The server runs on localhost:8080, ",
         "so open that page.",
+    ]
+
+
+@pytest.mark.parametrize("strip_md", [False, True])
+async def test_first_payload_holds_host_colon_at_delta_end_for_lookahead(strip_md: bool):
+    """A delta ending at a host's port colon waits for the port to arrive."""
+    built = await _run_streaming_payloads(
+        ["The server runs on localhost:", "8080", ", so open that page."],
+        strip_md=strip_md,
+    )
+    assert [text for text, _is_final in built] == [
+        "The server runs on localhost:8080, ",
+        "so open that page.",
+    ]
+
+
+@pytest.mark.parametrize("strip_md", [False, True])
+async def test_first_payload_still_splits_at_prose_colon_at_delta_end(strip_md: bool):
+    """A colon after an ordinary word still ends the first clause at once."""
+    built = await _run_streaming_payloads(
+        ["Two options are available:", " the first and the second."],
+        strip_md=strip_md,
+    )
+    assert [text for text, _is_final in built] == [
+        "Two options are available:",
+        " the first and the second.",
     ]
 
 

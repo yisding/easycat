@@ -157,6 +157,8 @@ def split_first_clause(text: str) -> tuple[str, str]:
             continue
         if _is_numeric_separator(text, i):
             continue
+        if _is_in_token_clause_separator(text, i):
+            continue
         # Keep closing quotes/brackets and attached citations with the clause
         # they close, and include any trailing whitespace so the remaining
         # buffer starts at the next clause's first non-space character.
@@ -214,6 +216,11 @@ def _ends_with_held_initial_period(text: str) -> bool:
     """Whether *text* ends (ignoring whitespace) in a held initial period."""
     stripped = text.rstrip()
     return bool(stripped) and _is_held_initial_period(stripped, len(stripped) - 1)
+
+
+def _ends_with_held_address_separator(text: str) -> bool:
+    """Whether *text* ends in a separator held because it may continue an address."""
+    return bool(text) and _is_held_address_separator(text, len(text) - 1)
 
 
 def _stable_sentence_ends(text: str) -> frozenset[int]:
@@ -304,10 +311,65 @@ def _split_first_phrase(text: str) -> tuple[str, str]:
     return text[:split_at], text[split_at:]
 
 
-def _is_url_separator(text: str, index: int) -> bool:
+def _token_start(text: str, index: int) -> int:
+    """Return the offset where the whitespace-delimited token holding *index* starts."""
     start = index - 1
     while start >= 0 and not text[start].isspace():
         start -= 1
+    return start + 1
+
+
+def _token_prefix(text: str, index: int) -> str:
+    """Return the token text before *index*, without leading wrappers."""
+    return text[_token_start(text, index) : index].lstrip(_URL_LEADING_WRAPPERS)
+
+
+def _is_in_token_clause_separator(text: str, index: int) -> bool:
+    """Whether the ``,``/``;``/``:`` at *index* sits inside a token.
+
+    A clause boundary is followed by whitespace, a closing quote/bracket, or
+    the end of the buffer.  Any other ASCII character directly after it
+    means the punctuation is part of a token (``localhost:8080``,
+    ``nginx:latest``, ``std::vector``, ``foo,bar``), so it is not an early
+    pause.  Non-ASCII followers still count as a boundary, so CJK text
+    written with ASCII punctuation and no spaces keeps its early split.  At
+    the end of the buffer, :func:`_is_held_address_separator` holds a colon
+    that a later delta may still continue as a port.
+    """
+    if text[index] not in ",;:":
+        return False
+    if index + 1 == len(text):
+        return _is_held_address_separator(text, index)
+    next_char = text[index + 1]
+    return (
+        next_char.isascii()
+        and not next_char.isspace()
+        and next_char not in _SENTENCE_CLOSING_CHARS
+    )
+
+
+def _is_held_address_separator(text: str, index: int) -> bool:
+    """Whether the separator ending the buffer at *index* may continue an address.
+
+    A streamed delta can stop right after the ``:`` of ``localhost:8080`` or
+    ``example.com:8080``; the port is still to come, so hold the colon for
+    the next delta instead of ending the clause there.  The cost is one
+    delta of latency for a clause that really ends with a hostname and a
+    colon.
+    """
+    if index + 1 != len(text):
+        return False
+    if text[index] == ":":
+        return _is_host_token(_token_prefix(text, index))
+    return False
+
+
+def _is_host_token(token: str) -> bool:
+    return token.lower() == "localhost" or bool(_DOMAIN_TOKEN_RE.match(token))
+
+
+def _is_url_separator(text: str, index: int) -> bool:
+    start = _token_start(text, index) - 1
     token_prefix = text[start + 1 : index].lstrip(_URL_LEADING_WRAPPERS)
     if text[index] == ":" and text[index + 1 : index + 3] == "//":
         scheme = token_prefix

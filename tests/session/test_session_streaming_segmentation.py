@@ -242,11 +242,6 @@ def test_split_first_clause_does_not_split_email_address() -> None:
     assert remaining == "thanks"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="split_first_clause treats the port colon of a host:port token as a clause "
-    "boundary, so the first TTS payload ends mid-address ('... localhost:' / '8080 ...')",
-)
 @pytest.mark.parametrize(
     ("text", "ready", "remaining"),
     [
@@ -274,6 +269,38 @@ def test_split_first_clause_does_not_split_host_port(
     # not a clause boundary.  The dots of the hostname and a digit:digit time
     # colon are already protected; the letter-preceded port colon is not.
     assert split_first_clause(text) == (ready, remaining)
+
+
+@pytest.mark.parametrize(
+    ("text", "ready", "remaining"),
+    [
+        (
+            "Pull the image nginx:latest, then run it.",
+            "Pull the image nginx:latest, ",
+            "then run it.",
+        ),
+        ("The type is std::vector here, ok.", "The type is std::vector here, ", "ok."),
+        ("The pattern foo,bar is used, yes.", "The pattern foo,bar is used, ", "yes."),
+        ("The answer is simple: yes, of course.", "The answer is simple: ", "yes, of course."),
+        ("Two options are available:", "Two options are available:", ""),
+    ],
+)
+def test_split_first_clause_ignores_in_token_clause_punctuation(
+    text: str, ready: str, remaining: str
+) -> None:
+    # ",", ";" and ":" end a clause only before whitespace, a closer or the
+    # end of the buffer; directly before another ASCII character they are
+    # part of a token.
+    assert split_first_clause(text) == (ready, remaining)
+
+
+def test_split_first_clause_holds_trailing_host_colon_for_lookahead() -> None:
+    # A delta can stop at the port colon; the port is still to come.
+    assert split_first_clause("The server runs on localhost:") == (
+        "",
+        "The server runs on localhost:",
+    )
+    assert split_first_clause("Please open example.com:") == ("", "Please open example.com:")
 
 
 @pytest.mark.parametrize(
