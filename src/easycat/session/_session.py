@@ -39,6 +39,7 @@ from easycat._dtmf_tones import (
 )
 from easycat._health_check import PeriodicHealthChecker
 from easycat._log_context import bind_session, bind_turn, reset_session
+from easycat._numeric import is_finite_number
 from easycat._provider_helpers import ProviderErrorEmitter
 from easycat._turn_context import TurnContext
 from easycat.audio_format import PCM16_MONO_8K, AudioChunk, AudioFormat
@@ -1368,12 +1369,7 @@ class Session:
         """
         self._require_dtmf_output()
         self._audio_router.reject_reentrant_protected_sequence()
-        if (
-            isinstance(fence_timeout_s, bool)
-            or not isinstance(fence_timeout_s, (int, float))
-            or not math.isfinite(fence_timeout_s)
-            or fence_timeout_s <= 0
-        ):
+        if not is_finite_number(fence_timeout_s) or fence_timeout_s <= 0:
             raise ValueError("fence_timeout_s must be a positive finite number")
         # Bind the burst to the stream active at the call, before rendering
         # yields: a stream replaced meanwhile calls the burst off.
