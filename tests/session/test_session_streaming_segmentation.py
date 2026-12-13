@@ -1204,3 +1204,26 @@ def test_markdown_open_state_keeps_code_span_boundaries(text: str, is_open: bool
     from easycat.session.text import markdown_open_state
 
     assert markdown_open_state(text)[0] is is_open
+
+
+@pytest.mark.parametrize(
+    ("deltas", "queued_after_each"),
+    [
+        (
+            ["Hi. Two cubed is 2 **", " 3. ", "It has two tests. "],
+            [[], ["Hi. Two cubed is 2 ** 3. "], ["It has two tests. "]],
+        ),
+        (
+            ["Hi. See test__", "one.py now. ", "More text here. "],
+            [[], ["Hi. See test__one.py now. "], ["More text here. "]],
+        ),
+    ],
+)
+async def test_trailing_literal_double_delimiter_is_rechecked_on_the_next_delta(
+    deltas: list[str], queued_after_each: list[list[str]]
+) -> None:
+    """A trailing ``**`` / ``__`` that turns out inert must not stall the turn."""
+    buffer, tts_queue = _stream_buffer(strip_md=True)
+    for delta, expected in zip(deltas, queued_after_each, strict=True):
+        await buffer.add_delta(delta)
+        assert _drain(tts_queue) == expected, delta

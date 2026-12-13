@@ -423,6 +423,10 @@ class _SentenceStreamBuffer:
         # Likewise a tilde fence whose closing line ends the text is held open
         # until the line is known to be complete.
         had_trailing_backtick = self._text.rstrip(" \t").endswith(("`", "~~~"))
+        # A ``**`` / ``__`` run that ends the text counts as an opener until
+        # the next character shows whether it can pair (``2 **`` then `` 3``,
+        # ``test__`` then ``one.py``), so any delta settles it as well.
+        had_trailing_double = self._text.endswith(("**", "__"))
         self._text += delta
 
         # Markdown stripping is regex-heavy and sentence splitting scans the
@@ -438,7 +442,11 @@ class _SentenceStreamBuffer:
         # follows it.  Recheck eagerly in those cases so an ordinary-prose
         # continuation does not stall emission until the final flush.
         if self._markdown_window_open:
-            recheck = had_trailing_backtick or any(ch in delta for ch in _MARKDOWN_RECHECK_CHARS)
+            recheck = (
+                had_trailing_backtick
+                or had_trailing_double
+                or any(ch in delta for ch in _MARKDOWN_RECHECK_CHARS)
+            )
             if not recheck and self._awaiting_link_dest:
                 recheck = any(not ch.isspace() and ch != "(" for ch in delta)
             if not recheck:
