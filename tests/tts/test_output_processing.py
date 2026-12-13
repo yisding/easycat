@@ -121,6 +121,7 @@ def test_default_pronunciation_helper_phone_regex_behavior() -> None:
         r"File D:\2024\415-555-2671 saved.",
         "Call +1 2345 6789 0123 4567 8901 now.",
         "Call +123 4567 8901 2345 6789.",
+        "Call +44 7911 12345678901 now.",
         "He was recalled 555-0100 times.",
     ],
 )
@@ -199,14 +200,6 @@ def test_default_phone_pauses_pace_phone_number_shapes(text: str, expected: str)
     assert result.format == "plain"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "the '+' international shape caps each separated group at four digits, "
-        "so numbers written with a five-or-more digit group are not paced"
-    ),
-)
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -238,9 +231,10 @@ def test_default_phone_pauses_pace_international_numbers_with_long_groups(
     """A "+" number is paced when a separated group has five or more digits.
 
     The same numbers are paced when written unseparated ("+447911123456") or
-    with groups of at most four digits ("+44 20 7946 0958"); only a separated
-    group of five or more digits makes the default pattern skip the number, so
-    the TTS provider reads it as large cardinals instead of digit by digit.
+    with groups of at most four digits ("+44 20 7946 0958"). The pattern used
+    to cap each separated group at four digits, so these common written forms
+    reached the TTS provider unpaced and were read as large cardinals. The
+    E.164 15-digit lookahead still bounds the total length.
     """
     processors = default_pronunciation_processors()
 
@@ -468,11 +462,6 @@ def test_phonetic_replacement_empty_key_does_not_inject_text() -> None:
     assert result.text == "Hi, there"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="an ssml-style PauseProcessor rebuilds its output from strip_ssml_tags(payload), "
-    "so chaining it after another ssml PauseProcessor erases the earlier <break> tags",
-)
 def test_chained_ssml_pause_processors_keep_earlier_breaks() -> None:
     processors = [
         *default_pronunciation_processors(phone_pause_style="ssml", phone_pause_ms=130),
@@ -496,3 +485,47 @@ def test_chained_ssml_pause_processors_keep_earlier_breaks() -> None:
     assert '<break time="200ms"/>' in payload.text
     # ...but the phone-number pauses from the first processor must survive too.
     assert '<break time="130ms"/>' in payload.text
+
+
+def test_ssml_pause_processor_keeps_wrapper_markup_on_match() -> None:
+    processor = PauseProcessor(pattern=r"\d{4}", unit_pattern=r"\d", pause_ms=90, style="ssml")
+    payload = TTSInput('<speak><prosody rate="slow">code 1234</prosody></speak>', format="ssml")
+
+    result = processor.process(payload, is_final=True, is_streaming=False)
+
+    assert result.format == "ssml"
+    assert result.text == (
+        '<speak><prosody rate="slow">code 1 <break time="90ms"/> 2 <break time="90ms"/> 3 '
+        '<break time="90ms"/> 4</prosody></speak>'
+    )
+
+
+def test_ssml_input_pause_processor_never_matches_inside_tags_or_say_as() -> None:
+    processor = PauseProcessor(pattern=r"\d{4}", unit_pattern=r"\d", style="ellipsis")
+    text = (
+        '<speak><break time="1234ms"/><say-as interpret-as="digits">5678</say-as>'
+        "<!-- 4321 --> 9012 &amp; more</speak>"
+    )
+
+    result = processor.process(TTSInput(text, format="ssml"), is_final=True, is_streaming=False)
+
+    assert result.format == "ssml"
+    assert result.text == (
+        '<speak><break time="1234ms"/><say-as interpret-as="digits">5678</say-as>'
+        "<!-- 4321 --> 9 ... 0 ... 1 ... 2 &amp; more</speak>"
+    )
+
+
+def test_phonetic_replacement_after_ssml_pauses_keeps_breaks() -> None:
+    processors = [
+        PauseProcessor(pattern=r"\d{4}", unit_pattern=r"\d", pause_ms=90, style="ssml"),
+        PhoneticReplacementProcessor({"Nguyen": "Win"}),
+    ]
+
+    result = apply_output_processors(
+        TTSInput("Nguyen, code 1234."), processors, is_final=True, is_streaming=False
+    )
+
+    assert result.format == "ssml"
+    assert result.text.count('<break time="90ms"/>') == 3
+    assert result.text.startswith("<speak>Win, code 1 ")

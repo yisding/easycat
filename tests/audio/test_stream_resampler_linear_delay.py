@@ -1,15 +1,13 @@
 """Linear streaming downsampling must not delay audio past ``finish()``.
 
-``_StreamingLinearState`` runs its 63-tap anti-alias FIR causally (zero
-history at stream start) and never compensates the 31-sample group delay.
-``PCM16StreamResampler.finish()`` then stops at the nominal output count, so:
-
-* each segment fades in from zero instead of starting at the signal level, and
-* the last ~31 source samples of every segment never reach the output.
+``_StreamingLinearState`` runs a 63-tap anti-alias FIR. Without compensating
+its 31-sample group delay (gh 1391), each segment faded in from zero and the
+last ~31 source samples never reached the output once
+``PCM16StreamResampler.finish()`` stopped at the nominal output count.
 
 The batch linear path (``_resample_linear``) and the SoXR stream are delay
-compensated and keep both ends. These tests pin the expected behaviour; the
-linear-backend cases are strict xfails until the streaming fallback is fixed.
+compensated and keep both ends; these tests pin the same behaviour for the
+streaming linear fallback.
 """
 
 from __future__ import annotations
@@ -26,13 +24,9 @@ _TO_RATE = 16_000
 _FRAME_SAMPLES = 960  # 20 ms at 48 kHz
 _LEVEL = 10_000
 
-_LINEAR_XFAIL = pytest.mark.xfail(
-    strict=True,
-    reason="streaming linear FIR group delay is not compensated (gh 1391)",
-)
 _BACKENDS = [
     pytest.param("soxr", id="soxr"),
-    pytest.param("linear", id="linear", marks=_LINEAR_XFAIL),
+    pytest.param("linear", id="linear"),
 ]
 
 
@@ -62,7 +56,7 @@ def test_stream_downsample_keeps_final_source_samples(
 
     assert len(out) == len(samples) * _TO_RATE // _FROM_RATE
     tail = out[-5:]
-    # Linear today: the tail is ~0 (mean about -120); the burst never comes out.
+    # Without delay compensation the tail was ~0: the burst never came out.
     assert sum(tail) / len(tail) > 0.8 * _LEVEL, tail
 
 
@@ -73,7 +67,7 @@ def test_stream_downsample_does_not_fade_in_from_zero(
     """A constant signal must reach its level within the first output samples."""
     out = _stream(monkeypatch, backend, [_LEVEL] * (2 * _FRAME_SAMPLES))
 
-    # Linear today: the first ~10 output samples are ~0 (FIR zero history).
+    # With zero FIR history the first ~10 output samples were ~0.
     assert min(out[2:]) > 0.8 * _LEVEL, out[:12]
 
 
@@ -112,5 +106,5 @@ def test_stream_downsample_impulse_is_not_delayed(
     out = _stream(monkeypatch, backend, samples)
 
     peak = max(range(len(out)), key=lambda index: out[index])
-    # Linear today: the peak lands at 330, i.e. 31 source samples (~0.65 ms) late.
+    # Uncompensated, the peak landed at 330: 31 source samples (~0.65 ms) late.
     assert peak == _FRAME_SAMPLES // 3, peak
