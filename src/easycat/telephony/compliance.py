@@ -108,10 +108,16 @@ def _normalize_dnc_number(phone: str, *, region: str | None = None) -> str:
     cannot produce even one digit are rejected; otherwise unrelated non-number
     strings would all collapse to the same empty DNC key.
 
+    With ``phonenumbers`` installed and no ``region``, a number without a ``+``
+    cannot be parsed.  If it is NANP-shaped (10 digits, or 11 with a leading
+    ``1``) it is keyed as ``+1`` plus its 10-digit national form, the same
+    assumption the digit-only fallback makes, so an E.164 entry (``+1…``) still
+    blocks a bare national dial of the same number (gh 1357).
+
     Keep a single deployment consistent: a list written while ``phonenumbers``
     is installed (E.164 keys) and later read without it (digit keys) will not
-    match.  Likewise, mixing E.164 and bare-national inputs requires setting a
-    ``region`` so both canonicalize the same way.
+    match.  Bare numbers outside NANP need a ``region`` to canonicalize the
+    same way as their E.164 form.
     """
     if _phonenumbers is None:
         normalized = _normalize_digits_fallback(phone)
@@ -119,7 +125,10 @@ def _normalize_dnc_number(phone: str, *, region: str | None = None) -> str:
         try:
             parsed = _phonenumbers.parse(phone, region)
         except _phonenumbers.NumberParseException:
-            normalized = _normalize_digits_fallback(phone)
+            national = _bare_nanp_national_digits(phone) if region is None else None
+            normalized = (
+                f"+1{national}" if national is not None else _normalize_digits_fallback(phone)
+            )
         else:
             normalized = _phonenumbers.format_number(parsed, _phonenumbers.PhoneNumberFormat.E164)
     if not _strip_to_digits(normalized):
@@ -149,6 +158,32 @@ def _normalize_digits_fallback(phone: str) -> str:
     if len(digits) == 11 and digits.startswith("1"):
         return digits[1:]
     return digits
+
+
+def _bare_nanp_national_digits(phone: str) -> str | None:
+    """Return the 10-digit national form of a NANP-shaped number without ``+``.
+
+    Mirrors the NANP collapse in :func:`_normalize_digits_fallback`.  A ``+``
+    prefix means an explicit country code follows, so those inputs (and any
+    holding non-ASCII digits) are not guessed to be NANP.
+    """
+    if phone.lstrip().startswith("+") or _has_non_ascii_digit(phone):
+        return None
+    digits = _normalize_digits_fallback(phone)
+    return digits if len(digits) == 10 else None
+
+
+def _legacy_nanp_dnc_key(key: str) -> str | None:
+    """Return the 10-digit key a ``+1`` E.164 DNC key may have been stored under.
+
+    The digit-only fallback (no ``phonenumbers``), and older releases for bare
+    national numbers, stored NANP numbers as 10 digits.  Persistent stores
+    also match that form so upgrading or installing the ``telephony`` extra
+    does not silently drop existing do-not-call entries.
+    """
+    if len(key) == 12 and key.startswith("+1") and key[2:].isdigit():
+        return key[2:]
+    return None
 
 
 def lookup_timezone(phone: str) -> str | None:
@@ -435,24 +470,31 @@ class SQLiteDNCList:
             self._conn.commit()
             self._harden()
 
-    def remove(self, phone: str) -> None:
-        """Remove a number from the DNC list (no-op if absent)."""
+    def _lookup_keys(self, phone: str) -> tuple[str, str] | None:
+        """Return the normalized key and the legacy key it may be stored under."""
         number = self._normalize_lookup(phone)
         if number is None:
+            return None
+        return number, _legacy_nanp_dnc_key(number) or number
+
+    def remove(self, phone: str) -> None:
+        """Remove a number from the DNC list (no-op if absent)."""
+        keys = self._lookup_keys(phone)
+        if keys is None:
             return
         with self._lock:
-            self._conn.execute("DELETE FROM dnc_numbers WHERE number = ?", (number,))
+            self._conn.execute("DELETE FROM dnc_numbers WHERE number IN (?, ?)", keys)
             self._conn.commit()
             self._harden()
 
     def is_on_dnc(self, phone: str) -> bool:
         """Check if a number is on the DNC list."""
-        number = self._normalize_lookup(phone)
-        if number is None:
+        keys = self._lookup_keys(phone)
+        if keys is None:
             return False
         with self._lock:
             row = self._conn.execute(
-                "SELECT 1 FROM dnc_numbers WHERE number = ? LIMIT 1", (number,)
+                "SELECT 1 FROM dnc_numbers WHERE number IN (?, ?) LIMIT 1", keys
             ).fetchone()
         return row is not None
 

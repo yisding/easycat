@@ -6,6 +6,7 @@ import asyncio
 import concurrent.futures
 import logging
 import os
+import sqlite3
 import stat
 import threading
 from pathlib import Path
@@ -233,13 +234,6 @@ class TestDNCNormalization:
         assert store.is_on_dnc("+15551234567")
         store.close()
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason="gh 1357: with phonenumbers installed and no default_region, an E.164 "
-        "number keys as '+1…' but any spelling without '+' falls back to 10 digits, "
-        "so the same NANP number no longer matches across formats",
-    )
     @pytest.mark.parametrize("store_kind", ["memory", "sqlite"])
     @pytest.mark.parametrize(
         ("added", "queried"),
@@ -270,6 +264,37 @@ class TestDNCNormalization:
         finally:
             if isinstance(store, SQLiteDNCList):
                 store.close()
+
+    def test_sqlite_matches_legacy_ten_digit_nanp_key(self, tmp_path: Path) -> None:
+        # Rows written by the digit-only fallback (or, before gh 1357, from bare
+        # national input with phonenumbers installed) are keyed by 10 digits.
+        # They must still block, and be removable, whatever the current keying.
+        db = tmp_path / "dnc.sqlite"
+        conn = sqlite3.connect(db)
+        conn.execute("CREATE TABLE dnc_numbers (number TEXT PRIMARY KEY)")
+        conn.execute("INSERT INTO dnc_numbers (number) VALUES ('4155550100')")
+        conn.commit()
+        conn.close()
+
+        store = SQLiteDNCList(db)
+        try:
+            assert store.is_on_dnc("+14155550100")
+            assert store.is_on_dnc("4155550100")
+            store.remove("+14155550100")
+            assert not store.is_on_dnc("4155550100")
+            assert len(store) == 0
+        finally:
+            store.close()
+
+    def test_plus_prefixed_number_is_not_guessed_as_nanp(self) -> None:
+        # Only bare numbers are assumed NANP; an explicit non-1 country code
+        # must not collide with the US number sharing its digits.
+        pytest.importorskip("phonenumbers")
+        dnc = DNCList()
+        dnc.add("+2015178128")
+        assert dnc.is_on_dnc("+2015178128")
+        assert not dnc.is_on_dnc("+12015178128")
+        assert not dnc.is_on_dnc("2015178128")
 
     def test_international_e164_normalization(self) -> None:
         pytest.importorskip("phonenumbers")
