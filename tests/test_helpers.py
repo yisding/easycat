@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import signal
 import sys
 from contextlib import contextmanager
@@ -110,7 +111,7 @@ def test_run_session_does_not_attach_runtime_feedback_when_quiet(monkeypatch) ->
 
 def test_arun_is_exposed_as_top_level_async_helper() -> None:
     assert easycat.arun is helpers.arun
-    assert asyncio.iscoroutinefunction(easycat.arun)
+    assert inspect.iscoroutinefunction(easycat.arun)
 
 
 @pytest.mark.asyncio

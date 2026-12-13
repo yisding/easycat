@@ -57,7 +57,9 @@ force first-run transcript/status output when stderr is redirected.
 
 ## Install
 
-Python 3.11+ is required.
+Python 3.11+ is required. On Python 3.15, the `quickstart` extra and the other
+onnxruntime-backed extras wait on upstream onnxruntime wheels; see
+[docs/install.md](docs/install.md#runtime-notes).
 
 First prove the checkout works without API keys, audio hardware, or provider
 traffic:

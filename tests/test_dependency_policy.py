@@ -98,7 +98,7 @@ def test_declared_dependency_floors_are_compatibility_tested() -> None:
     assert _requirement(project["dependencies"], "httpx") == "httpx>=0.27"
     assert _requirement(project["dependencies"], "rich") == "rich>=13.8"
     assert _requirement(project["dependencies"], "typer") == "typer>=0.27.1"
-    assert _requirement(project["dependencies"], "websockets") == "websockets>=14.0,<17"
+    assert _requirement(project["dependencies"], "websockets") == "websockets>=14.0,<18"
     assert _requirement(extras["langchain"], "langchain-core") == ("langchain-core>=1.5.3,<2.0.0")
     assert _requirement(extras["langchain-v0"], "langchain-core") == (
         "langchain-core>=0.3.85,<1.0.0"

@@ -2,8 +2,8 @@
 
 Every manifest in this package pins an ``ast_hash`` per classified source site,
 so the digest has to be byte-identical on each interpreter in the support
-matrix (3.11 through 3.14). Plain ``ast.dump`` is not, and CI runs the same
-manifests on 3.11 and 3.14:
+matrix (3.11 through 3.15). Plain ``ast.dump`` is not, and CI runs the same
+manifests on 3.11 and 3.15:
 
 * 3.12 added PEP 695 ``type_params`` to ``FunctionDef``, ``AsyncFunctionDef``,
   and ``ClassDef``, so those nodes grew a field mid-matrix.

@@ -48,7 +48,7 @@ repos:
       exclude: ^(tests/cassettes/|src/easycat/cli/scaffold/templates/|src/easycat/models/|perf/|docs/teaching/|plan/)
 
 - repo: https://github.com/codespell-project/codespell
-  rev: v2.4.1
+  rev: v2.4.3
   hooks:
     - id: codespell
       # Cassettes are byte-exact provider fixtures; templates are rendered
@@ -65,12 +65,12 @@ repos:
         - --ignore-words-list=crate,nin,assertin,hel,ist,sie,nome,raison,copie,templat,unparseable,re-declaring,implementors,clen,whats,aadd
 
 - repo: https://github.com/rhysd/actionlint
-  rev: v1.7.7
+  rev: v1.7.12
   hooks:
     - id: actionlint
 
 - repo: https://github.com/woodruffw/zizmor-pre-commit
   # Keep this pin aligned with the `uvx zizmor` CLI used by ci.yml's lint job.
-  rev: v1.26.1
+  rev: v1.33.1
   hooks:
     - id: zizmor

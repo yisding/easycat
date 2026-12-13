@@ -584,10 +584,10 @@ markers = [
 Current CI:
 
 - `lint`
-- `test` on Python 3.12 and 3.14 with the quick selector excluding socket,
+- `test` on Python 3.11 and 3.15 with the quick selector excluding socket,
   live, external-dependency, contract, latency, slow, stress, serial, and
   flaky tests, followed by the direct-fork `serial` slice without xdist
-- `integration-socket` on Python 3.12 and 3.14 with `integration_socket`
+- `integration-socket` on Python 3.12 with `integration_socket`
 - live provider tests run only in `nightly-validation.yml`'s `live-canaries`
   job (protected `live-validation` environment); ci.yml no longer carries a
   self-skipping `integration-live` job
@@ -595,7 +595,7 @@ Current CI:
 Planned PR-required CI:
 
 - `lint`
-- `validate-quick` on Python 3.11, 3.12, and 3.14 while
+- `validate-quick` on Python 3.11, 3.12, and 3.15 while
   `requires-python >=3.11`
 - `validate-socket` on Python 3.12
 - package build smoke on Python 3.12

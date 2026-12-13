@@ -204,6 +204,11 @@ separate from DNS/TLS/endpoint reachability.
 - Cartesia and ElevenLabs WebSocket TTS keep one context-multiplexed socket per
   voice session by default and warm it during startup. Set
   `persistent_ws=False` to use one socket per utterance.
+- Python 3.11 through 3.15 are supported. onnxruntime does not publish
+  Python 3.15 wheels yet, so the extras that need it (`quickstart`,
+  `silero-vad`, `smart-turn`, `ten-vad`, `funasr-vad`, and `all`) install on
+  Python 3.11 through 3.14 only for now; the core package and every other
+  extra install on 3.15.
 - Install only the extras selected by your transport, providers, agent
   framework, and processing features. `easycat doctor` reports missing
   requirements for the current scaffold/application rather than treating every

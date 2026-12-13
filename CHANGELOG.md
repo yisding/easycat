@@ -63,6 +63,22 @@ versioning contract that begins at 1.0.0 is documented in
   before relying on it, with a dedicated non-production destination number
   that uses webhook voice routing, since the test repoints its voice URL.
 
+### Changed
+
+- Python 3.15 is supported and tested: PR CI runs the quick slice on 3.11 and
+  3.15, and the nightly full-local matrix covers 3.11 through 3.15. The
+  onnxruntime-backed extras (`quickstart`, `silero-vad`, `smart-turn`,
+  `ten-vad`, `funasr-vad`, `all`) still need Python 3.14 or older until
+  onnxruntime ships 3.15 wheels, so the Docker image stays on Python 3.14.
+- The uv toolchain moves to 0.13: CI pins uv 0.13.15, contributors may use uv
+  0.12.x or 0.13.x (`[tool.uv] required-version = ">=0.12.0,<0.14.0"`), and
+  the build backend requires `uv_build>=0.13.15,<0.14.0`.
+- The core `websockets` dependency now accepts 17.x (`websockets>=14.0,<18`).
+- Locked dependencies, the docs toolchain (`mkdocs-material` 9.8.2,
+  `pymdown-extensions` 12.3), pre-commit hooks (codespell 2.4.3, actionlint
+  1.7.12, zizmor 1.33.1), `astral-sh/setup-uv` (10.4.2), the pinned `just`
+  CI tool, and the Docker base-image digests are upgraded.
+
 ### Fixed
 
 - `TwilioSessionActionExecutor` now requests session stop after a

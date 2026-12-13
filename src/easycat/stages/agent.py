@@ -339,19 +339,18 @@ class AgentStage:
                                         "call_id": getattr(event, "call_id", ""),
                                     },
                                 )
-                        elif kind == "tool_result":
-                            if journal_enabled:
-                                journal_append_event(
-                                    ctx,
-                                    stage=self.name,
-                                    name="agent_delta",
-                                    turn_id=turn.id,
-                                    data_extra={
-                                        "type": "TOOL_RESULT",
-                                        "call_id": getattr(event, "call_id", ""),
-                                        "result": getattr(event, "result", ""),
-                                    },
-                                )
+                        elif kind == "tool_result" and journal_enabled:
+                            journal_append_event(
+                                ctx,
+                                stage=self.name,
+                                name="agent_delta",
+                                turn_id=turn.id,
+                                data_extra={
+                                    "type": "TOOL_RESULT",
+                                    "call_id": getattr(event, "call_id", ""),
+                                    "result": getattr(event, "result", ""),
+                                },
+                            )
                         if kind == "done":
                             await close_stream_after_done(stream)
                             yield event

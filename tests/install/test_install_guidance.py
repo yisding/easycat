@@ -46,7 +46,7 @@ def test_pyproject_allows_the_audited_uv_minor_releases() -> None:
     """Contributor uv accepts the two minors verified by CI and the lockfile."""
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 
-    assert pyproject["tool"]["uv"]["required-version"] == ">=0.11.0,<0.13.0"
+    assert pyproject["tool"]["uv"]["required-version"] == ">=0.12.0,<0.14.0"
 
 
 @pytest.mark.parametrize(

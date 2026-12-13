@@ -91,6 +91,11 @@ updates:
       include: "scope"
     cooldown:
       default-days: 7
+    # The default image extras need onnxruntime, which has no Python 3.15
+    # wheels yet; move to 3.15 deliberately once it does.
+    ignore:
+      - dependency-name: "python"
+        versions: [">=3.15"]
     groups:
       docker-minor-patch:
         patterns:
