@@ -5,7 +5,7 @@ from __future__ import annotations
 import html
 import logging
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
@@ -112,6 +112,28 @@ def _map_ssml_payload(
     return TTSInput(text=rendered, format="ssml")
 
 
+def _matches_within(
+    pattern: re.Pattern[str], run: str, before: str, after: str
+) -> Iterator[tuple[int, int, re.Match[str]]]:
+    """Yield *pattern* matches inside *run*, judging lookarounds with its neighbours.
+
+    *before* and *after* are the visible characters around an SSML text run,
+    so a whole-word term is not matched where a tag splits a longer word
+    (``Mc<emphasis>Donald</emphasis>``). A match must lie inside *run*; each
+    is yielded with its start and end offsets within *run*.
+    """
+    text = f"{before}{run}{after}"
+    offset = len(before)
+    end = offset + len(run)
+    pos = offset
+    while (match := pattern.search(text, pos)) is not None and match.start() < end:
+        if match.end() > end or match.end() == match.start():
+            pos = match.start() + 1
+            continue
+        yield match.start() - offset, match.end() - offset, match
+        pos = match.end()
+
+
 def _sub_within(
     pattern: re.Pattern[str],
     replacement: Callable[[re.Match[str]], str],
@@ -119,24 +141,14 @@ def _sub_within(
     before: str,
     after: str,
 ) -> str:
-    """Substitute *pattern* in *run*, judging lookarounds with its neighbours.
-
-    *before* and *after* are the visible characters around an SSML text run,
-    so a whole-word term is not matched where a tag splits a longer word
-    (``Mc<emphasis>Donald</emphasis>``). A match must lie inside *run*.
-    """
-    text = f"{before}{run}{after}"
-    end = len(before) + len(run)
+    """Substitute *pattern* in *run*, judging lookarounds with its neighbours."""
     parts: list[str] = []
-    cursor = pos = len(before)
-    while (match := pattern.search(text, pos)) is not None and match.start() < end:
-        if match.end() > end or match.end() == match.start():
-            pos = match.start() + 1
-            continue
-        parts.append(text[cursor : match.start()])
+    cursor = 0
+    for start, stop, match in _matches_within(pattern, run, before, after):
+        parts.append(run[cursor:start])
         parts.append(replacement(match))
-        cursor = pos = match.end()
-    parts.append(text[cursor:end])
+        cursor = stop
+    parts.append(run[cursor:])
     return "".join(parts)
 
 
@@ -216,12 +228,14 @@ class PauseProcessor:
 
     def process(self, payload: TTSInput, *, is_final: bool, is_streaming: bool) -> TTSInput:
         if payload.format == "ssml":
-            # Match only text between tags so earlier breaks and wrappers stay.
+            # Match only text between tags so earlier breaks and wrappers stay;
+            # the visible text around each run still bounds a match, so digits
+            # split by an inline tag are not paced as a shorter number.
             if self.style == "ssml":
-                return _map_ssml_payload(payload, lambda run, _b, _a: self._render_ssml_run(run))
-            return _map_ssml_payload(payload, lambda run, _b, _a: self._render_plain_run(run))
+                return _map_ssml_payload(payload, self._render_ssml_run)
+            return _map_ssml_payload(payload, self._render_plain_run)
         if self.style == "ssml":
-            parts = self._ssml_parts(payload.text)
+            parts = self._ssml_parts(payload.text, "", "")
             return payload if parts is None else _to_ssml_payload(parts)
         return self._process_plain(payload, payload.text)
 
@@ -229,29 +243,32 @@ class PauseProcessor:
         units = [match.group(0) for match in self._unit_re.finditer(match_text)]
         return units if len(units) >= self.minimum_units else None
 
-    def _ssml_parts(self, source: str) -> list[str | _SSMLBreak] | None:
+    def _ssml_parts(self, source: str, before: str, after: str) -> list[str | _SSMLBreak] | None:
         parts: list[str | _SSMLBreak] = []
         cursor = 0
 
-        for match in self._pattern_re.finditer(source):
+        for start, stop, match in _matches_within(self._pattern_re, source, before, after):
             units = self._matched_units(match.group(0))
             if units is None:
                 continue
-            parts.append(source[cursor : match.start()])
+            parts.append(source[cursor:start])
             self._append_ssml_units(parts, units)
-            cursor = match.end()
+            cursor = stop
 
         if not parts:
             return None
         parts.append(source[cursor:])
         return parts
 
-    def _render_ssml_run(self, source: str) -> str | None:
-        parts = self._ssml_parts(source)
+    def _render_ssml_run(self, source: str, before: str, after: str) -> str | None:
+        parts = self._ssml_parts(source, before, after)
         return None if parts is None else _render_ssml_parts(parts)
 
-    def _render_plain_run(self, source: str) -> str | None:
-        return _escaped_if_changed(source, self._pattern_re.sub(self._replace_plain_match, source))
+    def _render_plain_run(self, source: str, before: str, after: str) -> str | None:
+        transformed = _sub_within(
+            self._pattern_re, self._replace_plain_match, source, before, after
+        )
+        return _escaped_if_changed(source, transformed)
 
     def _append_ssml_units(self, parts: list[str | _SSMLBreak], units: list[str]) -> None:
         for index, unit in enumerate(units):

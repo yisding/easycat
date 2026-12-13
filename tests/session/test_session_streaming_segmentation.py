@@ -1198,6 +1198,10 @@ async def test_held_host_colon_is_rechecked_on_the_next_delta(
         ("a`x`__bold words here, ", True),
         ("a`x`__bold words here, more__ Done.", False),
         ("__bold a__`x`b", False),
+        # An escaped backtick strips to a literal backtick, so it is also a
+        # non-word neighbour of the ``__`` after it.
+        ("a\\`__bold words here, ", True),
+        ("a\\`__bold words here, more__ Done.", False),
     ],
 )
 def test_markdown_open_state_keeps_code_span_boundaries(text: str, is_open: bool) -> None:

@@ -795,7 +795,12 @@ def _drop_closed_code(text: str) -> tuple[str, bool]:
             # neighbours (``a`x`__bold``).
             kept.append(_CLOSED_CODE_STANDIN)
             continue
-        if match.group("fence") is not None or match.group("escape") == "\\`":
+        if match.group("fence") is not None:
+            continue
+        if match.group("escape") == "\\`":
+            # An escaped backtick is a literal, non-word character once
+            # stripped; keep a stand-in so ``**`` / ``__`` flanks see it.
+            kept.append(_CLOSED_CODE_STANDIN)
             continue
         token = match.group(0)
         if match.group("escape") is None and len(token) >= 3:

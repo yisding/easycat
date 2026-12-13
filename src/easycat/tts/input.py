@@ -221,39 +221,31 @@ def _map_ssml_text(text: str, transform: Callable[[str, str, str], str | None]) 
     """Rewrite the text runs of SSML *text*, keeping all markup verbatim.
 
     *transform* receives each run between tags, entity-unescaped, plus the
-    visible character just before and just after it (``""`` at either end, a
-    space across a ``<break>`` or block tag), and returns replacement SSML
-    markup (escaped by the caller) or ``None`` to keep the run unchanged.
+    visible text before and after it in the whole document (``""`` at either
+    end, a space across a ``<break>`` or block tag), and returns replacement
+    SSML markup (escaped by the caller) or ``None`` to keep the run unchanged.
     Inline tags are transparent for that context, so a whole-word check sees
-    ``Mc`` before ``<emphasis>Donald``. Runs inside ``say-as``, ``sub``, and
-    ``phoneme`` elements are never transformed. Returns ``None`` when no run
-    changed.
+    ``Mc`` before ``<emphasis>Donald``, and a lookbehind sees ``Call`` before
+    ``<emphasis>555-0100``. Runs inside ``say-as``, ``sub``, and ``phoneme``
+    elements are never transformed. Returns ``None`` when no run changed.
     """
     pieces = _split_ssml_pieces(text)
-
-    # The first visible character after each piece, scanning right to left.
-    next_visible = [""] * len(pieces)
-    following = ""
-    for index in range(len(pieces) - 1, -1, -1):
-        next_visible[index] = following
-        visible = pieces[index][1]
-        if visible:
-            following = visible[0]
+    visible_text = "".join(visible or "" for _raw, visible, _transformable in pieces)
 
     rendered: list[str] = []
     changed = False
-    previous = ""
-    for index, (raw, visible, transformable) in enumerate(pieces):
+    offset = 0
+    for raw, visible, transformable in pieces:
         replacement = None
+        end = offset + len(visible or "")
         if visible is not None and transformable:
-            replacement = transform(visible, previous, next_visible[index])
+            replacement = transform(visible, visible_text[:offset], visible_text[end:])
         if replacement is None:
             rendered.append(raw)
         else:
             rendered.append(replacement)
             changed = True
-        if visible:
-            previous = visible[-1]
+        offset = end
     return "".join(rendered) if changed else None
 
 

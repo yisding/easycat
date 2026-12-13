@@ -563,3 +563,29 @@ def test_phonetic_replacement_keeps_word_boundaries_across_ssml_tags(
 
     assert result.text == (ssml if expected is None else expected)
     assert result.format == "ssml"
+
+
+@pytest.mark.parametrize("style", ["ellipsis", "ssml"])
+@pytest.mark.parametrize(
+    ("ssml", "paced"),
+    [
+        # Digits split by an inline tag form one longer identifier.
+        ("<speak>123<emphasis>4155552671</emphasis></speak>", False),
+        ("<speak>4155552671<emphasis>9</emphasis></speak>", False),
+        # A standalone number inside an inline tag is still paced.
+        ("<speak><emphasis>4155552671</emphasis></speak>", True),
+        # A phone cue before the inline tag still qualifies a local number.
+        ("<speak>Call <emphasis>555-0100</emphasis></speak>", True),
+    ],
+)
+def test_phone_pacing_keeps_number_boundaries_across_ssml_tags(
+    ssml: str, paced: bool, style: str
+) -> None:
+    processors = default_pronunciation_processors(phone_pause_style=style)
+
+    result = apply_output_processors(
+        TTSInput(text=ssml, format="ssml"), processors, is_final=True, is_streaming=False
+    )
+
+    assert result.format == "ssml"
+    assert (result.text != ssml) is paced
