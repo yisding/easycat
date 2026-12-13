@@ -32,7 +32,8 @@ from easycat.validation.redaction import contains_unredacted_sensitive_text
 # is a user-chosen env var identifier (the canonical example uses
 # ``EASYCAT_SERVE_TOKEN`` for CLI parity, but any valid identifier is accepted).
 _BEARER_ENV_PREFIX = "bearer-env:"
-_ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# ``\Z``, not ``$``: ``$`` also matches before a trailing newline.
+_ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\Z")
 
 # A redacted placeholder for any echoed/dumped reference. The loader never emits
 # a resolved token; a dump shows the ``bearer-env:NAME`` reference verbatim
