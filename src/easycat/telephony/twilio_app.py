@@ -212,6 +212,8 @@ def bearer_token_matches(header: str | None, token: str) -> bool:
     scheme, separator, provided = (header or "").partition(" ")
     if separator != " " or scheme.lower() != "bearer":
         return False
+    # RFC 9110 / RFC 6750 allow ``1*SP`` between the scheme and the credential.
+    provided = provided.lstrip(" ")
     return provided.isascii() and token.isascii() and compare_digest(provided, token)
 
 

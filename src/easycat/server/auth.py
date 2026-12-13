@@ -250,7 +250,9 @@ class BearerTokenAuth:
         if header is not None:
             scheme, separator, credential = header.partition(" ")
             if separator == " " and scheme.lower() == "bearer":
-                return _ALLOWED if self._token_matches(credential) else _INVALID
+                # RFC 9110 / RFC 6750: ``1*SP`` separates scheme and credential.
+                # Only SP is skipped; a tab separator stays rejected.
+                return _ALLOWED if self._token_matches(credential.lstrip(" ")) else _INVALID
         if self.allow_query_token:
             query_token = request.query_token
             if query_token is not None:
