@@ -16,6 +16,7 @@ __all__ = [
 
 import asyncio
 import logging
+import unicodedata
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
@@ -493,6 +494,31 @@ def is_conversational(
     return word_count <= max_words
 
 
+_APOSTROPHE_VARIANTS = str.maketrans(dict.fromkeys("\u2018\u2019\u02bc", "'"))
+
+
+def _strip_punctuation(token: str) -> str:
+    start, end = 0, len(token)
+    while start < end and unicodedata.category(token[start]).startswith("P"):
+        start += 1
+    while end > start and unicodedata.category(token[end - 1]).startswith("P"):
+        end -= 1
+    return token[start:end]
+
+
+def _coherence_words(text: str) -> set[str]:
+    """Return the lowercase words of *text* for coherence overlap.
+
+    STT finals are punctuated, so strip punctuation attached to either end
+    of a word ("appointment." / "appointment?", "Yes.") while keeping inner
+    apostrophes and hyphens ("that's", "follow-up") (gh 1351).
+    """
+    words = (
+        _strip_punctuation(token) for token in text.lower().translate(_APOSTROPHE_VARIANTS).split()
+    )
+    return {word for word in words if word}
+
+
 def coherence_score(callee_texts: list[str], bot_texts: list[str]) -> float:
     """Compute keyword-overlap coherence score between callee and bot utterances.
 
@@ -505,12 +531,12 @@ def coherence_score(callee_texts: list[str], bot_texts: list[str]) -> float:
     comparisons = 0
 
     for i, callee_text in enumerate(callee_texts):
-        callee_words = set(callee_text.lower().split()) - COHERENCE_STOPWORDS
+        callee_words = _coherence_words(callee_text) - COHERENCE_STOPWORDS
         context_words: set[str] = set()
         if i < len(bot_texts):
-            context_words |= set(bot_texts[i].lower().split()) - COHERENCE_STOPWORDS
+            context_words |= _coherence_words(bot_texts[i]) - COHERENCE_STOPWORDS
         if i > 0:
-            context_words |= set(callee_texts[i - 1].lower().split()) - COHERENCE_STOPWORDS
+            context_words |= _coherence_words(callee_texts[i - 1]) - COHERENCE_STOPWORDS
 
         if not callee_words or not context_words:
             continue
@@ -537,14 +563,14 @@ def check_coherence(callee_texts: list[str], bot_texts: list[str]) -> bool:
 
     incoherent_turns = 0
     for i, callee_text in enumerate(callee_texts):
-        callee_words = set(callee_text.lower().split())
+        callee_words = _coherence_words(callee_text)
         # Compare with both the bot text that prompted this response
         # and the prior callee text for topical continuity.
         context_words: set[str] = set()
         if i < len(bot_texts):
-            context_words |= set(bot_texts[i].lower().split())
+            context_words |= _coherence_words(bot_texts[i])
         if i > 0:
-            context_words |= set(callee_texts[i - 1].lower().split())
+            context_words |= _coherence_words(callee_texts[i - 1])
 
         callee_content = callee_words - COHERENCE_STOPWORDS
         context_content = context_words - COHERENCE_STOPWORDS

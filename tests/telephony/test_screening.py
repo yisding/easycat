@@ -1045,13 +1045,6 @@ class TestScreeningPatternsFactory:
 
 # ── Coherence scoring ─────────────────────────────────────────────
 
-_COHERENCE_PUNCTUATION_XFAIL = pytest.mark.xfail(
-    strict=True,
-    reason="check_coherence/coherence_score split on whitespace only, so the punctuation "
-    "STT attaches to a word ('appointment.' vs 'appointment?', 'Yes.') defeats both the "
-    "keyword overlap and the stopword filter",
-)
-
 
 class TestCoherencePunctuation:
     """Punctuated transcripts (what STT finals look like) score like bare words."""
@@ -1077,11 +1070,9 @@ class TestCoherencePunctuation:
         assert check_coherence(callee, bot)
         assert coherence_score(callee, bot) > 0
 
-    @_COHERENCE_PUNCTUATION_XFAIL
     def test_punctuated_on_topic_replies_are_coherent(self) -> None:
         assert check_coherence(list(self.CALLEE_TEXTS), list(self.BOT_TEXTS))
 
-    @_COHERENCE_PUNCTUATION_XFAIL
     def test_score_ignores_sentence_punctuation(self) -> None:
         punctuated = coherence_score(list(self.CALLEE_TEXTS), list(self.BOT_TEXTS))
         bare = coherence_score(
@@ -1093,7 +1084,6 @@ class TestCoherencePunctuation:
     def test_unpunctuated_stopword_only_replies_are_not_judged(self) -> None:
         assert check_coherence(["Yes", "Okay"], ["Is this Jordan", "Great"])
 
-    @_COHERENCE_PUNCTUATION_XFAIL
     def test_punctuated_stopword_only_replies_are_not_judged(self) -> None:
         # "Yes." and "Okay." are stopwords; a callee who only confirms gives the
         # heuristic nothing to compare and must not be flagged as an answer bot.
