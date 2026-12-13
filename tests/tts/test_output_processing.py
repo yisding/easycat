@@ -462,11 +462,6 @@ def test_phonetic_replacement_empty_key_does_not_inject_text() -> None:
     assert result.text == "Hi, there"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="an ssml-style PauseProcessor rebuilds its output from strip_ssml_tags(payload), "
-    "so chaining it after another ssml PauseProcessor erases the earlier <break> tags",
-)
 def test_chained_ssml_pause_processors_keep_earlier_breaks() -> None:
     processors = [
         *default_pronunciation_processors(phone_pause_style="ssml", phone_pause_ms=130),
@@ -490,3 +485,47 @@ def test_chained_ssml_pause_processors_keep_earlier_breaks() -> None:
     assert '<break time="200ms"/>' in payload.text
     # ...but the phone-number pauses from the first processor must survive too.
     assert '<break time="130ms"/>' in payload.text
+
+
+def test_ssml_pause_processor_keeps_wrapper_markup_on_match() -> None:
+    processor = PauseProcessor(pattern=r"\d{4}", unit_pattern=r"\d", pause_ms=90, style="ssml")
+    payload = TTSInput('<speak><prosody rate="slow">code 1234</prosody></speak>', format="ssml")
+
+    result = processor.process(payload, is_final=True, is_streaming=False)
+
+    assert result.format == "ssml"
+    assert result.text == (
+        '<speak><prosody rate="slow">code 1 <break time="90ms"/> 2 <break time="90ms"/> 3 '
+        '<break time="90ms"/> 4</prosody></speak>'
+    )
+
+
+def test_ssml_input_pause_processor_never_matches_inside_tags_or_say_as() -> None:
+    processor = PauseProcessor(pattern=r"\d{4}", unit_pattern=r"\d", style="ellipsis")
+    text = (
+        '<speak><break time="1234ms"/><say-as interpret-as="digits">5678</say-as>'
+        "<!-- 4321 --> 9012 &amp; more</speak>"
+    )
+
+    result = processor.process(TTSInput(text, format="ssml"), is_final=True, is_streaming=False)
+
+    assert result.format == "ssml"
+    assert result.text == (
+        '<speak><break time="1234ms"/><say-as interpret-as="digits">5678</say-as>'
+        "<!-- 4321 --> 9 ... 0 ... 1 ... 2 &amp; more</speak>"
+    )
+
+
+def test_phonetic_replacement_after_ssml_pauses_keeps_breaks() -> None:
+    processors = [
+        PauseProcessor(pattern=r"\d{4}", unit_pattern=r"\d", pause_ms=90, style="ssml"),
+        PhoneticReplacementProcessor({"Nguyen": "Win"}),
+    ]
+
+    result = apply_output_processors(
+        TTSInput("Nguyen, code 1234."), processors, is_final=True, is_streaming=False
+    )
+
+    assert result.format == "ssml"
+    assert result.text.count('<break time="90ms"/>') == 3
+    assert result.text.startswith("<speak>Win, code 1 ")

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Literal
@@ -147,6 +147,73 @@ def _drop_ssml_comments(text: str) -> str:
         return text
     parts.append(text[pos:])
     return "".join(parts)
+
+
+# Elements whose text content is a pronunciation contract of its own (and may
+# hold only text), so text transforms leave it untouched.
+_SSML_VERBATIM_TEXT_TAGS = frozenset({"say-as", "sub", "phoneme"})
+
+
+def _next_ssml_markup(text: str, pos: int) -> tuple[int, int, re.Match[str] | None] | None:
+    """Return the next comment or tag span at or after *pos*.
+
+    A terminated ``<!-- ... -->`` comment is one span (it may hold a bare
+    ``>``), mirroring :func:`strip_ssml_tags`; the match is ``None`` for it.
+    """
+    tag = _SSML_TAG_RE.search(text, pos)
+    comment_start = text.find("<!--", pos)
+    if comment_start != -1 and (tag is None or comment_start <= tag.start()):
+        comment_end = text.find("-->", comment_start + 4)
+        if comment_end != -1:
+            return comment_start, comment_end + 3, None
+    if tag is None:
+        return None
+    return tag.start(), tag.end(), tag
+
+
+def _map_ssml_text(text: str, transform: Callable[[str], str | None]) -> str | None:
+    """Rewrite the text runs of SSML *text*, keeping all markup verbatim.
+
+    *transform* receives each run between tags, entity-unescaped, and returns
+    replacement SSML markup (escaped by the caller) or ``None`` to keep the
+    run unchanged. Runs inside ``say-as``, ``sub``, and ``phoneme`` elements
+    are never transformed. Returns ``None`` when no run changed.
+    """
+    import html
+
+    rendered: list[str] = []
+    changed = False
+    verbatim_depth = 0
+    pos = 0
+
+    def _emit_text(run: str) -> None:
+        nonlocal changed
+        if not run:
+            return
+        replacement = None if verbatim_depth else transform(html.unescape(run))
+        if replacement is None:
+            rendered.append(run)
+        else:
+            rendered.append(replacement)
+            changed = True
+
+    while (markup := _next_ssml_markup(text, pos)) is not None:
+        start, end, tag = markup
+        _emit_text(text[pos:start])
+        rendered.append(text[start:end])
+        pos = end
+        if tag is None:
+            continue
+        name = tag.group("name") or tag.group("loose_name")
+        if name is None or name.lower() not in _SSML_VERBATIM_TEXT_TAGS:
+            continue
+        source = tag.group(0)
+        if source.startswith("</"):
+            verbatim_depth = max(0, verbatim_depth - 1)
+        elif not source[:-1].rstrip().endswith("/"):
+            verbatim_depth += 1
+    _emit_text(text[pos:])
+    return "".join(rendered) if changed else None
 
 
 def strip_ssml_tags(text: str) -> str:

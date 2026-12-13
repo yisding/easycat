@@ -5,11 +5,12 @@ from __future__ import annotations
 import html
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
 from easycat.strip_markdown import strip_markdown
-from easycat.tts.input import TTSInput, strip_ssml_tags
+from easycat.tts.input import TTSInput, _map_ssml_text
 
 logger = logging.getLogger(__name__)
 
@@ -82,7 +83,7 @@ class _SSMLBreak:
     pause_ms: int
 
 
-def _to_ssml_payload(parts: list[str | _SSMLBreak]) -> TTSInput:
+def _render_ssml_parts(parts: list[str | _SSMLBreak]) -> str:
     rendered: list[str] = []
     for part in parts:
         if isinstance(part, _SSMLBreak):
@@ -90,7 +91,27 @@ def _to_ssml_payload(parts: list[str | _SSMLBreak]) -> TTSInput:
             rendered.append(f'<break time="{pause_ms}ms"/>')
         else:
             rendered.append(html.escape(part))
-    return TTSInput(text=f"<speak>{''.join(rendered)}</speak>", format="ssml")
+    return "".join(rendered)
+
+
+def _to_ssml_payload(parts: list[str | _SSMLBreak]) -> TTSInput:
+    return TTSInput(text=f"<speak>{_render_ssml_parts(parts)}</speak>", format="ssml")
+
+
+def _map_ssml_payload(payload: TTSInput, transform: Callable[[str], str | None]) -> TTSInput:
+    """Transform only the text of an SSML payload, keeping its markup.
+
+    Processors run as a serial chain, so earlier ``<break>`` tags and
+    wrappers such as ``<prosody>`` must survive a later processor's match.
+    """
+    rendered = _map_ssml_text(payload.text, transform)
+    if rendered is None:
+        return payload
+    return TTSInput(text=rendered, format="ssml")
+
+
+def _escaped_if_changed(source: str, transformed: str) -> str | None:
+    return None if transformed == source else html.escape(transformed)
 
 
 class LLMOutputProcessor(Protocol):
@@ -164,16 +185,21 @@ class PauseProcessor:
         )
 
     def process(self, payload: TTSInput, *, is_final: bool, is_streaming: bool) -> TTSInput:
-        source = payload.text if payload.format == "plain" else strip_ssml_tags(payload.text)
+        if payload.format == "ssml":
+            # Match only text between tags so earlier breaks and wrappers stay.
+            if self.style == "ssml":
+                return _map_ssml_payload(payload, self._render_ssml_run)
+            return _map_ssml_payload(payload, self._render_plain_run)
         if self.style == "ssml":
-            return self._process_ssml(payload, source)
-        return self._process_plain(payload, source)
+            parts = self._ssml_parts(payload.text)
+            return payload if parts is None else _to_ssml_payload(parts)
+        return self._process_plain(payload, payload.text)
 
     def _matched_units(self, match_text: str) -> list[str] | None:
         units = [match.group(0) for match in self._unit_re.finditer(match_text)]
         return units if len(units) >= self.minimum_units else None
 
-    def _process_ssml(self, payload: TTSInput, source: str) -> TTSInput:
+    def _ssml_parts(self, source: str) -> list[str | _SSMLBreak] | None:
         parts: list[str | _SSMLBreak] = []
         cursor = 0
 
@@ -186,9 +212,16 @@ class PauseProcessor:
             cursor = match.end()
 
         if not parts:
-            return payload
+            return None
         parts.append(source[cursor:])
-        return _to_ssml_payload(parts)
+        return parts
+
+    def _render_ssml_run(self, source: str) -> str | None:
+        parts = self._ssml_parts(source)
+        return None if parts is None else _render_ssml_parts(parts)
+
+    def _render_plain_run(self, source: str) -> str | None:
+        return _escaped_if_changed(source, self._pattern_re.sub(self._replace_plain_match, source))
 
     def _append_ssml_units(self, parts: list[str | _SSMLBreak], units: list[str]) -> None:
         for index, unit in enumerate(units):
@@ -235,7 +268,6 @@ class PhoneticReplacementProcessor:
     def process(self, payload: TTSInput, *, is_final: bool, is_streaming: bool) -> TTSInput:
         if not self.replacements:
             return payload
-        source = payload.text if payload.format == "plain" else strip_ssml_tags(payload.text)
 
         # Longest terms first so "New York" wins over "York" at the same
         # position; ``sorted`` is stable, so equal-length terms (including
@@ -269,9 +301,13 @@ class PhoneticReplacementProcessor:
             assert match.lastindex is not None
             return spoken_terms[match.lastindex - 1]
 
-        transformed = pattern.sub(_literal_replacement, source)
-
-        if transformed == source:
+        if payload.format == "ssml":
+            return _map_ssml_payload(
+                payload,
+                lambda run: _escaped_if_changed(run, pattern.sub(_literal_replacement, run)),
+            )
+        transformed = pattern.sub(_literal_replacement, payload.text)
+        if transformed == payload.text:
             return payload
         return TTSInput(text=transformed, format="plain")
 
