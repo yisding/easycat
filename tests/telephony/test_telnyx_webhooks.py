@@ -546,10 +546,6 @@ class TestParseTelnyxCallEvent:
         assert event.source == "detector"
         assert event.call_sid == "CC9"
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="premium AMD 'fax_detected' is reported as 'unknown' instead of 'machine'",
-    )
     def test_premium_amd_fax_detected_maps_to_machine(self) -> None:
         # Telnyx's call-control OpenAPI spec lists the premium detection-ended
         # results as human_residence, human_business, machine, silence,

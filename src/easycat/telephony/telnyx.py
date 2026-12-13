@@ -458,7 +458,8 @@ def _amd_result(raw_result: str) -> Literal["human", "machine", "unknown"]:
     token = raw_result.strip().lower()
     if token.startswith("human"):
         return "human"
-    if token.startswith("machine") or token in {"fax", "beep"}:
+    # Premium AMD reports a fax as ``fax_detected``; standard AMD may say ``fax``.
+    if token.startswith("machine") or token in {"fax", "fax_detected", "beep"}:
         return "machine"
     return "unknown"
 

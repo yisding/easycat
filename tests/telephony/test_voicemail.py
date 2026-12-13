@@ -626,6 +626,7 @@ class TestTelnyxAmdMap:
             "machine_beep",
             "machine_silence",
             "fax",
+            "fax_detected",
             "beep",
             "unknown",
         }
