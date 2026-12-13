@@ -344,11 +344,6 @@ class TestStripMarkdown:
             == "Use print open paren close paren and dunder init."
         )
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="the `==` speech rule runs before `!=`, so it consumes the tail of `!==` and "
-        "leaves a bare `!`: strict inequality is spoken as '! equals equals'",
-    )
     @pytest.mark.parametrize(
         "text",
         ["Use `a !== b` here.", "The `!==` operator.", "```js\nx !== y\n```"],

@@ -166,7 +166,11 @@ _SENTINEL_CHARS_RE = re.compile(
 
 _SHORT_CODE_MAX_CHARS = 24
 
+# Applied in order as plain replacements, so an operator must come before any
+# shorter one it contains: ``!==`` before ``==`` (which would otherwise take its
+# tail and leave a bare, unspoken ``!``) and ``===`` before ``==``.
 _MULTI_CHAR_CODE_SPEECH: tuple[tuple[str, str], ...] = (
+    ("!==", "not equals equals"),
     ("===", "triple equals"),
     ("==", "equals equals"),
     ("!=", "not equals"),
