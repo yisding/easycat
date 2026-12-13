@@ -5,8 +5,8 @@ boolean env flags: ``"0"``/``"false"``/``"no"``/``"off"`` are falsy everywhere.
 The dev-mode launcher (``easycat.debugger.dev``) already routes
 ``EASYCAT_DEBUGGER_DISABLE`` through it, so ``EASYCAT_DEBUGGER_DISABLE=0`` keeps
 the dev UI enabled. The ``debug="full"`` auto-launcher
-(``easycat.debugger._autolaunch``) instead tests the raw string, so the same
-``EASYCAT_DEBUGGER_DISABLE=0`` silently disables it. Tracked in gh 1382.
+(``easycat.debugger._autolaunch``) used to test the raw string, so the same
+``EASYCAT_DEBUGGER_DISABLE=0`` silently disabled it (gh 1382).
 """
 
 from __future__ import annotations
@@ -67,13 +67,6 @@ def test_truthy_disable_flag_suppresses_autolaunch(
     assert calls == []
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "gh 1382: _autolaunch treats any non-empty EASYCAT_DEBUGGER_DISABLE "
-        "(including '0'/'false') as set instead of using is_truthy"
-    ),
-)
 @pytest.mark.parametrize("value", ["0", "false", "no", "off"])
 def test_falsy_disable_flag_does_not_suppress_autolaunch(
     monkeypatch: pytest.MonkeyPatch,
