@@ -310,10 +310,19 @@ class _StreamingLinearState:
         self._from_rate = from_rate
         self._to_rate = to_rate
         self._taps = _downsample_filter(from_rate, to_rate) if to_rate < from_rate else ()
+        # The symmetric FIR delays its causal output by ``midpoint`` samples.
+        # Like the batch path, centre it: seed the history with the first
+        # sample, skip the first ``midpoint`` filtered values, and flush the
+        # tail on ``final`` with copies of the last sample.
+        self._midpoint = (len(self._taps) - 1) // 2 if self._taps else 0
+        self._skip = self._midpoint
         self._raw_history: list[float] = []
         self._buffer: list[float] = []
         self._buffer_start = 0
+        # ``_received`` counts source samples; ``_available`` counts the
+        # delay-compensated samples buffered so far (``_received`` once final).
         self._received = 0
+        self._available = 0
         self._next_position = 0
         self._output_count = 0
         # Never import NumPy on the first live audio frame: a cold import can
@@ -323,21 +332,29 @@ class _StreamingLinearState:
         self._np: Any | None = sys.modules.get("numpy")
 
     def process(self, samples: tuple[int, ...], *, final: bool) -> bytes:
-        filtered = self._filter(samples)
+        self._received += len(samples)
+        source: tuple[float, ...] | tuple[int, ...] = samples
+        if final and self._midpoint and self._raw_history:
+            source = (*samples, *([self._raw_history[-1]] * self._midpoint))
+        filtered = self._filter(source)
+        if self._skip and filtered:
+            skipped = min(self._skip, len(filtered))
+            del filtered[:skipped]
+            self._skip -= skipped
         self._buffer.extend(filtered)
-        self._received += len(filtered)
+        self._available += len(filtered)
 
         output: list[int] = []
         target_output_count = (self._received * self._to_rate) // self._from_rate
         while self._output_count < target_output_count:
             index, fraction_numerator = divmod(self._next_position, self._to_rate)
-            if index >= self._received:
+            if index >= self._available:
                 break
-            if fraction_numerator and index + 1 >= self._received and not final:
+            if fraction_numerator and index + 1 >= self._available and not final:
                 break
 
             first = self._sample(index)
-            if fraction_numerator and index + 1 < self._received:
+            if fraction_numerator and index + 1 < self._available:
                 second = self._sample(index + 1)
                 fraction = fraction_numerator / self._to_rate
                 value = first * (1 - fraction) + second * fraction
@@ -360,9 +377,13 @@ class _StreamingLinearState:
         final_output_count = (self._received * self._to_rate) // self._from_rate
         return max(0, final_output_count - self._output_count) * 2
 
-    def _filter(self, samples: tuple[int, ...]) -> list[float]:
+    def _filter(self, samples: tuple[float, ...] | tuple[int, ...]) -> list[float]:
         if not self._taps:
             return [float(sample) for sample in samples]
+        if not self._raw_history and samples:
+            # Extend the stream start with its first sample (as the batch
+            # path does) instead of fading in from zero history.
+            self._raw_history = [float(samples[0])] * (len(self._taps) - 1)
         combined = [*self._raw_history, *samples]
         if not combined:
             return []
