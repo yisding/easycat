@@ -553,6 +553,11 @@ _HUMAN_PHRASES: list[str] = [
     "yeah?",
 ]
 
+# Smart-formatting STT can emit a typographic apostrophe in contractions
+# ("You\u2019ve reached"); fold the variants onto the ASCII apostrophe the
+# phrase lists use (gh 1362).
+_APOSTROPHE_VARIANTS = str.maketrans(dict.fromkeys("\u2018\u2019\u02bc", "'"))
+
 
 def classify_greeting(text: str) -> Literal["human", "machine", "unknown"]:
     """Classify a greeting transcript as ``"human"``, ``"machine"``, or ``"unknown"``.
@@ -562,7 +567,7 @@ def classify_greeting(text: str) -> Literal["human", "machine", "unknown"]:
     if not text or not text.strip():
         return "unknown"
 
-    lower = text.lower().strip()
+    lower = text.lower().strip().translate(_APOSTROPHE_VARIANTS)
 
     # Very short ambiguous greetings.
     if len(lower) <= 3:

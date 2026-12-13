@@ -124,11 +124,6 @@ class TestGreetingClassifierTypographicApostrophe:
     def test_ascii_apostrophe_control(self, text: str, expected: str) -> None:
         assert classify_greeting(text) == expected
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason="classify_greeting matches contractions only with an ASCII apostrophe",
-    )
     @pytest.mark.parametrize(("text", "expected"), _APOSTROPHE_GREETINGS)
     def test_typographic_apostrophe_matches_ascii(self, text: str, expected: str) -> None:
         curly = text.replace("'", _RSQUO)

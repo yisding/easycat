@@ -241,20 +241,10 @@ class TestVoicemailPickupDetection:
             pytest.param(
                 "You\u2019ve reached Sarah.",
                 id="typographic-youve",
-                marks=pytest.mark.xfail(
-                    strict=True,
-                    raises=AssertionError,
-                    reason="classify_greeting misses U+2019 contractions (VOICEMAIL -> HUMAN)",
-                ),
             ),
             pytest.param(
                 "Sorry, I can\u2019t come to the phone.",
                 id="typographic-cant",
-                marks=pytest.mark.xfail(
-                    strict=True,
-                    raises=AssertionError,
-                    reason="classify_greeting misses U+2019 contractions (VOICEMAIL -> HUMAN)",
-                ),
             ),
         ],
     )
