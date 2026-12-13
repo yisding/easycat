@@ -21,6 +21,14 @@ from functools import partial
 
 # ── Detection patterns ─────────────────────────────────────────────
 
+# A setext level-1 heading underline: a line of ``=`` (up to three spaces of
+# indent, trailing spaces allowed) straight after a non-blank line.  The level-2
+# ``---`` form is already a horizontal rule.  Requiring text on the line before
+# keeps a lone ``===`` paragraph, and prose such as ``a == b``, as text.  The
+# match starts at the last non-space character of that line, so the scan stays
+# linear without a variable-length lookbehind.
+_SETEXT_H1_UNDERLINE_RE = re.compile(r"(\S[ \t]*\r?\n) {0,3}=+[ \t]*(?=\r?$)", re.MULTILINE)
+
 _MD_DETECT_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"\*\*(?=\S).+?(?<=\S)\*\*"),  # bold **text**
     re.compile(r"(?<!\w)__(?=\S).+?(?<=\S)__(?!\w)"),  # bold __text__ (not intraword)
@@ -28,7 +36,7 @@ _MD_DETECT_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"(?<!\w)_(?=\S)(.+?)(?<=\S)_(?!\w)"),  # italic _text_
     re.compile(r"~~.+?~~"),  # strikethrough
     re.compile(r"`.+?`"),  # inline code
-    re.compile(r"^#{1,6}\s+", re.MULTILINE),  # headings
+    re.compile(r"^(?:>[ \t]*)*#{1,6}\s+", re.MULTILINE),  # headings, also quoted
     re.compile(r"^\s*[-*+]\s+", re.MULTILINE),  # unordered lists
     # Ordered lists: intentionally cap to 1–3 digits to avoid stripping
     # leading year-like numeric sentences (e.g. "2026. We launched").
@@ -37,6 +45,7 @@ _MD_DETECT_PATTERNS: list[re.Pattern[str]] = [
     # Horizontal rules: the same shape ``_HR_RE`` strips (---, ***, ___, * * *).
     re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}\s*$", re.MULTILINE),
     re.compile(r"^(?:```| {0,3}~~~)", re.MULTILINE),  # fenced code blocks
+    _SETEXT_H1_UNDERLINE_RE,  # setext level-1 heading underline
 ]
 
 
@@ -116,19 +125,31 @@ _BOLD_UNDERSCORE_RE = re.compile(r"(?<!\w)__(?=\S)([\s\S]+?)(?<=\S)__(?!\w)")
 _ITALIC_ASTERISK_RE = re.compile(r"(?<![\w*])\*(?![\s*])(.+?)(?<![\s*])\*(?![\w*])")
 _ITALIC_UNDERSCORE_RE = re.compile(r"(?<!\w)_(?=\S)(.+?)(?<=\S)_(?!\w)")
 _STRIKETHROUGH_RE = re.compile(r"~~(.+?)~~")
-_HEADING_RE = re.compile(r"^#{1,6}\s+", re.MULTILINE)
+# Blockquote markers before a block (``> # Title``), as ``_BLOCKQUOTE_RE``
+# strips them.  The heading passes run before the blockquote pass, so they look
+# past these markers (and keep them for that pass) to reach a quoted heading.
+_QUOTE_PREFIX = r"(?:>[ \t]*)*"
+# The opener, plus a leading ``1.`` section number of the heading text (see
+# ``_strip_heading_opener``).
+_HEADING_RE = re.compile(
+    rf"^({_QUOTE_PREFIX})#{{1,6}}(\s+)(?:(\d{{1,3}})\.(?=[ \t]))?", re.MULTILINE
+)
 # A whole ATX heading line, split into its opener and the rest of the line, so
 # the optional closing ``#`` run (``# Title #``) can be dropped before the
 # opener pass.  The closer is located with ``str.rstrip`` in the callback
 # rather than a backtracking pattern, keeping the pass linear on long lines.
-_HEADING_LINE_RE = re.compile(r"^(#{1,6}[ \t])([^\r\n]*)", re.MULTILINE)
+_HEADING_LINE_RE = re.compile(rf"^({_QUOTE_PREFIX}#{{1,6}}[ \t])([^\r\n]*)", re.MULTILINE)
 _BLOCKQUOTE_RE = re.compile(r"^(?:>[ \t]*)+", re.MULTILINE)
-_UNORDERED_LIST_RE = re.compile(r"^(\s*)[-*+]\s+", re.MULTILINE)
+# A GFM task-list checkbox (``[ ]``, ``[x]`` or ``[X]`` then whitespace) right
+# after a list marker on the same line is decoration like the marker itself, so
+# the list passes drop it too.  Any other bracket (``- [1] source``) is text.
+_TASK_CHECKBOX = r"\[[ \txX]\][ \t]+"
+_UNORDERED_LIST_RE = re.compile(rf"^(\s*)[-*+](?:[ \t]+{_TASK_CHECKBOX}|\s+)", re.MULTILINE)
 # Ordered lists: cap to 1–3 digits (mirrors the detect pattern) to avoid
 # stripping leading year-like numeric sentences (e.g. "2026. We launched").
 # Only horizontal whitespace may follow the marker: a number alone on its line
 # (``42.``) is paragraph text, and ``\s+`` would also eat the line ending.
-_ORDERED_LIST_RE = re.compile(r"^(\s*)\d{1,3}\.[ \t]+", re.MULTILINE)
+_ORDERED_LIST_RE = re.compile(rf"^(\s*)\d{{1,3}}\.[ \t]+(?:{_TASK_CHECKBOX})?", re.MULTILINE)
 # Horizontal rules: three or more of one of ``-``, ``*`` or ``_`` alone on a
 # line, optionally spaced (``* * *``) and indented up to three spaces.
 _HR_RE = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}\s*$", re.MULTILINE)
@@ -166,7 +187,11 @@ _SENTINEL_CHARS_RE = re.compile(
 
 _SHORT_CODE_MAX_CHARS = 24
 
+# Applied in order as plain replacements, so an operator must come before any
+# shorter one it contains: ``!==`` before ``==`` (which would otherwise take its
+# tail and leave a bare, unspoken ``!``) and ``===`` before ``==``.
 _MULTI_CHAR_CODE_SPEECH: tuple[tuple[str, str], ...] = (
+    ("!==", "not equals equals"),
     ("===", "triple equals"),
     ("==", "equals equals"),
     ("!=", "not equals"),
@@ -335,6 +360,23 @@ def _protect_escaped_emphasis(match: re.Match[str]) -> str:
 
 def _protect_escaped_punctuation(match: re.Match[str]) -> str:
     return _ESCAPED_STANDINS[match.group(1)]
+
+
+def _strip_heading_opener(match: re.Match[str]) -> str:
+    """Drop an ATX heading opener, keeping any blockquote markers before it.
+
+    A heading's text is inline content, never a list item (CommonMark 4.2),
+    so a section number it starts with (``## 1. Setup``) is protected like an
+    escaped ``1\\.`` from the ordered-list pass that would otherwise read the
+    exposed ``1. `` as a list marker.  When the opener's whitespace runs onto
+    the next line (an empty heading), that line's number is a real list marker.
+    """
+    quote, space, number = match.groups()
+    if number is None:
+        return quote
+    if space.strip(" \t"):
+        return f"{quote}{number}."
+    return f"{quote}{number}{_ESCAPED_STANDINS['.']}"
 
 
 def _restore_code_spans(text: str, code_spans: list[str]) -> str:
@@ -852,6 +894,9 @@ def strip_markdown(text: str, *, trim: bool = True, normalize_code_spans: bool =
     # which would otherwise eat part of a ``___`` / ``****`` / ``* * *`` rule
     # and leave stray characters for TTS to speak.
     result = _HR_RE.sub("", result)
+    # Setext level-1 underlines (``Title`` over ``=====``) likewise; the heading
+    # text stays and the underline becomes a blank line, as a ``---`` one does.
+    result = _SETEXT_H1_UNDERLINE_RE.sub(r"\1", result)
 
     # 2c. ATX heading closers (``# Title #``) while the heading line is still
     # intact: a ``#`` that only ends the line once emphasis, strikethrough or
@@ -886,7 +931,7 @@ def strip_markdown(text: str, *, trim: bool = True, normalize_code_spans: bool =
     result = _STRIKETHROUGH_RE.sub(r"\1", result)
 
     # 8. Headings: the opener (the closing ``#`` run went in step 2c).
-    result = _HEADING_RE.sub("", result)
+    result = _HEADING_RE.sub(_strip_heading_opener, result)
 
     # 9. Blockquotes
     result = _BLOCKQUOTE_RE.sub("", result)

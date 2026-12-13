@@ -39,10 +39,22 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 _IVR_PROMPT_TIMER_MEMBER = "ivr_prompt_timeout"
 
-# Heuristic patterns that indicate IVR prompts.
+# Heuristic patterns that indicate IVR prompts.  The keypad cues are anchored
+# at a word start so "Express 24" or "redial 3" do not read as "press 2" /
+# "dial 3" (gh 1378).
 _IVR_PATTERNS: list[re.Pattern[str]] = [
-    re.compile(r"press\s+\d", re.IGNORECASE),
-    re.compile(r"dial\s+\d", re.IGNORECASE),
+    re.compile(r"\bpress\s+\d", re.IGNORECASE),
+    re.compile(r"\bdial\s+\d", re.IGNORECASE),
+    # STT without numeral formatting spells the key ("press one", "dial
+    # nine", "press star").  A spelled key is ordinary speech too ("just
+    # press one of the buttons"), so it only counts when it ends the clause
+    # or is followed by a menu word (gh 1353).
+    re.compile(
+        r"\b(?:press|dial)\s+"
+        r"(?:zero|one|two|three|four|five|six|seven|eight|nine|star|pound|hash)\b"
+        r"(?=\s*(?:[.,;:!?]|$)|\s+(?:for|to|if|or|now|when|at|followed)\b)",
+        re.IGNORECASE,
+    ),
     re.compile(r"say\s+\w+\s+or\s+", re.IGNORECASE),
     re.compile(r"for\s+\w+,?\s+press", re.IGNORECASE),
     re.compile(r"if you know your party", re.IGNORECASE),

@@ -6,6 +6,7 @@ from easycat.llm_output_processing import (
     MAX_SSML_BREAK_MS,
     PauseProcessor,
     PhoneticReplacementProcessor,
+    apply_output_processors,
     default_pronunciation_processors,
 )
 from easycat.tts.input import TTSInput
@@ -120,6 +121,7 @@ def test_default_pronunciation_helper_phone_regex_behavior() -> None:
         r"File D:\2024\415-555-2671 saved.",
         "Call +1 2345 6789 0123 4567 8901 now.",
         "Call +123 4567 8901 2345 6789.",
+        "Call +44 7911 12345678901 now.",
         "He was recalled 555-0100 times.",
     ],
 )
@@ -190,6 +192,50 @@ def test_default_phone_pauses_leave_non_phone_numbers_unchanged(text: str) -> No
 )
 def test_default_phone_pauses_pace_phone_number_shapes(text: str, expected: str) -> None:
     """Phone-number shapes are still paced digit by digit, whole and balanced."""
+    processors = default_pronunciation_processors()
+
+    result = processors[-1].process(TTSInput(text), is_final=True, is_streaming=False)
+
+    assert result.text == expected
+    assert result.format == "plain"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # UK mobile, the national-standard 4+6 grouping.
+        (
+            "Call +44 7911 123456.",
+            "Call 4 ... 4 ... 7 ... 9 ... 1 ... 1 ... 1 ... 2 ... 3 ... 4 ... 5 ... 6.",
+        ),
+        # Indian mobile, the usual 5+5 grouping.
+        (
+            "Call +91 98765 43210.",
+            "Call 9 ... 1 ... 9 ... 8 ... 7 ... 6 ... 5 ... 4 ... 3 ... 2 ... 1 ... 0.",
+        ),
+        # German landline: area code plus an unbroken subscriber number.
+        (
+            "Call +49 30 12345678.",
+            "Call 4 ... 9 ... 3 ... 0 ... 1 ... 2 ... 3 ... 4 ... 5 ... 6 ... 7 ... 8.",
+        ),
+        # Brazilian mobile, 2+5+4.
+        (
+            "Call +55 11 91234-5678.",
+            "Call 5 ... 5 ... 1 ... 1 ... 9 ... 1 ... 2 ... 3 ... 4 ... 5 ... 6 ... 7 ... 8.",
+        ),
+    ],
+)
+def test_default_phone_pauses_pace_international_numbers_with_long_groups(
+    text: str, expected: str
+) -> None:
+    """A "+" number is paced when a separated group has five or more digits.
+
+    The same numbers are paced when written unseparated ("+447911123456") or
+    with groups of at most four digits ("+44 20 7946 0958"). The pattern used
+    to cap each separated group at four digits, so these common written forms
+    reached the TTS provider unpaced and were read as large cardinals. The
+    E.164 15-digit lookahead still bounds the total length.
+    """
     processors = default_pronunciation_processors()
 
     result = processors[-1].process(TTSInput(text), is_final=True, is_streaming=False)
@@ -414,3 +460,132 @@ def test_phonetic_replacement_empty_key_does_not_inject_text() -> None:
     result = processor.process(payload, is_final=True, is_streaming=False)
 
     assert result.text == "Hi, there"
+
+
+def test_chained_ssml_pause_processors_keep_earlier_breaks() -> None:
+    processors = [
+        *default_pronunciation_processors(phone_pause_style="ssml", phone_pause_ms=130),
+        PauseProcessor(
+            pattern=r"\b[A-Z]{2}\d{4}\b",
+            pause_ms=200,
+            unit_pattern=r"\w",
+            style="ssml",
+        ),
+    ]
+
+    payload = apply_output_processors(
+        TTSInput("Call 415-555-2671 about order AB1234."),
+        processors,
+        is_final=True,
+        is_streaming=False,
+    )
+
+    assert payload.format == "ssml"
+    # Order-code pauses from the second processor are present...
+    assert '<break time="200ms"/>' in payload.text
+    # ...but the phone-number pauses from the first processor must survive too.
+    assert '<break time="130ms"/>' in payload.text
+
+
+def test_ssml_pause_processor_keeps_wrapper_markup_on_match() -> None:
+    processor = PauseProcessor(pattern=r"\d{4}", unit_pattern=r"\d", pause_ms=90, style="ssml")
+    payload = TTSInput('<speak><prosody rate="slow">code 1234</prosody></speak>', format="ssml")
+
+    result = processor.process(payload, is_final=True, is_streaming=False)
+
+    assert result.format == "ssml"
+    assert result.text == (
+        '<speak><prosody rate="slow">code 1 <break time="90ms"/> 2 <break time="90ms"/> 3 '
+        '<break time="90ms"/> 4</prosody></speak>'
+    )
+
+
+def test_ssml_input_pause_processor_never_matches_inside_tags_or_say_as() -> None:
+    processor = PauseProcessor(pattern=r"\d{4}", unit_pattern=r"\d", style="ellipsis")
+    text = (
+        '<speak><break time="1234ms"/><say-as interpret-as="digits">5678</say-as>'
+        "<!-- 4321 --> 9012 &amp; more</speak>"
+    )
+
+    result = processor.process(TTSInput(text, format="ssml"), is_final=True, is_streaming=False)
+
+    assert result.format == "ssml"
+    assert result.text == (
+        '<speak><break time="1234ms"/><say-as interpret-as="digits">5678</say-as>'
+        "<!-- 4321 --> 9 ... 0 ... 1 ... 2 &amp; more</speak>"
+    )
+
+
+def test_phonetic_replacement_after_ssml_pauses_keeps_breaks() -> None:
+    processors = [
+        PauseProcessor(pattern=r"\d{4}", unit_pattern=r"\d", pause_ms=90, style="ssml"),
+        PhoneticReplacementProcessor({"Nguyen": "Win"}),
+    ]
+
+    result = apply_output_processors(
+        TTSInput("Nguyen, code 1234."), processors, is_final=True, is_streaming=False
+    )
+
+    assert result.format == "ssml"
+    assert result.text.count('<break time="90ms"/>') == 3
+    assert result.text.startswith("<speak>Win, code 1 ")
+
+
+@pytest.mark.parametrize(
+    ("ssml", "expected"),
+    [
+        # An inline tag does not end a word: ``McDonald`` is not ``Donald``.
+        ("<speak>Mc<emphasis>Donald</emphasis></speak>", None),
+        ("<speak><emphasis>Donald</emphasis>son</speak>", None),
+        # A standalone word inside an inline tag still matches.
+        (
+            "<speak>Hi <emphasis>Donald</emphasis>!</speak>",
+            "<speak>Hi <emphasis>DON-uld</emphasis>!</speak>",
+        ),
+        # A break or block tag separates words.
+        (
+            '<speak>Donald<break time="1s"/>Donald</speak>',
+            '<speak>DON-uld<break time="1s"/>DON-uld</speak>',
+        ),
+        (
+            "<speak><s>Donald</s><s>Donald</s></speak>",
+            "<speak><s>DON-uld</s><s>DON-uld</s></speak>",
+        ),
+    ],
+)
+def test_phonetic_replacement_keeps_word_boundaries_across_ssml_tags(
+    ssml: str, expected: str | None
+) -> None:
+    processor = PhoneticReplacementProcessor({"Donald": "DON-uld"})
+    payload = TTSInput(text=ssml, format="ssml")
+
+    result = processor.process(payload, is_final=True, is_streaming=False)
+
+    assert result.text == (ssml if expected is None else expected)
+    assert result.format == "ssml"
+
+
+@pytest.mark.parametrize("style", ["ellipsis", "ssml"])
+@pytest.mark.parametrize(
+    ("ssml", "paced"),
+    [
+        # Digits split by an inline tag form one longer identifier.
+        ("<speak>123<emphasis>4155552671</emphasis></speak>", False),
+        ("<speak>4155552671<emphasis>9</emphasis></speak>", False),
+        # A standalone number inside an inline tag is still paced.
+        ("<speak><emphasis>4155552671</emphasis></speak>", True),
+        # A phone cue before the inline tag still qualifies a local number.
+        ("<speak>Call <emphasis>555-0100</emphasis></speak>", True),
+    ],
+)
+def test_phone_pacing_keeps_number_boundaries_across_ssml_tags(
+    ssml: str, paced: bool, style: str
+) -> None:
+    processors = default_pronunciation_processors(phone_pause_style=style)
+
+    result = apply_output_processors(
+        TTSInput(text=ssml, format="ssml"), processors, is_final=True, is_streaming=False
+    )
+
+    assert result.format == "ssml"
+    assert (result.text != ssml) is paced

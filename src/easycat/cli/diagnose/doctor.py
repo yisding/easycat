@@ -215,7 +215,8 @@ def _scoped_provider_env() -> dict[str, str]:
     return provider_env_vars()
 
 
-_ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+# ``\Z``, not ``$``: ``$`` also matches before a trailing newline.
+_ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\Z")
 _SCAFFOLD_TABLE_HEADER = "[tool.easycat.scaffold]"
 
 

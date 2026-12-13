@@ -28,8 +28,12 @@ import functools
 import re
 import struct
 from collections.abc import Callable, Iterator
+from typing import TYPE_CHECKING
 
 import sentencesplit
+
+if TYPE_CHECKING:
+    from sentencesplit.utils import TextSpan
 
 __all__ = [
     "has_unclosed_markdown_delimiters",
@@ -67,20 +71,51 @@ def split_at_sentence_boundaries(text: str) -> tuple[str, str]:
     result = _SENTENCE_SEGMENTER.segment_with_lookahead(text)
     if not result.segments:
         return "", text
-    if not result.should_wait_for_more and not _ends_with_held_initial_period(text):
+    if (
+        not result.should_wait_for_more
+        and not _ends_with_held_initial_period(text)
+        and not _ends_with_held_address_separator(text)
+    ):
         return text, ""
     if len(result.segments) == 1:
         return "", text
-    last = result.segments[-1]
-    # ``char_span=True`` yields TextSpan objects with offsets; the plain
-    # string variant of the union is narrowed via suffix length.
-    last_start = len(text) - len(last) if isinstance(last, str) else last.start
+    last_index = len(result.segments) - 1
+    last_start = _segment_start(text, result.segments, last_index)
+    # The segmenter ends a sentence at any "?" / "!", even inside a URL
+    # (``https://example.com/search?q=cats``).  A cut with no whitespace on
+    # either side inside a URL is not a sentence end: keep the URL whole.
+    while _is_url_cut(text, last_start):
+        last_index -= 1
+        if last_index == 0:
+            return "", text
+        last_start = _segment_start(text, result.segments, last_index)
     if last_start > 0 and text[last_start - 1] in _SENTENCE_END_OR_CLOSING_CHARS:
         # The segmenter can leave a closing quote or citation that it has
         # not yet attached at the start of the held tail (``'Hi." Then'``);
         # keep it with the sentence it closes.
         last_start = _skip_whitespace(text, _sentence_end_extent(text, last_start - 1))
     return text[:last_start], text[last_start:]
+
+
+def _segment_start(text: str, segments: list[str] | list[TextSpan], index: int) -> int:
+    """Return the offset in *text* where ``segments[index]`` starts."""
+    segment = segments[index]
+    if isinstance(segment, str):
+        # Plain string segments (``clean=False``) tile *text*, so a segment
+        # starts where the suffix made of it and the later ones begins.
+        return len(text) - sum(len(later) for later in segments[index:] if isinstance(later, str))
+    # ``char_span=True`` yields TextSpan objects with offsets.
+    return segment.start
+
+
+def _is_url_cut(text: str, offset: int) -> bool:
+    """Whether a segment boundary at *offset* falls inside a URL token."""
+    return (
+        0 < offset < len(text)
+        and not text[offset - 1].isspace()
+        and not text[offset].isspace()
+        and _is_url_separator(text, offset - 1)
+    )
 
 
 # Minimum length (in stripped characters) the first clause must reach before
@@ -122,10 +157,20 @@ _URL_TRAILING_PUNCTUATION = ".,;:!?)]}\"'`"
 # ``.`` separators are not mistaken for clause terminators.  The final label
 # must be at least two letters (a plausible TLD) so short abbreviation-style
 # tokens like ``U.S.`` or ``e.g.`` are not swept up.
-_DOMAIN_TOKEN_RE = re.compile(r"^(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$", re.IGNORECASE)
+_HOSTNAME_PATTERN = r"(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}"
+_DOMAIN_TOKEN_RE = re.compile(rf"^{_HOSTNAME_PATTERN}$", re.IGNORECASE)
+# A scheme-less URL with a path (``example.com/watch?v=abc123``): its ``.`` /
+# ``?`` / ``!`` separators are not sentence or clause ends either.
+_HOST_PATH_TOKEN_RE = re.compile(rf"^{_HOSTNAME_PATTERN}(?::\d+)?/\S*$", re.IGNORECASE)
 _EMAIL_TOKEN_RE = re.compile(
     r"^[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$", re.IGNORECASE
 )
+# What precedes a ``.`` that ends the buffer inside an email address or a
+# dotted hostname (``support@example`` / ``www.example``), see
+# ``_is_held_address_separator``.  A lone word (``for example``) or a handle
+# (``@example``) does not match, so an ordinary sentence end is not held.
+_EMAIL_PREFIX_RE = re.compile(r"^[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*$", re.IGNORECASE)
+_DOTTED_HOST_PREFIX_RE = re.compile(r"^[a-z0-9-]+(?:\.[a-z0-9-]+)+$", re.IGNORECASE)
 
 
 def split_first_clause(text: str) -> tuple[str, str]:
@@ -156,6 +201,8 @@ def split_first_clause(text: str) -> tuple[str, str]:
         if _is_url_separator(text, i):
             continue
         if _is_numeric_separator(text, i):
+            continue
+        if _is_in_token_clause_separator(text, i) or _is_held_address_separator(text, i):
             continue
         # Keep closing quotes/brackets and attached citations with the clause
         # they close, and include any trailing whitespace so the remaining
@@ -214,6 +261,11 @@ def _ends_with_held_initial_period(text: str) -> bool:
     """Whether *text* ends (ignoring whitespace) in a held initial period."""
     stripped = text.rstrip()
     return bool(stripped) and _is_held_initial_period(stripped, len(stripped) - 1)
+
+
+def _ends_with_held_address_separator(text: str) -> bool:
+    """Whether *text* ends in a separator held because it may continue an address."""
+    return bool(text) and _is_held_address_separator(text, len(text) - 1)
 
 
 def _stable_sentence_ends(text: str) -> frozenset[int]:
@@ -304,10 +356,85 @@ def _split_first_phrase(text: str) -> tuple[str, str]:
     return text[:split_at], text[split_at:]
 
 
-def _is_url_separator(text: str, index: int) -> bool:
+def _token_start(text: str, index: int) -> int:
+    """Return the offset where the whitespace-delimited token holding *index* starts."""
     start = index - 1
     while start >= 0 and not text[start].isspace():
         start -= 1
+    return start + 1
+
+
+def _token_prefix(text: str, index: int) -> str:
+    """Return the token text before *index*, without leading wrappers."""
+    return text[_token_start(text, index) : index].lstrip(_URL_LEADING_WRAPPERS)
+
+
+def _is_in_token_clause_separator(text: str, index: int) -> bool:
+    """Whether the ``,``/``;``/``:`` at *index* sits inside a token.
+
+    A clause boundary is followed by whitespace, a closing quote/bracket, or
+    the end of the buffer.  Any other ASCII character directly after it
+    means the punctuation is part of a token (``localhost:8080``,
+    ``nginx:latest``, ``std::vector``, ``foo,bar``), so it is not an early
+    pause.  Non-ASCII followers still count as a boundary, so CJK text
+    written with ASCII punctuation and no spaces keeps its early split.  At
+    the end of the buffer see :func:`_is_held_address_separator`.
+    """
+    if text[index] not in ",;:" or index + 1 == len(text):
+        return False
+    next_char = text[index + 1]
+    return (
+        next_char.isascii()
+        and not next_char.isspace()
+        and next_char not in _SENTENCE_CLOSING_CHARS
+    )
+
+
+def _is_held_address_separator(text: str, index: int) -> bool:
+    """Whether the separator ending the buffer at *index* may continue an address.
+
+    A streamed delta can stop right after a separator inside an address,
+    where the segmenter or the clause scan would see a boundary:
+
+    - the ``:`` of ``localhost:8080`` or ``example.com:8080``, before the
+      port;
+    - a ``.`` of ``support@example.com`` or ``www.example.com``, before the
+      next label.  ``support@example.`` is never a whole address, and a
+      dotted host may still grow (``example.com`` → ``example.com.au``);
+    - a ``.`` / ``?`` / ``!`` / ``:`` inside a URL (``https://...`` or
+      ``example.com/...``), such as the ``?`` that starts a query string.
+
+    Hold such a separator for the next delta instead of ending the clause
+    or sentence there; any following character, whitespace included,
+    settles it.  The cost is one delta of latency for a clause or sentence
+    that really ends with a hostname or an email address.
+    """
+    if index + 1 != len(text):
+        return False
+    prefix = _token_prefix(text, index)
+    if text[index] in ".?!:" and _is_url_prefix(prefix):
+        return True
+    if text[index] == ":":
+        return _is_host_token(prefix)
+    if text[index] == ".":
+        return bool(_EMAIL_PREFIX_RE.match(prefix) or _DOTTED_HOST_PREFIX_RE.match(prefix))
+    return False
+
+
+def _is_host_token(token: str) -> bool:
+    return token.lower() == "localhost" or bool(_DOMAIN_TOKEN_RE.match(token))
+
+
+def _is_url_prefix(token: str) -> bool:
+    """Whether *token* is the start of a URL with something after its scheme or host."""
+    scheme, sep, rest = token.partition("://")
+    if sep:
+        return bool(rest) and _is_url_scheme(scheme)
+    return bool(_HOST_PATH_TOKEN_RE.match(token))
+
+
+def _is_url_separator(text: str, index: int) -> bool:
+    start = _token_start(text, index) - 1
     token_prefix = text[start + 1 : index].lstrip(_URL_LEADING_WRAPPERS)
     if text[index] == ":" and text[index + 1 : index + 3] == "//":
         scheme = token_prefix
@@ -320,14 +447,14 @@ def _is_url_separator(text: str, index: int) -> bool:
     if sep and _is_url_scheme(scheme):
         return index + 1 < len(text) and not text[index + 1].isspace()
 
-    if text[index] == "." and index + 1 < len(text) and not text[index + 1].isspace():
+    if text[index] in ".?!" and index + 1 < len(text) and not text[index + 1].isspace():
         end = index + 1
         while end < len(text) and not text[end].isspace():
             end += 1
         token = text[start + 1 : end].lstrip(_URL_LEADING_WRAPPERS)
-        # Only protect a "." inside the matched address; a sentence-ending
-        # "." in the stripped trailing punctuation ("(example.com.)") is a
-        # real boundary.
+        # Only protect a separator inside the matched address; a
+        # sentence-ending "." / "?" in the stripped trailing punctuation
+        # ("(example.com.)") is a real boundary.
         token_start = end - len(token)
         cleaned_length = len(token.rstrip(_URL_TRAILING_PUNCTUATION))
         if index < token_start + cleaned_length and _looks_like_domain_or_email(token):
@@ -344,7 +471,11 @@ def _is_url_scheme(scheme: str) -> bool:
 
 def _looks_like_domain_or_email(token: str) -> bool:
     cleaned = token.rstrip(_URL_TRAILING_PUNCTUATION)
-    return bool(_DOMAIN_TOKEN_RE.match(cleaned) or _EMAIL_TOKEN_RE.match(cleaned))
+    return bool(
+        _DOMAIN_TOKEN_RE.match(cleaned)
+        or _HOST_PATH_TOKEN_RE.match(cleaned)
+        or _EMAIL_TOKEN_RE.match(cleaned)
+    )
 
 
 def _is_numeric_separator(text: str, index: int) -> bool:
@@ -477,6 +608,45 @@ def _has_unclosed_single_emphasis(text: str, delimiter: str) -> bool:
     return open_count > 0
 
 
+def _is_inert_double_delimiter(text: str, index: int, delimiter: str) -> bool:
+    """Whether the ``**`` / ``__`` at *index* can never take part in emphasis.
+
+    Only an exact two-character run qualifies, and only when the flanking
+    rules ``strip_markdown`` applies to both the bold and the italic
+    patterns rule it out for good, whatever text arrives later:
+
+    - ``**`` with whitespace on both sides (the spaced operator in
+      ``2 ** 3``): bold needs a non-space after an opener and before a
+      closer, and italic ``*`` never uses a ``*`` next to another.
+    - ``__`` with a word character on both sides (``test__one.py``): bold
+      and italic underscores both need a non-word character before an
+      opener and after a closer.
+
+    A run at the end of the text is never inert: its next character is
+    still unknown.
+    """
+    char = delimiter[0]
+    end = index + len(delimiter)
+    if end >= len(text) or text[end] == char or (index > 0 and text[index - 1] == char):
+        return False
+    prev_char = text[index - 1] if index > 0 else " "
+    next_char = text[end]
+    if char == "*":
+        return prev_char.isspace() and next_char.isspace()
+    return _is_word_char(prev_char) and _is_word_char(next_char)
+
+
+def _count_pairable_double_delimiters(text: str, delimiter: str) -> int:
+    """Count ``**`` / ``__`` runs as ``str.count`` does, minus inert ones."""
+    count = 0
+    index = text.find(delimiter)
+    while index >= 0:
+        if not _is_inert_double_delimiter(text, index, delimiter):
+            count += 1
+        index = text.find(delimiter, index + len(delimiter))
+    return count
+
+
 def _scan_markdown_link_or_image(text: str) -> tuple[bool, bool]:
     """Scan ``text`` for incomplete markdown link/image spans.
 
@@ -573,6 +743,11 @@ def _has_open_inline_code_run(text: str) -> bool:
     return last_tick >= 0 and _BLANK_LINE_RE.search(text, last_tick) is None
 
 
+# Stands in for a closed inline code span in ``_drop_closed_code``: a private
+# use character, so it is neither a word character nor a markdown delimiter.
+_CLOSED_CODE_STANDIN = "\ue002"
+
+
 def _drop_closed_code(text: str) -> tuple[str, bool]:
     """Remove closed code and escaped backticks; report whether code may be open.
 
@@ -614,8 +789,18 @@ def _drop_closed_code(text: str) -> tuple[str, bool]:
         if match.group("code") is not None:
             if pos == len(text):
                 return "", True
+            # Keep a non-word stand-in where the span was, as ``strip_markdown``
+            # protects code with a placeholder: the flanks of a ``**`` / ``__``
+            # next to a span must not see the words on its far side as
+            # neighbours (``a`x`__bold``).
+            kept.append(_CLOSED_CODE_STANDIN)
             continue
-        if match.group("fence") is not None or match.group("escape") == "\\`":
+        if match.group("fence") is not None:
+            continue
+        if match.group("escape") == "\\`":
+            # An escaped backtick is a literal, non-word character once
+            # stripped; keep a stand-in so ``**`` / ``__`` flanks see it.
+            kept.append(_CLOSED_CODE_STANDIN)
             continue
         token = match.group(0)
         if match.group("escape") is None and len(token) >= 3:
@@ -653,9 +838,15 @@ def markdown_open_state(text: str) -> tuple[bool, bool]:
     if code_open or _has_open_inline_code_run(normalized):
         return True, False
 
-    for delimiter in ("**", "__", "~~"):
-        if normalized.count(delimiter) % 2 == 1:
+    # A literal run that can never open or close emphasis (``test__one.py``,
+    # ``2 ** 3``) must not hold the window open for the rest of the turn.
+    # ``strip_markdown`` pairs any two ``~~`` (no flanking rules), so every
+    # ``~~`` still counts.
+    for delimiter in ("**", "__"):
+        if _count_pairable_double_delimiters(normalized, delimiter) % 2 == 1:
             return True, False
+    if normalized.count("~~") % 2 == 1:
+        return True, False
 
     link_open, awaiting_destination = _scan_markdown_link_or_image(normalized)
 

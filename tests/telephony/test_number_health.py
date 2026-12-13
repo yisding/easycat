@@ -372,6 +372,41 @@ class TestNumberHealthMonitor:
         finally:
             monitor.stop()
 
+    def test_capacity_eviction_keeps_recently_active_number_history(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Eviction at the tracking cap must not drop the most recently active number.
+
+        ``_ensure_number_capacity`` relies on ``_last_call_time`` being ordered
+        least-recently-active first. Re-assigning an existing key does not move
+        it, so without an explicit move-to-end a number seen first that keeps
+        calling (and is now blocked) would be evicted ahead of numbers idle
+        since, resetting its block count and re-opening ``can_place_call`` (gh 1380).
+        """
+        monkeypatch.setattr(NumberHealthMonitor, "_MAX_TRACKED_NUMBERS", 3)
+        monitor = NumberHealthMonitor(
+            EventBus(),
+            block_count_threshold=5,
+            min_inter_call_delay_s=0.0,
+        )
+        busy = "+15550000001"
+        monitor.record_call(busy, answered=True)
+        monitor.record_call("+15550000002", answered=True)
+        monitor.record_call("+15550000003", answered=True)
+        # The first-seen number stays the most recently active one and is
+        # blocked by carriers on each of its latest calls.
+        for _ in range(5):
+            monitor.record_call(busy, answered=False, blocked=True)
+        assert monitor.block_count(busy) == 5
+        assert monitor.can_place_call(busy) is False
+
+        # A new number arrives at the cap; an idle number should make room.
+        monitor.record_call("+15550000004", answered=True)
+
+        assert busy in monitor._last_call_time
+        assert monitor.block_count(busy) == 5
+        assert monitor.can_place_call(busy) is False
+
     @pytest.mark.asyncio
     async def test_force_dropped_number_terminal_event_does_not_decrement_phantom(
         self, monkeypatch

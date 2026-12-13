@@ -126,6 +126,38 @@ versioning contract that begins at 1.0.0 is documented in
   modes, debug levels, backends and negative limits with `ValueError`, so a
   typo such as `mode="Archive"` no longer deletes journals instead of
   archiving them.
+- Redaction removes the password of `scheme://user:password@host` URLs for
+  every scheme (`sftp`, `s3`, `abs`, `postgres`, `redis`, ...) and with an empty
+  user (`redis://:password@host`), and recognises bare `sk_` provider keys
+  (ElevenLabs `sk_...`, Cartesia `sk_car_...`).
+- `strip_markdown` drops GFM task-list checkboxes and setext `===` heading
+  underlines, strips headings inside blockquotes, keeps the section number of
+  `## 1. Setup`, and speaks `!==` in a code span as "not equals equals".
+- Streaming TTS no longer stalls on a literal `__` / `**` (`test__one.py`,
+  `2 ** 3`), and no longer splits a payload at a `host:port` colon, inside an
+  email or hostname when a delta ends at its dot, or at a URL's query `?`.
+  A delta ending exactly at such a separator waits for one more delta.
+- Telephony: `classify_ivr_prompt` anchors "press"/"dial" at a word start and
+  recognises spelled keys ("Press one for sales."); `classify_greeting` and the
+  coherence checks handle typographic apostrophes and punctuated words;
+  `RetryStrategy.get_delay` caps integer backoff at `max_delay_s`;
+  `NumberHealthMonitor` evicts the least recently active number;
+  `DTMFAggregator` no longer cancels an aggregate it is delivering; Telnyx
+  premium AMD `fax_detected` maps to `"machine"`; foreign `+` numbers with 10
+  digits get no US timezone; and with `phonenumbers` installed a bare 10-digit
+  dial matches its E.164 DNC entry (stored 10-digit entries keep matching).
+- `TelnyxCallControlClient`, `OpenAISTTConfig` stream-response caps, and
+  `Session.play_dtmf_tones(fence_timeout_s=...)` reject non-finite, zero or
+  oversized values with `ValueError`.
+- Bearer auth accepts more than one space after `Bearer`; `require_env` treats
+  whitespace-only values as missing; env-var name validators reject a trailing
+  newline; `require_module("pkg.sub")` keeps the install hint when `pkg` is
+  missing; `EASYCAT_DEBUGGER_DISABLE=0`/`false` no longer disables the
+  debugger auto-launch.
+- Audio: the linear streaming downsampler no longer fades in from zero or drops
+  its last samples at `finish()`. TTS: default phone pauses cover `+`
+  international numbers with 5+ digit groups, and chained SSML
+  `PauseProcessor` / `PhoneticReplacementProcessor` keep earlier markup.
 
 ## 0.1.0 - Unreleased
 

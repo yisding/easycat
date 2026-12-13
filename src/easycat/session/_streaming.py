@@ -32,6 +32,7 @@ from easycat.integrations.agents._text_stream import AgentTextStream, AgentTextU
 from easycat.session.text import (
     _FIRST_PHRASE_TARGET_CHARS,
     _SENTENCE_CLOSING_CHARS,
+    _ends_with_held_address_separator,
     _ends_with_held_initial_period,
     _split_first_phrase,
     markdown_open_state,
@@ -96,9 +97,10 @@ _SENTENCE_END_RE = re.compile(
     f"[.!?]{_CLOSER_RUN}[{_SENTENCE_BLANKS}]+|[。！？．]{_CLOSER_RUN}[{_SENTENCE_BLANKS}]*"
 )
 # An ATX heading opener at a line start, mirroring ``strip_markdown``'s
-# ``_HEADING_RE`` (``^#{1,6}\s+``): one to six ``#`` then whitespace, which
-# includes a newline for an empty heading.  ``#123`` or seven ``#`` is text.
-_ATX_HEADING_START_RE = re.compile(r"#{1,6}\s")
+# ``_HEADING_RE``: optional blockquote markers (``> # Title``), then one to six
+# ``#`` then whitespace, which includes a newline for an empty heading.
+# ``#123`` or seven ``#`` is text.
+_ATX_HEADING_START_RE = re.compile(r"(?:>[ \t]*)*#{1,6}\s")
 # The ASCII non-letters a tail may start with (see ``_is_safe_tail_start``).
 _SAFE_ASCII_TAIL_STARTS = frozenset("\"'([")
 
@@ -329,6 +331,9 @@ class _SentenceStreamBuffer:
         # non-space, non-``(`` continuation disambiguates that case, so we
         # recheck eagerly rather than waiting for a markdown-closer character.
         self._awaiting_link_dest = False
+        # Whether the last markdown recheck's stripped window ended in a
+        # lookahead hold, so the next delta rechecks (see ``_add_markdown_delta``).
+        self._stripped_lookahead_hold = False
         self._payload_count = 0
         self._suppressed = False
 
@@ -398,17 +403,30 @@ class _SentenceStreamBuffer:
         return _PLAIN_RECHECK_RE.search(self._text) is not None
 
     async def _add_markdown_delta(self, delta: str) -> bool:
-        # A trailing "3." / "1," or lone-letter period ("tools e.") was held
-        # for lookahead, so the next delta must recheck even without a
-        # trigger character of its own.
-        held_number = self._has_trailing_numeric_separator(self._text)
-        had_lookahead_hold = held_number or _ends_with_held_initial_period(self._text)
+        # A trailing "3." / "1," / lone-letter period ("tools e.") or an
+        # address separator ("localhost:", "support@example.") was held for
+        # lookahead, so the next delta must recheck even without a trigger
+        # character of its own.
+        # The raw text may hide a hold behind markdown (``**localhost:**``
+        # strips to a held ``localhost:``), so the last recheck also records
+        # whether its stripped window ended in one.
+        had_lookahead_hold = (
+            self._stripped_lookahead_hold
+            or self._has_trailing_numeric_separator(self._text)
+            or _ends_with_held_initial_period(self._text)
+            or _ends_with_held_address_separator(self._text)
+        )
+        self._stripped_lookahead_hold = False
         # A backtick run at the end of the text may still grow, so
         # ``markdown_open_state`` holds an inline span that it closes open.
         # Any delta settles the run, so recheck even without a closer in it.
         # Likewise a tilde fence whose closing line ends the text is held open
         # until the line is known to be complete.
         had_trailing_backtick = self._text.rstrip(" \t").endswith(("`", "~~~"))
+        # A ``**`` / ``__`` run that ends the text counts as an opener until
+        # the next character shows whether it can pair (``2 **`` then `` 3``,
+        # ``test__`` then ``one.py``), so any delta settles it as well.
+        had_trailing_double = self._text.endswith(("**", "__"))
         self._text += delta
 
         # Markdown stripping is regex-heavy and sentence splitting scans the
@@ -424,7 +442,11 @@ class _SentenceStreamBuffer:
         # follows it.  Recheck eagerly in those cases so an ordinary-prose
         # continuation does not stall emission until the final flush.
         if self._markdown_window_open:
-            recheck = had_trailing_backtick or any(ch in delta for ch in _MARKDOWN_RECHECK_CHARS)
+            recheck = (
+                had_trailing_backtick
+                or had_trailing_double
+                or any(ch in delta for ch in _MARKDOWN_RECHECK_CHARS)
+            )
             if not recheck and self._awaiting_link_dest:
                 recheck = any(not ch.isspace() and ch != "(" for ch in delta)
             if not recheck:
@@ -457,7 +479,11 @@ class _SentenceStreamBuffer:
         if self._markdown_window_open:
             return False
 
-        ready, _remaining = self._split_pending(self._unspoken_window())
+        window = self._unspoken_window()
+        self._stripped_lookahead_hold = _ends_with_held_initial_period(
+            window
+        ) or _ends_with_held_address_separator(window)
+        ready, _remaining = self._split_pending(window)
         # Commit the split before queueing.  The first-payload handoff yields
         # after the payload is accepted, so cancellation in that window must
         # not leave the queued prefix outside ``_spoken`` for a later flush to
@@ -497,6 +523,7 @@ class _SentenceStreamBuffer:
 
     def _reset_text(self) -> None:
         self._text = ""
+        self._stripped_lookahead_hold = False
         self._carry = ""
         self._spoken = ""
         self._snapshot_raw_len = 0

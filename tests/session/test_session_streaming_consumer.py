@@ -544,6 +544,45 @@ async def test_first_payload_holds_trailing_decimal_period_for_lookahead():
     assert "The estimate is 3." not in streaming
 
 
+@pytest.mark.parametrize("strip_md", [False, True])
+async def test_first_payload_does_not_split_host_port(strip_md: bool):
+    """A host:port address in the opening clause ships in one payload."""
+    built = await _run_streaming_payloads(
+        ["The server runs on localhost:8080, so open that page."],
+        strip_md=strip_md,
+    )
+    assert [text for text, _is_final in built] == [
+        "The server runs on localhost:8080, ",
+        "so open that page.",
+    ]
+
+
+@pytest.mark.parametrize("strip_md", [False, True])
+async def test_first_payload_holds_host_colon_at_delta_end_for_lookahead(strip_md: bool):
+    """A delta ending at a host's port colon waits for the port to arrive."""
+    built = await _run_streaming_payloads(
+        ["The server runs on localhost:", "8080", ", so open that page."],
+        strip_md=strip_md,
+    )
+    assert [text for text, _is_final in built] == [
+        "The server runs on localhost:8080, ",
+        "so open that page.",
+    ]
+
+
+@pytest.mark.parametrize("strip_md", [False, True])
+async def test_first_payload_still_splits_at_prose_colon_at_delta_end(strip_md: bool):
+    """A colon after an ordinary word still ends the first clause at once."""
+    built = await _run_streaming_payloads(
+        ["Two options are available:", " the first and the second."],
+        strip_md=strip_md,
+    )
+    assert [text for text, _is_final in built] == [
+        "Two options are available:",
+        " the first and the second.",
+    ]
+
+
 async def test_first_payload_holds_trailing_numeric_comma_for_lookahead():
     """A thousands separator split across deltas ships as one payload."""
     built = await _run_streaming_payloads(
@@ -911,14 +950,15 @@ async def test_markdown_streaming_fallback_does_not_restrip_carried_text():
     The late ``**`` pairs with a ``**`` already spoken literally, so the
     stripped turn no longer starts with the spoken text.  The rebuilt
     remainder used to be stripped a second time, turning ``/_a_`` into
-    ``/a``.
+    ``/a``.  ``****`` counts as two runs, so ``markdown_open_state`` does not
+    foresee that its second half can still open bold.
     """
     built = await _run_streaming_payloads(
-        ["Rate it a ** b **c. More text [d](https://x/_a_) and", " d** end."], strip_md=True
+        ["Rate it ****c. More text [d](https://x/_a_) and", " d** end."], strip_md=True
     )
 
     assert [text for text, _ in built] == [
-        "Rate it a ** b **c. ",
+        "Rate it ****c. ",
         "More text d https://x/_a_ and d** end.",
     ]
 

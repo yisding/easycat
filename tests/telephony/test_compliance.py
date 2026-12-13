@@ -6,6 +6,7 @@ import asyncio
 import concurrent.futures
 import logging
 import os
+import sqlite3
 import stat
 import threading
 from pathlib import Path
@@ -81,6 +82,20 @@ class TestCallingHoursEnforcement:
         assert lookup_timezone("+442012345678") is None
         # And the call must be blocked rather than allowed via a guessed tz.
         assert not check_calling_hours("+442012345678")
+
+    @pytest.mark.parametrize(
+        "phone",
+        [
+            # Valid Egyptian fixed line (+20); first three digits collide with NJ "201".
+            "+20 15 178 128",
+            # Valid El Salvador toll-free number (+503); collides with Oregon "503".
+            "+503 801 5788",
+        ],
+    )
+    def test_non_nanp_ten_digit_e164_number_does_not_resolve_timezone(self, phone: str) -> None:
+        # A "+" prefix means the country code follows. Unless it is "+1", the
+        # number is not NANP and must fail closed (no US timezone guess).
+        assert lookup_timezone(phone) is None
 
     def test_malformed_short_number_returns_none(self) -> None:
         # Too few digits to be a NANP number — no area code guessing.
@@ -213,6 +228,82 @@ class TestDNCNormalization:
         store.add("5551234567")
         assert store.is_on_dnc("+15551234567")
         store.close()
+
+    @pytest.mark.parametrize("store_kind", ["memory", "sqlite"])
+    @pytest.mark.parametrize(
+        ("added", "queried"),
+        [
+            ("+14155550100", "4155550100"),
+            ("+14155550100", "(415) 555-0100"),
+            ("+14155550100", "14155550100"),
+            ("4155550100", "+14155550100"),
+        ],
+        ids=["e164-vs-national", "e164-vs-formatted", "e164-vs-11-digit", "national-vs-e164"],
+    )
+    def test_default_store_matches_nanp_across_formats_with_phonenumbers(
+        self, store_kind: str, added: str, queried: str
+    ) -> None:
+        # The digit-only fallback collapses every NANP spelling to one key, so a
+        # default-constructed store matches across formats without the
+        # ``telephony`` extra. Installing the extra (which pulls in
+        # phonenumberslite) must not weaken that: a caller who said "do not
+        # call me" from caller-id "+1…" must still be blocked when the agent
+        # later dials the bare national form.
+        pytest.importorskip("phonenumbers")
+        store: DNCList | SQLiteDNCList = (
+            DNCList() if store_kind == "memory" else SQLiteDNCList(":memory:")
+        )
+        try:
+            store.add(added)
+            assert store.is_on_dnc(queried)
+        finally:
+            if isinstance(store, SQLiteDNCList):
+                store.close()
+
+    def test_sqlite_matches_legacy_ten_digit_nanp_key(self, tmp_path: Path) -> None:
+        # Rows written by the digit-only fallback (or, before gh 1357, from bare
+        # national input with phonenumbers installed) are keyed by 10 digits.
+        # They must still block whatever the current keying.  ``remove`` only
+        # deletes the number's own key: the fallback also stored a foreign
+        # ``+20 15 178 128`` as ``2015178128``, so a legacy row is ambiguous
+        # and is not deleted on behalf of the US number sharing its digits.
+        db = tmp_path / "dnc.sqlite"
+        conn = sqlite3.connect(db)
+        conn.execute("CREATE TABLE dnc_numbers (number TEXT PRIMARY KEY)")
+        conn.execute("INSERT INTO dnc_numbers (number) VALUES ('4155550100')")
+        conn.commit()
+        conn.close()
+
+        store = SQLiteDNCList(db)
+        try:
+            assert store.is_on_dnc("+14155550100")
+            assert store.is_on_dnc("4155550100")
+            store.remove("+14155550100")
+            if store._normalize("+14155550100") != "4155550100":
+                # The legacy row is a different key now: it keeps blocking.
+                assert store.is_on_dnc("+14155550100")
+                assert len(store) == 1
+            else:
+                # Without phonenumbers the legacy row is the number's own key.
+                assert not store.is_on_dnc("+14155550100")
+                assert len(store) == 0
+
+            # A row stored under the current key is removed as before.
+            store.add("+14155550199")
+            store.remove("4155550199")
+            assert not store.is_on_dnc("+14155550199")
+        finally:
+            store.close()
+
+    def test_plus_prefixed_number_is_not_guessed_as_nanp(self) -> None:
+        # Only bare numbers are assumed NANP; an explicit non-1 country code
+        # must not collide with the US number sharing its digits.
+        pytest.importorskip("phonenumbers")
+        dnc = DNCList()
+        dnc.add("+2015178128")
+        assert dnc.is_on_dnc("+2015178128")
+        assert not dnc.is_on_dnc("+12015178128")
+        assert not dnc.is_on_dnc("2015178128")
 
     def test_international_e164_normalization(self) -> None:
         pytest.importorskip("phonenumbers")

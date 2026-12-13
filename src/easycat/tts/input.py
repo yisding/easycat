@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Literal
@@ -147,6 +147,106 @@ def _drop_ssml_comments(text: str) -> str:
         return text
     parts.append(text[pos:])
     return "".join(parts)
+
+
+# Elements whose text content is a pronunciation contract of its own (and may
+# hold only text), so text transforms leave it untouched.
+_SSML_VERBATIM_TEXT_TAGS = frozenset({"say-as", "sub", "phoneme"})
+# Elements that separate the words around them (a pause, a block, inserted
+# audio); other tags are inline and do not.
+_SSML_WORD_BREAK_TAGS = frozenset({"break", "p", "s", "speak", "audio"})
+
+
+def _next_ssml_markup(text: str, pos: int) -> tuple[int, int, re.Match[str] | None] | None:
+    """Return the next comment or tag span at or after *pos*.
+
+    A terminated ``<!-- ... -->`` comment is one span (it may hold a bare
+    ``>``), mirroring :func:`strip_ssml_tags`; the match is ``None`` for it.
+    """
+    tag = _SSML_TAG_RE.search(text, pos)
+    comment_start = text.find("<!--", pos)
+    if comment_start != -1 and (tag is None or comment_start <= tag.start()):
+        comment_end = text.find("-->", comment_start + 4)
+        if comment_end != -1:
+            return comment_start, comment_end + 3, None
+    if tag is None:
+        return None
+    return tag.start(), tag.end(), tag
+
+
+def _ssml_tag_effect(tag: re.Match[str] | None) -> tuple[bool, int]:
+    """Return whether a markup span breaks words and how it changes verbatim depth."""
+    if tag is None:
+        return False, 0
+    name = (tag.group("name") or tag.group("loose_name") or "").lower()
+    word_break = name in _SSML_WORD_BREAK_TAGS
+    if name not in _SSML_VERBATIM_TEXT_TAGS:
+        return word_break, 0
+    source = tag.group(0)
+    if source.startswith("</"):
+        return word_break, -1
+    if source[:-1].rstrip().endswith("/"):
+        return word_break, 0
+    return word_break, 1
+
+
+def _split_ssml_pieces(text: str) -> list[tuple[str, str | None, bool]]:
+    """Split SSML into ``(raw, visible, transformable)`` text and markup pieces.
+
+    Markup has no visible text, except a word-breaking tag, which reads as a
+    space. Text inside ``say-as``, ``sub`` and ``phoneme`` is not
+    transformable.
+    """
+    import html
+
+    pieces: list[tuple[str, str | None, bool]] = []
+    verbatim_depth = 0
+    pos = 0
+    while True:
+        markup = _next_ssml_markup(text, pos)
+        start = len(text) if markup is None else markup[0]
+        if start > pos:
+            run = text[pos:start]
+            pieces.append((run, html.unescape(run), not verbatim_depth))
+        if markup is None:
+            return pieces
+        _start, end, tag = markup
+        word_break, depth_change = _ssml_tag_effect(tag)
+        pieces.append((text[start:end], " " if word_break else None, False))
+        verbatim_depth = max(0, verbatim_depth + depth_change)
+        pos = end
+
+
+def _map_ssml_text(text: str, transform: Callable[[str, str, str], str | None]) -> str | None:
+    """Rewrite the text runs of SSML *text*, keeping all markup verbatim.
+
+    *transform* receives each run between tags, entity-unescaped, plus the
+    visible text before and after it in the whole document (``""`` at either
+    end, a space across a ``<break>`` or block tag), and returns replacement
+    SSML markup (escaped by the caller) or ``None`` to keep the run unchanged.
+    Inline tags are transparent for that context, so a whole-word check sees
+    ``Mc`` before ``<emphasis>Donald``, and a lookbehind sees ``Call`` before
+    ``<emphasis>555-0100``. Runs inside ``say-as``, ``sub``, and ``phoneme``
+    elements are never transformed. Returns ``None`` when no run changed.
+    """
+    pieces = _split_ssml_pieces(text)
+    visible_text = "".join(visible or "" for _raw, visible, _transformable in pieces)
+
+    rendered: list[str] = []
+    changed = False
+    offset = 0
+    for raw, visible, transformable in pieces:
+        replacement = None
+        end = offset + len(visible or "")
+        if visible is not None and transformable:
+            replacement = transform(visible, visible_text[:offset], visible_text[end:])
+        if replacement is None:
+            rendered.append(raw)
+        else:
+            rendered.append(replacement)
+            changed = True
+        offset = end
+    return "".join(rendered) if changed else None
 
 
 def strip_ssml_tags(text: str) -> str:

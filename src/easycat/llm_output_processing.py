@@ -5,11 +5,12 @@ from __future__ import annotations
 import html
 import logging
 import re
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
 from easycat.strip_markdown import strip_markdown
-from easycat.tts.input import TTSInput, strip_ssml_tags
+from easycat.tts.input import TTSInput, _map_ssml_text
 
 logger = logging.getLogger(__name__)
 
@@ -65,9 +66,10 @@ _DEFAULT_PHONE_PATTERN = (
     r"|(?:\+\d{1,3}[ .-]?|1[ .-])?(?:\d{3}[ .-]\d{3}[ .-]\d{4}|\d{10})"
     # 7-digit local number, only after a phone cue: "Call 555-0100".
     rf"|(?:{_LOCAL_PHONE_CUE_LOOKBEHIND})\d{{3}}-\d{{4}}"
-    # International numbers with a leading "+": "+44 20 7946 0958". The
-    # lookahead caps the total at the E.164 maximum of 15 digits.
-    r"|\+(?=(?:\d[ .-]?){7,15}(?![ .-]?\d))\d{1,3}(?:[ .-]\d{1,4}){2,5}"
+    # International numbers with a leading "+": "+44 20 7946 0958",
+    # "+44 7911 123456", "+91 98765 43210". The lookahead caps the total at
+    # the E.164 maximum of 15 digits, so groups need no width cap of their own.
+    r"|\+(?=(?:\d[ .-]?){7,15}(?![ .-]?\d))\d{1,3}(?:[ .-]\d{1,12}){2,5}"
     r"|\+\d{7,15}"
     r")"
     # A number may touch an attached extension ("2671x22", "2671ext22"); any
@@ -81,7 +83,7 @@ class _SSMLBreak:
     pause_ms: int
 
 
-def _to_ssml_payload(parts: list[str | _SSMLBreak]) -> TTSInput:
+def _render_ssml_parts(parts: list[str | _SSMLBreak]) -> str:
     rendered: list[str] = []
     for part in parts:
         if isinstance(part, _SSMLBreak):
@@ -89,7 +91,69 @@ def _to_ssml_payload(parts: list[str | _SSMLBreak]) -> TTSInput:
             rendered.append(f'<break time="{pause_ms}ms"/>')
         else:
             rendered.append(html.escape(part))
-    return TTSInput(text=f"<speak>{''.join(rendered)}</speak>", format="ssml")
+    return "".join(rendered)
+
+
+def _to_ssml_payload(parts: list[str | _SSMLBreak]) -> TTSInput:
+    return TTSInput(text=f"<speak>{_render_ssml_parts(parts)}</speak>", format="ssml")
+
+
+def _map_ssml_payload(
+    payload: TTSInput, transform: Callable[[str, str, str], str | None]
+) -> TTSInput:
+    """Transform only the text of an SSML payload, keeping its markup.
+
+    Processors run as a serial chain, so earlier ``<break>`` tags and
+    wrappers such as ``<prosody>`` must survive a later processor's match.
+    """
+    rendered = _map_ssml_text(payload.text, transform)
+    if rendered is None:
+        return payload
+    return TTSInput(text=rendered, format="ssml")
+
+
+def _matches_within(
+    pattern: re.Pattern[str], run: str, before: str, after: str
+) -> Iterator[tuple[int, int, re.Match[str]]]:
+    """Yield *pattern* matches inside *run*, judging lookarounds with its neighbours.
+
+    *before* and *after* are the visible characters around an SSML text run,
+    so a whole-word term is not matched where a tag splits a longer word
+    (``Mc<emphasis>Donald</emphasis>``). A match must lie inside *run*; each
+    is yielded with its start and end offsets within *run*.
+    """
+    text = f"{before}{run}{after}"
+    offset = len(before)
+    end = offset + len(run)
+    pos = offset
+    while (match := pattern.search(text, pos)) is not None and match.start() < end:
+        if match.end() > end or match.end() == match.start():
+            pos = match.start() + 1
+            continue
+        yield match.start() - offset, match.end() - offset, match
+        pos = match.end()
+
+
+def _sub_within(
+    pattern: re.Pattern[str],
+    replacement: Callable[[re.Match[str]], str],
+    run: str,
+    before: str,
+    after: str,
+) -> str:
+    """Substitute *pattern* in *run*, judging lookarounds with its neighbours."""
+    parts: list[str] = []
+    cursor = 0
+    for start, stop, match in _matches_within(pattern, run, before, after):
+        parts.append(run[cursor:start])
+        parts.append(replacement(match))
+        cursor = stop
+    parts.append(run[cursor:])
+    return "".join(parts)
+
+
+def _escaped_if_changed(source: str, transformed: str) -> str | None:
+    return None if transformed == source else html.escape(transformed)
 
 
 class LLMOutputProcessor(Protocol):
@@ -163,31 +227,48 @@ class PauseProcessor:
         )
 
     def process(self, payload: TTSInput, *, is_final: bool, is_streaming: bool) -> TTSInput:
-        source = payload.text if payload.format == "plain" else strip_ssml_tags(payload.text)
+        if payload.format == "ssml":
+            # Match only text between tags so earlier breaks and wrappers stay;
+            # the visible text around each run still bounds a match, so digits
+            # split by an inline tag are not paced as a shorter number.
+            if self.style == "ssml":
+                return _map_ssml_payload(payload, self._render_ssml_run)
+            return _map_ssml_payload(payload, self._render_plain_run)
         if self.style == "ssml":
-            return self._process_ssml(payload, source)
-        return self._process_plain(payload, source)
+            parts = self._ssml_parts(payload.text, "", "")
+            return payload if parts is None else _to_ssml_payload(parts)
+        return self._process_plain(payload, payload.text)
 
     def _matched_units(self, match_text: str) -> list[str] | None:
         units = [match.group(0) for match in self._unit_re.finditer(match_text)]
         return units if len(units) >= self.minimum_units else None
 
-    def _process_ssml(self, payload: TTSInput, source: str) -> TTSInput:
+    def _ssml_parts(self, source: str, before: str, after: str) -> list[str | _SSMLBreak] | None:
         parts: list[str | _SSMLBreak] = []
         cursor = 0
 
-        for match in self._pattern_re.finditer(source):
+        for start, stop, match in _matches_within(self._pattern_re, source, before, after):
             units = self._matched_units(match.group(0))
             if units is None:
                 continue
-            parts.append(source[cursor : match.start()])
+            parts.append(source[cursor:start])
             self._append_ssml_units(parts, units)
-            cursor = match.end()
+            cursor = stop
 
         if not parts:
-            return payload
+            return None
         parts.append(source[cursor:])
-        return _to_ssml_payload(parts)
+        return parts
+
+    def _render_ssml_run(self, source: str, before: str, after: str) -> str | None:
+        parts = self._ssml_parts(source, before, after)
+        return None if parts is None else _render_ssml_parts(parts)
+
+    def _render_plain_run(self, source: str, before: str, after: str) -> str | None:
+        transformed = _sub_within(
+            self._pattern_re, self._replace_plain_match, source, before, after
+        )
+        return _escaped_if_changed(source, transformed)
 
     def _append_ssml_units(self, parts: list[str | _SSMLBreak], units: list[str]) -> None:
         for index, unit in enumerate(units):
@@ -234,7 +315,6 @@ class PhoneticReplacementProcessor:
     def process(self, payload: TTSInput, *, is_final: bool, is_streaming: bool) -> TTSInput:
         if not self.replacements:
             return payload
-        source = payload.text if payload.format == "plain" else strip_ssml_tags(payload.text)
 
         # Longest terms first so "New York" wins over "York" at the same
         # position; ``sorted`` is stable, so equal-length terms (including
@@ -268,9 +348,15 @@ class PhoneticReplacementProcessor:
             assert match.lastindex is not None
             return spoken_terms[match.lastindex - 1]
 
-        transformed = pattern.sub(_literal_replacement, source)
-
-        if transformed == source:
+        if payload.format == "ssml":
+            return _map_ssml_payload(
+                payload,
+                lambda run, before, after: _escaped_if_changed(
+                    run, _sub_within(pattern, _literal_replacement, run, before, after)
+                ),
+            )
+        transformed = pattern.sub(_literal_replacement, payload.text)
+        if transformed == payload.text:
             return payload
         return TTSInput(text=transformed, format="plain")
 

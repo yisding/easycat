@@ -46,6 +46,29 @@ def _coded_extra_error(exc: ImportError, extra: str | None) -> ImportError:
     return exc
 
 
+def _module_is_missing(module_name: str) -> bool:
+    """Return whether ``module_name`` (or a parent package of it) is not installed.
+
+    ``importlib.util.find_spec("pkg.sub")`` imports ``pkg`` first, so a missing
+    parent raises ``ModuleNotFoundError`` instead of returning ``None``. That
+    counts as missing only when the module it names is ``module_name`` itself
+    or one of its parents; any other import failure (a broken transitive
+    dependency of an installed parent) is left to :func:`require_module`'s
+    import step, which reports it as a dependency that failed to load.
+    """
+    if module_name in sys.modules:
+        return False
+    try:
+        return importlib.util.find_spec(module_name) is None
+    except ModuleNotFoundError as exc:
+        missing = exc.name
+        return missing is not None and (
+            module_name == missing or module_name.startswith(f"{missing}.")
+        )
+    except (ImportError, ValueError):
+        return False
+
+
 def require_module(
     module_name: str,
     *,
@@ -53,7 +76,7 @@ def require_module(
     purpose: str | None = None,
 ) -> ModuleType:
     """Import and return a module or raise a clear missing-extra error."""
-    if module_name not in sys.modules and importlib.util.find_spec(module_name) is None:
+    if _module_is_missing(module_name):
         hint = _extra_install_hint(extra)
         label = purpose or module_name
         raise _coded_extra_error(
@@ -62,7 +85,7 @@ def require_module(
     try:
         return importlib.import_module(module_name)
     except ImportError as exc:
-        # The package itself is present (find_spec succeeded above) but importing it
+        # The package itself is present (find_spec found it above) but importing it
         # failed because one of its own dependencies is missing or broken. This is
         # common for optional extras that pull native/transitive deps.
         hint = _extra_install_hint(extra)

@@ -344,6 +344,20 @@ class TestStripMarkdown:
             == "Use print open paren close paren and dunder init."
         )
 
+    @pytest.mark.parametrize(
+        "text",
+        ["Use `a !== b` here.", "The `!==` operator.", "```js\nx !== y\n```"],
+    )
+    def test_strict_inequality_code_tts_normalization_keeps_negation(self, text: str) -> None:
+        # ``!=`` reads "not equals" and ``===`` reads "triple equals"; ``!==``
+        # must not degrade to an unspeakable ``!`` followed by "equals equals",
+        # which a TTS engine voices as plain equality.
+        spoken = strip_markdown(text, normalize_code_spans=True)
+        equality = strip_markdown(text.replace("!==", "=="), normalize_code_spans=True)
+
+        assert "!" not in spoken
+        assert spoken != equality
+
     @pytest.mark.parametrize("whitespace", ["  ", "\t", "\v", "\N{NO-BREAK SPACE}"])
     def test_plain_inline_code_still_collapses_whitespace(self, whitespace: str) -> None:
         text = f"say `hello{whitespace}world` now"
@@ -639,6 +653,43 @@ class TestStripMarkdown:
         assert "https://example.com/help" in result
 
 
+# ── GFM task-list items ────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("- [x] Pay rent\n- [ ] Book flight", "Pay rent\nBook flight"),
+        ("* [X] Done", "Done"),
+        ("+ [ ] Open", "Open"),
+        ("1. [ ] Call the bank", "Call the bank"),
+        ("Steps:\n  - [x] Nested item", "Steps:\n  Nested item"),
+    ],
+)
+def test_strip_markdown_removes_task_list_checkboxes(text: str, expected: str) -> None:
+    """A GFM task-list checkbox is list decoration, like the bullet before it.
+
+    Leaving it in hands TTS ``[x]`` / ``[ ]`` to read aloud ("bracket x
+    bracket"), which is the artefact ``strip_markdown`` exists to remove.
+    """
+    assert strip_markdown(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("- [Docs](https://example.com) here", "Docs https://example.com here"),
+        ("- [1] is the first source", "[1] is the first source"),
+        ("Reply [x] to confirm", "Reply [x] to confirm"),
+    ],
+)
+def test_strip_markdown_keeps_brackets_that_are_not_task_checkboxes(
+    text: str, expected: str
+) -> None:
+    """Only ``[ ]``/``[x]``/``[X]`` right after a list marker is a checkbox."""
+    assert strip_markdown(text) == expected
+
+
 # ── Backslash-escaped emphasis markers ─────────────────────────────
 
 
@@ -719,6 +770,24 @@ def test_strip_markdown_keeps_paragraph_break_inside_multi_paragraph_blockquote(
     marker and run the two quoted paragraphs together.
     """
     assert strip_markdown("> Quote one.\n>\n> Quote two.") == "Quote one.\n\nQuote two."
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("> # Title", "Title"),
+        ("> ## Note\n> Body text.", "Note\nBody text."),
+        ("Intro.\n\n> ### Heads up ###\n> Details.", "Intro.\n\nHeads up\nDetails."),
+    ],
+)
+def test_strip_markdown_strips_heading_inside_blockquote(text: str, expected: str) -> None:
+    """A quoted heading (``> # Title``) must lose its ``#`` marker like a bare one.
+
+    Stripping the ``>`` marker exposes the heading at the start of the line, the
+    same way it exposes a quoted horizontal rule (``> ---``), which already gets a
+    second pass.
+    """
+    assert strip_markdown(text) == expected
 
 
 # ── ATX heading closing sequences ──────────────────────────────────
@@ -1253,3 +1322,74 @@ def test_strip_markdown_tilde_runs_that_are_not_fences(text: str) -> None:
     assert strip_markdown(text) == text.replace("~~struck~~", "struck").replace(
         "~~again~~", "again"
     )
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("## 1. Getting started", "1. Getting started"),
+        ("# 2. Install\n\nRun it.", "2. Install\n\nRun it."),
+        ("### 10. Wrap up", "10. Wrap up"),
+        ("## **1. Bold**", "1. Bold"),
+        # A real list item under a numbered heading still loses its marker.
+        ("## 1. Setup\n1. do x", "1. Setup\ndo x"),
+    ],
+    ids=["h2-numbered", "h1-numbered-with-body", "h3-two-digit", "h2-bold", "heading-then-list"],
+)
+def test_strip_markdown_keeps_section_number_of_numbered_heading(text: str, expected: str) -> None:
+    """``## 1. Getting started`` is a heading whose text is ``1. Getting started``.
+
+    An ATX heading's content is inline text (CommonMark 4.2), never a list
+    item, so the section number is part of what TTS should speak.  Stripping
+    the ``#`` opener leaves the number at the start of the line, where the
+    ordered-list pass then deletes it.
+    """
+    assert strip_markdown(text) == expected
+    assert strip_markdown(text, trim=False, normalize_code_spans=True) == expected
+
+
+# ── Setext headings ────────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Summary\n-------\nAll good.",
+        "Summary\n---\nAll good.",
+    ],
+)
+def test_strip_markdown_removes_setext_level_two_underline(text: str) -> None:
+    """A ``---`` setext underline is removed (it doubles as a thematic break)."""
+    assert has_markdown(text)
+    stripped = strip_markdown(text)
+    assert "-" not in stripped
+    assert stripped.startswith("Summary")
+    assert stripped.endswith("All good.")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Summary\n=======\nAll good.",
+        "Summary\n===\nAll good.",
+        "Intro.\n\nSummary\n=======\n\nAll good.",
+        "Summary\n   ===   \nAll good.",
+    ],
+)
+def test_strip_markdown_removes_setext_level_one_underline(text: str) -> None:
+    """``Title`` over a ``=`` run is a CommonMark level-1 heading.
+
+    Only the heading text should reach TTS; the underline is decoration,
+    just like the ``---`` underline of a level-2 setext heading.
+    """
+    assert has_markdown(text)
+    stripped = strip_markdown(text)
+    assert "=" not in stripped
+    assert "Summary" in stripped
+    assert stripped.endswith("All good.")
+
+
+@pytest.mark.parametrize("text", ["a == b\nc", "x = 1\ny = 2", "Total = 5"])
+def test_strip_markdown_keeps_equals_signs_in_prose(text: str) -> None:
+    """``=`` inside prose lines is content, not a setext underline."""
+    assert strip_markdown(text) == text

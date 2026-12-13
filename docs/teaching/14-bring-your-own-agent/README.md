@@ -781,7 +781,9 @@ processors live in `src/easycat/llm_output_processing.py`:
 | `LLMOutputProcessor` | Protocol — roll your own |
 
 Processors run serially, fail-open: an exception in one is logged
-and the next one still runs. The Session applies the full chain to
+and the next one still runs. On an SSML payload, the bundled processors
+rewrite only the text between tags, so an earlier processor's `<break>`
+tags and wrappers such as `<prosody>` survive later matches. The Session applies the full chain to
 the **TTS payload** only — `MarkdownStripProcessor` included — so
 markdown stripping, phonetic replacements, and pauses shape what the
 user *hears* but the LLM still sees the original text next turn. The

@@ -72,8 +72,8 @@ def maybe_launch_debugger_ui(session: Session, *, config_opt_in: bool = False) -
       its own is *not* an opt-in.
     - The process is interactive: ``sys.stderr.isatty()`` is true and ``CI``
       is unset/falsy.
-    - The test/disable guards are clear: ``PYTEST_CURRENT_TEST`` and
-      ``EASYCAT_DEBUGGER_DISABLE`` are both unset.
+    - The test/disable guards are clear: ``PYTEST_CURRENT_TEST`` is unset and
+      ``EASYCAT_DEBUGGER_DISABLE`` is unset or falsy (``is_truthy``).
 
     The debugger is an optional extra (``easycat[debugger]`` → aiohttp);
     install it with ``uv add 'easycat[debugger]'`` or, from the EasyCat
@@ -82,7 +82,7 @@ def maybe_launch_debugger_ui(session: Session, *, config_opt_in: bool = False) -
     overrides come from ``EASYCAT_DEBUGGER_PORT`` because the debugger UI is
     a local-dev convenience, not a production surface.
     """
-    if os.getenv("PYTEST_CURRENT_TEST") or os.getenv("EASYCAT_DEBUGGER_DISABLE"):
+    if os.getenv("PYTEST_CURRENT_TEST") or is_truthy(os.getenv("EASYCAT_DEBUGGER_DISABLE")):
         return
     if not _autolaunch_opted_in(config_opt_in):
         return
