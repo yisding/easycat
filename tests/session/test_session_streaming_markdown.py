@@ -685,19 +685,15 @@ async def test_streaming_strip_markdown_escaped_tick_run_closes_without_fence():
 
 # A ``__`` inside a word and a spaced ``**`` operator are literal text: neither
 # can open emphasis, and ``strip_markdown`` keeps both verbatim. The streaming
-# openness check counts every ``**`` / ``__`` occurrence instead, so one such
-# token holds the markdown window open for the rest of the turn and no later
-# sentence is sent to TTS until the final flush.
+# openness check must apply the same flanking rules: counting every ``**`` /
+# ``__`` occurrence held the markdown window open for the rest of the turn, so
+# no later sentence reached TTS until the final flush (gh 1370).
 _LITERAL_DELIMITER_SENTENCES = [
     pytest.param("The file test__one.py is ready. ", id="intraword-double-underscore"),
     pytest.param("Two cubed is 2 ** 3. ", id="spaced-power-operator"),
 ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="markdown_open_state counts literal **/__ as unclosed bold (gh 1370)",
-)
 @pytest.mark.parametrize("sentence", _LITERAL_DELIMITER_SENTENCES)
 def test_literal_double_delimiters_do_not_hold_markdown_window_open(sentence: str) -> None:
     # The same tokens strip_markdown leaves untouched ...
@@ -706,10 +702,6 @@ def test_literal_double_delimiters_do_not_hold_markdown_window_open(sentence: st
     assert not has_unclosed_markdown_delimiters(sentence)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="markdown_open_state counts literal **/__ as unclosed bold (gh 1370)",
-)
 @pytest.mark.parametrize("sentence", _LITERAL_DELIMITER_SENTENCES)
 async def test_literal_double_delimiters_do_not_stall_streaming_tts(sentence: str) -> None:
     from easycat.integrations.agents.base import AgentBridgeEvent
@@ -746,6 +738,22 @@ async def test_literal_double_delimiters_do_not_stall_streaming_tts(sentence: st
 
 
 def test_plain_sentence_control_does_not_hold_markdown_window_open() -> None:
-    # Control for the xfail cases above: the same sentence without the
+    # Control for the cases above: the same sentence without the
     # literal double delimiter is already treated as closed.
     assert not has_unclosed_markdown_delimiters("The file test_one.py is ready. ")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("Rate it __ c. ", id="spaced-double-underscore-italic-can-use-it"),
+        pytest.param("The power is 2**3. ", id="unspaced-power-can-open"),
+        pytest.param("Wait for it **", id="trailing-run-next-char-unknown"),
+        pytest.param("Wait for test__", id="trailing-underscore-run-next-char-unknown"),
+        pytest.param("Approx ~~5 here. ", id="strikethrough-has-no-flanking-rules"),
+    ],
+)
+def test_pairable_double_delimiters_still_hold_markdown_window_open(text: str) -> None:
+    # Only runs that can never pair are ignored; these can still pair with a
+    # later delta under strip_markdown's rules, so the window stays open.
+    assert has_unclosed_markdown_delimiters(text)

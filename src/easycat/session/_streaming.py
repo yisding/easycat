@@ -32,6 +32,7 @@ from easycat.integrations.agents._text_stream import AgentTextStream, AgentTextU
 from easycat.session.text import (
     _FIRST_PHRASE_TARGET_CHARS,
     _SENTENCE_CLOSING_CHARS,
+    _ends_with_held_address_separator,
     _ends_with_held_initial_period,
     _split_first_phrase,
     markdown_open_state,
@@ -399,11 +400,15 @@ class _SentenceStreamBuffer:
         return _PLAIN_RECHECK_RE.search(self._text) is not None
 
     async def _add_markdown_delta(self, delta: str) -> bool:
-        # A trailing "3." / "1," or lone-letter period ("tools e.") was held
-        # for lookahead, so the next delta must recheck even without a
-        # trigger character of its own.
-        held_number = self._has_trailing_numeric_separator(self._text)
-        had_lookahead_hold = held_number or _ends_with_held_initial_period(self._text)
+        # A trailing "3." / "1," / lone-letter period ("tools e.") or an
+        # address separator ("localhost:", "support@example.") was held for
+        # lookahead, so the next delta must recheck even without a trigger
+        # character of its own.
+        had_lookahead_hold = (
+            self._has_trailing_numeric_separator(self._text)
+            or _ends_with_held_initial_period(self._text)
+            or _ends_with_held_address_separator(self._text)
+        )
         # A backtick run at the end of the text may still grow, so
         # ``markdown_open_state`` holds an inline span that it closes open.
         # Any delta settles the run, so recheck even without a closer in it.

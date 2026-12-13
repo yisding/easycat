@@ -242,11 +242,6 @@ def test_split_first_clause_does_not_split_email_address() -> None:
     assert remaining == "thanks"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="split_first_clause treats the port colon of a host:port token as a clause "
-    "boundary, so the first TTS payload ends mid-address ('... localhost:' / '8080 ...')",
-)
 @pytest.mark.parametrize(
     ("text", "ready", "remaining"),
     [
@@ -274,6 +269,38 @@ def test_split_first_clause_does_not_split_host_port(
     # not a clause boundary.  The dots of the hostname and a digit:digit time
     # colon are already protected; the letter-preceded port colon is not.
     assert split_first_clause(text) == (ready, remaining)
+
+
+@pytest.mark.parametrize(
+    ("text", "ready", "remaining"),
+    [
+        (
+            "Pull the image nginx:latest, then run it.",
+            "Pull the image nginx:latest, ",
+            "then run it.",
+        ),
+        ("The type is std::vector here, ok.", "The type is std::vector here, ", "ok."),
+        ("The pattern foo,bar is used, yes.", "The pattern foo,bar is used, ", "yes."),
+        ("The answer is simple: yes, of course.", "The answer is simple: ", "yes, of course."),
+        ("Two options are available:", "Two options are available:", ""),
+    ],
+)
+def test_split_first_clause_ignores_in_token_clause_punctuation(
+    text: str, ready: str, remaining: str
+) -> None:
+    # ",", ";" and ":" end a clause only before whitespace, a closer or the
+    # end of the buffer; directly before another ASCII character they are
+    # part of a token.
+    assert split_first_clause(text) == (ready, remaining)
+
+
+def test_split_first_clause_holds_trailing_host_colon_for_lookahead() -> None:
+    # A delta can stop at the port colon; the port is still to come.
+    assert split_first_clause("The server runs on localhost:") == (
+        "",
+        "The server runs on localhost:",
+    )
+    assert split_first_clause("Please open example.com:") == ("", "Please open example.com:")
 
 
 @pytest.mark.parametrize(
@@ -632,13 +659,6 @@ async def test_streaming_plan_b_sentence_ships_once_next_delta_arrives(strip_md:
     assert _drain(tts_queue) == []
 
 
-_URL_QUERY_SPLIT_XFAIL = pytest.mark.xfail(
-    strict=True,
-    reason="split_at_sentence_boundaries has no URL guard: the segmenter ends a sentence at "
-    "the '?' that starts a URL query string, so the URL is cut into two TTS payloads",
-)
-
-
 def test_split_at_sentence_boundaries_still_splits_after_url_ending_question() -> None:
     """Control: a ``?`` that follows a URL and precedes a space is a real sentence end."""
     ready, remaining = split_at_sentence_boundaries(
@@ -648,7 +668,6 @@ def test_split_at_sentence_boundaries_still_splits_after_url_ending_question() -
     assert remaining == "Yes it is"
 
 
-@_URL_QUERY_SPLIT_XFAIL
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -677,7 +696,6 @@ def test_split_at_sentence_boundaries_does_not_split_url_query_string(
     assert split_at_sentence_boundaries(text) == expected
 
 
-@_URL_QUERY_SPLIT_XFAIL
 @pytest.mark.parametrize("strip_md", [False, True])
 async def test_streaming_does_not_split_url_query_string_across_payloads(
     strip_md: bool,
@@ -700,6 +718,41 @@ async def test_streaming_does_not_split_url_query_string_across_payloads(
         "Open https://example.com/search?q=cats in your browser. ",
         "Then log in.",
     ]
+
+
+@pytest.mark.parametrize("strip_md", [False, True])
+@pytest.mark.parametrize(
+    "url_deltas",
+    [
+        pytest.param(["https://example.com/search", "?", "q=cats "], id="delta-ends-at-question"),
+        pytest.param(["example.com/watch", "?", "v=abc123 "], id="scheme-less"),
+        pytest.param(["https://example.com/wow", "!", "page "], id="bang"),
+    ],
+)
+async def test_streaming_holds_url_separator_at_delta_end(
+    strip_md: bool, url_deltas: list[str]
+) -> None:
+    """A delta ending at a URL's ``?`` / ``!`` waits for the rest of the URL."""
+    buffer, tts_queue = _stream_buffer(strip_md)
+    deltas = ["I found the page for you. ", "Open ", *url_deltas, "in your browser. ", "Done."]
+    for delta in deltas:
+        await buffer.add_delta(delta)
+    await buffer.flush()
+
+    url = "".join(url_deltas)
+    assert _drain(tts_queue) == [
+        "I found the page for you. ",
+        f"Open {url}in your browser. ",
+        "Done.",
+    ]
+
+
+def test_split_first_clause_does_not_split_scheme_less_url_query_string() -> None:
+    text = "The video is at example.com/watch?v=abc123 for you, enjoy"
+    assert split_first_clause(text) == (
+        "The video is at example.com/watch?v=abc123 for you, ",
+        "enjoy",
+    )
 
 
 def test_split_first_phrase_bounds_punctuation_free_opener() -> None:
@@ -1054,14 +1107,6 @@ def test_audio_bytes_likely_heard_hybrid_tail_cap_zero_keeps_ack_cap():
     assert heard == 20
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Bug: a streamed delta ending at the '.' inside an email address or "
-        "hostname is shipped as a finished sentence, splitting the address "
-        "across two TTS payloads."
-    ),
-)
 @pytest.mark.parametrize("strip_md", [False, True])
 @pytest.mark.parametrize(
     ("deltas", "address"),
@@ -1088,3 +1133,38 @@ async def test_stream_holds_address_dot_at_delta_end_for_lookahead(
     payloads = _drain(tts_queue)
     assert "".join(payloads) == "".join(deltas)
     assert any(address in payload for payload in payloads), payloads
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Email support@example.", ("", "Email support@example.")),
+        ("Visit www.example.", ("", "Visit www.example.")),
+        ("Read the docs at docs.python.", ("", "Read the docs at docs.python.")),
+        ("It is done. Email support@example.", ("It is done. ", "Email support@example.")),
+    ],
+)
+def test_split_at_sentence_boundaries_holds_trailing_address_dot(
+    text: str, expected: tuple[str, str]
+) -> None:
+    # The dot ends the buffer inside an address, so the address may continue.
+    assert split_at_sentence_boundaries(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I like tools, for example.",
+        "Say hello to @example.",
+        "Email support@example. ",
+    ],
+)
+def test_split_at_sentence_boundaries_does_not_hold_ordinary_sentence_end(text: str) -> None:
+    # A lone word or a handle is not an address, and whitespace after the dot
+    # settles it.
+    assert split_at_sentence_boundaries(text) == (text, "")
+
+
+def test_split_first_clause_holds_trailing_address_dot() -> None:
+    text = "Please write to support@example."
+    assert split_first_clause(text) == ("", text)
