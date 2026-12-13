@@ -928,14 +928,15 @@ async def test_markdown_streaming_fallback_does_not_restrip_carried_text():
     The late ``**`` pairs with a ``**`` already spoken literally, so the
     stripped turn no longer starts with the spoken text.  The rebuilt
     remainder used to be stripped a second time, turning ``/_a_`` into
-    ``/a``.
+    ``/a``.  ``****`` counts as two runs, so ``markdown_open_state`` does not
+    foresee that its second half can still open bold.
     """
     built = await _run_streaming_payloads(
-        ["Rate it a ** b **c. More text [d](https://x/_a_) and", " d** end."], strip_md=True
+        ["Rate it ****c. More text [d](https://x/_a_) and", " d** end."], strip_md=True
     )
 
     assert [text for text, _ in built] == [
-        "Rate it a ** b **c. ",
+        "Rate it ****c. ",
         "More text d https://x/_a_ and d** end.",
     ]
 

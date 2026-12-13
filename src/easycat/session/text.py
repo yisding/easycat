@@ -477,6 +477,45 @@ def _has_unclosed_single_emphasis(text: str, delimiter: str) -> bool:
     return open_count > 0
 
 
+def _is_inert_double_delimiter(text: str, index: int, delimiter: str) -> bool:
+    """Whether the ``**`` / ``__`` at *index* can never take part in emphasis.
+
+    Only an exact two-character run qualifies, and only when the flanking
+    rules ``strip_markdown`` applies to both the bold and the italic
+    patterns rule it out for good, whatever text arrives later:
+
+    - ``**`` with whitespace on both sides (the spaced operator in
+      ``2 ** 3``): bold needs a non-space after an opener and before a
+      closer, and italic ``*`` never uses a ``*`` next to another.
+    - ``__`` with a word character on both sides (``test__one.py``): bold
+      and italic underscores both need a non-word character before an
+      opener and after a closer.
+
+    A run at the end of the text is never inert: its next character is
+    still unknown.
+    """
+    char = delimiter[0]
+    end = index + len(delimiter)
+    if end >= len(text) or text[end] == char or (index > 0 and text[index - 1] == char):
+        return False
+    prev_char = text[index - 1] if index > 0 else " "
+    next_char = text[end]
+    if char == "*":
+        return prev_char.isspace() and next_char.isspace()
+    return _is_word_char(prev_char) and _is_word_char(next_char)
+
+
+def _count_pairable_double_delimiters(text: str, delimiter: str) -> int:
+    """Count ``**`` / ``__`` runs as ``str.count`` does, minus inert ones."""
+    count = 0
+    index = text.find(delimiter)
+    while index >= 0:
+        if not _is_inert_double_delimiter(text, index, delimiter):
+            count += 1
+        index = text.find(delimiter, index + len(delimiter))
+    return count
+
+
 def _scan_markdown_link_or_image(text: str) -> tuple[bool, bool]:
     """Scan ``text`` for incomplete markdown link/image spans.
 
@@ -653,9 +692,15 @@ def markdown_open_state(text: str) -> tuple[bool, bool]:
     if code_open or _has_open_inline_code_run(normalized):
         return True, False
 
-    for delimiter in ("**", "__", "~~"):
-        if normalized.count(delimiter) % 2 == 1:
+    # A literal run that can never open or close emphasis (``test__one.py``,
+    # ``2 ** 3``) must not hold the window open for the rest of the turn.
+    # ``strip_markdown`` pairs any two ``~~`` (no flanking rules), so every
+    # ``~~`` still counts.
+    for delimiter in ("**", "__"):
+        if _count_pairable_double_delimiters(normalized, delimiter) % 2 == 1:
             return True, False
+    if normalized.count("~~") % 2 == 1:
+        return True, False
 
     link_open, awaiting_destination = _scan_markdown_link_or_image(normalized)
 
