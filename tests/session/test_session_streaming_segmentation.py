@@ -659,13 +659,6 @@ async def test_streaming_plan_b_sentence_ships_once_next_delta_arrives(strip_md:
     assert _drain(tts_queue) == []
 
 
-_URL_QUERY_SPLIT_XFAIL = pytest.mark.xfail(
-    strict=True,
-    reason="split_at_sentence_boundaries has no URL guard: the segmenter ends a sentence at "
-    "the '?' that starts a URL query string, so the URL is cut into two TTS payloads",
-)
-
-
 def test_split_at_sentence_boundaries_still_splits_after_url_ending_question() -> None:
     """Control: a ``?`` that follows a URL and precedes a space is a real sentence end."""
     ready, remaining = split_at_sentence_boundaries(
@@ -675,7 +668,6 @@ def test_split_at_sentence_boundaries_still_splits_after_url_ending_question() -
     assert remaining == "Yes it is"
 
 
-@_URL_QUERY_SPLIT_XFAIL
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -704,7 +696,6 @@ def test_split_at_sentence_boundaries_does_not_split_url_query_string(
     assert split_at_sentence_boundaries(text) == expected
 
 
-@_URL_QUERY_SPLIT_XFAIL
 @pytest.mark.parametrize("strip_md", [False, True])
 async def test_streaming_does_not_split_url_query_string_across_payloads(
     strip_md: bool,
@@ -727,6 +718,41 @@ async def test_streaming_does_not_split_url_query_string_across_payloads(
         "Open https://example.com/search?q=cats in your browser. ",
         "Then log in.",
     ]
+
+
+@pytest.mark.parametrize("strip_md", [False, True])
+@pytest.mark.parametrize(
+    "url_deltas",
+    [
+        pytest.param(["https://example.com/search", "?", "q=cats "], id="delta-ends-at-question"),
+        pytest.param(["example.com/watch", "?", "v=abc123 "], id="scheme-less"),
+        pytest.param(["https://example.com/wow", "!", "page "], id="bang"),
+    ],
+)
+async def test_streaming_holds_url_separator_at_delta_end(
+    strip_md: bool, url_deltas: list[str]
+) -> None:
+    """A delta ending at a URL's ``?`` / ``!`` waits for the rest of the URL."""
+    buffer, tts_queue = _stream_buffer(strip_md)
+    deltas = ["I found the page for you. ", "Open ", *url_deltas, "in your browser. ", "Done."]
+    for delta in deltas:
+        await buffer.add_delta(delta)
+    await buffer.flush()
+
+    url = "".join(url_deltas)
+    assert _drain(tts_queue) == [
+        "I found the page for you. ",
+        f"Open {url}in your browser. ",
+        "Done.",
+    ]
+
+
+def test_split_first_clause_does_not_split_scheme_less_url_query_string() -> None:
+    text = "The video is at example.com/watch?v=abc123 for you, enjoy"
+    assert split_first_clause(text) == (
+        "The video is at example.com/watch?v=abc123 for you, ",
+        "enjoy",
+    )
 
 
 def test_split_first_phrase_bounds_punctuation_free_opener() -> None:

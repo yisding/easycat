@@ -28,8 +28,12 @@ import functools
 import re
 import struct
 from collections.abc import Callable, Iterator
+from typing import TYPE_CHECKING
 
 import sentencesplit
+
+if TYPE_CHECKING:
+    from sentencesplit.utils import TextSpan
 
 __all__ = [
     "has_unclosed_markdown_delimiters",
@@ -75,16 +79,43 @@ def split_at_sentence_boundaries(text: str) -> tuple[str, str]:
         return text, ""
     if len(result.segments) == 1:
         return "", text
-    last = result.segments[-1]
-    # ``char_span=True`` yields TextSpan objects with offsets; the plain
-    # string variant of the union is narrowed via suffix length.
-    last_start = len(text) - len(last) if isinstance(last, str) else last.start
+    last_index = len(result.segments) - 1
+    last_start = _segment_start(text, result.segments, last_index)
+    # The segmenter ends a sentence at any "?" / "!", even inside a URL
+    # (``https://example.com/search?q=cats``).  A cut with no whitespace on
+    # either side inside a URL is not a sentence end: keep the URL whole.
+    while _is_url_cut(text, last_start):
+        last_index -= 1
+        if last_index == 0:
+            return "", text
+        last_start = _segment_start(text, result.segments, last_index)
     if last_start > 0 and text[last_start - 1] in _SENTENCE_END_OR_CLOSING_CHARS:
         # The segmenter can leave a closing quote or citation that it has
         # not yet attached at the start of the held tail (``'Hi." Then'``);
         # keep it with the sentence it closes.
         last_start = _skip_whitespace(text, _sentence_end_extent(text, last_start - 1))
     return text[:last_start], text[last_start:]
+
+
+def _segment_start(text: str, segments: list[str] | list[TextSpan], index: int) -> int:
+    """Return the offset in *text* where ``segments[index]`` starts."""
+    segment = segments[index]
+    if isinstance(segment, str):
+        # Plain string segments (``clean=False``) tile *text*, so a segment
+        # starts where the suffix made of it and the later ones begins.
+        return len(text) - sum(len(later) for later in segments[index:] if isinstance(later, str))
+    # ``char_span=True`` yields TextSpan objects with offsets.
+    return segment.start
+
+
+def _is_url_cut(text: str, offset: int) -> bool:
+    """Whether a segment boundary at *offset* falls inside a URL token."""
+    return (
+        0 < offset < len(text)
+        and not text[offset - 1].isspace()
+        and not text[offset].isspace()
+        and _is_url_separator(text, offset - 1)
+    )
 
 
 # Minimum length (in stripped characters) the first clause must reach before
@@ -126,7 +157,11 @@ _URL_TRAILING_PUNCTUATION = ".,;:!?)]}\"'`"
 # ``.`` separators are not mistaken for clause terminators.  The final label
 # must be at least two letters (a plausible TLD) so short abbreviation-style
 # tokens like ``U.S.`` or ``e.g.`` are not swept up.
-_DOMAIN_TOKEN_RE = re.compile(r"^(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$", re.IGNORECASE)
+_HOSTNAME_PATTERN = r"(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}"
+_DOMAIN_TOKEN_RE = re.compile(rf"^{_HOSTNAME_PATTERN}$", re.IGNORECASE)
+# A scheme-less URL with a path (``example.com/watch?v=abc123``): its ``.`` /
+# ``?`` / ``!`` separators are not sentence or clause ends either.
+_HOST_PATH_TOKEN_RE = re.compile(rf"^{_HOSTNAME_PATTERN}(?::\d+)?/\S*$", re.IGNORECASE)
 _EMAIL_TOKEN_RE = re.compile(
     r"^[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$", re.IGNORECASE
 )
@@ -365,7 +400,9 @@ def _is_held_address_separator(text: str, index: int) -> bool:
       port;
     - a ``.`` of ``support@example.com`` or ``www.example.com``, before the
       next label.  ``support@example.`` is never a whole address, and a
-      dotted host may still grow (``example.com`` → ``example.com.au``).
+      dotted host may still grow (``example.com`` → ``example.com.au``);
+    - a ``.`` / ``?`` / ``!`` / ``:`` inside a URL (``https://...`` or
+      ``example.com/...``), such as the ``?`` that starts a query string.
 
     Hold such a separator for the next delta instead of ending the clause
     or sentence there; any following character, whitespace included,
@@ -375,6 +412,8 @@ def _is_held_address_separator(text: str, index: int) -> bool:
     if index + 1 != len(text):
         return False
     prefix = _token_prefix(text, index)
+    if text[index] in ".?!:" and _is_url_prefix(prefix):
+        return True
     if text[index] == ":":
         return _is_host_token(prefix)
     if text[index] == ".":
@@ -384,6 +423,14 @@ def _is_held_address_separator(text: str, index: int) -> bool:
 
 def _is_host_token(token: str) -> bool:
     return token.lower() == "localhost" or bool(_DOMAIN_TOKEN_RE.match(token))
+
+
+def _is_url_prefix(token: str) -> bool:
+    """Whether *token* is the start of a URL with something after its scheme or host."""
+    scheme, sep, rest = token.partition("://")
+    if sep:
+        return bool(rest) and _is_url_scheme(scheme)
+    return bool(_HOST_PATH_TOKEN_RE.match(token))
 
 
 def _is_url_separator(text: str, index: int) -> bool:
@@ -400,14 +447,14 @@ def _is_url_separator(text: str, index: int) -> bool:
     if sep and _is_url_scheme(scheme):
         return index + 1 < len(text) and not text[index + 1].isspace()
 
-    if text[index] == "." and index + 1 < len(text) and not text[index + 1].isspace():
+    if text[index] in ".?!" and index + 1 < len(text) and not text[index + 1].isspace():
         end = index + 1
         while end < len(text) and not text[end].isspace():
             end += 1
         token = text[start + 1 : end].lstrip(_URL_LEADING_WRAPPERS)
-        # Only protect a "." inside the matched address; a sentence-ending
-        # "." in the stripped trailing punctuation ("(example.com.)") is a
-        # real boundary.
+        # Only protect a separator inside the matched address; a
+        # sentence-ending "." / "?" in the stripped trailing punctuation
+        # ("(example.com.)") is a real boundary.
         token_start = end - len(token)
         cleaned_length = len(token.rstrip(_URL_TRAILING_PUNCTUATION))
         if index < token_start + cleaned_length and _looks_like_domain_or_email(token):
@@ -424,7 +471,11 @@ def _is_url_scheme(scheme: str) -> bool:
 
 def _looks_like_domain_or_email(token: str) -> bool:
     cleaned = token.rstrip(_URL_TRAILING_PUNCTUATION)
-    return bool(_DOMAIN_TOKEN_RE.match(cleaned) or _EMAIL_TOKEN_RE.match(cleaned))
+    return bool(
+        _DOMAIN_TOKEN_RE.match(cleaned)
+        or _HOST_PATH_TOKEN_RE.match(cleaned)
+        or _EMAIL_TOKEN_RE.match(cleaned)
+    )
 
 
 def _is_numeric_separator(text: str, index: int) -> bool:
