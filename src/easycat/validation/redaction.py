@@ -109,7 +109,15 @@ _URL_QUERY_SECRET_RE = re.compile(
     r"password|signature|credential)[^&=#\s]*|key|sig"
     r")=)[^&#\s]+"
 )
-_SECRET_RE = re.compile(r"\b(?:sk|sess|key|tok)-[A-Za-z0-9_-]{12,}\b")
+# Bare provider keys: hyphenated prefixes (OpenAI ``sk-...``) and underscore
+# ``sk_`` keys (ElevenLabs ``sk_<hex>``, Cartesia ``sk_car_<token>``). An
+# ``sk_`` key needs one random-looking run of 20+ alphanumerics holding a digit
+# or an uppercase letter, so snake_case identifiers (``sk_learn_model_config``,
+# ``sk_internationalization``) are not mistaken for keys.
+_SECRET_RE = re.compile(
+    r"\b(?:(?:sk|sess|key|tok)-[A-Za-z0-9_-]{12,}|"
+    r"sk_(?:[a-z]{2,8}_)?(?=[a-z0-9]*[0-9A-Z])[A-Za-z0-9]{20,}(?:[_-][A-Za-z0-9]+)*)\b"
+)
 _JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")
 # A keyword may be followed by the closing quote of a JSON/Python-style key
 # (``"api_key": ...``), optionally backslash-escaped when that JSON is itself

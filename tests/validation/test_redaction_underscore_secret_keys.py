@@ -19,13 +19,6 @@ _CARTESIA_KEY = "sk_car_AbCdEfGhIjKlMnOpQrStUvWxYz012345"
 _ELEVENLABS_KEY = "sk_0123456789abcdef0123456789abcdef0123456789abcdef"
 _OPENAI_KEY = "sk-proj-abcdefghijklmnop1234"
 
-_UNDERSCORE_KEY_XFAIL = pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "redaction: the bare-secret pattern only knows hyphenated prefixes (sk-, key-, ...), "
-        "so bare sk_ provider keys (Cartesia sk_car_..., ElevenLabs sk_...) are left in text"
-    ),
-)
 
 _FREE_TEXT_TEMPLATES = [
     # A provider/SDK error message that echoes the rejected key.
@@ -39,7 +32,6 @@ _FREE_TEXT_TEMPLATES = [
 ]
 
 
-@_UNDERSCORE_KEY_XFAIL
 @pytest.mark.parametrize("policy", ["secrets", "pii"])
 @pytest.mark.parametrize("key", [_CARTESIA_KEY, _ELEVENLABS_KEY], ids=["cartesia", "elevenlabs"])
 @pytest.mark.parametrize("template", _FREE_TEXT_TEMPLATES)
@@ -62,7 +54,6 @@ def test_redact_text_covers_bare_hyphenated_key_in_same_text(template: str, poli
     assert REDACTED_SECRET in redacted
 
 
-@_UNDERSCORE_KEY_XFAIL
 @pytest.mark.parametrize("key", [_CARTESIA_KEY, _ELEVENLABS_KEY], ids=["cartesia", "elevenlabs"])
 def test_sensitive_text_detector_flags_bare_underscore_provider_keys(key: str) -> None:
     # ``bundles export`` uses this detector as its last check before writing a
@@ -74,7 +65,6 @@ def test_sensitive_text_detector_flags_bare_hyphenated_key() -> None:
     assert contains_unredacted_sensitive_text(f"invalid API key {_OPENAI_KEY}")
 
 
-@_UNDERSCORE_KEY_XFAIL
 @pytest.mark.parametrize("key", [_CARTESIA_KEY, _ELEVENLABS_KEY], ids=["cartesia", "elevenlabs"])
 def test_journal_error_redaction_covers_bare_underscore_provider_keys(key: str) -> None:
     # The journal scrubs exception text with ``redact_text`` before it is
