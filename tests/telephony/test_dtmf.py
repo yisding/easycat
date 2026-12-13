@@ -308,14 +308,6 @@ class TestDTMFAggregator:
 
         assert aggregated == []
 
-    @pytest.mark.xfail(
-        reason=(
-            "A new digit cancels the idle-timeout task while it is still delivering "
-            "the previous DTMFAggregated event, so slow subscribers are interrupted "
-            "and later subscribers never see the completed sequence"
-        ),
-        strict=True,
-    )
     async def test_new_digit_does_not_cancel_in_flight_timeout_aggregate(self) -> None:
         bus = EventBus()
         aggregate_started = asyncio.Event()
@@ -352,6 +344,32 @@ class TestDTMFAggregator:
             assert agg.buffer == "3"
         finally:
             agg.stop()
+
+    async def test_stop_cancels_in_flight_timeout_aggregate_after_next_digit(self) -> None:
+        """A delivery detached from the timer slot by a new digit stays stoppable."""
+        bus = EventBus()
+        aggregate_started = asyncio.Event()
+        allow_aggregate_finish = asyncio.Event()
+        aggregated: list[str] = []
+
+        async def block_aggregate(event: DTMFAggregated) -> None:
+            aggregate_started.set()
+            await allow_aggregate_finish.wait()
+            aggregated.append(event.sequence)
+
+        bus.subscribe(DTMFAggregated, block_aggregate)
+        agg = DTMFAggregator(bus, DTMFAggregatorConfig(timeout_ms=10))
+        agg.start()
+
+        await bus.emit(DTMF(digit="1"))
+        await asyncio.wait_for(aggregate_started.wait(), timeout=1)
+        await bus.emit(DTMF(digit="2"))
+        agg.stop()
+        allow_aggregate_finish.set()
+        await asyncio.sleep(0.05)
+
+        assert aggregated == []
+        assert agg.buffer == ""
 
     async def test_stop_clears_buffer(self) -> None:
         bus = EventBus()

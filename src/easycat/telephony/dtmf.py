@@ -138,6 +138,10 @@ class DTMFAggregator:
         self._buffer: list[str] = []
         self._tasks = BackgroundTaskScope(name="dtmf-aggregator")
         self._timer_task: asyncio.Task[None] | None = None
+        # Timer tasks whose idle timeout already fired and that are now
+        # delivering a DTMFAggregated event. A new digit must not cancel these;
+        # only stop() does.
+        self._delivery_tasks: set[asyncio.Task[Any]] = set()
         self._started = False
 
     @property
@@ -157,6 +161,7 @@ class DTMFAggregator:
             self._event_bus.unsubscribe(DTMF, self._on_dtmf)
             self._started = False
         self._cancel_timer()
+        self._cancel_deliveries()
         self._buffer.clear()
 
     async def _on_dtmf(self, event: DTMF) -> None:
@@ -187,16 +192,30 @@ class DTMFAggregator:
 
     async def _timeout(self) -> None:
         """Wait for the idle timeout, then emit."""
+        task = asyncio.current_task()
         try:
             await asyncio.sleep(self._config.timeout_ms / 1000.0)
+        except asyncio.CancelledError:
+            if self._timer_task is task:
+                self._timer_task = None
+            raise
+        # The timeout fired: this task now delivers an aggregate rather than
+        # waiting on one. Detach it from the pending-timer slot so the next
+        # digit (which cancels or replaces the pending timer) cannot interrupt
+        # subscribers mid-delivery. Keep it reachable through _delivery_tasks
+        # so a synchronous stop() can still cancel a blocked subscriber instead
+        # of allowing a stale DTMFAggregated event after teardown.
+        if self._timer_task is task:
+            self._timer_task = None
+            self._tasks.cancel(_DTMF_TIMER_MEMBER)  # detaches; never cancels itself
+        if task is not None:
+            self._delivery_tasks.add(task)
+        try:
             if self._buffer:
                 await self._emit()
         finally:
-            # Keep the task reachable through its aggregate emission. A
-            # synchronous stop() can then still cancel a blocked subscriber
-            # instead of allowing a stale DTMFAggregated event after teardown.
-            if self._timer_task is asyncio.current_task():
-                self._timer_task = None
+            if task is not None:
+                self._delivery_tasks.discard(task)
 
     async def _emit(self) -> None:
         """Emit the aggregated sequence and reset."""
@@ -220,3 +239,13 @@ class DTMFAggregator:
             task.cancel()
         if task is not current:
             self._timer_task = None
+
+    def _cancel_deliveries(self) -> None:
+        try:
+            current = asyncio.current_task()
+        except RuntimeError:
+            current = None
+        for task in tuple(self._delivery_tasks):
+            if task is not current and not task.done():
+                task.cancel()
+        self._delivery_tasks.clear()
