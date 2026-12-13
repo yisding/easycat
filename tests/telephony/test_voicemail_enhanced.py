@@ -111,7 +111,7 @@ class TestGreetingClassifier:
 _RSQUO = "\u2019"
 _APOSTROPHE_GREETINGS = [
     pytest.param("You've reached Sarah, leave your name and number.", "machine", id="youve"),
-    pytest.param("Sorry, I can't come to the phone right now.", "machine", id="cant"),
+    pytest.param("Sorry, I can't come to the phone right now.", "machine", id="cannot-come"),
     pytest.param(
         "If you know your party's extension, dial it now.", "machine", id="partys-extension"
     ),
