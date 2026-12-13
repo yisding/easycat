@@ -656,11 +656,6 @@ class TestStripMarkdown:
 # ── GFM task-list items ────────────────────────────────────────────
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="GFM task-list checkboxes are not stripped: the bullet is removed but "
-    "`[ ]` / `[x]` is left in the TTS text",
-)
 @pytest.mark.parametrize(
     ("text", "expected"),
     [

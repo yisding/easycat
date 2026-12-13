@@ -123,12 +123,16 @@ _HEADING_RE = re.compile(r"^#{1,6}\s+", re.MULTILINE)
 # rather than a backtracking pattern, keeping the pass linear on long lines.
 _HEADING_LINE_RE = re.compile(r"^(#{1,6}[ \t])([^\r\n]*)", re.MULTILINE)
 _BLOCKQUOTE_RE = re.compile(r"^(?:>[ \t]*)+", re.MULTILINE)
-_UNORDERED_LIST_RE = re.compile(r"^(\s*)[-*+]\s+", re.MULTILINE)
+# A GFM task-list checkbox (``[ ]``, ``[x]`` or ``[X]`` then whitespace) right
+# after a list marker on the same line is decoration like the marker itself, so
+# the list passes drop it too.  Any other bracket (``- [1] source``) is text.
+_TASK_CHECKBOX = r"\[[ \txX]\][ \t]+"
+_UNORDERED_LIST_RE = re.compile(rf"^(\s*)[-*+](?:[ \t]+{_TASK_CHECKBOX}|\s+)", re.MULTILINE)
 # Ordered lists: cap to 1–3 digits (mirrors the detect pattern) to avoid
 # stripping leading year-like numeric sentences (e.g. "2026. We launched").
 # Only horizontal whitespace may follow the marker: a number alone on its line
 # (``42.``) is paragraph text, and ``\s+`` would also eat the line ending.
-_ORDERED_LIST_RE = re.compile(r"^(\s*)\d{1,3}\.[ \t]+", re.MULTILINE)
+_ORDERED_LIST_RE = re.compile(rf"^(\s*)\d{{1,3}}\.[ \t]+(?:{_TASK_CHECKBOX})?", re.MULTILINE)
 # Horizontal rules: three or more of one of ``-``, ``*`` or ``_`` alone on a
 # line, optionally spaced (``* * *``) and indented up to three spaces.
 _HR_RE = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}\s*$", re.MULTILINE)
