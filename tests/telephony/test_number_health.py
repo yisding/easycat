@@ -372,23 +372,16 @@ class TestNumberHealthMonitor:
         finally:
             monitor.stop()
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "gh 1380: capacity eviction picks the first-seen number, not the least "
-            "recently active one, so a busy number's block history is wiped"
-        ),
-    )
     def test_capacity_eviction_keeps_recently_active_number_history(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Eviction at the tracking cap must not drop the most recently active number.
 
-        ``_ensure_number_capacity`` relies on ``_last_call_time`` insertion order
-        being "oldest-first", but re-assigning an existing key does not move it,
-        so the order is first-seen order. A number seen first that keeps
-        calling (and is now blocked) is evicted ahead of numbers idle since,
-        which resets its block count and re-opens ``can_place_call``.
+        ``_ensure_number_capacity`` relies on ``_last_call_time`` being ordered
+        least-recently-active first. Re-assigning an existing key does not move
+        it, so without an explicit move-to-end a number seen first that keeps
+        calling (and is now blocked) would be evicted ahead of numbers idle
+        since, resetting its block count and re-opening ``can_place_call`` (gh 1380).
         """
         monkeypatch.setattr(NumberHealthMonitor, "_MAX_TRACKED_NUMBERS", 3)
         monitor = NumberHealthMonitor(

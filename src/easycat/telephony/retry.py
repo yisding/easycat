@@ -128,8 +128,11 @@ class RetryStrategy:
             return 0.0
 
         try:
-            delay = self._config.base_delay_s * (
-                self._config.backoff_factor ** (state.attempts - 1)
+            # Float arithmetic on purpose: int config values (e.g. loaded from
+            # YAML/JSON) would otherwise build an unbounded int that never
+            # raises here and then overflows in ``math.isfinite`` below.
+            delay = float(self._config.base_delay_s) * (
+                float(self._config.backoff_factor) ** (state.attempts - 1)
             )
         except OverflowError:
             delay = self._config.max_delay_s

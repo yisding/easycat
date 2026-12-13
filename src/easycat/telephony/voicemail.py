@@ -80,6 +80,7 @@ TELNYX_AMD_MAP: dict[str, VoicemailResult] = {
     "machine_beep": "machine",
     "machine_silence": "machine",
     "fax": "machine",
+    "fax_detected": "machine",
     "beep": "machine",
     "unknown": "unknown",
 }
