@@ -1378,11 +1378,6 @@ def test_strip_markdown_removes_setext_level_two_underline(text: str) -> None:
     assert stripped.endswith("All good.")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="setext level-1 headings are not handled: the `===` underline is left in the "
-    "TTS text and has_markdown() does not detect it, unlike the `---` level-2 form",
-)
 @pytest.mark.parametrize(
     "text",
     [

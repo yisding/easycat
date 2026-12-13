@@ -21,6 +21,14 @@ from functools import partial
 
 # ── Detection patterns ─────────────────────────────────────────────
 
+# A setext level-1 heading underline: a line of ``=`` (up to three spaces of
+# indent, trailing spaces allowed) straight after a non-blank line.  The level-2
+# ``---`` form is already a horizontal rule.  Requiring text on the line before
+# keeps a lone ``===`` paragraph, and prose such as ``a == b``, as text.  The
+# match starts at the last non-space character of that line, so the scan stays
+# linear without a variable-length lookbehind.
+_SETEXT_H1_UNDERLINE_RE = re.compile(r"(\S[ \t]*\r?\n) {0,3}=+[ \t]*(?=\r?$)", re.MULTILINE)
+
 _MD_DETECT_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"\*\*(?=\S).+?(?<=\S)\*\*"),  # bold **text**
     re.compile(r"(?<!\w)__(?=\S).+?(?<=\S)__(?!\w)"),  # bold __text__ (not intraword)
@@ -37,6 +45,7 @@ _MD_DETECT_PATTERNS: list[re.Pattern[str]] = [
     # Horizontal rules: the same shape ``_HR_RE`` strips (---, ***, ___, * * *).
     re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}\s*$", re.MULTILINE),
     re.compile(r"^(?:```| {0,3}~~~)", re.MULTILINE),  # fenced code blocks
+    _SETEXT_H1_UNDERLINE_RE,  # setext level-1 heading underline
 ]
 
 
@@ -860,6 +869,9 @@ def strip_markdown(text: str, *, trim: bool = True, normalize_code_spans: bool =
     # which would otherwise eat part of a ``___`` / ``****`` / ``* * *`` rule
     # and leave stray characters for TTS to speak.
     result = _HR_RE.sub("", result)
+    # Setext level-1 underlines (``Title`` over ``=====``) likewise; the heading
+    # text stays and the underline becomes a blank line, as a ``---`` one does.
+    result = _SETEXT_H1_UNDERLINE_RE.sub(r"\1", result)
 
     # 2c. ATX heading closers (``# Title #``) while the heading line is still
     # intact: a ``#`` that only ends the line once emphasis, strikethrough or
