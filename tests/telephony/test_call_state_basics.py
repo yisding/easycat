@@ -285,6 +285,29 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
+    @pytest.mark.xfail(
+        strict=True,
+        reason=(
+            "classify_ivr_prompt matches 'press <digit>' inside 'Xpress 1', so a "
+            "live receptionist's greeting moves the call to IVR"
+        ),
+    )
+    @pytest.mark.asyncio
+    async def test_classifying_greeting_with_keypad_cue_inside_a_word_is_not_ivr(self) -> None:
+        """A business name such as "Xpress 1" must not read as "press 1"."""
+        bus = EventBus()
+        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
+        sm.start()
+        try:
+            await bus.emit(CallAnswered(call_sid="CA1"))
+            assert sm.state == OutboundCallState.CLASSIFYING
+            await bus.emit(
+                STTFinal(text="Good morning, Xpress 1 Urgent Care, how may I help you?")
+            )
+            assert sm.state != OutboundCallState.IVR
+        finally:
+            sm.stop()
+
     @pytest.mark.asyncio
     async def test_classifying_stays_on_long_non_conversational_stt(self) -> None:
         """Long non-conversational text during CLASSIFYING does not transition."""
