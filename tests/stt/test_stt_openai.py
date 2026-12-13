@@ -803,11 +803,6 @@ _STREAM_RESPONSE_CAPS = [
 ]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="stream-response caps only check `<= 0`: NaN and +inf pass validation and every "
-    "later `count > cap` comparison is False, silently disabling the safety limit",
-)
 @pytest.mark.parametrize("limit_name", _STREAM_RESPONSE_CAPS)
 @pytest.mark.parametrize("value", [float("nan"), float("inf")])
 def test_openai_stt_config_rejects_nonfinite_stream_response_caps(
@@ -820,11 +815,6 @@ def test_openai_stt_config_rejects_nonfinite_stream_response_caps(
         OpenAISTTConfig(api_key="test-key", **{limit_name: value})
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="max_stream_events=NaN is accepted, so the event cap never fires and an "
-    "oversized streaming response is consumed in full",
-)
 @pytest.mark.asyncio
 async def test_openai_stt_nan_stream_event_cap_does_not_disable_limit():
     # More events than the default cap (1_000), so any finite bound would fire.
