@@ -129,7 +129,11 @@ _STRIKETHROUGH_RE = re.compile(r"~~(.+?)~~")
 # strips them.  The heading passes run before the blockquote pass, so they look
 # past these markers (and keep them for that pass) to reach a quoted heading.
 _QUOTE_PREFIX = r"(?:>[ \t]*)*"
-_HEADING_RE = re.compile(rf"^({_QUOTE_PREFIX})#{{1,6}}\s+", re.MULTILINE)
+# The opener, plus a leading ``1.`` section number of the heading text (see
+# ``_strip_heading_opener``).
+_HEADING_RE = re.compile(
+    rf"^({_QUOTE_PREFIX})#{{1,6}}(\s+)(?:(\d{{1,3}})\.(?=[ \t]))?", re.MULTILINE
+)
 # A whole ATX heading line, split into its opener and the rest of the line, so
 # the optional closing ``#`` run (``# Title #``) can be dropped before the
 # opener pass.  The closer is located with ``str.rstrip`` in the callback
@@ -356,6 +360,23 @@ def _protect_escaped_emphasis(match: re.Match[str]) -> str:
 
 def _protect_escaped_punctuation(match: re.Match[str]) -> str:
     return _ESCAPED_STANDINS[match.group(1)]
+
+
+def _strip_heading_opener(match: re.Match[str]) -> str:
+    """Drop an ATX heading opener, keeping any blockquote markers before it.
+
+    A heading's text is inline content, never a list item (CommonMark 4.2),
+    so a section number it starts with (``## 1. Setup``) is protected like an
+    escaped ``1\\.`` from the ordered-list pass that would otherwise read the
+    exposed ``1. `` as a list marker.  When the opener's whitespace runs onto
+    the next line (an empty heading), that line's number is a real list marker.
+    """
+    quote, space, number = match.groups()
+    if number is None:
+        return quote
+    if space.strip(" \t"):
+        return f"{quote}{number}."
+    return f"{quote}{number}{_ESCAPED_STANDINS['.']}"
 
 
 def _restore_code_spans(text: str, code_spans: list[str]) -> str:
@@ -910,7 +931,7 @@ def strip_markdown(text: str, *, trim: bool = True, normalize_code_spans: bool =
     result = _STRIKETHROUGH_RE.sub(r"\1", result)
 
     # 8. Headings: the opener (the closing ``#`` run went in step 2c).
-    result = _HEADING_RE.sub(r"\1", result)
+    result = _HEADING_RE.sub(_strip_heading_opener, result)
 
     # 9. Blockquotes
     result = _BLOCKQUOTE_RE.sub("", result)

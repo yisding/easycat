@@ -1324,11 +1324,6 @@ def test_strip_markdown_tilde_runs_that_are_not_fences(text: str) -> None:
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="the ordered-list pass runs after the ATX opener (and emphasis) is stripped, so a "
-    "heading whose text starts with a number like '1. ' loses that number",
-)
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
