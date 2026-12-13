@@ -1,31 +1,17 @@
 """Regression tests for ``RetryStrategy.get_delay`` overflow with integer config (#1389).
 
-``get_delay`` caps an overflowing exponential backoff at ``max_delay_s``: it
-catches the ``OverflowError`` that float ``**`` raises and replaces a
-non-finite product with the cap. Integer config values pass validation
-(``is_finite_number`` accepts ``int``), but integer ``**`` never overflows. It
-builds an arbitrarily large ``int``, and the ``math.isfinite`` guard then
-raises ``OverflowError`` while converting it to a float. The cap never applies
-and the error escapes to the caller.
+``get_delay`` caps an overflowing exponential backoff at ``max_delay_s``.
+Integer config values pass validation (``is_finite_number`` accepts ``int``),
+and integer ``**`` never overflows: it builds an arbitrarily large ``int``.
+``get_delay`` therefore computes the backoff in float arithmetic so the
+overflow is caught and capped instead of escaping to the caller.
 """
 
 from __future__ import annotations
 
-import pytest
-
 from easycat.telephony.retry import RetryStrategy, RetryStrategyConfig
 
 _NUMBER = "+15550100"
-
-_INT_OVERFLOW_XFAIL = pytest.mark.xfail(
-    strict=True,
-    raises=OverflowError,
-    reason=(
-        "get_delay computes the backoff in int arithmetic when base_delay_s and "
-        "backoff_factor are ints; math.isfinite() then raises OverflowError "
-        "instead of the delay being capped at max_delay_s"
-    ),
-)
 
 
 def _strategy(**overrides: object) -> RetryStrategy:
@@ -48,7 +34,6 @@ def test_float_backoff_overflow_caps_at_max_delay() -> None:
     assert strategy.get_delay(_NUMBER) == 10.0
 
 
-@_INT_OVERFLOW_XFAIL
 def test_int_backoff_overflow_caps_at_max_delay() -> None:
     """The int form (``10**308`` passes validation) must be capped as well."""
     strategy = _strategy(base_delay_s=1, backoff_factor=10**308)
@@ -58,7 +43,6 @@ def test_int_backoff_overflow_caps_at_max_delay() -> None:
     assert strategy.get_delay(_NUMBER) == 10.0
 
 
-@_INT_OVERFLOW_XFAIL
 def test_plain_int_policy_caps_after_many_attempts() -> None:
     """``base_delay_s=60, backoff_factor=2`` must stay capped at any attempt count.
 
