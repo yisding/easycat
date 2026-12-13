@@ -31,12 +31,6 @@ def test_require_module_missing_top_level_raises_with_hint() -> None:
     _assert_extra_hint(msg, "webrtc")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="importlib.util.find_spec('pkg.sub') imports the missing parent and raises a bare "
-    "ModuleNotFoundError, so a dotted module name (e.g. 'aiohttp.web') loses the install hint "
-    "and the EASYCAT_E202 code",
-)
 def test_require_module_missing_dotted_parent_raises_with_hint() -> None:
     with pytest.raises(ImportError) as exc_info:
         require_module(
@@ -47,6 +41,26 @@ def test_require_module_missing_dotted_parent_raises_with_hint() -> None:
     msg = str(exc_info.value)
     assert "WebRTC signaling requires" in msg
     _assert_extra_hint(msg, "webrtc")
+    assert exc_info.value.code == "EASYCAT_E202"  # type: ignore[attr-defined]
+
+
+def test_require_module_dotted_name_with_broken_parent_dependency(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An installed parent whose own import fails is not reported as missing."""
+    pkg = tmp_path / "easycat_fake_parent_pkg"
+    pkg.mkdir()
+    (pkg / "__init__.py").write_text("import easycat_fake_native_dep\n", encoding="utf-8")
+    (pkg / "web.py").write_text("", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+
+    with pytest.raises(ImportError) as exc_info:
+        require_module("easycat_fake_parent_pkg.web", extra="webrtc", purpose="WebRTC")
+    msg = str(exc_info.value)
+    assert "could not import easycat_fake_parent_pkg.web" in msg
+    assert "easycat_fake_native_dep" in msg
+    _assert_extra_hint(msg, "webrtc")
+    assert exc_info.value.code == "EASYCAT_E202"  # type: ignore[attr-defined]
 
 
 def test_require_module_transitive_import_error_wrapped_with_hint(monkeypatch) -> None:
