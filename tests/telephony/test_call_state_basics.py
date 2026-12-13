@@ -285,13 +285,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "classify_ivr_prompt matches 'press <digit>' inside 'Xpress 1', so a "
-            "live receptionist's greeting moves the call to IVR"
-        ),
-    )
     @pytest.mark.asyncio
     async def test_classifying_greeting_with_keypad_cue_inside_a_word_is_not_ivr(self) -> None:
         """A business name such as "Xpress 1" must not read as "press 1"."""

@@ -681,13 +681,6 @@ class TestIVRDetection:
     def test_early_media_phrase_with_ivr_cue_is_still_ivr(self, text: str) -> None:
         assert classify_ivr_prompt(text) is True
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "the 'press <digit>' / 'dial <digit>' cues have no word boundary, so they "
-            "match inside 'Express 24' and 'redial 3'"
-        ),
-    )
     @pytest.mark.parametrize(
         "text",
         [
