@@ -121,6 +121,7 @@ def test_default_pronunciation_helper_phone_regex_behavior() -> None:
         r"File D:\2024\415-555-2671 saved.",
         "Call +1 2345 6789 0123 4567 8901 now.",
         "Call +123 4567 8901 2345 6789.",
+        "Call +44 7911 12345678901 now.",
         "He was recalled 555-0100 times.",
     ],
 )
@@ -199,14 +200,6 @@ def test_default_phone_pauses_pace_phone_number_shapes(text: str, expected: str)
     assert result.format == "plain"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=AssertionError,
-    reason=(
-        "the '+' international shape caps each separated group at four digits, "
-        "so numbers written with a five-or-more digit group are not paced"
-    ),
-)
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
@@ -238,9 +231,10 @@ def test_default_phone_pauses_pace_international_numbers_with_long_groups(
     """A "+" number is paced when a separated group has five or more digits.
 
     The same numbers are paced when written unseparated ("+447911123456") or
-    with groups of at most four digits ("+44 20 7946 0958"); only a separated
-    group of five or more digits makes the default pattern skip the number, so
-    the TTS provider reads it as large cardinals instead of digit by digit.
+    with groups of at most four digits ("+44 20 7946 0958"). The pattern used
+    to cap each separated group at four digits, so these common written forms
+    reached the TTS provider unpaced and were read as large cardinals. The
+    E.164 15-digit lookahead still bounds the total length.
     """
     processors = default_pronunciation_processors()
 

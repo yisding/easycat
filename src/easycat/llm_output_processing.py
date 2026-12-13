@@ -65,9 +65,10 @@ _DEFAULT_PHONE_PATTERN = (
     r"|(?:\+\d{1,3}[ .-]?|1[ .-])?(?:\d{3}[ .-]\d{3}[ .-]\d{4}|\d{10})"
     # 7-digit local number, only after a phone cue: "Call 555-0100".
     rf"|(?:{_LOCAL_PHONE_CUE_LOOKBEHIND})\d{{3}}-\d{{4}}"
-    # International numbers with a leading "+": "+44 20 7946 0958". The
-    # lookahead caps the total at the E.164 maximum of 15 digits.
-    r"|\+(?=(?:\d[ .-]?){7,15}(?![ .-]?\d))\d{1,3}(?:[ .-]\d{1,4}){2,5}"
+    # International numbers with a leading "+": "+44 20 7946 0958",
+    # "+44 7911 123456", "+91 98765 43210". The lookahead caps the total at
+    # the E.164 maximum of 15 digits, so groups need no width cap of their own.
+    r"|\+(?=(?:\d[ .-]?){7,15}(?![ .-]?\d))\d{1,3}(?:[ .-]\d{1,12}){2,5}"
     r"|\+\d{7,15}"
     r")"
     # A number may touch an attached extension ("2671x22", "2671ext22"); any
