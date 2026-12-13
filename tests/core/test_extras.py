@@ -31,6 +31,24 @@ def test_require_module_missing_top_level_raises_with_hint() -> None:
     _assert_extra_hint(msg, "webrtc")
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="importlib.util.find_spec('pkg.sub') imports the missing parent and raises a bare "
+    "ModuleNotFoundError, so a dotted module name (e.g. 'aiohttp.web') loses the install hint "
+    "and the EASYCAT_E202 code",
+)
+def test_require_module_missing_dotted_parent_raises_with_hint() -> None:
+    with pytest.raises(ImportError) as exc_info:
+        require_module(
+            "easycat_definitely_missing_pkg.web",
+            extra="webrtc",
+            purpose="WebRTC signaling",
+        )
+    msg = str(exc_info.value)
+    assert "WebRTC signaling requires" in msg
+    _assert_extra_hint(msg, "webrtc")
+
+
 def test_require_module_transitive_import_error_wrapped_with_hint(monkeypatch) -> None:
     """A present module whose own import raises ModuleNotFoundError must still
     surface the helpful extra hint rather than propagating the raw error."""
