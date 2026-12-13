@@ -25,6 +25,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Communications :: Telephony",
     "Topic :: Multimedia :: Sound/Audio :: Speech",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
@@ -38,7 +39,7 @@ dependencies = [
     "soxr>=1.0.0",
     "typing-extensions>=4.16.0",
     "typer>=0.27.1",
-    "websockets>=14.0,<17",
+    "websockets>=14.0,<18",
 ]
 
 [project.scripts]
@@ -174,7 +175,7 @@ all = [
 ]
 
 [build-system]
-requires = ["uv_build>=0.12.1,<0.13.0"]
+requires = ["uv_build>=0.13.15,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
@@ -244,7 +245,7 @@ source-exclude = [
 # tool pin from each setup-uv step so lock generation remains reproducible;
 # --locked independently rejects dependency drift. Review both deliberately
 # before a uv minor-version upgrade.
-required-version = ">=0.11.0,<0.13.0"
+required-version = ">=0.12.0,<0.14.0"
 exclude-newer = "3 days"
 conflicts = [
     [
@@ -272,9 +273,9 @@ docs = [
     # them deliberately and verify ``uv run --group docs mkdocs build --strict``
     # after each change.
     "mkdocs==1.6.1",
-    "mkdocs-material==9.7.7",
+    "mkdocs-material==9.8.2",
     "pygments==2.21.0",
-    "pymdown-extensions==12.1",
+    "pymdown-extensions==12.3",
 ]
 dev = [
     "diff-cover>=10.4.1",
@@ -283,8 +284,10 @@ dev = [
     "mutmut>=3.7.0",
     "mypy>=2.3.0",
     # NumPy 2.5+ requires Python 3.12 and uses 3.12-only syntax in its stubs.
-    # Keep the dev environment compatible with mypy's Python 3.11 target.
-    "numpy<2.5",
+    # Keep the dev environment compatible with mypy's Python 3.11 target. NumPy
+    # 2.4 ships no Python 3.15 wheels, so 3.15 takes 2.5+ (run mypy on <=3.14).
+    "numpy<2.5; python_version < '3.15'",
+    "numpy>=2.5; python_version >= '3.15'",
     "pre-commit>=4.6.1",
     "pytest>=9.1.1",
     "pytest-asyncio>=1.0",

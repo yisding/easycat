@@ -39,7 +39,10 @@ def test_public_latency_facade_reexports_leaf_implementations() -> None:
     assert latency.LATENCY_TEST_FILE is LATENCY_TEST_FILE
     assert latency.LATENCY_SMOKE_TEST is LATENCY_SMOKE_TEST
     assert latency.LATENCY_SWEEP_TEST is LATENCY_SWEEP_TEST
-    assert set(latency.__all__) == {name for name in vars(latency) if not name.startswith("_")}
+    # pytest's assertion rewriting can add non-identifier helpers such as
+    # ``@py_builtins`` to plugin-distribution modules; they are not API.
+    public = {name for name in vars(latency) if name.isidentifier() and not name.startswith("_")}
+    assert set(latency.__all__) == public
 
 
 @pytest.mark.parametrize(

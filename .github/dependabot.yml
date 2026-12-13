@@ -14,13 +14,14 @@ updates:
       prefix: "chore"
       include: "scope"
     # Let a freshly published release soak before Dependabot opens a PR, so a
-    # compromised/yanked version does not land the day it ships. Patch releases
-    # soak briefly, minors a week, majors two weeks.
+    # compromised/yanked version does not land the day it ships. Patch and
+    # minor releases soak a week (zizmor's dependabot-cooldown minimum), majors
+    # two weeks.
     cooldown:
       default-days: 7
       semver-major-days: 14
       semver-minor-days: 7
-      semver-patch-days: 3
+      semver-patch-days: 7
     # Group this ecosystem's weekly bumps instead of opening one PR per package.
     # Split by risk: safe minor/patch upgrades land together in one easy-to-merge
     # PR, while potentially breaking majors are isolated in their own reviewable
@@ -91,6 +92,11 @@ updates:
       include: "scope"
     cooldown:
       default-days: 7
+    # The default image extras need onnxruntime, which has no Python 3.15
+    # wheels yet; move to 3.15 deliberately once it does.
+    ignore:
+      - dependency-name: "python"
+        versions: [">=3.15"]
     groups:
       docker-minor-patch:
         patterns:

@@ -99,7 +99,8 @@ recoverable from image history.
 
 ## What the image contains
 
-- `python:3.14-slim-bookworm` runtime
+- `python:3.14-slim-bookworm` runtime (the default `silero-vad` extra needs
+  onnxruntime, which has no Python 3.15 wheels yet)
 - EasyCat installed with the Dockerfile `EXTRAS` default: `openai`,
   `openai-agents`, `silero-vad`, `rnnoise`
 - Bundled Silero VAD and Smart-Turn v3.2 ONNX models

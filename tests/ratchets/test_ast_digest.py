@@ -1,7 +1,7 @@
 """Pin the ratchet digest so it cannot drift with the interpreter.
 
 Every manifest in this package records an ``ast_hash``, and CI verifies the same
-manifests on 3.11 and 3.14. The digest therefore has to be a property of the
+manifests on 3.11 and 3.15. The digest therefore has to be a property of the
 source, not of the running interpreter's ``ast.dump``. These tests fail on the
 interpreter where a regression appears, which is what makes the cross-version
 matrix meaningful instead of a coin flip.

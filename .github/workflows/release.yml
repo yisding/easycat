@@ -23,7 +23,7 @@ jobs:
   # live provider keys the gate reads; the reusable workflow keeps its own
   # `release-validation` environment and minimal `contents: read` scope.
   validate:
-    uses: ./.github/workflows/release-validation.yml
+    uses: ./.github/workflows/release-validation.yml  # zizmor: ignore[self-repository]
     # Pass only the four provider keys the gate reads, explicitly (not
     # `secrets: inherit`, which would hand the reusable workflow every repo
     # secret). No PyPI credential is passed — publishing is tokenless via OIDC.
@@ -48,9 +48,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         with:
-          version: "0.12.1"
+          version: "0.13.15"
           # No cache on the release build: it runs once per tag, so the cache
           # saves little, and an enabled cache in a publishing workflow is a
           # cache-poisoning vector (zizmor cache-poisoning).
