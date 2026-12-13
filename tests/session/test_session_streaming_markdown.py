@@ -681,3 +681,71 @@ async def test_streaming_strip_markdown_escaped_tick_run_closes_without_fence():
     assert payloads[0].strip() == "Hello there."
     one_shot = strip_markdown("".join(deltas), normalize_code_spans=True)
     assert " ".join(payloads).split() == one_shot.split()
+
+
+# A ``__`` inside a word and a spaced ``**`` operator are literal text: neither
+# can open emphasis, and ``strip_markdown`` keeps both verbatim. The streaming
+# openness check counts every ``**`` / ``__`` occurrence instead, so one such
+# token holds the markdown window open for the rest of the turn and no later
+# sentence is sent to TTS until the final flush.
+_LITERAL_DELIMITER_SENTENCES = [
+    pytest.param("The file test__one.py is ready. ", id="intraword-double-underscore"),
+    pytest.param("Two cubed is 2 ** 3. ", id="spaced-power-operator"),
+]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="markdown_open_state counts literal **/__ as unclosed bold (gh 1370)",
+)
+@pytest.mark.parametrize("sentence", _LITERAL_DELIMITER_SENTENCES)
+def test_literal_double_delimiters_do_not_hold_markdown_window_open(sentence: str) -> None:
+    # The same tokens strip_markdown leaves untouched ...
+    assert strip_markdown(sentence) == sentence.strip()
+    # ... must not be reported as an unfinished bold span.
+    assert not has_unclosed_markdown_delimiters(sentence)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="markdown_open_state counts literal **/__ as unclosed bold (gh 1370)",
+)
+@pytest.mark.parametrize("sentence", _LITERAL_DELIMITER_SENTENCES)
+async def test_literal_double_delimiters_do_not_stall_streaming_tts(sentence: str) -> None:
+    from easycat.integrations.agents.base import AgentBridgeEvent
+    from easycat.session._streaming import consume_agent_stream
+    from easycat.tts.input import TTSInput
+
+    deltas = [sentence, "It has two tests. ", "Run them with pytest. "]
+    tts_queue: asyncio.Queue[TTSInput | None] = asyncio.Queue()
+    queued_before_done: list[str] = []
+
+    async def _stream() -> AsyncIterator[AgentBridgeEvent]:
+        for delta in deltas:
+            yield AgentBridgeEvent(kind="text_delta", text=delta)
+        # Snapshot what streaming already handed to TTS before the agent
+        # finishes; completed sentences should not wait for the final flush.
+        while not tts_queue.empty():
+            payload = tts_queue.get_nowait()
+            assert payload is not None
+            queued_before_done.append(payload.text)
+        yield AgentBridgeEvent(kind="done", text="".join(deltas))
+
+    cancel_token = CancelToken()
+    await consume_agent_stream(
+        _stream,
+        cancel_token=cancel_token,
+        tts_queue=tts_queue,
+        emit=AsyncMock(),
+        prepare_tts_payload=lambda text, **_: TTSInput(text=text),
+        strip_md=True,
+        turn=TurnContext(turn_id="literal-delimiters", cancel_token=cancel_token),
+    )
+
+    assert [text.strip() for text in queued_before_done] == [delta.strip() for delta in deltas]
+
+
+def test_plain_sentence_control_does_not_hold_markdown_window_open() -> None:
+    # Control for the xfail cases above: the same sentence without the
+    # literal double delimiter is already treated as closed.
+    assert not has_unclosed_markdown_delimiters("The file test_one.py is ready. ")
