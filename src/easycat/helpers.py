@@ -8,6 +8,7 @@ import os
 import sys
 from typing import TYPE_CHECKING, Literal
 
+from easycat._credentials import has_usable_credential
 from easycat._env import is_truthy
 from easycat._pipeline_decisions import noise_reduction_enabled
 from easycat._signals import create_shutdown_event as _create_shutdown_event
@@ -31,9 +32,12 @@ def require_env(name: str) -> str:
     doctor`` and ``easycat plan`` report for this cause — ``EASYCAT_E203`` for a
     known provider credential, ``EASYCAT_E210`` for any other project variable —
     under ``easycat_code`` / ``easycat_context`` and as an exception note.
+    An unset, empty, or whitespace-only value counts as missing.
     """
     value = os.getenv(name)
-    if not value:
+    # Blank and whitespace-only values are missing, as in ``easycat doctor``
+    # and ``EasyConfig``; a usable value is returned unchanged.
+    if not has_usable_credential(value):
         err = SystemExit(
             f"{name} is required. Set it before running, for example: "
             f"export {name}=...; verify provider keys with `uv run easycat doctor`. "

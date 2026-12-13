@@ -2,7 +2,7 @@
 
 ``easycat doctor`` and ``EasyConfig`` both treat a blank or whitespace-only
 credential as missing (``easycat._credentials.has_usable_credential``).
-``require_env`` only checks ``not value``, so a whitespace-only value passes
+``require_env`` used to check only ``not value``, so a whitespace-only value passed
 the startup guard that scaffolded apps and examples rely on. For
 ``OPENAI_API_KEY`` the user gets a later ``EasyConfig`` EASYCAT_E203 traceback
 instead of the clean exit hint; for project variables such as
@@ -21,10 +21,6 @@ from easycat.helpers import require_env
 _BLANK_VALUES = [" ", "   ", "\t", "\n", " \t\r\n "]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="require_env accepts whitespace-only values that doctor reports as missing",
-)
 @pytest.mark.parametrize("value", _BLANK_VALUES, ids=repr)
 def test_require_env_rejects_whitespace_only_credential(
     monkeypatch: pytest.MonkeyPatch, value: str
@@ -37,10 +33,6 @@ def test_require_env_rejects_whitespace_only_credential(
     assert exc_info.value.easycat_code == "EASYCAT_E203"  # type: ignore[attr-defined]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="require_env accepts whitespace-only values that doctor reports as missing",
-)
 @pytest.mark.parametrize("value", _BLANK_VALUES, ids=repr)
 def test_require_env_rejects_whitespace_only_project_variable(
     monkeypatch: pytest.MonkeyPatch, value: str
