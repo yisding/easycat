@@ -67,7 +67,11 @@ def split_at_sentence_boundaries(text: str) -> tuple[str, str]:
     result = _SENTENCE_SEGMENTER.segment_with_lookahead(text)
     if not result.segments:
         return "", text
-    if not result.should_wait_for_more and not _ends_with_held_initial_period(text):
+    if (
+        not result.should_wait_for_more
+        and not _ends_with_held_initial_period(text)
+        and not _ends_with_held_address_separator(text)
+    ):
         return text, ""
     if len(result.segments) == 1:
         return "", text
@@ -126,6 +130,12 @@ _DOMAIN_TOKEN_RE = re.compile(r"^(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,
 _EMAIL_TOKEN_RE = re.compile(
     r"^[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}$", re.IGNORECASE
 )
+# What precedes a ``.`` that ends the buffer inside an email address or a
+# dotted hostname (``support@example`` / ``www.example``), see
+# ``_is_held_address_separator``.  A lone word (``for example``) or a handle
+# (``@example``) does not match, so an ordinary sentence end is not held.
+_EMAIL_PREFIX_RE = re.compile(r"^[a-z0-9._%+-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)*$", re.IGNORECASE)
+_DOTTED_HOST_PREFIX_RE = re.compile(r"^[a-z0-9-]+(?:\.[a-z0-9-]+)+$", re.IGNORECASE)
 
 
 def split_first_clause(text: str) -> tuple[str, str]:
@@ -157,7 +167,7 @@ def split_first_clause(text: str) -> tuple[str, str]:
             continue
         if _is_numeric_separator(text, i):
             continue
-        if _is_in_token_clause_separator(text, i):
+        if _is_in_token_clause_separator(text, i) or _is_held_address_separator(text, i):
             continue
         # Keep closing quotes/brackets and attached citations with the clause
         # they close, and include any trailing whitespace so the remaining
@@ -333,13 +343,10 @@ def _is_in_token_clause_separator(text: str, index: int) -> bool:
     ``nginx:latest``, ``std::vector``, ``foo,bar``), so it is not an early
     pause.  Non-ASCII followers still count as a boundary, so CJK text
     written with ASCII punctuation and no spaces keeps its early split.  At
-    the end of the buffer, :func:`_is_held_address_separator` holds a colon
-    that a later delta may still continue as a port.
+    the end of the buffer see :func:`_is_held_address_separator`.
     """
-    if text[index] not in ",;:":
+    if text[index] not in ",;:" or index + 1 == len(text):
         return False
-    if index + 1 == len(text):
-        return _is_held_address_separator(text, index)
     next_char = text[index + 1]
     return (
         next_char.isascii()
@@ -351,16 +358,27 @@ def _is_in_token_clause_separator(text: str, index: int) -> bool:
 def _is_held_address_separator(text: str, index: int) -> bool:
     """Whether the separator ending the buffer at *index* may continue an address.
 
-    A streamed delta can stop right after the ``:`` of ``localhost:8080`` or
-    ``example.com:8080``; the port is still to come, so hold the colon for
-    the next delta instead of ending the clause there.  The cost is one
-    delta of latency for a clause that really ends with a hostname and a
-    colon.
+    A streamed delta can stop right after a separator inside an address,
+    where the segmenter or the clause scan would see a boundary:
+
+    - the ``:`` of ``localhost:8080`` or ``example.com:8080``, before the
+      port;
+    - a ``.`` of ``support@example.com`` or ``www.example.com``, before the
+      next label.  ``support@example.`` is never a whole address, and a
+      dotted host may still grow (``example.com`` → ``example.com.au``).
+
+    Hold such a separator for the next delta instead of ending the clause
+    or sentence there; any following character, whitespace included,
+    settles it.  The cost is one delta of latency for a clause or sentence
+    that really ends with a hostname or an email address.
     """
     if index + 1 != len(text):
         return False
+    prefix = _token_prefix(text, index)
     if text[index] == ":":
-        return _is_host_token(_token_prefix(text, index))
+        return _is_host_token(prefix)
+    if text[index] == ".":
+        return bool(_EMAIL_PREFIX_RE.match(prefix) or _DOTTED_HOST_PREFIX_RE.match(prefix))
     return False
 
 

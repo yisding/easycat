@@ -1081,14 +1081,6 @@ def test_audio_bytes_likely_heard_hybrid_tail_cap_zero_keeps_ack_cap():
     assert heard == 20
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Bug: a streamed delta ending at the '.' inside an email address or "
-        "hostname is shipped as a finished sentence, splitting the address "
-        "across two TTS payloads."
-    ),
-)
 @pytest.mark.parametrize("strip_md", [False, True])
 @pytest.mark.parametrize(
     ("deltas", "address"),
@@ -1115,3 +1107,38 @@ async def test_stream_holds_address_dot_at_delta_end_for_lookahead(
     payloads = _drain(tts_queue)
     assert "".join(payloads) == "".join(deltas)
     assert any(address in payload for payload in payloads), payloads
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Email support@example.", ("", "Email support@example.")),
+        ("Visit www.example.", ("", "Visit www.example.")),
+        ("Read the docs at docs.python.", ("", "Read the docs at docs.python.")),
+        ("It is done. Email support@example.", ("It is done. ", "Email support@example.")),
+    ],
+)
+def test_split_at_sentence_boundaries_holds_trailing_address_dot(
+    text: str, expected: tuple[str, str]
+) -> None:
+    # The dot ends the buffer inside an address, so the address may continue.
+    assert split_at_sentence_boundaries(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "I like tools, for example.",
+        "Say hello to @example.",
+        "Email support@example. ",
+    ],
+)
+def test_split_at_sentence_boundaries_does_not_hold_ordinary_sentence_end(text: str) -> None:
+    # A lone word or a handle is not an address, and whitespace after the dot
+    # settles it.
+    assert split_at_sentence_boundaries(text) == (text, "")
+
+
+def test_split_first_clause_holds_trailing_address_dot() -> None:
+    text = "Please write to support@example."
+    assert split_first_clause(text) == ("", text)

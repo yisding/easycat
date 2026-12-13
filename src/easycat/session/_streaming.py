@@ -400,8 +400,9 @@ class _SentenceStreamBuffer:
 
     async def _add_markdown_delta(self, delta: str) -> bool:
         # A trailing "3." / "1," / lone-letter period ("tools e.") or an
-        # address separator ("localhost:") was held for lookahead, so the
-        # next delta must recheck even without a trigger character of its own.
+        # address separator ("localhost:", "support@example.") was held for
+        # lookahead, so the next delta must recheck even without a trigger
+        # character of its own.
         had_lookahead_hold = (
             self._has_trailing_numeric_separator(self._text)
             or _ends_with_held_initial_period(self._text)
