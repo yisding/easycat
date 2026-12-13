@@ -36,7 +36,7 @@ _MD_DETECT_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"(?<!\w)_(?=\S)(.+?)(?<=\S)_(?!\w)"),  # italic _text_
     re.compile(r"~~.+?~~"),  # strikethrough
     re.compile(r"`.+?`"),  # inline code
-    re.compile(r"^#{1,6}\s+", re.MULTILINE),  # headings
+    re.compile(r"^(?:>[ \t]*)*#{1,6}\s+", re.MULTILINE),  # headings, also quoted
     re.compile(r"^\s*[-*+]\s+", re.MULTILINE),  # unordered lists
     # Ordered lists: intentionally cap to 1–3 digits to avoid stripping
     # leading year-like numeric sentences (e.g. "2026. We launched").
@@ -125,12 +125,16 @@ _BOLD_UNDERSCORE_RE = re.compile(r"(?<!\w)__(?=\S)([\s\S]+?)(?<=\S)__(?!\w)")
 _ITALIC_ASTERISK_RE = re.compile(r"(?<![\w*])\*(?![\s*])(.+?)(?<![\s*])\*(?![\w*])")
 _ITALIC_UNDERSCORE_RE = re.compile(r"(?<!\w)_(?=\S)(.+?)(?<=\S)_(?!\w)")
 _STRIKETHROUGH_RE = re.compile(r"~~(.+?)~~")
-_HEADING_RE = re.compile(r"^#{1,6}\s+", re.MULTILINE)
+# Blockquote markers before a block (``> # Title``), as ``_BLOCKQUOTE_RE``
+# strips them.  The heading passes run before the blockquote pass, so they look
+# past these markers (and keep them for that pass) to reach a quoted heading.
+_QUOTE_PREFIX = r"(?:>[ \t]*)*"
+_HEADING_RE = re.compile(rf"^({_QUOTE_PREFIX})#{{1,6}}\s+", re.MULTILINE)
 # A whole ATX heading line, split into its opener and the rest of the line, so
 # the optional closing ``#`` run (``# Title #``) can be dropped before the
 # opener pass.  The closer is located with ``str.rstrip`` in the callback
 # rather than a backtracking pattern, keeping the pass linear on long lines.
-_HEADING_LINE_RE = re.compile(r"^(#{1,6}[ \t])([^\r\n]*)", re.MULTILINE)
+_HEADING_LINE_RE = re.compile(rf"^({_QUOTE_PREFIX}#{{1,6}}[ \t])([^\r\n]*)", re.MULTILINE)
 _BLOCKQUOTE_RE = re.compile(r"^(?:>[ \t]*)+", re.MULTILINE)
 # A GFM task-list checkbox (``[ ]``, ``[x]`` or ``[X]`` then whitespace) right
 # after a list marker on the same line is decoration like the marker itself, so
@@ -906,7 +910,7 @@ def strip_markdown(text: str, *, trim: bool = True, normalize_code_spans: bool =
     result = _STRIKETHROUGH_RE.sub(r"\1", result)
 
     # 8. Headings: the opener (the closing ``#`` run went in step 2c).
-    result = _HEADING_RE.sub("", result)
+    result = _HEADING_RE.sub(r"\1", result)
 
     # 9. Blockquotes
     result = _BLOCKQUOTE_RE.sub("", result)

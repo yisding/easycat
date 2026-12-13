@@ -772,12 +772,6 @@ def test_strip_markdown_keeps_paragraph_break_inside_multi_paragraph_blockquote(
     assert strip_markdown("> Quote one.\n>\n> Quote two.") == "Quote one.\n\nQuote two."
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="both heading passes (closer at step 2c, opener at step 8) are anchored at line "
-    "start and run before the blockquote marker is stripped, so an ATX heading inside a "
-    "blockquote keeps its '#' runs in the text sent to TTS",
-)
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
