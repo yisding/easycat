@@ -70,7 +70,11 @@ def _extract_area_code(phone: str) -> str | None:
     are accepted:
 
     * an 11-digit string with a leading ``1`` country code (``+1NXXNXXXXXX``), or
-    * a bare 10-digit national number (``NXXNXXXXXX``).
+    * a bare 10-digit national number (``NXXNXXXXXX``) with no ``+`` prefix.
+
+    A ``+`` prefix means the country code follows, so a ``+`` number is only
+    accepted with country code ``1``: ``+20 15 178 128`` (Egypt) has 10 digits
+    but must not be read as NJ area code ``201`` (gh 1333).
 
     Anything else (too few/too many digits, or a non-``1`` country code) returns
     ``None`` rather than guessing ``digits[:3]``.  Guessing would let a
@@ -87,7 +91,7 @@ def _extract_area_code(phone: str) -> str | None:
     digits = _strip_to_digits(phone)
     if len(digits) == 11 and digits.startswith("1"):
         return digits[1:4]
-    if len(digits) == 10:
+    if len(digits) == 10 and not phone.lstrip().startswith("+"):
         return digits[:3]
     return None
 

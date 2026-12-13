@@ -83,11 +83,6 @@ class TestCallingHoursEnforcement:
         # And the call must be blocked rather than allowed via a guessed tz.
         assert not check_calling_hours("+442012345678")
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="_extract_area_code accepts any 10-digit number, including E.164 numbers "
-        "with a non-+1 country code, so foreign numbers resolve to a US timezone",
-    )
     @pytest.mark.parametrize(
         "phone",
         [
