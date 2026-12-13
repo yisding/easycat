@@ -1,14 +1,14 @@
 """Scaffold ``required_env`` / ``optional_env`` names must not end in a newline.
 
-``easycat.cli.diagnose.doctor._ENV_NAME_RE`` is anchored with ``$`` and used
+``easycat.cli.diagnose.doctor._ENV_NAME_RE`` was anchored with ``$`` and used
 with ``re.match``. Python's ``$`` also matches *before* a trailing ``\\n``, so
-``_load_scaffold_requirements`` accepts ``required_env = ["OPENAI_API_KEY\\n"]``
+``_load_scaffold_requirements`` accepted ``required_env = ["OPENAI_API_KEY\\n"]``
 even though it promises "an array of env-var names". ``easycat doctor`` then
-checks a variable that can never be exported and reports the credential as
+checked a variable that can never be exported and reported the credential as
 missing however the operator sets ``OPENAI_API_KEY``.
 
-The strict-xfail cases document the bug; the controls pin behavior that is
-already correct.
+The rejection cases pin the fix; the controls pin well-formed names and other
+malformed shapes.
 """
 
 from __future__ import annotations
@@ -18,11 +18,6 @@ from pathlib import Path
 import pytest
 
 from easycat.cli.diagnose.doctor import _load_scaffold_requirements
-
-_BUG = (
-    "doctor._ENV_NAME_RE uses '$', which matches before a trailing newline, so a "
-    "malformed scaffold env-var name is accepted instead of raising ValueError"
-)
 
 
 def _write_scaffold(tmp_path: Path, *, required: str, optional: str = "[]") -> Path:
@@ -37,14 +32,12 @@ def _write_scaffold(tmp_path: Path, *, required: str, optional: str = "[]") -> P
     return path
 
 
-@pytest.mark.xfail(strict=True, reason=_BUG)
 def test_required_env_name_with_trailing_newline_is_rejected(tmp_path: Path) -> None:
     path = _write_scaffold(tmp_path, required='["OPENAI_API_KEY\\n"]')
     with pytest.raises(ValueError, match="required_env"):
         _load_scaffold_requirements(path)
 
 
-@pytest.mark.xfail(strict=True, reason=_BUG)
 def test_optional_env_name_with_trailing_newline_is_rejected(tmp_path: Path) -> None:
     path = _write_scaffold(
         tmp_path, required='["OPENAI_API_KEY"]', optional='["DEEPGRAM_API_KEY\\n"]'

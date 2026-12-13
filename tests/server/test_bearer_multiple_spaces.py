@@ -14,8 +14,8 @@ becomes part of the compared value and a correct token is rejected:
 - :func:`easycat.telephony.bearer_token_matches` (the Twilio call API) returns
   ``False``.
 
-The strict-xfail tests pin the expected behavior; the controls pass today and
-must keep passing after the fix.
+The tests pin the accepted multi-space form; the controls pin the rejected
+shapes (wrong token, blank credential, tab separator).
 """
 
 from __future__ import annotations
@@ -38,11 +38,6 @@ _MULTI_SPACE_HEADERS = [
     pytest.param(f"bearer  {TOKEN}", id="lowercase-scheme-two-spaces"),
 ]
 
-_XFAIL_REASON = (
-    "bearer parsers split on the first space only, so RFC 9110 1*SP separators "
-    "leak into the compared credential"
-)
-
 
 class _AiohttpReq:
     """Minimal aiohttp-style request: ``.headers`` + ``.query`` mappings."""
@@ -60,7 +55,6 @@ def _requests(header: str) -> list[object]:
     ]
 
 
-@pytest.mark.xfail(strict=True, reason=_XFAIL_REASON)
 @pytest.mark.parametrize("header", _MULTI_SPACE_HEADERS)
 def test_bearer_token_auth_accepts_multiple_spaces_after_scheme(header: str) -> None:
     auth = BearerTokenAuth(token=TOKEN)
@@ -70,13 +64,12 @@ def test_bearer_token_auth_accepts_multiple_spaces_after_scheme(header: str) -> 
         assert result.reason == "allowed"
 
 
-@pytest.mark.xfail(strict=True, reason=_XFAIL_REASON)
 @pytest.mark.parametrize("header", _MULTI_SPACE_HEADERS)
 def test_twilio_bearer_token_matches_accepts_multiple_spaces_after_scheme(header: str) -> None:
     assert bearer_token_matches(header, TOKEN) is True
 
 
-# ── Controls (pass today) ─────────────────────────────────────────────
+# ── Controls ─────────────────────────────────────────────────────────
 
 
 def test_bearer_single_space_is_accepted_by_both_parsers() -> None:

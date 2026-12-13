@@ -10,22 +10,6 @@ from easycat.validation.redaction import REDACTED_SECRET, redact_text
 # only the URL-userinfo rule can remove it.
 _PASSWORD = "hunter2Tr0ub4dor"
 
-_NON_HTTP_USERINFO_XFAIL = pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "redaction: the URL-userinfo rule only knows http(s)/ws(s) URLs, so the password "
-        "of scheme://user:password@host is left in text for every other scheme "
-        "(sftp, s3, abs, postgres, redis, ...)"
-    ),
-)
-
-_EMPTY_USER_XFAIL = pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "redaction: the URL-userinfo rule requires a non-empty user, so the password of "
-        "https://:password@host is left in text under the secrets policy"
-    ),
-)
 
 # ``scheme://user:password@host`` URLs with a scheme other than http(s)/ws(s).
 # The first three use Litestream replica schemes (``runtime/journal_sql.py``
@@ -52,7 +36,6 @@ _TEXT_TEMPLATES = [
 ]
 
 
-@_NON_HTTP_USERINFO_XFAIL
 @pytest.mark.parametrize("policy", ["secrets", "pii"])
 @pytest.mark.parametrize("template", _TEXT_TEMPLATES)
 @pytest.mark.parametrize("url", _NON_HTTP_CREDENTIAL_URLS)
@@ -85,7 +68,6 @@ def test_redact_text_keeps_user_and_host_of_https_userinfo_url() -> None:
     assert redacted == f"GET https://app:{REDACTED_SECRET}@db.internal/x"
 
 
-@_EMPTY_USER_XFAIL
 @pytest.mark.parametrize("scheme", ["http", "https", "ws", "wss"])
 def test_redact_text_covers_http_userinfo_password_with_empty_user(scheme: str) -> None:
     # ``https://:password@host`` is valid userinfo with an empty user. The
@@ -95,7 +77,6 @@ def test_redact_text_covers_http_userinfo_password_with_empty_user(scheme: str) 
     assert _PASSWORD not in redacted
 
 
-@_NON_HTTP_USERINFO_XFAIL
 @pytest.mark.parametrize("redaction", ["secrets", "pii"])
 @pytest.mark.parametrize("url", _NON_HTTP_CREDENTIAL_URLS)
 def test_journal_error_redaction_covers_non_http_userinfo_password(

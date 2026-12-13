@@ -91,16 +91,16 @@ class OpenAISTTConfig:
             raise ValueError(
                 "OpenAISTTConfig.stream_timeout must be a finite positive number when set"
             )
-        if self.max_stream_events <= 0:
-            raise ValueError("OpenAISTTConfig.max_stream_events must be positive")
-        if self.max_stream_line_bytes <= 0:
-            raise ValueError("OpenAISTTConfig.max_stream_line_bytes must be positive")
-        if self.max_stream_total_bytes <= 0:
-            raise ValueError("OpenAISTTConfig.max_stream_total_bytes must be positive")
-        if self.max_transcript_chars <= 0:
-            raise ValueError("OpenAISTTConfig.max_transcript_chars must be positive")
-        if self.max_partial_events <= 0:
-            raise ValueError("OpenAISTTConfig.max_partial_events must be positive")
+        # NaN/inf would pass a bare ``<= 0`` check and make every later
+        # ``count > cap`` comparison False, silently disabling the limit.
+        for name in (
+            "max_stream_events",
+            "max_stream_line_bytes",
+            "max_stream_total_bytes",
+            "max_transcript_chars",
+            "max_partial_events",
+        ):
+            STTBase._validate_positive_limit(f"OpenAISTTConfig.{name}", getattr(self, name))
 
 
 class OpenAISTT(ProviderErrorEmitter, STTBase):
