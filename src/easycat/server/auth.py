@@ -251,8 +251,14 @@ class BearerTokenAuth:
             scheme, separator, credential = header.partition(" ")
             if separator == " " and scheme.lower() == "bearer":
                 # RFC 9110 / RFC 6750: ``1*SP`` separates scheme and credential.
-                # Only SP is skipped; a tab separator stays rejected.
-                return _ALLOWED if self._token_matches(credential.lstrip(" ")) else _INVALID
+                # Only SP is skipped; a tab separator stays rejected.  A header
+                # credential can then never start with SP, so a configured
+                # token's leading SP is skipped the same way.
+                return (
+                    _ALLOWED
+                    if constant_time_strings_equal(credential.lstrip(" "), self.token.lstrip(" "))
+                    else _INVALID
+                )
         if self.allow_query_token:
             query_token = request.query_token
             if query_token is not None:

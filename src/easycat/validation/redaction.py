@@ -100,8 +100,11 @@ _URL_RE = re.compile(r"(?:https?|wss?|ws)://[^\s\"')\]}]+", re.IGNORECASE)
 # (Litestream ``sftp``/``s3``/``abs`` replicas, ``postgres``, ``redis``...), not
 # only web URLs. The user may be empty (``redis://:password@host``). The scheme
 # must start at a non-scheme character so ``x-sftp://`` is matched whole.
+# Userinfo ends before the first ``/``, ``?`` or ``#`` (RFC 3986), so an ``@``
+# in a path, query or fragment (``redis://host:6379?contact=ops@x``) is not
+# mistaken for the end of a password.
 _URL_USERINFO_SECRET_RE = re.compile(
-    r"(?i)((?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://[^/\s:@]*:)[^/\s@]+(@)"
+    r"(?i)((?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://[^/?#\s:@]*:)[^/?#\s@]+(@)"
 )
 _URL_QUERY_SECRET_RE = re.compile(
     r"(?i)([?&](?:"

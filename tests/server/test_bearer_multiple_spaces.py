@@ -102,3 +102,18 @@ def test_tab_separator_is_not_a_bearer_credential() -> None:
     for request in _requests(f"Bearer\t{TOKEN}"):
         assert auth.authorize(request).allowed is False  # type: ignore[arg-type]
     assert bearer_token_matches(f"Bearer\t{TOKEN}", TOKEN) is False
+
+
+@pytest.mark.parametrize("header", [f"Bearer {TOKEN}", f"Bearer  {TOKEN}"])
+def test_configured_token_with_leading_space_still_authorizes(header: str) -> None:
+    # A header credential never keeps a leading SP once ``1*SP`` is skipped,
+    # so a configured token's leading SP is skipped the same way.
+    auth = BearerTokenAuth(token=f" {TOKEN}")
+    for request in _requests(header):
+        assert auth.authorize(request).allowed is True  # type: ignore[arg-type]
+    assert bearer_token_matches(header, f" {TOKEN}") is True
+
+
+def test_all_space_configured_token_never_authorizes() -> None:
+    assert bearer_token_matches("Bearer   ", "   ") is False
+    assert bearer_token_matches("Bearer  x", "   ") is False

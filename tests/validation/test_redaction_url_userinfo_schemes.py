@@ -103,6 +103,9 @@ def test_journal_error_redaction_covers_non_http_userinfo_password(
         # ``@`` and ``:`` outside a URL authority.
         "ratio 3:1 @ 16kHz",
         "s3://bucket/journals/2026-11-05T12:30:00@v2.sqlite",
+        # ``@`` in a query or fragment after a port is not userinfo.
+        "redis://cache.internal:6379?contact=ops@example.com",
+        "https://example.com:8443#owner:ops@example.com",
     ],
 )
 def test_redact_text_keeps_urls_without_a_userinfo_password(text: str) -> None:

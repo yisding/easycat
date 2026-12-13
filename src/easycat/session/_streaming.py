@@ -331,6 +331,9 @@ class _SentenceStreamBuffer:
         # non-space, non-``(`` continuation disambiguates that case, so we
         # recheck eagerly rather than waiting for a markdown-closer character.
         self._awaiting_link_dest = False
+        # Whether the last markdown recheck's stripped window ended in a
+        # lookahead hold, so the next delta rechecks (see ``_add_markdown_delta``).
+        self._stripped_lookahead_hold = False
         self._payload_count = 0
         self._suppressed = False
 
@@ -404,11 +407,16 @@ class _SentenceStreamBuffer:
         # address separator ("localhost:", "support@example.") was held for
         # lookahead, so the next delta must recheck even without a trigger
         # character of its own.
+        # The raw text may hide a hold behind markdown (``**localhost:**``
+        # strips to a held ``localhost:``), so the last recheck also records
+        # whether its stripped window ended in one.
         had_lookahead_hold = (
-            self._has_trailing_numeric_separator(self._text)
+            self._stripped_lookahead_hold
+            or self._has_trailing_numeric_separator(self._text)
             or _ends_with_held_initial_period(self._text)
             or _ends_with_held_address_separator(self._text)
         )
+        self._stripped_lookahead_hold = False
         # A backtick run at the end of the text may still grow, so
         # ``markdown_open_state`` holds an inline span that it closes open.
         # Any delta settles the run, so recheck even without a closer in it.
@@ -463,7 +471,11 @@ class _SentenceStreamBuffer:
         if self._markdown_window_open:
             return False
 
-        ready, _remaining = self._split_pending(self._unspoken_window())
+        window = self._unspoken_window()
+        self._stripped_lookahead_hold = _ends_with_held_initial_period(
+            window
+        ) or _ends_with_held_address_separator(window)
+        ready, _remaining = self._split_pending(window)
         # Commit the split before queueing.  The first-payload handoff yields
         # after the payload is accepted, so cancellation in that window must
         # not leave the queued prefix outside ``_spoken`` for a later flush to
@@ -503,6 +515,7 @@ class _SentenceStreamBuffer:
 
     def _reset_text(self) -> None:
         self._text = ""
+        self._stripped_lookahead_hold = False
         self._carry = ""
         self._spoken = ""
         self._snapshot_raw_len = 0

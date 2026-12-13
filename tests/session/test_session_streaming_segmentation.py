@@ -1168,3 +1168,39 @@ def test_split_at_sentence_boundaries_does_not_hold_ordinary_sentence_end(text: 
 def test_split_first_clause_holds_trailing_address_dot() -> None:
     text = "Please write to support@example."
     assert split_first_clause(text) == ("", text)
+
+
+@pytest.mark.parametrize(
+    ("strip_md", "deltas"),
+    [
+        (False, ["The server is localhost:", " open the page"]),
+        (True, ["The server is localhost:", " open the page"]),
+        # The held colon hides behind a markdown closer in the raw text.
+        (True, ["The server is **localhost:**", " open the page"]),
+    ],
+)
+async def test_held_host_colon_is_rechecked_on_the_next_delta(
+    strip_md: bool, deltas: list[str]
+) -> None:
+    """A clause held at ``localhost:`` ships on the next delta in both modes."""
+    buffer, tts_queue = _stream_buffer(strip_md)
+    await buffer.add_delta(deltas[0])
+    assert _drain(tts_queue) == []
+    await buffer.add_delta(deltas[1])
+    assert _drain(tts_queue) == ["The server is localhost: "]
+
+
+@pytest.mark.parametrize(
+    ("text", "is_open"),
+    [
+        # A closed code span is a non-word neighbour, as in ``strip_markdown``,
+        # so the ``__`` after it can still open bold.
+        ("a`x`__bold words here, ", True),
+        ("a`x`__bold words here, more__ Done.", False),
+        ("__bold a__`x`b", False),
+    ],
+)
+def test_markdown_open_state_keeps_code_span_boundaries(text: str, is_open: bool) -> None:
+    from easycat.session.text import markdown_open_state
+
+    assert markdown_open_state(text)[0] is is_open

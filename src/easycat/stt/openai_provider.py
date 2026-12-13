@@ -100,7 +100,12 @@ class OpenAISTTConfig:
             "max_transcript_chars",
             "max_partial_events",
         ):
-            STTBase._validate_positive_limit(f"OpenAISTTConfig.{name}", getattr(self, name))
+            value = getattr(self, name)
+            # The shared validator treats ``None`` as "unset" for optional audio
+            # caps; these caps are required, so ``None`` is rejected here.
+            if value is None:
+                raise ValueError(f"OpenAISTTConfig.{name} must be a positive finite number")
+            STTBase._validate_positive_limit(f"OpenAISTTConfig.{name}", value)
 
 
 class OpenAISTT(ProviderErrorEmitter, STTBase):

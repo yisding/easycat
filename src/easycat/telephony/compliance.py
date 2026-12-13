@@ -482,12 +482,18 @@ class SQLiteDNCList:
         return number, _legacy_nanp_dnc_key(number) or number
 
     def remove(self, phone: str) -> None:
-        """Remove a number from the DNC list (no-op if absent)."""
-        keys = self._lookup_keys(phone)
-        if keys is None:
+        """Remove a number from the DNC list (no-op if absent).
+
+        Only the number's own key is deleted.  A legacy 10-digit row keeps
+        blocking (see :meth:`is_on_dnc`) because it is ambiguous: the digit-only
+        fallback also stored ``+20 15 178 128`` there, so deleting it for
+        ``+1 201 517 8128`` could unblock a different number.
+        """
+        number = self._normalize_lookup(phone)
+        if number is None:
             return
         with self._lock:
-            self._conn.execute("DELETE FROM dnc_numbers WHERE number IN (?, ?)", keys)
+            self._conn.execute("DELETE FROM dnc_numbers WHERE number = ?", (number,))
             self._conn.commit()
             self._harden()
 

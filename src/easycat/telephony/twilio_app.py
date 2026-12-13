@@ -213,7 +213,12 @@ def bearer_token_matches(header: str | None, token: str) -> bool:
     if separator != " " or scheme.lower() != "bearer":
         return False
     # RFC 9110 / RFC 6750 allow ``1*SP`` between the scheme and the credential.
+    # The provided credential then never starts with SP, so a configured
+    # token's leading SP is skipped too; an all-space token still fails closed.
     provided = provided.lstrip(" ")
+    token = token.lstrip(" ")
+    if not token:
+        return False
     return provided.isascii() and token.isascii() and compare_digest(provided, token)
 
 

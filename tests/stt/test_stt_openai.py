@@ -804,7 +804,9 @@ _STREAM_RESPONSE_CAPS = [
 
 
 @pytest.mark.parametrize("limit_name", _STREAM_RESPONSE_CAPS)
-@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+# ``None`` too: these caps are required, unlike the optional audio caps whose
+# shared validator treats ``None`` as unset.
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), None])
 def test_openai_stt_config_rejects_nonfinite_stream_response_caps(
     limit_name: str,
     value: float,

@@ -263,7 +263,10 @@ class TestDNCNormalization:
     def test_sqlite_matches_legacy_ten_digit_nanp_key(self, tmp_path: Path) -> None:
         # Rows written by the digit-only fallback (or, before gh 1357, from bare
         # national input with phonenumbers installed) are keyed by 10 digits.
-        # They must still block, and be removable, whatever the current keying.
+        # They must still block whatever the current keying.  ``remove`` only
+        # deletes the number's own key: the fallback also stored a foreign
+        # ``+20 15 178 128`` as ``2015178128``, so a legacy row is ambiguous
+        # and is not deleted on behalf of the US number sharing its digits.
         db = tmp_path / "dnc.sqlite"
         conn = sqlite3.connect(db)
         conn.execute("CREATE TABLE dnc_numbers (number TEXT PRIMARY KEY)")
@@ -276,8 +279,19 @@ class TestDNCNormalization:
             assert store.is_on_dnc("+14155550100")
             assert store.is_on_dnc("4155550100")
             store.remove("+14155550100")
-            assert not store.is_on_dnc("4155550100")
-            assert len(store) == 0
+            if store._normalize("+14155550100") != "4155550100":
+                # The legacy row is a different key now: it keeps blocking.
+                assert store.is_on_dnc("+14155550100")
+                assert len(store) == 1
+            else:
+                # Without phonenumbers the legacy row is the number's own key.
+                assert not store.is_on_dnc("+14155550100")
+                assert len(store) == 0
+
+            # A row stored under the current key is removed as before.
+            store.add("+14155550199")
+            store.remove("4155550199")
+            assert not store.is_on_dnc("+14155550199")
         finally:
             store.close()
 

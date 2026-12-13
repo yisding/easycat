@@ -98,7 +98,9 @@ def _to_ssml_payload(parts: list[str | _SSMLBreak]) -> TTSInput:
     return TTSInput(text=f"<speak>{_render_ssml_parts(parts)}</speak>", format="ssml")
 
 
-def _map_ssml_payload(payload: TTSInput, transform: Callable[[str], str | None]) -> TTSInput:
+def _map_ssml_payload(
+    payload: TTSInput, transform: Callable[[str, str, str], str | None]
+) -> TTSInput:
     """Transform only the text of an SSML payload, keeping its markup.
 
     Processors run as a serial chain, so earlier ``<break>`` tags and
@@ -108,6 +110,34 @@ def _map_ssml_payload(payload: TTSInput, transform: Callable[[str], str | None])
     if rendered is None:
         return payload
     return TTSInput(text=rendered, format="ssml")
+
+
+def _sub_within(
+    pattern: re.Pattern[str],
+    replacement: Callable[[re.Match[str]], str],
+    run: str,
+    before: str,
+    after: str,
+) -> str:
+    """Substitute *pattern* in *run*, judging lookarounds with its neighbours.
+
+    *before* and *after* are the visible characters around an SSML text run,
+    so a whole-word term is not matched where a tag splits a longer word
+    (``Mc<emphasis>Donald</emphasis>``). A match must lie inside *run*.
+    """
+    text = f"{before}{run}{after}"
+    end = len(before) + len(run)
+    parts: list[str] = []
+    cursor = pos = len(before)
+    while (match := pattern.search(text, pos)) is not None and match.start() < end:
+        if match.end() > end or match.end() == match.start():
+            pos = match.start() + 1
+            continue
+        parts.append(text[cursor : match.start()])
+        parts.append(replacement(match))
+        cursor = pos = match.end()
+    parts.append(text[cursor:end])
+    return "".join(parts)
 
 
 def _escaped_if_changed(source: str, transformed: str) -> str | None:
@@ -188,8 +218,8 @@ class PauseProcessor:
         if payload.format == "ssml":
             # Match only text between tags so earlier breaks and wrappers stay.
             if self.style == "ssml":
-                return _map_ssml_payload(payload, self._render_ssml_run)
-            return _map_ssml_payload(payload, self._render_plain_run)
+                return _map_ssml_payload(payload, lambda run, _b, _a: self._render_ssml_run(run))
+            return _map_ssml_payload(payload, lambda run, _b, _a: self._render_plain_run(run))
         if self.style == "ssml":
             parts = self._ssml_parts(payload.text)
             return payload if parts is None else _to_ssml_payload(parts)
@@ -304,7 +334,9 @@ class PhoneticReplacementProcessor:
         if payload.format == "ssml":
             return _map_ssml_payload(
                 payload,
-                lambda run: _escaped_if_changed(run, pattern.sub(_literal_replacement, run)),
+                lambda run, before, after: _escaped_if_changed(
+                    run, _sub_within(pattern, _literal_replacement, run, before, after)
+                ),
             )
         transformed = pattern.sub(_literal_replacement, payload.text)
         if transformed == payload.text:

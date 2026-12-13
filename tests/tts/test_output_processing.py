@@ -529,3 +529,37 @@ def test_phonetic_replacement_after_ssml_pauses_keeps_breaks() -> None:
     assert result.format == "ssml"
     assert result.text.count('<break time="90ms"/>') == 3
     assert result.text.startswith("<speak>Win, code 1 ")
+
+
+@pytest.mark.parametrize(
+    ("ssml", "expected"),
+    [
+        # An inline tag does not end a word: ``McDonald`` is not ``Donald``.
+        ("<speak>Mc<emphasis>Donald</emphasis></speak>", None),
+        ("<speak><emphasis>Donald</emphasis>son</speak>", None),
+        # A standalone word inside an inline tag still matches.
+        (
+            "<speak>Hi <emphasis>Donald</emphasis>!</speak>",
+            "<speak>Hi <emphasis>DON-uld</emphasis>!</speak>",
+        ),
+        # A break or block tag separates words.
+        (
+            '<speak>Donald<break time="1s"/>Donald</speak>',
+            '<speak>DON-uld<break time="1s"/>DON-uld</speak>',
+        ),
+        (
+            "<speak><s>Donald</s><s>Donald</s></speak>",
+            "<speak><s>DON-uld</s><s>DON-uld</s></speak>",
+        ),
+    ],
+)
+def test_phonetic_replacement_keeps_word_boundaries_across_ssml_tags(
+    ssml: str, expected: str | None
+) -> None:
+    processor = PhoneticReplacementProcessor({"Donald": "DON-uld"})
+    payload = TTSInput(text=ssml, format="ssml")
+
+    result = processor.process(payload, is_final=True, is_streaming=False)
+
+    assert result.text == (ssml if expected is None else expected)
+    assert result.format == "ssml"

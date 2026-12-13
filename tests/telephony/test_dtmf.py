@@ -312,6 +312,7 @@ class TestDTMFAggregator:
         bus = EventBus()
         aggregate_started = asyncio.Event()
         allow_aggregate_finish = asyncio.Event()
+        delivered = asyncio.Event()
         slow_received: list[str] = []
         later_received: list[str] = []
 
@@ -321,9 +322,14 @@ class TestDTMFAggregator:
                 await allow_aggregate_finish.wait()
             slow_received.append(event.sequence)
 
+        def later_subscriber(event: DTMFAggregated) -> None:
+            later_received.append(event.sequence)
+            delivered.set()
+
         bus.subscribe(DTMFAggregated, slow_subscriber)
-        bus.subscribe(DTMFAggregated, lambda e: later_received.append(e.sequence))
-        agg = DTMFAggregator(bus, DTMFAggregatorConfig(timeout_ms=10))
+        bus.subscribe(DTMFAggregated, later_subscriber)
+        config = DTMFAggregatorConfig(timeout_ms=10)
+        agg = DTMFAggregator(bus, config)
         agg.start()
 
         try:
@@ -331,12 +337,14 @@ class TestDTMFAggregator:
             await bus.emit(DTMF(digit="2"))
             # The idle timeout fires and starts delivering "12".
             await asyncio.wait_for(aggregate_started.wait(), timeout=1)
+            # The next sequence's timer must not fire during the test: the
+            # aggregator reads the timeout when each timer starts.
+            config.timeout_ms = 60_000
 
             # The caller starts the next sequence while "12" is still being delivered.
             await bus.emit(DTMF(digit="3"))
             allow_aggregate_finish.set()
-            for _ in range(5):
-                await asyncio.sleep(0)
+            await asyncio.wait_for(delivered.wait(), timeout=1)
 
             # The completed "12" sequence must still reach every subscriber.
             assert slow_received == ["12"]

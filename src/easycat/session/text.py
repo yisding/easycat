@@ -743,6 +743,11 @@ def _has_open_inline_code_run(text: str) -> bool:
     return last_tick >= 0 and _BLANK_LINE_RE.search(text, last_tick) is None
 
 
+# Stands in for a closed inline code span in ``_drop_closed_code``: a private
+# use character, so it is neither a word character nor a markdown delimiter.
+_CLOSED_CODE_STANDIN = "\ue002"
+
+
 def _drop_closed_code(text: str) -> tuple[str, bool]:
     """Remove closed code and escaped backticks; report whether code may be open.
 
@@ -784,6 +789,11 @@ def _drop_closed_code(text: str) -> tuple[str, bool]:
         if match.group("code") is not None:
             if pos == len(text):
                 return "", True
+            # Keep a non-word stand-in where the span was, as ``strip_markdown``
+            # protects code with a placeholder: the flanks of a ``**`` / ``__``
+            # next to a span must not see the words on its far side as
+            # neighbours (``a`x`__bold``).
+            kept.append(_CLOSED_CODE_STANDIN)
             continue
         if match.group("fence") is not None or match.group("escape") == "\\`":
             continue
