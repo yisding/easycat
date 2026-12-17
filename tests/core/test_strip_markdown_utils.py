@@ -790,6 +790,35 @@ def test_strip_markdown_strips_heading_inside_blockquote(text: str, expected: st
     assert strip_markdown(text) == expected
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="block markers nested in a list item survive: the blockquote and "
+    "heading passes run before the list-marker pass exposes them",
+)
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("- > Tip: save often", "Tip: save often"),
+        ("1. > Note: be careful", "Note: be careful"),
+        ("* > quoted item", "quoted item"),
+        ("- ## Setup", "Setup"),
+        ("> - > deep", "deep"),
+        ("- 1. > deep", "deep"),
+    ],
+)
+def test_strip_markdown_strips_block_markers_nested_in_list_items(
+    text: str, expected: str
+) -> None:
+    """A list item may hold a blockquote or heading (CommonMark 5.2).
+
+    ``> - item`` already works because the quote marker comes first, but the
+    reverse nesting leaves ``>`` / ``##`` at the start of the line once the
+    list marker is gone, so TTS reads "greater than Tip: save often".
+    """
+    assert has_markdown(text)
+    assert strip_markdown(text) == expected
+
+
 # ── ATX heading closing sequences ──────────────────────────────────
 
 
