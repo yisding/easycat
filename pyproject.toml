@@ -76,7 +76,7 @@ langchain-v0 = [
     "langchain-core>=0.3.85,<1.0.0",
     "langchain-openai>=0.3.35,<1.0.0",
 ]
-langgraph = ["langchain-core>=1.5.3,<2.0.0", "langgraph>=1.2.10"]
+langgraph = ["langchain-core>=1.5.3,<2.0.0", "langgraph>=1.3.3"]
 llama-agents = ["llama-index-workflows>=2.23.0,<3.0.0", "llama-agents-client>=0.3.11,<1.0.0"]
 openai = ["openai>=2.53.0"]
 # Deepgram, ElevenLabs, and Cartesia STT/TTS talk directly to their
@@ -93,7 +93,7 @@ telephony = [
     # published for every aiohttp release through 3.13.2.
     "aiohttp>=3.13.3",
     "phonenumberslite>=9.0.36",
-    "twilio>=9.0.0",
+    "twilio>=9.14.1",
 ]
 # Self-contained Telnyx Call Control support (media transport + webhooks +
 # REST client). Shares no SDK with ``telephony``: aiohttp carries the REST
@@ -109,9 +109,9 @@ telnyx = [
 # and uvicorn; the reusable telephony library itself does not. FastAPI form
 # handling also requires python-multipart for Twilio webhook endpoints.
 telephony-fastapi = [
-    "fastapi>=0.141.1",
+    "fastapi>=0.168.1",
     "python-multipart>=0.0.29",
-    "uvicorn>=0.52.1",
+    "uvicorn>=0.57.0",
 ]
 aec = ["livekit>=1.1.14"]
 local = ["sounddevice>=0.4.6", "numpy>=1.24.0"]
@@ -121,7 +121,7 @@ rnnoise = ["pyrnnoise>=0.3.0", "requests>=2.33.0"]
 ten-vad = ["numpy>=1.24.0", "onnxruntime>=1.28.0", "ten-vad>=1.0.6.8"]
 silero-vad = ["numpy>=1.24.0", "onnxruntime>=1.28.0"]
 funasr-vad = [
-    "kaldi-native-fbank>=1.22.3",
+    "kaldi-native-fbank>=1.24.0",
     "numpy>=1.24.0",
     "onnxruntime>=1.28.0",
 ]
@@ -153,13 +153,13 @@ all = [
     "livekit>=1.1.14",
     "aiohttp>=3.13.3",
     "cryptography>=42",
-    "fastapi>=0.141.1",
+    "fastapi>=0.168.1",
     "openai>=2.53.0",
     "openai-agents>=0.19.4",
     "langchain>=1.3.14,<2.0.0",
     "langchain-core>=1.5.3,<2.0.0",
     "langchain-openai>=1.4.0,<2.0.0",
-    "langgraph>=1.2.10",
+    "langgraph>=1.3.3",
     "llama-index-workflows>=2.23.0,<3.0.0",
     "llama-agents-client>=0.3.11,<1.0.0",
     "phonenumberslite>=9.0.36",
@@ -167,9 +167,9 @@ all = [
     "sounddevice>=0.4.6",
     "pyrnnoise>=0.3.0",
     "requests>=2.33.0",
-    "twilio>=9.0.0",
-    "uvicorn>=0.52.1",
-    "kaldi-native-fbank>=1.22.3",
+    "twilio>=9.14.1",
+    "uvicorn>=0.57.0",
+    "kaldi-native-fbank>=1.24.0",
     "numpy>=1.24.0",
     "onnxruntime>=1.28.0",
 ]
@@ -279,7 +279,7 @@ docs = [
 ]
 dev = [
     "diff-cover>=10.4.1",
-    "hypothesis>=6.165.2",
+    "hypothesis>=6.174.1",
     "import-linter>=2",
     "mutmut>=3.7.0",
     "mypy>=2.3.0",
@@ -293,8 +293,8 @@ dev = [
     "pytest-asyncio>=1.0",
     "pytest-cov>=6.0",
     "pytest-timeout>=2.4.0",
-    "pytest-xdist>=3.8.0",
-    "ruff>=0.16.1",
+    "pytest-xdist>=3.9.0",
+    "ruff>=0.17.7",
 ]
 
 [tool.ruff]
