@@ -439,11 +439,7 @@ class WebSocketConnectionTransport(_WebSocketProtocolMixin):
             self._config.max_pending_bytes,
         )
 
-    def set_runtime_scope(self, parent: RuntimeScope, *, name: str) -> None:
-        """Attach receive and event work to the owning transport scope."""
-        super().set_runtime_scope(parent, name=name)
-        scope = self._emit_scope
-        assert scope is not None
+    def _bind_task_scopes(self, scope: RuntimeScope) -> None:
         self._receive_tasks.bind(scope)
 
     @property

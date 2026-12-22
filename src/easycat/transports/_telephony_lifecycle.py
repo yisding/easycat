@@ -15,6 +15,7 @@ from typing import Any
 import websockets
 from websockets.asyncio.server import ServerConnection
 
+from easycat._concurrency import LifecycleGate
 from easycat._epoch import Epoch, Lease
 from easycat._net import is_loopback_host
 from easycat._numeric import is_finite_number
@@ -153,9 +154,7 @@ class TelephonyConnectionTransportBase(TelephonyProtocolMixin, AudioQueueMixin):
         # lock while dispatching a deferred CallAnswered event so an observer
         # can still initiate disconnect; its final publish phase reacquires the
         # lock and rejects a generation invalidated by that disconnect.
-        self._lifecycle_lock = asyncio.Lock()
-        self._lifecycle_owner: asyncio.Task[Any] | None = None
-        self._lifecycle_action: str | None = None
+        self._lifecycle = LifecycleGate(type(self).__name__)
         self._init_audio_queue(config.max_pending_chunks, config.max_pending_bytes)
         self._init_protocol(config, event_bus)
 
@@ -184,11 +183,7 @@ class TelephonyConnectionTransportBase(TelephonyProtocolMixin, AudioQueueMixin):
 
     # ── Shared runtime-scope plumbing ─────────────────────────────
 
-    def set_runtime_scope(self, parent: RuntimeScope, *, name: str) -> None:
-        """Attach receive and event work to the owning transport scope."""
-        super().set_runtime_scope(parent, name=name)
-        scope = self._emit_scope
-        assert scope is not None
+    def _bind_task_scopes(self, scope: RuntimeScope) -> None:
         self._receive_tasks.bind(scope)
 
     # ── Connect transaction ───────────────────────────────────────
@@ -197,11 +192,9 @@ class TelephonyConnectionTransportBase(TelephonyProtocolMixin, AudioQueueMixin):
         current = asyncio.current_task()
         if current is not None and self._connect_task is current:
             return
-        if current is not None and self._lifecycle_owner is current:
-            raise RuntimeError(f"{type(self).__name__}.connect() cannot run during disconnect()")
         leader = False
         connect_task: asyncio.Task[None] | None = None
-        async with self._lifecycle_lock:
+        async with self._lifecycle.enter("connect"):
             connect_task = self._connect_task
             leader = connect_task is None or connect_task.done()
             if leader:
@@ -227,15 +220,8 @@ class TelephonyConnectionTransportBase(TelephonyProtocolMixin, AudioQueueMixin):
 
     async def _connect_transaction(self) -> None:
         """Run one shared connection attempt with serialized publish phases."""
-        current = asyncio.current_task()
-        async with self._lifecycle_lock:
-            self._lifecycle_owner = current
-            self._lifecycle_action = "connect"
-            try:
-                connect_state = self._begin_connect_unlocked()
-            finally:
-                self._lifecycle_owner = None
-                self._lifecycle_action = None
+        async with self._lifecycle.enter("connect"):
+            connect_state = self._begin_connect_unlocked()
         if connect_state is None:
             return
         connection, pending_start, pending_claims = connect_state
@@ -249,35 +235,29 @@ class TelephonyConnectionTransportBase(TelephonyProtocolMixin, AudioQueueMixin):
                     token_prevalidated=True,
                     prevalidated_claims=pending_claims,
                 )
-            async with self._lifecycle_lock:
-                self._lifecycle_owner = current
-                self._lifecycle_action = "connect"
-                try:
-                    if not accepted:
-                        await self._rollback_connect_unlocked(connection)
-                        return
-                    if (
-                        not connection.guard()
-                        or connection.value is not self._ws
-                        or not self._connected
-                    ):
-                        # A disconnect may have completed while an observer was
-                        # running. Remove metadata published by that stale
-                        # observer before reporting the invalidated connect.
-                        self._clear_connection_metadata()
-                        self._enqueue_sentinel()
-                        raise ConnectionError(
-                            f"{self._PROVIDER_LABEL} transport disconnected during connect"
-                        )
-                    receive_task = self._receive_tasks.create_task(
-                        self._receive_messages(self._ws),
-                        task_name=f"{self._PROVIDER_LABEL.lower()}-connection-receive",
+            async with self._lifecycle.enter("connect"):
+                if not accepted:
+                    await self._rollback_connect_unlocked(connection)
+                    return
+                if (
+                    not connection.guard()
+                    or connection.value is not self._ws
+                    or not self._connected
+                ):
+                    # A disconnect may have completed while an observer was
+                    # running. Remove metadata published by that stale
+                    # observer before reporting the invalidated connect.
+                    self._clear_connection_metadata()
+                    self._enqueue_sentinel()
+                    raise ConnectionError(
+                        f"{self._PROVIDER_LABEL} transport disconnected during connect"
                     )
-                    assert receive_task is not None
-                    self._receive_task = receive_task
-                finally:
-                    self._lifecycle_owner = None
-                    self._lifecycle_action = None
+                receive_task = self._receive_tasks.create_task(
+                    self._receive_messages(self._ws),
+                    task_name=f"{self._PROVIDER_LABEL.lower()}-connection-receive",
+                )
+                assert receive_task is not None
+                self._receive_task = receive_task
         except BaseException:
             await self._rollback_connect(connection)
             raise
@@ -292,7 +272,7 @@ class TelephonyConnectionTransportBase(TelephonyProtocolMixin, AudioQueueMixin):
         ]
         | None
     ):
-        """Claim the accepted socket while holding ``_lifecycle_lock``."""
+        """Claim the accepted socket while holding the lifecycle gate."""
         label = self._PROVIDER_LABEL
         if self._connected:
             return None
@@ -325,21 +305,14 @@ class TelephonyConnectionTransportBase(TelephonyProtocolMixin, AudioQueueMixin):
 
     async def _rollback_connect(self, connection: Lease[ServerConnection | None]) -> None:
         """Serialize rollback with a competing disconnect."""
-        current = asyncio.current_task()
-        async with self._lifecycle_lock:
-            self._lifecycle_owner = current
-            self._lifecycle_action = "connect"
-            try:
-                await self._rollback_connect_unlocked(connection)
-            finally:
-                self._lifecycle_owner = None
-                self._lifecycle_action = None
+        async with self._lifecycle.enter("connect"):
+            await self._rollback_connect_unlocked(connection)
 
     async def _rollback_connect_unlocked(
         self,
         connection: Lease[ServerConnection | None],
     ) -> None:
-        """Roll back one connection lease while holding ``_lifecycle_lock``."""
+        """Roll back one connection lease while holding the lifecycle gate."""
         if not connection.guard():
             return
         self._connection_epoch.bump(None)
@@ -365,26 +338,17 @@ class TelephonyConnectionTransportBase(TelephonyProtocolMixin, AudioQueueMixin):
     # ── Disconnect ────────────────────────────────────────────────
 
     async def disconnect(self) -> None:
-        current = asyncio.current_task()
-        if current is not None and self._lifecycle_owner is current:
-            if self._lifecycle_action == "disconnect":
+        async with self._lifecycle.enter("disconnect") as entered:
+            if not entered:
                 return
-            raise RuntimeError(f"{type(self).__name__}.disconnect() cannot run during connect()")
-        async with self._lifecycle_lock:
-            self._lifecycle_owner = current
-            self._lifecycle_action = "disconnect"
             try:
-                try:
-                    await self._disconnect_unlocked()
-                except asyncio.CancelledError:
-                    self._publish_interrupted_disconnect()
-                    raise
-            finally:
-                self._lifecycle_owner = None
-                self._lifecycle_action = None
+                await self._disconnect_unlocked()
+            except asyncio.CancelledError:
+                self._publish_interrupted_disconnect()
+                raise
 
     async def _disconnect_unlocked(self) -> None:
-        """Disconnect while holding ``_lifecycle_lock``."""
+        """Disconnect while holding the lifecycle gate."""
         # Remote EOF clears ``_connected`` in the shared receive finalizer
         # before the owner calls disconnect. Only skip once the connection
         # task and all per-call teardown state have been released.

@@ -11,6 +11,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+import easycat.transports._webtransport_h3 as h3_module
 import easycat.transports.webtransport as webtransport_module
 from easycat.runtime.scope import RuntimeScope, RuntimeScopeState, RuntimeSupervisor
 from easycat.server.auth import BearerTokenAuth
@@ -18,12 +19,14 @@ from easycat.server.webtransport import (
     run_webtransport_config_server,
     serve_webtransport_config_sessions,
 )
+from easycat.transports._webtransport_h3 import (
+    _get_protocol_class,
+    _preflight_aioquic_backpressure_api,
+)
 from easycat.transports.webtransport import (
     WebTransportConnectionTransport,
     WebTransportServer,
     WebTransportTransportConfig,
-    _get_protocol_class,
-    _preflight_aioquic_backpressure_api,
 )
 
 from ._webtransport_helpers import _aioquic_available, _FakeH3, _FakeQuicProtocol
@@ -107,11 +110,11 @@ class TestWebTransportServerWiring:
             "aioquic.quic.connection": SimpleNamespace(QuicConnection=FakeQuic),
         }
         monkeypatch.setattr(
-            webtransport_module,
+            h3_module,
             "require_module",
             lambda name, **_kwargs: modules[name],
         )
-        monkeypatch.setattr(webtransport_module, "_get_protocol_class", lambda: FakeProtocol)
+        monkeypatch.setattr(h3_module, "_get_protocol_class", lambda: FakeProtocol)
 
         with pytest.raises(
             RuntimeError,

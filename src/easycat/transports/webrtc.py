@@ -27,7 +27,7 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
-from easycat._concurrency import shielded_cleanup
+from easycat._concurrency import LifecycleGate, shielded_cleanup
 from easycat._epoch import Epoch, Lease
 from easycat._extras import require_module
 from easycat._net import normalize_auth_token
@@ -187,9 +187,7 @@ class WebRTCTransport(AudioQueueMixin):
         # passed its initial admission gate just before terminal state was
         # published.
         self._offer_tasks: set[asyncio.Task[Any]] = set()
-        self._lifecycle_lock = asyncio.Lock()
-        self._lifecycle_owner: asyncio.Task[Any] | None = None
-        self._lifecycle_action: str | None = None
+        self._lifecycle = LifecycleGate(type(self).__name__)
         self._peer_closed = asyncio.Event()
         self._peer_closed.set()
         # ``disconnect`` publishes ``_connected=False`` before cleanup so offer
@@ -207,11 +205,7 @@ class WebRTCTransport(AudioQueueMixin):
         # built signaling-handlers instance (see ``_signaling``).
         self._stats_state = WebRTCStatsState()
 
-    def set_runtime_scope(self, parent: RuntimeScope, *, name: str) -> None:
-        """Attach transport and outbound delivery work to one runtime child."""
-        super().set_runtime_scope(parent, name=name)
-        scope = self._emit_scope
-        assert scope is not None
+    def _bind_task_scopes(self, scope: RuntimeScope) -> None:
         self._outbound._bind_event_scope(scope)
         self._receive_tasks.bind(scope)
 
@@ -291,22 +285,13 @@ class WebRTCTransport(AudioQueueMixin):
 
     async def connect(self) -> None:
         """Start the HTTP signaling server."""
-        current = asyncio.current_task()
-        if current is not None and self._lifecycle_owner is current:
-            if self._lifecycle_action == "connect":
+        async with self._lifecycle.enter("connect") as entered:
+            if not entered:
                 return
-            raise RuntimeError("WebRTCTransport.connect() cannot run during disconnect()")
-        async with self._lifecycle_lock:
-            self._lifecycle_owner = current
-            self._lifecycle_action = "connect"
-            try:
-                await self._connect_unlocked()
-            finally:
-                self._lifecycle_owner = None
-                self._lifecycle_action = None
+            await self._connect_unlocked()
 
     async def _connect_unlocked(self) -> None:
-        """Connect while the caller owns ``_lifecycle_lock``."""
+        """Connect while the caller holds the lifecycle gate."""
         if self._connected:
             return
         if self._disconnect_cleanup_error is not None:
@@ -419,26 +404,17 @@ class WebRTCTransport(AudioQueueMixin):
 
     async def disconnect(self) -> None:
         """Close the peer connection and stop the signaling server."""
-        current = asyncio.current_task()
-        if current is not None and self._lifecycle_owner is current:
-            if self._lifecycle_action == "disconnect":
+        async with self._lifecycle.enter("disconnect") as entered:
+            if not entered:
                 return
-            raise RuntimeError("WebRTCTransport.disconnect() cannot run during connect()")
-        async with self._lifecycle_lock:
-            self._lifecycle_owner = current
-            self._lifecycle_action = "disconnect"
             try:
-                try:
-                    await self._disconnect_unlocked()
-                except asyncio.CancelledError:
-                    self._publish_interrupted_disconnect()
-                    raise
-            finally:
-                self._lifecycle_owner = None
-                self._lifecycle_action = None
+                await self._disconnect_unlocked()
+            except asyncio.CancelledError:
+                self._publish_interrupted_disconnect()
+                raise
 
     async def _disconnect_unlocked(self) -> None:
-        """Disconnect while the caller owns ``_lifecycle_lock``."""
+        """Disconnect while the caller holds the lifecycle gate."""
         if not self._has_disconnect_work():
             return
         if self._active_offer_task is asyncio.current_task():

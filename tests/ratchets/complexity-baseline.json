@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "rationale": "Journal search regex guard split into per-repeat helpers, dropping its PLR0912 violation",
+  "rationale": "Stage replay, WebTransport stream dispatch, and the H3 protocol class split into smaller functions",
   "counts": {
-    "C901": 54,
-    "PLR0912": 30,
+    "C901": 50,
+    "PLR0912": 29,
     "PLR0915": 27
   },
   "entries": [
@@ -85,19 +85,14 @@
     "src/easycat/session/text.py\tPLR0912\t_scan_markdown_link_or_image",
     "src/easycat/smart_turn.py\tC901\tSmartTurnONNX._chunks_to_float32_16k",
     "src/easycat/stages/agent.py\tC901\tAgentStage.execute_streaming",
-    "src/easycat/stages/agent.py\tC901\tAgentStage.replay",
     "src/easycat/stages/agent.py\tPLR0912\tAgentStage.execute_streaming",
-    "src/easycat/stages/agent.py\tPLR0912\tAgentStage.replay",
     "src/easycat/stages/agent.py\tPLR0915\tAgentStage.execute_streaming",
-    "src/easycat/stages/tts.py\tC901\tTTSStage.replay",
     "src/easycat/stt/openai_realtime_provider.py\tC901\tOpenAIRealtimeSTT._handle_json_message",
     "src/easycat/stt/openai_realtime_provider.py\tC901\tOpenAIRealtimeSTT._send_commit",
     "src/easycat/stt/openai_realtime_provider.py\tPLR0912\tOpenAIRealtimeSTT._handle_json_message",
     "src/easycat/transports/webrtc.py\tC901\tWebRTCTransport._handle_offer_locked",
     "src/easycat/transports/webrtc.py\tPLR0915\tWebRTCTransport._connect_unlocked",
     "src/easycat/transports/webrtc.py\tPLR0915\tWebRTCTransport._handle_offer_locked",
-    "src/easycat/transports/webtransport.py\tC901\t_WebTransportSession._dispatch_untagged_stream",
-    "src/easycat/transports/webtransport.py\tC901\t_get_protocol_class",
     "tests/_command_hints.py\tC901\t_validate_uv_run_hint",
     "tests/cli/test_explain.py\tPLR0915\ttest_explain_meta_json_schema_documents_error_fix",
     "tests/cli/test_templates.py\tC901\t_catalog_command_problems",

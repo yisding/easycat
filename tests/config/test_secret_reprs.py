@@ -78,7 +78,7 @@ _SECRET_FIELD_INVENTORY = frozenset(
         "transports/_webrtc_config.py:ICEServer.credential",
         "transports/_webrtc_config.py:WebRTCTransportConfig.auth_token",
         "transports/websocket.py:WebSocketSessionServerConfig.auth_token",
-        "transports/webtransport.py:WebTransportTransportConfig.auth_token",
+        "transports/_webtransport_config.py:WebTransportTransportConfig.auth_token",
         "tts/cartesia_tts.py:CartesiaTTSConfig.api_key",
         "tts/deepgram_tts.py:DeepgramTTSConfig.api_key",
         "tts/elevenlabs_tts.py:ElevenLabsTTSConfig.api_key",

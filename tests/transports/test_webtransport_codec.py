@@ -5,7 +5,7 @@ from __future__ import annotations
 import struct
 from typing import Any
 
-from easycat.transports.webtransport import _ControlCodec
+from easycat.transports._webtransport_session import _ControlCodec
 
 
 class TestControlCodec:

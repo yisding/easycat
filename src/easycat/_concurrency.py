@@ -9,9 +9,10 @@ provide ownership, admission, and settlement mechanics.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import inspect
 import logging
-from collections.abc import Callable, Coroutine, Mapping
+from collections.abc import AsyncIterator, Callable, Coroutine, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from types import TracebackType
@@ -21,6 +22,7 @@ __all__ = [
     "CleanupSettlement",
     "HardTimeoutOutcome",
     "HardTimeoutStatus",
+    "LifecycleGate",
     "LifecycleLock",
     "LifecycleLockHeldError",
     "OwnedTask",
@@ -535,6 +537,42 @@ class LifecycleLock:
         traceback: TracebackType | None,
     ) -> None:
         self.release()
+
+
+class LifecycleGate:
+    """Serialize a component's start and stop, and recognise re-entrant calls.
+
+    Startup and teardown run callbacks, and a callback may call a lifecycle
+    method again on the task that already holds the gate. Waiting for the lock
+    there would deadlock, so repeating the action in progress is a no-op and
+    the opposite action raises :class:`RuntimeError`.
+    """
+
+    def __init__(self, component: str) -> None:
+        self._component = component
+        self._lock = asyncio.Lock()
+        self._owner: asyncio.Task[Any] | None = None
+        self._action: str | None = None
+
+    @contextlib.asynccontextmanager
+    async def enter(self, action: str) -> AsyncIterator[bool]:
+        """Hold the gate for *action*; yield ``False`` if this task is already in it."""
+        current = asyncio.current_task()
+        if current is not None and self._owner is current:
+            if self._action != action:
+                raise RuntimeError(
+                    f"{self._component}.{action}() cannot run during {self._action}()"
+                )
+            yield False
+            return
+        async with self._lock:
+            self._owner = current
+            self._action = action
+            try:
+                yield True
+            finally:
+                self._owner = None
+                self._action = None
 
 
 async def start_owned(

@@ -9,16 +9,18 @@ import pytest
 
 from easycat.audio_format import PCM16_MONO_16K, AudioChunk
 from easycat.events import EventBus, TransportDegraded
-from easycat.transports.webtransport import (
+from easycat.transports._base import _DEGRADED_INBOUND_QUEUE_FULL
+from easycat.transports._webtransport_connection import _DEGRADED_OUTBOUND_QUEUE_FULL
+from easycat.transports._webtransport_session import (
     _DEGRADED_BARGE_IN_RESET_FAILED,
     _DEGRADED_CONTROL_CODEC_POISONED,
-    _DEGRADED_INBOUND_QUEUE_FULL,
-    _DEGRADED_OUTBOUND_QUEUE_FULL,
     _DEGRADED_OUTBOUND_WRITER_CRASHED,
     _DEGRADED_REJECTED_STREAM_FLOOD,
     _MAX_CONTROL_FRAME_BYTES,
     _MAX_REJECTED_STREAMS,
     _TAG_CONTROL,
+)
+from easycat.transports.webtransport import (
     WebTransportConnectionTransport,
     WebTransportTransportConfig,
 )

@@ -7,11 +7,8 @@ import struct
 from typing import Any
 
 from easycat.audio_format import PCM16_MONO_16K, AudioChunk
-from easycat.transports.webtransport import (
-    _TAG_AUDIO,
-    WebTransportConnectionTransport,
-    _WebTransportSession,
-)
+from easycat.transports._webtransport_session import _TAG_AUDIO, _WebTransportSession
+from easycat.transports.webtransport import WebTransportConnectionTransport
 
 
 def _audio_frame(pcm: bytes, rate: int = 16000) -> bytes:
