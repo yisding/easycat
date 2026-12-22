@@ -54,8 +54,8 @@ _PROVIDER_CONFIGS = tuple(
 _SECRET_FIELD_INVENTORY = frozenset(
     {
         "config/easy.py:EasyConfig.openai_api_key",
-        "config/easy.py:OutboundCallConfig.telnyx_api_key",
-        "config/easy.py:OutboundCallConfig.twilio_auth_token",
+        "config/_telephony_config.py:OutboundCallConfig.telnyx_api_key",
+        "config/_telephony_config.py:OutboundCallConfig.twilio_auth_token",
         "config/easy.py:_AgentSessionConfig.remote_agent_api_key",
         "server/auth.py:BearerTokenAuth.token",
         "stt/cartesia_provider.py:CartesiaSTTConfig.api_key",

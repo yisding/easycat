@@ -304,7 +304,7 @@ def test_credential_free_provider_supports_shortcuts_factory_plan_and_metadata(
 
 
 def test_registered_stt_capabilities_drive_endpointing_and_planner() -> None:
-    from easycat.config.easy import _stt_uses_native_endpointing
+    from easycat.config._provider_configs import _stt_uses_native_endpointing
     from easycat.planning._resolution import _decide_catalog_role
 
     register_stt_provider(

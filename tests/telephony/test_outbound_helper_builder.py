@@ -15,7 +15,7 @@ from easycat.config._outbound_helpers import (
     build_outbound_helpers,
     resolve_ivr_dtmf_delivery,
 )
-from easycat.config.easy import VoicemailDetectionConfig
+from easycat.config._telephony_config import VoicemailDetectionConfig
 from easycat.events import (
     CallAnswered,
     CallEnded,

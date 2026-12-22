@@ -73,7 +73,7 @@ def test_unknown_named_stt_provider_still_raises_from_requires_api_key():
     through to the ``hasattr(cfg, "api_key")`` heuristic and the coded error
     would disappear.
     """
-    from easycat.config.easy import _catalog_provider_name, _provider_requires_api_key
+    from easycat.config._provider_configs import _catalog_provider_name, _provider_requires_api_key
     from easycat.errors import EasyCatError
     from easycat.stt.factory import STTProviderConfig
 

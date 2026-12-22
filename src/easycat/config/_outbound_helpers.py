@@ -37,7 +37,7 @@ from easycat.telephony.voicemail import (
     VoicemailPolicyHandler,
 )
 
-from .easy import OutboundCallConfig
+from ._telephony_config import OutboundCallConfig
 
 logger = logging.getLogger("easycat.config")
 

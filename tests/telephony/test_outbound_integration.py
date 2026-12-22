@@ -780,8 +780,8 @@ class TestInBandIVROnTwilioStream:
         rest_client: MagicMock,
     ) -> tuple[Any, _LiveTwilioSocket, EventBus, IVRNavigator, list[object]]:
         from easycat.config._outbound_helpers import build_outbound_helpers
+        from easycat.config._telephony_config import OutboundCallConfig
         from easycat.config._telephony_wiring import TelephonyHelpers, wire_outbound_pipeline
-        from easycat.config.easy import OutboundCallConfig
         from easycat.session._session import Session
         from easycat.telephony.ivr import DTMFDelivery
         from easycat.telephony.outbound import OutboundCallManager

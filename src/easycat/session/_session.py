@@ -1152,9 +1152,9 @@ class Session:
         is created or swapped.  Remote model / API key follow the same
         pattern for :class:`RemoteResponsesAPIBridge`.
         """
-        from easycat.config import _inject_agent_runtime
+        from easycat.integrations.agents._agent_runner import inject_agent_runtime
 
-        _inject_agent_runtime(
+        inject_agent_runtime(
             agent,
             mcp_servers=self._mcp_servers,
             agent_model=self._agent_model,

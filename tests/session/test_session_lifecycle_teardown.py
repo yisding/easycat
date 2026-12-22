@@ -241,37 +241,37 @@ async def test_stop_unregisters_armed_emergency_export():
     shared excepthook/atexit hook runs, pinning every stopped session in
     memory for the process lifetime.
     """
-    from easycat.config import _factory
+    from easycat.config import _emergency_export
 
     saved_excepthook = sys.excepthook
-    saved_registry = dict(_factory._EXPORT_REGISTRY)
-    saved_installed = _factory._EXPORT_INSTALLED
-    saved_previous = _factory._EXPORT_PREVIOUS_EXCEPTHOOK
-    saved_hook = _factory._EXPORT_EXCEPTHOOK
+    saved_registry = dict(_emergency_export._EXPORT_REGISTRY)
+    saved_installed = _emergency_export._EXPORT_INSTALLED
+    saved_previous = _emergency_export._EXPORT_PREVIOUS_EXCEPTHOOK
+    saved_hook = _emergency_export._EXPORT_EXCEPTHOOK
 
-    _factory._EXPORT_REGISTRY.clear()
-    _factory._EXPORT_INSTALLED = False
-    _factory._EXPORT_PREVIOUS_EXCEPTHOOK = None
-    _factory._EXPORT_EXCEPTHOOK = None
+    _emergency_export._EXPORT_REGISTRY.clear()
+    _emergency_export._EXPORT_INSTALLED = False
+    _emergency_export._EXPORT_PREVIOUS_EXCEPTHOOK = None
+    _emergency_export._EXPORT_EXCEPTHOOK = None
     try:
         session = Session(_full_config(transport=FakeTransport()))
-        _factory.install_emergency_export(session)
-        assert id(session) in _factory._EXPORT_REGISTRY
+        _emergency_export.install_emergency_export(session)
+        assert id(session) in _emergency_export._EXPORT_REGISTRY
 
         await session.start()
         await session.stop()
 
         # The exporter (and the Session it captures) is dropped on clean stop.
-        assert id(session) not in _factory._EXPORT_REGISTRY
+        assert id(session) not in _emergency_export._EXPORT_REGISTRY
         # Draining the last entry uninstalls the shared hook.
-        assert _factory._EXPORT_REGISTRY == {}
-        assert _factory._EXPORT_INSTALLED is False
+        assert _emergency_export._EXPORT_REGISTRY == {}
+        assert _emergency_export._EXPORT_INSTALLED is False
     finally:
-        _factory._EXPORT_REGISTRY.clear()
-        _factory._EXPORT_REGISTRY.update(saved_registry)
-        _factory._EXPORT_INSTALLED = saved_installed
-        _factory._EXPORT_PREVIOUS_EXCEPTHOOK = saved_previous
-        _factory._EXPORT_EXCEPTHOOK = saved_hook
+        _emergency_export._EXPORT_REGISTRY.clear()
+        _emergency_export._EXPORT_REGISTRY.update(saved_registry)
+        _emergency_export._EXPORT_INSTALLED = saved_installed
+        _emergency_export._EXPORT_PREVIOUS_EXCEPTHOOK = saved_previous
+        _emergency_export._EXPORT_EXCEPTHOOK = saved_hook
         sys.excepthook = saved_excepthook
 
 

@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from easycat.config import _factory
+from easycat.config import _emergency_export
 from easycat.config._factory import create_text_session
 
 
@@ -43,23 +43,23 @@ def _isolate_export_registry(monkeypatch: pytest.MonkeyPatch):
     install flags are restored afterwards even if an assertion fails.
     """
     saved_excepthook = sys.excepthook
-    saved_registry = dict(_factory._EXPORT_REGISTRY)
-    saved_installed = _factory._EXPORT_INSTALLED
-    saved_previous = _factory._EXPORT_PREVIOUS_EXCEPTHOOK
-    saved_hook = _factory._EXPORT_EXCEPTHOOK
+    saved_registry = dict(_emergency_export._EXPORT_REGISTRY)
+    saved_installed = _emergency_export._EXPORT_INSTALLED
+    saved_previous = _emergency_export._EXPORT_PREVIOUS_EXCEPTHOOK
+    saved_hook = _emergency_export._EXPORT_EXCEPTHOOK
 
-    _factory._EXPORT_REGISTRY.clear()
-    _factory._EXPORT_INSTALLED = False
-    _factory._EXPORT_PREVIOUS_EXCEPTHOOK = None
-    _factory._EXPORT_EXCEPTHOOK = None
+    _emergency_export._EXPORT_REGISTRY.clear()
+    _emergency_export._EXPORT_INSTALLED = False
+    _emergency_export._EXPORT_PREVIOUS_EXCEPTHOOK = None
+    _emergency_export._EXPORT_EXCEPTHOOK = None
     try:
         yield
     finally:
-        _factory._EXPORT_REGISTRY.clear()
-        _factory._EXPORT_REGISTRY.update(saved_registry)
-        _factory._EXPORT_INSTALLED = saved_installed
-        _factory._EXPORT_PREVIOUS_EXCEPTHOOK = saved_previous
-        _factory._EXPORT_EXCEPTHOOK = saved_hook
+        _emergency_export._EXPORT_REGISTRY.clear()
+        _emergency_export._EXPORT_REGISTRY.update(saved_registry)
+        _emergency_export._EXPORT_INSTALLED = saved_installed
+        _emergency_export._EXPORT_PREVIOUS_EXCEPTHOOK = saved_previous
+        _emergency_export._EXPORT_EXCEPTHOOK = saved_hook
         sys.excepthook = saved_excepthook
 
 
@@ -70,10 +70,10 @@ def test_default_no_opt_in_installs_nothing(monkeypatch: pytest.MonkeyPatch):
     class _Cfg:
         emergency_export = False
 
-    assert _factory._emergency_export_enabled(_Cfg()) is False
+    assert _emergency_export._emergency_export_enabled(_Cfg()) is False
     # And the global hook is untouched because nothing armed it.
-    assert _factory._EXPORT_INSTALLED is False
-    assert sys.excepthook is not _factory._EXPORT_EXCEPTHOOK
+    assert _emergency_export._EXPORT_INSTALLED is False
+    assert sys.excepthook is not _emergency_export._EXPORT_EXCEPTHOOK
 
 
 def test_opt_in_enabled_by_env(monkeypatch: pytest.MonkeyPatch):
@@ -82,7 +82,7 @@ def test_opt_in_enabled_by_env(monkeypatch: pytest.MonkeyPatch):
     class _Cfg:
         pass
 
-    assert _factory._emergency_export_enabled(_Cfg()) is True
+    assert _emergency_export._emergency_export_enabled(_Cfg()) is True
 
 
 def test_opt_in_enabled_by_config_knob(monkeypatch: pytest.MonkeyPatch):
@@ -91,7 +91,7 @@ def test_opt_in_enabled_by_config_knob(monkeypatch: pytest.MonkeyPatch):
     class _Cfg:
         emergency_export = True
 
-    assert _factory._emergency_export_enabled(_Cfg()) is True
+    assert _emergency_export._emergency_export_enabled(_Cfg()) is True
 
 
 def test_text_session_emergency_export_uses_configured_data_dir(
@@ -107,9 +107,9 @@ def test_text_session_emergency_export_uses_configured_data_dir(
         emergency_export=True,
     )
     try:
-        assert id(session) in _factory._EXPORT_REGISTRY
+        assert id(session) in _emergency_export._EXPORT_REGISTRY
 
-        _factory._run_all_exporters()
+        _emergency_export._run_all_exporters()
 
         bundles = list((configured / "crash-dumps").glob("*.zip"))
         assert len(bundles) == 1
@@ -122,11 +122,11 @@ def test_text_session_emergency_export_uses_configured_data_dir(
 def test_uncaught_exception_exports_bundle(tmp_path: Path):
     """Arming, then invoking the installed excepthook, writes a bundle."""
     session = _FakeSession("session-aaa", str(tmp_path / "aaa"))
-    unregister = _factory.install_emergency_export(session)
+    unregister = _emergency_export.install_emergency_export(session)
 
     # The single shared hook is now installed and chains the original.
-    assert sys.excepthook is _factory._EXPORT_EXCEPTHOOK
-    assert _factory._EXPORT_INSTALLED is True
+    assert sys.excepthook is _emergency_export._EXPORT_EXCEPTHOOK
+    assert _emergency_export._EXPORT_INSTALLED is True
 
     # Simulate an uncaught exception by invoking the installed excepthook.
     try:
@@ -146,15 +146,15 @@ def test_uncaught_exception_exports_bundle(tmp_path: Path):
 def test_export_skipped_for_cleanly_closed_session(tmp_path: Path):
     """A session that stopped cleanly owns its own bundle — export stays out."""
     session = _FakeSession("session-bbb", str(tmp_path / "bbb"))
-    _factory.install_emergency_export(session)
+    _emergency_export.install_emergency_export(session)
     session._closed = True
 
-    _factory._run_all_exporters()
+    _emergency_export._run_all_exporters()
 
     assert session.exported_to == []
     # And the closed session's exporter self-drops so the registry drains.
-    assert _factory._EXPORT_REGISTRY == {}
-    assert _factory._EXPORT_INSTALLED is False
+    assert _emergency_export._EXPORT_REGISTRY == {}
+    assert _emergency_export._EXPORT_INSTALLED is False
 
 
 def test_two_sessions_unregister_both_restores_original_excepthook(tmp_path: Path):
@@ -164,23 +164,23 @@ def test_two_sessions_unregister_both_restores_original_excepthook(tmp_path: Pat
     s1 = _FakeSession("session-1", str(tmp_path / "s1"))
     s2 = _FakeSession("session-2", str(tmp_path / "s2"))
 
-    u1 = _factory.install_emergency_export(s1)
-    u2 = _factory.install_emergency_export(s2)
+    u1 = _emergency_export.install_emergency_export(s1)
+    u2 = _emergency_export.install_emergency_export(s2)
 
     # Only ONE shared hook is installed regardless of session count.
-    assert sys.excepthook is _factory._EXPORT_EXCEPTHOOK
-    assert set(_factory._EXPORT_REGISTRY) == {id(s1), id(s2)}
-    assert _factory._EXPORT_PREVIOUS_EXCEPTHOOK is original
+    assert sys.excepthook is _emergency_export._EXPORT_EXCEPTHOOK
+    assert set(_emergency_export._EXPORT_REGISTRY) == {id(s1), id(s2)}
+    assert _emergency_export._EXPORT_PREVIOUS_EXCEPTHOOK is original
 
     # Unregistering the first leaves the shared hook in place (s2 still armed).
     u1()
-    assert sys.excepthook is _factory._EXPORT_EXCEPTHOOK
-    assert set(_factory._EXPORT_REGISTRY) == {id(s2)}
+    assert sys.excepthook is _emergency_export._EXPORT_EXCEPTHOOK
+    assert set(_emergency_export._EXPORT_REGISTRY) == {id(s2)}
 
     # Unregistering the second drains the registry and restores the original.
     u2()
-    assert _factory._EXPORT_REGISTRY == {}
-    assert _factory._EXPORT_INSTALLED is False
+    assert _emergency_export._EXPORT_REGISTRY == {}
+    assert _emergency_export._EXPORT_INSTALLED is False
     assert sys.excepthook is original
 
 
@@ -188,8 +188,8 @@ def test_both_exporters_fire_on_crash(tmp_path: Path):
     """A crash fans out to every armed session's exporter."""
     s1 = _FakeSession("session-1", str(tmp_path / "s1"))
     s2 = _FakeSession("session-2", str(tmp_path / "s2"))
-    _factory.install_emergency_export(s1)
-    _factory.install_emergency_export(s2)
+    _emergency_export.install_emergency_export(s1)
+    _emergency_export.install_emergency_export(s2)
 
     try:
         raise ValueError("kaboom")
@@ -202,18 +202,18 @@ def test_both_exporters_fire_on_crash(tmp_path: Path):
 
 def test_unregister_is_idempotent(tmp_path: Path):
     session = _FakeSession("session-idem", str(tmp_path / "idem"))
-    unregister = _factory.install_emergency_export(session)
+    unregister = _emergency_export.install_emergency_export(session)
 
     unregister()
-    assert _factory._EXPORT_REGISTRY == {}
-    assert _factory._EXPORT_INSTALLED is False
+    assert _emergency_export._EXPORT_REGISTRY == {}
+    assert _emergency_export._EXPORT_INSTALLED is False
 
     # Calling again must not raise and must not touch a now-restored excepthook.
     before = sys.excepthook
     unregister()
     unregister()
     assert sys.excepthook is before
-    assert _factory._EXPORT_REGISTRY == {}
+    assert _emergency_export._EXPORT_REGISTRY == {}
 
 
 def test_export_failure_is_swallowed_and_warned(tmp_path: Path, caplog: pytest.LogCaptureFixture):
@@ -224,7 +224,7 @@ def test_export_failure_is_swallowed_and_warned(tmp_path: Path, caplog: pytest.L
         raise OSError("disk full")
 
     session.export_debug_bundle = _boom  # type: ignore[method-assign]
-    _factory.install_emergency_export(session)
+    _emergency_export.install_emergency_export(session)
 
     with caplog.at_level("WARNING", logger="easycat.config"):
         # Must not raise even though the export blows up.
@@ -246,8 +246,8 @@ def test_previous_excepthook_still_called_on_crash(tmp_path: Path):
     sys.excepthook = _prev
 
     session = _FakeSession("session-chain", str(tmp_path / "chain"))
-    unregister = _factory.install_emergency_export(session)
-    assert _factory._EXPORT_PREVIOUS_EXCEPTHOOK is _prev
+    unregister = _emergency_export.install_emergency_export(session)
+    assert _emergency_export._EXPORT_PREVIOUS_EXCEPTHOOK is _prev
 
     try:
         raise RuntimeError("boom")
@@ -272,7 +272,7 @@ def test_reinstall_after_later_chained_hook_does_not_recurse(tmp_path: Path):
 
     sys.excepthook = _original
     s1 = _FakeSession("session-gen1", str(tmp_path / "gen1"))
-    unregister1 = _factory.install_emergency_export(s1)
+    unregister1 = _emergency_export.install_emergency_export(s1)
     first_easycat_hook = sys.excepthook
 
     def _later_hook(exc_type: Any, exc_value: Any, exc_tb: Any) -> None:
@@ -281,12 +281,12 @@ def test_reinstall_after_later_chained_hook_does_not_recurse(tmp_path: Path):
 
     sys.excepthook = _later_hook
     unregister1()
-    assert _factory._EXPORT_INSTALLED is False
+    assert _emergency_export._EXPORT_INSTALLED is False
     assert sys.excepthook is _later_hook
 
     s2 = _FakeSession("session-gen2", str(tmp_path / "gen2"))
-    unregister2 = _factory.install_emergency_export(s2)
-    assert _factory._EXPORT_PREVIOUS_EXCEPTHOOK is _later_hook
+    unregister2 = _emergency_export.install_emergency_export(s2)
+    assert _emergency_export._EXPORT_PREVIOUS_EXCEPTHOOK is _later_hook
     assert sys.excepthook is not first_easycat_hook
 
     try:

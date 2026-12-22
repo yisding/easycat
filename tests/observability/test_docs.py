@@ -31,8 +31,8 @@ def test_observability_doc_lists_debugger_ui_entry_points() -> None:
 
 
 def test_observability_doc_tracks_logging_configuration_vocabulary() -> None:
-    from easycat._logging import _JsonFormatter
-    from easycat.config.easy import _EASYCAT_LOG_LEVELS, _VALID_DEBUG
+    from easycat._logging import _EASYCAT_LOG_LEVELS, _JsonFormatter
+    from easycat.config._validation import _VALID_DEBUG
 
     doc = (REPO_ROOT / "docs" / "observability.md").read_text(encoding="utf-8")
     config = doc.split("## Configuration and orthogonality", 1)[1].split(

@@ -69,7 +69,7 @@ def test_create_session_auto_adapts_pydantic_agents():
 
 def test_inject_agent_runtime_uses_configure_runtime_surface():
     """A bridge declaring configure_runtime gets settings via that method."""
-    from easycat.config import _inject_agent_runtime
+    from easycat.integrations.agents._agent_runner import inject_agent_runtime
 
     class _Bridge:
         def __init__(self) -> None:
@@ -79,7 +79,7 @@ def test_inject_agent_runtime_uses_configure_runtime_surface():
             self.seen = {"mcp_servers": mcp_servers, "model": model, "api_key": api_key}
 
     bridge = _Bridge()
-    _inject_agent_runtime(
+    inject_agent_runtime(
         bridge,
         mcp_servers=("stdio://srv",),
         agent_model="gpt-x",
@@ -94,20 +94,20 @@ def test_inject_agent_runtime_uses_configure_runtime_surface():
 
 def test_inject_agent_runtime_falls_back_to_private_attrs():
     """A bridge without configure_runtime still gets _mcp_servers (back-compat)."""
-    from easycat.config import _inject_agent_runtime
+    from easycat.integrations.agents._agent_runner import inject_agent_runtime
 
     class _LegacyBridge:
         def __init__(self) -> None:
             self._mcp_servers = None
 
     bridge = _LegacyBridge()
-    _inject_agent_runtime(bridge, mcp_servers=("stdio://srv",))
+    inject_agent_runtime(bridge, mcp_servers=("stdio://srv",))
     assert bridge._mcp_servers == ["stdio://srv"]
 
 
 def test_inject_agent_runtime_clears_mcp_when_empty():
     """An empty mcp_servers must overwrite a stale list (no leak across sessions)."""
-    from easycat.config import _inject_agent_runtime
+    from easycat.integrations.agents._agent_runner import inject_agent_runtime
 
     class _Bridge:
         def __init__(self) -> None:
@@ -118,7 +118,7 @@ def test_inject_agent_runtime_clears_mcp_when_empty():
                 self.mcp = list(mcp_servers)
 
     bridge = _Bridge()
-    _inject_agent_runtime(bridge, mcp_servers=())
+    inject_agent_runtime(bridge, mcp_servers=())
     assert bridge.mcp == []
 
 

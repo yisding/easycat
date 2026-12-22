@@ -1,9 +1,9 @@
 """Top-level configuration and session factories for EasyCat.
 
 The "super easy" surface lives in :mod:`easycat.config.easy` (the
-:class:`EasyConfig` / :class:`TextSessionConfig` dataclasses plus the telephony
-config helpers) and
-:mod:`easycat.config._factory` (the
+:class:`EasyConfig` / :class:`TextSessionConfig` dataclasses),
+:mod:`easycat.config._telephony_config` (the telephony settings nested in
+them), and :mod:`easycat.config._factory` (the
 :func:`create_session` / :func:`create_text_session` factories). This package
 ``__init__`` is a thin re-export hub so ``easycat.config.X`` keeps working —
 it deliberately does NOT import :mod:`easycat.config._telephony_wiring` at
@@ -21,20 +21,13 @@ from ._factory import (
     create_session,
     create_text_session,
 )
+from ._telephony_config import OutboundCallConfig, TelephonyConfig, VoicemailDetectionConfig
 from .easy import (
-    _VALID_MCP_SCHEMES,
     EasyConfig,
     EasyConfigError,
-    OutboundCallConfig,
-    TelephonyConfig,
     TextSessionConfig,
     TransportConfig,
-    VoicemailDetectionConfig,
     _AgentSessionConfig,
-    _inject_agent_runtime,
-    _provider_display_name,
-    _resolve_easycat_log_level,
-    _validate_common,
 )
 
 # Public surface — what an app imports from ``easycat.config`` (and what the

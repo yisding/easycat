@@ -330,7 +330,7 @@ def _wired_summary(config: EasyConfig) -> str:
     ``__post_init__`` has already resolved the string shortcuts and the
     echo-cancellation tri-state, so these reads never hit ``None``.
     """
-    from easycat.config import _provider_display_name
+    from easycat.config._provider_configs import _provider_display_name
 
     stt_label = _provider_display_name(config.stt, "STT") if config.stt is not None else "none"
     tts_label = _provider_display_name(config.tts, "TTS") if config.tts is not None else "none"

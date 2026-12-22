@@ -24,17 +24,37 @@ _RICH_LOG_FORMAT = "[%(session_id)s/%(turn_id)s] %(message)s"
 _LOG_FORMAT_VALUES = frozenset({"json", "text", "human"})
 
 
+_EASYCAT_LOG_LEVELS: dict[str, int] = {
+    "debug": logging.DEBUG,
+    "info": logging.INFO,
+    "warning": logging.WARNING,
+    "warn": logging.WARNING,
+    "error": logging.ERROR,
+    "critical": logging.CRITICAL,
+}
+
+
+def _resolve_easycat_log_level(*, default: int) -> int:
+    """Read ``EASYCAT_LOG_LEVEL`` and map it to a logging level.
+
+    Unknown values fall back to the caller-supplied default so a typo
+    doesn't silence the logger entirely.
+    """
+    raw = os.getenv("EASYCAT_LOG_LEVEL", "").strip().lower()
+    if not raw:
+        return default
+    return _EASYCAT_LOG_LEVELS.get(raw, default)
+
+
 def enable_console_logging(level: int | str | None = None, *, force: bool = False) -> None:
     """Attach ONE console handler to the ``easycat`` logger (never the root logger).
 
-    The level is resolved via :func:`easycat.config._resolve_easycat_log_level`
+    The level is resolved via :func:`_resolve_easycat_log_level`
     when *level* is ``None`` so ``EASYCAT_LOG_LEVEL`` keeps a single meaning
     across every entry point.  ``propagate`` is disabled so records do not also
     surface through a root handler the host configured, which would otherwise
     double-log.  Idempotent: a second call is a no-op unless *force* is set.
     """
-    from easycat.config import _resolve_easycat_log_level
-
     logger = logging.getLogger("easycat")
     if level is None:
         level = _resolve_easycat_log_level(default=logging.INFO)

@@ -31,7 +31,7 @@ def test_is_truthy_matches_across_flag_readers(
     assert is_truthy(value) is expected
 
     from easycat.cli import serve
-    from easycat.config import _factory
+    from easycat.config import _emergency_export
     from easycat.debugger import _autolaunch, dev
 
     monkeypatch.setenv("EASYCAT_DEV", value)
@@ -46,4 +46,4 @@ def test_is_truthy_matches_across_flag_readers(
     class _Cfg:
         observability = None
 
-    assert _factory._emergency_export_enabled(_Cfg()) is expected
+    assert _emergency_export._emergency_export_enabled(_Cfg()) is expected
