@@ -22,7 +22,6 @@ from easycat.cancel import CancelToken
 from easycat.integrations.agents._context import normalize_context_messages
 from easycat.integrations.agents._helpers import (
     aclose_quietly,
-    split_replacement_by_original_parts,
 )
 from easycat.integrations.agents._langchain_events import (
     _plain_chunk_text,
@@ -30,6 +29,12 @@ from easycat.integrations.agents._langchain_events import (
     close_top_ended_cursors,
     route_tool_cancellation_events,
     translate_stream_event,
+)
+from easycat.integrations.agents._langchain_messages import (
+    context_to_message,
+    message_role,
+    message_summary,
+    replace_message_text,
 )
 from easycat.integrations.agents._state_serialization import serialize_framework_state
 from easycat.integrations.agents.base import (
@@ -604,7 +609,7 @@ class LangChainBridge:
             # type``.  Thread prior turns (and per-turn context) as
             # messages so the auto-adapted model stays conversational.
             history = self._history_with_context(context)
-            return [*history, _context_to_message({"role": "user", "content": text})]
+            return [*history, context_to_message({"role": "user", "content": text})]
         if self._input_key is None:
             return text
         payload: dict[str, Any] = {self._input_key: text}
@@ -626,7 +631,7 @@ class LangChainBridge:
         context_msgs = normalize_context_messages(context, own_history=True)
         if not context_msgs:
             return list(self._message_history)
-        converted = [_context_to_message(item) for item in context_msgs]
+        converted = [context_to_message(item) for item in context_msgs]
         return [*converted, *self._message_history]
 
     def _append_to_history(self, user_text: str, assistant_text: str) -> None:
@@ -848,9 +853,7 @@ class LangChainBridge:
 
     def _serialize_framework_state(self) -> bytes:
         try:
-            payload = [
-                {"role": _role_of(m), "content": _content_of(m)} for m in self._message_history
-            ]
+            payload = [message_summary(m) for m in self._message_history]
         except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
             return b"[]"
         return serialize_framework_state(payload, fallback=b"[]")
@@ -938,85 +941,11 @@ def _rewrite_last_ai_in(messages: list[Any], replacement: str) -> bool:
     real backend store, destructive) clear + re-add when there was
     nothing to rewrite (or nothing in *this* turn to rewrite).
     """
-    for i in range(len(messages) - 1, -1, -1):
-        msg = messages[i]
-        role = _role_of(msg)
+    for msg in reversed(messages):
+        role = message_role(msg)
         if role == "user":
             return False
-        if role != "assistant":
-            continue
-        content = _content_of(msg)
-        if isinstance(content, list):
-            text_parts = [p for p in content if isinstance(p, dict) and p.get("type") == "text"]
-            if text_parts:
-                originals = [str(p.get("text", "")) for p in text_parts]
-                splits = split_replacement_by_original_parts(originals, replacement)
-                for part, repl in zip(text_parts, splits):
-                    part["text"] = repl
-                return True
-        # Plain string or empty content — overwrite.
-        _set_content(msg, replacement)
-        return True
+        if role == "assistant":
+            replace_message_text(msg, replacement)
+            return True
     return False
-
-
-def _role_of(msg: Any) -> str:
-    """Best-effort role extraction for both dict and typed messages."""
-    if isinstance(msg, dict):
-        return str(msg.get("role") or msg.get("type") or "")
-    msg_type = getattr(msg, "type", None)
-    if msg_type == "ai":
-        return "assistant"
-    if msg_type == "human":
-        return "user"
-    if msg_type == "system":
-        return "system"
-    if msg_type == "tool":
-        return "tool"
-    return getattr(msg, "role", "") or ""
-
-
-def _content_of(msg: Any) -> Any:
-    if isinstance(msg, dict):
-        return msg.get("content", "")
-    return getattr(msg, "content", "")
-
-
-def _set_content(msg: Any, value: Any) -> None:
-    if isinstance(msg, dict):
-        msg["content"] = value
-        return
-    try:
-        msg.content = value
-    except (AttributeError, TypeError):
-        object.__setattr__(msg, "content", value)
-
-
-def _context_to_message(item: dict[str, str]) -> Any:
-    """Convert a normalized ``{"role", "content"}`` dict to a LangChain message.
-
-    Falls back to the dict itself when ``langchain_core`` is not
-    importable — LangChain prompt templates accept both shapes for the
-    placeholder-history pattern, and tests run without ``langchain_core``
-    installed.
-    """
-    role = item.get("role", "system")
-    content = item.get("content", "")
-    try:
-        from langchain_core.messages import (
-            AIMessage,
-            HumanMessage,
-            SystemMessage,
-            ToolMessage,
-        )
-    except ImportError:
-        return {"role": role, "content": content}
-    if role == "system" or role == "developer":
-        return SystemMessage(content=content)
-    if role == "user" or role == "human":
-        return HumanMessage(content=content)
-    if role == "assistant" or role == "ai":
-        return AIMessage(content=content)
-    if role == "tool":
-        return ToolMessage(content=content, tool_call_id="")
-    return SystemMessage(content=content)
