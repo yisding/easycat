@@ -9,7 +9,7 @@ surface drifts from the justfile.
 
 from __future__ import annotations
 
-from easycat.cli._app import _DOCS_ONBOARDING_GUARD_COMMANDS
+from easycat.cli.docs import _DOCS_ONBOARDING_GUARD_COMMANDS
 from scripts._justfile import just_guard_recipes
 from scripts.regen_guard_commands import ROOT, render_targets
 

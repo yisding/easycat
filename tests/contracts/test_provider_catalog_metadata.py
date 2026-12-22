@@ -15,7 +15,7 @@ from easycat._provider_registry import (
     provider_env_vars,
     stt_tts_catalogs,
 )
-from easycat.cli.diagnose import doctor
+from easycat.cli.diagnose import _env_checks
 
 pytestmark = pytest.mark.contract
 
@@ -33,7 +33,7 @@ def test_every_registered_provider_has_catalog_metadata_and_doctor_tracks_it() -
     # distinct credential env var, and a probe URL for each checked
     # built-in provider (discovered third-party providers carry no
     # static probe URL and are skipped by the reachability check).
-    provider_env = doctor._provider_env()
+    provider_env = _env_checks._provider_env()
     assert provider_env == credential_env_vars()
-    assert set(doctor._PROVIDER_PROBE_URL) == set(provider_env)
+    assert set(_env_checks._PROVIDER_PROBE_URL) == set(provider_env)
     assert sorted(provider_env.values()) == sorted(set(provider_env_vars().values()))

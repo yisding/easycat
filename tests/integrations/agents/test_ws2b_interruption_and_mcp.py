@@ -761,7 +761,7 @@ class TestEasyConfigMCPValidation:
         # logic directly via the _validate pathway. We'll construct with
         # required fields.
         try:
-            from easycat.config import _VALID_MCP_SCHEMES
+            from easycat.config._validation import _VALID_MCP_SCHEMES
 
             servers = [
                 "stdio:///usr/local/bin/mcp-fs",
@@ -775,7 +775,8 @@ class TestEasyConfigMCPValidation:
             pytest.skip("config not importable")
 
     def test_invalid_uri_raises(self):
-        from easycat.config import _VALID_MCP_SCHEMES, EasyConfigError
+        from easycat.config import EasyConfigError
+        from easycat.config._validation import _VALID_MCP_SCHEMES
 
         # Test the validation logic directly.
         bad_uri = "ftp://bad-server"

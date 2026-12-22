@@ -2,32 +2,31 @@
 
 from __future__ import annotations
 
-import logging
 import time
 from typing import Any
 
-from easycat import _observability as observability
 from easycat._turn_context import TurnContext
 from easycat.runtime.context import RunContext
 from easycat.runtime.replay import ReplayCassette, ReplayFidelity, ReplaySpec
-from easycat.stages.base import (
-    ControlSignal,
-    StageStateSnapshot,
+from easycat.stages._capture import (
     audio_capture_allowed,
-    audio_format_fields,
+    audio_payload,
+    audio_payload_fields,
     captures_verbose_stage_io,
-    journal_append_control_signal,
+    put_artifact_async,
+)
+from easycat.stages._provider_stage import (
+    ProviderStage,
+    replay_recorded_output,
+)
+from easycat.stages.base import (
     journal_append_event_async,
     journal_ctx,
     live_replay_input,
-    put_artifact_async,
-    record_stage_failure,
 )
 
-logger = logging.getLogger(__name__)
 
-
-class STTStage:
+class STTStage(ProviderStage):
     """Stage wrapper around an :class:`STTProvider`.
 
     ``execute`` accepts one audio chunk at a time, hands it to the
@@ -39,35 +38,21 @@ class STTStage:
     """
 
     name = "stt"
-
-    def __init__(self, provider: Any, *, journal: Any = None) -> None:
-        self._provider = provider
-        self._journal = journal
+    surface = "stt"
 
     async def execute(self, input: Any, ctx: RunContext, turn: TurnContext) -> Any:
         ctx = journal_ctx(ctx, self._journal)
         started = time.perf_counter()
-        result_attr = "pass"
         state_before = self.snapshot_state()
         capture_detail = captures_verbose_stage_io(ctx)
-        with observability.span(
-            "easycat.stt.stream",
-            {"easycat.stage": self.name, "easycat.surface": "stt"},
-        ):
-            data_bytes = getattr(input, "data", None) if not isinstance(input, bytes) else input
+        with self._span("easycat.stt.stream"):
             start_sequence: int | None = None
             if capture_detail:
                 input_ref = await put_artifact_async(
                     ctx,
-                    data_bytes,
+                    audio_payload(input),
                     capture_allowed=audio_capture_allowed(ctx, input),
                 )
-                extra = {
-                    "audio_bytes": len(data_bytes)
-                    if isinstance(data_bytes, (bytes, bytearray))
-                    else 0,
-                }
-                extra.update(audio_format_fields(input))
                 start_sequence = await journal_append_event_async(
                     ctx,
                     stage=self.name,
@@ -75,51 +60,27 @@ class STTStage:
                     turn_id=turn.id,
                     state_before=state_before,
                     input_ref=input_ref,
-                    data_extra=extra,
+                    data_extra=audio_payload_fields(input),
                 )
-            try:
+            with self._observed_call(
+                ctx,
+                turn.id,
+                started=started,
+                sequence=start_sequence,
+                state_before=state_before,
+            ):
                 await self._provider.send_audio(input)
-                result = input
-            except Exception as exc:
-                result_attr = "fail"
-                elapsed_ms = (time.perf_counter() - started) * 1000
-                record_stage_failure(
-                    exc,
-                    ctx,
-                    stage=self.name,
-                    provider=type(self._provider).__name__.lower(),
-                    surface="stt",
-                    elapsed_ms=elapsed_ms,
-                    sequence=start_sequence,
-                    turn_id=turn.id,
-                    state_before=state_before,
-                )
-                raise
-            finally:
-                observability.record_histogram(
-                    "easycat.stage.latency",
-                    time.perf_counter() - started,
-                    {"easycat.stage": self.name, "easycat.result": result_attr},
-                )
             if capture_detail:
-                state_after = self.snapshot_state()
-                elapsed_ms = (time.perf_counter() - started) * 1000
                 await journal_append_event_async(
                     ctx,
                     stage=self.name,
                     name="stage_complete",
                     turn_id=turn.id,
                     state_before=state_before,
-                    state_after=state_after,
-                    data_extra={"elapsed_ms": elapsed_ms},
+                    state_after=self.snapshot_state(),
+                    data_extra={"elapsed_ms": (time.perf_counter() - started) * 1000},
                 )
-            return result
-
-    def snapshot_state(self) -> StageStateSnapshot:
-        return StageStateSnapshot(
-            stage_name=self.name,
-            fields={"provider": type(self._provider).__name__},
-        )
+            return input
 
     def replay(
         self,
@@ -140,38 +101,6 @@ class STTStage:
         ``stage_complete`` may not carry one — the cassette read below
         primarily serves ``SIMULATED`` and synthetic cassettes that do.
         """
-        overrides = spec.overrides
         if spec.fidelity is ReplayFidelity.LIVE:
             return live_replay_input(spec, cassette)
-
-        # ARTIFACT / SIMULATED
-        if "transcript" in overrides or "result" in overrides:
-            return overrides.get("transcript", overrides.get("result"))
-        if cassette is not None:
-            record = cassette.last_record("stage_complete") or cassette.last_record()
-            if record is not None:
-                data = record.get("data") or {}
-                if isinstance(data, dict):
-                    for key in ("transcript", "text", "result"):
-                        if key in data:
-                            return data[key]
-                blob = cassette.blob(record.get("output_ref"))
-                if blob is not None:
-                    return blob
-        return None
-
-    async def handle_upstream(
-        self,
-        signal: ControlSignal,
-        ctx: RunContext | None = None,
-    ) -> None:
-        """Observe and journal an upstream control signal (no cancel here).
-
-        Cancellation is owned by the ``CancelOrchestrator`` / turn runner;
-        this method only records that the stage saw the signal.
-        """
-        logger.debug("STTStage received upstream signal: %s", signal)
-        if ctx is not None:
-            journal_append_control_signal(
-                journal_ctx(ctx, self._journal), stage=self.name, signal=signal
-            )
+        return replay_recorded_output(spec, cassette, "transcript", "text", "result", blob="last")

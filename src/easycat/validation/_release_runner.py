@@ -7,13 +7,13 @@ import shlex
 import sys
 import tempfile
 import time
-from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from easycat._env import temporary_environ
 from easycat.validation._environment import runtime_secret_values
 from easycat.validation._lane_harness import (
     LaneRunContext,
@@ -490,7 +490,7 @@ class _ReleaseOrchestrator:
                 cwd=cwd or self.workspace.outside_source,
             )
 
-        with _temporary_environ(overrides):
+        with temporary_environ(overrides):
             for slice_name in RELEASE_SLICES:
                 child = run_validation_slice(
                     slice_name,
@@ -603,17 +603,3 @@ def _release_dist_paths(dist_dir: Path) -> list[Path]:
 def _release_package_spec(wheel_path: Path, extras: Sequence[str]) -> str:
     suffix = f"[{','.join(extras)}]" if extras else ""
     return f"easycat{suffix} @ file://{wheel_path.resolve()}"
-
-
-@contextmanager
-def _temporary_environ(overrides: Mapping[str, str]) -> Iterator[None]:
-    previous = {name: os.environ.get(name) for name in overrides}
-    try:
-        os.environ.update(overrides)
-        yield
-    finally:
-        for name, previous_value in previous.items():
-            if previous_value is None:
-                os.environ.pop(name, None)
-            else:
-                os.environ[name] = previous_value

@@ -8,13 +8,11 @@ from easycat.runtime.artifacts import (
 from easycat.runtime.crash_sweep import sweep_crashed_journals
 from easycat.runtime.journal import ExecutionJournal, JournalView
 from easycat.runtime.journal_factory import create_journal
+from easycat.runtime.journal_libsql import LibsqlJournal
+from easycat.runtime.journal_litestream import LitestreamSqliteJournal
 from easycat.runtime.journal_memory import InMemoryRingBuffer
 from easycat.runtime.journal_retention import run_retention
-from easycat.runtime.journal_sql import (
-    LibsqlJournal,
-    LitestreamSqliteJournal,
-    SqliteJournal,
-)
+from easycat.runtime.journal_sqlite import SqliteJournal
 from easycat.runtime.journal_views import FrozenJournalSnapshot, ReadonlySqliteJournal
 from easycat.runtime.records import (
     ErrorInfo,

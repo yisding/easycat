@@ -40,6 +40,7 @@ from easycat.debug._turn_timeline import (
     safe_turn_id,
     turn_waterfall,
 )
+from easycat.runtime._record_fields import record_name
 from easycat.runtime.records import (
     BOT_STARTED_SPEAKING_RECORD_NAME,
     BOT_STOPPED_SPEAKING_RECORD_NAME,
@@ -101,12 +102,6 @@ class IssueThresholds:
 _THRESHOLDS = IssueThresholds()
 
 
-def _record_name(record: Mapping[str, Any]) -> str:
-    """Return a hash-safe journal record name from untrusted bundle input."""
-    name = record.get("name")
-    return name if isinstance(name, str) else ""
-
-
 def _issue(
     *,
     code: str,
@@ -154,7 +149,7 @@ def _record_issues(
     """Flag per-record failures: errors, tool failures, timeouts, empty STT."""
     issues: list[dict[str, Any]] = []
     for record in records:
-        name = _record_name(record)
+        name = record_name(record)
         turn_id = record.get("turn_id")
         turn_id = turn_id if isinstance(turn_id, str) and turn_id else None
         seq = record.get("sequence")
@@ -341,7 +336,7 @@ def _barge_in_cards(
         wall = record_wall_ns(record)
         if wall is None:
             continue
-        name = _record_name(record)
+        name = record_name(record)
         if _is_interruption(record):
             by_turn.setdefault(turn_id, []).append((wall, _INTERRUPTION, True))
         elif name in (_BOT_STARTED_SPEAKING, _VAD_START_SPEAKING) or name in _BOT_STOPPED_NAMES:

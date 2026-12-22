@@ -13,18 +13,10 @@ from easycat.integrations.agents._openai_agents_events import (
     extract_tool_delta,
     map_run_item,
 )
-from easycat.integrations.agents._recorder import JournalAgentRecorder
-from easycat.integrations.agents.base import AgentTurnInput, RecorderContext
+from easycat.integrations.agents.base import AgentTurnInput
 from easycat.integrations.agents.openai_agents import OpenAIAgentsBridge
 from easycat.runtime import InMemoryRingBuffer
-
-
-def _recorder(journal: InMemoryRingBuffer | None = None) -> JournalAgentRecorder:
-    return JournalAgentRecorder(
-        journal=journal or InMemoryRingBuffer(capacity=1000),
-        artifact_store=None,
-        context=RecorderContext(run_id="r1", session_id="s1", turn_id="t1"),
-    )
+from tests.integrations.agents._recorder_support import make_recorder
 
 
 class _Agent:
@@ -125,7 +117,7 @@ async def test_invoke_records_sdk_usage(monkeypatch):
         event
         async for event in bridge.invoke(
             AgentTurnInput.from_text("hello"),
-            _recorder(journal),
+            make_recorder(journal),
         )
     ]
 
@@ -160,7 +152,7 @@ async def test_handoff_usage_omits_ambiguous_model(monkeypatch):
         event
         async for event in bridge.invoke(
             AgentTurnInput.from_text("hello"),
-            _recorder(journal),
+            make_recorder(journal),
         )
     ]
 
@@ -195,7 +187,7 @@ async def test_returning_handoff_usage_omits_ambiguous_model(monkeypatch):
         event
         async for event in OpenAIAgentsBridge(agent).invoke(
             AgentTurnInput.from_text("hello"),
-            _recorder(journal),
+            make_recorder(journal),
         )
     ]
 
@@ -219,7 +211,7 @@ async def test_stream_error_records_usage_before_unit_exit(monkeypatch):
     with pytest.raises(RuntimeError, match="stream failed"):
         async for _ in OpenAIAgentsBridge(agent).invoke(
             AgentTurnInput.from_text("hello"),
-            _recorder(journal),
+            make_recorder(journal),
         ):
             pass
 
@@ -250,7 +242,7 @@ async def test_constructor_options_forwarded_and_mcp_restored_after_success(monk
     )
 
     events = [
-        event async for event in bridge.invoke(AgentTurnInput.from_text("hello"), _recorder())
+        event async for event in bridge.invoke(AgentTurnInput.from_text("hello"), make_recorder())
     ]
 
     assert [event.kind for event in events] == ["done"]
@@ -287,7 +279,7 @@ async def test_previous_response_id_is_passed_on_second_turn(monkeypatch):
     )
     monkeypatch.setattr(openai_agents_module, "Runner", runner)
     bridge = OpenAIAgentsBridge(agent, use_previous_response_id=True)
-    rec = _recorder()
+    rec = make_recorder()
 
     async for _ in bridge.invoke(AgentTurnInput.from_text("first"), rec):
         pass
@@ -315,7 +307,7 @@ async def test_mcp_servers_restored_when_runner_call_fails(monkeypatch):
     bridge = OpenAIAgentsBridge(agent, mcp_servers=["stdio://temporary"])
 
     with pytest.raises(RuntimeError, match="runner failed"):
-        async for _ in bridge.invoke(AgentTurnInput.from_text("hello"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("hello"), make_recorder()):
             pass
 
     assert runner.calls[0].mcp_servers_at_call == ["stdio://temporary"]
@@ -335,7 +327,7 @@ async def test_runner_start_failure_keeps_chained_interruption_note_for_retry(mo
     bridge.append_interruption_note("[user interrupted]")
 
     with pytest.raises(RuntimeError, match="runner failed"):
-        async for _ in bridge.invoke(AgentTurnInput.from_text("retry me"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("retry me"), make_recorder()):
             pass
 
     assert bridge._pending_interruption == "[user interrupted]"
@@ -346,7 +338,7 @@ async def test_runner_start_failure_keeps_chained_interruption_note_for_retry(mo
 
     runner._call_error = None
     runner._results.append(_RunResult(last_agent=agent, last_response_id="resp-retried"))
-    async for _ in bridge.invoke(AgentTurnInput.from_text("retry me"), _recorder()):
+    async for _ in bridge.invoke(AgentTurnInput.from_text("retry me"), make_recorder()):
         pass
 
     assert runner.calls[1].input_data == runner.calls[0].input_data
@@ -371,7 +363,7 @@ async def test_mcp_servers_restored_when_stream_iteration_fails(monkeypatch):
     bridge = OpenAIAgentsBridge(agent, mcp_servers=["stdio://temporary"])
 
     with pytest.raises(RuntimeError, match="stream failed"):
-        async for _ in bridge.invoke(AgentTurnInput.from_text("hello"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("hello"), make_recorder()):
             pass
 
     assert runner.calls[0].mcp_servers_at_call == ["stdio://temporary"]
@@ -494,7 +486,7 @@ def test_openai_agents_event_extractors_map_text_and_tool_deltas():
 
 def test_openai_agents_map_run_item_records_tool_start_and_result():
     journal = InMemoryRingBuffer(capacity=1000)
-    recorder = _recorder(journal)
+    recorder = make_recorder(journal)
     pending: dict[str, str] = {}
 
     start = map_run_item(
@@ -533,7 +525,7 @@ def test_openai_agents_map_run_item_records_tool_start_and_result():
 def test_openai_agents_map_run_item_reads_call_id_from_dict_raw_item():
     # The SDK's ToolCallOutputItem.raw_item is a FunctionCallOutput *dict*, not
     # an attribute-bearing object, so the call_id must be read from the dict.
-    recorder = _recorder()
+    recorder = make_recorder()
     pending: dict[str, str] = {"call_abc": "get_weather"}  # seeded as if start fired
 
     result = map_run_item(
@@ -558,7 +550,7 @@ def test_openai_agents_map_run_item_reads_call_id_from_dict_raw_item():
 
 
 def test_openai_agents_map_run_item_ignores_unknown_items():
-    recorder = _recorder()
+    recorder = make_recorder()
     pending: dict[str, str] = {}
 
     event = map_run_item(SimpleNamespace(type="message_output_item"), recorder, pending)

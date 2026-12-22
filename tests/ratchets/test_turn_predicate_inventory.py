@@ -9,10 +9,8 @@ from typing import Any
 
 import pytest
 
+from tests.ratchets._structural_sites import Site, format_delta, inventory_delta
 from tests.ratchets._turn_predicate_inventory import (
-    TurnPredicateSite,
-    format_delta,
-    inventory_delta,
     scan_turn_predicates,
 )
 
@@ -56,7 +54,7 @@ def test_turn_predicate_manifest_is_a_classified_source_bijection(
     expected = {site for site, _role, _rationale in entries}
     added, removed = inventory_delta(expected, actual)
     assert not added and not removed, (
-        format_delta(added, removed, findings=findings)
+        format_delta(added, removed, label="turn-predicate", findings=findings)
         + "\nUse --update-baseline --baseline-rationale 'reviewed reason' only for an "
         "intentional predicate migration."
     )
@@ -141,14 +139,14 @@ def _load_manifest() -> dict[str, Any]:
     return json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
 
 
-def _parse_entry(record: str) -> tuple[TurnPredicateSite, str, str]:
+def _parse_entry(record: str) -> tuple[Site, str, str]:
     parts = record.split("\t", 7)
     if len(parts) != 8:
         raise AssertionError(f"Invalid turn-predicate manifest record: {record!r}")
-    return TurnPredicateSite.from_record("\t".join(parts[:6])), parts[6], parts[7]
+    return Site.from_record("\t".join(parts[:6])), parts[6], parts[7]
 
 
-def _counts(entries: list[tuple[TurnPredicateSite, str, str]]) -> dict[str, dict[str, int]]:
+def _counts(entries: list[tuple[Site, str, str]]) -> dict[str, dict[str, int]]:
     return {
         "categories": dict(
             sorted(Counter(site.category for site, _role, _reason in entries).items())
@@ -164,7 +162,7 @@ def _required_rationale(pytestconfig: pytest.Config) -> str:
     return rationale
 
 
-def _write_manifest(actual: set[TurnPredicateSite], *, update_rationale: str) -> None:
+def _write_manifest(actual: set[Site], *, update_rationale: str) -> None:
     entries = [
         (site, ROLE_BY_CATEGORY[site.category], RATIONALE_BY_CATEGORY[site.category])
         for site in sorted(actual)

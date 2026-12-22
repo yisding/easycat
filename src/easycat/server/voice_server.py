@@ -29,9 +29,11 @@ from enum import Enum, auto
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
+from easycat._concurrency import LifecycleGate
 from easycat._extras import require_module
 from easycat._signals import create_shutdown_event
 from easycat.runtime._event_tasks import RuntimeTaskScope, wait_for_owned_future
+from easycat.server._capacity import CapacityGate
 from easycat.server.auth import authorized_bind, from_websocket
 from easycat.server.config import VoiceServerConfig
 from easycat.server.health import VoiceServerHealth
@@ -43,7 +45,6 @@ from easycat.server.routes import (
     register_metrics_route,
     register_plan_route,
 )
-from easycat.server.transports import CapacityGate
 from easycat.session_manager import (
     SessionManager,
     SessionStopReport,
@@ -206,9 +207,7 @@ class VoiceServer:
         # Public lifecycle transitions are serialized so concurrent starts
         # cannot publish different runner/site pairs into the same fields, and
         # stop cannot drain a half-published startup transaction.
-        self._lifecycle_lock = asyncio.Lock()
-        self._lifecycle_owner: asyncio.Task[Any] | None = None
-        self._lifecycle_action: str | None = None
+        self._lifecycle = LifecycleGate(type(self).__name__)
         # A failed teardown keeps the resource references that did not cleanly
         # close.  A later ``stop`` retries them; ``start`` must not overwrite
         # those references with a fresh listener stack in the meantime.
@@ -273,22 +272,13 @@ class VoiceServer:
         surfaces a clear, actionable error rather than an ``ImportError`` at
         package import time.
         """
-        current = asyncio.current_task()
-        if current is not None and self._lifecycle_owner is current:
-            if self._lifecycle_action == "start":
+        async with self._lifecycle.enter("start") as entered:
+            if not entered:
                 return
-            raise RuntimeError("VoiceServer.start() cannot run reentrantly during stop()")
-        async with self._lifecycle_lock:
-            self._lifecycle_owner = current
-            self._lifecycle_action = "start"
-            try:
-                await self._start_unlocked()
-            finally:
-                self._lifecycle_owner = None
-                self._lifecycle_action = None
+            await self._start_unlocked()
 
     async def _start_unlocked(self) -> None:
-        """Start while the caller owns ``_lifecycle_lock``."""
+        """Start while the caller holds the lifecycle gate."""
         if self._lifecycle_cleanup_error is not None:
             raise RuntimeError(
                 "VoiceServer cannot start because previous teardown cleanup "
@@ -530,33 +520,24 @@ class VoiceServer:
         ``force=True`` collapses the grace window to zero so remaining sessions
         are force-stopped immediately.
         """
-        current = asyncio.current_task()
-        if current is not None and self._lifecycle_owner is current:
-            if self._lifecycle_action == "stop":
+        async with self._lifecycle.enter("stop") as entered:
+            if not entered:
                 return
-            raise RuntimeError("VoiceServer.stop() cannot run reentrantly during start()")
-        async with self._lifecycle_lock:
-            self._lifecycle_owner = current
-            self._lifecycle_action = "stop"
             try:
-                try:
-                    await self._stop_unlocked(force=force)
-                except asyncio.CancelledError:
-                    # Cancellation may interrupt any direct cleanup await
-                    # before _stop_unlocked reaches its normal epilogue.
-                    # Publish a truthful, retryable stopped state while all
-                    # not-yet-cleaned resource references are still retained,
-                    # then preserve the caller's cancellation.
-                    self._finalize_stop_cleanup(
-                        [RuntimeError("VoiceServer teardown was interrupted by cancellation")]
-                    )
-                    raise
-            finally:
-                self._lifecycle_owner = None
-                self._lifecycle_action = None
+                await self._stop_unlocked(force=force)
+            except asyncio.CancelledError:
+                # Cancellation may interrupt any direct cleanup await
+                # before _stop_unlocked reaches its normal epilogue.
+                # Publish a truthful, retryable stopped state while all
+                # not-yet-cleaned resource references are still retained,
+                # then preserve the caller's cancellation.
+                self._finalize_stop_cleanup(
+                    [RuntimeError("VoiceServer teardown was interrupted by cancellation")]
+                )
+                raise
 
     async def _stop_unlocked(self, *, force: bool = False) -> None:
-        """Stop while the caller owns ``_lifecycle_lock``."""
+        """Stop while the caller holds the lifecycle gate."""
         cleanup_errors: list[Exception] = []
 
         # (1) draining flag.

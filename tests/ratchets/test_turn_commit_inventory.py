@@ -10,10 +10,8 @@ from typing import Any
 
 import pytest
 
+from tests.ratchets._structural_sites import Site, format_delta, inventory_delta
 from tests.ratchets._turn_commit_inventory import (
-    TurnCommitSite,
-    format_delta,
-    inventory_delta,
     scan_turn_commits,
 )
 
@@ -70,7 +68,7 @@ def test_turn_commit_manifest_is_a_classified_source_bijection(
     expected = {site for site, _role, _rationale, _guard in entries}
     added, removed = inventory_delta(expected, actual)
     assert not added and not removed, (
-        format_delta(added, removed, findings=findings)
+        format_delta(added, removed, label="turn-commit", findings=findings)
         + "\nUse --update-baseline --baseline-rationale 'reviewed reason' only for an "
         "intentional commit-edge inventory change."
     )
@@ -176,13 +174,13 @@ def _load_manifest() -> dict[str, Any]:
     return json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
 
 
-def _parse_entry(record: str) -> tuple[TurnCommitSite, str, str, str]:
+def _parse_entry(record: str) -> tuple[Site, str, str, str]:
     site_record, role, rationale, guard = record.rsplit("\t", 3)
-    return TurnCommitSite.from_record(site_record), role, rationale, guard
+    return Site.from_record(site_record), role, rationale, guard
 
 
 def _counts(
-    entries: list[tuple[TurnCommitSite, str, str, str]],
+    entries: list[tuple[Site, str, str, str]],
 ) -> dict[str, dict[str, int]]:
     return {
         "categories": dict(sorted(Counter(site.category for site, _, _, _ in entries).items())),
@@ -198,7 +196,7 @@ def _counts(
     }
 
 
-def _write_manifest(sites: set[TurnCommitSite], *, update_rationale: str) -> None:
+def _write_manifest(sites: set[Site], *, update_rationale: str) -> None:
     entries = [
         (
             site,
@@ -227,7 +225,7 @@ def _required_rationale(pytestconfig: pytest.Config) -> str:
     return str(rationale)
 
 
-def _guard_policy(site: TurnCommitSite) -> str:
+def _guard_policy(site: Site) -> str:
     """Classify the liveness boundary required by one frozen effect."""
     qualname = site.qualname
     construct = site.construct
@@ -260,7 +258,7 @@ def _guard_policy(site: TurnCommitSite) -> str:
     return policy
 
 
-def _observation_guard_policy(site: TurnCommitSite) -> str:
+def _observation_guard_policy(site: Site) -> str:
     qualname = site.qualname
     construct = site.construct
     if "start_event_loop._consume" in qualname:

@@ -22,9 +22,12 @@ from easycat.debugger._records import (
     _filter_records,
     _search_records,
 )
-from easycat.debugger._sources import DebuggerSource, _safe_ref
+from easycat.debugger._route_group import RouteGroup
+from easycat.debugger._sources import _safe_ref
 
 logger = logging.getLogger(__name__)
+
+_STATIC_DIR = Path(__file__).parent / "static"
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,16 +70,26 @@ def _parse_records_query(params: Any) -> _RecordsQuery:
     )
 
 
-@dataclass(slots=True)
-class _CoreRoutes:
-    """Handlers for the debugger's read-only source inspection API."""
+class CoreRoutes(RouteGroup):
+    """The read-only source inspection API and the page that calls it."""
 
-    source: DebuggerSource
-    static_dir: Path
-    web: Any
+    def route_table(self) -> list[Any]:
+        routes = [
+            self.web.get("/", self.index),
+            self.web.get("/api/manifest", self.manifest),
+            self.web.get("/api/records", self.records),
+            self.web.get("/api/turns", self.turns),
+            self.web.get("/api/timeline", self.timeline),
+            self.web.get("/api/transcript", self.transcript),
+            self.web.get("/api/issues", self.issues),
+            self.web.get("/api/artifact/{ref}", self.artifact),
+        ]
+        if _STATIC_DIR.is_dir():
+            routes.append(self.web.static("/static/", path=_STATIC_DIR, show_index=False))
+        return routes
 
     async def index(self, _request: Any) -> Any:
-        return self.web.FileResponse(self.static_dir / "index.html")
+        return self.web.FileResponse(_STATIC_DIR / "index.html")
 
     async def manifest(self, _request: Any) -> Any:
         return self.web.json_response(self.source.manifest())
@@ -168,22 +181,3 @@ class _CoreRoutes:
         if blob is None:
             return self.web.Response(status=404, text=f"artifact {ref} not found")
         return self.web.Response(body=blob, content_type="application/octet-stream")
-
-
-def register_core_routes(
-    app: Any,
-    source: DebuggerSource,
-    *,
-    static_dir: Path,
-    web: Any,
-) -> None:
-    """Register the debugger's source-inspection routes on *app*."""
-    routes = _CoreRoutes(source=source, static_dir=static_dir, web=web)
-    app.router.add_get("/", routes.index)
-    app.router.add_get("/api/manifest", routes.manifest)
-    app.router.add_get("/api/records", routes.records)
-    app.router.add_get("/api/turns", routes.turns)
-    app.router.add_get("/api/timeline", routes.timeline)
-    app.router.add_get("/api/transcript", routes.transcript)
-    app.router.add_get("/api/issues", routes.issues)
-    app.router.add_get("/api/artifact/{ref}", routes.artifact)

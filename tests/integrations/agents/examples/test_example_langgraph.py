@@ -16,10 +16,10 @@ from typing import Any
 
 import pytest
 
-from easycat.integrations.agents._recorder import JournalAgentRecorder
-from easycat.integrations.agents.base import AgentTurnInput, RecorderContext
+from easycat.integrations.agents.base import AgentTurnInput
 from easycat.integrations.agents.langgraph import LangGraphBridge
 from easycat.runtime import InMemoryRingBuffer
+from tests.integrations.agents._recorder_support import make_recorder
 
 
 class _MockAIMessageChunk:
@@ -149,14 +149,6 @@ class _MockTwoNodeGraph:
         return config
 
 
-def _recorder(journal: InMemoryRingBuffer | None = None) -> JournalAgentRecorder:
-    return JournalAgentRecorder(
-        journal=journal or InMemoryRingBuffer(capacity=1000),
-        artifact_store=None,
-        context=RecorderContext(run_id="r1", session_id="s1", turn_id="t1"),
-    )
-
-
 class TestLangGraphExample:
     @pytest.mark.asyncio
     async def test_two_node_graph_journals_handoff_and_yields_text(self):
@@ -164,7 +156,7 @@ class TestLangGraphExample:
         bridge = LangGraphBridge(graph, display_name="ResearchWriteGraph")
 
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         events = []
         async for ev in bridge.invoke(AgentTurnInput.from_text("capital of france?"), rec):

@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
 _MAX_INTRA_OP_THREADS = 4
 _CGROUP_ROOT = Path("/sys/fs/cgroup")
@@ -122,22 +120,24 @@ def _cgroup_cpu_count(
     return min(v1_limits, default=None)
 
 
-def _intra_op_thread_count(
-    *,
-    os_module: Any = os,
-    cgroup_cpu_count: Callable[[], int | None] = _cgroup_cpu_count,
-    max_threads: int = _MAX_INTRA_OP_THREADS,
-) -> int:
-    """Size ONNX's inference pool to the worker's available CPU set."""
-    get_affinity = getattr(os_module, "sched_getaffinity", None)
+def _intra_op_thread_count() -> int:
+    """Size ONNX's inference pool to the worker's available CPU set.
+
+    ONNX Runtime's automatic pool can oversubscribe constrained containers,
+    producing large endpointing-latency spikes.  Four threads is the measured
+    latency optimum for the bundled model; smaller workers use only the CPUs
+    available through their affinity mask (or ``os.cpu_count`` off Linux) and
+    cgroup CPU bandwidth quota.
+    """
+    get_affinity = getattr(os, "sched_getaffinity", None)
     if get_affinity is not None:
         try:
             available = len(get_affinity(0))
         except OSError:
-            available = os_module.cpu_count() or 1
+            available = os.cpu_count() or 1
     else:
-        available = os_module.cpu_count() or 1
-    quota_count = cgroup_cpu_count()
+        available = os.cpu_count() or 1
+    quota_count = _cgroup_cpu_count()
     if quota_count is not None:
         available = min(available, quota_count)
-    return max(1, min(max_threads, available))
+    return max(1, min(_MAX_INTRA_OP_THREADS, available))

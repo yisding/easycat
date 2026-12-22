@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from easycat.telephony.screening import CallScreeningDetector
     from easycat.telephony.voicemail import VoicemailDetector
 
-    from .easy import OutboundCallConfig, TelephonyConfig
+    from ._telephony_config import OutboundCallConfig, TelephonyConfig
 
 logger = logging.getLogger("easycat.config")
 _HOLD_AUDIO_MEMBER = "outbound_hold_audio"

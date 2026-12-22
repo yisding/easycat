@@ -13,26 +13,16 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from easycat.integrations.agents._recorder import JournalAgentRecorder
 from easycat.integrations.agents.base import (
     AgentTurnInput,
     ExecutionCursor,
     FrameworkStateSnapshot,
-    RecorderContext,
     UnitKind,
 )
 from easycat.integrations.agents.generic_workflow import GenericWorkflowBridge
 from easycat.runtime import InMemoryRingBuffer
 from easycat.runtime.records import JournalRecordKind
-
-
-def _recorder(journal=None):
-    return JournalAgentRecorder(
-        journal=journal or InMemoryRingBuffer(capacity=1000),
-        artifact_store=None,
-        context=RecorderContext(run_id="r1", session_id="s1", turn_id="t1"),
-    )
-
+from tests.integrations.agents._recorder_support import make_recorder
 
 # ── AC2.13: FrameworkStateSnapshot safety ────────────────────────
 
@@ -100,7 +90,7 @@ class TestHandoffRecordTriple:
 
     def test_recorder_handoff_triple(self):
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         # Simulate: agent A running, then handoff to agent B.
         cursor_a = ExecutionCursor(
@@ -177,7 +167,7 @@ class TestAgentTurnInputFromTextDirectInvoke:
     async def test_from_text_invoke_generic_shallow(self):
         bridge = GenericWorkflowBridge(workflow=_SimpleWorkflow())
         inp = AgentTurnInput.from_text("test input")
-        rec = _recorder()
+        rec = make_recorder()
 
         events = []
         async for ev in bridge.invoke(inp, rec):
@@ -191,7 +181,7 @@ class TestAgentTurnInputFromTextDirectInvoke:
     async def test_from_text_invoke_generic_deep(self):
         bridge = GenericWorkflowBridge(workflow=_DeepWorkflow())
         inp = AgentTurnInput.from_text("deep test")
-        rec = _recorder()
+        rec = make_recorder()
 
         events = []
         async for ev in bridge.invoke(inp, rec):
@@ -240,7 +230,7 @@ class TestFrameworkSnapshotSafeDefaultPath:
     def test_api_key_field_scrubbed_from_journal(self):
         """Inject an API-key-shaped field name and assert it doesn't reach the journal."""
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         # Record a unit entry whose data we control, then manually
         # write a record with a secret-bearing field name via the
@@ -279,7 +269,7 @@ class TestFrameworkSnapshotSafeDefaultPath:
     def test_secret_fragments_all_scrubbed(self):
         """All secret-adjacent fragment patterns are caught."""
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         rec._append(
             kind=JournalRecordKind.FRAMEWORK_TRANSITION,
@@ -304,7 +294,7 @@ class TestFrameworkSnapshotSafeDefaultPath:
     def test_clean_data_passes_through(self):
         """Data with no secret-shaped keys is unmodified."""
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         rec._append(
             kind=JournalRecordKind.FRAMEWORK_TRANSITION,

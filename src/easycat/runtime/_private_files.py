@@ -1,4 +1,4 @@
-"""Permission helpers for sensitive runtime files."""
+"""Permission, link-safety, and copy helpers for sensitive runtime files."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from pathlib import Path
 PRIVATE_DIR_MODE = 0o700
 PRIVATE_FILE_MODE = 0o600
 SQLITE_SIDECAR_SUFFIXES = ("-wal", "-shm")
-_DIRECTORY_FLAGS = (
+DIRECTORY_OPEN_FLAGS = (
     os.O_RDONLY
     | getattr(os, "O_DIRECTORY", 0)
     | getattr(os, "O_CLOEXEC", 0)
@@ -75,38 +75,63 @@ def _chmod_open_path(fd: int, mode: int) -> None:
         os.close(fd)
 
 
-def _path_is_link_or_reparse(path: Path) -> bool:
-    try:
-        metadata = path.lstat()
-    except FileNotFoundError:
-        return False
-    except OSError:
-        return True
+def metadata_is_link_or_reparse(metadata: os.stat_result) -> bool:
     if stat.S_ISLNK(metadata.st_mode):
         return True
     reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
     return bool(reparse_flag and getattr(metadata, "st_file_attributes", 0) & reparse_flag)
 
 
-def _path_has_link_or_reparse(path: Path) -> bool:
+def path_is_link_or_reparse(path: Path) -> bool:
+    """Whether *path* itself is a link; unreadable metadata counts as unsafe."""
+    try:
+        metadata = path.lstat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return metadata_is_link_or_reparse(metadata)
+
+
+def path_has_link_or_reparse(path: Path) -> bool:
+    """Whether *path* or any of its ancestors is a link."""
     absolute = path.absolute()
-    return any(_path_is_link_or_reparse(candidate) for candidate in (absolute, *absolute.parents))
+    return any(path_is_link_or_reparse(candidate) for candidate in (absolute, *absolute.parents))
 
 
-def _open_directory_chain(path: Path) -> int:
+def open_directory_chain(path: Path, *, create: bool = False) -> int:
     """Open every directory component without following ancestor symlinks."""
     absolute = path.absolute()
-    current = os.open(absolute.anchor or os.curdir, _DIRECTORY_FLAGS)
+    current = os.open(absolute.anchor or os.curdir, DIRECTORY_OPEN_FLAGS)
     try:
         parts = absolute.parts[1:] if absolute.anchor else absolute.parts
         for part in parts:
-            child = os.open(part, _DIRECTORY_FLAGS, dir_fd=current)
+            if create:
+                try:
+                    os.mkdir(part, mode=PRIVATE_DIR_MODE, dir_fd=current)
+                except FileExistsError:
+                    pass
+            child = os.open(part, DIRECTORY_OPEN_FLAGS, dir_fd=current)
             os.close(current)
             current = child
         return current
     except BaseException:
         os.close(current)
         raise
+
+
+def write_all_fd(fd: int, payload: bytes) -> None:
+    view = memoryview(payload)
+    while view:
+        written = os.write(fd, view)
+        if written <= 0:
+            raise OSError("Private file write made no progress")
+        view = view[written:]
+
+
+def _copy_fd(source_fd: int, target_fd: int) -> None:
+    while chunk := os.read(source_fd, 1024 * 1024):
+        write_all_fd(target_fd, chunk)
 
 
 def copy_private_file(source: Path, target: Path) -> None:
@@ -118,8 +143,8 @@ def copy_private_file(source: Path, target: Path) -> None:
 
 
 def _copy_private_file_with_descriptors(source: Path, target: Path) -> None:
-    source_dir = _open_directory_chain(source.parent)
-    target_dir = _open_directory_chain(target.parent)
+    source_dir = open_directory_chain(source.parent)
+    target_dir = open_directory_chain(target.parent)
     source_fd: int | None = None
     target_fd: int | None = None
     target_created = False
@@ -142,13 +167,7 @@ def _copy_private_file_with_descriptors(source: Path, target: Path) -> None:
             dir_fd=target_dir,
         )
         target_created = True
-        while chunk := os.read(source_fd, 1024 * 1024):
-            view = memoryview(chunk)
-            while view:
-                written = os.write(target_fd, view)
-                if written <= 0:
-                    raise OSError("Private file copy made no progress")
-                view = view[written:]
+        _copy_fd(source_fd, target_fd)
         _chmod_fd(target_fd, PRIVATE_FILE_MODE)
     except BaseException:
         if target_created:
@@ -170,8 +189,8 @@ def _copy_private_file_with_paths(source: Path, target: Path) -> None:
     # Python's descriptor-less Windows APIs cannot close an external
     # ancestor-swap race. Treat the configured runtime directory as a trusted
     # boundary and reject every visible link, reparse point, or metadata error.
-    source_unsafe = _path_has_link_or_reparse(source)
-    target_unsafe = _path_has_link_or_reparse(target.parent)
+    source_unsafe = path_has_link_or_reparse(source)
+    target_unsafe = path_has_link_or_reparse(target.parent)
     if source_unsafe or target_unsafe:
         raise _symlink_error(source if source_unsafe else target.parent)
     source_fd = _open_checked_path(source, os.O_RDONLY, expected_type=stat.S_ISREG)
@@ -192,13 +211,7 @@ def _copy_private_file_with_paths(source: Path, target: Path) -> None:
             or (named.st_dev, named.st_ino) != (opened.st_dev, opened.st_ino)
         ):
             raise _symlink_error(target)
-        while chunk := os.read(source_fd, 1024 * 1024):
-            view = memoryview(chunk)
-            while view:
-                written = os.write(target_fd, view)
-                if written <= 0:
-                    raise OSError("Private file copy made no progress")
-                view = view[written:]
+        _copy_fd(source_fd, target_fd)
         _chmod_fd(target_fd, PRIVATE_FILE_MODE)
     except BaseException:
         if target_created:
@@ -216,10 +229,10 @@ def _copy_private_file_with_paths(source: Path, target: Path) -> None:
 def mkdir_private(path: Path) -> None:
     """Create a non-symlink directory and force owner-only permissions."""
     if not _SUPPORTS_DIRECTORY_HANDLES:
-        if _path_has_link_or_reparse(path):
+        if path_has_link_or_reparse(path):
             raise _symlink_error(path)
         path.mkdir(parents=True, exist_ok=True, mode=PRIVATE_DIR_MODE)
-        if _path_has_link_or_reparse(path):
+        if path_has_link_or_reparse(path):
             raise _symlink_error(path)
         return
     path.mkdir(parents=True, exist_ok=True, mode=PRIVATE_DIR_MODE)

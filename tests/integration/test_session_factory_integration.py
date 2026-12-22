@@ -14,15 +14,11 @@ from .harness import (
     RecordingTTS,
     ScriptedSTT,
     ScriptedVAD,
+    UpperAgent,
     make_chunk,
     make_test_config,
     patch_provider_factories,
 )
-
-
-class UpperAgent:
-    async def run(self, text: str) -> str:
-        return text.upper()
 
 
 def test_create_session_exposes_outbound_helpers(monkeypatch: pytest.MonkeyPatch) -> None:

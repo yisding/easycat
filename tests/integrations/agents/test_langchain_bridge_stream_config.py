@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.integrations.agents._recorder_support import make_recorder
+
 from ._langchain_bridge_support import (
     NULL_RECORDER,
     AgentTurnInput,
@@ -11,7 +13,6 @@ from ._langchain_bridge_support import (
     RecorderContext,
     _MockAIMessageChunk,
     _MockRunnable,
-    _recorder,
     pytest,
 )
 
@@ -43,17 +44,17 @@ class TestLangChainBridgeStreamConfig:
     async def test_default_threads_recorder_session_id(self):
         runnable = self._runnable()
         bridge = LangChainBridge(runnable)
-        async for _ in bridge.invoke(AgentTurnInput.from_text("x"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("x"), make_recorder()):
             pass
         config = runnable.invoked_with[1]["config"]
-        # ``_recorder()`` builds RecorderContext(session_id="s1").
+        # ``make_recorder()`` builds RecorderContext(session_id="s1").
         assert config["configurable"]["session_id"] == "s1"
 
     @pytest.mark.asyncio
     async def test_explicit_session_id_overrides_recorder(self):
         runnable = self._runnable()
         bridge = LangChainBridge(runnable, session_id="explicit-sid")
-        async for _ in bridge.invoke(AgentTurnInput.from_text("x"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("x"), make_recorder()):
             pass
         config = runnable.invoked_with[1]["config"]
         assert config["configurable"]["session_id"] == "explicit-sid"
@@ -71,7 +72,7 @@ class TestLangChainBridgeStreamConfig:
                 "tags": ["voice"],
             },
         )
-        async for _ in bridge.invoke(AgentTurnInput.from_text("x"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("x"), make_recorder()):
             pass
         config = runnable.invoked_with[1]["config"]
         assert config["configurable"]["session_id"] == "caller-sid"
@@ -86,7 +87,7 @@ class TestLangChainBridgeStreamConfig:
             config={"configurable": 1},  # type: ignore[dict-item]
         )
         journal = InMemoryRingBuffer(capacity=1000)
-        recorder = _recorder(journal)
+        recorder = make_recorder(journal)
 
         with pytest.raises(TypeError):
             async for _ in bridge.invoke(AgentTurnInput.from_text("x"), recorder):

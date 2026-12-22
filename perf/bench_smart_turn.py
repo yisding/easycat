@@ -85,7 +85,8 @@ def _easycat_worker(*, warmup: int, runs: int) -> dict[str, Any]:
     import numpy as np
 
     from easycat.audio_format import PCM16_MONO_16K, AudioChunk
-    from easycat.smart_turn import _BUNDLED_MODEL, SmartTurnONNX
+    from easycat.smart_turn import SmartTurnONNX
+    from easycat.smart_turn.factory import _BUNDLED_MODEL
 
     provider = SmartTurnONNX(_BUNDLED_MODEL)
     provider._ensure_loaded()

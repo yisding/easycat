@@ -22,7 +22,7 @@ from easycat.config import EasyConfigError, OutboundCallConfig, TelephonyConfig
 from easycat.config import _factory as config_factory
 from easycat.runtime.artifacts import ArtifactWriteReceipt
 from easycat.session._types import CallIdentity
-from easycat.stages.base import put_artifact_async
+from easycat.stages._capture import put_artifact_async
 from easycat.stt.deepgram_provider import DeepgramSTTConfig
 from easycat.stt.openai_provider import OpenAISTT
 from easycat.telephony.retry import RetryStrategyConfig

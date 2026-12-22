@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import os
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -14,6 +13,12 @@ from easycat.teardown_budgets import (
     SERVER_DRAIN_TIMEOUT_S,
     SERVER_FORCE_SHUTDOWN_TIMEOUT_S,
 )
+from easycat.telephony._app_settings import (
+    non_negative_float_setting,
+    positive_float_setting,
+    positive_int_setting,
+    settings_value,
+)
 
 if TYPE_CHECKING:
     from easycat.telephony.outbound import OutboundCallManager
@@ -24,61 +29,8 @@ if TYPE_CHECKING:
 _TWILIO_DTMF_MODES: tuple[str, ...] = ("rest", "in_band", "auto")
 
 
-def _settings_value(value: str | None) -> str:
-    """Normalize env/settings values so blank secrets do not count as configured."""
-    return (value or "").strip()
-
-
-def _non_negative_float_setting(
-    env: Mapping[str, str],
-    name: str,
-    *,
-    default: float,
-) -> float:
-    raw = _settings_value(env.get(name))
-    try:
-        value = float(raw) if raw else default
-    except ValueError:
-        value = -1.0
-    if not math.isfinite(value) or value < 0:
-        raise RuntimeError(f"{name} must be a non-negative number")
-    return value
-
-
-def _positive_float_setting(
-    env: Mapping[str, str],
-    name: str,
-    *,
-    default: float,
-) -> float:
-    raw = _settings_value(env.get(name))
-    try:
-        value = float(raw) if raw else default
-    except (TypeError, ValueError, OverflowError):
-        value = 0.0
-    if not math.isfinite(value) or value <= 0:
-        raise RuntimeError(f"{name} must be a positive number")
-    return value
-
-
-def _positive_int_setting(
-    env: Mapping[str, str],
-    name: str,
-    *,
-    default: int,
-) -> int:
-    raw = _settings_value(env.get(name))
-    try:
-        value = int(raw) if raw else default
-    except ValueError:
-        value = 0
-    if value <= 0:
-        raise RuntimeError(f"{name} must be a positive integer")
-    return value
-
-
 def _dtmf_mode_setting(env: Mapping[str, str]) -> TwilioDTMFMode:
-    raw = _settings_value(env.get("TWILIO_DTMF_MODE")).lower() or "rest"
+    raw = settings_value(env.get("TWILIO_DTMF_MODE")).lower() or "rest"
     if raw not in _TWILIO_DTMF_MODES:
         raise RuntimeError(f"TWILIO_DTMF_MODE must be one of {', '.join(_TWILIO_DTMF_MODES)}")
     return cast("TwilioDTMFMode", raw)
@@ -231,7 +183,7 @@ def twilio_app_settings_from_env(
 ) -> TwilioAppSettings:
     """Read the standard Twilio example/app environment variables."""
     env = os.environ if environ is None else environ
-    resolved_stream_url = _settings_value(stream_url) or _settings_value(
+    resolved_stream_url = settings_value(stream_url) or settings_value(
         env.get("TWILIO_STREAM_URL")
     )
     if not resolved_stream_url:
@@ -241,7 +193,7 @@ def twilio_app_settings_from_env(
         )
     if not resolved_stream_url.lower().startswith("wss://"):
         raise RuntimeError(f"TWILIO_STREAM_URL must use wss:// (got {resolved_stream_url!r})")
-    resolved_auth_token = _settings_value(auth_token) or _settings_value(
+    resolved_auth_token = settings_value(auth_token) or settings_value(
         env.get("TWILIO_AUTH_TOKEN")
     )
     if require_auth_token and not resolved_auth_token:
@@ -250,28 +202,28 @@ def twilio_app_settings_from_env(
             "the media WebSocket handshake."
         )
 
-    max_sessions = _positive_int_setting(env, "TWILIO_MAX_SESSIONS", default=64)
-    start_timeout_s = _positive_float_setting(env, "TWILIO_START_TIMEOUT_S", default=10.0)
+    max_sessions = positive_int_setting(env, "TWILIO_MAX_SESSIONS", default=64)
+    start_timeout_s = positive_float_setting(env, "TWILIO_START_TIMEOUT_S", default=10.0)
 
     return TwilioAppSettings(
         stream_url=resolved_stream_url,
-        account_sid=_settings_value(env.get("TWILIO_ACCOUNT_SID")),
+        account_sid=settings_value(env.get("TWILIO_ACCOUNT_SID")),
         auth_token=resolved_auth_token,
-        voice_from=_settings_value(env.get("TWILIO_VOICE_FROM")),
-        twiml_url=_settings_value(env.get("TWILIO_TWIML_URL")),
-        status_callback_url=_settings_value(env.get("TWILIO_STATUS_CALLBACK_URL")),
-        call_api_token=_settings_value(env.get("TWILIO_CALL_API_TOKEN")),
-        sms_from=_settings_value(env.get("TWILIO_SMS_FROM")),
-        stream_token_secret=_settings_value(env.get("TWILIO_STREAM_TOKEN_SECRET")),
+        voice_from=settings_value(env.get("TWILIO_VOICE_FROM")),
+        twiml_url=settings_value(env.get("TWILIO_TWIML_URL")),
+        status_callback_url=settings_value(env.get("TWILIO_STATUS_CALLBACK_URL")),
+        call_api_token=settings_value(env.get("TWILIO_CALL_API_TOKEN")),
+        sms_from=settings_value(env.get("TWILIO_SMS_FROM")),
+        stream_token_secret=settings_value(env.get("TWILIO_STREAM_TOKEN_SECRET")),
         max_sessions=max_sessions,
         start_timeout_s=start_timeout_s,
-        public_twiml_url=_settings_value(env.get("TWILIO_PUBLIC_TWIML_URL")),
-        drain_timeout_s=_non_negative_float_setting(
+        public_twiml_url=settings_value(env.get("TWILIO_PUBLIC_TWIML_URL")),
+        drain_timeout_s=non_negative_float_setting(
             env,
             "TWILIO_DRAIN_TIMEOUT_S",
             default=SERVER_DRAIN_TIMEOUT_S,
         ),
-        force_shutdown_timeout_s=_non_negative_float_setting(
+        force_shutdown_timeout_s=non_negative_float_setting(
             env,
             "TWILIO_FORCE_SHUTDOWN_TIMEOUT_S",
             default=SERVER_FORCE_SHUTDOWN_TIMEOUT_S,

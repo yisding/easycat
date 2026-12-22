@@ -5,7 +5,8 @@ import pytest
 pytest.importorskip("aiohttp")
 
 from easycat import create_text_session
-from easycat.debugger.server import _bundle_source, _make_app, _session_source
+from easycat.debugger._sources import _session_source
+from easycat.debugger.server import _bundle_source, _make_app
 from easycat.runtime import InMemoryRingBuffer
 from easycat.runtime.artifacts import InMemoryArtifactStore
 
@@ -92,9 +93,9 @@ async def test_export_endpoint_returns_zip_for_live_session():
     session = create_text_session(agent=_DeterministicAgent(), debug="full", wrap_agent=False)
     await session.send_text("export-me")
     source = _session_source(session)
-    from easycat.debugger import server as srv
+    from easycat.debugger import _sources as sources
 
-    source._export_fn = lambda: srv._bundle_zip_from_session(session)
+    source._export_fn = lambda: sources._bundle_zip_from_session(session)
     app = _make_app(source)
     from aiohttp.test_utils import TestClient, TestServer
 
@@ -115,7 +116,7 @@ async def test_export_turn_returns_single_turn_slice(tmp_path):
     import io
     import zipfile
 
-    from easycat.debugger import server as srv
+    from easycat.debugger import _sources as sources
 
     session = create_text_session(agent=_DeterministicAgent(), debug="full", wrap_agent=False)
     await session.send_text("slice-me")
@@ -125,7 +126,7 @@ async def test_export_turn_returns_single_turn_slice(tmp_path):
     turn_id = turn_ids[0]
 
     source = _session_source(session)
-    source._export_turn_fn = lambda tid: srv._turn_bundle_zip_from_session(session, tid)
+    source._export_turn_fn = lambda tid: sources._turn_bundle_zip_from_session(session, tid)
     app = _make_app(source)
     from aiohttp.test_utils import TestClient, TestServer
 
@@ -146,12 +147,12 @@ async def test_export_turn_returns_single_turn_slice(tmp_path):
 
 
 async def test_export_turn_unknown_turn_returns_404(tmp_path):
-    from easycat.debugger import server as srv
+    from easycat.debugger import _sources as sources
 
     session = create_text_session(agent=_DeterministicAgent(), debug="full", wrap_agent=False)
     await session.send_text("hi")
     source = _session_source(session)
-    source._export_turn_fn = lambda tid: srv._turn_bundle_zip_from_session(session, tid)
+    source._export_turn_fn = lambda tid: sources._turn_bundle_zip_from_session(session, tid)
     app = _make_app(source)
     from aiohttp.test_utils import TestClient, TestServer
 
@@ -167,9 +168,9 @@ async def test_export_turn_invalid_turn_id_returns_400(tmp_path):
     session = create_text_session(agent=_DeterministicAgent(), debug="full", wrap_agent=False)
     await session.send_text("hi")
     source = _session_source(session)
-    from easycat.debugger import server as srv
+    from easycat.debugger import _sources as sources
 
-    source._export_turn_fn = lambda tid: srv._turn_bundle_zip_from_session(session, tid)
+    source._export_turn_fn = lambda tid: sources._turn_bundle_zip_from_session(session, tid)
     app = _make_app(source)
     from aiohttp.test_utils import TestClient, TestServer
 
@@ -340,9 +341,9 @@ async def test_export_without_journal_returns_409(tmp_path):
     source = _session_source(_StubSession())
 
     # Wire the export function so the endpoint can call it.
-    from easycat.debugger import server as srv
+    from easycat.debugger import _sources as sources
 
-    source._export_fn = lambda: srv._bundle_zip_from_session(_StubSession())
+    source._export_fn = lambda: sources._bundle_zip_from_session(_StubSession())
     app = _make_app(source)
     from aiohttp.test_utils import TestClient, TestServer
 

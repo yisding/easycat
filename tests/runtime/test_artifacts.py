@@ -22,6 +22,8 @@ from types import SimpleNamespace
 import pytest
 
 from easycat.runtime import InMemoryRingBuffer
+from easycat.runtime import _artifact_io as artifact_io
+from easycat.runtime import _private_files as private_files
 from easycat.runtime import artifacts as artifacts_module
 from easycat.runtime.artifacts import (
     FilesystemArtifactStore,
@@ -623,7 +625,7 @@ print(store.put(b"cross-process token"), flush=True)
         if use_fallback:
             monkeypatch.setattr(artifacts_module, "_SUPPORTS_DESCRIPTOR_ARTIFACT_IO", False)
         store = FilesystemArtifactStore("sess", data_dir=tmp_path)
-        original_write_all = artifacts_module._write_all_fd
+        original_write_all = artifact_io.write_all_fd
 
         def fail_after_partial_write(fd: int, payload: bytes) -> None:
             if len(payload) != 32:
@@ -632,7 +634,7 @@ print(store.put(b"cross-process token"), flush=True)
             os.write(fd, payload[: len(payload) // 2])
             raise OSError(errno.ENOSPC, "partial token write")
 
-        monkeypatch.setattr(artifacts_module, "_write_all_fd", fail_after_partial_write)
+        monkeypatch.setattr(artifact_io, "write_all_fd", fail_after_partial_write)
 
         failed = store.put_with_cleanup_token(b"new artifact")
 
@@ -787,7 +789,7 @@ print(store.put(b"cross-process token"), flush=True)
 
         monkeypatch.setattr(type(junction), "lstat", lstat_with_reparse)
 
-        assert artifacts_module._path_is_link_or_reparse(junction)
+        assert private_files.path_is_link_or_reparse(junction)
 
     def test_path_fallback_scan_skips_descendant_windows_reparse_directory(
         self,
@@ -858,7 +860,7 @@ print(store.put(b"cross-process token"), flush=True)
 
         monkeypatch.setattr(type(guarded), "lstat", denied_lstat)
 
-        assert artifacts_module._path_is_link_or_reparse(guarded)
+        assert private_files.path_is_link_or_reparse(guarded)
 
     def test_file_created(self, tmp_path):
         store = FilesystemArtifactStore("sess", data_dir=tmp_path)
@@ -1058,10 +1060,10 @@ print(store.put(b"cross-process token"), flush=True)
             raise OSError(errno.ENXIO, str(name))
 
         monkeypatch.setattr(os, "O_BINARY", binary, raising=False)
-        flags = artifacts_module._artifact_file_open_flags()
-        write_flags = artifacts_module._artifact_file_write_flags()
-        accounting_flags = artifacts_module._artifact_accounting_open_flags()
-        monkeypatch.setattr(artifacts_module, "_FILE_OPEN_FLAGS", flags)
+        flags = artifact_io._artifact_open_flags(os.O_RDONLY)
+        write_flags = artifact_io._artifact_open_flags(os.O_WRONLY)
+        accounting_flags = artifact_io._artifact_open_flags(os.O_RDWR)
+        monkeypatch.setattr(artifact_io, "_FILE_OPEN_FLAGS", flags)
         monkeypatch.setattr(artifacts_module.os, "open", fail_open)
 
         with pytest.raises(OSError):
@@ -1077,7 +1079,7 @@ print(store.put(b"cross-process token"), flush=True)
             pytest.skip("descriptor-relative artifact I/O is unavailable")
         store = FilesystemArtifactStore("sess", data_dir=tmp_path)
         opened: list[tuple[Path, bool]] = []
-        original_open_directory_chain = artifacts_module._open_directory_chain
+        original_open_directory_chain = artifacts_module.open_directory_chain
 
         def count_open_directory_chain(path: Path, *, create: bool) -> int:
             opened.append((path, create))
@@ -1085,7 +1087,7 @@ print(store.put(b"cross-process token"), flush=True)
 
         monkeypatch.setattr(
             artifacts_module,
-            "_open_directory_chain",
+            "open_directory_chain",
             count_open_directory_chain,
         )
 
@@ -1102,7 +1104,7 @@ print(store.put(b"cross-process token"), flush=True)
         store = FilesystemArtifactStore("sess", data_dir=tmp_path)
         ref = store.put(b"one delete descriptor")
         opened: list[tuple[Path, bool]] = []
-        original_open_directory_chain = artifacts_module._open_directory_chain
+        original_open_directory_chain = artifacts_module.open_directory_chain
 
         def count_open_directory_chain(path: Path, *, create: bool) -> int:
             opened.append((path, create))
@@ -1110,7 +1112,7 @@ print(store.put(b"cross-process token"), flush=True)
 
         monkeypatch.setattr(
             artifacts_module,
-            "_open_directory_chain",
+            "open_directory_chain",
             count_open_directory_chain,
         )
 
@@ -1132,7 +1134,7 @@ print(store.put(b"cross-process token"), flush=True)
         receipt = store.put_with_cleanup_token(b"one conditional delete descriptor")
         assert receipt.cleanup_token is not None
         opened: list[tuple[Path, bool]] = []
-        original_open_directory_chain = artifacts_module._open_directory_chain
+        original_open_directory_chain = artifacts_module.open_directory_chain
 
         def count_open_directory_chain(path: Path, *, create: bool) -> int:
             opened.append((path, create))
@@ -1140,7 +1142,7 @@ print(store.put(b"cross-process token"), flush=True)
 
         monkeypatch.setattr(
             artifacts_module,
-            "_open_directory_chain",
+            "open_directory_chain",
             count_open_directory_chain,
         )
 
@@ -1157,7 +1159,7 @@ print(store.put(b"cross-process token"), flush=True)
         store = FilesystemArtifactStore("sess", data_dir=tmp_path)
         ref = store.put(b"thread local descriptor")
         worker_opened = threading.Event()
-        original_open_directory_chain = artifacts_module._open_directory_chain
+        original_open_directory_chain = artifacts_module.open_directory_chain
 
         def track_open_directory_chain(path: Path, *, create: bool) -> int:
             if threading.current_thread() is not threading.main_thread():
@@ -1166,7 +1168,7 @@ print(store.put(b"cross-process token"), flush=True)
 
         monkeypatch.setattr(
             artifacts_module,
-            "_open_directory_chain",
+            "open_directory_chain",
             track_open_directory_chain,
         )
 
@@ -1183,7 +1185,7 @@ print(store.put(b"cross-process token"), flush=True)
             os.write(fd, payload[:1])
             raise OSError(errno.ENOSPC, "disk full")
 
-        monkeypatch.setattr(artifacts_module, "_write_all_fd", fail_after_partial_write)
+        monkeypatch.setattr(artifact_io, "write_all_fd", fail_after_partial_write)
         store = FilesystemArtifactStore("sess", data_dir=tmp_path)
 
         assert store.put(b"partial payload") == ""

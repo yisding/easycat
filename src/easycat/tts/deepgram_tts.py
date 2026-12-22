@@ -218,11 +218,8 @@ class DeepgramTTS(_WSTTSBase):
 
     def _handle_control(self, message: str) -> str | None:
         """Handle one Deepgram control frame and return its type."""
-        try:
-            ctrl = json.loads(message)
-        except json.JSONDecodeError:
-            return None
-        if not isinstance(ctrl, dict):
+        ctrl = self._parse_frame(message)
+        if ctrl is None:
             return None
         ctrl_type = ctrl.get("type")
         if ctrl_type == "Error":

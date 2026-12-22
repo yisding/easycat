@@ -7,7 +7,8 @@ import pytest
 pytest.importorskip("aiohttp")
 
 from easycat.debug.annotations import load_annotations, sidecar_path
-from easycat.debugger.server import _bundle_source, _make_app, _session_source
+from easycat.debugger._sources import _session_source
+from easycat.debugger.server import _bundle_source, _make_app
 from easycat.runtime import InMemoryRingBuffer
 from easycat.runtime.artifacts import InMemoryArtifactStore
 

@@ -259,7 +259,7 @@ flowchart LR
 - classifying runtime tests as docs guards to speed up quick validation; and
 - in-process tests that leave imported modules/globals replaced.
 
-**Evidence.** [`cli/_app.py`](../../src/easycat/cli/_app.py),
+**Evidence.** [`cli/docs.py`](../../src/easycat/cli/docs.py),
 [`scripts/regen_llms_txt.py`](../../scripts/regen_llms_txt.py),
 [`tests/docs/`](../../tests/docs), and
 [`tests/test_regen_guard_commands.py`](../../tests/test_regen_guard_commands.py).

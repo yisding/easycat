@@ -335,7 +335,7 @@ async def test_arm_dev_session_unregisters_on_close(monkeypatch: pytest.MonkeyPa
 
 
 def test_should_reset_live_follow_pure():
-    from easycat.debugger.server import _should_reset_live_follow
+    from easycat.debugger._live_feed import _should_reset_live_follow
 
     assert _should_reset_live_follow(None, 0) is False  # first tick never resets
     assert _should_reset_live_follow(0, 0) is False  # unchanged
@@ -344,7 +344,7 @@ def test_should_reset_live_follow_pure():
 
 
 def test_selection_epoch_bumps_only_on_real_change():
-    from easycat.debugger.server import _DevDebuggerState
+    from easycat.debugger._dev_routes import _DevDebuggerState
     from easycat.debugger.session_registry import SessionIndex
 
     reg = SessionIndex()
@@ -364,7 +364,7 @@ def test_selection_epoch_bumps_only_on_real_change():
 
 
 def test_session_overview_stats_pure():
-    from easycat.debugger.server import _session_overview_stats
+    from easycat.debugger._dev_routes import _session_overview_stats
 
     records = [
         {"sequence": 1, "turn_id": "t1", "name": "stage_start", "wall_ns": 1_000_000_000},
@@ -388,7 +388,8 @@ from ._server_helpers import _SAFE_HEADERS  # noqa: E402
 
 
 def _dev_app(registry):
-    from easycat.debugger.server import _empty_dev_source, _make_app
+    from easycat.debugger._dev_routes import _empty_dev_source
+    from easycat.debugger.server import _make_app
 
     return _make_app(_empty_dev_source(), registry=registry)
 

@@ -9,6 +9,7 @@ from typing import IO, Annotated, Literal, NoReturn, TypeVar, cast
 import typer
 from rich.markup import escape
 
+from easycat._json import decode_json_object
 from easycat.cli._output import (
     emit_command_error,
     emit_json,
@@ -215,12 +216,7 @@ def _read_validation_report(path: Path) -> dict[str, object] | None:
     except OSError:
         return None
 
-    try:
-        payload = json.loads(raw)
-    except (RecursionError, ValueError):
-        return None
-
-    return payload if isinstance(payload, dict) else None
+    return decode_json_object(raw)
 
 
 def _payload_artifact_path(

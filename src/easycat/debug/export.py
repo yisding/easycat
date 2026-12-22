@@ -36,6 +36,7 @@ from easycat.debug.bundle import (
     RunBundle,
 )
 from easycat.errors import EASYCAT_E401, _attach_error_code
+from easycat.runtime._record_fields import record_sequence
 
 
 @runtime_checkable
@@ -156,7 +157,7 @@ def _iter_serialized_journal(
         last_sequence: int | None = None
         for record in page:
             serialized = record_to_dict(record)
-            sequence = _serialized_sequence(serialized)
+            sequence = record_sequence(serialized)
             if sequence is not None:
                 if snapshot_end is not None and sequence > snapshot_end:
                     return
@@ -177,7 +178,7 @@ def _validate_page_continuity(page: list[object], cursor: int) -> None:
     if cursor <= 0:
         return
     for record in page:
-        sequence = _serialized_sequence(record_to_dict(record))
+        sequence = record_sequence(record_to_dict(record))
         if sequence is None:
             continue
         if sequence > cursor:
@@ -238,13 +239,6 @@ def _read_journal_page(
         # protocol. Production journals all support start+limit.
         return list(journal.read())
     return list(journal.read(start=cursor, limit=_JOURNAL_PAGE_SIZE))
-
-
-def _serialized_sequence(record: dict[str, Any]) -> int | None:
-    sequence = record.get("sequence")
-    if isinstance(sequence, bool) or not isinstance(sequence, int):
-        return None
-    return sequence
 
 
 def _journal_dropped_records(journal: _JournalReader | None) -> int:

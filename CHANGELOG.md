@@ -78,6 +78,22 @@ versioning contract that begins at 1.0.0 is documented in
   `pymdown-extensions` 12.3), pre-commit hooks (codespell 2.4.3, actionlint
   1.7.12, zizmor 1.33.1), `astral-sh/setup-uv` (10.4.2), the pinned `just`
   CI tool, and the Docker base-image digests are upgraded.
+- Internal modules are reorganized around shared implementations. Every import
+  documented in [docs/public-api.md](docs/public-api.md) is unchanged. Code
+  that imported private names from deep modules may need new paths:
+  `easycat.config.easy` (validators, provider lookup, and telephony settings
+  moved to siblings; `OutboundCallConfig`, `TelephonyConfig`, and
+  `VoicemailDetectionConfig` still import from `easycat.config`),
+  `easycat.smart_turn` (now a package), `easycat.runtime.journal_sql` (each
+  backend has its own module; import them from `easycat.runtime`),
+  `easycat.stages.base` (artifact and capture-consent helpers moved),
+  `easycat.server.transports`, `easycat.debugger.server`, and
+  `easycat.cli.diagnose.doctor`.
+- The LangChain and LangGraph bridges both treat dict messages whose type is
+  `ai` or `human` as assistant and user messages.
+- When a Telnyx voice server is cancelled while shutting down, it reports the
+  cancellation rather than an earlier listener error, as the Twilio server
+  already did.
 
 ### Fixed
 

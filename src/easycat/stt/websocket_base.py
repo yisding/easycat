@@ -11,6 +11,7 @@ from typing import Any
 import websockets
 
 from easycat._audio_utils import to_mono_chunk, validate_pcm16_format
+from easycat._json import decode_json_object
 from easycat._provider_helpers import ProviderErrorEmitter
 from easycat.audio_format import AudioChunk, AudioFormat
 from easycat.errors import EASYCAT_E304
@@ -308,13 +309,9 @@ class WebSocketSTTBase(ProviderErrorEmitter, STTBase):
             if isinstance(raw_message, bytes):
                 await self._handle_ws_bytes_message(raw_message)
                 return
-            try:
-                msg = json.loads(raw_message)
-            except json.JSONDecodeError:
-                return
-            if not isinstance(msg, dict):
-                return
-            self._handle_json_message(msg)
+            msg = decode_json_object(raw_message)
+            if msg is not None:
+                self._handle_json_message(msg)
         except Exception as exc:
             # One malformed provider frame must not tear down the receive task
             # and silently truncate every later transcript.

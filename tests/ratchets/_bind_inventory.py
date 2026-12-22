@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import ast
-from collections import Counter
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
 from pathlib import Path
 
 from tests.ratchets._ast_digest import ast_digest
+from tests.ratchets._structural_sites import Candidate, Finding, scan_sites
 
 CLASSIFICATIONS = frozenset(
     {
@@ -30,125 +29,9 @@ _WEBSOCKET_SERVE_APIS = frozenset(
 )
 
 
-@dataclass(frozen=True, order=True, slots=True)
-class BindSite:
-    """One location-free listener backend invocation."""
-
-    backend: str
-    path: str
-    qualname: str
-    construct: str
-    ast_hash: str
-    occurrence: int
-
-    def as_record(self) -> str:
-        return "\t".join(
-            (
-                self.backend,
-                self.path,
-                self.qualname,
-                self.construct,
-                self.ast_hash,
-                str(self.occurrence),
-            )
-        )
-
-    @classmethod
-    def from_record(cls, record: str) -> BindSite:
-        backend, path, qualname, construct, ast_hash, occurrence = record.split("\t")
-        return cls(backend, path, qualname, construct, ast_hash, int(occurrence))
-
-
-@dataclass(frozen=True, slots=True)
-class BindFinding:
-    site: BindSite
-    line: int
-
-
-@dataclass(frozen=True, slots=True)
-class _Candidate:
-    backend: str
-    path: str
-    qualname: str
-    construct: str
-    ast_hash: str
-    line: int
-
-    @property
-    def identity(self) -> tuple[str, str, str, str, str]:
-        return (self.backend, self.path, self.qualname, self.construct, self.ast_hash)
-
-
-def scan_bind_sites(source_root: Path) -> list[BindFinding]:
+def scan_bind_sites(source_root: Path) -> list[Finding]:
     """Inventory socket-opening backends while following simple lexical aliases."""
-    candidates: list[_Candidate] = []
-    for path in sorted(source_root.rglob("*.py")):
-        relative_path = path.relative_to(source_root).as_posix()
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        visitor = _BindVisitor(relative_path)
-        visitor.visit(tree)
-        candidates.extend(visitor.candidates)
-
-    occurrences: Counter[tuple[str, str, str, str, str]] = Counter()
-    findings: list[BindFinding] = []
-    for candidate in sorted(candidates, key=_candidate_sort_key):
-        identity = candidate.identity
-        occurrence = occurrences[identity]
-        occurrences[identity] += 1
-        findings.append(
-            BindFinding(
-                BindSite(
-                    backend=candidate.backend,
-                    path=candidate.path,
-                    qualname=candidate.qualname,
-                    construct=candidate.construct,
-                    ast_hash=candidate.ast_hash,
-                    occurrence=occurrence,
-                ),
-                line=candidate.line,
-            )
-        )
-    return findings
-
-
-def inventory_delta(
-    expected: set[BindSite],
-    actual: set[BindSite],
-) -> tuple[list[BindSite], list[BindSite]]:
-    return sorted(actual - expected), sorted(expected - actual)
-
-
-def format_delta(
-    added: list[BindSite],
-    removed: list[BindSite],
-    *,
-    findings: Sequence[BindFinding] = (),
-) -> str:
-    lines = {finding.site: finding.line for finding in findings}
-    sections: list[str] = []
-    if added:
-        sections.append(
-            "unclassified production bind sites:\n  "
-            + "\n  ".join(_format_site(site, line=lines.get(site)) for site in added)
-        )
-    if removed:
-        sections.append(
-            "stale or structurally changed bind sites:\n  "
-            + "\n  ".join(_format_site(site) for site in removed)
-        )
-    return "\n".join(sections)
-
-
-def _candidate_sort_key(candidate: _Candidate) -> tuple[object, ...]:
-    return (*candidate.identity, candidate.line)
-
-
-def _format_site(site: BindSite, *, line: int | None = None) -> str:
-    location = f"{site.path}:{line}" if line is not None else site.path
-    return (
-        f"{location} [{site.backend}] {site.qualname} {site.construct} "
-        f"{site.ast_hash}#{site.occurrence}"
-    )
+    return scan_sites(source_root, _BindVisitor)
 
 
 class _BindVisitor(ast.NodeVisitor):
@@ -156,7 +39,7 @@ class _BindVisitor(ast.NodeVisitor):
 
     def __init__(self, relative_path: str) -> None:
         self.relative_path = relative_path
-        self.candidates: list[_Candidate] = []
+        self.candidates: list[Candidate] = []
         self._aliases: list[dict[str, str]] = [{}]
         self._qualnames: list[str] = []
         self._statements: list[ast.stmt] = []
@@ -259,8 +142,8 @@ class _BindVisitor(ast.NodeVisitor):
     def _record(self, backend: str, construct: str, node: ast.Call) -> None:
         surrounding = self._statements[-1] if self._statements else node
         self.candidates.append(
-            _Candidate(
-                backend=backend,
+            Candidate(
+                category=backend,
                 path=self.relative_path,
                 qualname=".".join(self._qualnames) or "<module>",
                 construct=construct,

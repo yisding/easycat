@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 
 from easycat.config import EasyConfig
-from easycat.config.easy import TelephonyConfig
+from easycat.config._telephony_config import TelephonyConfig
 from easycat.planning import build_provider_plan
 from easycat.planning._resolution import (
     ProbeEnvironment,

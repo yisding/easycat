@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any, Protocol, Self, runtime_checkable
 
 from easycat._dtmf_tones import DTMFPlaybackCancelled, DTMFToneConfig
 from easycat._epoch import Epoch, Lease
-from easycat._numeric import is_finite_number
+from easycat._numeric import require_non_negative_number, require_positive_number
 from easycat.events import EventBus, IVRAction, IVRActionType, STTFinal
 from easycat.runtime.scope import BackgroundTaskScope
 from easycat.telephony._ivr_decision import IVRAgentDecision, parse_ivr_agent_decision
@@ -105,20 +105,10 @@ class IVRNavigatorConfig:
             raise ValueError("max_depth must be a positive integer")  # noqa: TRY004 domain-specific validation error
         if self.max_depth <= 0:
             raise ValueError("max_depth must be a positive integer")
-        _validate_positive_number("prompt_timeout_s", self.prompt_timeout_s)
-        _validate_positive_number("agent_timeout_s", self.agent_timeout_s)
-        _validate_non_negative_number("agent_retry_delay_s", self.agent_retry_delay_s)
-        _validate_non_negative_number("hold_silence_threshold_s", self.hold_silence_threshold_s)
-
-
-def _validate_positive_number(name: str, value: float) -> None:
-    if not is_finite_number(value) or value <= 0:
-        raise ValueError(f"{name} must be a positive number")
-
-
-def _validate_non_negative_number(name: str, value: float) -> None:
-    if not is_finite_number(value) or value < 0:
-        raise ValueError(f"{name} must be a non-negative number")
+        require_positive_number("prompt_timeout_s", self.prompt_timeout_s)
+        require_positive_number("agent_timeout_s", self.agent_timeout_s)
+        require_non_negative_number("agent_retry_delay_s", self.agent_retry_delay_s)
+        require_non_negative_number("hold_silence_threshold_s", self.hold_silence_threshold_s)
 
 
 async def _await_ivr_sender_call(result: object, method: str) -> Any:
@@ -302,7 +292,7 @@ class InBandDTMFDelivery:
             raise ValueError("inter_digit_delay_ms must be non-negative")
         if not isinstance(wait_for_playback, bool):
             raise TypeError("wait_for_playback must be a bool")
-        _validate_positive_number("ack_timeout_margin_s", ack_timeout_margin_s)
+        require_positive_number("ack_timeout_margin_s", ack_timeout_margin_s)
         self._tone_config = tone_config
         self._inter_digit_delay_ms = inter_digit_delay_ms
         self._wait_for_playback = wait_for_playback

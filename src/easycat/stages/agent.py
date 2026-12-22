@@ -2,14 +2,11 @@
 
 from __future__ import annotations
 
-import contextlib
-import logging
 import time
 from collections.abc import AsyncGenerator, Callable
 from typing import Any, Literal
 from uuid import uuid4
 
-from easycat import _observability as observability
 from easycat._turn_context import TurnContext
 from easycat.integrations.agents._agent_runner import (
     AgentRunner,
@@ -30,20 +27,19 @@ from easycat.integrations.agents.base import (
 )
 from easycat.runtime.context import RunContext
 from easycat.runtime.replay import ReplayCassette, ReplayFidelity, ReplaySpec
+from easycat.stages._provider_stage import (
+    ProviderStage,
+    replay_override,
+    replay_recorded_output,
+)
 from easycat.stages.base import (
-    ControlSignal,
-    StageStateSnapshot,
-    journal_append_control_signal,
     journal_append_event,
     journal_ctx,
     live_replay_input,
-    record_stage_failure,
 )
 
-logger = logging.getLogger(__name__)
 
-
-class AgentStage:
+class AgentStage(ProviderStage):
     """Stage wrapper around an :class:`ExternalAgentBridge`.
 
     ``execute_streaming`` drives ``bridge.invoke()`` and journals a
@@ -59,6 +55,7 @@ class AgentStage:
     """
 
     name = "agent"
+    surface = "agent_bridge"
 
     def __init__(
         self,
@@ -69,8 +66,7 @@ class AgentStage:
         session_id: str = "",
         mcp_servers: tuple[str, ...] = (),
     ) -> None:
-        self._provider: ExternalAgentBridge = self._adapt_provider(provider)
-        self._journal = journal
+        super().__init__(self._adapt_provider(provider), journal=journal)
         self._artifact_store = artifact_store
         self._session_id = session_id
         self._mcp_servers = mcp_servers
@@ -249,15 +245,7 @@ class AgentStage:
         errored = False
         started = time.perf_counter()
         try:
-            span = (
-                observability.span(
-                    "easycat.agent.invoke",
-                    {"easycat.stage": self.name, "easycat.surface": "agent_bridge"},
-                )
-                if observability.tracing_available()
-                else contextlib.nullcontext()
-            )
-            with span:
+            with self._span_if_tracing("easycat.agent.invoke"):
                 if prepared_response is not None:
                     if not isinstance(bridge, AgentRunner):
                         raise RuntimeError("prepared response requires AgentRunner")
@@ -369,29 +357,17 @@ class AgentStage:
                     await aclose_quietly(stream)
         except Exception as exc:
             errored = True
-            elapsed_ms = (time.perf_counter() - started) * 1000
-            record_stage_failure(
+            self._record_failure(
                 exc,
                 ctx,
-                stage=self.name,
-                provider=type(self._provider).__name__.lower(),
-                surface="agent_bridge",
-                elapsed_ms=elapsed_ms,
+                turn.id,
+                started=started,
                 sequence=start_sequence,
-                turn_id=turn.id,
                 state_before=state_before,
             )
             raise
         finally:
-            if observability.metrics_available():
-                observability.record_histogram(
-                    "easycat.stage.latency",
-                    time.perf_counter() - started,
-                    {
-                        "easycat.stage": self.name,
-                        "easycat.result": "fail" if errored else "pass",
-                    },
-                )
+            self._record_latency(started, "fail" if errored else "pass")
             # Use a finally block so shadow history is updated even when
             # the consumer breaks out of the stream early (e.g. send_text
             # stops iterating on the ``done`` event — triggering
@@ -507,12 +483,6 @@ class AgentStage:
             )
         self._provider.replace_last_assistant_text(text)
 
-    def snapshot_state(self) -> StageStateSnapshot:
-        return StageStateSnapshot(
-            stage_name=self.name,
-            fields={"provider": type(self._provider).__name__},
-        )
-
     def replay(
         self,
         spec: ReplaySpec,
@@ -526,53 +496,17 @@ class AgentStage:
         returns the captured user input so the caller can re-run the
         bridge on a fresh agent.
         """
-        overrides = spec.overrides
         if spec.fidelity is ReplayFidelity.LIVE:
             return live_replay_input(spec, cassette, source="data_input")
 
         if spec.fidelity is ReplayFidelity.SIMULATED:
-            if "events" in overrides or "result" in overrides:
-                return overrides.get("events", overrides.get("result"))
-            if cassette is not None:
-                events = [
-                    r.get("data") for r in cassette.records if r.get("name") == "agent_delta"
-                ]
-                if not events:
-                    events = [
-                        r.get("data") for r in cassette.records if r.get("name") == "bridge_event"
-                    ]
-                if events:
-                    return events
+            if spec.overrides.keys() & {"events", "result"}:
+                return replay_override(spec, "events")
+            for name in ("agent_delta", "bridge_event"):
+                records = cassette.records_named(name) if cassette is not None else ()
+                if records:
+                    return [record.get("data") for record in records]
             return None
 
         # ARTIFACT
-        if "response" in overrides or "result" in overrides:
-            return overrides.get("response", overrides.get("result"))
-        if cassette is not None:
-            record = cassette.last_record("stage_complete") or cassette.last_record()
-            if record is not None:
-                data = record.get("data") or {}
-                if isinstance(data, dict):
-                    for key in ("response", "text", "result"):
-                        if key in data:
-                            return data[key]
-                blob = cassette.blob(record.get("output_ref"))
-                if blob is not None:
-                    return blob
-        return None
-
-    async def handle_upstream(
-        self,
-        signal: ControlSignal,
-        ctx: RunContext | None = None,
-    ) -> None:
-        """Observe and journal an upstream control signal (no cancel here).
-
-        Cancellation is owned by the ``CancelOrchestrator`` / turn runner;
-        this method only records that the stage saw the signal.
-        """
-        logger.debug("AgentStage received upstream signal: %s", signal)
-        if ctx is not None:
-            journal_append_control_signal(
-                journal_ctx(ctx, self._journal), stage=self.name, signal=signal
-            )
+        return replay_recorded_output(spec, cassette, "response", "text", "result", blob="last")

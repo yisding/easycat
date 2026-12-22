@@ -6,10 +6,10 @@ import ast
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
 from pathlib import Path
 
 from tests.ratchets._ast_digest import ast_digest
+from tests.ratchets._structural_sites import Candidate, Finding, Site, scan_sites
 
 RAW_TASK_EXEMPT = frozenset({"_concurrency.py", "runtime/scope.py"})
 CANCELLING_EXEMPT = RAW_TASK_EXEMPT
@@ -36,141 +36,14 @@ _LOOP_FACTORIES = frozenset(
 )
 
 
-@dataclass(frozen=True, order=True, slots=True)
-class Fingerprint:
-    """One structural production-source occurrence without source locations."""
-
-    category: str
-    path: str
-    qualname: str
-    construct: str
-    ast_hash: str
-    occurrence: int
-
-    def as_record(self) -> str:
-        return "\t".join(
-            (
-                self.category,
-                self.path,
-                self.qualname,
-                self.construct,
-                self.ast_hash,
-                str(self.occurrence),
-            )
-        )
-
-    @classmethod
-    def from_record(cls, record: str) -> Fingerprint:
-        category, path, qualname, construct, ast_hash, occurrence = record.split("\t")
-        return cls(
-            category=category,
-            path=path,
-            qualname=qualname,
-            construct=construct,
-            ast_hash=ast_hash,
-            occurrence=int(occurrence),
-        )
-
-
-@dataclass(frozen=True, slots=True)
-class Finding:
-    """A fingerprint plus an ephemeral line number for failure diagnostics."""
-
-    fingerprint: Fingerprint
-    line: int
-
-
-@dataclass(frozen=True, slots=True)
-class _Candidate:
-    category: str
-    path: str
-    qualname: str
-    construct: str
-    ast_hash: str
-    line: int
-
-    @property
-    def identity(self) -> tuple[str, str, str, str, str]:
-        return (self.category, self.path, self.qualname, self.construct, self.ast_hash)
-
-
 def scan_production_source(source_root: Path) -> list[Finding]:
     """Return deterministic fingerprints for every guarded production construct."""
-    candidates: list[_Candidate] = []
-    for path in sorted(source_root.rglob("*.py")):
-        relative_path = path.relative_to(source_root).as_posix()
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        visitor = _InventoryVisitor(relative_path)
-        visitor.visit(tree)
-        candidates.extend(visitor.candidates)
-
-    occurrences: Counter[tuple[str, str, str, str, str]] = Counter()
-    findings: list[Finding] = []
-    for candidate in sorted(candidates, key=_candidate_sort_key):
-        identity = candidate.identity
-        occurrence = occurrences[identity]
-        occurrences[identity] += 1
-        findings.append(
-            Finding(
-                Fingerprint(
-                    category=candidate.category,
-                    path=candidate.path,
-                    qualname=candidate.qualname,
-                    construct=candidate.construct,
-                    ast_hash=candidate.ast_hash,
-                    occurrence=occurrence,
-                ),
-                line=candidate.line,
-            )
-        )
-    return findings
+    return scan_sites(source_root, _InventoryVisitor)
 
 
-def inventory_counts(fingerprints: set[Fingerprint]) -> dict[str, int]:
+def inventory_counts(fingerprints: set[Site]) -> dict[str, int]:
     """Summarize the reviewed baseline by category."""
     return dict(sorted(Counter(item.category for item in fingerprints).items()))
-
-
-def inventory_delta(
-    expected: set[Fingerprint],
-    actual: set[Fingerprint],
-) -> tuple[list[Fingerprint], list[Fingerprint]]:
-    """Return added and removed fingerprints in stable order."""
-    return sorted(actual - expected), sorted(expected - actual)
-
-
-def format_delta(
-    added: list[Fingerprint],
-    removed: list[Fingerprint],
-    *,
-    actual_findings: list[Finding] = (),
-) -> str:
-    """Render a compact baseline drift report with current lines when available."""
-    lines_by_fingerprint = {item.fingerprint: item.line for item in actual_findings}
-    sections: list[str] = []
-    if added:
-        rendered = [
-            _format_fingerprint(item, line=lines_by_fingerprint.get(item)) for item in added
-        ]
-        sections.append("new production constructs:\n  " + "\n  ".join(rendered))
-    if removed:
-        rendered = [_format_fingerprint(item) for item in removed]
-        sections.append(
-            "removed or structurally changed baseline entries:\n  " + "\n  ".join(rendered)
-        )
-    return "\n".join(sections)
-
-
-def _candidate_sort_key(candidate: _Candidate) -> tuple[object, ...]:
-    return (*candidate.identity, candidate.line)
-
-
-def _format_fingerprint(item: Fingerprint, *, line: int | None = None) -> str:
-    location = f"{item.path}:{line}" if line is not None else item.path
-    return (
-        f"{location} [{item.category}] {item.qualname} {item.construct} "
-        f"{item.ast_hash}#{item.occurrence}"
-    )
 
 
 class _InventoryVisitor(ast.NodeVisitor):
@@ -178,7 +51,7 @@ class _InventoryVisitor(ast.NodeVisitor):
 
     def __init__(self, relative_path: str) -> None:
         self.relative_path = relative_path
-        self.candidates: list[_Candidate] = []
+        self.candidates: list[Candidate] = []
         self._aliases: list[dict[str, str]] = [{}]
         self._qualnames: list[str] = []
         self._scope_kinds: list[str] = []
@@ -431,7 +304,7 @@ class _InventoryVisitor(ast.NodeVisitor):
     def _record(self, category: str, construct: str, node: ast.AST) -> None:
         surrounding = node if isinstance(node, ast.ExceptHandler) else self._surrounding(node)
         self.candidates.append(
-            _Candidate(
+            Candidate(
                 category=category,
                 path=self.relative_path,
                 qualname=".".join(self._qualnames) or "<module>",

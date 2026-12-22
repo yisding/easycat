@@ -7,10 +7,10 @@ import json
 from collections.abc import AsyncIterator, Callable, Iterable, Sequence
 from typing import Any
 
-from easycat import EasyConfig
+from easycat import EasyConfig, create_session
 from easycat.audio_format import PCM16_MONO_16K, AudioChunk
 from easycat.echo_cancellation import PassthroughAEC
-from easycat.events import STTEvent, STTEventType, TTSEvent, TTSEventType
+from easycat.events import AgentFinal, STTEvent, STTEventType, TTSEvent, TTSEventType
 from easycat.stt.openai_provider import OpenAISTTConfig
 from easycat.tts.input import TTSInput, coerce_tts_input
 from easycat.tts.openai_tts import OpenAITTSConfig
@@ -419,6 +419,28 @@ def make_test_config(
         telephony=telephony,
         turn_taking=turn_taking or FAST_TURN_CONFIG,
     )
+
+
+class UpperAgent:
+    async def run(self, text: str) -> str:
+        return text.upper()
+
+
+async def reply_once(transport: Any, reply: asyncio.Future[str]) -> None:
+    """Run an :class:`UpperAgent` session until its first reply, resolving *reply*."""
+    session = create_session(make_test_config(transport=transport, agent=UpperAgent()))
+    collector = EventCollector(session.event_bus)
+    collector.subscribe(AgentFinal)
+    await session.start()
+    try:
+        final = await collector.wait_for(AgentFinal, timeout=3.0)
+        if not reply.done():
+            reply.set_result(final.text)
+    except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        if not reply.done():
+            reply.set_exception(exc)
+    finally:
+        await session.stop()
 
 
 def twilio_start_message(stream_sid: str = "MZ123", call_sid: str = "CA456") -> str:

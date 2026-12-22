@@ -15,16 +15,15 @@ from collections.abc import AsyncIterator
 import pytest
 
 from easycat.cancel import CancelToken
-from easycat.integrations.agents._recorder import JournalAgentRecorder
 from easycat.integrations.agents.base import (
     AgentRecorder,
     AgentTurnInput,
     ExecutionCursor,
-    RecorderContext,
     UnitKind,
 )
 from easycat.integrations.agents.generic_workflow import GenericWorkflowBridge
 from easycat.runtime import InMemoryRingBuffer
+from tests.integrations.agents._recorder_support import make_recorder
 
 # ── Workflow (matches plan appendix Example 4) ───────────────────
 
@@ -109,14 +108,6 @@ class SupportOrchestrator:
 # ── Tests ────────────────────────────────────────────────────────
 
 
-def _recorder(journal: InMemoryRingBuffer | None = None) -> JournalAgentRecorder:
-    return JournalAgentRecorder(
-        journal=journal or InMemoryRingBuffer(capacity=1000),
-        artifact_store=None,
-        context=RecorderContext(run_id="r1", session_id="s1", turn_id="t1"),
-    )
-
-
 class TestGenericDeepExample:
     """Plan appendix Example 4 — GenericWorkflowBridge deep mode."""
 
@@ -127,7 +118,7 @@ class TestGenericDeepExample:
     @pytest.mark.asyncio
     async def test_invoke_yields_text_chunks(self):
         bridge = GenericWorkflowBridge(workflow=SupportOrchestrator())
-        rec = _recorder()
+        rec = make_recorder()
 
         events = []
         async for ev in bridge.invoke(AgentTurnInput.from_text("what's the weather?"), rec):
@@ -143,7 +134,7 @@ class TestGenericDeepExample:
         """Deep mode emits inner unit entries + tool calls under the outer cursor."""
         bridge = GenericWorkflowBridge(workflow=SupportOrchestrator())
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         async for _ in bridge.invoke(AgentTurnInput.from_text("what's the weather?"), rec):
             pass
@@ -166,7 +157,7 @@ class TestGenericDeepExample:
     async def test_non_weather_intent_skips_tool(self):
         bridge = GenericWorkflowBridge(workflow=SupportOrchestrator())
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         async for _ in bridge.invoke(AgentTurnInput.from_text("tell me a joke"), rec):
             pass

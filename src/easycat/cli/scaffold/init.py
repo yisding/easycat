@@ -42,7 +42,7 @@ from easycat.cli.scaffold._schema import (
     available_templates,
     parse_config,
 )
-from easycat.config import _VALID_MCP_SCHEMES
+from easycat.config._validation import _VALID_MCP_SCHEMES
 from easycat.errors import (
     EASYCAT_E101,
     EASYCAT_E102,

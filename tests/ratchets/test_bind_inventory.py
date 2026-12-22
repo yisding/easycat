@@ -11,11 +11,9 @@ import pytest
 
 from tests.ratchets._bind_inventory import (
     CLASSIFICATIONS,
-    BindSite,
-    format_delta,
-    inventory_delta,
     scan_bind_sites,
 )
+from tests.ratchets._structural_sites import Site, format_delta, inventory_delta
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SOURCE_ROOT = REPO_ROOT / "src" / "easycat"
@@ -38,7 +36,7 @@ def test_bind_manifest_is_a_classified_source_bijection(pytestconfig: pytest.Con
     expected = {site for site, _classification, _rationale in entries}
     added, removed = inventory_delta(expected, actual)
     assert not added and not removed, (
-        format_delta(added, removed, findings=findings)
+        format_delta(added, removed, label="production bind", findings=findings)
         + "\nUse --update-baseline --baseline-rationale 'reviewed reason' to refresh "
         "the source skeleton, then classify every new bind site."
     )
@@ -92,7 +90,7 @@ def bind_injected_socket(sock):
 
     findings = scan_bind_sites(source_root)
 
-    assert Counter(finding.site.backend for finding in findings) == {
+    assert Counter(finding.site.category for finding in findings) == {
         "aiohttp_run_app": 1,
         "aiohttp_tcp_site": 1,
         "aioquic_serve": 2,
@@ -141,7 +139,7 @@ def test_new_bind_in_new_or_existing_file_changes_inventory(tmp_path: Path) -> N
     after = {finding.site for finding in scan_bind_sites(after_root)}
     added, removed = inventory_delta(before, after)
 
-    assert [site.backend for site in added] == ["aiohttp_tcp_site", "websockets_serve"]
+    assert [site.category for site in added] == ["aiohttp_tcp_site", "websockets_serve"]
     assert {site.path for site in added} == {"existing.py", "new.py"}
     assert not removed
 
@@ -162,7 +160,7 @@ def test_changed_binder_statement_changes_location_free_hash(tmp_path: Path) -> 
 
 
 def test_manifest_update_preserves_reviews_and_marks_new_sites(tmp_path: Path) -> None:
-    reviewed = BindSite(
+    reviewed = Site(
         "socket_bind",
         "reviewed.py",
         "probe",
@@ -170,7 +168,7 @@ def test_manifest_update_preserves_reviews_and_marks_new_sites(tmp_path: Path) -
         "aaaaaaaaaaaaaaaa",
         0,
     )
-    added = BindSite(
+    added = Site(
         "websockets_serve",
         "new.py",
         "serve",
@@ -204,16 +202,16 @@ def _load_manifest() -> dict[str, Any]:
     return json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
 
 
-def _parse_entry(record: object) -> tuple[BindSite, str, str]:
+def _parse_entry(record: object) -> tuple[Site, str, str]:
     parts = str(record).split("\t", maxsplit=7)
     assert len(parts) == 8, f"Malformed bind-manifest entry: {record!r}"
-    return BindSite.from_record("\t".join(parts[:6])), parts[6], parts[7]
+    return Site.from_record("\t".join(parts[:6])), parts[6], parts[7]
 
 
-def _counts(entries: list[tuple[BindSite, str, str]]) -> dict[str, dict[str, int]]:
+def _counts(entries: list[tuple[Site, str, str]]) -> dict[str, dict[str, int]]:
     return {
         "backends": dict(
-            sorted(Counter(site.backend for site, _classification, _reason in entries).items())
+            sorted(Counter(site.category for site, _classification, _reason in entries).items())
         ),
         "classifications": dict(
             sorted(Counter(classification for _site, classification, _reason in entries).items())
@@ -229,7 +227,7 @@ def _required_rationale(pytestconfig: pytest.Config) -> str:
 
 
 def _write_updated_manifest(
-    actual: set[BindSite],
+    actual: set[Site],
     *,
     manifest: dict[str, Any],
     update_rationale: str,

@@ -12,7 +12,7 @@ import pytest
 
 from easycat.runtime.artifacts import ArtifactWriteReceipt
 from easycat.runtime.context import RunContext
-from easycat.stages.base import put_artifact_async
+from easycat.stages._capture import put_artifact_async
 
 
 class _BlockingArtifactStore:
@@ -347,7 +347,7 @@ async def test_token_aware_store_must_return_artifact_write_receipt() -> None:
 
 @pytest.mark.asyncio
 async def test_blocking_store_failure_degrades_to_missing_artifact(caplog) -> None:
-    with caplog.at_level("WARNING", logger="easycat.stages.base"):
+    with caplog.at_level("WARNING", logger="easycat.stages._capture"):
         ref = await put_artifact_async(
             _context(_RaisingBlockingArtifactStore()),
             b"failing artifact",

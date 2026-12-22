@@ -26,7 +26,10 @@ from easycat.runtime import (
     LitestreamSqliteJournal,
     ReadonlySqliteJournal,
     SqliteJournal,
+    _crash_sweep_schedule,
     create_journal,
+    journal_libsql,
+    journal_sqlite,
     run_retention,
 )
 from easycat.runtime import journal_sql as journal_sql_module
@@ -725,7 +728,7 @@ class TestSqliteJournalLifecycle:
         journal = SqliteJournal("close-hardening", data_dir=tmp_path)
 
         with mock.patch.object(
-            journal_sql_module,
+            journal_sqlite,
             "harden_sqlite_files",
             side_effect=OSError("chmod failed"),
         ):
@@ -1057,8 +1060,8 @@ class TestSqliteJournalBatching:
         second._commit_scheduled_batch = _record_second_commit
         try:
             deadline = time.monotonic()
-            journal_sql_module._SqliteBatchCommitCoordinator.schedule(first, deadline, 1)
-            journal_sql_module._SqliteBatchCommitCoordinator.schedule(second, deadline, 1)
+            journal_sqlite._SqliteBatchCommitCoordinator.schedule(first, deadline, 1)
+            journal_sqlite._SqliteBatchCommitCoordinator.schedule(second, deadline, 1)
 
             assert first_started.wait(timeout=0.2)
             assert second_committed.wait(timeout=0.2)
@@ -1243,7 +1246,7 @@ class TestCrashRecovery:
         j1._closed = True
         # The fixture creates and "crashes" the owner in this process. Expire
         # the cache entry to model the fresh worker that would discover it.
-        journal_sql_module._clear_crash_sweep_states()
+        _crash_sweep_schedule._clear_crash_sweep_states()
 
         j2 = SqliteJournal("fresh", data_dir=tmp_path)
         try:
@@ -1335,7 +1338,7 @@ class TestCrashRecovery:
 
         monkeypatch.setattr(type(guarded), "lstat", denied_lstat)
 
-        assert private_files._path_is_link_or_reparse(guarded)
+        assert private_files.path_is_link_or_reparse(guarded)
 
     def test_private_copy_falls_back_without_descriptor_relative_io(
         self,
@@ -1417,7 +1420,7 @@ class TestCrashRecovery:
         _simulate_crash_after_flush(j1)
 
         with mock.patch(
-            "easycat.runtime.journal_sql._copy_journal_to_crash_dump",
+            "easycat.runtime.journal_sqlite._copy_journal_to_crash_dump",
             side_effect=sqlite3.DatabaseError("database disk image is malformed"),
         ):
             j2 = SqliteJournal("sess", data_dir=tmp_path)  # must not raise
@@ -1982,11 +1985,11 @@ class TestLitestreamSqliteJournal:
 
         with (
             mock.patch(
-                "easycat.runtime.journal_sql.shutil.which",
+                "easycat.runtime.journal_litestream.shutil.which",
                 return_value="/usr/bin/litestream",
             ),
             mock.patch(
-                "easycat.runtime.journal_sql.subprocess.Popen",
+                "easycat.runtime.journal_litestream.subprocess.Popen",
                 side_effect=start_sidecar,
             ) as popen,
         ):
@@ -2020,11 +2023,11 @@ class TestLitestreamSqliteJournal:
         """
         with (
             mock.patch(
-                "easycat.runtime.journal_sql.shutil.which",
+                "easycat.runtime.journal_litestream.shutil.which",
                 return_value="/usr/bin/litestream",
             ),
             mock.patch(
-                "easycat.runtime.journal_sql.subprocess.Popen",
+                "easycat.runtime.journal_litestream.subprocess.Popen",
                 return_value=mock.Mock(pid=101, stderr=None),
             ) as popen,
             mock.patch.dict(
@@ -2059,11 +2062,11 @@ class TestLitestreamSqliteJournal:
         """Only the secret half of ``abs://account:key@host`` is a credential."""
         with (
             mock.patch(
-                "easycat.runtime.journal_sql.shutil.which",
+                "easycat.runtime.journal_litestream.shutil.which",
                 return_value="/usr/bin/litestream",
             ),
             mock.patch(
-                "easycat.runtime.journal_sql.subprocess.Popen",
+                "easycat.runtime.journal_litestream.subprocess.Popen",
                 return_value=mock.Mock(pid=102, stderr=None),
             ) as popen,
         ):
@@ -2089,11 +2092,11 @@ class TestLitestreamSqliteJournal:
         """
         with (
             mock.patch(
-                "easycat.runtime.journal_sql.shutil.which",
+                "easycat.runtime.journal_litestream.shutil.which",
                 return_value="/usr/bin/litestream",
             ),
-            mock.patch("easycat.runtime.journal_sql.subprocess.Popen") as popen,
-            caplog.at_level(logging.WARNING, logger="easycat.runtime.journal_sql"),
+            mock.patch("easycat.runtime.journal_litestream.subprocess.Popen") as popen,
+            caplog.at_level(logging.WARNING, logger="easycat.runtime.journal_litestream"),
         ):
             j = LitestreamSqliteJournal(
                 "nul-creds",
@@ -2119,14 +2122,14 @@ class TestLitestreamSqliteJournal:
         """Any ``Popen`` rejection is a replica-target problem, not a journal one."""
         with (
             mock.patch(
-                "easycat.runtime.journal_sql.shutil.which",
+                "easycat.runtime.journal_litestream.shutil.which",
                 return_value="/usr/bin/litestream",
             ),
             mock.patch(
-                "easycat.runtime.journal_sql.subprocess.Popen",
+                "easycat.runtime.journal_litestream.subprocess.Popen",
                 side_effect=ValueError("embedded null byte"),
             ),
-            caplog.at_level(logging.WARNING, logger="easycat.runtime.journal_sql"),
+            caplog.at_level(logging.WARNING, logger="easycat.runtime.journal_litestream"),
         ):
             j = LitestreamSqliteJournal(
                 "argv-reject",
@@ -2143,11 +2146,11 @@ class TestLitestreamSqliteJournal:
         """Nothing to move → no synthesized environment, just inheritance."""
         with (
             mock.patch(
-                "easycat.runtime.journal_sql.shutil.which",
+                "easycat.runtime.journal_litestream.shutil.which",
                 return_value="/usr/bin/litestream",
             ),
             mock.patch(
-                "easycat.runtime.journal_sql.subprocess.Popen",
+                "easycat.runtime.journal_litestream.subprocess.Popen",
                 return_value=mock.Mock(pid=103, stderr=None),
             ) as popen,
         ):
@@ -2166,14 +2169,14 @@ class TestLitestreamSqliteJournal:
         """``sftp`` has no documented env var, so warn instead of breaking it."""
         with (
             mock.patch(
-                "easycat.runtime.journal_sql.shutil.which",
+                "easycat.runtime.journal_litestream.shutil.which",
                 return_value="/usr/bin/litestream",
             ),
             mock.patch(
-                "easycat.runtime.journal_sql.subprocess.Popen",
+                "easycat.runtime.journal_litestream.subprocess.Popen",
                 return_value=mock.Mock(pid=104, stderr=None),
             ) as popen,
-            caplog.at_level(logging.WARNING, logger="easycat.runtime.journal_sql"),
+            caplog.at_level(logging.WARNING, logger="easycat.runtime.journal_litestream"),
         ):
             j = LitestreamSqliteJournal(
                 "sftp-creds",
@@ -2190,7 +2193,7 @@ class TestLitestreamSqliteJournal:
 
     def test_fallback_when_binary_missing(self, tmp_path):
         """When litestream is not on PATH, adapter degrades to plain SqliteJournal."""
-        with mock.patch("easycat.runtime.journal_sql.shutil.which", return_value=None):
+        with mock.patch("easycat.runtime.journal_litestream.shutil.which", return_value=None):
             j = LitestreamSqliteJournal(
                 "test-ls-fallback",
                 data_dir=tmp_path,
@@ -2231,7 +2234,7 @@ class TestLitestreamSqliteJournal:
 
     def test_factory_creates_litestream_adapter(self, tmp_path):
         """create_journal with backend='sqlite+litestream' returns the adapter."""
-        with mock.patch("easycat.runtime.journal_sql.shutil.which", return_value=None):
+        with mock.patch("easycat.runtime.journal_litestream.shutil.which", return_value=None):
             j = create_journal(
                 "test-factory-ls",
                 debug="full",
@@ -2477,7 +2480,6 @@ class TestLibsqlJournal:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         from easycat.runtime import LibsqlJournal
-        from easycat.runtime import journal_sql as journal_sql_module
 
         probe = _LockProbeConn()
         fake_libsql = _FakeLibsqlModule(probe)
@@ -2549,7 +2551,7 @@ class TestLibsqlJournal:
         probe = _BlockingSyncConn()
         fake_libsql = _FakeLibsqlModule(probe)
         monkeypatch.setattr(
-            journal_sql_module,
+            journal_libsql,
             "JOURNAL_LIBSQL_SYNC_THREAD_JOIN_TIMEOUT_S",
             0.05,
         )
@@ -3348,7 +3350,6 @@ class TestIndexedStageTurnTagQueries:
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        from easycat.runtime import journal_sql as journal_sql_module
 
         journal = SqliteJournal("atomic", data_dir=tmp_path)
 

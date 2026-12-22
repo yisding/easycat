@@ -734,7 +734,7 @@ def _decide_auto_turn(config: Any, *, stt: RoleDecision) -> bool:
         ),
         # The capability the STT decision already carries — the same
         # ``native_endpointing`` string ``easycat.stt.factory``'s catalog gives
-        # ``easycat.config.easy._stt_uses_native_endpointing`` — so there is no
+        # ``easycat.config._provider_configs._stt_uses_native_endpointing`` — so there is no
         # second catalog query and no ``easycat.turn_manager`` import.
         stt_native_endpointing="native_endpointing" in stt.capabilities,
     )

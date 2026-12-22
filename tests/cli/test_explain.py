@@ -5,23 +5,18 @@ from __future__ import annotations
 import json
 import re
 import zipfile
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
-from easycat.cli._app import _DOCS_AUDIENCE_ALIAS_NOTE, app
+from easycat.cli._app import app
 from easycat.cli.diagnose._codes import META_ENTRIES
+from easycat.cli.docs import _DOCS_AUDIENCE_ALIAS_NOTE
 from easycat.cli.scaffold._schema import SCHEMA_V1_KEYS, available_templates
 from easycat.debug.bundle import FORMAT_VERSION
 from easycat.errors import REGISTRY, register
-from easycat.validation.report import (
-    GitMetadata,
-    ValidationCheck,
-    ValidationEnvironment,
-    ValidationRun,
-)
+from tests.cli._validation_helpers import _validation_run
 
 
 def _json_schema_catalog_block(body: str) -> str:
@@ -41,34 +36,6 @@ def _catalog_entry_keys_from_cli(cli: CliRunner) -> set[str]:
     assert result.exit_code == 0
     payload = json.loads(result.stdout)
     return set(payload["catalog"][0])
-
-
-def _validation_run() -> ValidationRun:
-    return ValidationRun(
-        run_id="20260521T120000Z-quick-12345",
-        command=["uv", "run", "pytest", "-q"],
-        started_at=datetime(2026, 5, 21, 12, 0, 0, tzinfo=UTC),
-        finished_at=datetime(2026, 5, 21, 12, 0, 3, tzinfo=UTC),
-        duration_s=3.25,
-        status="pass",
-        exit_code=0,
-        tool_exit_codes={"pytest": 0},
-        git=GitMetadata(sha="abc123", branch="feature/validation", dirty=True),
-        environment=ValidationEnvironment(
-            python="3.12.13",
-            platform="Linux",
-            ci=False,
-            env_vars={"OPENAI_API_KEY": True},
-        ),
-        checks=[
-            ValidationCheck(
-                name="pytest.quick",
-                status="pass",
-                duration_s=2.75,
-                command=["uv", "run", "pytest", "-q"],
-            )
-        ],
-    )
 
 
 def _validate_report_keys_from_cli(cli: CliRunner, tmp_path: Path) -> set[str]:

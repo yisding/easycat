@@ -28,9 +28,11 @@ from easycat.events import (
 from easycat.runtime.scope import RuntimeScope, RuntimeSupervisor
 from easycat.telephony import compute_twilio_webhook_signature
 from easycat.transports._base import ServerTransportBase
-from easycat.transports.twilio_media import (
+from easycat.transports._twilio_messages import (
     _DEGRADED_TWILIO_SEQUENCE_GAP,
     _DEGRADED_TWILIO_TIMESTAMP_GAP,
+)
+from easycat.transports.twilio_media import (
     TWILIO_STREAM_TOKEN_PARAMETER,
     StreamTokenContext,
     TwilioConnectionTransport,
@@ -1977,7 +1979,7 @@ class TestTwilioProtocolConsolidation:
         # The connection variant previously dropped the ``connected`` branch and
         # the unknown-event log; the shared copy restores both.
         transport = TwilioConnectionTransport(_DummyTwilioWebSocket(), event_bus=EventBus())
-        with caplog.at_level(logging.DEBUG, logger="easycat.transports.twilio_media"):
+        with caplog.at_level(logging.DEBUG, logger="easycat.transports"):
             await transport._handle_message(_twilio_connected_msg())
             await transport._handle_message(json.dumps({"event": "bogus"}))
         assert "Twilio connected event" in caplog.text
@@ -1988,7 +1990,7 @@ class TestTwilioProtocolConsolidation:
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
         transport = TwilioTransport(event_bus=EventBus())
-        with caplog.at_level(logging.DEBUG, logger="easycat.transports.twilio_media"):
+        with caplog.at_level(logging.DEBUG, logger="easycat.transports"):
             await transport._handle_message(_twilio_connected_msg())
             await transport._handle_message(json.dumps({"event": "bogus"}))
         assert "Twilio connected event" in caplog.text

@@ -8,18 +8,15 @@ module is private and is not re-exported from :mod:`easycat.testing`.
 
 from __future__ import annotations
 
-import asyncio
-import inspect
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, ClassVar, Literal, Protocol, TypeVar
+from typing import Any, ClassVar, Literal, Protocol
 
 import pytest
 
-from easycat.testing.contracts import ContractSuite
+from easycat.testing._scenario_suite import ScenarioSuite
 
-_ObservationT = TypeVar("_ObservationT")
 TransportLifecycleScenario = Literal[
     "connect_leadership_race",
     "degraded_emission",
@@ -154,10 +151,11 @@ class TransportLifecycleScenarioDriver(Protocol):
     def reset(self) -> None: ...
 
 
-class TransportLifecycleScenarioSuite(ContractSuite):
+class TransportLifecycleScenarioSuite(ScenarioSuite):
     """Shared lifecycle assertions for first-party transport capability drivers."""
 
     pytestmark: ClassVar[list[Any]] = [pytest.mark.contract]
+    scenario_matrix = "transport lifecycle"
     driver_factory: ClassVar[Callable[[], TransportLifecycleScenarioDriver] | None] = None
     applicable_scenarios: ClassVar[frozenset[TransportLifecycleScenario]] = (
         ALL_TRANSPORT_LIFECYCLE_SCENARIOS
@@ -174,19 +172,6 @@ class TransportLifecycleScenarioSuite(ContractSuite):
     @pytest.fixture
     def driver(self) -> TransportLifecycleScenarioDriver:
         return self.build_driver()
-
-    @classmethod
-    def build_driver(cls) -> TransportLifecycleScenarioDriver:
-        factory = inspect.getattr_static(cls, "driver_factory", None)
-        if factory is None:
-            pytest.fail(
-                f"{cls.__name__} must set `driver_factory` to a zero-argument callable",
-                pytrace=False,
-            )
-        if isinstance(factory, staticmethod | classmethod):
-            assert cls.driver_factory is not None
-            return cls.driver_factory()
-        return factory()
 
     async def test_connect_leadership_race(self, driver: TransportLifecycleScenarioDriver) -> None:
         self._require_scenario("connect_leadership_race")
@@ -279,25 +264,6 @@ class TransportLifecycleScenarioSuite(ContractSuite):
         assert observation.backend_start_calls == 2
         assert observation.backend_close_calls == 2
         self._assert_postconditions(driver)
-
-    async def _observe(
-        self,
-        awaitable: Awaitable[_ObservationT],
-        *,
-        scenario: TransportLifecycleScenario,
-    ) -> _ObservationT:
-        try:
-            async with asyncio.timeout(self.event_timeout):
-                return await awaitable
-        except TimeoutError:
-            pytest.fail(
-                f"{scenario} did not complete within {self.event_timeout}s",
-                pytrace=False,
-            )
-
-    def _require_scenario(self, scenario: TransportLifecycleScenario) -> None:
-        if scenario not in self.applicable_scenarios:
-            pytest.skip(f"transport lifecycle matrix marks {scenario} not applicable")
 
     @staticmethod
     def _assert_postconditions(driver: TransportLifecycleScenarioDriver) -> None:

@@ -366,14 +366,14 @@ async def test_record_to_distinguishes_ids_with_same_sanitized_name(
 ) -> None:
     from datetime import UTC, datetime
 
-    import easycat.session._session as session_module
+    from easycat.session import _debug_backends
 
     class _FixedDateTime:
         @classmethod
         def now(cls, tz):
             return datetime(2026, 7, 26, 12, 0, tzinfo=UTC)
 
-    monkeypatch.setattr(session_module, "datetime", _FixedDateTime)
+    monkeypatch.setattr(_debug_backends, "datetime", _FixedDateTime)
     sessions = [
         Session(
             SessionConfig(

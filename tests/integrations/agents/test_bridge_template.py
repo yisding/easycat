@@ -16,7 +16,6 @@ from easycat.integrations.agents import (
     register_agent_detector,
 )
 from easycat.integrations.agents._agent_runner import AgentRunner
-from easycat.integrations.agents._recorder import JournalAgentRecorder
 from easycat.integrations.agents._state_serialization import serialize_framework_state
 from easycat.integrations.agents.base import (
     AgentBridgeEvent,
@@ -29,18 +28,10 @@ from easycat.integrations.agents.base import (
     FrameworkStateSnapshot,
     InterruptionPlan,
     MutationInjectedError,
-    RecorderContext,
     UnitKind,
 )
 from easycat.runtime import InMemoryRingBuffer
-
-
-def _recorder(journal=None):
-    return JournalAgentRecorder(
-        journal=journal or InMemoryRingBuffer(capacity=1000),
-        artifact_store=None,
-        context=RecorderContext(run_id="r1", session_id="s1", turn_id="t1"),
-    )
+from tests.integrations.agents._recorder_support import make_recorder
 
 
 class _MinimalBridge(BridgeTemplate):
@@ -91,7 +82,7 @@ class TestInvokeLifecycle:
     async def test_invoke_yields_deltas_and_done(self):
         bridge = _MinimalBridge()
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("hello world"), _recorder()):
+        async for ev in bridge.invoke(AgentTurnInput.from_text("hello world"), make_recorder()):
             events.append(ev)
 
         kinds = [e.kind for e in events]
@@ -101,7 +92,7 @@ class TestInvokeLifecycle:
     async def test_invoke_records_unit_enter_and_committable_exit(self):
         journal = InMemoryRingBuffer(capacity=1000)
         bridge = _MinimalBridge()
-        async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder(journal)):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder(journal)):
             pass
 
         names = [r.name for r in journal.read()]
@@ -113,7 +104,7 @@ class TestInvokeLifecycle:
         bridge = _FailingBridge()
 
         with pytest.raises(RuntimeError, match="framework exploded"):
-            async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder(journal)):
+            async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder(journal)):
                 pass
 
         names = [r.name for r in journal.read()]
@@ -151,7 +142,7 @@ class TestInvokeLifecycle:
         journal = InMemoryRingBuffer(capacity=1000)
         bridge = _MinimalBridge()
 
-        gen = bridge.invoke(AgentTurnInput.from_text("hello world"), _recorder(journal))
+        gen = bridge.invoke(AgentTurnInput.from_text("hello world"), make_recorder(journal))
         first = await gen.__anext__()
         assert first.kind == "text_delta"
         await gen.aclose()
@@ -168,7 +159,7 @@ class TestInvokeLifecycle:
                 yield AgentBridgeEvent(kind="text_delta", text="42")
 
         bridge = _StructuredBridge()
-        events = [e async for e in bridge.invoke(AgentTurnInput.from_text("q"), _recorder())]
+        events = [e async for e in bridge.invoke(AgentTurnInput.from_text("q"), make_recorder())]
         assert events[-1].kind == "done"
         assert events[-1].structured_output == {"answer": 42}
 
@@ -178,7 +169,7 @@ class TestInvokeLifecycle:
 
         bridge = _Empty()
         with pytest.raises(NotImplementedError, match="stream_events"):
-            async for _ in bridge.invoke(AgentTurnInput.from_text("x"), _recorder()):
+            async for _ in bridge.invoke(AgentTurnInput.from_text("x"), make_recorder()):
                 pass
 
 
@@ -462,7 +453,7 @@ class TestApplyInterruption:
         bridge.apply_interruption(
             "heard text",
             CancellationMode.IMMEDIATE_STOP,
-            recorder=_recorder(journal),
+            recorder=make_recorder(journal),
             caused_by_signal_id="sig-1",
         )
 
@@ -485,7 +476,7 @@ class TestApplyInterruption:
 
         with pytest.raises(MutationInjectedError):
             bridge.apply_interruption(
-                "partial", CancellationMode.IMMEDIATE_STOP, recorder=_recorder(journal)
+                "partial", CancellationMode.IMMEDIATE_STOP, recorder=make_recorder(journal)
             )
 
         names = [r.name for r in journal.read()]
@@ -501,7 +492,7 @@ class TestApplyInterruption:
         bridge = _Refusing()
         with pytest.raises(RuntimeError, match="not supported here"):
             bridge.apply_interruption(
-                "text", CancellationMode.IMMEDIATE_STOP, recorder=_recorder(journal)
+                "text", CancellationMode.IMMEDIATE_STOP, recorder=make_recorder(journal)
             )
         assert bridge.applied == []
         assert journal.read() == []

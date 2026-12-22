@@ -73,8 +73,8 @@ from easycat.transports._webrtc_stats import WebRTCStatsState
 
 if TYPE_CHECKING:
     from easycat.config import EasyConfig
+    from easycat.server._capacity import CapacityGate
     from easycat.server.auth import AuthPolicy
-    from easycat.server.transports import CapacityGate
     from easycat.session import Session
     from easycat.session_manager import SessionManager
     from easycat.transports.webrtc import WebRTCTransport
@@ -811,8 +811,8 @@ async def serve_webrtc_config_sessions(
     from easycat._extras import require_module
     from easycat._net import normalize_auth_token
     from easycat._signals import create_shutdown_event
+    from easycat.server._capacity import CapacityGate
     from easycat.server.auth import BearerTokenAuth, authorized_bind, enforce_bind_guard
-    from easycat.server.transports import CapacityGate
     from easycat.session_manager import SessionManager
 
     settings = config or WebRTCTransportConfig()

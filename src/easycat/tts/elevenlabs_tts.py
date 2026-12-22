@@ -19,13 +19,12 @@ from easycat._provider_helpers import get_package_version
 from easycat.audio_format import PCM16_MONO_24K, AudioFormat
 from easycat.events import TTSEvent
 from easycat.reconnecting_ws import ReconnectConfig, ReconnectingWebSocket
+from easycat.tts._multi_context_base import _MultiContextTTSBase
 from easycat.tts._multi_context_ws import (
-    MultiContextAdapter,
     MultiContextWSManager,
     _Context,
     validate_context_queue_maxsize,
 )
-from easycat.tts._ws_base import _WSTTSBase
 from easycat.tts.base import _AudioConversionState
 from easycat.tts.input import TTSInput, coerce_tts_input
 
@@ -167,7 +166,7 @@ class ElevenLabsTTSConfig:
             )
 
 
-class ElevenLabsTTS(_WSTTSBase):
+class ElevenLabsTTS(_MultiContextTTSBase):
     """TTS provider using ElevenLabs API.
 
     Supports two streaming modes:
@@ -179,6 +178,8 @@ class ElevenLabsTTS(_WSTTSBase):
 
     _provider_error_name = "elevenlabs"
     _provider_log_label = "ElevenLabs"
+    # Responses carry the context id in camelCase; requests use ``context_id``.
+    _context_key = "contextId"
 
     def __init__(self, config: ElevenLabsTTSConfig) -> None:
         super().__init__(output_format=config.audio_format)
@@ -196,7 +197,6 @@ class ElevenLabsTTS(_WSTTSBase):
         # emitted before the drop is re-emitted (audible repetition), not a
         # seamless resume.
         self._pending_messages: tuple[str, ...] | None = None
-        self._persistent_audio_states: dict[str, _AudioConversionState] = {}
 
     def _voice_settings(self) -> dict[str, float | bool]:
         """The voice_settings payload shared by the HTTP and WebSocket paths."""
@@ -255,7 +255,7 @@ class ElevenLabsTTS(_WSTTSBase):
         text = coerce_tts_input(payload).text
         if self._config.stream_mode == ElevenLabsStreamMode.WEBSOCKET:
             stream = (
-                self._synthesize_ws_persistent(text)
+                self._synthesize_persistent(text)
                 if self._persistent_enabled()
                 else self._synthesize_ws_oneshot(text)
             )
@@ -340,15 +340,6 @@ class ElevenLabsTTS(_WSTTSBase):
             self._response = None
             self._end_synthesis()
 
-    async def _synthesize_ws(self, text: str) -> AsyncGenerator[TTSEvent, None]:
-        """Synthesize via WebSocket streaming (one-shot or persistent)."""
-        if self._persistent_enabled():
-            async for event in self._synthesize_ws_persistent(text):
-                yield event
-        else:
-            async for event in self._synthesize_ws_oneshot(text):
-                yield event
-
     async def _synthesize_ws_oneshot(self, text: str) -> AsyncGenerator[TTSEvent, None]:
         """Explicit one-shot WebSocket path: fresh socket per synthesize call."""
         # Reject before publishing active synthesis state when a prior
@@ -383,13 +374,7 @@ class ElevenLabsTTS(_WSTTSBase):
 
         except Exception as exc:
             if not self._cancelled:
-                logger.error("ElevenLabs TTS WebSocket error: %s", exc)
-                # WebSocket close codes (e.g. 1008 "policy violation" for
-                # deprecated models on free tier) go in so replaying a
-                # bundle shows the server's rejection reason, not just
-                # "synthesis failed".
-                close_code = getattr(exc, "code", None)
-                self._emit_provider_error(exc, ws_close_code=close_code)
+                self._report_synthesis_failure(exc)
                 raise
         finally:
             # Single idempotent teardown covers every exit path, including
@@ -498,38 +483,23 @@ class ElevenLabsTTS(_WSTTSBase):
     def _build_multi_ws(self, on_reconnect) -> ReconnectingWebSocket:
         return self._make_ws(self._multi_stream_url(), on_reconnect)
 
-    def _context_init_frame(self, ctx_id: str) -> str:
-        return json.dumps(
-            {
-                "text": " ",
-                "voice_settings": self._voice_settings(),
-                "context_id": ctx_id,
-            }
-        )
+    def _context_request_frames(self, text: str, context_id: str) -> list[str]:
+        init = {
+            "text": " ",
+            "voice_settings": self._voice_settings(),
+            "context_id": context_id,
+        }
+        return [
+            json.dumps(init),
+            json.dumps({"text": text, "context_id": context_id}),
+            json.dumps({"text": "", "context_id": context_id}),
+        ]
 
-    def _get_mgr(self) -> MultiContextWSManager:
-        """Build the persistent multi-context manager on first use."""
-        if self._mgr is None:
-            adapter = MultiContextAdapter(
-                connect_factory=lambda on_reconnect: self._build_multi_ws(on_reconnect),
-                parse_frame=self._parse_frame,
-                route_key=self._route_key,
-                context_cancel_frames=lambda ctx_id: [
-                    json.dumps({"context_id": ctx_id, "close_context": True})
-                ],
-                on_context_replay=self._reset_persistent_audio_alignment,
-                socket_close_frames=lambda: [json.dumps({"close_socket": True})],
-                on_global_frame=self._on_global_frame,
-                context_queue_maxsize=self._config.context_queue_maxsize,
-            )
-            self._mgr = self._make_multi_context_manager(adapter)
-        return self._mgr
+    def _context_cancel_frames(self, context_id: str) -> list[str]:
+        return [json.dumps({"context_id": context_id, "close_context": True})]
 
-    @staticmethod
-    def _route_key(parsed: Any) -> str | None:
-        # ElevenLabs responses carry the context id under camelCase ``contextId``
-        # (requests use snake_case ``context_id``).
-        return parsed.get("contextId") if isinstance(parsed, dict) else None
+    def _socket_close_frames(self) -> list[str]:
+        return [json.dumps({"close_socket": True})]
 
     def _on_global_frame(self, parsed: Any) -> None:
         if not isinstance(parsed, dict):
@@ -538,15 +508,22 @@ class ElevenLabsTTS(_WSTTSBase):
         if message:
             self._emit_provider_error(RuntimeError(f"ElevenLabs TTS error: {message}"))
 
-    def _reset_persistent_audio_alignment(self, context_id: str) -> None:
-        state = self._persistent_audio_states.get(context_id)
-        if state is not None:
-            self._reset_audio_alignment(state=state)
+    async def _release_context(
+        self,
+        mgr: MultiContextWSManager,
+        ctx: _Context,
+        *,
+        terminal_received: bool,
+    ) -> None:
+        if ctx.cancelled:
+            mgr.finish_context(ctx)
+        else:
+            # ElevenLabs recommends closing completed contexts promptly;
+            # otherwise rapid turns can leave up to the inactivity timeout's
+            # worth of server-side contexts open.
+            await mgr.cancel_context(ctx)
 
-    def _discard_persistent_audio_state(self, context_id: str) -> None:
-        state = self._persistent_audio_states.pop(context_id, None)
-        if state is not None:
-            self._reset_audio_alignment(state=state)
+    # ── Decoding and errors ───────────────────────────────────────
 
     def _decode_message(
         self,
@@ -583,89 +560,12 @@ class ElevenLabsTTS(_WSTTSBase):
         # persistent turn completes instead of hanging until the socket closes.
         return events, bool(data.get("isFinal") or data.get("is_final"))
 
-    async def _synthesize_ws_persistent(self, text: str) -> AsyncGenerator[TTSEvent, None]:
-        """Synthesize over the shared persistent multi-stream-input socket.
-
-        The decode loop body matches the default one-shot WS path; only the
-        transport differs, plus the mandatory recv-side contextId guard.
-        """
-        self._start_synthesis()
-        mgr = self._get_mgr()
-        # open_context() performs the initial /multi-stream-input connect when
-        # the socket is cold, so it lives INSIDE the guarded block: a failed
-        # first connect must still emit the provider error and run
-        # _end_synthesis() (clearing is_active), like the one-shot path.
-        ctx: _Context | None = None
-        audio_state: _AudioConversionState | None = None
-        try:
-            ctx = await mgr.open_context()
-            audio_state = self._new_audio_conversion_state()
-            self._persistent_audio_states[ctx.context_id] = audio_state
-            pending = [
-                self._context_init_frame(ctx.context_id),
-                json.dumps({"text": text, "context_id": ctx.context_id}),
-                json.dumps({"text": "", "context_id": ctx.context_id}),
-            ]
-            await mgr.send(ctx, pending)
-
-            async for event in self._decode_persistent_frames(ctx, audio_state):
-                yield event
-            # Cancellation is context-scoped on the persistent socket. A
-            # successor context can reset the provider-global cancellation
-            # flag before this generator unwinds, so use the manager-owned
-            # context state when deciding whether delayed resampler output is
-            # still deliverable.
-            tail = self._finish_audio_event(
-                emit=not ctx.cancelled,
-                state=audio_state,
-            )
-            if tail is not None:
-                yield tail
-
-        except Exception as exc:
-            if not self._cancelled:
-                logger.error("ElevenLabs TTS WebSocket error: %s", exc)
-                close_code = getattr(exc, "code", None)
-                self._emit_provider_error(exc, ws_close_code=close_code)
-                raise
-        finally:
-            if ctx is not None:
-                try:
-                    if ctx.cancelled:
-                        mgr.finish_context(ctx)
-                    else:
-                        # ElevenLabs recommends closing completed contexts
-                        # promptly; otherwise rapid turns can leave up to the
-                        # inactivity timeout's worth of server-side contexts open.
-                        await mgr.cancel_context(ctx)
-                finally:
-                    self._discard_persistent_audio_state(ctx.context_id)
-            self._end_synthesis()
-
-    async def _decode_persistent_frames(
-        self,
-        ctx: _Context,
-        audio_state: _AudioConversionState,
-    ) -> AsyncGenerator[TTSEvent, None]:
-        """Decode one context's already-parsed frames into TTSEvents.
-
-        Decoding (incl. context-scoped error surfacing) is shared with the
-        one-shot path via ``_decode_message``; this adds the mandatory recv-side
-        ``contextId`` guard that drops a stray late frame from another context.
-        """
-        async for data in ctx.frames():
-            if self._cancelled:
-                return
-            if not isinstance(data, dict):
-                continue
-            # Drop frames for a different context.
-            if data.get("contextId") not in (None, ctx.context_id):
-                continue
-            events, terminal = self._decode_message(data, state=audio_state)
-            for event in events:
-                yield event
-            if terminal:
-                return
+    def _report_synthesis_failure(self, exc: Exception) -> None:
+        logger.error("ElevenLabs TTS WebSocket error: %s", exc)
+        # WebSocket close codes (e.g. 1008 "policy violation" for deprecated
+        # models on free tier) go in so replaying a bundle shows the server's
+        # rejection reason, not just "synthesis failed".
+        self._emit_provider_error(exc, ws_close_code=getattr(exc, "code", None))
 
     async def _replay_request(self) -> None:
         """Re-send the init/text/EOS frames after a reconnect.
@@ -697,8 +597,7 @@ class ElevenLabsTTS(_WSTTSBase):
         """
         await super().stop()
         if self._persistent_enabled():
-            if self._mgr is not None:
-                await self._mgr.cancel_all()
+            await self._cancel_live_contexts()
             return
         if self._response is not None:
             self._stopping = True
@@ -709,13 +608,7 @@ class ElevenLabsTTS(_WSTTSBase):
         """Immediately cancel synthesis and close connections."""
         await super().cancel()
         if self._persistent_enabled():
-            # Context-scoped barge-in: close the live context(s) via the manager
-            # (keeping the shared socket open). Targeting the manager's live
-            # contexts rather than a shared self._current_ctx field the
-            # synthesize task's finally can null underneath us avoids a
-            # cross-task race where the cancel frame is never sent.
-            if self._mgr is not None:
-                await self._mgr.cancel_all()
+            await self._cancel_live_contexts()
             return
         resp = self._response
         self._response = None

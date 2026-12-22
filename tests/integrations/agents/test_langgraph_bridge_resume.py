@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.integrations.agents._recorder_support import make_recorder
+
 from ._langgraph_bridge_support import (
     AgentTurnInput,
     Any,
@@ -16,7 +18,6 @@ from ._langgraph_bridge_support import (
     _model_stream,
     _node_end,
     _node_start,
-    _recorder,
     pytest,
 )
 
@@ -70,7 +71,7 @@ class TestLangGraphBridgeResumeBaseline:
             _MockState(checkpoint_id="cp-old"),
         ]
         j = InMemoryRingBuffer(capacity=1000)
-        async for _ in bridge.invoke(AgentTurnInput.from_text("x"), _recorder(j)):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("x"), make_recorder(j)):
             pass
         refs = [r.data["state_ref"] for r in j.read() if r.name == "state_snapshot"]
         assert refs == ["langgraph:cp-new"]
@@ -138,7 +139,7 @@ class TestLangGraphBridgeBoundCheckpointId:
         bridge = LangGraphBridge(graph=graph)
         graph.get_state_cps.clear()  # drop the construction-seed read
 
-        async for _ in bridge.invoke(AgentTurnInput.from_text("one"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("one"), make_recorder()):
             pass
         # First turn forks from the pinned checkpoint…
         assert graph.astream_cps == ["cp-pinned"]
@@ -149,7 +150,7 @@ class TestLangGraphBridgeBoundCheckpointId:
 
         graph.astream_cps.clear()
         graph.get_state_cps.clear()
-        async for _ in bridge.invoke(AgentTurnInput.from_text("two"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("two"), make_recorder()):
             pass
         # Second turn must NOT re-fork the original snapshot.
         assert graph.astream_cps == [None]
@@ -191,7 +192,7 @@ class TestLangGraphBridgeBaselineAfterStateWrite:
         graph = self._turn_one_graph()
         bridge = LangGraphBridge(graph)
 
-        async for _ in bridge.invoke(AgentTurnInput.from_text("q1"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("q1"), make_recorder()):
             pass
         assert bridge._last_checkpoint_id == "cp-1"
 
@@ -212,7 +213,7 @@ class TestLangGraphBridgeBaselineAfterStateWrite:
             _MockState(checkpoint_id="cp-1"),
         ]
         j2 = InMemoryRingBuffer(capacity=1000)
-        async for _ in bridge.invoke(AgentTurnInput.from_text("q2"), _recorder(j2)):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("q2"), make_recorder(j2)):
             pass
         refs2 = [r.data["state_ref"] for r in j2.read() if r.name == "state_snapshot"]
         assert refs2 == ["langgraph:cp-3"]
@@ -222,7 +223,7 @@ class TestLangGraphBridgeBaselineAfterStateWrite:
         graph = self._turn_one_graph()
         bridge = LangGraphBridge(graph)
 
-        async for _ in bridge.invoke(AgentTurnInput.from_text("q1"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("q1"), make_recorder()):
             pass
         assert bridge._last_checkpoint_id == "cp-1"
 
@@ -235,7 +236,7 @@ class TestLangGraphBridgeBaselineAfterStateWrite:
         graph = self._turn_one_graph()
         bridge = LangGraphBridge(graph)
 
-        async for _ in bridge.invoke(AgentTurnInput.from_text("q1"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("q1"), make_recorder()):
             pass
         assert bridge._last_checkpoint_id == "cp-1"
 

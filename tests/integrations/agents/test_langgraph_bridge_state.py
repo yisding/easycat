@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.integrations.agents._recorder_support import make_recorder
+
 from ._langgraph_bridge_support import (
     AgentTurnInput,
     Any,
@@ -17,7 +19,6 @@ from ._langgraph_bridge_support import (
     _model_stream,
     _node_end,
     _node_start,
-    _recorder,
     pytest,
 )
 
@@ -102,7 +103,7 @@ class TestLangGraphBridgeState:
         bridge = LangGraphBridge(graph)
 
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("x"), _recorder()):
+        async for ev in bridge.invoke(AgentTurnInput.from_text("x"), make_recorder()):
             events.append(ev)
 
         text_deltas = [e.text for e in events if e.kind == "text_delta"]
@@ -137,7 +138,7 @@ class TestLangGraphBridgeState:
         bridge = LangGraphBridge(graph)
 
         with pytest.raises(BridgeInputError, match="interrupt"):
-            async for _ in bridge.invoke(AgentTurnInput.from_text("x"), _recorder()):
+            async for _ in bridge.invoke(AgentTurnInput.from_text("x"), make_recorder()):
                 pass
 
     @pytest.mark.asyncio
@@ -161,7 +162,7 @@ class TestLangGraphBridgeState:
         bridge = LangGraphBridge(graph)
 
         with pytest.raises(BridgeInputError, match="interrupt"):
-            async for _ in bridge.invoke(AgentTurnInput.from_text("x"), _recorder()):
+            async for _ in bridge.invoke(AgentTurnInput.from_text("x"), make_recorder()):
                 pass
 
     @pytest.mark.asyncio
@@ -183,7 +184,7 @@ class TestLangGraphBridgeState:
         bridge = LangGraphBridge(graph, messages_key="chat_history")
 
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             events.append(ev)
 
         done = [e for e in events if e.kind == "done"]
@@ -209,7 +210,7 @@ class TestLangGraphBridgeState:
         bridge = LangGraphBridge(graph)
 
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             events.append(ev)
 
         text_deltas = [e for e in events if e.kind == "text_delta"]
@@ -266,7 +267,7 @@ class TestLangGraphBridgeState:
         bridge = LangGraphBridge(graph)
 
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("x"), _recorder()):
+        async for ev in bridge.invoke(AgentTurnInput.from_text("x"), make_recorder()):
             events.append(ev)
 
         text_deltas = [e.text for e in events if e.kind == "text_delta"]
@@ -335,7 +336,7 @@ class TestLangGraphBridgeState:
         bridge = LangGraphBridge(graph)
 
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("x"), _recorder()):
+        async for ev in bridge.invoke(AgentTurnInput.from_text("x"), make_recorder()):
             events.append(ev)
 
         text_deltas = [e.text for e in events if e.kind == "text_delta"]
@@ -366,7 +367,7 @@ class TestLangGraphBridgeState:
         bridge = LangGraphBridge(graph)
 
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             events.append(ev)
 
         # The raw model tokens streamed live and were already spoken;
@@ -395,7 +396,9 @@ class TestLangGraphBridgeState:
         bridge = LangGraphBridge(graph)
 
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("what time is it?"), _recorder()):
+        async for ev in bridge.invoke(
+            AgentTurnInput.from_text("what time is it?"), make_recorder()
+        ):
             events.append(ev)
 
         text_deltas = [e for e in events if e.kind == "text_delta"]
@@ -434,7 +437,7 @@ class TestLangGraphBridgeState:
         bridge = LangGraphBridge(graph)
 
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             events.append(ev)
 
         text_deltas = [e.text for e in events if e.kind == "text_delta"]
@@ -496,7 +499,7 @@ class TestLangGraphBridgeState:
         bridge = LangGraphBridge(graph)
 
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             events.append(ev)
 
         assert "include_types" not in captured["kwargs"]
@@ -563,7 +566,7 @@ class TestLangGraphBridgeState:
         bridge = LangGraphBridge(graph)
 
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             events.append(ev)
 
         text = "".join(e.text for e in events if e.kind == "text_delta")
@@ -628,7 +631,7 @@ class TestLangGraphBridgeState:
         bridge = LangGraphBridge(graph)
 
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             events.append(ev)
 
         text = "".join(e.text for e in events if e.kind == "text_delta")
@@ -695,7 +698,7 @@ class TestLangGraphBridgeState:
         bridge = LangGraphBridge(graph)
 
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             events.append(ev)
 
         text = "".join(e.text for e in events if e.kind == "text_delta")
@@ -735,7 +738,7 @@ class TestLangGraphBridgeState:
         bridge = LangGraphBridge(graph)
 
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             events.append(ev)
 
         # The bridge must not silently re-add a filter that would strip
@@ -777,7 +780,7 @@ class TestLangGraphBridgeState:
         bridge = LangGraphBridge(graph)
 
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
         async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
             pass
 

@@ -282,6 +282,14 @@ def _is_secret_mapping_key(value: Any) -> bool:
     return isinstance(value, str) and _is_secret_name(str.__str__(value))
 
 
+def truncate_with_count(value: str, max_chars: int) -> str:
+    """Keep the first *max_chars* of *value* and say how many were dropped."""
+    omitted = len(value) - max_chars
+    if omitted <= 0:
+        return value
+    return f"{value[:max_chars]}… (truncated {omitted} chars)"
+
+
 def _truncate_middle(value: str, max_chars: int) -> str:
     if len(value) <= max_chars:
         return value

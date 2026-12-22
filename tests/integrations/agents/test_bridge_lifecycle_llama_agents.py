@@ -29,6 +29,7 @@ from easycat.testing._bridge_lifecycle import (
     ToolCancellationObservation,
     UnknownEventObservation,
 )
+from tests.integrations.agents._recorder_support import recorder_cursor_ids
 
 pytestmark = [
     pytest.mark.agent_bridge,
@@ -194,18 +195,6 @@ class _ControlledWorkflow:
         self.interruption_notes.clear()
 
 
-def _recorder_cursor_ids(
-    recorder: RecordingAgentRecorder,
-) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    entered = tuple(
-        record[1][0].unit_id for record in recorder.records if record[0] == "unit_entered"
-    )
-    exited = tuple(
-        record[1][0].unit_id for record in recorder.records if record[0] == "unit_exited"
-    )
-    return entered, exited
-
-
 class _LlamaAgentsLifecycleDriver:
     def __init__(self) -> None:
         self.workflow = _ControlledWorkflow()
@@ -322,7 +311,7 @@ class _LlamaAgentsLifecycleDriver:
         await stream.__anext__()
         assert handler.tool_pending
         await stream.aclose()
-        entered, exited = _recorder_cursor_ids(recorder)
+        entered, exited = recorder_cursor_ids(recorder)
         assert self.source is not None
         return RecorderCleanupObservation(
             entered_cursor_ids=entered,

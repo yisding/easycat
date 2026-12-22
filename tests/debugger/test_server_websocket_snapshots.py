@@ -6,7 +6,8 @@ pytest.importorskip("aiohttp")
 
 import asyncio
 
-from easycat.debugger.server import _bundle_source, _make_app, _session_source
+from easycat.debugger._sources import _session_source
+from easycat.debugger.server import _bundle_source, _make_app
 from easycat.runtime import InMemoryRingBuffer
 from easycat.runtime.artifacts import InMemoryArtifactStore
 from easycat.runtime.records import JournalRecordKind
@@ -141,7 +142,7 @@ async def test_websocket_drains_capped_burst_across_ticks(monkeypatch):
     from easycat.runtime import JournalView
 
     # Shrink the cap so a 4-record burst cannot fit in one tick.
-    monkeypatch.setattr(srv, "_WS_RECORD_BATCH_CAP", 2)
+    monkeypatch.setattr("easycat.debugger._live_feed._WS_RECORD_BATCH_CAP", 2)
 
     journal = InMemoryRingBuffer(capacity=64)
 
@@ -155,7 +156,7 @@ async def test_websocket_drains_capped_burst_across_ticks(monkeypatch):
         def journal(self):
             return JournalView(journal)
 
-    source = srv._session_source(_StubSession())
+    source = _session_source(_StubSession())
     journal.append(kind=JournalRecordKind.EVENT, name="seed", session_id="s")
     app = srv._make_app(source)
     from aiohttp.test_utils import TestClient, TestServer
@@ -253,7 +254,8 @@ async def test_websocket_idle_tick_never_materializes_full_journal():
 async def test_records_since_caps_and_advances_cursor():
     """``_records_since`` returns only records past the cursor, capped, and
     reports the new high-water mark."""
-    from easycat.debugger.server import DebuggerSource, _records_since
+    from easycat.debugger._live_feed import _records_since
+    from easycat.debugger.server import DebuggerSource
 
     records = [{"sequence": i, "name": f"e{i}"} for i in range(1, 11)]
     source = DebuggerSource(

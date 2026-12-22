@@ -115,7 +115,7 @@ def test_bridge_extras_evidence_requires_exact_sha_and_unskipped_tests(tmp_path:
         encoding="utf-8",
     )
 
-    report, problems = evidence.build_evidence(
+    report, problems = evidence.SUITE.build_evidence(
         extra="openai-agents",
         expected_sha="a" * 40,
         checkout_sha="a" * 40,
@@ -136,7 +136,7 @@ def test_bridge_extras_evidence_rejects_wrong_sha_or_skips(tmp_path: Path) -> No
         encoding="utf-8",
     )
 
-    report, problems = evidence.build_evidence(
+    report, problems = evidence.SUITE.build_evidence(
         extra="pydantic-ai-v2",
         expected_sha="a" * 40,
         checkout_sha="b" * 40,
@@ -179,7 +179,7 @@ def test_transport_extras_evidence_requires_exact_sha_and_unskipped_tests(
         encoding="utf-8",
     )
 
-    report, problems = evidence.build_evidence(
+    report, problems = evidence.SUITE.build_evidence(
         extra="webtransport",
         expected_sha="a" * 40,
         checkout_sha="a" * 40,
@@ -200,7 +200,7 @@ def test_transport_extras_evidence_rejects_wrong_sha_or_skips(tmp_path: Path) ->
         encoding="utf-8",
     )
 
-    report, problems = evidence.build_evidence(
+    report, problems = evidence.SUITE.build_evidence(
         extra="webrtc",
         expected_sha="a" * 40,
         checkout_sha="b" * 40,

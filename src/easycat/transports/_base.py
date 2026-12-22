@@ -23,6 +23,7 @@ from easycat._provider_helpers import get_package_version
 from easycat.audio_format import AudioChunk, AudioFormat
 from easycat.events import EventBus, TransportDegraded
 from easycat.runtime._event_tasks import RuntimeEventTaskScope, RuntimeTaskScope
+from easycat.runtime.safe_defaults import truncate_with_count
 from easycat.runtime.scope import RuntimeScope
 from easycat.transports._browser_events import BrowserEventForwarder
 from easycat.transports._limits import (
@@ -115,14 +116,6 @@ class _InboundAudioQueue(asyncio.Queue[AudioChunk | None]):
         if item is not None:
             self._pending_bytes -= len(item.data)
         return item
-
-
-def _truncate_degraded_detail(detail: str) -> str:
-    """Bound attacker-controlled diagnostic detail before task/journal emission."""
-    if len(detail) <= _DEGRADED_MAX_DETAIL_CHARS:
-        return detail
-    omitted = len(detail) - _DEGRADED_MAX_DETAIL_CHARS
-    return f"{detail[:_DEGRADED_MAX_DETAIL_CHARS]}… (truncated {omitted} chars)"
 
 
 def _enqueue_inbound_chunk(
@@ -259,8 +252,14 @@ class AudioQueueMixin:
         self._easycat_session_id = session_id
 
     def set_runtime_scope(self, parent: RuntimeScope, *, name: str) -> None:
-        """Attach transport event work beneath the owning application scope."""
+        """Attach transport work beneath the owning application scope."""
         self._event_tasks.attach(parent, name=name)
+        scope = self._event_tasks.scope
+        assert scope is not None
+        self._bind_task_scopes(scope)
+
+    def _bind_task_scopes(self, scope: RuntimeScope) -> None:
+        """Bind a subclass's own task scopes beside the transport's event work."""
 
     @property
     def _emit_scope(self) -> RuntimeScope | None:
@@ -349,7 +348,7 @@ class AudioQueueMixin:
         # append the short, bounded suppression summary.  Appending before
         # truncating let a padded >256-char detail evict the suppression
         # count, hiding how many drops were coalesced.
-        detail = _truncate_degraded_detail(detail)
+        detail = truncate_with_count(detail, _DEGRADED_MAX_DETAIL_CHARS)
         suppressed = self._degraded_suppressed.pop(key, 0)
         if suppressed:
             detail = (
@@ -580,11 +579,7 @@ class ServerTransportBase(AudioQueueMixin):
         )
         self._lifecycle_lock = asyncio.Lock()
 
-    def set_runtime_scope(self, parent: RuntimeScope, *, name: str) -> None:
-        """Attach diagnostic cleanup beside the transport event producers."""
-        super().set_runtime_scope(parent, name=name)
-        scope = self._emit_scope
-        assert scope is not None
+    def _bind_task_scopes(self, scope: RuntimeScope) -> None:
         self._diagnostic_cleanup_tasks.bind(scope)
         self._listener_tasks.bind(scope)
 

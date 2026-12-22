@@ -9,10 +9,8 @@ from typing import Any
 
 import pytest
 
+from tests.ratchets._structural_sites import Site, format_delta, inventory_delta
 from tests.ratchets._turn_lifecycle_inventory import (
-    TurnLifecycleSite,
-    format_delta,
-    inventory_delta,
     scan_turn_lifecycle,
 )
 
@@ -52,7 +50,7 @@ def test_turn_lifecycle_manifest_is_a_classified_source_bijection(
     expected = {site for site, _role, _rationale in entries}
     added, removed = inventory_delta(expected, actual)
     assert not added and not removed, (
-        format_delta(added, removed, findings=findings)
+        format_delta(added, removed, label="turn-lifecycle", findings=findings)
         + "\nUse --update-baseline --baseline-rationale 'reviewed reason' to refresh "
         "the source skeleton, then classify every new entry."
     )
@@ -248,14 +246,14 @@ def _load_manifest() -> dict[str, Any]:
     return json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
 
 
-def _parse_entry(record: str) -> tuple[TurnLifecycleSite, str, str]:
+def _parse_entry(record: str) -> tuple[Site, str, str]:
     parts = record.split("\t", 7)
     if len(parts) != 8:
         raise AssertionError(f"Invalid turn-lifecycle manifest record: {record!r}")
-    return TurnLifecycleSite.from_record("\t".join(parts[:6])), parts[6], parts[7]
+    return Site.from_record("\t".join(parts[:6])), parts[6], parts[7]
 
 
-def _counts(entries: list[tuple[TurnLifecycleSite, str, str]]) -> dict[str, dict[str, int]]:
+def _counts(entries: list[tuple[Site, str, str]]) -> dict[str, dict[str, int]]:
     return {
         "categories": dict(
             sorted(Counter(site.category for site, _role, _reason in entries).items())
@@ -272,17 +270,17 @@ def _required_rationale(pytestconfig: pytest.Config) -> str:
 
 
 def _write_updated_manifest(
-    actual: set[TurnLifecycleSite],
+    actual: set[Site],
     *,
     manifest: dict[str, Any],
     update_rationale: str,
 ) -> None:
-    existing: dict[TurnLifecycleSite, tuple[str, str]] = {}
+    existing: dict[Site, tuple[str, str]] = {}
     for record in manifest.get("entries", []):
         site, role, rationale = _parse_entry(str(record))
         existing[site] = (role, rationale)
 
-    entries: list[tuple[TurnLifecycleSite, str, str]] = []
+    entries: list[tuple[Site, str, str]] = []
     for site in sorted(actual):
         role, rationale = existing.get(site, ("unclassified", ""))
         entries.append((site, role, rationale))

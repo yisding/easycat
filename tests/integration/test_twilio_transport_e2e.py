@@ -39,9 +39,15 @@ from .harness import (
     RecordingTTS,
     ScriptedSTT,
     ScriptedVAD,
+    UpperAgent,
     make_chunk,
     make_test_config,
     patch_provider_factories,
+    reply_once,
+    twilio_dtmf_message,
+    twilio_media_message,
+    twilio_start_message,
+    twilio_stop_message,
 )
 
 pytestmark = pytest.mark.integration_socket
@@ -63,49 +69,6 @@ def _unused_port() -> int:
 
 
 # ── Helpers ──────────────────────────────────────────────────────────
-
-
-class UpperAgent:
-    async def run(self, text: str) -> str:
-        return text.upper()
-
-
-def twilio_start(stream_sid: str = "MZ123", call_sid: str = "CA456") -> str:
-    return json.dumps(
-        {
-            "event": "start",
-            "streamSid": stream_sid,
-            "start": {"streamSid": stream_sid, "callSid": call_sid},
-        }
-    )
-
-
-def twilio_media(payload_b64: str, stream_sid: str = "MZ123") -> str:
-    return json.dumps(
-        {
-            "event": "media",
-            "streamSid": stream_sid,
-            "media": {"payload": payload_b64},
-        }
-    )
-
-
-def twilio_stop(stream_sid: str = "MZ123") -> str:
-    return json.dumps({"event": "stop", "streamSid": stream_sid})
-
-
-def twilio_mark(name: str, stream_sid: str = "MZ123") -> str:
-    return json.dumps(
-        {
-            "event": "mark",
-            "streamSid": stream_sid,
-            "mark": {"name": name},
-        }
-    )
-
-
-def twilio_dtmf(digit: str, stream_sid: str = "MZ123") -> str:
-    return json.dumps({"event": "dtmf", "streamSid": stream_sid, "dtmf": {"digit": digit}})
 
 
 def make_silence_mulaw(n_samples: int = 160) -> str:
@@ -159,10 +122,10 @@ async def test_twilio_full_turn_e2e(
     server = await websockets.serve(handler, "127.0.0.1", port)
     try:
         async with websockets.connect(f"ws://127.0.0.1:{port}") as ws:
-            await ws.send(twilio_start())
+            await ws.send(twilio_start_message())
             payload = make_silence_mulaw()
-            await ws.send(twilio_media(payload))
-            await ws.send(twilio_media(payload))
+            await ws.send(twilio_media_message(payload))
+            await ws.send(twilio_media_message(payload))
 
             # Read outbound media
             try:
@@ -171,7 +134,7 @@ async def test_twilio_full_turn_e2e(
             except (TimeoutError, websockets.exceptions.ConnectionClosed):
                 pass
 
-            await ws.send(twilio_stop())
+            await ws.send(twilio_stop_message())
 
         result = await asyncio.wait_for(result_future, timeout=4.0)
     finally:
@@ -199,32 +162,12 @@ async def test_twilio_outbound_track_filtered(
 
     async def handler(ws) -> None:
         transport = TwilioConnectionTransport(ws)
-        from easycat.turn_manager import TurnManagerConfig
-
-        session = create_session(
-            make_test_config(
-                transport=transport,
-                agent=UpperAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
-            )
-        )
-        collector = EventCollector(session.event_bus)
-        collector.subscribe(AgentFinal)
-        await session.start()
-        try:
-            final = await collector.wait_for(AgentFinal, timeout=3.0)
-            if not result_future.done():
-                result_future.set_result(final.text)
-        except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
-            if not result_future.done():
-                result_future.set_exception(exc)
-        finally:
-            await session.stop()
+        await reply_once(transport, result_future)
 
     server = await websockets.serve(handler, "127.0.0.1", port)
     try:
         async with websockets.connect(f"ws://127.0.0.1:{port}") as ws:
-            await ws.send(twilio_start())
+            await ws.send(twilio_start_message())
             payload = make_silence_mulaw()
 
             # Send outbound track media (should be ignored)
@@ -241,8 +184,8 @@ async def test_twilio_outbound_track_filtered(
             await ws.send(outbound_msg)
 
             # Send inbound track media (should be processed)
-            await ws.send(twilio_media(payload))
-            await ws.send(twilio_media(payload))
+            await ws.send(twilio_media_message(payload))
+            await ws.send(twilio_media_message(payload))
 
             try:
                 while True:
@@ -251,7 +194,7 @@ async def test_twilio_outbound_track_filtered(
                 pass
 
             try:
-                await ws.send(twilio_stop())
+                await ws.send(twilio_stop_message())
             except websockets.exceptions.ConnectionClosed:
                 pass  # Session may have already closed the connection
 
@@ -278,32 +221,12 @@ async def test_twilio_invalid_base64_media_ignored(
 
     async def handler(ws) -> None:
         transport = TwilioConnectionTransport(ws)
-        from easycat.turn_manager import TurnManagerConfig
-
-        session = create_session(
-            make_test_config(
-                transport=transport,
-                agent=UpperAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
-            )
-        )
-        collector = EventCollector(session.event_bus)
-        collector.subscribe(AgentFinal)
-        await session.start()
-        try:
-            final = await collector.wait_for(AgentFinal, timeout=3.0)
-            if not result_future.done():
-                result_future.set_result(final.text)
-        except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
-            if not result_future.done():
-                result_future.set_exception(exc)
-        finally:
-            await session.stop()
+        await reply_once(transport, result_future)
 
     server = await websockets.serve(handler, "127.0.0.1", port)
     try:
         async with websockets.connect(f"ws://127.0.0.1:{port}") as ws:
-            await ws.send(twilio_start())
+            await ws.send(twilio_start_message())
 
             # Send invalid base64 payload
             bad_msg = json.dumps(
@@ -317,8 +240,8 @@ async def test_twilio_invalid_base64_media_ignored(
 
             # Then send valid audio
             payload = make_silence_mulaw()
-            await ws.send(twilio_media(payload))
-            await ws.send(twilio_media(payload))
+            await ws.send(twilio_media_message(payload))
+            await ws.send(twilio_media_message(payload))
 
             try:
                 while True:
@@ -327,7 +250,7 @@ async def test_twilio_invalid_base64_media_ignored(
                 pass
 
             try:
-                await ws.send(twilio_stop())
+                await ws.send(twilio_stop_message())
             except websockets.exceptions.ConnectionClosed:
                 pass  # Session may have already closed the connection
 
@@ -396,7 +319,7 @@ async def test_twilio_mark_auto_naming() -> None:
     server = await websockets.serve(handler, "127.0.0.1", port)
     try:
         async with websockets.connect(f"ws://127.0.0.1:{port}") as ws:
-            await ws.send(twilio_start())
+            await ws.send(twilio_start_message())
             marks = await asyncio.wait_for(marks_future, timeout=3.0)
 
             # Read mark messages
@@ -467,14 +390,14 @@ async def test_twilio_dtmf_during_session(
     server = await websockets.serve(handler, "127.0.0.1", port)
     try:
         async with websockets.connect(f"ws://127.0.0.1:{port}") as ws:
-            await ws.send(twilio_start())
+            await ws.send(twilio_start_message())
             payload = make_silence_mulaw()
 
             # Interleave DTMF with audio
-            await ws.send(twilio_media(payload))
-            await ws.send(twilio_dtmf("1"))
-            await ws.send(twilio_media(payload))
-            await ws.send(twilio_dtmf("2"))
+            await ws.send(twilio_media_message(payload))
+            await ws.send(twilio_dtmf_message("1"))
+            await ws.send(twilio_media_message(payload))
+            await ws.send(twilio_dtmf_message("2"))
 
             try:
                 while True:
@@ -483,7 +406,7 @@ async def test_twilio_dtmf_during_session(
                 pass
 
             try:
-                await ws.send(twilio_stop())
+                await ws.send(twilio_stop_message())
             except websockets.exceptions.ConnectionClosed:
                 pass
 
@@ -544,16 +467,16 @@ async def test_twilio_barge_in_sends_clear(
     try:
         received_clear = False
         async with websockets.connect(f"ws://127.0.0.1:{port}") as ws:
-            await ws.send(twilio_start())
+            await ws.send(twilio_start_message())
             payload = make_silence_mulaw()
-            await ws.send(twilio_media(payload))
-            await ws.send(twilio_media(payload))
+            await ws.send(twilio_media_message(payload))
+            await ws.send(twilio_media_message(payload))
 
             await asyncio.wait_for(bot_speaking.wait(), timeout=3.0)
             await asyncio.sleep(0.05)
 
             # Barge-in
-            await ws.send(twilio_media(payload))
+            await ws.send(twilio_media_message(payload))
 
             # Collect messages — look for a clear event
             try:
@@ -598,8 +521,8 @@ async def test_twilio_stop_before_media_ends_receive(
     server = await websockets.serve(handler, "127.0.0.1", port)
     try:
         async with websockets.connect(f"ws://127.0.0.1:{port}") as ws:
-            await ws.send(twilio_start())
-            await ws.send(twilio_stop())
+            await ws.send(twilio_start_message())
+            await ws.send(twilio_stop_message())
             await asyncio.wait_for(receive_ended.wait(), timeout=2.0)
     finally:
         server.close()
@@ -650,13 +573,13 @@ async def test_twilio_multiple_start_messages() -> None:
     server = await websockets.serve(handler, "127.0.0.1", port)
     try:
         async with websockets.connect(f"ws://127.0.0.1:{port}") as ws:
-            await ws.send(twilio_start("MZ111", "CA111"))
+            await ws.send(twilio_start_message("MZ111", "CA111"))
             await asyncio.wait_for(ready_for_second_start.wait(), timeout=2.0)
 
-            await ws.send(twilio_start("MZ999", "CA999"))
+            await ws.send(twilio_start_message("MZ999", "CA999"))
             await asyncio.wait_for(ready_for_stop.wait(), timeout=2.0)
 
-            await ws.send(twilio_stop("MZ999"))
+            await ws.send(twilio_stop_message(stream_sid="MZ999"))
             await asyncio.wait_for(receive_ended.wait(), timeout=2.0)
     finally:
         server.close()
@@ -691,8 +614,8 @@ async def test_twilio_send_audio_after_stop_is_noop() -> None:
     server = await websockets.serve(handler, "127.0.0.1", port)
     try:
         async with websockets.connect(f"ws://127.0.0.1:{port}") as ws:
-            await ws.send(twilio_start())
-            await ws.send(twilio_stop())
+            await ws.send(twilio_start_message())
+            await ws.send(twilio_stop_message())
             result = await asyncio.wait_for(send_ok, timeout=2.0)
         assert result is True
     finally:
@@ -731,7 +654,7 @@ async def test_twilio_connection_transport_disconnect_cleanup() -> None:
     server = await websockets.serve(handler, "127.0.0.1", port)
     try:
         async with websockets.connect(f"ws://127.0.0.1:{port}") as ws:
-            await ws.send(twilio_start())
+            await ws.send(twilio_start_message())
             result = await asyncio.wait_for(cleanup_ok, timeout=3.0)
     finally:
         server.close()

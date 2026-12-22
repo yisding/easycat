@@ -2,8 +2,8 @@
 
 Single source of truth for the persisted journal row shape: the schema,
 the INSERT statement, the value-tuple builder, and the row decoder live
-together so the SQL backends (:class:`~easycat.runtime.journal_sql.SqliteJournal`,
-:class:`~easycat.runtime.journal_sql.LibsqlJournal`) and the read-only views
+together so the SQL backends (:class:`~easycat.runtime.journal_sqlite.SqliteJournal`,
+:class:`~easycat.runtime.journal_libsql.LibsqlJournal`) and the read-only views
 cannot silently diverge.
 """
 

@@ -44,7 +44,6 @@ from easycat.cancel import CancelToken
 from easycat.integrations.agents._context import normalize_context_messages
 from easycat.integrations.agents._helpers import (
     aclose_quietly,
-    split_replacement_by_original_parts,
 )
 from easycat.integrations.agents._langchain_events import (
     _custom_event_text,
@@ -52,6 +51,12 @@ from easycat.integrations.agents._langchain_events import (
     close_top_ended_cursors,
     route_tool_cancellation_events,
     translate_stream_event,
+)
+from easycat.integrations.agents._langchain_messages import (
+    message_role,
+    message_summary,
+    message_text,
+    replace_message_text,
 )
 from easycat.integrations.agents._state_serialization import serialize_framework_state
 from easycat.integrations.agents.base import (
@@ -802,13 +807,13 @@ class LangGraphBridge:
         """
         accumulated = acc.accumulated
         if acc.model_text_streamed:
-            if _message_is_ai(self._last_output):
-                final_text = _extract_message_text(self._last_output)
+            if message_role(self._last_output) == "assistant":
+                final_text = message_text(self._last_output)
                 spoken_text = final_text if final_text else accumulated
             else:
                 spoken_text = accumulated
-        elif _message_is_ai(self._last_output):
-            final_text = _extract_message_text(self._last_output)
+        elif message_role(self._last_output) == "assistant":
+            final_text = message_text(self._last_output)
             if accumulated:
                 # Custom progress chunks were already streamed/spoken but
                 # the model answer never streamed — emit the final AI
@@ -1662,9 +1667,9 @@ class LangGraphBridge:
         if not messages:
             return None
 
-        for i in range(len(messages) - 1, -1, -1):
-            msg = messages[i]
-            if _message_is_human(msg):
+        for msg in reversed(messages):
+            role = message_role(msg)
+            if role == "user":
                 # Reached the latest user turn without finding an AI
                 # message after it: this turn appended no assistant
                 # message (e.g. a router branch that only emits custom
@@ -1677,22 +1682,9 @@ class LangGraphBridge:
                     "message; skipping so prior history isn't corrupted"
                 )
                 return None
-            if _message_is_ai(msg):
+            if role == "assistant":
                 msg = copy.deepcopy(msg)
-                content = _content_of(msg)
-                if isinstance(content, list):
-                    text_parts = [
-                        p for p in content if isinstance(p, dict) and p.get("type") == "text"
-                    ]
-                    if text_parts:
-                        originals = [str(p.get("text", "")) for p in text_parts]
-                        splits = split_replacement_by_original_parts(originals, replacement)
-                        for part, repl in zip(text_parts, splits):
-                            part["text"] = repl
-                    else:
-                        _set_content(msg, replacement)
-                else:
-                    _set_content(msg, replacement)
+                replace_message_text(msg, replacement)
                 return {key: [msg]}
         return None
 
@@ -1946,69 +1938,6 @@ def _messages_tail(state: Any, key: str = "messages") -> Any:
     return None
 
 
-def _extract_message_text(message: Any) -> str:
-    """Best-effort text extraction from an ``AIMessage``-like object.
-
-    Used as the spoken-text fallback when a node produces a final
-    message but no streaming chat-model tokens (e.g. a node that builds
-    an ``AIMessage`` from a non-streaming model or that transforms the
-    model output).  ``AIMessage.text`` is the framework-provided shortcut
-    that flattens ``content_blocks``; we prefer it when available and
-    fall back to walking raw ``content`` for duck-typed messages.
-    """
-    if message is None:
-        return ""
-    text = getattr(message, "text", None)
-    if isinstance(text, str) and text:
-        return text
-    content = _content_of(message)
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts: list[str] = []
-        for block in content:
-            if isinstance(block, str):
-                parts.append(block)
-            elif isinstance(block, dict) and block.get("type") == "text":
-                parts.append(str(block.get("text", "")))
-        return "".join(parts)
-    return ""
-
-
-def _message_is_ai(msg: Any) -> bool:
-    msg_type = getattr(msg, "type", None)
-    if msg_type == "ai":
-        return True
-    if isinstance(msg, dict):
-        return msg.get("role") == "assistant" or msg.get("type") == "ai"
-    return False
-
-
-def _message_is_human(msg: Any) -> bool:
-    msg_type = getattr(msg, "type", None)
-    if msg_type == "human":
-        return True
-    if isinstance(msg, dict):
-        return msg.get("role") == "user" or msg.get("type") == "human"
-    return False
-
-
-def _content_of(msg: Any) -> Any:
-    if isinstance(msg, dict):
-        return msg.get("content", "")
-    return getattr(msg, "content", "")
-
-
-def _set_content(msg: Any, value: Any) -> None:
-    if isinstance(msg, dict):
-        msg["content"] = value
-        return
-    try:
-        msg.content = value
-    except (AttributeError, TypeError):
-        object.__setattr__(msg, "content", value)
-
-
 def _safe_values_for_serialization(values: Any) -> Any:
     """Reduce a LangGraph state-values dict to JSON-safe primitives.
 
@@ -2020,28 +1949,11 @@ def _safe_values_for_serialization(values: Any) -> Any:
         out: dict[str, Any] = {}
         for k, v in values.items():
             if isinstance(v, list) and v and any(hasattr(m, "type") for m in v):
-                out[k] = [_message_summary(m) for m in v]
+                out[k] = [message_summary(m) for m in v]
             else:
                 out[k] = v
         return out
     return values
-
-
-def _message_summary(msg: Any) -> dict[str, Any]:
-    role = ""
-    msg_type = getattr(msg, "type", None)
-    if msg_type == "ai":
-        role = "assistant"
-    elif msg_type == "human":
-        role = "user"
-    elif msg_type == "system":
-        role = "system"
-    elif msg_type == "tool":
-        role = "tool"
-    elif isinstance(msg, dict):
-        role = msg.get("role") or msg.get("type") or ""
-    content = _content_of(msg)
-    return {"role": role, "content": content}
 
 
 __all__: Sequence[str] = ["LangGraphBridge"]

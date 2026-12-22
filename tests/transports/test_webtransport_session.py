@@ -10,7 +10,7 @@ from unittest.mock import Mock
 import pytest
 
 from easycat.audio_format import PCM16_MONO_16K, AudioChunk, AudioFormat
-from easycat.transports.webtransport import (
+from easycat.transports._webtransport_session import (
     _MAX_REJECTED_STREAMS,
     _OUTBOUND_SEND_BUFFER_HIGH_WATER,
     _TAG_AUDIO,

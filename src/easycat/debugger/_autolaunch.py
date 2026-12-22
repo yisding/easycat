@@ -19,10 +19,9 @@ from __future__ import annotations
 
 import logging
 import os
-import sys
 from typing import TYPE_CHECKING
 
-from easycat._env import is_truthy
+from easycat._env import is_interactive_terminal, is_truthy
 from easycat.debugger._install_hint import DEBUGGER_INSTALL_HINT
 
 if TYPE_CHECKING:
@@ -43,22 +42,6 @@ def _autolaunch_opted_in(config_opt_in: bool) -> bool:
     if config_opt_in:
         return True
     return is_truthy(os.getenv("EASYCAT_DEBUGGER_AUTOLAUNCH"))
-
-
-def _interactive_context() -> bool:
-    """Whether this process looks like an interactive developer terminal.
-
-    Requires stderr to be a TTY and ``CI`` to be unset/falsy. A daemonised
-    server, a CI runner, or a piped process should never have a browser tab
-    opened for it.
-    """
-    if is_truthy(os.getenv("CI")):
-        return False
-    try:
-        return bool(sys.stderr.isatty())
-    except (AttributeError, ValueError):
-        # A replaced/closed stderr stream is treated as non-interactive.
-        return False
 
 
 def maybe_launch_debugger_ui(session: Session, *, config_opt_in: bool = False) -> None:
@@ -86,7 +69,7 @@ def maybe_launch_debugger_ui(session: Session, *, config_opt_in: bool = False) -
         return
     if not _autolaunch_opted_in(config_opt_in):
         return
-    if not _interactive_context():
+    if not is_interactive_terminal():
         return
     # aiohttp is the real gate — the debugger module imports fine
     # without it, but the server fails the moment ``web.run_app`` is

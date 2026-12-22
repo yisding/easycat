@@ -30,11 +30,10 @@ import asyncio
 import logging
 import os
 import socket
-import sys
 import threading
 from typing import TYPE_CHECKING
 
-from easycat._env import is_truthy
+from easycat._env import is_interactive_terminal, is_truthy
 from easycat.debugger._install_hint import DEBUGGER_INSTALL_HINT
 from easycat.debugger.session_registry import (
     get_registry,
@@ -87,20 +86,6 @@ def dev_mode_opted_in(*, dev: bool = False) -> bool:
     if dev:
         return True
     return is_truthy(os.getenv(_DEV_ENV))
-
-
-def _interactive_context() -> bool:
-    """Whether this process looks like an interactive developer terminal.
-
-    Requires stderr to be a TTY and ``CI`` to be unset/falsy — a daemonised
-    server or a CI runner should never have a browser tab opened for it.
-    """
-    if is_truthy(os.getenv("CI")):
-        return False
-    try:
-        return bool(sys.stderr.isatty())
-    except (AttributeError, ValueError):
-        return False
 
 
 def _registration_armed() -> bool:
@@ -265,7 +250,7 @@ def maybe_launch_dev_debugger(
     registry_id = arm_dev_session(session)
     if os.getenv("PYTEST_CURRENT_TEST"):
         return registry_id
-    if not _interactive_context():
+    if not is_interactive_terminal():
         return registry_id
 
     with _LAUNCH_LOCK:
@@ -306,7 +291,7 @@ def maybe_launch_dev_registry_ui(*, dev: bool = False, launch_ui: bool = True) -
     _arm_registration()
     if os.getenv("PYTEST_CURRENT_TEST") or is_truthy(os.getenv(_DEV_DISABLE_ENV)):
         return False
-    if not _interactive_context():
+    if not is_interactive_terminal():
         return False
     with _LAUNCH_LOCK:
         already_launched = _LAUNCHED

@@ -18,39 +18,13 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from easycat.integrations.agents._langchain_messages import message_text
 from easycat.integrations.agents.base import (
     AgentBridgeEvent,
     AgentRecorder,
     CancellationMode,
     ExecutionCursor,
 )
-
-
-def _chunk_text(chunk: Any) -> str:
-    """Extract a string text delta from an ``AIMessageChunk``-like object.
-
-    ``AIMessageChunk.text`` is the framework-provided shortcut that
-    flattens ``content_blocks`` to text-only.  It normalizes Anthropic
-    ``thinking``, OpenAI ``reasoning``, and multimodal blocks across
-    providers, so we try it first and only fall back to manual content
-    parsing for duck-typed chunks (tests, custom providers) that don't
-    implement the ``.text`` property.
-    """
-    text = getattr(chunk, "text", None)
-    if isinstance(text, str) and text:
-        return text
-    content = getattr(chunk, "content", None)
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts: list[str] = []
-        for block in content:
-            if isinstance(block, str):
-                parts.append(block)
-            elif isinstance(block, dict) and block.get("type") == "text":
-                parts.append(str(block.get("text", "")))
-        return "".join(parts)
-    return ""
 
 
 def _custom_event_text(payload: Any) -> str:
@@ -113,7 +87,7 @@ def _plain_chunk_text(chunk: Any) -> str:
     if isinstance(chunk, str):
         return chunk
     if hasattr(chunk, "content"):
-        return _chunk_text(chunk)
+        return message_text(chunk)
     if isinstance(chunk, dict):
         return _dict_output_text(chunk)
     return ""
@@ -478,7 +452,7 @@ def _on_chat_model_stream(ctx: _EventContext) -> Iterator[AgentBridgeEvent]:
     chunk = ctx.data.get("chunk") if isinstance(ctx.data, dict) else None
     if chunk is None:
         return
-    text = _chunk_text(chunk)
+    text = message_text(chunk)
     if text and ctx.state is not None and ctx.run_id:
         # Track that this run actually streamed text so the
         # ``on_chat_model_end`` fallback doesn't double-emit on top
@@ -605,7 +579,7 @@ def _on_chat_model_end(ctx: _EventContext) -> Iterator[AgentBridgeEvent]:
         if isinstance(streamed, set) and ctx.run_id in streamed:
             return
     output = ctx.data.get("output") if isinstance(ctx.data, dict) else None
-    text = _chunk_text(output) if output is not None else ""
+    text = message_text(output) if output is not None else ""
     if text:
         yield AgentBridgeEvent(kind="text_delta", text=text)
 

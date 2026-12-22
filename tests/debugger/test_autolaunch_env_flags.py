@@ -34,7 +34,7 @@ def _arm_interactive_launch(monkeypatch: pytest.MonkeyPatch) -> list[object]:
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.setenv("EASYCAT_DEBUGGER_AUTOLAUNCH", "1")
     monkeypatch.setenv("EASYCAT_DEBUGGER_OPEN_BROWSER", "0")
-    monkeypatch.setattr("easycat.debugger._autolaunch._interactive_context", lambda: True)
+    monkeypatch.setattr("easycat.debugger._autolaunch.is_interactive_terminal", lambda: True)
     return calls
 
 

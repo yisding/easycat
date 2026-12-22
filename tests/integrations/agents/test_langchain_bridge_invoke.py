@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.integrations.agents._recorder_support import make_recorder
+
 from ._langchain_bridge_support import (
     AgentRunner,
     AgentRunnerConfig,
@@ -18,7 +20,6 @@ from ._langchain_bridge_support import (
     _content_of_history_item,
     _MockAIMessageChunk,
     _MockRunnable,
-    _recorder,
     _role_of_msg,
     asyncio,
     pytest,
@@ -110,7 +111,7 @@ class TestLangChainBridgeInvoke:
         bridge = LangChainBridge(runnable)
 
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
         events = []
         async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
             events.append(ev)
@@ -146,7 +147,7 @@ class TestLangChainBridgeInvoke:
         bridge = LangChainBridge(runnable)
 
         events = []
-        async for event in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for event in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             events.append(event)
 
         text = "".join(event.text for event in events if event.kind == "text_delta")
@@ -176,7 +177,7 @@ class TestLangChainBridgeInvoke:
         bridge = LangChainBridge(runnable)
 
         events = []
-        async for event in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for event in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             events.append(event)
 
         text = "".join(event.text for event in events if event.kind == "text_delta")
@@ -244,7 +245,7 @@ class TestLangChainBridgeInvoke:
         )
         bridge = LangChainBridge(runnable)
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
         events = []
         async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
             events.append(ev)
@@ -284,7 +285,7 @@ class TestLangChainBridgeInvoke:
         token.cancel()
 
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
         events = []
         async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), rec, cancel_token=token):
             events.append(ev)
@@ -315,7 +316,7 @@ class TestLangChainBridgeInvoke:
         )
         bridge = LangChainBridge(runnable)
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
             pass
@@ -364,7 +365,7 @@ class TestLangChainBridgeInvoke:
         )
         bridge = LangChainBridge(runnable)
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             events.append(ev)
         text = "".join(e.text for e in events if e.kind == "text_delta")
         done = [e for e in events if e.kind == "done"]
@@ -448,7 +449,7 @@ class TestLangChainBridgeInvoke:
         )
         bridge = LangChainBridge(runnable)
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             events.append(ev)
         text = "".join(e.text for e in events if e.kind == "text_delta")
         done = [e for e in events if e.kind == "done"]
@@ -498,7 +499,7 @@ class TestLangChainBridgeInvoke:
         bridge = LangChainBridge(_HangingRunnable())
         runner = AgentRunner(bridge, AgentRunnerConfig(timeout=0.05))
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         with pytest.raises(AgentTimeoutError):
             async for _ in runner.invoke(AgentTurnInput.from_text("hi"), rec):
@@ -547,7 +548,7 @@ class TestLangChainBridgeInvoke:
 
         events = _CloseAwareEvents()
         bridge = LangChainBridge(_CloseAwareRunnable(events))
-        stream = bridge.invoke(AgentTurnInput.from_text("hi"), _recorder())
+        stream = bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder())
 
         first = await anext(stream)
         assert first.kind == "text_delta"
@@ -623,7 +624,7 @@ class TestLangChainBridgeInvoke:
         )
         bridge = LangChainBridge(runnable)
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("bob"), _recorder()):
+        async for ev in bridge.invoke(AgentTurnInput.from_text("bob"), make_recorder()):
             events.append(ev)
         text = "".join(e.text for e in events if e.kind == "text_delta")
         done = [e for e in events if e.kind == "done"]
@@ -692,7 +693,7 @@ class TestLangChainBridgeInvoke:
         )
         bridge = LangChainBridge(runnable)
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("bob"), _recorder()):
+        async for ev in bridge.invoke(AgentTurnInput.from_text("bob"), make_recorder()):
             events.append(ev)
         text = "".join(e.text for e in events if e.kind == "text_delta")
         done = [e for e in events if e.kind == "done"]
@@ -766,7 +767,7 @@ class TestLangChainBridgeInvoke:
 
         bridge = LangChainBridge(runnable)
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("bob"), _recorder()):
+        async for ev in bridge.invoke(AgentTurnInput.from_text("bob"), make_recorder()):
             events.append(ev)
 
         streamed = "".join(e.text for e in events if e.kind == "text_delta")
@@ -837,7 +838,7 @@ class TestLangChainBridgeInvoke:
 
         bridge = LangChainBridge(runnable)
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("bob"), _recorder()):
+        async for ev in bridge.invoke(AgentTurnInput.from_text("bob"), make_recorder()):
             events.append(ev)
 
         streamed = "".join(e.text for e in events if e.kind == "text_delta")
@@ -900,7 +901,7 @@ class TestLangChainBridgeInvoke:
         )
         bridge = LangChainBridge(runnable)
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             events.append(ev)
         text = "".join(e.text for e in events if e.kind == "text_delta")
         assert text == "hi!"
@@ -1001,7 +1002,7 @@ class TestLangChainBridgeInvoke:
         )
         bridge = LangChainBridge(runnable)
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             events.append(ev)
         text = "".join(e.text for e in events if e.kind == "text_delta")
         # Only the chat_model stream contributes; downstream parser /
@@ -1066,7 +1067,7 @@ class TestLangChainBridgeInvoke:
         )
         bridge = LangChainBridge(runnable)
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             events.append(ev)
 
         # Live stream is the raw model tokens (downstream transform
@@ -1138,7 +1139,7 @@ class TestLangChainBridgeInvoke:
         )
         bridge = LangChainBridge(runnable)
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             events.append(ev)
         text = "".join(e.text for e in events if e.kind == "text_delta")
         done = [e for e in events if e.kind == "done"]
@@ -1166,7 +1167,7 @@ class TestLangChainBridgeInvoke:
                 {"role": "user", "content": "this should be dropped"},
             ],
         )
-        async for _ in bridge.invoke(turn, _recorder()):
+        async for _ in bridge.invoke(turn, make_recorder()):
             pass
         payload = runnable.invoked_with[0]
         assert isinstance(payload, dict)
@@ -1189,7 +1190,7 @@ class TestLangChainBridgeInvoke:
             ]
         )
         bridge = LangChainBridge(runnable)
-        rec = _recorder()
+        rec = make_recorder()
         async for _ in bridge.invoke(AgentTurnInput.from_text("hello"), rec):
             pass
         assert len(bridge._message_history) == 2  # 1 human + 1 ai
@@ -1237,7 +1238,7 @@ class TestLangChainBridgeStructuredOutput:
         )
         bridge = LangChainBridge(runnable)
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             events.append(ev)
         done = [e for e in events if e.kind == "done"]
         assert done and done[0].structured_output == {"answer": 42}
@@ -1287,7 +1288,7 @@ class TestLangChainBridgeStructuredOutput:
         )
         bridge = LangChainBridge(runnable)
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             events.append(ev)
         # Nothing streamed (chain stream suppressed as a model-descendant,
         # no model text token), so there is no double-speak and the answer
@@ -1332,7 +1333,7 @@ class TestLangChainBridgeStructuredOutput:
         # Default include_types must not be passed to astream_events as a
         # narrow tuple — otherwise LangChain drops on_custom_event.
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             events.append(ev)
         text_events = [e for e in events if e.kind == "text_delta"]
         assert text_events and text_events[0].text == "thinking..."
@@ -1381,7 +1382,7 @@ class TestLangChainBridgeStructuredOutput:
         )
         bridge = LangChainBridge(runnable)
         events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             events.append(ev)
         started = [e for e in events if e.kind == "tool_started"]
         results = [e for e in events if e.kind == "tool_result"]
@@ -1410,7 +1411,7 @@ class TestLangChainBridgeMessagesInput:
             ]
         )
         bridge = LangChainBridge(runnable, messages_input=True)
-        async for _ in bridge.invoke(AgentTurnInput.from_text("hello"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("hello"), make_recorder()):
             pass
         payload = runnable.invoked_with[0]
         assert isinstance(payload, list)  # not a dict — would crash a chat model
@@ -1431,7 +1432,7 @@ class TestLangChainBridgeMessagesInput:
             ]
         )
         bridge = LangChainBridge(runnable, messages_input=True)
-        rec = _recorder()
+        rec = make_recorder()
         async for _ in bridge.invoke(AgentTurnInput.from_text("first"), rec):
             pass
         async for _ in bridge.invoke(AgentTurnInput.from_text("second"), rec):

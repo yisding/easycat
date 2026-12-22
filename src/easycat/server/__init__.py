@@ -53,6 +53,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from easycat.server._capacity import CapacityGate
 from easycat.server.auth import (
     AuthPolicy,
     AuthResult,
@@ -64,7 +65,6 @@ from easycat.server.auth import (
 )
 from easycat.server.config import VoiceServerConfig
 from easycat.server.health import VoiceServerHealth
-from easycat.server.transports import CapacityGate
 from easycat.server.voice_server import VoiceServer
 
 if TYPE_CHECKING:

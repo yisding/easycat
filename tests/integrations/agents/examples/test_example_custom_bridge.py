@@ -15,7 +15,6 @@ from collections.abc import AsyncIterator
 import pytest
 
 from easycat.cancel import CancelToken
-from easycat.integrations.agents._recorder import JournalAgentRecorder
 from easycat.integrations.agents.base import (
     AgentBridgeEvent,
     AgentRecorder,
@@ -24,11 +23,11 @@ from easycat.integrations.agents.base import (
     CommitRule,
     ExecutionCursor,
     FrameworkStateSnapshot,
-    RecorderContext,
     UnitKind,
 )
 from easycat.runtime import InMemoryRingBuffer
 from easycat.runtime.records import ErrorInfo
+from tests.integrations.agents._recorder_support import make_recorder
 
 # ── Custom bridge (matches plan appendix Example 5) ─────────────
 
@@ -116,14 +115,6 @@ class DirectChatBridge:
 # ── Tests ────────────────────────────────────────────────────────
 
 
-def _recorder(journal: InMemoryRingBuffer | None = None) -> JournalAgentRecorder:
-    return JournalAgentRecorder(
-        journal=journal or InMemoryRingBuffer(capacity=1000),
-        artifact_store=None,
-        context=RecorderContext(run_id="r1", session_id="s1", turn_id="t1"),
-    )
-
-
 class TestCustomBridgeExample:
     """Plan appendix Example 5 — custom ExternalAgentBridge."""
 
@@ -131,7 +122,7 @@ class TestCustomBridgeExample:
     async def test_invoke_streams_text_and_done(self):
         bridge = DirectChatBridge(model="test-model", system="You are helpful.")
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         events = []
         async for ev in bridge.invoke(AgentTurnInput.from_text("hello"), rec):
@@ -147,7 +138,7 @@ class TestCustomBridgeExample:
     async def test_journal_has_agent_cursor_pair(self):
         bridge = DirectChatBridge(model="test-model", system="You are helpful.")
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
             pass

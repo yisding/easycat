@@ -16,8 +16,8 @@ from contextlib import contextmanager
 import pytest
 
 from easycat.runtime import SqliteJournal, sweep_crashed_journals
+from easycat.runtime import _crash_sweep_schedule as sweep_schedule
 from easycat.runtime import crash_sweep as crash_sweep_module
-from easycat.runtime import journal_sql as journal_sql_module
 from easycat.runtime.artifacts import FilesystemArtifactStore
 from easycat.runtime.crash_sweep import (
     _boot_id,
@@ -36,9 +36,9 @@ from easycat.runtime.records import JournalRecordKind
 
 @pytest.fixture(autouse=True)
 def _reset_sweep_coordination():
-    journal_sql_module._clear_crash_sweep_states()
+    sweep_schedule._clear_crash_sweep_states()
     yield
-    journal_sql_module._clear_crash_sweep_states()
+    sweep_schedule._clear_crash_sweep_states()
 
 
 def _dead_pid() -> int:
@@ -140,7 +140,7 @@ def test_sqlite_construction_skips_repeat_sweep_within_interval(
 ) -> None:
     calls: list[tuple[object, object]] = []
     monkeypatch.setattr(
-        journal_sql_module,
+        sweep_schedule,
         "sweep_crashed_journals",
         lambda root, *, skip: calls.append((root, skip)),
     )
@@ -186,7 +186,7 @@ def test_crash_dump_snapshots_artifacts_away_from_reused_session(tmp_path) -> No
 
 def test_different_session_sweep_retires_crashed_live_artifacts(tmp_path) -> None:
     committed_ref, orphan_ref = _crash_with_managed_artifacts("unique-old", tmp_path)
-    journal_sql_module._clear_crash_sweep_states()
+    sweep_schedule._clear_crash_sweep_states()
 
     fresh = SqliteJournal("unique-new", data_dir=tmp_path)
     fresh.close()
@@ -462,7 +462,7 @@ def test_sqlite_construction_rescans_root_after_interval_and_finds_later_crash(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     now = [100.0]
-    monkeypatch.setattr(journal_sql_module.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(sweep_schedule.time, "monotonic", lambda: now[0])
 
     first = SqliteJournal("first", data_dir=tmp_path)
     first.close()
@@ -474,7 +474,7 @@ def test_sqlite_construction_rescans_root_after_interval_and_finds_later_crash(
     before_due.close()
     assert (tmp_path / "journals" / "later-peer.sqlite").exists()
 
-    now[0] += journal_sql_module._CRASH_SWEEP_INTERVAL_SECONDS
+    now[0] += sweep_schedule._CRASH_SWEEP_INTERVAL_SECONDS
     after_due = SqliteJournal("after-due", data_dir=tmp_path)
     try:
         assert (tmp_path / "crash-dumps" / "later-peer.sqlite").exists()
@@ -487,19 +487,19 @@ def test_crash_sweep_cache_is_bounded(
     tmp_path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(journal_sql_module, "_CRASH_SWEEP_MAX_ROOTS", 2)
-    monkeypatch.setattr(journal_sql_module, "sweep_crashed_journals", lambda root, *, skip: 0)
+    monkeypatch.setattr(sweep_schedule, "_CRASH_SWEEP_MAX_ROOTS", 2)
+    monkeypatch.setattr(sweep_schedule, "sweep_crashed_journals", lambda root, *, skip: 0)
 
     roots = [tmp_path / f"root-{index}" for index in range(3)]
     for root in roots:
-        journal_sql_module._sweep_crashed_journals_if_due(
+        sweep_schedule._sweep_crashed_journals_if_due(
             root,
             skip=root / "journals" / "own.sqlite",
         )
 
-    assert list(journal_sql_module._CRASH_SWEEP_STATES) == [
-        journal_sql_module._crash_sweep_key(roots[1]),
-        journal_sql_module._crash_sweep_key(roots[2]),
+    assert list(sweep_schedule._CRASH_SWEEP_STATES) == [
+        sweep_schedule._crash_sweep_key(roots[1]),
+        sweep_schedule._crash_sweep_key(roots[2]),
     ]
 
 
@@ -507,7 +507,7 @@ def test_sweep_runs_eventually_without_a_third_opener(
     tmp_path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(journal_sql_module, "_CRASH_SWEEP_INTERVAL_SECONDS", 0.02)
+    monkeypatch.setattr(sweep_schedule, "_CRASH_SWEEP_INTERVAL_SECONDS", 0.02)
     first = SqliteJournal("first", data_dir=tmp_path)
     first.close()
 
@@ -537,16 +537,16 @@ def test_failed_sweep_retries_without_caching_failure(
         completed.set()
         return 0
 
-    monkeypatch.setattr(journal_sql_module, "_CRASH_SWEEP_RETRY_SECONDS", 0.01)
-    monkeypatch.setattr(journal_sql_module, "sweep_crashed_journals", sweep)
+    monkeypatch.setattr(sweep_schedule, "_CRASH_SWEEP_RETRY_SECONDS", 0.01)
+    monkeypatch.setattr(sweep_schedule, "sweep_crashed_journals", sweep)
 
-    journal_sql_module._sweep_crashed_journals_if_due(
+    sweep_schedule._sweep_crashed_journals_if_due(
         tmp_path,
         skip=tmp_path / "journals" / "own.sqlite",
     )
 
     assert completed.wait(2.0)
-    state = journal_sql_module._CRASH_SWEEP_STATES[journal_sql_module._crash_sweep_key(tmp_path)]
+    state = sweep_schedule._CRASH_SWEEP_STATES[sweep_schedule._crash_sweep_key(tmp_path)]
     assert calls == 2
     assert state.last_success is not None
 
@@ -561,15 +561,15 @@ def test_successful_sweep_timestamps_completion_not_start(
         now[0] = 25.0
         return 0
 
-    monkeypatch.setattr(journal_sql_module.time, "monotonic", lambda: now[0])
-    monkeypatch.setattr(journal_sql_module, "sweep_crashed_journals", sweep)
+    monkeypatch.setattr(sweep_schedule.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(sweep_schedule, "sweep_crashed_journals", sweep)
 
-    journal_sql_module._sweep_crashed_journals_if_due(
+    sweep_schedule._sweep_crashed_journals_if_due(
         tmp_path,
         skip=tmp_path / "journals" / "own.sqlite",
     )
 
-    state = journal_sql_module._CRASH_SWEEP_STATES[journal_sql_module._crash_sweep_key(tmp_path)]
+    state = sweep_schedule._CRASH_SWEEP_STATES[sweep_schedule._crash_sweep_key(tmp_path)]
     assert state.last_success == 25.0
 
 
@@ -591,16 +591,16 @@ def test_sweeps_for_distinct_roots_do_not_block_each_other(
             fast_completed.set()
         return 0
 
-    monkeypatch.setattr(journal_sql_module, "sweep_crashed_journals", sweep)
+    monkeypatch.setattr(sweep_schedule, "sweep_crashed_journals", sweep)
     thread = threading.Thread(
-        target=journal_sql_module._sweep_crashed_journals_if_due,
+        target=sweep_schedule._sweep_crashed_journals_if_due,
         args=(slow_root,),
         kwargs={"skip": slow_root / "journals" / "own.sqlite"},
     )
     thread.start()
     assert slow_entered.wait(2.0)
     try:
-        journal_sql_module._sweep_crashed_journals_if_due(
+        sweep_schedule._sweep_crashed_journals_if_due(
             fast_root,
             skip=fast_root / "journals" / "own.sqlite",
         )
@@ -616,20 +616,20 @@ def test_sweeps_for_distinct_roots_do_not_block_each_other(
 @pytest.mark.skipif(not hasattr(os, "fork"), reason="requires os.fork")
 def test_sweep_coordination_lock_is_reset_after_fork(tmp_path) -> None:
     read_fd, write_fd = os.pipe()
-    state = journal_sql_module._crash_sweep_state(tmp_path.absolute())
+    state = sweep_schedule._crash_sweep_state(tmp_path.absolute())
     state.lock.acquire()
-    journal_sql_module._CRASH_SWEEP_STATE_LOCK.acquire()
+    sweep_schedule._CRASH_SWEEP_STATE_LOCK.acquire()
     pid = os.fork()
     if pid == 0:
         os.close(read_fd)
         try:
-            journal_sql_module._crash_sweep_state(tmp_path.absolute())
+            sweep_schedule._crash_sweep_state(tmp_path.absolute())
             os.write(write_fd, b"ok")
         finally:
             os._exit(0)
 
     os.close(write_fd)
-    journal_sql_module._CRASH_SWEEP_STATE_LOCK.release()
+    sweep_schedule._CRASH_SWEEP_STATE_LOCK.release()
     state.lock.release()
     try:
         ready, _, _ = select.select([read_fd], [], [], 2.0)
@@ -765,7 +765,7 @@ def test_recycled_pid_does_not_block_reopening_the_session_id(tmp_path, _no_proc
     journal._conn.commit()
     journal._conn.close()
     journal._closed = True
-    journal_sql_module._clear_crash_sweep_states()
+    sweep_schedule._clear_crash_sweep_states()
 
     reopened = SqliteJournal("reopen-me", data_dir=tmp_path)
     reopened.close()
@@ -1089,7 +1089,7 @@ def test_sweep_runs_on_next_sqlite_open(tmp_path) -> None:
     _crash_one("ghost", tmp_path)
     assert (tmp_path / "journals" / "ghost.sqlite").exists()
     # Simulate the fresh process that follows the stamped dead owner.
-    journal_sql_module._clear_crash_sweep_states()
+    sweep_schedule._clear_crash_sweep_states()
 
     j2 = SqliteJournal("fresh", data_dir=tmp_path)
     try:

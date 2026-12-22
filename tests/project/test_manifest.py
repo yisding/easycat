@@ -188,7 +188,8 @@ def test_to_easyconfig_browser_profile_uses_preset(monkeypatch: pytest.MonkeyPat
 async def test_to_easyconfig_twilio_profile_enforces_manifest_token(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat.transports.twilio_media import TwilioTransportConfig, _twilio_stream_token_valid
+    from easycat.transports._twilio_messages import _twilio_stream_token_claims
+    from easycat.transports.twilio_media import TwilioTransportConfig
 
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-real")
     monkeypatch.setenv("TWILIO_STREAM_TOKEN_SECRET", "expected-stream-token")
@@ -207,15 +208,11 @@ async def test_to_easyconfig_twilio_profile_enforces_manifest_token(
 
     assert isinstance(config.transport, TwilioTransportConfig)
     assert config.transport.stream_token_validator is not None
-    assert not await _twilio_stream_token_valid({"customParameters": {}}, config.transport)
-    assert not await _twilio_stream_token_valid(
-        {"customParameters": {"EasyCatStreamToken": "wrong-stream-token"}},
-        config.transport,
-    )
-    assert await _twilio_stream_token_valid(
-        {"customParameters": {"EasyCatStreamToken": "expected-stream-token"}},
-        config.transport,
-    )
+    assert await _twilio_stream_token_claims({"customParameters": {}}, config.transport) is None
+    wrong = {"customParameters": {"EasyCatStreamToken": "wrong-stream-token"}}
+    assert await _twilio_stream_token_claims(wrong, config.transport) is None
+    expected = {"customParameters": {"EasyCatStreamToken": "expected-stream-token"}}
+    assert await _twilio_stream_token_claims(expected, config.transport) is not None
 
 
 def test_to_easyconfig_twilio_profile_token_unset_env_raises_e604(

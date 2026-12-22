@@ -6,6 +6,7 @@ from easycat._turn_context import TurnContext
 from easycat.cancel import CancelToken
 from easycat.runtime.context import RunContext
 from easycat.stages.agent import AgentStage
+from tests.integrations.agents._recorder_support import make_recorder
 
 from ._langchain_bridge_support import (
     AgentRunner,
@@ -21,7 +22,6 @@ from ._langchain_bridge_support import (
     _InMemoryStore,
     _MockAIMessageChunk,
     _MockRunnable,
-    _recorder,
     _role_of_msg,
     asyncio,
     pytest,
@@ -47,7 +47,7 @@ class TestLangChainBridgeInterruption:
             {"role": "assistant", "content": "long answer"},
         ]
         journal = InMemoryRingBuffer(capacity=100)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
         bridge.apply_interruption("long", CancellationMode.IMMEDIATE_STOP, recorder=rec)
         names = [r.name for r in journal.read()]
         assert "state_committed" in names
@@ -102,7 +102,7 @@ class TestLangChainBridgePartialTurnOnCancel:
         runner = AgentRunner(bridge, AgentRunnerConfig(timeout=1.0))
 
         with pytest.raises(AgentTimeoutError):
-            async for _ in runner.invoke(AgentTurnInput.from_text("q2"), _recorder()):
+            async for _ in runner.invoke(AgentTurnInput.from_text("q2"), make_recorder()):
                 pass
 
         # The partial turn was recorded (not lost on cancel).
@@ -143,7 +143,7 @@ class TestLangChainBridgePartialTurnOnCancel:
         runner = AgentRunner(bridge, AgentRunnerConfig(timeout=1.0))
 
         with pytest.raises(AgentTimeoutError):
-            async for _ in runner.invoke(AgentTurnInput.from_text("q2"), _recorder()):
+            async for _ in runner.invoke(AgentTurnInput.from_text("q2"), make_recorder()):
                 pass
 
         # Only the user message was recorded for the cancelled turn.
@@ -285,14 +285,14 @@ class TestLangChainBridgeCancelTokenStoreMirror:
 
         runnable = _TwoChunkHistoryRunnable()
         # A prior, completed turn already persisted in the real store.
-        store = runnable.get_session_history("s1")  # _recorder() → session_id="s1"
+        store = runnable.get_session_history("s1")  # make_recorder() → session_id="s1"
         store.add_message({"role": "user", "content": "q1"})
         store.add_message({"role": "assistant", "content": "a1"})
 
         bridge = LangChainBridge(runnable)
         token = self._CancelAfter(1)  # trips on the 2nd loop check
         async for _ in bridge.invoke(
-            AgentTurnInput.from_text("q2"), _recorder(), cancel_token=token
+            AgentTurnInput.from_text("q2"), make_recorder(), cancel_token=token
         ):
             pass
 

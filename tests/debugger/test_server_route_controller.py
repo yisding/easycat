@@ -8,7 +8,9 @@ import pytest
 
 pytest.importorskip("aiohttp")
 
-from easycat.debugger.server import _DebuggerRoutes, _empty_dev_source, _make_app
+from easycat.debugger._dev_routes import _empty_dev_source
+from easycat.debugger._live_feed import LiveFeed
+from easycat.debugger.server import _make_app
 
 
 def test_make_app_registers_controller_routes_and_shutdown_hook() -> None:
@@ -59,13 +61,7 @@ async def test_route_controller_closes_tracked_websockets_on_shutdown() -> None:
         async def close(self, *, code: int, message: bytes) -> None:
             closed.append((code, message))
 
-    routes = _DebuggerRoutes(
-        _empty_dev_source(),
-        web=web,
-        ws_msg_type=WSMsgType,
-        allow_remote=False,
-        registry=None,
-    )
+    routes = LiveFeed(_empty_dev_source(), web=web, ws_msg_type=WSMsgType)
     sockets: set[Any] = {_Socket(), _Socket()}
     routes.websockets.update(sockets)
 
@@ -85,17 +81,11 @@ async def test_route_controller_reports_and_retains_websocket_close_failures(
         async def close(self, *, code: int, message: bytes) -> None:
             raise RuntimeError("close failed")
 
-    routes = _DebuggerRoutes(
-        _empty_dev_source(),
-        web=web,
-        ws_msg_type=WSMsgType,
-        allow_remote=False,
-        registry=None,
-    )
+    routes = LiveFeed(_empty_dev_source(), web=web, ws_msg_type=WSMsgType)
     socket = _FailingSocket()
     routes.websockets.add(socket)
 
-    with caplog.at_level("ERROR", logger="easycat.debugger.server"):
+    with caplog.at_level("ERROR", logger="easycat.debugger._live_feed"):
         await routes.shutdown(None)
 
     assert routes.websockets == {socket}

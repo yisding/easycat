@@ -38,6 +38,7 @@ from .harness import (
     RecordingTTS,
     ScriptedSTT,
     ScriptedVAD,
+    UpperAgent,
     make_chunk,
     make_test_config,
     patch_provider_factories,
@@ -49,13 +50,6 @@ FAST_TURN = TurnManagerConfig(end_of_turn_silence_ms=1)
 
 
 # ── Test agents ──────────────────────────────────────────────────────
-
-
-class UpperAgent:
-    """Simple agent that uppercases input."""
-
-    async def run(self, text: str) -> str:
-        return text.upper()
 
 
 class EchoAgent:

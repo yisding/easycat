@@ -31,6 +31,7 @@ from typing import Any
 
 from easycat.debug._pcm import decode_pcm_mono
 from easycat.debug._turn_timeline import record_wall_ns, safe_turn_id
+from easycat.runtime._record_fields import record_name
 
 # Per-blob byte cap for analysis.  We scan at most the first and last
 # ``_BYTE_CAP`` bytes of any artifact so a multi-megabyte concatenated blob
@@ -191,11 +192,6 @@ def _record_data(record: Mapping[str, Any]) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
-def _record_name(record: Mapping[str, Any]) -> str:
-    name = record.get("name")
-    return name if isinstance(name, str) else ""
-
-
 def _resolve_samples(
     record: Mapping[str, Any],
     ref_key: str,
@@ -244,7 +240,7 @@ def collect_clipping(
     """
     hits: list[tuple[str, str | None, int | None]] = []
     for record in records:
-        name = _record_name(record)
+        name = record_name(record)
         if name == "tts_frame":
             side, ref_key = "bot", "output_ref"
         elif name == "stage_start" and _record_data(record).get("stage") == "stt":
@@ -282,7 +278,7 @@ def collect_caller_silence(
     per_turn_peak: dict[str, float] = {}
     seen_turns: set[str] = set()
     for record in records:
-        if _record_name(record) != "stage_start":
+        if record_name(record) != "stage_start":
             continue
         if _record_data(record).get("stage") != "stt":
             continue
@@ -330,7 +326,7 @@ def detect_dead_air(
     """
     by_turn: dict[str, list[int]] = {}
     for record in records:
-        name = _record_name(record)
+        name = record_name(record)
         if name not in _ACTIVE_AUDIO_NAMES:
             continue
         if name == "stage_start" and _record_data(record).get("stage") != "stt":

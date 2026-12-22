@@ -76,7 +76,7 @@ def _select_mode(*, voice_demo: bool, live: bool = False) -> ConsoleMode:
             "--live requires OPENAI_API_KEY; set it or omit --live for the keyless console."
         )
 
-    from easycat.cli.diagnose.doctor import check_microphone
+    from easycat.cli.diagnose._host_checks import check_microphone
 
     if check_microphone().status == "ok":
         return "live-voice"

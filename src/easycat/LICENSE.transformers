@@ -1,6 +1,6 @@
-Applies to: vendored Whisper feature-extraction helpers in easycat/smart_turn.py
+Applies to: vendored Whisper feature-extraction helpers in easycat/smart_turn/_features.py
 
-The following private functions and classes in easycat/smart_turn.py are
+The following private functions and classes in easycat/smart_turn/_features.py are
 NumPy-only re-implementations derived from HuggingFace Transformers
 (https://github.com/huggingface/transformers):
 

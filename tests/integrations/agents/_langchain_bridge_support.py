@@ -53,7 +53,6 @@ __all__ = [
     "_MockRunnable",
     "_SingleCustomKeyHistoryRunnable",
     "_content_of_history_item",
-    "_recorder",
     "_role_of_msg",
     "asyncio",
     "pytest",
@@ -91,14 +90,6 @@ class _MockRunnable:
             yield event
 
     async def ainvoke(self, *args: Any, **kwargs: Any) -> Any: ...
-
-
-def _recorder(journal: InMemoryRingBuffer | None = None) -> JournalAgentRecorder:
-    return JournalAgentRecorder(
-        journal=journal or InMemoryRingBuffer(capacity=1000),
-        artifact_store=None,
-        context=RecorderContext(run_id="r1", session_id="s1", turn_id="t1"),
-    )
 
 
 def _content_of_history_item(item: Any) -> Any:

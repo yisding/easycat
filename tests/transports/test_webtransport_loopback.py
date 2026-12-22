@@ -11,8 +11,8 @@ from typing import Any
 
 import pytest
 
+from easycat.transports._webtransport_session import _TAG_AUDIO
 from easycat.transports.webtransport import (
-    _TAG_AUDIO,
     WebTransportConnectionTransport,
     WebTransportServer,
     WebTransportTransport,

@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from fractions import Fraction
 from typing import Literal, TypeAlias
 
-from easycat._numeric import is_finite_real
+from easycat._numeric import is_finite_real, require_probability
 from easycat.events import Event, VADStartSpeaking, VADStopSpeaking
 
 VADBackend: TypeAlias = Literal["auto", "silero", "funasr", "ten", "krisp"]
@@ -22,23 +22,11 @@ def _validate_vad_backend(backend: str) -> VADBackend:
     return backend
 
 
-def _validate_vad_sensitivity(sensitivity: float) -> None:
-    if not is_finite_real(sensitivity):
-        raise ValueError("sensitivity must be a number between 0 and 1")
-    if not 0 <= sensitivity <= 1:
-        raise ValueError("sensitivity must be between 0 and 1")
-
-
 def _validate_non_negative_ms(name: str, value: int) -> None:
     if not is_finite_real(value):
         raise ValueError(f"{name} must be a non-negative number")
     if value < 0:
         raise ValueError(f"{name} must be non-negative")
-
-
-def _validate_positive_int(name: str, value: int) -> None:
-    if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
-        raise ValueError(f"{name} must be a positive integer")
 
 
 def _elapsed_meets(start: Fraction, now: Fraction, min_ms: float) -> bool:
@@ -92,7 +80,7 @@ class _VADBase:
         """Configure VAD thresholds."""
         _validate_non_negative_ms("min_speech_duration_ms", min_speech_duration_ms)
         _validate_non_negative_ms("min_silence_duration_ms", min_silence_duration_ms)
-        _validate_vad_sensitivity(sensitivity)
+        require_probability("sensitivity", sensitivity)
 
         self._min_speech_duration_ms = min_speech_duration_ms
         self._min_silence_duration_ms = min_silence_duration_ms

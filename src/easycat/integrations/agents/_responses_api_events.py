@@ -7,11 +7,11 @@ consumes.
 
 from __future__ import annotations
 
-import json
 import logging
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from easycat._json import decode_json_object
 from easycat.integrations.agents.base import AgentBridgeEvent, AgentRecorder
 
 logger = logging.getLogger(__name__)
@@ -68,12 +68,9 @@ def parse_sse_line(line: str) -> tuple[str, dict[str, Any]] | None:
     if not payload:
         return None
 
-    try:
-        data = json.loads(payload)
-    except (RecursionError, ValueError):
-        logger.debug("SSE line is not valid JSON: %s", payload[:120])
-        return None
-    if not isinstance(data, dict):
+    data = decode_json_object(payload)
+    if data is None:
+        logger.debug("SSE line is not a JSON object: %s", payload[:120])
         return None
 
     event_type = data.get("type")

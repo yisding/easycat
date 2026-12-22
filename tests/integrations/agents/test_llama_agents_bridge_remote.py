@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.integrations.agents._recorder_support import make_recorder
+
 from ._llama_agents_bridge_support import (
     AgentTurnInput,
     Any,
@@ -14,7 +16,6 @@ from ._llama_agents_bridge_support import (
     _HandlerData,
     _InputRequiredEvent,
     _RawStream,
-    _recorder,
     _RemoteClient,
     _RemoteEnvelope,
     _RemoteHitlClient,
@@ -33,7 +34,7 @@ class TestRemoteLlamaAgentsBridge:
         bridge = LlamaAgentsBridge(client=client, workflow_name="greet")
 
         events = []
-        async for event in bridge.invoke(AgentTurnInput.from_text("Ada"), _recorder()):
+        async for event in bridge.invoke(AgentTurnInput.from_text("Ada"), make_recorder()):
             events.append(event)
 
         assert [event.text for event in events if event.kind == "text_delta"] == [
@@ -50,7 +51,7 @@ class TestRemoteLlamaAgentsBridge:
         bridge = LlamaAgentsBridge(client=client, workflow_name="greet")
 
         first_turn = []
-        async for event in bridge.invoke(AgentTurnInput.from_text("start"), _recorder()):
+        async for event in bridge.invoke(AgentTurnInput.from_text("start"), make_recorder()):
             first_turn.append(event)
 
         assert [event.text for event in first_turn if event.kind == "text_delta"] == [
@@ -58,7 +59,7 @@ class TestRemoteLlamaAgentsBridge:
         ]
 
         second_turn = []
-        async for event in bridge.invoke(AgentTurnInput.from_text("Ada"), _recorder()):
+        async for event in bridge.invoke(AgentTurnInput.from_text("Ada"), make_recorder()):
             second_turn.append(event)
 
         assert client.sent_events[-1][0] == "h1"
@@ -82,13 +83,13 @@ class TestRemoteLlamaAgentsBridge:
         bridge.append_interruption_note("retry-note")
 
         with pytest.raises(RuntimeError, match="remote workflow start failed"):
-            async for _ in bridge.invoke(AgentTurnInput.from_text("next"), _recorder()):
+            async for _ in bridge.invoke(AgentTurnInput.from_text("next"), make_recorder()):
                 pass
 
         assert client.run_calls[0]["start_event"].easycat_interruption_note == "retry-note"
         assert bridge._pending_interruption_note == "retry-note"
 
-        async for _ in bridge.invoke(AgentTurnInput.from_text("next"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("next"), make_recorder()):
             pass
 
         assert client.run_calls[1]["start_event"].easycat_interruption_note == "retry-note"
@@ -116,15 +117,15 @@ class TestRemoteLlamaAgentsBridge:
         client = _FlakySendClient()
         bridge = LlamaAgentsBridge(client=client, workflow_name="greet")
 
-        async for _ in bridge.invoke(AgentTurnInput.from_text("start"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("start"), make_recorder()):
             pass
 
         with pytest.raises(RuntimeError, match="transient network error"):
-            async for _ in bridge.invoke(AgentTurnInput.from_text("Ada"), _recorder()):
+            async for _ in bridge.invoke(AgentTurnInput.from_text("Ada"), make_recorder()):
                 pass
 
         retry_turn = []
-        async for event in bridge.invoke(AgentTurnInput.from_text("Ada"), _recorder()):
+        async for event in bridge.invoke(AgentTurnInput.from_text("Ada"), make_recorder()):
             retry_turn.append(event)
 
         # Only the initial start spun up a run -- the retry resent the
@@ -150,7 +151,9 @@ class TestRemoteLlamaAgentsBridge:
         collected: list[Any] = []
 
         async def _consume() -> None:
-            async for event in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder(), token):
+            async for event in bridge.invoke(
+                AgentTurnInput.from_text("hi"), make_recorder(), token
+            ):
                 collected.append(event)
 
         async def _cancel_when_blocked() -> None:
@@ -178,7 +181,7 @@ class TestRemoteLlamaAgentsBridge:
         bridge = LlamaAgentsBridge(client=client, workflow_name="greet")
 
         async def _consume() -> None:
-            async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+            async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
                 pass
 
         task = asyncio.ensure_future(_consume())
@@ -229,7 +232,7 @@ class TestRemoteLlamaAgentsBridge:
         bridge = LlamaAgentsBridge(client=client, workflow_name="greet")
 
         with pytest.raises(RuntimeError, match="remote stream connection lost"):
-            async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+            async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
                 pass
 
         # Server-side workflow stopped and the SSE reader closed.
@@ -244,7 +247,7 @@ class TestRemoteLlamaAgentsBridge:
 
         # The next turn starts a fresh run rather than resuming the dead
         # (abandoned/contaminated) handler.
-        async for _ in bridge.invoke(AgentTurnInput.from_text("again"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("again"), make_recorder()):
             pass
         assert client.run_calls[1]["handler_id"] is None
 
@@ -273,7 +276,7 @@ class TestRemoteLlamaAgentsBridge:
         token = CancelToken()
 
         async def _consume() -> None:
-            async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder(), token):
+            async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder(), token):
                 pass
 
         async def _cancel_when_blocked() -> None:
@@ -283,7 +286,7 @@ class TestRemoteLlamaAgentsBridge:
         await asyncio.wait_for(asyncio.gather(_consume(), _cancel_when_blocked()), timeout=2.0)
         assert client.cancelled == ["h1"]
 
-        async for _ in bridge.invoke(AgentTurnInput.from_text("again"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("again"), make_recorder()):
             pass
 
         # The next turn continues from the preserved (terminal but still
@@ -320,7 +323,9 @@ class TestRemoteLlamaAgentsBridge:
         first_turn: list[Any] = []
 
         async def _consume() -> None:
-            async for event in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder(), token):
+            async for event in bridge.invoke(
+                AgentTurnInput.from_text("hi"), make_recorder(), token
+            ):
                 first_turn.append(event)
 
         async def _cancel_when_blocked() -> None:
@@ -335,7 +340,7 @@ class TestRemoteLlamaAgentsBridge:
         assert client.cancelled == ["h1"]
 
         second_turn: list[Any] = []
-        async for event in bridge.invoke(AgentTurnInput.from_text("again"), _recorder()):
+        async for event in bridge.invoke(AgentTurnInput.from_text("again"), make_recorder()):
             second_turn.append(event)
 
         # The cursor advanced to the stream's last_sequence (1) even though the
@@ -358,7 +363,7 @@ class TestRemoteLlamaAgentsBridge:
         journal = InMemoryRingBuffer(capacity=1000)
 
         with pytest.raises(RuntimeError, match="failed"):
-            async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder(journal)):
+            async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder(journal)):
                 pass
 
         names = [record.name for record in journal.read()]
@@ -381,7 +386,7 @@ class TestRemoteLlamaAgentsBridge:
         bridge = LlamaAgentsBridge(client=client, workflow_name="greet")
 
         events = []
-        async for event in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for event in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             events.append(event)
 
         assert [event.text for event in events if event.kind == "text_delta"] == [
@@ -414,9 +419,9 @@ class TestRemoteLlamaAgentsBridge:
         client = _PreservingClient()
         bridge = LlamaAgentsBridge(client=client, workflow_name="greet")
 
-        async for _ in bridge.invoke(AgentTurnInput.from_text("one"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("one"), make_recorder()):
             pass
-        async for _ in bridge.invoke(AgentTurnInput.from_text("two"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("two"), make_recorder()):
             pass
 
         # First turn streams from the beginning; the preserved second turn
@@ -441,7 +446,7 @@ class TestRemoteLlamaAgentsBridge:
         client = _PausingClient()
         bridge = LlamaAgentsBridge(client=client, workflow_name="greet")
 
-        async for _ in bridge.invoke(AgentTurnInput.from_text("start"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("start"), make_recorder()):
             pass
 
         assert streams and streams[0].closed is True
@@ -476,7 +481,7 @@ class TestRemoteLlamaAgentsBridge:
         bridge = LlamaAgentsBridge(client=client, workflow_name="greet")
 
         events = []
-        async for event in bridge.invoke(AgentTurnInput.from_text("q"), _recorder()):
+        async for event in bridge.invoke(AgentTurnInput.from_text("q"), make_recorder()):
             events.append(event)
 
         assert [e.text for e in events if e.kind == "text_delta"] == ["the answer"]
@@ -507,7 +512,7 @@ class TestRemoteLlamaAgentsBridge:
         bridge = LlamaAgentsBridge(client=client, workflow_name="greet")
 
         events = []
-        async for event in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for event in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             events.append(event)
 
         assert [e.text for e in events if e.kind == "text_delta"] == []
@@ -548,7 +553,7 @@ class TestRemoteLlamaAgentsBridge:
         bridge = LlamaAgentsBridge(client=client, workflow_name="greet")
 
         first_turn = []
-        async for event in bridge.invoke(AgentTurnInput.from_text("start"), _recorder()):
+        async for event in bridge.invoke(AgentTurnInput.from_text("start"), make_recorder()):
             first_turn.append(event)
 
         assert [e.text for e in first_turn if e.kind == "text_delta"] == ["Remote subclass prompt"]
@@ -556,7 +561,7 @@ class TestRemoteLlamaAgentsBridge:
         assert len(client.run_calls) == 1
 
         second_turn = []
-        async for event in bridge.invoke(AgentTurnInput.from_text("Ada"), _recorder()):
+        async for event in bridge.invoke(AgentTurnInput.from_text("Ada"), make_recorder()):
             second_turn.append(event)
 
         # The pause resumed the same handler with a HumanResponseEvent
@@ -592,7 +597,7 @@ class TestRemoteLlamaAgentsBridge:
 
         done = [
             event
-            async for event in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder())
+            async for event in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder())
             if event.kind == "done"
         ]
 
@@ -633,7 +638,7 @@ class TestRemoteLlamaAgentsBridge:
 
         done = [
             event
-            async for event in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder())
+            async for event in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder())
             if event.kind == "done"
         ]
 
@@ -654,7 +659,7 @@ class TestRemoteLlamaAgentsBridge:
         client = _BlockingRemoteClient()
         bridge = LlamaAgentsBridge(client=client, workflow_name="greet")
 
-        agen = bridge.invoke(AgentTurnInput.from_text("hi"), _recorder())
+        agen = bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder())
         first = await agen.__anext__()
         assert first.kind == "text_delta" and first.text == "remote partial"
 
@@ -670,7 +675,7 @@ class TestRemoteLlamaAgentsBridge:
         client = _RemoteHitlClient()
         bridge = LlamaAgentsBridge(client=client, workflow_name="greet")
 
-        async for _ in bridge.invoke(AgentTurnInput.from_text("start"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("start"), make_recorder()):
             pass
         assert bridge.snapshot_state().fields["waiting_for_input"] is True
 
@@ -691,7 +696,7 @@ class TestRemoteLlamaAgentsBridge:
         client = _RemoteHitlClient()
         bridge = LlamaAgentsBridge(client=client, workflow_name="greet")
 
-        async for _ in bridge.invoke(AgentTurnInput.from_text("start"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("start"), make_recorder()):
             pass
         assert bridge.snapshot_state().fields["waiting_for_input"] is True
 

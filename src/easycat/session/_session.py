@@ -8,25 +8,19 @@ sentence boundaries for low-latency playback.
 
 from __future__ import annotations
 
-import array
 import asyncio
-import hashlib
 import inspect
 import logging
-import math
 import time
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable
 from contextvars import Token
 from dataclasses import replace
-from datetime import UTC, datetime
 from functools import wraps
 from pathlib import Path
-from re import sub
 from typing import Any, Literal, Self, TypeVar, cast
 from uuid import uuid4
 
 from easycat import _observability as observability
-from easycat._audio_utils import resample
 from easycat._bounded_queue import BoundedAudioQueue
 from easycat._concurrency import RuntimeSupervisor
 from easycat._dtmf_tones import (
@@ -42,7 +36,6 @@ from easycat._log_context import bind_session, bind_turn, reset_session
 from easycat._numeric import is_finite_number
 from easycat._provider_helpers import ProviderErrorEmitter
 from easycat._turn_context import TurnContext
-from easycat.audio_format import PCM16_MONO_8K, AudioChunk, AudioFormat
 from easycat.cancel import CancelToken
 from easycat.echo_cancellation import PassthroughAEC
 from easycat.events import (
@@ -92,10 +85,13 @@ from easycat.runtime.capabilities import (
     rollback_warmup_if_supported,
 )
 from easycat.runtime.journal import JournalView
-from easycat.runtime.record_contracts import BUILTIN_JOURNAL_RECORD_CONTRACTS
 from easycat.runtime.records import JournalRecordKind
 from easycat.runtime.scope import RuntimeCohortSignal, RuntimeScope, RuntimeTaskAction
-from easycat.session._audio_router import DTMF_TONE_CHUNK_ATTR
+from easycat.session._application_records import (
+    application_record_data,
+    application_record_tags,
+    validate_application_record_name,
+)
 from easycat.session._builder import (
     _OUTBOUND_QUEUE_MAX_SIZE,
     _OUTBOUND_QUEUE_NAME,
@@ -104,7 +100,12 @@ from easycat.session._builder import (
     build_session,
 )
 from easycat.session._caller_id import CallerIdState
-from easycat.session._debug_backends import SessionDebugBackends
+from easycat.session._debug_backends import SessionDebugBackends, recording_bundle_path
+from easycat.session._dtmf_output import (
+    convert_dtmf_pcm,
+    dtmf_output_format,
+    dtmf_tone_chunks,
+)
 from easycat.session._telephony_facade import TelephonyFacade
 from easycat.session._turn_lifecycle import TurnLifecycle
 from easycat.session._types import (
@@ -144,106 +145,6 @@ logger = logging.getLogger(__name__)
 _BARGE_IN_CLEANUP_TASK = "barge_in_cleanup"
 _SUPERVISOR_STREAM_COHORT = "supervisor-streams"
 _EventT = TypeVar("_EventT", bound=Event)
-# In-band DTMF frames are 20 ms long (Twilio's media frame size).
-_DTMF_FRAMES_PER_SECOND = 50
-# Bursts longer than this are resampled off the event loop.
-_DTMF_OFFLOAD_RESAMPLE_BYTES = 5 * PCM16_MONO_8K.bytes_per_second
-
-
-def _dtmf_output_format(transport: object) -> AudioFormat:
-    """Return the PCM16 format to send in-band DTMF tones in on *transport*.
-
-    Not every transport honors ``chunk.format`` (``LocalTransport`` plays
-    every frame at its own device rate), so tones are rendered in the
-    transport's preferred TTS output format, else its ``audio_format``, the
-    same contract TTS output is aligned to. Transports that expose neither get
-    8 kHz mono, the native DTMF rendering rate.
-    """
-    for attr in ("preferred_tts_output_format", "audio_format"):
-        fmt = getattr(transport, attr, None)
-        if isinstance(fmt, AudioFormat) and fmt.encoding == "pcm" and fmt.sample_width == 2:
-            return fmt
-    return PCM16_MONO_8K
-
-
-def _convert_dtmf_pcm(pcm: bytes, target: AudioFormat) -> bytes:
-    """Convert 8 kHz mono PCM16 tones to *target*'s rate and channel count."""
-    data = resample(pcm, PCM16_MONO_8K.sample_rate, target.sample_rate)
-    if target.channels == 1:
-        return data
-    mono = array.array("h")
-    mono.frombytes(data)
-    interleaved = array.array("h", bytes(len(data) * target.channels))
-    for channel in range(target.channels):
-        interleaved[channel :: target.channels] = mono
-    return interleaved.tobytes()
-
-
-def _recording_filename_session_id(session_id: str) -> str:
-    """Return a filesystem-local session id component for record_to exports."""
-    safe = sub(r"[:\\/]+", "-", session_id)
-    safe = safe.replace("..", "__").strip(". ")
-    return safe or "session"
-
-
-def _validate_application_record_name(name: str) -> None:
-    if not isinstance(name, str):
-        raise ValueError("Application journal record name must be a string")  # noqa: TRY004 domain-specific validation error
-    if name in BUILTIN_JOURNAL_RECORD_CONTRACTS:
-        raise ValueError(f"Journal record name {name!r} is reserved by EasyCat")
-    if not name.startswith("app.") or not name.removeprefix("app.").strip():
-        raise ValueError("Application journal record names must use the 'app.<name>' namespace")
-
-
-def _application_record_tags(tags: object) -> frozenset[str]:
-    if isinstance(tags, (str, bytes)) or tags is None:
-        raise ValueError("Application journal record tags must be an iterable of strings")
-    try:
-        frozen = frozenset(cast(Iterable[object], tags))
-    except TypeError as exc:
-        raise ValueError("Application journal record tags must be an iterable of strings") from exc
-    for tag in frozen:
-        if not isinstance(tag, str) or not tag:
-            raise ValueError("Application journal record tags must be non-empty strings")
-        if "," in tag:
-            raise ValueError("Application journal record tags must not contain commas")
-    return cast(frozenset[str], frozen)
-
-
-def _application_record_data(data: object) -> dict[str, Any]:
-    if not isinstance(data, dict):
-        raise ValueError("Application journal record data must be a dictionary")  # noqa: TRY004 domain-specific validation error
-    active: set[int] = set()
-
-    def _snapshot(value: Any, path: str) -> Any:
-        if value is None or isinstance(value, (str, bool, int)):
-            return value
-        if isinstance(value, float):
-            if not math.isfinite(value):
-                raise ValueError(f"Application journal record {path} must be finite")
-            return value
-        if isinstance(value, (dict, list)):
-            identity = id(value)
-            if identity in active:
-                raise ValueError(f"Application journal record {path} contains a cycle")
-            active.add(identity)
-            try:
-                if isinstance(value, dict):
-                    snapshot: dict[str, Any] = {}
-                    for key, item in value.items():
-                        if not isinstance(key, str):
-                            raise ValueError(  # noqa: TRY004 domain-specific validation error
-                                f"Application journal record {path} keys must be strings"
-                            )
-                        snapshot[key] = _snapshot(item, f"{path}.{key}")
-                    return snapshot
-                return [_snapshot(item, f"{path}[{index}]") for index, item in enumerate(value)]
-            finally:
-                active.remove(identity)
-        raise ValueError(f"Application journal record {path} must contain only JSON-native values")
-
-    return _snapshot(data, "data")
-
 
 _APPLICATION_TURN_ID_OMITTED = object()
 
@@ -1089,13 +990,7 @@ class Session:
         self._record_to_exported = True
         try:
             record_to.mkdir(parents=True, exist_ok=True)
-            stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
-            safe_session_id = _recording_filename_session_id(self.session_id)
-            session_digest = hashlib.blake2s(
-                self.session_id.encode("utf-8", errors="surrogatepass"),
-                digest_size=4,
-            ).hexdigest()
-            path = record_to / f"{safe_session_id}-{session_digest}-{stamp}.zip"
+            path = recording_bundle_path(record_to, self.session_id)
             self.export_debug_bundle(str(path))
             logger.info("Recorded debug bundle to %s", path)
         except Exception:
@@ -1152,9 +1047,9 @@ class Session:
         is created or swapped.  Remote model / API key follow the same
         pattern for :class:`RemoteResponsesAPIBridge`.
         """
-        from easycat.config import _inject_agent_runtime
+        from easycat.integrations.agents._agent_runner import inject_agent_runtime
 
-        _inject_agent_runtime(
+        inject_agent_runtime(
             agent,
             mcp_servers=self._mcp_servers,
             agent_model=self._agent_model,
@@ -1282,9 +1177,9 @@ class Session:
         """
         if self._closed or self._stopping:
             raise RuntimeError("Session is stopping or has been stopped")
-        _validate_application_record_name(name)
-        snapshot = _application_record_data(data)
-        frozen_tags = _application_record_tags(tags)
+        validate_application_record_name(name)
+        snapshot = application_record_data(data)
+        frozen_tags = application_record_tags(tags)
         inherit_turn_id = turn_id is _APPLICATION_TURN_ID_OMITTED
         if not inherit_turn_id and turn_id is not None:  # noqa: SIM102 nested branches preserve decision context
             if not isinstance(turn_id, str) or not turn_id.strip():
@@ -1385,24 +1280,14 @@ class Session:
             config=tone_config,
         )
         key_count = count_dtmf_keys(digits)
-        target = _dtmf_output_format(self.transport)
-        if target != PCM16_MONO_8K:
-            if len(pcm) > _DTMF_OFFLOAD_RESAMPLE_BYTES:
-                pcm = await asyncio.to_thread(_convert_dtmf_pcm, pcm, target)
-            else:
-                pcm = _convert_dtmf_pcm(pcm, target)
+        target = dtmf_output_format(self.transport)
+        pcm = await convert_dtmf_pcm(pcm, target)
         # Rendering long bursts runs off-loop; re-check the lifecycle after.
         self._require_dtmf_output()
         if should_continue is not None and not should_continue():
             raise DTMFPlaybackCancelled("In-band DTMF burst cancelled before any tone was sent")
-        frame_bytes = (target.sample_rate // _DTMF_FRAMES_PER_SECOND) * target.frame_size
-        chunks: list[AudioChunk] = []
-        for offset in range(0, len(pcm), frame_bytes):
-            chunk = AudioChunk(data=pcm[offset : offset + frame_bytes], format=target)
-            setattr(chunk, DTMF_TONE_CHUNK_ATTR, True)
-            chunks.append(chunk)
         return await self._audio_router.send_protected_sequence(
-            chunks,
+            dtmf_tone_chunks(pcm, target),
             key_count=key_count,
             duration_ms=duration_ms,
             fence_timeout_s=float(fence_timeout_s),

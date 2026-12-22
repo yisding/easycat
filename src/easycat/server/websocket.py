@@ -15,8 +15,8 @@ from websockets.http11 import Request, Response
 from easycat._concurrency import RuntimeSupervisor
 from easycat._net import normalize_auth_token
 from easycat._signals import create_shutdown_event
+from easycat.server._websocket_runtime import WebSocketSessionRuntime
 from easycat.server.auth import BearerTokenAuth, authorized_bind, from_websocket
-from easycat.server.transports import WebSocketSessionRuntime
 from easycat.session import Session
 from easycat.session_manager import SessionManager
 from easycat.transports._limits import MAX_WEBSOCKET_MESSAGE_BYTES

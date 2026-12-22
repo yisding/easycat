@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import ast
-from collections import Counter
-from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path
 
 from tests.ratchets._ast_digest import ast_digest
+from tests.ratchets._structural_sites import Candidate, Finding, scan_sites
 
 TARGETS = frozenset(
     {
@@ -19,128 +17,14 @@ TARGETS = frozenset(
 )
 
 
-@dataclass(frozen=True, order=True, slots=True)
-class TurnPredicateSite:
-    category: str
-    path: str
-    qualname: str
-    construct: str
-    ast_hash: str
-    occurrence: int
-
-    def as_record(self) -> str:
-        return "\t".join(
-            (
-                self.category,
-                self.path,
-                self.qualname,
-                self.construct,
-                self.ast_hash,
-                str(self.occurrence),
-            )
-        )
-
-    @classmethod
-    def from_record(cls, record: str) -> TurnPredicateSite:
-        category, path, qualname, construct, ast_hash, occurrence = record.split("\t")
-        return cls(category, path, qualname, construct, ast_hash, int(occurrence))
-
-
-@dataclass(frozen=True, slots=True)
-class TurnPredicateFinding:
-    site: TurnPredicateSite
-    line: int
-
-
-@dataclass(frozen=True, slots=True)
-class _Candidate:
-    category: str
-    path: str
-    qualname: str
-    construct: str
-    ast_hash: str
-    line: int
-
-    @property
-    def identity(self) -> tuple[str, str, str, str, str]:
-        return (self.category, self.path, self.qualname, self.construct, self.ast_hash)
-
-
-def scan_turn_predicates(source_root: Path) -> list[TurnPredicateFinding]:
-    candidates: list[_Candidate] = []
-    for relative_path in sorted(TARGETS):
-        path = source_root / relative_path
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        visitor = _TurnPredicateVisitor(relative_path)
-        visitor.visit(tree)
-        candidates.extend(visitor.candidates)
-
-    occurrences: Counter[tuple[str, str, str, str, str]] = Counter()
-    findings: list[TurnPredicateFinding] = []
-    for candidate in sorted(candidates, key=_candidate_sort_key):
-        identity = candidate.identity
-        occurrence = occurrences[identity]
-        occurrences[identity] += 1
-        findings.append(
-            TurnPredicateFinding(
-                site=TurnPredicateSite(
-                    category=candidate.category,
-                    path=candidate.path,
-                    qualname=candidate.qualname,
-                    construct=candidate.construct,
-                    ast_hash=candidate.ast_hash,
-                    occurrence=occurrence,
-                ),
-                line=candidate.line,
-            )
-        )
-    return findings
-
-
-def inventory_delta(
-    expected: set[TurnPredicateSite],
-    actual: set[TurnPredicateSite],
-) -> tuple[list[TurnPredicateSite], list[TurnPredicateSite]]:
-    return sorted(actual - expected), sorted(expected - actual)
-
-
-def format_delta(
-    added: list[TurnPredicateSite],
-    removed: list[TurnPredicateSite],
-    *,
-    findings: Sequence[TurnPredicateFinding] = (),
-) -> str:
-    lines = {finding.site: finding.line for finding in findings}
-    sections: list[str] = []
-    if added:
-        sections.append(
-            "new turn-predicate sites:\n  "
-            + "\n  ".join(_format_site(site, line=lines.get(site)) for site in added)
-        )
-    if removed:
-        sections.append(
-            "removed or structurally changed turn-predicate sites:\n  "
-            + "\n  ".join(_format_site(site) for site in removed)
-        )
-    return "\n".join(sections)
-
-
-def _candidate_sort_key(candidate: _Candidate) -> tuple[object, ...]:
-    return (*candidate.identity, candidate.line)
-
-
-def _format_site(site: TurnPredicateSite, *, line: int | None = None) -> str:
-    location = f"{site.path}:{line}" if line is not None else site.path
-    return (
-        f"{location} [{site.category}] {site.qualname} {site.construct} "
-        f"{site.ast_hash}#{site.occurrence}"
-    )
+def scan_turn_predicates(source_root: Path) -> list[Finding]:
+    return scan_sites(source_root, _TurnPredicateVisitor, targets=TARGETS)
 
 
 class _TurnPredicateVisitor(ast.NodeVisitor):
     def __init__(self, relative_path: str) -> None:
         self.relative_path = relative_path
-        self.candidates: list[_Candidate] = []
+        self.candidates: list[Candidate] = []
         self._scope: list[str] = []
 
     @property
@@ -181,7 +65,7 @@ class _TurnPredicateVisitor(ast.NodeVisitor):
     def _record(self, category: str, construct: str, surrounding: ast.AST) -> None:
         ast_hash = ast_digest(surrounding)
         self.candidates.append(
-            _Candidate(
+            Candidate(
                 category=category,
                 path=self.relative_path,
                 qualname=self.qualname,

@@ -235,8 +235,10 @@ scopes or ledgers already owns. The shared wait primitive never creates a task
 or retains work in a module-global set; it only requests cancellation at the
 deadline and leaves the surviving task with its lifecycle owner.
 
-Read [`server/transports.py`](../../src/easycat/server/transports.py) for
-`CapacityGate` and raw-WebSocket runtime ownership, and
+Read [`server/_capacity.py`](../../src/easycat/server/_capacity.py) for
+`CapacityGate`,
+[`server/_websocket_runtime.py`](../../src/easycat/server/_websocket_runtime.py)
+for raw-WebSocket runtime ownership, and
 [`tests/server/test_voice_server_lifecycle.py`](../../tests/server/test_voice_server_lifecycle.py)
 for lifecycle behavior.
 
@@ -319,8 +321,10 @@ WebTransport is the third network transport and follows the same two-layer
 split:
 
 - [`transports/webtransport.py`](../../src/easycat/transports/webtransport.py)
-  owns `WebTransportTransportConfig` and the per-connection
-  `WebTransportTransport`.
+  owns the listener and exports `WebTransportTransportConfig` and the
+  transports. Beside it, `_webtransport_h3.py` handles HTTP/3 CONNECT,
+  `_webtransport_session.py` frames one session's streams, and
+  `_webtransport_connection.py` is the per-connection transport.
 - [`server/webtransport.py`](../../src/easycat/server/webtransport.py) owns
   `serve_webtransport_config_sessions()` /
   `run_webtransport_config_server()`, which construct one transport and one
@@ -375,7 +379,10 @@ validates handshake/start claims and bounds how long a pre-start socket can
 hold capacity.
 
 [`telephony/telnyx_server.py`](../../src/easycat/telephony/telnyx_server.py)
-mirrors the same two-listener shape for Telnyx Call Control v2:
+mirrors the same two-listener shape for Telnyx Call Control v2. Both carriers
+start, serve, and shut down through
+[`telephony/_voice_server.py`](../../src/easycat/telephony/_voice_server.py);
+the carrier modules own webhook verification and call answering:
 
 - The webhook listener verifies Telnyx's Ed25519 signature over
   `{timestamp}|{raw_body}` with a five-minute replay window, then answers

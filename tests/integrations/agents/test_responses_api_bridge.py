@@ -29,7 +29,6 @@ import pytest
 
 from easycat.cancel import CancelToken
 from easycat.integrations.agents._agent_runner import AgentRunner
-from easycat.integrations.agents._recorder import JournalAgentRecorder
 from easycat.integrations.agents._responses_api_events import (
     parse_sse_line,
     translate_sse_event,
@@ -41,23 +40,15 @@ from easycat.integrations.agents.base import (
     ExternalAgentBridge,
     InterruptionPlan,
     MutationInjectedError,
-    RecorderContext,
     UnitKind,
 )
 from easycat.integrations.agents.responses_api import RemoteResponsesAPIBridge
 from easycat.runtime import InMemoryRingBuffer
+from tests.integrations.agents._recorder_support import make_recorder
 
 from .mock_responses_server import MockResponsesServer
 
 # ── Helpers ─────────────────────────────────────────────────────
-
-
-def _recorder(journal=None):
-    return JournalAgentRecorder(
-        journal=journal or InMemoryRingBuffer(capacity=1000),
-        artifact_store=None,
-        context=RecorderContext(run_id="r1", session_id="s1", turn_id="t1"),
-    )
 
 
 def _make_bridge(
@@ -203,7 +194,7 @@ class TestTurnExecutionJournal:
         server.response_text = "Test response"
         bridge = _make_bridge(server)
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         events = []
         async for ev in bridge.invoke(AgentTurnInput.from_text("hello"), rec):
@@ -227,7 +218,7 @@ class TestTurnExecutionJournal:
         server = MockResponsesServer()
         server.response_text = "Hello world"
         bridge = _make_bridge(server)
-        rec = _recorder()
+        rec = make_recorder()
 
         events = []
         async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
@@ -244,7 +235,7 @@ class TestTurnExecutionJournal:
         server.response_text = "The weather is nice."
         bridge = _make_bridge(server)
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         events = []
         async for ev in bridge.invoke(AgentTurnInput.from_text("weather?"), rec):
@@ -270,7 +261,7 @@ class TestN1ChainInterruption:
         server = MockResponsesServer()
         server.response_text = "First response"
         bridge = _make_bridge(server)
-        rec = _recorder()
+        rec = make_recorder()
 
         async for _ in bridge.invoke(AgentTurnInput.from_text("turn 1"), rec):
             pass
@@ -283,7 +274,7 @@ class TestN1ChainInterruption:
         server = MockResponsesServer()
         server.response_text = "First"
         bridge = _make_bridge(server)
-        rec = _recorder()
+        rec = make_recorder()
 
         async for _ in bridge.invoke(AgentTurnInput.from_text("turn 1"), rec):
             pass
@@ -304,7 +295,7 @@ class TestN1ChainInterruption:
         server = MockResponsesServer()
         server.response_text = "Complete response"
         bridge = _make_bridge(server)
-        rec = _recorder()
+        rec = make_recorder()
 
         # Complete first turn.
         async for _ in bridge.invoke(AgentTurnInput.from_text("turn 1"), rec):
@@ -361,7 +352,7 @@ class TestN1ChainInterruption:
                 'data: {"type":"response.completed","response":{"id":"resp_1"}}',
             ]
         )
-        async for _ in bridge.invoke(AgentTurnInput.from_text("turn 1"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("turn 1"), make_recorder()):
             pass
         assert bridge._last_accumulated_items
 
@@ -371,7 +362,7 @@ class TestN1ChainInterruption:
                 'data: {"type":"response.output_text.delta","delta":"partial"}',
             ]
         )
-        stream = bridge.invoke(AgentTurnInput.from_text("turn 2"), _recorder())
+        stream = bridge.invoke(AgentTurnInput.from_text("turn 2"), make_recorder())
 
         assert (await stream.__anext__()).kind == "text_delta"
         assert bridge._last_turn_response_id == "resp_2"
@@ -399,7 +390,7 @@ class TestN1ChainInterruption:
                 'data: {"type":"response.completed","response":{"id":"resp_1"}}',
             ]
         )
-        async for _ in bridge.invoke(AgentTurnInput.from_text("turn 1"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("turn 1"), make_recorder()):
             pass
 
         bridge._client = _StaticSSEClient(
@@ -409,7 +400,7 @@ class TestN1ChainInterruption:
                 'data: {"type":"response.completed","response":{"id":"resp_2"}}',
             ]
         )
-        async for _ in bridge.invoke(AgentTurnInput.from_text("turn 2"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("turn 2"), make_recorder()):
             pass
         bridge.apply_interruption("heard 2", CancellationMode.IMMEDIATE_STOP)
 
@@ -423,7 +414,7 @@ class TestN1ChainInterruption:
         token = CancelToken()
         async for event in bridge.invoke(
             AgentTurnInput.from_text("turn 3"),
-            _recorder(),
+            make_recorder(),
             cancel_token=token,
         ):
             if not third_response_completes and event.kind == "text_delta":
@@ -444,7 +435,7 @@ class TestN1ChainInterruption:
         server = MockResponsesServer()
         server.response_text = "Full response text"
         bridge = _make_bridge(server)
-        rec = _recorder()
+        rec = make_recorder()
 
         async for _ in bridge.invoke(AgentTurnInput.from_text("hello"), rec):
             pass
@@ -464,7 +455,7 @@ class TestN1ChainInterruption:
         server = MockResponsesServer()
         server.response_text = "Full response text"
         bridge = _make_bridge(server)
-        rec = _recorder()
+        rec = make_recorder()
 
         async for _ in bridge.invoke(AgentTurnInput.from_text("hello"), rec):
             pass
@@ -490,7 +481,7 @@ class TestN1ChainInterruption:
         server = MockResponsesServer()
         server.response_text = "**Full response text**"
         bridge = _make_bridge(server)
-        rec = _recorder()
+        rec = make_recorder()
 
         async for _ in bridge.invoke(AgentTurnInput.from_text("hello"), rec):
             pass
@@ -513,7 +504,7 @@ class TestN1ChainInterruption:
         server.tool_calls = [("search", '{"q":"test"}', '{"results":["a"]}')]
         server.response_text = "Found results"
         bridge = _make_bridge(server)
-        rec = _recorder()
+        rec = make_recorder()
 
         async for _ in bridge.invoke(AgentTurnInput.from_text("search"), rec):
             pass
@@ -547,7 +538,7 @@ class TestN1ChainInterruption:
                 return events
 
         bridge = _make_bridge(MalformedItemServer())
-        rec = _recorder()
+        rec = make_recorder()
 
         async for _ in bridge.invoke(AgentTurnInput.from_text("hello"), rec):
             pass
@@ -570,7 +561,7 @@ class TestDrainCurrentUnit:
         server = MockResponsesServer()
         server.response_text = "A long response with many words"
         bridge = _make_bridge(server)
-        rec = _recorder()
+        rec = make_recorder()
 
         token = CancelToken()
 
@@ -642,7 +633,7 @@ class TestDrainCurrentUnit:
         token = CancelToken()
         stream = bridge.invoke(
             AgentTurnInput.from_text("hello"),
-            _recorder(),
+            make_recorder(),
             cancel_token=token,
         )
 
@@ -685,7 +676,7 @@ class TestDrainCurrentUnit:
             event
             async for event in bridge.invoke(
                 AgentTurnInput.from_text("hello"),
-                _recorder(),
+                make_recorder(),
             )
         ]
 
@@ -706,7 +697,7 @@ class TestDrainCurrentUnit:
 
         async for event in bridge.invoke(
             AgentTurnInput.from_text("run tool"),
-            _recorder(),
+            make_recorder(),
             cancel_token=token,
         ):
             events.append(event)
@@ -754,7 +745,7 @@ class TestDrainCurrentUnit:
 
         async for event in bridge.invoke(
             AgentTurnInput.from_text("run tool"),
-            _recorder(),
+            make_recorder(),
             cancel_token=token,
         ):
             events.append(event)
@@ -794,7 +785,7 @@ class TestDrainCurrentUnit:
         with pytest.raises(RuntimeError, match="ended with pending tool calls"):
             async for event in bridge.invoke(
                 AgentTurnInput.from_text("run tool"),
-                _recorder(journal),
+                make_recorder(journal),
                 cancel_token=token,
             ):
                 events.append(event)
@@ -818,7 +809,7 @@ class TestCapabilityDiscovery:
         server = MockResponsesServer()
         server.response_text = "Ok"
         bridge = _make_bridge(server, metadata={"easycat.version": "1.0"})
-        rec = _recorder()
+        rec = make_recorder()
 
         async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
             pass
@@ -832,7 +823,7 @@ class TestCapabilityDiscovery:
         server.response_text = "Ok"
         server.easycat_metadata = {"easycat.capabilities": "streaming,tools"}
         bridge = _make_bridge(server)
-        rec = _recorder()
+        rec = make_recorder()
 
         async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
             pass
@@ -874,7 +865,7 @@ class TestGracefulDegradation:
         with pytest.raises(RuntimeError, match="nonblank string response id"):
             async for event in bridge.invoke(
                 AgentTurnInput.from_text("hi"),
-                _recorder(journal),
+                make_recorder(journal),
             ):
                 events.append(event)
 
@@ -943,7 +934,7 @@ class TestGracefulDegradation:
             event
             async for event in bridge.invoke(
                 AgentTurnInput.from_text("weather?"),
-                _recorder(journal),
+                make_recorder(journal),
             )
         ]
 
@@ -1073,7 +1064,7 @@ class TestGracefulDegradation:
         with pytest.raises(RuntimeError, match=message):
             async for event in bridge.invoke(
                 AgentTurnInput.from_text("run tool"),
-                _recorder(journal),
+                make_recorder(journal),
             ):
                 events.append(event)
 
@@ -1139,7 +1130,7 @@ class TestGracefulDegradation:
         with pytest.raises(RuntimeError, match="before response.completed"):
             async for event in bridge.invoke(
                 AgentTurnInput.from_text("hi"),
-                _recorder(journal),
+                make_recorder(journal),
             ):
                 events.append(event)
 
@@ -1157,7 +1148,7 @@ class TestGracefulDegradation:
         server.fail_on_next = "Internal server error"
         bridge = _make_bridge(server)
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         with pytest.raises(RuntimeError, match="Responses API failed"):
             async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
@@ -1192,7 +1183,7 @@ class TestGracefulDegradation:
         journal = InMemoryRingBuffer(capacity=1000)
 
         with pytest.raises(RuntimeError, match="Responses API failed: unknown error"):
-            async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder(journal)):
+            async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder(journal)):
                 pass
 
         assert any(record.name == "framework_error" for record in journal.read())
@@ -1219,7 +1210,7 @@ class TestGracefulDegradation:
         with pytest.raises(RuntimeError, match="Responses API failed: tool crashed"):
             async for event in bridge.invoke(
                 AgentTurnInput.from_text("run tool"),
-                _recorder(journal),
+                make_recorder(journal),
                 cancel_token=token,
             ):
                 events.append(event)
@@ -1250,7 +1241,7 @@ class TestGracefulDegradation:
         with pytest.raises(RuntimeError, match="completed arrived with pending tool calls"):
             async for event in bridge.invoke(
                 AgentTurnInput.from_text("run tool"),
-                _recorder(journal),
+                make_recorder(journal),
             ):
                 events.append(event)
 
@@ -1267,7 +1258,7 @@ class TestGracefulDegradation:
         server.status_code_override = 500
         bridge = _make_bridge(server)
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         with pytest.raises(httpx.HTTPStatusError):
             async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
@@ -1368,7 +1359,7 @@ class TestAPIKeyNotInJournal:
         server.response_text = "Safe response"
         bridge = _make_bridge(server, api_key="sk-secret-12345")
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
             pass
@@ -1495,7 +1486,7 @@ class TestInterruptionApplyFailed:
         server = MockResponsesServer()
         bridge = _make_bridge(server)
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         def _raise(_plan):
             raise MutationInjectedError("injected")
@@ -1524,7 +1515,7 @@ class TestInterruptionApplyFailed:
         bridge._apply_planned_mutation = _tracking_apply
 
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         def _raise_on_commit(*args, **kwargs):
             raise RuntimeError("journal degraded")
@@ -1554,7 +1545,7 @@ class TestCancellationModeMatrix:
         # Seed accumulated items so interruption has something to act on.
         bridge._last_accumulated_items = []
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         bridge.apply_interruption(
             "heard text",
@@ -1635,7 +1626,7 @@ class TestSSETranslator:
     """Unit tests for translate_sse_event()."""
 
     def test_text_delta(self):
-        rec = _recorder()
+        rec = make_recorder()
         ev = translate_sse_event(
             "response.output_text.delta",
             {"delta": "hello"},
@@ -1646,7 +1637,7 @@ class TestSSETranslator:
         assert ev.text == "hello"
 
     def test_tool_delta(self):
-        rec = _recorder()
+        rec = make_recorder()
         ev = translate_sse_event(
             "response.function_call_arguments.delta",
             {"delta": '{"x":', "call_id": "c1"},
@@ -1658,7 +1649,7 @@ class TestSSETranslator:
 
     def test_tool_delta_ignores_non_scalar_call_id_for_pending_lookup(self):
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
         pending = {"safe": "get_weather"}
 
         ev = translate_sse_event(
@@ -1678,7 +1669,7 @@ class TestSSETranslator:
     def test_tool_delta_item_id_resolves_through_alias_map(self):
         """A spec-shaped delta (``item_id`` only) maps to the item's ``call_id``."""
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
         pending: dict[str, str] = {}
         aliases: dict[str, str] = {}
 
@@ -1726,7 +1717,7 @@ class TestSSETranslator:
         assert pending == {}
 
     def test_tool_delta_explicit_call_id_wins_over_item_alias(self):
-        rec = _recorder()
+        rec = make_recorder()
 
         ev = translate_sse_event(
             "response.function_call_arguments.delta",
@@ -1741,7 +1732,7 @@ class TestSSETranslator:
 
     @pytest.mark.parametrize("call_id", [None, "", ["malformed"]])
     def test_tool_delta_unknown_item_id_passes_through(self, call_id: object):
-        rec = _recorder()
+        rec = make_recorder()
 
         ev = translate_sse_event(
             "response.function_call_arguments.delta",
@@ -1755,7 +1746,7 @@ class TestSSETranslator:
         assert ev.call_id == "fc_unknown"
 
     def test_tool_delta_item_id_without_alias_map_is_unchanged(self):
-        rec = _recorder()
+        rec = make_recorder()
 
         ev = translate_sse_event(
             "response.function_call_arguments.delta",
@@ -1767,7 +1758,7 @@ class TestSSETranslator:
         assert ev.call_id == "fc_1"
 
     def test_function_call_added_without_item_id_records_no_alias(self):
-        rec = _recorder()
+        rec = make_recorder()
         aliases: dict[str, str] = {}
 
         translate_sse_event(
@@ -1782,7 +1773,7 @@ class TestSSETranslator:
 
     def test_function_call_added(self):
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
         ev = translate_sse_event(
             "response.output_item.added",
             {
@@ -1804,7 +1795,7 @@ class TestSSETranslator:
         assert tool_records[0].data["phase"] == "start"
 
     def test_function_call_added_ignores_non_scalar_pending_key(self):
-        rec = _recorder()
+        rec = make_recorder()
         pending = {}
 
         ev = translate_sse_event(
@@ -1827,14 +1818,14 @@ class TestSSETranslator:
 
     @pytest.mark.parametrize("item", [None, [], "function_call"])
     def test_function_call_added_ignores_malformed_item(self, item: object):
-        rec = _recorder()
+        rec = make_recorder()
 
         ev = translate_sse_event("response.output_item.added", {"item": item}, rec)
 
         assert ev is None
 
     def test_function_call_done_returns_none(self):
-        rec = _recorder()
+        rec = make_recorder()
         ev = translate_sse_event(
             "response.output_item.done",
             {"item": {"type": "function_call", "name": "get_weather", "call_id": "c1"}},
@@ -1844,7 +1835,7 @@ class TestSSETranslator:
 
     def test_function_call_output_done(self):
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
         ev = translate_sse_event(
             "response.output_item.done",
             {
@@ -1861,7 +1852,7 @@ class TestSSETranslator:
         assert ev.result == "result"
 
     def test_function_call_output_ignores_non_scalar_pending_key(self):
-        rec = _recorder()
+        rec = make_recorder()
         pending = {"safe": "get_weather"}
 
         ev = translate_sse_event(
@@ -1885,24 +1876,24 @@ class TestSSETranslator:
 
     @pytest.mark.parametrize("item", [None, [], "function_call_output"])
     def test_function_call_output_ignores_malformed_item(self, item: object):
-        rec = _recorder()
+        rec = make_recorder()
 
         ev = translate_sse_event("response.output_item.done", {"item": item}, rec)
 
         assert ev is None
 
     def test_response_completed_returns_none(self):
-        rec = _recorder()
+        rec = make_recorder()
         ev = translate_sse_event("response.completed", {}, rec)
         assert ev is None
 
     def test_response_failed_returns_none(self):
-        rec = _recorder()
+        rec = make_recorder()
         ev = translate_sse_event("response.failed", {}, rec)
         assert ev is None
 
     def test_unknown_event_returns_none(self):
-        rec = _recorder()
+        rec = make_recorder()
         ev = translate_sse_event("response.some_unknown_event", {}, rec)
         assert ev is None
 
@@ -1933,7 +1924,7 @@ class TestSnapshotState:
         server = MockResponsesServer()
         server.response_text = "Hello"
         bridge = _make_bridge(server)
-        rec = _recorder()
+        rec = make_recorder()
 
         snap_before = bridge.snapshot_state()
         assert snap_before.fields["response_count"] == 0
@@ -1957,7 +1948,7 @@ class TestReset:
         server = MockResponsesServer()
         server.response_text = "Hello"
         bridge = _make_bridge(server)
-        rec = _recorder()
+        rec = make_recorder()
 
         async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
             pass
@@ -1983,7 +1974,7 @@ class TestRequestBody:
         server = MockResponsesServer()
         server.response_text = "Ok"
         bridge = _make_bridge(server, model="gpt-4o-mini")
-        rec = _recorder()
+        rec = make_recorder()
 
         async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
             pass
@@ -1996,7 +1987,7 @@ class TestRequestBody:
         server = MockResponsesServer()
         server.response_text = "Ok"
         bridge = _make_bridge(server)
-        rec = _recorder()
+        rec = make_recorder()
 
         async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
             pass
@@ -2010,7 +2001,7 @@ class TestRequestBody:
         server = MockResponsesServer()
         server.response_text = "Ok"
         bridge = _make_bridge(server, reasoning_effort="none")
-        rec = _recorder()
+        rec = make_recorder()
 
         async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
             pass
@@ -2023,7 +2014,7 @@ class TestRequestBody:
         server = MockResponsesServer()
         server.response_text = "Ok"
         bridge = _make_bridge(server)
-        rec = _recorder()
+        rec = make_recorder()
 
         async for _ in bridge.invoke(AgentTurnInput.from_text("Tell me a joke"), rec):
             pass
@@ -2038,7 +2029,7 @@ class TestRequestBody:
         server = MockResponsesServer()
         bridge = _make_bridge(server)
         runner = AgentRunner(bridge)
-        rec = _recorder()
+        rec = make_recorder()
 
         async for _ in runner.invoke(AgentTurnInput.from_text("first question"), rec):
             pass
@@ -2079,7 +2070,7 @@ class TestRequestBody:
         server = MockResponsesServer()
         server.response_text = "**first response**"
         bridge = _make_bridge(server)
-        rec = _recorder()
+        rec = make_recorder()
 
         async for _ in bridge.invoke(AgentTurnInput.from_text("hello"), rec):
             pass
@@ -2179,7 +2170,7 @@ class TestIntegration:
             model=model,
             api_key=api_key,
         )
-        rec = _recorder()
+        rec = make_recorder()
 
         events = []
         async for ev in bridge.invoke(

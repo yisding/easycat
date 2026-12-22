@@ -15,6 +15,7 @@ import pytest
 
 from easycat._concurrency import (
     HardTimeoutStatus,
+    LifecycleGate,
     LifecycleLock,
     LifecycleLockHeldError,
     OwnerState,
@@ -851,3 +852,32 @@ async def test_swallow_cancel_composes_with_asyncio_timeout() -> None:
         async with asyncio.timeout(0.01):
             async with swallow_cancel():
                 await asyncio.Event().wait()
+
+
+async def test_lifecycle_gate_serializes_actions_and_reports_reentry() -> None:
+    gate = LifecycleGate("Thing")
+    order: list[str] = []
+
+    async def run(action: str) -> None:
+        async with gate.enter(action) as entered:
+            assert entered
+            order.append(f"{action}-begin")
+            await asyncio.sleep(0)
+            async with gate.enter(action) as nested:
+                assert nested is False
+            order.append(f"{action}-end")
+
+    await asyncio.gather(run("start"), run("stop"))
+
+    assert order == ["start-begin", "start-end", "stop-begin", "stop-end"]
+
+
+async def test_lifecycle_gate_rejects_the_opposite_action_and_releases_on_error() -> None:
+    gate = LifecycleGate("Thing")
+
+    with pytest.raises(RuntimeError, match=r"Thing\.stop\(\) cannot run during start\(\)"):
+        async with gate.enter("start"), gate.enter("stop"):
+            pass
+
+    async with gate.enter("stop") as entered:
+        assert entered

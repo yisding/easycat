@@ -29,6 +29,7 @@ from cryptography.hazmat.primitives.serialization import (
     PublicFormat,
 )
 
+import easycat.telephony._voice_server as voice_server_module
 import easycat.telephony.telnyx_client as telnyx_client_module
 import easycat.telephony.telnyx_server as telnyx_server_module
 from easycat.config import EasyConfig
@@ -44,6 +45,12 @@ from easycat.telephony.telnyx_server import (
 )
 from easycat.transports._limits import MAX_WEBSOCKET_MESSAGE_BYTES
 from easycat.voice_app import VoiceApp
+from tests.telephony._voice_server_harness import (
+    FakeAiohttpWeb,
+    FakeMediaServer,
+    ServerHarness,
+    capture_delegation,
+)
 from tests.transports.test_telnyx_transport import (
     _ScriptedTelnyxWebSocket,
     _start_msg,
@@ -156,112 +163,6 @@ def answered(
     return answers
 
 
-# ── Shared fake aiohttp.web + server driver ───────────────────────
-
-
-class _FakeAiohttpWeb:
-    """Minimal aiohttp.web stand-in capturing routes and teardown calls."""
-
-    def __init__(self) -> None:
-        self.routes: dict[str, Any] = {}
-        self.runner_cleaned = False
-        self.site_stopped = False
-        web = self
-
-        class Response:
-            def __init__(
-                self,
-                *,
-                text: str = "",
-                content_type: str = "text/plain",
-                status: int = 200,
-            ) -> None:
-                self.text = text
-                self.content_type = content_type
-                self.status = status
-
-        class _Router:
-            def add_post(self, path: str, handler: Any) -> None:
-                web.routes[path] = handler
-
-        class Application:
-            def __init__(self) -> None:
-                self.router = _Router()
-
-        class AppRunner:
-            def __init__(self, app: Any) -> None:
-                self.app = app
-
-            async def setup(self) -> None:
-                return None
-
-            async def cleanup(self) -> None:
-                web.runner_cleaned = True
-
-        class TCPSite:
-            def __init__(self, runner: Any, host: str, port: int) -> None:
-                self.runner = runner
-
-            async def start(self) -> None:
-                return None
-
-            async def stop(self) -> None:
-                web.site_stopped = True
-
-        self.Response = Response
-        self.Application = Application
-        self.AppRunner = AppRunner
-        self.TCPSite = TCPSite
-
-
-class _FakeMediaServer:
-    def __init__(self) -> None:
-        self.closed = False
-
-    def close(self, close_connections: bool = True) -> None:
-        self.closed = True
-
-    async def wait_closed(self) -> None:
-        return None
-
-
-class _ServerHarness:
-    """Patches the helper's I/O seams and lets a test drive one lifecycle."""
-
-    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.web = _FakeAiohttpWeb()
-        self.media_server = _FakeMediaServer()
-        self.media_handler: Any = None
-        self.serve_kwargs: dict[str, Any] = {}
-        self._started = asyncio.Event()
-        self._shutdown = asyncio.Event()
-
-        async def _fake_serve_ws(
-            handler: Any, host: str, port: int, **kwargs: Any
-        ) -> _FakeMediaServer:
-            self.media_handler = handler
-            self.serve_kwargs = kwargs
-            return self.media_server
-
-        def _fake_shutdown_event() -> asyncio.Event:
-            self._started.set()
-            return self._shutdown
-
-        monkeypatch.setattr(telnyx_server_module, "require_module", lambda *a, **k: self.web)
-        monkeypatch.setattr(telnyx_server_module.websockets, "serve", _fake_serve_ws)
-        monkeypatch.setattr(telnyx_server_module, "create_shutdown_event", _fake_shutdown_event)
-
-    async def run(self, factory: Any, config: TelnyxVoiceServerConfig, body: Any) -> None:
-        """Start the server, await readiness, run ``body``, then shut down."""
-        task = asyncio.create_task(serve_telnyx_voice_app(factory, config))
-        await self._started.wait()
-        try:
-            await body(self)
-        finally:
-            self._shutdown.set()
-            await task
-
-
 def default_config(**overrides: Any) -> TelnyxVoiceServerConfig:
     defaults: dict[str, Any] = {
         "stream_url": "wss://example/media",
@@ -275,25 +176,13 @@ def default_config(**overrides: Any) -> TelnyxVoiceServerConfig:
 # ── Delegation: run('telnyx') ────────────────────────────────────────
 
 
+def _harness(monkeypatch: pytest.MonkeyPatch) -> ServerHarness:
+    return ServerHarness(monkeypatch, telnyx_server_module, serve_telnyx_voice_app)
+
+
 @pytest.fixture
 def captured_telnyx(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    captured: dict[str, Any] = {}
-
-    async def _fake_serve(factory: Any, config: Any) -> None:
-        captured["factory"] = factory
-        captured["config"] = config
-
-    def _fake_asyncio_run(coro: Any) -> None:
-        captured["asyncio_run_called"] = True
-        loop = asyncio.new_event_loop()
-        try:
-            loop.run_until_complete(coro)
-        finally:
-            loop.close()
-
-    monkeypatch.setattr(telnyx_server_module, "serve_telnyx_voice_app", _fake_serve)
-    monkeypatch.setattr("asyncio.run", _fake_asyncio_run)
-    return captured
+    return capture_delegation(monkeypatch, telnyx_server_module, "serve_telnyx_voice_app")
 
 
 def test_telnyx_run_delegates_to_helper(captured_telnyx: dict[str, Any]) -> None:
@@ -388,22 +277,7 @@ def test_telnyx_malformed_timeout_env_error_names_variable(
 def test_run_telnyx_voice_app_drives_async_server(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    captured: dict[str, Any] = {}
-
-    async def _fake_serve(factory: Any, config: Any) -> None:
-        captured["factory"] = factory
-        captured["config"] = config
-
-    def _fake_asyncio_run(coro: Any) -> None:
-        captured["asyncio_run_called"] = True
-        loop = asyncio.new_event_loop()
-        try:
-            loop.run_until_complete(coro)
-        finally:
-            loop.close()
-
-    monkeypatch.setattr(telnyx_server_module, "serve_telnyx_voice_app", _fake_serve)
-    monkeypatch.setattr("asyncio.run", _fake_asyncio_run)
+    captured = capture_delegation(monkeypatch, telnyx_server_module, "serve_telnyx_voice_app")
 
     def factory(transport: Any) -> EasyConfig:
         return EasyConfig.phone(provider="telnyx", transport=transport, agent="a")
@@ -564,10 +438,10 @@ def test_zero_shutdown_timeouts_are_accepted_at_startup(field: str) -> None:
 def test_media_listener_bounds_messages_and_disables_compression(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    harness = _ServerHarness(monkeypatch)
+    harness = _harness(monkeypatch)
     config = default_config()
 
-    async def body(_h: _ServerHarness) -> None:
+    async def body(_h: ServerHarness) -> None:
         pass
 
     asyncio.run(harness.run(lambda t: None, config, body))
@@ -582,10 +456,10 @@ def test_media_listener_bounds_messages_and_disables_compression(
 def test_webhook_route_registered_at_configured_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    harness = _ServerHarness(monkeypatch)
+    harness = _harness(monkeypatch)
     config = default_config(webhook_path="/custom/telnyx")
 
-    async def body(h: _ServerHarness) -> None:
+    async def body(h: ServerHarness) -> None:
         assert "/custom/telnyx" in h.web.routes
 
     asyncio.run(harness.run(lambda t: None, config, body))
@@ -594,19 +468,19 @@ def test_webhook_route_registered_at_configured_path(
 def test_media_listener_closed_when_http_startup_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    web = _FakeAiohttpWeb()
-    media_server = _FakeMediaServer()
+    web = FakeAiohttpWeb()
+    media_server = FakeMediaServer()
 
     async def _boom(self: Any) -> None:
         raise OSError("address already in use")
 
     monkeypatch.setattr(web.TCPSite, "start", _boom)
 
-    async def _fake_serve_ws(handler: Any, host: str, port: int, **_: Any) -> _FakeMediaServer:
+    async def _fake_serve_ws(handler: Any, host: str, port: int, **_: Any) -> FakeMediaServer:
         return media_server
 
     monkeypatch.setattr(telnyx_server_module, "require_module", lambda *a, **k: web)
-    monkeypatch.setattr(telnyx_server_module.websockets, "serve", _fake_serve_ws)
+    monkeypatch.setattr(voice_server_module.websockets, "serve", _fake_serve_ws)
 
     with pytest.raises(OSError, match="address already in use"):
         asyncio.run(serve_telnyx_voice_app(lambda t: None, default_config()))
@@ -621,7 +495,7 @@ def test_media_listener_closed_when_http_startup_fails(
 def test_telnyx_drains_sessions_on_shutdown_even_when_listener_stop_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    harness = _ServerHarness(monkeypatch)
+    harness = _harness(monkeypatch)
     drained = False
 
     async def fail_site_stop(_self: Any) -> None:
@@ -640,7 +514,7 @@ def test_telnyx_drains_sessions_on_shutdown_even_when_listener_stop_fails(
         drained = True
 
     monkeypatch.setattr(harness.web.TCPSite, "stop", fail_site_stop)
-    monkeypatch.setattr(telnyx_server_module.WebSocketSessionRuntime, "drain", record_drain)
+    monkeypatch.setattr(voice_server_module.WebSocketSessionRuntime, "drain", record_drain)
     config = default_config(drain_timeout_s=1.5, force_shutdown_timeout_s=2.5)
 
     async def run() -> None:
@@ -663,12 +537,12 @@ def test_telnyx_drains_sessions_on_shutdown_even_when_listener_stop_fails(
 def test_signed_call_initiated_mints_token_and_answers(
     monkeypatch: pytest.MonkeyPatch, answered: list[tuple[str, dict[str, Any]]]
 ) -> None:
-    harness = _ServerHarness(monkeypatch)
+    harness = _harness(monkeypatch)
     key, public_b64 = _ed25519_pair()
     body = call_initiated_body("CC1")
     result: dict[str, Any] = {}
 
-    async def _body(h: _ServerHarness) -> None:
+    async def _body(h: ServerHarness) -> None:
         handler = h.web.routes["/telnyx"]
         result["response"] = await handler(signed_request(key, body))
         # A retry of the same delivery idempotently re-mints the same token.
@@ -708,12 +582,12 @@ def test_signed_call_initiated_mints_token_and_answers(
 def test_webhook_rejects_bad_signature_without_answering(
     monkeypatch: pytest.MonkeyPatch, answered: list[tuple[str, dict[str, Any]]]
 ) -> None:
-    harness = _ServerHarness(monkeypatch)
+    harness = _harness(monkeypatch)
     key, public_b64 = _ed25519_pair()
     body = call_initiated_body("CC1")
     result: dict[str, Any] = {}
 
-    async def _body(h: _ServerHarness) -> None:
+    async def _body(h: ServerHarness) -> None:
         handler = h.web.routes["/telnyx"]
         forged = await handler(
             signed_request(key, body, signature=_sign(key, str(int(time.time())), b"tampered"))
@@ -739,11 +613,11 @@ def test_webhook_signature_failure_does_not_mint_consumable_token(
 ) -> None:
     """A rejected delivery must leave zero live grants: no token can be scraped
     from any response and used against the media listener."""
-    harness = _ServerHarness(monkeypatch)
+    harness = _harness(monkeypatch)
     key, public_b64 = _ed25519_pair()
     body = call_initiated_body("CC1")
 
-    async def _body(h: _ServerHarness) -> None:
+    async def _body(h: ServerHarness) -> None:
         handler = h.web.routes["/telnyx"]
         response = await handler(signed_request(key, body, signature="bG9sLXRhbXA="))
         assert response.status == 403
@@ -765,7 +639,7 @@ def test_webhook_signature_failure_does_not_mint_consumable_token(
 def test_non_initiated_events_ack_without_answering(
     monkeypatch: pytest.MonkeyPatch, answered: list[tuple[str, dict[str, Any]]]
 ) -> None:
-    harness = _ServerHarness(monkeypatch)
+    harness = _harness(monkeypatch)
     key, public_b64 = _ed25519_pair()
     body = json.dumps(
         {
@@ -776,7 +650,7 @@ def test_non_initiated_events_ack_without_answering(
     ).encode("utf-8")
     statuses: list[int] = []
 
-    async def _body(h: _ServerHarness) -> None:
+    async def _body(h: ServerHarness) -> None:
         handler = h.web.routes["/telnyx"]
         response = await handler(signed_request(key, body))
         statuses.append(response.status)
@@ -794,11 +668,11 @@ def test_non_initiated_events_ack_without_answering(
 def test_invalid_envelope_returns_400(
     monkeypatch: pytest.MonkeyPatch, answered: list[tuple[str, dict[str, Any]]]
 ) -> None:
-    harness = _ServerHarness(monkeypatch)
+    harness = _harness(monkeypatch)
     key, public_b64 = _ed25519_pair()
     status: dict[str, int] = {}
 
-    async def _body(h: _ServerHarness) -> None:
+    async def _body(h: ServerHarness) -> None:
         handler = h.web.routes["/telnyx"]
         bad_json = await handler(signed_request(key, b"[1,2]"))
         no_ccid = await handler(
@@ -841,11 +715,11 @@ def test_answer_command_failure_returns_502(
         telnyx_client_module, "TelnyxCallControlClient", lambda _key: _FailingClient()
     )
 
-    harness = _ServerHarness(monkeypatch)
+    harness = _harness(monkeypatch)
     key, public_b64 = _ed25519_pair()
     result: dict[str, Any] = {}
 
-    async def _body(h: _ServerHarness) -> None:
+    async def _body(h: ServerHarness) -> None:
         handler = h.web.routes["/telnyx"]
         result["response"] = await handler(signed_request(key, call_initiated_body()))
 
@@ -929,11 +803,11 @@ def test_media_listener_accepts_token_bound_socket_end_to_end(
     manager = _FakeManager()
     _stub_session_plumbing(monkeypatch, manager, created, events)
 
-    harness = _ServerHarness(monkeypatch)
+    harness = _harness(monkeypatch)
     key, public_b64 = _ed25519_pair()
     body = call_initiated_body("CC1")
 
-    async def _body(h: _ServerHarness) -> None:
+    async def _body(h: ServerHarness) -> None:
         handler = h.web.routes["/telnyx"]
         response = await handler(signed_request(key, body))
         assert response.status == 200
@@ -973,11 +847,11 @@ def test_stream_token_is_single_use_and_call_bound(
     manager = _FakeManager()
     _stub_session_plumbing(monkeypatch, manager, created, events)
 
-    harness = _ServerHarness(monkeypatch)
+    harness = _harness(monkeypatch)
     key, public_b64 = _ed25519_pair()
     body = call_initiated_body("CC1")
 
-    async def _body(h: _ServerHarness) -> None:
+    async def _body(h: ServerHarness) -> None:
         handler = h.web.routes["/telnyx"]
         response = await handler(signed_request(key, body))
         assert response.status == 200

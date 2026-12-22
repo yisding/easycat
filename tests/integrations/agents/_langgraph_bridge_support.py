@@ -58,7 +58,6 @@ __all__ = [
     "_model_stream",
     "_node_end",
     "_node_start",
-    "_recorder",
     "asyncio",
     "functools",
     "pytest",
@@ -219,14 +218,6 @@ def _model_stream(
         "data": {"chunk": _MockAIMessageChunk(content=text)},
         "metadata": meta,
     }
-
-
-def _recorder(journal: InMemoryRingBuffer | None = None) -> JournalAgentRecorder:
-    return JournalAgentRecorder(
-        journal=journal or InMemoryRingBuffer(capacity=1000),
-        artifact_store=None,
-        context=RecorderContext(run_id="r1", session_id="s1", turn_id="t1"),
-    )
 
 
 def _id_of(m: Any) -> Any:

@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import ast
-from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
 from pathlib import Path
 
 from tests.ratchets._ast_digest import ast_digest, canonical_dump
+from tests.ratchets._structural_sites import Candidate, Finding, scan_sites
 
 CLASSIFICATIONS = frozenset({"configurable", "lifecycle_budget", "not_teardown", "protocol_local"})
 _BUDGET_WORDS = ("deadline", "timeout")
@@ -48,131 +47,15 @@ _BUDGET_HELPER_LEAVES = frozenset(
 )
 
 
-@dataclass(frozen=True, order=True, slots=True)
-class BudgetSite:
-    """One location-free budget declaration or lifecycle call site."""
-
-    kind: str
-    path: str
-    qualname: str
-    construct: str
-    ast_hash: str
-    occurrence: int
-
-    def as_record(self) -> str:
-        return "\t".join(
-            (
-                self.kind,
-                self.path,
-                self.qualname,
-                self.construct,
-                self.ast_hash,
-                str(self.occurrence),
-            )
-        )
-
-    @classmethod
-    def from_record(cls, record: str) -> BudgetSite:
-        kind, path, qualname, construct, ast_hash, occurrence = record.split("\t")
-        return cls(kind, path, qualname, construct, ast_hash, int(occurrence))
-
-
-@dataclass(frozen=True, slots=True)
-class BudgetFinding:
-    site: BudgetSite
-    line: int
-
-
-@dataclass(frozen=True, slots=True)
-class _Candidate:
-    kind: str
-    path: str
-    qualname: str
-    construct: str
-    ast_hash: str
-    line: int
-
-    @property
-    def identity(self) -> tuple[str, str, str, str, str]:
-        return (self.kind, self.path, self.qualname, self.construct, self.ast_hash)
-
-
-def scan_teardown_budgets(source_root: Path) -> list[BudgetFinding]:
+def scan_teardown_budgets(source_root: Path) -> list[Finding]:
     """Inventory budget declarations and timeout calls in lifecycle closures."""
-    candidates: list[_Candidate] = []
-    for path in sorted(source_root.rglob("*.py")):
-        relative_path = path.relative_to(source_root).as_posix()
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        visitor = _BudgetVisitor(relative_path)
-        visitor.visit(tree)
-        candidates.extend(visitor.candidates)
-
-    occurrence_counts: Counter[tuple[str, str, str, str, str]] = Counter()
-    findings: list[BudgetFinding] = []
-    for candidate in sorted(candidates, key=_candidate_sort_key):
-        identity = candidate.identity
-        occurrence = occurrence_counts[identity]
-        occurrence_counts[identity] += 1
-        findings.append(
-            BudgetFinding(
-                BudgetSite(
-                    candidate.kind,
-                    candidate.path,
-                    candidate.qualname,
-                    candidate.construct,
-                    candidate.ast_hash,
-                    occurrence,
-                ),
-                candidate.line,
-            )
-        )
-    return findings
-
-
-def inventory_delta(
-    expected: set[BudgetSite],
-    actual: set[BudgetSite],
-) -> tuple[list[BudgetSite], list[BudgetSite]]:
-    return sorted(actual - expected), sorted(expected - actual)
-
-
-def format_delta(
-    added: list[BudgetSite],
-    removed: list[BudgetSite],
-    *,
-    findings: list[BudgetFinding],
-) -> str:
-    lines = {finding.site: finding.line for finding in findings}
-    sections: list[str] = []
-    if added:
-        sections.append(
-            "unclassified teardown-budget sites:\n  "
-            + "\n  ".join(_format_site(item, line=lines.get(item)) for item in added)
-        )
-    if removed:
-        sections.append(
-            "stale teardown-budget manifest sites:\n  "
-            + "\n  ".join(_format_site(item) for item in removed)
-        )
-    return "\n".join(sections)
-
-
-def _candidate_sort_key(candidate: _Candidate) -> tuple[object, ...]:
-    return (*candidate.identity, candidate.line)
-
-
-def _format_site(site: BudgetSite, *, line: int | None = None) -> str:
-    location = f"{site.path}:{line}" if line is not None else site.path
-    return (
-        f"{location} [{site.kind}] {site.qualname} {site.construct} "
-        f"{site.ast_hash}#{site.occurrence}"
-    )
+    return scan_sites(source_root, _BudgetVisitor)
 
 
 class _BudgetVisitor(ast.NodeVisitor):
     def __init__(self, relative_path: str) -> None:
         self.relative_path = relative_path
-        self.candidates: list[_Candidate] = []
+        self.candidates: list[Candidate] = []
         self._aliases: list[dict[str, str]] = [{}]
         self._qualnames: list[str] = []
         self._scope_kinds: list[str] = []
@@ -323,7 +206,7 @@ class _BudgetVisitor(ast.NodeVisitor):
         if surrounding is None:
             surrounding = self._statements[-1] if self._statements else node
         self.candidates.append(
-            _Candidate(
+            Candidate(
                 kind,
                 self.relative_path,
                 qualname or ".".join(self._qualnames) or "<module>",

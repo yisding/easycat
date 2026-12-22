@@ -11,10 +11,10 @@ from __future__ import annotations
 
 import pytest
 
-from easycat.integrations.agents._recorder import JournalAgentRecorder
-from easycat.integrations.agents.base import AgentTurnInput, RecorderContext
+from easycat.integrations.agents.base import AgentTurnInput
 from easycat.integrations.agents.generic_workflow import GenericWorkflowBridge
 from easycat.runtime import InMemoryRingBuffer
+from tests.integrations.agents._recorder_support import make_recorder
 
 # ── Workflow (matches plan appendix Example 3) ───────────────────
 
@@ -40,14 +40,6 @@ class SupportOrchestrator:
 # ── Tests ────────────────────────────────────────────────────────
 
 
-def _recorder(journal: InMemoryRingBuffer | None = None) -> JournalAgentRecorder:
-    return JournalAgentRecorder(
-        journal=journal or InMemoryRingBuffer(capacity=1000),
-        artifact_store=None,
-        context=RecorderContext(run_id="r1", session_id="s1", turn_id="t1"),
-    )
-
-
 class TestGenericShallowExample:
     """Plan appendix Example 3 — GenericWorkflowBridge shallow mode."""
 
@@ -59,7 +51,7 @@ class TestGenericShallowExample:
     async def test_invoke_returns_text_and_done(self):
         bridge = GenericWorkflowBridge(workflow=SupportOrchestrator())
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         events = []
         async for ev in bridge.invoke(AgentTurnInput.from_text("billing issue"), rec):
@@ -75,7 +67,7 @@ class TestGenericShallowExample:
     async def test_journal_has_single_workflow_node_cursor(self):
         bridge = GenericWorkflowBridge(workflow=SupportOrchestrator())
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         async for _ in bridge.invoke(AgentTurnInput.from_text("hello"), rec):
             pass
@@ -92,7 +84,7 @@ class TestGenericShallowExample:
     async def test_reset_clears_workflow_history(self):
         workflow = SupportOrchestrator()
         bridge = GenericWorkflowBridge(workflow=workflow)
-        rec = _recorder()
+        rec = make_recorder()
 
         async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
             pass

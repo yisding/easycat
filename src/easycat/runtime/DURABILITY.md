@@ -7,7 +7,7 @@ crash-recovery matrix. The deployment guides
 [production-servers.md](../../../docs/deployment/production-servers.md)) link
 here for those numbers instead of restating them, so a change to
 `SqliteJournal._batch_commit_interval_s` / `_batch_commit_records` in
-[`journal_sql.py`](journal_sql.py) is one prose edit, not three.
+[`journal_sqlite.py`](journal_sqlite.py) is one prose edit, not three.
 
 Maintenance check: after changing journal persistence, recovery, storage
 layout, or teardown semantics, run

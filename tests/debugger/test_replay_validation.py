@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
+from easycat.debugger._bundle_routes import BundleRoutes
 from easycat.debugger._sources import DebuggerSource, _validated_replay_kwargs
-from easycat.debugger.server import _DebuggerRoutes
 
 
 @pytest.mark.parametrize("timing", [None, True, [], "slow"])
@@ -61,13 +61,7 @@ async def test_replay_route_maps_unhashable_enum_controls_to_bad_request(
         _artifact_fn=lambda _ref: None,
         _manifest_fn=lambda: {"supports_replay": True},
     )
-    routes = _DebuggerRoutes(
-        source,
-        web=Web,
-        ws_msg_type=None,
-        allow_remote=False,
-        registry=None,
-    )
+    routes = BundleRoutes(source, web=Web)
 
     status, payload = await routes.replay(Request())
 

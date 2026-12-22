@@ -15,7 +15,7 @@ from __future__ import annotations
 import pytest
 
 from easycat._credentials import has_usable_credential
-from easycat.cli.diagnose.doctor import _env_value_state
+from easycat.cli.diagnose._env_checks import _env_value_state
 from easycat.helpers import require_env
 
 _BLANK_VALUES = [" ", "   ", "\t", "\n", " \t\r\n "]
