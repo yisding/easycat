@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+import easycat.telephony._voice_server as voice_server_module
 import easycat.telephony.server as server_module
 from easycat.config import EasyConfig, TelephonyConfig
 from easycat.telephony import twilio_stream_parameters_from_form
@@ -163,8 +164,8 @@ class _ServerHarness:
             return self._shutdown
 
         monkeypatch.setattr(server_module, "require_module", lambda *a, **k: self.web)
-        monkeypatch.setattr(server_module.websockets, "serve", _fake_serve_ws)
-        monkeypatch.setattr(server_module, "create_shutdown_event", _fake_shutdown_event)
+        monkeypatch.setattr(voice_server_module.websockets, "serve", _fake_serve_ws)
+        monkeypatch.setattr(voice_server_module, "create_shutdown_event", _fake_shutdown_event)
 
     async def run(self, factory: Any, config: TwilioVoiceServerConfig, body: Any) -> None:
         """Start the server, await readiness, run ``body``, then shut down."""
@@ -549,7 +550,7 @@ def test_media_listener_closed_when_http_startup_fails(
         return media_server
 
     monkeypatch.setattr(server_module, "require_module", lambda *a, **k: web)
-    monkeypatch.setattr(server_module.websockets, "serve", _fake_serve_ws)
+    monkeypatch.setattr(voice_server_module.websockets, "serve", _fake_serve_ws)
 
     config = TwilioVoiceServerConfig(stream_url="wss://example/media", twilio_auth_token="tok")
 
@@ -579,7 +580,7 @@ def test_http_startup_failure_cleans_runner_when_media_close_fails(
     monkeypatch.setattr(web.TCPSite, "start", fail_site_start)
     monkeypatch.setattr(_FakeMediaServer, "close", fail_media_close)
     monkeypatch.setattr(server_module, "require_module", lambda *a, **k: web)
-    monkeypatch.setattr(server_module.websockets, "serve", fake_serve_ws)
+    monkeypatch.setattr(voice_server_module.websockets, "serve", fake_serve_ws)
     config = TwilioVoiceServerConfig(stream_url="wss://example/media", twilio_auth_token="tok")
 
     with pytest.raises(OSError, match="address already in use"):
@@ -614,11 +615,13 @@ async def test_cancelled_http_cleanup_still_waits_for_media_listener() -> None:
     config = TwilioVoiceServerConfig(stream_url="wss://example/media")
 
     starting = asyncio.create_task(
-        server_module._start_twiml_http_listener(
-            web,
-            config,
-            lambda _request: None,
-            media_server,
+        voice_server_module.start_webhook_listener(
+            carrier="Twilio",
+            config=config,
+            web=web,
+            webhook_path="/twiml",
+            handle_webhook=lambda _request: None,
+            media_server=media_server,
         )
     )
     await cleanup_started.wait()
@@ -674,7 +677,7 @@ def test_twilio_drains_media_sessions_after_http_listener_stop_failure(
         drained = True
 
     monkeypatch.setattr(harness.web.TCPSite, "stop", fail_site_stop)
-    monkeypatch.setattr(server_module.WebSocketSessionRuntime, "drain", record_drain)
+    monkeypatch.setattr(voice_server_module.WebSocketSessionRuntime, "drain", record_drain)
     config = TwilioVoiceServerConfig(
         stream_url="wss://example/media",
         unsafe_allow_unsigned_webhooks=True,
@@ -719,7 +722,7 @@ def test_twilio_shutdown_preserves_cancellation_during_media_drain(
         await never_finishes.wait()
 
     monkeypatch.setattr(harness.web.TCPSite, "stop", fail_site_stop)
-    monkeypatch.setattr(server_module.WebSocketSessionRuntime, "drain", block_drain)
+    monkeypatch.setattr(voice_server_module.WebSocketSessionRuntime, "drain", block_drain)
     config = TwilioVoiceServerConfig(
         stream_url="wss://example/media",
         unsafe_allow_unsigned_webhooks=True,
@@ -770,10 +773,10 @@ def test_twilio_shutdown_preserves_cancellation_during_http_listener_stop(
         drained = True
 
     monkeypatch.setattr(
-        server_module.WebSocketSessionRuntime, "start_draining", fail_start_draining
+        voice_server_module.WebSocketSessionRuntime, "start_draining", fail_start_draining
     )
     monkeypatch.setattr(harness.web.TCPSite, "stop", block_site_stop)
-    monkeypatch.setattr(server_module.WebSocketSessionRuntime, "drain", record_drain)
+    monkeypatch.setattr(voice_server_module.WebSocketSessionRuntime, "drain", record_drain)
     config = TwilioVoiceServerConfig(
         stream_url="wss://example/media",
         unsafe_allow_unsigned_webhooks=True,
@@ -819,7 +822,7 @@ def test_twilio_drains_sessions_after_media_listener_close_failure(
         drained = True
 
     monkeypatch.setattr(_FakeMediaServer, "close", fail_media_close)
-    monkeypatch.setattr(server_module.WebSocketSessionRuntime, "drain", record_drain)
+    monkeypatch.setattr(voice_server_module.WebSocketSessionRuntime, "drain", record_drain)
     config = TwilioVoiceServerConfig(
         stream_url="wss://example/media",
         unsafe_allow_unsigned_webhooks=True,
@@ -858,7 +861,8 @@ def test_twilio_shutdown_preserves_drain_cancellation_after_listener_error() -> 
         runner = type("_Runner", (), {"cleanup": lambda _self: _return_async()})()
 
         with pytest.raises(asyncio.CancelledError):
-            await server_module._shutdown_twilio_voice_app(
+            await voice_server_module.shutdown_voice_app(
+                carrier="Twilio",
                 runtime=_Runtime(),
                 media_server=object(),
                 site=site,

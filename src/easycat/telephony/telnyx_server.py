@@ -32,29 +32,20 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-import websockets
-
-from easycat._concurrency import RuntimeSupervisor
 from easycat._extras import require_module
-from easycat._signals import create_shutdown_event
-from easycat.server.transports import WebSocketSessionRuntime
 from easycat.teardown_budgets import (
     SERVER_DRAIN_TIMEOUT_S,
     SERVER_FORCE_SHUTDOWN_TIMEOUT_S,
 )
-from easycat.telephony._server_timeouts import validate_server_timeouts
 from easycat.telephony._stream_tokens import STREAM_TOKEN_PARAMETER, StreamTokenStore
+from easycat.telephony._voice_server import serve_voice_app, validate_server_timeouts
 from easycat.telephony.telnyx import (
     TELNYX_WEBHOOK_SIGNATURE_HEADER,
     TELNYX_WEBHOOK_TIMESTAMP_HEADER,
 )
-from easycat.transports._limits import MAX_WEBSOCKET_MESSAGE_BYTES
 
 if TYPE_CHECKING:
-    from websockets.asyncio.server import ServerConnection
-
     from easycat.config import EasyConfig
-    from easycat.session import Session
 
 logger = logging.getLogger(__name__)
 
@@ -189,116 +180,6 @@ class TelnyxVoiceServerConfig:
     force_shutdown_timeout_s: float = SERVER_FORCE_SHUTDOWN_TIMEOUT_S
 
 
-async def _start_webhook_http_listener(
-    web: Any,
-    config: TelnyxVoiceServerConfig,
-    handle_webhook: Callable[[Any], Any],
-    media_server: Any,
-) -> tuple[Any, Any]:
-    """Start the aiohttp webhook listener, returning ``(runner, site)``.
-
-    The media WebSocket listener is already bound by the time this runs. If HTTP
-    listener setup fails (for example because ``http_port`` is already in use),
-    close the media listener and tear down the partially set-up runner before
-    re-raising, so a startup failure does not leak the bound media port.
-    """
-    app = web.Application()
-    app.router.add_post(config.webhook_path, handle_webhook)
-    runner = web.AppRunner(app)
-    started = False
-    try:
-        await runner.setup()
-        site = web.TCPSite(runner, config.http_host, config.http_port)
-        await site.start()
-        started = True
-    finally:
-        if not started:
-            # HTTP setup can fail after the raw media listener was bound. Run
-            # every independent rollback stage even if one listener operation
-            # fails, while preserving the original startup exception (or task
-            # cancellation) as the outcome.
-            try:
-                media_server.close()
-            except Exception:
-                logger.warning(
-                    "Telnyx media listener close failed during HTTP startup rollback",
-                    exc_info=True,
-                )
-            try:
-                await runner.cleanup()
-            except Exception:
-                logger.warning(
-                    "Telnyx HTTP runner cleanup failed during startup rollback",
-                    exc_info=True,
-                )
-            finally:
-                # Cancellation while runner cleanup is suspended must not skip
-                # ownership of the already-closed raw media listener.
-                try:
-                    await media_server.wait_closed()
-                except Exception:
-                    logger.warning(
-                        "Telnyx media listener wait failed during HTTP startup rollback",
-                        exc_info=True,
-                    )
-    return runner, site
-
-
-async def _shutdown_telnyx_voice_app(
-    *,
-    runtime: Any,
-    media_server: Any,
-    site: Any,
-    runner: Any,
-    config: TelnyxVoiceServerConfig,
-) -> None:
-    """Drain media sessions even when the webhook listener cleanup fails."""
-    listener_error: Exception | None = None
-
-    def record_listener_error(stage: str, exc: Exception) -> None:
-        nonlocal listener_error
-        if listener_error is None:
-            listener_error = exc
-        else:
-            logger.warning("Telnyx %s also failed", stage)
-
-    async def _guarded_await(stage: str, coro: Any) -> None:
-        try:
-            await coro
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
-            record_listener_error(stage, exc)
-
-    # Set the drain fence before stopping the HTTP listener so accepted media
-    # connections cannot turn into new sessions during shutdown. A listener
-    # implementation can still reject ``close()``; that must not skip the
-    # independent HTTP cleanup or the runtime's session drain.
-    try:
-        runtime.start_draining(media_server)
-    except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
-        record_listener_error("media listener close", exc)
-    if site is not None:
-        await _guarded_await("HTTP site stop", site.stop())
-
-    # Nest the remaining stages so a cancellation during either listener await
-    # still runs the session drain. ``CancelledError`` deliberately is not
-    # caught: once cleanup has been given its chance, it propagates to the
-    # caller with ordinary cancellation semantics.
-    try:
-        if runner is not None:
-            await _guarded_await("HTTP runner cleanup", runner.cleanup())
-    finally:
-        try:
-            await runtime.drain(
-                media_server,
-                drain_timeout_s=config.drain_timeout_s,
-                force_timeout_s=config.force_shutdown_timeout_s,
-            )
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
-            record_listener_error("media runtime drain", exc)
-        if listener_error is not None:
-            raise listener_error
-
-
 async def serve_telnyx_voice_app(
     config_factory: Callable[[Any], EasyConfig],
     config: TelnyxVoiceServerConfig,
@@ -326,12 +207,7 @@ async def serve_telnyx_voice_app(
             "the wss:// media URL Telnyx connects back to. Set stream_url (or the "
             "TELNYX_STREAM_URL env var when running through VoiceApp)."
         )
-    validate_server_timeouts(
-        "TelnyxVoiceServerConfig",
-        start_timeout_s=config.start_timeout_s,
-        drain_timeout_s=config.drain_timeout_s,
-        force_shutdown_timeout_s=config.force_shutdown_timeout_s,
-    )
+    validate_server_timeouts(config)
     if not config.telnyx_api_key:
         raise ValueError(
             "TelnyxVoiceServerConfig.telnyx_api_key is required so POST "
@@ -354,38 +230,11 @@ async def serve_telnyx_voice_app(
             "unsafe_allow_unsigned_webhooks=True to accept unauthenticated webhooks."
         )
 
-    from easycat.config import create_session
-    from easycat.session_manager import SessionManager
     from easycat.telephony.telnyx_client import TelnyxCallControlClient
-    from easycat.transports.telnyx_media import TelnyxConnectionTransport
-    from easycat.transports.telnyx_media import TelnyxTransportConfig as _TelnyxTransportConfig
+    from easycat.transports.telnyx_media import TelnyxConnectionTransport, TelnyxTransportConfig
 
-    manager: SessionManager[int] = SessionManager()
     stream_tokens = StreamTokenStore(config.stream_token_secret)
-    assert config.telnyx_api_key is not None
     api_client = TelnyxCallControlClient(config.telnyx_api_key)
-
-    async def build_session(ws: ServerConnection) -> Session | None:
-        transport = TelnyxConnectionTransport(
-            ws,
-            config=_TelnyxTransportConfig(stream_token_validator=stream_tokens.consume_start),
-        )
-        if not await transport.wait_for_start(timeout_s=config.start_timeout_s):
-            return None
-        try:
-            return create_session(config_factory(transport))
-        except BaseException:
-            await transport.disconnect()
-            raise
-
-    runtime: WebSocketSessionRuntime[ServerConnection, Session] = WebSocketSessionRuntime(
-        manager=manager,
-        max_sessions=config.max_sessions,
-        runtime_supervisor=RuntimeSupervisor(capacity=1),
-        runtime_id="telnyx-media-server",
-        session_factory=build_session,
-        runtime_feedback=True,
-    )
 
     async def handle_webhook(request: Any) -> Any:
         return await _handle_telnyx_webhook_request(
@@ -396,41 +245,20 @@ async def serve_telnyx_voice_app(
             api_client=api_client,
         )
 
-    event = create_shutdown_event()
-    media_server: Any = None
-    runner: Any = None
-    site: Any = None
     try:
-        media_server = await websockets.serve(
-            runtime.handle,
-            config.host,
-            config.media_port,
-            compression=None,
-            max_size=MAX_WEBSOCKET_MESSAGE_BYTES,
-        )
-
-        runner, site = await _start_webhook_http_listener(
-            web, config, handle_webhook, media_server
-        )
-        logger.info(
-            "Telnyx voice server ready: media listener bound at %s:%s (WSS via public ingress), "
-            "webhook http://%s:%s%s",
-            config.host,
-            config.media_port,
-            config.http_host,
-            config.http_port,
-            config.webhook_path,
-        )
-
-        await event.wait()
-    finally:
-        await _shutdown_telnyx_voice_app(
-            runtime=runtime,
-            media_server=media_server,
-            site=site,
-            runner=runner,
+        await serve_voice_app(
+            carrier="Telnyx",
             config=config,
+            web=web,
+            webhook_path=config.webhook_path,
+            handle_webhook=handle_webhook,
+            build_transport=lambda ws: TelnyxConnectionTransport(
+                ws,
+                config=TelnyxTransportConfig(stream_token_validator=stream_tokens.consume_start),
+            ),
+            config_factory=config_factory,
         )
+    finally:
         await api_client.close()
 
 

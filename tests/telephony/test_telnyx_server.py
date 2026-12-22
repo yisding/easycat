@@ -29,6 +29,7 @@ from cryptography.hazmat.primitives.serialization import (
     PublicFormat,
 )
 
+import easycat.telephony._voice_server as voice_server_module
 import easycat.telephony.telnyx_client as telnyx_client_module
 import easycat.telephony.telnyx_server as telnyx_server_module
 from easycat.config import EasyConfig
@@ -248,8 +249,8 @@ class _ServerHarness:
             return self._shutdown
 
         monkeypatch.setattr(telnyx_server_module, "require_module", lambda *a, **k: self.web)
-        monkeypatch.setattr(telnyx_server_module.websockets, "serve", _fake_serve_ws)
-        monkeypatch.setattr(telnyx_server_module, "create_shutdown_event", _fake_shutdown_event)
+        monkeypatch.setattr(voice_server_module.websockets, "serve", _fake_serve_ws)
+        monkeypatch.setattr(voice_server_module, "create_shutdown_event", _fake_shutdown_event)
 
     async def run(self, factory: Any, config: TelnyxVoiceServerConfig, body: Any) -> None:
         """Start the server, await readiness, run ``body``, then shut down."""
@@ -606,7 +607,7 @@ def test_media_listener_closed_when_http_startup_fails(
         return media_server
 
     monkeypatch.setattr(telnyx_server_module, "require_module", lambda *a, **k: web)
-    monkeypatch.setattr(telnyx_server_module.websockets, "serve", _fake_serve_ws)
+    monkeypatch.setattr(voice_server_module.websockets, "serve", _fake_serve_ws)
 
     with pytest.raises(OSError, match="address already in use"):
         asyncio.run(serve_telnyx_voice_app(lambda t: None, default_config()))
@@ -640,7 +641,7 @@ def test_telnyx_drains_sessions_on_shutdown_even_when_listener_stop_fails(
         drained = True
 
     monkeypatch.setattr(harness.web.TCPSite, "stop", fail_site_stop)
-    monkeypatch.setattr(telnyx_server_module.WebSocketSessionRuntime, "drain", record_drain)
+    monkeypatch.setattr(voice_server_module.WebSocketSessionRuntime, "drain", record_drain)
     config = default_config(drain_timeout_s=1.5, force_shutdown_timeout_s=2.5)
 
     async def run() -> None:
