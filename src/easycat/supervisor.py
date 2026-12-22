@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Literal, Protocol
 
 from websockets.exceptions import ConnectionClosed
 
+from easycat._json import decode_json_object
 from easycat._net import constant_time_strings_equal, normalize_auth_token
 from easycat.audio_format import AudioChunk
 from easycat.events import (
@@ -180,7 +181,7 @@ async def serve_supervisor_websocket(
         )
         return
 
-    message = _decode_supervisor_subscribe(raw)
+    message = decode_json_object(raw)
     if message is None:
         await _close_supervisor_with_error(
             ws,
@@ -230,16 +231,6 @@ def _format_timeout_seconds(seconds: float) -> str:
     """Render a timeout for client-facing text, e.g. ``10 seconds`` or ``2.5 seconds``."""
     amount = f"{seconds:g}"
     return f"{amount} second" if amount == "1" else f"{amount} seconds"
-
-
-def _decode_supervisor_subscribe(raw: object) -> dict[str, object] | None:
-    if not isinstance(raw, str):
-        return None
-    try:
-        message = json.loads(raw)
-    except json.JSONDecodeError:
-        return None
-    return message if isinstance(message, dict) else None
 
 
 async def _stream_supervisor_audio(

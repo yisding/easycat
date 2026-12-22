@@ -38,19 +38,13 @@ from typing import Any
 
 from easycat.debug._pcm import decode_pcm_mono
 from easycat.debug._turn_timeline import record_mono_ns
+from easycat.runtime._record_fields import record_sequence
 from easycat.runtime.records import AEC_REFERENCE_FRAME_NAME
 
 # Track keys in the aligned view returned by :func:`align_tracks`.
 _MIC_IN = "mic_in"
 _REFERENCE = "reference"
 _POST_AEC = "post_aec"
-
-
-def _record_sequence(record: dict[str, Any]) -> int | None:
-    seq = record.get("sequence")
-    if isinstance(seq, bool) or not isinstance(seq, int):
-        return None
-    return seq
 
 
 def _record_mono_ns(record: dict[str, Any]) -> int:
@@ -62,7 +56,7 @@ def _record_mono_ns(record: dict[str, Any]) -> int:
     value = record_mono_ns(record)
     if value is not None:
         return value
-    seq = _record_sequence(record)
+    seq = record_sequence(record)
     return seq if seq is not None else 0
 
 
@@ -104,7 +98,7 @@ def align_tracks(
         pcm = resolve(ref) if callable(resolve) else None
         if not pcm:
             continue
-        sequence = _record_sequence(record)
+        sequence = record_sequence(record)
         if sequence is None:
             continue
         tracks[track].append(

@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 from dataclasses import dataclass, field
 from typing import Any, TypeGuard
 
+from easycat._json import decode_json_object
 from easycat._numeric import require_positive_int
 from easycat.events import DTMF, DTMFAggregated, EventBus
 from easycat.runtime.scope import BackgroundTaskScope
@@ -49,15 +49,8 @@ def parse_twilio_dtmf_message(message: str | dict[str, Any]) -> DTMF | None:
         A ``DTMF`` event if the message contains a valid DTMF digit,
         otherwise ``None``.
     """
-    if isinstance(message, str):
-        try:
-            data = json.loads(message)
-        except (json.JSONDecodeError, TypeError):
-            return None
-    else:
-        data = message
-
-    if not isinstance(data, dict):
+    data = message if isinstance(message, dict) else decode_json_object(message)
+    if data is None:
         return None
 
     if data.get("event") != "dtmf":

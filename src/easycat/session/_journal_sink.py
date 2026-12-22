@@ -65,6 +65,7 @@ from easycat.runtime.artifacts import (
 from easycat.runtime.journal import ExecutionJournal, append_journal_record_async
 from easycat.runtime.record_contracts import validate_builtin_record
 from easycat.runtime.records import ErrorInfo, JournalRecordKind
+from easycat.runtime.safe_defaults import truncate_with_count
 from easycat.validation.redaction import RedactionPolicy, redact_value
 
 logger = logging.getLogger(__name__)
@@ -189,14 +190,6 @@ _ERROR_OPTIONAL_ATTRS = (
 class _JournalEventProjection:
     data: dict[str, Any] | None
     error: ErrorInfo | None
-
-
-def _truncate_transport_degraded_detail(detail: str) -> str:
-    """Bound persisted transport diagnostic strings from untrusted transports."""
-    if len(detail) <= _MAX_TRANSPORT_DEGRADED_DETAIL_CHARS:
-        return detail
-    omitted = len(detail) - _MAX_TRANSPORT_DEGRADED_DETAIL_CHARS
-    return f"{detail[:_MAX_TRANSPORT_DEGRADED_DETAIL_CHARS]}… (truncated {omitted} chars)"
 
 
 def _coerce_json_native(value: Any) -> Any:
@@ -741,7 +734,7 @@ class SessionJournalSink:
             data={
                 "provider": event.provider,
                 "reason": event.reason,
-                "detail": _truncate_transport_degraded_detail(event.detail),
+                "detail": truncate_with_count(event.detail, _MAX_TRANSPORT_DEGRADED_DETAIL_CHARS),
                 "fatal": event.fatal,
             },
         )

@@ -21,8 +21,6 @@ import re
 import shlex
 import sys
 import tomllib
-from collections.abc import Iterator
-from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NoReturn
@@ -33,6 +31,7 @@ from rich.table import Table
 
 from easycat._audio_utils import resample_backend
 from easycat._credentials import has_usable_credential
+from easycat._env import temporary_environ
 from easycat._extras import PORTAUDIO_INSTALL_FIX
 from easycat._provider_registry import credential_env_vars, provider_env_vars
 from easycat.cli._errors import cli_command
@@ -401,20 +400,6 @@ def _parse_env_file(  # noqa: C901, PLR0912
         if key in allowed_names and key not in os.environ:
             values[key] = value
     return values
-
-
-@contextmanager
-def _temporary_env(values: dict[str, str]) -> Iterator[None]:
-    previous = {key: os.environ.get(key) for key in values}
-    try:
-        os.environ.update(values)
-        yield
-    finally:
-        for key, value in previous.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
 
 
 def _missing_provider_result(
@@ -1382,7 +1367,7 @@ def _resolve_selected_app(
     scaffold: ScaffoldRequirements | None,
     profile: str,
 ) -> SelectedApp | None:
-    """Derive the ``SelectedApp`` for this run (called INSIDE ``_temporary_env``).
+    """Derive the ``SelectedApp`` for this run (called INSIDE ``temporary_environ``).
 
     The environment snapshot is taken here so a ``--env-file`` value is visible
     to the planner, and the manifest pair is the one loaded before the
@@ -1532,7 +1517,7 @@ def doctor(
         # happen before ``_parse_env_file``: (a) the manifest's own reference
         # vars have to widen the --env-file allow-list, or a token supplied only
         # through `.env` would be dropped; (b) building the plan must happen
-        # INSIDE ``_temporary_env`` so --env-file values are visible to the
+        # INSIDE ``temporary_environ`` so --env-file values are visible to the
         # planner snapshot, and re-loading the file there would read it twice.
         # E601/E602/E104 propagate -> the same code and exit as `easycat plan`.
         from easycat.cli.diagnose._requirements import reference_var_names
@@ -1549,7 +1534,7 @@ def doctor(
     except ValueError as exc:
         _doctor_usage_error(f"Invalid --env-file: {exc}", json_output=json_output)
 
-    with _temporary_env(env_values):
+    with temporary_environ(env_values):
         selected = _resolve_selected_app(
             loaded=loaded, scaffold=scaffold, profile=selected_profile
         )

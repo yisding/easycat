@@ -31,7 +31,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import logging
 import socket
 import threading
@@ -42,6 +41,7 @@ from urllib.parse import urlsplit
 
 from easycat._audio_utils import to_mono_chunk
 from easycat._concurrency import shielded_cleanup
+from easycat._json import decode_json_object
 from easycat._net import is_loopback_host
 from easycat.audio_format import AudioChunk, AudioFormat
 from easycat.debug._pcm import full_scale as _full_scale
@@ -75,6 +75,7 @@ from easycat.debugger._sources import (
     _validated_replay_kwargs,
 )
 from easycat.debugger._waveform import decode_pcm_peaks, encode_peaks_png
+from easycat.runtime._record_fields import record_sequence
 from easycat.runtime.capabilities import close_if_supported
 from easycat.runtime.records import AEC_REFERENCE_FRAME_NAME
 
@@ -109,22 +110,6 @@ _WAVEFORM_MAX_PCM_BYTES = 32 * 1024 * 1024
 
 class _WaveformAudioTooLarge(ValueError):
     """Raised before waveform PCM would exceed its in-memory budget."""
-
-
-def _record_sequence(record: dict[str, Any]) -> int | None:
-    seq = record.get("sequence")
-    if isinstance(seq, bool) or not isinstance(seq, int):
-        return None
-    return seq
-
-
-def _websocket_control_payload(message: str) -> dict[str, Any] | None:
-    """Decode one optional JSON WebSocket control object."""
-    try:
-        payload = json.loads(message)
-    except (RecursionError, ValueError):
-        return None
-    return payload if isinstance(payload, dict) else None
 
 
 def _collect_audio_frames(
@@ -183,7 +168,7 @@ def _collect_audio_frames(
         blob = source.artifact(ref)
         if blob is None:
             continue
-        seq = _record_sequence(r)
+        seq = record_sequence(r)
         if seq is None:
             continue
         raw_bytes += len(blob)
@@ -1291,7 +1276,7 @@ class _DebuggerRoutes:
                 with contextlib.suppress(asyncio.TimeoutError):
                     msg = await asyncio.wait_for(ws.receive(), timeout=0.5)
                     if msg.type == ws_msg_type.TEXT:
-                        req = _websocket_control_payload(msg.data)
+                        req = decode_json_object(msg.data)
                         if req is not None and req.get("action") == "ping":
                             await ws.send_json({"type": "pong"})
                     elif msg.type in (

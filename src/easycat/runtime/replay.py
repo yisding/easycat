@@ -39,6 +39,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from easycat.debug._turn_timeline import safe_turn_id
 from easycat.errors import EASYCAT_E403, EasyCatError
+from easycat.runtime._record_fields import record_sequence
 from easycat.runtime.nondeterministic import NONDETERMINISTIC_FIELDS
 
 if TYPE_CHECKING:
@@ -345,13 +346,6 @@ def mask_nondeterministic(
     return _walk(copy.deepcopy(value), ())
 
 
-def _record_sequence(record: dict[str, Any]) -> int | None:
-    seq = record.get("sequence")
-    if isinstance(seq, bool) or not isinstance(seq, int):
-        return None
-    return seq
-
-
 # ── Provider version match ───────────────────────────────────────
 
 
@@ -565,7 +559,7 @@ class ReplayRunner:
 
             input_ref = record.get("input_ref")
             output_ref = record.get("output_ref")
-            sequence = _record_sequence(record)
+            sequence = record_sequence(record)
             if sequence is None:
                 continue
             frame = ReplayFrame(
@@ -660,7 +654,7 @@ class ReplayRunner:
             return False
         if not _is_tool_invocation(record):
             return False
-        sequence = _record_sequence(record)
+        sequence = record_sequence(record)
         if (
             sequence is None
             or (self._spec.from_sequence is not None and sequence < self._spec.from_sequence)
@@ -679,7 +673,7 @@ class ReplayRunner:
             raise ReplayError(
                 "Async tool executors are not supported by synchronous replay; "
                 "provide a synchronous executor.",
-                requested_sequence=_record_sequence(record),
+                requested_sequence=record_sequence(record),
             )
         executed.append(descriptor)
         logger.warning(
@@ -692,7 +686,7 @@ class ReplayRunner:
         low = self._spec.from_sequence
         high = self._spec.to_sequence
         for record in self._bundle.records():
-            seq = _record_sequence(record)
+            seq = record_sequence(record)
             if seq is None:
                 if _is_tool_phase(record):
                     yield record
@@ -828,7 +822,7 @@ class ReplayRunner:
                 actual_digest = _replay_value_digest(output)
 
             sequences = [
-                seq for record in cassette_records if (seq := _record_sequence(record)) is not None
+                seq for record in cassette_records if (seq := record_sequence(record)) is not None
             ]
             outcomes.append(
                 StageReplayResult(
@@ -948,7 +942,7 @@ def _format_version_mismatch(mismatches: Sequence[VersionMismatch]) -> str:
 
 def _first_sequence(records: Sequence[dict[str, Any]]) -> int | None:
     return next(
-        (seq for record in records if (seq := _record_sequence(record)) is not None),
+        (seq for record in records if (seq := record_sequence(record)) is not None),
         None,
     )
 

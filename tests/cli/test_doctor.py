@@ -1935,8 +1935,8 @@ def test_doctor_env_file_carries_manifest_reference_vars(
     env_file.write_text("SRV_TOK=from-file\nOPENAI_API_KEY=sk-from-file\n", encoding="utf-8")
     # Nothing doctor PRINTS today depends on which environment snapshot the
     # planner got (``check_env_vars`` reads the live environment inside
-    # ``_temporary_env``), so record the kwarg directly: this is the only
-    # assertion that fails if the snapshot moves back outside ``_temporary_env``.
+    # ``temporary_environ``), so record the kwarg directly: this is the only
+    # assertion that fails if the snapshot moves back outside ``temporary_environ``.
     recorded: dict[str, str] = {}
     real_derivation = requirements_module.selected_app_from_manifest
 
