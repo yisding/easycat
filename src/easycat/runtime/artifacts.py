@@ -7,22 +7,57 @@ artifacts via ``input_ref`` / ``output_ref`` fields on ``JournalRecord``.
 from __future__ import annotations
 
 import hashlib
-import hmac
-import json
 import logging
 import os
 import stat
 import threading
 import uuid
 import weakref
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal, Protocol, runtime_checkable
 
 from easycat._session_id import validate_persistent_session_id
+from easycat.runtime._artifact_io import (
+    _ACCOUNTING_OPEN_FLAGS,
+    _FILE_OPEN_FLAGS,
+    _FILE_WRITE_FLAGS,
+    _SUPPORTS_DESCRIPTOR_ARTIFACT_IO,
+    _create_exclusive_file,
+    _descriptor_identity,
+    _descriptor_matches,
+    _DescriptorIdentity,
+    _open_regular_at,
+    _read_all_fd,
+    _rewrite_file_fd,
+)
+from easycat.runtime._artifact_metadata import (
+    _ACCOUNTING_FILENAME,
+    _ARTIFACT_EPOCH_FILENAME,
+    _ARTIFACT_RETIREMENT_FILENAME,
+    _MANAGED_ARTIFACT_SUFFIX,
+    _MAX_ACCOUNTING_FILE_BYTES,
+    _MAX_ARTIFACT_EPOCH_FILE_BYTES,
+    _artifact_epoch_from_bytes,
+    _artifact_epoch_payload,
+    _artifact_retirement_from_bytes,
+    _artifact_retirement_payload,
+    _ArtifactAccounting,
+    _is_cleanup_token,
+    _is_sha256_ref,
+    _UnsupportedArtifactAccountingVersion,
+)
 from easycat.runtime._journal_lock import path_file_claim
+from easycat.runtime._private_files import (
+    DIRECTORY_OPEN_FLAGS,
+    metadata_is_link_or_reparse,
+    open_directory_chain,
+    path_has_link_or_reparse,
+    path_is_link_or_reparse,
+    write_all_fd,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -36,101 +71,8 @@ __all__ = [
 
 ArtifactClass = Literal["replay_critical", "debug_verbose"]
 
-_ACCOUNTING_FILENAME = ".easycat-artifact-bytes-v1.json"
-_ACCOUNTING_VERSION = 1
-_MAX_ACCOUNTING_FILE_BYTES = 4096
-_ARTIFACT_EPOCH_FILENAME = ".easycat-artifact-epoch-v1.json"
-_ARTIFACT_EPOCH_VERSION = 1
-_ARTIFACT_RETIREMENT_FILENAME = ".easycat-artifact-retirement-v1.json"
-_ARTIFACT_RETIREMENT_VERSION = 1
-_MANAGED_ARTIFACT_SUFFIX = ".owner"
-_MAX_ARTIFACT_EPOCH_FILE_BYTES = 256
 
-_DIRECTORY_OPEN_FLAGS = (
-    os.O_RDONLY
-    | getattr(os, "O_DIRECTORY", 0)
-    | getattr(os, "O_CLOEXEC", 0)
-    | getattr(os, "O_NOFOLLOW", 0)
-)
-
-
-def _artifact_file_open_flags() -> int:
-    """Build platform-specific flags for binary artifact-file reads."""
-    return (
-        os.O_RDONLY
-        | getattr(os, "O_BINARY", 0)
-        | getattr(os, "O_CLOEXEC", 0)
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_NONBLOCK", 0)
-    )
-
-
-def _artifact_file_write_flags() -> int:
-    """Build platform-specific flags for binary artifact-metadata rewrites."""
-    return (
-        os.O_WRONLY
-        | getattr(os, "O_BINARY", 0)
-        | getattr(os, "O_CLOEXEC", 0)
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_NONBLOCK", 0)
-    )
-
-
-def _artifact_accounting_open_flags() -> int:
-    """Build flags for a reusable binary accounting read/write descriptor."""
-    return (
-        os.O_RDWR
-        | getattr(os, "O_BINARY", 0)
-        | getattr(os, "O_CLOEXEC", 0)
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_NONBLOCK", 0)
-    )
-
-
-_FILE_OPEN_FLAGS = _artifact_file_open_flags()
-_FILE_CREATE_FLAGS = (
-    os.O_WRONLY
-    | os.O_CREAT
-    | os.O_EXCL
-    | getattr(os, "O_CLOEXEC", 0)
-    | getattr(os, "O_NOFOLLOW", 0)
-    | getattr(os, "O_BINARY", 0)
-)
-_FILE_WRITE_FLAGS = _artifact_file_write_flags()
-_ACCOUNTING_OPEN_FLAGS = _artifact_accounting_open_flags()
-_DIR_FD_FUNCTIONS: set[Callable[..., object]] = getattr(os, "supports_dir_fd", set())
-_FD_FUNCTIONS: set[Callable[..., object]] = getattr(os, "supports_fd", set())
-_NOFOLLOW_FUNCTIONS: set[Callable[..., object]] = getattr(os, "supports_follow_symlinks", set())
-_SUPPORTS_DESCRIPTOR_ARTIFACT_IO = (
-    hasattr(os, "fchmod")
-    and all(
-        function in _DIR_FD_FUNCTIONS
-        for function in (os.open, os.mkdir, os.rename, os.stat, os.unlink)
-    )
-    and os.scandir in _FD_FUNCTIONS
-    and os.stat in _NOFOLLOW_FUNCTIONS
-)
 _FILESYSTEM_ARTIFACT_STORES: weakref.WeakSet[FilesystemArtifactStore] = weakref.WeakSet()
-
-_DescriptorIdentity = tuple[int, int, int, int]
-
-
-def _descriptor_identity(fd: int) -> _DescriptorIdentity:
-    metadata = os.fstat(fd)
-    return (fd, metadata.st_dev, metadata.st_ino, stat.S_IFMT(metadata.st_mode))
-
-
-def _descriptor_matches(identity: _DescriptorIdentity) -> bool:
-    fd, device, inode, file_type = identity
-    try:
-        metadata = os.fstat(fd)
-    except OSError:
-        return False
-    return (
-        metadata.st_dev == device
-        and metadata.st_ino == inode
-        and stat.S_IFMT(metadata.st_mode) == file_type
-    )
 
 
 def _reset_filesystem_artifact_stores_after_fork() -> None:
@@ -140,103 +82,6 @@ def _reset_filesystem_artifact_stores_after_fork() -> None:
 
 if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_reset_filesystem_artifact_stores_after_fork)
-
-
-class _UnsupportedArtifactAccountingVersion(ValueError):
-    pass
-
-
-def _metadata_is_link_or_reparse(metadata: os.stat_result) -> bool:
-    if stat.S_ISLNK(metadata.st_mode):
-        return True
-    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
-    return bool(reparse_flag and getattr(metadata, "st_file_attributes", 0) & reparse_flag)
-
-
-def _path_is_link_or_reparse(path: Path) -> bool:
-    try:
-        metadata = path.lstat()
-    except FileNotFoundError:
-        return False
-    except OSError:
-        return True
-    return _metadata_is_link_or_reparse(metadata)
-
-
-def _open_directory_chain(path: Path, *, create: bool) -> int:
-    """Open an absolute directory path component-by-component without symlinks."""
-    absolute = path.absolute()
-    current = os.open(absolute.anchor or os.curdir, _DIRECTORY_OPEN_FLAGS)
-    try:
-        parts = absolute.parts[1:] if absolute.anchor else absolute.parts
-        for part in parts:
-            if create:
-                try:
-                    os.mkdir(part, mode=0o700, dir_fd=current)
-                except FileExistsError:
-                    pass
-            child = os.open(part, _DIRECTORY_OPEN_FLAGS, dir_fd=current)
-            os.close(current)
-            current = child
-        return current
-    except BaseException:
-        os.close(current)
-        raise
-
-
-def _open_regular_at(directory_fd: int, name: str) -> int:
-    fd = os.open(name, _FILE_OPEN_FLAGS, dir_fd=directory_fd)
-    if not stat.S_ISREG(os.fstat(fd).st_mode):
-        os.close(fd)
-        raise OSError(f"Refusing non-regular artifact path: {name}")
-    return fd
-
-
-def _read_all_fd(fd: int) -> bytes:
-    chunks: list[bytes] = []
-    while chunk := os.read(fd, 1024 * 1024):
-        chunks.append(chunk)
-    return b"".join(chunks)
-
-
-def _write_all_fd(fd: int, payload: bytes) -> None:
-    view = memoryview(payload)
-    while view:
-        written = os.write(fd, view)
-        if written <= 0:
-            raise OSError("Artifact write made no progress")
-        view = view[written:]
-
-
-def _create_exclusive_file(
-    path: str | Path,
-    payload: bytes,
-    *,
-    dir_fd: int | None = None,
-) -> None:
-    fd = os.open(path, _FILE_CREATE_FLAGS, 0o600, dir_fd=dir_fd)
-    try:
-        _write_all_fd(fd, payload)
-        if hasattr(os, "fchmod"):
-            os.fchmod(fd, 0o600)
-    finally:
-        os.close(fd)
-    if not hasattr(os, "fchmod"):
-        os.chmod(path, 0o600)
-
-
-def _rewrite_file_fd(fd: int, payload: bytes) -> None:
-    metadata = os.fstat(fd)
-    if not stat.S_ISREG(metadata.st_mode):
-        raise OSError("Refusing non-regular artifact accounting path")
-    if metadata.st_nlink != 1:
-        raise OSError("Refusing hard-linked artifact accounting path")
-    os.lseek(fd, 0, os.SEEK_SET)
-    _write_all_fd(fd, payload)
-    if metadata.st_size != len(payload):
-        os.ftruncate(fd, len(payload))
-    if hasattr(os, "fchmod") and metadata.st_mode & 0o777 != 0o600:
-        os.fchmod(fd, 0o600)
 
 
 @runtime_checkable
@@ -316,88 +161,6 @@ def _sha256(payload: bytes) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
-def _is_sha256_ref(ref: str) -> bool:
-    return len(ref) == 64 and all(char in "0123456789abcdef" for char in ref)
-
-
-def _is_cleanup_token(token: str) -> bool:
-    return len(token) == 32 and all(char in "0123456789abcdef" for char in token)
-
-
-def _artifact_epoch_payload(epoch: str | None) -> bytes:
-    return (
-        json.dumps(
-            {"epoch": epoch, "version": _ARTIFACT_EPOCH_VERSION},
-            separators=(",", ":"),
-            sort_keys=True,
-        )
-        + "\n"
-    ).encode("ascii")
-
-
-def _artifact_epoch_from_bytes(payload: bytes) -> str | None:
-    if len(payload) > _MAX_ARTIFACT_EPOCH_FILE_BYTES:
-        raise ValueError("artifact epoch file is too large")
-    try:
-        value = json.loads(payload.decode("ascii"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ValueError("invalid artifact epoch JSON") from exc
-    if not isinstance(value, dict) or set(value) != {"epoch", "version"}:
-        raise ValueError("invalid artifact epoch shape")
-    if value["version"] != _ARTIFACT_EPOCH_VERSION:
-        raise ValueError("unsupported artifact epoch version")
-    epoch = value["epoch"]
-    if epoch is not None and (not isinstance(epoch, str) or not _is_cleanup_token(epoch)):
-        raise ValueError("invalid artifact epoch")
-    return epoch
-
-
-def _artifact_retirement_payload(
-    retiring_epoch: str | None,
-    replacement_epoch: str,
-) -> bytes:
-    return (
-        json.dumps(
-            {
-                "replacement_epoch": replacement_epoch,
-                "retiring_epoch": retiring_epoch,
-                "version": _ARTIFACT_RETIREMENT_VERSION,
-            },
-            separators=(",", ":"),
-            sort_keys=True,
-        )
-        + "\n"
-    ).encode("ascii")
-
-
-def _artifact_retirement_from_bytes(payload: bytes) -> tuple[str | None, str]:
-    if len(payload) > _MAX_ARTIFACT_EPOCH_FILE_BYTES:
-        raise ValueError("artifact retirement intent is too large")
-    try:
-        value = json.loads(payload.decode("ascii"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ValueError("invalid artifact retirement JSON") from exc
-    if not isinstance(value, dict) or set(value) != {
-        "replacement_epoch",
-        "retiring_epoch",
-        "version",
-    }:
-        raise ValueError("invalid artifact retirement shape")
-    if value["version"] != _ARTIFACT_RETIREMENT_VERSION:
-        raise ValueError("unsupported artifact retirement version")
-    retiring_epoch = value["retiring_epoch"]
-    if retiring_epoch is not None and (
-        not isinstance(retiring_epoch, str) or not _is_cleanup_token(retiring_epoch)
-    ):
-        raise ValueError("invalid retiring artifact epoch")
-    replacement_epoch = value["replacement_epoch"]
-    if not isinstance(replacement_epoch, str) or not _is_cleanup_token(replacement_epoch):
-        raise ValueError("invalid replacement artifact epoch")
-    if retiring_epoch == replacement_epoch:
-        raise ValueError("artifact retirement epochs must differ")
-    return retiring_epoch, replacement_epoch
-
-
 @dataclass(frozen=True, slots=True)
 class ArtifactWriteReceipt:
     """Atomic put result; only a newly created ref carries cleanup ownership."""
@@ -405,122 +168,6 @@ class ArtifactWriteReceipt:
     ref: str
     created: bool
     cleanup_token: str | None
-
-
-@dataclass(frozen=True, slots=True)
-class _ArtifactAccounting:
-    """Checksummed same-boot byte coordination and optional delete intent."""
-
-    total_bytes: int
-    revision: int = 0
-    pending_delete_ref: str | None = None
-    pending_delete_before_bytes: int = 0
-
-    def to_bytes(self) -> bytes:
-        pending = (
-            None
-            if self.pending_delete_ref is None
-            else {
-                "before_bytes": self.pending_delete_before_bytes,
-                "kind": "delete",
-                "ref": self.pending_delete_ref,
-            }
-        )
-        accounting_fields = {
-            "pending": pending,
-            "revision": self.revision,
-            "total_bytes": self.total_bytes,
-            "version": _ACCOUNTING_VERSION,
-        }
-        canonical = json.dumps(
-            accounting_fields,
-            separators=(",", ":"),
-            sort_keys=True,
-        ).encode("ascii")
-        payload = {
-            "checksum": hashlib.sha256(canonical).hexdigest(),
-            **accounting_fields,
-        }
-        return (json.dumps(payload, separators=(",", ":"), sort_keys=True) + "\n").encode("ascii")
-
-    @classmethod
-    def from_bytes(  # noqa: C901, PLR0912 - strict persisted-schema validation
-        cls,
-        payload: bytes,
-    ) -> _ArtifactAccounting:
-        if len(payload) > _MAX_ACCOUNTING_FILE_BYTES:
-            raise ValueError("artifact accounting file is too large")
-        try:
-            value = json.loads(payload.decode("ascii"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ValueError("invalid artifact accounting JSON") from exc
-        if not isinstance(value, dict):
-            raise ValueError("invalid artifact accounting shape")  # noqa: TRY004 domain-specific validation error
-        version = value.get("version")
-        if isinstance(version, bool) or not isinstance(version, int):
-            raise ValueError("invalid artifact accounting version")  # noqa: TRY004 domain-specific validation error
-        if version != _ACCOUNTING_VERSION:
-            raise _UnsupportedArtifactAccountingVersion(
-                f"unsupported artifact accounting version: {version}"
-            )
-        if set(value) != {
-            "checksum",
-            "pending",
-            "revision",
-            "total_bytes",
-            "version",
-        }:
-            raise ValueError("invalid artifact accounting shape")
-        total_bytes = value["total_bytes"]
-        if isinstance(total_bytes, bool) or not isinstance(total_bytes, int) or total_bytes < 0:
-            raise ValueError("invalid artifact byte total")
-        revision = value["revision"]
-        if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
-            raise ValueError("invalid artifact accounting revision")
-        pending = value["pending"]
-        checksum = value["checksum"]
-        if not isinstance(checksum, str) or not _is_sha256_ref(checksum):
-            raise ValueError("invalid artifact accounting checksum")
-        canonical = json.dumps(
-            {
-                "pending": pending,
-                "revision": revision,
-                "total_bytes": total_bytes,
-                "version": version,
-            },
-            separators=(",", ":"),
-            sort_keys=True,
-        ).encode("ascii")
-        expected_checksum = hashlib.sha256(canonical).hexdigest()
-        if not hmac.compare_digest(checksum, expected_checksum):
-            raise ValueError("artifact accounting checksum mismatch")
-        if pending is None:
-            return cls(total_bytes=total_bytes, revision=revision)
-        if not isinstance(pending, dict) or set(pending) != {
-            "before_bytes",
-            "kind",
-            "ref",
-        }:
-            raise ValueError("invalid pending artifact delete")
-        if pending["kind"] != "delete":
-            raise ValueError("unsupported pending artifact accounting mutation")
-        ref = pending["ref"]
-        before_bytes = pending["before_bytes"]
-        if not isinstance(ref, str) or not _is_sha256_ref(ref):
-            raise ValueError("invalid pending artifact ref")
-        if (
-            isinstance(before_bytes, bool)
-            or not isinstance(before_bytes, int)
-            or before_bytes < 0
-            or before_bytes > total_bytes
-        ):
-            raise ValueError("invalid pending artifact byte count")
-        return cls(
-            total_bytes=total_bytes,
-            revision=revision,
-            pending_delete_ref=ref,
-            pending_delete_before_bytes=before_bytes,
-        )
 
 
 # ── In-memory backend ────────────────────────────────────────────
@@ -737,7 +384,7 @@ class FilesystemArtifactStore:
     def _pending_journal_retirements(data_dir: str | Path) -> tuple[str, ...]:
         """Return validated session ids with durable retirement intents."""
         artifacts_dir = Path(data_dir) / "artifacts"
-        if _path_is_link_or_reparse(artifacts_dir):
+        if path_is_link_or_reparse(artifacts_dir):
             return ()
         try:
             entries = tuple(artifacts_dir.iterdir())
@@ -753,9 +400,9 @@ class FilesystemArtifactStore:
                 marker_metadata = marker.lstat()
                 if (
                     not stat.S_ISDIR(metadata.st_mode)
-                    or _metadata_is_link_or_reparse(metadata)
+                    or metadata_is_link_or_reparse(metadata)
                     or not stat.S_ISREG(marker_metadata.st_mode)
-                    or _metadata_is_link_or_reparse(marker_metadata)
+                    or metadata_is_link_or_reparse(marker_metadata)
                     or marker_metadata.st_nlink != 1
                     or marker_metadata.st_size > _MAX_ARTIFACT_EPOCH_FILE_BYTES
                 ):
@@ -986,7 +633,7 @@ class FilesystemArtifactStore:
         )
         try:
             try:
-                _write_all_fd(tmp_fd, payload)
+                write_all_fd(tmp_fd, payload)
                 os.fchmod(tmp_fd, 0o600)
             finally:
                 os.close(tmp_fd)
@@ -1100,7 +747,7 @@ class FilesystemArtifactStore:
         if not _SUPPORTS_DESCRIPTOR_ARTIFACT_IO or self._current_session_fd() is not None:
             yield
             return
-        session_fd = _open_directory_chain(self._dir, create=create)
+        session_fd = open_directory_chain(self._dir, create=create)
         thread_id = threading.get_ident()
         identity = _descriptor_identity(session_fd)
         try:
@@ -1126,7 +773,7 @@ class FilesystemArtifactStore:
         active = self._current_session_fd()
         if active is not None:
             return active, False
-        return _open_directory_chain(self._dir, create=create), True
+        return open_directory_chain(self._dir, create=create), True
 
     def _close_accounting_fd_locked(self) -> None:
         cached = self._accounting_fd
@@ -1217,7 +864,7 @@ class FilesystemArtifactStore:
                 return "absent"
             except OSError:
                 return "uncertain"
-            if _metadata_is_link_or_reparse(metadata) or not stat.S_ISDIR(metadata.st_mode):
+            if metadata_is_link_or_reparse(metadata) or not stat.S_ISDIR(metadata.st_mode):
                 return "uncertain"
         return "directory"
 
@@ -1378,7 +1025,7 @@ class FilesystemArtifactStore:
         close_fd = False
         if not _SUPPORTS_DESCRIPTOR_ARTIFACT_IO:
             path = self._accounting_path()
-            if self._path_has_link_or_reparse(path):
+            if path_has_link_or_reparse(path):
                 raise OSError(f"Refusing symlinked artifact accounting path: {path}")
             fd = os.open(path, _FILE_OPEN_FLAGS)
             close_fd = True
@@ -1426,7 +1073,7 @@ class FilesystemArtifactStore:
 
     def _write_accounting_with_paths(self, payload: bytes) -> None:
         path = self._accounting_path()
-        if self._path_has_link_or_reparse(path):
+        if path_has_link_or_reparse(path):
             raise OSError(f"Refusing symlinked artifact accounting path: {path}")
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(path.parent, 0o700)
@@ -1437,7 +1084,7 @@ class FilesystemArtifactStore:
             return
         try:
             if not hasattr(os, "fchmod"):
-                if self._path_has_link_or_reparse(path):
+                if path_has_link_or_reparse(path):
                     raise OSError(f"Refusing symlinked artifact accounting path: {path}")
                 os.chmod(path, 0o600)
             _rewrite_file_fd(fd, payload)
@@ -1510,8 +1157,8 @@ class FilesystemArtifactStore:
             os.close(fd)
 
     def _regular_path_size(self, path: Path) -> int:
-        if self._path_has_link_or_reparse(path):
-            if _path_is_link_or_reparse(path):
+        if path_has_link_or_reparse(path):
+            if path_is_link_or_reparse(path):
                 return 0
             raise OSError(f"Refusing unsafe artifact path: {path}")
         try:
@@ -1527,13 +1174,13 @@ class FilesystemArtifactStore:
 
     def _ensure_artifacts_dir(self) -> None:
         if _SUPPORTS_DESCRIPTOR_ARTIFACT_IO:
-            artifacts_fd = _open_directory_chain(self._artifacts_dir, create=True)
+            artifacts_fd = open_directory_chain(self._artifacts_dir, create=True)
             try:
                 os.fchmod(artifacts_fd, 0o700)
             finally:
                 os.close(artifacts_fd)
             return
-        if self._path_has_link_or_reparse(self._artifacts_dir):
+        if path_has_link_or_reparse(self._artifacts_dir):
             raise OSError(f"Refusing symlinked artifact root: {self._artifacts_dir}")
         self._artifacts_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(self._artifacts_dir, 0o700)
@@ -1570,7 +1217,7 @@ class FilesystemArtifactStore:
     def _read_artifact_epoch_locked(self) -> str | None:
         if not _SUPPORTS_DESCRIPTOR_ARTIFACT_IO:
             path = self._dir / _ARTIFACT_EPOCH_FILENAME
-            if self._path_has_link_or_reparse(path):
+            if path_has_link_or_reparse(path):
                 raise OSError(f"Refusing unsafe artifact epoch path: {path}")
             try:
                 metadata = path.lstat()
@@ -1637,7 +1284,7 @@ class FilesystemArtifactStore:
     def _read_artifact_retirement_intent_locked(self) -> tuple[str | None, str] | None:
         if not _SUPPORTS_DESCRIPTOR_ARTIFACT_IO:
             path = self._dir / _ARTIFACT_RETIREMENT_FILENAME
-            if self._path_has_link_or_reparse(path):
+            if path_has_link_or_reparse(path):
                 raise OSError(f"Refusing unsafe artifact retirement path: {path}")
             try:
                 metadata = path.lstat()
@@ -1670,7 +1317,7 @@ class FilesystemArtifactStore:
     def _delete_artifact_retirement_intent_locked(self) -> None:
         if not _SUPPORTS_DESCRIPTOR_ARTIFACT_IO:
             path = self._dir / _ARTIFACT_RETIREMENT_FILENAME
-            if self._path_has_link_or_reparse(path):
+            if path_has_link_or_reparse(path):
                 raise OSError(f"Refusing unsafe artifact retirement path: {path}")
             path.unlink(missing_ok=True)
             return
@@ -1760,7 +1407,7 @@ class FilesystemArtifactStore:
         try:
             shard_fd = os.open(
                 entry.name,
-                _DIRECTORY_OPEN_FLAGS,
+                DIRECTORY_OPEN_FLAGS,
                 dir_fd=session_fd,
             )
         except OSError:
@@ -1913,7 +1560,7 @@ class FilesystemArtifactStore:
                 os.mkdir(ref[:2], mode=0o700, dir_fd=session_fd)
             except FileExistsError:
                 pass
-        shard_fd = os.open(ref[:2], _DIRECTORY_OPEN_FLAGS, dir_fd=session_fd)
+        shard_fd = os.open(ref[:2], DIRECTORY_OPEN_FLAGS, dir_fd=session_fd)
         if create:
             os.fchmod(shard_fd, 0o700)
         return shard_fd
@@ -1981,7 +1628,7 @@ class FilesystemArtifactStore:
                     try:
                         shard_fd = os.open(
                             entry.name,
-                            _DIRECTORY_OPEN_FLAGS,
+                            DIRECTORY_OPEN_FLAGS,
                             dir_fd=session_fd,
                         )
                     except FileNotFoundError:
@@ -2014,17 +1661,10 @@ class FilesystemArtifactStore:
     def _accounting_path(self) -> Path:
         return self._dir / _ACCOUNTING_FILENAME
 
-    @staticmethod
-    def _path_has_link_or_reparse(path: Path) -> bool:
-        absolute = path.absolute()
-        return any(
-            _path_is_link_or_reparse(candidate) for candidate in (absolute, *absolute.parents)
-        )
-
     def _open_ref_with_paths(self, ref: str) -> int:
         for path in (self._ref_path(ref), self._legacy_ref_path(ref)):
             try:
-                if self._path_has_link_or_reparse(path):
+                if path_has_link_or_reparse(path):
                     continue
                 fd = os.open(path, _FILE_OPEN_FLAGS)
             except OSError:
@@ -2044,13 +1684,13 @@ class FilesystemArtifactStore:
         # configured data directory is caller-controlled, while rejecting any
         # link/reparse point or metadata error visible at each checkpoint.
         path = self._ref_path(ref)
-        if self._path_has_link_or_reparse(path):
+        if path_has_link_or_reparse(path):
             raise OSError(f"Refusing symlinked artifact path: {path}")
         self._dir.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(self._dir, 0o700)
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(path.parent, 0o700)
-        if self._path_has_link_or_reparse(path):
+        if path_has_link_or_reparse(path):
             raise OSError(f"Refusing symlinked artifact path: {path}")
         self._replace_file_with_paths(path, payload)
 
@@ -2059,7 +1699,7 @@ class FilesystemArtifactStore:
         path: Path,
         payload: bytes,
     ) -> None:
-        if self._path_has_link_or_reparse(path):
+        if path_has_link_or_reparse(path):
             raise OSError(f"Refusing symlinked artifact path: {path}")
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(path.parent, 0o700)
@@ -2080,7 +1720,7 @@ class FilesystemArtifactStore:
     def _read_cleanup_token_with_paths(self, ref: str) -> str | None:
         path = self._cleanup_token_path(ref)
         try:
-            if self._path_has_link_or_reparse(path) or not path.is_file():
+            if path_has_link_or_reparse(path) or not path.is_file():
                 return None
             metadata = path.stat()
             if metadata.st_nlink != 1 or metadata.st_size > 64:
@@ -2092,7 +1732,7 @@ class FilesystemArtifactStore:
 
     def _create_cleanup_token_with_paths(self, ref: str, payload: bytes) -> None:
         path = self._cleanup_token_path(ref)
-        if self._path_has_link_or_reparse(path):  # noqa: SIM102 nested branches preserve decision context
+        if path_has_link_or_reparse(path):  # noqa: SIM102 nested branches preserve decision context
             if not self._delete_cleanup_token_with_paths(ref):
                 raise OSError(f"Refusing symlinked artifact cleanup token: {path}")
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -2107,8 +1747,8 @@ class FilesystemArtifactStore:
     def _delete_cleanup_token_with_paths(self, ref: str) -> bool:
         path = self._cleanup_token_path(ref)
         try:
-            if self._path_has_link_or_reparse(path):
-                if _path_is_link_or_reparse(path):
+            if path_has_link_or_reparse(path):
+                if path_is_link_or_reparse(path):
                     path.unlink()
                     return True
                 return False
@@ -2122,8 +1762,8 @@ class FilesystemArtifactStore:
     def _delete_managed_artifact_epoch_with_paths(self, ref: str) -> bool:
         path = self._managed_artifact_epoch_path(ref)
         try:
-            if self._path_has_link_or_reparse(path):
-                if _path_is_link_or_reparse(path):
+            if path_has_link_or_reparse(path):
+                if path_is_link_or_reparse(path):
                     path.unlink()
                     return True
                 return False
@@ -2135,7 +1775,7 @@ class FilesystemArtifactStore:
         return True
 
     def _managed_artifact_epochs_with_paths(self) -> dict[str, str | None]:
-        if self._path_has_link_or_reparse(self._dir):
+        if path_has_link_or_reparse(self._dir):
             raise OSError(f"Refusing unsafe artifact session path: {self._dir}")
         try:
             metadata = self._dir.lstat()
@@ -2150,7 +1790,7 @@ class FilesystemArtifactStore:
             if not _is_sha256_ref(ref) or path.parent.name != ref[:2]:
                 continue
             try:
-                if self._path_has_link_or_reparse(path):
+                if path_has_link_or_reparse(path):
                     continue
                 marker_metadata = path.stat()
                 if (
@@ -2171,8 +1811,8 @@ class FilesystemArtifactStore:
     def _delete_with_paths(self, ref: str) -> None:
         for path in (self._ref_path(ref), self._legacy_ref_path(ref)):
             try:
-                if self._path_has_link_or_reparse(path):
-                    if _path_is_link_or_reparse(path):
+                if path_has_link_or_reparse(path):
+                    if path_is_link_or_reparse(path):
                         path.unlink()
                     continue
                 if not path.is_file():
@@ -2182,7 +1822,7 @@ class FilesystemArtifactStore:
                 continue
 
     def _stored_bytes_with_paths(self) -> int:  # noqa: C901 - fail-closed traversal
-        if self._path_has_link_or_reparse(self._dir):
+        if path_has_link_or_reparse(self._dir):
             raise OSError(f"Refusing unsafe artifact session path: {self._dir}")
         try:
             metadata = self._dir.lstat()
@@ -2204,7 +1844,7 @@ class FilesystemArtifactStore:
                         metadata = entry.stat(follow_symlinks=False)
                     except FileNotFoundError:
                         continue
-                    if _metadata_is_link_or_reparse(metadata):
+                    if metadata_is_link_or_reparse(metadata):
                         continue
                     if stat.S_ISDIR(metadata.st_mode):
                         pending.append(Path(entry.path))

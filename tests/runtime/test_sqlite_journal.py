@@ -1338,7 +1338,7 @@ class TestCrashRecovery:
 
         monkeypatch.setattr(type(guarded), "lstat", denied_lstat)
 
-        assert private_files._path_is_link_or_reparse(guarded)
+        assert private_files.path_is_link_or_reparse(guarded)
 
     def test_private_copy_falls_back_without_descriptor_relative_io(
         self,
