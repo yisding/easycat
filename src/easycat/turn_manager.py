@@ -30,7 +30,7 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from easycat._epoch import Epoch, Lease
-from easycat._numeric import is_finite_real
+from easycat._numeric import is_finite_real, require_probability
 from easycat._turn_context import TurnContext
 from easycat.audio_format import AudioChunk
 from easycat.cancel import CancelToken
@@ -45,7 +45,7 @@ from easycat.events import (
     _mark_turn_started_observation,
 )
 from easycat.runtime.scope import RuntimeScope
-from easycat.smart_turn import SmartTurnProvider, _validate_probability_threshold
+from easycat.smart_turn import SmartTurnProvider
 
 logger = logging.getLogger(__name__)
 
@@ -192,7 +192,7 @@ class TurnManagerConfig:
         _validate_positive_integer("max_pre_roll_chunks", self.max_pre_roll_chunks)
         _validate_positive_integer("max_turn_audio_chunks", self.max_turn_audio_chunks)
         if self.endpoint_threshold is not None:
-            _validate_probability_threshold("endpoint_threshold", self.endpoint_threshold)
+            require_probability("endpoint_threshold", self.endpoint_threshold)
 
 
 class TurnManager:

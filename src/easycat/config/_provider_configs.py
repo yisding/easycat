@@ -8,8 +8,9 @@ from dataclasses import is_dataclass, replace
 from typing import Any, Literal, cast
 
 from easycat._credentials import has_usable_credential
+from easycat._numeric import require_probability
 from easycat.errors import EasyCatError, EasyConfigError
-from easycat.smart_turn import SmartTurnConfig, _validate_probability_threshold
+from easycat.smart_turn import SmartTurnConfig
 from easycat.stt.factory import STTProviderConfig
 from easycat.transports.local import LocalTransportConfig
 from easycat.tts.factory import TTSProviderConfig
@@ -78,7 +79,7 @@ def _normalize_smart_turn_config(
         return config
 
     try:
-        value = _validate_probability_threshold("smart_turn_sensitivity", sensitivity)
+        value = require_probability("smart_turn_sensitivity", sensitivity)
     except ValueError as exc:
         raise EasyConfigError(str(exc)) from exc
     # Higher sensitivity means "treat lower completion probabilities as enough

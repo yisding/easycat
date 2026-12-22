@@ -83,7 +83,7 @@
     "cancelled_error_handler\tsession/_turn_runner.py\tTurnRunner.on_turn_publication\texcept asyncio.CancelledError\tc6f3c453bccffb00\t0",
     "cancelled_error_handler\tsession/_warmup.py\tWarmupRunner.run\texcept asyncio.CancelledError\t1b286f5a5c8b9cec\t0",
     "cancelled_error_handler\tsession_manager.py\t_await_owned_stop\texcept asyncio.CancelledError\t4d295298081a75ae\t0",
-    "cancelled_error_handler\tsmart_turn.py\tSmartTurnONNX.detect\texcept asyncio.CancelledError\t0eb959dd259d6d10\t0",
+    "cancelled_error_handler\tsmart_turn/_onnx.py\tSmartTurnONNX.detect\texcept asyncio.CancelledError\t0eb959dd259d6d10\t0",
     "cancelled_error_handler\tstages/_capture.py\t_await_owned_artifact_io\texcept asyncio.CancelledError\t1be09f595cd7bcbe\t0",
     "cancelled_error_handler\tstages/_capture.py\t_await_owned_artifact_io\texcept asyncio.CancelledError\t4265cd7fb8d52774\t0",
     "cancelled_error_handler\tstt/base.py\tSTTBase._reap_retained_audio_send\texcept asyncio.CancelledError\ta416e45a919a81c7\t0",

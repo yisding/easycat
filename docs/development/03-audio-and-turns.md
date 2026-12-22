@@ -246,7 +246,7 @@ flowchart TD
   **after** the decision. Detector latency is not subtracted, and semantic
   incompleteness takes precedence over punctuation.
 
-Smart turn is [`smart_turn.py`](../../src/easycat/smart_turn.py) running a
+Smart turn is [`smart_turn/`](../../src/easycat/smart_turn/) running a
 bundled ONNX model,
 [`models/smart-turn-v3.2-cpu.onnx`](../../src/easycat/models/), so the semantic
 endpoint decision is local and adds no network hop — which is why treating its

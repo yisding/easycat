@@ -161,7 +161,7 @@ captured mic signal.
   intra-package imports: loopback-host + auth-token normalization shared by
   transports, CLI serve, server auth, and the debugger origin guard
   (`_net.py`), and env-var flag parsing (`_env.py`).
-- `smart_turn.py` — Optional ONNX-based endpoint detection that classifies
+- `smart_turn/` — Optional ONNX-based endpoint detection that classifies
   whether a user has finished speaking, enabling faster turn transitions
   without waiting for silence timeout.
 - `_dtmf_tones.py` (package root) — ITU-T Q.23 DTMF tone rendering

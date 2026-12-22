@@ -79,7 +79,7 @@
     "src/easycat/session/_stt_committer.py\tPLR0912\tSTTCommitter.start_event_loop._consume",
     "src/easycat/session/text.py\tC901\t_scan_markdown_link_or_image",
     "src/easycat/session/text.py\tPLR0912\t_scan_markdown_link_or_image",
-    "src/easycat/smart_turn.py\tC901\tSmartTurnONNX._chunks_to_float32_16k",
+    "src/easycat/smart_turn/_onnx.py\tC901\tSmartTurnONNX._chunks_to_float32_16k",
     "src/easycat/stages/agent.py\tC901\tAgentStage.execute_streaming",
     "src/easycat/stages/agent.py\tPLR0912\tAgentStage.execute_streaming",
     "src/easycat/stages/agent.py\tPLR0915\tAgentStage.execute_streaming",

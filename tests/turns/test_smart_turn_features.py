@@ -6,7 +6,7 @@ import hashlib
 
 import pytest
 
-from easycat._smart_turn_features import (
+from easycat.smart_turn._features import (
     _hertz_to_mel,
     _mel_filter_bank,
     _spectrogram,

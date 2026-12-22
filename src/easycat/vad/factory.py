@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal, TypeAlias
 
-from easycat._numeric import require_positive_int
+from easycat._numeric import require_positive_int, require_probability
 from easycat._pipeline_decisions import VAD_INSTANCE_METHODS, has_provider_shape
 from easycat._provider_catalog import ProviderCatalog
 from easycat.providers import VADProvider
@@ -17,7 +17,6 @@ from easycat.vad._base import (
     VADBackend,
     _validate_non_negative_ms,
     _validate_vad_backend,
-    _validate_vad_sensitivity,
 )
 from easycat.vad.funasr import _FUNASR_DEFAULT_CHUNK_MS, _FUNASR_DEFAULT_MODEL, FunASROnnxVAD
 from easycat.vad.krisp import KrispVAD
@@ -73,7 +72,7 @@ class VADConfig:
         _validate_non_negative_ms("min_speech_duration_ms", self.min_speech_duration_ms)
         _validate_non_negative_ms("min_silence_duration_ms", self.min_silence_duration_ms)
         if self.sensitivity is not None:
-            _validate_vad_sensitivity(self.sensitivity)
+            require_probability("sensitivity", self.sensitivity)
 
 
 @dataclass(frozen=True, slots=True)

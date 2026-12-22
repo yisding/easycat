@@ -78,9 +78,9 @@ def _patch_fake_onnx_runtime(
             return fake_ort
         raise AssertionError(f"unexpected module request: {name}")
 
-    monkeypatch.setattr("easycat.smart_turn.require_module", fake_require_module)
+    monkeypatch.setattr("easycat.smart_turn._onnx.require_module", fake_require_module)
     monkeypatch.setattr(
-        "easycat.smart_turn._WhisperFeatureExtractorNP",
+        "easycat.smart_turn._onnx._WhisperFeatureExtractorNP",
         lambda *, np, chunk_length: SimpleNamespace(id="fe"),
     )
     return build_calls
@@ -125,9 +125,11 @@ def test_smart_turn_ensure_loaded_uses_numpy_and_onnxruntime_only(
         created_feature_extractors.append((np, chunk_length))
         return "fake-feature-extractor"
 
-    monkeypatch.setattr("easycat.smart_turn.require_module", fake_require_module)
-    monkeypatch.setattr("easycat.smart_turn._WhisperFeatureExtractorNP", fake_feature_extractor)
-    monkeypatch.setattr("easycat.smart_turn._intra_op_thread_count", lambda: 3)
+    monkeypatch.setattr("easycat.smart_turn._onnx.require_module", fake_require_module)
+    monkeypatch.setattr(
+        "easycat.smart_turn._onnx._WhisperFeatureExtractorNP", fake_feature_extractor
+    )
+    monkeypatch.setattr("easycat.smart_turn._onnx._intra_op_thread_count", lambda: 3)
 
     provider = SmartTurnONNX(model_path=str(tmp_path / "smart-turn.onnx"))
     provider._ensure_loaded()
@@ -149,17 +151,17 @@ def test_intra_op_thread_count_respects_affinity_and_cap(
     expected: int,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat import smart_turn
+    from easycat.smart_turn import _resources
 
     monkeypatch.setattr(
-        smart_turn.os,
+        _resources.os,
         "sched_getaffinity",
         lambda _pid: set(range(available)),
         raising=False,
     )
-    monkeypatch.setattr(smart_turn, "_cgroup_cpu_count", lambda: None)
+    monkeypatch.setattr(_resources, "_cgroup_cpu_count", lambda: None)
 
-    assert smart_turn._intra_op_thread_count() == expected
+    assert _resources._intra_op_thread_count() == expected
 
 
 @pytest.mark.parametrize(
@@ -171,21 +173,21 @@ def test_intra_op_thread_count_respects_cgroup_quota(
     expected: int,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat import smart_turn
+    from easycat.smart_turn import _resources
 
     monkeypatch.setattr(
-        smart_turn.os,
+        _resources.os,
         "sched_getaffinity",
         lambda _pid: set(range(16)),
         raising=False,
     )
-    monkeypatch.setattr(smart_turn, "_cgroup_cpu_count", lambda: quota)
+    monkeypatch.setattr(_resources, "_cgroup_cpu_count", lambda: quota)
 
-    assert smart_turn._intra_op_thread_count() == expected
+    assert _resources._intra_op_thread_count() == expected
 
 
 def test_cgroup_cpu_count_reads_v2_quota(tmp_path: Path) -> None:
-    from easycat.smart_turn import _cgroup_cpu_count
+    from easycat.smart_turn._resources import _cgroup_cpu_count
 
     (tmp_path / "cpu.max").write_text("150000 100000\n")
 
@@ -193,7 +195,7 @@ def test_cgroup_cpu_count_reads_v2_quota(tmp_path: Path) -> None:
 
 
 def test_cgroup_cpu_count_reads_nested_v2_quota(tmp_path: Path) -> None:
-    from easycat.smart_turn import _cgroup_cpu_count
+    from easycat.smart_turn._resources import _cgroup_cpu_count
 
     cgroup_file = tmp_path / "self.cgroup"
     cgroup_file.write_text("0::/system.slice/easycat.service\n")
@@ -206,7 +208,7 @@ def test_cgroup_cpu_count_reads_nested_v2_quota(tmp_path: Path) -> None:
 
 
 def test_cgroup_cpu_count_reads_v1_quota(tmp_path: Path) -> None:
-    from easycat.smart_turn import _cgroup_cpu_count
+    from easycat.smart_turn._resources import _cgroup_cpu_count
 
     cpu_root = tmp_path / "cpu"
     cpu_root.mkdir()
@@ -217,7 +219,7 @@ def test_cgroup_cpu_count_reads_v1_quota(tmp_path: Path) -> None:
 
 
 def test_cgroup_cpu_count_reads_nested_v1_cpu_controller_quota(tmp_path: Path) -> None:
-    from easycat.smart_turn import _cgroup_cpu_count
+    from easycat.smart_turn._resources import _cgroup_cpu_count
 
     cgroup_file = tmp_path / "self.cgroup"
     cgroup_file.write_text("7:cpu,cpuacct:/system.slice/easycat.service\n")
@@ -230,7 +232,7 @@ def test_cgroup_cpu_count_reads_nested_v1_cpu_controller_quota(tmp_path: Path) -
 
 
 def test_cgroup_cpu_count_uses_tightest_ancestor_quota(tmp_path: Path) -> None:
-    from easycat.smart_turn import _cgroup_cpu_count
+    from easycat.smart_turn._resources import _cgroup_cpu_count
 
     cgroup_file = tmp_path / "self.cgroup"
     cgroup_file.write_text("0::/parent/child\n")
@@ -248,7 +250,7 @@ def test_cgroup_cpu_count_ignores_unbounded_or_invalid_v2_quota(
     quota: str,
     tmp_path: Path,
 ) -> None:
-    from easycat.smart_turn import _cgroup_cpu_count
+    from easycat.smart_turn._resources import _cgroup_cpu_count
 
     (tmp_path / "cpu.max").write_text(quota)
 
@@ -258,7 +260,7 @@ def test_cgroup_cpu_count_ignores_unbounded_or_invalid_v2_quota(
 def test_single_thread_mel_contraction_matches_dot() -> None:
     np = pytest.importorskip("numpy")
 
-    from easycat.smart_turn import _spectrogram
+    from easycat.smart_turn._features import _spectrogram
 
     class DotReference:
         def __getattr__(self, name: str) -> Any:
@@ -304,7 +306,7 @@ def test_single_thread_mel_contraction_matches_dot() -> None:
 def test_batched_spectrogram_matches_per_frame_reference() -> None:
     np = pytest.importorskip("numpy")
 
-    from easycat.smart_turn import _spectrogram
+    from easycat.smart_turn._features import _spectrogram
 
     rng = np.random.default_rng(11)
     waveform = rng.normal(size=1600).astype(np.float32)
@@ -541,9 +543,9 @@ def test_ensure_loaded_publishes_session_after_feature_extractor(
         assert release_feature_extractor.wait(timeout=_WORKER_EVENT_TIMEOUT)
         return SimpleNamespace(id="fe")
 
-    monkeypatch.setattr("easycat.smart_turn.require_module", fake_require_module)
+    monkeypatch.setattr("easycat.smart_turn._onnx.require_module", fake_require_module)
     monkeypatch.setattr(
-        "easycat.smart_turn._WhisperFeatureExtractorNP",
+        "easycat.smart_turn._onnx._WhisperFeatureExtractorNP",
         blocking_feature_extractor,
     )
 
@@ -782,7 +784,7 @@ def test_chunks_to_float32_16k_batches_same_rate_resampling(
         frombuffer=frombuffer,
         zeros=lambda size, dtype: FakeArray([0.0] * size),
     )
-    monkeypatch.setattr("easycat.smart_turn.resample", filtered_resample)
+    monkeypatch.setattr("easycat.smart_turn._onnx.resample", filtered_resample)
 
     provider = SmartTurnONNX(model_path="unused.onnx")
     provider._np = fake_np

@@ -126,7 +126,7 @@ against the code by a guard test
 
 Sources: [`turn_manager.py`](../src/easycat/turn_manager.py),
 [`vad/factory.py`](../src/easycat/vad/factory.py),
-[`smart_turn.py`](../src/easycat/smart_turn.py),
+[`smart_turn/`](../src/easycat/smart_turn/),
 [`transports/local.py`](../src/easycat/transports/local.py),
 [`integrations/agents/_agent_runner.py`](../src/easycat/integrations/agents/_agent_runner.py),
 and [`session/_types.py`](../src/easycat/session/_types.py).

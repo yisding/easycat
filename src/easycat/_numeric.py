@@ -54,3 +54,20 @@ def require_non_negative_number(name: str, value: object) -> None:
     """Raise :class:`ValueError` unless *value* is a finite number of at least zero."""
     if not is_finite_number(value) or value < 0:
         raise ValueError(f"{name} must be a non-negative number")
+
+
+def require_finite_positive_float(name: str, value: object) -> float:
+    """Return *value* as a float, rejecting booleans and anything not finite and positive."""
+    if not is_finite_number(value) or value <= 0:
+        raise ValueError(f"{name} must be a finite positive number")
+    return float(value)
+
+
+def require_probability(name: str, value: object) -> float:
+    """Return *value* as a float, raising :class:`ValueError` unless it is in 0..1."""
+    if not is_finite_real(value):
+        raise ValueError(f"{name} must be a number between 0 and 1")
+    probability = float(value)
+    if not 0 <= probability <= 1:
+        raise ValueError(f"{name} must be between 0 and 1")
+    return probability
