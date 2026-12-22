@@ -3,8 +3,10 @@
 Backend implementations live in sibling modules:
 
 - :mod:`easycat.runtime.journal_memory` — ``InMemoryRingBuffer``
-- :mod:`easycat.runtime.journal_sql` — ``SqliteJournal`` / ``LitestreamSqliteJournal`` /
-  ``LibsqlJournal``
+- :mod:`easycat.runtime.journal_sqlite` — ``SqliteJournal``
+- :mod:`easycat.runtime.journal_litestream` — ``LitestreamSqliteJournal``
+- :mod:`easycat.runtime.journal_libsql` — ``LibsqlJournal``
+- :mod:`easycat.runtime.journal_sql` — the base the SQL backends share
 - :mod:`easycat.runtime.journal_views` — ``ReadonlySqliteJournal`` /
   ``FrozenJournalSnapshot``
 - :mod:`easycat.runtime.journal_retention` — ``run_retention``

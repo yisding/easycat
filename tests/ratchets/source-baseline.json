@@ -130,7 +130,7 @@
     "cancelled_error_handler\tturn_manager.py\tTurnManager._silence_timeout\texcept asyncio.CancelledError\t5cd2397f33959d65\t0",
     "epoch_field\t_turn_context.py\tTurnContext\tinteger field _generation_counter\t55cd5b40868efabb\t0",
     "epoch_field\tdebugger/server.py\t_DevDebuggerState.__init__\tinteger field _selection_epoch\t838dcc148809ac24\t0",
-    "epoch_field\truntime/journal_sql.py\tSqliteJournal.__init__\tinteger field _batch_generation\tbfb6c74a45d3a3a7\t0",
+    "epoch_field\truntime/journal_sqlite.py\tSqliteJournal.__init__\tinteger field _batch_generation\tbfb6c74a45d3a3a7\t0",
     "epoch_field\tsession/_session.py\tSession.__init__\tinteger field _audio_capture_epoch\t37be4c0a8435c1b6\t0",
     "epoch_field\tsession/_stt_committer.py\tSTTCommitter.__init__\tinteger field _provider_close_scope_generation\t17cef5a124d4000c\t0",
     "epoch_field\tsession/_stt_committer.py\tSTTCommitter.__init__\tinteger field _provider_end_scope_generation\te65a67d5d432ba99\t0",
