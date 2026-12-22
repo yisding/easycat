@@ -93,13 +93,21 @@ captured mic signal.
   detection, and spoken-text timeline normalization
   (`_text_for_estimation_timeline`). The audio-byte→text estimation itself
   (`_estimate_text_spoken`) lives in `session/interruption.py`.
+- `session/_application_records.py` / `session/_dtmf_output.py` — validation
+  for `Session.record()` entries, and conversion of rendered DTMF tones to the
+  transport's output format.
 - `session/_types.py` — `SessionConfig`, `TurnState`, `Agent` protocol.
 
 ## Core Modules Around the Session
 
 - `config/` — `EasyConfig` (simplified, auto-wires OpenAI providers) and
   `SessionConfig` (advanced, explicit providers). `create_session()` factory
-  builds a wired Session. Field-by-field documentation lives in the
+  builds a wired Session. `config/easy.py` holds the `EasyConfig` and
+  `TextSessionConfig` dataclasses, `config/_telephony_config.py` the telephony
+  settings nested in them, `config/_validation.py` their checks, and
+  `config/_provider_configs.py` the lookup from provider names and keys to
+  provider configs. `config/_emergency_export.py` writes debug bundles when
+  the process exits abnormally. Field-by-field documentation lives in the
   [EasyConfig reference](reference/easyconfig.md).
 - `events.py` — `EventBus` pub/sub with sync/async handlers. Two event
   layers: provider-scoped (`STTEvent`, `TTSEvent`) emitted by providers,
@@ -120,7 +128,10 @@ captured mic signal.
   capabilities, such as `playback_acknowledgements()` and
   `protected_playback()`. The `ProtectedPlayback` protocol lets a transport
   hold a barge-in `clear` until an in-band DTMF burst has played; see
-  [Extending transports](extending/transport.md).
+  [Extending transports](extending/transport.md). `runtime/journal_sql.py`
+  holds the shared SQL journal, with one module per backend beside it:
+  `runtime/journal_sqlite.py`, `runtime/journal_litestream.py`, and
+  `runtime/journal_libsql.py`.
 - `validation/` — Validation report models, redaction, and runner helpers
   behind the `easycat validate` lanes. `validation/_lane_harness.py` holds
   `LaneHarness`, the shared start/finish bookkeeping (run-id allocation,
@@ -128,7 +139,9 @@ captured mic signal.
   through.
 - `stages/` — Pipeline stages wrapping providers with a uniform `execute` /
   `snapshot_state` / `handle_upstream` surface and optional journal
-  recording. `Stage` protocol defined in `stages/base.py`.
+  recording. `Stage` protocol defined in `stages/base.py`;
+  `stages/_provider_stage.py` and `stages/_capture.py` hold the failure,
+  latency, replay, and capture code the stages share.
 - `debug/` — `RunBundle` for serializing/loading complete session
   recordings. `load_bundle()` for test fixtures. `debug/_serialize.py` is
   the canonical record/config → JSON-safe-dict walk shared by the bundle
@@ -150,8 +163,13 @@ captured mic signal.
   `inspect`, `replay`, and `validate`. The `bundles`/`journal` command
   implementations live one-per-file under `cli/debug/` (follow, grep,
   diff, export, promote, latency, replay), with `cli/debug/bundles.py`
-  as the Typer app assembly.
+  as the Typer app assembly. `cli/docs.py` owns the docs route map, and
+  `cli/diagnose/` splits `doctor` into the command, environment checks, and
+  host checks.
 - `server/` — `VoiceServer` plus the shared signaling surface:
+  `server/_capacity.py` holds `CapacityGate` (session cap and draining),
+  `server/_websocket_runtime.py` holds `WebSocketSessionRuntime`, and
+  `server/transports.py` is the import path for both in application code.
   `server/auth.py` owns the unified `AuthPolicy` / `BearerTokenAuth` layer,
   and `server/_webrtc_handlers.py` holds `WebRTCSignalingHandlers`, the
   single copy of the stateless WebRTC config/stats/health/root/CORS
@@ -185,6 +203,18 @@ each implementing the corresponding Protocol. Base classes (`STTBase`,
 `easycat.transports` for out-of-tree transports (see
 [extending/](extending/README.md)).
 
+Providers that differ only in wire format share a base. The Twilio and Telnyx
+transports build on `transports/_telephony_protocol.py` and
+`transports/_telephony_lifecycle.py`, and keep their message formats in
+`transports/_twilio_messages.py` and `transports/_telnyx_messages.py`; both
+carriers' voice servers run on `telephony/_voice_server.py`. Cartesia and ElevenLabs share the
+persistent multi-context socket path in `tts/_multi_context_base.py`.
+`transports/webtransport.py` owns the WebTransport listener and re-exports the
+public names; HTTP/3 CONNECT handling, per-session streams, and the
+per-connection transport live in `transports/_webtransport_h3.py`,
+`transports/_webtransport_session.py`, and
+`transports/_webtransport_connection.py`.
+
 `stt/factory.py` and `tts/factory.py` each build a `ProviderCatalog`
 (`_provider_catalog.py`) from one `ProviderSpec` per backend. The catalog
 derives the `_PROVIDER_TO_CONFIG`, credential, install-extra, and API-domain
@@ -201,7 +231,8 @@ between Session and agents) with implementations `OpenAIAgentsBridge`,
 by wrapping a simple `async run(text) -> str` object — used for basic agents
 that need timeout/cancellation/history. `auto_adapt_agent()` in
 `integrations/agents/_factory.py` detects known framework objects and returns
-the right bridge.
+the right bridge. `integrations/agents/_langchain_messages.py` holds the
+message handling common to the LangChain and LangGraph bridges.
 
 Bridge text is either a flat sequence of unindexed `text_delta` events or an
 indexed sequence whose `text_replace` snapshots replace complete response

@@ -63,7 +63,7 @@ The table below is an ownership map, not a marketing list.
 | Browser debugger | [`debugger/`](../../src/easycat/debugger) | [observability guide](../observability.md) |
 | Provider discovery | [`_provider_catalog.py`](../../src/easycat/_provider_catalog.py) | [`stt/factory.py`](../../src/easycat/stt/factory.py), [`tts/factory.py`](../../src/easycat/tts/factory.py) |
 | WebSocket/WebRTC production process | [`server/`](../../src/easycat/server) | [`session_manager.py`](../../src/easycat/session_manager.py) |
-| Twilio and call policy | [`telephony/`](../../src/easycat/telephony), [`transports/twilio_media.py`](../../src/easycat/transports/twilio_media.py) | [telephony feature chapter](../using-easycat/10-telephony/) |
+| Twilio and call policy | [`telephony/`](../../src/easycat/telephony), [`transports/twilio_media.py`](../../src/easycat/transports/twilio_media.py), [`transports/_telephony_protocol.py`](../../src/easycat/transports/_telephony_protocol.py) | [telephony feature chapter](../using-easycat/10-telephony/) |
 | Validation and reports | [`validation/`](../../src/easycat/validation) | [validation workflow](../validation.md) |
 
 If a capability appears in several rows, ask which object owns its state. For
