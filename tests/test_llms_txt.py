@@ -1,6 +1,6 @@
 """Guards for the generated machine-facing docs (llms.txt / llms-full.txt)."""
 
-from easycat.cli._app import _docs_entries
+from easycat.cli.docs import _docs_entries
 from scripts.regen_llms_txt import (
     LLMS_FULL_TXT,
     LLMS_TXT,

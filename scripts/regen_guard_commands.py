@@ -5,7 +5,7 @@ recipes: each recipe's comment is its description and each recipe body is
 the raw no-``just`` fallback command. This script renders that data into:
 
 * ``src/easycat/cli/_guard_commands.py`` — the generated ``just guard-*``
-  names imported by ``easycat.cli._app`` for shipped route command hints
+  names imported by ``easycat.cli.docs`` for shipped route command hints
   (shipped code cannot read the repo justfile).
 * ``<!-- BEGIN auto:guard-commands format=... -->`` blocks in
   ``docs/validation.md``, ``CLAUDE.md``, ``AGENTS.md``, and

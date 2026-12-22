@@ -48,7 +48,7 @@ def _current_user_markdown_files() -> list[Path]:
 
 
 def _docs_route_markdown_files() -> set[Path]:
-    from easycat.cli._app import _DOCS_LINKS
+    from easycat.cli.docs import _DOCS_LINKS
 
     files: set[Path] = set()
     for entry in _DOCS_LINKS:

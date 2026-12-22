@@ -18,19 +18,16 @@ from typer.main import get_command
 from typer.testing import CliRunner
 
 import easycat.cli._app as cli_app
-from easycat.cli._app import (
-    _COMMAND_TEXT,
+from easycat.cli._app import _COMMAND_TEXT, _JOURNEY_SECTIONS, _register_commands, app
+from easycat.cli.docs import (
     _DOCS_AUDIENCE_ALIAS_NOTE,
     _DOCS_COMMAND_NOTE,
     _DOCS_LINKS,
     _DOCS_SOURCE_URL,
-    _JOURNEY_SECTIONS,
     _available_docs_audience_filters,
     _available_docs_audiences,
     _docs_entries,
     _format_docs_entry,
-    _register_commands,
-    app,
 )
 from tests._markdown import github_markdown_heading_anchors
 

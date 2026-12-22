@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from easycat import EasyConfig
-from easycat.cli._app import _docs_entries
+from easycat.cli.docs import _docs_entries
 from easycat.stt import OpenAIRealtimeSTTConfig
 from tests.teaching import _script_runner as script_runner
 

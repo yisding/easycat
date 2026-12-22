@@ -7,12 +7,8 @@ from pathlib import Path
 
 from typer.main import get_command
 
-from easycat.cli._app import (
-    _DOCS_LINKS,
-    _available_docs_audience_filters,
-    _register_commands,
-    app,
-)
+from easycat.cli._app import _register_commands, app
+from easycat.cli.docs import _DOCS_LINKS, _available_docs_audience_filters
 from scripts._justfile import just_recipe_commands
 from tests._pytest_targets import pytest_target_problems
 

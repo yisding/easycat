@@ -442,7 +442,7 @@ document and test the submodule contract instead.
 2. Register the page in the intended order and nesting under `nav` in
    [`mkdocs.yml`](../../mkdocs.yml).
 3. Add one route entry in
-   [`cli/_app.py`](../../src/easycat/cli/_app.py) with unique label/path,
+   [`cli/docs.py`](../../src/easycat/cli/docs.py) with unique label/path,
    audience, Diátaxis category, useful description, and valid commands.
 4. Add focused route-contract assertions when commands must track another
    source.

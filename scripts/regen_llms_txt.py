@@ -1,7 +1,7 @@
 """Refresh ``llms.txt`` and ``llms-full.txt`` from the docs route map.
 
 Both files are generated from the same source of truth as
-``easycat docs --json`` — the docs route table in ``easycat.cli._app``:
+``easycat docs --json`` — the docs route table in ``easycat.cli.docs``:
 
 * ``llms.txt`` — the llmstxt.org-style index: one link per maintained
   docs route with its audience label and description.
@@ -20,11 +20,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from easycat.cli._app import (
-    _DOCS_COMMAND_NOTE,
-    _DOCS_SOURCE_URL,
-    _docs_entries,
-)
+from easycat.cli.docs import _DOCS_COMMAND_NOTE, _DOCS_SOURCE_URL, _docs_entries
 
 ROOT = Path(__file__).resolve().parent.parent
 LLMS_TXT = ROOT / "llms.txt"

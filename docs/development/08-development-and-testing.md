@@ -270,7 +270,7 @@ The workflow and exact marker selections are maintained in
 ## 8.9 Documentation as a Maintained Surface
 
 The documentation route registry lives in
-[`cli/_app.py`](../../src/easycat/cli/_app.py). It powers:
+[`cli/docs.py`](../../src/easycat/cli/docs.py). It powers:
 
 - `easycat docs`;
 - audience-filtered human and JSON output;

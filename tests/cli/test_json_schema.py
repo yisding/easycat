@@ -24,11 +24,11 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from easycat.cli._app import (
+from easycat.cli._app import app
+from easycat.cli.docs import (
     _DOCS_AUDIENCE_ALIAS_NOTE,
     _DOCS_COMMAND_NOTE,
     _available_docs_audience_filters,
-    app,
 )
 from easycat.cli.scaffold import init as init_module
 from easycat.debug.bundle import FORMAT_VERSION

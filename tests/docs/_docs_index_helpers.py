@@ -7,7 +7,7 @@ import shlex
 from pathlib import Path
 from urllib.parse import unquote
 
-from easycat.cli._app import (
+from easycat.cli.docs import (
     _DOCS_COMMAND_NOTE,
     _DOCS_LINKS,
     _DOCS_ONBOARDING_GUARD_COMMANDS,

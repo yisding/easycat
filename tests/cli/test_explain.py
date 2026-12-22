@@ -11,8 +11,9 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from easycat.cli._app import _DOCS_AUDIENCE_ALIAS_NOTE, app
+from easycat.cli._app import app
 from easycat.cli.diagnose._codes import META_ENTRIES
+from easycat.cli.docs import _DOCS_AUDIENCE_ALIAS_NOTE
 from easycat.cli.scaffold._schema import SCHEMA_V1_KEYS, available_templates
 from easycat.debug.bundle import FORMAT_VERSION
 from easycat.errors import REGISTRY, register
