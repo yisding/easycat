@@ -264,14 +264,7 @@ fails. Origin: TEST-5 in
 [../archive/neo-plan-review.md](../archive/neo-plan-review.md), recorded nowhere
 else in the repo.
 
-### 6.6 Delete or regenerate `perf/ws3-final.json`
-
-Byte-identical to `perf/baseline.json` (`md5` `44fd1433c29185c64ca3db08a8abfb01`
-for both) and carrying the pre-workstream `git_sha 13051d2fd5f5`, so it asserts a
-post-workstream measurement that was never taken. Already adjudicated as a
-housekeeping nit, not a finding — carry it as cleanup, never as a gate.
-
-### 6.7 Guard source and docs citations of `plan/` filenames
+### 6.6 Guard source and docs citations of `plan/` filenames
 
 `plan` and `plan/**` are source-excluded at `pyproject.toml:203-204`, so a
 `plan/` filename cited from shipped code or a published docs page is a path no

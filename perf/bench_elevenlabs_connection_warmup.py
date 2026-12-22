@@ -10,13 +10,19 @@ Run with::
 
 from __future__ import annotations
 
-import argparse
 import asyncio
 import base64
 import json
-import statistics
-import time
 from collections.abc import AsyncIterator
+
+from _connection_bench import (
+    ScriptedTTSSocket,
+    first_audio_ms,
+    interleave,
+    parse_args,
+    print_comparison,
+    print_header,
+)
 
 from easycat.tts.elevenlabs_tts import (
     ElevenLabsStreamMode,
@@ -26,6 +32,8 @@ from easycat.tts.elevenlabs_tts import (
 
 
 class _HTTPResponse:
+    is_success = True
+
     def __init__(self, chunks: list[bytes]) -> None:
         self._chunks = chunks
 
@@ -74,48 +82,18 @@ class _HTTPClient:
         self._connected = False
 
 
-class _WSSocket:
-    def __init__(self, *, connect_delay_s: float) -> None:
-        self._connect_delay_s = connect_delay_s
-        self._queue: asyncio.Queue[str | None] = asyncio.Queue()
-
-    async def connect(self) -> None:
-        await asyncio.sleep(self._connect_delay_s)
-
+class _WSSocket(ScriptedTTSSocket):
     async def send(self, frame: str) -> None:
         message = json.loads(frame)
         if message.get("text") != "":
             return
-        context_id = message.get("context_id")
-        audio = base64.b64encode(b"\x00\x00" * 240).decode()
-        response = {"audio": audio}
+        response = {"audio": base64.b64encode(b"\x00\x00" * 240).decode()}
         terminal = {"isFinal": True}
-        if context_id is not None:
+        if (context_id := message.get("context_id")) is not None:
             response["contextId"] = context_id
             terminal["contextId"] = context_id
-        await self._queue.put(json.dumps(response))
-        await self._queue.put(json.dumps(terminal))
-
-    async def recv_iter(self) -> AsyncIterator[str]:
-        while True:
-            frame = await self._queue.get()
-            if frame is None:
-                return
-            yield frame
-
-    async def close(self) -> None:
-        await self._queue.put(None)
-
-
-async def _first_audio_ms(provider: ElevenLabsTTS) -> float:
-    started = time.perf_counter()
-    first_audio_ms: float | None = None
-    async for event in provider.synthesize("Latency benchmark."):
-        if event.audio is not None and first_audio_ms is None:
-            first_audio_ms = (time.perf_counter() - started) * 1000.0
-    if first_audio_ms is None:
-        raise RuntimeError("benchmark provider emitted no audio")
-    return first_audio_ms
+        await self.put(response)
+        await self.put(terminal)
 
 
 async def _http_samples(samples: int, connect_delay_s: float) -> tuple[list[float], list[float]]:
@@ -129,7 +107,7 @@ async def _http_samples(samples: int, connect_delay_s: float) -> tuple[list[floa
             )
         )
         cold._client = _HTTPClient(connect_delay_s=connect_delay_s)  # type: ignore[assignment]
-        cold_samples.append(await _first_audio_ms(cold))
+        cold_samples.append(await first_audio_ms(cold))
         await cold.close()
 
         warm = ElevenLabsTTS(
@@ -140,7 +118,7 @@ async def _http_samples(samples: int, connect_delay_s: float) -> tuple[list[floa
         )
         warm._client = _HTTPClient(connect_delay_s=connect_delay_s)  # type: ignore[assignment]
         await warm.warmup()
-        warm_samples.append(await _first_audio_ms(warm))
+        warm_samples.append(await first_audio_ms(warm))
         await warm.close()
     return cold_samples, warm_samples
 
@@ -162,51 +140,23 @@ async def _websocket_samples(
     persistent = ElevenLabsTTS(ElevenLabsTTSConfig(api_key="benchmark"))
     socket = _WSSocket(connect_delay_s=connect_delay_s)
     persistent._build_multi_ws = lambda _hook: socket  # type: ignore[method-assign]
-    await persistent.warmup()
-
-    one_shot_samples: list[float] = []
-    persistent_samples: list[float] = []
-    try:
-        for _ in range(samples):
-            one_shot_samples.append(await _first_audio_ms(one_shot))
-            persistent_samples.append(await _first_audio_ms(persistent))
-    finally:
-        await one_shot.close()
-        await persistent.close()
-    return one_shot_samples, persistent_samples
-
-
-def _percentile(samples: list[float], percentile: float) -> float:
-    ordered = sorted(samples)
-    index = round((len(ordered) - 1) * percentile)
-    return ordered[index]
-
-
-def _print_result(label: str, baseline: list[float], optimized: list[float]) -> None:
-    old_p50 = statistics.median(baseline)
-    new_p50 = statistics.median(optimized)
-    print(label)
-    print(f"  baseline:  p50={old_p50:.2f}ms p90={_percentile(baseline, 0.9):.2f}ms")
-    print(f"  optimized: p50={new_p50:.2f}ms p90={_percentile(optimized, 0.9):.2f}ms")
-    print(f"  reply-path savings: {old_p50 - new_p50:.2f}ms")
+    return await interleave(
+        one_shot, persistent, measure=first_audio_ms, close=ElevenLabsTTS.close, samples=samples
+    )
 
 
 async def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--samples", type=int, default=25)
-    parser.add_argument("--connect-delay-ms", type=float, default=80.0)
-    args = parser.parse_args()
-    if args.samples < 1:
-        parser.error("--samples must be at least 1")
-    if args.connect_delay_ms < 0:
-        parser.error("--connect-delay-ms must be non-negative")
-
+    args = parse_args()
     delay_s = args.connect_delay_ms / 1000.0
     http = await _http_samples(args.samples, delay_s)
     websocket = await _websocket_samples(args.samples, delay_s)
-    print(f"samples={args.samples} modeled_handshake={args.connect_delay_ms:.1f}ms")
-    _print_result("HTTP first reply", *http)
-    _print_result("WebSocket replies", *websocket)
+    print_header(args)
+    for label, (baseline, optimized) in (
+        ("HTTP first reply", http),
+        ("WebSocket replies", websocket),
+    ):
+        print(label)
+        print_comparison("baseline", baseline, "optimized", optimized, path="reply")
 
 
 if __name__ == "__main__":
