@@ -18,6 +18,7 @@ from easycat.integrations.agents.base import (
 )
 from easycat.integrations.agents.pydantic_ai import PydanticAIBridge, _GraphEventHandler
 from easycat.runtime import InMemoryRingBuffer
+from tests.integrations.agents._recorder_support import make_recorder
 
 
 def test_graph_snapshot_state_is_secret_safe_without_opaque_repr() -> None:
@@ -298,14 +299,6 @@ class FinalResultEvent:
     tool_call_id = "tc-final"
 
 
-def _recorder(journal: InMemoryRingBuffer | None = None) -> JournalAgentRecorder:
-    return JournalAgentRecorder(
-        journal=journal or InMemoryRingBuffer(capacity=1000),
-        artifact_store=None,
-        context=RecorderContext(run_id="r1", session_id="s1", turn_id="t1"),
-    )
-
-
 @pytest.mark.parametrize(
     ("call_event_cls", "result_event_cls"),
     [
@@ -318,7 +311,7 @@ def test_v2_tool_events_translate_to_tool_phases(
     result_event_cls: type[Any],
 ) -> None:
     journal = InMemoryRingBuffer(capacity=1000)
-    rec = _recorder(journal)
+    rec = make_recorder(journal)
 
     started = translate_event(call_event_cls(), rec)
     result = translate_event(result_event_cls(), rec)
@@ -353,7 +346,7 @@ def test_v2_function_tool_result_reads_part_content() -> None:
 @pytest.mark.parametrize("event_cls", [FunctionToolResultEvent, OutputToolResultEvent])
 def test_v2_tool_result_with_none_content_is_empty_string(event_cls: type[Any]) -> None:
     journal = InMemoryRingBuffer(capacity=1000)
-    rec = _recorder(journal)
+    rec = make_recorder(journal)
 
     event = translate_event(event_cls(_NoContentToolReturnPart()), rec)
 
@@ -429,7 +422,7 @@ def test_tool_call_delta_dict_is_serialized_as_text() -> None:
 
 def test_tool_call_delta_preserves_call_id_in_event_and_recorder() -> None:
     journal = InMemoryRingBuffer(capacity=1000)
-    recorder = _recorder(journal)
+    recorder = make_recorder(journal)
 
     event = translate_event(
         PartDeltaEvent(ToolCallPartDelta('{"city":', tool_call_id="tc-delta")),
@@ -450,7 +443,7 @@ def test_tool_call_delta_preserves_call_id_in_event_and_recorder() -> None:
 
 def test_tool_call_delta_reuses_call_id_for_argument_continuations() -> None:
     journal = InMemoryRingBuffer(capacity=1000)
-    recorder = _recorder(journal)
+    recorder = make_recorder(journal)
     tool_call_ids: dict[int, str] = {}
 
     initial = translate_event(
@@ -474,7 +467,7 @@ def test_tool_call_delta_reuses_call_id_for_argument_continuations() -> None:
 
 @pytest.mark.asyncio
 async def test_graph_event_handler_accepts_v2_stream_signature() -> None:
-    handler = _GraphEventHandler(_recorder())
+    handler = _GraphEventHandler(make_recorder())
 
     async def events():
         yield PartDeltaEvent(TextPartDelta("hello"))
@@ -489,7 +482,7 @@ async def test_graph_event_handler_accepts_v2_stream_signature() -> None:
 
 @pytest.mark.asyncio
 async def test_graph_event_handler_accumulates_same_index_replacement() -> None:
-    handler = _GraphEventHandler(_recorder())
+    handler = _GraphEventHandler(make_recorder())
 
     async def events():
         yield PartStartEvent(TextPart("stale"), index=1)
@@ -508,7 +501,7 @@ async def test_graph_event_handler_accumulates_same_index_replacement() -> None:
 
 @pytest.mark.asyncio
 async def test_graph_event_handler_namespaces_part_indexes_per_agent_stream() -> None:
-    handler = _GraphEventHandler(_recorder())
+    handler = _GraphEventHandler(make_recorder())
 
     async def first_stream():
         yield PartStartEvent(TextPart("first "), index=0)
@@ -526,7 +519,7 @@ async def test_graph_event_handler_namespaces_part_indexes_per_agent_stream() ->
 
 @pytest.mark.asyncio
 async def test_graph_event_handler_reserves_unique_indexes_for_concurrent_streams() -> None:
-    handler = _GraphEventHandler(_recorder())
+    handler = _GraphEventHandler(make_recorder())
     second_started = asyncio.Event()
 
     async def first_stream():
@@ -556,7 +549,7 @@ async def test_graph_event_handler_reserves_unique_indexes_for_concurrent_stream
 
 @pytest.mark.asyncio
 async def test_graph_event_handler_v1_events_append_new_parts_per_start() -> None:
-    handler = _GraphEventHandler(_recorder())
+    handler = _GraphEventHandler(make_recorder())
 
     # v1 single events carry no stream identity, so a repeated local index 0
     # from a second agent must claim a fresh part instead of replacing the
@@ -578,7 +571,7 @@ async def test_graph_event_handler_v1_events_append_new_parts_per_start() -> Non
 
 @pytest.mark.asyncio
 async def test_graph_event_handler_v1_and_v2_events_share_one_part_allocator() -> None:
-    handler = _GraphEventHandler(_recorder())
+    handler = _GraphEventHandler(make_recorder())
 
     async def v2_stream():
         yield PartStartEvent(TextPart("v2"), index=0)
@@ -673,7 +666,9 @@ async def test_iter_mode_namespaces_part_indexes_across_model_request_nodes() ->
     )
     bridge = PydanticAIBridge(agent=_FakeIterAgent([first_node, second_node]))
 
-    events = [event async for event in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder())]
+    events = [
+        event async for event in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder())
+    ]
 
     assert [(event.kind, event.text, event.part_index) for event in events] == [
         ("text_replace", "stale", 0),
@@ -687,7 +682,7 @@ async def test_iter_mode_namespaces_part_indexes_across_model_request_nodes() ->
 @pytest.mark.asyncio
 async def test_graph_event_handler_records_context_usage_and_model() -> None:
     journal = InMemoryRingBuffer(capacity=1000)
-    handler = _GraphEventHandler(_recorder(journal))
+    handler = _GraphEventHandler(make_recorder(journal))
     ctx = type(
         "GraphRunContext",
         (),
@@ -750,7 +745,9 @@ async def test_bridge_assigns_raw_mcp_servers_to_legacy_agent_attribute() -> Non
     agent = _LegacyMCPAgent()
     bridge = PydanticAIBridge(agent=agent, mcp_servers=["sse://legacy-server"])
 
-    events = [event async for event in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder())]
+    events = [
+        event async for event in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder())
+    ]
 
     assert agent.seen_mcp_servers == ["sse://legacy-server"]
     assert agent.mcp_servers == ["original"]
@@ -762,7 +759,9 @@ async def test_bridge_assigns_raw_mcp_servers_to_legacy_agent_attribute() -> Non
 async def test_bridge_speaks_structured_output_when_no_text_parts_stream() -> None:
     bridge = PydanticAIBridge(agent=_StructuredOutputAgent())
 
-    events = [event async for event in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder())]
+    events = [
+        event async for event in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder())
+    ]
 
     assert [(event.kind, event.text) for event in events] == [
         ("done", "{'utterance': 'hello', 'intent': 'capture'}")
@@ -779,7 +778,9 @@ async def test_graph_bridge_speaks_structured_output_when_no_text_parts_stream()
         initial_node_factory=lambda text, _state: text,
     )
 
-    events = [event async for event in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder())]
+    events = [
+        event async for event in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder())
+    ]
 
     assert [(event.kind, event.text) for event in events] == [
         ("done", "{'utterance': 'hello', 'intent': 'capture'}")
@@ -794,7 +795,7 @@ async def test_graph_bridge_does_not_replay_prior_session_output() -> None:
         state_factory=_GraphStateForSignature,
         initial_node_factory=lambda text, _state: text,
     )
-    first_recorder = _recorder()
+    first_recorder = make_recorder()
     second_recorder = JournalAgentRecorder(
         journal=InMemoryRingBuffer(capacity=1000),
         artifact_store=None,
@@ -830,7 +831,7 @@ async def test_bridge_records_v2_usage_accessor() -> None:
         event
         async for event in bridge.invoke(
             AgentTurnInput.from_text("hi"),
-            _recorder(journal),
+            make_recorder(journal),
         )
     ]
 
@@ -879,7 +880,9 @@ async def test_bridge_invokes_real_v2_test_model_when_extra_installed() -> None:
     agent = Agent(TestModel(custom_output_text="hello from v2"))
     bridge = PydanticAIBridge(agent=agent)
 
-    events = [event async for event in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder())]
+    events = [
+        event async for event in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder())
+    ]
 
     assert [(event.kind, event.text, event.part_index) for event in events] == [
         ("text_replace", "", 0),
@@ -939,7 +942,8 @@ async def test_bridge_invokes_real_v2_graph_keyword_iter_and_drains_final_node_e
     journal = InMemoryRingBuffer(capacity=1000)
 
     events = [
-        event async for event in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder(journal))
+        event
+        async for event in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder(journal))
     ]
 
     assert state.seen == ["start", "finish"]

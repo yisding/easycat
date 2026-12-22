@@ -18,7 +18,6 @@ import ast
 import json
 import shlex
 import zipfile
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -32,47 +31,14 @@ from easycat.cli.docs import (
 )
 from easycat.cli.scaffold import init as init_module
 from easycat.debug.bundle import FORMAT_VERSION
-from easycat.validation.report import (
-    GitMetadata,
-    ValidationCheck,
-    ValidationEnvironment,
-    ValidationRun,
-)
 from easycat.validation.runner import ValidationRunResult
+from tests.cli._validation_helpers import _validation_run
 
 
 def _assert_envelope(payload: dict, command: str, status: str = "ok") -> None:
     assert payload.get("schema_version") == 1, payload
     assert payload.get("command") == command, payload
     assert payload.get("status") == status, payload
-
-
-def _validation_run() -> ValidationRun:
-    return ValidationRun(
-        run_id="20260521T120000Z-quick-12345",
-        command=["uv", "run", "pytest", "-q"],
-        started_at=datetime(2026, 5, 21, 12, 0, 0, tzinfo=UTC),
-        finished_at=datetime(2026, 5, 21, 12, 0, 3, tzinfo=UTC),
-        duration_s=3.25,
-        status="pass",
-        exit_code=0,
-        tool_exit_codes={"pytest": 0},
-        git=GitMetadata(sha="abc123", branch="feature/validation", dirty=True),
-        environment=ValidationEnvironment(
-            python="3.12.13",
-            platform="Linux",
-            ci=False,
-            env_vars={"OPENAI_API_KEY": True},
-        ),
-        checks=[
-            ValidationCheck(
-                name="pytest.quick",
-                status="pass",
-                duration_s=2.75,
-                command=["uv", "run", "pytest", "-q"],
-            )
-        ],
-    )
 
 
 def _make_bundle(path: Path, records: list[dict]) -> None:

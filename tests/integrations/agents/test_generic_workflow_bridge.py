@@ -20,14 +20,7 @@ from easycat.integrations.agents.base import (
 from easycat.integrations.agents.generic_workflow import GenericWorkflowBridge
 from easycat.runtime import InMemoryRingBuffer
 from easycat.runtime.artifacts import InMemoryArtifactStore
-
-
-def _recorder(journal=None):
-    return JournalAgentRecorder(
-        journal=journal or InMemoryRingBuffer(capacity=1000),
-        artifact_store=None,
-        context=RecorderContext(run_id="r1", session_id="s1", turn_id="t1"),
-    )
+from tests.integrations.agents._recorder_support import make_recorder
 
 
 class _ShallowWorkflow:
@@ -134,7 +127,8 @@ class TestShallowMode:
         assert not bridge.deep_mode
 
         events = [
-            ev async for ev in bridge.invoke(AgentTurnInput.from_text("hello world"), _recorder())
+            ev
+            async for ev in bridge.invoke(AgentTurnInput.from_text("hello world"), make_recorder())
         ]
 
         done = [e for e in events if e.kind == "done"]
@@ -146,7 +140,7 @@ class TestShallowMode:
     async def test_invoke_yields_text(self):
         bridge = GenericWorkflowBridge(workflow=_ShallowWorkflow())
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         events = []
         async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
@@ -161,7 +155,7 @@ class TestShallowMode:
     @pytest.mark.asyncio
     async def test_invoke_streaming_variant(self):
         bridge = GenericWorkflowBridge(workflow=_ShallowStreamingWorkflow())
-        rec = _recorder()
+        rec = make_recorder()
         events = []
         async for ev in bridge.invoke(AgentTurnInput.from_text("hello world"), rec):
             events.append(ev)
@@ -172,7 +166,7 @@ class TestShallowMode:
     async def test_journal_has_workflow_node_cursor(self):
         bridge = GenericWorkflowBridge(workflow=_ShallowWorkflow())
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
         async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
             pass
 
@@ -193,7 +187,7 @@ class TestDeepMode:
     async def test_invoke_passes_recorder(self):
         bridge = GenericWorkflowBridge(workflow=_DeepWorkflow())
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         events = []
         async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
@@ -384,7 +378,7 @@ class TestStreamingStructuredOutput:
     @pytest.mark.asyncio
     async def test_streaming_variant_leaves_structured_output_none(self):
         bridge = GenericWorkflowBridge(workflow=_ShallowStreamingWorkflow())
-        rec = _recorder()
+        rec = make_recorder()
         done = None
         text = ""
         async for ev in bridge.invoke(AgentTurnInput.from_text("hello world"), rec):
@@ -407,7 +401,7 @@ class TestCursorCleanupOnCancel:
     async def test_shallow_streaming_aclose_balances_cursor(self):
         bridge = GenericWorkflowBridge(workflow=_SlowStreamingWorkflow())
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
         gen = bridge.invoke(AgentTurnInput.from_text("hi"), rec)
         # Consume the first chunk, then abort mid-stream (barge-in / timeout).
         first = await gen.__anext__()
@@ -424,7 +418,7 @@ class TestCursorCleanupOnCancel:
     async def test_aclose_propagates_to_non_generator_async_iterator(self, workflow_type):
         workflow = workflow_type()
         bridge = GenericWorkflowBridge(workflow)
-        stream = bridge.invoke(AgentTurnInput.from_text("hi"), _recorder())
+        stream = bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder())
 
         first = await anext(stream)
         assert first.kind == "text_delta"

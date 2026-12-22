@@ -13,10 +13,10 @@ from typing import Any, Self
 
 import pytest
 
-from easycat.integrations.agents._recorder import JournalAgentRecorder
-from easycat.integrations.agents.base import AgentTurnInput, RecorderContext
+from easycat.integrations.agents.base import AgentTurnInput
 from easycat.integrations.agents.pydantic_ai import PydanticAIBridge
 from easycat.runtime import InMemoryRingBuffer
+from tests.integrations.agents._recorder_support import make_recorder
 
 # ── Mock PydanticAI objects ──────────────────────────────────────
 
@@ -132,14 +132,6 @@ class _MockPydanticAgent:
 # ── Tests ────────────────────────────────────────────────────────
 
 
-def _recorder(journal: InMemoryRingBuffer | None = None) -> JournalAgentRecorder:
-    return JournalAgentRecorder(
-        journal=journal or InMemoryRingBuffer(capacity=1000),
-        artifact_store=None,
-        context=RecorderContext(run_id="r1", session_id="s1", turn_id="t1"),
-    )
-
-
 class TestPydanticAIAgentExample:
     """Plan appendix Example 1 — PydanticAIBridge Agent mode."""
 
@@ -171,7 +163,7 @@ class TestPydanticAIAgentExample:
         agent = _MockPydanticAgent("WeatherAgent", nodes, output="It will be warm.")
         bridge = PydanticAIBridge(agent=agent)
 
-        rec = _recorder()
+        rec = make_recorder()
         events = []
         async for ev in bridge.invoke(AgentTurnInput.from_text("forecast for Tokyo"), rec):
             events.append(ev)
@@ -197,7 +189,7 @@ class TestPydanticAIAgentExample:
         bridge = PydanticAIBridge(agent=agent)
 
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         async for _ in bridge.invoke(AgentTurnInput.from_text("weather?"), rec):
             pass
@@ -221,7 +213,7 @@ class TestPydanticAIAgentExample:
         bridge = PydanticAIBridge(agent=agent)
 
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         async for _ in bridge.invoke(AgentTurnInput.from_text("hello"), rec):
             pass

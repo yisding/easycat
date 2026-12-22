@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.integrations.agents._recorder_support import make_recorder
+
 from ._langchain_bridge_support import (
     AgentRunner,
     AgentRunnerConfig,
@@ -18,7 +20,6 @@ from ._langchain_bridge_support import (
     _InMemoryStore,
     _MockAIMessageChunk,
     _MockRunnable,
-    _recorder,
     _SingleCustomKeyHistoryRunnable,
     asyncio,
     pytest,
@@ -39,9 +40,9 @@ class TestLangChainBridgeHistoryStoreSync:
     async def _bridge_after_turn(self, reply: str = "raw reply") -> tuple[Any, Any]:
         runnable = _FakeHistoryRunnable(reply)
         bridge = LangChainBridge(runnable)
-        async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             pass
-        store = runnable.get_session_history("s1")  # _recorder() → session_id="s1"
+        store = runnable.get_session_history("s1")  # make_recorder() → session_id="s1"
         return bridge, store
 
     @pytest.mark.asyncio
@@ -86,7 +87,7 @@ class TestLangChainBridgeHistoryStoreSync:
             ]
         )
         bridge = LangChainBridge(runnable)
-        async for _ in bridge.invoke(AgentTurnInput.from_text("x"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("x"), make_recorder()):
             pass
         assert bridge._history_store() is None
         # Post-hoc edits still work on the shadow list.
@@ -126,7 +127,7 @@ class TestLangChainBridgeHistoryStoreSync:
 
         runnable = _HangingHistoryRunnable()
         # A prior, completed turn already persisted in the real store.
-        store = runnable.get_session_history("s1")  # _recorder() → session_id="s1"
+        store = runnable.get_session_history("s1")  # make_recorder() → session_id="s1"
         store.add_message({"role": "user", "content": "q1"})
         store.add_message({"role": "assistant", "content": "a1"})
 
@@ -134,7 +135,7 @@ class TestLangChainBridgeHistoryStoreSync:
         runner = AgentRunner(bridge, AgentRunnerConfig(timeout=0.05))
 
         with pytest.raises(AgentTimeoutError):
-            async for _ in runner.invoke(AgentTurnInput.from_text("q2"), _recorder()):
+            async for _ in runner.invoke(AgentTurnInput.from_text("q2"), make_recorder()):
                 pass
 
         # The partial turn was mirrored into the wrapped store...
@@ -156,7 +157,7 @@ class TestLangChainBridgeCopyReturningStore:
     async def _bridge_after_turn(self, reply: str = "raw reply") -> tuple[Any, Any]:
         runnable = _CopyStoreHistoryRunnable(reply)
         bridge = LangChainBridge(runnable)
-        async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             pass
         return bridge, runnable.get_session_history("s1")
 
@@ -192,7 +193,7 @@ class TestLangChainBridgeCustomHistoryFactoryConfig:
             runnable,
             config={"configurable": {"user_id": "u1", "conversation_id": "c1"}},
         )
-        async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             pass
         store = runnable.get_session_history(user_id="u1", conversation_id="c1")
         return bridge, store
@@ -230,7 +231,7 @@ class TestLangChainBridgeSingleCustomHistoryKey:
             runnable,
             config={"configurable": {"conversation_id": "c1"}},
         )
-        async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             pass
         store = runnable.get_session_history("c1")
         return bridge, store, runnable

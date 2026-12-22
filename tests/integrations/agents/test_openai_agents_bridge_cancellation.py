@@ -19,18 +19,9 @@ from typing import Any
 import pytest
 
 from easycat.cancel import CancelToken
-from easycat.integrations.agents._recorder import JournalAgentRecorder
-from easycat.integrations.agents.base import AgentTurnInput, CancellationMode, RecorderContext
+from easycat.integrations.agents.base import AgentTurnInput, CancellationMode
 from easycat.integrations.agents.openai_agents import OpenAIAgentsBridge
-from easycat.runtime import InMemoryRingBuffer
-
-
-def _recorder(journal: InMemoryRingBuffer | None = None) -> JournalAgentRecorder:
-    return JournalAgentRecorder(
-        journal=journal or InMemoryRingBuffer(capacity=1000),
-        artifact_store=None,
-        context=RecorderContext(run_id="r1", session_id="s1", turn_id="t1"),
-    )
+from tests.integrations.agents._recorder_support import make_recorder
 
 
 class _Agent:
@@ -182,7 +173,7 @@ async def test_barge_in_with_pending_tool_cancels_after_turn(monkeypatch):
     kinds = [
         event.kind
         async for event in bridge.invoke(
-            AgentTurnInput.from_text("look it up"), _recorder(), token
+            AgentTurnInput.from_text("look it up"), make_recorder(), token
         )
     ]
 
@@ -226,7 +217,9 @@ async def test_barge_in_mid_text_cancels_immediate(monkeypatch):
 
     texts = [
         event.text
-        async for event in bridge.invoke(AgentTurnInput.from_text("tell me"), _recorder(), token)
+        async for event in bridge.invoke(
+            AgentTurnInput.from_text("tell me"), make_recorder(), token
+        )
         if event.kind == "text_delta"
     ]
 
@@ -264,7 +257,7 @@ async def test_generator_close_strips_dangling_tool_calls(monkeypatch):
     monkeypatch.setattr(openai_agents_module, "Runner", _FakeRunner(result))
     bridge = OpenAIAgentsBridge(agent)
 
-    agen = bridge.invoke(AgentTurnInput.from_text("look it up"), _recorder())
+    agen = bridge.invoke(AgentTurnInput.from_text("look it up"), make_recorder())
     first = await agen.__anext__()
     assert first.kind == "tool_started"
     await agen.aclose()
@@ -295,7 +288,7 @@ async def test_generator_close_survives_cancel_error(monkeypatch):
     monkeypatch.setattr(openai_agents_module, "Runner", _FakeRunner(result))
     bridge = OpenAIAgentsBridge(agent)
 
-    agen = bridge.invoke(AgentTurnInput.from_text("hi"), _recorder())
+    agen = bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder())
     first = await agen.__anext__()
     assert first.kind == "text_delta"
     await agen.aclose()  # must not raise
@@ -315,7 +308,7 @@ async def test_generator_close_cancels_run(monkeypatch):
     monkeypatch.setattr(openai_agents_module, "Runner", _FakeRunner(result))
     bridge = OpenAIAgentsBridge(agent)
 
-    agen = bridge.invoke(AgentTurnInput.from_text("hi"), _recorder())
+    agen = bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder())
     first = await agen.__anext__()
     assert first.kind == "text_delta"
     # An external aclose() (text-session barge-in) must cancel the background run.
@@ -365,7 +358,7 @@ async def test_generator_close_closes_sdk_event_stream(monkeypatch):
     monkeypatch.setattr(openai_agents_module, "Runner", _FakeRunner(result))
     bridge = OpenAIAgentsBridge(agent)
 
-    stream = bridge.invoke(AgentTurnInput.from_text("hi"), _recorder())
+    stream = bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder())
     first = await anext(stream)
     assert first.kind == "text_delta"
     await stream.aclose()

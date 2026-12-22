@@ -14,10 +14,10 @@ from typing import Any, Self
 
 import pytest
 
-from easycat.integrations.agents._recorder import JournalAgentRecorder
-from easycat.integrations.agents.base import AgentTurnInput, RecorderContext
+from easycat.integrations.agents.base import AgentTurnInput
 from easycat.integrations.agents.pydantic_ai import PydanticAIBridge
 from easycat.runtime import InMemoryRingBuffer
+from tests.integrations.agents._recorder_support import make_recorder
 
 # ── Mock PydanticAI event types ──────────────────────────────────
 
@@ -96,14 +96,6 @@ class WorkflowState:
 # ── Tests ────────────────────────────────────────────────────────
 
 
-def _recorder(journal: InMemoryRingBuffer | None = None) -> JournalAgentRecorder:
-    return JournalAgentRecorder(
-        journal=journal or InMemoryRingBuffer(capacity=1000),
-        artifact_store=None,
-        context=RecorderContext(run_id="r1", session_id="s1", turn_id="t1"),
-    )
-
-
 class TestPydanticAIGraphExample:
     """Plan appendix Example 2 — PydanticAIBridge Graph mode."""
 
@@ -128,7 +120,7 @@ class TestPydanticAIGraphExample:
         )
 
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         # Patch graph.iter to mark handler as called (convention check).
         original_iter = graph.iter
@@ -165,7 +157,7 @@ class TestPydanticAIGraphExample:
         )
 
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         original_iter = graph.iter
 
@@ -214,7 +206,7 @@ class TestPydanticAIGraphExample:
         )
 
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         original_iter = graph.iter
 

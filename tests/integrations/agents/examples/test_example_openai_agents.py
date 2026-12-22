@@ -13,10 +13,10 @@ from typing import Any
 
 import pytest
 
-from easycat.integrations.agents._recorder import JournalAgentRecorder
-from easycat.integrations.agents.base import AgentTurnInput, RecorderContext
+from easycat.integrations.agents.base import AgentTurnInput
 from easycat.integrations.agents.openai_agents import OpenAIAgentsBridge
 from easycat.runtime import InMemoryRingBuffer
+from tests.integrations.agents._recorder_support import make_recorder
 
 # ── Mock SDK objects ─────────────────────────────────────────────
 
@@ -66,14 +66,6 @@ class _MockRunner:
 # ── Tests ────────────────────────────────────────────────────────
 
 
-def _recorder(journal: InMemoryRingBuffer | None = None) -> JournalAgentRecorder:
-    return JournalAgentRecorder(
-        journal=journal or InMemoryRingBuffer(capacity=1000),
-        artifact_store=None,
-        context=RecorderContext(run_id="r1", session_id="s1", turn_id="t1"),
-    )
-
-
 class TestOpenAIAgentsExample:
     """Plan appendix Example 6 — OpenAIAgentsBridge."""
 
@@ -90,7 +82,7 @@ class TestOpenAIAgentsExample:
 
         bridge = OpenAIAgentsBridge(agent=agent)
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         import easycat.integrations.agents.openai_agents as oai_mod
 
@@ -124,7 +116,7 @@ class TestOpenAIAgentsExample:
 
         bridge = OpenAIAgentsBridge(agent=agent)
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         import easycat.integrations.agents.openai_agents as oai_mod
 

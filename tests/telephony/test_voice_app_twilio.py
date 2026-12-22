@@ -29,6 +29,12 @@ from easycat.transports.twilio_media import (
     twiml_connect_stream,
 )
 from easycat.voice_app import VoiceApp
+from tests.telephony._voice_server_harness import (
+    FakeAiohttpWeb,
+    FakeMediaServer,
+    ServerHarness,
+    capture_delegation,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -70,139 +76,16 @@ class _FakeTwilioTransport:
             events.append("disconnect")
 
 
-# ── Shared fake aiohttp.web + server driver ───────────────────────────
-
-
-class _FakeAiohttpWeb:
-    """Minimal aiohttp.web stand-in capturing routes and teardown calls."""
-
-    def __init__(self) -> None:
-        self.routes: dict[str, Any] = {}
-        self.runner_cleaned = False
-        self.site_stopped = False
-        web = self
-
-        class Response:
-            def __init__(
-                self,
-                *,
-                text: str = "",
-                content_type: str = "text/plain",
-                status: int = 200,
-            ) -> None:
-                self.text = text
-                self.content_type = content_type
-                self.status = status
-
-        class _Router:
-            def add_post(self, path: str, handler: Any) -> None:
-                web.routes[path] = handler
-
-        class Application:
-            def __init__(self) -> None:
-                self.router = _Router()
-
-        class AppRunner:
-            def __init__(self, app: Any) -> None:
-                self.app = app
-
-            async def setup(self) -> None:
-                return None
-
-            async def cleanup(self) -> None:
-                web.runner_cleaned = True
-
-        class TCPSite:
-            def __init__(self, runner: Any, host: str, port: int) -> None:
-                self.runner = runner
-
-            async def start(self) -> None:
-                return None
-
-            async def stop(self) -> None:
-                web.site_stopped = True
-
-        self.Response = Response
-        self.Application = Application
-        self.AppRunner = AppRunner
-        self.TCPSite = TCPSite
-
-
-class _FakeMediaServer:
-    def __init__(self) -> None:
-        self.closed = False
-        self.close_connections: bool | None = None
-
-    def close(self, close_connections: bool = True) -> None:
-        self.closed = True
-        self.close_connections = close_connections
-
-    async def wait_closed(self) -> None:
-        return None
-
-
-class _ServerHarness:
-    """Patches the helper's I/O seams and lets a test drive one lifecycle."""
-
-    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.web = _FakeAiohttpWeb()
-        self.media_server = _FakeMediaServer()
-        self.media_handler: Any = None
-        self.serve_kwargs: dict[str, Any] = {}
-        self._started = asyncio.Event()
-        self._shutdown = asyncio.Event()
-
-        async def _fake_serve_ws(
-            handler: Any, host: str, port: int, **kwargs: Any
-        ) -> _FakeMediaServer:
-            self.media_handler = handler
-            self.serve_kwargs = kwargs
-            return self.media_server
-
-        def _fake_shutdown_event() -> asyncio.Event:
-            self._started.set()
-            return self._shutdown
-
-        monkeypatch.setattr(server_module, "require_module", lambda *a, **k: self.web)
-        monkeypatch.setattr(voice_server_module.websockets, "serve", _fake_serve_ws)
-        monkeypatch.setattr(voice_server_module, "create_shutdown_event", _fake_shutdown_event)
-
-    async def run(self, factory: Any, config: TwilioVoiceServerConfig, body: Any) -> None:
-        """Start the server, await readiness, run ``body``, then shut down."""
-        task = asyncio.create_task(serve_twilio_voice_app(factory, config))
-        await self._started.wait()
-        try:
-            await body(self)
-        finally:
-            self._shutdown.set()
-            await task
-
-
 # ── Delegation: run('twilio') ────────────────────────────────────────
+
+
+def _harness(monkeypatch: pytest.MonkeyPatch) -> ServerHarness:
+    return ServerHarness(monkeypatch, server_module, serve_twilio_voice_app)
 
 
 @pytest.fixture
 def captured_twilio(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    """Capture the (factory, config) passed to the server helper and short-circuit
-    ``asyncio.run`` so ``run('twilio')`` never opens a socket."""
-    captured: dict[str, Any] = {}
-
-    async def _fake_serve(factory: Any, config: Any) -> None:
-        captured["factory"] = factory
-        captured["config"] = config
-
-    def _fake_asyncio_run(coro: Any) -> None:
-        # Drive the (fake) coroutine to completion without owning a loop.
-        captured["asyncio_run_called"] = True
-        loop = asyncio.new_event_loop()
-        try:
-            loop.run_until_complete(coro)
-        finally:
-            loop.close()
-
-    monkeypatch.setattr(server_module, "serve_twilio_voice_app", _fake_serve)
-    monkeypatch.setattr("asyncio.run", _fake_asyncio_run)
-    return captured
+    return capture_delegation(monkeypatch, server_module, "serve_twilio_voice_app")
 
 
 def test_twilio_run_delegates_to_helper(captured_twilio: dict[str, Any]) -> None:
@@ -263,22 +146,7 @@ def test_run_twilio_voice_app_drives_async_server(
     loop ownership lives next to the async server, so ``VoiceApp._run_twilio``
     no longer calls ``asyncio.run`` itself.
     """
-    captured: dict[str, Any] = {}
-
-    async def _fake_serve(factory: Any, config: Any) -> None:
-        captured["factory"] = factory
-        captured["config"] = config
-
-    def _fake_asyncio_run(coro: Any) -> None:
-        captured["asyncio_run_called"] = True
-        loop = asyncio.new_event_loop()
-        try:
-            loop.run_until_complete(coro)
-        finally:
-            loop.close()
-
-    monkeypatch.setattr(server_module, "serve_twilio_voice_app", _fake_serve)
-    monkeypatch.setattr("asyncio.run", _fake_asyncio_run)
+    captured = capture_delegation(monkeypatch, server_module, "serve_twilio_voice_app")
 
     def factory(transport: Any) -> EasyConfig:
         return EasyConfig.phone(transport=transport, agent="a")
@@ -536,8 +404,8 @@ def test_media_listener_closed_when_http_startup_fails(
     """If TwiML HTTP setup fails (e.g. http_port already in use), the already-
     bound media WebSocket listener must be closed (and the runner cleaned up)
     instead of leaking the media port."""
-    web = _FakeAiohttpWeb()
-    media_server = _FakeMediaServer()
+    web = FakeAiohttpWeb()
+    media_server = FakeMediaServer()
 
     # Simulate ``http_port`` already in use: TCPSite.start raises after the
     # media listener is already bound.
@@ -546,7 +414,7 @@ def test_media_listener_closed_when_http_startup_fails(
 
     monkeypatch.setattr(web.TCPSite, "start", _boom)
 
-    async def _fake_serve_ws(handler: Any, host: str, port: int, **_: Any) -> _FakeMediaServer:
+    async def _fake_serve_ws(handler: Any, host: str, port: int, **_: Any) -> FakeMediaServer:
         return media_server
 
     monkeypatch.setattr(server_module, "require_module", lambda *a, **k: web)
@@ -565,8 +433,8 @@ def test_http_startup_failure_cleans_runner_when_media_close_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The original HTTP startup error survives an independent media cleanup error."""
-    web = _FakeAiohttpWeb()
-    media_server = _FakeMediaServer()
+    web = FakeAiohttpWeb()
+    media_server = FakeMediaServer()
 
     async def fail_site_start(_self: Any) -> None:
         raise OSError("address already in use")
@@ -574,11 +442,11 @@ def test_http_startup_failure_cleans_runner_when_media_close_fails(
     def fail_media_close(_self: Any, *, close_connections: bool = True) -> None:
         raise RuntimeError("media listener close failed")
 
-    async def fake_serve_ws(handler: Any, host: str, port: int, **_: Any) -> _FakeMediaServer:
+    async def fake_serve_ws(handler: Any, host: str, port: int, **_: Any) -> FakeMediaServer:
         return media_server
 
     monkeypatch.setattr(web.TCPSite, "start", fail_site_start)
-    monkeypatch.setattr(_FakeMediaServer, "close", fail_media_close)
+    monkeypatch.setattr(FakeMediaServer, "close", fail_media_close)
     monkeypatch.setattr(server_module, "require_module", lambda *a, **k: web)
     monkeypatch.setattr(voice_server_module.websockets, "serve", fake_serve_ws)
     config = TwilioVoiceServerConfig(stream_url="wss://example/media", twilio_auth_token="tok")
@@ -591,7 +459,7 @@ def test_http_startup_failure_cleans_runner_when_media_close_fails(
 
 @pytest.mark.asyncio
 async def test_cancelled_http_cleanup_still_waits_for_media_listener() -> None:
-    web = _FakeAiohttpWeb()
+    web = FakeAiohttpWeb()
     cleanup_started = asyncio.Event()
 
     async def fail_site_start(_self: Any) -> None:
@@ -601,7 +469,7 @@ async def test_cancelled_http_cleanup_still_waits_for_media_listener() -> None:
         cleanup_started.set()
         await asyncio.Event().wait()
 
-    class _RecordingMediaServer(_FakeMediaServer):
+    class _RecordingMediaServer(FakeMediaServer):
         def __init__(self) -> None:
             super().__init__()
             self.waited = False
@@ -642,10 +510,10 @@ def test_media_listener_bounds_messages_and_disables_compression(
     permessage-deflate must stay off for the raw μ-law media stream; the listener
     otherwise inherits the library default and fragments/buffers the audio frames.
     """
-    harness = _ServerHarness(monkeypatch)
+    harness = _harness(monkeypatch)
     config = TwilioVoiceServerConfig(stream_url="wss://example/media", twilio_auth_token="tok")
 
-    async def body(_h: _ServerHarness) -> None:
+    async def body(_h: ServerHarness) -> None:
         pass
 
     asyncio.run(harness.run(lambda t: EasyConfig.phone(transport=t), config, body))
@@ -658,7 +526,7 @@ def test_media_listener_bounds_messages_and_disables_compression(
 def test_twilio_drains_media_sessions_after_http_listener_stop_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    harness = _ServerHarness(monkeypatch)
+    harness = _harness(monkeypatch)
     drained = False
 
     async def fail_site_stop(_self: Any) -> None:
@@ -702,7 +570,7 @@ def test_twilio_shutdown_preserves_cancellation_during_media_drain(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A prior listener error must not turn a later cancellation into that error."""
-    harness = _ServerHarness(monkeypatch)
+    harness = _harness(monkeypatch)
     drain_entered = asyncio.Event()
     never_finishes = asyncio.Event()
 
@@ -748,7 +616,7 @@ def test_twilio_shutdown_preserves_cancellation_during_http_listener_stop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Cancellation from listener cleanup outranks an earlier close failure."""
-    harness = _ServerHarness(monkeypatch)
+    harness = _harness(monkeypatch)
     site_stop_entered = asyncio.Event()
     never_finishes = asyncio.Event()
     drained = False
@@ -803,7 +671,7 @@ def test_twilio_drains_sessions_after_media_listener_close_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A media-listener close failure cannot skip TwiML cleanup or the drain."""
-    harness = _ServerHarness(monkeypatch)
+    harness = _harness(monkeypatch)
     drained = False
 
     def fail_media_close(_self: Any, *, close_connections: bool = True) -> None:
@@ -821,7 +689,7 @@ def test_twilio_drains_sessions_after_media_listener_close_failure(
         assert force_timeout_s >= 0
         drained = True
 
-    monkeypatch.setattr(_FakeMediaServer, "close", fail_media_close)
+    monkeypatch.setattr(FakeMediaServer, "close", fail_media_close)
     monkeypatch.setattr(voice_server_module.WebSocketSessionRuntime, "drain", record_drain)
     config = TwilioVoiceServerConfig(
         stream_url="wss://example/media",
@@ -946,10 +814,10 @@ class _FakeTwimlRequest:
 def test_twiml_handler_returns_application_xml(monkeypatch: pytest.MonkeyPatch) -> None:
     """Drive the helper, capture the /twiml aiohttp handler, and run it against a
     fake request, asserting the XML response and listener teardown."""
-    harness = _ServerHarness(monkeypatch)
+    harness = _harness(monkeypatch)
     result: dict[str, Any] = {}
 
-    async def _body(h: _ServerHarness) -> None:
+    async def _body(h: ServerHarness) -> None:
         handler = h.web.routes["/twiml"]
         request = _FakeTwimlRequest(
             {"CallSid": "CA1", "From": "+15551234567", "Direction": "inbound"}
@@ -1012,7 +880,7 @@ def test_twiml_handler_validates_signature(monkeypatch: pytest.MonkeyPatch) -> N
     is issued."""
     from easycat.telephony.twiml import compute_twilio_webhook_signature
 
-    harness = _ServerHarness(monkeypatch)
+    harness = _harness(monkeypatch)
     result: dict[str, Any] = {}
     form = {"CallSid": "CA1", "From": "+15551234567", "Direction": "inbound"}
     public_url = "https://relay.example/twiml"
@@ -1020,7 +888,7 @@ def test_twiml_handler_validates_signature(monkeypatch: pytest.MonkeyPatch) -> N
         auth_token="tw-secret", url=public_url, params=list(form.items())
     )
 
-    async def _body(h: _ServerHarness) -> None:
+    async def _body(h: ServerHarness) -> None:
         handler = h.web.routes["/twiml"]
         good = _FakeTwimlRequest(
             form, headers={"Host": "relay.example", "X-Twilio-Signature": signature}
@@ -1055,7 +923,7 @@ def test_twiml_signature_uses_raw_encoded_target(
 ) -> None:
     from easycat.telephony.twiml import compute_twilio_webhook_signature
 
-    harness = _ServerHarness(monkeypatch)
+    harness = _harness(monkeypatch)
     result: dict[str, Any] = {}
     form = {"CallSid": "CA1", "From": "+15551234567"}
     public_url = "https://relay.example/twiml?label=hello%20world"
@@ -1063,7 +931,7 @@ def test_twiml_signature_uses_raw_encoded_target(
         auth_token="tw-secret", url=public_url, params=list(form.items())
     )
 
-    async def _body(h: _ServerHarness) -> None:
+    async def _body(h: ServerHarness) -> None:
         handler = h.web.routes["/twiml"]
         request = _FakeTwimlRequest(
             form,
@@ -1086,7 +954,7 @@ def test_twiml_signature_accepts_explicit_public_url(
 ) -> None:
     from easycat.telephony.twiml import compute_twilio_webhook_signature
 
-    harness = _ServerHarness(monkeypatch)
+    harness = _harness(monkeypatch)
     result: dict[str, Any] = {}
     form = {"CallSid": "CA1", "From": "+15551234567"}
     public_url = "https://relay.example/prefix/twiml"
@@ -1094,7 +962,7 @@ def test_twiml_signature_accepts_explicit_public_url(
         auth_token="tw-secret", url=public_url, params=list(form.items())
     )
 
-    async def _body(h: _ServerHarness) -> None:
+    async def _body(h: ServerHarness) -> None:
         handler = h.web.routes["/twiml"]
         request = _FakeTwimlRequest(
             form,
@@ -1256,13 +1124,13 @@ def test_media_handler_creates_and_tears_down_session(
     monkeypatch.setattr(sm_mod, "SessionManager", lambda: manager)
     monkeypatch.setattr(twilio_mod, "TwilioConnectionTransport", _FakeTwilioTransport)
 
-    harness = _ServerHarness(monkeypatch)
+    harness = _harness(monkeypatch)
 
     def _factory(transport: Any) -> EasyConfig:
         factory_transports.append(transport)
         return EasyConfig.phone(transport=transport, agent="a")
 
-    async def _body(h: _ServerHarness) -> None:
+    async def _body(h: ServerHarness) -> None:
         await h.media_handler(_FakeWs(events))  # one full call lifecycle
 
     config = TwilioVoiceServerConfig(
@@ -1307,13 +1175,13 @@ def test_media_handler_rejects_invalid_stream_before_building_session(
     monkeypatch.setattr(sm_mod, "SessionManager", lambda: manager)
     monkeypatch.setattr(twilio_mod, "TwilioConnectionTransport", _FakeTwilioTransport)
 
-    harness = _ServerHarness(monkeypatch)
+    harness = _harness(monkeypatch)
 
     def _factory(transport: Any) -> EasyConfig:
         factory_transports.append(transport)
         return EasyConfig.phone(transport=transport, agent="a")
 
-    async def _body(h: _ServerHarness) -> None:
+    async def _body(h: ServerHarness) -> None:
         await h.media_handler(_FakeWs(events, start_ok=False))
         await h.media_handler(_FakeWs(events))
 
@@ -1342,9 +1210,9 @@ def test_media_handler_closes_preflighted_transport_when_session_creation_fails(
 
     monkeypatch.setattr(config_mod, "create_session", _fail_create_session)
     monkeypatch.setattr(twilio_mod, "TwilioConnectionTransport", _FakeTwilioTransport)
-    harness = _ServerHarness(monkeypatch)
+    harness = _harness(monkeypatch)
 
-    async def _body(h: _ServerHarness) -> None:
+    async def _body(h: ServerHarness) -> None:
         with pytest.raises(RuntimeError, match="invalid session"):
             await h.media_handler(_FakeWs(events))
 
@@ -1392,7 +1260,7 @@ def test_media_handler_rejects_connections_over_session_limit(
     monkeypatch.setattr(sm_mod, "SessionManager", lambda: manager)
     monkeypatch.setattr(twilio_mod, "TwilioConnectionTransport", _FakeTwilioTransport)
 
-    harness = _ServerHarness(monkeypatch)
+    harness = _harness(monkeypatch)
 
     def _factory(transport: Any) -> EasyConfig:
         return EasyConfig.phone(transport=transport, agent="a")
@@ -1403,7 +1271,7 @@ def test_media_handler_rejects_connections_over_session_limit(
         max_sessions=1,
     )
 
-    async def _body(h: _ServerHarness) -> None:
+    async def _body(h: ServerHarness) -> None:
         ws_active = _BlockingWs()
         ws_rejected = _BlockingWs()
         # First connection fills the single slot and parks in wait_closed.

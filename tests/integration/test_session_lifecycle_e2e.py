@@ -24,6 +24,7 @@ from .harness import (
     RecordingTTS,
     ScriptedSTT,
     ScriptedVAD,
+    UpperAgent,
     make_chunk,
     make_test_config,
     patch_provider_factories,
@@ -52,11 +53,6 @@ def _unused_port() -> int:
 
 
 # ── Agent helpers ──────────────────────────────────────────────────
-
-
-class UpperAgent:
-    async def run(self, text: str) -> str:
-        return text.upper()
 
 
 class SlowAgent:

@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 import ast
-from collections import Counter
-from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path
 
 from tests.ratchets._ast_digest import ast_digest
+from tests.ratchets._structural_sites import Candidate, Finding, scan_sites
 
 TARGETS = frozenset(
     {
@@ -49,123 +47,8 @@ _TURN_FIELD_COMMITS = frozenset(
 )
 
 
-@dataclass(frozen=True, order=True, slots=True)
-class TurnCommitSite:
-    category: str
-    path: str
-    qualname: str
-    construct: str
-    ast_hash: str
-    occurrence: int
-
-    def as_record(self) -> str:
-        return "\t".join(
-            (
-                self.category,
-                self.path,
-                self.qualname,
-                self.construct,
-                self.ast_hash,
-                str(self.occurrence),
-            )
-        )
-
-    @classmethod
-    def from_record(cls, record: str) -> TurnCommitSite:
-        category, path, qualname, construct, ast_hash, occurrence = record.split("\t")
-        return cls(category, path, qualname, construct, ast_hash, int(occurrence))
-
-
-@dataclass(frozen=True, slots=True)
-class TurnCommitFinding:
-    site: TurnCommitSite
-    line: int
-
-
-@dataclass(frozen=True, slots=True)
-class _Candidate:
-    category: str
-    path: str
-    qualname: str
-    construct: str
-    ast_hash: str
-    line: int
-
-    @property
-    def identity(self) -> tuple[str, str, str, str, str]:
-        return (self.category, self.path, self.qualname, self.construct, self.ast_hash)
-
-
-def scan_turn_commits(source_root: Path) -> list[TurnCommitFinding]:
-    candidates: list[_Candidate] = []
-    for relative_path in sorted(TARGETS):
-        path = source_root / relative_path
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        parents = _parent_map(tree)
-        visitor = _TurnCommitVisitor(relative_path, parents=parents)
-        visitor.visit(tree)
-        candidates.extend(visitor.candidates)
-
-    occurrences: Counter[tuple[str, str, str, str, str]] = Counter()
-    findings: list[TurnCommitFinding] = []
-    for candidate in sorted(candidates, key=_candidate_sort_key):
-        identity = candidate.identity
-        occurrence = occurrences[identity]
-        occurrences[identity] += 1
-        findings.append(
-            TurnCommitFinding(
-                site=TurnCommitSite(
-                    category=candidate.category,
-                    path=candidate.path,
-                    qualname=candidate.qualname,
-                    construct=candidate.construct,
-                    ast_hash=candidate.ast_hash,
-                    occurrence=occurrence,
-                ),
-                line=candidate.line,
-            )
-        )
-    return findings
-
-
-def inventory_delta(
-    expected: set[TurnCommitSite],
-    actual: set[TurnCommitSite],
-) -> tuple[list[TurnCommitSite], list[TurnCommitSite]]:
-    return sorted(actual - expected), sorted(expected - actual)
-
-
-def format_delta(
-    added: list[TurnCommitSite],
-    removed: list[TurnCommitSite],
-    *,
-    findings: Sequence[TurnCommitFinding] = (),
-) -> str:
-    lines = {finding.site: finding.line for finding in findings}
-    sections: list[str] = []
-    if added:
-        sections.append(
-            "new turn commit sites:\n  "
-            + "\n  ".join(_format_site(site, line=lines.get(site)) for site in added)
-        )
-    if removed:
-        sections.append(
-            "removed or structurally changed turn commit sites:\n  "
-            + "\n  ".join(_format_site(site) for site in removed)
-        )
-    return "\n".join(sections)
-
-
-def _candidate_sort_key(candidate: _Candidate) -> tuple[object, ...]:
-    return (*candidate.identity, candidate.line)
-
-
-def _format_site(site: TurnCommitSite, *, line: int | None = None) -> str:
-    location = f"{site.path}:{line}" if line is not None else site.path
-    return (
-        f"{location} [{site.category}] {site.qualname} {site.construct} "
-        f"{site.ast_hash}#{site.occurrence}"
-    )
+def scan_turn_commits(source_root: Path) -> list[Finding]:
+    return scan_sites(source_root, _TurnCommitVisitor, targets=TARGETS)
 
 
 def _parent_map(tree: ast.AST) -> dict[int, ast.AST]:
@@ -175,16 +58,20 @@ def _parent_map(tree: ast.AST) -> dict[int, ast.AST]:
 
 
 class _TurnCommitVisitor(ast.NodeVisitor):
-    def __init__(self, relative_path: str, *, parents: dict[int, ast.AST]) -> None:
+    def __init__(self, relative_path: str) -> None:
         self.relative_path = relative_path
-        self.parents = parents
-        self.candidates: list[_Candidate] = []
+        self.parents: dict[int, ast.AST] = {}
+        self.candidates: list[Candidate] = []
         self._scope: list[str] = []
         self._await_lines: list[tuple[int, ...]] = []
 
     @property
     def qualname(self) -> str:
         return ".".join(self._scope) or "<module>"
+
+    def visit_Module(self, node: ast.Module) -> None:
+        self.parents = _parent_map(node)
+        self.generic_visit(node)
 
     def visit_ClassDef(self, node: ast.ClassDef) -> None:
         self._scope.append(node.name)
@@ -242,7 +129,7 @@ class _TurnCommitVisitor(ast.NodeVisitor):
         suspension = self._suspension_kind(node)
         ast_hash = ast_digest(node)
         self.candidates.append(
-            _Candidate(
+            Candidate(
                 category=category,
                 path=self.relative_path,
                 qualname=self.qualname,

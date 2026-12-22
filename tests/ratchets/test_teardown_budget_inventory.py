@@ -8,11 +8,9 @@ from pathlib import Path
 
 import pytest
 
+from tests.ratchets._structural_sites import Site, format_delta, inventory_delta
 from tests.ratchets._teardown_budget_inventory import (
     CLASSIFICATIONS,
-    BudgetSite,
-    format_delta,
-    inventory_delta,
     scan_teardown_budgets,
 )
 
@@ -36,7 +34,7 @@ def test_teardown_budget_manifest_is_a_classified_source_bijection(
     expected = {site for site, _classification, _rationale in entries}
     added, removed = inventory_delta(expected, actual)
     assert not added and not removed, (
-        format_delta(added, removed, findings=findings)
+        format_delta(added, removed, label="teardown-budget", findings=findings)
         + "\nUse --update-baseline --baseline-rationale 'reviewed reason' to refresh "
         "the source skeleton, then classify every new entry."
     )
@@ -76,7 +74,7 @@ async def ordinary_work(timeout_s: float = 3.0):
     )
 
     findings = scan_teardown_budgets(source_root)
-    shapes = {(item.site.kind, item.site.construct) for item in findings}
+    shapes = {(item.site.category, item.site.construct) for item in findings}
 
     assert shapes == {
         ("config_default", "default force_timeout_s"),
@@ -160,7 +158,7 @@ def test_changed_timeout_expression_changes_budget_fingerprint(tmp_path: Path) -
 def test_manifest_update_preserves_reviews_and_marks_new_sites(
     tmp_path: Path,
 ) -> None:
-    reviewed = BudgetSite(
+    reviewed = Site(
         "named_constant",
         "sample.py",
         "<module>",
@@ -168,7 +166,7 @@ def test_manifest_update_preserves_reviews_and_marks_new_sites(
         "aaaaaaaaaaaaaaaa",
         0,
     )
-    added = BudgetSite(
+    added = Site(
         "lifecycle_call",
         "sample.py",
         "close",
@@ -197,15 +195,15 @@ def _load_manifest() -> dict[str, object]:
     return json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
 
 
-def _parse_entry(record: object) -> tuple[BudgetSite, str, str]:
+def _parse_entry(record: object) -> tuple[Site, str, str]:
     parts = str(record).split("\t", maxsplit=7)
     assert len(parts) == 8, f"Malformed teardown-budget manifest entry: {record!r}"
-    site = BudgetSite.from_record("\t".join(parts[:6]))
+    site = Site.from_record("\t".join(parts[:6]))
     return site, parts[6], parts[7]
 
 
 def _write_updated_manifest(
-    actual: set[BudgetSite],
+    actual: set[Site],
     *,
     manifest: dict[str, object],
     update_rationale: str,

@@ -11,11 +11,9 @@ from typing import Any
 import pytest
 
 from tests.ratchets._pause_generation_inventory import (
-    PauseGenerationSite,
-    format_delta,
-    inventory_delta,
     scan_pause_generation,
 )
+from tests.ratchets._structural_sites import Site, format_delta, inventory_delta
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SOURCE_ROOT = REPO_ROOT / "src" / "easycat"
@@ -71,7 +69,7 @@ def test_pause_generation_manifest_is_a_classified_source_bijection(
     expected = {site for site, _role, _rationale in entries}
     added, removed = inventory_delta(expected, actual)
     assert not added and not removed, (
-        format_delta(added, removed, findings=findings)
+        format_delta(added, removed, label="pause-identity", findings=findings)
         + "\nUse --update-baseline --baseline-rationale 'reviewed reason' only for an "
         "intentional pause-generation migration."
     )
@@ -195,13 +193,13 @@ def _load_manifest() -> dict[str, Any]:
     return json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
 
 
-def _parse_entry(record: str) -> tuple[PauseGenerationSite, str, str]:
+def _parse_entry(record: str) -> tuple[Site, str, str]:
     site_record, role, rationale = record.rsplit("\t", 2)
-    return PauseGenerationSite.from_record(site_record), role, rationale
+    return Site.from_record(site_record), role, rationale
 
 
 def _counts(
-    entries: list[tuple[PauseGenerationSite, str, str]],
+    entries: list[tuple[Site, str, str]],
 ) -> dict[str, dict[str, int]]:
     return {
         "categories": dict(sorted(Counter(site.category for site, _, _ in entries).items())),
@@ -209,7 +207,7 @@ def _counts(
     }
 
 
-def _write_manifest(sites: set[PauseGenerationSite], *, update_rationale: str) -> None:
+def _write_manifest(sites: set[Site], *, update_rationale: str) -> None:
     entries = [
         (
             site,

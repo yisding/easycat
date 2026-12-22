@@ -8,12 +8,10 @@ from pathlib import Path
 import pytest
 
 from tests.ratchets._source_inventory import (
-    Fingerprint,
-    format_delta,
     inventory_counts,
-    inventory_delta,
     scan_production_source,
 )
+from tests.ratchets._structural_sites import Site, format_delta, inventory_delta
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SOURCE_ROOT = REPO_ROOT / "src" / "easycat"
@@ -22,18 +20,18 @@ BASELINE_PATH = Path(__file__).with_name("source-baseline.json")
 
 def test_production_source_matches_reviewed_baseline(pytestconfig: pytest.Config) -> None:
     findings = scan_production_source(SOURCE_ROOT)
-    actual = {item.fingerprint for item in findings}
+    actual = {item.site for item in findings}
     if pytestconfig.getoption("--update-baseline"):
         rationale = _required_rationale(pytestconfig)
         _write_baseline(actual, rationale=rationale)
         return
 
     baseline = json.loads(BASELINE_PATH.read_text(encoding="utf-8"))
-    expected = {Fingerprint.from_record(item) for item in baseline["entries"]}
+    expected = {Site.from_record(item) for item in baseline["entries"]}
     assert baseline["counts"] == inventory_counts(expected)
     added, removed = inventory_delta(expected, actual)
     assert not added and not removed, (
-        format_delta(added, removed, actual_findings=findings)
+        format_delta(added, removed, label="guarded production", findings=findings)
         + "\nUse --update-baseline --baseline-rationale 'reviewed reason' only for an "
         "intentional inventory change."
     )
@@ -79,7 +77,7 @@ async def worker(loop):
     )
 
     findings = scan_production_source(source_root)
-    counts = inventory_counts({item.fingerprint for item in findings})
+    counts = inventory_counts({item.site for item in findings})
 
     assert counts == {
         "cancelled_error_handler": 1,
@@ -115,7 +113,7 @@ async def sanctioned(task):
 """,
     )
 
-    categories = {item.fingerprint.category for item in scan_production_source(source_root)}
+    categories = {item.site.category for item in scan_production_source(source_root)}
 
     assert categories == {"gather_return_exceptions"}
 
@@ -221,7 +219,7 @@ def test_zero_baseline_uncancel_instance_call_is_fingerprinted(tmp_path: Path) -
 
     findings = scan_production_source(source_root)
 
-    assert [item.fingerprint.category for item in findings] == ["task_uncancel"]
+    assert [item.site.category for item in findings] == ["task_uncancel"]
 
 
 def test_test_tree_raw_tasks_are_outside_the_production_inventory(tmp_path: Path) -> None:
@@ -239,9 +237,9 @@ def test_test_tree_raw_tasks_are_outside_the_production_inventory(tmp_path: Path
 def _delta(
     before_root: Path,
     after_root: Path,
-) -> tuple[list[Fingerprint], list[Fingerprint]]:
-    before = {item.fingerprint for item in scan_production_source(before_root)}
-    after = {item.fingerprint for item in scan_production_source(after_root)}
+) -> tuple[list[Site], list[Site]]:
+    before = {item.site for item in scan_production_source(before_root)}
+    after = {item.site for item in scan_production_source(after_root)}
     return inventory_delta(before, after)
 
 
@@ -258,7 +256,7 @@ def _required_rationale(pytestconfig: pytest.Config) -> str:
     return rationale.strip()
 
 
-def _write_baseline(fingerprints: set[Fingerprint], *, rationale: str) -> None:
+def _write_baseline(fingerprints: set[Site], *, rationale: str) -> None:
     data = {
         "version": 1,
         "rationale": rationale,

@@ -35,11 +35,13 @@ from .harness import (
     RecordingTTS,
     ScriptedSTT,
     ScriptedVAD,
+    UpperAgent,
     make_chunk,
     make_test_config,
     patch_provider_factories,
     recv_ws_binary,
     recv_ws_json,
+    reply_once,
 )
 
 pytestmark = pytest.mark.integration_socket
@@ -61,11 +63,6 @@ def _unused_port() -> int:
 
 
 # ── Helpers ──────────────────────────────────────────────────────────
-
-
-class UpperAgent:
-    async def run(self, text: str) -> str:
-        return text.upper()
 
 
 class EchoAgent:
@@ -229,28 +226,7 @@ async def test_ws_sample_rate_negotiation(
 
     async def handler(ws) -> None:
         transport = WebSocketConnectionTransport(ws, make_ws_config())
-        from easycat.turn_manager import TurnManagerConfig
-
-        session = create_session(
-            make_test_config(
-                transport=transport,
-                agent=UpperAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
-            )
-        )
-        collector = EventCollector(session.event_bus)
-        collector.subscribe(AgentFinal)
-
-        await session.start()
-        try:
-            final = await collector.wait_for(AgentFinal, timeout=3.0)
-            if not result_future.done():
-                result_future.set_result(final.text)
-        except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
-            if not result_future.done():
-                result_future.set_exception(exc)
-        finally:
-            await session.stop()
+        await reply_once(transport, result_future)
 
     server = await websockets.serve(handler, "127.0.0.1", port)
     try:
@@ -582,27 +558,7 @@ async def test_ws_empty_binary_message_ignored(
 
     async def handler(ws) -> None:
         transport = WebSocketConnectionTransport(ws, make_ws_config())
-        from easycat.turn_manager import TurnManagerConfig
-
-        session = create_session(
-            make_test_config(
-                transport=transport,
-                agent=UpperAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
-            )
-        )
-        collector = EventCollector(session.event_bus)
-        collector.subscribe(AgentFinal)
-        await session.start()
-        try:
-            final = await collector.wait_for(AgentFinal, timeout=3.0)
-            if not result_future.done():
-                result_future.set_result(final.text)
-        except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
-            if not result_future.done():
-                result_future.set_exception(exc)
-        finally:
-            await session.stop()
+        await reply_once(transport, result_future)
 
     server = await websockets.serve(handler, "127.0.0.1", port)
     try:
@@ -643,27 +599,7 @@ async def test_ws_invalid_json_control_message(
 
     async def handler(ws) -> None:
         transport = WebSocketConnectionTransport(ws, make_ws_config())
-        from easycat.turn_manager import TurnManagerConfig
-
-        session = create_session(
-            make_test_config(
-                transport=transport,
-                agent=UpperAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
-            )
-        )
-        collector = EventCollector(session.event_bus)
-        collector.subscribe(AgentFinal)
-        await session.start()
-        try:
-            final = await collector.wait_for(AgentFinal, timeout=3.0)
-            if not result_future.done():
-                result_future.set_result(final.text)
-        except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
-            if not result_future.done():
-                result_future.set_exception(exc)
-        finally:
-            await session.stop()
+        await reply_once(transport, result_future)
 
     server = await websockets.serve(handler, "127.0.0.1", port)
     try:
@@ -708,27 +644,7 @@ async def test_ws_format_negotiation_before_audio(
         transport = WebSocketConnectionTransport(
             ws, WebSocketTransportConfig(audio_format=PCM16_MONO_16K)
         )
-        from easycat.turn_manager import TurnManagerConfig
-
-        session = create_session(
-            make_test_config(
-                transport=transport,
-                agent=UpperAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
-            )
-        )
-        collector = EventCollector(session.event_bus)
-        collector.subscribe(AgentFinal)
-        await session.start()
-        try:
-            final = await collector.wait_for(AgentFinal, timeout=3.0)
-            if not result_future.done():
-                result_future.set_result(final.text)
-        except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
-            if not result_future.done():
-                result_future.set_exception(exc)
-        finally:
-            await session.stop()
+        await reply_once(transport, result_future)
 
     server = await websockets.serve(handler, "127.0.0.1", port)
     try:
@@ -774,27 +690,7 @@ async def test_ws_invalid_sample_rate_ignored(
         transport = WebSocketConnectionTransport(
             ws, WebSocketTransportConfig(audio_format=PCM16_MONO_16K)
         )
-        from easycat.turn_manager import TurnManagerConfig
-
-        session = create_session(
-            make_test_config(
-                transport=transport,
-                agent=UpperAgent(),
-                turn_taking=TurnManagerConfig(end_of_turn_silence_ms=FAST_TURN_MS),
-            )
-        )
-        collector = EventCollector(session.event_bus)
-        collector.subscribe(AgentFinal)
-        await session.start()
-        try:
-            final = await collector.wait_for(AgentFinal, timeout=3.0)
-            if not result_future.done():
-                result_future.set_result(final.text)
-        except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
-            if not result_future.done():
-                result_future.set_exception(exc)
-        finally:
-            await session.stop()
+        await reply_once(transport, result_future)
 
     server = await websockets.serve(handler, "127.0.0.1", port)
     try:

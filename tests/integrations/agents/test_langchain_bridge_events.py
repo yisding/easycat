@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from tests.integrations.agents._recorder_support import make_recorder
+
 from ._langchain_bridge_support import (
     Any,
     InMemoryRingBuffer,
     _MockAIMessageChunk,
-    _recorder,
     translate_stream_event,
 )
 
@@ -59,7 +60,7 @@ class TestStreamEventTranslator:
             "run_id": "",
         }
         journal = InMemoryRingBuffer(capacity=100)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
         out = list(translate_stream_event(event, rec))
         kinds = [e.kind for e in out]
         assert "tool_started" in kinds
@@ -143,7 +144,7 @@ class TestStreamEventTranslator:
             "data": {"output": "24C"},
         }
         journal = InMemoryRingBuffer(capacity=100)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
         a = list(translate_stream_event(start, rec))
         b = list(translate_stream_event(end, rec))
         assert a[0].kind == "tool_started"
@@ -162,7 +163,7 @@ class TestStreamEventTranslator:
             "data": {},
         }
         journal = InMemoryRingBuffer(capacity=100)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
         out = list(translate_stream_event(event, rec))
         assert out[0].kind == "tool_result"
         assert out[0].reason == "tool_error"

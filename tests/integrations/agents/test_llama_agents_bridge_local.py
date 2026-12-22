@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from easycat.integrations.agents._helpers import INTERRUPTION_NOTE
+from tests.integrations.agents._recorder_support import make_recorder
 
 from ._llama_agents_bridge_support import (
     AgentTurnInput,
@@ -19,7 +20,6 @@ from ._llama_agents_bridge_support import (
     _CancelTrackingHitlWorkflow,
     _HitlWorkflow,
     _LocalWorkflow,
-    _recorder,
     _SecretContext,
     _StopEvent,
     _TextEvent,
@@ -39,7 +39,7 @@ class TestLocalLlamaAgentsBridge:
         journal = InMemoryRingBuffer(capacity=1000)
 
         events = []
-        async for event in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder(journal)):
+        async for event in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder(journal)):
             events.append(event)
 
         assert [event.text for event in events if event.kind == "text_delta"] == ["Hel", "lo"]
@@ -54,7 +54,7 @@ class TestLocalLlamaAgentsBridge:
         bridge = LlamaAgentsBridge(workflow=workflow)
 
         events = []
-        async for event in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for event in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             events.append(event)
 
         assert [event.text for event in events if event.kind == "text_delta"] == ["Final text"]
@@ -65,10 +65,10 @@ class TestLocalLlamaAgentsBridge:
         workflow = _LocalWorkflow(result="ok")
         bridge = LlamaAgentsBridge(workflow=workflow)
 
-        async for _ in bridge.invoke(AgentTurnInput.from_text("one"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("one"), make_recorder()):
             pass
         first_ctx = workflow.last_handler.ctx
-        async for _ in bridge.invoke(AgentTurnInput.from_text("two"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("two"), make_recorder()):
             pass
 
         assert workflow.calls[1]["ctx"] is first_ctx
@@ -81,7 +81,7 @@ class TestLocalLlamaAgentsBridge:
         token.cancel()
 
         events = []
-        async for event in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder(), token):
+        async for event in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder(), token):
             events.append(event)
 
         assert workflow.last_handler.cancelled is True
@@ -96,7 +96,9 @@ class TestLocalLlamaAgentsBridge:
         collected: list[Any] = []
 
         async def _consume() -> None:
-            async for event in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder(), token):
+            async for event in bridge.invoke(
+                AgentTurnInput.from_text("hi"), make_recorder(), token
+            ):
                 collected.append(event)
 
         async def _cancel_when_blocked() -> None:
@@ -119,7 +121,7 @@ class TestLocalLlamaAgentsBridge:
         bridge = LlamaAgentsBridge(workflow=workflow)
 
         async def _consume() -> None:
-            async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+            async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
                 pass
 
         task = asyncio.ensure_future(_consume())
@@ -143,7 +145,7 @@ class TestLocalLlamaAgentsBridge:
         handler = workflow.handler
         bridge = LlamaAgentsBridge(workflow=workflow)
 
-        agen = bridge.invoke(AgentTurnInput.from_text("hi"), _recorder())
+        agen = bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder())
         first = await agen.__anext__()
         assert first.kind == "text_delta" and first.text == "partial "
 
@@ -167,7 +169,7 @@ class TestLocalLlamaAgentsBridge:
             raise asyncio.CancelledError
 
         handler.cancel_run = _cancel_run
-        agen = bridge.invoke(AgentTurnInput.from_text("hi"), _recorder())
+        agen = bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder())
         first = await agen.__anext__()
         assert first.kind == "text_delta" and first.text == "partial "
 
@@ -187,7 +189,7 @@ class TestLocalLlamaAgentsBridge:
         bridge = LlamaAgentsBridge(workflow=workflow)
         journal = InMemoryRingBuffer(capacity=1000)
 
-        agen = bridge.invoke(AgentTurnInput.from_text("hi"), _recorder(journal))
+        agen = bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder(journal))
         first = await agen.__anext__()
         assert first.kind == "text_delta"
         await asyncio.wait_for(agen.aclose(), timeout=2.0)
@@ -209,7 +211,7 @@ class TestLocalLlamaAgentsBridge:
         bridge = LlamaAgentsBridge(workflow=workflow, preserve_context=False)
         journal = InMemoryRingBuffer(capacity=1000)
 
-        agen = bridge.invoke(AgentTurnInput.from_text("hi"), _recorder(journal))
+        agen = bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder(journal))
         first = await agen.__anext__()
         assert first.kind == "text_delta"
         await asyncio.wait_for(agen.aclose(), timeout=2.0)
@@ -226,7 +228,7 @@ class TestLocalLlamaAgentsBridge:
         handler = workflow.handler
         bridge = LlamaAgentsBridge(workflow=workflow)
 
-        async for _ in bridge.invoke(AgentTurnInput.from_text("start"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("start"), make_recorder()):
             pass
         assert bridge.snapshot_state().fields["waiting_for_input"] is True
 
@@ -250,7 +252,7 @@ class TestLocalLlamaAgentsBridge:
         handler = workflow.handler
         bridge = LlamaAgentsBridge(workflow=workflow)
 
-        async for _ in bridge.invoke(AgentTurnInput.from_text("start"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("start"), make_recorder()):
             pass
         assert bridge.snapshot_state().fields["waiting_for_input"] is True
 
@@ -265,7 +267,7 @@ class TestLocalLlamaAgentsBridge:
         bridge = LlamaAgentsBridge(workflow=workflow)
 
         first_turn = []
-        async for event in bridge.invoke(AgentTurnInput.from_text("start"), _recorder()):
+        async for event in bridge.invoke(AgentTurnInput.from_text("start"), make_recorder()):
             first_turn.append(event)
 
         assert [event.text for event in first_turn if event.kind == "text_delta"] == [
@@ -276,7 +278,7 @@ class TestLocalLlamaAgentsBridge:
         ]
 
         second_turn = []
-        async for event in bridge.invoke(AgentTurnInput.from_text("Ada"), _recorder()):
+        async for event in bridge.invoke(AgentTurnInput.from_text("Ada"), make_recorder()):
             second_turn.append(event)
 
         assert workflow.handler.sent_events[-1].response == "Ada"
@@ -306,7 +308,7 @@ class TestLocalLlamaAgentsBridge:
         bridge = LlamaAgentsBridge(workflow=workflow)
 
         token1 = CancelToken()
-        async for _ in bridge.invoke(AgentTurnInput.from_text("start"), _recorder(), token1):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("start"), make_recorder(), token1):
             pass
         assert bridge.snapshot_state().fields["waiting_for_input"] is True
 
@@ -318,7 +320,7 @@ class TestLocalLlamaAgentsBridge:
 
         token2 = CancelToken()
         second_turn = []
-        async for event in bridge.invoke(AgentTurnInput.from_text("Ada"), _recorder(), token2):
+        async for event in bridge.invoke(AgentTurnInput.from_text("Ada"), make_recorder(), token2):
             second_turn.append(event)
 
         assert workflow.handler.sent_events[-1].response == "Ada"
@@ -335,7 +337,7 @@ class TestLocalLlamaAgentsBridge:
         bridge = LlamaAgentsBridge(workflow=workflow)
         journal = InMemoryRingBuffer(capacity=1000)
 
-        bridge.apply_interruption("part", CancellationMode.IMMEDIATE_STOP, _recorder(journal))
+        bridge.apply_interruption("part", CancellationMode.IMMEDIATE_STOP, make_recorder(journal))
 
         assert workflow.interruption == ("part", CancellationMode.IMMEDIATE_STOP)
         assert bridge._pending_interruption_note == INTERRUPTION_NOTE
@@ -348,8 +350,8 @@ class TestLocalLlamaAgentsBridge:
         workflow = _LocalWorkflow(result="ok")
         bridge = LlamaAgentsBridge(workflow=workflow)
 
-        bridge.apply_interruption("part", CancellationMode.IMMEDIATE_STOP, _recorder())
-        async for _ in bridge.invoke(AgentTurnInput.from_text("next"), _recorder()):
+        bridge.apply_interruption("part", CancellationMode.IMMEDIATE_STOP, make_recorder())
+        async for _ in bridge.invoke(AgentTurnInput.from_text("next"), make_recorder()):
             pass
 
         assert workflow.calls[0]["easycat_interruption_note"] == INTERRUPTION_NOTE
@@ -376,13 +378,13 @@ class TestLocalLlamaAgentsBridge:
         bridge.append_interruption_note("retry-note")
 
         with pytest.raises(RuntimeError, match="workflow start failed"):
-            async for _ in bridge.invoke(AgentTurnInput.from_text("next"), _recorder()):
+            async for _ in bridge.invoke(AgentTurnInput.from_text("next"), make_recorder()):
                 pass
 
         assert workflow.calls[0]["easycat_interruption_note"] == "retry-note"
         assert bridge._pending_interruption_note == "retry-note"
 
-        async for _ in bridge.invoke(AgentTurnInput.from_text("next"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("next"), make_recorder()):
             pass
 
         assert workflow.calls[1]["easycat_interruption_note"] == "retry-note"
@@ -394,7 +396,7 @@ class TestLocalLlamaAgentsBridge:
         the debug-bundle artifact written by record_state_snapshot()."""
         workflow = _LocalWorkflow(events=[_TextEvent("hi"), _StopEvent("hi")])
         bridge = LlamaAgentsBridge(workflow=workflow)
-        async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             pass
         bridge._ctx = _SecretContext()
 

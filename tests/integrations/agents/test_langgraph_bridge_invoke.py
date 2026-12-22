@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.integrations.agents._recorder_support import make_recorder
+
 from ._langgraph_bridge_support import (
     AgentRunner,
     AgentRunnerConfig,
@@ -22,7 +24,6 @@ from ._langgraph_bridge_support import (
     _model_stream,
     _node_end,
     _node_start,
-    _recorder,
     asyncio,
     pytest,
 )
@@ -105,7 +106,7 @@ class TestLangGraphBridgeInvoke:
         bridge = LangGraphBridge(graph)
 
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         events = []
         async for ev in bridge.invoke(AgentTurnInput.from_text("hello"), rec):
@@ -145,7 +146,7 @@ class TestLangGraphBridgeInvoke:
         bridge = LangGraphBridge(graph)
 
         events = []
-        async for event in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for event in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             events.append(event)
 
         text = "".join(event.text for event in events if event.kind == "text_delta")
@@ -181,7 +182,7 @@ class TestLangGraphBridgeInvoke:
         bridge = LangGraphBridge(graph)
 
         events = []
-        async for event in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for event in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             events.append(event)
 
         text = "".join(event.text for event in events if event.kind == "text_delta")
@@ -220,7 +221,7 @@ class TestLangGraphBridgeInvoke:
         bridge = LangGraphBridge(graph)
         runner = AgentRunner(bridge, AgentRunnerConfig(timeout=0.05))
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
 
         with pytest.raises(AgentTimeoutError):
             async for _ in runner.invoke(AgentTurnInput.from_text("hi"), rec):
@@ -285,7 +286,7 @@ class TestLangGraphBridgeInvoke:
         bridge = LangGraphBridge(graph)
 
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
         events = []
         async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
             events.append(ev)
@@ -324,7 +325,7 @@ class TestLangGraphBridgeInvoke:
         bridge = LangGraphBridge(graph)
 
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
         events = []
         async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
             events.append(ev)
@@ -354,7 +355,7 @@ class TestLangGraphBridgeInvoke:
         token.cancel()
 
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
         events = []
         async for ev in bridge.invoke(AgentTurnInput.from_text("x"), rec, cancel_token=token):
             events.append(ev)
@@ -384,7 +385,7 @@ class TestLangGraphBridgeInvoke:
         # Turn 1: fresh thread (no prior baseline) → records its lone
         # checkpoint and remembers it as the next turn's baseline.
         j1 = InMemoryRingBuffer(capacity=1000)
-        async for _ in bridge.invoke(AgentTurnInput.from_text("x"), _recorder(j1)):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("x"), make_recorder(j1)):
             pass
         refs1 = [r.data["state_ref"] for r in j1.read() if r.name == "state_snapshot"]
         assert refs1 == ["langgraph:cp-prev"]
@@ -401,7 +402,7 @@ class TestLangGraphBridgeInvoke:
             _MockState(checkpoint_id="cp-older"),
         ]
         j2 = InMemoryRingBuffer(capacity=1000)
-        async for _ in bridge.invoke(AgentTurnInput.from_text("y"), _recorder(j2)):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("y"), make_recorder(j2)):
             pass
         refs2 = [r.data["state_ref"] for r in j2.read() if r.name == "state_snapshot"]
         assert refs2 == ["langgraph:cp-mid", "langgraph:cp-final"]
@@ -441,7 +442,7 @@ class TestLangGraphBridgeInvoke:
         bridge._last_checkpoint_id = "cp-prev"  # prior-turn baseline
 
         j = InMemoryRingBuffer(capacity=1000)
-        async for _ in bridge.invoke(AgentTurnInput.from_text("y"), _recorder(j)):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("y"), make_recorder(j)):
             pass
 
         refs = [r.data["state_ref"] for r in j.read() if r.name == "state_snapshot"]
@@ -480,7 +481,7 @@ class TestLangGraphBridgeInvoke:
                 {"role": "user", "content": "should be dropped"},
             ],
         )
-        async for _ in bridge.invoke(turn, _recorder()):
+        async for _ in bridge.invoke(turn, make_recorder()):
             pass
         messages = captured["input"]["messages"]
         # System message survived (as an id-bearing dict so it can later
@@ -515,7 +516,7 @@ class TestLangGraphBridgeInvoke:
             "hi",
             context=[{"role": "system", "content": "Caller id: +15551234"}],
         )
-        async for _ in bridge.invoke(turn, _recorder()):
+        async for _ in bridge.invoke(turn, make_recorder()):
             pass
 
         injected_id = captured["input"]["messages"][0]["id"]
@@ -547,7 +548,7 @@ class TestLangGraphBridgeInvoke:
         # No context to forward → nothing to purge → no update_state call.
         graph2 = _MockCompiledGraph([_node_start("p", "n1"), _node_end("p", "n1")])
         bridge2 = LangGraphBridge(graph2)
-        async for _ in bridge2.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+        async for _ in bridge2.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             pass
         assert graph2.update_state_calls == []
 
@@ -572,7 +573,7 @@ class TestLangGraphBridgeInvoke:
         bridge = LangGraphBridge(graph)
 
         journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
+        rec = make_recorder(journal)
         async for _ in bridge.invoke(AgentTurnInput.from_text("x"), rec):
             pass
 
@@ -616,7 +617,7 @@ class TestLangGraphBridgeInvoke:
         # Turn 1 succeeds and captures the final AIMessage.
         done1 = [
             e
-            async for e in bridge.invoke(AgentTurnInput.from_text("hi"), _recorder())
+            async for e in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder())
             if e.kind == "done"
         ]
         assert done1 and done1[0].text == "first turn reply"
@@ -625,7 +626,7 @@ class TestLangGraphBridgeInvoke:
         # Turn 2: get_state() raises.  Must NOT replay turn 1's reply.
         done2 = [
             e
-            async for e in bridge.invoke(AgentTurnInput.from_text("again"), _recorder())
+            async for e in bridge.invoke(AgentTurnInput.from_text("again"), make_recorder())
             if e.kind == "done"
         ]
         assert done2 and done2[0].text == ""

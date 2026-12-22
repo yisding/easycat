@@ -31,6 +31,7 @@ from easycat.testing._bridge_lifecycle import (
     ToolCancellationObservation,
     UnknownEventObservation,
 )
+from tests.integrations.agents._recorder_support import recorder_cursor_ids
 
 pytestmark = [
     pytest.mark.agent_bridge,
@@ -230,18 +231,6 @@ def _assistant(text: str) -> ModelResponse:
     return ModelResponse(parts=[TextPart(text)])
 
 
-def _recorder_cursor_ids(
-    recorder: RecordingAgentRecorder,
-) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    entered = tuple(
-        record[1][0].unit_id for record in recorder.records if record[0] == "unit_entered"
-    )
-    exited = tuple(
-        record[1][0].unit_id for record in recorder.records if record[0] == "unit_exited"
-    )
-    return entered, exited
-
-
 class _PydanticAILifecycleDriver:
     def __init__(self) -> None:
         self.agent = _ControlledAgent()
@@ -359,7 +348,7 @@ class _PydanticAILifecycleDriver:
         stream = self.bridge.invoke(AgentTurnInput.from_text("cleanup"), recorder)
         await stream.__anext__()
         await stream.aclose()
-        entered, exited = _recorder_cursor_ids(recorder)
+        entered, exited = recorder_cursor_ids(recorder)
         return RecorderCleanupObservation(
             entered_cursor_ids=entered,
             exited_cursor_ids=exited,

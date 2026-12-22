@@ -7,6 +7,8 @@ from typing import Any
 
 import pytest
 
+from tests.integrations.agents._recorder_support import make_recorder
+
 from ._langgraph_bridge_support import (
     AgentTurnInput,
     BridgeInputError,
@@ -17,7 +19,6 @@ from ._langgraph_bridge_support import (
     _MockMessage,
     _MockState,
     _model_stream,
-    _recorder,
 )
 
 
@@ -81,7 +82,7 @@ async def test_async_only_graph_uses_async_state_apis_and_flushes_queued_rewrite
     graph = _AsyncOnlyGraph()
     bridge = LangGraphBridge(graph)
 
-    async for _ in bridge.invoke(AgentTurnInput.from_text("one"), _recorder()):
+    async for _ in bridge.invoke(AgentTurnInput.from_text("one"), make_recorder()):
         pass
 
     assert graph.async_get_calls
@@ -92,7 +93,7 @@ async def test_async_only_graph_uses_async_state_apis_and_flushes_queued_rewrite
     bridge.append_interruption_note("[user interrupted]")
     assert graph.async_update_calls == []
 
-    async for _ in bridge.invoke(AgentTurnInput.from_text("two"), _recorder()):
+    async for _ in bridge.invoke(AgentTurnInput.from_text("two"), make_recorder()):
         pass
 
     assert len(graph.async_update_calls) == 2
@@ -107,7 +108,7 @@ async def test_async_only_graph_uses_async_state_apis_and_flushes_queued_rewrite
 async def test_aclose_flushes_final_rewrite_and_interruption_note() -> None:
     graph = _AsyncOnlyGraph()
     bridge = LangGraphBridge(graph)
-    async for _ in bridge.invoke(AgentTurnInput.from_text("one"), _recorder()):
+    async for _ in bridge.invoke(AgentTurnInput.from_text("one"), make_recorder()):
         pass
 
     bridge.apply_interruption("partial", CancellationMode.IMMEDIATE_STOP)
@@ -127,7 +128,7 @@ async def test_aclose_flushes_final_rewrite_and_interruption_note() -> None:
 async def test_async_interruption_boundary_waits_for_persisted_state() -> None:
     graph = _AsyncOnlyGraph()
     journal = InMemoryRingBuffer(capacity=100)
-    recorder = _recorder(journal)
+    recorder = make_recorder(journal)
     bridge = LangGraphBridge(graph)
     async for _ in bridge.invoke(AgentTurnInput.from_text("one"), recorder):
         pass
@@ -167,7 +168,7 @@ class _FailingAsyncUpdateGraph(_AsyncOnlyGraph):
 async def test_async_interruption_failure_records_failure_without_success_boundary() -> None:
     graph = _FailingAsyncUpdateGraph()
     journal = InMemoryRingBuffer(capacity=100)
-    recorder = _recorder(journal)
+    recorder = make_recorder(journal)
     bridge = LangGraphBridge(graph)
     async for _ in bridge.invoke(AgentTurnInput.from_text("one"), recorder):
         pass
@@ -194,7 +195,7 @@ async def test_async_interruption_failure_records_failure_without_success_bounda
 async def test_reset_preserves_pending_write_for_original_thread() -> None:
     graph = _AsyncOnlyGraph()
     bridge = LangGraphBridge(graph)
-    async for _ in bridge.invoke(AgentTurnInput.from_text("one"), _recorder()):
+    async for _ in bridge.invoke(AgentTurnInput.from_text("one"), make_recorder()):
         pass
     original_thread_id = bridge._thread_id
 
@@ -231,7 +232,7 @@ async def test_sync_state_apis_run_outside_the_event_loop_thread() -> None:
     graph = _ThreadTrackingGraph()
 
     async for _ in LangGraphBridge(graph).invoke(
-        AgentTurnInput.from_text("question"), _recorder()
+        AgentTurnInput.from_text("question"), make_recorder()
     ):
         pass
 
@@ -251,7 +252,7 @@ async def test_async_state_failure_is_recorded_in_the_framework_journal() -> Non
     journal = InMemoryRingBuffer(capacity=100)
     bridge = LangGraphBridge(_BrokenAsyncGraph())
 
-    async for _ in bridge.invoke(AgentTurnInput.from_text("question"), _recorder(journal)):
+    async for _ in bridge.invoke(AgentTurnInput.from_text("question"), make_recorder(journal)):
         pass
 
     framework_errors = [record for record in journal.read() if record.name == "framework_error"]
@@ -277,7 +278,8 @@ async def test_real_compiled_graph_runs_through_async_state_surface() -> None:
     bridge = LangGraphBridge(builder.compile(checkpointer=InMemorySaver()))
 
     events = [
-        event async for event in bridge.invoke(AgentTurnInput.from_text("question"), _recorder())
+        event
+        async for event in bridge.invoke(AgentTurnInput.from_text("question"), make_recorder())
     ]
 
     assert bridge._async_state_surface

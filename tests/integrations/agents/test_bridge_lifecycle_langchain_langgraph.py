@@ -31,6 +31,7 @@ from easycat.testing._bridge_lifecycle import (
     ToolCancellationObservation,
     UnknownEventObservation,
 )
+from tests.integrations.agents._recorder_support import recorder_cursor_ids
 
 from ._langchain_bridge_support import _MockAIMessageChunk
 from ._langgraph_bridge_support import _MockCompiledGraph, _MockMessage, _MockState
@@ -147,18 +148,6 @@ def _tool_end() -> dict[str, Any]:
         run_id="tool-1",
         data={"output": "ok"},
     )
-
-
-def _recorder_cursor_ids(
-    recorder: RecordingAgentRecorder,
-) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    entered = tuple(
-        record[1][0].unit_id for record in recorder.records if record[0] == "unit_entered"
-    )
-    exited = tuple(
-        record[1][0].unit_id for record in recorder.records if record[0] == "unit_exited"
-    )
-    return entered, exited
 
 
 def _role(item: Any) -> str:
@@ -312,7 +301,7 @@ class _LangChainFamilyLifecycleDriver:
             assert isinstance(self.bridge, LangGraphBridge)
             assert self.bridge._transient_context_ids
         await stream.aclose()
-        entered, exited = _recorder_cursor_ids(recorder)
+        entered, exited = recorder_cursor_ids(recorder)
         return RecorderCleanupObservation(
             entered_cursor_ids=entered,
             exited_cursor_ids=exited,

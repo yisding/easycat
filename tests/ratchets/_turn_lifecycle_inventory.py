@@ -3,137 +3,15 @@
 from __future__ import annotations
 
 import ast
-from collections import Counter
-from collections.abc import Sequence
-from dataclasses import dataclass
 from pathlib import Path
 
 from tests.ratchets._ast_digest import ast_digest
+from tests.ratchets._structural_sites import Candidate, Finding, scan_sites
 
 
-@dataclass(frozen=True, order=True, slots=True)
-class TurnLifecycleSite:
-    """One structural turn-lifecycle occurrence without a source location."""
-
-    category: str
-    path: str
-    qualname: str
-    construct: str
-    ast_hash: str
-    occurrence: int
-
-    def as_record(self) -> str:
-        return "\t".join(
-            (
-                self.category,
-                self.path,
-                self.qualname,
-                self.construct,
-                self.ast_hash,
-                str(self.occurrence),
-            )
-        )
-
-    @classmethod
-    def from_record(cls, record: str) -> TurnLifecycleSite:
-        category, path, qualname, construct, ast_hash, occurrence = record.split("\t")
-        return cls(category, path, qualname, construct, ast_hash, int(occurrence))
-
-
-@dataclass(frozen=True, slots=True)
-class TurnLifecycleFinding:
-    """A stable site plus an ephemeral line for failure diagnostics."""
-
-    site: TurnLifecycleSite
-    line: int
-
-
-@dataclass(frozen=True, slots=True)
-class _Candidate:
-    category: str
-    path: str
-    qualname: str
-    construct: str
-    ast_hash: str
-    line: int
-
-    @property
-    def identity(self) -> tuple[str, str, str, str, str]:
-        return (self.category, self.path, self.qualname, self.construct, self.ast_hash)
-
-
-def scan_turn_lifecycle(source_root: Path) -> list[TurnLifecycleFinding]:
+def scan_turn_lifecycle(source_root: Path) -> list[Finding]:
     """Find every guarded turn-identity, activity, and TurnStarted source site."""
-    candidates: list[_Candidate] = []
-    for path in sorted(source_root.rglob("*.py")):
-        relative_path = path.relative_to(source_root).as_posix()
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        visitor = _TurnLifecycleVisitor(relative_path)
-        visitor.visit(tree)
-        candidates.extend(visitor.candidates)
-
-    occurrences: Counter[tuple[str, str, str, str, str]] = Counter()
-    findings: list[TurnLifecycleFinding] = []
-    for candidate in sorted(candidates, key=_candidate_sort_key):
-        identity = candidate.identity
-        occurrence = occurrences[identity]
-        occurrences[identity] += 1
-        findings.append(
-            TurnLifecycleFinding(
-                site=TurnLifecycleSite(
-                    category=candidate.category,
-                    path=candidate.path,
-                    qualname=candidate.qualname,
-                    construct=candidate.construct,
-                    ast_hash=candidate.ast_hash,
-                    occurrence=occurrence,
-                ),
-                line=candidate.line,
-            )
-        )
-    return findings
-
-
-def inventory_delta(
-    expected: set[TurnLifecycleSite],
-    actual: set[TurnLifecycleSite],
-) -> tuple[list[TurnLifecycleSite], list[TurnLifecycleSite]]:
-    """Return added and removed sites in stable order."""
-    return sorted(actual - expected), sorted(expected - actual)
-
-
-def format_delta(
-    added: list[TurnLifecycleSite],
-    removed: list[TurnLifecycleSite],
-    *,
-    findings: Sequence[TurnLifecycleFinding] = (),
-) -> str:
-    """Render inventory drift with current line numbers when available."""
-    lines = {finding.site: finding.line for finding in findings}
-    sections: list[str] = []
-    if added:
-        sections.append(
-            "new turn-lifecycle sites:\n  "
-            + "\n  ".join(_format_site(site, line=lines.get(site)) for site in added)
-        )
-    if removed:
-        sections.append(
-            "removed or structurally changed turn-lifecycle sites:\n  "
-            + "\n  ".join(_format_site(site) for site in removed)
-        )
-    return "\n".join(sections)
-
-
-def _candidate_sort_key(candidate: _Candidate) -> tuple[object, ...]:
-    return (*candidate.identity, candidate.line)
-
-
-def _format_site(site: TurnLifecycleSite, *, line: int | None = None) -> str:
-    location = f"{site.path}:{line}" if line is not None else site.path
-    return (
-        f"{location} [{site.category}] {site.qualname} {site.construct} "
-        f"{site.ast_hash}#{site.occurrence}"
-    )
+    return scan_sites(source_root, _TurnLifecycleVisitor)
 
 
 class _TurnLifecycleVisitor(ast.NodeVisitor):
@@ -141,7 +19,7 @@ class _TurnLifecycleVisitor(ast.NodeVisitor):
 
     def __init__(self, relative_path: str) -> None:
         self.relative_path = relative_path
-        self.candidates: list[_Candidate] = []
+        self.candidates: list[Candidate] = []
         self._scope: list[str] = []
 
     @property
@@ -324,7 +202,7 @@ class _TurnLifecycleVisitor(ast.NodeVisitor):
     def _record(self, category: str, construct: str, surrounding: ast.AST) -> None:
         ast_hash = ast_digest(surrounding)
         self.candidates.append(
-            _Candidate(
+            Candidate(
                 category=category,
                 path=self.relative_path,
                 qualname=self.qualname,

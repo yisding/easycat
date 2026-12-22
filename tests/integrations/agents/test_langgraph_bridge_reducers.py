@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.integrations.agents._recorder_support import make_recorder
+
 from ._langgraph_bridge_support import (
     AgentTurnInput,
     LangGraphBridge,
@@ -14,7 +16,6 @@ from ._langgraph_bridge_support import (
     _MockMessage,
     _node_end,
     _node_start,
-    _recorder,
     _ReducerChannel,
     pytest,
 )
@@ -54,7 +55,7 @@ class TestLangGraphBridgeReducerGuard:
         turn = AgentTurnInput.from_text(
             "hi", context=[{"role": "system", "content": "Caller id: +1"}]
         )
-        async for _ in bridge.invoke(turn, _recorder()):
+        async for _ in bridge.invoke(turn, make_recorder()):
             pass
 
         # No RemoveMessage update_state was issued (it would have
@@ -72,7 +73,7 @@ class TestLangGraphBridgeReducerGuard:
         turn = AgentTurnInput.from_text(
             "hi", context=[{"role": "system", "content": "Caller id: +1"}]
         )
-        async for _ in bridge.invoke(turn, _recorder()):
+        async for _ in bridge.invoke(turn, make_recorder()):
             pass
 
         assert graph.update_state_calls
@@ -96,7 +97,7 @@ class TestLangGraphBridgeReducerGuard:
         turn = AgentTurnInput.from_text(
             "hi", context=[{"role": "system", "content": "Caller id: +1"}]
         )
-        async for _ in bridge.invoke(turn, _recorder()):
+        async for _ in bridge.invoke(turn, make_recorder()):
             pass
 
         assert graph.update_state_calls == []

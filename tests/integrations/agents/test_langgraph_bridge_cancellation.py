@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from tests.integrations.agents._recorder_support import make_recorder
+
 from ._langgraph_bridge_support import (
     AgentRunner,
     AgentRunnerConfig,
@@ -19,7 +21,6 @@ from ._langgraph_bridge_support import (
     _model_stream,
     _node_end,
     _node_start,
-    _recorder,
     asyncio,
     pytest,
 )
@@ -50,7 +51,7 @@ class TestLangGraphBridgePartialTurnOnCancel:
         runner = AgentRunner(bridge, AgentRunnerConfig(timeout=0.05))
 
         with pytest.raises(AgentTimeoutError):
-            async for _ in runner.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+            async for _ in runner.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
                 pass
 
         # Partial output landed in graph state as the new last AI message.
@@ -82,7 +83,7 @@ class TestLangGraphBridgePartialTurnOnCancel:
         runner = AgentRunner(bridge, AgentRunnerConfig(timeout=0.05))
 
         with pytest.raises(AgentTimeoutError):
-            async for _ in runner.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+            async for _ in runner.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
                 pass
 
         # Nothing streamed → no empty AI message injected.
@@ -111,7 +112,7 @@ class TestLangGraphBridgePartialTurnOnCancel:
         runner = AgentRunner(bridge, AgentRunnerConfig(timeout=0.05))
 
         with pytest.raises(AgentTimeoutError):
-            async for _ in runner.invoke(AgentTurnInput.from_text("hi"), _recorder()):
+            async for _ in runner.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
                 pass
 
         bridge.apply_interruption("", CancellationMode.IMMEDIATE_STOP)
@@ -141,7 +142,7 @@ class TestLangGraphBridgePartialCommitOnCancelToken:
 
         token = _CancelAfter(1)  # trips on the 2nd loop check
         async for _ in bridge.invoke(
-            AgentTurnInput.from_text("q2"), _recorder(), cancel_token=token
+            AgentTurnInput.from_text("q2"), make_recorder(), cancel_token=token
         ):
             pass
 
@@ -197,7 +198,9 @@ class TestLangGraphBridgeNoAiMessageThisTurn:
         graph, prior_ai = self._custom_only_turn_state()
         bridge = LangGraphBridge(graph)
 
-        events = [ev async for ev in bridge.invoke(AgentTurnInput.from_text("q2"), _recorder())]
+        events = [
+            ev async for ev in bridge.invoke(AgentTurnInput.from_text("q2"), make_recorder())
+        ]
         assert [e.text for e in events if e.kind == "text_delta"] == ["**progress**"]
 
         bridge.replace_last_assistant_text("progress")
@@ -211,7 +214,7 @@ class TestLangGraphBridgeNoAiMessageThisTurn:
         graph, prior_ai = self._custom_only_turn_state()
         bridge = LangGraphBridge(graph)
 
-        async for _ in bridge.invoke(AgentTurnInput.from_text("q2"), _recorder()):
+        async for _ in bridge.invoke(AgentTurnInput.from_text("q2"), make_recorder()):
             pass
 
         bridge.apply_interruption("**progress**", CancellationMode.IMMEDIATE_STOP)
