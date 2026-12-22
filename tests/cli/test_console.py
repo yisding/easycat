@@ -18,7 +18,7 @@ from typer.testing import CliRunner
 
 from easycat.cli import console as console_module
 from easycat.cli._app import app
-from easycat.cli.diagnose.doctor import CheckResult
+from easycat.cli.diagnose._results import CheckResult
 
 REPLAY_HINT_RE = re.compile(r"Replay this session: easycat replay (?P<path>\S+\.zip)")
 
@@ -46,11 +46,11 @@ def test_select_mode_ignores_ambient_key_without_live(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Credentials alone must never opt the default console into provider traffic."""
-    import easycat.cli.diagnose.doctor as doctor_module
+    import easycat.cli.diagnose._host_checks as host_checks_module
 
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     monkeypatch.setattr(
-        doctor_module,
+        host_checks_module,
         "check_microphone",
         lambda: pytest.fail("default console should not probe the microphone"),
     )
@@ -61,11 +61,11 @@ def test_select_mode_ignores_ambient_key_without_live(
 def test_select_mode_key_and_microphone_is_live_voice(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import easycat.cli.diagnose.doctor as doctor_module
+    import easycat.cli.diagnose._host_checks as host_checks_module
 
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     monkeypatch.setattr(
-        doctor_module,
+        host_checks_module,
         "check_microphone",
         lambda: CheckResult(name="microphone", status="ok", detail="default input: test"),
     )
@@ -77,11 +77,11 @@ def test_select_mode_key_without_microphone_is_live_text(
     monkeypatch: pytest.MonkeyPatch,
     mic_status: str,
 ) -> None:
-    import easycat.cli.diagnose.doctor as doctor_module
+    import easycat.cli.diagnose._host_checks as host_checks_module
 
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     monkeypatch.setattr(
-        doctor_module,
+        host_checks_module,
         "check_microphone",
         lambda: CheckResult(name="microphone", status=mic_status, detail="no device"),
     )

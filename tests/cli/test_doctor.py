@@ -16,6 +16,8 @@ from rich.console import Console
 from typer.testing import CliRunner
 
 from easycat.cli._app import _COMMAND_TEXT, app
+from easycat.cli.diagnose import _env_checks as env_checks_module
+from easycat.cli.diagnose import _host_checks as host_checks_module
 from easycat.cli.diagnose import _requirements as requirements_module
 from easycat.cli.diagnose import doctor as doctor_module
 from easycat.cli.diagnose._requirements import (
@@ -506,7 +508,7 @@ def test_doctor_provider_accepts_credential_sharing_provider(
     assert reach_rows == ["reach_openai"]
     assert checks["reach_openai"]["requirement"] == "required"
     assert checks["reach_openai"]["field"] == "OPENAI_API_KEY"
-    assert probed == [doctor_module._PROVIDER_PROBE_URL["openai"]]
+    assert probed == [env_checks_module._PROVIDER_PROBE_URL["openai"]]
 
 
 def test_doctor_provider_credential_sharing_provider_fails_when_key_missing(
@@ -968,7 +970,7 @@ required_env = ["OPENAI_API_KEY"]
     assert checks["env_openai"]["requirement"] == "required"
     assert checks["env_deepgram"]["status"] == "skip"
     assert checks["env_deepgram"]["requirement"] == "unused"
-    assert probed == [doctor_module._PROVIDER_PROBE_URL["openai"]]
+    assert probed == [env_checks_module._PROVIDER_PROBE_URL["openai"]]
 
 
 def test_doctor_check_functions_are_pure() -> None:
@@ -992,7 +994,7 @@ def test_doctor_reports_resampling_backend(
     status: str,
     detail: str,
 ) -> None:
-    monkeypatch.setattr(doctor_module, "resample_backend", lambda: backend)
+    monkeypatch.setattr(host_checks_module, "resample_backend", lambda: backend)
 
     result = doctor_module.check_resampling_backend()
 
@@ -1002,14 +1004,14 @@ def test_doctor_reports_resampling_backend(
 
 
 def test_doctor_version_detail_is_plain_text(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(doctor_module.importlib.metadata, "version", lambda package: "0.1.0")
+    monkeypatch.setattr(host_checks_module.importlib.metadata, "version", lambda package: "0.1.0")
 
     def fake_import_module(module: str) -> object:
         if module == "agents":
             return object()
         raise ImportError(module)
 
-    monkeypatch.setattr(doctor_module.importlib, "import_module", fake_import_module)
+    monkeypatch.setattr(host_checks_module.importlib, "import_module", fake_import_module)
 
     result = doctor_module.check_easycat_version()
 
@@ -1049,7 +1051,9 @@ def test_doctor_python_version_failure_includes_repo_setup_command(
     version_info = namedtuple(
         "version_info", ["major", "minor", "micro", "releaselevel", "serial"]
     )
-    monkeypatch.setattr(doctor_module.sys, "version_info", version_info(3, 10, 13, "final", 0))
+    monkeypatch.setattr(
+        host_checks_module.sys, "version_info", version_info(3, 10, 13, "final", 0)
+    )
 
     result = doctor_module.check_python_version()
 
@@ -1081,7 +1085,7 @@ def test_check_microphone_fails_with_portaudio_fix_when_native_library_is_missin
     def raise_portaudio_error(_name: str) -> None:
         raise OSError("PortAudio library not found")
 
-    monkeypatch.setattr(doctor_module.importlib, "import_module", raise_portaudio_error)
+    monkeypatch.setattr(host_checks_module.importlib, "import_module", raise_portaudio_error)
 
     result = doctor_module.check_microphone()
 
@@ -1396,7 +1400,9 @@ def _assert_selected_app_case(result, expected: dict, probed: list[str]) -> None
         assert text not in result.stdout
         assert text not in result.stderr
     if "probed" in expected:
-        expected_urls = [doctor_module._PROVIDER_PROBE_URL[name] for name in expected["probed"]]
+        expected_urls = [
+            env_checks_module._PROVIDER_PROBE_URL[name] for name in expected["probed"]
+        ]
         assert probed == expected_urls
 
 
@@ -2589,7 +2595,7 @@ def test_env_code_prefers_the_planner_issue_over_the_fallback(
         manifest, manifest.profile("default"), "default", environ={}
     )
 
-    env_code = doctor_module._env_code
+    env_code = env_checks_module._env_code
     assert env_code(selected, "DEEPGRAM_API_KEY", fallback="EASYCAT_E210") == "EASYCAT_E203"
     assert env_code(selected, "TWILIO_WS_PORT", fallback="EASYCAT_E210") == "EASYCAT_E210"
     assert env_code(None, "DEEPGRAM_API_KEY", fallback="EASYCAT_E203") == "EASYCAT_E203"
@@ -2604,7 +2610,7 @@ def test_env_code_codes_a_manifest_reference_var_as_e604() -> None:
     """
     selected = SelectedApp(source="manifest", reference_vars=frozenset({"SRV_TOK"}))
 
-    env_code = doctor_module._env_code
+    env_code = env_checks_module._env_code
     assert env_code(selected, "SRV_TOK", fallback="EASYCAT_E203") == "EASYCAT_E604"
     assert env_code(selected, "SRV_TOK", fallback="EASYCAT_E210") == "EASYCAT_E604"
     assert env_code(selected, "OTHER", fallback="EASYCAT_E210") == "EASYCAT_E210"
@@ -2635,7 +2641,7 @@ def test_doctor_selected_app_check_functions_are_pure(
     )
     roots: list[Path] = []
     monkeypatch.setattr(
-        doctor_module,
+        host_checks_module,
         "install_fix",
         lambda extra, *, project_root: roots.append(project_root) or "stub fix",
     )

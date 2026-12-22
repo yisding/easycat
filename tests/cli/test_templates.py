@@ -27,7 +27,7 @@ from pathlib import Path
 
 import pytest
 
-from easycat.cli.diagnose.doctor import _parse_env_file
+from easycat.cli.diagnose._env_checks import _parse_env_file
 from easycat.cli.docs import _available_docs_audience_filters
 from easycat.cli.scaffold._schema import (
     TEMPLATE_ARTIFACT_DIRECTORY_NAMES,

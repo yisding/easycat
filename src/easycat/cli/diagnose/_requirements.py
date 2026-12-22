@@ -27,7 +27,7 @@ from easycat.errors import EASYCAT_E202, SetupIssue
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from easycat.cli.diagnose.doctor import ScaffoldRequirements
+    from easycat.cli.diagnose._results import ScaffoldRequirements
     from easycat.project.manifest import ProjectManifest
     from easycat.project.schema import VoiceProfile
 

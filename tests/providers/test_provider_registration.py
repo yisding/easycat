@@ -268,7 +268,7 @@ def test_registration_requires_name_and_rejects_empty_env_var() -> None:
 def test_credential_free_provider_supports_shortcuts_factory_plan_and_metadata(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat.cli.diagnose.doctor import _provider_env
+    from easycat.cli.diagnose._env_checks import _provider_env
     from easycat.cli.scaffold import init as init_module
     from easycat.planning import build_provider_plan
     from easycat.project.schema import VoiceProfile
@@ -539,7 +539,7 @@ def test_broken_entry_point_logs_warning_and_does_not_break_factories(
 
 
 def test_registered_provider_surfaces_in_doctor_env_checks() -> None:
-    from easycat.cli.diagnose.doctor import _provider_env
+    from easycat.cli.diagnose._env_checks import _provider_env
 
     _register_fake_stt()
     env = _provider_env()

@@ -1,6 +1,6 @@
 """Scaffold ``required_env`` / ``optional_env`` names must not end in a newline.
 
-``easycat.cli.diagnose.doctor._ENV_NAME_RE`` was anchored with ``$`` and used
+``easycat.cli.diagnose._env_checks._ENV_NAME_RE`` was anchored with ``$`` and used
 with ``re.match``. Python's ``$`` also matches *before* a trailing ``\\n``, so
 ``_load_scaffold_requirements`` accepted ``required_env = ["OPENAI_API_KEY\\n"]``
 even though it promises "an array of env-var names". ``easycat doctor`` then
@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from easycat.cli.diagnose.doctor import _load_scaffold_requirements
+from easycat.cli.diagnose._env_checks import _load_scaffold_requirements
 
 
 def _write_scaffold(tmp_path: Path, *, required: str, optional: str = "[]") -> Path:
