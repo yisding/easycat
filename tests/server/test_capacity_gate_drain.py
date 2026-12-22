@@ -14,7 +14,7 @@ import gc
 
 import pytest
 
-from easycat.server import transports as server_transports
+from easycat.server import _capacity
 from easycat.server.config import VoiceServerConfig
 from easycat.server.transports import CapacityGate
 from easycat.server.webrtc_routes import WebRTCRoutes
@@ -175,7 +175,7 @@ async def test_safe_await_ignores_preexisting_cancellation_count() -> None:
             await asyncio.sleep(0)
         assert current.cancelling() == 1
 
-        await server_transports._safe_await(owned)
+        await _capacity._safe_await(owned)
         return current.cancelling()
 
     caller = asyncio.create_task(reap_after_caught_cancellation())
@@ -191,7 +191,7 @@ async def test_safe_await_preserves_cancellation_pending_at_entry() -> None:
         current = asyncio.current_task()
         assert current is not None
         current.cancel()
-        await server_transports._safe_await(owned)
+        await _capacity._safe_await(owned)
 
     caller = asyncio.create_task(cancel_before_await())
 
@@ -220,7 +220,7 @@ async def test_safe_await_propagates_new_cancellation_count() -> None:
         assert current.cancelling() == 1
 
         awaiting_owned.set()
-        await server_transports._safe_await(owned)
+        await _capacity._safe_await(owned)
 
     caller = asyncio.create_task(reap_after_caught_cancellation())
     await awaiting_owned.wait()
@@ -239,7 +239,7 @@ async def test_timed_safe_await_rejects_and_closes_unowned_coroutine() -> None:
     awaitable = cleanup()
 
     with pytest.raises(TypeError, match="already-owned Future or Task"):
-        await server_transports._safe_await(awaitable, timeout_s=0.01)
+        await _capacity._safe_await(awaitable, timeout_s=0.01)
 
     assert awaitable.cr_frame is None
 
@@ -259,7 +259,7 @@ async def test_timed_safe_await_observes_cancelled_gather_result(
         observation_ran.set()
 
     monkeypatch.setattr(
-        server_transports,
+        _capacity,
         "_observe_future_result",
         observe,
     )
@@ -267,7 +267,7 @@ async def test_timed_safe_await_observes_cancelled_gather_result(
         owned = asyncio.create_task(asyncio.Event().wait())
         gathered = asyncio.gather(owned, return_exceptions=True)
 
-        await server_transports._safe_await(gathered, timeout_s=0.0)
+        await _capacity._safe_await(gathered, timeout_s=0.0)
         await asyncio.wait_for(observation_ran.wait(), timeout=1)
         assert gathered.done()
         assert observed == [gathered]

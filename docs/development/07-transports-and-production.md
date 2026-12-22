@@ -235,8 +235,10 @@ scopes or ledgers already owns. The shared wait primitive never creates a task
 or retains work in a module-global set; it only requests cancellation at the
 deadline and leaves the surviving task with its lifecycle owner.
 
-Read [`server/transports.py`](../../src/easycat/server/transports.py) for
-`CapacityGate` and raw-WebSocket runtime ownership, and
+Read [`server/_capacity.py`](../../src/easycat/server/_capacity.py) for
+`CapacityGate`,
+[`server/_websocket_runtime.py`](../../src/easycat/server/_websocket_runtime.py)
+for raw-WebSocket runtime ownership, and
 [`tests/server/test_voice_server_lifecycle.py`](../../tests/server/test_voice_server_lifecycle.py)
 for lifecycle behavior.
 

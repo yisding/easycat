@@ -17,13 +17,13 @@ from pathlib import Path
 from typing import Literal
 
 from easycat._numeric import is_finite_number
+from easycat.server._capacity import _validate_max_sessions
 
 # ``AuthPolicy`` is a real type as of M5 (``easycat.server.auth``). The import
 # is light (auth.py pulls only hmac/dataclasses/typing/os and the leaf
 # ``is_loopback_host`` from ``easycat._net``), so importing it at module load
 # does not pull aiohttp or any heavy SDK and keeps ``import easycat.server`` light.
 from easycat.server.auth import AuthPolicy
-from easycat.server.transports import _validate_max_sessions
 from easycat.teardown_budgets import (
     SERVER_DRAIN_TIMEOUT_S,
     SERVER_FORCE_SHUTDOWN_TIMEOUT_S,

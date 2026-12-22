@@ -33,6 +33,7 @@ from easycat._concurrency import LifecycleGate
 from easycat._extras import require_module
 from easycat._signals import create_shutdown_event
 from easycat.runtime._event_tasks import RuntimeTaskScope, wait_for_owned_future
+from easycat.server._capacity import CapacityGate
 from easycat.server.auth import authorized_bind, from_websocket
 from easycat.server.config import VoiceServerConfig
 from easycat.server.health import VoiceServerHealth
@@ -44,7 +45,6 @@ from easycat.server.routes import (
     register_metrics_route,
     register_plan_route,
 )
-from easycat.server.transports import CapacityGate
 from easycat.session_manager import (
     SessionManager,
     SessionStopReport,

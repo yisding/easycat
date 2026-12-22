@@ -17,7 +17,7 @@ import websockets
 from easycat._concurrency import RuntimeSupervisor
 from easycat._numeric import is_finite_number
 from easycat._signals import create_shutdown_event
-from easycat.server.transports import WebSocketSessionRuntime
+from easycat.server._websocket_runtime import WebSocketSessionRuntime
 from easycat.transports._limits import MAX_WEBSOCKET_MESSAGE_BYTES
 
 if TYPE_CHECKING:

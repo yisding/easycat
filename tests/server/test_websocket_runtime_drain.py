@@ -281,7 +281,7 @@ async def test_runtime_surfaces_failed_connection_close_and_retains_ledger_for_r
     runtime._connections[key] = connection
 
     with (
-        caplog.at_level(logging.ERROR, logger="easycat.server.transports"),
+        caplog.at_level(logging.ERROR, logger="easycat.server._websocket_runtime"),
         pytest.raises(
             RuntimeError,
             match="WebSocket connection shutdown retained 1 connection",
@@ -316,7 +316,7 @@ async def test_cancel_handler_tasks_reports_cleanup_failure(
     task = asyncio.create_task(handler(), name="easycat-test-websocket-handler")
     await started.wait()
 
-    with caplog.at_level(logging.ERROR, logger="easycat.server.transports"):
+    with caplog.at_level(logging.ERROR, logger="easycat.server._websocket_runtime"):
         await cancel_handler_tasks([task], timeout_s=1.0)
 
     assert "WebSocket handler task easycat-test-websocket-handler failed" in caplog.text
