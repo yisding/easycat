@@ -17,13 +17,12 @@ from easycat._provider_helpers import get_package_version
 from easycat.audio_format import PCM16_MONO_24K, AudioFormat
 from easycat.events import TTSEvent
 from easycat.reconnecting_ws import ReconnectConfig, ReconnectingWebSocket
+from easycat.tts._multi_context_base import _MultiContextTTSBase
 from easycat.tts._multi_context_ws import (
-    MultiContextAdapter,
     MultiContextWSManager,
     _Context,
     validate_context_queue_maxsize,
 )
-from easycat.tts._ws_base import _WSTTSBase
 from easycat.tts.base import _AudioConversionState
 from easycat.tts.input import TTSInput, coerce_tts_input
 
@@ -114,7 +113,7 @@ class CartesiaTTSConfig:
             raise ValueError("Cartesia warmup_timeout_s must be a finite number > 0")
 
 
-class CartesiaTTS(_WSTTSBase):
+class CartesiaTTS(_MultiContextTTSBase):
     """TTS provider using Cartesia's Sonic WebSocket API.
 
     By default one multi-context WebSocket is warmed at session startup and
@@ -142,7 +141,6 @@ class CartesiaTTS(_WSTTSBase):
         # is re-emitted after the restart (audible repetition), not a seamless
         # resume.
         self._pending_request: str | None = None
-        self._persistent_audio_states: dict[str, _AudioConversionState] = {}
 
     def _create_ws(self) -> ReconnectingWebSocket:
         return self._build_ws(self._replay_request)
@@ -164,26 +162,35 @@ class CartesiaTTS(_WSTTSBase):
             on_reconnect=on_reconnect,
         )
 
-    def _get_mgr(self) -> MultiContextWSManager:
-        """Build the persistent multi-context manager on first use."""
-        if self._mgr is None:
-            adapter = MultiContextAdapter(
-                # The socket is built with the MANAGER's reconnect hook (which
-                # replays every live context) instead of the single-context
-                # _replay_request, so the two replay paths do not collide.
-                connect_factory=lambda on_reconnect: self._build_ws(on_reconnect),
-                parse_frame=self._parse_frame,
-                route_key=self._route_key,
-                context_cancel_frames=lambda ctx_id: [
-                    json.dumps({"context_id": ctx_id, "cancel": True})
-                ],
-                on_context_replay=self._reset_persistent_audio_alignment,
-                socket_close_frames=list,
-                on_global_frame=self._on_global_frame,
-                context_queue_maxsize=self._config.context_queue_maxsize,
-            )
-            self._mgr = self._make_multi_context_manager(adapter)
-        return self._mgr
+    # ── Persistent multi-context wire format ──────────────────────
+
+    def _build_multi_ws(self, on_reconnect) -> ReconnectingWebSocket:
+        return self._build_ws(on_reconnect)
+
+    def _context_request_frames(self, text: str, context_id: str) -> list[str]:
+        return [json.dumps(self._build_request(text, context_id))]
+
+    def _context_cancel_frames(self, context_id: str) -> list[str]:
+        return [json.dumps({"context_id": context_id, "cancel": True})]
+
+    def _on_global_frame(self, parsed: Any) -> None:
+        if isinstance(parsed, dict) and parsed.get("type") == "error":
+            self._emit_provider_error_from_msg(parsed)
+
+    async def _release_context(
+        self,
+        mgr: MultiContextWSManager,
+        ctx: _Context,
+        *,
+        terminal_received: bool,
+    ) -> None:
+        if terminal_received or ctx.cancelled or ctx.done.is_set():
+            mgr.finish_context(ctx)
+            return
+        # The consumer can stop early (for example after the first audio chunk).
+        # Tell Cartesia to stop that remote context before unregistering it
+        # locally, or it keeps producing billed audio as unroutable late frames.
+        await mgr.cancel_context(ctx)
 
     async def warmup(self) -> None:
         """Best-effort connect the persistent socket before the first reply."""
@@ -198,24 +205,6 @@ class CartesiaTTS(_WSTTSBase):
             # Startup warmup is an optimization, not a new availability gate.
             # The manager clears a failed socket so synthesize() can retry.
             logger.debug("Cartesia TTS warmup skipped: %s", exc)
-
-    @staticmethod
-    def _route_key(parsed: Any) -> str | None:
-        return parsed.get("context_id") if isinstance(parsed, dict) else None
-
-    def _on_global_frame(self, parsed: Any) -> None:
-        if isinstance(parsed, dict) and parsed.get("type") == "error":
-            self._emit_provider_error_from_msg(parsed)
-
-    def _reset_persistent_audio_alignment(self, context_id: str) -> None:
-        state = self._persistent_audio_states.get(context_id)
-        if state is not None:
-            self._reset_audio_alignment(state=state)
-
-    def _discard_persistent_audio_state(self, context_id: str) -> None:
-        state = self._persistent_audio_states.pop(context_id, None)
-        if state is not None:
-            self._reset_audio_alignment(state=state)
 
     def _decode_message(
         self,
@@ -374,8 +363,7 @@ class CartesiaTTS(_WSTTSBase):
 
         except Exception as exc:
             if not self._cancelled:
-                logger.error("Cartesia TTS error: %s", exc)
-                self._emit_provider_error(exc)
+                self._report_synthesis_failure(exc)
                 raise
         finally:
             try:
@@ -385,98 +373,14 @@ class CartesiaTTS(_WSTTSBase):
                 self._pending_request = None
                 self._end_synthesis()
 
-    @staticmethod
-    def _context_frame(msg: Any, context_id: str) -> dict[str, Any] | None:
-        if not isinstance(msg, dict):
-            return None
-        if msg.get("context_id") not in (None, context_id):
-            return None
-        return msg
-
-    async def _synthesize_persistent(self, text: str) -> AsyncGenerator[TTSEvent, None]:
-        """Synthesize over the shared persistent multi-context socket.
-
-        Decoding is shared with the one-shot path via ``_decode_message``; only
-        the transport (a reused socket + per-context queue of already-parsed
-        frames) differs, plus the mandatory recv-side context_id guard that
-        drops a stray late frame from a prior/cancelled context.
-        """
-        self._start_synthesis()
-        mgr = self._get_mgr()
-        # open_context() performs the initial connect when the socket is cold,
-        # so it lives INSIDE the guarded block: a failed first connect must
-        # still emit the provider error and run _end_synthesis() (clearing
-        # is_active), exactly like the one-shot path.
-        ctx: _Context | None = None
-        audio_state: _AudioConversionState | None = None
-        terminal_received = False
-        try:
-            ctx = await mgr.open_context()
-            audio_state = self._new_audio_conversion_state()
-            self._persistent_audio_states[ctx.context_id] = audio_state
-            await mgr.send(ctx, [json.dumps(self._build_request(text, ctx.context_id))])
-
-            # Frames arrive already parsed (the manager parses once); decode is
-            # shared with the one-shot path.
-            async for msg in ctx.frames():
-                if self._cancelled:
-                    break
-                # Mandatory recv-side guard: drop any frame whose context_id
-                # does not match the active utterance.
-                msg = self._context_frame(msg, ctx.context_id)
-                if msg is None:
-                    continue
-                events, terminal = self._decode_message(msg, state=audio_state)
-                for event in events:
-                    yield event
-                if terminal:
-                    terminal_received = True
-                    break
-            # Cancellation is context-scoped on the persistent socket. A
-            # successor context can reset the provider-global cancellation
-            # flag before this generator unwinds, so use the manager-owned
-            # context state when deciding whether delayed resampler output is
-            # still deliverable.
-            tail = self._finish_audio_event(
-                emit=not ctx.cancelled,
-                state=audio_state,
-            )
-            if tail is not None:
-                yield tail
-
-        except Exception as exc:
-            if not self._cancelled:
-                logger.error("Cartesia TTS error: %s", exc)
-                self._emit_provider_error(exc)
-                raise
-        finally:
-            if ctx is not None:
-                try:
-                    await self._finish_persistent_context(mgr, ctx, terminal_received)
-                finally:
-                    self._discard_persistent_audio_state(ctx.context_id)
-            self._end_synthesis()
-
-    async def _finish_persistent_context(
-        self,
-        mgr: MultiContextWSManager,
-        ctx: _Context,
-        terminal_received: bool,
-    ) -> None:
-        """Release a completed context or cancel an abandoned remote stream."""
-        if terminal_received or ctx.cancelled or ctx.done.is_set():
-            mgr.finish_context(ctx)
-            return
-        # The consumer can stop early (for example after the first audio chunk).
-        # Tell Cartesia to stop that remote context before unregistering it
-        # locally, or it keeps producing billed audio as unroutable late frames.
-        await mgr.cancel_context(ctx)
+    def _report_synthesis_failure(self, exc: Exception) -> None:
+        logger.error("Cartesia TTS error: %s", exc)
+        self._emit_provider_error(exc)
 
     async def stop(self) -> None:
         if self._persistent_enabled():
             await super().stop()
-            if self._mgr is not None:
-                await self._mgr.cancel_all()
+            await self._cancel_live_contexts()
             return
         await super().stop()
         await self._close_ws()
@@ -487,14 +391,7 @@ class CartesiaTTS(_WSTTSBase):
         was_active = self._active
         await super().cancel()
         if self._persistent_enabled():
-            # Context-scoped barge-in: cancel the live context(s) via the
-            # manager and keep the shared socket open (the manager falls back to
-            # a full socket close if the cancel send fails). Targeting the
-            # manager's live contexts — not a shared self._current_ctx field the
-            # synthesize task's finally can null underneath us — avoids a
-            # cross-task race where the cancel frame is never sent.
-            if self._mgr is not None:
-                await self._mgr.cancel_all()
+            await self._cancel_live_contexts()
             return
         ws = self._ws
         ctx_id = self._context_id
