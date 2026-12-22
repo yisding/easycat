@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "rationale": "Stage replay, WebTransport stream dispatch, and the H3 protocol class split into smaller functions",
+  "rationale": "debugger routes split into groups; the live-feed cursor remembers the last selection epoch it reported",
   "counts": {
-    "C901": 50,
-    "PLR0912": 29,
+    "C901": 47,
+    "PLR0912": 28,
     "PLR0915": 27
   },
   "entries": [
@@ -39,10 +39,6 @@
     "src/easycat/debugger/_records.py\tC901\t_filter_records",
     "src/easycat/debugger/_records.py\tC901\t_regex_tree_has_unsafe_backtracking",
     "src/easycat/debugger/_records.py\tPLR0912\t_filter_records",
-    "src/easycat/debugger/server.py\tC901\t_DebuggerRoutes.replay",
-    "src/easycat/debugger/server.py\tC901\t_DebuggerRoutes.websocket",
-    "src/easycat/debugger/server.py\tC901\t_collect_audio_frames",
-    "src/easycat/debugger/server.py\tPLR0912\t_collect_audio_frames",
     "src/easycat/integrations/agents/generic_workflow.py\tC901\tGenericWorkflowBridge._invoke_shallow",
     "src/easycat/integrations/agents/langchain.py\tC901\tLangChainBridge._drive_stream",
     "src/easycat/integrations/agents/langchain.py\tC901\tLangChainBridge._history_store",

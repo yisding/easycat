@@ -254,7 +254,8 @@ from ._server_helpers import _SAFE_HEADERS  # noqa: E402
 
 
 def _dev_app(registry):
-    from easycat.debugger.server import _empty_dev_source, _make_app
+    from easycat.debugger._dev_routes import _empty_dev_source
+    from easycat.debugger.server import _make_app
 
     return _make_app(_empty_dev_source(), registry=registry)
 

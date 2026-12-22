@@ -135,12 +135,17 @@ captured mic signal.
   exporter and the debugger (one serializer, so live views and exported
   bundles cannot drift).
 - `debugger/` — aiohttp debugger UI for live journals and exported bundles.
-  `debugger/server.py` keeps application assembly separate from the
-  class-based HTTP route controller and its explicit per-app state; the leaf
-  modules behind that surface are `debugger/_records.py` (record
-  filtering/search), `debugger/_audio.py` (PCM/WAV coercion),
-  `debugger/_sources.py` (`DebuggerSource` and journal/bundle sources), and
-  `debugger/_aec_routes.py` (AEC diagnostics routes over `debugger/_aec.py`).
+  `debugger/server.py` holds the entry points and assembles the app from
+  `RouteGroup`s, one per concern: `debugger/_core_routes.py` (read-only
+  inspection), `debugger/_audio_routes.py` (WAV and waveform),
+  `debugger/_aec_routes.py`, `debugger/_bundle_routes.py` (replay, export,
+  annotations), `debugger/_dev_routes.py` (the dev session selector), and
+  `debugger/_live_feed.py` (the WebSocket). `debugger/_origin_guard.py`
+  refuses cross-origin requests to all of them. Behind the routes,
+  `debugger/_sources.py` adapts journals and bundles to `DebuggerSource`,
+  `debugger/_records.py` filters and searches records,
+  `debugger/_aec_diagnostics.py` shapes the `debugger/_aec.py` signal math,
+  and `debugger/_audio.py` coerces PCM.
 - `cli/` — Typer command surface for `init`, `doctor`, `docs`, `bundles`,
   `inspect`, `replay`, and `validate`. The `bundles`/`journal` command
   implementations live one-per-file under `cli/debug/` (follow, grep,

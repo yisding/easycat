@@ -10,6 +10,7 @@ validators and the replay-kwargs normaliser the routes lean on.
 from __future__ import annotations
 
 import inspect
+import logging
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -30,6 +31,8 @@ _TURN_ID_OK = re.compile(r"^[A-Za-z0-9_\-]{1,128}$")
 # bundles run a few thousand records, and a per-frame `data` dict is
 # small. UI surfaces `frames_truncated` + `total_frames` when this fires.
 _REPLAY_FRAME_LIMIT = 5000
+
+logger = logging.getLogger(__name__)
 
 
 def _safe_ref(ref: str) -> str:
@@ -471,4 +474,84 @@ def _session_source(
         _export_fn=export_fn,
         _export_turn_fn=export_turn_fn,
         is_live=True,
+    )
+
+
+def _safe_unlink(path: Any) -> None:
+    """Best-effort delete; never raises so the event-loop callback is safe."""
+    try:
+        Path(path).unlink(missing_ok=True)
+    except OSError:  # pragma: no cover - filesystem race
+        logger.debug("Failed to clean up debugger temp file %s", path, exc_info=True)
+
+
+def _bundle_zip_from_session(session: Any) -> Path | None:
+    """Build a bundle-shaped ZIP for a live session and return its path.
+
+    The HTTP export route uses :class:`aiohttp.web.FileResponse` to
+    stream the file, then schedules a delayed unlink so we don't have
+    to hold the bundle bytes in memory.  Returns ``None`` when the
+    session has no journal (debug='off').
+    """
+    journal = getattr(session, "journal", None) or getattr(session, "_journal", None)
+    if journal is None:
+        return None
+    import tempfile
+
+    from easycat.debug.export import export_debug_bundle
+
+    with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
+        tmp_path = Path(tmp.name)
+    try:
+        export_debug_bundle(session, tmp_path, overwrite=True)
+    except Exception:
+        # Clean up before propagating so callers don't see a half-written
+        # tempfile linger in /tmp.
+        _safe_unlink(tmp_path)
+        raise
+    return tmp_path
+
+
+def _turn_bundle_zip_from_session(session: Any, turn_id: str) -> Path | None:
+    """Build a single-turn slice ZIP for a live session and return its path.
+
+    Exports the full session bundle to a temp file, reloads it, and writes a
+    self-contained slice for *turn_id* via
+    :func:`easycat.debug.export.export_turn_bundle`.  Loopback-only, so no
+    redaction is applied — the slice carries raw transcripts/audio exactly
+    like the full export.  Returns ``None`` when the session has no journal
+    (debug='off'); raises :class:`ValueError` when the turn is absent so the
+    handler can map it to a 404.
+    """
+    import tempfile
+
+    from easycat.debug.export import export_turn_bundle
+
+    full_path = _bundle_zip_from_session(session)
+    if full_path is None:
+        return None
+    try:
+        bundle = RunBundle.load(full_path)
+    finally:
+        _safe_unlink(full_path)
+
+    with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
+        tmp_path = Path(tmp.name)
+    try:
+        export_turn_bundle(bundle, turn_id, tmp_path)
+    except Exception:
+        _safe_unlink(tmp_path)
+        raise
+    return tmp_path
+
+
+def _exportable_session_source(session: Any) -> DebuggerSource:
+    """Adapt a live session whose journal the debugger UI may also export.
+
+    The debugger is loopback-only, so the exports carry raw audio unredacted.
+    """
+    return _session_source(
+        session,
+        export_fn=lambda: _bundle_zip_from_session(session),
+        export_turn_fn=lambda turn_id: _turn_bundle_zip_from_session(session, turn_id),
     )

@@ -123,7 +123,7 @@ class _DictSource:
 
 
 def test_vad_whatif_frames_skips_malformed_sequence_values():
-    from easycat.debugger._aec_routes import _vad_whatif_frames
+    from easycat.debugger._aec_diagnostics import _vad_whatif_frames
 
     records = [
         {
@@ -243,7 +243,7 @@ def test_frame_rms_series_mulaw_width_one_yields_no_frames():
 
 
 def test_aec_diagnostics_unsupported_for_mulaw_width():
-    from easycat.debugger._aec_routes import _aec_diagnostics_for_turn
+    from easycat.debugger._aec_diagnostics import _aec_diagnostics_for_turn
 
     # Mic-in + post-AEC tracks carrying sample_width == 1 (mu-law) must degrade
     # to an unsupported result instead of emitting garbage ERLE numbers.
@@ -442,7 +442,8 @@ async def test_api_aec_vad_whatif_returns_false_trigger_delta(tmp_path):
 
 
 async def test_api_aec_vad_whatif_live_source_returns_405():
-    from easycat.debugger.server import _make_app, _session_source
+    from easycat.debugger._sources import _session_source
+    from easycat.debugger.server import _make_app
 
     class _LiveSession:
         session_id = "live-1"
@@ -485,10 +486,7 @@ async def test_api_aec_vad_whatif_missing_origin_returns_403(tmp_path):
 
 
 def test_reference_track_is_a_valid_audio_selector():
-    from easycat.debugger.server import (
-        _AUDIO_TRACK_REFERENCE,
-        _VALID_AUDIO_TRACKS,
-    )
+    from easycat.debugger._audio_routes import _AUDIO_TRACK_REFERENCE, _VALID_AUDIO_TRACKS
 
     assert _AUDIO_TRACK_REFERENCE == "reference"
     assert _AUDIO_TRACK_REFERENCE in _VALID_AUDIO_TRACKS
@@ -497,7 +495,7 @@ def test_reference_track_is_a_valid_audio_selector():
 def test_collect_audio_frames_stitches_reference_track():
     """The ``reference`` track stitches ``aec_reference_frame``/``output_ref``
     blobs in sequence order, so the AEC view's third strip has audio to draw."""
-    from easycat.debugger.server import _collect_audio_frames
+    from easycat.debugger._audio_routes import _collect_audio_frames
 
     records = [
         {
@@ -593,7 +591,7 @@ async def test_api_audio_reference_track_404_without_reference_frames(tmp_path):
 
 
 def test_aec_diagnostics_truncates_oversized_tracks(monkeypatch):
-    from easycat.debugger import _aec_routes as debugger_server
+    from easycat.debugger import _aec_diagnostics as debugger_server
 
     cap = 640  # one 20ms frame at 16 kHz, int16 mono
     monkeypatch.setattr(debugger_server, "_AEC_MAX_TRACK_BYTES", cap)
@@ -638,7 +636,7 @@ def test_aec_diagnostics_late_interruption_not_clamped_into_prefix(monkeypatch):
     analyzed frame, planting a phantom guard window that suppressed the genuine
     self-echo spike in the analyzed tail (truncated diagnostics under-reported).
     """
-    from easycat.debugger import _aec_routes as debugger_server
+    from easycat.debugger import _aec_diagnostics as debugger_server
 
     cap = 5 * 640  # five 20ms frames at 16 kHz, int16 mono
     monkeypatch.setattr(debugger_server, "_AEC_MAX_TRACK_BYTES", cap)
@@ -719,7 +717,7 @@ def test_aec_diagnostics_reads_flat_mono_ns_from_sqlite_journal(tmp_path):
     (``interruption_frames == []``) and the genuine barge-in energy spike was
     misreported as the bot hearing itself.
     """
-    from easycat.debugger._aec_routes import _aec_diagnostics_for_turn
+    from easycat.debugger._aec_diagnostics import _aec_diagnostics_for_turn
     from easycat.debugger._sources import _run_bundle_source
 
     base = 1_000_000_000
@@ -742,7 +740,7 @@ def test_aec_diagnostics_reads_flat_mono_ns_from_sqlite_journal(tmp_path):
 
 def test_aec_diagnostics_flat_records_match_nested_timing_records():
     """Flat and nested record shapes yield identical interruption/self-echo output."""
-    from easycat.debugger._aec_routes import _aec_diagnostics_for_turn
+    from easycat.debugger._aec_diagnostics import _aec_diagnostics_for_turn
 
     post_pcm = _tone_pcm(0, 320 * 4) + _tone_pcm(8000, 320) + _tone_pcm(0, 320 * 10)
     post_pcm += _tone_pcm(8000, 320) + _tone_pcm(0, 320 * 4)

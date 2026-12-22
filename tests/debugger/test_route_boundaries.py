@@ -4,28 +4,21 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from easycat.audio_format import AudioFormat
-from easycat.debugger._core_routes import register_core_routes
+from easycat.debugger._core_routes import CoreRoutes
 from easycat.debugger._sources import DebuggerSource
 
 
-class _RecordingRouter:
-    def __init__(self) -> None:
-        self.routes: list[tuple[str, str, Any]] = []
-
-    def add_get(self, path: str, handler: Any) -> None:
-        self.routes.append(("GET", path, handler))
-
-
 def test_core_route_group_owns_read_only_source_endpoints() -> None:
-    router = _RecordingRouter()
-    app = SimpleNamespace(router=router)
+    web = SimpleNamespace(
+        get=lambda path, _handler: ("GET", path),
+        static=lambda prefix, **_kwargs: ("STATIC", prefix),
+    )
     source = DebuggerSource(
         label="test",
         _records_fn=list,
@@ -37,14 +30,9 @@ def test_core_route_group_owns_read_only_source_endpoints() -> None:
         is_live=False,
     )
 
-    register_core_routes(
-        app,
-        source,
-        static_dir=Path("static"),
-        web=SimpleNamespace(),
-    )
+    routes = CoreRoutes(source, web=web).route_table()
 
-    assert [(method, path) for method, path, _handler in router.routes] == [
+    assert routes == [
         ("GET", "/"),
         ("GET", "/api/manifest"),
         ("GET", "/api/records"),
@@ -53,6 +41,7 @@ def test_core_route_group_owns_read_only_source_endpoints() -> None:
         ("GET", "/api/transcript"),
         ("GET", "/api/issues"),
         ("GET", "/api/artifact/{ref}"),
+        ("STATIC", "/static/"),
     ]
 
 
@@ -62,7 +51,7 @@ async def test_vad_whatif_preserves_geometry_and_closes_provider(
     monkeypatch: pytest.MonkeyPatch,
     provider_fails: bool,
 ) -> None:
-    from easycat.debugger.server import _vad_whatif_for_turn
+    from easycat.debugger._aec_routes import _vad_whatif_for_turn
     from easycat.vad import factory as vad_factory
 
     class _Provider:
@@ -126,7 +115,7 @@ async def test_vad_whatif_rejects_same_non_pcm16_formats_as_live_stage(
     encoding: str,
     sample_width: int,
 ) -> None:
-    from easycat.debugger.server import _vad_whatif_for_turn
+    from easycat.debugger._aec_routes import _vad_whatif_for_turn
     from easycat.vad import factory as vad_factory
 
     class _Provider:
@@ -176,7 +165,7 @@ async def test_vad_whatif_rejects_same_non_pcm16_formats_as_live_stage(
 async def test_vad_whatif_owns_async_provider_close_through_repeated_cancellation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat.debugger.server import _vad_whatif_for_turn
+    from easycat.debugger._aec_routes import _vad_whatif_for_turn
     from easycat.vad import factory as vad_factory
 
     class _AsyncClosingProvider:
@@ -251,7 +240,7 @@ async def test_vad_whatif_logs_internal_provider_close_cancel_without_cancelling
     caplog: pytest.LogCaptureFixture,
     preexisting_cancellation: bool,
 ) -> None:
-    from easycat.debugger.server import _vad_whatif_for_turn
+    from easycat.debugger._aec_routes import _vad_whatif_for_turn
     from easycat.vad import factory as vad_factory
 
     class _InternallyCancelledProvider:
@@ -300,7 +289,7 @@ async def test_vad_whatif_logs_internal_provider_close_cancel_without_cancelling
         result = await _vad_whatif_for_turn(source, "t1", threshold=0.5)
         return result, caller.cancelling()
 
-    with caplog.at_level(logging.DEBUG, logger="easycat.debugger.server"):
+    with caplog.at_level(logging.DEBUG, logger="easycat.debugger._aec_routes"):
         result, cancellation_requests = await asyncio.create_task(run_request())
 
     assert result["whatif_starts"] == 0

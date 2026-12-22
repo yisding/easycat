@@ -7,14 +7,10 @@ pytest.importorskip("aiohttp")
 from easycat import create_text_session
 from easycat.debug.bundle import RunBundle
 from easycat.debugger import _audio
-from easycat.debugger import server as debugger_server
 from easycat.debugger._audio import _coerce_frames_to_format
+from easycat.debugger._audio_routes import _collect_audio_frames, _collect_concat_pcm
 from easycat.debugger._sources import DebuggerSource, _bundle_source
-from easycat.debugger.server import (
-    _collect_audio_frames,
-    _collect_concat_pcm,
-    _make_app,
-)
+from easycat.debugger.server import _make_app
 
 from ._server_helpers import _build_voice_bundle, _DeterministicAgent, run_one_turn_then_stop
 
@@ -532,7 +528,7 @@ async def test_api_audio_waveform_mic_track(tmp_path):
 
 
 async def test_api_audio_waveform_accepts_pcm_at_memory_limit(monkeypatch):
-    monkeypatch.setattr(debugger_server, "_WAVEFORM_MAX_PCM_BYTES", 4)
+    monkeypatch.setattr("easycat.debugger._audio_routes._WAVEFORM_MAX_PCM_BYTES", 4)
     records = [
         {
             "sequence": sequence,
@@ -553,7 +549,7 @@ async def test_api_audio_waveform_accepts_pcm_at_memory_limit(monkeypatch):
 
 
 async def test_api_audio_waveform_rejects_pcm_over_memory_limit(monkeypatch):
-    monkeypatch.setattr(debugger_server, "_WAVEFORM_MAX_PCM_BYTES", 4)
+    monkeypatch.setattr("easycat.debugger._audio_routes._WAVEFORM_MAX_PCM_BYTES", 4)
     records = [
         {
             "sequence": sequence,
@@ -580,13 +576,15 @@ async def test_api_audio_waveform_rejects_pcm_over_memory_limit(monkeypatch):
 
 
 async def test_api_audio_waveform_rejects_pcm_expanded_over_memory_limit(monkeypatch):
-    monkeypatch.setattr(debugger_server, "_WAVEFORM_MAX_PCM_BYTES", 4)
+    monkeypatch.setattr("easycat.debugger._audio_routes._WAVEFORM_MAX_PCM_BYTES", 4)
 
     def expand_after_coercion(frames, fmt, *, strict):
         _ = frames, fmt, strict
         return [b"\x00" * 5], 0
 
-    monkeypatch.setattr(debugger_server, "_coerce_frames_to_format", expand_after_coercion)
+    monkeypatch.setattr(
+        "easycat.debugger._audio_routes._coerce_frames_to_format", expand_after_coercion
+    )
     records = [
         {
             "sequence": 1,
