@@ -4,31 +4,30 @@ from __future__ import annotations
 
 import contextlib
 import inspect
-import logging
 import time
 from collections.abc import AsyncIterator
 from typing import Any
 
-from easycat import _observability as observability
 from easycat._turn_context import TurnContext
 from easycat.runtime.context import RunContext
 from easycat.runtime.replay import ReplayCassette, ReplayFidelity, ReplaySpec
-from easycat.stages.base import (
-    ControlSignal,
-    StageStateSnapshot,
+from easycat.stages._capture import (
     audio_capture_allowed,
-    audio_format_fields,
+    audio_frame_fields,
     captures_verbose_stage_io,
-    journal_append_control_signal,
+    put_artifact_async,
+)
+from easycat.stages._provider_stage import (
+    ProviderStage,
+    replay_recorded_output,
+)
+from easycat.stages.base import (
+    StageStateSnapshot,
     journal_append_event_async,
     journal_ctx,
     live_replay_input,
-    put_artifact_async,
-    record_stage_failure,
 )
 from easycat.tts.input import TTSInput, TTSInputFormat
-
-logger = logging.getLogger(__name__)
 
 
 def _tts_input_fields(input: Any) -> dict[str, Any]:
@@ -87,7 +86,7 @@ def _live_replay_tts_input(spec: ReplaySpec, cassette: ReplayCassette | None) ->
     return live_replay_input(spec, cassette, source="data_input")
 
 
-class TTSStage:
+class TTSStage(ProviderStage):
     """Stage wrapper around a :class:`TTSProvider`.
 
     Records one ``stage_start`` at synthesis start and one
@@ -98,10 +97,7 @@ class TTSStage:
     """
 
     name = "tts"
-
-    def __init__(self, provider: Any, *, journal: Any = None) -> None:
-        self._provider = provider
-        self._journal = journal
+    surface = "tts"
 
     async def execute(self, input: Any, ctx: RunContext, turn: TurnContext) -> Any:
         ctx = journal_ctx(ctx, self._journal)
@@ -121,16 +117,12 @@ class TTSStage:
         try:
             result = self._provider.synthesize(input)
         except Exception as exc:
-            elapsed_ms = (time.perf_counter() - started) * 1000
-            record_stage_failure(
+            self._record_failure(
                 exc,
                 ctx,
-                stage=self.name,
-                provider=type(self._provider).__name__.lower(),
-                surface="tts",
-                elapsed_ms=elapsed_ms,
+                turn.id,
+                started=started,
                 sequence=start_sequence,
-                turn_id=turn.id,
                 state_before=state_before,
             )
             raise
@@ -141,18 +133,47 @@ class TTSStage:
             return self._wrap_stream(result, ctx, turn.id, state_before, start_sequence)
 
         if capture_enabled:
-            state_after = self.snapshot_state()
-            elapsed_ms = (time.perf_counter() - started) * 1000
             await journal_append_event_async(
                 ctx,
                 stage=self.name,
                 name="stage_complete",
                 turn_id=turn.id,
                 state_before=state_before,
-                state_after=state_after,
-                data_extra={"elapsed_ms": elapsed_ms},
+                state_after=self.snapshot_state(),
+                data_extra={"elapsed_ms": (time.perf_counter() - started) * 1000},
             )
         return result
+
+    @contextlib.asynccontextmanager
+    async def _observed_stream(
+        self,
+        stream: Any,
+        ctx: RunContext,
+        turn_id: str,
+        *,
+        started: float,
+        sequence: int | None = None,
+        state_before: StageStateSnapshot | None = None,
+    ) -> AsyncIterator[None]:
+        """Trace, time, and close *stream* around its consumer's loop."""
+        outcome = "pass"
+        try:
+            with self._span_if_tracing("easycat.tts.synthesize"):
+                yield
+        except Exception as exc:
+            outcome = "fail"
+            self._record_failure(
+                exc,
+                ctx,
+                turn_id,
+                started=started,
+                sequence=sequence,
+                state_before=state_before,
+            )
+            raise
+        finally:
+            await self._close_stream(stream)
+            self._record_latency(started, outcome)
 
     async def _wrap_stream_without_capture(
         self,
@@ -161,43 +182,9 @@ class TTSStage:
         turn_id: str,
     ) -> AsyncIterator[Any]:
         """Stream provider events without constructing replay-only metadata."""
-        started = time.perf_counter()
-        result_attr = "pass"
-        try:
-            span = (
-                observability.span(
-                    "easycat.tts.synthesize",
-                    {"easycat.stage": self.name, "easycat.surface": "tts"},
-                )
-                if observability.tracing_available()
-                else contextlib.nullcontext()
-            )
-            with span:
-                async for event in stream:
-                    yield event
-        except Exception as exc:
-            result_attr = "fail"
-            elapsed_ms = (time.perf_counter() - started) * 1000
-            record_stage_failure(
-                exc,
-                ctx,
-                stage=self.name,
-                provider=type(self._provider).__name__.lower(),
-                surface="tts",
-                elapsed_ms=elapsed_ms,
-                sequence=None,
-                turn_id=turn_id,
-                state_before=None,
-            )
-            raise
-        finally:
-            await self._close_stream(stream)
-            if observability.metrics_available():
-                observability.record_histogram(
-                    "easycat.stage.latency",
-                    time.perf_counter() - started,
-                    {"easycat.stage": self.name, "easycat.result": result_attr},
-                )
+        async with self._observed_stream(stream, ctx, turn_id, started=time.perf_counter()):
+            async for event in stream:
+                yield event
 
     async def _wrap_stream(
         self,
@@ -216,81 +203,45 @@ class TTSStage:
         frame_count = 0
         total_bytes = 0
         started = time.perf_counter()
-        result_attr = "pass"
-        try:
-            span = (
-                observability.span(
-                    "easycat.tts.synthesize",
-                    {"easycat.stage": self.name, "easycat.surface": "tts"},
-                )
-                if observability.tracing_available()
-                else contextlib.nullcontext()
-            )
-            with span:
-                async for event in stream:
-                    audio = getattr(event, "audio", None)
-                    audio_bytes = getattr(audio, "data", None) if audio is not None else None
-                    if audio_bytes:
-                        output_ref = await put_artifact_async(
-                            ctx,
-                            audio_bytes,
-                            capture_allowed=audio_capture_allowed(ctx, audio),
-                        )
-                        extra = {
-                            "audio_bytes": len(audio_bytes),
-                            "frame_index": frame_count,
-                        }
-                        extra.update(audio_format_fields(audio))
-                        duration = getattr(audio, "duration_ms", None)
-                        if duration is not None:
-                            extra["duration_ms"] = duration
-                        await journal_append_event_async(
-                            ctx,
-                            stage=self.name,
-                            name="tts_frame",
-                            turn_id=turn_id,
-                            output_ref=output_ref,
-                            data_extra=extra,
-                        )
-                        frame_count += 1
-                        total_bytes += len(audio_bytes)
-                    yield event
-        except Exception as exc:
-            result_attr = "fail"
-            elapsed_ms = (time.perf_counter() - started) * 1000
-            record_stage_failure(
-                exc,
-                ctx,
-                stage=self.name,
-                provider=type(self._provider).__name__.lower(),
-                surface="tts",
-                elapsed_ms=elapsed_ms,
-                sequence=start_sequence,
-                turn_id=turn_id,
-                state_before=state_before,
-            )
-            raise
-        finally:
-            await self._close_stream(stream)
-            if observability.metrics_available():
-                observability.record_histogram(
-                    "easycat.stage.latency",
-                    time.perf_counter() - started,
-                    {"easycat.stage": self.name, "easycat.result": result_attr},
-                )
-        state_after = self.snapshot_state()
-        elapsed_ms = (time.perf_counter() - started) * 1000
+        async with self._observed_stream(
+            stream,
+            ctx,
+            turn_id,
+            started=started,
+            sequence=start_sequence,
+            state_before=state_before,
+        ):
+            async for event in stream:
+                audio = getattr(event, "audio", None)
+                audio_bytes = getattr(audio, "data", None)
+                if audio_bytes:
+                    output_ref = await put_artifact_async(
+                        ctx,
+                        audio_bytes,
+                        capture_allowed=audio_capture_allowed(ctx, audio),
+                    )
+                    await journal_append_event_async(
+                        ctx,
+                        stage=self.name,
+                        name="tts_frame",
+                        turn_id=turn_id,
+                        output_ref=output_ref,
+                        data_extra={**audio_frame_fields(audio), "frame_index": frame_count},
+                    )
+                    frame_count += 1
+                    total_bytes += len(audio_bytes)
+                yield event
         await journal_append_event_async(
             ctx,
             stage=self.name,
             name="stage_complete",
             turn_id=turn_id,
             state_before=state_before,
-            state_after=state_after,
+            state_after=self.snapshot_state(),
             data_extra={
                 "frame_count": frame_count,
                 "total_bytes": total_bytes,
-                "elapsed_ms": elapsed_ms,
+                "elapsed_ms": (time.perf_counter() - started) * 1000,
             },
         )
 
@@ -301,12 +252,6 @@ class TTSStage:
         if callable(aclose):
             with contextlib.suppress(Exception):
                 await aclose()
-
-    def snapshot_state(self) -> StageStateSnapshot:
-        return StageStateSnapshot(
-            stage_name=self.name,
-            fields={"provider": type(self._provider).__name__},
-        )
 
     def replay(
         self,
@@ -324,44 +269,17 @@ class TTSStage:
         ``str`` for plain text, or :class:`TTSInput` values that keep
         the SSML format (see :func:`_live_replay_tts_input`).
         """
-        overrides = spec.overrides
         if spec.fidelity is ReplayFidelity.LIVE:
             return _live_replay_tts_input(spec, cassette)
 
-        if "audio" in overrides or "result" in overrides:
-            return overrides.get("audio", overrides.get("result"))
-        if cassette is not None:
-            frame_records = cassette.records_named("tts_frame")
-            if frame_records:
-                blobs = [cassette.blob(r.get("output_ref")) for r in frame_records]
-                concatenated = b"".join(b for b in blobs if b is not None)
-                if concatenated:
-                    return concatenated
-            record = cassette.last_record("stage_complete") or cassette.last_record()
-            if record is not None:
-                blob = cassette.blob(record.get("output_ref"))
-                if blob is not None:
-                    return blob
-                data = record.get("data") or {}
-                if isinstance(data, dict):
-                    for key in ("audio", "audio_bytes", "result"):
-                        if key in data:
-                            return data[key]
-        return None
-
-    async def handle_upstream(
-        self,
-        signal: ControlSignal,
-        ctx: RunContext | None = None,
-    ) -> None:
-        """Observe and journal an upstream control signal (no cancel here).
-
-        The real TTS cancel/truncate is driven out-of-band by the turn
-        runner / ``CancelOrchestrator`` (``tts.cancel()`` + task cancel).
-        This method only records that the stage saw the signal.
-        """
-        logger.debug("TTSStage received upstream signal: %s", signal)
-        if ctx is not None:
-            journal_append_control_signal(
-                journal_ctx(ctx, self._journal), stage=self.name, signal=signal
-            )
+        if cassette is not None and not spec.overrides.keys() & {"audio", "result"}:
+            blobs = [
+                cassette.blob(record.get("output_ref"))
+                for record in cassette.records_named("tts_frame")
+            ]
+            concatenated = b"".join(blob for blob in blobs if blob is not None)
+            if concatenated:
+                return concatenated
+        return replay_recorded_output(
+            spec, cassette, "audio", "audio_bytes", "result", blob="first"
+        )

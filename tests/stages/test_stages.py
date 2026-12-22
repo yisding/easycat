@@ -40,7 +40,8 @@ from easycat.stages import (
     TurnStage,
     VADStage,
 )
-from easycat.stages.base import journal_append_event, put_artifact, put_artifact_async
+from easycat.stages._capture import put_artifact_async
+from easycat.stages.base import journal_append_event
 from easycat.tts.input import TTSInput
 
 # ── Helpers ──────────────────────────────────────────────────────
@@ -88,11 +89,10 @@ async def test_stage_capture_skips_artifact_puts_when_journal_is_degraded(
 
     monkeypatch.setattr(artifact_store, "put", unexpected_put)
 
-    payloads = (b"sync-stage-audio", b"async-stage-audio")
-    assert put_artifact(ctx, payloads[0]) is None
-    assert await put_artifact_async(ctx, payloads[1]) is None
+    payload = b"stage-audio"
+    assert await put_artifact_async(ctx, payload) is None
     assert put_calls == []
-    assert all(not artifact_store.has(hashlib.sha256(payload).hexdigest()) for payload in payloads)
+    assert not artifact_store.has(hashlib.sha256(payload).hexdigest())
 
 
 # ── Stub providers ───────────────────────────────────────────────
