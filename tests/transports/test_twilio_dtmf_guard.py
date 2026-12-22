@@ -27,11 +27,11 @@ from easycat.runtime.capabilities import (
     ProtectedPlayback,
     protected_playback,
 )
+from easycat.transports._twilio_dtmf_guard import _ProtectedGuard
 from easycat.transports.twilio_media import (
     TwilioConnectionTransport,
     TwilioTransport,
     TwilioTransportConfig,
-    _ProtectedGuard,
     mulaw_to_pcm16,
 )
 from tests.telephony._dtmf_decoder import decode_dtmf

@@ -21,10 +21,10 @@ from easycat.events import (
 )
 from easycat.telephony._stream_tokens import StreamTokenStore
 from easycat.transports._g711 import _mulaw_encode
+from easycat.transports._telnyx_messages import _DEGRADED_TELNYX_SEQUENCE_GAP
 from easycat.transports.telnyx_media import (
     _DEGRADED_TELNYX_ERROR,
     _DEGRADED_TELNYX_MEDIA_FORMAT,
-    _DEGRADED_TELNYX_SEQUENCE_GAP,
     TelnyxConnectionTransport,
     TelnyxTransport,
     TelnyxTransportConfig,
