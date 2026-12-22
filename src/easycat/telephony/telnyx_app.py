@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -12,62 +11,15 @@ from easycat.teardown_budgets import (
     SERVER_DRAIN_TIMEOUT_S,
     SERVER_FORCE_SHUTDOWN_TIMEOUT_S,
 )
+from easycat.telephony._app_settings import (
+    non_negative_float_setting,
+    positive_float_setting,
+    positive_int_setting,
+    settings_value,
+)
 
 if TYPE_CHECKING:
     from easycat.telephony.session_actions import TelnyxSessionActionConfig
-
-
-def _settings_value(value: str | None) -> str:
-    """Normalize env/settings values so blank secrets do not count as configured."""
-    return (value or "").strip()
-
-
-def _non_negative_float_setting(
-    env: Mapping[str, str],
-    name: str,
-    *,
-    default: float,
-) -> float:
-    raw = _settings_value(env.get(name))
-    try:
-        value = float(raw) if raw else default
-    except ValueError:
-        value = -1.0
-    if not math.isfinite(value) or value < 0:
-        raise RuntimeError(f"{name} must be a non-negative number")
-    return value
-
-
-def _positive_float_setting(
-    env: Mapping[str, str],
-    name: str,
-    *,
-    default: float,
-) -> float:
-    raw = _settings_value(env.get(name))
-    try:
-        value = float(raw) if raw else default
-    except (TypeError, ValueError, OverflowError):
-        value = 0.0
-    if not math.isfinite(value) or value <= 0:
-        raise RuntimeError(f"{name} must be a positive number")
-    return value
-
-
-def _positive_int_setting(
-    env: Mapping[str, str],
-    name: str,
-    *,
-    default: int,
-) -> int:
-    raw = _settings_value(env.get(name))
-    try:
-        value = int(raw) if raw else default
-    except ValueError:
-        value = 0
-    if value <= 0:
-        raise RuntimeError(f"{name} must be a positive integer")
-    return value
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,7 +66,7 @@ def telnyx_app_settings_from_env(
     plain-host value fails at startup instead of after Telnyx answers a call.
     """
     env = os.environ if environ is None else environ
-    resolved_stream_url = _settings_value(stream_url) or _settings_value(
+    resolved_stream_url = settings_value(stream_url) or settings_value(
         env.get("TELNYX_STREAM_URL")
     )
     if not resolved_stream_url:
@@ -125,25 +77,25 @@ def telnyx_app_settings_from_env(
     if not resolved_stream_url.lower().startswith("wss://"):
         raise RuntimeError(f"TELNYX_STREAM_URL must use wss:// (got {resolved_stream_url!r})")
 
-    max_sessions = _positive_int_setting(env, "TELNYX_MAX_SESSIONS", default=64)
-    ws_port = _positive_int_setting(env, "TELNYX_WS_PORT", default=8766)
-    start_timeout_s = _positive_float_setting(env, "TELNYX_START_TIMEOUT_S", default=10.0)
+    max_sessions = positive_int_setting(env, "TELNYX_MAX_SESSIONS", default=64)
+    ws_port = positive_int_setting(env, "TELNYX_WS_PORT", default=8766)
+    start_timeout_s = positive_float_setting(env, "TELNYX_START_TIMEOUT_S", default=10.0)
 
     return TelnyxAppSettings(
         stream_url=resolved_stream_url,
-        api_key=_settings_value(env.get("TELNYX_API_KEY")),
-        public_key=_settings_value(env.get("TELNYX_PUBLIC_KEY")),
-        connection_id=_settings_value(env.get("TELNYX_CONNECTION_ID")),
+        api_key=settings_value(env.get("TELNYX_API_KEY")),
+        public_key=settings_value(env.get("TELNYX_PUBLIC_KEY")),
+        connection_id=settings_value(env.get("TELNYX_CONNECTION_ID")),
         ws_port=ws_port,
-        stream_token_secret=_settings_value(env.get("TELNYX_STREAM_TOKEN_SECRET")),
+        stream_token_secret=settings_value(env.get("TELNYX_STREAM_TOKEN_SECRET")),
         max_sessions=max_sessions,
         start_timeout_s=start_timeout_s,
-        drain_timeout_s=_non_negative_float_setting(
+        drain_timeout_s=non_negative_float_setting(
             env,
             "TELNYX_DRAIN_TIMEOUT_S",
             default=SERVER_DRAIN_TIMEOUT_S,
         ),
-        force_shutdown_timeout_s=_non_negative_float_setting(
+        force_shutdown_timeout_s=non_negative_float_setting(
             env,
             "TELNYX_FORCE_SHUTDOWN_TIMEOUT_S",
             default=SERVER_FORCE_SHUTDOWN_TIMEOUT_S,

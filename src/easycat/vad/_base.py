@@ -36,11 +36,6 @@ def _validate_non_negative_ms(name: str, value: int) -> None:
         raise ValueError(f"{name} must be non-negative")
 
 
-def _validate_positive_int(name: str, value: int) -> None:
-    if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
-        raise ValueError(f"{name} must be a positive integer")
-
-
 def _elapsed_meets(start: Fraction, now: Fraction, min_ms: float) -> bool:
     """Return whether ``now - start`` (exact seconds) reaches ``min_ms``.
 

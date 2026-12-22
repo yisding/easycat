@@ -11,7 +11,11 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from easycat._numeric import is_finite_number
+from easycat._numeric import (
+    require_non_negative_number,
+    require_positive_int,
+    require_positive_number,
+)
 from easycat._privacy import redacted_phone_number_label
 from easycat.events import (
     CallAnswered,
@@ -143,15 +147,15 @@ class BeepDetectorConfig:
     """Expected sample rate of input audio."""
 
     def __post_init__(self) -> None:
-        _validate_positive_number("min_frequency_hz", self.min_frequency_hz)
-        _validate_positive_number("max_frequency_hz", self.max_frequency_hz)
+        require_positive_number("min_frequency_hz", self.min_frequency_hz)
+        require_positive_number("max_frequency_hz", self.max_frequency_hz)
         if self.min_frequency_hz > self.max_frequency_hz:
             raise ValueError("min_frequency_hz must not exceed max_frequency_hz")
-        _validate_positive_int("min_duration_ms", self.min_duration_ms)
-        _validate_non_negative_number("energy_threshold", self.energy_threshold)
+        require_positive_int("min_duration_ms", self.min_duration_ms)
+        require_non_negative_number("energy_threshold", self.energy_threshold)
         if self.energy_threshold > 1.0:
             raise ValueError("energy_threshold must be between 0 and 1")
-        _validate_positive_int("sample_rate", self.sample_rate)
+        require_positive_int("sample_rate", self.sample_rate)
 
 
 @dataclass
@@ -165,24 +169,9 @@ class VoicemailDetectorConfig:
     """Beep detection configuration."""
 
     def __post_init__(self) -> None:
-        _validate_positive_number("monologue_threshold_s", self.monologue_threshold_s)
+        require_positive_number("monologue_threshold_s", self.monologue_threshold_s)
         if not isinstance(self.beep, BeepDetectorConfig):
             raise ValueError("beep must be a BeepDetectorConfig")  # noqa: TRY004 domain-specific validation error
-
-
-def _validate_positive_int(name: str, value: int) -> None:
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise ValueError(f"{name} must be a positive integer")
-
-
-def _validate_positive_number(name: str, value: float) -> None:
-    if not is_finite_number(value) or value <= 0:
-        raise ValueError(f"{name} must be a positive number")
-
-
-def _validate_non_negative_number(name: str, value: float) -> None:
-    if not is_finite_number(value) or value < 0:
-        raise ValueError(f"{name} must be a non-negative number")
 
 
 class VoicemailDetector:

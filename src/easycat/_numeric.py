@@ -1,4 +1,4 @@
-"""Small numeric predicates shared by public configuration boundaries."""
+"""Small numeric predicates and validators shared by public configuration boundaries."""
 
 from __future__ import annotations
 
@@ -36,3 +36,21 @@ def is_finite_real(value: object) -> TypeGuard[float]:
         return math.isfinite(float(value))
     except OverflowError:
         return False
+
+
+def require_positive_int(name: str, value: object) -> None:
+    """Raise :class:`ValueError` unless *value* is an integer greater than zero."""
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"{name} must be a positive integer")
+
+
+def require_positive_number(name: str, value: object) -> None:
+    """Raise :class:`ValueError` unless *value* is a finite number greater than zero."""
+    if not is_finite_number(value) or value <= 0:
+        raise ValueError(f"{name} must be a positive number")
+
+
+def require_non_negative_number(name: str, value: object) -> None:
+    """Raise :class:`ValueError` unless *value* is a finite number of at least zero."""
+    if not is_finite_number(value) or value < 0:
+        raise ValueError(f"{name} must be a non-negative number")

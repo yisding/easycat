@@ -8,7 +8,7 @@ import time
 from dataclasses import dataclass, field
 from enum import Enum
 
-from easycat._numeric import is_finite_number
+from easycat._numeric import is_finite_number, require_positive_int
 from easycat.telephony.outbound import BLOCK_REASONS
 
 
@@ -54,8 +54,8 @@ class RetryStrategyConfig:
 
     def validate(self) -> None:
         """Revalidate mutable retry policy before it becomes runtime state."""
-        _require_positive_integer("max_retries", self.max_retries)
-        _require_positive_integer("sms_fallback_after", self.sms_fallback_after)
+        require_positive_int("max_retries", self.max_retries)
+        require_positive_int("sms_fallback_after", self.sms_fallback_after)
         _require_non_negative_number("base_delay_s", self.base_delay_s)
         _require_non_negative_number("max_delay_s", self.max_delay_s)
         _require_positive_number("backoff_factor", self.backoff_factor)
@@ -159,11 +159,6 @@ class RetryStrategy:
         """Reset retry state for a number (e.g., after successful call)."""
         if number in self._states:
             del self._states[number]
-
-
-def _require_positive_integer(name: str, value: object) -> None:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
-        raise ValueError(f"{name} must be a positive integer")
 
 
 def _require_non_negative_number(name: str, value: object) -> None:

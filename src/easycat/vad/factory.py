@@ -7,6 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal, TypeAlias
 
+from easycat._numeric import require_positive_int
 from easycat._pipeline_decisions import VAD_INSTANCE_METHODS, has_provider_shape
 from easycat._provider_catalog import ProviderCatalog
 from easycat.providers import VADProvider
@@ -15,7 +16,6 @@ from easycat.vad._base import (
     _VALID_VAD_BACKENDS,
     VADBackend,
     _validate_non_negative_ms,
-    _validate_positive_int,
     _validate_vad_backend,
     _validate_vad_sensitivity,
 )
@@ -68,8 +68,8 @@ class VADConfig:
 
     def __post_init__(self) -> None:
         self.backend = _validate_vad_backend(self.backend)
-        _validate_positive_int("funasr_chunk_size_ms", self.funasr_chunk_size_ms)
-        _validate_positive_int("funasr_intra_op_num_threads", self.funasr_intra_op_num_threads)
+        require_positive_int("funasr_chunk_size_ms", self.funasr_chunk_size_ms)
+        require_positive_int("funasr_intra_op_num_threads", self.funasr_intra_op_num_threads)
         _validate_non_negative_ms("min_speech_duration_ms", self.min_speech_duration_ms)
         _validate_non_negative_ms("min_silence_duration_ms", self.min_silence_duration_ms)
         if self.sensitivity is not None:

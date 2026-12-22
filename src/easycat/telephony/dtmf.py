@@ -8,6 +8,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, TypeGuard
 
+from easycat._numeric import require_positive_int
 from easycat.events import DTMF, DTMFAggregated, EventBus
 from easycat.runtime.scope import BackgroundTaskScope
 
@@ -30,11 +31,6 @@ def is_valid_dtmf_output(value: object) -> TypeGuard[str]:
         and bool(value)
         and all(char in VALID_DTMF_OUTPUT_CHARS for char in value)
     )
-
-
-def _validate_positive_int(name: str, value: int) -> None:
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise ValueError(f"{name} must be a positive integer")
 
 
 # ── Twilio Media Streams DTMF parsing ────────────────────────────
@@ -116,8 +112,8 @@ class DTMFAggregatorConfig:
     """Maximum digit count before auto-emission."""
 
     def __post_init__(self) -> None:
-        _validate_positive_int("timeout_ms", self.timeout_ms)
-        _validate_positive_int("max_length", self.max_length)
+        require_positive_int("timeout_ms", self.timeout_ms)
+        require_positive_int("max_length", self.max_length)
 
 
 class DTMFAggregator:

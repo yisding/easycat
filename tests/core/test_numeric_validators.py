@@ -12,15 +12,18 @@ from fractions import Fraction
 import pytest
 
 from easycat._health_check import PeriodicHealthChecker
-from easycat._numeric import is_finite_number, is_finite_real
+from easycat._numeric import (
+    is_finite_number,
+    is_finite_real,
+    require_non_negative_number,
+    require_positive_int,
+    require_positive_number,
+)
 from easycat.config import EasyConfig
 from easycat.smart_turn import _validate_probability_threshold
 from easycat.stt.deepgram_provider import DeepgramSTTConfig
 from easycat.telephony._server_timeouts import validate_server_timeouts
 from easycat.telephony.outbound import _parse_float
-from easycat.telephony.screening import _validate_positive_number as screening_positive
-from easycat.telephony.voicemail import _validate_non_negative_number as voicemail_non_negative
-from easycat.telephony.voicemail import _validate_positive_number as voicemail_positive
 from easycat.transports.telnyx_media import TelnyxTransportConfig
 from easycat.transports.twilio_media import TwilioTransportConfig
 from easycat.tts.cartesia_tts import CartesiaTTSConfig
@@ -36,9 +39,8 @@ HUGE = 10**400
     "build",
     [
         lambda: EasyConfig(openai_api_key="k", slow_handler_threshold_s=HUGE),
-        lambda: voicemail_positive("x", HUGE),
-        lambda: voicemail_non_negative("x", HUGE),
-        lambda: screening_positive("x", HUGE),
+        lambda: require_positive_number("x", HUGE),
+        lambda: require_non_negative_number("x", HUGE),
         lambda: CartesiaTTSConfig(api_key="k", warmup_timeout_s=HUGE),
         lambda: DeepgramTTSConfig(api_key="k", warmup_timeout_s=HUGE),
         lambda: ElevenLabsTTSConfig(api_key="k", warmup_timeout_s=HUGE),
@@ -74,3 +76,21 @@ def test_is_finite_real_accepts_reals_and_rejects_non_finite() -> None:
     assert not is_finite_real(HUGE)
     # ``is_finite_number`` stays limited to built-in int/float.
     assert not is_finite_number(Fraction(1, 3))
+
+
+@pytest.mark.parametrize("value", [0, -1, True, 1.0, "1", None])
+def test_require_positive_int_rejects_non_positive_and_non_int(value: object) -> None:
+    with pytest.raises(ValueError, match="count must be a positive integer"):
+        require_positive_int("count", value)
+
+
+@pytest.mark.parametrize("value", [0, -0.5, True, float("nan"), float("inf"), "1", None])
+def test_require_positive_number_rejects_non_positive_and_non_finite(value: object) -> None:
+    with pytest.raises(ValueError, match="rate must be a positive number"):
+        require_positive_number("rate", value)
+
+
+def test_require_non_negative_number_accepts_zero_only_at_the_boundary() -> None:
+    require_non_negative_number("delay", 0)
+    with pytest.raises(ValueError, match="delay must be a non-negative number"):
+        require_non_negative_number("delay", -0.1)

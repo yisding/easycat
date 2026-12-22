@@ -12,9 +12,10 @@ from typing import Any
 
 from easycat._audio_utils import AudioFrameAligner, PCM16StreamResampler, to_mono_chunk
 from easycat._extras import require_module
+from easycat._numeric import require_positive_int
 from easycat.audio_format import AudioChunk
 from easycat.events import Event
-from easycat.vad._base import _VADBase, _validate_positive_int
+from easycat.vad._base import _VADBase
 
 logger = logging.getLogger(__name__)
 
@@ -78,8 +79,8 @@ class FunASROnnxVAD(_VADBase):
                 "pass model_dir/funasr_model_dir to an existing local model directory "
                 "or omit cache_dir to use the bundled model assets."
             )
-        _validate_positive_int("chunk_size_ms", chunk_size_ms)
-        _validate_positive_int("intra_op_num_threads", intra_op_num_threads)
+        require_positive_int("chunk_size_ms", chunk_size_ms)
+        require_positive_int("intra_op_num_threads", intra_op_num_threads)
 
         self._model_dir = model_dir
         self._chunk_size_ms = chunk_size_ms
