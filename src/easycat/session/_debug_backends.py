@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from re import sub
 
 from easycat.runtime.artifacts import ArtifactStore, SnapshotArtifactStore
 from easycat.runtime.journal import ExecutionJournal, JournalView
@@ -119,3 +123,23 @@ def _preserve_artifacts_after_destroy(artifact_store: ArtifactStore) -> Artifact
     if isinstance(store, dict):
         return SnapshotArtifactStore(store)
     return artifact_store
+
+
+def _recording_filename_session_id(session_id: str) -> str:
+    """Return a filesystem-local session id component for record_to exports."""
+    safe = sub(r"[:\\/]+", "-", session_id)
+    safe = safe.replace("..", "__").strip(". ")
+    return safe or "session"
+
+
+def recording_bundle_path(directory: Path, session_id: str) -> Path:
+    """Return the timestamped bundle path for one ``record_to=`` export.
+
+    The digest keeps ids that sanitize to the same filename component apart.
+    """
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S.%fZ")
+    digest = hashlib.blake2s(
+        session_id.encode("utf-8", errors="surrogatepass"),
+        digest_size=4,
+    ).hexdigest()
+    return directory / f"{_recording_filename_session_id(session_id)}-{digest}-{stamp}.zip"
