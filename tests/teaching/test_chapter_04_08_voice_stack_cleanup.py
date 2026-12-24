@@ -1,17 +1,15 @@
-"""Keep the early manual voice stack aligned with its ownership lesson."""
+"""Keep the early manual voice stacks closing what they open."""
 
 from __future__ import annotations
 
 import asyncio
 import importlib.util
-import json
 import sys
 import types
 from pathlib import Path
 
 import pytest
 
-from tests.teaching import _script_runner as script_runner
 from tests.teaching._source_guards import assert_sources_match
 
 ROOT = Path(__file__).parents[2]
@@ -20,7 +18,6 @@ CHAPTER_6 = TEACHING / "06-streaming-agent"
 TURN_SCRIPTS = [
     CHAPTER_6 / "main.py",
     TEACHING / "07-tools" / "main.py",
-    TEACHING / "07-tools" / "blocking_tool.py",
     TEACHING / "08-smart-turn" / "main.py",
 ]
 
@@ -67,50 +64,12 @@ class FakeSTT:
         self.events.append("close")
 
 
-def test_voice_stack_cleanup_probe_covers_normal_cancel_and_failure() -> None:
-    completed = script_runner.run(
-        [sys.executable, str(CHAPTER_6 / "voice_stack_cleanup_probe.py")],
-        cwd=ROOT,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    payload = json.loads(completed.stdout)
-
-    expected_events = [
-        "transport.connect",
-        "stt.start",
-        "stt.end",
-        "stt.close",
-        "tts.close",
-        "client.close",
-        "vad.close",
-        "transport.disconnect",
-    ]
-    assert payload["normal_turn"] == {
-        "error": None,
-        "events": expected_events,
-        "outcome": "completed",
-    }
-    assert payload["cancelled_turn"] == {
-        "error": None,
-        "events": expected_events,
-        "outcome": "cancelled",
-    }
-    assert payload["cleanup_failure"] == {
-        "error": "tts close failed",
-        "events": expected_events,
-        "outcome": "cleanup_error",
-    }
-
-
 def test_chapters_4_through_8_close_long_lived_resources() -> None:
     scripts = [
         TEACHING / "04-vad-preroll" / "main.py",
         TEACHING / "05-blocking-agent" / "main.py",
         TEACHING / "06-streaming-agent" / "main.py",
         TEACHING / "07-tools" / "main.py",
-        TEACHING / "07-tools" / "blocking_tool.py",
         TEACHING / "08-smart-turn" / "main.py",
     ]
     assert_sources_match(
@@ -145,8 +104,6 @@ async def test_turn_collectors_close_stt_after_normal_turn(path: Path, monkeypat
 
     monkeypatch.setattr(module, "run_turn", fake_run_turn)
     args = [FakeTransport(), FakeDetector(pause_after_start=False), lambda: stt, None, None, None]
-    if path.parent.name == "08-smart-turn":
-        args.append("session")
 
     await module.collect_turns(*args)
     assert stt.events == ["start", "end", "close"]
@@ -158,8 +115,6 @@ async def test_turn_collectors_close_stt_when_cancelled(path: Path, monkeypatch)
     module = load_script(path, monkeypatch)
     stt = FakeSTT()
     args = [FakeTransport(), FakeDetector(pause_after_start=True), lambda: stt, None, None, None]
-    if path.parent.name == "08-smart-turn":
-        args.append("session")
 
     task = asyncio.create_task(module.collect_turns(*args))
     await stt.started.wait()

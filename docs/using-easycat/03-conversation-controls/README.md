@@ -1,45 +1,85 @@
 # Chapter 3 — Shape the Conversation
 
-> Tune when turns begin and end, make barge-in feel natural, and decide how
-> much input cleanup happens before speech reaches transcription.
+> How the bot decides that you have started, finished, or interrupted, what each mistake
+> sounds like, and which setting to turn.
 
-The first three chapters fit inside `VoiceApp`'s high-level fields. Conversation
-timing and signal processing use `EasyConfig`'s pipeline fields, so this chapter
-builds an `EasyConfig.mic(...)` and hands it back to `VoiceApp`:
+You phone a restaurant bot: "I'd like a table for…" You look at your calendar.
+"…Friday."
 
-```python
-config = EasyConfig.mic(
-    agent=agent,
-    smart_turn=True,
-    enable_noise_reduction=True,
-    turn_taking=TurnManagerConfig(...),
-)
-VoiceApp(config=config).run("local")
-```
+If the bot waits half a second and then answers, it says "For how many people?" into the
+middle of your sentence. You have to start again. If it waits two seconds to be safe, it
+never does that, and every answer in the whole call begins with two seconds of nothing.
 
-This is still the app-first lifecycle. You are choosing more of the pipeline,
-not starting/stopping a `Session` yourself.
+Every setting for the end of a turn moves you between those two mistakes: **cutting
+people off** and **dead air**. Better evidence helps, for example a model that hears
+that "a table for…" is unfinished. No setting removes the trade-off, so the aim of this
+chapter is to know which mistake you are hearing and which way to push.
 
 ## Prerequisites
 
-- Python 3.11+.
-- `uv sync --extra quickstart --group dev` from the repository root. The
-  quickstart extra includes the smart-turn ONNX runtime and LiveKit AEC used
-  by the profiles below. Add `--extra rnnoise` when running the `clean`
-  profile; the default-off backend stays opt-in to keep first-run installs
-  lean.
-- `OPENAI_API_KEY` for the default OpenAI STT, TTS, and example agent.
-- A microphone and speakers. Use headphones for the `raw` profile so the bot's
-  own speech does not feed back into the microphone at full volume.
-- Run `uv run easycat doctor` after exporting the key. If it lives in `.env`,
-  run `uv run easycat doctor --env-file .env`. Use
-  `uv run easycat doctor --json` or
-  `uv run easycat doctor --env-file .env --json` for parseable checks. When
-  running a chapter command, add `--env-file .env` after `uv run`.
+- Python 3.11+, a microphone, and headphones.
+- `uv sync --extra quickstart --group dev` from the repository root. Add
+  `--extra rnnoise` if you want to run the `clean` profile with real noise reduction.
+- `OPENAI_API_KEY`. Check it with `uv run easycat doctor`, or
+  `uv run easycat doctor --env-file .env` if it lives in `.env`; in that case also
+  add `--env-file .env` after `uv run` in the commands below.
+- In a script, `uv run easycat doctor --json` or
+  `uv run easycat doctor --env-file .env --json` prints the same checks as JSON.
+- Live runs send audio and transcripts to OpenAI and may cost money.
 
-## Run it
+The `timeline` command needs no key and no microphone.
 
-Start with the transport-aware defaults, then change one policy profile:
+## What happens in a pause
+
+Start with the numbers:
+
+```bash
+uv run python docs/using-easycat/03-conversation-controls/main.py timeline
+```
+
+```text
+Milliseconds from VAD's "speech stopped" to the end of the turn.
+(0.9) and so on: how finished a stand-in smart-turn model says you sound.
+
+profile       finished (0.9)      unsure (0.45)   unfinished (0.1)  ends in "." (0.1)
+balanced                  30                530                530                530
+vad-only                 700                700                700                250
+fast                      30                 30                430                430
+clean                     30                 30                530                530
+raw                      700                700                700                200
+```
+
+Each row is one of this chapter's five profiles. Each column is the same kind of pause.
+The table comes from EasyCat's real turn manager; only the smart-turn model is a
+stand-in that always takes 30 ms.
+
+There are two ways to decide that you have finished, and the rows show both.
+
+**Without smart turn** (`vad-only`, `raw`), EasyCat only has a clock. Voice activity
+detection (VAD) reports that you went quiet, and the clock runs for
+`end_of_turn_silence_ms`. If the transcript arrives and ends in `.`, `!`, or `?`, the
+shorter `punctuated_end_of_turn_silence_ms` is used, because a finished sentence is a
+good hint. That is the 250 and the 200 in the last column.
+
+**With smart turn** (`balanced`, `fast`, `clean`), a small model on your own machine
+listens to the last few seconds and scores how finished they sound. A score above the
+threshold ends the turn at once: 30 ms instead of 500. A lower score does not hold the
+turn open for as long as you like. It starts the ordinary clock, and punctuation no
+longer shortens it.
+
+So VAD answers "did the sound stop?", and smart turn answers "did that sound finished?"
+You always need the first, and the second makes it cheaper to be patient.
+
+`smart_turn_sensitivity` moves the threshold. At the default 0.5 the model has to be at
+least 50 percent sure that you are done. At 0.7, as in `fast`, 30 percent is enough,
+which is why `fast` answers in the "unsure" column and `balanced` waits.
+
+Two things are missing from the table, and both add to what a caller feels. VAD needs
+about 0.1 seconds to report that you stopped. And the real model is slower than 30 ms:
+on a small cloud machine without a graphics card, one check took between about 30 and
+200 ms.
+
+## Try the profiles
 
 ```bash
 uv run python docs/using-easycat/03-conversation-controls/main.py balanced
@@ -49,235 +89,237 @@ uv run python docs/using-easycat/03-conversation-controls/main.py clean
 uv run python docs/using-easycat/03-conversation-controls/main.py raw
 ```
 
-Push-to-talk uses a separate input loop because the application—not VAD—owns
-the start/end button:
-
-```bash
-uv run python docs/using-easycat/03-conversation-controls/push_to_talk.py
-```
-
-With a project `.env`:
+With the key in a project `.env`:
 
 ```bash
 uv run --env-file .env python docs/using-easycat/03-conversation-controls/main.py fast
 ```
 
-## The profiles
+| Profile | Smart turn | Silence clock | Echo cancellation | Noise reduction | Use it to hear |
+|---|---|---|---|---|---|
+| `balanced` | on | 500 ms | on | off | EasyCat's defaults for a local microphone |
+| `vad-only` | off | 700 ms | on | off | what a plain clock feels like |
+| `fast` | on, sensitivity 0.7 | 400 ms | on | off | a bot that is eager to answer |
+| `clean` | on, sensitivity 0.6 | 500 ms | on | on | whether cleaning helps in your room |
+| `raw` | off | 700 ms | off | off | an untouched microphone. Wear headphones |
 
-| Profile | Smart turn | AEC | Noise reduction | End-of-turn posture |
-|---|---|---|---|---|
-| `balanced` | Transport default | Transport default | Off | EasyCat's local-mic defaults |
-| `vad-only` | Off | On | Off | VAD plus 700ms silence grace |
-| `fast` | On, sensitivity `0.7` | On | Off | Semantic completion plus 400ms fallback |
-| `clean` | On, sensitivity `0.6` | On | On | Clean input before turn decisions |
-| `raw` | Off | Off | Off | Unprocessed comparison; headphones recommended |
-
-The values are experiments, not universal production recommendations. Room
-acoustics, microphone distance, language, STT model, and client transport all
-change the best balance. Keep a journal and measure real calls before pinning
-them.
-
-## The input order
-
-For the local pipeline, the important order is:
-
-```text
-microphone -> echo cancellation -> noise reduction -> VAD -> STT
-                    ^                                  |
-                    |                                  v
-             speaker reference                 turn manager
-```
-
-- **Echo cancellation (AEC)** removes the bot audio that the microphone hears
-  from the speakers. It needs the far-end speaker signal as a reference.
-- **Noise reduction (NR)** suppresses steady background noise after echo is
-  removed.
-- **VAD** sees the cleaned signal and marks speech starts/pauses.
-- **STT** turns the accepted user audio into partial/final text.
-- The **turn manager** combines VAD, transcript punctuation, silence budgets,
-  and optional smart-turn decisions into a complete user turn.
-
-Ordering matters: if VAD sees the noisy, echo-heavy signal first, it can open
-false turns that cleanup can no longer undo.
-
-## VAD starts with sound
-
-`TurnManagerConfig` controls the state machine around VAD:
+These settings belong to the audio pipeline, so they go on an `EasyConfig`, which you
+hand to the same `VoiceApp`:
 
 ```python
-TurnManagerConfig(
-    end_of_turn_silence_ms=700,
-    punctuated_end_of_turn_silence_ms=250,
-    pre_roll_ms=450,
+config = EasyConfig.mic(
+    agent=agent,
+    smart_turn=True,
+    smart_turn_sensitivity=0.7,
+    turn_taking=TurnManagerConfig(end_of_turn_silence_ms=400),
+)
+VoiceApp(config=config).run("local")
+```
+
+They are starting points. Your room, your language, and your callers decide what is
+right.
+
+## Starting: is that speech?
+
+A click is not a turn, so VAD waits until it has heard 250 ms of speech before it says
+"speech started". By then your first syllable is already in the past. EasyCat keeps the
+most recent 450 ms of audio at all times, the *pre-roll*, and gives it to speech to text
+first:
+
+```text
+sound      . . . . . . . |What time is it?
+                         ^ you start
+VAD                           ^ 250 ms later: "speech started"
+pre-roll             |<------>| the last 450 ms go to STT first, so "Wh" is in there
+```
+
+The two numbers belong together. If you make VAD stricter, the pre-roll has to reach
+further back. Keep `pre_roll_ms` at least 150 ms above `min_speech_duration_ms`; EasyCat
+logs a warning when it is not:
+
+```python
+EasyConfig.mic(
+    agent=agent,
+    vad=VADConfig(min_speech_duration_ms=400),
+    turn_taking=TurnManagerConfig(pre_roll_ms=600),
 )
 ```
 
-`pre_roll_ms` keeps a short rolling buffer from before the VAD start event, so
-the consonant that triggered speech detection is not clipped. Keep it at least
-150 ms above `VADConfig.min_speech_duration_ms`; `EasyConfig` warns when those
-typed configs drift below that margin. Silence values are fallback timing:
-punctuation can shorten a pause, while an incomplete smart-turn decision can
-retain the full grace period.
+[Voice activity detection](../../teaching/04-vad-preroll/) in the scratch ladder builds
+both parts by hand.
 
-Do not chase low latency by setting every silence value to zero. That makes a
-fast demo by cutting people off mid-thought.
+## Finishing: how long a pause survives
 
-### Choosing a VAD backend
+A pause costs more than the clock suggests. When you go on speaking, VAD again needs 250
+ms to be sure of it, and the clock keeps running meanwhile. With smart turn off and the
+default 500 ms, the longest pause that stays inside one turn is therefore about 300 ms.
+After a transcript that ends in a full stop, it is almost nothing.
 
-`VADConfig(backend=...)` selects *which* detector runs. It defaults to
-`"auto"`, which tries Silero → FunASR → TEN → Krisp and uses the first one
-installed, so the profiles above need no backend at all. Name one explicitly
-when you need it pinned:
+That is short. People pause for longer than that to find a word. When they do, EasyCat
+sends the first half of the sentence to the agent, the bot starts to answer it, and the
+second half interrupts that answer as a new turn. Two ways out:
 
-```python
-VADConfig(backend="silero")  # or "funasr", "ten", "krisp"
+- **Use smart turn**, so that a finished sentence is fast and you can afford a longer
+  clock for the rest.
+- **Raise the clock** when callers read out numbers or addresses, where long pauses are
+  normal: `end_of_turn_silence_ms=1000` or more.
+
+Setting everything to zero makes an impressive demo with short, rehearsed questions, and
+cuts off everybody else. [Smart turn](../../teaching/08-smart-turn/) in the scratch
+ladder measures the trade-off.
+
+## Interrupting
+
+When the caller speaks over the bot, called *barge-in*, EasyCat has to stop more than
+the speaker. The agent may still be writing, sentences may be waiting for a voice, and
+finished audio may be waiting to be played.
+
+Interruption cancels work, and how much there is to cancel depends on when you speak:
+
+| You start to speak while | What EasyCat cancels |
+|---|---|
+| the agent is thinking | The answer it was preparing. "Wait, I meant…" works |
+| the bot speaks and the rest of the answer is still being made | The agent, the sentences waiting for a voice, and the unplayed audio |
+| the whole answer has been made and is still being played | The unplayed audio |
+
+Audio is made faster than it is played, so a short answer reaches the last row early. In
+all three cases EasyCat emits an `Interruption` event. Once the answer has been heard to
+its end, it emits `BotStoppedSpeaking`, and what you say next is an ordinary new turn.
+
+The voice does not stop the moment you open your mouth. VAD first needs its 250 ms of
+speech, as it does at the start of any turn. Audio that has already left for a phone
+network or a client has to be thrown away over there, and EasyCat sends a `clear` message
+to ask for it.
+
+After an interruption, EasyCat also corrects the agent's memory. The agent may have
+written ten sentences of which you heard two. If its history keeps all ten, it will
+later refer to things you never heard. EasyCat estimates from playback how far you got
+and shortens the stored answer. [Interruption](../../teaching/09-interruption/) shows
+how.
+
+Barge-in works the same way when the STT provider decides that you have finished
+([chapter 2](../02-providers-and-voices/)), and during the `greeting=` of a phone call
+([chapter 10](../10-telephony/)).
+
+EasyCat cannot tell an interruption from agreement. People say "mm-hm" and "right" while
+they listen: in one study,
+[73 percent of overlaps](https://pmc.ncbi.nlm.nih.gov/articles/PMC4464110/) involved
+that kind of small response. If one lasts 250 ms, the bot stops, and it does not pick up
+again by itself. A larger `min_speech_duration_ms` lets more of them pass, and makes the
+bot slower to stop when somebody means it.
+
+## Hearing clearly
+
+The microphone hears three things: you, the room, and the bot. Two optional filters
+remove the last two.
+
+```text
+microphone -> echo cancellation -> noise reduction -> VAD -> STT
+                    ^
+                    |
+        copy of what the speaker plays
 ```
 
-The difference between `"auto"` and a named backend is failure behaviour, and
-that is the reason to care: `"auto"` walks the chain and settles for whatever
-is present, while a named backend **fails loudly** when it is not installed.
-Pin one in production so a missing extra is a startup error rather than a
-silently different detector. Silero ships with the `quickstart` extra; the
-others need `--extra funasr-vad`, `--extra ten-vad`, or a Krisp install (see
-[the install guide](../../install.md)).
+- **Echo cancellation (AEC)** removes the bot's own voice. Without it, a bot on
+  loudspeaker hears itself, takes that for you, and interrupts itself. AEC works by
+  comparing the microphone with a copy of what the speaker is playing, the *reference
+  signal*. It is on for `local` and `browser`. For a WebSocket it is off, and your
+  client has to do it ([chapter 1](../01-runtime-modes/)).
+- **Noise reduction (NR)** lowers fans, traffic, and other steady sound. It is off by
+  default. STT gets the cleaned audio too, and cleaning can blur speech, so you may win
+  fewer false starts and lose some accuracy. Compare transcripts before you keep it.
 
-## Smart turn asks whether the thought is complete
+AEC comes first because it needs the echo to still look like the copy it holds. Noise
+reduction reshapes the sound, and after that the two no longer match.
+[Cleaning the signal](../../teaching/10-cleaning-signal/) lets you hear both filters,
+and the wrong order.
 
-VAD answers “did sound stop?” Smart turn answers “does the trailing audio sound
-like a complete turn?” It runs at a pause; it does not replace speech
-detection.
+## Push-to-talk: let the user decide
 
-The beginner-facing `smart_turn_sensitivity` is 0–1. Higher sensitivity treats
-a lower semantic-completion probability as enough to end the turn, which feels
-faster but risks premature endpoints. The `fast` profile pairs `0.7` with a
-400ms silence fallback so an incomplete/error decision still has a bounded
-path forward.
+You can avoid guessing by giving people a button. With `TurnMode.PUSH_TO_TALK`, your
+application calls `session.start_turn()` and `session.end_turn()` when the button goes
+down and up, and pauses mean nothing.
 
-EasyCat enables smart turn by default for the local-mic preset unless the STT
-provider owns native endpointing. Server transports default it off. An explicit
-`smart_turn=True` or `False` always wins.
+```bash
+uv run python docs/using-easycat/03-conversation-controls/push_to_talk.py
+```
 
-## Interruption is a state transition, not a second mode
+Press Enter to start, speak, and press Enter again to finish. The script uses
+`create_session` because something has to call those two methods on the session. Smart
+turn is off in it, since the button already says when you are done.
 
-While the bot is speaking, a real VAD speech-start becomes barge-in. EasyCat
-cancels the active agent/TTS work, stops queued playback, emits an
-`Interruption` event, and updates compatible agent history to reflect what the
-listener likely heard.
+It works well in loud places, for radio-style tools, and for people who need a long time
+to finish a sentence. The price is one more thing to learn and hold.
 
-Try it with `balanced` or `clean`: ask for a long answer, then speak while the
-answer is playing. On speakerphone, AEC is what helps VAD distinguish your new
-speech from the bot's own output.
+## From symptom to setting
 
-The default history policy truncates the assistant message to the estimated
-heard portion. The lower-level session config also supports an explicit
-interruption message for agent bridges that accept interleaved system/developer
-messages; the compatible truncate behavior remains the app default.
+| You hear | Likely reason | Try |
+|---|---|---|
+| It answers in the middle of my sentence | the clock is too short, or smart turn too eager | raise `end_of_turn_silence_ms`; lower `smart_turn_sensitivity` |
+| It is slow after every sentence | the clock runs out every time | turn smart turn on. First check with `easycat latency` ([chapter 2](../02-providers-and-voices/)) that this is the slow part |
+| It stops by itself, or answers itself | it hears its own voice | echo cancellation, or headphones |
+| It stops when I cough or say "uh-huh" | 250 ms of any speech-like sound counts | raise `min_speech_duration_ms`, and `pre_roll_ms` with it |
+| A quick "stop" does not stop it | the word is over before VAD has heard 250 ms of speech | lower `min_speech_duration_ms`, and accept more false stops |
+| It misses my first word | the pre-roll is too short | `pre_roll_ms` at least 150 above `min_speech_duration_ms` |
+| It talks on however long I speak | your client ignores `clear`, or no VAD is installed and the STT ends the turns | [chapter 1](../01-runtime-modes/) for the client; a warning in the log for the VAD |
+| The silence and smart-turn settings do nothing | the STT provider decides when turns end | see the table in [chapter 2](../02-providers-and-voices/) |
 
-## Push-to-talk gives ownership to the UI
+Change one setting at a time, and test it with sentences that contain a pause.
 
-In `TurnMode.PUSH_TO_TALK`, VAD does not decide when turns start or end. The
-application calls `session.start_turn()` and `session.end_turn()` from a button,
-hotkey, GPIO pin, or client control message.
+## Pin your backends before you ship
 
-`push_to_talk.py` uses EasyCat's stdin adapter: press Enter once to start
-capturing, speak, and press Enter again to end the turn. It has to construct the
-`Session` because the UI callback needs those two session methods directly.
-That is a feature-specific reason to move below `VoiceApp.run`, not a reason to
-hand-wire providers.
-
-Push-to-talk is useful in noisy rooms and radio-style interfaces, but it moves
-timing burden onto the user. Smart turn is disabled in that profile because the
-button is already the authoritative endpoint.
-
-## Cleanup is not free
-
-NR and AEC add dependencies, CPU work, and more state to debug. The local and
-browser presets enable AEC where loopback is likely; telephony leaves it off by
-default because PSTN media has no local speaker loop. Noise reduction remains
-opt-in.
-
-Use `raw` only as a controlled comparison. If `clean` improves false VAD starts
-or transcript quality, keep it and verify latency on the hardware you will
-ship. If it does not, the simpler pipeline is easier to operate.
-
-### Choosing a noise-reduction backend
-
-`enable_noise_reduction=True` turns cleanup on with defaults. The
-`noise_reduction=` field selects the backend, the same shape as `vad=`:
+`enable_noise_reduction=True` means "use the best one you can find". If none is
+installed, EasyCat logs a warning and passes the audio through unchanged, so your bot
+runs with noise reduction switched on and doing nothing. VAD also takes the first
+backend it finds (Silero, FunASR, TEN, then Krisp), which may differ between your laptop
+and your server. Name what you tested, and a missing package becomes an error at
+startup:
 
 ```python
 from easycat.noise_reduction import NoiseReducerConfig
 
-EasyConfig(
+EasyConfig.mic(
     agent=agent,
+    vad=VADConfig(backend="silero"),
     noise_reduction=NoiseReducerConfig(backend="rnnoise", fallback_policy="error"),
 )
 ```
 
-`backend="auto"` (the default) tries Krisp, then RNNoise, then falls back to a
-**passthrough** reducer that returns audio unchanged. That fallback is the trap
-worth knowing about: with the default `fallback_policy="passthrough"` a
-missing extra produces a warning and a pipeline that silently does no
-cleaning, so a deployment can look configured while doing nothing. Set
-`fallback_policy="error"` — or name a backend, which also fails loudly when it
-is missing — to make that a startup failure instead. RNNoise needs
-`--extra rnnoise`; Krisp is licensed separately.
+Silero comes with the `quickstart` extra, and RNNoise with `--extra rnnoise`. The
+[install guide](../../install.md) lists the rest, and the
+[EasyConfig reference](../../reference/easyconfig.md) lists every field.
 
-Echo cancellation follows the same pattern via `echo_cancellation=` and
-`EchoCancellationConfig`, with its own `fallback_policy`.
+In the source, `turn_manager.py` makes the decisions in this chapter, `smart_turn/` runs
+the model, and `session/_cancel_orchestrator.py` stops everything after an interruption.
 
-## Two more turn-shaped knobs
-
-`greeting=` speaks one line as soon as the session starts, before the caller
-says anything:
-
-```python
-EasyConfig(agent=agent, greeting="Hi, you've reached support. How can I help?")
-```
-
-That matters for turn-taking, which is why it belongs in this chapter: the
-greeting is bot speech, so the interruption rules above apply to it — a caller
-who talks over the greeting barges in exactly as they would over any other
-reply. On a phone call a greeting is close to mandatory; a caller who hears
-silence assumes the line is dead.
-
-`timeouts=` bounds how long each slow stage may take before the turn is
-abandoned:
-
-```python
-from easycat.timeouts import TimeoutConfig
-
-EasyConfig(agent=agent, timeouts=TimeoutConfig(agent_timeout=15.0))
-```
-
-The defaults are 10s for STT, 30s for the agent, and 5s until TTS's first audio
-byte. These are *deadlines*, not the silence timers above: `end_of_turn_silence_ms`
-decides when the caller has finished speaking, while `agent_timeout` decides
-when to give up waiting for a reply. Pair a tightened `agent_timeout` with
-`on_agent_failure` (chapter 4) so the caller hears something when it fires.
-Every field is in the
-[EasyConfig field reference](../../reference/easyconfig.md).
-
-Continue with [the exercises](./EXERCISES.md) to compare timing and barge-in
-without changing providers or agent instructions.
+Continue with [the exercises](./EXERCISES.md).
 
 ## What you should be able to answer now
 
-> Does smart turn replace VAD?
+> The bot answers in 30 ms after some sentences and 530 ms after others. What is
+> different?
 
-No. VAD finds speech/pause boundaries; smart turn judges completeness at a
-pause.
+Smart turn's score. It was sure about the first kind. For the second it fell back to the
+500 ms clock.
 
-> Why is push-to-talk a separate script?
+> You raise `min_speech_duration_ms` to 600 so that coughs stop interrupting. What
+> breaks, and what else must you change?
 
-The input adapter must call `Session.start_turn()` and `Session.end_turn()`.
+The beginning of every sentence is clipped, because the pre-roll still reaches back only
+450 ms. Raise it to at least 750. The bot also takes 0.6 seconds to notice a real
+interruption.
 
-> Why can AEC improve interruption behavior?
+> A caller says "stop" and the bot finishes its sentence anyway. Name two reasons.
 
-It removes the bot's speaker audio before VAD decides whether new user speech
-has begun.
+The word was shorter than the 250 ms that VAD wants to hear, so EasyCat took it for a
+cough. Or EasyCat did stop, and the client ignored `clear` and played the audio it
+already had.
+
+> Why would smart turn let you set a *longer* silence clock?
+
+Finished sentences no longer wait for the clock, so only unfinished ones pay for it.
 
 ## What's next
 
-Chapter 4 adds agent tools, tool events, session actions, and pronunciation
-rules while keeping this conversation pipeline intact.
+[Chapter 4](../04-tools-actions/) gives the agent something to do: look things up, end
+the call, and pronounce names. It also creates a new kind of silence, while a tool runs.

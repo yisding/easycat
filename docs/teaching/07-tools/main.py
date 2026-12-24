@@ -1,13 +1,16 @@
 """Chapter 7 — Tools, mid-stream.
 
-Same streaming pipeline as chapter 6, plus two demo tools:
+Chapter 6's pipeline with two tools the model can call:
 
-- ``get_weather(city)`` — a slow (~1.5s) async tool.
-- ``set_timer(minutes)`` — a fast (~50ms) tool.
+- ``get_weather(city)`` takes about 1.5 seconds.
+- ``set_timer(minutes)`` takes about 50 milliseconds.
 
-The slow one triggers a filler utterance so the user doesn't hear
-a void. The fast one doesn't — fillers only help when the gap
-would otherwise feel broken.
+If a tool has not answered after 300 ms, the bot says "Let me check." while it waits.
+
+    uv run python docs/teaching/07-tools/main.py
+    uv run python docs/teaching/07-tools/main.py --no-filler
+
+``tool_timeline_probe.py --draw`` shows the same turns without a key or microphone.
 
 Dependencies:
     uv sync --extra quickstart --extra deepgram --group dev
@@ -26,10 +29,12 @@ import collections
 import json
 import os
 import random
+import sys
 import time
 import types
 from contextlib import AsyncExitStack
 from pathlib import Path
+from typing import NamedTuple
 
 from openai import AsyncOpenAI
 
@@ -54,19 +59,24 @@ from easycat.tts.input import TTSInput
 from easycat.vad import VADConfig
 from easycat.vad.factory import create_vad
 
-PREROLL_FRAMES = 15
+END_SILENCE_MS = 500  # quiet the VAD needs before it says "stopped"
+PREROLL_FRAMES = 23  # 23 x 20 ms = 460 ms of audio kept from *before* VAD fires
 MODEL = "gpt-5.6-luna"
 RUNS_DIR = Path(__file__).parent / "runs"
-SESSION_ID = f"ch07-tools-{int(time.time())}"
+NO_FILLER = "--no-filler" in sys.argv
+SESSION_ID = f"ch07-{'no-filler' if NO_FILLER else 'tools'}-{int(time.time())}"
+
+FILLER = "Let me check."  # under a second of speech
+FILLER_AFTER_S = None if NO_FILLER else 0.3  # None: wait for the tool, however long
+TOOL_TIMEOUT_S = 8.0  # then stop waiting and say so
+MAX_TOOL_ROUNDS = 3  # after this many, the model has to answer
 
 # ── Demo tools ────────────────────────────────────────────────────
-
-EXPECTED_LATENCIES_MS = {"get_weather": 1500, "set_timer": 50}
 
 
 async def get_weather(city: str) -> str:
     await asyncio.sleep(1.5)
-    return f"The weather in {city} is {random.choice(['sunny', 'cloudy', 'rainy'])} and 17°C."
+    return f"{city}: {random.choice(['sunny', 'cloudy', 'rainy'])}, 17 degrees Celsius."
 
 
 async def set_timer(minutes: int) -> str:
@@ -74,6 +84,7 @@ async def set_timer(minutes: int) -> str:
     return f"Timer set for {minutes} minutes."
 
 
+TOOL_IMPLS = {"get_weather": get_weather, "set_timer": set_timer}
 TOOLS = [
     {
         "type": "function",
@@ -101,16 +112,28 @@ TOOLS = [
     },
 ]
 
-TOOL_IMPLS = {"get_weather": get_weather, "set_timer": set_timer}
-SentenceItem = tuple[str, str, str | None]
+
+class Speech(NamedTuple):
+    """One piece of text for the voice, and where it came from."""
+
+    text: str
+    llm_pass: int  # which model call it belongs to
+    kind: str = "reply"  # "filler" for the line that covers a slow tool
+    tool_call_id: str | None = None
 
 
 class MiniTurnDetector:
-    """Same as chapters 4-6."""
+    """Same as chapter 4."""
 
-    def __init__(self, vad, preroll_frames: int = PREROLL_FRAMES) -> None:
+    def __init__(
+        self,
+        vad,
+        preroll_frames: int = PREROLL_FRAMES,
+        silence_wait_ms: int = END_SILENCE_MS,
+    ) -> None:
         self._vad = vad
         self._preroll: collections.deque[AudioChunk] = collections.deque(maxlen=preroll_frames)
+        self._silence_wait_ms = silence_wait_ms
         self._speaking = False
 
     async def frames(self, audio_iter):
@@ -124,191 +147,211 @@ class MiniTurnDetector:
                         yield "frame", self._preroll.popleft()
                 elif isinstance(ev, VADStopSpeaking):
                     self._speaking = False
-                    yield "speech_ended", None
+                    # VAD speaks up only after the wait, so the user's last
+                    # sound was that long ago.
+                    yield "speech_ended", time.monotonic() - self._silence_wait_ms / 1000
             if self._speaking:
                 yield "frame", chunk
             else:
                 self._preroll.append(chunk)
 
 
-# ── Filler utterance heuristic ────────────────────────────────────
-
-FILLER_PHRASES = {
-    "get_weather": "Let me check the weather for you.",
-    "set_timer": "",
-}
-
-
-def should_play_filler(tool_name: str) -> bool:
-    """Fillers only help for 300 ms–2 s gaps.
-
-    Shorter: the filler ends up racing the result.
-    Longer: one filler alone isn't enough; you'd need periodic updates.
-    """
-    expected_ms = EXPECTED_LATENCIES_MS.get(tool_name, 0)
-    return 300 <= expected_ms <= 2000 and bool(FILLER_PHRASES.get(tool_name))
+async def say(speech_queue: asyncio.Queue[Speech | None], text: str, llm_pass: int) -> None:
+    """Queue model text for the voice, unless nothing speakable is left of it."""
+    spoken = strip_markdown(text).strip()
+    if spoken:
+        await speech_queue.put(Speech(spoken, llm_pass))
 
 
-# ── Tool-bearing stream consumer ──────────────────────────────────
+async def stream_one_pass(
+    client: AsyncOpenAI,
+    messages: list[dict],
+    speech_queue: asyncio.Queue[Speech | None],
+    llm_pass: int,
+) -> tuple[str, list[dict]]:
+    """Make one model call. Speak its text as it arrives and collect its tool calls."""
+    stream = await client.chat.completions.create(
+        model=MODEL,
+        reasoning_effort="none",
+        messages=messages,
+        tools=TOOLS,
+        # On the last pass the model may only talk, so a turn always ends in speech.
+        tool_choice="none" if llm_pass > MAX_TOOL_ROUNDS else "auto",
+        stream=True,
+    )
+    said = buffer = ""
+    calls: dict[int, dict] = {}
+    async for chunk in stream:
+        delta = chunk.choices[0].delta
+        if delta.content:
+            said += delta.content
+            ready, buffer = split_at_sentence_boundaries(buffer + delta.content)
+            await say(speech_queue, ready, llm_pass)
+        # A tool call arrives in pieces: the id and name first, then the
+        # arguments a few characters at a time. ``index`` says which call.
+        for piece in delta.tool_calls or []:
+            call = calls.setdefault(piece.index, {"id": "", "name": "", "arguments": ""})
+            call["id"] += piece.id or ""
+            call["name"] += piece.function.name or ""
+            call["arguments"] += piece.function.arguments or ""
+    await say(speech_queue, buffer, llm_pass)
+    return said, list(calls.values())
+
+
+async def call_tool(call: dict, journal: InMemoryRingBuffer) -> str:
+    """Run one tool. Whatever goes wrong comes back as text the model can explain."""
+    started_t = time.monotonic()
+    journal.append(
+        kind=JournalRecordKind.EVENT,
+        name="tool.call.started",
+        session_id=SESSION_ID,
+        data={
+            "stage": "tool",
+            "name": call["name"],
+            "tool_call_id": call["id"],
+            "args": call["arguments"],
+            "t_ms": started_t * 1000,
+        },
+    )
+    error = None
+    try:
+        arguments = json.loads(call["arguments"] or "{}")
+        async with asyncio.timeout(TOOL_TIMEOUT_S):
+            result = str(await TOOL_IMPLS[call["name"]](**arguments))
+    except Exception as exc:  # noqa: BLE001 - unknown tool, bad arguments, crash, timeout
+        error = f"{type(exc).__name__}: {exc}"
+        result = "This tool did not work. Tell the user you could not do it."
+    elapsed_ms = (time.monotonic() - started_t) * 1000
+    journal.append(
+        kind=JournalRecordKind.EVENT,
+        name="tool.call.result",
+        session_id=SESSION_ID,
+        data={
+            "stage": "tool",
+            "name": call["name"],
+            "tool_call_id": call["id"],
+            "elapsed_ms": elapsed_ms,
+            "t_ms": started_t * 1000 + elapsed_ms,
+            "result": result,
+            "error": error,
+        },
+    )
+    print(f"  tool: {call['name']}({call['arguments']}) took {elapsed_ms:.0f} ms")
+    return result
+
+
+async def run_tools(
+    calls: list[dict],
+    speech_queue: asyncio.Queue[Speech | None],
+    journal: InMemoryRingBuffer,
+    llm_pass: int,
+    already_talking: bool,
+) -> list[dict]:
+    """Run one round of tools side by side. If they are slow, say so once."""
+    async with asyncio.TaskGroup() as tasks:
+        running = [tasks.create_task(call_tool(call, journal)) for call in calls]
+        _, unfinished = await asyncio.wait(running, timeout=FILLER_AFTER_S)
+        if unfinished and not already_talking:
+            waiting_for = next(
+                call["id"] for call, task in zip(calls, running, strict=True) if task in unfinished
+            )
+            await speech_queue.put(Speech(FILLER, llm_pass, "filler", waiting_for))
+    return [
+        {"role": "tool", "tool_call_id": call["id"], "content": task.result()}
+        for call, task in zip(calls, running, strict=True)
+    ]
 
 
 async def run_agent_streaming(
     client: AsyncOpenAI,
     user_text: str,
-    sentence_queue: asyncio.Queue[SentenceItem | None],
+    speech_queue: asyncio.Queue[Speech | None],
     journal: InMemoryRingBuffer,
-) -> None:
-    """Run the agent, call tools if requested, push sentences to TTS.
-
-    ``sentence_queue`` carries ``(kind, text, tool_call_id)`` tuples.
-    Replies have no tool-call ID; fillers keep theirs so the drain can
-    attribute transport acceptance to the tool that requested them.
-    """
-    messages = [
-        {"role": "system", "content": "You are a helpful voice assistant. Keep replies brief."},
+) -> int:
+    """Ask the model, run any tools it wants, ask again. Return the number of passes."""
+    messages: list[dict] = [
+        {"role": "system", "content": "You are a helpful voice assistant. Keep it brief."},
         {"role": "user", "content": user_text},
     ]
-
-    # Up to two iterations: first call may ask for tools, second produces
-    # the final spoken reply.
-    for _ in range(2):
-        stream = await client.chat.completions.create(
-            model=MODEL,
-            reasoning_effort="none",
-            messages=messages,
-            tools=TOOLS,
-            stream=True,
+    llm_pass = 0
+    calls: list[dict] | None = None
+    while calls is None or calls:
+        llm_pass += 1
+        start_t = time.monotonic()
+        said, calls = await stream_one_pass(client, messages, speech_queue, llm_pass)
+        end_t = time.monotonic()
+        journal.append(
+            kind=JournalRecordKind.EVENT,
+            name="stage.agent.execute",
+            session_id=SESSION_ID,
+            data={
+                "stage": "agent",
+                "llm_pass": llm_pass,
+                "start_ms": start_t * 1000,
+                "end_ms": end_t * 1000,
+                "elapsed_ms": (end_t - start_t) * 1000,
+                "tools_requested": [call["name"] for call in calls],
+            },
         )
-
-        buffer = ""
-        tool_calls: dict[int, dict] = {}
-
-        async for chunk in stream:
-            choice = chunk.choices[0]
-            delta = choice.delta
-
-            if delta.content:
-                buffer += delta.content
-                ready, buffer = split_at_sentence_boundaries(buffer)
-                if ready.strip():
-                    spoken = strip_markdown(ready).strip()
-                    if spoken:
-                        await sentence_queue.put(("reply", spoken, None))
-
-            for tc in delta.tool_calls or []:
-                entry = tool_calls.setdefault(tc.index, {"id": None, "name": None, "args": ""})
-                if tc.id:
-                    entry["id"] = tc.id
-                if tc.function and tc.function.name:
-                    entry["name"] = tc.function.name
-                if tc.function and tc.function.arguments:
-                    entry["args"] += tc.function.arguments
-
-            # ``stop`` is terminal for the whole turn; anything in
-            # ``tool_calls`` at that point we treat as malformed and ignore.
-            if choice.finish_reason == "stop":
-                if buffer.strip():
-                    spoken = strip_markdown(buffer).strip()
-                    if spoken:
-                        await sentence_queue.put(("reply", spoken, None))
-                await sentence_queue.put(None)
-                return
-
-            if choice.finish_reason == "tool_calls":
-                break
-
-        if not tool_calls:
-            await sentence_queue.put(None)
-            return
-
-        messages.append(
-            {
-                "role": "assistant",
-                "content": buffer or None,
-                "tool_calls": [
-                    {
-                        "id": tc["id"],
-                        "type": "function",
-                        "function": {"name": tc["name"], "arguments": tc["args"]},
-                    }
-                    for tc in tool_calls.values()
-                ],
-            }
-        )
-
-        for tc in tool_calls.values():
-            name = tc["name"]
-            args = json.loads(tc["args"] or "{}")
-
-            filler_enqueued = should_play_filler(name)
-            if filler_enqueued:
-                await sentence_queue.put(("filler", FILLER_PHRASES[name], tc["id"]))
-
-            journal.append(
-                kind=JournalRecordKind.EVENT,
-                name="tool.call.started",
-                session_id=SESSION_ID,
-                data={
-                    "stage": "tool",
-                    "name": name,
-                    "tool_call_id": tc["id"],
-                    "args": args,
-                    "filler_enqueued": filler_enqueued,
-                },
+        if calls:
+            messages.append(
+                {
+                    "role": "assistant",
+                    "content": said or None,
+                    "tool_calls": [
+                        {
+                            "id": call["id"],
+                            "type": "function",
+                            "function": {"name": call["name"], "arguments": call["arguments"]},
+                        }
+                        for call in calls
+                    ],
+                }
             )
-            t0 = time.monotonic()
-            result = await TOOL_IMPLS[name](**args)
-            journal.append(
-                kind=JournalRecordKind.EVENT,
-                name="tool.call.result",
-                session_id=SESSION_ID,
-                data={
-                    "stage": "tool",
-                    "name": name,
-                    "tool_call_id": tc["id"],
-                    "elapsed_ms": (time.monotonic() - t0) * 1000,
-                    "result": result,
-                },
+            messages += await run_tools(
+                calls, speech_queue, journal, llm_pass, already_talking=bool(said.strip())
             )
-            messages.append({"role": "tool", "tool_call_id": tc["id"], "content": str(result)})
+    await speech_queue.put(None)  # tells the drain there is nothing more to say
+    return llm_pass
 
-    await sentence_queue.put(None)
 
-
-async def drain_sentences_to_speaker(
-    tts,
-    transport,
-    sentence_queue: asyncio.Queue[SentenceItem | None],
-    journal: InMemoryRingBuffer,
-) -> tuple[float | None, int, int]:
-    first_audio_t: float | None = None
+async def drain_speech_to_speaker(
+    tts, transport, speech_queue: asyncio.Queue[Speech | None], journal: InMemoryRingBuffer
+) -> tuple[dict[int | str, float], int, int]:
+    """Chapter 6's drain. It also notes when each pass, or a filler, was first heard."""
+    first_audio: dict[int | str, float] = {}
     accepted_chunks = rejected_chunks = 0
     while True:
-        item = await sentence_queue.get()
-        if item is None:
+        speech = await speech_queue.get()
+        if speech is None:
             break
-        kind, sentence, tool_call_id = item
+
+        source = "filler" if speech.kind == "filler" else speech.llm_pass
         synth_start = time.monotonic()
+        audio_start: float | None = None
+        audio_ms = 0.0
         sentence_accepted = sentence_rejected = 0
-        async for event in tts.synthesize(TTSInput(text=sentence)):
+        async for event in tts.synthesize(TTSInput(text=speech.text)):
             if event.type == TTSEventType.AUDIO and event.audio is not None:
                 accepted = await transport.send_audio(event.audio)
                 if accepted:
                     accepted_chunks += 1
                     sentence_accepted += 1
-                    if first_audio_t is None:
-                        first_audio_t = time.monotonic()
+                    audio_ms += event.audio.duration_ms
+                    audio_start = audio_start or time.monotonic()
+                    if not first_audio:
                         journal.append(
                             kind=JournalRecordKind.EVENT,
                             name="tts.first_audio",
                             session_id=SESSION_ID,
                             data={
                                 "stage": "tts",
-                                "kind": kind,
-                                "tool_call_id": tool_call_id,
-                                "t_ms": first_audio_t * 1000,
+                                "kind": speech.kind,
+                                "tool_call_id": speech.tool_call_id,
+                                "t_ms": audio_start * 1000,
                             },
                         )
+                    first_audio.setdefault(source, audio_start)
                 else:
                     rejected_chunks += 1
                     sentence_rejected += 1
@@ -318,18 +361,25 @@ async def drain_sentences_to_speaker(
             session_id=SESSION_ID,
             data={
                 "stage": "tts",
-                "kind": kind,
-                "tool_call_id": tool_call_id,
+                "kind": speech.kind,
+                "llm_pass": speech.llm_pass,
+                "tool_call_id": speech.tool_call_id,
+                "start_ms": synth_start * 1000,
+                "first_audio_ms": None if audio_start is None else audio_start * 1000,
+                "audio_ms": audio_ms,
                 "elapsed_ms": (time.monotonic() - synth_start) * 1000,
                 "accepted_chunks": sentence_accepted,
                 "rejected_chunks": sentence_rejected,
-                "text": sentence,
+                "text": speech.text,
             },
         )
-    return first_audio_t, accepted_chunks, rejected_chunks
+    return first_audio, accepted_chunks, rejected_chunks
 
 
-async def run_turn(transport, stt, client, tts, journal) -> None:
+async def run_turn(
+    transport, stt, client, tts, journal, estimated_speech_end_t: float | None = None
+) -> None:
+    """Finish the transcript, then run the agent and the voice at the same time."""
     # A turn can yield several FINAL segments; join them (as chapter 4
     # does) and stamp the gap start at the last one.
     finals: list[str] = []
@@ -344,15 +394,33 @@ async def run_turn(transport, stt, client, tts, journal) -> None:
     if not final_text.strip() or stt_final_t is None:
         return
 
-    print(f"  user: {final_text!r}")
-    sentence_queue: asyncio.Queue[SentenceItem | None] = asyncio.Queue()
-    _, delivery = await asyncio.gather(
-        run_agent_streaming(client, final_text, sentence_queue, journal),
-        drain_sentences_to_speaker(tts, transport, sentence_queue, journal),
+    journal.append(
+        kind=JournalRecordKind.EVENT,
+        name="stt.final",
+        session_id=SESSION_ID,
+        data={"stage": "stt", "text": final_text, "t_ms": stt_final_t * 1000},
     )
-    first_audio_t, accepted_chunks, rejected_chunks = delivery
+    print(f"  user: {final_text!r}")
+    speech_queue: asyncio.Queue[Speech | None] = asyncio.Queue()
+    async with asyncio.TaskGroup() as tasks:
+        agent = tasks.create_task(run_agent_streaming(client, final_text, speech_queue, journal))
+        drain = tasks.create_task(drain_speech_to_speaker(tts, transport, speech_queue, journal))
+    first_audio, accepted_chunks, rejected_chunks = drain.result()
     reply_enqueue_gap = (time.monotonic() - stt_final_t) * 1000
+    first_audio_t = min(first_audio.values(), default=None)
     total_gap = None if first_audio_t is None else (first_audio_t - stt_final_t) * 1000
+    # The answer is whatever the last model call said. A filler or a "let me look" from
+    # an earlier call breaks the silence, but it does not tell the user anything.
+    answer_t = first_audio.get(agent.result())
+    answer_gap = None if answer_t is None else (answer_t - stt_final_t) * 1000
+    speech_end_to_stt_final = (
+        None if estimated_speech_end_t is None else (stt_final_t - estimated_speech_end_t) * 1000
+    )
+    v2v_gap = (
+        None
+        if first_audio_t is None or estimated_speech_end_t is None
+        else (first_audio_t - estimated_speech_end_t) * 1000
+    )
     journal.append(
         kind=JournalRecordKind.EVENT,
         name="turn.gap",
@@ -360,6 +428,9 @@ async def run_turn(transport, stt, client, tts, journal) -> None:
         data={
             "stage": "turn",
             "total_gap_ms": total_gap,
+            "answer_gap_ms": answer_gap,
+            "estimated_speech_end_to_first_audio_ms": v2v_gap,
+            "estimated_speech_end_to_stt_final_ms": speech_end_to_stt_final,
             "reply_enqueue_gap_ms": reply_enqueue_gap,
             "tts_accepted_chunks": accepted_chunks,
             "tts_rejected_chunks": rejected_chunks,
@@ -377,6 +448,10 @@ async def run_turn(transport, stt, client, tts, journal) -> None:
             print("  (turn gap unavailable — TTS produced no audio)")
     else:
         print(f"  (turn gap: {total_gap:.0f} ms — STT final → first audio accepted)")
+        if answer_gap is not None and answer_gap > total_gap:
+            print(f"  (answer gap: {answer_gap:.0f} ms — STT final → first audio of the answer)")
+        if v2v_gap is not None:
+            print(f"  (voice-to-voice gap: {v2v_gap:.0f} ms — your last sound → first audio)")
 
 
 async def collect_turns(transport, detector, stt_factory, client, tts, journal) -> None:
@@ -392,11 +467,19 @@ async def collect_turns(transport, detector, stt_factory, client, tts, journal) 
                 await stt.send_audio(chunk)
             elif tag == "speech_ended" and stt is not None:
                 active_stt = stt
-                stt = None
                 try:
                     await active_stt.end_stream()
-                    await run_turn(transport, active_stt, client, tts, journal)
+                    # Nobody reads the microphone until this returns.
+                    await run_turn(
+                        transport,
+                        active_stt,
+                        client,
+                        tts,
+                        journal,
+                        estimated_speech_end_t=chunk,
+                    )
                 finally:
+                    stt = None
                     await close_if_supported(active_stt)
     finally:
         if stt is not None:
@@ -404,6 +487,14 @@ async def collect_turns(transport, detector, stt_factory, client, tts, journal) 
                 await stt.end_stream()
             finally:
                 await close_if_supported(stt)
+
+
+def write_bundle(journal: InMemoryRingBuffer, session_id: str) -> None:
+    """Save the journal. Called from ``finally``: a failed run is the one to read."""
+    RUNS_DIR.mkdir(exist_ok=True)
+    path = RUNS_DIR / f"{session_id}.bundle"
+    export_debug_bundle(types.SimpleNamespace(journal=journal), path, overwrite=True)
+    print(f"\nWrote bundle → {path}")
 
 
 async def main() -> None:
@@ -422,33 +513,33 @@ async def main() -> None:
             )
         )
 
-    async with AsyncExitStack() as resources:
-        resources.push_async_callback(transport.disconnect)
-        await transport.connect()
+    print("Wear headphones. Nothing here cancels echo yet, so on speakers the bot hears itself.")
+    try:
+        async with AsyncExitStack() as resources:
+            resources.push_async_callback(transport.disconnect)
+            await transport.connect()
 
-        vad = create_vad(VADConfig())
-        resources.push_async_callback(close_if_supported, vad)
-        detector = MiniTurnDetector(vad)
+            vad = create_vad(VADConfig(min_silence_duration_ms=END_SILENCE_MS))
+            resources.push_async_callback(close_if_supported, vad)
+            detector = MiniTurnDetector(vad)
 
-        client = AsyncOpenAI()
-        resources.push_async_callback(close_if_supported, client)
-        tts = create_tts_provider(
-            TTSProviderConfig(provider="openai", api_key=os.environ["OPENAI_API_KEY"])
-        )
-        resources.push_async_callback(close_if_supported, tts)
+            client = AsyncOpenAI()
+            resources.push_async_callback(close_if_supported, client)
 
-        print('Ask me "What is the weather in Tokyo?" or "Set a 5-minute timer."\n')
+            # One TTS provider for the whole call. Opening a new connection for
+            # every reply would add its set-up time to every silence.
+            tts = create_tts_provider(
+                TTSProviderConfig(provider="openai", api_key=os.environ["OPENAI_API_KEY"])
+            )
+            resources.push_async_callback(close_if_supported, tts)
 
-        try:
-            await collect_turns(transport, detector, stt_factory, client, tts, journal)
-        except (KeyboardInterrupt, asyncio.CancelledError):
-            pass
-
-    RUNS_DIR.mkdir(exist_ok=True)
-    bundle_path = RUNS_DIR / f"{SESSION_ID}.bundle"
-    session_stub = types.SimpleNamespace(journal=journal)
-    export_debug_bundle(session_stub, bundle_path, overwrite=True)
-    print(f"\nWrote bundle → {bundle_path.relative_to(Path.cwd())}")
+            print('Ask "What is the weather in Tokyo?" or "Set a five minute timer."\n')
+            try:
+                await collect_turns(transport, detector, stt_factory, client, tts, journal)
+            except (KeyboardInterrupt, asyncio.CancelledError):
+                pass
+    finally:
+        write_bundle(journal, SESSION_ID)
 
 
 if __name__ == "__main__":

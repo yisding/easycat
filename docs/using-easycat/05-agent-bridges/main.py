@@ -11,6 +11,7 @@ Preflight:
     uv run easycat doctor --env-file .env --json
 
 Run:
+    uv run python docs/using-easycat/05-agent-bridges/main.py latency
     uv run python docs/using-easycat/05-agent-bridges/main.py matrix
     uv run python docs/using-easycat/05-agent-bridges/main.py run
     If the key lives in .env, add `--env-file .env` after `uv run`.
@@ -19,13 +20,27 @@ Run:
 from __future__ import annotations
 
 import argparse
+import asyncio
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Literal, cast
 
-from easycat import EasyConfig, VoiceApp, auto_adapt_agent, require_env
+from easycat import (
+    AgentFinal,
+    AgentRequestStarted,
+    BotStoppedSpeaking,
+    EasyConfig,
+    TTSAudio,
+    VoiceApp,
+    auto_adapt_agent,
+    create_session,
+    require_env,
+)
+from easycat.events import Event
 from easycat.integrations.agents import AgentRunner, GenericWorkflowBridge
+from easycat.stubs import scripted_turn_config
 
-Mode = Literal["matrix", "run"]
+Mode = Literal["latency", "matrix", "run"]
 
 
 @dataclass(frozen=True)
@@ -71,11 +86,37 @@ class PlainAgent:
         return f"Echo: {text}"
 
 
+ANSWER = (
+    "Yes, we are open today. The support desk answers from nine to five Pacific time. "
+    "Outside those hours you can leave a message, and someone will call you back "
+    "on the next working day."
+)
+
+
+async def slow_model() -> AsyncIterator[str]:
+    """Write ANSWER the way an LLM does: a wait, then a steady stream of words."""
+    await asyncio.sleep(0.4)
+    for word in ANSWER.split():
+        yield word + " "
+        await asyncio.sleep(0.05)
+
+
+class ReturnsWholeAnswer:
+    async def on_user_turn(self, text: str) -> str:
+        return "".join([word async for word in slow_model()])
+
+
+class YieldsWords:
+    async def on_user_turn(self, text: str) -> AsyncIterator[str]:
+        async for word in slow_model():
+            yield word
+
+
 def parse_mode() -> Mode:
     parser = argparse.ArgumentParser(
-        description="Print the agent-adapter matrix or run a custom workflow by voice."
+        description="Time a streaming agent, print the adapter matrix, or run a workflow by voice."
     )
-    parser.add_argument("mode", choices=("matrix", "run"))
+    parser.add_argument("mode", choices=("latency", "matrix", "run"))
     return cast(Mode, parser.parse_args().mode)
 
 
@@ -97,6 +138,40 @@ def print_matrix() -> None:
     print(f"Detected PlainAgent -> unchanged; Session adds {type(AgentRunner(plain)).__name__}")
 
 
+async def time_one_answer(workflow: object) -> tuple[int, int]:
+    """Return (first audio, answer complete) in ms after EasyCat calls the agent."""
+    # A real Session. Only the ends are scripted: one spoken question comes in,
+    # and the TTS stand-in answers at once, so the wait measured is the agent's.
+    session = create_session(scripted_turn_config(agent=workflow, debug="off"))
+    seen: dict[type, float] = {}
+    finished = asyncio.Event()
+
+    def note(event: Event) -> None:
+        seen.setdefault(type(event), event.timestamp)
+
+    for event_type in (AgentRequestStarted, TTSAudio, AgentFinal):
+        session.subscribe_event(event_type, note)
+    session.subscribe_event(BotStoppedSpeaking, lambda _event: finished.set())
+    async with session:
+        await finished.wait()
+
+    def ms_until(event_type: type) -> int:
+        return round((seen[event_type] - seen[AgentRequestStarted]) * 100) * 10
+
+    return ms_until(TTSAudio), ms_until(AgentFinal)
+
+
+async def print_latency() -> None:
+    print("Milliseconds after EasyCat calls the agent. Same answer, same speed of writing.\n")
+    print(f"{'on_user_turn':<20}{'first audio':>12}{'answer complete':>18}")
+    for label, workflow in (
+        ("returns a string", ReturnsWholeAnswer()),
+        ("yields words", YieldsWords()),
+    ):
+        first_audio, complete = await time_one_answer(workflow)
+        print(f"{label:<20}{first_audio:>12}{complete:>18}")
+
+
 def build_live_app() -> VoiceApp:
     require_env("OPENAI_API_KEY")
     config = EasyConfig.mic(agent=SupportWorkflow())
@@ -105,6 +180,9 @@ def build_live_app() -> VoiceApp:
 
 def main() -> None:
     mode = parse_mode()
+    if mode == "latency":
+        asyncio.run(print_latency())
+        return
     if mode == "matrix":
         print_matrix()
         return

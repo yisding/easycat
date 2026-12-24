@@ -1,15 +1,13 @@
 """Chapter 8 — Smart-turn.
 
-Replace the "wait 800 ms of silence to be sure they're done" rule with
-an ONNX endpoint classifier. When the model is confident the user is
-done, we commit the turn immediately.
+Chapter 6's bot with a second opinion on silence. After a short pause it asks a small
+model whether the user sounds finished, and answers at once if the model says yes.
 
-Two modes:
+    uv run python docs/teaching/08-smart-turn/main.py --backend vad    # silence only
+    uv run python docs/teaching/08-smart-turn/main.py --backend smart  # ask the model
 
-    --backend vad           # baseline: long silence timeout, no model
-    --backend smart         # short timeout + smart-turn confirmation
-
-Run with each and compare the bundle timings.
+``listen.py`` shows the model's verdicts with only a microphone, and
+``endpoint_wait_probe.py --table`` compares the two rules without one.
 
 Dependencies:
     uv sync --extra quickstart --extra deepgram --group dev     # includes smart-turn
@@ -56,185 +54,141 @@ from easycat.tts.input import TTSInput
 from easycat.vad import VADConfig
 from easycat.vad.factory import create_vad
 
-PREROLL_FRAMES = 15
+PREROLL_FRAMES = 23  # 23 x 20 ms = 460 ms of audio kept from *before* VAD fires
 MODEL = "gpt-5.6-luna"
 RUNS_DIR = Path(__file__).parent / "runs"
+SESSION_ID = f"ch08-smart-turn-{int(time.time())}"
 
-# Baseline: VAD waits a long silence before calling the turn over.
-# Smart: VAD fires early (short silence), then smart-turn *gates* the
-# commit. If the model says "not done," we stay in the turn and let
-# a hard fallback timeout catch actual long silences.
-VAD_BASELINE_SILENCE_MS = 800
-SMART_EARLY_SILENCE_MS = 200
-SMART_FALLBACK_MS = 800  # if smart-turn keeps saying "not done"
-SMART_THRESHOLD = 0.5
-
-# ── MiniTurnDetector with optional smart-turn ─────────────────────
+VAD_BASELINE_SILENCE_MS = 800  # --backend vad: this much quiet ends the turn
+SMART_EARLY_SILENCE_MS = 200  # --backend smart: ask the model after this much
+SMART_FALLBACK_MS = 800  # model said "not done": wait this much longer, then give up
+SMART_THRESHOLD = 0.5  # "done" means a probability above this
 
 
 class MiniTurnDetector:
-    """VAD + optional smart-turn gating.
+    """Chapter 4's detector with a third state between speaking and done.
 
-    Without smart-turn, every ``VADStopSpeaking`` becomes
-    ``speech_ended``. With smart-turn we gate the commit:
-
-    - VAD fires after a *short* silence.
-    - Classifier looks at the turn so far. Above threshold → commit
-      now. Below → enter a ``pending`` state where a new
-      ``VADStartSpeaking`` resumes the turn (the user was just
-      thinking). A hard ``fallback_ms`` fallback commits if neither
-      happens.
-
-    ``speech_ended`` carries the estimated monotonic time of the
-    user's last speech frame so downstream timing includes endpoint
-    detection instead of starting only after STT finalises.
+    Without ``smart_turn``, a pause of ``silence_wait_ms`` ends the turn. With it, the
+    pause only asks the question. "Done" ends the turn now. "Not done" makes the turn
+    ``pending``: more speech carries on with the same turn, and ``fallback_ms`` of
+    further quiet ends it anyway.
     """
 
     def __init__(
         self,
         vad,
+        preroll_frames: int = PREROLL_FRAMES,
+        silence_wait_ms: int = VAD_BASELINE_SILENCE_MS,
         *,
         smart_turn=None,
         threshold: float = SMART_THRESHOLD,
         fallback_ms: int = SMART_FALLBACK_MS,
-        silence_wait_ms: int = VAD_BASELINE_SILENCE_MS,
         journal: InMemoryRingBuffer | None = None,
-        session_id: str = "",
-        preroll_frames: int = PREROLL_FRAMES,
     ) -> None:
         self._vad = vad
+        self._preroll: collections.deque[AudioChunk] = collections.deque(maxlen=preroll_frames)
+        self._silence_wait_ms = silence_wait_ms
         self._smart = smart_turn
         self._threshold = threshold
         self._fallback_ms = fallback_ms
-        self._silence_wait_ms = silence_wait_ms
         self._journal = journal
-        self._session_id = session_id
-        self._preroll: collections.deque[AudioChunk] = collections.deque(maxlen=preroll_frames)
-        self._state: str = "idle"  # idle | speaking | pending
-        self._pending_since: float | None = None
-        self._candidate_speech_end_t: float | None = None
-        self._last_inference_ms: float | None = None
-        self._turn_audio: list[AudioChunk] = []
+        self._state = "idle"  # idle | speaking | pending
+        self._turn_audio: list[AudioChunk] = []  # what the model gets to hear
+        self._speech_end_t = 0.0  # estimate of the user's last sound
+        self._pending_since = 0.0
+        self._inference_ms: float | None = None
 
     async def frames(self, audio_iter):
         async for chunk in audio_iter:
             vad_events = [ev async for ev in self._vad.process(chunk)]
-
             for ev in vad_events:
                 if isinstance(ev, VADStartSpeaking):
-                    if self._state == "pending":
-                        # The user was just thinking — resume without a
-                        # new speech_started boundary.
-                        self._state = "speaking"
-                        self._pending_since = None
-                        self._candidate_speech_end_t = None
-                        self._last_inference_ms = None
-                    else:
-                        self._candidate_speech_end_t = None
-                        self._last_inference_ms = None
+                    if self._state == "idle":
                         yield "speech_started", None
                         while self._preroll:
-                            buf = self._preroll.popleft()
-                            self._turn_audio.append(buf)
-                            yield "frame", buf
-                        self._state = "speaking"
+                            self._turn_audio.append(self._preroll.popleft())
+                            yield "frame", self._turn_audio[-1]
+                    # From "pending", the user was only thinking: same turn, carry on.
+                    self._state = "speaking"
                 elif isinstance(ev, VADStopSpeaking) and self._state == "speaking":
-                    detected_at = time.monotonic()
-                    # VADStop arrives only after the configured silence
-                    # window. Subtract that known wait to estimate when the
-                    # user's last speech frame ended.
-                    self._candidate_speech_end_t = detected_at - self._silence_wait_ms / 1000
-                    confirmed = await self._classify()
-                    if self._smart is None or confirmed:
-                        reason = "vad_timeout" if self._smart is None else "smart_turn"
-                        speech_end_t = self._commit_endpoint(reason)
-                        self._state = "idle"
-                        self._turn_audio = []
-                        yield "speech_ended", speech_end_t
+                    # VAD speaks up only after the wait, so the user's last
+                    # sound was that long ago.
+                    self._speech_end_t = time.monotonic() - self._silence_wait_ms / 1000
+                    if await self._classify():
+                        yield "speech_ended", self._end_turn("smart_turn")
                     else:
                         self._state = "pending"
                         self._pending_since = time.monotonic()
 
-            # Fallback commit — smart-turn kept saying "not done" but no
-            # new speech arrived. Force the turn over.
-            if (
-                self._state == "pending"
-                and self._pending_since is not None
-                and (time.monotonic() - self._pending_since) * 1000 >= self._fallback_ms
-            ):
-                speech_end_t = self._commit_endpoint("fallback")
-                self._state = "idle"
-                self._pending_since = None
-                self._turn_audio = []
-                yield "speech_ended", speech_end_t
+            if self._state == "pending" and self._pending_ms() >= self._fallback_ms:
+                yield "speech_ended", self._end_turn("fallback")
 
-            if self._state in ("speaking", "pending"):
+            if self._state == "idle":
+                self._preroll.append(chunk)
+            else:
                 self._turn_audio.append(chunk)
                 yield "frame", chunk
-            else:
-                self._preroll.append(chunk)
-
-    def _commit_endpoint(self, reason: str) -> float:
-        committed_at = time.monotonic()
-        pending_wait_ms = (
-            0.0 if self._pending_since is None else (committed_at - self._pending_since) * 1000
-        )
-        estimated_speech_end_t = self._candidate_speech_end_t
-        if estimated_speech_end_t is None:
-            estimated_speech_end_t = committed_at - self._silence_wait_ms / 1000
-        self._candidate_speech_end_t = None
-
-        if self._journal is not None:
-            self._journal.append(
-                kind=JournalRecordKind.EVENT,
-                name="turn.endpoint_commit",
-                session_id=self._session_id,
-                data={
-                    "stage": "turn",
-                    "mode": "smart" if self._smart is not None else "vad",
-                    "reason": reason,
-                    "silence_wait_ms": self._silence_wait_ms,
-                    "classification_inference_ms": self._last_inference_ms,
-                    "pending_wait_ms": pending_wait_ms,
-                    "estimated_speech_end_ms": estimated_speech_end_t * 1000,
-                    "committed_at_ms": committed_at * 1000,
-                    "endpoint_wait_ms": (committed_at - estimated_speech_end_t) * 1000,
-                },
-            )
-        self._pending_since = None
-        self._last_inference_ms = None
-        return estimated_speech_end_t
 
     async def _classify(self) -> bool:
-        """Return True if smart-turn confirms the turn is over."""
-        self._last_inference_ms = None
-        if self._smart is None or not self._turn_audio:
-            return True
-        t0 = time.monotonic()
+        """Ask the model about the whole turn so far. True means the turn is over."""
+        if self._smart is None:
+            return True  # no second opinion: the silence was the decision
+        asked_t = time.monotonic()
         result = await self._smart.detect(self._turn_audio)
-        inference_ms = (time.monotonic() - t0) * 1000
-        self._last_inference_ms = inference_ms
+        self._inference_ms = (time.monotonic() - asked_t) * 1000
         confirmed = result.probability > self._threshold
+        verdict = "done" if confirmed else "not done, keep listening"
+        print(f"  smart-turn: {result.probability:.2f} → {verdict} ({self._inference_ms:.0f} ms)")
         if self._journal is not None:
             self._journal.append(
                 kind=JournalRecordKind.EVENT,
                 name="smart_turn.classify",
-                session_id=self._session_id,
+                session_id=SESSION_ID,
                 data={
                     "stage": "turn",
                     "probability": result.probability,
                     "prediction": result.prediction,
                     "confirmed": confirmed,
-                    "inference_ms": inference_ms,
+                    "inference_ms": self._inference_ms,
                 },
             )
         return confirmed
 
+    def _pending_ms(self) -> float:
+        return (time.monotonic() - self._pending_since) * 1000
 
-# ── Streaming agent + TTS (same shape as chapter 6) ───────────────
+    def _end_turn(self, reason: str) -> float:
+        """Record how the wait added up, reset, and return when the user stopped."""
+        now = time.monotonic()
+        if self._journal is not None:
+            self._journal.append(
+                kind=JournalRecordKind.EVENT,
+                name="turn.endpoint_commit",
+                session_id=SESSION_ID,
+                data={
+                    "stage": "turn",
+                    "mode": "vad" if self._smart is None else "smart",
+                    "reason": "vad_timeout" if self._smart is None else reason,
+                    "silence_wait_ms": self._silence_wait_ms,
+                    "classification_inference_ms": self._inference_ms,
+                    "pending_wait_ms": self._pending_ms() if self._state == "pending" else 0.0,
+                    "estimated_speech_end_ms": self._speech_end_t * 1000,
+                    "committed_at_ms": now * 1000,
+                    "endpoint_wait_ms": (now - self._speech_end_t) * 1000,
+                },
+            )
+        self._state = "idle"
+        self._turn_audio = []
+        return self._speech_end_t
 
 
-async def run_agent_streaming(client, user_text, sentence_queue):
+async def stream_sentences_to_tts(
+    client: AsyncOpenAI,
+    user_text: str,
+    sentence_queue: asyncio.Queue[str | None],
+    journal: InMemoryRingBuffer,
+) -> None:
+    """Read the reply as the model writes it; queue each sentence once complete."""
     stream = await client.chat.completions.create(
         model=MODEL,
         reasoning_effort="none",
@@ -244,33 +198,67 @@ async def run_agent_streaming(client, user_text, sentence_queue):
         ],
         stream=True,
     )
+
     buffer = ""
+    first_token_t: float | None = None
     async for chunk in stream:
         delta = chunk.choices[0].delta.content or ""
         if not delta:
             continue
+        if first_token_t is None:
+            first_token_t = time.monotonic()
+            journal.append(
+                kind=JournalRecordKind.EVENT,
+                name="agent.first_token",
+                session_id=SESSION_ID,
+                data={"stage": "agent", "t_ms": first_token_t * 1000},
+            )
         buffer += delta
+
+        # ``ready`` holds any complete sentences at the front of the buffer.
+        # The unfinished rest stays in ``buffer`` until more text arrives.
         ready, buffer = split_at_sentence_boundaries(buffer)
         if ready.strip():
             spoken = strip_markdown(ready).strip()
             if spoken:
                 await sentence_queue.put(spoken)
+                journal.append(
+                    kind=JournalRecordKind.EVENT,
+                    name="agent.sentence",
+                    session_id=SESSION_ID,
+                    data={"stage": "agent", "text": spoken, "t_ms": time.monotonic() * 1000},
+                )
+
+    # The model may stop without a final full stop. Say what is left.
     if buffer.strip():
         spoken = strip_markdown(buffer).strip()
         if spoken:
             await sentence_queue.put(spoken)
-    await sentence_queue.put(None)
+    journal.append(
+        kind=JournalRecordKind.EVENT,
+        name="agent.done",
+        session_id=SESSION_ID,
+        data={"stage": "agent", "t_ms": time.monotonic() * 1000},
+    )
+    await sentence_queue.put(None)  # tells the drain there is nothing more to say
 
 
 async def drain_sentences_to_speaker(
-    tts, transport, sentence_queue, journal, session_id
+    tts, transport, sentence_queue: asyncio.Queue[str | None], journal: InMemoryRingBuffer
 ) -> tuple[float | None, int, int]:
+    """Synthesise one sentence at a time and pass its audio to the speaker.
+
+    ``transport.send_audio`` puts a chunk in the playback queue and returns
+    at once. So this loop finishes *making* sentence 1 long before sentence 1
+    has finished *playing*, and starts on sentence 2 in the meantime.
+    """
     first_audio_t: float | None = None
     accepted_chunks = rejected_chunks = 0
     while True:
         sentence = await sentence_queue.get()
         if sentence is None:
             break
+
         synth_start = time.monotonic()
         sentence_accepted = sentence_rejected = 0
         async for event in tts.synthesize(TTSInput(text=sentence)):
@@ -284,7 +272,7 @@ async def drain_sentences_to_speaker(
                         journal.append(
                             kind=JournalRecordKind.EVENT,
                             name="tts.first_audio",
-                            session_id=session_id,
+                            session_id=SESSION_ID,
                             data={"stage": "tts", "t_ms": first_audio_t * 1000},
                         )
                 else:
@@ -293,9 +281,11 @@ async def drain_sentences_to_speaker(
         journal.append(
             kind=JournalRecordKind.EVENT,
             name="stage.tts.execute",
-            session_id=session_id,
+            session_id=SESSION_ID,
             data={
                 "stage": "tts",
+                "start_ms": synth_start * 1000,
+                "end_ms": time.monotonic() * 1000,
                 "elapsed_ms": (time.monotonic() - synth_start) * 1000,
                 "accepted_chunks": sentence_accepted,
                 "rejected_chunks": sentence_rejected,
@@ -305,7 +295,10 @@ async def drain_sentences_to_speaker(
     return first_audio_t, accepted_chunks, rejected_chunks
 
 
-async def run_turn(transport, stt, client, tts, journal, session_id, estimated_speech_end_t=None):
+async def run_turn(
+    transport, stt, client, tts, journal, estimated_speech_end_t: float | None = None
+) -> None:
+    """Finish the transcript, then write and speak the reply at the same time."""
     # A turn can yield several FINAL segments; join them (as chapter 4
     # does) and stamp the gap start at the last one.
     finals: list[str] = []
@@ -316,34 +309,44 @@ async def run_turn(transport, stt, client, tts, journal, session_id, estimated_s
                 finals.append(" ".join(event.text.split()))
             stt_final_t = time.monotonic()
     final_text = " ".join(finals)
+
     if not final_text.strip() or stt_final_t is None:
         return
 
-    print(f"  user: {final_text!r}")
-    q: asyncio.Queue = asyncio.Queue()
-    _, delivery = await asyncio.gather(
-        run_agent_streaming(client, final_text, q),
-        drain_sentences_to_speaker(tts, transport, q, journal, session_id),
+    journal.append(
+        kind=JournalRecordKind.EVENT,
+        name="stt.final",
+        session_id=SESSION_ID,
+        data={"stage": "stt", "text": final_text, "t_ms": stt_final_t * 1000},
     )
-    first_audio_t, accepted_chunks, rejected_chunks = delivery
+    print(f"  user: {final_text!r}")
+    sentence_queue: asyncio.Queue[str | None] = asyncio.Queue()
+    # Two tasks, one queue between them. If the model fails half-way, the
+    # TaskGroup also stops the drain, which would otherwise wait forever.
+    async with asyncio.TaskGroup() as tasks:
+        tasks.create_task(stream_sentences_to_tts(client, final_text, sentence_queue, journal))
+        drain = tasks.create_task(
+            drain_sentences_to_speaker(tts, transport, sentence_queue, journal)
+        )
+    first_audio_t, accepted_chunks, rejected_chunks = drain.result()
     reply_enqueue_gap = (time.monotonic() - stt_final_t) * 1000
     total_gap = None if first_audio_t is None else (first_audio_t - stt_final_t) * 1000
-    speech_end_to_first_audio = (
+    speech_end_to_stt_final = (
+        None if estimated_speech_end_t is None else (stt_final_t - estimated_speech_end_t) * 1000
+    )
+    v2v_gap = (
         None
         if first_audio_t is None or estimated_speech_end_t is None
         else (first_audio_t - estimated_speech_end_t) * 1000
     )
-    speech_end_to_stt_final = (
-        None if estimated_speech_end_t is None else (stt_final_t - estimated_speech_end_t) * 1000
-    )
     journal.append(
         kind=JournalRecordKind.EVENT,
         name="turn.gap",
-        session_id=session_id,
+        session_id=SESSION_ID,
         data={
             "stage": "turn",
             "total_gap_ms": total_gap,
-            "estimated_speech_end_to_first_audio_ms": speech_end_to_first_audio,
+            "estimated_speech_end_to_first_audio_ms": v2v_gap,
             "estimated_speech_end_to_stt_final_ms": speech_end_to_stt_final,
             "reply_enqueue_gap_ms": reply_enqueue_gap,
             "tts_accepted_chunks": accepted_chunks,
@@ -362,15 +365,11 @@ async def run_turn(transport, stt, client, tts, journal, session_id, estimated_s
             print("  (turn gap unavailable — TTS produced no audio)")
     else:
         print(f"  (turn gap: {total_gap:.0f} ms — STT final → first audio accepted)")
-        if speech_end_to_first_audio is not None:
-            print(
-                f"  (estimated user speech end → first audio: {speech_end_to_first_audio:.0f} ms)"
-            )
+        if v2v_gap is not None:
+            print(f"  (voice-to-voice gap: {v2v_gap:.0f} ms — your last sound → first audio)")
 
 
-async def collect_turns(
-    transport, detector, stt_factory, client, tts, journal, session_id
-) -> None:
+async def collect_turns(transport, detector, stt_factory, client, tts, journal) -> None:
     """Stream turns and close every per-turn STT, including on cancellation."""
     stt = None
     try:
@@ -383,19 +382,19 @@ async def collect_turns(
                 await stt.send_audio(chunk)
             elif tag == "speech_ended" and stt is not None:
                 active_stt = stt
-                stt = None
                 try:
                     await active_stt.end_stream()
+                    # Nobody reads the microphone until this returns.
                     await run_turn(
                         transport,
                         active_stt,
                         client,
                         tts,
                         journal,
-                        session_id,
                         estimated_speech_end_t=chunk,
                     )
                 finally:
+                    stt = None
                     await close_if_supported(active_stt)
     finally:
         if stt is not None:
@@ -405,27 +404,35 @@ async def collect_turns(
                 await close_if_supported(stt)
 
 
+def write_bundle(journal: InMemoryRingBuffer, session_id: str) -> None:
+    """Save the journal. Called from ``finally``: a failed run is the one to read."""
+    RUNS_DIR.mkdir(exist_ok=True)
+    path = RUNS_DIR / f"{session_id}.bundle"
+    export_debug_bundle(types.SimpleNamespace(journal=journal), path, overwrite=True)
+    print(f"\nWrote bundle → {path}")
+
+
+async def load_smart_turn():
+    """Load the model and run it once, so the first real turn is not the slow one."""
+    smart_turn = create_smart_turn(SmartTurnConfig(enabled=True, threshold=SMART_THRESHOLD))
+    await smart_turn.warmup()
+    return smart_turn
+
+
 async def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument(
         "--backend",
         choices=("vad", "smart"),
         default="smart",
-        help="vad: long silence timeout. smart: short timeout + smart-turn confirmation.",
+        help="vad: a long silence ends the turn. smart: a short one, if the model agrees.",
     )
     args = ap.parse_args()
 
     if not (os.getenv("OPENAI_API_KEY") and os.getenv("DEEPGRAM_API_KEY")):
         raise SystemExit("Set OPENAI_API_KEY and DEEPGRAM_API_KEY.")
 
-    session_id = f"ch08-{args.backend}-{int(time.time())}"
     silence_ms = SMART_EARLY_SILENCE_MS if args.backend == "smart" else VAD_BASELINE_SILENCE_MS
-    print(
-        f"Backend: {args.backend}  "
-        f"VAD min_silence_duration={silence_ms} ms  "
-        f"smart-turn={'on' if args.backend == 'smart' else 'off'}"
-    )
-
     journal = InMemoryRingBuffer(capacity=10_000)
     transport = LocalTransport(LocalTransportConfig(audio_format=PCM16_MONO_24K))
 
@@ -438,45 +445,39 @@ async def main() -> None:
             )
         )
 
-    async with AsyncExitStack() as resources:
-        resources.push_async_callback(transport.disconnect)
-        await transport.connect()
+    print("Wear headphones. Nothing here cancels echo yet, so on speakers the bot hears itself.")
+    print(f"Backend: {args.backend}. The VAD reports a pause after {silence_ms} ms of quiet.")
 
-        vad = create_vad(VADConfig(min_silence_duration_ms=silence_ms))
-        resources.push_async_callback(close_if_supported, vad)
-        smart_turn = None
-        if args.backend == "smart":
-            smart_turn = create_smart_turn(
-                SmartTurnConfig(enabled=True, threshold=SMART_THRESHOLD)
+    # Load the model while the microphone is still closed.
+    smart_turn = await load_smart_turn() if args.backend == "smart" else None
+    try:
+        async with AsyncExitStack() as resources:
+            resources.push_async_callback(transport.disconnect)
+            await transport.connect()
+
+            vad = create_vad(VADConfig(min_silence_duration_ms=silence_ms))
+            resources.push_async_callback(close_if_supported, vad)
+            detector = MiniTurnDetector(
+                vad, silence_wait_ms=silence_ms, smart_turn=smart_turn, journal=journal
             )
-        detector = MiniTurnDetector(
-            vad,
-            smart_turn=smart_turn,
-            threshold=SMART_THRESHOLD,
-            silence_wait_ms=silence_ms,
-            journal=journal,
-            session_id=session_id,
-        )
 
-        client = AsyncOpenAI()
-        resources.push_async_callback(close_if_supported, client)
-        tts = create_tts_provider(
-            TTSProviderConfig(provider="openai", api_key=os.environ["OPENAI_API_KEY"])
-        )
-        resources.push_async_callback(close_if_supported, tts)
+            client = AsyncOpenAI()
+            resources.push_async_callback(close_if_supported, client)
 
-        print("Talk. Ctrl-C to stop.\n")
+            # One TTS provider for the whole call. Opening a new connection for
+            # every reply would add its set-up time to every silence.
+            tts = create_tts_provider(
+                TTSProviderConfig(provider="openai", api_key=os.environ["OPENAI_API_KEY"])
+            )
+            resources.push_async_callback(close_if_supported, tts)
 
-        try:
-            await collect_turns(transport, detector, stt_factory, client, tts, journal, session_id)
-        except (KeyboardInterrupt, asyncio.CancelledError):
-            pass
-
-    RUNS_DIR.mkdir(exist_ok=True)
-    bundle_path = RUNS_DIR / f"{session_id}.bundle"
-    session_stub = types.SimpleNamespace(journal=journal)
-    export_debug_bundle(session_stub, bundle_path, overwrite=True)
-    print(f"\nWrote bundle → {bundle_path.relative_to(Path.cwd())}")
+            print("Talk, and try stopping mid-sentence to think. Ctrl-C to stop.\n")
+            try:
+                await collect_turns(transport, detector, stt_factory, client, tts, journal)
+            except (KeyboardInterrupt, asyncio.CancelledError):
+                pass
+    finally:
+        write_bundle(journal, f"{SESSION_ID}-{args.backend}")
 
 
 if __name__ == "__main__":

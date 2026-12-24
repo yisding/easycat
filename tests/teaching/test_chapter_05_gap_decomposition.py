@@ -42,15 +42,31 @@ def test_gap_decomposition_probe_accounts_for_first_audio_latency() -> None:
     )
     payload = json.loads(completed.stdout)
 
-    assert payload == {
-        "agent_ms": 1200.0,
-        "components_match_total": True,
-        "first_audio_precedes_enqueue_end": True,
-        "stt_to_agent_ms": 0.0,
-        "total_gap_ms": 1650.0,
-        "tts_enqueue_ms": 800.0,
-        "tts_to_first_audio_ms": 450.0,
-    }
+    assert payload == [
+        {
+            "reply_tokens": tokens,
+            "end_silence_and_stt_ms": 650,
+            "llm_ms": llm_ms,
+            "tts_first_sound_ms": 250,
+            "voice_to_voice_ms": 650 + llm_ms + 250,
+        }
+        for tokens, llm_ms in ((5, 500), (25, 900), (150, 3400))
+    ]
+
+
+def test_chapter_shows_the_waterfall_the_code_draws() -> None:
+    result = script_runner.run(
+        [sys.executable, str(PROBE), "--draw"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    drawing = [line for line in result.stdout.splitlines() if "ms" in line]
+
+    assert len(drawing) == 5  # three bars, then the two totals
+    readme = (PROBE.parent / "README.md").read_text(encoding="utf-8")
+    assert "\n".join(drawing) in readme
 
 
 def test_gap_probe_import_does_not_require_or_leak_openai() -> None:
@@ -66,10 +82,10 @@ def test_gap_probe_import_does_not_require_or_leak_openai() -> None:
 async def test_gap_probe_restores_chapter_globals_on_success_and_failure(monkeypatch) -> None:
     probe = load_probe()
     chapter = probe.chapter
-    originals = (chapter.time.monotonic, chapter.blocking_agent, chapter.speak)
+    originals = (chapter.time, chapter.blocking_agent, chapter.speak)
 
     await probe.probe()
-    assert (chapter.time.monotonic, chapter.blocking_agent, chapter.speak) == originals
+    assert (chapter.time, chapter.blocking_agent, chapter.speak) == originals
 
     async def fail_run_turn(*_args, **_kwargs) -> None:
         raise RuntimeError("scripted failure")
@@ -77,7 +93,7 @@ async def test_gap_probe_restores_chapter_globals_on_success_and_failure(monkeyp
     monkeypatch.setattr(chapter, "run_turn", fail_run_turn)
     with pytest.raises(RuntimeError, match="scripted failure"):
         await probe.probe()
-    assert (chapter.time.monotonic, chapter.blocking_agent, chapter.speak) == originals
+    assert (chapter.time, chapter.blocking_agent, chapter.speak) == originals
 
 
 async def test_run_turn_joins_every_final_segment(monkeypatch) -> None:
@@ -95,11 +111,11 @@ async def test_run_turn_joins_every_final_segment(monkeypatch) -> None:
         prompts.append(text)
         return "Paris."
 
-    async def scripted_speak(_transport: object, _text: str) -> tuple[int, int]:
+    async def scripted_speak(_transport: object, _text: str, *, tts=None) -> tuple[int, int]:
         return 1, 0
 
     monkeypatch.setattr(chapter, "blocking_agent", scripted_agent)
     monkeypatch.setattr(chapter, "speak", scripted_speak)
-    await chapter.run_turn(object(), TwoSegmentSTT(), None, probe.ProbeJournal())
+    await chapter.run_turn(object(), TwoSegmentSTT(), None, None, probe.ProbeJournal())
 
     assert prompts == ["What is the capital of France?"]

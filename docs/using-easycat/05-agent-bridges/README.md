@@ -1,223 +1,262 @@
 # Chapter 5: Bring Your Agent
 
-EasyCat owns the voice session; your agent framework still owns reasoning,
-tools, and framework-native state. An agent bridge is the translator between
-those two systems.
+> Connect the agent you already have, find out whether it is fast enough to talk, and
+> decide what it should remember after an interruption.
 
-Most applications do not construct a bridge. They pass an agent or workflow
-object to `EasyConfig`, and EasyCat detects the matching adapter while it
-builds the session. This chapter shows how that choice works, when explicit
-construction is useful, and how to bring a small custom workflow with no agent
-SDK at all.
+An agent that works well in a chat window can be painful on the phone, although nothing
+in it is wrong. A voice asks three things of an agent that a chat window does not:
+
+1. **Start quickly.** The caller hears nothing until the first words exist. How long the
+   whole answer takes hardly matters.
+2. **Stop when told.** Callers interrupt. Work for an answer nobody wants has to end.
+3. **Remember what was heard, not what was written.** After an interruption those two
+   differ.
+
+This chapter goes through the three in that order, with the matching EasyCat class for
+each agent framework in between.
 
 ## Prerequisites
 
-- Complete [chapter 4](../04-tools-actions/), or understand the difference
-  between agent tools and EasyCat session actions.
-- Run `uv sync --extra quickstart --group dev` from the repository root.
-- `OPENAI_API_KEY` for live `run` mode. The custom workflow itself is local;
-  the key is only for the default OpenAI STT and TTS providers. Offline
-  `matrix` mode uses no credentials or provider calls.
-- A microphone and speakers for live mode.
-- Run `uv run easycat doctor` after exporting the key. If it lives in `.env`,
-  run `uv run easycat doctor --env-file .env`. Use
-  `uv run easycat doctor --json` or
-  `uv run easycat doctor --env-file .env --json` for parseable checks.
-- If the key lives in `.env`, add `--env-file .env` after `uv run` for live
-  mode.
+- Python 3.11+, a microphone, and headphones.
+- `uv sync --extra quickstart --group dev` from the repository root. Each framework
+  below has its own extra. Install only the one you use.
+- `OPENAI_API_KEY` for `run`, where it pays for speech only; the workflow uses no model.
+  Check it with `uv run easycat doctor`, or `uv run easycat doctor --env-file .env` if
+  it lives in `.env`; in that case also add `--env-file .env` after `uv run` in the
+  commands below.
+- In a script, `uv run easycat doctor --json` or
+  `uv run easycat doctor --env-file .env --json` prints the same checks as JSON.
+- Live runs send audio and transcripts to OpenAI and may cost money.
 
-Framework-specific experiments later in this chapter list their own extras.
-Do not install every framework just to use the matrix or custom workflow.
+The `latency` and `matrix` commands need no key and no microphone.
 
-## Inspect the adapter matrix offline
+## Start quickly: stream
+
+Language models write one word after another. Your code can pass the words on as they
+come, or collect them and return the finished answer. In a text program both look alike.
+Here is what a caller gets:
+
+```bash
+uv run python docs/using-easycat/05-agent-bridges/main.py latency
+```
+
+```text
+Milliseconds after EasyCat calls the agent. Same answer, same speed of writing.
+
+on_user_turn         first audio   answer complete
+returns a string            2130              2130
+yields words                 610              2120
+```
+
+Both agents use the same stand-in for a model. It thinks for 400 ms and then writes one
+word every 50 ms. The answer is complete at the same moment in both rows. The caller of
+the second one has been listening for a second and a half by then.
+
+The difference in code is small:
+
+```python
+async def on_user_turn(self, text):  # returns a string
+    return "".join([word async for word in model(text)])
+
+
+async def on_user_turn(self, text):  # yields words
+    async for word in model(text):
+        yield word
+```
+
+EasyCat collects the words it is given and sends TTS the first piece it can: up to a
+comma or a full stop, or about 48 characters if neither comes. After that it sends whole
+sentences. A short opening like "Yes, we are open today." therefore helps twice. It is a
+natural thing to say, and it can be spoken almost at once.
+
+The bridges for agent frameworks stream by themselves. This matters for code you write.
+[Streaming](../../teaching/06-streaming-agent/) in the scratch ladder builds the
+mechanism.
+
+## Pass your agent
+
+A *bridge* translates between an agent framework and EasyCat: words and tool calls in
+one direction, cancellation and corrections in the other. You rarely create one. Pass
+your agent and EasyCat picks:
+
+```python
+EasyConfig.mic(agent=my_agent)
+```
+
+| You pass | EasyCat uses | Extra to install |
+|---|---|---|
+| OpenAI Agents SDK `Agent` | `OpenAIAgentsBridge` | `quickstart` or `openai-agents` |
+| PydanticAI `Agent` | `PydanticAIBridge` | `pydantic-ai`, or `pydantic-ai-v2` |
+| LangChain `Runnable` | `LangChainBridge` | `langchain`, or `langchain-v0` for 0.3 |
+| Compiled LangGraph graph | `LangGraphBridge` | `langgraph` |
+| LlamaIndex Workflow (LlamaAgents) | `LlamaAgentsBridge` | `llama-agents` |
+| Address of a Remote Responses API | `RemoteResponsesAPIBridge`, needs `agent_model` | none |
+| Your object with `on_user_turn(text)` | `GenericWorkflowBridge` | none |
+| Your object with `async run(text)` | `AgentRunner` | none |
+
+LangChain and LangGraph also need the package for your model. Where the table offers two
+versions of an extra, choose the one your application already uses; they cannot be
+installed together.
+
+Auto-detection is the default path. You can see its answer for this chapter's own
+objects:
 
 ```bash
 uv run python docs/using-easycat/05-agent-bridges/main.py matrix
 ```
-
-The command prints every built-in route, then exercises two routes that need
-no optional agent SDK:
 
 ```text
 Detected SupportWorkflow -> GenericWorkflowBridge (deep_mode=False)
 Detected PlainAgent -> unchanged; Session adds AgentRunner
 ```
 
-That difference is intentional. `auto_adapt_agent()` turns known frameworks
-and `on_user_turn` workflows into full bridge objects. It leaves a minimal
-`async run(text)` agent unchanged so the session factory can wrap it in an
-`AgentRunner` with the caller's timeout settings.
+Some objects need a little help, and EasyCat stops with an error at startup and not in
+the middle of a call:
 
-## Run a custom workflow by voice
+- A LangGraph graph must be compiled with a checkpointer, because that is where the
+  conversation is kept.
+- A raw Pydantic graph has to be wrapped in `PydanticAIBridge(graph=..., ...)` by you.
+  EasyCat cannot guess how to create its state.
+- Realtime speech-to-speech agents are refused. EasyCat works with text between STT and
+  TTS.
+
+An `async run(text)` object is the smallest agent there is. It gets the caller's words,
+returns a string, and can therefore never stream. Use it for experiments, and
+`on_user_turn` for anything a caller will hear.
+
+## Hear one: a workflow without a model
 
 ```bash
 uv run python docs/using-easycat/05-agent-bridges/main.py run
 ```
 
-If the key is in `.env`:
+With the key in a project `.env`:
 
 ```bash
 uv run --env-file .env python docs/using-easycat/05-agent-bridges/main.py run
 ```
 
-Ask when support is open, then ask which turn this is. `SupportWorkflow`
-increments its own state and returns deterministic replies. It makes no model
-API call: EasyCat only uses the key for speech recognition and synthesis.
+Ask when support is open, and then "Which turn is this?" `SupportWorkflow` in `main.py`
+is 15 lines of ordinary Python that match a few words and count turns. EasyCat treats it
+like any other agent: the same STT, voice, turn-taking, and events. It returns whole
+strings, which is fine here, because a fixed sentence takes no time to write.
 
-The app passes the raw workflow, not a bridge:
+## Stop when told
 
-```python
-config = EasyConfig.mic(agent=SupportWorkflow())
+When the caller interrupts, EasyCat cancels the task your agent runs in. Any code that
+is waiting at an `await` stops there. For most agents you have nothing to do.
+
+There is one way to break this. A call that blocks, such as `time.sleep(2)` or
+`requests.get(...)`, does more harm in a voice agent than in a chat agent. Audio in,
+audio out, and your agent share one event loop, so while your code blocks, the
+microphone is not read and the bot's voice runs dry. Use async clients, or move the work
+to a thread with `asyncio.to_thread(...)`.
+
+## Remember what was heard
+
+Suppose the caller asks for the weather this week. The agent writes six sentences, and
+the caller interrupts during the second:
+
+```text
+Written  Monday will be sunny and warm. Tuesday brings some rain in the morning. Wednesday...
+Heard    Monday will be sunny and warm. Tuesday...
 ```
 
-During session construction, EasyCat recognizes `on_user_turn(text)` and
-creates a `GenericWorkflowBridge`. STT, TTS, transport, session events, and
-turn-taking remain unchanged when the agent layer changes.
+If the agent remembers what it wrote, it may later say "as I mentioned, Saturday is
+better". The caller never heard about Saturday. So after an interruption EasyCat
+estimates what was played and shortens the agent's memory to match. The bridges for the
+frameworks above know where that memory is kept.
+`uv run python docs/teaching/one_turn.py` shows an example, and
+[Bring your own agent](../../teaching/14-bring-your-own-agent/) explains the parts.
 
-## One contract, different framework semantics
-
-Every bridge translates one framework turn into EasyCat's streaming agent
-events. That can include text deltas, tool starts/results, a structured final
-output, journal cursors, and framework-state snapshots. It also translates
-EasyCat cancellation and interruption back into the framework's native state
-model.
-
-The concrete bridges do not pretend every framework has identical features.
-Choose the adapter whose state and interruption semantics match the agent you
-already own:
-
-| Input you pass | EasyCat route | Use it for | Repo install |
-|---|---|---|---|
-| OpenAI Agents SDK `Agent` | `OpenAIAgentsBridge` | Tools, handoffs, SDK context, previous-response chaining | `--extra quickstart` or `--extra openai-agents` |
-| PydanticAI `Agent` | `PydanticAIBridge` | Typed dependencies, tools, and structured results | `--extra pydantic-ai` or `--extra pydantic-ai-v2` |
-| LangChain `Runnable` | `LangChainBridge` | LCEL chains, runnable events, and message history | `--extra langchain` for 1.x or `--extra langchain-v0` for 0.3.x |
-| Compiled LangGraph graph | `LangGraphBridge` | Nodes, checkpoints, resumable state, and native state edits | `--extra langgraph`; install the model package separately |
-| LlamaIndex Workflow | `LlamaAgentsBridge` | Local/remote workflows and human-in-the-loop resumption | `--extra llama-agents` |
-| Remote Responses API base URL | `RemoteResponsesAPIBridge` | An agent running behind an HTTP/SSE service boundary | Core; provide `agent_model` and remote auth as needed |
-| Object with `on_user_turn(...)` | `GenericWorkflowBridge` | Your own orchestration without a framework adapter | No framework extra |
-| Object with `async run(text)` | `AgentRunner` | The smallest single-response agent contract | No framework extra |
-
-`quickstart` already includes OpenAI Agents SDK. Do not redundantly add its
-bundled extra. PydanticAI v1 and v2 are separate, conflicting install choices;
-select the one your application uses. LangChain 0.3 and 1.x are likewise
-separate, conflicting install choices, and both run the same bridge contract.
-
-## Auto-detection is the default path
-
-For standard framework objects, prefer:
+For your own workflow, EasyCat cannot know where you keep history. Barge-in still works
+and the voice still stops, but the memory stays as it was until you write
+`apply_interruption`, which EasyCat calls with the text the caller heard:
 
 ```python
-EasyConfig.mic(agent=my_agent)
+async def on_user_turn(self, text):
+    self.history.append({"role": "user", "content": text})
+    answer = {"role": "assistant", "content": ""}
+    self.history.append(answer)  # before the first word: an interruption can come any time
+    async for word in model(self.history[:-1]):
+        answer["content"] += word
+        yield word
+
+
+def apply_interruption(self, delivered_text, mode):
+    self.history[-1]["content"] = delivered_text
 ```
-
-EasyCat's ordered detection matters in a few cases:
-
-- A compiled LangGraph graph is also a LangChain `Runnable`, so LangGraph is
-  detected first. Auto-adapted graphs must be compiled with a checkpointer.
-- A raw Pydantic graph needs explicit `PydanticAIBridge(graph=..., ...)`
-  construction because EasyCat cannot infer its state and node factories.
-- Voice-to-voice realtime SDK objects are rejected. EasyCat is a chained
-  STT → agent → TTS runtime, not a wrapper for realtime speech-to-speech APIs.
-- A valid HTTP(S) URL selects `RemoteResponsesAPIBridge` and needs an explicit
-  model (`agent_model` in session configuration).
-
-These failures are early configuration errors. They prevent a similar-looking
-object from silently taking the wrong state or audio path.
-
-## Construct a bridge when you need bridge options
-
-Chapter 4 explicitly built `OpenAIAgentsBridge` to pass the shared
-`SessionActions` queue as SDK context. The same rule applies elsewhere:
-
-- Build `PydanticAIBridge` to supply typed dependencies or a Pydantic graph's
-  state factories.
-- Build `LangChainBridge` to customize input/history behavior.
-- Build `LangGraphBridge` to control thread/checkpoint configuration.
-- Build `LlamaAgentsBridge` for a remote workflow server, custom start events,
-  or human-response events.
-- Build `RemoteResponsesAPIBridge` to set HTTP metadata and timeouts directly.
-
-An explicit bridge is already stateful. In browser, WebSocket, or telephony
-servers, construct a fresh one inside `config_factory` for each connection.
-Known declarative SDK specs can be reused because EasyCat builds a fresh
-bridge around them per session. A custom `SupportWorkflow` instance is mutable
-application state, so it also belongs inside that per-connection factory.
-
-### Llama workflow state after barge-in
-
-With `preserve_context=True` (the default), a local `LlamaAgentsBridge`
-reuses the workflow handler's `Context` after normal completion. It also keeps
-that Context when an interrupted handler confirms `is_done()`, because the
-completed Context is safe to pass to the next `workflow.run(ctx=...)`.
-
-If cancellation returns while the handler is still non-terminal, the active
-Context cannot be reused safely: doing so can raise `ContextStateError` or
-replay buffered deltas from the cancelled answer. The bridge therefore drops
-that workflow-internal Context and records a
-`LlamaWorkflowContextDropped` framework error. Conversation history still
-arrives through the configured `context_key`, and the next start event carries
-`easycat_interruption_note` so the workflow knows that the prior response was
-cut off. Treat retrieval caches, summaries, and other critical `ctx.store`
-data as recoverable if a workflow step might ignore cancellation.
 
 ## Custom workflows have shallow and deep modes
 
-This chapter's `SupportWorkflow` is shallow:
+`on_user_turn(self, text)` is *shallow*. EasyCat sees words come out and nothing of what
+happens inside. Most workflows need no more.
+
+If you add a parameter named `recorder`, the workflow becomes *deep*:
 
 ```python
-async def on_user_turn(self, text: str) -> str: ...
+async def on_user_turn(self, text, *, recorder, cancel_token=None): ...
 ```
 
-Shallow mode can return a string or stream string deltas. It is a good fit for
-fast orchestration whose internal steps do not need to appear in the EasyCat
-journal. EasyCat cannot safely rewrite opaque workflow state during mid-turn
-barge-in, so shallow mode rejects interruption unless the workflow implements
-its own `apply_interruption(...)` hook.
+With `recorder` you can write your own steps and tool calls into the journal, so
+[chapter 7](../07-observability/)'s tools show them. `cancel_token` tells code that has
+no `await`, for example a loop in a thread, that the caller has interrupted.
+`recorder.context.mcp_servers` holds the `mcp_servers` addresses from your `EasyConfig`,
+which a custom workflow has to connect to by itself. Deep mode does not repair your
+history; that is still `apply_interruption`.
 
-Add a named `recorder` parameter to select deep mode:
+## Construct a bridge when you need bridge options
 
-```python
-async def on_user_turn(
-    self,
-    text: str,
-    *,
-    recorder,
-    cancel_token=None,
-) -> str: ...
-```
+[Chapter 4](../04-tools-actions/) built an `OpenAIAgentsBridge` itself in order to pass
+`context=actions`. That is the usual reason: the framework needs something that EasyCat
+cannot guess, such as typed dependencies for PydanticAI, a thread configuration for
+LangGraph, or a server address for LlamaAgents. The
+[public API reference](../../public-api.md) lists the options of each bridge.
 
-Deep mode lets orchestration record its tools/nodes and cooperate with
-`cancel_token` during slow work. Use it when chapter 3's barge-in guarantees
-must extend inside your custom workflow.
+One warning for LlamaIndex: a workflow that keeps running after it was cancelled loses
+its `Context` store. The bridge guide explains
+[what a LlamaAgents workflow keeps after an interruption](../../extending/agent-bridge.md#what-a-llamaagents-workflow-keeps-after-an-interruption).
 
-If you are integrating an entire framework rather than one workflow,
-subclass public `BridgeTemplate`. It supplies cursor cleanup, interruption
-journal ordering, safe state serialization, and reset defaults; the bridge
-author supplies event translation, a framework-state snapshot, and native
-interruption mutation. The full conformance guide is
-[Writing a Custom Agent Bridge](../../extending/agent-bridge.md).
+A bridge remembers its conversation, and so does your own workflow object. A browser or
+phone server has many conversations at once, so build a fresh one inside
+`config_factory` for each connection ([chapter 1](../01-runtime-modes/)). A plain
+framework agent, such as `Agent(...)`, is only a description and can be shared.
 
-Continue with [the exercises](./EXERCISES.md) to test detection, upgrade a
-workflow boundary, and choose a per-connection ownership model.
+If you want to connect a whole framework and not one workflow, subclass public
+`BridgeTemplate`. [Writing a custom agent bridge](../../extending/agent-bridge.md) is
+the guide.
+
+One more option for speed: `AgentRunnerConfig(preemptive_generation=True)` starts an
+`async run(text)` agent as soon as a transcript exists, before EasyCat is sure that you
+have finished. If you go on speaking, that work is thrown away and done again. It buys
+time with tokens, so use it only for agents without side effects.
+
+Continue with [the exercises](./EXERCISES.md).
 
 ## What you should be able to answer now
 
-> Do I need to import `OpenAIAgentsBridge` for a normal `agents.Agent`?
+> Your agent takes four seconds to write an answer. Is that too slow for a call?
 
-No. Pass the agent directly unless you need bridge-specific options such as
-SDK context.
+It depends on the first few words. If the agent streams and they are ready after half a
+second, the caller waits half a second for the agent.
 
-> Why is a LangGraph graph not handled as a generic LangChain runnable?
+> An agent calls `requests.get(...)`, which takes two seconds. The bot was still
+> speaking. What does the caller hear?
 
-Its checkpointer, thread, node, and interruption state require the
-LangGraph-specific bridge.
+The voice breaks off when the audio already sent has been played, and an interruption
+during that time goes unnoticed until the call returns.
 
-> When is a custom workflow too shallow?
+> A caller interrupts your own workflow. The bot stops, but later refers to something the
+> caller did not hear. What is missing?
 
-When long-running internal work needs cooperative cancellation, journaled
-steps, or framework-state repair after barge-in.
+`apply_interruption` on the workflow.
+
+> Why must a server create a new `SupportWorkflow()` for every caller?
+
+It counts turns and may keep history. Shared, one caller's conversation would leak into
+another's.
 
 ## What's next
 
-Chapter 6 drops below `VoiceApp.run` to control the public `Session`: lifecycle,
-event subscriptions, text turns, resets, and graceful versus forced teardown.
+[Chapter 6](../06-session-control/) opens the `Session` behind `VoiceApp`: starting,
+stopping, listening to events, and typing a turn instead of speaking it.

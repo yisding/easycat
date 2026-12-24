@@ -1,4 +1,7 @@
-"""Chapter 10 — Exercise EasyCat's Twilio boundaries without live credentials.
+"""Chapter 10: Check a phone app's requests, callbacks and call control offline.
+
+``one_call.py`` shows the audio side of a call. This script covers everything
+around it. The Twilio REST client is a fake that writes down what it is told.
 
 Dependencies:
     uv sync --group dev
@@ -11,7 +14,6 @@ from __future__ import annotations
 
 import asyncio
 from typing import Any
-from unittest.mock import patch
 
 from easycat.events import CallAnswered, CallEnded
 from easycat.session.actions import (
@@ -161,28 +163,21 @@ async def check_call_control() -> None:
     executor = TwilioSessionActionExecutor(TwilioSessionActionConfig(client=client))
     session = FakeSession()
 
-    async def run_fake_inline(function: Any, /, *args: Any, **kwargs: Any) -> Any:
-        return function(*args, **kwargs)
-
-    # Production dispatches the blocking Twilio SDK through asyncio.to_thread.
-    # This fake is synchronous and intentionally runs inline so the checkpoint
-    # also works in sandboxes that forbid worker-thread creation.
-    with patch.object(asyncio, "to_thread", run_fake_inline):
-        dtmf_result = await executor.execute(
-            session,
-            SendDTMFAction(digits="12#", inter_digit_delay_ms=1000),
-        )
-        transfer_result = await executor.execute(
-            session,
-            TransferCallAction(
-                target="+15559876543",
-                plan=TransferPlan(
-                    client_message="Connecting you now.",
-                    post_dial_digits="ww42#",
-                ),
+    dtmf_result = await executor.execute(
+        session,
+        SendDTMFAction(digits="12#", inter_digit_delay_ms=1000),
+    )
+    transfer_result = await executor.execute(
+        session,
+        TransferCallAction(
+            target="+15559876543",
+            plan=TransferPlan(
+                client_message="Connecting you now.",
+                post_dial_digits="ww42#",
             ),
-        )
-        end_result = await executor.execute(session, EndCallAction(reason="demo complete"))
+        ),
+    )
+    end_result = await executor.execute(session, EndCallAction(reason="demo complete"))
 
     updates: list[dict[str, Any]] = client.calls.updater.updates
     assert client.calls.last_sid == CALL_SID

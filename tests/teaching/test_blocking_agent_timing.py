@@ -5,6 +5,8 @@ import sys
 import types
 from pathlib import Path
 
+from easycat.events import TTSEventType
+
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "05-blocking-agent"
 
@@ -41,7 +43,7 @@ async def test_turn_gap_ends_at_first_accepted_audio_not_full_enqueue(monkeypatc
         clock["now"] = 3.0
         return "reply"
 
-    async def fake_speak(transport, _text: str) -> tuple[int, int]:
+    async def fake_speak(transport, _text: str, *, tts=None) -> tuple[int, int]:
         clock["now"] = 3.5
         await transport.send_audio("first chunk")
         clock["now"] = 4.0
@@ -51,7 +53,9 @@ async def test_turn_gap_ends_at_first_accepted_audio_not_full_enqueue(monkeypatc
     monkeypatch.setattr(chapter, "blocking_agent", fake_agent)
     monkeypatch.setattr(chapter, "speak", fake_speak)
 
-    await chapter.run_turn(FakeTransport(), FakeSTT(), None, FakeJournal())
+    await chapter.run_turn(
+        FakeTransport(), FakeSTT(), None, None, FakeJournal(), estimated_speech_end_t=0.25
+    )
 
     gap = next(row["data"] for row in rows if row["name"] == "turn.gap")
     assert gap["tts_ms"] == 500.0
@@ -59,8 +63,13 @@ async def test_turn_gap_ends_at_first_accepted_audio_not_full_enqueue(monkeypatc
     assert gap["tts_accepted_chunks"] == 1
     assert gap["tts_rejected_chunks"] == 0
     assert gap["total_gap_ms"] == 2_500.0
+    assert gap["estimated_speech_end_to_stt_final_ms"] == 750.0
+    assert gap["estimated_speech_end_to_first_audio_ms"] == 3_250.0
     output = capsys.readouterr().out
     assert "STT final → first audio accepted" in output
+    assert "voice-to-voice gap: 3250 ms — your last sound → first audio" in output
+    waterfall = [line for line in output.splitlines() if "█" in line]
+    assert [line.split()[-2] for line in waterfall] == ["750", "2000", "500"]
     assert "bot done speaking" not in output
 
 
@@ -77,6 +86,36 @@ async def test_first_audio_probe_normalizes_legacy_none(monkeypatch) -> None:
 
     assert await probe.send_audio("chunk") is True
     assert probe.first_audio_at == 3.5
+
+
+async def test_long_reply_survives_the_first_audio_probe(monkeypatch) -> None:
+    chapter = _load_chapter(monkeypatch)
+
+    class Speaker:
+        """Holds ten chunks of one second. Two are played whenever the sender waits."""
+
+        queued = 0
+
+        def pending_playout_ms(self) -> float:
+            pending = self.queued
+            if pending >= 5:
+                self.queued -= 2
+            return pending * 1000
+
+        async def send_audio(self, _chunk) -> bool:
+            if self.queued >= 10:
+                return False
+            self.queued += 1
+            return True
+
+    class FastVoice:
+        async def synthesize(self, _payload):
+            for _ in range(30):
+                yield types.SimpleNamespace(type=TTSEventType.AUDIO, audio="one second")
+
+    probe = chapter.FirstAudioProbe(Speaker())
+
+    assert await chapter.speak(probe, "a long story", tts=FastVoice()) == (30, 0)
 
 
 async def test_turn_gap_is_unavailable_when_transport_rejects_audio(monkeypatch, capsys) -> None:
@@ -100,7 +139,7 @@ async def test_turn_gap_is_unavailable_when_transport_rejects_audio(monkeypatch,
         clock["now"] = 3.0
         return "reply"
 
-    async def fake_speak(transport, _text: str) -> tuple[int, int]:
+    async def fake_speak(transport, _text: str, *, tts=None) -> tuple[int, int]:
         clock["now"] = 3.5
         await transport.send_audio("rejected chunk")
         clock["now"] = 4.0
@@ -110,7 +149,7 @@ async def test_turn_gap_is_unavailable_when_transport_rejects_audio(monkeypatch,
     monkeypatch.setattr(chapter, "blocking_agent", fake_agent)
     monkeypatch.setattr(chapter, "speak", fake_speak)
 
-    await chapter.run_turn(FakeTransport(), FakeSTT(), None, FakeJournal())
+    await chapter.run_turn(FakeTransport(), FakeSTT(), None, None, FakeJournal())
 
     gap = next(row["data"] for row in rows if row["name"] == "turn.gap")
     assert gap["tts_ms"] is None
@@ -118,4 +157,5 @@ async def test_turn_gap_is_unavailable_when_transport_rejects_audio(monkeypatch,
     assert gap["tts_accepted_chunks"] == 0
     assert gap["tts_rejected_chunks"] == 1
     assert gap["total_gap_ms"] is None
+    assert gap["estimated_speech_end_to_first_audio_ms"] is None
     assert "turn gap unavailable — transport rejected all 1 TTS chunks" in capsys.readouterr().out

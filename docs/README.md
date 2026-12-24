@@ -35,10 +35,11 @@ them. Multi-word audience filters accept hyphens or underscores, so
   example with `uv run --env-file .env python examples/openai_agents_voice.py`.
   Use the [installation and extras guide](install.md) when choosing a smaller
   install, another transport/provider, or an application dependency source.
-- Learning voice pipelines from scratch: follow the
+- Learning voice pipelines from scratch: read
+  [How a voice agent works](teaching/how-voice-agents-work.md), then follow the
   [teaching ladder](teaching/), starting at
-  [00-hello-audio](teaching/00-hello-audio/), and copy the generated
-  [progress worksheet](teaching/PROGRESS.md) to track evidence-backed completion.
+  [00-hello-audio](teaching/00-hello-audio/). The generated
+  [progress worksheet](teaching/PROGRESS.md) helps you keep track.
 - Learning EasyCat's product surface by building an app: follow the
   [EasyCat feature ladder](using-easycat/), starting at
   [00-first-voice-app](using-easycat/00-first-voice-app/), then continue to

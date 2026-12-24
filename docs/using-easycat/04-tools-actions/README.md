@@ -1,92 +1,94 @@
 # Chapter 4: Add Tools Without Losing Control
 
-The app can already hear, decide when a turn ends, and speak. Now give the
-agent a way to fetch application data, let it request a controlled session
-side effect, observe each tool call, and make the result easier to pronounce.
+> Let the agent look things up and end the call, fix how names and numbers are
+> pronounced, and decide what a caller hears when something is slow or broken.
 
-This chapter keeps four surfaces separate because they have different owners:
+A chat window shows a spinner while an agent queries a database. A phone call has no
+spinner. The caller asks "What's Siobhan's number?", the agent calls a tool, the tool
+takes three seconds, and the line is silent. After two of them the caller says "Hello?"
 
-| Surface | Owner | What it changes |
-|---|---|---|
-| Agent function tool | Your agent framework | Data available to the model |
-| `SessionActions` | EasyCat | Controlled effects at turn finalization |
-| Tool events | EasyCat observers | Logs, UI state, and timing signals |
-| Output processor | EasyCat's TTS boundary | Spoken text only |
-
-The example uses OpenAI Agents SDK tools because the first chapters use its
-agent. Chapter 5 compares the other EasyCat agent bridges.
+Giving a voice agent tools is easy, because your agent framework already does it. The
+work in this chapter is around the tool: the silence while it runs, the caller who
+interrupts it, and the odd things a voice does with the result.
 
 ## Prerequisites
 
-- Complete [chapter 3](../03-conversation-controls/), or be comfortable with
-  `VoiceApp` and `EasyConfig.mic`.
-- Run `uv sync --extra quickstart --group dev` from the repository root.
-- Set `OPENAI_API_KEY` for live `run` mode. Offline `preview` mode does not use
-  credentials, a microphone, or a provider API.
-- A microphone and speakers for live mode.
-- Run `uv run easycat doctor` after exporting the key. If it lives in `.env`,
-  run `uv run easycat doctor --env-file .env`. Use
-  `uv run easycat doctor --json` or
-  `uv run easycat doctor --env-file .env --json` for parseable checks.
-- If the key lives in `.env`, add `--env-file .env` after `uv run` when running
-  live mode.
+- Python 3.11+, a microphone, and headphones.
+- `uv sync --extra quickstart --group dev` from the repository root.
+- `OPENAI_API_KEY` for `run`. Check it with `uv run easycat doctor`, or
+  `uv run easycat doctor --env-file .env` if it lives in `.env`; in that case also
+  add `--env-file .env` after `uv run` in the commands below.
+- In a script, `uv run easycat doctor --json` or
+  `uv run easycat doctor --env-file .env --json` prints the same checks as JSON.
+- Live runs send audio and transcripts to OpenAI and may cost money.
 
-## Preview the speech rules offline
+The `preview` command needs no key and no microphone.
 
-Start with the deterministic checkpoint:
-
-```bash
-uv run python docs/using-easycat/04-tools-actions/main.py preview
-```
-
-It prints two forms of the same response:
-
-```text
-Agent text: Siobhan Nguyen's phone number is +1 (555) 123-4567.
-Spoken text: shi-vawn win's phone number is 1 ... 5 ... 5 ... 5 ... 1 ... 2 ... 3 ... 4 ... 5 ... 6 ... 7.
-```
-
-The exact model-facing answer remains readable. Only the payload sent toward
-TTS receives the phonetic spelling and digit pacing.
-
-## Run the tool-enabled voice app
+## Run it
 
 ```bash
 uv run python docs/using-easycat/04-tools-actions/main.py run
 ```
 
-If the key is in `.env`:
+With the key in a project `.env`:
 
 ```bash
 uv run --env-file .env python docs/using-easycat/04-tools-actions/main.py run
 ```
 
-Ask, “What is Siobhan Nguyen's phone number?” Then say goodbye. The terminal
-shows a start and result event for each function call. The contact result is
-spoken with the output rules, and the goodbye tool asks EasyCat to stop after
-the final response audio drains.
+Ask "What is Siobhan Nguyen's phone number?" The directory is made up. The terminal
+shows the tool at work, and the bot reads the number slowly, digit by digit:
+
+```text
+[tool started] lookup_contact (call_…)
+[tool result] call_…: Siobhan Nguyen's phone number is +1 (555) 123-4567.
+```
+
+Now say goodbye. The bot answers, finishes its sentence, and the program ends by itself.
+
+Then hear the problem from the top of the page:
+
+```bash
+uv run python docs/using-easycat/04-tools-actions/main.py run --tool-delay 3
+```
 
 ## A normal tool returns information
 
-`lookup_contact` is a regular OpenAI Agents SDK `@function_tool`. Its typed
-arguments and docstring become the tool schema. It returns data to the agent,
-which decides how to use that data in its response.
+`lookup_contact` is an ordinary OpenAI Agents SDK tool:
 
-EasyCat does not own that function or its schema. `OpenAIAgentsBridge` adapts
-the framework's run into EasyCat's streaming agent protocol and maps the
-framework's calls to `ToolCallStarted` and `ToolCallResult` events. This is the
-same separation you will use with database lookups, HTTP requests, or business
-logic.
+```python
+@function_tool
+async def lookup_contact(name: str) -> str:
+    """Look up one fictional contact by name."""
+    ...
+```
 
-Keep ordinary tools narrow and return application data rather than prose that
-tries to steer the whole conversation. The agent instructions remain the
-place for conversational policy.
+The agent decides to call it, gets a string back, and puts the answer into its own
+words. EasyCat has no part in that and needs no special tool format. A tool that works
+in your text agent works here.
+
+Two things are different on a call.
+
+**The caller hears every second.** EasyCat does not synthesize filler speech
+automatically, so a slow tool is silence. The simplest remedy is an instruction to the
+agent: "Before you look something up, say so in a few words." If the model writes "Let
+me check that" before it calls the tool, EasyCat speaks it while the tool runs. Models
+do not follow this every time. [Tools](../../teaching/07-tools/) in the scratch ladder
+compares it with cues that your code plays.
+
+**The caller can interrupt a tool.** Speaking while the agent is busy cancels the turn,
+and what happens to your tool depends on how you wrote it. An `async def` tool is
+stopped at its next `await`. A plain `def` tool runs in a thread, finishes its work, and
+nobody hears the result. In neither case is anything undone. If a tool charges a card or
+books a room, the caller may interrupt after the charge and ask again, so make such
+tools safe to call twice, for example by giving each booking an ID.
 
 ## A session action requests a controlled side effect
 
-`finish_conversation` is also an agent tool, but its body does not receive the
-live `Session`. It receives the shared `SessionActions` queue through the
-agent framework's typed context:
+Hanging up is a different kind of request. It does nothing for the agent's answer. It
+changes the call, and it has to wait until the caller has heard the goodbye.
+
+For that, EasyCat gives the agent a queue called `SessionActions`:
 
 ```python
 actions = SessionActions()
@@ -95,31 +97,30 @@ bridge = OpenAIAgentsBridge(agent=agent, context=actions)
 config = EasyConfig.mic(agent=bridge, session_actions=actions)
 ```
 
-Both references must point to the same instance. The tool enqueues
-`actions.end_call(...)`; EasyCat drains that queue while finalizing the turn,
-emits the session-action lifecycle events, lets queued response audio drain,
-and then stops the session.
+Inside the tool, `ctx.context.end_call(reason=...)` puts a request into the queue. At
+the end of the turn EasyCat waits until the goodbye has been played, then takes the
+request out and stops the session. Both lines must get the *same* object. With two
+different ones, the tool fills a queue that nobody reads.
 
-This boundary matters. A model-invoked function should not hold or mutate the
-live `Session` from the agent framework's worker context. `SessionActions` is a
-thread-safe, typed request channel with EasyCat-owned execution and audit
-events.
+The queue keeps the live session out of reach of a function that a language model calls.
+The model can ask to end the call. When and how that happens stays with EasyCat.
 
-Session actions are not ordinary tool results. The model does not wait for the
-provider side effect, and executor failures are emitted as
-`SessionActionFailed` events rather than returned into the agent framework. When
-the model must know whether a side effect succeeded before saying so, implement
-that operation as a normal agent tool and return a typed result to the model.
+Three details to know:
 
-The queue also offers transfer, DTMF, SMS, and do-not-call actions. Those need
-the matching transport or application executor; `end_call` works in this
-local lesson. Chapter 10 applies the telephony actions with their real runtime
-requirements.
+- After `end_call` or `transfer_call`, the caller cannot interrupt the rest of that
+  answer, so the goodbye is always complete. Pass `no_interrupt=False` if you prefer to
+  let them.
+- If the caller interrupts before the turn ends, its other queued actions are dropped,
+  and each one is reported as `SessionActionFailed`.
+- The agent is never told whether an action worked. If the bot has to say "I've sent the
+  text" and mean it, write a normal tool that sends it and returns the result.
+
+The queue can also transfer a call, press phone keys, send a text message, and add a
+number to a do-not-call list. [Chapter 10](../10-telephony/) uses those.
 
 ## Tool events observe; they do not act
 
-Calling `VoiceApp.session("local")` gives the app the unstarted `Session`, so
-the example can register ergonomic callbacks before `run_session` starts it:
+The `[tool started]` lines come from two callbacks:
 
 ```python
 session.on(
@@ -128,98 +129,132 @@ session.on(
 )
 ```
 
-These callbacks are useful for logs, spinners, latency measurements, and UI
-state. They do not change tool execution or the model result.
-
-EasyCat does not synthesize filler speech automatically. A `tool_started`
-event is a timing hook if an application wants a custom “one moment” cue, but
-that cue needs its own cancellation and audio-ordering policy so it cannot
-race the real result. The built-in feature here is lifecycle observation, not
-automatic filler generation.
+Use them for logs, timing, or a "looking it up…" message on a screen. They cannot change
+the tool's arguments or its result.
 
 ## Output processors change speech, not meaning
 
-`PhoneticReplacementProcessor` and `PauseProcessor` run after agent text is
-produced and before TTS synthesis. They do not rewrite agent history, tool
-results, terminal `AgentFinal` events, or text shown in a chat UI.
-
-Processor order is significant. This lesson first replaces names, then finds
-a phone-number span and separates its digits. The `minimum_units=7` guard
-prevents short numbers elsewhere in a reply from being paced accidentally.
-
-`PauseProcessor` defaults to an ellipsis cue that remains plain text through
-every bundled TTS path. This lesson selects `style="ellipsis"` explicitly to
-make that policy visible. Exact `pause_ms` timing requires `style="ssml"` and a
-provider whose input policy advertises native SSML; unsupported SSML tags are
-stripped before synthesis.
-
-### `strip_markdown` is the same boundary, one layer down
-
-An LLM that has been asked for a list will happily emit `**bold**` and
-`` `backticks` ``, and a TTS engine will read those characters aloud.
-`strip_markdown=True` removes markdown formatting from agent output before
-synthesis, in the same "changes speech, not meaning" position as the processors
-above:
+Text that looks right can sound wrong. A voice may read "Siobhan" as "Sio-ban", or a
+phone number as "five hundred fifty-five". An *output processor* rewrites the text on
+its way to the voice:
 
 ```python
-EasyConfig(agent=agent, strip_markdown=True)
+output_processors = default_pronunciation_processors(
+    name_pronunciations={"Siobhan": "shi-vawn", "Nguyen": "win"}
+)
 ```
 
-It leaves history, tool results, and `AgentFinal` untouched, so a chat UI still
-shows the formatted text. Fenced and inline code keeps its *content* — only the
-delimiters go.
+See what it does without a key:
 
-## Reaching outside the process
+```bash
+uv run python docs/using-easycat/04-tools-actions/main.py preview
+```
 
-Two fields extend what an agent can reach and what happens when it fails.
+```text
+Agent text: Siobhan Nguyen's phone number is +1 (555) 123-4567. Updated 2026-12-24.
+Spoken text: shi-vawn win's phone number is 1 ... 5 ... 5 ... 5 ... 1 ... 2 ... 3 ... 4 ... 5 ... 6 ... 7. Updated 2026-12-24.
+Careless rule: Updated 2 ... 0 ... 2 ... 6 ... 1 ... 2 ... 2 ... 4.
+```
 
-`mcp_servers=` passes MCP server URIs through to whichever agent bridge you are
-using, so tools hosted outside your process join the same tool surface the
-`@function_tool` decorators above create:
+The first line is what the agent wrote. It stays that way in the transcript, in the
+logs, and in the agent's memory. Only the voice gets the second line. The `...` make
+most voices pause, which gives a listener time to write the number down.
+
+The third line shows how such rules go wrong. It uses a home-made pattern, "at least
+seven digits with separators", and a date has eight. The built-in rules know what a
+phone number looks like. If you write your own with `PauseProcessor` or
+`PhoneticReplacementProcessor`, preview them on text that should *not* change.
+
+Two limits:
+
+- While an answer streams, a processor gets it one sentence at a time. A pattern cannot
+  match something that begins in one sentence and ends in the next.
+- `PauseProcessor(style="ssml")` writes exact pauses as SSML, a markup language for
+  speech. EasyCat removes the tags again before every built-in TTS provider, because it
+  sends them plain text. Stay with `"ellipsis"` or `"emdash"`.
+
+### Markdown
+
+Models like to write `**bold**` and bullet lists, and a voice may read the asterisks
+out. The best fix is in the agent's instructions: "Answer in plain spoken sentences,
+without lists or formatting." As a safety net, add `strip_markdown=True`, which removes
+the marks and keeps the words. Unlike an output processor, it also changes the text in
+`AgentFinal` events and in the agent's history.
+
+## When the agent fails
+
+By default, a crash in the agent is silence as well: an `Error` event for you, nothing
+for the caller. Give EasyCat a line to say:
 
 ```python
-EasyConfig(agent=agent, mcp_servers=["stdio://./my-mcp-server", "https://tools.example/mcp"])
+EasyConfig.mic(
+    agent=agent,
+    on_agent_failure="Sorry, something went wrong. Could you say that again?",
+)
 ```
 
-Accepted schemes are `stdio://`, `sse://`, `http://`, and `https://`. The list
-is **frozen per session** — changing it mid-session is not supported — so
-treat it as deployment configuration, not runtime state. Remote tools are also
-a latency and trust boundary: a slow MCP call is inside the agent's turn budget
-(`timeouts.agent_timeout` from chapter 3), and a remote server sees whatever
-arguments the model chooses to send.
+It can also be a function that receives the exception and returns the line. EasyCat
+speaks it only if the caller has heard nothing yet in that turn. An answer that breaks
+off in the middle stays broken off.
 
-`on_agent_failure=` decides what the caller hears when the agent raises or
-times out, instead of silence:
+A stage that hangs is stopped by a timeout: 10 seconds for STT, 30 for the agent, and 5
+until the first audio from TTS. Thirty seconds of silence is far longer than a caller
+stays, so most apps lower it:
 
 ```python
-EasyConfig(agent=agent, on_agent_failure="Sorry, I hit a problem. Say that again?")
+from easycat.timeouts import TimeoutConfig
+
+EasyConfig.mic(agent=agent, timeouts=TimeoutConfig(agent_timeout=8), on_agent_failure="...")
 ```
 
-It accepts fixed text or a callable taking the exception, so you can vary the
-line by failure type. Without it, an agent failure produces an `Error` event and
-no speech — fine for a headless worker, poor on a phone call, where a person is
-listening to nothing.
+The agent's limit covers the whole run, tools included. If one of your tools really needs
+longer than 30 seconds, raise the same setting.
 
-Continue with [the exercises](./EXERCISES.md) to trace each boundary and add a
-tool without giving it control over the session.
+## Tools on an MCP server
+
+Some tools live on a server that speaks MCP, the Model Context Protocol.
+`EasyConfig(mcp_servers=["https://tools.example/mcp"])` adds that server's tools to the
+ones your agent already has. This works with OpenAI Agents SDK agents, such as the one in
+this chapter, and with PydanticAI agents. LangChain, LangGraph, LlamaAgents, and Remote
+Responses agents ignore the setting; give them their MCP tools in the framework.
+
+For the caller, an MCP tool is a tool like any other, silent while it runs. It adds one
+way to fail. If EasyCat cannot connect to the server, the agent does not answer at all in
+that turn, and the caller hears your `on_agent_failure` line. The next turn tries again.
+
+The [EasyConfig reference](../../reference/easyconfig.md#mcp-servers) lists the accepted
+addresses and shows what to do when a server needs a header or a key.
+
+In the source, `session/actions.py` holds the queue and `llm_output_processing.py` holds
+the processors.
+
+Continue with [the exercises](./EXERCISES.md).
 
 ## What you should be able to answer now
 
-> Why are the agent context and `EasyConfig.session_actions` the same object?
+> Your booking tool takes four seconds. What does the caller hear, and what is the
+> cheapest improvement?
 
-The tool enqueues requests through the context; EasyCat must drain that exact
-queue from the session.
+Four seconds of nothing. Ask the agent to say what it is about to do before it calls the
+tool.
 
-> Do pronunciation rules alter the agent's memory?
+> The caller interrupts just after your tool charged their card, then repeats the
+> request. What must be true of the tool?
 
-No. They transform only the TTS payload.
+Calling it again must not charge twice. An interruption stops the conversation and does
+not undo anything.
 
-> Does `tool_started` make the assistant say a filler phrase?
+> Why does `end_call` go through a queue instead of the tool closing the session?
 
-No. It is an observation hook; custom audio behavior is an application policy.
+The tool runs before the goodbye has been spoken. Closing at that moment would cut it
+off.
+
+> A caller hears "twenty twenty-six" as single digits. Is the agent wrong?
+
+No. Look at the output processors. The transcript shows what the agent wrote.
 
 ## What's next
 
-Chapter 5 keeps these tool boundaries and swaps the agent layer across
-OpenAI Agents, PydanticAI, LangChain, LangGraph, LlamaAgents, and a custom
-bridge.
+[Chapter 5](../05-agent-bridges/) replaces the agent itself: another framework, or your
+own code. It begins with the property that matters most for voice, whether the agent
+streams.

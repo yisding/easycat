@@ -1,11 +1,13 @@
 """Chapter 6 — Streaming agent + sentence-boundary TTS.
 
-Instead of waiting for the whole LLM response, stream tokens as
-they arrive, split on sentence boundaries, and hand each sentence
-to TTS as soon as it's complete. Sentence N+1 synthesises while
-sentence N is still playing.
+Chapter 5 waited for the whole reply before it spoke. This version reads the
+reply as the model writes it and hands each sentence to the voice as soon as it is
+complete, so a long answer starts playing while the model is still writing it.
 
-First-audio latency drops by ~3× versus chapter 5.
+    uv run python docs/teaching/06-streaming-agent/main.py
+
+``overlap_probe.py --draw`` shows the overlap without a key or microphone, and
+``measure_start.py`` measures it in the bundle this script saves.
 
 Dependencies:
     uv sync --extra quickstart --extra deepgram --group dev
@@ -50,18 +52,25 @@ from easycat.tts.input import TTSInput
 from easycat.vad import VADConfig
 from easycat.vad.factory import create_vad
 
-PREROLL_FRAMES = 15
+END_SILENCE_MS = 500  # quiet the VAD needs before it says "stopped"
+PREROLL_FRAMES = 23  # 23 x 20 ms = 460 ms of audio kept from *before* VAD fires
 MODEL = "gpt-5.6-luna"
 RUNS_DIR = Path(__file__).parent / "runs"
 SESSION_ID = f"ch06-streaming-{int(time.time())}"
 
 
 class MiniTurnDetector:
-    """Same as chapters 4 & 5."""
+    """Same as chapter 4."""
 
-    def __init__(self, vad, preroll_frames: int = PREROLL_FRAMES) -> None:
+    def __init__(
+        self,
+        vad,
+        preroll_frames: int = PREROLL_FRAMES,
+        silence_wait_ms: int = END_SILENCE_MS,
+    ) -> None:
         self._vad = vad
         self._preroll: collections.deque[AudioChunk] = collections.deque(maxlen=preroll_frames)
+        self._silence_wait_ms = silence_wait_ms
         self._speaking = False
 
     async def frames(self, audio_iter):
@@ -75,7 +84,9 @@ class MiniTurnDetector:
                         yield "frame", self._preroll.popleft()
                 elif isinstance(ev, VADStopSpeaking):
                     self._speaking = False
-                    yield "speech_ended", None
+                    # VAD speaks up only after the wait, so the user's last
+                    # sound was that long ago.
+                    yield "speech_ended", time.monotonic() - self._silence_wait_ms / 1000
             if self._speaking:
                 yield "frame", chunk
             else:
@@ -88,12 +99,7 @@ async def stream_sentences_to_tts(
     sentence_queue: asyncio.Queue[str | None],
     journal: InMemoryRingBuffer,
 ) -> None:
-    """Iterate the LLM's token stream; flush sentence-by-sentence to the queue.
-
-    We accumulate tokens, then after each delta check whether a complete
-    sentence exists at the start of the buffer. If so, push it to the
-    sentence queue so the TTS drain coroutine can start synth immediately.
-    """
+    """Read the reply as the model writes it; queue each sentence once complete."""
     stream = await client.chat.completions.create(
         model=MODEL,
         reasoning_effort="none",
@@ -120,9 +126,8 @@ async def stream_sentences_to_tts(
             )
         buffer += delta
 
-        # split_at_sentence_boundaries returns (ready, leftover). ``ready``
-        # is a prefix of complete sentences; ``leftover`` is the dangling
-        # tail we keep buffering.
+        # ``ready`` holds any complete sentences at the front of the buffer.
+        # The unfinished rest stays in ``buffer`` until more text arrives.
         ready, buffer = split_at_sentence_boundaries(buffer)
         if ready.strip():
             spoken = strip_markdown(ready).strip()
@@ -132,27 +137,31 @@ async def stream_sentences_to_tts(
                     kind=JournalRecordKind.EVENT,
                     name="agent.sentence",
                     session_id=SESSION_ID,
-                    data={"stage": "agent", "text": spoken},
+                    data={"stage": "agent", "text": spoken, "t_ms": time.monotonic() * 1000},
                 )
 
-    # Flush any trailing text the LLM ended mid-sentence (no terminal
-    # punctuation). The production consume_agent_stream also guards with
-    # has_unclosed_markdown_delimiters; we keep the toy simple.
+    # The model may stop without a final full stop. Say what is left.
     if buffer.strip():
         spoken = strip_markdown(buffer).strip()
         if spoken:
             await sentence_queue.put(spoken)
-    await sentence_queue.put(None)
+    journal.append(
+        kind=JournalRecordKind.EVENT,
+        name="agent.done",
+        session_id=SESSION_ID,
+        data={"stage": "agent", "t_ms": time.monotonic() * 1000},
+    )
+    await sentence_queue.put(None)  # tells the drain there is nothing more to say
 
 
 async def drain_sentences_to_speaker(
     tts, transport, sentence_queue: asyncio.Queue[str | None], journal: InMemoryRingBuffer
 ) -> tuple[float | None, int, int]:
-    """Take one sentence at a time, synthesise, stream audio to speaker.
+    """Synthesise one sentence at a time and pass its audio to the speaker.
 
-    Because ``transport.send_audio`` returns as soon as the chunk is
-    enqueued for playback, the next ``tts.synthesize`` can start while
-    the current sentence is still audible. That is the pipeline overlap.
+    ``transport.send_audio`` puts a chunk in the playback queue and returns
+    at once. So this loop finishes *making* sentence 1 long before sentence 1
+    has finished *playing*, and starts on sentence 2 in the meantime.
     """
     first_audio_t: float | None = None
     accepted_chunks = rejected_chunks = 0
@@ -186,6 +195,8 @@ async def drain_sentences_to_speaker(
             session_id=SESSION_ID,
             data={
                 "stage": "tts",
+                "start_ms": synth_start * 1000,
+                "end_ms": time.monotonic() * 1000,
                 "elapsed_ms": (time.monotonic() - synth_start) * 1000,
                 "accepted_chunks": sentence_accepted,
                 "rejected_chunks": sentence_rejected,
@@ -195,8 +206,10 @@ async def drain_sentences_to_speaker(
     return first_audio_t, accepted_chunks, rejected_chunks
 
 
-async def run_turn(transport, stt, client, tts, journal) -> None:
-    """STT-final → fan out to LLM-stream → sentence-queue → TTS-drain."""
+async def run_turn(
+    transport, stt, client, tts, journal, estimated_speech_end_t: float | None = None
+) -> None:
+    """Finish the transcript, then write and speak the reply at the same time."""
     # A turn can yield several FINAL segments; join them (as chapter 4
     # does) and stamp the gap start at the last one.
     finals: list[str] = []
@@ -219,13 +232,24 @@ async def run_turn(transport, stt, client, tts, journal) -> None:
     )
     print(f"  user: {final_text!r}")
     sentence_queue: asyncio.Queue[str | None] = asyncio.Queue()
-    _, delivery = await asyncio.gather(
-        stream_sentences_to_tts(client, final_text, sentence_queue, journal),
-        drain_sentences_to_speaker(tts, transport, sentence_queue, journal),
-    )
-    first_audio_t, accepted_chunks, rejected_chunks = delivery
+    # Two tasks, one queue between them. If the model fails half-way, the
+    # TaskGroup also stops the drain, which would otherwise wait forever.
+    async with asyncio.TaskGroup() as tasks:
+        tasks.create_task(stream_sentences_to_tts(client, final_text, sentence_queue, journal))
+        drain = tasks.create_task(
+            drain_sentences_to_speaker(tts, transport, sentence_queue, journal)
+        )
+    first_audio_t, accepted_chunks, rejected_chunks = drain.result()
     reply_enqueue_gap = (time.monotonic() - stt_final_t) * 1000
     total_gap = None if first_audio_t is None else (first_audio_t - stt_final_t) * 1000
+    speech_end_to_stt_final = (
+        None if estimated_speech_end_t is None else (stt_final_t - estimated_speech_end_t) * 1000
+    )
+    v2v_gap = (
+        None
+        if first_audio_t is None or estimated_speech_end_t is None
+        else (first_audio_t - estimated_speech_end_t) * 1000
+    )
     journal.append(
         kind=JournalRecordKind.EVENT,
         name="turn.gap",
@@ -233,6 +257,8 @@ async def run_turn(transport, stt, client, tts, journal) -> None:
         data={
             "stage": "turn",
             "total_gap_ms": total_gap,
+            "estimated_speech_end_to_first_audio_ms": v2v_gap,
+            "estimated_speech_end_to_stt_final_ms": speech_end_to_stt_final,
             "reply_enqueue_gap_ms": reply_enqueue_gap,
             "tts_accepted_chunks": accepted_chunks,
             "tts_rejected_chunks": rejected_chunks,
@@ -250,6 +276,8 @@ async def run_turn(transport, stt, client, tts, journal) -> None:
             print("  (turn gap unavailable — TTS produced no audio)")
     else:
         print(f"  (turn gap: {total_gap:.0f} ms — STT final → first audio accepted)")
+        if v2v_gap is not None:
+            print(f"  (voice-to-voice gap: {v2v_gap:.0f} ms — your last sound → first audio)")
 
 
 async def collect_turns(transport, detector, stt_factory, client, tts, journal) -> None:
@@ -265,11 +293,19 @@ async def collect_turns(transport, detector, stt_factory, client, tts, journal) 
                 await stt.send_audio(chunk)
             elif tag == "speech_ended" and stt is not None:
                 active_stt = stt
-                stt = None
                 try:
                     await active_stt.end_stream()
-                    await run_turn(transport, active_stt, client, tts, journal)
+                    # Nobody reads the microphone until this returns.
+                    await run_turn(
+                        transport,
+                        active_stt,
+                        client,
+                        tts,
+                        journal,
+                        estimated_speech_end_t=chunk,
+                    )
                 finally:
+                    stt = None
                     await close_if_supported(active_stt)
     finally:
         if stt is not None:
@@ -277,6 +313,14 @@ async def collect_turns(transport, detector, stt_factory, client, tts, journal) 
                 await stt.end_stream()
             finally:
                 await close_if_supported(stt)
+
+
+def write_bundle(journal: InMemoryRingBuffer, session_id: str) -> None:
+    """Save the journal. Called from ``finally``: a failed run is the one to read."""
+    RUNS_DIR.mkdir(exist_ok=True)
+    path = RUNS_DIR / f"{session_id}.bundle"
+    export_debug_bundle(types.SimpleNamespace(journal=journal), path, overwrite=True)
+    print(f"\nWrote bundle → {path}")
 
 
 async def main() -> None:
@@ -295,33 +339,33 @@ async def main() -> None:
             )
         )
 
-    async with AsyncExitStack() as resources:
-        resources.push_async_callback(transport.disconnect)
-        await transport.connect()
+    print("Wear headphones. Nothing here cancels echo yet, so on speakers the bot hears itself.")
+    try:
+        async with AsyncExitStack() as resources:
+            resources.push_async_callback(transport.disconnect)
+            await transport.connect()
 
-        vad = create_vad(VADConfig())
-        resources.push_async_callback(close_if_supported, vad)
-        detector = MiniTurnDetector(vad)
+            vad = create_vad(VADConfig(min_silence_duration_ms=END_SILENCE_MS))
+            resources.push_async_callback(close_if_supported, vad)
+            detector = MiniTurnDetector(vad)
 
-        client = AsyncOpenAI()
-        resources.push_async_callback(close_if_supported, client)
-        tts = create_tts_provider(
-            TTSProviderConfig(provider="openai", api_key=os.environ["OPENAI_API_KEY"])
-        )
-        resources.push_async_callback(close_if_supported, tts)
+            client = AsyncOpenAI()
+            resources.push_async_callback(close_if_supported, client)
 
-        print("Streaming agent. Ctrl-C to stop.\n")
+            # One TTS provider for the whole call. Opening a new connection for
+            # every reply would add its set-up time to every silence.
+            tts = create_tts_provider(
+                TTSProviderConfig(provider="openai", api_key=os.environ["OPENAI_API_KEY"])
+            )
+            resources.push_async_callback(close_if_supported, tts)
 
-        try:
-            await collect_turns(transport, detector, stt_factory, client, tts, journal)
-        except (KeyboardInterrupt, asyncio.CancelledError):
-            pass
-
-    RUNS_DIR.mkdir(exist_ok=True)
-    bundle_path = RUNS_DIR / f"{SESSION_ID}.bundle"
-    session_stub = types.SimpleNamespace(journal=journal)
-    export_debug_bundle(session_stub, bundle_path, overwrite=True)
-    print(f"\nWrote bundle → {bundle_path.relative_to(Path.cwd())}")
+            print("Ask for something that takes a few sentences. Ctrl-C to stop.\n")
+            try:
+                await collect_turns(transport, detector, stt_factory, client, tts, journal)
+            except (KeyboardInterrupt, asyncio.CancelledError):
+                pass
+    finally:
+        write_bundle(journal, SESSION_ID)
 
 
 if __name__ == "__main__":

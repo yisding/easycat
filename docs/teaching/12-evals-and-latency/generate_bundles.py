@@ -1,408 +1,325 @@
-"""Build six eval bundles for chapter 12.
+"""Build eight one-turn bundles and three transcription bundles for chapter 12.
 
-These fixtures mirror the event shape the chapter-6 streaming agent
-writes (``stt.final``, ``agent.first_token``, ``tts.first_audio``,
-``stage.tts.execute``, ``turn.gap``, and, where relevant,
-``interruption.start``). The numbers are invented but internally
-consistent: ``turn.gap.total_gap_ms`` ends at first accepted audio.
-
-The checked-in bundles and ``ground_truth.csv`` are the artifacts the reader
-actually uses. Generate into an ignored output root when experimenting:
+The checked-in bundles and ``ground_truth.csv`` are what the chapter uses. Use an
+ignored output root when experimenting so you do not rewrite those tracked fixtures:
 
     uv run python docs/teaching/12-evals-and-latency/generate_bundles.py \
         --output-root .easycat/teaching/12-evals-and-latency
 
 Maintainers intentionally refreshing the checked-in fixtures can omit
 ``--output-root``.
+
+Nothing is recorded live. ``record_turn`` writes down what EasyCat would have journaled
+for a turn with the given delays, using ``Recording`` from chapter 11, which accepts only
+record names that EasyCat itself writes. That is why ``easycat bundles show``,
+``easycat latency`` and ``easycat journal promote`` can read these files.
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
-import types
+import importlib.util
+import sys
+from dataclasses import dataclass, field
+from math import ceil
 from pathlib import Path
-
-from easycat.debug.export import export_debug_bundle
-from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
+from types import ModuleType
+from typing import Any
 
 HERE = Path(__file__).parent
+USER_STARTS_MS = 1_000
+WORD_MS = 350  # about 170 words a minute
+STT_FINAL_MS = 180  # from the user's silence to the final transcript
+FIRST_SENTENCE_MS = 100  # from the agent's first word to the end of its first sentence
+SAMPLE_COLUMNS = (
+    "bundle",
+    "reference_transcript",
+    "had_real_barge_in",
+    "user_had_finished",
+    "had_tool_call",
+)
 
 
-def _emit(
-    journal: InMemoryRingBuffer,
-    name: str,
-    session_id: str,
-    data: dict[str, object],
+def _load_chapter_11() -> ModuleType:
+    path = HERE.parent / "11-journal" / "generate_bundles.py"
+    spec = importlib.util.spec_from_file_location("teaching_ch11_generate_bundles", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+CH11 = _load_chapter_11()
+
+
+@dataclass
+class Turn:
+    """One turn: what each side said, how long each part took, and the human labels."""
+
+    bundle: str
+    heard: str  # what the STT wrote down
+    reply: list[str]  # one entry per sentence
+    first_word_ms: int = 400  # from asking the agent to its first word
+    first_sound_ms: int = 250  # from that word to the first audio
+    speech_detected_ms: int | None = None  # after the first audio: the VAD hears someone
+    tools: list[dict[str, Any]] = field(default_factory=list)
+    said: str = ""  # what a person who listened to the call typed in
+    real_barge_in: bool = False
+    user_had_finished: bool = True
+
+    def labels(self) -> dict[str, str]:
+        return {
+            "bundle": f"{self.bundle}.bundle",
+            "reference_transcript": self.said or self.heard,
+            "had_real_barge_in": str(int(self.real_barge_in)),
+            "user_had_finished": str(int(self.user_had_finished)),
+            "had_tool_call": str(int(bool(self.tools))),
+        }
+
+
+def record_turn(spec: Turn) -> Any:
+    """Write down the turn as EasyCat would have journaled it."""
+    r = CH11.Recording(spec.bundle)
+    turn = f"{spec.bundle}-turn"
+    r.providers(
+        stt="openai-realtime",
+        tts="openai",
+        vad="silero",
+        noise_reducer="rnnoise",
+        echo_canceller="livekit",
+        transport="websocket",
+    )
+    quiet = USER_STARTS_MS + WORD_MS * len(spec.heard.split())
+    r.user_speaks(turn, USER_STARTS_MS, quiet)
+    r.transcript(turn, quiet + STT_FINAL_MS, spec.heard)
+    # EasyCat waits 500 ms of silence, or 200 ms when the transcript ends a sentence.
+    punctuated = spec.heard.endswith((".", "!", "?"))
+    ended = quiet + (200 if punctuated else 500)
+    r.turn_ends(turn, ended, "punctuated_silence_timeout" if punctuated else "silence_timeout")
+    asked = ended + 1
+    r.agent_starts(turn, asked)
+
+    first_word = asked + spec.first_word_ms
+    first_audio = first_word + spec.first_sound_ms
+    written = first_word + FIRST_SENTENCE_MS
+    r.agent_writes(turn, written, spec.reply[0], first=True, first_word_ms=first_word)
+    if spec.tools:
+        _speak_then_use_tools(r, turn, spec, written, first_audio)
+        return r
+    if len(spec.reply) > 1:
+        r.agent_writes(turn, written + 20, " ".join(spec.reply[1:]))
+    r.agent_finishes(turn, written + 25, " ".join(spec.reply))
+    _speak(r, turn, " ".join(spec.reply), first_audio, spec.speech_detected_ms, ended)
+    return r
+
+
+def _chunks(text: str) -> int:
+    return ceil(len(text.split()) * WORD_MS / CH11.CHUNK_MS)
+
+
+def _speak(
+    r: Any, turn: str, text: str, first_audio: int, speech_detected_ms: int | None, ended: int
 ) -> None:
-    journal.append(
-        kind=JournalRecordKind.EVENT,
-        name=name,
-        session_id=session_id,
-        data=data,
+    every_ms = 60
+    chunks = _chunks(text)
+    if speech_detected_ms is None:
+        r.tts_makes(turn, first_audio, chunks, every_ms=every_ms)
+        played = first_audio + chunks * CH11.CHUNK_MS
+        r.reply_was_heard(turn, played, latency_ms=first_audio - ended)
+        return
+    # Someone is heard while the voice is still making sound: EasyCat stops the bot.
+    # The recording ends here, so what this person says next is not part of the turn.
+    before = speech_detected_ms // every_ms + 1
+    if before >= chunks:
+        raise ValueError(f"{turn}: the voice was finished before anyone was heard")
+    r.tts_makes(turn, first_audio, before, every_ms=every_ms)
+    heard_at = first_audio + speech_detected_ms
+    r.add(heard_at, "vad_start_speaking", turn)
+    r.add(heard_at + 1, "interruption", turn)
+    r.add(
+        heard_at + 2,
+        "assistant_interruption_notified",
+        turn,
+        source="streaming_turn_cancelled",
+        mode="truncate",
+        text_spoken=CH11.heard_part(text, speech_detected_ms),
+        notified=True,
     )
 
 
-def _save(journal: InMemoryRingBuffer, session_id: str, filename: str, into: Path) -> None:
-    into.mkdir(parents=True, exist_ok=True)
-    path = into / filename
-    export_debug_bundle(types.SimpleNamespace(journal=journal), path, overwrite=True)
+def _speak_then_use_tools(r: Any, turn: str, spec: Turn, written: int, first_audio: int) -> None:
+    """The first sentence is heard while the tools are still working."""
+    chunks = _chunks(spec.reply[0])
+    r.tts_makes(turn, first_audio, chunks, every_ms=5)
+    played = first_audio + chunks * CH11.CHUNK_MS
+    now = first_audio + 5 * chunks
+    for index, tool in enumerate(spec.tools, start=1):
+        call_id = f"call-{index}"
+        r.add(now, "tool_call_started", turn, tool_name=tool["name"], call_id=call_id)
+        now += tool["elapsed_ms"]
+        r.add(now, "tool_call_result", turn, call_id=call_id, result=tool["result"])
+    now += 400
+    rest = " ".join(spec.reply[1:])
+    r.agent_writes(turn, now, rest)
+    r.agent_finishes(turn, now + 5, " ".join(spec.reply))
+    r.tts_makes(turn, now + 150, _chunks(rest), every_ms=60)
+    # The answer waits until the first sentence has been played.
+    played = max(played, now + 150) + _chunks(rest) * CH11.CHUNK_MS
+    r.reply_was_heard(turn, played, latency_ms=1 + spec.first_word_ms + spec.first_sound_ms)
+
+
+TURNS = (
+    Turn(
+        "turn_01_fast",
+        heard="What time is it?",
+        said="what time is it",
+        reply=["It's ten past three."],
+        first_word_ms=350,
+        first_sound_ms=230,
+    ),
+    # The agent takes 2.1 seconds to produce its first word.
+    Turn(
+        "turn_02_slow_agent",
+        heard="Tell me a joke.",
+        said="tell me a joke",
+        reply=[
+            "Why did the scarecrow win an award?",
+            "Because he was outstanding in his field.",
+        ],
+        first_word_ms=2_100,
+        first_sound_ms=250,
+    ),
+    # A door slams, the VAD takes it for a voice, and the bot stops.
+    Turn(
+        "turn_03_ghost_interrupt",
+        heard="What's the weather?",
+        said="what's the weather",
+        reply=["It's eighteen degrees with light rain, and it should clear up later."],
+        first_sound_ms=240,
+        speech_detected_ms=560,
+    ),
+    # The user has heard enough and says so.
+    Turn(
+        "turn_04_real_interrupt",
+        heard="what is on my calendar today",
+        reply=["You have a call with Sam at ten, lunch at noon, and a review at three."],
+        first_word_ms=450,
+        speech_detected_ms=900,
+        real_barge_in=True,
+    ),
+    # One word is misheard, and the bot acts on it.
+    Turn(
+        "turn_05_medium",
+        heard="remind me to buy silk",
+        said="remind me to buy milk",
+        reply=["Sure, I'll remind you to buy silk.", "When would you like the reminder?"],
+        first_word_ms=600,
+        first_sound_ms=310,
+    ),
+    # The user says "wait", softly. The VAD does not react, so nothing is written down.
+    Turn(
+        "turn_06_missed_interrupt",
+        heard="Read me the news.",
+        said="read me the news",
+        reply=[
+            "The city council approved the new tram line last night.",
+            "Building starts in spring and should take three years.",
+        ],
+        first_word_ms=520,
+        first_sound_ms=280,
+        real_barge_in=True,
+    ),
+    # The user stops to look up the rest of the number. The bot takes that for the end,
+    # and the user has to talk over it.
+    Turn(
+        "turn_07_cut_off",
+        heard="my number is five five five",
+        reply=["That number looks too short, could you read the whole number to me again?"],
+        first_word_ms=420,
+        first_sound_ms=230,
+        speech_detected_ms=700,
+        real_barge_in=True,
+        user_had_finished=False,
+    ),
+    Turn(
+        "tools_01_weather",
+        heard="what's the weather in paris and set a timer for 5 minutes",
+        said="what's the weather in paris and set a timer for five minutes",
+        reply=[
+            "Let me check the weather in Paris.",
+            "It's eighteen degrees with light rain in Paris.",
+            "Your five-minute timer is set.",
+        ],
+        first_word_ms=820,
+        first_sound_ms=340,
+        tools=[
+            {"name": "get_weather", "result": "18C, light rain", "elapsed_ms": 1_480},
+            {"name": "set_timer", "result": "ok", "elapsed_ms": 42},
+        ],
+    ),
+)
+
+# Transcripts whose word error rate you can count by hand, to check the counting itself.
+GOLDEN = (
+    (
+        Turn(
+            "golden_01_wer_5pct",
+            said="today seems like a really good day to go for a walk "
+            "in the park with my dog and friends",
+            heard="today seems like a really great day to go for a walk "
+            "in the park with my dog and friends",
+            reply=["That sounds like a lovely walk."],
+        ),
+        "5.0",
+        "1 substitution, 20-word reference",
+    ),
+    (
+        Turn(
+            "golden_02_wer_10pct",
+            said="please set a quick timer for ten minutes starting now",
+            heard="please set a quick timer for eleven minutes starting now",
+            reply=["Timer set for eleven minutes."],
+        ),
+        "10.0",
+        "1 substitution, 10-word reference",
+    ),
+    (
+        Turn(
+            "golden_03_wer_25pct",
+            said="the meeting starts at three in the afternoon",
+            heard="meeting starts at four in the afternoon",
+            reply=["Got it, four in the afternoon."],
+        ),
+        "25.0",
+        "1 substitution + 1 deletion, 8-word reference",
+    ),
+)
+
+
+def _write_csv(path: Path, columns: tuple[str, ...], rows: list[dict[str, str]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=columns)
+        writer.writeheader()
+        writer.writerows(rows)
     print(f"  wrote {path}")
 
 
-def _turn(
-    journal: InMemoryRingBuffer,
-    sid: str,
-    t_start: float,
-    stt_text: str,
-    reply_sentences: list[str],
-    agent_first_token_delay_ms: float = 350,
-    tts_spans_ms: list[float] | None = None,
-    interruption_after_first_audio_ms: float | None = None,
-    tool_calls: list[dict[str, object]] | None = None,
-) -> None:
-    """Emit a canonical turn's worth of records.
-
-    ``reply_sentences`` holds the spoken text of each ``stage.tts.execute``
-    record, one per entry in ``tts_spans_ms``; ``llm_judge.py`` reads it.
-
-    ``interruption_after_first_audio_ms`` places ``interruption.start`` on
-    the same clock as the rest of the turn, that many ms after first audio.
-
-    ``tool_calls`` is an optional list of ``{"name", "args", "result",
-    "elapsed_ms"}`` dicts; each becomes a paired
-    ``tool.call.started`` / ``tool.call.result`` following the same
-    shape chapter 7 emits.
-    """
-    if tts_spans_ms is None:
-        tts_spans_ms = [300]
-    if len(reply_sentences) != len(tts_spans_ms):
-        raise ValueError("reply_sentences needs one sentence per tts_spans_ms entry")
-    # The first TTS sentence is the first audible reply. On a tool turn
-    # it serves as chapter-7-style filler, so tool execution continues
-    # after the user has heard the bot respond.
-    first_audio_gap_ms = agent_first_token_delay_ms + tts_spans_ms[0]
-    stt_final_t = t_start + 1000
-    first_token_t = stt_final_t + agent_first_token_delay_ms
-    first_audio_t = stt_final_t + first_audio_gap_ms
-    _emit(journal, "turn.started", sid, {"stage": "turn", "t_ms": t_start})
-    _emit(
-        journal,
-        "stt.final",
-        sid,
-        {"stage": "stt", "text": stt_text, "t_ms": stt_final_t},
-    )
-    _emit(
-        journal,
-        "agent.first_token",
-        sid,
-        {"stage": "agent", "t_ms": first_token_t},
-    )
-    _emit(
-        journal,
-        "tts.first_audio",
-        sid,
-        {"stage": "tts", "t_ms": first_audio_t},
-    )
-    _emit(
-        journal,
-        "stage.tts.execute",
-        sid,
-        {"stage": "tts", "text": reply_sentences[0], "elapsed_ms": tts_spans_ms[0]},
-    )
-    for tc in tool_calls or ():
-        _emit(
-            journal,
-            "tool.call.started",
-            sid,
-            {"stage": "tool", "name": tc["name"], "args": tc.get("args", {})},
-        )
-        _emit(
-            journal,
-            "tool.call.result",
-            sid,
-            {
-                "stage": "tool",
-                "name": tc["name"],
-                "elapsed_ms": tc["elapsed_ms"],
-                "result": tc["result"],
-            },
-        )
-    for text, ms in zip(reply_sentences[1:], tts_spans_ms[1:], strict=True):
-        _emit(
-            journal,
-            "stage.tts.execute",
-            sid,
-            {"stage": "tts", "text": text, "elapsed_ms": ms},
-        )
-    if interruption_after_first_audio_ms is not None:
-        _emit(
-            journal,
-            "interruption.start",
-            sid,
-            {"stage": "vad", "t_ms": first_audio_t + interruption_after_first_audio_ms},
-        )
-    _emit(
-        journal,
-        "turn.gap",
-        sid,
-        {
-            "stage": "turn",
-            "total_gap_ms": first_audio_gap_ms,
-            "text": stt_text,
-        },
-    )
-
-
-def build_all(output_root: Path = HERE) -> list[dict[str, str]]:
-    bundles = output_root / "bundles"
-    ground_truth = output_root / "ground_truth.csv"
-    specs: list[tuple[str, dict]] = [
-        # Fast clean turn.
-        (
-            "turn_01_fast.bundle",
-            {
-                "t_start": 1_000_000.0,
-                "stt_text": "what time is it",
-                "reply_sentences": [
-                    "It's ten past three.",
-                    "That's in the afternoon.",
-                    "Anything else I can help with?",
-                ],
-                "agent_first_token_delay_ms": 350,
-                "tts_spans_ms": [300, 280, 310],
-            },
-        ),
-        # Slow agent turn (P95 spike).
-        (
-            "turn_02_slow_agent.bundle",
-            {
-                "t_start": 1_100_000.0,
-                "stt_text": "tell me a joke",
-                "reply_sentences": [
-                    "Why did the scarecrow win an award?",
-                    "Because he was outstanding in his field.",
-                ],
-                "agent_first_token_delay_ms": 2100,
-                "tts_spans_ms": [320, 290],
-            },
-        ),
-        # Normal turn with a ghost interruption (like ch11 bug 3).
-        (
-            "turn_03_ghost_interrupt.bundle",
-            {
-                "t_start": 1_200_000.0,
-                "stt_text": "whats the weather",
-                "reply_sentences": ["It's eighteen degrees with light rain right now."],
-                "agent_first_token_delay_ms": 400,
-                "tts_spans_ms": [310],
-                "interruption_after_first_audio_ms": 240.0,
-            },
-        ),
-        # Normal turn, correctly interrupted by a real user.
-        (
-            "turn_04_real_interrupt.bundle",
-            {
-                "t_start": 1_300_000.0,
-                "stt_text": "stop",
-                "reply_sentences": [
-                    "Okay, I've stopped the music.",
-                    "Want me to play something else instead?",
-                ],
-                "agent_first_token_delay_ms": 380,
-                "tts_spans_ms": [290, 310],
-                "interruption_after_first_audio_ms": 280.0,
-            },
-        ),
-        # Medium-clean turn.
-        (
-            "turn_05_medium.bundle",
-            {
-                "t_start": 1_400_000.0,
-                "stt_text": "remind me to buy milk",
-                "reply_sentences": [
-                    "Sure.",
-                    "I'll remind you to buy milk.",
-                    "When would you like the reminder?",
-                    "I can do this evening or tomorrow morning.",
-                ],
-                "agent_first_token_delay_ms": 600,
-                "tts_spans_ms": [310, 280, 300, 320],
-            },
-        ),
-        # Turn with two tool calls — exercises the chapter-7 tool
-        # shape so exercise 2's "run on tool-bearing bundles" has
-        # something to consume.
-        (
-            "tools_01_weather.bundle",
-            {
-                "t_start": 1_500_000.0,
-                "stt_text": "whats the weather in paris and set a timer for five minutes",
-                # The first sentence is chapter-7-style filler for get_weather.
-                "reply_sentences": [
-                    "Let me check the weather in Paris.",
-                    "It's eighteen degrees with light rain in Paris.",
-                    "Your five-minute timer is set.",
-                ],
-                "agent_first_token_delay_ms": 820,
-                "tts_spans_ms": [340, 310, 290],
-                "tool_calls": [
-                    {
-                        "name": "get_weather",
-                        "args": {"city": "paris"},
-                        "result": "18C, light rain",
-                        "elapsed_ms": 1480,
-                    },
-                    {
-                        "name": "set_timer",
-                        "args": {"seconds": 300},
-                        "result": "ok",
-                        "elapsed_ms": 42,
-                    },
-                ],
-            },
-        ),
-    ]
-
-    rows = []
-    for filename, kwargs in specs:
-        sid = filename.removesuffix(".bundle")
-        j = InMemoryRingBuffer(capacity=1_000)
-        _turn(j, sid, **kwargs)
-        _save(j, sid, filename, into=bundles)
-        rows.append(
-            {
-                "bundle": filename,
-                "reference_transcript": kwargs["stt_text"],
-                "had_real_barge_in": "1" if filename == "turn_04_real_interrupt.bundle" else "0",
-                "had_tool_call": "1" if kwargs.get("tool_calls") else "0",
-            }
-        )
-
-    output_root.mkdir(parents=True, exist_ok=True)
-    with ground_truth.open("w", newline="") as f:
-        w = csv.DictWriter(
-            f,
-            fieldnames=[
-                "bundle",
-                "reference_transcript",
-                "had_real_barge_in",
-                "had_tool_call",
-            ],
-        )
-        w.writeheader()
-        w.writerows(rows)
-    print(f"  wrote {ground_truth}")
-    return rows
+def build_all(output_root: Path = HERE) -> None:
+    for spec in TURNS:
+        record_turn(spec).save(output_root / "bundles" / f"{spec.bundle}.bundle")
+    _write_csv(output_root / "ground_truth.csv", SAMPLE_COLUMNS, [spec.labels() for spec in TURNS])
 
 
 def build_golden(output_root: Path = HERE) -> None:
-    """Build the golden WER fixtures.
-
-    Each bundle has a hand-tuned mismatch between the STT hypothesis
-    (the text in ``stt.final``) and the reference transcript (in
-    ``ground_truth.csv``), producing a known, reproducible WER value.
-    Use these to verify the WER pipeline before pointing it at real
-    recordings — if the numbers below don't match, your pipeline has
-    drifted.
-
-    Three fixtures:
-
-    | bundle                       | ref words | edits | expected WER |
-    |------------------------------|-----------|-------|--------------|
-    | golden_01_wer_5pct.bundle    | 20        | 1 sub | 5.0%         |
-    | golden_02_wer_10pct.bundle   | 10        | 1 sub | 10.0%        |
-    | golden_03_wer_25pct.bundle   |  8        | 2     | 25.0%        |
-
-    All edits are at the word level (the same shape ``_wer_words``
-    in ``evals.py`` measures). Punctuation matters — neither side
-    includes any.
-    """
     golden = output_root / "bundles" / "golden"
-    golden_ground_truth = golden / "ground_truth.csv"
-    cases = [
-        {
-            "filename": "golden_01_wer_5pct.bundle",
-            "reference": (
-                "today seems like a really good day to go for a walk "
-                "in the park with my dog and friends"
-            ),
-            "hypothesis": (
-                # 1 substitution: "great" instead of "good" (word 6 of 20)
-                "today seems like a really great day to go for a walk "
-                "in the park with my dog and friends"
-            ),
-            "expected_wer_pct": 5.0,
-            "reply": "That sounds like a lovely walk.",
-            "note": "1 substitution, 20-word reference",
-        },
-        {
-            "filename": "golden_02_wer_10pct.bundle",
-            "reference": "please set a quick timer for ten minutes starting now",
-            "hypothesis": (
-                # 1 substitution: "eleven" instead of "ten" (word 7 of 10)
-                "please set a quick timer for eleven minutes starting now"
-            ),
-            "expected_wer_pct": 10.0,
-            "reply": "Timer set for eleven minutes.",
-            "note": "1 substitution, 10-word reference",
-        },
-        {
-            "filename": "golden_03_wer_25pct.bundle",
-            "reference": "the meeting starts at three in the afternoon",
-            "hypothesis": (
-                # 1 deletion ("the") + 1 substitution ("four" for "three") = 2 / 8 = 25%
-                "meeting starts at four in the afternoon"
-            ),
-            "expected_wer_pct": 25.0,
-            "reply": "Got it, four in the afternoon.",
-            "note": "1 substitution + 1 deletion, 8-word reference",
-        },
-    ]
-
-    rows: list[dict[str, str]] = []
-    t = 9_000_000.0
-    for case in cases:
-        sid = case["filename"].removesuffix(".bundle")
-        j = InMemoryRingBuffer(capacity=1_000)
-        _turn(
-            j,
-            sid,
-            t_start=t,
-            stt_text=case["hypothesis"],
-            # The reply follows the STT hypothesis, so a transcription error
-            # becomes a wrong answer the user hears.
-            reply_sentences=[case["reply"]],
-        )
-        _save(j, sid, case["filename"], into=golden)
-        rows.append(
-            {
-                "bundle": case["filename"],
-                "reference_transcript": case["reference"],
-                "expected_wer_pct": f"{case['expected_wer_pct']:.1f}",
-                "had_real_barge_in": "0",
-                "had_tool_call": "0",
-                "note": case["note"],
-            }
-        )
-        t += 100_000
-
-    golden.mkdir(parents=True, exist_ok=True)
-    with golden_ground_truth.open("w", newline="") as f:
-        w = csv.DictWriter(
-            f,
-            fieldnames=[
-                "bundle",
-                "reference_transcript",
-                "expected_wer_pct",
-                "had_real_barge_in",
-                "had_tool_call",
-                "note",
-            ],
-        )
-        w.writeheader()
-        w.writerows(rows)
-    print(f"  wrote {golden_ground_truth}")
+    rows = []
+    for spec, expected_wer_pct, note in GOLDEN:
+        record_turn(spec).save(golden / f"{spec.bundle}.bundle")
+        rows.append({**spec.labels(), "expected_wer_pct": expected_wer_pct, "note": note})
+    _write_csv(golden / "ground_truth.csv", (*SAMPLE_COLUMNS, "expected_wer_pct", "note"), rows)
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -415,16 +332,14 @@ def main(argv: list[str] | None = None) -> None:
     )
     args = parser.parse_args(argv)
     golden = args.output_root / "bundles" / "golden"
-    golden_ground_truth = golden / "ground_truth.csv"
 
     print("Building evaluation bundles...")
     build_all(args.output_root)
-    print("\nBuilding golden WER bundles (reproducible non-zero WER)...")
+    print("\nBuilding golden WER bundles...")
     build_golden(args.output_root)
     print(
         "\nRun evals against the golden set with:\n"
-        f"  uv run python {HERE / 'evals.py'} "
-        f"{golden} {golden_ground_truth}\n"
+        f"  uv run python {HERE / 'evals.py'} {golden} {golden / 'ground_truth.csv'}\n"
         "Expected WERs: 5.0%, 10.0%, 25.0%, aggregate 10.5%."
     )
 

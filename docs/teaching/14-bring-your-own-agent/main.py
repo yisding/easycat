@@ -1,22 +1,15 @@
-"""Chapter 14 — bring your own agent via GenericWorkflowBridge.
+"""Chapter 14 — bring your own agent.
 
-Chapter 13 handed ``agents.Agent(...)`` to ``EasyConfig(agent=...)``.
-Under the hood, ``create_session`` wrapped it in an
-``OpenAIAgentsBridge`` so the runtime could drive it. This chapter
-drops the OpenAI Agents SDK and plugs in a plain async class — the
-same Session code, a different brain.
+Chapter 13 handed EasyCat an agent built with the OpenAI Agents SDK. This script uses
+the same audio pipeline with a plain Python class as the agent. The class:
 
-Three things this script demonstrates:
+1. streams its reply, so the first sentence can be spoken while the rest is written;
+2. stops writing when the caller interrupts, and corrects its own history afterwards;
+3. hangs up when the caller says goodbye, after the farewell has been spoken.
 
-1. A ``GenericWorkflowBridge`` in *deep mode* — our workflow gets a
-   ``cancel_token`` alongside the user text, so we can stop the LLM
-   stream the instant the user barges in.
-2. Session actions: the workflow enqueues an ``EndCallAction`` when
-   the user says goodbye. ``CoreSessionActionExecutor`` dispatches
-   it and the session stops after the current turn.
-3. Output processors: a three-item pronunciation chain (strip
-   markdown, fix one name, pause on phone numbers) that runs on
-   every committed assistant utterance before it reaches TTS.
+Three output processors also adjust each piece of text just before the TTS reads it.
+
+    uv run python docs/teaching/14-bring-your-own-agent/main.py
 
 Dependencies:
     uv sync --extra quickstart --group dev
@@ -48,10 +41,9 @@ from easycat import (
     wait_for_shutdown_signal,
 )
 from easycat.cancel import CancelToken
-from easycat.integrations.agents import GenericWorkflowBridge
 from easycat.integrations.agents.base import AgentRecorder, CancellationMode
 from easycat.llm_output_processing import LLMOutputProcessor
-from easycat.session.actions import CoreSessionActionExecutor, EndCallAction, SessionActions
+from easycat.session.actions import EndCallAction, SessionActions
 
 if TYPE_CHECKING:
     from openai import AsyncOpenAI
@@ -68,7 +60,7 @@ def _display_path(path: Path) -> Path:
 
 
 def measurement_commands(path: Path) -> tuple[str, str]:
-    """Commands that read this production-shaped bundle directly."""
+    """The two `easycat latency` commands that read this recording."""
     base = ["uv", "run", "easycat", "latency", str(_display_path(path))]
     return (
         shlex.join(base),
@@ -77,7 +69,7 @@ def measurement_commands(path: Path) -> tuple[str, str]:
 
 
 def pronunciation_command(path: Path) -> str:
-    """Inspect the scheduler's provider-ready pronunciation payloads."""
+    """List the exact text that was handed to the TTS."""
     return shlex.join(
         [
             "uv",
@@ -94,7 +86,7 @@ def pronunciation_command(path: Path) -> str:
 
 
 def build_output_processors() -> list[LLMOutputProcessor]:
-    """Build the chapter's pronunciation stack from the public factory."""
+    """Turn text written for a screen into text written for a voice."""
     return [
         MarkdownStripProcessor(),
         *default_pronunciation_processors(
@@ -105,15 +97,7 @@ def build_output_processors() -> list[LLMOutputProcessor]:
 
 
 class MyWorkflow:
-    """Our brain. No framework — just async + OpenAI chat completions.
-
-    Deep mode is opted into by the signature: as long as
-    ``on_user_turn`` names a ``recorder`` parameter, the bridge runs
-    us in deep mode and wires ``cancel_token`` through. We don't
-    actually need the recorder here (we aren't journalling tool
-    calls), but naming it is the switch. The history hooks below
-    keep our private message list aligned with what the caller heard.
-    """
+    """An agent with no framework: a message list and the OpenAI chat API."""
 
     def __init__(self, client: AsyncOpenAI, actions: SessionActions) -> None:
         self._client = client
@@ -122,9 +106,8 @@ class MyWorkflow:
             {
                 "role": "system",
                 "content": (
-                    "You are a helpful voice assistant. Keep replies under two sentences. "
-                    "If the user says goodbye or asks to hang up, reply with a brief "
-                    "farewell — the transport layer will hang up for you."
+                    "You are a helpful voice assistant. Your words are read aloud, so write "
+                    "plain sentences without lists or links. Keep replies under two sentences."
                 ),
             }
         ]
@@ -133,15 +116,15 @@ class MyWorkflow:
         self,
         text: str,
         *,
-        recorder: AgentRecorder,  # unused here, but names the deep mode switch
+        recorder: AgentRecorder,  # naming this parameter selects deep mode
         cancel_token: CancelToken | None,
     ) -> AsyncIterator[str]:
         self._history.append({"role": "user", "content": text})
 
-        # Toy intent check; a real app would route via tool calls.
+        # A keyword check keeps the example short. A real agent would use a tool call.
         if any(w in text.lower() for w in ("bye", "hang up", "goodbye")):
-            # Ask the session to stop after this turn finishes speaking.
-            # no_interrupt=True holds barge-in until the hang-up runs.
+            # This only queues the request. EasyCat hangs up after the farewell has been
+            # spoken. no_interrupt=True: talking over the farewell does not cancel it.
             self._actions.enqueue(
                 EndCallAction(reason="user requested hang-up", no_interrupt=True)
             )
@@ -166,32 +149,30 @@ class MyWorkflow:
                     if not delta:
                         continue
                     full += delta
-                    yield delta  # the bridge wraps each chunk as a text_delta event
+                    yield delta
         finally:
-            # BridgeTemplate closes this generator on barge-in. Commit the
-            # delivered prefix before apply_interruption rewrites it to what
-            # the caller actually heard.
+            # This also runs when EasyCat closes the generator after a barge-in. Store what
+            # was written; apply_interruption then cuts it back to what was heard.
             if full:
                 self._history.append({"role": "assistant", "content": full})
 
     def apply_interruption(self, delivered_text: str, mode: CancellationMode) -> None:
-        """Rewrite private history to the portion the caller actually heard."""
+        """EasyCat calls this after a barge-in with the text the caller heard."""
         suffix = "..." if delivered_text and mode is CancellationMode.IMMEDIATE_STOP else ""
         self.replace_last_assistant_text(f"{delivered_text}{suffix}")
 
     def replace_last_assistant_text(self, text: str) -> None:
-        """Let interruption (and EasyConfig strip_markdown cleanup) update private history."""
+        """Change the last reply, unless the caller has spoken since."""
         for message in reversed(self._history):
             if message["role"] == "assistant":
                 message["content"] = text
                 return
             if message["role"] == "user":
-                # No assistant output was generated for this turn. Do not
-                # rewrite the previous turn's already-committed response.
+                # Nothing was written for this turn. Leave the previous reply alone.
                 return
 
     def snapshot_state(self) -> dict[str, object]:
-        """Allowlist privacy-safe workflow metadata for debug artifacts."""
+        """Choose what a debug bundle may contain about this agent: counts, no words."""
         last_assistant = next(
             (
                 str(message["content"])
@@ -214,27 +195,19 @@ async def main() -> None:
     if not os.getenv("OPENAI_API_KEY"):
         raise SystemExit("Set OPENAI_API_KEY.")
 
-    # The custom workflow owns this client; EasyCat only owns providers and
-    # transports it creates from EasyConfig. Keep the caller-owned scope outer.
+    # This script created the client, so this script closes it, after the session.
     async with AsyncOpenAI() as client:
-        actions = SessionActions()  # shared: workflow enqueues, session drains
+        actions = SessionActions()  # the workflow adds requests, the session runs them
         workflow = MyWorkflow(client, actions)
-        bridge = GenericWorkflowBridge(workflow)
-        assert bridge.deep_mode, "deep mode required for mid-turn interruption"
-
-        # A tiny pronunciation pipeline. Processors run serially on every
-        # committed assistant utterance before the text reaches TTS; a
-        # raise in one is logged and the next runs (fail-open).
-        processors = build_output_processors()
 
         config = EasyConfig(
-            agent=bridge,  # ← the whole point of this chapter
+            agent=workflow,  # EasyCat finds on_user_turn and wraps it in a bridge
             transport=LocalTransportConfig(),
-            stt="openai",
+            stt="openai-realtime",
             tts="openai",
-            output_processors=processors,
+            on_agent_failure="Sorry, I lost my train of thought. Could you say that again?",
+            output_processors=build_output_processors(),
             session_actions=actions,
-            action_executors=(CoreSessionActionExecutor(),),
             debug="light",
         )
         session = create_session(config)
@@ -245,19 +218,17 @@ async def main() -> None:
                 print("Talk to your custom agent. Say 'goodbye' to have it hang up.\n")
                 await wait_for_shutdown_signal(session)
         finally:
-            # Session exit preserves the read-only journal view. Export while
-            # the custom workflow's client is still in its separately owned
-            # scope, including when shutdown arrives through cancellation.
+            # The session has stopped by now, but its journal can still be read.
             RUNS_DIR.mkdir(exist_ok=True)
             path = RUNS_DIR / f"ch14-bridge-{int(time.time())}.bundle"
             try:
                 export_debug_bundle(session, path, overwrite=True)
                 print(f"Wrote bundle → {_display_path(path)}")
                 human_command, json_command = measurement_commands(path)
-                print("Measure this production-shaped bundle directly:")
+                print("Measure it with:")
                 print(f"  {human_command}")
                 print(f"  {json_command}")
-                print("Inspect its provider-ready pronunciation payloads:")
+                print("See the exact text the TTS was given with:")
                 print(f"  {pronunciation_command(path)}")
             except Exception as exc:  # noqa: BLE001 — teaching script
                 print(f"(no bundle written: {exc})")

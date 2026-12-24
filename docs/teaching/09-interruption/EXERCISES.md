@@ -4,293 +4,237 @@
 [← Back to chapter](./README.md) · [Ladder index](../) · [Progress worksheet](../PROGRESS.md) · [Chapter 10 — Cleaning the Signal →](../10-cleaning-signal/)
 <!-- END auto:navigation -->
 
+Tasks 1, 2 and 3 need no microphone and no keys.
+
 <!-- BEGIN auto:exercise-protocol -->
-> **Completion evidence for every task**
->
-> 1. **Before hints:** keep your initial prediction or plan.
-> 2. **After the attempt:** keep the exact command or change and one observed field,
->    measurement, or behavior.
-> 3. **Before moving on:** explain in one sentence why the evidence supports or changes
->    your model.
->
-> A task is complete when all three are present. Keep a wrong first answer visible;
-> it is evidence to explain after revealing hints, not an answer to rewrite.
+> **How to use these.** Write down what you expect before you run anything, then
+> compare it with what happened. A wrong prediction is the useful kind: work out why
+> before you move on. Hints are ordered from nudge to answer, so open one at a time.
 <!-- END auto:exercise-protocol -->
 
-## 1. Probe the over-/under-shoot of `heard_text`
+## 1. How long may the queue be?
 
-**Task.** Run `estimate.py`. Interrupt the bot as close as you can
-after hearing one word; repeat several times because a human reaction
-is not an exact clock. Open each bundle — does `heard_text` end at that
-word, or does it over- or under-shoot? Then inspect the production
-transport capabilities without opening audio devices:
+**Task.** `heard_probe.py` uses the real limit from `estimate.py`, so you can change the limit and
+see what it does. In `estimate.py`, change `MAX_QUEUED_MS` from `2_000` to `10_000`. Predict what
+happens to `text_sent`, `text_heard` and `estimate`, then run:
 
 ```bash
-uv run python docs/teaching/09-interruption/playback_evidence.py
+uv run python docs/teaching/09-interruption/heard_probe.py --at 4
 ```
 
-<!-- BEGIN auto:exercise-hints -->
-**Hints**
-
-After your first attempt, open Hint 1 only. Close it and try again before opening
-the next hint; keep each attempt in your evidence record.
-
-<details markdown="1">
-<summary>Hint 1 of 5</summary>
-
-The toy estimator multiplies `bytes_accepted` by ~15 chars / 48000
-   bytes / second (24 kHz × 2 bytes/sample), so it charges every
-   character 1/15 s (~67 ms): "yes" gets ~200 ms and "elephant"
-   ~530 ms. Errors come from text whose spoken length differs from its
-   character count ("1999", "Dr.", pauses at commas and full stops) and
-   from each voice's own rate.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 2 of 5</summary>
-
-The playback queue also lies: `transport.send_audio=True`
-   means accepted, not heard. `clear_audio()` drops queued chunks,
-   so `bytes_accepted` *overcounts* by that unplayed backlog. A
-   `False` return is different: that chunk was rejected and the
-   corrected toy does not count it at all.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 3 of 5</summary>
-
-Net effect: `heard_text` *usually* overshoots, by however much
-   audio was queued when you interrupted — whole sentences when TTS
-   runs ahead of playback. On a *slow* word at the start of a sentence
-   it can undershoot.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 4 of 5</summary>
-
-Production uses the strongest progress evidence each transport
-   exposes. `LocalTransport` and WebRTC emit `TransportAudioDelivered`
-   when their output callback/track consumes a chunk. Twilio sends
-   playback marks and emits `PlaybackMarkAck` when Twilio acknowledges
-   reaching them. Other transports fall back to a serial-playout timing
-   estimate from the send log.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 5 of 5</summary>
-
-These signals are stronger than `send_audio=True`, but none is
-   literal ground truth at the human ear: device, network, and acoustic
-   delays can remain after the transport milestone.
-
-</details>
-<!-- END auto:exercise-hints -->
-
-## 2. Make markdown break the estimator
-
-**Task.** Have the agent reply with markdown-heavy output (ask it
-for a table or a bulleted list). The text fed to TTS is
-`strip_markdown(text)` — shorter than the original. How does this
-affect `heard_text` vs reality?
+Now ask the opposite question. A short queue means that there is less to throw away, so why not
+100 ms? Say what would have to go wrong for you to hear the difference, then try it in the probe and
+look at `estimate`. Undo the change afterwards.
 
 <!-- BEGIN auto:exercise-hints -->
 **Hints**
 
-After your first attempt, open Hint 1 only. Close it and try again before opening
-the next hint; keep each attempt in your evidence record.
+Try it first, then open one hint at a time.
 
 <details markdown="1">
 <summary>Hint 1 of 3</summary>
 
-`sentences_sent` records the *stripped* text (what TTS actually
-   spoke). `bytes_accepted` is accepted bytes of the stripped audio.
-   So `bytes_accepted → heard_chars` is internally consistent *on
-   the stripped text*, before the playback-queue correction.
+The speaker plays at the same speed whatever is waiting behind it.
 
 </details>
 
 <details markdown="1">
 <summary>Hint 2 of 3</summary>
 
-The bug arises when you append `heard_text` back into the
-   conversation history — should it be the stripped version (what
-   the user heard) or the original (what the LLM produced)? The
-   toy uses stripped, which is correct for the *next turn's
-   prompt* but loses the markdown structure.
+`text_sent` now ends in "a cup of stock. Let", 28 words past what was heard. `text_heard` and
+`estimate` do not move, because the estimate subtracts the queue, however long it is.
 
 </details>
 
 <details markdown="1">
 <summary>Hint 3 of 3</summary>
 
-Production makes the same choice: `TurnRunner` strips markdown,
-   rewrites the agent's last assistant message to the stripped text
-   (`replace_last_assistant_text`), and keeps the original only as a
-   journaled markdown-strip record for debugging. `interruption.py`
-   then estimates heard text over the TTS chunk text actually
-   synthesized.
+The queue is also a reserve. With 100 ms in it, a voice service that pauses for 200 ms leaves a
+gap in the middle of a word. That is the jitter buffer from chapter 1. The estimate gets worse too:
+it says "butter until it", two words too many. With so little in stock, the sentence that you
+interrupt is still being made, and its length has to be guessed.
 
 </details>
 <!-- END auto:exercise-hints -->
 
-## 3. Why does AEC fix self-interruption?
+## 2. Lose the question
 
-**Task.** Run `estimate.py` on speakerphone (no headphones). The
-bot interrupts itself. Why does AEC fix this, and why is VAD alone
-not enough?
-
-<!-- BEGIN auto:exercise-hints -->
-**Hints**
-
-After your first attempt, open Hint 1 only. Close it and try again before opening
-the next hint; keep each attempt in your evidence record.
-
-<details markdown="1">
-<summary>Hint 1 of 4</summary>
-
-VAD's job is "is this frame speech?" — it can't distinguish
-   the user's speech from the bot's speech radiated back through
-   the speaker. From VAD's perspective, both are equally
-   "speech."
-
-</details>
-
-<details markdown="1">
-<summary>Hint 2 of 4</summary>
-
-AEC takes the TTS audio we sent to the speaker as a
-   *reference*, and subtracts the echo path's filtered version of
-   that reference from the mic. The result is a mic signal that
-   no longer contains the bot's voice — only the user's.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 3 of 4</summary>
-
-AEC is *dual-input* (mic + reference); VAD is *single-input*
-   (mic only). No amount of better VAD will fix the loop, because
-   the information VAD needs isn't in its input.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 4 of 4</summary>
-
-This is the preview of chapter 10.
-
-</details>
-<!-- END auto:exercise-hints -->
-
-## 4. Trace the turn that triggers barge-in
-
-**Task.** Run the provider-free continuity probe:
+**Task.** In `next_turn_probe.py` your second question reaches the model. Break that. At the very end
+of `route_barge_in` in `estimate.py`, change `return None, False` to
+`return None, True`. Say what a user would notice, then run:
 
 ```bash
-uv run python docs/teaching/09-interruption/barge_in_turn_probe.py
+uv run python docs/teaching/09-interruption/next_turn_probe.py
 ```
 
-Explain why the triggering `speech_started` event must not be consumed
-by the cancellation branch, and why the mic frames are still available
-after the coordinator waits for the old bot task.
+Follow `consumed` through `coordinator` and name the line that no longer runs. Undo the change.
 
 <!-- BEGIN auto:exercise-hints -->
 **Hints**
 
-After your first attempt, open Hint 1 only. Close it and try again before opening
-the next hint; keep each attempt in your evidence record.
+Try it first, then open one hint at a time.
 
 <details markdown="1">
-<summary>Hint 1 of 4</summary>
+<summary>Hint 1 of 3</summary>
 
-`route_barge_in` returns `event_consumed: false`. The coordinator
-   therefore falls through to the same STT-start branch used by an
-   ordinary user turn.
+The bot still stops. Everything inside `route_barge_in` works as before.
 
 </details>
 
 <details markdown="1">
-<summary>Hint 2 of 4</summary>
+<summary>Hint 2 of 3</summary>
 
-`mic_producer` is a separate coroutine. It keeps adding pre-roll and
-   live frames to `mic_queue` while cooperative bot shutdown finishes.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 3 of 4</summary>
-
-Temporarily change the final `return` in `cancel.py`'s
-   `route_barge_in` to report `consumed=True`, then rerun the probe (it
-   loads `cancel.py`). The `stt.*` entries disappear, which is the old
-   behavior: the bot stops, but the user must repeat the interruption.
-   Revert the change afterwards.
+The probe prints `estimate.py: the model never got the second question`.
 
 </details>
 
 <details markdown="1">
-<summary>Hint 4 of 4</summary>
+<summary>Hint 3 of 3</summary>
 
-On process shutdown, the coordinator must stop both possible
-   in-flight owners—STT and the bot task—before the shared TTS/client/VAD
-   stack closes.
+`if consumed: continue` skips the code that opens an STT stream on `speech_started`. The frames
+that follow find no open stream, so your words are dropped. The user hears a bot that stops
+politely and then says nothing.
 
 </details>
 <!-- END auto:exercise-hints -->
 
-## 5. Separate cancel control from audible silence
+## 3. What did the caller hear?
 
-**Task.** Run the deterministic cancellation-latency probe:
+**Task.** A caller interrupts 7 seconds after the bot started to speak. You have three pieces of
+information:
 
-```bash
-uv run python docs/teaching/09-interruption/cancel_latency_probe.py
-```
+- your program sent 12 s of audio, all of it within the first two seconds;
+- the phone company has confirmed that the first 5 s were played;
+- the confirmation is one second old.
 
-Then change the scripted bot return from 80 ms to 150 ms without
-changing the transport's 30 ms return. Predict the completion record
-before re-running it.
+What is the most that the caller can have heard, and what is the least? Which number would you use
+to shorten the history? Then two more cases:
+
+- After you sent `clear`, a confirmation arrives for all 12 seconds. What does it tell you?
+- Nobody interrupts. When can your program say that the bot has stopped speaking?
 
 <!-- BEGIN auto:exercise-hints -->
 **Hints**
 
-After your first attempt, open Hint 1 only. Close it and try again before opening
-the next hint; keep each attempt in your evidence record.
+Try it first, then open one hint at a time.
 
 <details markdown="1">
 <summary>Hint 1 of 4</summary>
 
-`cancel_to_clear_audio_return_ms` should remain 30 ms. It measures
-   when the transport's queue-clear call returns.
+Audio plays at normal speed, so the clock gives an upper limit.
 
 </details>
 
 <details markdown="1">
 <summary>Hint 2 of 4</summary>
 
-`cancel_to_bot_task_return_ms` should become 150 ms. Cooperative
-   cancellation is not complete until the old task exits and its result
-   is observed.
+At most 7 s, because only 7 s have passed. At least 5 s, because that much is confirmed. The
+truth is probably close to 6 s, since the confirmation is a second old.
 
 </details>
 
 <details markdown="1">
 <summary>Hint 3 of 4</summary>
 
-The triggering `speech_started` still has `event_consumed: false`;
-   cancellation latency must not discard the next user turn.
+The late confirmation tells you nothing about what was heard. Twilio returns marks for audio that
+was cleared as well. A program that believes it puts 12 s into the history.
 
 </details>
 
 <details markdown="1">
 <summary>Hint 4 of 4</summary>
 
-A fast `clear_audio()` return does not prove acoustic silence at the
-   human ear. It is a software control milestone, not playback or
-   perception evidence.
+By the clock, 12 s after the first piece was sent, although the sending took only two. The
+confirmations run about a second behind on this line, so the caller hears the last word somewhere
+between 12 and 13 s. If your next step is to hang up, wait for the last confirmation.
+
+</details>
+<!-- END auto:exercise-hints -->
+
+## 4. Move the trigger
+
+**Task.** `min_speech_duration_ms` decides how much speech counts as an interruption. In
+`estimate.py`, add it to the call `VADConfig(min_silence_duration_ms=END_SILENCE_MS)`, and try 100,
+250 and 500. With 500, also set `PREROLL_FRAMES` to 35, and say why that is necessary. For each
+value, ask for the recipe four times, and during the answer do one of these:
+
+| You | 100 ms | 250 ms | 500 ms |
+|---|---|---|---|
+| cough | | | |
+| say "mm-hm" | | | |
+| say "stop" | | | |
+| say "sorry, what came after the onion?" | | | |
+
+Write down whether the bot stopped, and whether it stopped too early, too late or just right.
+Predict the table first. Is there a value that gets all four rows right?
+
+<!-- BEGIN auto:exercise-hints -->
+**Hints**
+
+Try it first, then open one hint at a time.
+
+<details markdown="1">
+<summary>Hint 1 of 3</summary>
+
+The line `history, bot (interrupted)` tells you that the detector fired during the answer. And a
+VAD that is sure after 500 ms needs a pre-roll that reaches back further than 460 ms.
+
+</details>
+
+<details markdown="1">
+<summary>Hint 2 of 3</summary>
+
+"Stop" is a short word. Said quickly it can be shorter than 500 ms, and then the slowest setting
+ignores the clearest request of the four.
+
+</details>
+
+<details markdown="1">
+<summary>Hint 3 of 3</summary>
+
+Length alone cannot separate "mm-hm" from "stop", so no value gets every row right. That is why
+the table in the chapter has rows about recognised words and about resuming.
+
+</details>
+<!-- END auto:exercise-hints -->
+
+## 5. Write a rule for tools
+
+**Task.** The caller says "book the table for eight", the bot starts a booking tool and says "one
+moment", and the caller interrupts with "actually, make it nine". Write down, in two or three
+sentences each, what your program should do if the interruption arrives
+
+- before the booking request was sent,
+- after it was sent, but before the answer came back,
+- after the booking was confirmed, while the bot was reading the confirmation out.
+
+For each case, also write what the history has to say so that the next answer is right.
+
+<!-- BEGIN auto:exercise-hints -->
+**Hints**
+
+Try it first, then open one hint at a time.
+
+<details markdown="1">
+<summary>Hint 1 of 3</summary>
+
+Stopping the sound and undoing an action are two different things.
+
+</details>
+
+<details markdown="1">
+<summary>Hint 2 of 3</summary>
+
+In the middle case nobody knows whether the booking exists. Let the request finish, for example
+with `asyncio.shield`, and look at the result before you do anything else.
+
+</details>
+
+<details markdown="1">
+<summary>Hint 3 of 3</summary>
+
+In the last case the table is booked for eight, whatever the caller heard. The history needs the
+shortened sentence *and* the tool's full result, or the model will book a second table.
 
 </details>
 <!-- END auto:exercise-hints -->
@@ -298,35 +242,26 @@ A fast `clear_audio()` return does not prove acoustic silence at the
 ## Self-check
 
 <!-- BEGIN auto:self-check-protocol -->
-> **Closed-book retrieval gate**
->
-> 1. Close the chapter narrative and every hint disclosure.
-> 2. Answer every numbered question below from memory, aloud or in writing.
-> 3. Support each answer with at least one observed field, measurement, or behavior
->    from your attempt record.
-> 4. Mark each answer **pass** or **retry** in your progress record.
->
-> If an answer needs notes, reopen only the section that owns the weak concept,
-> correct your explanation, close it, and retry. Continue only when every answer
-> passes without looking.
+> Close the chapter and answer from memory, out loud or in writing. If one question
+> stops you, reread only the section that covers it, then try again.
 <!-- END auto:self-check-protocol -->
 
-1. What changes between interruption versions A, B, and C, and which event
-   order distinguishes them?
-2. Why do bytes accepted not equal bytes heard, and how does rejected audio
-   differ from accepted-but-queued audio in the records?
-3. Why is `CancelToken` shared state rather than an exception?
-4. How does the triggering `speech_started` event survive cleanup and enter the
-   next STT turn?
-5. Which milestones distinguish clear-audio return, bot-task return,
-   transport playback evidence, and actual human hearing?
+1. Why does stopping the model have almost no effect on what you hear?
+2. In which order are the token, the queue and the reply task dealt with, and what goes wrong if you
+   swap the first two?
+3. Where do most of the milliseconds between your first sound and the bot's silence come from?
+4. What are written, sent and heard, and which one belongs in the history?
+5. Why does the estimate count sentence by sentence and not over the whole reply?
+6. The last word of an answer has been made and sent, and the caller says "stop" two seconds later.
+   How does EasyCat know that there is still something to stop, on your own sound card and on a
+   phone line?
 
 <!-- BEGIN auto:exercise-completion -->
 ---
-Self-check complete? Prepare the cumulative spine, then replay it through this chapter:
+
+Replay every no-hardware checkpoint up to this chapter:
 
 ```bash
-uv sync --extra quickstart --group dev
 uv run python docs/teaching/offline_spine.py --run --through 9 --jobs 4 --show-evidence
 ```
 

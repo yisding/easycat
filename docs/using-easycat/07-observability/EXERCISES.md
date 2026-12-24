@@ -1,130 +1,99 @@
 # Chapter 7 Exercises
 
-Generate the pair once before starting:
+None of these need a key or audio hardware. Record the four calls once before you start:
+
+```bash
+uv run python docs/using-easycat/07-observability/main.py incidents .easycat/tutorial/ch07
+```
+
+## 1. Predict the row, then make it
+
+In `main.py`, class `Voice` waits 0.15 seconds before the first sound. Change that to 1.2 seconds.
+Which one column of the latency table will grow, and what will `vad→tts` be, roughly? Write both down,
+record again, and check with:
+
+```bash
+uv run easycat bundles show .easycat/tutorial/ch07/good.bundle
+```
+
+<details><summary>What you should see</summary>
+
+Only `agent→tts` grows, to about 1,200 ms, and `vad→tts` becomes about 2,100: 500 for the end-of-turn
+wait, 400 for the agent and 1,200 for the voice.
+
+</details>
+
+Now pretend you had only the caller's complaint, "it was slow". What would you have done differently
+for this call and for `slow.bundle`?
+
+## 2. Tell four complaints apart
+
+For each complaint, name the first command you would run and what in its output would settle it:
+
+1. "I asked my question and nothing happened, so I hung up."
+2. "It keeps answering before I finish." (No single command shows this. What would you read?)
+3. "It takes ages, but only sometimes."
+4. "It told me the wrong opening hours."
+
+<details><summary>One set of answers</summary>
+
+1. `inspect --issues`: an error on that turn, or an empty transcript. 2. The conversation. A question
+split over two turns, or a reply to half a sentence, means the turn ended too early
+([chapter 3](../03-conversation-controls/)). 3. `latency`: compare P50 with P95, then open a slow
+turn and see which column differs. 4. The conversation again. If the transcript is right, the agent
+is wrong. If the transcript is wrong, listen.
+
+</details>
+
+## 3. Find out what `light` leaves out
+
+In `record_call`, change `debug="full"` to `debug="light"` and record again. Run `bundles show` on
+`good.bundle`. Which of these survive: the latency columns, the `spans`, the artifact count, the
+conversation from `read`? Which of the three complaints in the README could you no longer settle?
+
+## 4. Follow one word
+
+```bash
+uv run easycat journal grep .easycat/tutorial/ch07/wrong.bundle --query offers
+```
+
+The matches show where the word is stored without showing the text around it. Which record is the
+earliest? What does that tell you about where the mistake was made: before the agent, or in it?
+
+## 5. Explain a diff
 
 ```bash
 uv run python docs/using-easycat/07-observability/main.py pair .easycat/tutorial/ch07
+uv run easycat diff .easycat/tutorial/ch07/baseline.bundle .easycat/tutorial/ch07/candidate.bundle
 ```
 
-## 1. Read the JSON envelope
+Most columns are empty. Why does a typed conversation have no `vad_endpoint_to_stt_final`? Both
+transcripts are marked "changed". Is that a regression? What would you need to know to decide?
 
-Run:
-
-```bash
-uv run easycat bundles show .easycat/tutorial/ch07/baseline.bundle --json
-```
-
-Find these fields without depending on their exact timing values:
-
-- `schema_version`, `command`, and `status`;
-- `turn_count`, `records`, and `errors`;
-- the two entries under `turns`;
-- `issues.summary` and `artifact_count`.
-
-Why is asserting `turn_count == 2` more stable than asserting one local
-`agent_request_to_first_token_ms` value?
-
-## 2. Inspect issue triage
-
-Run both forms:
-
-```bash
-uv run easycat inspect .easycat/tutorial/ch07/baseline.bundle --issues
-uv run easycat inspect .easycat/tutorial/ch07/baseline.bundle --issues --json
-```
-
-The teaching bundle is clean. Compare the human display with the structured
-`issues` object. Which form belongs in a terminal investigation, and which
-belongs in automation?
-
-## 3. Filter replay
-
-Start with safe full-bundle replay:
+## 6. Replay one part
 
 ```bash
 uv run easycat replay .easycat/tutorial/ch07/baseline.bundle --fidelity artifact --tool-policy deny --json
 ```
 
-Copy one turn ID from `bundles show --json`, then add `--turn TURN_ID`. Compare
-the frame count. Next add `--stage agent` and confirm the stage list remains
-limited.
+Add `--stage agent` and compare the number of frames. Then answer: this command succeeded, so does the
+agent still give good answers today? (What did the replay actually run?)
 
-Do not change to `--tool-policy allow` as a reflex. On a tool-bearing bundle,
-first decide whether the effect is safe, should be stubbed, or should block the
-replay.
-
-## 4. Explain the diff
-
-Run:
+## 7. Record one variant by hand
 
 ```bash
-uv run easycat diff .easycat/tutorial/ch07/baseline.bundle .easycat/tutorial/ch07/candidate.bundle --json
+uv run python docs/using-easycat/07-observability/main.py record .easycat/tutorial/ch07/one.bundle
 ```
 
-Verify that both positional turns are matched and both transcript change flags
-are true. Notice that transcript bodies are redacted in stdout.
-
-Open the source script and identify the two response changes. Explain why
-redacted CLI output can report drift without making the source bundle safe to
-share.
-
-## 5. Compare light and full capture
-
-Change `record_bundle()` temporarily from `debug="full"` to `debug="light"`
-and write a new bundle. Both modes can export, but their live storage differs:
-light uses a bounded in-memory ring and full uses a persistent configured
-backend plus filesystem artifacts.
-
-Restore `debug="full"`. Find the generated SQLite journals under the current
-EasyCat data directory and run `bundles show` directly on one `.sqlite` path.
-
-## 6. Use automatic capture
-
-Replace explicit post-stop export with:
-
-```python
-session = create_text_session(
-    agent=SupportWorkflow(variant),
-    debug="full",
-    record_to=path.parent,
-)
-```
-
-Observe the timestamped output name created during stop. Which style is better
-for always-on production capture? Which is better when a test needs a stable
-filename? Restore the explicit export afterward.
-
-## 7. Open the debugger locally
-
-After installing the optional extra, run:
-
-```bash
-uv run easycat debugger serve .easycat/tutorial/ch07/baseline.bundle --no-open-browser
-```
-
-Open the loopback URL manually and locate the two turns, agent spans, and raw
-records. Stop the server with Ctrl+C.
-
-Do not use `--allow-remote` on an untrusted network. The debugger has no
-authentication and the source artifact is sensitive.
-
-## 8. Export a smaller sharing surface
-
-Run:
-
-```bash
-uv run easycat bundles export .easycat/tutorial/ch07/baseline.bundle --output .easycat/tutorial/ch07/context --json
-```
-
-Inspect the generated context pack before sharing it. Explain why “redacted”
-reduces risk but does not eliminate the need for review and access control.
+In `record_bundle`, drop the explicit `export_debug_bundle(...)` call and pass `record_to=path.parent`
+to `create_text_session(...)` instead. Look at the file name you get. When do you want that, and when
+do you want to choose the name yourself?
 
 ## Done when
 
-You can explain:
+You can say:
 
-- the difference between live events, a journal, and a bundle;
-- what `off`, `light`, and `full` capture modes own;
-- when to summarize, inspect, replay, diff, search, or open the debugger;
-- why tool replay defaults to deny;
-- why normal bundles require sensitive-data handling.
+- which column of the latency table points at the STT, the agent and the TTS;
+- why a call with no reported issues can still have gone wrong;
+- what you give up with `light`, and when that matters;
+- why a bundle needs the same care as a voicemail.

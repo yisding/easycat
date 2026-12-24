@@ -4,274 +4,173 @@
 **Progress: 13 of 16** · [← Chapter 11 — The Journal as Mental Model](../11-journal/) · [Ladder index](../) · [Progress worksheet](../PROGRESS.md) · [Exercises](./EXERCISES.md) · [Chapter 13 — Swap Providers AND Transports →](../13-swap-providers-and-transports/)
 <!-- END auto:navigation -->
 
-> The difference between *building* a voice bot and *operating* one
-> is measurement. This chapter produces four concrete numbers:
-> P50/P95 latency, WER, barge-in F1, and an LLM-as-judge score.
+> Learn to put numbers on a voice bot: how long callers wait, how often it mishears them, how often it
+> talks over them, and whether last week's change made any of that worse.
 
 <!-- BEGIN auto:spaced-retrieval -->
-## Recall before reading
+<details markdown="1">
+<summary>Warm-up from Chapter 10 — Cleaning the Signal (optional, one minute)</summary>
 
-> **Following the ladder? Spaced retrieval — Chapter 10 — Cleaning the Signal**
->
-> Close earlier chapters and answer from memory before reading further. If this
-> chapter is your starting point, skip this block.
->
-> **Answer from memory:**
->
-> Does every mic frame receive an aligned reference frame, and what must fail when reference
-> audio is missing or short?
->
-> After recording your answer, explain one way `NR/AEC replay metrics` changes how you reason
-> about `small-sample P95 sensitivity`. Keep the first answer visible.
->
-> **Check only after answering:**
->
-> ```bash
-> uv run python docs/teaching/10-cleaning-signal/replay_metrics_probe.py
-> ```
->
-> Cite one observed field, measurement, or behavior; repair only the part your
-> evidence disproved.
+Answer from memory, then run the check:
+
+An echo canceller is told what the speaker plays, and has to find out by itself that the sound
+comes back 30 ms later. How long does it need? What if it is told 20 ms too early, or half a
+second too early?
+
+```bash
+uv run python docs/teaching/10-cleaning-signal/echo_canceller_probe.py
+```
+
+</details>
 <!-- END auto:spaced-retrieval -->
 
-<!-- BEGIN auto:offline-checkpoint -->
-> **Hardware-free checkpoint:** prove `small-sample P95 sensitivity` without a microphone,
-> speakers, or provider credentials:
->
-> **Predict first:** Which bundle controls P95, and how far should P95 move when that bundle is
-> removed?
->
-> ```bash
-> uv run python docs/teaching/12-evals-and-latency/p95_sensitivity_probe.py
-> ```
->
-> **Evidence to find:** removing `turn_02_slow_agent.bundle` alone drops P95 by 1,260 ms.
->
-> **Explain the result:** Explain why one slow bundle controls a small-sample percentile and what
-> not to generalize.
->
-> [See all 16 checkpoints](../#hardware-free-checkpoint-spine).
-<!-- END auto:offline-checkpoint -->
+## The dashboard says 700 ms, the caller says it is slow
+
+A caller asks your bot "what is on my calendar today". Your dashboard shows that turn at 700 ms, well
+inside the target. The caller says the bot is slow. Here is what happened after her last word:
+
+```text
+     0 ms   she goes quiet
+       |        EasyCat waits, in case she is only pausing            501 ms
+   501 ms   the turn is declared over, the agent is asked
+       |        the agent works on its first word                     450 ms
+   951 ms   the first word is written
+       |        the first sentence is finished, the voice reads it    250 ms
+ 1,201 ms   the first sound of the reply
+```
+
+The dashboard starts its clock at the second line, because that is when the software gets to work. She
+started hers at the first. She waited 1,201 ms, and the longest part of it is the one that nobody
+showed you.
+
+The time from the user's last sound to the bot's first sound is the **voice-to-voice gap**. It always has
+these three parts:
+
+- **End of turn.** Nobody announces that they have finished speaking, so the bot listens to the silence
+  for a while. EasyCat waits 500 ms, or 200 ms when the transcript already ends in a full stop or a
+  question mark. [Chapter 8](../08-smart-turn/) is about this wait.
+- **First word.** The language model reads the whole conversation and starts to answer.
+- **First sound.** The voice needs something to say, usually one sentence, and then a moment to turn it
+  into audio.
+
+People answer each other's questions after [about 200 ms on average](https://pmc.ncbi.nlm.nih.gov/articles/PMC2705608/).
+Good voice bots are much slower than that. Twilio aims for
+[1,115 ms in the median and 1,400 at most](https://www.twilio.com/en-us/blog/developers/best-practices/guide-core-latency-ai-voice-agents),
+and a developer who measured 23 simple turns of one bot got
+[1,392 ms in the median](https://huggingface.co/blog/dvalle08/voice-agent-latency-playbook).
+
+Different tools start and stop this clock at different places. Before you compare two numbers, find out
+which of these you are looking at:
+
+| Number | Starts at | Leaves out |
+|---|---|---|
+| `turn.gap` in the scripts of earlier chapters | the final transcript | the part of the wait before it |
+| `turn_total_latency_ms`, which EasyCat records | `turn_ended` | the whole end-of-turn wait |
+| `vad->tts` in `easycat latency`, and this chapter's scripts | `vad_stop_speaking` | both ends of the line, see below |
+| what the caller feels | their own last sound | nothing |
+
+The journal cannot see the two ends. The VAD needs about 100 ms of silence before it reports a stop, and
+the finished sound still has to travel to the caller and wait in a buffer. Together that is often another
+200 to 300 ms. To measure it, record a call on the caller's side and look at the gap in the recording.
 
 ## Prerequisites
 
-- [Chapter 11](../11-journal/). You need to be comfortable
-  opening a bundle and querying records.
-- `uv sync --group dev`. The LLM-judge script additionally
-  wants `OPENAI_API_KEY`; before running it, run
-  `uv run easycat doctor` from the repo root. If the key lives in `.env`, run
-  `uv run easycat doctor --env-file .env`. Use `uv run easycat doctor --env-file .env --json` for parseable checks.
-- The optional LLM judge makes a live provider call that may incur charges.
-  Review your provider billing and usage limits before running it.
-- The optional LLM judge sends eval content to the configured provider. Use
-  non-sensitive test data and review provider data-handling policies first.
-- If the key lives in `.env`, also add `--env-file .env` after `uv run`
-  in the chapter command you run.
+- `uv sync --group dev`. Everything except the language-model judge runs from recordings, without a key.
+- [Chapter 11](../11-journal/), or some practice in reading a journal.
+- Only for the judge: `OPENAI_API_KEY`. Check it with `uv run easycat doctor`, or with
+  `uv run easycat doctor --env-file .env` if the key lives in `.env`
+  (`uv run easycat doctor --env-file .env --json` makes the output parseable). In that case
+  also add `--env-file .env` after `uv run` in the judge command. The call goes to a live provider and
+  may incur charges, so review your billing and usage limits first. It sends the transcript, so use
+  non-sensitive test data and review provider data-handling policies.
 
-> **Minimum to skip the ladder:** chapter 11 (journal queries).
-> The aggregate evaluator works on single-turn bundles that follow the
-> teaching shape and have matching CSV labels—you do not have to have
-> built the pipeline.
+## Run it
 
-## Diff from chapter 11
-
-- **Added:** `latency_budget.py` (per-bundle latency vs budget),
-  `evals.py` (aggregate P50/P95, WER, barge-in F1),
-  `llm_judge.py` (LLM-as-judge triage); `generate_bundles.py`
-  builds the eval set; `ground_truth.csv` ties each bundle to its
-  reference transcript and labels; `coverage_probe.py` makes
-  incomplete-manifest failures visible; `bundles/golden/` (added by
-  this chapter's enhancement) — three bundles with controlled,
-  reproducible WER values (5%, ~10%, ~25%) so the WER pipeline
-  can be exercised without recording your own speech.
-- **Removed:** still no live pipeline. This chapter is pure
-  measurement.
-
-## The six pre-recorded bundles
-
-```bash
-uv run python docs/teaching/12-evals-and-latency/generate_bundles.py \
-    --output-root .easycat/teaching/12-evals-and-latency
-```
-
-The fixtures used below are already checked in. The command above is a
-safe way to experiment: it writes a chapter-shaped copy under the
-gitignored `.easycat/` directory instead of rewriting tracked bundles.
-Maintainers intentionally refreshing the checked-in fixtures omit
-`--output-root` and review the resulting bundle and CSV diffs.
-
-- `turn_01_fast.bundle` — clean, fast turn.
-- `turn_02_slow_agent.bundle` — agent is slow; P95 spike.
-- `turn_03_ghost_interrupt.bundle` — the bot cancelled itself
-  when the user never spoke (ch 11 bug 3 flavour).
-- `turn_04_real_interrupt.bundle` — the user legitimately
-  interrupted.
-- `turn_05_medium.bundle` — middle of the pack.
-- `tools_01_weather.bundle` — two chapter-7-style tool calls
-  (`get_weather`, `set_timer`) plus three TTS sentences. Use this
-  one for exercise 2.
-
-`ground_truth.csv` ties each bundle to its reference transcript
-and whether the interruption (if any) was real.
-
-> **Bundle safety.** These scripts load ZIP/JSON bundles via
-> `load_bundle`. Bundles are not signed or tamper-evident, so only
-> feed them bundles you generated or trust. See ch 11's README for
-> the full note.
-
-## Coverage before scores
-
-A point estimate is only honest when you know which examples were
-eligible to contribute. The chapter evaluator therefore uses a strict
-fixture contract:
-
-- every `*.bundle` has exactly one CSV row, and every CSV row names an
-  existing bundle;
-- `had_real_barge_in` is exactly `0` or `1`—a typo such as `yes` is not
-  silently interpreted as negative;
-- every bundle contains exactly one `stt.final` and one `turn.gap`;
-- missing first-audio turns fail the run instead of disappearing from
-  the latency percentile.
-
-One fixture represents one labeled turn. If you start from a multi-turn
-production bundle, split its turns into separately named fixtures and
-label each one; taking the last transcript and last gap would mix the
-wrong evidence.
-
-Run the provider-free failure probe:
-
-```bash
-uv run python docs/teaching/12-evals-and-latency/coverage_probe.py
-```
-
-A valid run of `evals.py` begins with matching coverage counts before it
-prints any metric:
-
-```text
-=== Coverage ===
-  bundles=6  labels=6  latency=6  WER=6  barge-in=6
-```
-
-## The golden WER fixtures (`bundles/golden/`)
-
-The six fixtures above are useful for **latency** and **barge-in
-F1** but they all happen to have STT hypotheses identical to their
-reference transcripts — so the WER pipeline reports 0.0% across
-the board. That tells you the pipeline runs without errors; it
-does not tell you it produces the right numbers.
-
-The golden set adds three bundles with hand-tuned, reproducible
-WER values:
-
-| Bundle                          | Edits         | Ref words | WER  |
-|---------------------------------|---------------|----------:|-----:|
-| `golden_01_wer_5pct.bundle`     | 1 substitute  |        20 | 5.0% |
-| `golden_02_wer_10pct.bundle`    | 1 substitute  |        10 | 10.0%|
-| `golden_03_wer_25pct.bundle`    | 1 sub + 1 del |         8 | 25.0%|
-
-Aggregate (across the three): **10.5%**.
-
-Run `evals.py` against the golden directory:
-
-```bash
-uv run python docs/teaching/12-evals-and-latency/evals.py \
-    docs/teaching/12-evals-and-latency/bundles/golden \
-    docs/teaching/12-evals-and-latency/bundles/golden/ground_truth.csv
-```
-
-You should see exactly those four numbers (5.0%, 10.0%, 25.0%,
-aggregate 10.5%). If you don't, the WER implementation has
-drifted — fix it before trusting the numbers on real recordings.
-
-The same goldens are also the seed for a regression test
-(exercise 3): a pytest case that asserts `wer == 5.0%` on
-`golden_01_*` is your tripwire if anyone modifies the edit-distance
-code by accident.
-
-## 1 — Latency budget, per bundle
-
-Read one bundle's gap against a per-stage budget:
+The chapter comes with eight recorded turns in `bundles/`. Look at one:
 
 ```bash
 uv run python docs/teaching/12-evals-and-latency/latency_budget.py \
-    docs/teaching/12-evals-and-latency/bundles/turn_02_slow_agent.bundle
+    docs/teaching/12-evals-and-latency/bundles/turn_05_medium.bundle
 ```
 
-Expected output:
-
+```text
+=== turn_05_medium.bundle ===
+  waiting for the user to finish     501 ms   budget   550 ms   ok
+  first word from the agent          600 ms   budget   550 ms   OVER
+  first sound from the voice         310 ms   budget   300 ms   OVER
+  the caller waited                 1411 ms   budget 1,400 ms   OVER
+  (turn_total_latency_ms says        911 ms)
 ```
-=== turn_02_slow_agent.bundle ===
-  stt final → first token          2100 ms     budget   600 ms    OVER
-  first token → first audio         320 ms     budget   400 ms    OK
-  stt final → first audio          2420 ms     budget  1000 ms    OVER
-```
 
-The budget isn't a timeout. It is a **drift detector**. When a
-stage consistently runs hot against its budget, something has
-shifted — model choice, cold cache, backlog. Budgets let you
-*see* drift.
+Nobody spoke these turns. `generate_bundles.py` wrote down what EasyCat would have journaled for them, in
+its own record names, so `easycat latency` and the other commands read them too.
 
-Industry-rough defaults for voice bots (per production voice
-teams):
+<!-- BEGIN auto:offline-checkpoint -->
+> **Try it now, no microphone or API key needed.**
+>
+> **Predict:** You can take 200 ms off the agent, or 200 ms off the wait at the end of the turn.
+> What does each do to the dashboard's number, and what does it do for the caller?
+>
+> ```bash
+> uv run python docs/teaching/12-evals-and-latency/where_is_the_wait.py
+> ```
+>
+> **Look for:** the caller gets 200 ms either way (1,201 to 1,001), and the dashboard shows only
+> the agent's 200 (700 to 500).
+>
+> **Then explain:** Say which of the two changes can make the bot worse in another way, and what
+> you would count to notice it.
+<!-- END auto:offline-checkpoint -->
 
-| Stage | Budget |
-|---|---|
-| VAD silence wait | 200-500 ms |
-| STT final commit | 100-300 ms |
-| Agent → first token | 300-1000 ms |
-| Agent first token → first audio | 100-400 ms |
-| **Total (STT final → first audio)** | **<1000 ms** |
+## Give each part a budget
 
-The budgets here are defensible starting points; real numbers are
-per-deployment.
+A total tells you that a turn was slow. A **budget** per part tells you where:
 
-The check follows one responsiveness milestone: the first audio
-chunk the transport accepted. Summing every `stage.tts.execute`
-span measures response-length-dependent synthesis throughput, not
-how long the user waited to hear the bot start. Instead, pull
-`stt.final`, `agent.first_token`, `tts.first_audio`, and `turn.gap`
-from the journal, compare the critical-path spans against their
-budgets, and label each `OK` or `OVER`:
+| Part | Budget | Where it comes from | If it is over |
+|---|---:|---|---|
+| End of turn | 550 ms | EasyCat's default wait of 500 ms, plus a little | shorten the wait, or let a model judge the pause (chapter 8), and watch what happens to false cut-offs |
+| First word | 550 ms | Twilio aims for 375 in the median and 750 at most | a faster model, less text in the prompt |
+| First sound | 300 ms | 100 to 250 for the voice, plus the time to finish a first sentence | a shorter first sentence, a faster voice ([chapter 6](../06-streaming-agent/)) |
+| **Total** | **1,400 ms** | the sum | |
 
-<!-- BEGIN auto:snippet src=latency_budget.py symbol=measure -->
+The clock stops at the first sound, whatever the bot says. In `tools_01_weather` that is "Let me check the
+weather in Paris", after 1,661 ms. The weather comes after 4,261. A line like this is worth having, because
+the caller knows that something is happening, but it does not bring the answer any sooner. For a bot with
+tools, look at both numbers, as [chapter 7](../07-tools/) does with its turn gap and answer gap.
+
+Nothing stops when a budget is exceeded, and one turn that is 50 ms over means little. Budgets are for
+noticing change. If "first word" was fine for months and is now over in half of the turns, somebody made the
+prompt longer, or the model provider is having a bad week.
+
+The measuring is short. Four records mark where one part ends and the next begins:
+
+<!-- BEGIN auto:snippet src=latency_budget.py symbol=split_the_wait -->
 ```python
-def measure(path: Path) -> dict[str, float | None]:
-    """Return the three first-audio critical-path measurements."""
-    bundle = load_bundle(path)
-    stt_final_t = None
-    first_token_t = None
-    first_audio_t = None
-    total_gap = None
+def split_the_wait(records: Iterable[Mapping[str, Any]]) -> dict[str, float]:
+    """Milliseconds from the user's silence to the first sound, in three parts."""
+    at: dict[str, float] = {}
+    for record in records:
+        name, ms = record["name"], record["timing"]["mono_ns"] / 1e6
+        if name == "vad_stop_speaking" and "agent_request_started" not in at:
+            at[name] = ms  # a user can pause more than once: keep the last pause
+        elif name in MARKS:
+            at.setdefault(name, ms)  # of everything else, keep the first
 
-    for r in bundle.records():
-        if r["name"] == "stt.final" and stt_final_t is None:
-            stt_final_t = r["data"].get("t_ms")
-        elif r["name"] == "agent.first_token" and first_token_t is None:
-            first_token_t = r["data"].get("t_ms")
-        elif r["name"] == "tts.first_audio" and first_audio_t is None:
-            first_audio_t = r["data"].get("t_ms")
-        elif r["name"] == "turn.gap" and total_gap is None:
-            total_gap = r["data"].get("total_gap_ms")
-
-    agent_dispatch_ms = (
-        first_token_t - stt_final_t
-        if stt_final_t is not None and first_token_t is not None
-        else None
-    )
-    first_token_to_audio_ms = (
-        first_audio_t - first_token_t
-        if first_audio_t is not None and first_token_t is not None
-        else None
-    )
-    return {
-        "stt_final_to_first_token_ms": agent_dispatch_ms,
-        "first_token_to_audio_ms": first_token_to_audio_ms,
-        "first_audio_gap_ms": total_gap,
-    }
+    missing = [name for name in MARKS if name not in at]
+    if missing:
+        raise ValueError(f"this turn never reached {missing[0]}")
+    times = [at[name] for name in MARKS]
+    lengths = [end - start for start, end in pairwise(times)]
+    return dict(zip(BUDGET_MS, lengths, strict=True))
 ```
 <!-- END auto:snippet -->
 
-## 2 — Aggregate evals, across bundles
+A turn that never produced a sound raises an error. It would be wrong to skip it, because for the caller
+it was the longest wait of all.
+
+## Many turns: say more than the average
+
+`evals.py` reads the whole folder, together with a file of labels that we get to below:
 
 ```bash
 uv run python docs/teaching/12-evals-and-latency/evals.py \
@@ -279,170 +178,339 @@ uv run python docs/teaching/12-evals-and-latency/evals.py \
     docs/teaching/12-evals-and-latency/ground_truth.csv
 ```
 
-Three blocks of output:
+```text
+8 turns, 8 labels
 
-### Latency percentiles
+=== How long the caller waited (ms) ===
+                             end of turn  first word  first sound   total
+  tools_01_weather                   501         820          340    1661
+  turn_01_fast                       201         350          230     781
+  turn_02_slow_agent                 201        2100          250    2551
+  turn_03_ghost_interrupt            201         400          240     841
+  turn_04_real_interrupt             501         450          250    1201
+  turn_05_medium                     501         600          310    1411
+  turn_06_missed_interrupt           201         520          280    1001
+  turn_07_cut_off                    501         420          230    1151
 
-Sort every bundle's first-audio `turn.gap`, then report P50 and P95. The script
-uses the same `LatencyPercentileStats.from_values` helper as EasyCat's latency
-validation and debug CLI, so the lesson and the operator tooling agree.
-**P95 is the number you report.** Voice users remember the bad turns, not the
-good ones; a single stumble poisons an otherwise-fast bot's reputation. Track
-P50 so you know the median, but *target* P95.
-
-> With only six bundles, the maintained clamped-exclusive calculation puts P95
-> at the slowest observed turn: 2420 ms. That makes the deliberate slow-agent
-> fixture visible, but it is still a noisy estimate of real tail latency. Real
-> eval sets need dozens of turns for P95 to stabilize; re-run this against a
-> directory full of your own single-turn chapter-6 runs (one utterance per
-> session, as described in [Coverage before scores](#coverage-before-scores))
-> for a number you can trend.
-
-#### One turn controls this P95
-
-The evaluator also recomputes P95 after omitting each bundle once. Run
-the same diagnostic directly:
-
-```bash
-uv run python docs/teaching/12-evals-and-latency/p95_sensitivity_probe.py
+  mean                               351         708          266    1325
+  P50                                351         485          250    1176
+  P95                                501        2100          340    2551
+  P95 without turn_02_slow_agent: 1661
 ```
 
-For the six primary fixtures, the full P95 is 2,420 ms. Omitting
-`turn_02_slow_agent.bundle` lowers it to 1,160 ms; omitting any other
-bundle leaves it at 2,420 ms. The printed leave-one-out range is
-therefore 1,160–2,420 ms.
+The mean is 1,325 ms, and no turn was like that. One turn of 2,551 ms pulled it up, and the mean does not
+tell you that such a turn exists. Percentiles describe both kinds. Sort the waits:
 
-A one-bundle eval set can still report its P50/P95, WER, and barge-in
-metrics, but it cannot omit a sample and retain a distribution. In that
-case the two leave-one-out rows print `n/a` instead of aborting the rest
-of the report.
+- **P50**, the median, is the middle. Half of the turns are faster. With eight turns it lies halfway
+  between the fourth and the fifth.
+- **P95** is the value that 95 of 100 turns stay below. It describes a bad turn that still happens
+  regularly.
 
-This is an **influence diagnostic, not a confidence interval**. It
-answers “which observed turn controls this statistic?” It does not
-estimate unseen traffic, sampling bias, or the probability that a
-candidate is faster. Use repeated representative turns, a paired
-baseline/candidate design where possible, and an uncertainty method
-suited to the decision before gating a small regression.
+"One in twenty" sounds rare, but a caller does not make one turn. In a call of ten turns, with a 5%
+chance of a bad one each time, 0.95 multiplied by itself ten times is 0.60, so 40% of the calls contain at
+least one bad turn.
 
-### WER — word error rate for STT
+Two traps:
 
-WER = (substitutions + deletions + insertions) / reference words.
-There is **no universal good WER**: acceptable error depends on
-language, domain vocabulary, acoustics, and the cost of a wrong word.
-Report aggregate edits / reference words plus stratified results for
-the conditions you care about; compare against a labeled baseline
-rather than borrowing a generic threshold.
+**Few turns give you no P95.** With eight turns, P95 is simply the slowest one, so a single recording
+decides it. The last line shows the same set without that turn: 1,661. With 200 turns, ten of them lie
+beyond P95, and one odd turn no longer moves it much. Until then, write "slowest of eight".
 
-> The bundled fixtures are synthetic — the STT "hypothesis" is
-> identical to the ground-truth transcript, so WER is trivially
-> 0% on all six. The script is wired and ready; point it at a
-> bundle you recorded through a real STT in chapter 6 (plus a
-> hand-typed reference) and it will produce real edits.
+**Percentiles do not add up.** The three P95 values above sum to 2,941 ms, but P95 of the total is 2,551,
+since the turn with the slowest agent was not the one with the slowest voice. The three medians sum to
+1,086, and the median turn took 1,176. Some dashboards add medians anyway.
+[Vapi's documentation](https://docs.vapi.ai/assistants/model-intelligence/understanding-latency.md) says so
+about its own total, which also leaves out the end-of-turn wait and the network. Add up the parts of each
+turn first, then take percentiles of the totals.
 
-`evals.py` compares raw whitespace-separated tokens, so case and
-punctuation count as edits: a perfect transcription returned as
-`What time is it?` scores 50% WER against the reference
-`what time is it`. That is deliberate (see the `_wer_words`
-docstring)—you should see where the errors come from. Before trusting
-WER on real recordings, normalise both sides the same way (for example
-lowercase, strip punctuation, expand contractions) and record the
-normalisation alongside the number, because two WERs computed with
-different canonicalisers are not comparable.
+## Did it hear the right words?
 
-### Barge-in F1
+To count mishearings you need to know what was really said, so somebody listens to the recording and types
+it in. Then line up the two texts word by word:
 
-Treat "did the bot correctly interrupt itself?" as a classification
-problem per turn:
+```text
+said   the meeting starts at three in the afternoon
+heard  --- meeting starts at four  in the afternoon
+       D                     S
+```
 
-|                              | real barge-in | no barge-in |
-|------------------------------|:-------------:|:-----------:|
-| **bot interrupted itself**   | TP            | FP          |
-| **bot didn't interrupt**     | FN            | TN          |
+There are three ways to be wrong. A word was **substituted** (S), **deleted** (D), or **inserted** (I)
+when nobody said it. **Word error rate** is their number divided by the number of words really said:
 
-- **False positives** (FP) → the bot stops talking when nobody
-  asked. Our `turn_03_ghost_interrupt` is the canonical FP.
-- **False negatives** (FN) → the user tries to barge in, bot
-  plows through.
+```text
+(1 substitution + 1 deletion + 0 insertions) / 8 words = 2 / 8 = 25%
+```
 
-F1 = 2·P·R / (P+R) = 2·TP / (2·TP + FP + FN). Choose a target from the
-relative cost of false stops and missed interruptions, then validate it
-on a representative labeled set. A single universal threshold hides that
-product tradeoff. If the set contains no predicted interruptions
-(TP + FP = 0), precision's denominator is empty; if it contains no real
-barge-ins (TP + FN = 0), recall's is. The evaluator prints `n/a` for that
-ratio instead of inventing a value. F1 is still defined whenever any
-turn is a TP, FP, or FN: a bot that misses every real barge-in scores
-F1 = 0.00, not `n/a`. Only a set with TP = FP = FN = 0—such as the golden
-WER fixtures—prints `n/a` for all three.
+Insertions count while the 8 stays the same, so a recogniser that invents words can score above 100%.
+Usually there are several ways to line two texts up. `align` in `evals.py` finds one with as few
+corrections as possible.
 
-## 3 — LLM as judge
+For the eight turns, the typed-in text is in `ground_truth.csv`, next to two more things that only a
+listener can know:
+
+```text
+bundle,reference_transcript,had_real_barge_in,user_had_finished,had_tool_call
+turn_05_medium.bundle,remind me to buy milk,0,1,0
+turn_06_missed_interrupt.bundle,read me the news,1,1,0
+```
+
+Only two of the eight contain an error:
+
+```text
+=== Words misheard (after normalising) ===
+  tools_01_weather            1 of 12   WER   8.3%
+      said   what's the weather in paris and set a timer for five minutes
+      heard  what's the weather in paris and set a timer for 5    minutes
+                                                             S
+  turn_05_medium              1 of  5   WER  20.0%
+      said   remind me to buy milk
+      heard  remind me to buy silk
+                              S
+  aggregate                   2 of 44   WER   4.5%
+  aggregate, raw text        10 of 44   WER  22.7%
+```
+
+**The last two lines are the same transcripts.** The recogniser wrote "What time is it?" and the person
+typed "what time is it". Comparing the text as it is, `What` and `it?` are both wrong, although nobody can
+hear a capital letter or a question mark. So both sides are first *normalised*, here by dropping capitals
+and punctuation. The rule is part of the result. The authors of Whisper found that normalising alone
+lowered the rate [by up to 50% on some datasets](https://arxiv.org/pdf/2212.04356). Two error rates are
+comparable only if the same rule was applied to both, and this one is still too simple: it counts `5` for
+"five" as a mishearing.
+
+**Errors are not equally bad.** `5` cost nothing. "Silk" for "milk" is also one word, and the bot went on
+to promise a reminder about silk. In a ten-digit phone number, one wrong digit is 10% word error and a
+number that reaches somebody else. Next to the overall rate, count how often the words your task depends
+on came through: names, numbers, dates, "not".
+
+What is a good rate? It depends on the sound more than on the software. Systems reach
+[about 2% on audiobooks, 6 to 11% on conversations and up to 25% at a dinner table](https://web.stanford.edu/~jurafsky/slp3/16.pdf).
+Compare your bot with itself last month, on the same kind of calls.
+
+The counting needs a check too. `bundles/golden/` has three transcripts whose errors you can count by eye:
+1 of 20 words, 1 of 10 and 2 of 8. Point `evals.py` at that folder and at the `ground_truth.csv` inside it
+after every change to `align`. The aggregate must be 4 of 38, or 10.5%. That is not the average of the three
+percentages, because a short sentence should not count as much as a long one.
+
+## Did it take turns well?
+
+**Interruptions.** For every turn, ask two yes-or-no questions. Did the bot stop talking? Had the user
+really tried to interrupt? The first answer is in the journal, as an `interruption` record. The second
+comes from the person who listened, as `had_real_barge_in`. That makes four cases. *Positive* means that the
+bot stopped, and *true* means that it did the right thing:
+
+```text
+=== Interruptions ===
+  TP  the bot stopped, and the user wanted it to    2  turn_04_real_interrupt  turn_07_cut_off
+  FP  the bot stopped, and nobody had asked         1  turn_03_ghost_interrupt
+  FN  the user tried, and the bot went on           1  turn_06_missed_interrupt
+  TN  neither                                       4
+  precision = 0.67   recall = 0.67   F1 = 0.67
+```
+
+In turn 3 a door slammed. In turn 6 the user said "wait", too softly for the VAD. You will find no trace of
+that in the journal of turn 6, which is why listening cannot be skipped.
+
+- **Precision**: of the 3 times the bot stopped, how often was it right? 2 of 3, or 0.67.
+- **Recall**: of the 3 times a user tried, how often did it work? 2 of 3, or 0.67.
+- **F1** combines them so that both must be good: `2·TP / (2·TP + FP + FN)` = 4 / 6 = 0.67.
+
+You will mostly trade one for the other. Suppose you make the VAD more sensitive, so that it hears the soft
+"wait". Now it hears more doors as well: all 3 real attempts work, along with 4 false stops. Recall is 1.0,
+precision 3/7 = 0.43, F1 = 6/10 = 0.60. Or you make it stricter, and only the loudest attempt gets through.
+Precision is 1.0, recall 0.33, F1 = 2/4 = 0.50. The two bots fail in opposite ways and F1 alone does not say
+which, so report all three. The four turns where nothing happened are left out on purpose. Most turns have
+no interruption, and a bot that never stops for anybody would otherwise score well.
+
+Decide what counts before you label. When people talk over each other it is usually a small "mm-hm". In one
+study, [73% of the overlaps examined](https://pmc.ncbi.nlm.nih.gov/articles/PMC4464110/) contained one, and
+that person did not want the other to stop.
+
+How fast the bot stops matters too. The VAD needs a quarter of a second of speech to be sure, and then the
+sound already on its way to the caller must be thrown away ([chapter 9](../09-interruption/)). The journal
+shows when EasyCat decided to stop, not when the caller's speaker went quiet. For that, use a recording of
+the call.
+
+**Replies that came too early.** Look at turn 7 again:
+
+```text
+user   my number is five five five ... (looks at the card)
+bot    That number looks too short, could you ...
+user   (over the bot) one two three four
+```
+
+The wait was 1,151 ms, inside every budget. The interruption worked, so it counts as a true positive. By
+the numbers so far this is a good turn, and it is the worst conversation of the eight. It needs its own
+count. `evals.py` takes it from the label `user_had_finished` and prints `1 of 8`.
+
+Read this count together with the wait, because the same setting moves both. LiveKit published both sides
+for its own turn detector: [9.9% false cut-offs when it may wait 300 ms, 4.5% when it may wait
+600](https://livekit.com/blog/solving-end-of-turn-detection). If you watch latency alone, shortening the wait
+looks like a pure win.
+
+## Did it say the right thing?
+
+Begin with what has a right answer. Did "five minutes" become a timer of 300 seconds? Was the order placed
+once? Plain code can check that on every turn, for nothing. The journal has the name of the tool
+(`tool_call_started`) and what it returned (`tool_call_result`). What it was asked to do is harder to check:
+the arguments arrive in small pieces of text (`tool_call_delta`), and not every agent framework sends them.
+So let your tools return what they did, such as "timer set for 300 seconds". A task that was completed says
+more than any score of the wording.
+
+For the rest, such as whether the reply answered the question and was short enough to listen to, you can
+ask a language model to grade it. The instructions it grades by are called a *rubric*:
 
 ```bash
 uv run python docs/teaching/12-evals-and-latency/llm_judge.py \
     docs/teaching/12-evals-and-latency/bundles/turn_01_fast.bundle
 ```
 
-The judge reads the bundle's transcript (STT + TTS text) and
-scores 1-5 on relevance, fluency, and appropriate-length.
+It sends the transcript and prints a score from 1 to 5 for `relevance`, `fluency` and
+`appropriate_length`, with a reason. Know what it cannot see:
 
-**Not a replacement for human eval.** Agreement varies with the judge
-model, rubric, prompt, and dataset. Calibrate the exact setup against a
-human-labeled sample and re-check that agreement when any of those
-inputs change. Until then, use it as triage, not ground truth. A score
-of 5 means "the judge could not find something to complain about from
-the transcript alone"—it does not mean the turn sounded good. Audio
-quality, prosody, and awkward pacing do not appear in text.
+- **The sound.** Pauses, a wrong stress or a voice that breaks up are not in the text.
+- **Mishearings.** In `turn_05_medium` the judge reads "remind me to buy silk" and "Sure, I'll remind you to
+  buy silk", a perfect answer. Only the word error rate catches that one.
+- **Its own mistakes.** It may prefer long answers, and it may give a different score tomorrow.
 
-JSON mode guarantees an object-shaped response, not valid rubric
-scores. The script checks that every score is an integer from 1 through
-5 and that `reasoning` is text before reporting the result. Its
-caller-owned `AsyncOpenAI` client is also scoped and closed after the
-request.
+So grade twenty replies yourself first, then compare. If you and the judge mostly agree on which ones are
+bad, use it to sort hundreds of turns, and read the worst ones. Repeat the comparison when you change the
+model or the rubric.
 
-Use the judge to:
+## Can you trust these numbers?
 
-- Triage a large eval set cheaply; hand-review the low-scoring
-  tail.
-- Flag candidate regressions against a pinned judge/rubric baseline,
-  then review them. Before turning scores into a hard gate, measure
-  repeat variance and agreement with human labels.
+**Complete.** `evals.py` prints nothing if a label is missing:
 
-## Why one number is never enough
+```text
+Invalid eval set: coverage mismatch: missing labels for ['turn_02_slow_agent.bundle']
+```
 
-No single score captures voice quality.
+If it skipped that turn instead, P95 would fall from 2,551 to 1,661 ms, as if the bot had become faster. The
+turns that are hard to label or have no answer are usually the bad ones.
 
-- P95 latency catches sluggishness.
-- WER catches STT regressions.
-- Barge-in F1 catches turn-taking bugs.
-- LLM-judge catches response-content regressions.
-- Manual spot-checks catch everything the above misses (prosody,
-  emotion, audible clipping).
+**Large enough.** With 8 turns, one label changes F1 from 0.67 to 0.86. With 44 words, one word is 2.3% of
+error rate. Say how many turns and words you counted, and ignore a change that one turn could have caused.
 
-A dashboard shows all five. A "quality score" that rolls them up
-hides exactly the regressions you care about.
+**Like your callers.** Twenty recordings of you, in a quiet room, measure you in a quiet room. Collect
+phone calls, accents, children, a kitchen. Report the groups separately as well, since a good average can
+hide that one group is not understood at all.
+
+## Keep it from getting worse
+
+Every change to the prompt, the model or a setting can break something you are not looking at. So turn each
+failure into a test.
+
+**1. Keep the turn.** You found a bad turn in a long call. Cut it out:
+
+```bash
+uv run easycat journal promote docs/teaching/12-evals-and-latency/bundles/turn_05_medium.bundle \
+    turn_05_medium-turn --out .easycat/milk.zip
+```
+
+Besides the small bundle you get the start of a test. Read its last line before you keep it:
+
+```text
+    assert_exact_match(bundle, expected="Sure, I'll remind you to buy silk. When would you like the reminder?")
+```
+
+It expects what the bot *did* say, and here that was the mistake.
+
+**2. Ask again.** A recording never changes, however badly you break the bot, so a test that only reads old
+recordings stays green. It has to put the same question to today's bot. This asks an agent without any
+audio:
+
+```python
+from easycat.debug.testing import assert_latency, run_text_turn
+
+
+async def test_milk_reminder():
+    result = await run_text_turn(my_agent, "remind me to buy milk")
+    assert "milk" in result.response
+    assert_latency(result, max_ms=1_000)
+```
+
+There is no end of turn and no voice in this test. The time it checks runs from the question to the agent's
+complete reply. [Testing and evals](../../using-easycat/08-testing-evals/) has a whole suite of these, with a turn
+through the audio pipeline.
+
+**3. Measure the real thing regularly.** Speech recognition, the network and the voice only show themselves
+in live calls. Collect fresh turns every week, label a sample, run the same script, and put the result next
+to last week's. `easycat diff before.bundle after.bundle` compares two recordings of the same conversation
+turn by turn.
+
+Keep the numbers apart: the wait, the word errors, the interruptions, the early replies, the finished tasks.
+In one combined "quality score", a faster agent can hide more mishearings.
+
+## How EasyCat does it
+
+| In this chapter | In EasyCat |
+|---|---|
+| `latency_budget.py` | `easycat latency BUNDLE` and `easycat bundles show BUNDLE` print the same spans for every turn of a call |
+| P50 and P95 in `evals.py` | the same code, `LatencyPercentileStats`, is behind `easycat latency` and `assert_latency` |
+| word error rate | nothing built in. It needs your labels |
+| `llm_judge.py` | `assert_llm_judge` in `easycat.debug.testing`, with the same rubric. Pass your own `judge=` to use another model |
+| a tool was called | `assert_tool_called` |
+| measuring live | `easycat validate latency --smoke` calls real providers, so it needs keys and costs a little |
+
+`easycat latency` splits the wait slightly differently. For `turn_05_medium` it prints
+
+```text
+ turn                 vad->stt  stt->req  req->token  token->tts  vad->tts
+ turn_05_medium-turn     180.0     321.0       600.0       310.0    1411.0
+```
+
+The transcript was ready at 180 ms and the rest of the end-of-turn wait went by after it, so the first two
+columns together are our 501. If `stt->req` looks large, look at the wait and not for a slow queue. With
+some recognisers the whole wait is in `vad->stt` instead: those that send their text only when the turn is
+over, and those that decide for themselves when it is over, such as Deepgram Flux. EasyCat's 500 ms do not
+apply to that second kind.
+
+The limits built into `easycat validate latency` are loose on purpose: 8,000 ms for a turn at P95, 2,500 for
+the first word. They catch a provider that is broken. Your own budget catches a bot that is getting slower.
+
+[Latency](../../latency.md) lists every setting that moves these numbers, and
+[Testing and evals](../../testing-and-evals.md) describes the helpers.
 
 ## Try breaking it
 
-1. Identify the slowest bundle by `turn.gap`. Which stage blew
-   its budget? Propose a fix — model swap, prompt cache, warmer
-   pool — without implementing it. The point is diagnosis.
-2. Add a `filler_appropriate` dimension to the LLM-judge rubric.
-   Re-run on the chapter-7 tool-bearing bundles (you'll need to
-   copy one over). Does the judge agree with your ears?
-3. Write a pytest test that fails if the fixture set's P95 exceeds
-   1200 ms. That is the seed of a latency regression suite.
+Make the bot look better without touching the bot. Work on a copy of the labels:
+
+```bash
+mkdir -p .easycat && cp docs/teaching/12-evals-and-latency/ground_truth.csv .easycat/labels.csv
+uv run python docs/teaching/12-evals-and-latency/evals.py \
+    docs/teaching/12-evals-and-latency/bundles .easycat/labels.csv
+```
+
+1. Decide that the door in `turn_03_ghost_interrupt` was somebody saying "hey", and set
+   `had_real_barge_in` to 1. Precision goes to 1.00 and F1 to 0.86.
+2. In `tools_01_weather`, type `5` where the label says `five`. The word error rate halves to 2.3%.
+3. Delete the row of `turn_02_slow_agent`. This one is refused. Delete the bundle from a copy of the folder
+   as well, and it goes through: P95 is now 1,661 ms.
+
+Each of these is sometimes right. A colleague who sees only the final numbers cannot tell, so keep the
+labels in version control, next to the code that reads them.
 
 <!-- BEGIN auto:practice-handoff -->
-## Practice and self-check
+## Practice
 
-Work through [the chapter exercises](./EXERCISES.md), then try their closing
-self-check from memory. If an answer is weak, rerun the hardware-free
-checkpoint or revisit the section that owns the gap.
+Work through [the exercises](./EXERCISES.md), then answer the self-check at the end
+of that page without looking back here.
 <!-- END auto:practice-handoff -->
 
 ## What's next
 
-[Chapter 13 — Swap providers AND transports](../13-swap-providers-and-transports/).
-With eval in hand, you can make informed swap decisions. Same
-`Session`, four provider × transport combinations, real numbers
-behind each choice.
+You can now tell whether a change helped. [Chapter 13 — Swap providers AND transports](../13-swap-providers-and-transports/)
+makes the biggest changes there are, and replaces the recogniser, the model, the voice and the line.
+
+## What changed in the code
+
+- **Added:** `latency_budget.py` splits one turn's wait into three parts.
+- **Added:** `evals.py` reads a folder of turns and a file of labels, and prints percentiles, word error
+  rate, interruptions and early replies.
+- **Added:** `llm_judge.py` asks a language model to grade one reply.
+- **Added:** `where_is_the_wait.py` compares what a dashboard shows with what the caller waited.
+- **Added:** `generate_bundles.py` builds the eight turns in `bundles/` with their labels, and three known
+  transcripts in `bundles/golden/`. For your own variants, change its list `TURNS` and write to an ignored
+  folder:
+  `uv run python docs/teaching/12-evals-and-latency/generate_bundles.py --output-root .easycat/teaching/12-evals-and-latency`.
+  Maintainers who want to replace the checked-in recordings omit `--output-root`.

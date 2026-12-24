@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from scripts.regen_teaching_chapters import (
+    DIFF_RE,
     EXERCISE_COMPLETION_RE,
     EXERCISE_HINTS_RE,
     EXERCISE_PROTOCOL_RE,
@@ -27,6 +28,7 @@ from scripts.regen_teaching_chapters import (
     _ensure_exercise_completion,
     _ensure_exercise_hints,
     _ensure_navigation,
+    _ensure_offline_checkpoint,
     _ensure_practice_handoff,
     _offline_checkpoint_for,
     _resolve_child_path,
@@ -108,34 +110,25 @@ def test_progress_worksheet_tracks_every_chapter_and_checkpoint() -> None:
 
     assert worksheet == render_progress_worksheet()
     assert worksheet.count("## Chapter ") == 16
-    labels = ("Predict", "Prepare", "Run", "Find", "Reflect", "Practice", "Retrieve", "Replay")
+    labels = ("Predict", "Check", "Explain", "Practice")
     for label in labels:
         assert worksheet.count(f"- [ ] **{label}:**") == 16
-    assert worksheet.count("- [ ] **Recall earlier:**") == 14
-    assert worksheet.count("- [ ]") == 158
+    assert worksheet.count("- [ ]") == 16 * len(labels) + 4 * len(PHASE_REVIEW_CRITERION_LABELS)
     assert "- [x]" not in worksheet.lower()
-    for chapter_number, chapter in enumerate(discover_chapters()):
+    for chapter in discover_chapters():
         checkpoint = _offline_checkpoint_for(chapter)
         question_count = len(self_check_questions(chapter))
         assert f"[Narrative](./{chapter.slug}/)" in worksheet
         assert f"[Exercises](./{chapter.slug}/EXERCISES.md)" in worksheet
         assert str(checkpoint["prediction"]) in normalized_worksheet
-        assert str(checkpoint["setup_command"]) in worksheet
         assert str(checkpoint["command"]) in worksheet
-        assert str(checkpoint["evidence"]) in normalized_worksheet
         assert str(checkpoint["reflection"]) in normalized_worksheet
-        assert f"--through {checkpoint['chapter']} --jobs 4 --show-evidence" in worksheet
-        mastery_record = (
-            f"pass all {question_count} numbered questions in [the closed-book self-check]"
-            f"(./{chapter.slug}/EXERCISES.md#self-check); record "
-            f"{question_count}/{question_count}"
-        )
-        assert mastery_record in normalized_worksheet
-        recall_link = f"./{chapter.slug}/#recall-before-reading"
-        if chapter_number >= 2:
-            assert recall_link in worksheet
-        else:
-            assert recall_link not in worksheet
+        # The worksheet asks for a prediction, so it must not print the answer.
+        assert str(checkpoint["evidence"]) not in normalized_worksheet
+        assert (
+            f"all {question_count} [self-check](./{chapter.slug}/EXERCISES.md#self-check) "
+            "questions from memory"
+        ) in normalized_worksheet
     for final_chapter, review in PHASE_REVIEWS.items():
         chapter_heading = worksheet.index(f"## Chapter {final_chapter} ")
         review_heading = worksheet.index(f"## {review.title}")
@@ -158,10 +151,6 @@ def test_progress_worksheet_tracks_every_chapter_and_checkpoint() -> None:
 
     for label in PHASE_REVIEW_CRITERION_LABELS:
         assert worksheet.count(f"- [ ] **{label}:**") == 4
-    assert worksheet.count("advance only at 4/4") == 4
-    assert worksheet.count("Mark each criterion **pass** or") == 4
-    assert "- [ ] **Integrate:**" not in worksheet
-    assert "- [ ] **Ground it:**" not in worksheet
 
 
 def test_render_navigation_handles_first_middle_and_last_chapters() -> None:
@@ -230,18 +219,47 @@ def test_each_chapter_has_one_current_generated_navigation_block() -> None:
         assert matches[0].start() < readme.find("\n## ")
 
 
-def test_each_chapter_has_one_current_generated_offline_checkpoint() -> None:
+def test_each_chapter_checkpoint_follows_the_idea_it_tests() -> None:
     for chapter in discover_chapters():
         readme = (chapter.path / "README.md").read_text(encoding="utf-8")
         matches = list(OFFLINE_CHECKPOINT_RE.finditer(readme))
 
         assert len(matches) == 1, chapter.slug
         assert matches[0].group("body") == render_offline_checkpoint(chapter)
-        assert matches[0].start() > readme.index("<!-- END auto:navigation -->")
-        assert matches[0].end() < readme.find("\n## Prerequisites")
+        # A prediction prompt only teaches once something has been explained.
+        assert matches[0].start() > readme.index("\n## "), chapter.slug
+        assert matches[0].end() < readme.index("<!-- BEGIN auto:practice-handoff -->"), (
+            chapter.slug
+        )
 
 
-def test_later_chapters_retrieve_a_two_chapter_old_checkpoint_before_new_material() -> None:
+def test_missing_offline_checkpoint_is_inserted_after_the_narrative() -> None:
+    chapter = discover_chapters()[0]
+
+    updated = _ensure_offline_checkpoint(
+        chapter,
+        "# Temporary chapter\n\n## The idea\n\nExplain it.\n\n## Try breaking it\n\nTry.\n",
+    )
+
+    assert updated.index("Explain it.") < updated.index("<!-- BEGIN auto:offline-checkpoint -->")
+    assert updated.index("<!-- END auto:offline-checkpoint -->") < updated.index(
+        "## Try breaking it"
+    )
+
+
+def test_chapters_explain_an_idea_before_listing_code_changes() -> None:
+    late: list[str] = []
+
+    for chapter in discover_chapters():
+        readme = (chapter.path / "README.md").read_text(encoding="utf-8")
+        first_diff = DIFF_RE.search(readme)
+        if first_diff is not None and first_diff.start() < readme.index("## Try breaking it"):
+            late.append(chapter.slug)
+
+    assert not late, "Full code diffs belong at the end of the chapter: " + ", ".join(late)
+
+
+def test_later_chapters_offer_a_collapsed_two_chapter_old_warm_up() -> None:
     chapters = discover_chapters()
 
     for chapter_number, chapter in enumerate(chapters):
@@ -261,46 +279,30 @@ def test_later_chapters_retrieve_a_two_chapter_old_checkpoint_before_new_materia
         earlier_heading = (earlier.path / "README.md").read_text(encoding="utf-8").splitlines()[0]
         earlier_title = earlier_heading.removeprefix("# ")
         earlier_checkpoint = _offline_checkpoint_for(earlier)
-        current_checkpoint = _offline_checkpoint_for(chapter)
 
         assert body == rendered.strip()
         assert matches[0].start() > readme.index("<!-- END auto:navigation -->")
-        assert matches[0].end() < readme.index("<!-- BEGIN auto:offline-checkpoint -->")
-        assert f"Spaced retrieval — {earlier_title}" in body
-        normalized_body = re.sub(r"\s+", " ", body.replace("\n> ", " "))
+        assert matches[0].end() < readme.index("\n## "), chapter.slug
+        assert body.startswith('<details markdown="1">')
+        assert f"Warm-up from {earlier_title}" in body
+        normalized_body = re.sub(r"\s+", " ", body)
         assert str(earlier_checkpoint["prediction"]) in normalized_body
         assert str(earlier_checkpoint["command"]) in body
-        assert f"`{earlier_checkpoint['concept']}`" in body
-        assert f"`{current_checkpoint['concept']}`" in body
-        assert str(earlier_checkpoint["evidence"]) not in body
+        assert str(earlier_checkpoint["evidence"]) not in normalized_body
 
 
 def test_offline_checkpoint_comes_from_the_spine_manifest() -> None:
-    chapter = discover_chapters()[5]
+    for chapter in discover_chapters():
+        checkpoint = _offline_checkpoint_for(chapter)
+        rendered = render_offline_checkpoint(chapter)
+        normalized = re.sub(r"\s+", " ", rendered.replace("\n> ", " "))
 
-    assert render_offline_checkpoint(chapter) == (
-        "\n> **Hardware-free checkpoint:** prove `blocking first-audio gap` without "
-        "a microphone,\n"
-        "> speakers, or provider credentials:\n"
-        ">\n"
-        "> **Predict first:** Which sub-gap dominates first-audio latency, and does full TTS "
-        "enqueue\n"
-        "> define when the user first hears audio?\n"
-        ">\n"
-        "> ```bash\n"
-        "> uv run python docs/teaching/05-blocking-agent/gap_decomposition_probe.py\n"
-        "> ```\n"
-        ">\n"
-        "> **Evidence to find:** 1,200 ms agent plus 450 ms TTS equals 1,650 ms total; "
-        "full enqueue takes\n"
-        "> 800 ms.\n"
-        ">\n"
-        "> **Explain the result:** Point to the milestone that defines first audio and explain "
-        "why full\n"
-        "> enqueue is not it.\n"
-        ">\n"
-        "> [See all 16 checkpoints](../#hardware-free-checkpoint-spine).\n"
-    )
+        assert "no microphone or API key needed" in rendered
+        assert f"> {checkpoint['command']}\n" in rendered
+        assert f"**Predict:** {checkpoint['prediction']}" in normalized
+        assert f"**Look for:** {checkpoint['evidence']}." in normalized
+        assert f"**Then explain:** {checkpoint['reflection']}." in normalized
+        assert all(len(line) <= 99 for line in rendered.splitlines()), chapter.slug
 
 
 def test_each_chapter_has_one_current_generated_practice_handoff() -> None:
@@ -361,75 +363,37 @@ def test_render_exercise_navigation_handles_first_middle_and_last_chapters() -> 
     )
 
 
-def test_render_exercise_protocol_defines_completion_evidence() -> None:
-    assert render_exercise_protocol() == (
-        "> **Completion evidence for every task**\n"
-        ">\n"
-        "> 1. **Before hints:** keep your initial prediction or plan.\n"
-        "> 2. **After the attempt:** keep the exact command or change and one observed field,\n"
-        ">    measurement, or behavior.\n"
-        "> 3. **Before moving on:** explain in one sentence why the evidence supports or changes\n"
-        ">    your model.\n"
-        ">\n"
-        "> A task is complete when all three are present. Keep a wrong first answer visible;\n"
-        "> it is evidence to explain after revealing hints, not an answer to rewrite."
-    )
+def test_exercise_and_self_check_guidance_stays_short() -> None:
+    protocol = render_exercise_protocol()
+    self_check = render_self_check_protocol()
 
-
-def test_render_self_check_protocol_requires_evidence_backed_retrieval() -> None:
-    assert render_self_check_protocol() == (
-        "> **Closed-book retrieval gate**\n"
-        ">\n"
-        "> 1. Close the chapter narrative and every hint disclosure.\n"
-        "> 2. Answer every numbered question below from memory, aloud or in writing.\n"
-        "> 3. Support each answer with at least one observed field, measurement, or behavior\n"
-        ">    from your attempt record.\n"
-        "> 4. Mark each answer **pass** or **retry** in your progress record.\n"
-        ">\n"
-        "> If an answer needs notes, reopen only the section that owns the weak concept,\n"
-        "> correct your explanation, close it, and retry. Continue only when every answer\n"
-        "> passes without looking."
-    )
+    assert "before you run anything" in protocol
+    assert "one at a time" in protocol
+    assert "from memory" in self_check
+    assert max(len(protocol.splitlines()), len(self_check.splitlines())) <= 3
 
 
 def test_render_exercise_completion_handles_first_middle_and_last_chapters() -> None:
     chapters = discover_chapters()
+    replay = (
+        "---\n\nReplay every no-hardware checkpoint up to this chapter:\n\n"
+        "```bash\n"
+        "uv run python docs/teaching/offline_spine.py --run "
+        "--through {number} --jobs 4 --show-evidence\n"
+        "```\n\n"
+        "- [Review the chapter narrative](./README.md)\n"
+        "- [Update the progress worksheet](../PROGRESS.md)\n"
+    )
 
     assert render_exercise_completion(chapters[0]) == (
-        "---\nSelf-check complete? Prepare the cumulative spine, then replay it through "
-        "this chapter:\n\n"
-        "```bash\n"
-        "uv sync --extra local --group dev\n"
-        "uv run python docs/teaching/offline_spine.py --run "
-        "--through 0 --jobs 4 --show-evidence\n"
-        "```\n\n"
-        "- [Review the chapter narrative](./README.md)\n"
-        "- [Update the progress worksheet](../PROGRESS.md)\n"
-        "- [Continue to Chapter 1 — Echo →](../01-echo/)"
+        replay.format(number=0) + "- [Continue to Chapter 1 — Echo →](../01-echo/)"
     )
     assert render_exercise_completion(chapters[8]) == (
-        "---\nSelf-check complete? Prepare the cumulative spine, then replay it through "
-        "this chapter:\n\n"
-        "```bash\n"
-        "uv sync --extra quickstart --group dev\n"
-        "uv run python docs/teaching/offline_spine.py --run "
-        "--through 8 --jobs 4 --show-evidence\n"
-        "```\n\n"
-        "- [Review the chapter narrative](./README.md)\n"
-        "- [Update the progress worksheet](../PROGRESS.md)\n"
-        "- [Continue to Chapter 9 — Interruption / Barge-in →](../09-interruption/)"
+        replay.format(number=8)
+        + "- [Continue to Chapter 9 — Interruption / Barge-in →](../09-interruption/)"
     )
     assert render_exercise_completion(chapters[-1]) == (
-        "---\nSelf-check complete? Prepare the cumulative spine, then replay it through "
-        "this chapter:\n\n"
-        "```bash\n"
-        "uv sync --extra quickstart --group dev\n"
-        "uv run python docs/teaching/offline_spine.py --run "
-        "--through 15 --jobs 4 --show-evidence\n"
-        "```\n\n"
-        "- [Review the chapter narrative](./README.md)\n"
-        "- [Update the progress worksheet](../PROGRESS.md)\n"
-        "- [Complete the Ship phase review and finish the ladder]"
+        replay.format(number=15) + "- [Complete the Ship phase review and finish the ladder]"
         "(../PROGRESS.md#ship-phase-review-and-finish-the-ladder)\n"
         "- [Return to the teaching ladder](../)"
     )
@@ -520,18 +484,14 @@ def test_each_self_check_starts_with_current_closed_book_retrieval_gate() -> Non
 
 
 def test_each_self_check_uses_sequential_answerable_questions() -> None:
-    total_questions = 0
     for chapter in discover_chapters():
         questions = self_check_questions(chapter)
 
         assert 3 <= len(questions) <= 6, chapter.slug
-        total_questions += len(questions)
         for number, question in enumerate(questions, start=1):
             assert question.startswith(f"{number}. "), chapter.slug
             assert "?" in question, chapter.slug
             assert "You should" not in question, chapter.slug
-
-    assert total_questions == 68
 
 
 @pytest.mark.parametrize("question_count", [2, 7])
@@ -573,7 +533,7 @@ def test_exercise_hint_wrapper_preserves_content_and_is_idempotent() -> None:
     assert wrapped.count('<details markdown="1">') == 2
     assert "<summary>Hint 1 of 2</summary>" in wrapped
     assert "<summary>Hint 2 of 2</summary>" in wrapped
-    assert "Close it and try again before opening" in wrapped
+    assert "open one hint at a time" in wrapped
     assert wrapped.index("<!-- END auto:exercise-hints -->") < wrapped.index("## Self-check")
     assert _ensure_exercise_hints(wrapped) == wrapped
 
@@ -625,8 +585,6 @@ def test_legacy_hint_wrapper_migrates_without_losing_clues() -> None:
 
 
 def test_every_exercise_hint_is_revealed_one_at_a_time_between_attempts() -> None:
-    total_blocks = 0
-    total_disclosures = 0
     for chapter in discover_chapters():
         exercises = (chapter.path / "EXERCISES.md").read_text(encoding="utf-8")
         matches = list(EXERCISE_HINTS_RE.finditer(exercises))
@@ -634,14 +592,11 @@ def test_every_exercise_hint_is_revealed_one_at_a_time_between_attempts() -> Non
         assert matches, chapter.slug
         assert len(matches) == exercises.count("**Hints**"), chapter.slug
         assert "Reveal hints after your first attempt" not in exercises
-        total_blocks += len(matches)
         for match in matches:
             body = match.group("body").strip()
             disclosures = list(HINT_DISCLOSURE_RE.finditer(body))
-            assert len(disclosures) >= 2, chapter.slug
-            total_disclosures += len(disclosures)
-            assert "After your first attempt, open Hint 1 only" in body
-            assert "try again before opening" in body
+            assert disclosures, chapter.slug
+            assert "open one hint at a time" in body
             assert [int(item.group("number")) for item in disclosures] == list(
                 range(1, len(disclosures) + 1)
             )
@@ -651,9 +606,6 @@ def test_every_exercise_hint_is_revealed_one_at_a_time_between_attempts() -> Non
                 assert re.match(r"^\d+\. ", disclosure.group("body").strip()) is None
             outside_disclosures = HINT_DISCLOSURE_RE.sub("", body)
             assert re.search(r"^\d+\. ", outside_disclosures, re.MULTILINE) is None
-
-    assert total_blocks == 72
-    assert total_disclosures == 282
 
 
 def test_exercise_completion_is_moved_after_the_self_check() -> None:

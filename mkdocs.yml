@@ -120,6 +120,7 @@ nav:
               - using-easycat/11-production-ops/README.md
               - Exercises: using-easycat/11-production-ops/EXERCISES.md
       - Teaching ladder: teaching/README.md
+      - How a voice agent works: teaching/how-voice-agents-work.md
       - Progress worksheet: teaching/PROGRESS.md
       - Build — assemble the pipeline:
           - Chapter 0 — Hello, Audio:

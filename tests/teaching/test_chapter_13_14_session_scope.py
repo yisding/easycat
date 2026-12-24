@@ -1,17 +1,14 @@
-"""Keep the production-session ownership boundary executable."""
+"""Chapters 13 and 14 export their recording after the session has stopped."""
 
 from __future__ import annotations
 
 import asyncio
 import importlib.util
-import json
 import sys
 import types
 from pathlib import Path
 
 import pytest
-
-from tests.teaching import _script_runner as script_runner
 
 ROOT = Path(__file__).parents[2]
 CHAPTER_13 = ROOT / "docs" / "teaching" / "13-swap-providers-and-transports"
@@ -26,43 +23,6 @@ def load_script(path: Path):
     sys.modules[name] = module
     spec.loader.exec_module(module)
     return module
-
-
-def test_session_scope_probe_distinguishes_graceful_and_cancelled_stop() -> None:
-    completed = script_runner.run(
-        [sys.executable, str(CHAPTER_13 / "session_scope_probe.py")],
-        cwd=ROOT,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    assert json.loads(completed.stdout) == {
-        "graceful": {
-            "events": [
-                "client.open",
-                "session.start",
-                "session.work",
-                "shutdown.signal",
-                "session.stop(force=False)",
-                "session.stop(force=True) -> no-op",
-                "session.export_postmortem",
-                "client.close",
-            ],
-            "session_closed": True,
-        },
-        "cancelled": {
-            "events": [
-                "client.open",
-                "session.start",
-                "session.work",
-                "outer.cancel",
-                "session.stop(force=True)",
-                "session.export_postmortem",
-                "client.close",
-            ],
-            "session_closed": True,
-        },
-    }
 
 
 @pytest.mark.parametrize("cancelled", [False, True])

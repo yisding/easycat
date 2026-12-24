@@ -1,9 +1,12 @@
 """Chapter 5 — The blocking agent.
 
-Same pipeline as chapter 4, but instead of parroting the transcript
-back, we send it to an LLM and wait for the complete response before
-handing it to TTS. The bot falls silent for 2-4 seconds per turn.
-That silence is the whole point of this chapter.
+Chapter 4's pipeline with a language model where the parrot was. It waits for
+the model's whole answer before it makes a sound, so the longer the answer, the
+longer the silence. After each turn it draws where that silence went.
+
+    uv run python docs/teaching/05-blocking-agent/main.py
+
+``gap_decomposition_probe.py`` shows the same drawing without a key or microphone.
 
 Dependencies:
     uv sync --extra quickstart --extra deepgram --group dev
@@ -41,10 +44,12 @@ from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
 from easycat.runtime.capabilities import close_if_supported
 from easycat.stt.factory import STTProviderConfig, create_stt_provider
 from easycat.transports.local import LocalTransport
+from easycat.tts.factory import TTSProviderConfig, create_tts_provider
 from easycat.vad import VADConfig
 from easycat.vad.factory import create_vad
 
-PREROLL_FRAMES = 15
+END_SILENCE_MS = 500  # quiet the VAD needs before it says "stopped"
+PREROLL_FRAMES = 23  # 23 x 20 ms = 460 ms of audio kept from *before* VAD fires
 MODEL = "gpt-5.6-luna"
 RUNS_DIR = Path(__file__).parent / "runs"
 SESSION_ID = f"ch05-blocking-{int(time.time())}"
@@ -53,9 +58,15 @@ SESSION_ID = f"ch05-blocking-{int(time.time())}"
 class MiniTurnDetector:
     """Same as chapter 4."""
 
-    def __init__(self, vad, preroll_frames: int = PREROLL_FRAMES) -> None:
+    def __init__(
+        self,
+        vad,
+        preroll_frames: int = PREROLL_FRAMES,
+        silence_wait_ms: int = END_SILENCE_MS,
+    ) -> None:
         self._vad = vad
         self._preroll: collections.deque[AudioChunk] = collections.deque(maxlen=preroll_frames)
+        self._silence_wait_ms = silence_wait_ms
         self._speaking = False
 
     async def frames(self, audio_iter):
@@ -69,7 +80,9 @@ class MiniTurnDetector:
                         yield "frame", self._preroll.popleft()
                 elif isinstance(ev, VADStopSpeaking):
                     self._speaking = False
-                    yield "speech_ended", None
+                    # VAD speaks up only after the wait, so the user's last
+                    # sound was that long ago.
+                    yield "speech_ended", time.monotonic() - self._silence_wait_ms / 1000
             if self._speaking:
                 yield "frame", chunk
             else:
@@ -77,7 +90,7 @@ class MiniTurnDetector:
 
 
 class FirstAudioProbe:
-    """Forward audio while recording when the first chunk is accepted."""
+    """Pass audio through to the speaker and note when the first chunk went."""
 
     def __init__(self, transport) -> None:
         self._transport = transport
@@ -90,9 +103,13 @@ class FirstAudioProbe:
             self.first_audio_at = time.monotonic()
         return normalized
 
+    def pending_playout_ms(self) -> float:
+        """How much sound the speaker still has to play. ``speak`` asks before each chunk."""
+        return self._transport.pending_playout_ms()
+
 
 def span(journal: InMemoryRingBuffer, name: str, t0: float, **extra) -> None:
-    """Record a closed span with start→end wall time in ms."""
+    """Record how long one step took, from ``t0`` until now."""
     elapsed_ms = (time.monotonic() - t0) * 1000
     journal.append(
         kind=JournalRecordKind.EVENT,
@@ -103,7 +120,7 @@ def span(journal: InMemoryRingBuffer, name: str, t0: float, **extra) -> None:
 
 
 async def blocking_agent(client: AsyncOpenAI, user_text: str) -> str:
-    """One LLM call. Wait for the full response. Return the string."""
+    """Send the user's words, wait for the whole answer, return it."""
     resp = await client.chat.completions.create(
         model=MODEL,
         reasoning_effort="none",
@@ -115,11 +132,32 @@ async def blocking_agent(client: AsyncOpenAI, user_text: str) -> str:
     return resp.choices[0].message.content or ""
 
 
-async def run_turn(transport, stt, client, journal) -> None:
-    """Finalize the current STT stream, run the LLM, speak the reply.
+def print_waterfall(steps: list[tuple[str, float]]) -> None:
+    """Draw where the silence went: one bar per step, each starting where the last ended."""
+    total = sum(ms for _, ms in steps) or 1.0
+    elapsed = 0.0
+    for name, ms in steps:
+        left, right = round(40 * elapsed / total), round(40 * (elapsed + ms) / total)
+        print(f"    {name:<25}{' ' * left}{'█' * (right - left):<{40 - left}} {ms:5.0f} ms")
+        elapsed += ms
 
-    The STT stream has been receiving chunks from the parent caller's
-    VAD loop already — we just close it here and drain the FINAL.
+
+def print_missing_gap(accepted_chunks: int, rejected_chunks: int) -> None:
+    """Say why there was no first sound to time, instead of printing a made-up number."""
+    if accepted_chunks:
+        print("  (turn gap unavailable — accepted TTS audio had no timestamp)")
+    elif rejected_chunks:
+        print(f"  (turn gap unavailable — transport rejected all {rejected_chunks} TTS chunks)")
+    else:
+        print("  (turn gap unavailable — TTS produced no audio)")
+
+
+async def run_turn(
+    transport, stt, client, tts, journal, estimated_speech_end_t: float | None = None
+) -> None:
+    """Collect the transcript, ask the LLM, speak the reply. One step at a time.
+
+    ``estimated_speech_end_t`` is the detector's estimate of the user's last sound.
     """
     # A turn can yield several FINAL segments; join them (as chapter 4
     # does) and stamp the gap start at the last one.
@@ -137,8 +175,7 @@ async def run_turn(transport, stt, client, journal) -> None:
 
     print(f"  user: {final_text!r}")
 
-    # Sub-gap 1: STT final → we start the LLM call. Just our own
-    # dispatch overhead; should be under a millisecond.
+    # Step 1: our own code, between the transcript and the LLM call. Next to nothing.
     agent_dispatch = time.monotonic()
     span(
         journal,
@@ -147,8 +184,7 @@ async def run_turn(transport, stt, client, journal) -> None:
         at_ms=(agent_dispatch - stt_final_t) * 1000,
     )
 
-    # Sub-gap 2: the LLM call itself. The biggest sub-gap — usually
-    # 1-3 seconds of silence on a small model, more on a large one.
+    # Step 2: the LLM. We wait for the last token before doing anything with the first.
     agent_start = time.monotonic()
     reply = await blocking_agent(client, final_text)
     agent_end = time.monotonic()
@@ -160,13 +196,12 @@ async def run_turn(transport, stt, client, journal) -> None:
         reply=reply,
     )
 
-    # Sub-gap 3: agent response → the first TTS audio chunk the transport
-    # accepts. ``speak`` returns after every produced chunk has been offered,
-    # so a forwarding probe captures the earlier first-accepted milestone.
+    # Step 3: TTS. ``speak`` returns once the whole reply has been queued, long after
+    # the user starts to hear it, so the probe notes the first chunk on its way past.
     tts_start = time.monotonic()
     print(f"  bot:  {reply!r}")
     audio_probe = FirstAudioProbe(transport)
-    accepted_chunks, rejected_chunks = await speak(audio_probe, reply)
+    accepted_chunks, rejected_chunks = await speak(audio_probe, reply, tts=tts)
     tts_end = time.monotonic()
     first_audio_t = audio_probe.first_audio_at
     tts_first_audio_ms = None if first_audio_t is None else (first_audio_t - tts_start) * 1000
@@ -183,6 +218,14 @@ async def run_turn(transport, stt, client, journal) -> None:
     )
 
     total_gap = None if first_audio_t is None else (first_audio_t - stt_final_t) * 1000
+    speech_end_to_stt_final = (
+        None if estimated_speech_end_t is None else (stt_final_t - estimated_speech_end_t) * 1000
+    )
+    v2v_gap = (
+        None
+        if first_audio_t is None or estimated_speech_end_t is None
+        else (first_audio_t - estimated_speech_end_t) * 1000
+    )
     journal.append(
         kind=JournalRecordKind.EVENT,
         name="turn.gap",
@@ -190,6 +233,8 @@ async def run_turn(transport, stt, client, journal) -> None:
         data={
             "stage": "turn",
             "total_gap_ms": total_gap,
+            "estimated_speech_end_to_first_audio_ms": v2v_gap,
+            "estimated_speech_end_to_stt_final_ms": speech_end_to_stt_final,
             "stt_to_agent_ms": (agent_dispatch - stt_final_t) * 1000,
             "agent_ms": (agent_end - agent_start) * 1000,
             "tts_ms": tts_first_audio_ms,
@@ -200,19 +245,23 @@ async def run_turn(transport, stt, client, journal) -> None:
         },
     )
     if total_gap is None:
-        if accepted_chunks:
-            print("  (turn gap unavailable — accepted TTS audio had no timestamp)")
-        elif rejected_chunks:
-            print(
-                f"  (turn gap unavailable — transport rejected all {rejected_chunks} TTS chunks)"
-            )
-        else:
-            print("  (turn gap unavailable — TTS produced no audio)")
-    else:
-        print(f"  (turn gap: {total_gap:.0f} ms — STT final → first audio accepted)")
+        print_missing_gap(accepted_chunks, rejected_chunks)
+        return
+    if rejected_chunks:
+        print(f"  (playback queue full: {rejected_chunks} chunks of the reply were dropped)")
+    steps = [
+        ("LLM, whole answer", (agent_end - agent_dispatch) * 1000),
+        ("TTS, first sound", total_gap - (agent_end - stt_final_t) * 1000),
+    ]
+    if speech_end_to_stt_final is not None:
+        steps.insert(0, ("end silence, then STT", speech_end_to_stt_final))
+    print_waterfall(steps)
+    print(f"  (turn gap: {total_gap:.0f} ms — STT final → first audio accepted)")
+    if v2v_gap is not None:
+        print(f"  (voice-to-voice gap: {v2v_gap:.0f} ms — your last sound → first audio)")
 
 
-async def collect_turns(transport, detector, stt_factory, client, journal) -> None:
+async def collect_turns(transport, detector, stt_factory, client, tts, journal) -> None:
     """Stream turns and close every per-turn STT, including on cancellation."""
     stt = None
     try:
@@ -227,7 +276,15 @@ async def collect_turns(transport, detector, stt_factory, client, journal) -> No
                 active_stt = stt
                 try:
                     await active_stt.end_stream()
-                    await run_turn(transport, active_stt, client, journal)
+                    # Nobody reads the microphone until this returns.
+                    await run_turn(
+                        transport,
+                        active_stt,
+                        client,
+                        tts,
+                        journal,
+                        estimated_speech_end_t=chunk,
+                    )
                 finally:
                     stt = None
                     await close_if_supported(active_stt)
@@ -237,6 +294,14 @@ async def collect_turns(transport, detector, stt_factory, client, journal) -> No
                 await stt.end_stream()
             finally:
                 await close_if_supported(stt)
+
+
+def write_bundle(journal: InMemoryRingBuffer, session_id: str) -> None:
+    """Save the journal. Called from ``finally``: a failed run is the one to read."""
+    RUNS_DIR.mkdir(exist_ok=True)
+    path = RUNS_DIR / f"{session_id}.bundle"
+    export_debug_bundle(types.SimpleNamespace(journal=journal), path, overwrite=True)
+    print(f"\nWrote bundle → {path}")
 
 
 async def main() -> None:
@@ -255,28 +320,33 @@ async def main() -> None:
             )
         )
 
-    async with AsyncExitStack() as resources:
-        resources.push_async_callback(transport.disconnect)
-        await transport.connect()
+    print("Wear headphones. Nothing here cancels echo yet, so on speakers the bot hears itself.")
+    try:
+        async with AsyncExitStack() as resources:
+            resources.push_async_callback(transport.disconnect)
+            await transport.connect()
 
-        vad = create_vad(VADConfig())
-        resources.push_async_callback(close_if_supported, vad)
-        detector = MiniTurnDetector(vad)
+            vad = create_vad(VADConfig(min_silence_duration_ms=END_SILENCE_MS))
+            resources.push_async_callback(close_if_supported, vad)
+            detector = MiniTurnDetector(vad)
 
-        client = AsyncOpenAI()
-        resources.push_async_callback(close_if_supported, client)
+            client = AsyncOpenAI()
+            resources.push_async_callback(close_if_supported, client)
 
-        print("Talk. Each turn will feel slow. That is the lesson.\n")
-        try:
-            await collect_turns(transport, detector, stt_factory, client, journal)
-        except (KeyboardInterrupt, asyncio.CancelledError):
-            pass
+            # One TTS provider for the whole call. Opening a new connection for
+            # every reply would add its set-up time to every silence.
+            tts = create_tts_provider(
+                TTSProviderConfig(provider="openai", api_key=os.environ["OPENAI_API_KEY"])
+            )
+            resources.push_async_callback(close_if_supported, tts)
 
-    RUNS_DIR.mkdir(exist_ok=True)
-    bundle_path = RUNS_DIR / f"{SESSION_ID}.bundle"
-    session_stub = types.SimpleNamespace(journal=journal)
-    export_debug_bundle(session_stub, bundle_path, overwrite=True)
-    print(f"\nWrote bundle → {bundle_path.relative_to(Path.cwd())}")
+            print("Ask something that needs a long answer. Count the silence.\n")
+            try:
+                await collect_turns(transport, detector, stt_factory, client, tts, journal)
+            except (KeyboardInterrupt, asyncio.CancelledError):
+                pass
+    finally:
+        write_bundle(journal, SESSION_ID)
 
 
 if __name__ == "__main__":

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import importlib.util
-import json
 import sys
 from pathlib import Path
 
+from easycat.audio_format import PCM16_MONO_24K, AudioChunk
+from easycat.events import TTSEvent, TTSEventType
+from easycat.recipes import speak
 from easycat.runtime import InMemoryRingBuffer
-from tests.teaching import _script_runner as script_runner
+from easycat.tts.input import TTSInput
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "03-parrot-naive"
@@ -24,21 +26,27 @@ def _load_main():
     return module
 
 
-def test_speak_acceptance_probe_is_provider_free_and_executable() -> None:
-    result = script_runner.run(
-        [sys.executable, str(CHAPTER / "speak_acceptance_probe.py")],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+class ThreeChunkTTS:
+    async def synthesize(self, _input: TTSInput):
+        for _ in range(3):
+            yield TTSEvent(
+                type=TTSEventType.AUDIO,
+                audio=AudioChunk(data=b"\x00\x00" * 480, format=PCM16_MONO_24K),
+            )
 
-    assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout) == {
-        "produced_chunks": 3,
-        "accepted_chunks": 2,
-        "rejected_chunks": 1,
-    }
+
+class PickyTransport:
+    """Accepts the first and third chunk, rejects the second."""
+
+    def __init__(self) -> None:
+        self._answers = iter((True, False, True))
+
+    async def send_audio(self, _chunk: AudioChunk) -> bool:
+        return next(self._answers)
+
+
+async def test_speak_counts_accepted_and_rejected_chunks() -> None:
+    assert await speak(PickyTransport(), "hello", tts=ThreeChunkTTS()) == (2, 1)
 
 
 def test_parrot_delivery_record_preserves_rejections(capsys) -> None:

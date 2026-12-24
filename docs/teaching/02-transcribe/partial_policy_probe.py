@@ -1,6 +1,10 @@
-"""Compare unsafe partial commits with revision-aware speculation.
+"""Chapter 2 — one sentence, three moments to act on it.
 
-uv run python docs/teaching/02-transcribe/partial_policy_probe.py
+The caller says "Set a timer for fifty minutes ... and call it pasta", with a
+breath in the middle. The transcript below is written by hand, so no
+microphone or key is needed.
+
+    uv run python docs/teaching/02-transcribe/partial_policy_probe.py
 """
 
 from __future__ import annotations
@@ -10,51 +14,61 @@ from collections.abc import Iterable
 
 from easycat.events import STTEvent, STTEventType
 
-SCRIPTED_EVENTS = (
-    STTEvent(type=STTEventType.PARTIAL, text="set a timer for fifteen minutes"),
-    STTEvent(type=STTEventType.PARTIAL, text="set a timer for fifty minutes"),
-    STTEvent(type=STTEventType.FINAL, text="set a timer for fifty minutes"),
+PARTIAL, FINAL = STTEventType.PARTIAL, STTEventType.FINAL
+END_OF_TURN = "end of turn"  # not from the STT: something else has to decide this
+
+# (milliseconds since the caller started talking, what happened)
+SCRIPT: tuple[tuple[int, STTEvent | str], ...] = (
+    (1000, STTEvent(type=PARTIAL, text="set a timer for fifteen")),
+    (2000, STTEvent(type=PARTIAL, text="set a timer for fifty minutes")),
+    (2500, STTEvent(type=FINAL, text="Set a timer for fifty minutes")),
+    (3600, STTEvent(type=PARTIAL, text="and call it past her")),
+    (4200, STTEvent(type=FINAL, text="and call it pasta.")),
+    (4800, END_OF_TURN),
 )
 
 
-def compare_policies(events: Iterable[STTEvent]) -> dict[str, list[str]]:
-    """Return observable outcomes for unsafe and revision-aware consumers."""
-    unsafe_actions: list[str] = []
-    ui_updates: list[str] = []
-    speculations_started: list[str] = []
-    speculations_cancelled: list[str] = []
-    safe_commits: list[str] = []
-    active_speculation: str | None = None
-
-    for event in events:
-        ui_updates.append(event.text)
-
-        # Unsafe: every hypothesis is treated as permission for a side effect.
-        unsafe_actions.append(event.text)
-
-        if event.type is STTEventType.PARTIAL:
-            if active_speculation is not None and active_speculation != event.text:
-                speculations_cancelled.append(active_speculation)
-            if active_speculation != event.text:
-                speculations_started.append(event.text)
-            active_speculation = event.text
+def captions(script: Iterable[tuple[int, STTEvent | str]]) -> list[str]:
+    """Text on a screen: settled segments, plus the current guess in brackets."""
+    settled: list[str] = []
+    frames = []
+    for at_ms, event in script:
+        if not isinstance(event, STTEvent):
             continue
+        if event.type is PARTIAL:
+            # A new partial replaces the previous one. It never adds to it.
+            frames.append((at_ms, [*settled, f"[{event.text}]"]))
+        else:
+            settled.append(event.text)
+            frames.append((at_ms, settled.copy()))
+    return [f"{at_ms} ms: {' '.join(words)}" for at_ms, words in frames]
 
-        # Safe: a FINAL may promote matching speculative work, but it is the
-        # first event allowed to commit a timer/tool/database/audio side effect.
-        if active_speculation is not None and active_speculation != event.text:
-            speculations_cancelled.append(active_speculation)
-        safe_commits.append(event.text)
-        active_speculation = None
 
+def requests_sent(script: Iterable[tuple[int, STTEvent | str]], act_on: object) -> list[str]:
+    """What the agent is asked to do if you act on this kind of event."""
+    settled: list[str] = []
+    requests = []
+    for at_ms, event in script:
+        if event == END_OF_TURN:
+            if act_on == END_OF_TURN:
+                requests.append(f"{at_ms} ms: {' '.join(settled)}")
+            settled.clear()  # the next turn starts with an empty transcript
+        elif isinstance(event, STTEvent):
+            if event.type is FINAL:
+                settled.append(event.text)
+            if event.type is act_on:
+                requests.append(f"{at_ms} ms: {event.text}")
+    return requests
+
+
+def probe() -> dict[str, list[str]]:
     return {
-        "unsafe_irreversible_actions": unsafe_actions,
-        "ui_updates": ui_updates,
-        "speculations_started": speculations_started,
-        "speculations_cancelled": speculations_cancelled,
-        "safe_commits": safe_commits,
+        "caption_on_screen": captions(SCRIPT),
+        "agent_requests_if_you_act_on_every_partial": requests_sent(SCRIPT, PARTIAL),
+        "agent_requests_if_you_act_on_every_final": requests_sent(SCRIPT, FINAL),
+        "agent_requests_if_you_act_at_end_of_turn": requests_sent(SCRIPT, END_OF_TURN),
     }
 
 
 if __name__ == "__main__":
-    print(json.dumps(compare_policies(SCRIPTED_EVENTS), indent=2, sort_keys=True))
+    print(json.dumps(probe(), indent=2))

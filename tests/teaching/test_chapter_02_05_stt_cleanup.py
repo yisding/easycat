@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
-import json
 import sys
 import types
 from pathlib import Path
 
 import pytest
 
-from tests.teaching import _script_runner as script_runner
+from easycat.runtime import InMemoryRingBuffer
 from tests.teaching._source_guards import assert_sources_match
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -32,6 +31,10 @@ class _FakeSTT:
 
     async def end_stream(self) -> None:
         self.ended += 1
+
+    async def events(self):
+        if False:
+            yield None
 
     async def close(self) -> None:
         self.closed += 1
@@ -55,20 +58,30 @@ class _FakeDetector:
         yield "speech_ended", None
 
 
-def test_chapter_4_closes_stt_on_normal_and_cancelled_turns() -> None:
-    result = script_runner.run(
-        [sys.executable, str(CHAPTER_4 / "stt_cleanup_probe.py")],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
+@pytest.mark.parametrize("cancelled", [False, True])
+async def test_chapter_4_closes_stt_on_normal_and_cancelled_turns(cancelled: bool) -> None:
+    spec = importlib.util.spec_from_file_location(
+        "teaching_04_vad_preroll_cleanup", CHAPTER_4 / "main.py"
     )
+    assert spec is not None and spec.loader is not None
+    chapter = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(chapter)
+    stt = _FakeSTT()
 
-    assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout) == {
-        "normal_turn": {"started": 1, "ended": 1, "closed": 1},
-        "cancelled_turn": {"started": 1, "ended": 1, "closed": 1},
-    }
+    operation = chapter.parrot(
+        _FakeTransport(),
+        lambda: stt,
+        _FakeDetector(cancelled=cancelled),
+        InMemoryRingBuffer(capacity=10),
+        "cleanup-test",
+    )
+    if cancelled:
+        with pytest.raises(asyncio.CancelledError):
+            await operation
+    else:
+        await operation
+
+    assert (stt.started, stt.ended, stt.closed) == (1, 1, 1)
 
 
 def test_chapters_2_through_6_close_manually_created_stt() -> None:
@@ -116,7 +129,7 @@ async def test_chapter_6_closes_stt_on_normal_and_cancelled_turns(
     chapter = _load_chapter_6(monkeypatch)
     stt = _FakeSTT()
 
-    async def fake_run_turn(*_args) -> None:
+    async def fake_run_turn(*_args, estimated_speech_end_t: float) -> None:
         pass
 
     monkeypatch.setattr(chapter, "run_turn", fake_run_turn)

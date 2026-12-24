@@ -1,106 +1,83 @@
 # Chapter 9 Exercises
 
-The checkpoint is offline. No provider credentials are needed.
+You need no key and no microphone. Predict first, change one thing, then restore it.
 
-## 1. Trace factory allocation
+## 1. Forget to make it fresh
 
-Run:
+In `three_callers.py`, build the agent once for all callers. Add this line above `def config_for`:
+
+```python
+shared = Receptionist(0)
+```
+
+and pass `agent=shared` in the config. Predict the output of the "Two slots" part, then run:
+
+```bash
+uv run python docs/using-easycat/09-multi-caller/three_callers.py
+```
+
+Now imagine that `Receptionist` stored the caller's name when they said it. What would caller B hear?
+
+## 2. Change the limit
+
+Raise `max_sessions` in `show_admission` to 3. Which two lines change, and to what? Then set it to 1. How
+many callers are refused, and does "later" still get through?
+
+## 3. Fix the blocking call without making it async
+
+`blocking_lookup` uses `time.sleep(1)`, which stands for a library that has no async version. Keep
+`time.sleep` and change the function so that caller B hears no gap. You need one line:
+
+<details><summary>Hint</summary>
+
+`asyncio.to_thread` runs an ordinary function in another thread and gives you something to await.
+
+</details>
+
+## 4. Read the refusals
+
+Give `dial` the token `"wrong"` instead of `None` for the stranger. Is the answer different? Should a
+client be told whether its token was missing or incorrect? Who would find that useful?
+
+Then run the parts one at a time:
 
 ```bash
 uv run python docs/using-easycat/09-multi-caller/main.py
 ```
 
-For each simulated request, record whether authentication passed, whether
-capacity was reserved, whether the session constructor ran, and whether a
-session started. Explain why rejected requests create no session.
+Find the lines in `LocalSupervisor.connect` that run when `session.start()` fails. What would happen
+after ten failed starts if `self.gate.release()` were missing?
 
-## 2. Raise the limit
+## 5. Sort your own objects
 
-Change `max_sessions` from 1 to 2. Admit two caller keys without disconnecting
-either. A third authorized caller should receive the `capacity` outcome.
+Take the agent you built in an earlier chapter. List everything it uses: model client, prompt,
+history, tool state, database connection, configuration. Mark each as safe to share, or one per
+caller. For each one you share, say how you know it is safe.
 
-Verify the first two sessions are distinct objects and both stop during
-cleanup. Restore the original checkpoint afterward.
+## 6. Plan a deploy
 
-## 3. Read the auth outcomes
+You run four processes with `max_sessions=20`. Calls last 4 minutes on average and at most 15. You
+deploy one process at a time.
 
-Add a request with `Authorization: Bearer wrong-token`. It should receive the
-`auth:invalid` outcome, and the factory count should remain zero at that point.
+1. How many callers can you serve normally, and how many during the deploy?
+2. Which `drain_mode` do you choose, and what `drain_timeout_s`?
+3. What does the process manager need to know?
+4. How long does the whole deploy take in the worst case?
 
-At an application boundary, return one safe response to the client and retain
-the structured `missing` versus `invalid` reason only for low-cardinality
-metrics. Never log the supplied credential.
+<details><summary>One set of answers</summary>
 
-## 4. Test the fail-closed bind guard
+1. 80, and 60 while one process is draining. 2. `await_natural_end` with 900 seconds, or less if you
+accept cutting off the longest calls. 3. A termination period longer than `drain_timeout_s` plus
+`force_shutdown_timeout_s`. 4. Up to an hour, 15 minutes per process. If that is too slow, start the new
+process before you drain the old one.
 
-In a temporary Python snippet, call:
-
-```python
-from easycat.server import enforce_bind_guard
-
-enforce_bind_guard("0.0.0.0", auth=None)
-```
-
-Confirm it raises before opening a listener and names the token requirement.
-Then pass a `BearerTokenAuth` policy and confirm the guard accepts it. Do not
-start a public listener for this exercise.
-
-## 5. Turn the checkpoint into a socket integration test
-
-Replace `LocalSupervisor` with `serve_websocket_sessions` in a temporary test
-and mark it with the repository's `integration_socket` marker. Use pytest's
-unused-port fixture:
-
-```bash
-uv run pytest PATH_TO_TEST -m integration_socket
-```
-
-Keep one-second bounds around connection and close waits so a regression fails
-instead of hanging CI.
-
-## 6. Build a real config factory
-
-Starting from an earlier chapter's agent and providers, sketch:
-
-```python
-def config_for(transport):
-    return EasyConfig(transport=transport, agent=build_agent())
-```
-
-Classify every object captured by the closure as:
-
-- immutable configuration that is safe to share;
-- a documented concurrency-safe client;
-- mutable per-session state that must be constructed inside the factory.
-
-Do not run provider calls unless you deliberately enter a credentialed lane.
-
-## 7. Design a drain budget
-
-Choose hypothetical values for `drain_timeout_s`,
-`force_shutdown_timeout_s`, and the process manager's termination grace
-period. The outer period must cover listener shutdown, both EasyCat phases,
-and scheduling margin.
-
-Describe what readiness returns, what new WebSocket callers observe, and what
-happens to a session that does not stop within the graceful window.
-
-## 8. Plan horizontal scaling
-
-Assume four worker processes with `max_sessions=20`. Answer:
-
-- Is the hard process-wide total 20 or 80?
-- Can worker A's in-memory registry stop a session owned by worker B?
-- Which ingress signal prevents routing to a draining worker?
-- When would sticky routing or an external session directory be necessary?
+</details>
 
 ## Done when
 
-You can explain:
+You can say:
 
-- why the server accepts factories instead of one prebuilt session;
-- why auth precedes provider/session allocation;
-- why capacity rejection is safer than an unbounded wait;
-- how a released connection returns its slot;
-- how readiness, listener closure, graceful drain, and force escalation fit
-  into one shutdown sequence.
+- what must be created for each caller and what may be shared;
+- how one caller's tool can damage another caller's audio, and two ways to prevent it;
+- why a full server says no instead of asking callers to wait;
+- what callers experience during a deploy in each drain mode.

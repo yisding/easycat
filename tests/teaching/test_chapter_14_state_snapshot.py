@@ -1,4 +1,4 @@
-"""Keep Chapter 14's workflow-state boundary explicit and executable."""
+"""Chapter 14's agent decides what a debug bundle may contain about it."""
 
 from __future__ import annotations
 
@@ -6,61 +6,53 @@ import importlib.util
 import json
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
-from tests.teaching import _script_runner as script_runner
+import pytest
+
+from easycat.integrations.agents import GenericWorkflowBridge
+from easycat.integrations.agents.base import NULL_RECORDER
+from easycat.session.actions import EndCallAction, SessionActions
 
 ROOT = Path(__file__).resolve().parents[2]
-CHAPTER = ROOT / "docs" / "teaching" / "14-bring-your-own-agent"
+MAIN = ROOT / "docs" / "teaching" / "14-bring-your-own-agent" / "main.py"
 
 
-def load_probe():
-    module_name = "test_chapter_14_workflow_state_probe"
-    spec = importlib.util.spec_from_file_location(module_name, CHAPTER / "workflow_state_probe.py")
+@pytest.mark.asyncio
+async def test_goodbye_turn_queues_a_hang_up_and_snapshots_no_words(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    spec = importlib.util.spec_from_file_location("teaching_ch14_snapshot", MAIN)
     assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[module_name] = module
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.modules.pop(module_name, None)
-    return module
+    chapter = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, spec.name, chapter)
+    spec.loader.exec_module(chapter)
 
-
-def test_workflow_state_probe_uses_metadata_allowlist() -> None:
-    completed = script_runner.run(
-        [sys.executable, str(CHAPTER / "workflow_state_probe.py")],
-        cwd=ROOT,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    payload = json.loads(completed.stdout)
-
+    actions = SessionActions()
+    workflow = chapter.MyWorkflow(SimpleNamespace(), actions)
+    bridge = GenericWorkflowBridge(workflow)
+    reply = [
+        chunk
+        async for chunk in workflow.on_user_turn(
+            "goodbye", recorder=NULL_RECORDER, cancel_token=None
+        )
+    ]
     expected_state = {
         "message_count": 3,
         "history_roles": ["system", "user", "assistant"],
         "last_assistant_chars": 31,
         "session_action_pending": True,
     }
-    assert payload == {
-        "reply": "Sure, ending the call. Goodbye.",
-        "action": {
-            "type": "end_call",
-            "reason": "user requested hang-up",
-        },
-        "bridge_snapshot": {
-            "display_name": "MyWorkflow",
-            "mode": "deep",
-            "workflow_state": expected_state,
-        },
-        "artifact_payload": expected_state,
+
+    assert "".join(reply) == "Sure, ending the call. Goodbye."
+    assert bridge.snapshot_state().fields == {
+        "display_name": "MyWorkflow",
+        "mode": "deep",
+        "workflow_state": expected_state,
     }
-
-
-def test_workflow_state_probe_restores_optional_sdk_module(monkeypatch) -> None:
-    sentinel = object()
-    monkeypatch.setitem(sys.modules, "openai", sentinel)
-
-    load_probe()
-
-    assert sys.modules["openai"] is sentinel
+    assert json.loads(bridge._serialize_framework_state()) == expected_state
+    queued = actions.drain()
+    assert len(queued) == 1
+    assert isinstance(queued[0], EndCallAction)
+    assert queued[0].reason == "user requested hang-up"
+    assert queued[0].no_interrupt is True

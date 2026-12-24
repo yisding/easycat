@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import sys
 from pathlib import Path
 
@@ -23,26 +22,16 @@ def run_investigate(*args: str) -> script_runner.CompletedProcess[str]:
     )
 
 
-def test_query_coverage_probe_distinguishes_typo_and_intersection() -> None:
-    completed = script_runner.run(
-        [sys.executable, str(CHAPTER / "query_coverage_probe.py")],
-        cwd=ROOT,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    assert json.loads(completed.stdout) == {
-        "impossible_intersection": {
-            "combined_matches": 0,
-            "marginal_matches": {"sequence": 1, "stage": 2},
-        },
-        "total_records": 13,
-        "turn_typo": {
-            "known_turns": ["ch11-bug03-turn-1", "ch11-bug03-turn-2"],
-            "marginal_matches": {"turn": 0},
-        },
-        "valid_combined_query": [9],
-    }
+def test_impossible_combination_is_told_apart_from_a_misspelled_value() -> None:
+    # Both filters match something, but no single record satisfies both.
+    impossible = run_investigate("--sequence", "10", "--stage", "agent")
+    assert "matched: 0 of 73 records" in impossible.stdout
+    assert "marginal sequence: 1 matches" in impossible.stdout
+    assert "marginal stage: 5 matches" in impossible.stdout
+
+    typo = run_investigate("--name", "stt.final")
+    assert "marginal name: 0 matches" in typo.stdout
+    assert "'stt_final'" in typo.stdout
 
 
 def test_empty_query_reports_filter_coverage_and_known_values() -> None:
@@ -50,9 +39,9 @@ def test_empty_query_reports_filter_coverage_and_known_values() -> None:
 
     assert completed.returncode == 0
     assert "filters: turn='typo'" in completed.stdout
-    assert "matched: 0 of 13 records" in completed.stdout
+    assert "matched: 0 of 73 records" in completed.stdout
     assert "marginal turn: 0 matches" in completed.stdout
-    assert "known turns: ['ch11-bug03-turn-1', 'ch11-bug03-turn-2']" in completed.stdout
+    assert "known turns: ['ch11-bug03-turn-1', 'ch11-bug03-turn-2'" in completed.stdout
 
 
 def test_require_match_fails_for_automation_without_reclassifying_absence() -> None:
@@ -69,9 +58,9 @@ def test_limit_is_positive_and_only_reports_real_truncation() -> None:
 
     exact = run_investigate("--sequence", "9", "--limit", "1")
     assert exact.returncode == 0
-    assert "matched: 1 of 13 records" in exact.stdout
+    assert "matched: 1 of 73 records" in exact.stdout
     assert "showing 1 of" not in exact.stdout
 
     truncated = run_investigate("--limit", "1")
     assert truncated.returncode == 0
-    assert "... (showing 1 of 13 matches)" in truncated.stdout
+    assert "... (showing 1 of 73 matches)" in truncated.stdout

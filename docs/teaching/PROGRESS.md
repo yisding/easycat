@@ -3,467 +3,261 @@
 
 [← Teaching ladder](./)
 
-This is a generated **blank template**. Copy it to a personal notes location before
-checking boxes; regeneration restores this file to its blank state. Keep commands,
-record names, measurements, and explanations in your copy—not credentials, raw audio,
-or sensitive transcript text.
+This is a generated blank template, so copy it somewhere of your own before ticking
+boxes. Your notes are most useful if they keep the predictions you got wrong and what
+changed your mind. Leave credentials, recordings, and private transcripts out.
 
-A chapter is complete only when every box on its card is checked and its self-check
-score reaches N/N. Retry only missed answers; preserve wrong predictions because they
-are evidence to explain, not history to rewrite. Chapters 2-15 begin with a
-two-chapter-lag recall. At each phase boundary, pass all four integration criteria at
-4/4 before starting the next chapter card.
-
-Every card's **Prepare** and **Run** pair is the chapter's *hardware-free checkpoint*
-probe — it needs no microphone and no provider keys. That is deliberately a smaller
-install than the chapter's own `main.py`, whose prerequisites (extra provider markers,
-API keys, transport extras) live in each chapter README and are linked from every
-Prepare line. Follow the README when you run the chapter itself.
+Every **Check** command runs without a microphone or an API key. The chapters'
+own `main.py` scripts usually need both; each chapter lists its prerequisites.
 
 ## Chapter 0 — Hello, Audio
 
 [Narrative](./00-hello-audio/) · [Exercises](./00-hello-audio/EXERCISES.md)
 
-- [ ] **Predict:** Which rates belong to the wire, pipeline/provider input, provider defaults, and
-  WebRTC media boundaries?
-- [ ] **Prepare:** from the repository root, run `uv sync --extra local --group dev`
-  — enough for this card's hardware-free checkpoint. The chapter's own `main.py` may need more; see
-  [its prerequisites](./00-hello-audio/#prerequisites).
-- [ ] **Run:** `uv run python docs/teaching/00-hello-audio/format_boundaries.py`.
-- [ ] **Find:** wire, provider-input, pipeline, config-default, and media roles use different
-  rates.
-- [ ] **Reflect:** If any rate surprised you, name the boundary and the conversion its neighbor
-  requires.
-- [ ] **Practice:** complete [the chapter exercises](./00-hello-audio/EXERCISES.md) and keep an
-  attempt record for every task.
-- [ ] **Retrieve:** pass all 3 numbered questions in [the closed-book
-  self-check](./00-hello-audio/EXERCISES.md#self-check); record 3/3 with one attempt-evidence
-  citation per answer.
-- [ ] **Replay:** run `uv run python docs/teaching/offline_spine.py --run --through 0 --jobs 4 --show-evidence`
-  and explain any mismatch.
+- [ ] **Predict:** You halve the rate of a 6,000 Hz tone, from 16,000 to 8,000 samples a second, by
+  throwing away every second sample. What do you hear? And how long does one second of 24,000 Hz
+  audio last if you play it as 16,000 Hz?
+- [ ] **Check:** `uv run python docs/teaching/00-hello-audio/pcm_lab.py`.
+- [ ] **Explain:** Say why the filter has to come before the skipping, and why no program can tell
+  from the bytes alone that the rate is wrong.
+- [ ] **Practice:** [the exercises](./00-hello-audio/EXERCISES.md), then all 6
+  [self-check](./00-hello-audio/EXERCISES.md#self-check) questions from memory.
 
 ## Chapter 1 — Echo
 
 [Narrative](./01-echo/) · [Exercises](./01-echo/EXERCISES.md)
 
-- [ ] **Predict:** How many chunks will be accepted or rejected, and does matching `TransportLike`
-  imply full `Transport` conformance?
-- [ ] **Prepare:** from the repository root, run `uv sync --extra local --group dev`
-  — enough for this card's hardware-free checkpoint. The chapter's own `main.py` may need more; see
-  [its prerequisites](./01-echo/#prerequisites).
-- [ ] **Run:** `uv run python docs/teaching/01-echo/transport_contract_probe.py`.
-- [ ] **Find:** two chunks are accepted, one is rejected, and `version_info()` changes full
-  conformance.
-- [ ] **Reflect:** Explain why structural compatibility can pass while full runtime conformance
-  fails.
-- [ ] **Practice:** complete [the chapter exercises](./01-echo/EXERCISES.md) and keep an attempt
-  record for every task.
-- [ ] **Retrieve:** pass all 3 numbered questions in [the closed-book
-  self-check](./01-echo/EXERCISES.md#self-check); record 3/3 with one attempt-evidence citation per
-  answer.
-- [ ] **Replay:** run `uv run python docs/teaching/offline_spine.py --run --through 1 --jobs 4 --show-evidence`
-  and explain any mismatch.
+- [ ] **Predict:** Chunks are 20 ms long, and now and then one arrives up to 48 ms late. How many
+  should the speaker collect before it starts, so that you never hear a gap? What does that cost?
+- [ ] **Check:** `uv run python docs/teaching/01-echo/buffer_probe.py`.
+- [ ] **Explain:** Say why the run that started at once ends up just as late, and why you would
+  rather wait before the first word.
+- [ ] **Practice:** [the exercises](./01-echo/EXERCISES.md), then all 5
+  [self-check](./01-echo/EXERCISES.md#self-check) questions from memory.
 
 ## Chapter 2 — Transcribe
 
 [Narrative](./02-transcribe/) · [Exercises](./02-transcribe/EXERCISES.md)
 
-- [ ] **Recall earlier:** before the narrative, retrieve Chapter 0 — Hello, Audio in [Recall before
-  reading](./02-transcribe/#recall-before-reading); keep the first answer and its evidence-backed
-  repair.
-- [ ] **Predict:** When a partial revises `fifteen` to `fifty`, which effects may happen before
-  `FINAL`, and which must wait?
-- [ ] **Prepare:** from the repository root, run `uv sync --extra quickstart --group dev`
-  — enough for this card's hardware-free checkpoint. The chapter's own `main.py` may need more; see
-  [its prerequisites](./02-transcribe/#prerequisites).
-- [ ] **Run:** `uv run python docs/teaching/02-transcribe/partial_policy_probe.py`.
-- [ ] **Find:** revised partials cancel speculation; only the final `fifty` commits the safe
-  action.
-- [ ] **Reflect:** Identify the irreversible side effect that would be wrong if it fired on a
-  revised partial.
-- [ ] **Practice:** complete [the chapter exercises](./02-transcribe/EXERCISES.md) and keep an
-  attempt record for every task.
-- [ ] **Retrieve:** pass all 6 numbered questions in [the closed-book
-  self-check](./02-transcribe/EXERCISES.md#self-check); record 6/6 with one attempt-evidence
-  citation per answer.
-- [ ] **Replay:** run `uv run python docs/teaching/offline_spine.py --run --through 2 --jobs 4 --show-evidence`
-  and explain any mismatch.
+- [ ] **Predict:** A caller says "Set a timer for fifty minutes", takes a breath, and adds "and
+  call it pasta". What is the agent asked to do if you act on every partial? On every final?
+- [ ] **Check:** `uv run python docs/teaching/02-transcribe/partial_policy_probe.py`.
+- [ ] **Explain:** Name one thing you can safely do with a partial, and one that has to wait until
+  the caller has finished.
+- [ ] **Practice:** [the exercises](./02-transcribe/EXERCISES.md), then all 6
+  [self-check](./02-transcribe/EXERCISES.md#self-check) questions from memory.
 
 ## Chapter 3 — Parrot, the Naive Way
 
 [Narrative](./03-parrot-naive/) · [Exercises](./03-parrot-naive/EXERCISES.md)
 
-- [ ] **Recall earlier:** before the narrative, retrieve Chapter 1 — Echo in [Recall before
-  reading](./03-parrot-naive/#recall-before-reading); keep the first answer and its evidence-backed
-  repair.
-- [ ] **Predict:** Can either a 500 ms or 2,000 ms silence timeout avoid both false splits and
-  added commit latency?
-- [ ] **Prepare:** from the repository root, run `uv sync --extra quickstart --group dev`
-  — enough for this card's hardware-free checkpoint. The chapter's own `main.py` may need more; see
-  [its prerequisites](./03-parrot-naive/#prerequisites).
-- [ ] **Run:** `uv run python docs/teaching/03-parrot-naive/timeout_policy_probe.py`.
-- [ ] **Find:** 500 ms fires 45 ms before the next word; 2,000 ms adds a 2,005 ms commit wait.
-- [ ] **Reflect:** State which timeout failure you would accept for a target conversation and why.
-- [ ] **Practice:** complete [the chapter exercises](./03-parrot-naive/EXERCISES.md) and keep an
-  attempt record for every task.
-- [ ] **Retrieve:** pass all 5 numbered questions in [the closed-book
-  self-check](./03-parrot-naive/EXERCISES.md#self-check); record 5/5 with one attempt-evidence
-  citation per answer.
-- [ ] **Replay:** run `uv run python docs/teaching/offline_spine.py --run --through 3 --jobs 4 --show-evidence`
-  and explain any mismatch.
+- [ ] **Predict:** A bot replies when it has heard nothing new for 500 ms. Ten people each take one
+  ordinary turn. How many get cut off? How long would the bot have to wait before nobody is, and
+  who pays for that?
+- [ ] **Check:** `uv run python docs/teaching/03-parrot-naive/timeout_policy_probe.py`.
+- [ ] **Explain:** Say which of the two mistakes you would rather make on a support line, and why
+  no number avoids both.
+- [ ] **Practice:** [the exercises](./03-parrot-naive/EXERCISES.md), then all 6
+  [self-check](./03-parrot-naive/EXERCISES.md#self-check) questions from memory.
 
 ## Chapter 4 — VAD + Pre-roll
 
 [Narrative](./04-vad-preroll/) · [Exercises](./04-vad-preroll/EXERCISES.md)
 
-- [ ] **Recall earlier:** before the narrative, retrieve Chapter 2 — Transcribe in [Recall before
-  reading](./04-vad-preroll/#recall-before-reading); keep the first answer and its evidence-backed
-  repair.
-- [ ] **Predict:** Which frames disappear when pre-roll is disabled, and does the trigger frame
-  itself remain?
-- [ ] **Prepare:** from the repository root, run `uv sync --extra quickstart --group dev`
-  — enough for this card's hardware-free checkpoint. The chapter's own `main.py` may need more; see
-  [its prerequisites](./04-vad-preroll/#prerequisites).
-- [ ] **Run:** `uv run python docs/teaching/04-vad-preroll/preroll_probe.py`.
-- [ ] **Find:** pre-roll restores both cached frames before trigger/live; disabling it starts at
-  trigger.
-- [ ] **Reflect:** Use the frame order to explain which part of an utterance pre-roll protects.
-- [ ] **Practice:** complete [the chapter exercises](./04-vad-preroll/EXERCISES.md) and keep an
-  attempt record for every task.
-- [ ] **Retrieve:** pass all 3 numbered questions in [the closed-book
-  self-check](./04-vad-preroll/EXERCISES.md#self-check); record 3/3 with one attempt-evidence
-  citation per answer.
-- [ ] **Replay:** run `uv run python docs/teaching/offline_spine.py --run --through 4 --jobs 4 --show-evidence`
-  and explain any mismatch.
+- [ ] **Predict:** Someone says "hello". The VAD wants 250 ms of speech before it is sure, and only
+  then does sound go to STT. Which part of the word gets through? How much of the past must you
+  keep to save all of it: 250 ms, 300 ms, or more?
+- [ ] **Check:** `uv run python docs/teaching/04-vad-preroll/preroll_probe.py`.
+- [ ] **Explain:** Say why the VAD was sure later than 250 ms after the word began, and what that
+  means for the size of the pre-roll.
+- [ ] **Practice:** [the exercises](./04-vad-preroll/EXERCISES.md), then all 6
+  [self-check](./04-vad-preroll/EXERCISES.md#self-check) questions from memory.
 
 ## Chapter 5 — The Blocking Agent
 
 [Narrative](./05-blocking-agent/) · [Exercises](./05-blocking-agent/EXERCISES.md)
 
-- [ ] **Recall earlier:** before the narrative, retrieve Chapter 3 — Parrot, the Naive Way in
-  [Recall before reading](./05-blocking-agent/#recall-before-reading); keep the first answer and
-  its evidence-backed repair.
-- [ ] **Predict:** Which sub-gap dominates first-audio latency, and does full TTS enqueue define
-  when the user first hears audio?
-- [ ] **Prepare:** from the repository root, run `uv sync --extra quickstart --group dev`
-  — enough for this card's hardware-free checkpoint. The chapter's own `main.py` may need more; see
-  [its prerequisites](./05-blocking-agent/#prerequisites).
-- [ ] **Run:** `uv run python docs/teaching/05-blocking-agent/gap_decomposition_probe.py`.
-- [ ] **Find:** 1,200 ms agent plus 450 ms TTS equals 1,650 ms total; full enqueue takes 800 ms.
-- [ ] **Reflect:** Point to the milestone that defines first audio and explain why full enqueue is
-  not it.
-- [ ] **Practice:** complete [the chapter exercises](./05-blocking-agent/EXERCISES.md) and keep an
-  attempt record for every task.
-- [ ] **Retrieve:** pass all 3 numbered questions in [the closed-book
-  self-check](./05-blocking-agent/EXERCISES.md#self-check); record 3/3 with one attempt-evidence
-  citation per answer.
-- [ ] **Replay:** run `uv run python docs/teaching/offline_spine.py --run --through 5 --jobs 4 --show-evidence`
-  and explain any mismatch.
+- [ ] **Predict:** End silence and STT take 650 ms. The model starts writing after 400 ms and then
+  writes 50 tokens a second. The voice needs 250 ms to start. If the bot waits for the whole reply,
+  how long is the silence for a 5-token reply, and for a 150-token one?
+- [ ] **Check:** `uv run python docs/teaching/05-blocking-agent/gap_decomposition_probe.py`.
+- [ ] **Explain:** Say which part of the LLM step the user has to wait for in any design, and which
+  part only this bot makes them wait for.
+- [ ] **Practice:** [the exercises](./05-blocking-agent/EXERCISES.md), then all 6
+  [self-check](./05-blocking-agent/EXERCISES.md#self-check) questions from memory.
 
 ## Chapter 6 — Streaming Agent + Sentence TTS
 
 [Narrative](./06-streaming-agent/) · [Exercises](./06-streaming-agent/EXERCISES.md)
 
-- [ ] **Recall earlier:** before the narrative, retrieve Chapter 4 — VAD + Pre-roll in [Recall
-  before reading](./06-streaming-agent/#recall-before-reading); keep the first answer and its
-  evidence-backed repair.
-- [ ] **Predict:** Do per-sentence acceptance counts stay independent, and do they add up to the
-  turn totals?
-- [ ] **Prepare:** from the repository root, run `uv sync --extra quickstart --group dev`
-  — enough for this card's hardware-free checkpoint. The chapter's own `main.py` may need more; see
-  [its prerequisites](./06-streaming-agent/#prerequisites).
-- [ ] **Run:** `uv run python docs/teaching/06-streaming-agent/tts_delivery_probe.py`.
-- [ ] **Find:** sentence delivery rows preserve acceptance separately and roll up to one matching
-  turn.
-- [ ] **Reflect:** Trace one sentence row into the turn totals and explain what a rejected chunk
-  changes.
-- [ ] **Practice:** complete [the chapter exercises](./06-streaming-agent/EXERCISES.md) and keep an
-  attempt record for every task.
-- [ ] **Retrieve:** pass all 5 numbered questions in [the closed-book
-  self-check](./06-streaming-agent/EXERCISES.md#self-check); record 5/5 with one attempt-evidence
-  citation per answer.
-- [ ] **Replay:** run `uv run python docs/teaching/offline_spine.py --run --through 6 --jobs 4 --show-evidence`
-  and explain any mismatch.
+- [ ] **Predict:** Four replies are spoken whole and then sentence by sentence: one short sentence,
+  five sentences, `Sure!` plus a long sentence, and one long sentence. Which of them start sooner
+  by sentence, and which one has a hole in the middle?
+- [ ] **Check:** `uv run python docs/teaching/06-streaming-agent/overlap_probe.py`.
+- [ ] **Explain:** Say what has to be true of a reply before streaming can help it, and what the
+  voice was doing during the hole.
+- [ ] **Practice:** [the exercises](./06-streaming-agent/EXERCISES.md), then all 6
+  [self-check](./06-streaming-agent/EXERCISES.md#self-check) questions from memory.
 
 ## Chapter 7 — Tools, Mid-stream
 
 [Narrative](./07-tools/) · [Exercises](./07-tools/EXERCISES.md)
 
-- [ ] **Recall earlier:** before the narrative, retrieve Chapter 5 — The Blocking Agent in [Recall
-  before reading](./07-tools/#recall-before-reading); keep the first answer and its evidence-backed
-  repair.
-- [ ] **Predict:** Does a fast tool need filler; when slow filler is rejected, which audio becomes
-  first?
-- [ ] **Prepare:** from the repository root, run `uv sync --extra quickstart --group dev`
-  — enough for this card's hardware-free checkpoint. The chapter's own `main.py` may need more; see
-  [its prerequisites](./07-tools/#prerequisites).
-- [ ] **Run:** `uv run python docs/teaching/07-tools/filler_delivery_probe.py`.
-- [ ] **Find:** fast tools skip filler; rejected filler has zero accepted chunks and reply audio
-  comes first.
-- [ ] **Reflect:** Explain why filler production alone cannot establish what the caller heard
-  first.
-- [ ] **Practice:** complete [the chapter exercises](./07-tools/EXERCISES.md) and keep an attempt
-  record for every task.
-- [ ] **Retrieve:** pass all 3 numbered questions in [the closed-book
-  self-check](./07-tools/EXERCISES.md#self-check); record 3/3 with one attempt-evidence citation
-  per answer.
-- [ ] **Replay:** run `uv run python docs/teaching/offline_spine.py --run --through 7 --jobs 4 --show-evidence`
-  and explain any mismatch.
+- [ ] **Predict:** A tool takes 50, 500, 1,500 or 4,000 ms, and the bot says `Let me check.` if it
+  has waited 300 ms. In which cases does the answer itself come sooner? When is the user still left
+  in silence for seconds?
+- [ ] **Check:** `uv run python docs/teaching/07-tools/tool_timeline_probe.py`.
+- [ ] **Explain:** The 50 ms tool still leaves 1,420 ms of silence. Say where that time goes.
+- [ ] **Practice:** [the exercises](./07-tools/EXERCISES.md), then all 6
+  [self-check](./07-tools/EXERCISES.md#self-check) questions from memory.
 
 ## Chapter 8 — Smart-turn
 
 [Narrative](./08-smart-turn/) · [Exercises](./08-smart-turn/EXERCISES.md)
 
-- [ ] **Recall earlier:** before the narrative, retrieve Chapter 6 — Streaming Agent + Sentence TTS
-  in [Recall before reading](./08-smart-turn/#recall-before-reading); keep the first answer and its
-  evidence-backed repair.
-- [ ] **Predict:** How do 200 ms early silence, 40 ms inference, and 800 ms fallback compare with
-  the 800 ms VAD baseline?
-- [ ] **Prepare:** from the repository root, run `uv sync --extra quickstart --group dev`
-  — enough for this card's hardware-free checkpoint. The chapter's own `main.py` may need more; see
-  [its prerequisites](./08-smart-turn/#prerequisites).
-- [ ] **Run:** `uv run python docs/teaching/08-smart-turn/endpoint_wait_probe.py`.
-- [ ] **Find:** smart accept takes 240 ms, VAD 800 ms, and fallback 1,040 ms from three components.
-- [ ] **Reflect:** Name the component each path adds or skips and which path wins against the
-  baseline.
-- [ ] **Practice:** complete [the chapter exercises](./08-smart-turn/EXERCISES.md) and keep an
-  attempt record for every task.
-- [ ] **Retrieve:** pass all 5 numbered questions in [the closed-book
-  self-check](./08-smart-turn/EXERCISES.md#self-check); record 5/5 with one attempt-evidence
-  citation per answer.
-- [ ] **Replay:** run `uv run python docs/teaching/offline_spine.py --run --through 8 --jobs 4 --show-evidence`
-  and explain any mismatch.
+- [ ] **Predict:** Twelve pauses are judged by silence alone (200, 500 and 800 ms) and by
+  smart-turn. Which silence length avoids both cutting people off and making them wait? How long
+  does smart-turn take when it says done, and when it says not done?
+- [ ] **Check:** `uv run python docs/teaching/08-smart-turn/endpoint_wait_probe.py`.
+- [ ] **Explain:** Smart-turn's slow case is slower than plain 800 ms silence. Say why it is still
+  quicker on average, and when it would not be.
+- [ ] **Practice:** [the exercises](./08-smart-turn/EXERCISES.md), then all 6
+  [self-check](./08-smart-turn/EXERCISES.md#self-check) questions from memory.
 
 ## Chapter 9 — Interruption / Barge-in
 
 [Narrative](./09-interruption/) · [Exercises](./09-interruption/EXERCISES.md)
 
-- [ ] **Recall earlier:** before the narrative, retrieve Chapter 7 — Tools, Mid-stream in [Recall
-  before reading](./09-interruption/#recall-before-reading); keep the first answer and its
-  evidence-backed repair.
-- [ ] **Predict:** Does the triggering speech event belong to the interrupted turn, and what must
-  finish before the next STT stream?
-- [ ] **Prepare:** from the repository root, run `uv sync --extra quickstart --group dev`
-  — enough for this card's hardware-free checkpoint. The chapter's own `main.py` may need more; see
-  [its prerequisites](./09-interruption/#prerequisites).
-- [ ] **Run:** `uv run python docs/teaching/09-interruption/barge_in_turn_probe.py`.
-- [ ] **Find:** triggering speech remains unconsumed while bot cancellation precedes the next STT
-  stream.
-- [ ] **Reflect:** Use the event order to explain how the next utterance survives interruption
-  cleanup.
-- [ ] **Practice:** complete [the chapter exercises](./09-interruption/EXERCISES.md) and keep an
-  attempt record for every task.
-- [ ] **Retrieve:** pass all 5 numbered questions in [the closed-book
-  self-check](./09-interruption/EXERCISES.md#self-check); record 5/5 with one attempt-evidence
-  citation per answer.
-- [ ] **Replay:** run `uv run python docs/teaching/offline_spine.py --run --through 9 --jobs 4 --show-evidence`
-  and explain any mismatch.
+- [ ] **Predict:** A model writes a recipe of six sentences. The voice makes sound five times
+  faster than it plays, and the program holds back while two seconds are waiting. You interrupt
+  after four seconds of sound. How much was written, how much was sent, and how much did you hear?
+- [ ] **Check:** `uv run python docs/teaching/09-interruption/heard_probe.py`.
+- [ ] **Explain:** Say what goes wrong in the next turn if the history keeps the written text, and
+  what still goes wrong if it keeps the sent text.
+- [ ] **Practice:** [the exercises](./09-interruption/EXERCISES.md), then all 6
+  [self-check](./09-interruption/EXERCISES.md#self-check) questions from memory.
 
 ## Build phase review
 
-Without notes, draw one turn from raw input format through STT partial/final, endpointing,
-agent/TTS, transport acceptance, and barge-in cancellation.
+Without notes, draw one spoken turn from the microphone to the loudspeaker, then draw what changes
+when the user interrupts halfway through the reply.
 
-Score the result against all four criteria below. Mark each criterion **pass** or
-**retry** in your progress record; advance only at 4/4 and redo only missed criteria.
+Your answer is ready when it covers all four of these:
 
-- [ ] **Coverage:** the drawing includes every stage from input format through interruption.
-- [ ] **Causality:** it marks which observations may revise, which actions commit, and why
-  cancellation ordering preserves the next utterance.
-- [ ] **Evidence:** it cites attempt evidence for format, partial/final policy, first audio, and
-  interruption ordering.
-- [ ] **Limits:** it states one caller-heard claim that transport acceptance still cannot prove.
+- [ ] **Coverage:** every stage from raw samples through barge-in is on the drawing.
+- [ ] **Causality:** each arrow says what starts the next stage, and you can point to the two or
+  three places where the user is kept waiting.
+- [ ] **Evidence:** at least three of those claims cite a number or record you saw in a checkpoint.
+- [ ] **Limits:** it names one thing about what the user heard that the software cannot know.
 
 ## Chapter 10 — Cleaning the Signal
 
 [Narrative](./10-cleaning-signal/) · [Exercises](./10-cleaning-signal/EXERCISES.md)
 
-- [ ] **Recall earlier:** before the narrative, retrieve Chapter 8 — Smart-turn in [Recall before
-  reading](./10-cleaning-signal/#recall-before-reading); keep the first answer and its
-  evidence-backed repair.
-- [ ] **Predict:** Does every mic frame receive an aligned reference frame, and what must fail when
-  reference audio is missing or short?
-- [ ] **Prepare:** from the repository root, run `uv sync --extra quickstart --group dev`
-  — enough for this card's hardware-free checkpoint. The chapter's own `main.py` may need more; see
-  [its prerequisites](./10-cleaning-signal/#prerequisites).
-- [ ] **Run:** `uv run python docs/teaching/10-cleaning-signal/replay_metrics_probe.py`.
-- [ ] **Find:** both mic frames are fed a reference (`reference_frames_fed` = 2); the -12.041 dB
-  comes from two 0.5x stand-in filters, not echo removal; missing or short references fail before
-  AEC runs.
-- [ ] **Reflect:** Tie each failure to the missing replay input and explain why reference feeding
-  alone cannot prove echo removal.
-- [ ] **Practice:** complete [the chapter exercises](./10-cleaning-signal/EXERCISES.md) and keep an
-  attempt record for every task.
-- [ ] **Retrieve:** pass all 4 numbered questions in [the closed-book
-  self-check](./10-cleaning-signal/EXERCISES.md#self-check); record 4/4 with one attempt-evidence
-  citation per answer.
-- [ ] **Replay:** run `uv run python docs/teaching/offline_spine.py --run --through 10 --jobs 4 --show-evidence`
-  and explain any mismatch.
+- [ ] **Predict:** An echo canceller is told what the speaker plays, and has to find out by itself
+  that the sound takes 30 ms to cross the room. How long does it need? What if it is told 20 ms too
+  early, or half a second too early?
+- [ ] **Check:** `uv run python docs/teaching/10-cleaning-signal/echo_canceller_probe.py`.
+- [ ] **Explain:** Say why 20 ms does no harm and half a second does, although the canceller is not
+  told about either.
+- [ ] **Practice:** [the exercises](./10-cleaning-signal/EXERCISES.md), then all 6
+  [self-check](./10-cleaning-signal/EXERCISES.md#self-check) questions from memory.
 
 ## Chapter 11 — The Journal as Mental Model
 
 [Narrative](./11-journal/) · [Exercises](./11-journal/EXERCISES.md)
 
-- [ ] **Recall earlier:** before the narrative, retrieve Chapter 9 — Interruption / Barge-in in
-  [Recall before reading](./11-journal/#recall-before-reading); keep the first answer and its
-  evidence-backed repair.
-- [ ] **Predict:** How can marginal query counts distinguish an empty filter intersection from a
-  misspelled turn?
-- [ ] **Prepare:** from the repository root, run `uv sync --extra quickstart --group dev`
-  — enough for this card's hardware-free checkpoint. The chapter's own `main.py` may need more; see
-  [its prerequisites](./11-journal/#prerequisites).
-- [ ] **Run:** `uv run python docs/teaching/11-journal/query_coverage_probe.py`.
-- [ ] **Find:** a zero-result intersection has marginal matches, while a misspelled turn has none.
-- [ ] **Reflect:** Use the marginal counts to decide whether to loosen a filter or fix an
-  identifier.
-- [ ] **Practice:** complete [the chapter exercises](./11-journal/EXERCISES.md) and keep an attempt
-  record for every task.
-- [ ] **Retrieve:** pass all 6 numbered questions in [the closed-book
-  self-check](./11-journal/EXERCISES.md#self-check); record 6/6 with one attempt-evidence citation
-  per answer.
-- [ ] **Replay:** run `uv run python docs/teaching/offline_spine.py --run --through 11 --jobs 4 --show-evidence`
-  and explain any mismatch.
+- [ ] **Predict:** The transcript is ready about 200 ms after the user goes quiet, and the agent is
+  asked about 300 ms later. What is EasyCat doing in between, and which record says so?
+- [ ] **Check:** `uv run python docs/teaching/11-journal/real_turn.py`.
+- [ ] **Explain:** Name the largest part of the time before the first `tts_audio`, and what would
+  go wrong more often if you shortened it.
+- [ ] **Practice:** [the exercises](./11-journal/EXERCISES.md), then all 6
+  [self-check](./11-journal/EXERCISES.md#self-check) questions from memory.
 
 ## Chapter 12 — Evals + the Latency Budget
 
 [Narrative](./12-evals-and-latency/) · [Exercises](./12-evals-and-latency/EXERCISES.md)
 
-- [ ] **Recall earlier:** before the narrative, retrieve Chapter 10 — Cleaning the Signal in
-  [Recall before reading](./12-evals-and-latency/#recall-before-reading); keep the first answer and
-  its evidence-backed repair.
-- [ ] **Predict:** Which bundle controls P95, and how far should P95 move when that bundle is
-  removed?
-- [ ] **Prepare:** from the repository root, run `uv sync --extra quickstart --group dev`
-  — enough for this card's hardware-free checkpoint. The chapter's own `main.py` may need more; see
-  [its prerequisites](./12-evals-and-latency/#prerequisites).
-- [ ] **Run:** `uv run python docs/teaching/12-evals-and-latency/p95_sensitivity_probe.py`.
-- [ ] **Find:** removing `turn_02_slow_agent.bundle` alone drops P95 by 1,260 ms.
-- [ ] **Reflect:** Explain why one slow bundle controls a small-sample percentile and what not to
-  generalize.
-- [ ] **Practice:** complete [the chapter exercises](./12-evals-and-latency/EXERCISES.md) and keep
-  an attempt record for every task.
-- [ ] **Retrieve:** pass all 5 numbered questions in [the closed-book
-  self-check](./12-evals-and-latency/EXERCISES.md#self-check); record 5/5 with one attempt-evidence
-  citation per answer.
-- [ ] **Replay:** run `uv run python docs/teaching/offline_spine.py --run --through 12 --jobs 4 --show-evidence`
-  and explain any mismatch.
+- [ ] **Predict:** You can take 200 ms off the agent, or 200 ms off the wait at the end of the
+  turn. What does each do to the dashboard's number, and what does it do for the caller?
+- [ ] **Check:** `uv run python docs/teaching/12-evals-and-latency/where_is_the_wait.py`.
+- [ ] **Explain:** Say which of the two changes can make the bot worse in another way, and what you
+  would count to notice it.
+- [ ] **Practice:** [the exercises](./12-evals-and-latency/EXERCISES.md), then all 6
+  [self-check](./12-evals-and-latency/EXERCISES.md#self-check) questions from memory.
 
 ## Operate phase review
 
-Given an unfamiliar bad call, write the diagnostic order before proposing a fix.
+A user reports that the bot kept talking over them. Write down what you would look at, in order,
+before you change anything.
 
-Score the result against all four criteria below. Mark each criterion **pass** or
-**retry** in your progress record; advance only at 4/4 and redo only missed criteria.
+Your answer is ready when it covers all four of these:
 
-- [ ] **Coverage:** the order covers NR/AEC, journal queries, and latency/eval coverage.
-- [ ] **Causality:** it explains why each check precedes the proposed fix and names the strongest
-  supported cause.
-- [ ] **Evidence:** it cites one bundle or probe result that identifies the bottleneck.
-- [ ] **Limits:** it names missing evidence and the metric that would catch a regression.
+- [ ] **Coverage:** the order covers the audio itself, the journal, and the latency numbers.
+- [ ] **Causality:** each step says which explanation it would rule in or out.
+- [ ] **Evidence:** it names the exact records or metrics you would query.
+- [ ] **Limits:** it says what one bad call cannot tell you, and which metric would.
 
 ## Chapter 13 — Swap Providers AND Transports
 
 [Narrative](./13-swap-providers-and-transports/) · [Exercises](./13-swap-providers-and-transports/EXERCISES.md)
 
-- [ ] **Recall earlier:** before the narrative, retrieve Chapter 11 — The Journal as Mental Model
-  in [Recall before reading](./13-swap-providers-and-transports/#recall-before-reading); keep the
-  first answer and its evidence-backed repair.
-- [ ] **Predict:** How many cells result from two provider mixes × three transports, and which
-  values stay fixed along each axis?
-- [ ] **Prepare:** from the repository root, run `uv sync --extra quickstart --group dev`
-  — enough for this card's hardware-free checkpoint. The chapter's own `main.py` may need more; see
-  [its prerequisites](./13-swap-providers-and-transports/#prerequisites).
-- [ ] **Run:** `uv run python docs/teaching/13-swap-providers-and-transports/matrix_probe.py`.
-- [ ] **Find:** two provider mixes cross three transport configs into six cells without changing
-  axes.
-- [ ] **Reflect:** Pick one row and column; name what changes on each axis and what must remain
-  constant.
-- [ ] **Practice:** complete [the chapter
-  exercises](./13-swap-providers-and-transports/EXERCISES.md) and keep an attempt record for every
-  task.
-- [ ] **Retrieve:** pass all 4 numbered questions in [the closed-book
-  self-check](./13-swap-providers-and-transports/EXERCISES.md#self-check); record 4/4 with one
-  attempt-evidence citation per answer.
-- [ ] **Replay:** run `uv run python docs/teaching/offline_spine.py --run --through 13 --jobs 4 --show-evidence`
-  and explain any mismatch.
+- [ ] **Predict:** A bot waits 500 ms to be sure the caller has finished. Its STT delivers the
+  final text after 300 ms. If you buy an STT that needs only 30 ms, how much sooner does the bot
+  answer?
+- [ ] **Check:** `uv run python docs/teaching/13-swap-providers-and-transports/critical_path_probe.py`
+  .
+- [ ] **Explain:** Say which two waits run side by side, and which waits always add up.
+- [ ] **Practice:** [the exercises](./13-swap-providers-and-transports/EXERCISES.md), then all 6
+  [self-check](./13-swap-providers-and-transports/EXERCISES.md#self-check) questions from memory.
 
 ## Chapter 14 — Bring your own agent
 
 [Narrative](./14-bring-your-own-agent/) · [Exercises](./14-bring-your-own-agent/EXERCISES.md)
 
-- [ ] **Recall earlier:** before the narrative, retrieve Chapter 12 — Evals + the Latency Budget in
-  [Recall before reading](./14-bring-your-own-agent/#recall-before-reading); keep the first answer
-  and its evidence-backed repair.
-- [ ] **Predict:** Can a plain workflow yield both reply text and a session action, and which
-  bridge mode should it report?
-- [ ] **Prepare:** from the repository root, run `uv sync --extra quickstart --group dev`
-  — enough for this card's hardware-free checkpoint. The chapter's own `main.py` may need more; see
-  [its prerequisites](./14-bring-your-own-agent/#prerequisites).
-- [ ] **Run:** `uv run python docs/teaching/14-bring-your-own-agent/workflow_state_probe.py`.
-- [ ] **Find:** `MyWorkflow` yields a reply plus `EndCallAction`; the bridge reports deep mode.
-- [ ] **Reflect:** Trace the workflow yield into both reply and action without framework-specific
-  state.
-- [ ] **Practice:** complete [the chapter exercises](./14-bring-your-own-agent/EXERCISES.md) and
-  keep an attempt record for every task.
-- [ ] **Retrieve:** pass all 5 numbered questions in [the closed-book
-  self-check](./14-bring-your-own-agent/EXERCISES.md#self-check); record 5/5 with one
-  attempt-evidence citation per answer.
-- [ ] **Replay:** run `uv run python docs/teaching/offline_spine.py --run --through 14 --jobs 4 --show-evidence`
-  and explain any mismatch.
+- [ ] **Predict:** The caller interrupts half a second into a seven-sentence forecast. What does
+  each agent believe it has told the caller?
+- [ ] **Check:** `uv run python docs/teaching/14-bring-your-own-agent/barge_in_probe.py`.
+- [ ] **Explain:** Describe what the caller would notice on the next question if the history were
+  left as it is.
+- [ ] **Practice:** [the exercises](./14-bring-your-own-agent/EXERCISES.md), then all 6
+  [self-check](./14-bring-your-own-agent/EXERCISES.md#self-check) questions from memory.
 
 ## Generalise phase review
 
-Design one provider × transport × agent comparison that changes one axis at a time while preserving
-the session and bridge contracts.
+You want to know whether a different TTS provider makes the bot feel faster on the phone. Design
+the comparison.
 
-Score the result against all four criteria below. Mark each criterion **pass** or
-**retry** in your progress record; advance only at 4/4 and redo only missed criteria.
+Your answer is ready when it covers all four of these:
 
-- [ ] **Coverage:** the design names the config or bridge boundary for every axis.
-- [ ] **Causality:** it explains what changes on the selected axis and how the other axes stay
-  controlled.
-- [ ] **Evidence:** it names one invariant event/state shape and the measurement that decides the
-  tradeoff.
-- [ ] **Limits:** it states one comparison claim that the selected measurement cannot support.
+- [ ] **Coverage:** it names the config or bridge boundary you would change, and what stays fixed.
+- [ ] **Causality:** it explains why only one thing changes at a time.
+- [ ] **Evidence:** it names the measurement that decides the question and how many turns you need.
+- [ ] **Limits:** it states one conclusion the measurement would not support.
 
 ## Chapter 15 — Operate in production
 
 [Narrative](./15-operate-in-production/) · [Exercises](./15-operate-in-production/EXERCISES.md)
 
-- [ ] **Recall earlier:** before the narrative, retrieve Chapter 13 — Swap Providers AND Transports
-  in [Recall before reading](./15-operate-in-production/#recall-before-reading); keep the first
-  answer and its evidence-backed repair.
-- [ ] **Predict:** Which failures release manager slots, and does one stop failure prevent the peer
-  stop?
-- [ ] **Prepare:** from the repository root, run `uv sync --extra quickstart --group dev`
-  — enough for this card's hardware-free checkpoint. The chapter's own `main.py` may need more; see
-  [its prerequisites](./15-operate-in-production/#prerequisites).
-- [ ] **Run:** `uv run python docs/teaching/15-operate-in-production/manager_probe.py`.
-- [ ] **Find:** failed starts release slots; stop-all records one error and still attempts both
-  sessions.
-- [ ] **Reflect:** Explain which rollback invariant prevents one failed session from blocking
-  another.
-- [ ] **Practice:** complete [the chapter exercises](./15-operate-in-production/EXERCISES.md) and
-  keep an attempt record for every task.
-- [ ] **Retrieve:** pass all 3 numbered questions in [the closed-book
-  self-check](./15-operate-in-production/EXERCISES.md#self-check); record 3/3 with one
-  attempt-evidence citation per answer.
-- [ ] **Replay:** run `uv run python docs/teaching/offline_spine.py --run --through 15 --jobs 4 --show-evidence`
-  and explain any mismatch.
+- [ ] **Predict:** Caller B's agent waits 1.2 seconds for a database. Under which of the three ways
+  of writing that wait does caller A's call freeze too?
+- [ ] **Check:** `uv run python docs/teaching/15-operate-in-production/neighbour_stall_probe.py`.
+- [ ] **Explain:** Explain why caller A suffers although nothing in caller A's code is slow.
+- [ ] **Practice:** [the exercises](./15-operate-in-production/EXERCISES.md), then all 6
+  [self-check](./15-operate-in-production/EXERCISES.md#self-check) questions from memory.
 
 ## Ship phase review and finish the ladder
 
-Run `uv run python docs/teaching/offline_spine.py --run --jobs 4 --show-evidence`. Then, without
-notes, explain the path from raw PCM through a multi-session production service, including
-ownership, start rollback, shutdown, and postmortem evidence.
+Run `uv run python docs/teaching/offline_spine.py --run --jobs 4 --show-evidence`. Then explain to
+a colleague, without notes, how a voice agent works: from pressure at a microphone to a service
+handling many calls at once.
 
-Score the result against all four criteria below. Mark each criterion **pass** or
-**retry** in your progress record; advance only at 4/4 and redo only missed criteria.
+Your answer is ready when it covers all four of these:
 
-- [ ] **Coverage:** the explanation connects raw audio, turn processing, and multi-session
-  operation.
-- [ ] **Causality:** it explains how ownership, start rollback, and shutdown protect peer sessions.
-- [ ] **Evidence:** all 16 offline checkpoints pass and it cites the result that changed the
-  learner's model most.
-- [ ] **Limits:** it states one production claim the postmortem evidence cannot prove and the next
-  measurement needed.
+- [ ] **Coverage:** the explanation connects audio, turn-taking, the agent, playback, and
+  operations.
+- [ ] **Causality:** it explains why each EasyCat component exists by naming the failure it
+  prevents.
+- [ ] **Evidence:** it cites the checkpoint result that changed your mental model the most.
+- [ ] **Limits:** it names one thing you would still have to measure in production.

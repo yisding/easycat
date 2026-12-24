@@ -15,13 +15,11 @@ TEACHING_MODEL_SOURCES = (
     "docs/teaching/05-blocking-agent/main.py",
     "docs/teaching/06-streaming-agent/main.py",
     "docs/teaching/07-tools/main.py",
-    "docs/teaching/07-tools/blocking_tool.py",
     "docs/teaching/08-smart-turn/main.py",
     "docs/teaching/09-interruption/cancel.py",
     "docs/teaching/09-interruption/estimate.py",
     "docs/teaching/09-interruption/ignore.py",
     "docs/teaching/10-cleaning-signal/main.py",
-    "docs/teaching/10-cleaning-signal/wrong_order.py",
     "docs/teaching/12-evals-and-latency/llm_judge.py",
     "docs/teaching/14-bring-your-own-agent/main.py",
 )

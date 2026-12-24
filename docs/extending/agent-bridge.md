@@ -112,3 +112,17 @@ implementation must produce — lives in
   rather than relying on task cancellation.
 - `apply_interruption` receives the text the user actually heard
   (estimated from delivered audio), not the full generated reply.
+
+## What a LlamaAgents workflow keeps after an interruption
+
+`LlamaAgentsBridge` hands the `Context` of a local workflow from one turn to the
+next, so what a step puts into `ctx.store` is there again in the next turn. That
+also holds after an interruption, provided the cancelled run has ended. If a step
+ignores the cancellation and the run is still going, its `Context` is still in use.
+The bridge then drops it, the next turn starts with an empty store, and the journal
+gets a `framework_error` record of type `LlamaWorkflowContextDropped`. Keep anything
+you cannot afford to lose in storage of your own. After every interruption the
+bridge also adds an `easycat_interruption_note` field to the next start event, which
+tells the workflow that the user may not have heard all of its last answer.
+`LlamaAgentsBridge(workflow, interruption_note_key=...)` renames the field, and
+`None` turns it off.

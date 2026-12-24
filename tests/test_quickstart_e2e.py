@@ -281,9 +281,10 @@ def test_readme_choose_your_path_routes_primary_onboarding_surfaces() -> None:
             "uv run python examples/journal_demo.py",
             "uv run python docs/teaching/offline_spine.py --run --jobs 4",
         ),
-        "Learn the pipeline step by step": (
-            "[Teaching ladder](docs/teaching/)",
-            "starting-point table",
+        "Understand how voice agents work": (
+            "[One-page overview](docs/teaching/how-voice-agents-work.md)",
+            "[teaching ladder](docs/teaching/)",
+            "uv run python docs/teaching/one_turn.py",
         ),
         "Learn EasyCat feature by feature": (
             "[EasyCat feature ladder](docs/using-easycat/)",

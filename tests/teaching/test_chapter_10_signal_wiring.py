@@ -1,8 +1,9 @@
-"""Keep Chapter 10's enabled stages and wrong-order evidence honest."""
+"""Keep Chapter 10's detector, stage selection and wrong version honest."""
 
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,133 +14,18 @@ ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "10-cleaning-signal"
 
 
-def _load_wrong_order(monkeypatch: pytest.MonkeyPatch):
-    path = CHAPTER / "wrong_order.py"
+def _load(monkeypatch: pytest.MonkeyPatch, stem: str):
     monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=object))
-    spec = importlib.util.spec_from_file_location("teaching_ch10_wrong_order", path)
+    spec = importlib.util.spec_from_file_location(f"teaching_ch10_{stem}", CHAPTER / f"{stem}.py")
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
+    monkeypatch.setitem(sys.modules, spec.name, module)
     spec.loader.exec_module(module)
     return module
-
-
-async def test_wrong_order_pairs_vad_and_late_nr_by_frame_index(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    chapter = _load_wrong_order(monkeypatch)
-    rows: list[dict] = []
-
-    class Journal:
-        def append(self, **row) -> None:
-            rows.append(row)
-
-    class Transport:
-        async def receive_audio(self):
-            for chunk in ("frame-1", "frame-2"):
-                yield chunk
-
-    class Passthrough:
-        async def process(self, chunk):
-            return chunk
-
-    class SilentVAD:
-        async def process(self, _chunk):
-            if False:
-                yield None
-
-    journal = Journal()
-    pipeline = chapter.wrong_order_pipeline(
-        Transport(), Passthrough(), Passthrough(), "nr-after-vad", journal, "ch10"
-    )
-    detector = chapter.MiniTurnDetector(SilentVAD(), journal, "ch10", record_before_nr=True)
-
-    assert [event async for event in detector.frames(pipeline)] == []
-    assert [(row["name"], row["data"]["frame_index"]) for row in rows] == [
-        ("vad.processed_before_nr", 1),
-        ("nr.applied_after_vad", 1),
-        ("vad.processed_before_nr", 2),
-        ("nr.applied_after_vad", 2),
-    ]
-
-
-async def test_aec_no_reference_mode_does_not_label_cleaned_vad_input_raw(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    chapter = _load_wrong_order(monkeypatch)
-    rows: list[dict] = []
-
-    class Journal:
-        def append(self, **row) -> None:
-            rows.append(row)
-
-    class Transport:
-        async def receive_audio(self):
-            yield "frame"
-
-    class Passthrough:
-        async def process(self, chunk):
-            return chunk
-
-    class SilentVAD:
-        async def process(self, _chunk):
-            if False:
-                yield None
-
-    journal = Journal()
-    pipeline = chapter.wrong_order_pipeline(
-        Transport(), Passthrough(), Passthrough(), "aec-no-reference", journal, "ch10"
-    )
-    detector = chapter.MiniTurnDetector(SilentVAD(), journal, "ch10")
-
-    assert [event async for event in detector.frames(pipeline)] == []
-    assert rows == []
-
-
-def _load_main(monkeypatch: pytest.MonkeyPatch):
-    path = CHAPTER / "main.py"
-    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(AsyncOpenAI=object))
-    spec = importlib.util.spec_from_file_location("teaching_ch10_main_wiring", path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-class _Tag:
-    def __init__(self, name: str) -> None:
-        self.name = name
-
-    async def process(self, chunk):
-        return f"{chunk}>{self.name}"
-
-
-class _Transport:
-    async def receive_audio(self):
-        yield "raw"
-
-
-async def test_clean_audio_pipeline_runs_aec_on_raw_mic_before_nr(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    chapter = _load_main(monkeypatch)
-    cleaned = chapter.clean_audio_pipeline(_Transport(), _Tag("nr"), _Tag("aec"))
-    assert [chunk async for chunk in cleaned] == ["raw>aec>nr"]
-
-
-async def test_aec_no_reference_mode_keeps_correct_stage_order(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    chapter = _load_wrong_order(monkeypatch)
-    cleaned = chapter.wrong_order_pipeline(
-        _Transport(), _Tag("nr"), _Tag("aec"), "aec-no-reference", None, "ch10"
-    )
-    assert [chunk async for chunk in cleaned] == ["raw>aec>nr"]
 
 
 async def test_main_detector_journals_vad_decisions(monkeypatch: pytest.MonkeyPatch) -> None:
-    chapter = _load_main(monkeypatch)
+    chapter = _load(monkeypatch, "main")
     rows: list[dict] = []
 
     class Journal:
@@ -158,9 +44,104 @@ async def test_main_detector_journals_vad_decisions(monkeypatch: pytest.MonkeyPa
         for chunk in ("a", "b", "c"):
             yield chunk
 
-    detector = chapter.MiniTurnDetector(ScriptedVAD(), Journal(), "ch10", preroll_frames=0)
-    tags = [tag async for tag, _chunk in detector.frames(audio())]
+    detector = chapter.MiniTurnDetector(ScriptedVAD(), Journal(), preroll_frames=0)
+    events = [event async for event in detector.frames(audio())]
 
-    assert tags == ["speech_started", "frame", "frame", "speech_ended"]
+    assert [tag for tag, _ in events] == ["speech_started", "frame", "frame", "speech_ended"]
+    last_sound_at = events[-1][1]
+    assert isinstance(last_sound_at, float)
     assert [row["name"] for row in rows] == ["vad.start", "vad.stop"]
-    assert all(isinstance(row["data"]["t_ms"], float) for row in rows)
+    stop_ms = rows[-1]["data"]["t_ms"]
+    assert stop_ms / 1000 - last_sound_at == pytest.approx(chapter.END_SILENCE_MS / 1000, abs=0.05)
+
+
+def test_disabled_stages_say_off_and_missing_ones_fail(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A requested stage that is not installed must not turn into a silent stand-in."""
+    chapter = _load(monkeypatch, "main")
+    aec, nr = chapter.create_cleaners("off", "off")
+    assert aec.version_info() == nr.version_info() == {"provider": "off"}
+
+    def missing(module: str, **_kwargs):
+        raise ImportError(f"no {module}")
+
+    monkeypatch.setattr("easycat.echo_cancellation.require_module", missing)
+    monkeypatch.setattr("easycat.noise_reduction.require_module", missing)
+    with pytest.raises(RuntimeError, match="Echo cancellation requested"):
+        chapter.create_cleaners("on", "off")
+    with pytest.raises(RuntimeError, match="rnnoise"):
+        chapter.create_cleaners("off", "on")
+
+
+async def test_wrong_order_runs_the_real_main_with_only_the_transport_changed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wrong = _load(monkeypatch, "wrong_order")
+    main = wrong.load_main()
+    monkeypatch.setitem(sys.modules, main.__name__, main)
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
+    monkeypatch.setenv("DEEPGRAM_API_KEY", "test")
+    seen: list[tuple[str, str, str]] = []
+
+    class Stop(Exception):
+        pass
+
+    def record(aec_flag: str, nr_flag: str):
+        seen.append((aec_flag, nr_flag, type(transports[-1]).__name__))
+        raise Stop
+
+    transports: list[object] = []
+
+    def make(mode: str):
+        class Offline(wrong.MODES[mode]):
+            async def connect(self) -> None: ...
+            async def disconnect(self) -> None: ...
+
+        Offline.__name__ = wrong.MODES[mode].__name__
+
+        def build(config):
+            transports.append(Offline(config))
+            return transports[-1]
+
+        return build
+
+    monkeypatch.setattr(main, "create_cleaners", record)
+    monkeypatch.setattr(main, "write_bundle", lambda *_args: None)
+    for mode in wrong.MODES:
+        with pytest.raises(Stop):
+            await main.main(aec_flag="on", nr_flag="off", transport_type=make(mode))
+
+    assert seen == [
+        ("on", "off", "EarlyReferenceTransport"),
+        ("on", "off", "NoReferenceTransport"),
+    ]
+
+
+def test_probe_learns_the_room_and_loses_it_when_the_reference_is_early() -> None:
+    from tests.teaching import _script_runner as script_runner
+
+    completed = script_runner.run(
+        [sys.executable, str(CHAPTER / "echo_canceller_probe.py")],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert completed.stderr == ""
+    result = json.loads(completed.stdout)
+
+    def removed(case: str) -> list[int]:
+        return [int(value) for value in result[case]["echo_removed_db_each_second"].split()]
+
+    on_time = removed("reference_on_time")
+    assert len(on_time) == 8
+    assert on_time[0] < min(on_time[1:])  # it has to learn first
+    assert min(on_time[1:]) >= 12
+    assert result["reference_on_time"]["delay_it_learned_ms"] == 30
+
+    assert min(removed("reference_20_ms_early")[1:]) >= 10
+    assert result["reference_20_ms_early"]["delay_it_learned_ms"] == 50
+
+    assert max(removed("reference_500_ms_early")) <= 6
+
+    talking = result["echo_removed_db_while_the_user_talks_too"]
+    assert talking["keeps_learning"] < 0 < talking["stops_learning"]

@@ -88,6 +88,12 @@ server = VoiceServer.from_app(
 server.run()
 ```
 
+**`VoiceServer` listens on two ports.** HTTP, `/health/*`, `/metrics`, and
+`/webrtc/*` are served on `port` (default `8080`). WebSocket callers connect to
+`/ws` on `port + 1` (`8081`); on the HTTP port that path is a 404. Open both
+ports, and route `/ws` to the second one at your proxy. `enable_websocket=False`
+leaves only the first.
+
 **Non-loopback binds require a token.** `VoiceServer`, the standalone
 WebSocket/WebRTC helpers, and `WebTransportServer` all raise `ValueError` at
 `start()` when binding a non-loopback host (for example `0.0.0.0`) without a
@@ -164,9 +170,10 @@ accept check and session construction. For WebRTC, use the same pattern with
 `VoiceServer.stop()` (and `stop(force=True)`) drain through the shared
 capacity/draining collaborator, not `SessionManager`:
 
-1. Set the draining flag — new connections are rejected (WS close code `1013`,
-   reason `Server is draining`).
-2. Close the aiohttp listeners and the raw-`websockets` `/ws` listener.
+1. Set the draining flag — a connection that is just arriving is rejected (WS
+   close code `1013`, reason `Server is draining`).
+2. Close the aiohttp listeners and the raw-`websockets` `/ws` listener. From here
+   on new clients, and health probes, get "connection refused".
 3. Wait for active sessions up to `drain_timeout_s` (default
    `drain_mode="stop_sessions"` starts graceful `session.stop()` immediately).
 4. Force-escalate (`session.stop(force=True)`) anything still active after the
@@ -179,10 +186,25 @@ stay up meanwhile.
 `stop(force=True)` collapses the drain window to zero and force-stops
 immediately.
 
-For rolling restarts where calls should be allowed to reach caller hangup,
-set `VoiceServerConfig(drain_mode="await_natural_end")`; new connections are
-rejected, open `/ws` media sockets stay open until the caller disconnects or
-`drain_timeout_s` expires, and stragglers are then force-stopped.
+What a caller hears depends on the mode, the transport, and the moment:
+
+| The caller is | `stop_sessions` (default) | `await_natural_end` |
+|---|---|---|
+| waiting for a reply, or hearing one, over WebRTC | the reply finishes (at most 10 s), then the call ends | the call goes on |
+| the same, over `/ws` | cut off at once: step 2 closes the socket (code `1001`) | the call goes on |
+| talking, or silent | the call ends at once | the call goes on |
+| still connected after `drain_timeout_s` (default 30 s) | cut off | cut off, also in mid-reply |
+
+For rolling restarts, use `VoiceServerConfig(drain_mode="await_natural_end")` and
+set `drain_timeout_s` near the longest call you accept. New connections are
+rejected and open media connections stay up until the caller hangs up or the
+window expires. The process manager must allow `drain_timeout_s` plus
+`force_shutdown_timeout_s` before it kills the process.
+
+The standalone WebSocket and WebRTC helpers and the Twilio and Telnyx servers
+have no `drain_mode`. At shutdown they stop every session gracefully: a reply in
+progress finishes (at most 10 s, or `drain_timeout_s` if that is shorter), and
+every other call ends at once.
 
 ## WebRTC browser servers
 

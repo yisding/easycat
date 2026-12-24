@@ -1,99 +1,102 @@
 # Chapter 6 Exercises
 
-These exercises use the credential-free text mode first, then transfer the
-same lifecycle decisions to voice.
+All but the last need no key and no audio hardware. Write your prediction down before you run
+anything, change one thing at a time, and put the script back afterwards.
 
-## 1. Trace event order
+## 1. How long does each ending wait?
 
-Run:
+In `main.py`, change `REPLY_FRAMES` from 50 to 600, so the scripted reply lasts twelve seconds.
+Predict how many of the 600 frames each of the three endings plays. Then run this, which now takes
+about 45 seconds:
+
+```bash
+uv run python docs/using-easycat/06-session-control/main.py turn
+```
+
+<details><summary>What you should see</summary>
+
+`stop(force=True)` still plays 9 frames. `stop()` plays about 490, because it waits ten seconds and
+then gives up. `end_call()` plays all 600. Its goodbye has no time limit, so a rambling one keeps the
+line, and your bill, running.
+
+</details>
+
+## 2. What does the caller hear when the agent fails?
+
+In `SupportDesk.on_user_turn`, replace the first line with:
+
+```python
+raise RuntimeError("model unavailable")
+```
+
+Predict the last event you will see, then run `turn` again. Now add this line in
+`build_scripted_call`, next to `config.session_actions`:
+
+```python
+config.on_agent_failure = "Sorry, I hit a problem. Say that again?"
+```
+
+Run it once more. Which event tells your code that something went wrong in the first run, and which
+one shows that the caller heard something in the second?
+
+## 3. Slow down a handler
+
+In `print_one_turn`, put `time.sleep(0.2)` on the line above `elapsed_ms = ...`. In
+`build_scripted_call`, change `debug="off"` to `debug="light"` so that EasyCat may log.
+
+Predict what happens to the time of the first `AudioOut`. Run `turn`, compare it with the original
+run, and read the warnings. Then explain why a handler that prints to a terminal is fine and one
+that writes to a remote database is not.
+
+## 4. Reset or stop?
+
+In `run_text_demo`, move `await session.reset_state()` up so that it comes straight after the first
+message. Predict the three "Workflow turn" numbers and check them:
 
 ```bash
 uv run python docs/using-easycat/06-session-control/main.py text
 ```
 
-For each turn, locate `turn started`, `agent`, and `turn ended`. Verify that
-the third response is workflow turn one even though the `Session` object did
-not change.
+Now replace the reset with `await session.stop()`. Why does the second message fail when after a
+reset it worked?
 
-Add a `tool_started` callback to `session.on(...)`. It should stay silent
-because `CounterWorkflow` uses no tools; registering an observer does not
-create the event it observes.
+## 5. Choose the ending
 
-## 2. Compare typed and simple callbacks
+For each situation, name the call and say what the caller hears:
 
-Replace the offline `agent_response` callback with a typed subscription:
+1. The agent has answered and the caller said "that's all, thanks".
+2. The user taps "new conversation" while the bot is talking.
+3. An operator clicks "disconnect" on an abusive caller.
+4. A reply has gone wrong and you want silence, with the conversation kept.
+5. You are closing the shop's web page at five o'clock, and the bot is in the middle of an answer.
+6. The process has to exit now, and a provider has stopped responding.
 
-```python
-from easycat import AgentFinal
+<details><summary>One set of answers</summary>
 
-subscription = session.subscribe_event(
-    AgentFinal,
-    lambda event: print(event.text, event.turn_id),
-)
-```
+1. `end_call()` from the agent: a normal goodbye. 2. `reset_state()`: the bot goes quiet and starts
+fresh. 3. `stop(force=True)`: cut off at once. 4. `cancel_turn()`: the bot goes quiet and remembers. 5.
+`stop()`: the answer ends first. 6. `stop(force=True)`: cut off, without waiting for anything.
 
-Unsubscribe after the second turn, before reset. Confirm that the third reply
-still returns even though that observer is gone.
+</details>
 
-## 3. Reset versus stop
-
-Move `await session.reset_state()` to immediately after the first turn. Predict
-the next two counter values, then run the script.
-
-Next, replace reset with `await session.stop()` inside the context and attempt
-another `send_text`. Why is the resulting error different from a reset? Restore
-the original code afterward.
-
-## 4. Prove post-stop guards
-
-The script already catches the error from a post-stop `send_text`. Remove the
-`try`/`except` temporarily and observe the traceback.
-
-Then call `await session.stop()` a second time instead. It should be a no-op:
-teardown is idempotent even though new turns are forbidden.
-
-## 5. Subscribe before live startup
-
-Run:
+## 6. Try it live
 
 ```bash
 uv run python docs/using-easycat/06-session-control/main.py voice
 ```
 
-Confirm that typed user transcripts and simple agent responses appear. Press
-Ctrl+C and verify the process exits without an audio-provider traceback.
-
-Why must `subscribe_event(...)` happen before `run_session(session)` if the
-observer needs the first turn? Why is a module-level session wrong for browser
-or telephony servers?
-
-## 6. Choose graceful or forced teardown
-
-For each owner, choose `stop()` or `stop(force=True)` and explain why:
-
-1. A normal call-complete tool should let the farewell audio drain.
-2. A test context is exiting after an assertion failure.
-3. The process is shutting down but providers are healthy.
-4. A provider task is stuck and the shutdown deadline has expired.
-
-Remember that `async with session:` uses the forced form on exit. Application
-code that wants a graceful closing phase should call `stop()` deliberately.
-
-## 7. Prepare for postmortem inspection
-
-Change the text session from `debug="off"` to `debug="light"`. After the
-context exits, print the names from `session.journal.read()`.
-
-Do not add a second backend close. The session's stop path already converted
-the journal into its supported read-only postmortem view. Restore
-`debug="off"` so the chapter's offline guard remains artifact-free.
+Say a long sentence, which the bot repeats back to you, and talk over it. Watch for "(you interrupted
+the bot)". Then try again and say one quick word just as the bot reaches its last word. Did the
+message appear the second time? EasyCat needs about a quarter of a second of speech before it calls
+something an interruption. Use that and the `BotStoppedSpeaking` line from the `turn` run to explain
+what you saw.
 
 ## Done when
 
-You can explain:
+You can say:
 
-- when a `Session` is unstarted, running, and permanently stopped;
-- how typed and ergonomic subscriptions differ;
-- why text turns still exercise the agent bridge;
-- when to reset, cancel one turn, stop gracefully, or force teardown;
-- what remains available for postmortem inspection.
+- which event means "the caller finished", which "the text is complete" and which "the voice has
+  ended";
+- why a slow callback is audible;
+- how `stop()`, `stop(force=True)` and `end_call()` treat a reply in progress;
+- which call fits when you want silence, a fresh start, or an end.

@@ -4,23 +4,27 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import shutil
 import sys
 import types
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
 from easycat.debug.testing import load_bundle
-from tests.teaching import _script_runner as script_runner
 
 ROOT = Path(__file__).parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "12-evals-and-latency"
 
 
 @pytest.fixture(autouse=True)
-def _stub_optional_openai(monkeypatch) -> None:
+def _chapter_imports(monkeypatch) -> Iterator[None]:
     monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(AsyncOpenAI=object))
+    monkeypatch.syspath_prepend(str(CHAPTER))
+    yield
+    sys.modules.pop("latency_budget", None)
 
 
 def load_script(filename: str):
@@ -34,30 +38,31 @@ def load_script(filename: str):
     return module
 
 
-def test_coverage_probe_names_every_silent_exclusion() -> None:
-    completed = script_runner.run(
-        [sys.executable, str(CHAPTER / "coverage_probe.py")],
-        cwd=ROOT,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    assert json.loads(completed.stdout) == {
-        "exact_manifest": None,
-        "missing_label": "coverage mismatch: missing labels for ['turn_b.bundle']",
-        "missing_turn_gap": (
-            "turn_a.bundle: expected exactly one turn.gap, found 0; "
-            "missing first-audio turns must not disappear from latency coverage"
-        ),
-        "multi_turn_bundle": (
-            "turn_a.bundle: expected exactly one stt.final, found 2; "
-            "split multi-turn runs into one labeled fixture per turn"
-        ),
-        "one_turn_stats": {
-            "hypothesis": "hello",
-            "observed_interruption": False,
-            "total_gap_ms": 800.0,
-        },
+def _turn(*texts: str, sound: bool = True) -> list[dict]:
+    """The records evals.py needs from one turn, with one ``stt_final`` for each text."""
+    records = [{"name": "stt_final", "data": {"text": text}} for text in texts]
+    names = ["vad_stop_speaking", "agent_request_started", "agent_delta"]
+    records += [{"name": name, "data": {}} for name in names + ["tts_audio"] * sound]
+    for ms, record in enumerate(records):
+        record["timing"] = {"mono_ns": ms * 100_000_000}
+    return records
+
+
+def test_coverage_errors_name_every_silent_exclusion() -> None:
+    evals = load_script("evals.py")
+    bundles = [Path("turn_a.bundle"), Path("turn_b.bundle")]
+
+    evals._validate_coverage(bundles, {"turn_a.bundle": {}, "turn_b.bundle": {}})
+    with pytest.raises(ValueError, match="missing labels for \\['turn_b.bundle'\\]"):
+        evals._validate_coverage(bundles, {"turn_a.bundle": {}})
+    with pytest.raises(ValueError, match="labels without bundles \\['turn_b.bundle'\\]"):
+        evals._validate_coverage(bundles[:1], {"turn_a.bundle": {}, "turn_b.bundle": {}})
+
+    assert evals._stats_from_records(_turn("hello"), bundle_name="turn_a.bundle") == {
+        "heard": "hello",
+        "parts_ms": (100.0, 100.0, 100.0),
+        "wait_ms": 300.0,
+        "bot_was_interrupted": False,
     }
 
 
@@ -99,13 +104,11 @@ def test_evals_cli_fails_closed_on_incomplete_manifest(tmp_path: Path, monkeypat
 
 def test_single_turn_contract_rejects_missing_and_multi_turn_metrics() -> None:
     evals = load_script("evals.py")
-    stt = {"name": "stt.final", "data": {"text": "hello"}}
-    gap = {"name": "turn.gap", "data": {"total_gap_ms": 500}}
 
-    with pytest.raises(ValueError, match="expected exactly one turn.gap, found 0"):
-        evals._stats_from_records([stt], bundle_name="missing.bundle")
-    with pytest.raises(ValueError, match="expected exactly one stt.final, found 2"):
-        evals._stats_from_records([stt, stt, gap], bundle_name="multi.bundle")
+    with pytest.raises(ValueError, match="never reached tts_audio; .* must not vanish"):
+        evals._stats_from_records(_turn("hello", sound=False), bundle_name="silent.bundle")
+    with pytest.raises(ValueError, match="expected exactly one stt_final, found 2"):
+        evals._stats_from_records(_turn("hello", "again"), bundle_name="multi.bundle")
 
 
 def test_barge_f1_is_not_invented_without_positive_examples(capsys, monkeypatch) -> None:
@@ -122,8 +125,13 @@ def test_barge_f1_is_not_invented_without_positive_examples(capsys, monkeypatch)
 
     evals.main()
     output = capsys.readouterr().out
-    assert "TP=0  FP=0  FN=0  TN=3" in output
+    assert _matrix(output) == {"TP": 0, "FP": 0, "FN": 0, "TN": 3}
     assert "precision = n/a   recall = n/a   F1 = n/a" in output
+
+
+def _matrix(output: str) -> dict[str, int]:
+    rows = re.findall(r"^  (TP|FP|FN|TN)  .*?  +(\d+)\b", output, flags=re.MULTILINE)
+    return {name: int(count) for name, count in rows}
 
 
 def _copy_labeled_set(tmp_path: Path, labels: dict[str, str]) -> tuple[Path, Path]:
@@ -133,7 +141,7 @@ def _copy_labeled_set(tmp_path: Path, labels: dict[str, str]) -> tuple[Path, Pat
     for name, real in labels.items():
         shutil.copy(CHAPTER / "bundles" / name, bundles / name)
         records = load_bundle(bundles / name).records()
-        text = next(r["data"]["text"] for r in records if r["name"] == "stt.final")
+        text = next(r["data"]["text"] for r in records if r["name"] == "stt_final")
         rows.append(f"{name},{text},{real}")
     csv_path = tmp_path / "ground_truth.csv"
     csv_path.write_text("\n".join(rows) + "\n", encoding="utf-8")
@@ -146,19 +154,24 @@ def _copy_labeled_set(tmp_path: Path, labels: dict[str, str]) -> tuple[Path, Pat
         (
             # Every real barge-in missed: recall is 0, precision has no predictions.
             {"turn_01_fast.bundle": "1", "turn_05_medium.bundle": "1"},
-            "TP=0  FP=0  FN=2  TN=0",
+            {"TP": 0, "FP": 0, "FN": 2, "TN": 0},
             "precision = n/a   recall = 0.00   F1 = 0.00",
         ),
         (
             # Only a ghost interruption: precision is 0, recall has no positives.
             {"turn_01_fast.bundle": "0", "turn_03_ghost_interrupt.bundle": "0"},
-            "TP=0  FP=1  FN=0  TN=1",
+            {"TP": 0, "FP": 1, "FN": 0, "TN": 1},
             "precision = 0.00   recall = n/a   F1 = 0.00",
         ),
     ],
 )
 def test_barge_f1_is_zero_when_every_positive_case_is_wrong(
-    tmp_path: Path, capsys, monkeypatch, labels: dict[str, str], matrix: str, scores: str
+    tmp_path: Path,
+    capsys,
+    monkeypatch,
+    labels: dict[str, str],
+    matrix: dict[str, int],
+    scores: str,
 ) -> None:
     evals = load_script("evals.py")
     bundles, csv_path = _copy_labeled_set(tmp_path, labels)
@@ -166,22 +179,60 @@ def test_barge_f1_is_zero_when_every_positive_case_is_wrong(
 
     evals.main()
     output = capsys.readouterr().out
-    assert matrix in output
+    assert _matrix(output) == matrix
     assert scores in output
 
 
-def test_fixture_timestamps_share_one_turn_clock() -> None:
+def test_labels_reject_a_mistyped_early_reply_column(tmp_path: Path) -> None:
+    evals = load_script("evals.py")
+    labels = tmp_path / "labels.csv"
+    labels.write_text(
+        "bundle,reference_transcript,had_real_barge_in,user_had_finished\na.bundle,hello,0,no\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="user_had_finished must be 0 or 1"):
+        evals._load_ground_truth(labels)
+
+
+@pytest.mark.parametrize(
+    ("said", "heard", "marks"),
+    [
+        ("call me", "call me", ["", ""]),
+        ("the meeting starts at three", "meeting starts at four", ["D", "", "", "", "S"]),
+        ("stop", "please stop now", ["I", "", "I"]),
+        ("", "hello", ["I"]),
+    ],
+)
+def test_alignment_marks_each_kind_of_error(said: str, heard: str, marks: list[str]) -> None:
+    evals = load_script("evals.py")
+    rows = evals.align(said, heard)
+
+    assert [mark for mark, _, _ in rows] == marks
+    assert " ".join(word for _, word, _ in rows if word) == said
+    assert " ".join(word for _, _, word in rows if word) == heard
+
+
+def test_fixtures_are_one_turn_each_on_one_clock() -> None:
     bundles = sorted((CHAPTER / "bundles").rglob("*.bundle"))
     assert bundles
     for path in bundles:
         records = list(load_bundle(path).records())
-        times = {r["name"]: r["data"]["t_ms"] for r in records if "t_ms" in r["data"]}
-        start = times["turn.started"]
-        assert all(start <= t <= start + 10_000 for t in times.values()), path
-        if "interruption.start" in times:
-            assert times["interruption.start"] >= times["tts.first_audio"], path
-        replies = [r["data"]["text"] for r in records if r["name"] == "stage.tts.execute"]
-        assert replies and not any(text.startswith("sentence ") for text in replies), path
+        assert {r["turn_id"] for r in records} == {None, f"{path.stem}-turn"}, path
+        times = [r["timing"]["mono_ns"] for r in records]
+        assert times == sorted(times), path
+        names = [r["name"] for r in records]
+        if "interruption" in names:
+            assert names.index("tts_audio") < names.index("interruption"), path
+        assert names.count("agent_final") == 1, path
+
+
+def test_judge_reads_the_transcript_and_not_what_was_really_said() -> None:
+    judge = load_script("llm_judge.py")
+
+    assert judge.extract_transcript(CHAPTER / "bundles" / "turn_05_medium.bundle") == (
+        "User: remind me to buy silk\n"
+        "Bot: Sure, I'll remind you to buy silk. When would you like the reminder?"
+    )
 
 
 @pytest.mark.asyncio

@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PROBE = ROOT / "docs" / "teaching" / "13-swap-providers-and-transports" / "matrix_probe.py"
 
 
-def test_matrix_probe_builds_both_orthogonal_axes_without_credentials() -> None:
+def test_matrix_probe_shows_the_settings_each_transport_changes() -> None:
     completed = script_runner.run(
         [sys.executable, str(PROBE)],
         cwd=ROOT,
@@ -20,23 +20,25 @@ def test_matrix_probe_builds_both_orthogonal_axes_without_credentials() -> None:
     )
     payload = json.loads(completed.stdout)
 
-    assert payload["provider_mixes"] == {
-        "deepgram-eleven": {"stt": "deepgram/nova-2", "tts": "elevenlabs"},
-        "openai": {"stt": "openai", "tts": "openai"},
+    providers = {
+        "openai": ("OpenAIRealtimeSTTConfig", "OpenAITTSConfig"),
+        "deepgram-eleven": ("DeepgramSTTConfig", "ElevenLabsTTSConfig"),
     }
-    assert payload["transports"] == {
-        "local": "LocalTransportConfig",
-        "twilio": "TwilioTransportConfig",
-        "webrtc": "WebRTCTransportConfig",
+    transports = {
+        "local": {"smart_turn": True, "echo_cancellation": True, "speech_sent_at_hz": 24_000},
+        "webrtc": {"smart_turn": False, "echo_cancellation": False, "speech_sent_at_hz": 16_000},
+        "twilio": {"smart_turn": False, "echo_cancellation": False, "speech_sent_at_hz": 8_000},
     }
-    assert payload["cell_count"] == 6
-    assert {cell["tag"] for cell in payload["cells"]} == {
-        "openai-local",
-        "openai-webrtc",
-        "openai-twilio",
-        "deepgram-eleven-local",
-        "deepgram-eleven-webrtc",
-        "deepgram-eleven-twilio",
+    assert payload["cells"] == {
+        f"{mix}-{transport}": {
+            "stt": stt,
+            "tts": tts,
+            "vad_used_for": "turns and barge-in",
+            **settings,
+        }
+        for mix, (stt, tts) in providers.items()
+        for transport, settings in transports.items()
     }
-    assert payload["provider_axis_reused_across_transports"] is True
-    assert payload["transport_axis_reused_across_provider_mixes"] is True
+    flux = payload["stt_that_ends_turns_itself"]["deepgram/flux-local"]
+    assert flux["vad_used_for"] == "barge-in only"
+    assert flux["smart_turn"] is False

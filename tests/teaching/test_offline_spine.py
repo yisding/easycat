@@ -51,15 +51,17 @@ def test_offline_spine_prioritizes_primary_chapter_questions() -> None:
     spine = _load_spine()
     checkpoints = {row["chapter"]: row for row in spine.catalog()}
     expected = {
-        2: ("partial_policy_probe.py", "partial vs final commitment"),
+        0: ("pcm_lab.py", "bytes, loudness, and sample rate"),
+        1: ("buffer_probe.py", "jitter buffer trade-off"),
+        2: ("partial_policy_probe.py", "partial, final, end of turn"),
         3: ("timeout_policy_probe.py", "silence-timeout tradeoff"),
         4: ("preroll_probe.py", "VAD pre-roll frame order"),
         5: ("gap_decomposition_probe.py", "blocking first-audio gap"),
-        6: ("tts_delivery_probe.py", "sentence-level TTS handoff"),
-        7: ("filler_delivery_probe.py", "tool filler delivery"),
-        13: ("matrix_probe.py", "provider × transport matrix"),
-        14: ("workflow_state_probe.py", "plain workflow bridge contract"),
-        15: ("manager_probe.py", "multi-session manager rollback"),
+        6: ("overlap_probe.py", "speaking a reply while it is being written"),
+        7: ("tool_timeline_probe.py", "dead air around a tool call"),
+        13: ("critical_path_probe.py", "which provider swaps the caller can hear"),
+        14: ("barge_in_probe.py", "generated text versus heard text"),
+        15: ("neighbour_stall_probe.py", "one blocked event loop, many callers"),
     }
 
     for chapter, (script, concept) in expected.items():
@@ -85,18 +87,15 @@ def test_offline_spine_json_list_is_documented() -> None:
     assert len(payload["checkpoints"]) == 16
     assert "Hardware-free checkpoint spine" in readme
     assert "uv run python docs/teaching/offline_spine.py --json" in readme
-    assert "strips all `*_API_KEY` variables" in readme
+    assert "removes every `*_API_KEY` variable" in readme
     assert "[hardware-free teaching spine](docs/teaching/#hardware-free-checkpoint-spine)" in (
         root_readme
     )
     assert "uv run python docs/teaching/offline_spine.py --run --jobs 4" in root_readme
-    assert "prediction prompts, setup commands, evidence cues," in readme
-    assert "reflection prompts, and individual commands" in readme
-    assert "a mismatch is evidence to explain" in readme
+    assert "Write down your prediction first" in readme
     assert "uv sync --extra quickstart --group dev" in readme
     assert "--run --through 5 --jobs 4" in readme
     assert "--show-evidence" in readme
-    assert "row's `observed` value" in readme
 
 
 def test_offline_spine_lists_only_completed_chapters() -> None:
@@ -132,8 +131,8 @@ def test_offline_spine_runs_only_completed_chapters() -> None:
     assert payload["passed"] == 2
     assert payload["failed"] == 0
     assert [row["chapter"] for row in payload["checkpoints"]] == [0, 1]
-    assert isinstance(payload["checkpoints"][0]["observed"], list)
-    assert payload["checkpoints"][1]["observed"]["accepted"] == 2
+    assert payload["checkpoints"][0]["observed"]["1_bytes"]["actual_bytes"] == 96_000
+    assert "wait_before_first_sound" in payload["checkpoints"][1]["observed"]
 
 
 def test_offline_spine_rejects_out_of_range_chapter() -> None:
@@ -173,11 +172,12 @@ def test_offline_spine_human_run_can_show_observed_evidence() -> None:
         timeout=30,
     )
 
-    assert "PASS     0  audio format boundaries" in completed.stdout
-    assert "Predict: Which rates belong to the wire" in completed.stdout
+    checkpoint = _load_spine().catalog()[0]
+    assert f"PASS     0  {checkpoint['concept']}" in completed.stdout
+    assert f"Predict: {checkpoint['prediction']}" in completed.stdout
     assert "Observed:" in completed.stdout
-    assert '"sample_rate_hz": 8000' in completed.stdout
-    assert "Reflect: If any rate surprised you" in completed.stdout
+    assert '"actual_bytes": 96000' in completed.stdout
+    assert f"Reflect: {checkpoint['reflection']}" in completed.stdout
 
 
 def test_offline_spine_rejects_invalid_evidence_streams(tmp_path: Path) -> None:
@@ -244,13 +244,15 @@ def test_offline_spine_text_list_pairs_commands_with_evidence() -> None:
         assert row["reflection"] in completed.stdout
 
 
-def test_offline_chapter_cumulative_replay_restores_quickstart_setup() -> None:
+def test_offline_chapter_cumulative_replay_keeps_the_current_install() -> None:
     for chapter, number in (("11-journal", 11), ("12-evals-and-latency", 12)):
         readme = (TEACHING / chapter / "README.md").read_text(encoding="utf-8")
         exercises = (TEACHING / chapter / "EXERCISES.md").read_text(encoding="utf-8")
 
         assert "uv sync --group dev" in readme
-        assert "uv sync --extra quickstart --group dev" in exercises
+        # `uv sync` removes extras you leave out, so the replay must not suggest a
+        # narrower install than the one the learner already has.
+        assert "uv sync" not in exercises
         assert f"--run --through {number} --jobs 4" in exercises
 
 
@@ -265,6 +267,7 @@ def test_offline_spine_runs_every_checkpoint_without_credentials() -> None:
     before = {
         path.relative_to(TEACHING): path.read_bytes() if path.is_file() else None
         for path in TEACHING.rglob("*")
+        if "__pycache__" not in path.parts
     }
     completed = script_runner.run(
         [sys.executable, str(SPINE), "--run", "--jobs", "4", "--json"],
@@ -288,6 +291,7 @@ def test_offline_spine_runs_every_checkpoint_without_credentials() -> None:
     after = {
         path.relative_to(TEACHING): path.read_bytes() if path.is_file() else None
         for path in TEACHING.rglob("*")
+        if "__pycache__" not in path.parts
     }
     assert after == before
     assert {
@@ -301,4 +305,4 @@ def test_offline_spine_documents_workspace_hygiene() -> None:
 
     assert 'environment["PYTHONDONTWRITEBYTECODE"] = "1"' in source
     assert "leave files in the checkout" in source
-    assert "full run leaves the checkout unchanged" in readme
+    assert "full run leaves the checkout unchanged" in " ".join(readme.split())

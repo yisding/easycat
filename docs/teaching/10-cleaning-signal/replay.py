@@ -1,19 +1,22 @@
-"""Chapter 10 — replay a WAV pair through NR + AEC, dump a bundle.
-
-The point is the *lockstep* reference feed: AEC is dual-input, so
-a single-track replay would never give the adaptive filter
-anything to subtract against. We march the mic and ref WAVs
-frame-by-frame into ``aec.feed_reference(ref_chunk)`` and
-``aec.process(chunk)`` in matched time, then run NR on AEC's output
-(the same AEC → NR order as ``main.py``).
+"""Chapter 10: run recordings through the real cleaning stages. No microphone, no keys.
 
     uv run python docs/teaching/10-cleaning-signal/replay.py \\
         --mic docs/teaching/10-cleaning-signal/recordings/speakerphone_loop.mic.wav \\
         --ref docs/teaching/10-cleaning-signal/recordings/speakerphone_loop.ref.wav \\
-        --nr on --aec on
+        --aec on
 
-Produces a bundle in ``runs/`` with per-frame NR/AEC output stats
-and an ``audio.config`` record of which backends are live.
+The microphone file and the reference file are read side by side, 20 ms at a time, in
+the same order as in ``main.py``: reference, AEC, NR, VAD. The script prints how loud
+each second was before and after, and when the VAD heard someone start to speak.
+
+``--ref-early-ms 1000`` hands over the reference one second too early, the mistake
+that ``wrong_order.py`` makes. ``--nr on`` needs the ``rnnoise`` extra.
+
+Each run saves a bundle in ``runs/`` with one ``replay.frame`` record per 20 ms.
+
+Dependencies:
+    uv sync --extra quickstart --group dev                    # AEC and VAD
+    uv sync --extra quickstart --extra rnnoise --group dev    # and noise reduction
 """
 
 from __future__ import annotations
@@ -27,7 +30,7 @@ import time
 import types
 import wave
 from contextlib import AsyncExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from easycat.audio_format import AudioChunk, AudioFormat
@@ -41,52 +44,74 @@ from easycat.vad import VADConfig
 from easycat.vad.factory import create_vad
 
 FRAME_MS = 20
+END_SILENCE_MS = 500
 REPLAY_METADATA_RECORDS = 2  # audio.config + replay.summary
 RUNS_DIR = Path(__file__).parent / "runs"
 
 
-class _Passthrough:
+class Off:
+    """Stands in for a stage that is switched off."""
+
     async def process(self, chunk):
         return chunk
 
-    def feed_reference(self, chunk):
+    def feed_reference(self, chunk) -> None:
         pass
 
-    def version_info(self):
+    def version_info(self) -> dict[str, str]:
         return {"provider": "off"}
 
 
+# ── Reading the files ─────────────────────────────────────────────
+
+
 def _read_wav(path: Path) -> tuple[bytes, AudioFormat]:
-    with wave.open(str(path), "rb") as wf:
-        assert wf.getsampwidth() == 2
-        fmt = AudioFormat(
-            sample_rate=wf.getframerate(),
-            channels=wf.getnchannels(),
-            sample_width=2,
+    with wave.open(str(path), "rb") as wav:
+        if wav.getsampwidth() != 2:
+            raise SystemExit(f"{path} is not a 16-bit WAV")
+        audio_format = AudioFormat(
+            sample_rate=wav.getframerate(), channels=wav.getnchannels(), sample_width=2
         )
-        data = wf.readframes(wf.getnframes())
-    return data, fmt
+        return wav.readframes(wav.getnframes()), audio_format
 
 
-def _chunks(data: bytes, fmt: AudioFormat):
-    # AEC + VAD want whole frames. Drop any trailing short tail so a
-    # reader-supplied WAV that isn't an even multiple of 20 ms doesn't
-    # hand Silero/LiveKit a misaligned chunk.
-    frame_bytes = fmt.sample_rate * FRAME_MS // 1000 * fmt.frame_size
-    usable = (len(data) // frame_bytes) * frame_bytes
-    for offset in range(0, usable, frame_bytes):
-        yield AudioChunk(data=data[offset : offset + frame_bytes], format=fmt)
+def _bytes_per_ms(audio_format: AudioFormat) -> int:
+    return audio_format.sample_rate * audio_format.frame_size // 1000
 
 
-def _frame_count(data: bytes, fmt: AudioFormat) -> int:
-    frame_bytes = fmt.sample_rate * FRAME_MS // 1000 * fmt.frame_size
-    return len(data) // frame_bytes
+def _frame_count(data: bytes, audio_format: AudioFormat) -> int:
+    return len(data) // (_bytes_per_ms(audio_format) * FRAME_MS)
+
+
+def _chunks(data: bytes, audio_format: AudioFormat):
+    """Whole 20 ms chunks. A shorter tail is dropped."""
+    size = _bytes_per_ms(audio_format) * FRAME_MS
+    for index in range(_frame_count(data, audio_format)):
+        yield AudioChunk(data=data[index * size : (index + 1) * size], format=audio_format)
+
+
+def _make_early(reference: bytes, audio_format: AudioFormat, early_ms: int) -> bytes:
+    """Shift the reference forward, as if the canceller got it before it was played."""
+    skip = _bytes_per_ms(audio_format) * early_ms
+    return reference[skip:] + bytes(min(skip, len(reference)))
+
+
+def _check_reference(mic: bytes, reference: bytes, audio_format, ref_path, aec_flag) -> None:
+    if aec_flag != "on":
+        return
+    if ref_path is None:
+        raise SystemExit("--ref is required when --aec on")
+    mic_frames = _frame_count(mic, audio_format)
+    ref_frames = _frame_count(reference, audio_format)
+    if mic_frames != ref_frames:
+        raise SystemExit(f"mic and ref frame counts differ for AEC: {mic_frames} vs {ref_frames}")
+
+
+# ── Measuring ─────────────────────────────────────────────────────
 
 
 def _pcm16_power(data: bytes) -> tuple[int, int]:
-    """Return sum-of-squares and sample count for little-endian PCM16."""
-    if len(data) % 2:
-        raise ValueError("PCM16 data must contain whole samples")
+    """Sum of squares and number of samples."""
     samples = array.array("h")
     samples.frombytes(data)
     if sys.byteorder == "big":
@@ -94,175 +119,167 @@ def _pcm16_power(data: bytes) -> tuple[int, int]:
     return sum(sample * sample for sample in samples), len(samples)
 
 
-def _rms(power: int, sample_count: int) -> float:
-    return 0.0 if sample_count == 0 else math.sqrt(power / sample_count)
+@dataclass
+class Level:
+    """Adds up audio and says how loud it was on average."""
 
+    power: int = 0
+    samples: int = 0
 
-def _rms_change_db(input_rms: float, cleaned_rms: float) -> float | None:
-    if input_rms <= 0 or cleaned_rms <= 0:
-        return None
-    return 20 * math.log10(cleaned_rms / input_rms)
+    def add(self, data: bytes) -> Level:
+        power, samples = _pcm16_power(data)
+        self.power += power
+        self.samples += samples
+        return self
 
+    @property
+    def rms(self) -> float:
+        return math.sqrt(self.power / self.samples) if self.samples else 0.0
 
-def _validate_reference(
-    mic_data: bytes,
-    ref_data: bytes,
-    audio_format: AudioFormat,
-    ref_path: Path | None,
-    aec_flag: str,
-) -> None:
-    mic_frame_count = _frame_count(mic_data, audio_format)
-    ref_frame_count = _frame_count(ref_data, audio_format)
-    if aec_flag == "on" and ref_path is None:
-        raise SystemExit("--ref is required when --aec on")
-    if aec_flag == "on" and ref_frame_count != mic_frame_count:
-        raise SystemExit(
-            f"mic and ref frame counts differ for AEC: {mic_frame_count} vs {ref_frame_count}"
-        )
+    @property
+    def dbfs(self) -> float:
+        """Decibels relative to the loudest value a sample can hold, from chapter 0."""
+        return 20 * math.log10(max(self.rms, 1.0) / 32768)
 
 
 @dataclass
 class ReplayMetrics:
-    vad_starts: int = 0
     processed_frames: int = 0
     reference_frames_fed: int = 0
-    input_power: int = 0
-    input_samples: int = 0
-    cleaned_power: int = 0
-    cleaned_samples: int = 0
+    speech_starts_s: list[float] = field(default_factory=list)
+    mic: Level = field(default_factory=Level)
+    cleaned: Level = field(default_factory=Level)
+    per_second: list[tuple[Level, Level]] = field(default_factory=list)
 
     async def measure_frame(self, mic_chunk, cleaned, ref_fed: bool, vad) -> dict[str, object]:
+        if self.processed_frames % (1000 // FRAME_MS) == 0:
+            self.per_second.append((Level(), Level()))
         self.processed_frames += 1
         self.reference_frames_fed += int(ref_fed)
-        frame_input_power, frame_input_samples = _pcm16_power(mic_chunk.data)
-        frame_cleaned_power, frame_cleaned_samples = _pcm16_power(cleaned.data)
-        self.input_power += frame_input_power
-        self.input_samples += frame_input_samples
-        self.cleaned_power += frame_cleaned_power
-        self.cleaned_samples += frame_cleaned_samples
-        frame_vad_starts = 0
+        second_mic, second_cleaned = self.per_second[-1]
+        for level in (self.mic, second_mic):
+            level.add(mic_chunk.data)
+        for level in (self.cleaned, second_cleaned):
+            level.add(cleaned.data)
+
+        starts = 0
         async for event in vad.process(cleaned):
             if isinstance(event, VADStartSpeaking):
-                frame_vad_starts += 1
-        self.vad_starts += frame_vad_starts
+                starts += 1
+                self.speech_starts_s.append(self.processed_frames * FRAME_MS / 1000)
         return {
             "stage": "audio",
             "frame_index": self.processed_frames,
-            "input_rms": round(_rms(frame_input_power, frame_input_samples), 3),
-            "cleaned_rms": round(_rms(frame_cleaned_power, frame_cleaned_samples), 3),
+            "input_rms": round(Level().add(mic_chunk.data).rms, 3),
+            "cleaned_rms": round(Level().add(cleaned.data).rms, 3),
             "reference_fed": ref_fed,
-            "vad_starts": frame_vad_starts,
+            "vad_starts": starts,
         }
 
     def summary(self) -> dict[str, object]:
-        input_rms = _rms(self.input_power, self.input_samples)
-        cleaned_rms = _rms(self.cleaned_power, self.cleaned_samples)
-        change_db = _rms_change_db(input_rms, cleaned_rms)
         return {
             "stage": "audio",
-            "vad_starts": self.vad_starts,
+            "vad_starts": len(self.speech_starts_s),
+            "speech_starts_s": self.speech_starts_s,
             "mic_frames": self.processed_frames,
             "reference_frames_fed": self.reference_frames_fed,
-            "input_rms": round(input_rms, 3),
-            "cleaned_rms": round(cleaned_rms, 3),
-            "rms_change_db": None if change_db is None else round(change_db, 3),
+            "input_rms": round(self.mic.rms, 3),
+            "cleaned_rms": round(self.cleaned.rms, 3),
+            "rms_change_db": round(self.cleaned.dbfs - self.mic.dbfs, 3),
         }
+
+    def print_table(self) -> None:
+        print("\nsecond   microphone      cleaned    change")
+        for number, (mic, cleaned) in enumerate(self.per_second, start=1):
+            before, after = mic.dbfs, cleaned.dbfs
+            print(f"{number:>6} {before:>7.0f} dBFS {after:>7.0f} dBFS {after - before:>6.0f} dB")
+        starts = ", ".join(f"{start:.2f} s" for start in self.speech_starts_s) or "never"
+        print(f"\nVAD heard speech start at: {starts}")
+
+
+# ── The run ───────────────────────────────────────────────────────
 
 
 async def run(
-    mic_path: Path, ref_path: Path | None, nr_flag: str, aec_flag: str
+    mic_path: Path,
+    ref_path: Path | None,
+    nr_flag: str,
+    aec_flag: str,
+    ref_early_ms: int = 0,
 ) -> dict[str, object]:
-    mic_data, mic_fmt = _read_wav(mic_path)
-    ref_data, ref_fmt = _read_wav(ref_path) if ref_path else (b"", mic_fmt)
-    if ref_path and mic_fmt != ref_fmt:
-        raise SystemExit(f"mic and ref formats differ: {mic_fmt} vs {ref_fmt}")
+    mic, audio_format = _read_wav(mic_path)
+    reference, ref_format = _read_wav(ref_path) if ref_path else (b"", audio_format)
+    if ref_format != audio_format:
+        raise SystemExit(f"mic and ref formats differ: {audio_format} vs {ref_format}")
+    _check_reference(mic, reference, audio_format, ref_path, aec_flag)
+    reference = _make_early(reference, audio_format, ref_early_ms)
 
-    _validate_reference(mic_data, ref_data, mic_fmt, ref_path, aec_flag)
-
-    # Retain the complete offline evidence contract regardless of recording
-    # length: one record per whole mic frame plus config and summary records.
+    # Room for every frame of the recording, however long, plus the two extra records.
     journal = InMemoryRingBuffer(
-        capacity=_frame_count(mic_data, mic_fmt) + REPLAY_METADATA_RECORDS
+        capacity=_frame_count(mic, audio_format) + REPLAY_METADATA_RECORDS
     )
-    session_id = f"ch10-replay-{mic_path.stem}-nr{nr_flag}-aec{aec_flag}-{int(time.time())}"
+    session_id = f"ch10-replay-{mic_path.stem}-aec{aec_flag}-nr{nr_flag}-{int(time.time())}"
     metrics = ReplayMetrics()
 
+    def record(name: str, data: dict[str, object]) -> None:
+        journal.append(kind=JournalRecordKind.EVENT, name=name, session_id=session_id, data=data)
+
     async with AsyncExitStack() as resources:
-        nr = create_noise_reducer(NoiseReducerConfig()) if nr_flag == "on" else _Passthrough()
+        nr, aec = Off(), Off()
+        if nr_flag == "on":
+            nr = create_noise_reducer(NoiseReducerConfig(fallback_policy="error"))
         resources.push_async_callback(close_if_supported, nr)
-        aec = (
-            create_echo_canceller(EchoCancellationConfig(enabled=True))
-            if aec_flag == "on"
-            else _Passthrough()
-        )
+        if aec_flag == "on":
+            aec = create_echo_canceller(
+                EchoCancellationConfig(enabled=True, fallback_policy="error")
+            )
         resources.push_async_callback(close_if_supported, aec)
-        vad = create_vad(VADConfig())
+        vad = create_vad(VADConfig(min_silence_duration_ms=END_SILENCE_MS))
         resources.push_async_callback(close_if_supported, vad)
 
-        journal.append(
-            kind=JournalRecordKind.EVENT,
-            name="audio.config",
-            session_id=session_id,
-            data={
-                "stage": "audio",
-                "nr": nr.version_info().get("provider", "unknown"),
-                "aec": aec.version_info().get("provider", "unknown"),
-                "mic": str(mic_path),
-                "ref": str(ref_path) if ref_path else None,
-            },
+        backends = {"aec": aec.version_info()["provider"], "nr": nr.version_info()["provider"]}
+        print(f"Echo cancellation: {backends['aec']}   Noise reduction: {backends['nr']}")
+        files = {"mic": str(mic_path), "ref": str(ref_path) if ref_path else None}
+        record(
+            "audio.config", {"stage": "audio", **backends, **files, "ref_early_ms": ref_early_ms}
         )
 
-        mic_iter = _chunks(mic_data, mic_fmt)
-        ref_iter = _chunks(ref_data, ref_fmt) if ref_path else iter([])
-        for mic_chunk in mic_iter:
-            ref_chunk = next(ref_iter, None)
-            # Only count a reference frame as fed when a real AEC receives it;
-            # with --aec off the passthrough would discard it.
+        ref_chunks = _chunks(reference, audio_format)
+        for mic_chunk in _chunks(mic, audio_format):
+            ref_chunk = next(ref_chunks, None)
             ref_fed = aec_flag == "on" and ref_chunk is not None
             if ref_fed:
                 aec.feed_reference(ref_chunk)
-            cleaned = await aec.process(mic_chunk)
-            cleaned = await nr.process(cleaned)
-            journal.append(
-                kind=JournalRecordKind.EVENT,
-                name="replay.frame",
-                session_id=session_id,
-                data=await metrics.measure_frame(mic_chunk, cleaned, ref_fed, vad),
-            )
+            chunk = mic_chunk
+            chunk = await aec.process(chunk)
+            chunk = await nr.process(chunk)
+            record("replay.frame", await metrics.measure_frame(mic_chunk, chunk, ref_fed, vad))
 
     summary = metrics.summary()
-    journal.append(
-        kind=JournalRecordKind.EVENT,
-        name="replay.summary",
-        session_id=session_id,
-        data=summary,
-    )
+    record("replay.summary", summary)
+    metrics.print_table()
 
     RUNS_DIR.mkdir(exist_ok=True)
     bundle_path = RUNS_DIR / f"{session_id}.bundle"
-    shim = types.SimpleNamespace(journal=journal)
-    export_debug_bundle(shim, bundle_path, overwrite=True)
-    print(f"VAD speech-starts: {metrics.vad_starts}")
-    print(
-        f"RMS input → cleaned: {summary['input_rms']} → {summary['cleaned_rms']} "
-        f"({summary['rms_change_db']} dB)"
-    )
-    print(f"Wrote bundle → {bundle_path.relative_to(Path.cwd())}")
+    export_debug_bundle(types.SimpleNamespace(journal=journal), bundle_path, overwrite=True)
+    print(f"Wrote bundle → {bundle_path}")
     return summary
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--mic", type=Path, required=True)
-    ap.add_argument("--ref", type=Path, default=None, help="Far-end reference (required for AEC).")
-    ap.add_argument("--nr", choices=("on", "off"), default="off")
-    ap.add_argument("--aec", choices=("on", "off"), default="off")
-    args = ap.parse_args()
-    if not args.mic.exists():
-        raise SystemExit(f"{args.mic} does not exist. Run generate_fixtures.py first.")
-    if args.ref is not None and not args.ref.exists():
-        raise SystemExit(f"{args.ref} does not exist. Run generate_fixtures.py first.")
-    asyncio.run(run(args.mic, args.ref, args.nr, args.aec))
+    parser = argparse.ArgumentParser(description="Clean a recording with the real AEC and NR.")
+    parser.add_argument("--mic", type=Path, required=True, help="what the microphone picked up")
+    parser.add_argument("--ref", type=Path, help="what the speaker played (needed for --aec on)")
+    parser.add_argument("--aec", choices=("on", "off"), default="off")
+    parser.add_argument("--nr", choices=("on", "off"), default="off")
+    parser.add_argument("--ref-early-ms", type=int, default=0, help="hand over --ref this early")
+    args = parser.parse_args()
+    for path in (args.mic, args.ref):
+        if path is not None and not path.exists():
+            raise SystemExit(f"{path} does not exist.")
+    if args.ref_early_ms < 0:
+        raise SystemExit("--ref-early-ms must be zero or more")
+    asyncio.run(run(args.mic, args.ref, args.nr, args.aec, args.ref_early_ms))
 
 
 if __name__ == "__main__":

@@ -1,108 +1,129 @@
 # Chapter 10 Exercises
 
-Exercises 1–7 are offline. Do not place a live call unless you deliberately
-complete the final credentialed exercise.
+Exercises 1 to 6 need no account and no phone. Predict first, change one thing, then restore it.
 
-## 1. Separate the two trust hops
+## 1. Where is the audio?
 
-Run:
+A reply is 5 seconds long. The voice is made 8 times faster than it plays, and the caller interrupts
+after about half a second. Work out on paper:
+
+- how many seconds EasyCat has sent;
+- how many the caller has heard;
+- how many `clear` must throw away.
+
+Then add `"8 times faster": 8` to `SPEEDS` in `one_call.py` and run it:
+
+```bash
+uv run python docs/using-easycat/10-telephony/one_call.py
+```
+
+Try 20 as well. Why does the first number stop at 5.0? By then EasyCat has nothing left to send. How can it
+know that the caller is interrupting?
+
+<details><summary>Answer</summary>
+
+On paper it is 4 s sent, 0.5 s heard and 3.5 s to clear. The script measures a little less, about 3.4
+and 2.8 s, because small waits add up. At 20 times, the whole answer has been sent after a quarter of a
+second, and an answer of 5 s has no more to send. EasyCat knows how long that audio takes to play, so it
+still treats the bot as speaking, and `clear` throws away about 4.4 s.
+
+</details>
+
+## 2. Say goodbye
+
+Look at the last block of the output. If the bot hung up as soon as its goodbye had been sent, how many
+seconds would the caller miss in each row?
+
+The scripted caller also speaks during the goodbye, 0.8 seconds into the call. Nothing happens. Change
+the call in `Desk.run` to `end_call(reason="caller is done", no_interrupt=False)` and run the script
+again. What is different? When would you want that?
+
+<details><summary>Answer</summary>
+
+Next to nothing in the first row, about 2.2 s in the second and all 3 s in the third: the time of the
+hang-up minus the time when everything was sent.
+
+With `no_interrupt=False` the goodbye stops after about half a second, and every row ends with "did not
+hang up". The caller had something to add, so the call goes on. That suits a bot that only guesses
+that the caller is done. Keep the default when the caller must hear the last words, such as a reference
+number.
+
+</details>
+
+## 3. Break the public address
+
+In `check_signed_media_handoff` in `main.py`, the signature is made for
+`https://voice.example.test/twiml`. Check it against `http://10.0.0.7:8000/twiml` in the first
+`validate_twilio_webhook_signature` call, then run:
 
 ```bash
 uv run python docs/using-easycat/10-telephony/main.py
 ```
 
-Identify which secret validates the HTTP webhook and which secret signs the
-one-use stream token. Change the webhook signature to `wrong` and confirm
-validation fails before a token should be issued.
+Which part of a real deployment causes this difference? Which two settings fix it, and which one still
+works when a stranger sends you made-up `X-Forwarded-Host` headers?
 
-Then consume one issued stream token twice. Explain why the second result is
-`False` and why multiple server replicas need shared routing or a compatible
-external validator.
+## 4. Two checks, two attacks
 
-## 2. Break public URL reconstruction
+For each attacker, name the check that stops them:
 
-Compute a signature for `https://voice.example.test/twiml`, then validate it
-against `http://internal:8000/twiml`. Confirm it fails.
+1. Somebody finds your `/twiml` address and sends a fake "incoming call".
+2. Somebody finds your `wss://` address and connects to it directly.
+3. Somebody copies a valid token from a log and connects a minute after the call.
 
-Sketch the trusted proxy headers required to reconstruct the original URL.
-Name which ingress component must overwrite those headers so a client cannot
-spoof them.
+With Telnyx, which of the three has one check less?
 
-## 3. Inspect call and stream identity
+## 5. Guess who answered
 
-Add `CallerName` and `FromCountry` to the form, rebuild the stream parameters,
-and inspect the generated XML. Verify there are no `{{From}}` placeholders.
+Run this in `uv run python`, after you have written down your own answer for each line:
 
-Classify each value as safe operational metadata, PII, or secret. Decide which
-may appear in logs, journal records, debug bundles, and agent context.
+```python
+from easycat.telephony.ivr import classify_ivr_prompt
+from easycat.telephony.screening import match_screening_platform
+from easycat.telephony.voicemail import classify_greeting
 
-## 4. Exercise DTMF validation
-
-Change the Gather callback digits to `12X#`. The invalid `X` should not produce
-a `DTMF` event. Then try to construct a `SendDTMFAction` with an unsupported
-character and read the construction error.
-
-Do not bypass the typed action by concatenating the value into XML.
-
-## 5. Compare classification signals
-
-Add samples for:
-
-- a short human greeting;
-- an iOS screening prompt;
-- a voicemail greeting;
-- an IVR menu;
-- a hold message that should not look like an IVR decision point.
-
-Record which helper owns each classification and where ambiguous/late results
-should flow in the outbound state machine.
-
-## 6. Inspect provider action payloads
-
-Change the transfer preamble, target, and post-dial digits. Inspect the fake
-client's TwiML update and confirm values are escaped/sanitized.
-
-Add a `SendSMSAction` by extending the fake client with a `messages.create`
-method and configuring `sms_from_number`. Verify the destination and message
-SID metadata without a network call.
-
-## 7. Design an outbound policy
-
-Before `place_call`, specify:
-
-- caller authorization and tenant isolation;
-- consent and durable DNC lookup;
-- destination normalization and calling hours;
-- per-tenant/provider concurrency and rate limits;
-- retryable versus permanent failure dispositions;
-- recording, disclosure, retention, and deletion rules;
-- cost and incident kill switches.
-
-Explain which checks must be atomic when several workers can place calls.
-
-## 8. Enter the live lane deliberately
-
-Only with a Twilio test project and approved destination, install and preflight:
-
-```bash
-uv sync --extra openai --extra telephony --extra telephony-fastapi --extra openai-agents --group dev
-uv run easycat doctor
-uv run easycat doctor --json
-uv run easycat doctor --env-file .env
-uv run easycat doctor --env-file .env --json
+for heard in [
+    "Hello?",
+    "Hi, you've reached Sam. Please leave a message after the tone.",
+    "Please record your name and reason for calling",
+    "Press 1 for sales, 2 for support.",
+    "Your call is important to us. Please hold.",
+]:
+    print(
+        classify_greeting(heard),
+        match_screening_platform(heard),
+        classify_ivr_prompt(heard),
+        heard,
+    )
 ```
 
-Run the reference app through TLS/WSS and verify, in order: signed `/twiml`,
-one-use media authorization, `CallSid`/`StreamSid` correlation, bidirectional
-audio, interruption clear, status callback, and clean teardown. Stop at the
-first failed safety boundary.
+Which line does nobody recognise? What will your bot do about it after five seconds, and is that all
+right? Add a greeting that you think will fool the classifiers.
+
+## 6. Before you dial
+
+Your sales team wants a button that calls a customer. Write the list of questions your server must answer
+"yes" to before `place_call`. For each one, say where the answer is stored, and what happens when two
+workers ask at the same moment. Which of these failures would you retry: busy, no answer, blocked, number
+does not exist?
+
+## 7. Make one real call
+
+Only with your own account and your own phone. Follow the last section of the chapter, then call and
+write down what you hear:
+
+- how long it takes from your last word to the bot's first;
+- what happens when you interrupt in the middle of a long answer, and near the end of one;
+- whether the goodbye is complete;
+- how it writes down your surname when you spell it.
+
+Try the same surname in the browser version. Compare the transcripts in the two journals.
 
 ## Done when
 
-You can explain:
+You can say:
 
-- the HTTP-to-media trust handoff;
-- why `CallSid` and `StreamSid` have different roles;
-- how status, DTMF, screening, voicemail, and IVR reach EasyCat events;
-- why call control is a typed provider adapter rather than model-generated XML;
-- why placing an outbound call requires product policy beyond API credentials.
+- why names suffer more than whole sentences on a phone line;
+- what "sent" and "played" each mean, what `clear` removes, and why a hang-up has to wait;
+- what each signature and token protects;
+- why a bot that places calls must wait before it speaks, and why it must not wait long.

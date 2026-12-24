@@ -4,411 +4,376 @@
 **Progress: 12 of 16** · [← Chapter 10 — Cleaning the Signal](../10-cleaning-signal/) · [Ladder index](../) · [Progress worksheet](../PROGRESS.md) · [Exercises](./EXERCISES.md) · [Chapter 12 — Evals + the Latency Budget →](../12-evals-and-latency/)
 <!-- END auto:navigation -->
 
-> You will not write pipeline code. You will read three bundles
-> with planted bugs and find them.
+> Learn to open the record of a conversation you never heard and say what went wrong in it, when,
+> and which part of the system to look at.
 
 <!-- BEGIN auto:spaced-retrieval -->
-## Recall before reading
+<details markdown="1">
+<summary>Warm-up from Chapter 9 — Interruption / Barge-in (optional, one minute)</summary>
 
-> **Following the ladder? Spaced retrieval — Chapter 9 — Interruption / Barge-in**
->
-> Close earlier chapters and answer from memory before reading further. If this
-> chapter is your starting point, skip this block.
->
-> **Answer from memory:**
->
-> Does the triggering speech event belong to the interrupted turn, and what must finish before
-> the next STT stream?
->
-> After recording your answer, explain one way `barge-in cancellation` changes how you reason
-> about `journal query coverage`. Keep the first answer visible.
->
-> **Check only after answering:**
->
-> ```bash
-> uv run python docs/teaching/09-interruption/barge_in_turn_probe.py
-> ```
->
-> Cite one observed field, measurement, or behavior; repair only the part your
-> evidence disproved.
+Answer from memory, then run the check:
+
+A model writes a recipe of six sentences. The voice makes sound five times faster than it
+plays, and the program holds back while two seconds are waiting. You interrupt after four
+seconds of sound. How much was written, how much was sent, and how much did you hear?
+
+```bash
+uv run python docs/teaching/09-interruption/heard_probe.py
+```
+
+</details>
 <!-- END auto:spaced-retrieval -->
 
+## One turn, as a list of facts
+
+A caller tells you the bot was strange this morning. It ignored her once, and later it left a long
+silence. You cannot hear the call again, and with the next caller everything will be fine. Printing
+more text does not help either, because you would have to know in advance what to print.
+
+EasyCat writes down every fact as it happens: the VAD heard a voice, a transcript arrived, the turn
+ended, the agent was asked, a piece of sound was made. That ordered list is the **journal**. Here is
+one spoken question from start to finish, read back from the journal of a real EasyCat session. Small
+stand-ins play the microphone, the STT, the agent and the voice, and each takes about as long as a
+real one. Times are in milliseconds from the moment the VAD reported silence.
+
+```text
+ -963 ms  vad_start_speaking
+ -963 ms  turn_state_changed           idle -> user_speaking (vad_speech_start)
+ -962 ms  turn_started
+    0 ms  turn_state_changed           user_speaking -> user_paused (vad_silence)
+    0 ms  vad_stop_speaking
+    0 ms  stt_segment_commit_requested transcribe what you have so far
+  201 ms  stt_final                    'what time is it'
+  501 ms  turn_state_changed           user_paused -> processing (silence_timeout)
+  501 ms  turn_ended
+  502 ms  agent_request_started
+  853 ms  agent_delta                  'It '
+  954 ms  tts_payload_prepared         'It is ten past three. '
+  955 ms  turn_state_changed           processing -> bot_speaking (bot_started)
+  955 ms  bot_started_speaking
+  976 ms  agent_final                  'It is ten past three. '
+ 1075 ms  tts_audio                    20 ms of audio
+ 2333 ms  turn_state_changed           bot_speaking -> idle (bot_done)
+ 2333 ms  bot_stopped_speaking
+ 2337 ms  turn_total_latency_ms        574, turn_ended to first_tts_audio
+```
+
+Read it from the top.
+
+- **0 ms.** The user goes quiet. The state becomes `user_paused`, which is not the same as finished.
+  EasyCat asks for a transcript straight away, in case this pause turns out to be the end.
+- **201 ms.** The words are here. Nothing visible happens for the next 300 ms.
+- **501 ms.** The silence has now lasted 500 ms, EasyCat decides the user is done, and only then asks
+  the agent. The reason in brackets, `silence_timeout`, says which rule made that decision.
+- **853 ms.** The agent produces its first word, about 350 ms after it was asked.
+- **954 ms.** The first sentence is complete, so there is something to speak.
+- **1075 ms.** The voice delivers its first 20 ms of sound.
+- **2333 ms.** The reply has been heard to the end. The voice was done with *making* it long before
+  that, but 1.2 seconds of sound take 1.2 seconds to play. Until here the state is `bot_speaking`, so
+  a user who starts talking counts as interrupting ([chapter 9](../09-interruption/)).
+
+So the 1,075 ms between silence and sound are 501 of waiting, 352 of thinking, 101 of writing out a
+sentence and 121 of making sound. If someone calls this bot slow, you know where to look, and you know
+that almost half of the delay is a setting and not a slow model.
+
+The last line is easy to misread. `turn_total_latency_ms` says 574, because it starts counting at
+`turn_ended` and leaves the waiting out.
+
 <!-- BEGIN auto:offline-checkpoint -->
-> **Hardware-free checkpoint:** prove `journal query coverage` without a microphone,
-> speakers, or provider credentials:
+> **Try it now, no microphone or API key needed.**
 >
-> **Predict first:** How can marginal query counts distinguish an empty filter intersection from
-> a misspelled turn?
+> **Predict:** The transcript is ready about 200 ms after the user goes quiet, and the agent is
+> asked about 300 ms later. What is EasyCat doing in between, and which record says so?
 >
 > ```bash
-> uv run python docs/teaching/11-journal/query_coverage_probe.py
+> uv run python docs/teaching/11-journal/real_turn.py
 > ```
 >
-> **Evidence to find:** a zero-result intersection has marginal matches, while a misspelled turn
-> has none.
+> **Look for:** `stt_final` near 200 ms, then `turn_state_changed` from user_paused to processing
+> near 500 ms, with `silence_timeout` as its reason.
 >
-> **Explain the result:** Use the marginal counts to decide whether to loosen a filter or fix an
-> identifier.
->
-> [See all 16 checkpoints](../#hardware-free-checkpoint-spine).
+> **Then explain:** Name the largest part of the time before the first `tts_audio`, and what
+> would go wrong more often if you shortened it.
 <!-- END auto:offline-checkpoint -->
+
+## What is in a record
+
+One line above looks like this in the journal:
+
+```python
+{
+    "sequence": 19,
+    "session_id": "session-99387d751693",
+    "turn_id": "turn-0001-dd138c40",
+    "kind": "event",
+    "name": "stt_final",
+    "data": {"text": "what time is it"},
+    "timing": {"wall_ns": ..., "mono_ns": ..., "cpu_ns": ...},
+}
+```
+
+| Field | Use it to |
+|---|---|
+| `sequence` | put things in order. "The next record after 19" has one answer, even when two records share a millisecond |
+| `turn_id` | pull one exchange out of a long call |
+| `name`, `data` | say what happened, and with which values |
+| `timing` | measure how long something took |
+
+A log line is a sentence that somebody wrote for a human reader. A record is a fact with fields, so you
+can ask it questions: how long from `turn_ended` to the first `agent_delta`, in every turn, today
+compared with yesterday? You could not get that out of prose without guessing at its wording.
+
+There are three clocks. `wall_ns` is the time of day, `mono_ns` is a stopwatch, and `cpu_ns` counts how
+long the process was actually computing. When a computer corrects its time of day, the wall clock jumps
+and the stopwatch does not, so use `mono_ns` for a duration. (`easycat latency` and the other commands
+below compare wall times. That is fine unless the clock was corrected during the call.)
+
+**Some facts belong to the call and not to a turn.** The list of providers is written once, before
+anyone speaks. A dropped network connection does not know whose turn it is. Even the first
+`vad_start_speaking` comes before its turn exists. Such records have `turn_id: None`, so a search for
+one turn does not show them. Look for them separately before you conclude that nothing else happened.
+
+## From what you heard to what to read
+
+| What someone noticed | Read first | What it tells you |
+|---|---|---|
+| A long silence before the reply | `vad_stop_speaking`, `stt_final`, `turn_ended`, the first `agent_delta`, the first `tts_audio` | the widest gap names the slow part |
+| The bot ignored me | `vad_start_speaking`, then `stt_final` | no start: the voice never arrived or was too quiet. A start and an empty final: no words were recognised |
+| The bot cut me off | `stt_final`, then the reason on `user_paused -> processing` | half a sentence plus `silence_timeout` means the wait was too short ([chapter 8](../08-smart-turn/)) |
+| The bot stopped by itself | `interruption`, then the next turn's `stt_final` | the user's words: a real barge-in. Nothing: a cough or a door. The bot's own words: echo ([chapter 10](../10-cleaning-signal/)) |
+| The bot kept talking over me | `vad_start_speaking`, then `interruption` | no start: the VAD did not hear the user. An `interruption` right after the start: EasyCat stopped, and the caller's phone or browser went on playing what it already had |
+| The voice broke up | the times between `tts_audio` records, `ws_reconnect_*`, `audio_queue_drop` | which side stopped delivering |
+| The answer was wrong | `stt_final`, `tool_call_started`, `tool_call_result`, `agent_final` | misheard, wrong tool, wrong data, or wrong answer |
 
 ## Prerequisites
 
-- [Chapters 0-10.](../) This is a consolidation chapter — but see
-  "Minimum to skip the ladder" just below: readers arriving here from the
-  [starting-point table](../README.md#choose-a-starting-point) without a mic
-  or keys need only chapter 2.
-- `uv sync --group dev`. No API keys needed — everything is
-  offline against pre-recorded bundles.
+- `uv sync --group dev`. No API keys needed. Everything runs from recordings, so you can do this
+  chapter on a plane, without API keys, without a mic.
+- [Chapters 0-10](../) if you are following the ladder. Arriving from the
+  [starting-point table](../README.md#choose-a-starting-point), chapter 2 and
+  [How a voice agent works](../how-voice-agents-work.md) are enough.
 
-> **Minimum to skip the ladder:** chapter 2 alone (the first
-> chapter that writes a bundle). The investigation flow doesn't
-> depend on you having built the pipeline, just on knowing what
-> the records mean.
+## Run it
 
-## Read-only by design
-
-This is the one chapter where you do **not** produce audio.
-There's nothing for a microphone to do. The "runnable at every
-checkpoint" rule bends here because the chapter's whole point is
-*reading* bundles, not making them. The fixtures under `bundles/`
-are checked in so you can work offline, on a plane, without API
-keys, without a mic — pick the constraint that fits.
-
-If you do want to scrub a *live* bundle: run a runnable chapter that
-exports a bundle; it writes one to that chapter's generated `runs/`
-directory after you run it. Set `OPENAI_API_KEY` and `DEEPGRAM_API_KEY`
-first. Pick the chapter whose records match your question. Chapter 9's
-variant C, `estimate.py`, has the richest interruption evidence
-(delivered bytes, cancellation, and the heard-text estimate); chapter 6
-carries the full timing chain (`stt.final`, `agent.first_token`,
-`tts.first_audio`, `turn.gap`); chapter 8 has `tts.first_audio` and
-`turn.gap` (with speech-end fields) plus `turn.endpoint_commit` and
-`smart_turn.classify`, but no `stt.final` or `agent.first_token`. Run that chapter first, then pass one of
-its generated `runs/*.bundle` files (for example from
-`docs/teaching/09-interruption/runs/`) to `investigate.py` in this
-chapter once you've finished the three planted-bug investigations below.
-
-## Diff from chapter 10
-
-- **Added:** `investigate.py` — a tiny CLI bundle browser;
-  `bundles/bug_*.bundle` — three planted-failure fixtures checked
-  in (unlike the gitignored `runs/*` from earlier chapters);
-  `generate_bundles.py` that builds those fixtures; an explicit
-  walkthrough of the parallel `RunBundle` / `JournalView` query surface
-  (`filter_by_stage`, `filter_by_turn`, `lookup_by_sequence`).
-- **Removed:** the entire live pipeline. This chapter writes no
-  audio.
-
-## The journal is not logs
-
-- **Logs** are unstructured prose. You grep them. Your search
-  depends on your choice of words.
-- **The journal** is a strictly ordered, typed, per-turn event
-  stream. You *query* it: by stage, by turn, by sequence. Every
-  record has a stable envelope schema; each emitter owns the schema
-  inside `data`.
-
-Every runnable chapter from chapter 2 onward has been dumping
-bundles to `runs/`. This chapter teaches you what those bundles
-are for.
-
-> **Bundle safety.** Bundles are ZIP/JSON archives that EasyCat
-> validates for structure and path traversal, but they are not signed
-> or tamper-evident. Only open bundles you generated yourself or got
-> from a source you trust. (The ones checked in under `bundles/` are
-> generated by the companion scripts in this repo.)
-
-## The three bugs
-
-The bundles live in `bundles/*.bundle` — checked in, unlike the
-gitignored `runs/*` from other chapters, because this chapter
-can't work without them. You do not need to regenerate them to do
-the lesson. To experiment with the companion generator without
-rewriting tracked fixtures, send its chapter-shaped output to the
-gitignored `.easycat/` directory:
-
-```bash
-uv run python docs/teaching/11-journal/generate_bundles.py \
-    --output-root .easycat/teaching/11-journal
-```
-
-Maintainers intentionally refreshing the checked-in fixtures omit
-`--output-root` and review the resulting bundle diff.
-
-Each bundle records a session with a specific, planted failure.
-Your job is to find the failure using only the journal.
-
-## Your tool
-
-Start with the chapter's canonical entry point. With no arguments it
-opens the first planted-bug fixture, so this command works immediately
-after setup:
-
-```bash
-uv run python docs/teaching/11-journal/main.py
-```
-
-`main.py` delegates to `investigate.py`. Call that script directly when
-you want to choose a fixture or add filters:
+This chapter comes with three recorded sessions. Each has one planted fault. `investigate.py` prints a
+recording one record per line, with the time since the recording began:
 
 ```bash
 uv run python docs/teaching/11-journal/investigate.py \
     docs/teaching/11-journal/bundles/bug_01_empty_final.bundle
-
-# Filter by stage, record name, turn, or exact sequence:
-uv run python docs/teaching/11-journal/investigate.py \
-    docs/teaching/11-journal/bundles/bug_02_tts_stutter.bundle --stage tts
-
-uv run python docs/teaching/11-journal/investigate.py \
-    docs/teaching/11-journal/bundles/bug_03_ghost_interruption.bundle --name interruption.start
-
-uv run python docs/teaching/11-journal/investigate.py \
-    docs/teaching/11-journal/bundles/bug_03_ghost_interruption.bundle --turn ch11-bug03-turn-2
-
-uv run python docs/teaching/11-journal/investigate.py \
-    docs/teaching/11-journal/bundles/bug_03_ghost_interruption.bundle --sequence 9
 ```
 
-Under the hood it is:
+`uv run python docs/teaching/11-journal/main.py` opens that same first recording. Narrow the list with
+`--turn ID`, `--name stt_final`, `--name 'ws_*'` or `--sequence 9`. An empty result can also mean a
+typing error, so the script then lists the names and turns that do exist.
+
+The files hold what EasyCat would have journaled if each fault had really happened, in its own record
+names and shortened a little. All of `easycat`'s commands can read them.
+
+## Three investigations
+
+Write down a one-sentence explanation for each before you open [`solutions.md`](./solutions.md).
+
+### 1. "It ignored my first question" (guided)
+
+The caller asked something, got nothing, asked again, and got an answer. The recording has two turns.
+Here is the first, shortened:
+
+```text
+ #  2    2000 ms  -                  vad_start_speaking
+ #  5    3100 ms  ch11-bug01-turn-1  turn_state_changed             {'from': 'user_speaking', 'to': 'user_paused', 'reason': 'vad_silence'}
+ #  7    3100 ms  ch11-bug01-turn-1  stt_segment_commit_requested   {'segment_index': 1, 'transcript_text': '', 'pending_commit_bytes': 0}
+ # 10    3280 ms  ch11-bug01-turn-1  stt_final                      {'text': ''}
+ # 12    3600 ms  ch11-bug01-turn-1  turn_ended
+```
+
+The VAD heard a voice for 1.1 seconds. The transcript is empty, and EasyCat does not send an empty
+question to an agent, so no `agent_request_started` follows. That explains the silence. It does not
+explain the empty transcript.
+
+When one turn works and another does not, compare them. Print the same record from both:
+
+```bash
+uv run python docs/teaching/11-journal/investigate.py \
+    docs/teaching/11-journal/bundles/bug_01_empty_final.bundle \
+    --name stt_segment_commit_requested
+```
+
+`pending_commit_bytes` is how much audio the recogniser was holding when EasyCat asked for the
+transcript. In the second turn it is 49,600. The audio is 16,000 samples a second at two bytes each,
+which is 32 bytes per millisecond, so 49,600 bytes are 1,550 ms: the 1,100 ms between start and stop,
+plus the 450 ms of pre-roll from before the start.
+
+What should the number have been in turn 1? What does the real number tell you about where the audio
+got lost, and why is "the caller spoke unclearly" no longer a possible explanation?
+
+### 2. "I thought the line had dropped" (half guided)
+
+The caller says: *I asked about Rome. It said "Good question" and then nothing at all. I was about to
+hang up when it carried on.*
+
+Start with the usual report:
+
+```bash
+uv run easycat latency docs/teaching/11-journal/bundles/bug_02_tts_stutter.bundle
+```
+
+```text
+ turn               vad->stt  stt->req  req->token  token->tts  vad->tts
+ ch11-bug02-turn-1     180.0      21.0       449.0       150.0     800.0
+```
+
+First sound after 800 ms is a good turn. Every column here ends at the *first* audio, and the caller is
+complaining about the middle.
+
+1. Print the sound with `--name tts_audio` and find the longest wait between two records.
+2. The first five pieces are 200 ms each. They arrived within 160 ms but take a full second to play.
+   Work out when the speaker ran dry, and so how long the silence was for the *caller*. It is shorter
+   than the wait you just found.
+3. Find out what happened during that wait. Ask with `--turn ch11-bug02-turn-1`, then add
+   `--include-session-context`, which keeps the records that belong to no turn.
+
+Step 2 is worth remembering for real calls. Voices are made faster than they play, so there is
+usually some sound in reserve:
+
+```text
+made     |=====|. . . . . . . . . . . . . . . . . . .|========
+played   |===============|      nothing to play      |========
+         4.1 s           5.1 s                       7.8 s
+```
+
+A provider can stall and nobody hears it, as long as the stall is shorter than the sound that is
+already waiting.
+
+### 3. "It keeps interrupting itself" (yours)
+
+The user says: *I ask for the time. It says two or three words, stops, says something else, stops
+again. I didn't say anything after my first question.*
+
+The recording is `bug_03_ghost_interruption.bundle`. Find
+
+- the record that made EasyCat stop the first reply,
+- what the recogniser heard in the turn that follows, and where you have seen those words before,
+- one line in the very first record that explains it.
+
+### Compare with EasyCat's own check
+
+`easycat inspect` looks for known problems:
+
+```bash
+uv run easycat inspect docs/teaching/11-journal/bundles/bug_01_empty_final.bundle --issues
+```
+
+```text
+Issues — 0 error, 1 warning, 0 info
+ severity  code             turn               seq  title
+ warning   empty_stt_final  ch11-bug01-turn-1   10  Empty transcript committed
+```
+
+It points at the right record and leaves the cause to you. Run it on the other two as well: it
+reports nothing for either. It warns about a silence inside a reply only when that lasts longer than
+three seconds, and the one in the second recording is shorter. In the third, the bot stops when somebody
+speaks, which is what it is supposed to do. The check takes a second, so run it before you start
+reading, and start reading even if it finds nothing.
+
+## How EasyCat does it
+
+**Names.** The scripts in chapters 2 to 10 wrote their own small journals with their own names. A real
+session uses these:
+
+| In the lessons | In EasyCat |
+|---|---|
+| `vad.start`, `vad.stop` | `vad_start_speaking`, `vad_stop_speaking` |
+| `stt.partial`, `stt.final` | `stt_partial`, `stt_final` |
+| `turn.started`, `turn.ended` | `turn_started`, `turn_ended`, and `turn_state_changed` with a reason |
+| `turn.endpoint_commit` | `turn_state_changed` from `user_paused` to `processing` |
+| `agent.first_token`, `agent.done` | the first `agent_delta`, `agent_final` |
+| `agent.sentence` | `tts_payload_prepared` |
+| `tts.first_audio` | the first `tts_audio` |
+| `stage.agent.execute` | `stage_start` and `stage_complete` with `stage: agent` |
+| `stage.tts.execute` | `tts_payload_prepared`, then one `tts_audio` for each piece of sound |
+| `turn.gap` (transcript to first audio) | no single record. `easycat latency` works it out from the times. `turn_total_latency_ms` is close, and starts at `turn_ended` |
+| `tool.call.started`, `tool.call.result` | `tool_call_started`, `tool_call_result`. Arguments come separately, in pieces: `tool_call_delta` |
+| `interruption.start` | `interruption` |
+| `interruption.estimate` | `assistant_interruption_notified`, field `text_spoken` |
+| `audio.config` | `provider_versions` |
+
+The [journal record reference](../../reference/journal-records.md) lists all of them with their fields.
+Most are written in `src/easycat/session/_journal_sink.py`, which subscribes to the event bus and
+writes one record for each event.
+
+**How much is kept.** `EasyConfig(debug="light")` is the default. It keeps the last 10,000 records in
+memory, and they are gone when the process ends unless you export them. `debug="full"` writes to a
+SQLite file under `.easycat/journals/`, keeps the audio too, and adds a `stage_start` and
+`stage_complete` pair for every stage. In light mode only the agent gets such a pair, so do not
+conclude from a missing pair that the voice never ran.
+
+**Getting one.** While a session runs, and after it has stopped, `session.journal.read()` returns the
+records. `session.export_debug_bundle("call.bundle")` writes a **bundle**, one file with the journal and
+whatever belongs to it. `EasyConfig(record_to="runs")` does that at the end of every session. Your own
+facts can go in the same list with `session.record("app.order_placed", data={"order": 17})`.
+
+A loaded bundle and a running session answer the same questions in slightly different forms:
 
 ```python
 from easycat.debug.testing import load_bundle
 
-b = load_bundle(path)
-for r in b.records():
-    ...
+bundle = load_bundle("call.bundle")  # a RunBundle; records are dictionaries
+bundle.filter_by_turn(turn_id)[0]["name"]
+
+session.journal.filter_by_turn(turn_id)[0].name  # a JournalView; records are objects
 ```
 
-`RunBundle` exposes `filter_by_stage`, `filter_by_turn`, and
-`lookup_by_sequence` directly. A live session's read-only
-`session.journal` is a `JournalView` with the same query names.
-The vocabulary transfers, but the record representation differs:
-bundle records are dictionaries (`r["name"]`), while live journal
-records are typed objects (`r.name`). Both stage and turn filters
-return materialized lists, never lazy iterators. A `RunBundle`, an
-in-memory journal, or a read-only view over an older file scans its
-records to answer them; the live SQL backends answer both from indexed
-columns, and an exact sequence lookup there is a bounded primary-key
-read.
+**It holds what people said.** Passwords and keys are removed before a record is written. Transcripts,
+tool results and, in full mode, voices are not. Treat a bundle like a recording of the call, share it
+only where you could share the recording, and open only bundles from people you trust.
+[Seeing what happened](../../using-easycat/07-observability/) covers redaction, replay and the browser
+debugger.
 
-## Turn isolation can hide session causes
-
-`filter_by_turn` is intentionally strict: it excludes records whose
-`turn_id` is `None`. That is right for reconstructing one turn, but
-session-scoped configuration can explain why the turn behaved that
-way. In the ghost-interruption fixture, sequence 1 is an unscoped
-`audio.config` record with `aec: off`; a strict turn-2 query starts at
-sequence 8 and hides the cause.
-
-Use the investigator's opt-in context join:
-
-```bash
-uv run python docs/teaching/11-journal/investigate.py \
-  docs/teaching/11-journal/bundles/bug_03_ghost_interruption.bundle \
-  --turn ch11-bug03-turn-2 --stage audio --include-session-context
-```
-
-The join includes turn-less records from the target turn's same
-session only. It never pulls unscoped records from another session,
-and `--include-session-context` is rejected unless `--turn` identifies
-the target scope.
-
-Run the provider-free comparison:
-
-```bash
-uv run python docs/teaching/11-journal/session_context_probe.py
-```
-
-The strict result contains sequences 8–13. The context result adds
-sequence 1, and an `audio` stage filter isolates the `aec: off`
-configuration without mixing it into every ordinary turn query.
-
-## Validate an empty query
-
-`(no records matched)` is not self-interpreting evidence. It can mean
-the stage never ran, but it can also mean a mistyped turn ID or an
-impossible intersection such as “sequence 9 *and* stage agent” when
-sequence 9 is an STT record.
-
-`investigate.py` prints the active filters, composed match count, and
-each filter's marginal count. On an empty query it also prints known
-turns/stages/names or the available sequence range. Compare:
-
-```bash
-# Typo: the turn filter itself has zero marginal matches.
-uv run python docs/teaching/11-journal/investigate.py \
-  docs/teaching/11-journal/bundles/bug_03_ghost_interruption.bundle \
-  --turn typo
-
-# Impossible intersection: each filter matches alone, but not together.
-uv run python docs/teaching/11-journal/investigate.py \
-  docs/teaching/11-journal/bundles/bug_03_ghost_interruption.bundle \
-  --sequence 9 --stage agent
-```
-
-For a human investigation, an empty result remains successful because
-absence may be the finding. For a script or CI check, add
-`--require-match` to exit non-zero when the composed query is empty.
-
-Run the provider-free query probe:
-
-```bash
-uv run python docs/teaching/11-journal/query_coverage_probe.py
-```
-
-A filtered sequence gap is expected—the filter deliberately hides
-records. Even an unfiltered gap can come from bounded retention or an
-incomplete export. Verify source coverage and retention before calling
-a gap an in-flight failure.
-
-## Investigation 1 — guided
-
-Open `bug_01_empty_final.bundle`. Work the evidence:
-
-1. `turn.started` at t_ms=1,000,000. User is expected to speak.
-2. `stt.final` at t_ms=1,001,100. Look at `data["text"]`.
-
-What do you see? An **empty string**. The turn committed a final
-but there was no transcript. Before guessing why, read every STT
-record in the turn, not just the final:
-
-```bash
-... --stage stt
-```
-
-What did STT actually receive?
-
-Now look for the agent:
-
-```bash
-... --stage agent
-```
-
-Nothing. The agent stage never ran.
-
-Write down your hypothesis — *why did STT commit an empty final?*
-— in a single sentence before opening
-[`solutions.md`](./solutions.md).
-
-## Investigation 2 — semi-guided
-
-Open `bug_02_tts_stutter.bundle`. The user hears stuttering — fine,
-gap, fine — between sentences. Hypotheses to walk:
-
-- **Sentence splitter wrong?** Look at the `stage.tts.execute`
-  records. How many? Three? That's correct for a three-sentence
-  reply.
-- **Agent stalls?** `agent.first_token` at t_ms=2,001,400 — fast.
-  No other agent records; probably fine.
-- **TTS slow?** Compare `elapsed_ms` on each `stage.tts.execute`.
-  One is 5× the others. **Why?** The records between them —
-  `ws.reconnect.*` — tell you.
-
-```bash
-uv run python docs/teaching/11-journal/investigate.py \
-    docs/teaching/11-journal/bundles/bug_02_tts_stutter.bundle --stage tts
-```
-
-## Investigation 3 — unguided
-
-Open `bug_03_ghost_interruption.bundle`. The bot *thinks* it was
-interrupted but the user never spoke. Find the journal evidence
-for:
-
-- Which record told the coordinator a barge-in happened?
-- What is *missing* from around that record that would confirm
-  the interruption was a real user?
-- What setting in the journal explains why the bot self-triggered?
-
-Start with a strict turn query, then opt into session context when you
-need the configuration that explains both turns.
-
-Write your hypothesis in one sentence before peeking at
-[`solutions.md`](./solutions.md).
-
-## Why the journal has to be structured
-
-Three properties make this kind of investigation tractable:
-
-1. **Strict ordering by sequence number.** You can say "what
-   happened after sequence 14" and mean it.
-2. **A typed envelope plus emitter-defined payload schemas.** A live
-   `JournalRecord` has stable fields such as integer `sequence`, string
-   `name`, `JournalRecordKind`, and `data: dict[str, Any]`. The checked-in
-   fixtures consistently put strings in `data["text"]` and numbers in
-   `data["t_ms"]`, but that is their emitters' contract—not validation
-   performed by the journal.
-3. **Causal grouping by turn_id.** In multi-turn bundles, all
-   records for one turn share the same id and can be isolated.
-
-JSON records save you from regex-parsing prose, but structured does not
-mean schema-validated. Validate fields at the boundary where a script,
-dashboard, or SLO starts depending on their types and domain constraints:
-
-```bash
-uv run python docs/teaching/11-journal/payload_schema_probe.py
-```
-
-The provider-free probe appends two `demo.latency` records. The journal
-preserves both `125.0` and the malformed string `"125.0"`; only the probe's
-emitter-aware validator rejects the latter. A real shared record name should
-have one documented payload schema. When compatibility matters, evolve that
-schema deliberately rather than assuming `dict[str, Any]` made it safe.
-
-### The teaching shape vs. the production shape
-
-Chapters 5-9 and the fixtures here emit *composite events* of the
-form `stage.<name>.execute` with a single `elapsed_ms` field — one
-record per stage span. (Chapter 9c's `estimate.py` keeps the record
-name but carries delivery and cancellation fields such as
-`bytes_accepted_so_far` and `cancelled` instead of `elapsed_ms`;
-chapter 10's record carries only `stage` and the spoken `text`, plus
-`aec_reference_feeds` in `wrong_order.py`.) This
-is deliberate: the query layer stays at the surface and the reader can
-read the bundle top-to-bottom.
-
-The production journal in `src/easycat/runtime/` emits **paired
-records**: `stage_start` at the beginning of a span, a matching
-`stage_complete` at the end, with artifact refs and error blobs
-in between. There is no span id: you reconstruct a span by pairing
-start/complete records that share a `turn_id` and `data["stage"]`, in
-sequence order. `stage_complete` carries `elapsed_ms`, and a
-`stage_error` record can carry `input_sequence`/`input_record_ref`
-pointing back at its input. The
-[journal record reference](../../reference/journal-records.md) lists
-the exact fields. Paired records buy you partial-span visibility on
-crashes and concurrent-span overlap that single events can't express.
-Read the production records after you've internalised the teaching
-ones.
-
-Also be aware: `turn.state_changed`, `stt.input`, and `ws.reconnect.*`
-records in these bundles are **representative synthetic records** —
-the production pipeline emits similar signals, but chapters 2-10's own
-scripts do not write them. They are here so the fixtures
-tell a coherent story without running the whole framework.
+**What else exists.** Log messages tell a developer at a terminal what is going on. The event bus lets
+your application react while the call is running. OpenTelemetry counts and times things across thousands
+of calls ([chapter 15](../15-operate-in-production/)). The journal is the one to open when the question
+is "what happened in *this* call".
 
 ## Try breaking it
 
-Pick any bundle from your `runs/` directories — chapter 9c for
-interruption evidence, chapter 6 or 8 for timing — and write three
-hypotheses for what *could* go wrong on a flaky day. For each
-hypothesis, name the record you'd query first.
+`real_turn.py` can also produce a bad turn. Near the top, change one number or one sentence:
 
-Then plant your own bug in chapter 9c's code. Dump the bundle.
-Can a classmate (or your future self) find it?
+- `LLM_FIRST_TOKEN_S = 3.0`
+- `USER_SAYS = ""`
+- `USER_SAYS = "What time is it?"`, with the question mark
+
+Predict what will move in the listing before you run it. The empty sentence takes ten seconds, because
+the script waits for a reply that never comes. After the question mark, compare the time of the first
+`tts_audio` with `turn_total_latency_ms`: the user waits 300 ms less, and that metric does not notice.
+
+Save a bundle and see whether EasyCat's check agrees with you:
+
+```bash
+uv run python docs/teaching/11-journal/real_turn.py --save .easycat/real_turn.bundle
+uv run easycat inspect .easycat/real_turn.bundle --issues
+```
 
 <!-- BEGIN auto:practice-handoff -->
-## Practice and self-check
+## Practice
 
-Work through [the chapter exercises](./EXERCISES.md), then try their closing
-self-check from memory. If an answer is weak, rerun the hardware-free
-checkpoint or revisit the section that owns the gap.
+Work through [the exercises](./EXERCISES.md), then answer the self-check at the end
+of that page without looking back here.
 <!-- END auto:practice-handoff -->
 
 ## What's next
 
-[Chapter 12 — Evals + the latency budget](../12-evals-and-latency/). Reading
-bundles is the foundation. Now we turn them into numbers you can
-trend over time.
+You can now explain one turn. [Chapter 12 — Evals + the Latency Budget](../12-evals-and-latency/) asks the
+next question: over many turns, is the bot any good, and is it getting worse?
+
+## What changed in the code
+
+- **Removed:** the voice pipeline. This chapter only reads.
+- **Added:** `real_turn.py` runs one turn through a real EasyCat session with stand-ins at the edges and
+  prints its journal.
+- **Added:** `investigate.py` prints and filters the records of any bundle, and
+  `session_context_probe.py` answers question 3 of the second investigation as JSON.
+- **Added:** `generate_bundles.py` builds the three recordings in `bundles/`. To try your own fault,
+  change it and write to an ignored folder:
+  `uv run python docs/teaching/11-journal/generate_bundles.py --output-root .easycat/teaching/11-journal`.
+  Maintainers who want to replace the checked-in recordings omit `--output-root`.

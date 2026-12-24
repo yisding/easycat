@@ -363,11 +363,6 @@ extend-immutable-calls = ["typer.Option", "typer.Argument"]
 # ── Complexity-lint grandfather list (M4) ─────────────────────────
 # Pre-existing C901/PLR0912/PLR0915 offenders at the time the rules were
 # enabled.  Fix a file → delete its line.  Do not add new entries.
-"docs/teaching/07-tools/blocking_tool.py" = ["C901", "PLR0912"]
-"docs/teaching/07-tools/main.py" = ["C901", "PLR0912"]
-"docs/teaching/09-interruption/estimate.py" = ["B006"]
-"docs/teaching/10-cleaning-signal/wrong_order.py" = ["PLR0915"]
-"docs/teaching/12-evals-and-latency/evals.py" = ["C901", "PLR0912", "PLR0915"]
 "examples/reconnecting_ws_client.py" = ["C901"]
 "examples/twilio_app.py" = ["C901", "PLR0915"]
 "examples/telnyx_app.py" = ["C901", "PLR0915"]

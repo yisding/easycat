@@ -2,7 +2,7 @@
 
 [← Back to chapter](./README.md) · [Ladder index](../)
 
-**Do not read this until you have tried the investigations.**
+**Do not read this until you have written down one sentence for each investigation.**
 
 . . .
 
@@ -28,108 +28,83 @@
 
 . . .
 
-## Bug 1 — empty final
+## 1. "It ignored my first question"
 
-### Evidence in the journal
+**Cause.** None of the caller's audio reached the recogniser in turn 1.
 
-- `turn.started` — VAD opened a turn, so someone spoke.
-- `stt.partial` with `text=""`
-- `stt.input` with `frames_sent=0`, `bytes_sent=0` (!)
-- `stt.final` with `text=""`
-- `turn.state_changed: SPEAKING → PROCESSING`
-- No `stage.agent.execute`, no `stage.tts.execute`, no `turn.gap`
+**Evidence.** The VAD reported 1,100 ms of speech. With 450 ms of pre-roll that is 1,550 ms of audio,
+or 49,600 bytes. Turn 2 has exactly that number. Turn 1 has `pending_commit_bytes: 0`, and an empty
+`stt_final` follows.
 
-### Root cause
+**Why it is not the caller.** Mumbled or noisy speech still arrives as bytes. The recogniser then
+returns wrong words or none, and the byte count is normal. A lost first syllable looks different too:
+the count is a little low and the words are nearly right ([chapter 4](../04-vad-preroll/)). Zero means
+that the path between the VAD and the recogniser was broken.
 
-No audio reached STT. VAD opened the turn, but `stt.input` shows
-that neither the cached pre-roll nor the live speech frames were
-forwarded to the STT stream, so STT had nothing to transcribe and
-committed `text=""`. The agent stage then short-circuited on empty
-input (see `run_turn`'s `if not final_text.strip(): return` in
-chapters 5-10).
+**Where to look next.** `provider_versions` names the recogniser `acme-stt`, an adapter this team wrote
+itself. Its `start_stream()` returned before the connection was open, and `send_audio()` quietly dropped
+whatever arrived until then. By the second turn the connection was up.
 
-Rule out the tempting alternative: a lost speech onset (a pre-roll
-bug) makes STT *mishear* the leading sound — chapter 4's "Hello"
-becoming "Elo" — but it still returns words. An empty final with
-zero frames sent points at the routing between VAD and STT, for
-example frames forwarded before the stream was open and silently
-dropped by a `stt is not None` guard like the one in chapter 4's
-`parrot`.
+**Fix.** Open the connection before returning from `start_stream()`, or keep the early audio and send it
+once the connection is ready. Also make it loud: an adapter that drops audio should raise an error. Not
+every provider can count its bytes. `pending_commit_bytes` is then `None`, which means unknown and not
+zero.
 
-### Fix
+## 2. "I thought the line had dropped"
 
-Restore chapter 4's order: at VAD-on, open the STT stream, flush
-all cached pre-roll frames in order, then forward live frames until
-VAD-off. Then make the failure loud: count the frames and bytes sent
-to STT per turn, and treat zero at commit as a pipeline bug rather
-than "the user said nothing".
+**Cause.** The connection to the voice service broke after the first sentence. Getting it back took
+three attempts.
 
-## Bug 2 — TTS stutter
+**Evidence.** The last piece of "Good question." arrives at 4,260 ms and the next piece at 7,800 ms, a
+wait of 3,540 ms. The turn's own records show nothing in there except the agent finishing its text at
+4,335 ms, so the text was ready and the voice was not. With `--include-session-context` you also get
 
-### Evidence in the journal
+```text
+ # 26    4310 ms  -                  ws_reconnect_attempt           {'provider': 'cartesia_tts', 'attempt': 1}
+ # 31    5420 ms  -                  ws_reconnect_attempt           {'provider': 'cartesia_tts', 'attempt': 2}
+ # 32    7480 ms  -                  ws_reconnect_attempt           {'provider': 'cartesia_tts', 'attempt': 3}
+ # 33    7640 ms  -                  ws_reconnect_success           {'provider': 'cartesia_tts'}
+```
 
-- Three `stage.tts.execute` records.
-- Sentence 1: `elapsed_ms = 420`.
-- Sentence 2: `elapsed_ms = 2100` — **5× sentence 1**.
-- Sentence 3: `elapsed_ms = 390`.
-- Between sentences 1 and 2: `ws.reconnect.attempt` ×2,
-  `ws.reconnect.failure` ×1, `ws.reconnect.success` ×1.
-- The reconnect's own `elapsed_ms = 1400` accounts for most of
-  the extra ~1.7 s on sentence 2; the remainder is the stream
-  restarting on the new socket.
+The waits between attempts grow, from 1.1 to 2.1 seconds. Retrying at once would put more load on a
+service that is already struggling, so each wait is about twice as long as the one before.
 
-### Root cause
+**What the caller heard.** The first sentence is five pieces of 200 ms, one second of sound. It started
+playing at 4,100 ms and ran out at 5,100 ms. The silence lasted from 5,100 to 7,800 ms, which is 2.7
+seconds. The other 840 ms of the stall were covered by sound that was already waiting.
 
-The TTS provider's WebSocket (`provider: "cartesia_tts"`) dropped
-mid-session. The reconnect logic recovered silently — correct
-behaviour — but the synth for the second sentence paused until the
-socket was back up. The first attempt failed; the second succeeded.
+**Fix.** The code did what it should. What is left are choices: fewer attempts or shorter waits before
+giving up, a second voice provider to fall back on, or a longer first sentence, which leaves more sound
+in reserve. The journal also gives you something to count. One reconnect a day is the internet. Fifty an
+hour is a message to your provider.
 
-### Fix
+`easycat inspect --issues` reports nothing. Its `dead_air` rule warns about a silence inside a reply
+when it is longer than three seconds, and this one lasted 2.7. `easycat latency` looks healthy because
+all of its columns end at the first sound.
 
-This is not really a bug in *our* code; it's an upstream
-network hiccup. Options:
+## 3. "It keeps interrupting itself"
 
-- Pre-warm a second TTS connection and hot-swap on drop.
-- Cache the first few sentences of common replies locally.
-- Surface reconnect events in the UI so the user sees "still
-  thinking…" instead of dead air.
+**Cause.** The microphone picks up the loudspeaker. EasyCat hears a voice while the bot is speaking and
+does what it should do when a user interrupts.
 
-The *teaching lesson* is that a flaky-feeling voice bot doesn't
-always have a code bug. Sometimes it has a network-weather bug,
-and the journal distinguishes them cleanly.
+**Evidence.**
 
-## Bug 3 — ghost interruption
+- `vad_start_speaking` at 4,310 ms, about half a second after the first sound of the reply. It is
+  followed by `turn_state_changed` from `bot_speaking` to `user_speaking` with the reason `barge_in`,
+  and by `interruption`.
+- The next transcript is `it is ten`. The bot had just said "It is ten past three in the afternoon." In
+  the turn after that it is `yes ten past`, again the bot's own words.
+- `provider_versions`, the first record, says `echo_canceller: passthrough`. That is the stand-in which
+  returns the audio unchanged. The transport is `local`, so the sound came from a loudspeaker near the
+  microphone.
 
-### Evidence in the journal
+**Why it is worse than being cut off.** The echo becomes the user's next message. The bot answers its
+own words, and that answer is cut off as well.
 
-- First turn:
-  - `audio.config: {nr: "rnnoise", aec: "off"}`
-  - `turn.started`
-  - `stt.final: "What time is it?"` — real user speech.
-  - `agent.first_token`
-  - `stage.tts.execute: "It's about three in the afternoon."`
-    — bot begins speaking.
-  - `interruption.start` — bot cancels itself.
-  - `turn.state_changed: BOT_SPEAKING → IDLE`
-- **No STT partial or final** near the `interruption.start` event.
-  The barge-in fired, but no user speech was transcribed.
-- Second turn: identical pattern.
+**Fix.** Install the real echo canceller, or use headphones. When LiveKit's audio module is missing,
+EasyCat uses the passthrough by default. With
+`EasyConfig(echo_cancellation=EchoCancellationConfig(enabled=True, fallback_policy="error"))` it refuses
+to start instead. [Chapter 10](../10-cleaning-signal/) builds the fix.
 
-### Root cause
-
-Acoustic self-trigger. The bot's own TTS output leaks back
-through the mic on a speakerphone configuration. VAD fires
-`VADStartSpeaking` on the bot's voice. The coordinator treats
-any `speech_started` during bot speech as a barge-in and
-cancels.
-
-The smoking gun is the `audio.config` record at sequence 1:
-**`aec: "off"`**. AEC would subtract the bot's voice from the mic
-and prevent VAD from firing on it. Without AEC, on a speakerphone,
-the bot cuts itself off every time.
-
-### Fix
-
-Enable AEC. If the LiveKit APM extra isn't installed, the factory
-silently falls back to passthrough — which is this exact bug. Chapter 10 walks through the fix end to end.
+`easycat inspect --issues` finds nothing here. Each reply was stopped quickly after speech began, which
+is the right behaviour for a real interruption. Only the words show that nobody was there.

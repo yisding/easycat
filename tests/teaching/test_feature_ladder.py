@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from easycat import EasyConfig
+from easycat import EasyConfig, RunBundle
 from easycat.cli.docs import _docs_entries
 from easycat.stt import OpenAIRealtimeSTTConfig
 from tests.teaching import _script_runner as script_runner
@@ -37,6 +37,23 @@ def _chapter_dirs() -> list[Path]:
 
 def _prerequisites(readme: str) -> str:
     return readme.split("## Prerequisites", 1)[1].split("\n## ", 1)[0]
+
+
+def _prose(readme: str) -> str:
+    """Join wrapped lines, so a phrase is found wherever the paragraph breaks."""
+    return " ".join(readme.split())
+
+
+def _run_offline(script: Path, *args: str) -> str:
+    completed = script_runner.run(
+        [sys.executable, str(script), *args],
+        cwd=REPO_ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+        env={key: value for key, value in os.environ.items() if not key.endswith("_API_KEY")},
+    )
+    return completed.stdout
 
 
 def _required_env_vars(tree: ast.AST) -> set[str]:
@@ -167,7 +184,22 @@ def test_runtime_modes_chapter_covers_every_voice_app_mode_and_boundary() -> Non
         "`run()` versus `serve()`",
         "non-loopback browser or WebSocket bind without authentication",
     ):
-        assert concept in readme
+        assert concept in _prose(readme)
+
+
+def test_runtime_modes_inspect_shows_what_each_mode_changes_without_credentials() -> None:
+    pytest.importorskip("agents")
+    chapter = FEATURE_LADDER / "01-runtime-modes"
+    printed = _run_offline(chapter / "main.py", "inspect")
+
+    rows = {line.split()[0]: line.split()[1:] for line in printed.splitlines()[1:]}
+    # speech rate, unit, EasyCat echo cancellation, smart turn
+    assert rows["local"] == ["24", "kHz", "on", "on"]
+    assert rows["browser"] == ["16", "kHz", "on", "off"]
+    assert rows["websocket"] == ["16", "kHz", "off", "off"]
+    assert rows["twilio"] == ["8", "kHz", "off", "off"]
+    assert rows["telnyx"] == ["16", "kHz", "off", "off"]
+    assert printed.strip() in (chapter / "README.md").read_text(encoding="utf-8")
 
 
 def test_provider_chapter_teaches_shortcuts_typed_voices_and_discovery() -> None:
@@ -195,7 +227,22 @@ def test_provider_chapter_teaches_shortcuts_typed_voices_and_discovery() -> None
         "Specs are reusable; live providers are not",
         "Audio alignment stays automatic",
     ):
-        assert concept in readme
+        assert concept in _prose(readme)
+
+
+@pytest.mark.parametrize(
+    "stt",
+    ["openai-realtime", "openai", "deepgram/nova-2", "deepgram/flux", "elevenlabs", "cartesia"],
+)
+def test_provider_chapter_says_who_ends_the_turn(stt: str, monkeypatch) -> None:
+    for name in ("OPENAI", "DEEPGRAM", "ELEVENLABS", "CARTESIA"):
+        monkeypatch.setenv(f"{name}_API_KEY", "test-key")
+    readme = (FEATURE_LADDER / "02-providers-and-voices" / "README.md").read_text(encoding="utf-8")
+    row = next(line for line in readme.splitlines() if line.startswith(f"| `{stt}`"))
+
+    # The local preset turns smart turn off exactly when the STT ends turns itself.
+    provider_ends_turns = not EasyConfig.mic(agent=None, stt=stt).smart_turn.enabled
+    assert ("**the provider**" in row) is provider_ends_turns
 
 
 def test_provider_chapter_lists_builtin_providers_without_credentials() -> None:
@@ -271,12 +318,37 @@ def test_conversation_controls_teaches_barge_in_and_push_to_talk_boundaries() ->
         assert surface in ptt_script
     for concept in (
         "VAD answers",
-        "Interruption is a state transition",
+        "Interruption cancels work",
         "application calls `session.start_turn()` and `session.end_turn()`",
         "Echo cancellation (AEC)",
         "Noise reduction (NR)",
     ):
-        assert concept in readme
+        assert concept in _prose(readme)
+
+
+def test_conversation_controls_timeline_compares_the_waits_without_credentials() -> None:
+    chapter = FEATURE_LADDER / "03-conversation-controls"
+    printed = _run_offline(chapter / "main.py", "timeline")
+    waits: dict[str, list[int]] = {}
+    for line in printed.splitlines():
+        name, *cells = line.split()[:5] or [""]
+        if len(cells) == 4 and all(cell.isdigit() for cell in cells):
+            waits[name] = [int(cell) for cell in cells]
+    assert list(waits) == ["balanced", "vad-only", "fast", "clean", "raw"]
+
+    # Columns: finished, unsure, unfinished, unfinished with a full stop. Only lower
+    # bounds and orderings, because a busy machine can make any of these waits longer.
+    finished, unsure, unfinished, punctuated = zip(
+        *(waits[name] for name in ("balanced", "fast")), strict=True
+    )
+    assert max(finished) < 400, "a confident smart turn should not wait for the clock"
+    assert unsure[0] >= 500, "balanced should wait when the model is unsure"
+    assert unsure[1] < 400, "fast should accept the same unsure score"
+    assert unfinished[0] >= 500
+    assert unfinished[1] >= 400
+    assert punctuated[0] >= 500, "punctuation should not shorten the wait after smart turn"
+    assert waits["vad-only"][0] >= 700
+    assert 250 <= waits["vad-only"][3] < waits["vad-only"][2]
 
 
 def test_tools_actions_chapter_keeps_tools_effects_events_and_speech_separate() -> None:
@@ -289,7 +361,7 @@ def test_tools_actions_chapter_keeps_tools_effects_events_and_speech_separate() 
         "SessionActions",
         "context=actions",
         "session_actions=actions",
-        "PhoneticReplacementProcessor",
+        "default_pronunciation_processors",
         "PauseProcessor",
         'style="ellipsis"',
         "session.on(",
@@ -303,23 +375,21 @@ def test_tools_actions_chapter_keeps_tools_effects_events_and_speech_separate() 
         "Output processors change speech, not meaning",
         "does not synthesize filler speech automatically",
     ):
-        assert concept in readme
+        assert concept in _prose(readme)
 
 
 def test_tools_actions_pronunciation_preview_runs_without_credentials() -> None:
-    script = FEATURE_LADDER / "04-tools-actions" / "main.py"
-    completed = script_runner.run(
-        [sys.executable, str(script), "preview"],
-        cwd=REPO_ROOT,
-        check=True,
-        capture_output=True,
-        text=True,
-        env={key: value for key, value in os.environ.items() if not key.endswith("_API_KEY")},
-    )
+    chapter = FEATURE_LADDER / "04-tools-actions"
+    printed = _run_offline(chapter / "main.py", "preview")
+    agent_text, spoken_text, careless = printed.splitlines()
 
-    assert "Agent text: Siobhan Nguyen's phone number" in completed.stdout
-    assert "Spoken text: shi-vawn win's phone number" in completed.stdout
-    assert "1 ... 5 ... 5 ... 5" in completed.stdout
+    assert agent_text.startswith("Agent text: Siobhan Nguyen's phone number")
+    assert spoken_text.startswith("Spoken text: shi-vawn win's phone number")
+    assert "1 ... 5 ... 5 ... 5" in spoken_text
+    # The built-in rules leave a date alone; the home-made one does not.
+    assert spoken_text.endswith("Updated 2026-12-24.")
+    assert careless == "Careless rule: Updated 2 ... 0 ... 2 ... 6 ... 1 ... 2 ... 2 ... 4."
+    assert printed.strip() in (chapter / "README.md").read_text(encoding="utf-8")
 
 
 def test_agent_bridges_chapter_maps_supported_frameworks_and_custom_boundaries() -> None:
@@ -348,7 +418,7 @@ def test_agent_bridges_chapter_maps_supported_frameworks_and_custom_boundaries()
         "fresh one inside `config_factory` for each connection",
         "subclass public `BridgeTemplate`",
     ):
-        assert concept in readme
+        assert concept in _prose(readme)
 
 
 def test_agent_bridges_matrix_runs_without_framework_sdks_or_credentials() -> None:
@@ -366,6 +436,21 @@ def test_agent_bridges_matrix_runs_without_framework_sdks_or_credentials() -> No
     assert "compiled LangGraph -> LangGraphBridge" in completed.stdout
     assert "SupportWorkflow -> GenericWorkflowBridge (deep_mode=False)" in completed.stdout
     assert "PlainAgent -> unchanged; Session adds AgentRunner" in completed.stdout
+
+
+def test_agent_bridges_latency_shows_streaming_speaks_first_without_credentials() -> None:
+    printed = _run_offline(FEATURE_LADDER / "05-agent-bridges" / "main.py", "latency")
+    waits = {
+        line.rsplit(maxsplit=2)[0].strip(): tuple(int(cell) for cell in line.split()[-2:])
+        for line in printed.splitlines()
+        if line.startswith(("returns", "yields"))
+    }
+
+    whole_first_audio, whole_complete = waits["returns a string"]
+    streamed_first_audio, streamed_complete = waits["yields words"]
+    assert whole_first_audio >= whole_complete - 50, "a whole answer cannot be spoken early"
+    assert streamed_first_audio < streamed_complete - 500
+    assert streamed_first_audio < whole_first_audio - 500
 
 
 def test_session_control_chapter_uses_public_lifecycle_and_event_surfaces() -> None:
@@ -393,7 +478,7 @@ def test_session_control_chapter_uses_public_lifecycle_and_event_surfaces() -> N
         "Stopped does not mean uninspectable",
         "`stop(force=True)`",
     ):
-        assert concept in readme
+        assert concept in _prose(readme)
 
 
 def test_session_control_text_lifecycle_runs_without_credentials() -> None:
@@ -411,6 +496,27 @@ def test_session_control_text_lifecycle_runs_without_credentials() -> None:
     assert "Reply 2: Workflow turn 2: second message" in completed.stdout
     assert "Reply after reset: Workflow turn 1: after reset" in completed.stdout
     assert "Post-stop guard: Session has been stopped" in completed.stdout
+
+
+def test_session_control_shows_that_only_a_forced_stop_cuts_a_reply() -> None:
+    printed = _run_offline(FEATURE_LADDER / "06-session-control" / "main.py", "turn")
+    played = {
+        match["way"]: (int(match["played"]), int(match["total"]))
+        for match in re.finditer(
+            r"^(?P<way>\S+)\s+played\s+(?P<played>\d+) of (?P<total>\d+) frames",
+            printed,
+            flags=re.MULTILINE,
+        )
+    }
+
+    assert played["stop()"] == (50, 50)
+    assert played["stop(force=True)"][0] < 40
+    assert played["end_call()"] == (50, 50)
+    order = ["TurnStarted", "TurnEnded", "STTFinal", "AgentRequestStarted", "AudioOut"]
+    assert sorted(order, key=printed.index) == order
+    # The text is complete long before the caller has heard the last frame.
+    end = [printed.index(name) for name in ("AgentFinal", "frame 50 of 50", "BotStoppedSpeaking")]
+    assert sorted(end) == end
 
 
 def test_observability_chapter_records_and_explains_postmortem_surfaces() -> None:
@@ -443,7 +549,7 @@ def test_observability_chapter_records_and_explains_postmortem_surfaces() -> Non
         '`debug="full"` does not open a browser',
         "Tool policy selects `deny`, `stub`, or `allow`",
     ):
-        assert concept in readme
+        assert concept in _prose(readme)
 
 
 def test_observability_pair_supports_show_replay_and_diff_without_credentials(
@@ -510,6 +616,29 @@ def test_observability_pair_supports_show_replay_and_diff_without_credentials(
     assert all(turn["transcript"]["changed"] for turn in diff_payload["turns"])
 
 
+def test_observability_incidents_record_what_each_caller_met_without_credentials(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # The scripted calls run with debug="full", which writes journals to disk.
+    monkeypatch.setenv("EASYCAT_DATA_DIR", str(tmp_path / "data"))
+    script = FEATURE_LADDER / "07-observability" / "main.py"
+    _run_offline(script, "incidents", str(tmp_path))
+
+    first_token_ms = {}
+    for name in ("good", "slow"):
+        at_ns: dict[str, int] = {}
+        for record in RunBundle.load(tmp_path / f"{name}.bundle").records():
+            at_ns.setdefault(record["name"], record["timing"]["mono_ns"])
+        waited_ns = at_ns["agent_delta"] - at_ns["agent_request_started"]
+        first_token_ms[name] = waited_ns / 1_000_000
+    assert first_token_ms["slow"] - first_token_ms["good"] > 1_500
+
+    # The caller heard nothing in one call, and was misheard in the other.
+    assert "bot " not in _run_offline(script, "read", str(tmp_path / "silent.bundle"))
+    misheard = _run_offline(script, "read", str(tmp_path / "wrong.bundle"))
+    assert "caller  what are your opening offers" in misheard
+
+
 def test_testing_evals_chapter_uses_real_offline_turn_and_assertion_surfaces() -> None:
     chapter = FEATURE_LADDER / "08-testing-evals"
     script = (chapter / "main.py").read_text(encoding="utf-8")
@@ -537,7 +666,7 @@ def test_testing_evals_chapter_uses_real_offline_turn_and_assertion_surfaces() -
         "smoke --json` is a low-sample live integration",
         "sweep --require-samples --json` collects",
     ):
-        assert concept in readme
+        assert concept in _prose(readme)
 
 
 def test_testing_evals_suite_passes_and_latency_budget_can_fail_without_credentials() -> None:
@@ -562,7 +691,9 @@ def test_testing_evals_suite_passes_and_latency_budget_can_fail_without_credenti
 
     assert "PASS hours:" in passing.stdout
     assert "PASS refund:" in passing.stdout
-    assert "PASS latency: p95 <= 5000.0 ms across 2 turns" in passing.stdout
+    assert "PASS misheard:" in passing.stdout
+    assert "PASS voice turn: first sound" in passing.stdout
+    assert "PASS latency: p95 <= 5000.0 ms across 3 turns" in passing.stdout
     assert failing.returncode != 0
     assert "exceeds budget 0.0 ms" in failing.stderr
 
@@ -592,7 +723,7 @@ def test_multi_caller_chapter_uses_public_server_auth_capacity_and_lifecycle_sur
         "Use `VoiceServer` for one production process policy",
         "Graceful shutdown is admission control plus a deadline",
     ):
-        assert concept in readme
+        assert concept in _prose(readme)
 
 
 def test_multi_caller_checkpoint_proves_isolation_and_bounded_rejection() -> None:
@@ -613,6 +744,24 @@ def test_multi_caller_checkpoint_proves_isolation_and_bounded_rejection() -> Non
     assert "PASS isolation: released slot created fresh session 2" in result.stdout
     assert "PASS shutdown: draining rejected new work and stopped session 2" in result.stdout
     assert "PASS bind guard: public unauthenticated endpoint failed closed" in result.stdout
+
+
+@pytest.mark.integration_socket
+def test_multi_caller_server_isolates_callers_but_shares_one_event_loop() -> None:
+    chapter = FEATURE_LADDER / "09-multi-caller"
+    printed = _run_offline(chapter / "three_callers.py")
+    slots, silences = printed.split("Longest silence inside caller B's reply\n")
+
+    # No timing in the first half, so the chapter must show exactly this.
+    shown = (chapter / "README.md").read_text(encoding="utf-8")
+    assert "\n".join(line.rstrip() for line in slots.strip().splitlines()) in shown
+    assert "no token  refused: HTTP 401" in slots
+    assert "caller C  refused: 1013" in slots
+    assert "later     This is conversation 3." in slots
+
+    _, awaiting, blocking = (int(line.split()[-2]) for line in silences.splitlines())
+    assert blocking >= 900, "a blocking lookup should stop the other caller's audio"
+    assert awaiting < blocking - 400
 
 
 @pytest.mark.parametrize("failure_type", [RuntimeError, asyncio.CancelledError])
@@ -708,7 +857,7 @@ def test_telephony_chapter_uses_public_twilio_trust_callback_and_action_surfaces
         "Outbound calling is a policy boundary",
         "Interruptions must clear provider playback",
     ):
-        assert concept in readme
+        assert concept in _prose(readme)
 
 
 def test_telephony_checkpoint_runs_without_credentials_or_twilio_sdk() -> None:
@@ -727,6 +876,33 @@ def test_telephony_checkpoint_runs_without_credentials_or_twilio_sdk() -> None:
     assert "PASS handoff: signed webhook minted one-use media authorization" in result.stdout
     assert "PASS callbacks: DTMF, status, screening, and IVR inputs classified" in result.stdout
     assert "PASS actions: DTMF, transfer, and hangup mapped to Twilio updates" in result.stdout
+
+
+@pytest.mark.integration_socket
+def test_telephony_call_shows_what_is_left_in_the_carrier_buffer() -> None:
+    printed = _run_offline(FEATURE_LADDER / "10-telephony" / "one_call.py")
+    frame, interrupted, goodbye = printed.strip().split("\n\n")
+    assert "160 bytes" in frame and "640 bytes" in frame
+
+    def seconds(block: str) -> list[list[float]]:
+        return [
+            [float(value) for value in re.findall(r"(\d+\.\d) s\b", line)]
+            for line in block.splitlines()[1:]
+        ]
+
+    # Speech over audio that only the carrier still holds is an interruption too.
+    assert interrupted.count("clear threw away") == 3
+    (_, thrown_in_step), (_, thrown_faster), (sent_at_once, thrown_at_once) = seconds(interrupted)
+    assert thrown_in_step <= 0.3 and thrown_faster > 0.7
+    assert sent_at_once == 5.0 and thrown_at_once > 2.0
+
+    # However quickly the goodbye was sent, the hang-up waits until it was played.
+    assert goodbye.count("hung up after") == 3
+    in_step, faster, at_once = seconds(goodbye)
+    assert at_once[0] < faster[0] < in_step[0]
+    for _, hung_up_after, cut_off in (in_step, faster, at_once):
+        assert hung_up_after >= 2.9
+        assert cut_off <= 0.1
 
 
 def test_production_ops_chapter_uses_public_health_metrics_and_durability_surfaces() -> None:
@@ -758,7 +934,18 @@ def test_production_ops_chapter_uses_public_health_metrics_and_durability_surfac
         "Practice failure before production does it for you",
         "Ladder complete",
     ):
-        assert concept in readme
+        assert concept in _prose(readme)
+
+
+def test_production_ops_crash_keeps_all_but_the_last_batch_of_records() -> None:
+    printed = _run_offline(FEATURE_LADDER / "11-production-ops" / "crash.py")
+    values = [line.split("  ")[-1].strip() for line in printed.splitlines()]
+    written, kept = int(values[0]), int(values[1])
+
+    # A batch is at most 100 records, however slow the machine is.
+    assert written - 100 <= kept <= written + 1
+    assert kept > 0
+    assert values[3].startswith("1, in crash-dumps")
 
 
 def test_production_ops_checkpoint_runs_and_can_persist_a_clean_journal(tmp_path: Path) -> None:

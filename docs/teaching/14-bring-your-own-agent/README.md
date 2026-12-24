@@ -4,145 +4,446 @@
 **Progress: 15 of 16** · [← Chapter 13 — Swap Providers AND Transports](../13-swap-providers-and-transports/) · [Ladder index](../) · [Progress worksheet](../PROGRESS.md) · [Exercises](./EXERCISES.md) · [Chapter 15 — Operate in production →](../15-operate-in-production/)
 <!-- END auto:navigation -->
 
-> Chapter 13's `build_agent()` returned an `agents.Agent(...)` from
-> the OpenAI Agents SDK. `create_session` silently wrapped it in an
-> `OpenAIAgentsBridge`. In this chapter we drop the framework
-> entirely and plug in a plain async class — same Session code,
-> different brain.
+> Replace the agent framework with a plain Python class, and learn the three things a voice runtime
+> asks of any agent: hand over words early, stop when told, and remember what the caller heard.
 
 <!-- BEGIN auto:spaced-retrieval -->
-## Recall before reading
+<details markdown="1">
+<summary>Warm-up from Chapter 12 — Evals + the Latency Budget (optional, one minute)</summary>
 
-> **Following the ladder? Spaced retrieval — Chapter 12 — Evals + the Latency Budget**
->
-> Close earlier chapters and answer from memory before reading further. If this
-> chapter is your starting point, skip this block.
->
-> **Answer from memory:**
->
-> Which bundle controls P95, and how far should P95 move when that bundle is removed?
->
-> After recording your answer, explain one way `small-sample P95 sensitivity` changes how you
-> reason about `plain workflow bridge contract`. Keep the first answer visible.
->
-> **Check only after answering:**
->
-> ```bash
-> uv run python docs/teaching/12-evals-and-latency/p95_sensitivity_probe.py
-> ```
->
-> Cite one observed field, measurement, or behavior; repair only the part your
-> evidence disproved.
+Answer from memory, then run the check:
+
+You can take 200 ms off the agent, or 200 ms off the wait at the end of the turn. What does
+each do to the dashboard's number, and what does it do for the caller?
+
+```bash
+uv run python docs/teaching/12-evals-and-latency/where_is_the_wait.py
+```
+
+</details>
 <!-- END auto:spaced-retrieval -->
 
-<!-- BEGIN auto:offline-checkpoint -->
-> **Hardware-free checkpoint:** prove `plain workflow bridge contract` without a microphone,
-> speakers, or provider credentials:
->
-> **Predict first:** Can a plain workflow yield both reply text and a session action, and which
-> bridge mode should it report?
->
-> ```bash
-> uv run python docs/teaching/14-bring-your-own-agent/workflow_state_probe.py
-> ```
->
-> **Evidence to find:** `MyWorkflow` yields a reply plus `EndCallAction`; the bridge reports deep
-> mode.
->
-> **Explain the result:** Trace the workflow yield into both reply and action without
-> framework-specific state.
->
-> [See all 16 checkpoints](../#hardware-free-checkpoint-spine).
-<!-- END auto:offline-checkpoint -->
+## The bot that thinks it said more than it did
+
+A caller asks for the week's weather. The agent writes seven sentences, one for each day. The voice
+gets as far as "Monday is", and the caller says: "Wait, start with the weekend."
+
+In a chat window this cannot happen. The reply appears, the user reads it, and both have the same
+text in front of them. On a call there are now two versions. The agent has a complete forecast in
+its history. The caller has heard two words. If the next question is "and Tuesday?", the agent
+answers "Rain, as I said", and the caller wonders when it said so.
+
+So an agent that works well in a chat needs three more things before it can talk:
+
+1. **Hand over the words as you write them.** The first sentence can be spoken while the fifth is
+   being written.
+2. **Stop when you are told.** The rest of the reply is no longer wanted.
+3. **Remember what was heard.** The history has to say what reached the caller, which is less than
+   what was written.
+
+Agent frameworks each have their own way to do this. EasyCat hides the differences behind a small
+adapter called a **bridge**. In this chapter you write the agent yourself, so you see what the
+bridge needs.
 
 ## Prerequisites
 
-- [Chapter 13.](../13-swap-providers-and-transports/)
-- `uv sync --extra quickstart --group dev`.
-- `OPENAI_API_KEY`.
-- Running this chapter makes live provider calls that may incur charges.
-  Review your provider billing and usage limits first.
-- Provider-backed scripts may send audio, transcripts, or prompts to configured
-  services. Use non-sensitive test content and review provider data-handling
-  policies first.
-- After setting provider keys, run `uv run easycat doctor` from the repo root; if keys live in `.env`, run `uv run easycat doctor --env-file .env`. Use `uv run easycat doctor --env-file .env --json` for parseable checks.
-- If keys live in `.env`, also add `--env-file .env` after `uv run`
-  in the chapter command you run.
+- [Chapter 6](../06-streaming-agent/) for streaming and [chapter 9](../09-interruption/) for
+  interruption.
+- `uv sync --extra quickstart --group dev`
+- `OPENAI_API_KEY`. Check it with `uv run easycat doctor`, or
+  `uv run easycat doctor --env-file .env` if it lives in `.env`; in that case also
+  add `--env-file .env` after `uv run` in the commands below.
+- Live runs may incur charges and send your audio and transcripts to OpenAI: review your billing and
+  usage limits and the provider data-handling policies, and use non-sensitive test content.
 
-> **Minimum to skip the ladder:** chapter 6 (the streaming-agent
-> surface — that's the concept the bridge layer abstracts).
-> Chapter 13 is the natural lead-in but not strictly required;
-> read its "one code change per axis" section first if you skip
-> the rest.
+The three probes in this chapter need no key and no microphone.
 
-## Diff from chapter 13
+## Run it
 
-- **Added:** a hand-rolled `MyWorkflow` class with
-  `on_user_turn(text, *, recorder, cancel_token)` (deep mode);
-  the `auto_adapt_agent()` → bridge flow; session-action wiring with
-  `SessionActions`, `EndCallAction`, and `CoreSessionActionExecutor`; the
-  three-item pronunciation chain (`MarkdownStripProcessor`,
-  `PhoneticReplacementProcessor`, and `PauseProcessor`).
-- **Also covered:** related configuration guidance for
-  `mcp_servers=[...]`, even though this checkpoint's script does not use it.
-- **Modified:** `EasyConfig(agent=...)` now points at a
-  hand-rolled workflow, not an `agents.Agent(...)` from a framework.
-- **Removed:** dependence on the OpenAI Agents SDK as an agent
-  surface. (It still works — chapter 13 used it — but this
-  chapter shows you don't need any framework at all.)
+```bash
+uv run python docs/teaching/14-bring-your-own-agent/main.py
+```
+
+Ask for something long, such as "tell me about the history of coffee", and interrupt. Then ask "what
+was the last thing you said?". Finally say "goodbye" and let the bot hang up.
+
+The audio side is the one from chapter 13. The agent is `MyWorkflow`, a class with a list of
+messages and a call to the OpenAI API, and no framework.
+
+## Written and heard are two different texts
+
+A model writes much faster than anyone speaks. Suppose it writes a word every 40 ms, and the voice
+needs 200 ms to say one. Half a second after the voice begins:
+
+```text
+written   Monday is sunny. Tuesday brings rain. Wednesday is windy. Thursday is cold. Friday is warm.
+heard     Monday is
+```
+
+EasyCat knows how much audio it sent and how long it has been playing, and from that it estimates
+the second line ([chapter 9](../09-interruption/)). But the history belongs to your agent, and only
+your agent can change it.
+
+The next script interrupts four versions of the same agent at the same moment. The versions differ
+only in what they offer to EasyCat.
+
+<!-- BEGIN auto:offline-checkpoint -->
+> **Try it now, no microphone or API key needed.**
+>
+> **Predict:** The caller interrupts half a second into a seven-sentence forecast. What does each
+> agent believe it has told the caller?
+>
+> ```bash
+> uv run python docs/teaching/14-bring-your-own-agent/barge_in_probe.py
+> ```
+>
+> **Look for:** all four callers heard `Monday is`, but only the two agents with
+> `apply_interruption` remember exactly that.
+>
+> **Then explain:** Describe what the caller would notice on the next question if the history
+> were left as it is.
+<!-- END auto:offline-checkpoint -->
+
+One run gave this:
+
+| Agent | First sound after | Words written | Caller heard | Agent remembers |
+|---|---:|---:|---|---|
+| `run()` | 893 ms | 21 | Monday is | all seven sentences |
+| `on_user_turn` | 151 ms | 15 | Monday is | five sentences |
+| `on_user_turn` + `apply_interruption` | 151 ms | 15 | Monday is | Monday is |
+| deep mode + `apply_interruption` | 151 ms | 15 | Monday is | Monday is |
+
+The rest of the chapter goes through that table from top to bottom.
+
+## Four steps from a function to a voice agent
+
+### 1. Return a string
+
+The smallest agent EasyCat accepts has one method:
+
+```python
+class Agent:
+    async def run(self, text: str) -> str:
+        return await write_the_whole_reply(text)
+```
+
+It works, and every reply starts late. EasyCat gets nothing until the last word is written, so 21
+words at 40 ms each are over 800 ms of silence, and a longer answer means a longer silence. `run()`
+also gets only the newest sentence. If the agent needs the conversation so far, it has to keep it.
+
+### 2. Hand over pieces
+
+Rename the method to `on_user_turn` and `yield` instead of `return`:
+
+```python
+    async def on_user_turn(self, text: str):
+        async for word in ask_the_model(text):
+            yield word
+```
+
+EasyCat collects the pieces into sentences and sends each one to the TTS as soon as it is complete.
+The first sentence was ready after three words, and the voice began at 151 ms.
+
+This also gives you the second requirement. When the caller interrupts, EasyCat stops asking for
+more and closes the generator. In the probe, the model had written 15 words instead of 21. If your
+code is in the middle of an `await` at that moment, a cancellation is raised there, so clean up in a
+`finally` block. The same goes for a tool that is halfway through a booking:
+[chapter 7](../07-tools/) shows how to protect it.
+
+### 3. Correct the history
+
+Add one more method. EasyCat calls it after an interruption:
+
+```python
+    def apply_interruption(self, delivered_text: str, mode) -> None:
+        self.history[-1]["content"] = delivered_text
+```
+
+`delivered_text` is the estimate of what the caller heard. With this method the last column of the
+table finally agrees with the one before it. `MyWorkflow` in [`main.py`](./main.py) also adds `...`
+at the end, so that the model can see it was cut off, and it checks that it changes the reply of
+*this* turn and not an older one.
+
+Leave the method out and nothing fails. The bot keeps talking to people as though they had heard
+everything. The journal has a record of it, `assistant_interruption_notified`, with
+`notified: false`.
+
+Expect the estimate to be off by a word or so. EasyCat knows how much of a sentence was played, and
+assumes that every letter in it takes equally long to say. If the caller interrupts while the audio
+of the sentence is still being made, even its length is a guess, based on how fast the voice spoke so
+far. Exercise 1 shows both cases.
+
+### 4. Look inside
+
+A method that names a `recorder` parameter gets two more objects:
+
+```python
+    async def on_user_turn(self, text: str, *, recorder, cancel_token):
+```
+
+EasyCat calls this **deep mode**. The `recorder` writes your own steps into the journal, for example
+the start and the result of a tool, so that chapter 11's tools can show them. The `cancel_token`
+lets code that does a lot between two `yield`s ask whether the reply is still wanted. For a simple
+loop like ours it changes nothing, as the last two rows of the table show. Streaming and a correct
+history do not depend on it.
+
+`MyWorkflow` also has a `snapshot_state()` method. It decides what a debug bundle may contain about
+the agent. This one gives the number of messages and the length of the last reply, and no words.
+
+## Say goodbye, then hang up
+
+The caller says "goodbye". Your agent wants to answer and then end the call. If it stopped the
+session right there, the answer would never be heard: at that moment it exists only as text.
+
+So the agent does not hang up. It puts a request into a queue that it shares with the session, and
+yields its reply:
+
+```python
+self._actions.enqueue(EndCallAction(reason="user requested hang-up", no_interrupt=True))
+yield "Sure, ending the call. Goodbye."
+```
+
+EasyCat picks the request up when the reply is complete. This probe runs the class from `main.py` in
+a real session, with a fake voice that makes one second of sound for each of the two sentences:
+
+```bash
+uv run python docs/teaching/14-bring-your-own-agent/goodbye_probe.py
+```
+
+```text
+   0 ms  stt_final: goodbye
+  29 ms  tts_payload_prepared: Sure, ending the call.
+  29 ms  tts_payload_prepared: Goodbye.
+  31 ms  bot_started_speaking
+  31 ms  agent_final: Sure, ending the call. Goodbye.
+2032 ms  session_action_requested
+2032 ms  session_action_started
+2032 ms  session_action_completed
+2032 ms  bot_stopped_speaking
+```
+
+All the sound was made after about 30 ms, and playing it takes two seconds. A hang-up at 31 ms would
+have thrown nearly all of it away, so EasyCat waits until the caller should have heard the last word
+([chapter 9](../09-interruption/) explains how it can tell). Transferring the call and pressing keys
+on the phone line wait in the same way.
+
+An action of your own does not wait. It runs as soon as the speech has been *made*, so if it opens a
+door, the door may open during the sentence that announces it. If that matters, open the door in a
+handler for the `BotStoppedSpeaking` event instead.
+
+`no_interrupt=True` means that the farewell cannot be interrupted. If the caller speaks during it,
+the bot still finishes its sentence and hangs up. On a real phone line, EasyCat can end the call
+through Twilio's API.
+
+## Written for the eye, read to the ear
+
+A model writes for a screen. A TTS may read out the asterisks around a bold word, rush through a
+phone number, and guess at a product name. **Output processors** change each piece of text just
+before the TTS gets it:
+
+```python
+[
+    MarkdownStripProcessor(),
+    *default_pronunciation_processors(  # names, then pauses inside phone numbers
+        name_pronunciations={"easycat": "ee zee cat"},
+        phone_ellipsis_count=1,
+    ),
+]
+```
+
+You can compare the two texts without any sound:
+
+```bash
+uv run python docs/teaching/14-bring-your-own-agent/spoken_text_probe.py
+```
+
+```text
+model   Welcome to **EasyCat**.
+TTS     Welcome to ee zee cat.
+
+model   Call me at 555-867-5309.
+TTS     Call me at 5 ... 5 ... 5 ... 8 ... 6 ... 7 ... 5 ... 3 ... 0 ... 9.
+
+model   See [our site](https://example.com/hours) for `opening_hours`.
+TTS     See our site https://example.com/hours for opening underscore hours.
+
+model   The total is $12.50.
+TTS     The total is $12.50.
+```
+
+The third pair shows the limit. Nobody wants to hear a web address. Some things are better prevented
+than repaired, so the system prompt in `main.py` tells the model that its words are read aloud.
+
+A processor sees one piece at a time, usually a sentence, and cannot fix anything that spans two. If
+one raises an exception, EasyCat logs it and uses the text as it was. The agent's history keeps the
+original.
+
+## When the agent fails
+
+Models time out and APIs return errors. By default the caller then hears **nothing**. The error is
+in the journal, and the caller says "hello?" into a silent line. One setting changes that, and
+`main.py` uses it:
+
+```python
+config = EasyConfig(
+    agent=workflow,
+    on_agent_failure="Sorry, I lost my train of thought. Could you say that again?",
+)
+```
+
+It is spoken only if nothing of the reply has been spoken yet. You can also pass a function that
+gets the exception and returns the sentence.
+
+EasyCat gives up on an agent after 30 seconds, which is far longer than a caller will wait. If yours
+calls something slow, choose a shorter limit:
+
+```python
+from easycat.timeouts import TimeoutConfig
+
+config = EasyConfig(agent=workflow, timeouts=TimeoutConfig(agent_timeout=8))
+```
+
+## How EasyCat does it
+
+`EasyConfig(agent=...)` looks at the object you pass and picks the bridge. `MyWorkflow` has a method
+called `on_user_turn`, so it gets `GenericWorkflowBridge`. Whatever you pass, the session on the
+other side sees the same thing: text that arrives in pieces, and methods to cancel, repair and
+reset.
+
+| You have | Pass as `agent=` | Left for you |
+|---|---|---|
+| An agent built with the OpenAI Agents SDK, PydanticAI, LangChain, LangGraph or LlamaAgents | the framework's object | nothing; its bridge streams and handles the history |
+| A server with a Responses API | its URL | the server keeps the conversation |
+| Your own loop around a model | an object with `on_user_turn` | `apply_interruption` |
+| A function from text to text | an object with `run` | living with the delay, keeping a history |
+| A framework of your own | a subclass of `BridgeTemplate` | translating its events and its state |
+
+Start at the top. If your team already uses one of those frameworks, there is no reason to rewrite
+the agent for voice. The [agent bridges page](../../using-easycat/05-agent-bridges/) compares them,
+and [writing a custom agent bridge](../../extending/agent-bridge.md) covers the last row. If your
+framework has its own agent class, `register_agent_detector(matches, build_bridge)` teaches
+`EasyConfig` to recognise it.
+
+### Tools on an MCP server
+
+Some tools do not live in your program but on a server that speaks MCP, the Model Context Protocol. An
+agent built with the OpenAI Agents SDK gets them from one more setting:
+
+```python
+config = EasyConfig(
+    agent=agent,
+    mcp_servers=["stdio:///path/to/mcp-server", "sse://localhost:4000/sse"],
+)
+```
+
+The first address is a program that EasyCat starts, the second a server that is already running.
+EasyCat opens both when the session starts, adds their tools to the agent's own, and closes them when
+the session stops. PydanticAI agents take the same setting, with `http://` instead of `sse://`. A
+class like `MyWorkflow` only receives the addresses, in `recorder.context.mcp_servers`, and has to
+connect by itself. The other frameworks ignore the setting and want their MCP tools configured in the
+framework. The [reference](../../reference/easyconfig.md#mcp-servers) has the details.
+
+### The configure_runtime contract
+
+You can skip this unless you write a full bridge. `EasyConfig` has settings that belong to the
+agent: `mcp_servers`, a model name, an API key. A bridge that wants them offers this method:
+
+```python
+def configure_runtime(
+    self,
+    *,
+    mcp_servers: list[str] | None = None,
+    model: str | None = None,
+    api_key: str | None = None,
+) -> None: ...
+```
+
+`None` means "leave it as it is". The `mcp_servers` list holds the servers of this session and
+nothing else. Let it replace the servers that an earlier session set, so that an empty list clears
+them. Never remove the ones that the bridge or its agent was built with.
+
+The method is optional, and for that reason it is not in the `ExternalAgentBridge` protocol: EasyCat
+checks bridges with `isinstance`, which would reject every bridge without it.
+
+## Try breaking it
+
+1. In `barge_in_probe.py`, let the model write faster: set `SECONDS_PER_WORD` to `0.01`. Predict all
+   four columns for `run()` and for `on_user_turn`, then run it.
+2. In `main.py`, rename `apply_interruption` to something else. Interrupt a long answer and ask
+   "what was the last thing you told me?".
+3. Make `on_user_turn` raise an exception for the word "potato". Say it once with `on_agent_failure`
+   and once without.
+
+<!-- BEGIN auto:practice-handoff -->
+## Practice
+
+Work through [the exercises](./EXERCISES.md), then answer the self-check at the end
+of that page without looking back here.
+<!-- END auto:practice-handoff -->
+
+## What's next
+
+You have one good bot, on one computer, for one caller. [Chapter 15](../15-operate-in-production/)
+puts many callers into one process, where a mistake in one call can silence all the others.
+
+## What changed in the code
+
+Compared with chapter 13's `main.py`:
+
+- The provider and transport choices are gone. This script always uses your microphone and OpenAI.
+- `MyWorkflow` replaces the `Agent` from the OpenAI Agents SDK. It keeps the message list, streams
+  from the API and corrects its history.
+- `SessionActions` is a queue shared by the agent and the session. The agent asks for a hang-up
+  there.
+- `output_processors` and `on_agent_failure` are new settings on the same `EasyConfig`.
+- The script creates the OpenAI client itself, so it also closes it, after the session has stopped.
 
 <!-- BEGIN auto:diff prev=13-swap-providers-and-transports src=main.py trim_blank_context=true -->
-<details>
-<summary>Full unified diff vs <code>13-swap-providers-and-transports/main.py</code> (auto-generated)</summary>
+<details markdown="1">
+<summary>Every line that changed since <code>13-swap-providers-and-transports/main.py</code></summary>
 
 ```diff
 --- docs/teaching/13-swap-providers-and-transports/main.py
 +++ docs/teaching/14-bring-your-own-agent/main.py
-@@ -1,37 +1,26 @@
--"""Chapter 13 — swap providers AND transports.
+@@ -1,38 +1,19 @@
+-"""Chapter 13 — swap providers and transports.
 -
--One driver. Two orthogonal axes. Six combinations:
+-One bot, two choices on the command line:
 -
--                Local     WebRTC     Twilio
--  openai         ✓          ✓         ✓
--  deepgram-eleven ✓         ✓         ✓
+-    --provider-mix openai            OpenAI Realtime STT + OpenAI TTS
+-    --provider-mix deepgram-eleven   Deepgram STT + ElevenLabs TTS
 -
--Only the **two Local cells** run out of the box — WebRTC and
--Twilio need a connected client (browser or phone call) and are
--covered by the respective examples. The *code shape* is the
--same: `EasyConfig(transport=...)` is the only line that
--changes.
+-    --transport local                your microphone and speaker
+-    --transport webrtc               a browser tab
+-    --transport twilio               a phone call
 -
--    # Axis 1 — swap providers (same transport)
+-Start with the local transport and change only the providers:
+-
 -    uv run python docs/teaching/13-swap-providers-and-transports/main.py \\
 -        --provider-mix openai --transport local
 -    uv run python docs/teaching/13-swap-providers-and-transports/main.py \\
 -        --provider-mix deepgram-eleven --transport local
 -
--    # Axis 2 — swap transport (same providers)
+-Then keep the providers and change the transport. Open
+-http://localhost:8080/webrtc_client.html once this is running:
+-
 -    uv run python docs/teaching/13-swap-providers-and-transports/main.py \\
 -        --provider-mix openai --transport webrtc
--    uv run python docs/teaching/13-swap-providers-and-transports/main.py \\
--        --provider-mix openai --transport twilio
-+"""Chapter 14 — bring your own agent via GenericWorkflowBridge.
+-
+-A phone call also needs a public address and a webhook that points Twilio at this
+-process. `examples/twilio_app.py` has both; read it before you try `--transport twilio`.
++"""Chapter 14 — bring your own agent.
 +
-+Chapter 13 handed ``agents.Agent(...)`` to ``EasyConfig(agent=...)``.
-+Under the hood, ``create_session`` wrapped it in an
-+``OpenAIAgentsBridge`` so the runtime could drive it. This chapter
-+drops the OpenAI Agents SDK and plugs in a plain async class — the
-+same Session code, a different brain.
++Chapter 13 handed EasyCat an agent built with the OpenAI Agents SDK. This script uses
++the same audio pipeline with a plain Python class as the agent. The class:
 +
-+Three things this script demonstrates:
++1. streams its reply, so the first sentence can be spoken while the rest is written;
++2. stops writing when the caller interrupts, and corrects its own history afterwards;
++3. hangs up when the caller says goodbye, after the farewell has been spoken.
 +
-+1. A ``GenericWorkflowBridge`` in *deep mode* — our workflow gets a
-+   ``cancel_token`` alongside the user text, so we can stop the LLM
-+   stream the instant the user barges in.
-+2. Session actions: the workflow enqueues an ``EndCallAction`` when
-+   the user says goodbye. ``CoreSessionActionExecutor`` dispatches
-+   it and the session stops after the current turn.
-+3. Output processors: a three-item pronunciation chain (strip
-+   markdown, fix one name, pause on phone numbers) that runs on
-+   every committed assistant utterance before it reaches TTS.
++Three output processors also adjust each piece of text just before the TTS reads it.
++
++    uv run python docs/teaching/14-bring-your-own-agent/main.py
 
  Dependencies:
      uv sync --extra quickstart --group dev
@@ -150,13 +451,13 @@
 -    For WebRTC: --extra webrtc
 -    For Twilio: --extra telephony
 -    OPENAI_API_KEY (always)
--    DEEPGRAM_API_KEY, ELEVENLABS_API_KEY (for deepgram-eleven mix)
--    TWIML/Twilio credentials (for twilio transport)
+-    DEEPGRAM_API_KEY, ELEVENLABS_API_KEY (for the deepgram-eleven mix)
+-    TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN (for the twilio transport)
 +    export OPENAI_API_KEY=...
      uv run easycat doctor
      uv run easycat doctor --env-file .env         # if keys live in .env
      uv run easycat doctor --env-file .env --json  # for parseable checks
-@@ -40,22 +29,34 @@
+@@ -41,22 +22,33 @@
 
  from __future__ import annotations
 
@@ -181,10 +482,9 @@
  )
 -
 +from easycat.cancel import CancelToken
-+from easycat.integrations.agents import GenericWorkflowBridge
 +from easycat.integrations.agents.base import AgentRecorder, CancellationMode
 +from easycat.llm_output_processing import LLMOutputProcessor
-+from easycat.session.actions import CoreSessionActionExecutor, EndCallAction, SessionActions
++from easycat.session.actions import EndCallAction, SessionActions
 +
 +if TYPE_CHECKING:
 +    from openai import AsyncOpenAI
@@ -193,20 +493,19 @@
  RUNS_DIR = Path(__file__).parent / "runs"
 
 
-@@ -75,115 +76,195 @@
+@@ -76,108 +68,174 @@
      )
 
 
 -def build_agent() -> object:
--    """Simple OpenAI-Agents-SDK agent. Provider-agnostic — the agent
--    doesn't know or care which STT/TTS/transport is wired."""
+-    """The same agent in every combination. It only ever sees text."""
 -    from agents import Agent  # type: ignore[import-untyped]
 -
 -    return Agent(
 -        name="assistant",
 -        instructions="You are a helpful voice assistant. Keep replies brief.",
 +def pronunciation_command(path: Path) -> str:
-+    """Inspect the scheduler's provider-ready pronunciation payloads."""
++    """List the exact text that was handed to the TTS."""
 +    return shlex.join(
 +        [
 +            "uv",
@@ -226,16 +525,16 @@
 -    if name == "local":
 -        return LocalTransportConfig()
 -    if name == "webrtc":
--        # Requires `uv sync --extra webrtc --group dev`. The browser client connects via
--        # SDP offer/answer; see `examples/webrtc_server.py` for the HTTP
--        # signalling endpoint that pairs with WebRTCTransport.
+-        # Needs `uv sync --extra webrtc --group dev`. The transport starts a small web
+-        # server on 127.0.0.1:8080. It serves the demo page, and the page and this
+-        # process use it to agree on how to exchange audio.
 -        from easycat import WebRTCTransportConfig
 -
 -        return WebRTCTransportConfig()
 -    if name == "twilio":
--        # Requires `uv sync --extra telephony --group dev`. A live phone call connects
--        # via Twilio Media Streams over WebSocket; see
--        # `examples/twilio_app.py` for the FastAPI app that wires this up.
+-        # Needs `uv sync --extra telephony --group dev`. Twilio opens a WebSocket to this
+-        # process for each call. `examples/twilio_app.py` shows the webhook that tells
+-        # Twilio where to connect.
 -        from easycat.transports.twilio_media import TwilioTransportConfig
 -
 -        return TwilioTransportConfig()
@@ -243,7 +542,7 @@
 -
 -
 -def telephony_config(name: str):
--    """Wire Twilio-backed session actions for the phone transport."""
+-    """Let the bot hang up or transfer a real call. Only a phone line needs this."""
 -    if name != "twilio":
 -        return None
 -    account_sid = os.getenv("TWILIO_ACCOUNT_SID", "")
@@ -258,7 +557,7 @@
 -            account_sid=account_sid,
 -            auth_token=auth_token,
 +def build_output_processors() -> list[LLMOutputProcessor]:
-+    """Build the chapter's pronunciation stack from the public factory."""
++    """Turn text written for a screen into text written for a voice."""
 +    return [
 +        MarkdownStripProcessor(),
 +        *default_pronunciation_processors(
@@ -269,15 +568,7 @@
 +
 +
 +class MyWorkflow:
-+    """Our brain. No framework — just async + OpenAI chat completions.
-+
-+    Deep mode is opted into by the signature: as long as
-+    ``on_user_turn`` names a ``recorder`` parameter, the bridge runs
-+    us in deep mode and wires ``cancel_token`` through. We don't
-+    actually need the recorder here (we aren't journalling tool
-+    calls), but naming it is the switch. The history hooks below
-+    keep our private message list aligned with what the caller heard.
-+    """
++    """An agent with no framework: a message list and the OpenAI chat API."""
 +
 +    def __init__(self, client: AsyncOpenAI, actions: SessionActions) -> None:
 +        self._client = client
@@ -286,9 +577,8 @@
 +            {
 +                "role": "system",
 +                "content": (
-+                    "You are a helpful voice assistant. Keep replies under two sentences. "
-+                    "If the user says goodbye or asks to hang up, reply with a brief "
-+                    "farewell — the transport layer will hang up for you."
++                    "You are a helpful voice assistant. Your words are read aloud, so write "
++                    "plain sentences without lists or links. Keep replies under two sentences."
 +                ),
 +            }
 +        ]
@@ -297,15 +587,15 @@
 +        self,
 +        text: str,
 +        *,
-+        recorder: AgentRecorder,  # unused here, but names the deep mode switch
++        recorder: AgentRecorder,  # naming this parameter selects deep mode
 +        cancel_token: CancelToken | None,
 +    ) -> AsyncIterator[str]:
 +        self._history.append({"role": "user", "content": text})
 +
-+        # Toy intent check; a real app would route via tool calls.
++        # A keyword check keeps the example short. A real agent would use a tool call.
 +        if any(w in text.lower() for w in ("bye", "hang up", "goodbye")):
-+            # Ask the session to stop after this turn finishes speaking.
-+            # no_interrupt=True holds barge-in until the hang-up runs.
++            # This only queues the request. EasyCat hangs up after the farewell has been
++            # spoken. no_interrupt=True: talking over the farewell does not cancel it.
 +            self._actions.enqueue(
 +                EndCallAction(reason="user requested hang-up", no_interrupt=True)
 +            )
@@ -324,13 +614,10 @@
 -
 -
 -def provider_mix(name: str) -> dict:
--    """Return the STT/TTS strings for the named mix.
--
--    All values are string shortcuts — ``EasyConfig.__post_init__``
--    parses them into concrete config objects via the factory.
--    """
+-    """Name the STT and TTS. `EasyConfig` turns each string into a provider config."""
 -    if name == "openai":
--        return {"stt": "openai", "tts": "openai"}
+-        # "openai" alone would pick the batch STT, which starts work after you stop talking.
+-        return {"stt": "openai-realtime", "tts": "openai"}
 -    if name == "deepgram-eleven":
 -        if not os.getenv("DEEPGRAM_API_KEY") or not os.getenv("ELEVENLABS_API_KEY"):
 -            raise SystemExit("deepgram-eleven mix needs DEEPGRAM_API_KEY + ELEVENLABS_API_KEY.")
@@ -346,32 +633,30 @@
 +                    if not delta:
 +                        continue
 +                    full += delta
-+                    yield delta  # the bridge wraps each chunk as a text_delta event
++                    yield delta
 +        finally:
-+            # BridgeTemplate closes this generator on barge-in. Commit the
-+            # delivered prefix before apply_interruption rewrites it to what
-+            # the caller actually heard.
++            # This also runs when EasyCat closes the generator after a barge-in. Store what
++            # was written; apply_interruption then cuts it back to what was heard.
 +            if full:
 +                self._history.append({"role": "assistant", "content": full})
 +
 +    def apply_interruption(self, delivered_text: str, mode: CancellationMode) -> None:
-+        """Rewrite private history to the portion the caller actually heard."""
++        """EasyCat calls this after a barge-in with the text the caller heard."""
 +        suffix = "..." if delivered_text and mode is CancellationMode.IMMEDIATE_STOP else ""
 +        self.replace_last_assistant_text(f"{delivered_text}{suffix}")
 +
 +    def replace_last_assistant_text(self, text: str) -> None:
-+        """Let interruption (and EasyConfig strip_markdown cleanup) update private history."""
++        """Change the last reply, unless the caller has spoken since."""
 +        for message in reversed(self._history):
 +            if message["role"] == "assistant":
 +                message["content"] = text
 +                return
 +            if message["role"] == "user":
-+                # No assistant output was generated for this turn. Do not
-+                # rewrite the previous turn's already-committed response.
++                # Nothing was written for this turn. Leave the previous reply alone.
 +                return
 +
 +    def snapshot_state(self) -> dict[str, object]:
-+        """Allowlist privacy-safe workflow metadata for debug artifacts."""
++        """Choose what a debug bundle may contain about this agent: counts, no words."""
 +        last_assistant = next(
 +            (
 +                str(message["content"])
@@ -406,33 +691,25 @@
 -        agent=build_agent(),
 -        transport=transport_config(args.transport),
 -        telephony=telephony_config(args.transport),
--        debug="light",  # journal must be on so export_debug_bundle works
+-        debug="light",  # keep a journal in memory so there is something to export
 -        **mix,
 -    )
 -    session = create_session(config)
 -    attach_runtime_feedback(session)
 -
-+    # The custom workflow owns this client; EasyCat only owns providers and
-+    # transports it creates from EasyConfig. Keep the caller-owned scope outer.
++    # This script created the client, so this script closes it, after the session.
 +    async with AsyncOpenAI() as client:
-+        actions = SessionActions()  # shared: workflow enqueues, session drains
++        actions = SessionActions()  # the workflow adds requests, the session runs them
 +        workflow = MyWorkflow(client, actions)
-+        bridge = GenericWorkflowBridge(workflow)
-+        assert bridge.deep_mode, "deep mode required for mid-turn interruption"
-+
-+        # A tiny pronunciation pipeline. Processors run serially on every
-+        # committed assistant utterance before the text reaches TTS; a
-+        # raise in one is logged and the next runs (fail-open).
-+        processors = build_output_processors()
 +
 +        config = EasyConfig(
-+            agent=bridge,  # ← the whole point of this chapter
++            agent=workflow,  # EasyCat finds on_user_turn and wraps it in a bridge
 +            transport=LocalTransportConfig(),
-+            stt="openai",
++            stt="openai-realtime",
 +            tts="openai",
-+            output_processors=processors,
++            on_agent_failure="Sorry, I lost my train of thought. Could you say that again?",
++            output_processors=build_output_processors(),
 +            session_actions=actions,
-+            action_executors=(CoreSessionActionExecutor(),),
 +            debug="light",
 +        )
 +        session = create_session(config)
@@ -443,19 +720,17 @@
 +                print("Talk to your custom agent. Say 'goodbye' to have it hang up.\n")
 +                await wait_for_shutdown_signal(session)
 +        finally:
-+            # Session exit preserves the read-only journal view. Export while
-+            # the custom workflow's client is still in its separately owned
-+            # scope, including when shutdown arrives through cancellation.
++            # The session has stopped by now, but its journal can still be read.
 +            RUNS_DIR.mkdir(exist_ok=True)
 +            path = RUNS_DIR / f"ch14-bridge-{int(time.time())}.bundle"
 +            try:
 +                export_debug_bundle(session, path, overwrite=True)
 +                print(f"Wrote bundle → {_display_path(path)}")
 +                human_command, json_command = measurement_commands(path)
-+                print("Measure this production-shaped bundle directly:")
++                print("Measure it with:")
 +                print(f"  {human_command}")
 +                print(f"  {json_command}")
-+                print("Inspect its provider-ready pronunciation payloads:")
++                print("See the exact text the TTS was given with:")
 +                print(f"  {pronunciation_command(path)}")
 +            except Exception as exc:  # noqa: BLE001 — teaching script
 +                print(f"(no bundle written: {exc})")
@@ -467,17 +742,14 @@
 -            print("Session started. Talk (or connect a client).  Ctrl-C to stop.\n")
 -            await wait_for_shutdown_signal(session)
 -    finally:
--        # Context exit force-stops cancellation paths. The normal signal helper
--        # already stopped gracefully, so that second stop is an idempotent no-op.
--        # Export from the preserved read-only postmortem view even when shutdown
--        # reached this scope through cancellation.
+-        # The session has stopped by now, but its journal can still be read.
 -        RUNS_DIR.mkdir(exist_ok=True)
 -        path = RUNS_DIR / f"ch13-{tag}-{int(time.time())}.bundle"
 -        try:
 -            export_debug_bundle(session, path, overwrite=True)
 -            print(f"Wrote bundle → {_display_path(path)}")
 -            human_command, json_command = measurement_commands(path)
--            print("Measure this production-shaped bundle directly:")
+-            print("Measure it with:")
 -            print(f"  {human_command}")
 -            print(f"  {json_command}")
 -        except Exception as exc:  # noqa: BLE001 — teaching script
@@ -493,498 +765,3 @@
 
 </details>
 <!-- END auto:diff -->
-
-## Run
-
-```bash
-uv run python docs/teaching/14-bring-your-own-agent/main.py
-```
-
-Talk to it. Say **"goodbye"** to watch the session-action flow fire
-— the workflow enqueues `EndCallAction`, `CoreSessionActionExecutor`
-dispatches it, the session stops after the current turn. On exit the
-script exports its production-shaped bundle and prints both human and
-JSON `easycat latency` commands for that exact path.
-
-## Caller-owned workflow dependencies
-
-`Session` owns the STT, TTS, VAD, transport, and storage it constructs
-from `EasyConfig`. It does not automatically own arbitrary objects
-captured inside your workflow. `GenericWorkflowBridge` does not infer
-that `MyWorkflow._client` should be closed, so the script gives the
-caller-owned `AsyncOpenAI` client a separate outer scope:
-
-```python
-async with AsyncOpenAI() as client:
-    workflow = MyWorkflow(client, actions)
-    session = create_session(config)
-    async with session:
-        await wait_for_shutdown_signal(session)
-
-    export_debug_bundle(session, path, overwrite=True)
-```
-
-The order is intentional: stop the session while its workflow client
-is still available, export through the preserved postmortem journal,
-then close the caller-owned client. A bridge adapts behavior; it does
-not silently transfer ownership of everything reachable from the
-workflow object.
-
-## The bridge layer you didn't know was there
-
-```
-    user code ──▶ EasyConfig(agent=...)
-                         │
-                         ▼
-               auto_adapt_agent()
-                         │
-             ┌───────────┼──────────────────────────┐
-            ▼           ▼                          ▼
-     OpenAIAgentsBridge  PydanticAIBridge   GenericWorkflowBridge
-             │           │                          │
-             └───────────┴──────────┬───────────────┘
-                                    ▼
-                        ExternalAgentBridge
-                                    │
-                                    ▼
-                              Session.run()
-```
-
-Every `agent=` value the config accepts is routed through
-`auto_adapt_agent()`, which picks the right concrete bridge. EasyCat then wraps
-the result in `AgentRunner` unless wrapping is disabled, so Session can drive it
-through one bridge surface. So the Session orchestration you adopted in chapter 13
-is framework-agnostic; bridges are the seam.
-
-## The three things ch 14's script shows
-
-### 1. `GenericWorkflowBridge` in deep mode
-
-Deep mode is opt-in via signature: name `recorder` as a parameter
-on `on_user_turn` and the bridge runs you in deep mode.
-
-```python
-class MyWorkflow:
-    async def on_user_turn(self, text, *, recorder, cancel_token):
-        stream = await client.chat.completions.create(..., stream=True)
-        async for chunk in stream:
-            if cancel_token.is_cancelled:
-                break
-            yield chunk.choices[0].delta.content or ""
-```
-
-Deep mode passes the session's `cancel_token` into your workflow, so
-you can stop upstream work as soon as the caller barges in. Shallow
-mode (`on_user_turn(text)`) does not expose that token or the recorder
-to your code. The bridge still stops forwarding streamed chunks after
-it observes cancellation, and the session cancels queued TTS audio,
-but an opaque workflow cannot safely reconcile its own history unless
-it implements an explicit `apply_interruption(...)` hook.
-
-When that state notification is unsupported, the session writes
-`assistant_interruption_notified` with `notified: false`. The barge-in
-itself is recorded separately as `control_signal_cause` with
-`cause: barge_in`. There is no shallow-mode-specific control signal.
-
-The teaching block above is the essence. The real `MyWorkflow`
-in `main.py` adds history, the system prompt, and the action
-enqueue — but the deep-mode signature is unchanged:
-
-<!-- BEGIN auto:snippet src=main.py symbol=MyWorkflow -->
-```python
-class MyWorkflow:
-    """Our brain. No framework — just async + OpenAI chat completions.
-
-    Deep mode is opted into by the signature: as long as
-    ``on_user_turn`` names a ``recorder`` parameter, the bridge runs
-    us in deep mode and wires ``cancel_token`` through. We don't
-    actually need the recorder here (we aren't journalling tool
-    calls), but naming it is the switch. The history hooks below
-    keep our private message list aligned with what the caller heard.
-    """
-
-    def __init__(self, client: AsyncOpenAI, actions: SessionActions) -> None:
-        self._client = client
-        self._actions = actions
-        self._history: list[dict] = [
-            {
-                "role": "system",
-                "content": (
-                    "You are a helpful voice assistant. Keep replies under two sentences. "
-                    "If the user says goodbye or asks to hang up, reply with a brief "
-                    "farewell — the transport layer will hang up for you."
-                ),
-            }
-        ]
-
-    async def on_user_turn(
-        self,
-        text: str,
-        *,
-        recorder: AgentRecorder,  # unused here, but names the deep mode switch
-        cancel_token: CancelToken | None,
-    ) -> AsyncIterator[str]:
-        self._history.append({"role": "user", "content": text})
-
-        # Toy intent check; a real app would route via tool calls.
-        if any(w in text.lower() for w in ("bye", "hang up", "goodbye")):
-            # Ask the session to stop after this turn finishes speaking.
-            # no_interrupt=True holds barge-in until the hang-up runs.
-            self._actions.enqueue(
-                EndCallAction(reason="user requested hang-up", no_interrupt=True)
-            )
-            reply = "Sure, ending the call. Goodbye."
-            self._history.append({"role": "assistant", "content": reply})
-            yield reply
-            return
-
-        stream = await self._client.chat.completions.create(
-            model=MODEL,
-            reasoning_effort="none",
-            messages=self._history,
-            stream=True,
-        )
-        full = ""
-        try:
-            async with stream as response_stream:
-                async for chunk in response_stream:
-                    if cancel_token is not None and cancel_token.is_cancelled:
-                        break
-                    delta = chunk.choices[0].delta.content or ""
-                    if not delta:
-                        continue
-                    full += delta
-                    yield delta  # the bridge wraps each chunk as a text_delta event
-        finally:
-            # BridgeTemplate closes this generator on barge-in. Commit the
-            # delivered prefix before apply_interruption rewrites it to what
-            # the caller actually heard.
-            if full:
-                self._history.append({"role": "assistant", "content": full})
-
-    def apply_interruption(self, delivered_text: str, mode: CancellationMode) -> None:
-        """Rewrite private history to the portion the caller actually heard."""
-        suffix = "..." if delivered_text and mode is CancellationMode.IMMEDIATE_STOP else ""
-        self.replace_last_assistant_text(f"{delivered_text}{suffix}")
-
-    def replace_last_assistant_text(self, text: str) -> None:
-        """Let interruption (and EasyConfig strip_markdown cleanup) update private history."""
-        for message in reversed(self._history):
-            if message["role"] == "assistant":
-                message["content"] = text
-                return
-            if message["role"] == "user":
-                # No assistant output was generated for this turn. Do not
-                # rewrite the previous turn's already-committed response.
-                return
-
-    def snapshot_state(self) -> dict[str, object]:
-        """Allowlist privacy-safe workflow metadata for debug artifacts."""
-        last_assistant = next(
-            (
-                str(message["content"])
-                for message in reversed(self._history)
-                if message["role"] == "assistant"
-            ),
-            "",
-        )
-        return {
-            "message_count": len(self._history),
-            "history_roles": [str(message["role"]) for message in self._history],
-            "last_assistant_chars": len(last_assistant),
-            "session_action_pending": self._actions.has_pending,
-        }
-```
-<!-- END auto:snippet -->
-
-Deep mode exposes state hooks; it does not decide which of your state is
-safe to persist. `GenericWorkflowBridge` prefers a workflow's
-`snapshot_state()` dictionary when it writes interruption artifacts. Without
-that hook it falls back to serializing the workflow's `__dict__`, which is a
-much broader boundary and can pull caller-owned client or queue objects into
-the payload as string representations.
-
-`MyWorkflow.snapshot_state()` therefore returns an intentional metadata-only
-allowlist: message count, role sequence, last-assistant character count, and
-whether a session action is pending. It omits prompt text, user text, the
-`AsyncOpenAI` client, and the `SessionActions` object. The explicit dictionary
-is author-owned artifact data: a sensitive field such as `last_user_text` is
-persisted as-is. The serializer drops obviously credential-named keys such as
-`api_key` only as a backstop; it is not an allowlist, so do not put credentials
-or sensitive message content in the snapshot and expect a later pass to rescue
-it.
-
-Run the provider-free state-boundary probe:
-
-```bash
-uv run python docs/teaching/14-bring-your-own-agent/workflow_state_probe.py
-```
-
-It takes the real workflow's goodbye branch, shows the queued
-`EndCallAction`, and prints both the public bridge snapshot and the exact
-metadata payload used for interruption artifacts. The payload contains the
-allowlisted values, not reachable Python objects.
-
-### 2. Session actions
-
-Tools inside your agent can't reach the live `Session` — they
-live inside the framework's own event loop. Instead, they enqueue
-typed actions on a shared `SessionActions` queue. The session
-drains the queue after the turn, dispatching each action to the
-first executor that claims it via `supports()`.
-
-```python
-actions.enqueue(EndCallAction(reason="user requested hang-up", no_interrupt=True))
-```
-
-`no_interrupt=True` suppresses barge-in until the action runs, so a caller
-who talks over the farewell cannot cancel the hang-up. Interruptible actions
-(the dataclass default, `no_interrupt=False`) are fenced instead: when their
-turn is cancelled, the session drops them and writes `session_action_failed`.
-The `actions.end_call(...)` helper defaults to `no_interrupt=True` for this
-reason.
-
-The seven action types:
-
-| Action | Typical executor |
-|---|---|
-| `EndCallAction` | `CoreSessionActionExecutor` (stops the session) |
-| `TransferCallAction` | `TwilioSessionActionExecutor` (REST dial) |
-| `SendDTMFAction` | `TwilioSessionActionExecutor` (IVR) |
-| `SendSMSAction` | `TwilioSessionActionExecutor` |
-| `AddToDNCAction` | `CoreSessionActionExecutor` (updates the DNC store) |
-| `RemoveFromDNCAction` | `CoreSessionActionExecutor` (updates the DNC store) |
-| `CustomAction` | whatever you write |
-
-The Twilio executor lives in `src/easycat/telephony/session_actions.py`
-and needs `call_sid` off the transport — it's only useful on the
-Twilio transport. The core executor is provider-neutral and handles
-`EndCallAction`, `AddToDNCAction`, and `RemoveFromDNCAction`.
-
-### 3. Output processors (the pronunciation pipeline)
-
-> **Name note.** The source module is `llm_output_processing.py`
-> and the stack is called *output processors* — we call it the
-> *pronunciation pipeline* because phonetic replacement and pauses
-> are what the feature buys you for voice. Grep for
-> `LLMOutputProcessor` / `output_processors`, not "pronunciation."
-
-Every committed assistant utterance runs through
-`config.output_processors` before reaching TTS. Four first-class
-processors live in `src/easycat/llm_output_processing.py`:
-
-| Processor | Purpose |
-|---|---|
-| `MarkdownStripProcessor` | Strip `**bold**` / lists / code spans for voice |
-| `PhoneticReplacementProcessor` | Case-insensitive whole-word swap |
-| `PauseProcessor` | Regex-match → insert provider-compatible ellipsis cues (or opt-in SSML breaks) |
-| `LLMOutputProcessor` | Protocol — roll your own |
-
-Processors run serially, fail-open: an exception in one is logged
-and the next one still runs. On an SSML payload, the bundled processors
-rewrite only the text between tags, so an earlier processor's `<break>`
-tags and wrappers such as `<prosody>` survive later matches. The Session applies the full chain to
-the **TTS payload** only — `MarkdownStripProcessor` included — so
-markdown stripping, phonetic replacements, and pauses shape what the
-user *hears* but the LLM still sees the original text next turn. The
-separate `EasyConfig(strip_markdown=True)` flag (off by default, unset
-here) is the one path that also rewrites the bridge's chat history,
-via `replace_last_assistant_text`.
-
-`default_pronunciation_processors(...)` is a factory that wires the
-common stack if you don't want to hand-build the list. It always adds
-phone-number pauses and adds phonetic swaps when you pass a non-empty
-`name_pronunciations` mapping.
-
-The scheduler emits one `tts_payload_prepared` journal record for each
-provider-ready payload. Its `processors` list names the configured
-stack, while `changed`, the original/prepared formats, and
-`ssml_downgraded` describe the combined result. There are no
-per-processor `output_processor.*` records or intermediate strings.
-The default ellipsis style stays plain text, so all four bundled providers
-receive the pacing cue and `ssml_downgraded` remains false. The provider still
-decides its exact timing. For an exact `pause_ms`, opt into `style="ssml"` and
-use a provider that advertises native SSML support; bundled providers currently
-strip those tags.
-
-## MCP (a short sidebar)
-
-MCP — Model Context Protocol — servers are first-class:
-
-```python
-EasyConfig(
-    agent=my_agent,
-    mcp_servers=["stdio://path/to/mcp-server", "sse://localhost:4000"],
-)
-```
-
-The validator accepts `stdio://`, `sse://`, `http://`, `https://`.
-EasyCat forwards the list into `RecorderContext`, and
-each bridge injects it into its framework's agent object
-(`agent.mcp_servers = [...]` before `run_streamed()`). Shallow-mode
-`GenericWorkflowBridge` logs a warning because it has no way to
-wire MCP into your hand-rolled workflow — deep mode makes it your
-responsibility.
-
-## The bring-your-own-agent ladder
-
-Four rungs, in order of power and effort:
-
-| Rung | You write | You get |
-|---|---|---|
-| 1. Plain agent | `async run(text) -> str` | `AgentRunner` wraps it: timeout, history, cancellation |
-| 2. Shallow workflow | `on_user_turn(text)` | streaming + session actions; session cancels output, state stays opaque unless you add a hook |
-| 3. Deep workflow | `on_user_turn(text, *, recorder, cancel_token)` | cooperative upstream cancellation, journaled internals, state hooks |
-| 4. Full bridge | a `BridgeTemplate` subclass | custom event grammar, framework state snapshots, atomic interruption mutations |
-
-This chapter's script lives on rung 3. The top rung is for when you
-are integrating a *framework* — something with its own event stream
-and persistent state — rather than a single workflow object.
-
-### The top rung: a full bridge via `BridgeTemplate`
-
-Subclass `BridgeTemplate`
-(`src/easycat/integrations/agents/template.py::BridgeTemplate`). It
-owns the boilerplate every bridge repeats — the `invoke()` cursor
-lifecycle (including the cancellation-safe cleanup arm), the
-four-step atomic interruption journal protocol, scrubbed state
-serialization for artifacts, the default `COMMITTABLE_BOUNDARIES`,
-and safe no-op history-mutation methods. You implement three
-things: event streaming, interruption planning, and a state
-snapshot.
-
-```python
-from easycat.integrations.agents.base import (
-    AgentBridgeEvent,
-    FrameworkStateSnapshot,
-    InterruptionPlan,
-)
-from easycat.integrations.agents.template import BridgeTemplate
-
-
-class MyFrameworkBridge(BridgeTemplate):
-    def __init__(self, agent) -> None:
-        super().__init__(display_name=type(agent).__name__)
-        self._agent = agent
-
-    async def stream_events(self, turn_input, recorder, cancel_token):
-        async for chunk in self._agent.stream(turn_input.text):
-            yield AgentBridgeEvent(kind="text_delta", text=chunk)
-
-    def snapshot_state(self):
-        return FrameworkStateSnapshot(
-            fields={"history_len": len(self._agent.history)},
-            kind="my_framework",
-        )
-
-    def _plan_interruption(self, delivered_text, mode):
-        return InterruptionPlan(
-            mutation_kind="interrupt_truncate",
-            pre_state_ref=f"my-pre-{id(self._agent):x}",
-            post_state_ref=f"my-post-{id(self._agent):x}",
-            framework_instructions={"delivered_text": delivered_text},
-        )
-
-    def _apply_planned_mutation(self, plan):
-        self._agent.truncate(plan.framework_instructions["delivered_text"])
-```
-
-`GenericWorkflowBridge` itself is built on the template — read
-`src/easycat/integrations/agents/generic_workflow.py` as the in-tree
-reference implementation.
-
-To make `EasyConfig(agent=my_framework_obj)` find your bridge
-automatically, register a detector:
-
-```python
-from easycat.integrations.agents import register_agent_detector
-
-register_agent_detector(
-    lambda obj: isinstance(obj, MyFrameworkAgent),
-    lambda obj: MyFrameworkBridge(obj),
-)
-```
-
-Detectors are consulted by `auto_adapt_agent()` after the
-`AgentRunner` unwrap and the bridge passthrough but *before* the
-built-in framework branches, so your detector wins over the
-built-ins. Registration is programmatic only — call it from your
-application or plugin setup code; there is no entry-point or
-config-file mechanism.
-
-### The configure_runtime contract
-
-`configure_runtime` is an *optional* extension surface for bridges
-that consume session-level `mcp_servers` / `model` / `api_key`
-settings. It is deliberately **not** part of the
-`ExternalAgentBridge` protocol: the protocol is
-`@runtime_checkable`, and declaring an optional method there would
-make `isinstance(obj, ExternalAgentBridge)` return `False` for
-every bridge that legitimately omits it. The session factory probes
-for it with `getattr(bridge, "configure_runtime", None)` (see
-`easycat.config._inject_agent_runtime`) and falls back to the
-historical private-attribute path when absent.
-
-Bridges that opt in implement this signature:
-
-```python
-def configure_runtime(
-    self,
-    *,
-    mcp_servers: list[str] | None = None,
-    model: str | None = None,
-    api_key: str | None = None,
-) -> None: ...
-```
-
-`mcp_servers` is a list of EasyCat MCP URI strings; `None` means
-"leave unchanged". Passing an empty list explicitly clears any
-previously configured servers, so a bridge reused across sessions
-does not leak the prior list.
-
-## Try breaking it
-
-1. Change `on_user_turn` to `async def on_user_turn(self, text)`
-   — drop `recorder` / `cancel_token`, and delete the two-line
-   `if cancel_token is not None and cancel_token.is_cancelled: break`
-   check that reads it. You just demoted to shallow mode.
-   Temporarily comment out `apply_interruption` as well so you
-   exercise the default shallow contract, and comment out the
-   `assert bridge.deep_mode` guard in `main()` so the script still
-   starts, then interrupt the bot
-   mid-sentence. What stops, and what can no longer be reconciled?
-   (Hint: inspect `assistant_interruption_notified` and its `notified`
-   field.) Restore all four edits, including the `assert`, when you
-   are done.
-2. Add a `CustomAction` and a 10-line executor that prints it.
-   Trigger it from the workflow. How does the journal record the
-   action's lifecycle?
-3. Ask the bot to read a number back — *"Repeat this number back to
-   me: 555-867-5309"* — because processors transform only assistant
-   output. Then run the printed `journal grep` command for
-   `tts_payload_prepared`. Which transformation reached the provider,
-   and was anything downgraded? Now pass `phone_pause_style="ssml"` to
-   `default_pronunciation_processors` and compare `prepared_text`,
-   `prepared_format`, and `ssml_downgraded`.
-4. Run `workflow_state_probe.py`, then temporarily add a
-   `"last_user_text": text` field to `snapshot_state()` (read `text` from the
-   last user message). The explicit snapshot is author-owned artifact data, so
-   the field reaches `artifact_payload` unredacted; the serializer's
-   credential-name scrub would drop an `api_key` key, but only as a backstop.
-   Remove it; the lesson is to allowlist safe metadata, never to test with a
-   real secret.
-
-<!-- BEGIN auto:practice-handoff -->
-## Practice and self-check
-
-Work through [the chapter exercises](./EXERCISES.md), then try their closing
-self-check from memory. If an answer is weak, rerun the hardware-free
-checkpoint or revisit the section that owns the gap.
-<!-- END auto:practice-handoff -->
-
-## What's next
-
-[Chapter 15 — Operate in production](../15-operate-in-production/)
-takes the single-session demo you've been running since chapter 0
-and shows what it takes to run N of them at once: `SessionManager`,
-the lifecycle methods, the debugger UI, and the CLI.

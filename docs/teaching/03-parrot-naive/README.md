@@ -4,116 +4,375 @@
 **Progress: 4 of 16** · [← Chapter 2 — Transcribe](../02-transcribe/) · [Ladder index](../) · [Progress worksheet](../PROGRESS.md) · [Exercises](./EXERCISES.md) · [Chapter 4 — VAD + Pre-roll →](../04-vad-preroll/)
 <!-- END auto:navigation -->
 
-> A bot that repeats what you said. Except it breaks the instant
-> you say "um."
+> A bot that repeats what you say. To do that it has to know when you have finished, and this
+> chapter shows why a simple silence timer cannot tell.
 
 <!-- BEGIN auto:spaced-retrieval -->
-## Recall before reading
+<details markdown="1">
+<summary>Warm-up from Chapter 1 — Echo (optional, one minute)</summary>
 
-> **Following the ladder? Spaced retrieval — Chapter 1 — Echo**
->
-> Close earlier chapters and answer from memory before reading further. If this
-> chapter is your starting point, skip this block.
->
-> **Answer from memory:**
->
-> How many chunks will be accepted or rejected, and does matching `TransportLike` imply full
-> `Transport` conformance?
->
-> After recording your answer, explain one way `transport acceptance` changes how you reason
-> about `silence-timeout tradeoff`. Keep the first answer visible.
->
-> **Check only after answering:**
->
-> ```bash
-> uv run python docs/teaching/01-echo/transport_contract_probe.py
-> ```
->
-> Cite one observed field, measurement, or behavior; repair only the part your
-> evidence disproved.
+Answer from memory, then run the check:
+
+Chunks are 20 ms long, and now and then one arrives up to 48 ms late. How many should the
+speaker collect before it starts, so that you never hear a gap? What does that cost?
+
+```bash
+uv run python docs/teaching/01-echo/buffer_probe.py
+```
+
+</details>
 <!-- END auto:spaced-retrieval -->
 
+## When has someone finished talking?
+
+You now have a program that turns speech into text while you talk. Give it a voice and it becomes a
+parrot: you say something, it says it back. That leaves one question, and it turns out to be a hard
+one: **when should the parrot start?**
+
+A chat window has an Enter key. A microphone has nothing like it. Sound keeps arriving, and at some
+point the bot has to decide "that was all of it, my turn". Making that decision is called
+**endpointing**.
+
+The obvious plan is a timer. Speech recognition (STT) sends new text while you talk. When you stop
+talking, new text stops coming. So wait until nothing new has arrived for half a second, then repeat
+the last thing you got:
+
+```text
+you say     "what time is it"
+STT sends       what   what time   what time is it
+timer                                              |---- 500 ms ----| parrot speaks
+```
+
+It sounds reasonable. Let us build it and listen.
+
+## Prerequisites
+
+- [Chapter 2](../02-transcribe/), for partial and final transcripts.
+- `uv sync --extra quickstart --extra deepgram --group dev`
+- `OPENAI_API_KEY` and `DEEPGRAM_API_KEY`. Check them with `uv run easycat doctor`, or
+  `uv run easycat doctor --env-file .env` if they live in `.env`; in that case also
+  add `--env-file .env` after `uv run` in the commands below.
+- Live runs may incur charges and send your audio and transcripts to those providers: review your
+  billing and usage limits and their provider data-handling policies, and use non-sensitive test
+  content.
+
+No keys or no microphone? Skip to [What goes wrong](#what-goes-wrong). That part and everything
+after it runs offline.
+
+## Run it
+
+Wear headphones. Nothing removes the parrot's voice from the microphone yet, so on speakers it hears
+itself and answers itself.
+
+```bash
+uv run python docs/teaching/03-parrot-naive/main.py
+```
+
+Say these, one at a time, and let the parrot finish in between:
+
+1. "What time is it?"
+2. "The capital of France is... uh... Paris."
+3. "I was thinking... we should order pizza."
+4. Any long sentence, spoken without stopping.
+
+Every line on the screen is a piece of text from STT, or the parrot speaking. Expect it to interrupt
+you, to repeat itself and to lose words. Stop it with Ctrl-C.
+
+## How the parrot talks
+
+Before the failures, a word about the new part. **Text to speech** (TTS) turns a string into audio
+chunks, and it does two jobs on the way.
+
+First it works out what the text *says*. "Dr. Lee, 123 King Ave" has to become "Doctor Lee, one
+twenty-three King Avenue", while in "123 pages" the same digits are read as "one hundred
+twenty-three". This is called normalisation, and it is where wrong readings of prices, dates and
+codes come from.
+
+Then it works out how it *sounds*: where the voice rises, which word gets the stress, where to
+breathe. That is called prosody, and it depends on the whole sentence. "You're coming" and "You're
+coming?" differ only at the end of the text, but they differ in melody well before the last sound.
+Keep that in mind for chapter 6, where we will want to start speaking before the sentence is
+complete.
+
+TTS does not have to finish before you hear anything. The service sends audio while it is still
+making the rest, so a reply has several moments that are easy to mix up. The numbers here are
+invented, but the order is always the same:
+
+```text
+   0 ms   text sent to the TTS service
+ 200 ms   first piece of sound arrives      the listener's wait ends here
+ 700 ms   last piece of sound arrives       speak() returns
+1900 ms   the speaker has played it all     the bot is audibly finished
+```
+
+The moment the first piece arrives is called **first audio**, and how soon it comes decides how
+quick the bot feels. [Twilio's latency
+guide](https://www.twilio.com/en-us/blog/developers/best-practices/guide-core-latency-ai-voice-agents)
+aims for 100 ms and treats 250 ms as the limit. The last two moments are far apart because TTS makes
+sound faster than a person can listen to it. The finished audio waits in a queue in front of the
+speaker.
+
+In the script all of this is one call, `speak(transport, text)`. It sends the text to OpenAI, hands
+each chunk to the transport as it arrives, and returns once the last one is in the queue. A long reply
+would overflow that queue ([chapter 1](../01-echo/) shows how), so `speak()` stays at most about 5
+seconds ahead of the speaker.
+
+## What goes wrong
+
+Here is the whole decision, from
+<!-- auto:linkhash src=main.py symbol=parrot_events -->[`parrot_events`](./main.py#L49-L82) with the
+printing and record-keeping removed:
+
+```python
+last_text = ""
+while True:
+    try:
+        item = await asyncio.wait_for(ev_queue.get(), timeout=SILENCE_TIMEOUT_S)
+    except TimeoutError:
+        if last_text:
+            await speak(transport, last_text)
+            last_text = ""
+        continue
+    last_text = item.text  # keep only the newest text
+```
+
+You can watch it fail without a microphone. This script feeds the real loop four scripted
+conversations:
+
+```bash
+uv run python docs/teaching/03-parrot-naive/parrot_failures_probe.py
+```
+
+**It mistakes a pause for the end.**
+
+```text
+1. A pause in the middle. You say: The capital of France is... uh... Paris.
+  t+   600ms  [part ] the capital of
+  t+  1000ms  [part ] the capital of France is
+  t+  1300ms  [FINAL] the capital of France is
+  t+  1800ms  PARROT → 'the capital of France is'
+  t+  2600ms  [part ] Paris
+  t+  2800ms  [FINAL] Paris
+  t+  3300ms  PARROT → 'Paris'
+```
+
+You were searching for a word, and the parrot took the floor. You did say "uh" during that second,
+but the timer never saw it: Deepgram [leaves out "uh" and
+"um"](https://developers.deepgram.com/docs/filler-words) unless you ask for them. The very sound
+people make to say "I'm not done" is thrown away before it reaches the timer.
+
+**It fires while you are still talking.**
+
+```text
+2. No pause at all, with STT updates one second apart.
+  t+  1000ms  [part ] I would like
+  t+  1500ms  PARROT → 'I would like'
+  t+  2000ms  [part ] I would like to order a
+  t+  2500ms  PARROT → 'I would like to order a'
+  t+  3000ms  [part ] I would like to order a large pizza with
+  t+  3500ms  PARROT → 'I would like to order a large pizza with'
+```
+
+This speaker never paused. The timer is supposed to measure silence, but what it measures is the
+time between *text messages*, and those come when the recognizer has something to report. Deepgram
+says it typically sends them [about once a
+second](https://developers.deepgram.com/docs/utterance-end). Any timer shorter than that will fire
+in the middle of a sentence.
+
+**It says the same thing twice.**
+
+```text
+3. One short question, and its final arrives late.
+  t+   400ms  [part ] what time is it
+  t+   900ms  PARROT → 'what time is it'
+  t+  1200ms  [FINAL] what time is it
+  t+  1700ms  PARROT → 'what time is it'
+```
+
+The parrot spoke on the partial. Then the final arrived with the same words, looked like new text,
+and started the timer again. Chapter 2's rule was to act on a partial only if you can take it back,
+and speech cannot be taken back.
+
+**It loses the first half.**
+
+```text
+4. One sentence that STT delivers as two finished segments.
+  t+   400ms  [part ] the capital of
+  t+   700ms  [FINAL] the capital of France is
+  t+  1000ms  [part ] Paris
+  t+  1200ms  [FINAL] Paris
+  t+  1700ms  PARROT → 'Paris'
+```
+
+A final ends a *segment*, and one turn can contain several. Each one holds only its own words. The
+loop keeps the newest text, so the second segment replaced the first.
+
+Cases 3 and 4 are ordinary bugs. Collect the finals, ignore the partials, and they are gone. Case 2
+gets better too, until a long sentence produces a final halfway through. Exercise 4 asks you to try
+it. Case 1 stays exactly as it was. However carefully you handle the text, the timer still cannot
+tell a pause from an ending.
+
+## Why no timeout works
+
+Your first thought may be to turn the timer up. Suppose we give it the best conditions we can: STT
+that sends an update every 100 ms, so that every gap really is a pause. Then we run ten ordinary
+turns through the loop, from "yes" to "my number is 415... 555... 0199", with five different
+timeouts.
+
 <!-- BEGIN auto:offline-checkpoint -->
-> **Hardware-free checkpoint:** prove `silence-timeout tradeoff` without a microphone,
-> speakers, or provider credentials:
+> **Try it now, no microphone or API key needed.**
 >
-> **Predict first:** Can either a 500 ms or 2,000 ms silence timeout avoid both false splits and
-> added commit latency?
+> **Predict:** A bot replies when it has heard nothing new for 500 ms. Ten people each take one
+> ordinary turn. How many get cut off? How long would the bot have to wait before nobody is, and
+> who pays for that?
 >
 > ```bash
 > uv run python docs/teaching/03-parrot-naive/timeout_policy_probe.py
 > ```
 >
-> **Evidence to find:** 500 ms fires 45 ms before the next word; 2,000 ms adds a 2,005 ms commit
-> wait.
+> **Look for:** 500 ms cuts off 5 of 10; 1,500 ms cuts off nobody and makes every single turn
+> wait 1.5 s.
 >
-> **Explain the result:** State which timeout failure you would accept for a target conversation
-> and why.
->
-> [See all 16 checkpoints](../#hardware-free-checkpoint-spine).
+> **Then explain:** Say which of the two mistakes you would rather make on a support line, and
+> why no number avoids both.
 <!-- END auto:offline-checkpoint -->
 
-**Wrong-version-first chapter.** The whole point of this chapter
-is to fail. Do not skip it. Do not read chapter 4 until you have
-personally heard this fail on your own voice.
+This is what it prints:
 
-## Prerequisites
+```json
+[
+  {"timeout_ms": 200, "turns_cut_short": "7 of 10", "wait_after_every_turn_ms": 200},
+  {"timeout_ms": 500, "turns_cut_short": "5 of 10", "wait_after_every_turn_ms": 500},
+  {"timeout_ms": 700, "turns_cut_short": "2 of 10", "wait_after_every_turn_ms": 700},
+  {"timeout_ms": 1000, "turns_cut_short": "1 of 10", "wait_after_every_turn_ms": 1000},
+  {"timeout_ms": 1500, "turns_cut_short": "0 of 10", "wait_after_every_turn_ms": 1500}
+]
+```
 
-- [Chapter 2](../02-transcribe/)
-- `uv sync --extra quickstart --extra deepgram --group dev`
-- `OPENAI_API_KEY` (for TTS) and **`DEEPGRAM_API_KEY`** (the
-  parrot needs mid-speech partials, which the OpenAI STT default
-  does not produce).
-- Running this chapter makes live provider calls that may incur charges.
-  Review your provider billing and usage limits first.
-- Provider-backed scripts may send audio, transcripts, or prompts to configured
-  services. Use non-sensitive test content and review provider data-handling
-  policies first.
-- After setting provider keys, run `uv run easycat doctor` from the repo root; if keys live in `.env`, run `uv run easycat doctor --env-file .env`. Use `uv run easycat doctor --env-file .env --json` for parseable checks.
-- If keys live in `.env`, also add `--env-file .env` after `uv run`
-  in the chapter command you run.
+The pauses are made up, and the pattern does not depend on them. A short timer cuts people off. A
+long timer is polite, and makes *everybody* wait on *every* turn, including the person who only said
+"yes". Whatever number you pick, a pause one step longer will break it.
 
-> **Minimum to skip the ladder:** chapters 1-2 (Transport + STT
-> events). Chapter 0's PCM math isn't needed here.
+The wait also comes on top of everything else. After the timer fires, the TTS still needs its 100 to
+250 ms, and from chapter 5 on there is a language model in between. Well-built voice agents answer
+in [about 1.1 to 1.4 seconds](../how-voice-agents-work.md), everything included. A 1.5 second timer
+has spent more than that before the bot has started to work.
 
-## Diff from chapter 2
+People manage this without any timer. In a study of ten languages, answers to questions came [about
+208 ms after the question ended](https://pmc.ncbi.nlm.nih.gov/articles/PMC2705608/) on average. Yet
+getting even a single word ready to say [takes about 600
+ms](https://pmc.ncbi.nlm.nih.gov/articles/PMC4464110/). So a listener cannot be waiting for silence.
+They hear where the sentence is going, notice when it sounds complete, and have their answer ready
+by the time you stop.
 
-- **Added:** TTS via `easycat.recipes.speak`; a fixed silence-timeout
-  turn detector; a conversation loop that keeps running until Ctrl-C;
-  `speak_acceptance_probe.py` and `parrot.delivery` records for
-  provider-free output-acceptance evidence; correlated `stt.received` and
-  `stt.partial`/`stt.final` records that separate provider ingress from queue
-  consumption; `timeout_policy_probe.py` for the fixed-timeout tradeoff;
-  `parrot_lifecycle_probe.py` for inherited task/resource scope.
-- **New requirement:** `DEEPGRAM_API_KEY` — the parrot's silence
-  timer keys off STT partials, which OpenAI's default STT only emits
-  after the audio uploads.
-- **Modified:** STT events drive an action (speak) instead of just
-  printing.
-- **Preserved:** Chapter 2's `AsyncExitStack` acquisition rollback and
-  `TaskGroup` sibling ownership. The timeout policy is deliberately naive;
-  cleanup and cancellation are not.
+That tells us what the timer lacks. A half-second gap after "the capital of France is" and a
+half-second gap after "what time is it" have the same length and mean opposite things. The
+difference is in the words and in the voice, and the length of the gap contains neither.
+
+A better bot can listen to more than the gap:
+
+| What it watches | What that tells it | Where |
+|---|---|---|
+| when text messages arrive | very little, as you just heard | this chapter |
+| the sound itself | whether anyone is speaking right now | [chapter 4](../04-vad-preroll/) |
+| the words and the tone | whether the sentence sounds finished | [chapter 8](../08-smart-turn/) |
+
+## Find it in the recording
+
+`main.py` saves everything it saw to `runs/` when you stop it, and prints the path.
+`inspect_timeout.py` reads that file and lists each time the parrot spoke, with the text that
+started the timer and what arrived afterwards. If you have no recording of your own, let the replay
+make one:
+
+```bash
+uv run python docs/teaching/03-parrot-naive/parrot_failures_probe.py --save
+uv run python docs/teaching/03-parrot-naive/inspect_timeout.py \
+  docs/teaching/03-parrot-naive/runs/ch03-case-1.bundle
+```
+
+For the France sentence it reports, shortened here:
+
+```text
+trigger_record             stt.final   1300 ms   "the capital of France is"
+fire                       parrot.fire 1800 ms   "the capital of France is"
+next_partial               stt.partial 2600 ms   "Paris"
+post_fire_ingress_gap_ms   800
+```
+
+The last line is the mistake in one number: the rest of your sentence arrived 800 ms after the
+parrot had decided you were done. In a complaint about a real bot that "keeps interrupting", this is
+the pattern to look for.
+
+## How EasyCat does it
+
+EasyCat also waits 500 ms by default. It starts the clock from something else:
+
+| The parrot | EasyCat | What that prevents |
+|---|---|---|
+| times the gap between text messages | `TurnManager` in `turn_manager.py` starts its timer when the voice detector stops hearing speech | firing in the middle of a sentence |
+| speaks, then finds out you were not done | while the timer runs the turn is only *paused*; if speech comes back in time, the timer is cancelled and the turn goes on | splitting one sentence at a short pause |
+| keeps the newest text | `TurnContext.transcript_text` in `_turn_context.py` joins the segments of a turn | losing the first half |
+| speaks on a partial | the agent runs once the turn has ended | saying things twice |
+| is done with a reply once it is in the queue | the session counts the bot as speaking until you have heard the last sound | missing your interruption, and talking on, because the bot thinks it has finished |
+| always waits the same time | 200 ms after a final that ends in `.`, `!` or `?`, and optionally a model that judges whether the sentence sounds finished | everyone paying for the slowest speaker |
+
+A long enough thinking pause still splits a turn in EasyCat's default setup. Chapter 8 is about
+that.
+
+## Try breaking it
+
+- **Set `SILENCE_TIMEOUT_S = 0.2`** in `main.py` and speak normally. Then set it to `2.0` and hold a
+  conversation. The first feels rude and the second feels like a bad satellite line.
+- **Read a phone number aloud** the way you would to a person, in groups. Which timeout survives it?
+- **Take the headphones off** and turn the volume up. The parrot hears itself, repeats itself, and
+  hears that. Ctrl-C ends it. Chapter 10 fixes it properly.
+
+<!-- BEGIN auto:practice-handoff -->
+## Practice
+
+Work through [the exercises](./EXERCISES.md), then answer the self-check at the end
+of that page without looking back here.
+<!-- END auto:practice-handoff -->
+
+## What's next
+
+The parrot's timer never listened to the microphone. It only saw the text that came out of STT. In
+[chapter 4](../04-vad-preroll/) we go back to the sound and use a small model that says, about
+thirty times a second, whether somebody is speaking. That fixes the parrot that talks over a fluent
+speaker, and it creates a new problem with the first syllable of every sentence.
+
+## What changed in the code
+
+- `speak()` gives the program a voice.
+- Two tasks share a queue: `listen_stt` puts in every STT event with its arrival time, and
+  `parrot_events` takes them out and runs the timer.
+- A third task keeps feeding the microphone to STT, even while the parrot talks.
+- STT is Deepgram, because this chapter needs partials while you are still speaking.
+- `inspect_timeout.py`, `parrot_failures_probe.py` and `timeout_policy_probe.py` are new.
 
 <!-- BEGIN auto:diff prev=02-transcribe prev_src=streaming.py src=main.py trim_blank_context=true -->
-<details>
-<summary>Full unified diff vs <code>02-transcribe/streaming.py</code> (auto-generated)</summary>
+<details markdown="1">
+<summary>Every line that changed since <code>02-transcribe/streaming.py</code></summary>
 
 ```diff
 --- docs/teaching/02-transcribe/streaming.py
 +++ docs/teaching/03-parrot-naive/main.py
-@@ -1,14 +1,15 @@
+@@ -1,122 +1,261 @@
 -"""Chapter 2 — streaming transcription.
 -
--Open a mic transport, stream audio into an STT provider, and print
--partial + final transcripts with timestamps as they arrive. Writes a
--debug bundle to ``runs/``.
+-Send microphone audio to a speech-to-text (STT) provider while you talk,
+-and print partial and final transcripts as they arrive. Then print how
+-long after your last sound the text was ready. Writes a debug bundle to
+-``runs/``.
 +"""Chapter 3 — Parrot, the naive way.
 +
-+A bot that parrots whatever it thinks you just said. Turn detection
-+is a fixed silence timeout on STT partials. Deliberately broken.
++A bot that says back whatever it thinks you just said. It decides that you have
++finished when no new text has arrived from STT for half a second. That rule is
++broken on purpose, in more ways than it looks.
 +
-+Run it and break it — "The capital of France is... uh... Paris" is
-+the canonical killer. Chapter 4 replaces this with a real VAD.
++Run it, wear headphones, and say "The capital of France is... uh... Paris":
++
++    uv run python docs/teaching/03-parrot-naive/main.py
 
  Dependencies:
 -    uv sync --extra quickstart --group dev
@@ -126,15 +385,28 @@ personally heard this fail on your own voice.
      uv run easycat doctor
      uv run easycat doctor --env-file .env         # if keys live in .env
      uv run easycat doctor --env-file .env --json  # for parseable checks
-@@ -17,7 +18,6 @@
+     Add `--env-file .env` after `uv run` on script commands if keys live in `.env`.
+-
+-Run:
+-    uv run python docs/teaching/02-transcribe/streaming.py
+-    uv run python docs/teaching/02-transcribe/streaming.py --provider openai
+-    uv run python docs/teaching/02-transcribe/streaming.py --provider deepgram
+ """
 
  from __future__ import annotations
 
 -import argparse
  import asyncio
+-import math
  import os
  import time
-@@ -28,167 +28,286 @@
+ import types
+ from contextlib import AsyncExitStack
+-from dataclasses import dataclass
+ from pathlib import Path
+-
+-import numpy as np
+
  from easycat import LocalTransportConfig
  from easycat.audio_format import PCM16_MONO_24K
  from easycat.debug.export import export_debug_bundle
@@ -147,28 +419,39 @@ personally heard this fail on your own voice.
  from easycat.transports.local import LocalTransport
 
 -DURATION_S = 5
-+SILENCE_TIMEOUT_S = 0.5  # ← the magic number we will watch break things
+-QUIET_DBFS = -40.0  # anything louder counts as your voice (chapter 0 explains dBFS)
++SILENCE_TIMEOUT_S = 0.5  # no new text for this long means "you have finished"
  RUNS_DIR = Path(__file__).parent / "runs"
--PROVIDERS = ("openai", "deepgram")
+-PROVIDERS = ("openai-realtime", "openai", "deepgram")
 -PROVIDER_ENV_VARS = {
+-    "openai-realtime": "OPENAI_API_KEY",
 -    "openai": "OPENAI_API_KEY",
 -    "deepgram": "DEEPGRAM_API_KEY",
 -}
 -PROVIDER_TIMING = {
+-    "openai-realtime": "during_audio",
 -    "openai": "after_stream_end",
 -    "deepgram": "during_audio",
 -}
 -
 -
--def _display_path(path: Path) -> Path:
--    try:
--        return path.relative_to(Path.cwd())
--    except ValueError:
--        return path
+-@dataclass
+-class Clock:
+-    """The moments that decide how long the user waits, in monotonic seconds."""
+-
+-    started: float
+-    last_sound: float | None = None
+-    mic_closed: float | None = None
+-    text_ready: float | None = None
+-
+-    def ms_after_last_sound(self, moment: float | None) -> float | None:
+-        if moment is None or self.last_sound is None:
+-            return None
+-        return (moment - self.last_sound) * 1000
 -
 -
 -def build_stt_config(provider: str) -> STTProviderConfig:
--    """Resolve one documented provider without leaking its credential."""
+-    """Look up the provider's API key and settings."""
 -    if provider not in PROVIDER_ENV_VARS:
 -        choices = ", ".join(PROVIDERS)
 -        raise ValueError(f"Unknown STT provider {provider!r}; choose one of: {choices}")
@@ -180,9 +463,8 @@ personally heard this fail on your own voice.
 -
 -    params = None
 -    if provider == "deepgram":
--        # This is Deepgram's wire target, not a restriction on upstream PCM.
--        # Matching the transport avoids a resample in this comparison; the
--        # provider also accepts other PCM rates and resamples them internally.
+-        # Ask Deepgram for the rate the microphone already uses, so nothing
+-        # has to be resampled on the way.
 -        params = {
 -            "sample_rate": PCM16_MONO_24K.sample_rate,
 -            "event_bus": EventBus(),
@@ -191,13 +473,107 @@ personally heard this fail on your own voice.
 -    return STTProviderConfig(provider=provider, api_key=api_key, params=params)
 -
 -
+-def loudness_dbfs(pcm: bytes) -> float:
+-    """Chapter 0's measurement: 0 is full scale, silence is about -90."""
+-    samples = np.frombuffer(pcm, dtype="<i2").astype(np.float64)
+-    rms = math.sqrt(float(np.mean(samples**2))) if samples.size else 0.0
+-    return 20 * math.log10(max(rms, 1.0) / 32_768)
+-
+-
 -async def run_streaming(
 +SESSION_ID = f"ch03-parrot-{int(time.time())}"
 +STTQueueItem = tuple[int, STTEvent, float] | None
 +
 +
-+class ParrotEventStreamEndedError(RuntimeError):
-+    """Private TaskGroup signal: the STT consumer drained its sentinel."""
++# ── The parrot. This is the chapter. ──────────────────────────────
++
++
++async def parrot_events(
++    transport,
++    ev_queue: asyncio.Queue[STTQueueItem],
++    journal: InMemoryRingBuffer,
++    start: float,
++) -> None:
++    """Say the latest text back whenever STT has been silent for the timeout."""
++    last_text = ""
++    while True:
++        try:
++            item = await asyncio.wait_for(ev_queue.get(), timeout=SILENCE_TIMEOUT_S)
++        except TimeoutError:
++            if last_text:
++                record_fire(journal, text=last_text, offset_ms=(time.monotonic() - start) * 1000)
++                await speak_and_record(transport, journal, last_text, start)
++                last_text = ""
++            continue
++        if item is None:  # the STT stream has ended
++            break
++        event_id, event, received_offset_ms = item
++        # Acting on a partial breaks chapter 2's rule. Keeping only the newest
++        # text breaks another one. Both are on purpose.
++        last_text = event.text
++        offset_ms = (time.monotonic() - start) * 1000
++        kind = "FINAL" if event.type == STTEventType.FINAL else "part "
++        print(f"  t+{offset_ms:6.0f}ms  [{kind}] {event.text}")
++        record_stt_consumed(
++            journal,
++            event_id=event_id,
++            event=event,
++            received_offset_ms=received_offset_ms,
++            consumed_offset_ms=offset_ms,
++            queue_depth=ev_queue.qsize(),
++        )
++
++
++async def speak_and_record(
++    transport, journal: InMemoryRingBuffer, text: str, start: float
++) -> None:
++    """Turn text into sound, queue it for the speaker, and note what was queued."""
++    accepted_chunks, rejected_chunks = await speak(transport, text)
++    record_delivery(
++        journal,
++        text=text,
++        accepted_chunks=accepted_chunks,
++        rejected_chunks=rejected_chunks,
++        offset_ms=(time.monotonic() - start) * 1000,
++    )
++
++
++async def feed_audio(stt, transport) -> None:
++    """Microphone to STT, all the time, even while the parrot is talking."""
++    async for chunk in transport.receive_audio():
++        await stt.send_audio(chunk)
++
++
++async def listen_stt(
++    stt,
++    ev_queue: asyncio.Queue[STTQueueItem],
++    journal: InMemoryRingBuffer,
++    start: float,
++    provider_errors: list[BaseException] | None = None,
++) -> None:
++    """Move STT events to the parrot's queue, noting when each one arrived."""
++    event_id = 0
++    async for event in stt.events():
++        event_id += 1
++        received_offset_ms = (time.monotonic() - start) * 1000
++        record_stt_received(
++            journal,
++            event_id=event_id,
++            event=event,
++            offset_ms=received_offset_ms,
++            queue_depth=ev_queue.qsize(),
++        )
++        await ev_queue.put((event_id, event, received_offset_ms))
++    # A lost connection also ends this stream, and its Error event is delivered by
++    # a task that has not run yet. Let it run, so a failure is not mistaken for a
++    # normal end.
++    await asyncio.sleep(0)
++    if provider_errors:
++        raise provider_errors[-1]
++    await ev_queue.put(None)
++
++
++# ── Journal records, read back by inspect_timeout.py ──────────────
 +
 +
 +def record_stt_received(
@@ -208,7 +584,7 @@ personally heard this fail on your own voice.
 +    offset_ms: float,
 +    queue_depth: int,
 +) -> None:
-+    """Record provider ingress before the consumer can be blocked by TTS."""
++    """Record when an STT event reached this process."""
 +    journal.append(
 +        kind=JournalRecordKind.EVENT,
 +        name="stt.received",
@@ -233,7 +609,7 @@ personally heard this fail on your own voice.
 +    consumed_offset_ms: float,
 +    queue_depth: int,
 +) -> None:
-+    """Record when the parrot finally dequeues one provider event."""
++    """Record when the parrot got round to reading it (late, if it was speaking)."""
 +    journal.append(
 +        kind=JournalRecordKind.EVENT,
 +        name=f"stt.{event.type.value}",
@@ -251,6 +627,22 @@ personally heard this fail on your own voice.
 +    )
 +
 +
++def record_fire(journal: InMemoryRingBuffer, *, text: str, offset_ms: float) -> None:
++    """Record the moment the parrot decided that you had finished."""
++    print(f"  t+{offset_ms:6.0f}ms  PARROT → {text!r}")
++    journal.append(
++        kind=JournalRecordKind.EVENT,
++        name="parrot.fire",
++        session_id=SESSION_ID,
++        data={
++            "stage": "parrot",
++            "committed_text": text,
++            "silence_timeout_s": SILENCE_TIMEOUT_S,
++            "offset_ms": offset_ms,
++        },
++    )
++
++
 +def record_delivery(
 +    journal: InMemoryRingBuffer,
 +    *,
@@ -259,7 +651,7 @@ personally heard this fail on your own voice.
 +    rejected_chunks: int,
 +    offset_ms: float,
 +) -> None:
-+    """Record transport acceptance without claiming speaker playback."""
++    """Record how much of the reply the transport took. Chapter 9 uses this."""
 +    journal.append(
 +        kind=JournalRecordKind.EVENT,
 +        name="parrot.delivery",
@@ -279,101 +671,11 @@ personally heard this fail on your own voice.
 +        )
 +
 +
-+async def speak_and_record(
-+    transport, journal: InMemoryRingBuffer, text: str, start: float
-+) -> None:
-+    """Speak once, then preserve every transport acceptance result."""
-+    accepted_chunks, rejected_chunks = await speak(transport, text)
-+    record_delivery(
-+        journal,
-+        text=text,
-+        accepted_chunks=accepted_chunks,
-+        rejected_chunks=rejected_chunks,
-+        offset_ms=(time.monotonic() - start) * 1000,
-+    )
++# ── Starting and stopping cleanly. Skip this on a first read. ─────
 +
 +
-+async def feed_audio(stt, transport) -> None:
-+    async for chunk in transport.receive_audio():
-+        await stt.send_audio(chunk)
-+
-+
-+async def listen_stt(
-+    stt,
-+    ev_queue: asyncio.Queue[STTQueueItem],
-+    journal: InMemoryRingBuffer,
-+    start: float,
-+    provider_errors: list[BaseException] | None = None,
-+) -> None:
-+    event_id = 0
-+    async for event in stt.events():
-+        event_id += 1
-+        received_offset_ms = (time.monotonic() - start) * 1000
-+        record_stt_received(
-+            journal,
-+            event_id=event_id,
-+            event=event,
-+            offset_ms=received_offset_ms,
-+            queue_depth=ev_queue.qsize(),
-+        )
-+        await ev_queue.put((event_id, event, received_offset_ms))
-+    # Provider errors are emitted on a task immediately before the terminal
-+    # sentinel is queued. Yield once so the synchronous subscriber records an
-+    # exhausted-socket failure before we classify stream exhaustion as normal.
-+    await asyncio.sleep(0)
-+    if provider_errors:
-+        raise provider_errors[-1]
-+    await ev_queue.put(None)
-+
-+
-+async def parrot_events(
-+    transport,
-+    ev_queue: asyncio.Queue[STTQueueItem],
-+    journal: InMemoryRingBuffer,
-+    start: float,
-+) -> None:
-+    last_text = ""
-+    while True:
-+        try:
-+            # If no new event arrives within SILENCE_TIMEOUT_S, we
-+            # interpret silence as "user is done" — the whole bug.
-+            item = await asyncio.wait_for(ev_queue.get(), timeout=SILENCE_TIMEOUT_S)
-+        except TimeoutError:
-+            if last_text:
-+                offset_ms = (time.monotonic() - start) * 1000
-+                print(f"  t+{offset_ms:6.0f}ms  PARROT → {last_text!r}")
-+                journal.append(
-+                    kind=JournalRecordKind.EVENT,
-+                    name="parrot.fire",
-+                    session_id=SESSION_ID,
-+                    data={
-+                        "stage": "parrot",
-+                        "committed_text": last_text,
-+                        "silence_timeout_s": SILENCE_TIMEOUT_S,
-+                        "offset_ms": offset_ms,
-+                    },
-+                )
-+                await speak_and_record(transport, journal, last_text, start)
-+                last_text = ""
-+            continue
-+        if item is None:
-+            break
-+        event_id, event, received_offset_ms = item
-+        # Deliberately acting on partials — chapter 2's rule, broken
-+        # on purpose. Chapter 4 restores it by waiting for a real
-+        # turn boundary from the VAD.
-+        last_text = event.text
-+        kind = "FINAL" if event.type == STTEventType.FINAL else "part "
-+        offset_ms = (time.monotonic() - start) * 1000
-+        print(f"  t+{offset_ms:6.0f}ms  [{kind}] {event.text}")
-+        record_stt_consumed(
-+            journal,
-+            event_id=event_id,
-+            event=event,
-+            received_offset_ms=received_offset_ms,
-+            consumed_offset_ms=offset_ms,
-+            queue_depth=ev_queue.qsize(),
-+        )
++class ParrotEventStreamEndedError(RuntimeError):
++    """Tells the TaskGroup that the STT stream ended, so the microphone task can stop."""
 +
 +
 +async def stop_when_parrot_ends(
@@ -382,7 +684,7 @@ personally heard this fail on your own voice.
 +    journal: InMemoryRingBuffer,
 +    start: float,
 +) -> None:
-+    """Turn normal queue exhaustion into a TaskGroup-wide stop signal."""
++    """When the STT stream ends, stop the microphone task too."""
 +    await parrot_events(transport, ev_queue, journal, start)
 +    raise ParrotEventStreamEndedError
 +
@@ -394,46 +696,51 @@ personally heard this fail on your own voice.
 -    session_id: str,
 -    *,
 -    duration_s: float = DURATION_S,
--) -> None:
--    """Run one stream with acquisition rollback and joined sibling tasks."""
--    # Register each cleanup as soon as ownership begins. If connect() or
--    # start_stream() raises after partial acquisition, the earlier callbacks
--    # still run. Successful acquisition unwinds as end → close → disconnect.
+-) -> str:
+-    """Transcribe ``duration_s`` of microphone audio and return the whole text."""
+-    # Each cleanup is registered the moment there is something to clean up, and
+-    # runs in reverse order: end the stream, close the provider, close the mic.
 +    provider_errors: list[BaseException] | None = None,
 +) -> None:
-+    """Own one parrot stream until cancellation, failure, or STT exhaustion."""
++    """Connect, run the three tasks until one stops, then release everything."""
      async with AsyncExitStack() as resources:
-+        # These objects exist before connect(), so register final cleanup
-+        # before the first fallible acquisition step.
++        # Registered before connect(), so a failed start still releases both.
          resources.push_async_callback(transport.disconnect)
          resources.push_async_callback(close_if_supported, stt)
          await transport.connect()
-
+@@ -124,91 +263,20 @@
          await stt.start_stream()
-+        # A logical stream exists only after start_stream() succeeds.
          resources.push_async_callback(stt.end_stream)
 
-         start = time.monotonic()
+-        clock = Clock(started=time.monotonic())
+-        segments: list[str] = []
 -        print(f"Speak for {duration_s:g} seconds...")
 -
 -        async def feed_audio() -> None:
--            """Push mic chunks into STT until the capture window elapses."""
+-            """Send microphone chunks to STT until the time is up."""
 -            async for chunk in transport.receive_audio():
 -                await stt.send_audio(chunk)
--                if time.monotonic() - start >= duration_s:
+-                now = time.monotonic()
+-                if loudness_dbfs(chunk.data) > QUIET_DBFS:
+-                    clock.last_sound = now
+-                if now - clock.started >= duration_s:
 -                    break
--            # Closing the STT stream is what triggers the upload (for
--            # OpenAI's batch provider) or the final commit (for Deepgram).
--            # For OpenAI this call blocks for the full round-trip: the
--            # partials you see start arriving *after* we get here.
+-            clock.mic_closed = time.monotonic()
+-            # "No more audio is coming." The provider now finishes its last
+-            # segment. OpenAI's upload API only starts working at this point.
 -            await stt.end_stream()
 -
 -        async def consume_events() -> None:
--            """Print every partial / final as soon as it arrives."""
+-            """Print each partial and final as it arrives, and keep the finals."""
 -            async for event in stt.events():
--                offset_ms = (time.monotonic() - start) * 1000
+-                now = time.monotonic()
+-                offset_ms = (now - clock.started) * 1000
 -                kind = "FINAL" if event.type == STTEventType.FINAL else "part "
 -                print(f"  t+{offset_ms:6.0f}ms  [{kind}] {event.text}")
+-                if event.type == STTEventType.FINAL:
+-                    # One final is one finished segment. Several can arrive.
+-                    segments.append(event.text)
+-                    clock.text_ready = now
 -                journal.append(
 -                    kind=JournalRecordKind.EVENT,
 -                    name=f"stt.{event.type.value}",
@@ -442,12 +749,10 @@ personally heard this fail on your own voice.
 -                        "stage": "stt",
 -                        "event_type": event.type.value,
 -                        "text": event.text,
--                        "offset_ms": offset_ms,
--                        # t_ms is an absolute monotonic timestamp using the
--                        # same field name later chapters use; offset_ms is
--                        # relative to capture start.
--                        "t_ms": time.monotonic() * 1000,
+-                        "offset_ms": offset_ms,  # since the microphone opened
+-                        "t_ms": now * 1000,  # the clock later chapters use
 -                    },
++        start = time.monotonic()
 +        print("Naive parrot. Talk to it. Ctrl-C when you're sick of it.")
 +        ev_queue: asyncio.Queue[STTQueueItem] = asyncio.Queue()
 +        observed_provider_errors = provider_errors if provider_errors is not None else []
@@ -459,25 +764,62 @@ personally heard this fail on your own voice.
 +                    listen_stt(stt, ev_queue, journal, start, observed_provider_errors)
                  )
 -
--        # TaskGroup cancels and joins one sibling before it lets the failure
--        # escape. Resource cleanup therefore never races a live feeder or
--        # event consumer.
+-        # Both run at once: text comes back while audio is still going out.
+-        # If one fails, the group stops the other before cleanup begins.
 -        async with asyncio.TaskGroup() as streams:
 -            streams.create_task(feed_audio())
 -            streams.create_task(consume_events())
 -
+-        text = " ".join(segments)
+-        report_wait(clock, text, len(segments), journal, session_id)
+-        return text
 -
--async def main(provider: str = "openai") -> None:
--    config = build_stt_config(provider)
--    session_id = f"ch02-streaming-{provider}-{int(time.time())}"
+-
+-def report_wait(
+-    clock: Clock,
+-    text: str,
+-    segment_count: int,
+-    journal: InMemoryRingBuffer,
+-    session_id: str,
+-) -> None:
+-    """Print and journal how long the text took, counted from the last sound."""
+-    wait_ms = clock.ms_after_last_sound(clock.text_ready)
+-    open_ms = clock.ms_after_last_sound(clock.mic_closed)
+-    plural = "" if segment_count == 1 else "s"
+-    print(f"\n{segment_count} segment{plural}: {text or '<nothing recognized>'}")
+-    if wait_ms is None or open_ms is None:
+-        print(f"No text, or no sound above {QUIET_DBFS:g} dBFS. Is the right microphone selected?")
+-    elif wait_ms < 0:
+-        print("The text was ready before the last loud sound. Something was still making noise.")
+-    else:
+-        print(f"Text ready {wait_ms:.0f} ms after you stopped speaking.")
+-        if wait_ms > open_ms:
+-            print(f"  {open_ms:.0f} ms of that passed before the script closed the microphone.")
+-    journal.append(
+-        kind=JournalRecordKind.EVENT,
+-        name="stt.text_ready",
+-        session_id=session_id,
+-        data={
+-            "stage": "stt",
+-            "text": text,
+-            "segments": segment_count,
+-            "last_sound_to_text_ms": wait_ms,
+-            "last_sound_to_mic_closed_ms": open_ms,
+-        },
+-    )
 +                streams.create_task(stop_when_parrot_ends(transport, ev_queue, journal, start))
 +        except* ParrotEventStreamEndedError:
-+            # ``parrot_events`` consumed the listener's None sentinel. Raising
-+            # inside its wrapper makes TaskGroup cancel and join the infinite
-+            # microphone feeder before resource teardown begins.
-+            pass
-+
-+
++            pass  # a normal end; the TaskGroup has already stopped the microphone task
+
+
+ def write_bundle(journal: InMemoryRingBuffer, session_id: str) -> None:
+@@ -219,43 +287,40 @@
+     print(f"\nWrote bundle → {path}")
+
+
+-async def main(provider: str = PROVIDERS[0]) -> None:
+-    config = build_stt_config(provider)
+-    session_id = f"ch02-streaming-{provider}-{int(time.time())}"
 +async def main() -> None:
 +    oai_key = os.getenv("OPENAI_API_KEY")
 +    dg_key = os.getenv("DEEPGRAM_API_KEY")
@@ -485,11 +827,9 @@ personally heard this fail on your own voice.
 +        raise SystemExit("Set OPENAI_API_KEY (for TTS) and DEEPGRAM_API_KEY (for STT).")
 
      journal = InMemoryRingBuffer(capacity=10_000)
--    # The same STT factory from batch.py — the CLI changes only its config.
--    # The start/send/events consumer below is provider-independent.
+-    # Only the config differs between providers. The code that sends audio and
+-    # reads events is the same for all of them.
 -    stt = create_stt_provider(config)
--
--    # LocalTransport's 24 kHz pipeline rate matches chapters 3+.
      transport = LocalTransport(LocalTransportConfig(audio_format=PCM16_MONO_24K))
 
 -    journal.append(
@@ -500,19 +840,12 @@ personally heard this fail on your own voice.
 -            "provider": provider,
 -            "credential_env": PROVIDER_ENV_VARS[provider],
 -            "event_timing": PROVIDER_TIMING[provider],
--            "input_sample_rate_hz": PCM16_MONO_24K.sample_rate,
--            "provider_target_sample_rate_hz": (
--                PCM16_MONO_24K.sample_rate if provider == "deepgram" else None
--            ),
 -        },
 -    )
 -
--    await run_streaming(stt, transport, journal, session_id)
-+    # Deepgram emits partials mid-speech, which is what this chapter needs
-+    # to feel break. Its STT factory config takes provider-specific args via
-+    # ``params``. ``sample_rate=24000`` matches our LocalTransport's mic
-+    # format. Capture terminal provider errors so an exhausted reconnect loop
-+    # cannot look like an ordinary end of the STT event stream.
++    # Deepgram sends partials while you are still talking, which the timer needs.
++    # ``sample_rate=24000`` matches the microphone format above. A provider that
++    # loses its connection for good reports it on the event bus.
 +    provider_errors: list[BaseException] = []
 +    event_bus = EventBus()
 +    event_bus.subscribe(Error, lambda event: provider_errors.append(event.exception))
@@ -524,17 +857,14 @@ personally heard this fail on your own voice.
 +        )
 +    )
 +
-+    try:
++    print("Wear headphones. Nothing here cancels echo yet, so on speakers the bot hears itself.")
+     try:
+-        await run_streaming(stt, transport, journal, session_id)
 +        await run_parrot(stt, transport, journal, provider_errors)
 +    except (KeyboardInterrupt, asyncio.CancelledError):
 +        pass
-
-     RUNS_DIR.mkdir(exist_ok=True)
--    bundle_path = RUNS_DIR / f"{session_id}.bundle"
-+    bundle_path = RUNS_DIR / f"{SESSION_ID}.bundle"
-     session_stub = types.SimpleNamespace(journal=journal)
-     export_debug_bundle(session_stub, bundle_path, overwrite=True)
--    print(f"\nWrote bundle → {_display_path(bundle_path)}")
+     finally:
+-        write_bundle(journal, session_id)
 -
 -
 -def parse_args() -> argparse.Namespace:
@@ -542,11 +872,11 @@ personally heard this fail on your own voice.
 -    parser.add_argument(
 -        "--provider",
 -        choices=PROVIDERS,
--        default="openai",
--        help="STT provider: OpenAI batches locally; Deepgram emits during speech.",
+-        default=PROVIDERS[0],
+-        help="openai-realtime and deepgram answer while you speak; openai answers afterwards.",
 -    )
 -    return parser.parse_args()
-+    print(f"\nWrote bundle → {bundle_path.relative_to(Path.cwd())}")
++        write_bundle(journal, SESSION_ID)
 
 
  if __name__ == "__main__":
@@ -559,204 +889,3 @@ personally heard this fail on your own voice.
 
 </details>
 <!-- END auto:diff -->
-
-## Run it
-
-```bash
-uv run python docs/teaching/03-parrot-naive/main.py
-```
-
-Talk. It repeats. Ctrl-C to stop.
-
-Before involving a microphone or provider, make the fixed-timeout tradeoff
-visible with deterministic journal-shaped records:
-
-```bash
-uv run python docs/teaching/03-parrot-naive/timeout_policy_probe.py
-```
-
-The 500 ms case fires 45 ms before the next word arrives; stretching the same
-policy to 2 seconds avoids that split only by adding roughly 2 seconds before
-every genuine commit.
-
-## The naive plan
-
-> If no new STT partial has arrived in **500 ms**, the user is
-> done. Take the last partial text, hand it to TTS, play it.
-
-Reasonable-sounding. Chapter 2's boundary was "partials may drive
-reversible observation or speculation, but irreversible output waits for
-`STTFinal`." We are **deliberately** crossing that boundary here by speaking
-a partial so you can feel why it exists.
-
-## Architecture
-
-```
- ┌─────┐    ┌─────┐   partials+finals   ┌───────────────┐
- │ Mic │ ──►│ STT │ ──────────────────► │ ingress queue │
- └─────┘    └─────┘                     └───────┬───────┘
-                                               ▼
-                                      ┌─────────────────┐    ┌─────┐
-                                      │ silence-timeout │──► │ TTS │
-                                      │     parrot      │    └─────┘
-                                      └─────────────────┘
-                                      (blocks on speak())
-```
-
-## Keep the intended bug isolated
-
-This chapter deliberately breaks one rule: it treats a 500 ms gap in consumed
-STT events as permission to speak a partial hypothesis. It does **not** need to
-reintroduce unrelated lifetime bugs to make that failure visceral.
-
-The surrounding scaffold is inherited from chapter 2:
-
-- `AsyncExitStack` registers transport disconnect and provider close before
-  `connect()`, then registers `end_stream()` only after logical stream startup.
-  Connect and start failures therefore unwind only the ownership that exists.
-- `TaskGroup` owns the microphone feeder, STT listener, and parrot consumer.
-  A failure in any child cancels and joins the other two before resource
-  teardown.
-- A long-running parrot has one extra case: the STT listener can end normally
-  while the microphone feeder is intentionally infinite. Provider `Error`
-  events are captured first, so failed WebSocket exhaustion propagates instead
-  of sharing this path. After a genuinely normal end, the parrot drains the
-  listener's `None` sentinel and a private
-  `ParrotEventStreamEndedError` turns that terminal condition into a caught
-  TaskGroup stop signal. The feeder is cancelled and joined; the sentinel does
-  not escape as an application error.
-
-Run all five paths without credentials or audio hardware:
-
-```bash
-uv run python docs/teaching/03-parrot-naive/parrot_lifecycle_probe.py
-```
-
-`normal_event_end` shows `transport.receive.cancelled` before `stt.end`,
-`stt.close`, and `transport.disconnect`. `failed_event_end` follows the same
-ordered teardown but reports the STT failure instead of suppressing it. The two
-startup failures never record `stt.end`, while the feed failure cancels the STT
-listener before teardown. That leaves the silence timeout as the only
-deliberate failure introduced by this chapter.
-
-## Break it, deliberately
-
-Say each of these and watch the parrot commit to the wrong thing:
-
-1. **"The capital of France is... uh... Paris."** The 500 ms
-   timeout fires during the "uh." The parrot speaks "The capital
-   of France is" while you continue with "Paris." New STT events queue behind
-   the blocking TTS call, then may be treated as a second fragment after the
-   first audio finishes.
-2. **"I was thinking... [long pause] ...we should order pizza."**
-   Same story. Thinking pauses indistinguishable from done.
-3. **A list: "apples, bananas, pears."** Commas are 300-500 ms
-   of silence. Bot fires mid-list.
-4. **A yes/no question with rising intonation.** A short, clean
-   sentence — works! Sometimes. Until the provider partial
-   happens to land late and the timeout fires first.
-
-## Why it breaks
-
-Silence is not a boolean that can be read off the microphone:
-
-| What it looks like | What it is |
-|---|---|
-| 500 ms no partial | End of turn |
-| 500 ms no partial | Thinking pause |
-| 500 ms no partial | Breath |
-| 500 ms no partial | Provider happened to be slow |
-
-The STT partial layer cannot distinguish these. It's a thresholding
-decision on the wrong signal. Whatever number you pick for the
-timeout, you will get either **false fires** (low number) or a
-**sluggish bot** (high number). There is no good value.
-
-## Read the journal
-
-Open the bundle in `runs/`:
-
-```python
-from easycat.debug.testing import load_bundle
-
-b = load_bundle("docs/teaching/03-parrot-naive/runs/<file>.bundle")
-for r in b.records():
-    if r["name"].startswith(("stt.", "parrot.")):
-        print(
-            r["sequence"],
-            r["data"].get("offset_ms"),
-            r["name"],
-            r["data"].get("text") or r["data"].get("committed_text"),
-        )
-```
-
-Find the moment the parrot committed with the maintained analyzer:
-
-```bash
-uv run python docs/teaching/03-parrot-naive/inspect_timeout.py \
-  docs/teaching/03-parrot-naive/runs/<file>.bundle
-```
-
-Each provider event now has one `event_id` across two records:
-
-- `stt.received.offset_ms` is when `listen_stt()` received the provider event
-  and queued it. This is the ingress clock.
-- `stt.partial` or `stt.final` records when the parrot dequeued that same
-  event. Its `received_offset_ms`, `consumer_lag_ms`, and queue depth expose
-  head-of-line blocking.
-
-The timeout starts after the latest *consumed* STT event, which can be a
-partial or a final. The `parrot.fire` offset will be **at least** 500 ms after
-that trigger; event-loop scheduling contributes the reported
-`scheduler_overshoot_ms`. For the next partial, the analyzer reports both
-`post_fire_ingress_gap_ms` (when the provider event reached the process) and
-`post_fire_consumer_gap_ms` (when the parrot finally handled it).
-`consumer_backlog_ms` is the difference. A large backlog proves delay behind
-`speak()`; it is not provider latency and it is not a dropped event.
-
-### Output acceptance is separate evidence
-
-`recipes.speak()` returns `(accepted_chunks, rejected_chunks)` from the
-transport and the parrot writes those counts to `parrot.delivery`. Run the
-same contract without a microphone, TTS account, or speaker:
-
-```bash
-uv run python docs/teaching/03-parrot-naive/speak_acceptance_probe.py
-```
-
-The scripted TTS produces three chunks; the transport accepts two and rejects
-one. These counts prove only transport acceptance. They do not prove that the
-accepted chunks reached a device or were heard—the playback-evidence lesson in
-chapter 9 adds that later boundary.
-
-## Try breaking it
-
-Change `SILENCE_TIMEOUT_S` at the top of `main.py` from `0.5` to
-`2.0`. Re-run. Observations:
-
-- Fewer false fires on "um."
-- Feels sluggish. Turn latency is now permanently 2 seconds.
-
-Then try `0.2`. It will fire on every breath. Somewhere between
-the extremes is *your* personal compromise on *your* voice — and
-that is still worse than the real thing.
-
-## What you should feel now
-
-Three failure modes, minimum. You should be actively asking for
-VAD — for a signal that is "the microphone is currently carrying
-speech" rather than "STT has been quiet."
-
-<!-- BEGIN auto:practice-handoff -->
-## Practice and self-check
-
-Work through [the chapter exercises](./EXERCISES.md), then try their closing
-self-check from memory. If an answer is weak, rerun the hardware-free
-checkpoint or revisit the section that owns the gap.
-<!-- END auto:practice-handoff -->
-
-## What's next
-
-[Chapter 4 — VAD + pre-roll](../04-vad-preroll/) replaces the
-silence timeout with a real voice-activity detector and a
-pre-roll buffer, then replays your breakers through it.

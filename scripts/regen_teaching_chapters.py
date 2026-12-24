@@ -57,101 +57,54 @@ sync with the chapter's source code and ladder order:
   The script rewrites the line-range fragment of the link that immediately
   follows the marker.
 
-* A chapter-local hardware-free checkpoint derived from
-  ``docs/teaching/offline_spine.py``::
+* A no-hardware checkpoint derived from ``docs/teaching/offline_spine.py``::
 
       <!-- BEGIN auto:offline-checkpoint -->
-      > **Hardware-free checkpoint:** prove `first-audio outcomes` without a
-      > microphone, speakers, or provider credentials:
+      > **Try it now, no microphone or API key needed.**
       >
-      > **Predict first:** Which delivery outcome will appear when no chunks,
-      > rejected chunks, or accepted audio are produced?
+      > **Predict:** ...
       >
       > ```bash
-      > uv run python docs/teaching/05-blocking-agent/tts_outcome_probe.py
+      > uv run python docs/teaching/05-blocking-agent/gap_decomposition_probe.py
       > ```
       >
-      > **Evidence to find:** no chunks, all rejected, and first accepted audio
-      > produce three distinct outcomes.
+      > **Look for:** ...
       >
-      > **Explain the result:** connect each outcome to its accepted/rejected
-      > counts and first-audio milestone.
-      >
-      > [See all 16 checkpoints](../#hardware-free-checkpoint-spine).
+      > **Then explain:** ...
       <!-- END auto:offline-checkpoint -->
 
-  The renderer inserts this block after the chapter's opening summary and
-  refreshes the concept and command from the spine's single manifest.
+  The wording comes from the spine manifest. Put the block right after the
+  section that explains the idea it tests: a prediction only teaches something
+  once the learner has a model to predict with. When the block is missing, the
+  renderer inserts it before ``## Try breaking it``; an existing block is
+  refreshed where it stands.
 
-* A two-chapter-lag retrieval prompt before chapters 2-15::
+* A collapsed warm-up question from two chapters earlier (chapters 2-15)::
 
       <!-- BEGIN auto:spaced-retrieval -->
-      ## Recall before reading
-
-      > **Following the ladder? Spaced retrieval — Chapter 3**
-      >
-      > Close earlier chapters and answer the Chapter 3 checkpoint prediction
-      > from memory before reading further. Then connect its concept to the
-      > current chapter and rerun its probe only after recording an answer.
+      <details markdown="1">
+      <summary>Warm-up from Chapter 3 — ... (optional, one minute)</summary>
+      ...
+      </details>
       <!-- END auto:spaced-retrieval -->
 
-  The prompt reuses the earlier checkpoint manifest without revealing its
-  expected evidence. Learners entering at a later chapter may skip it; learners
-  following the ladder get delayed, interleaved recall before new material.
+  It reuses the earlier checkpoint's question without giving away the answer.
+  It is collapsed so it never stands between a reader and the new idea.
 
-* A narrative-to-practice handoff before the chapter's next-step section::
+* A pointer to the exercises before the chapter's closing section
+  (``auto:practice-handoff``).
 
-      <!-- BEGIN auto:practice-handoff -->
-      ## Practice and self-check
+* On exercise pages: how to use the tasks (``auto:exercise-protocol``, before
+  the first task), how to use the self-check (``auto:self-check-protocol``,
+  under its heading), and a closing block with the cumulative checkpoint replay
+  and onward links (``auto:exercise-completion``).
 
-      Work through the chapter exercises, then try their closing self-check
-      from memory.
-      <!-- END auto:practice-handoff -->
-
-* A completion-evidence protocol before the first exercise task::
-
-      <!-- BEGIN auto:exercise-protocol -->
-      > **Completion evidence for every task**
-      >
-      > 1. **Before hints:** keep your initial prediction or plan.
-      > 2. **After the attempt:** keep the exact command or change and one
-      >    observed field, measurement, or behavior.
-      > 3. **Before moving on:** explain why the evidence supports or changes
-      >    your model.
-      >
-      > A task is complete when all three are present.
-      <!-- END auto:exercise-protocol -->
-
-  The renderer places this after any exercise-page introduction and before the
-  first task, so every applied exercise shares one concrete completion contract.
-
-* A completion footer at the end of each exercise page::
-
-      <!-- BEGIN auto:exercise-completion -->
-      ---
-      Self-check complete? Prepare the cumulative spine, then replay it through
-      this chapter:
-
-      ```bash
-      uv sync --extra quickstart --group dev
-      uv run python docs/teaching/offline_spine.py --run --through 5 --jobs 4 --show-evidence
-      ```
-
-      - Review the chapter narrative
-      - Update the progress worksheet
-      - Continue to Chapter 6 →
-      <!-- END auto:exercise-completion -->
-
-  Together these blocks make the narrative → practice → recall → next-chapter
-  loop explicit while deriving all chapter links from ladder order.
-
-* Hand-authored exercise hints revealed progressively between attempts::
+* Hand-authored exercise hints revealed one at a time::
 
       <!-- BEGIN auto:exercise-hints -->
       **Hints**
 
-      After your first attempt, open Hint 1 only. Try again before opening
-      the next hint.
+      Try it first, then open one hint at a time.
 
       <details markdown="1">
       <summary>Hint 1 of 2</summary>
@@ -159,39 +112,11 @@ sync with the chapter's source code and ladder order:
       The hand-authored hint content stays here.
 
       </details>
-
-      <details markdown="1">
-      <summary>Hint 2 of 2</summary>
-
-      Each numbered hint gets its own disclosure.
-
-      </details>
+      ...
       <!-- END auto:exercise-hints -->
 
-  The renderer preserves each numbered hint while adding or refreshing one
-  disclosure per clue. Learners make a fresh attempt between hints instead of
-  exposing the whole sequence after the first try.
-
-* A closed-book retrieval gate under every self-check heading::
-
-      ## Self-check
-
-      <!-- BEGIN auto:self-check-protocol -->
-      > **Closed-book retrieval gate**
-      >
-      > 1. Close the chapter narrative and every hint disclosure.
-      > 2. Answer every numbered question below from memory, aloud or in writing.
-      > 3. Support each answer with at least one observed field, measurement, or behavior
-      >    from your attempt record.
-      > 4. Mark each answer **pass** or **retry** in your progress record.
-      >
-      > If an answer needs notes, reopen only the section that owns the weak concept,
-      > correct your explanation, close it, and retry. Continue only when every answer
-      > passes without looking.
-      <!-- END auto:self-check-protocol -->
-
-  The hand-authored chapter questions stay below this generated protocol; the
-  gate makes recall and targeted retry consistent across the ladder.
+  Write hints as ``**Hints**`` followed by a numbered list; the renderer wraps
+  each number in its own disclosure and preserves the content on later runs.
 
 The blocks render fine on GitHub (the markers are HTML comments) and
 also display correctly inside MkDocs. Run after editing any chapter
@@ -237,87 +162,78 @@ PHASE_REVIEWS = {
     9: PhaseReview(
         title="Build phase review",
         prompt=(
-            "Without notes, draw one turn from raw input format through STT partial/final, "
-            "endpointing, agent/TTS, transport acceptance, and barge-in cancellation"
+            "Without notes, draw one spoken turn from the microphone to the loudspeaker, then "
+            "draw what changes when the user interrupts halfway through the reply"
         ),
         criteria=(
             (
                 "Coverage",
-                "the drawing includes every stage from input format through interruption",
+                "every stage from raw samples through barge-in is on the drawing",
             ),
             (
                 "Causality",
                 (
-                    "it marks which observations may revise, which actions commit, and why "
-                    "cancellation ordering preserves the next utterance"
+                    "each arrow says what starts the next stage, and you can point to the two or "
+                    "three places where the user is kept waiting"
                 ),
             ),
             (
                 "Evidence",
-                (
-                    "it cites attempt evidence for format, partial/final policy, first audio, and "
-                    "interruption ordering"
-                ),
+                "at least three of those claims cite a number or record you saw in a checkpoint",
             ),
             (
                 "Limits",
-                "it states one caller-heard claim that transport acceptance still cannot prove",
+                "it names one thing about what the user heard that the software cannot know",
             ),
         ),
     ),
     12: PhaseReview(
         title="Operate phase review",
-        prompt=("Given an unfamiliar bad call, write the diagnostic order before proposing a fix"),
+        prompt=(
+            "A user reports that the bot kept talking over them. Write down what you would look "
+            "at, in order, before you change anything"
+        ),
         criteria=(
             (
                 "Coverage",
-                "the order covers NR/AEC, journal queries, and latency/eval coverage",
+                "the order covers the audio itself, the journal, and the latency numbers",
             ),
             (
                 "Causality",
-                (
-                    "it explains why each check precedes the proposed fix and names the strongest "
-                    "supported cause"
-                ),
+                "each step says which explanation it would rule in or out",
             ),
             (
                 "Evidence",
-                "it cites one bundle or probe result that identifies the bottleneck",
+                "it names the exact records or metrics you would query",
             ),
             (
                 "Limits",
-                "it names missing evidence and the metric that would catch a regression",
+                "it says what one bad call cannot tell you, and which metric would",
             ),
         ),
     ),
     14: PhaseReview(
         title="Generalise phase review",
         prompt=(
-            "Design one provider × transport × agent comparison that changes one axis at a time "
-            "while preserving the session and bridge contracts"
+            "You want to know whether a different TTS provider makes the bot feel faster on the "
+            "phone. Design the comparison"
         ),
         criteria=(
             (
                 "Coverage",
-                "the design names the config or bridge boundary for every axis",
+                "it names the config or bridge boundary you would change, and what stays fixed",
             ),
             (
                 "Causality",
-                (
-                    "it explains what changes on the selected axis and how the other axes stay "
-                    "controlled"
-                ),
+                "it explains why only one thing changes at a time",
             ),
             (
                 "Evidence",
-                (
-                    "it names one invariant event/state shape and the measurement "
-                    "that decides the tradeoff"
-                ),
+                "it names the measurement that decides the question and how many turns you need",
             ),
             (
                 "Limits",
-                "it states one comparison claim that the selected measurement cannot support",
+                "it states one conclusion the measurement would not support",
             ),
         ),
     ),
@@ -326,31 +242,25 @@ SHIP_PHASE_REVIEW = PhaseReview(
     title="Ship phase review and finish the ladder",
     prompt=(
         "Run `uv run python docs/teaching/offline_spine.py --run --jobs 4 --show-evidence`. "
-        "Then, without notes, explain the path from raw PCM through a multi-session production "
-        "service, including ownership, start rollback, shutdown, and postmortem evidence"
+        "Then explain to a colleague, without notes, how a voice agent works: from pressure at "
+        "a microphone to a service handling many calls at once"
     ),
     criteria=(
         (
             "Coverage",
-            "the explanation connects raw audio, turn processing, and multi-session operation",
+            "the explanation connects audio, turn-taking, the agent, playback, and operations",
         ),
         (
             "Causality",
-            "it explains how ownership, start rollback, and shutdown protect peer sessions",
+            "it explains why each EasyCat component exists by naming the failure it prevents",
         ),
         (
             "Evidence",
-            (
-                "all 16 offline checkpoints pass and it cites the result that "
-                "changed the learner's model most"
-            ),
+            "it cites the checkpoint result that changed your mental model the most",
         ),
         (
             "Limits",
-            (
-                "it states one production claim the postmortem evidence cannot prove and the next "
-                "measurement needed"
-            ),
+            "it names one thing you would still have to measure in production",
         ),
     ),
 )
@@ -595,8 +505,11 @@ def render_diff(chapter: Chapter, attrs: dict[str, str]) -> str:
         # reject a regenerated README.
         diff_text = re.sub(r"(?m)^ $", "", diff_text)
     diff_text = diff_text.rstrip() + "\n"
-    summary = f"Full unified diff vs <code>{prev_slug}/{prev_src}</code> (auto-generated)"
-    return f"\n<details>\n<summary>{summary}</summary>\n\n```diff\n{diff_text}```\n\n</details>\n"
+    summary = f"Every line that changed since <code>{prev_slug}/{prev_src}</code>"
+    return (
+        f'\n<details markdown="1">\n<summary>{summary}</summary>\n\n'
+        f"```diff\n{diff_text}```\n\n</details>\n"
+    )
 
 
 def render_linerange(chapter: Chapter, attrs: dict[str, str]) -> str:
@@ -622,25 +535,17 @@ def _spaced_retrieval_for(chapter: Chapter) -> tuple[Chapter, dict[str, object]]
 
 def render_exercise_protocol() -> str:
     return (
-        "> **Completion evidence for every task**\n"
-        ">\n"
-        "> 1. **Before hints:** keep your initial prediction or plan.\n"
-        "> 2. **After the attempt:** keep the exact command or change and one observed field,\n"
-        ">    measurement, or behavior.\n"
-        "> 3. **Before moving on:** explain in one sentence why the evidence supports or changes\n"
-        ">    your model.\n"
-        ">\n"
-        "> A task is complete when all three are present. Keep a wrong first answer visible;\n"
-        "> it is evidence to explain after revealing hints, not an answer to rewrite."
+        "> **How to use these.** Write down what you expect before you run anything, then\n"
+        "> compare it with what happened. A wrong prediction is the useful kind: work out why\n"
+        "> before you move on. Hints are ordered from nudge to answer, so open one at a time."
     )
 
 
 def render_practice_handoff() -> str:
     return (
-        "## Practice and self-check\n\n"
-        "Work through [the chapter exercises](./EXERCISES.md), then try their closing\n"
-        "self-check from memory. If an answer is weak, rerun the hardware-free\n"
-        "checkpoint or revisit the section that owns the gap."
+        "## Practice\n\n"
+        "Work through [the exercises](./EXERCISES.md), then answer the self-check at the end\n"
+        "of that page without looking back here."
     )
 
 
@@ -649,42 +554,19 @@ def render_spaced_retrieval(chapter: Chapter) -> str | None:
     if retrieval is None:
         return None
     earlier, earlier_checkpoint = retrieval
-    current_checkpoint = _offline_checkpoint_for(chapter)
-    prediction_lines = textwrap.wrap(
+    question_lines = textwrap.wrap(
         str(earlier_checkpoint["prediction"]),
-        width=93,
-        break_long_words=False,
-        break_on_hyphens=False,
-    )
-    connection_lines = textwrap.wrap(
-        f"After recording your answer, explain one way `{earlier_checkpoint['concept']}` "
-        f"changes how you reason about `{current_checkpoint['concept']}`. Keep the first "
-        "answer visible.",
-        width=93,
+        width=95,
         break_long_words=False,
         break_on_hyphens=False,
     )
     return (
-        "## Recall before reading\n\n"
-        f"> **Following the ladder? Spaced retrieval — {_chapter_title(earlier)}**\n"
-        ">\n"
-        "> Close earlier chapters and answer from memory before reading further. If this\n"
-        "> chapter is your starting point, skip this block.\n"
-        ">\n"
-        "> **Answer from memory:**\n"
-        ">\n"
-        + "".join(f"> {line}\n" for line in prediction_lines)
-        + ">\n"
-        + "".join(f"> {line}\n" for line in connection_lines)
-        + ">\n"
-        + "> **Check only after answering:**\n"
-        ">\n"
-        "> ```bash\n"
-        f"> {earlier_checkpoint['command']}\n"
-        "> ```\n"
-        ">\n"
-        "> Cite one observed field, measurement, or behavior; repair only the part your\n"
-        "> evidence disproved.\n"
+        '<details markdown="1">\n'
+        f"<summary>Warm-up from {_chapter_title(earlier)} (optional, one minute)</summary>\n\n"
+        "Answer from memory, then run the check:\n\n" + "\n".join(question_lines) + "\n\n```bash\n"
+        f"{earlier_checkpoint['command']}\n"
+        "```\n\n"
+        "</details>\n"
     )
 
 
@@ -709,10 +591,8 @@ def render_exercise_completion(chapter: Chapter) -> str:
     else:
         links.append("[Return to the teaching ladder](../)")
     return (
-        "---\nSelf-check complete? Prepare the cumulative spine, then replay it through "
-        "this chapter:\n\n"
+        "---\n\nReplay every no-hardware checkpoint up to this chapter:\n\n"
         "```bash\n"
-        f"{checkpoint['setup_command']}\n"
         "uv run python docs/teaching/offline_spine.py --run "
         f"--through {checkpoint['chapter']} --jobs 4 --show-evidence\n"
         "```\n\n" + "\n".join(f"- {link}" for link in links)
@@ -726,8 +606,7 @@ def render_exercise_hints(body: str) -> str:
         "<!-- BEGIN auto:exercise-hints -->",
         "**Hints**",
         "",
-        "After your first attempt, open Hint 1 only. Close it and try again before opening",
-        "the next hint; keep each attempt in your evidence record.",
+        "Try it first, then open one hint at a time.",
     ]
     for number, hint in enumerate(hints, start=1):
         hint_content = NUMBERED_HINT_RE.sub("", hint, count=1)
@@ -800,17 +679,8 @@ def _exercise_hint_source(rendered_body: str) -> str:
 
 def render_self_check_protocol() -> str:
     return (
-        "> **Closed-book retrieval gate**\n"
-        ">\n"
-        "> 1. Close the chapter narrative and every hint disclosure.\n"
-        "> 2. Answer every numbered question below from memory, aloud or in writing.\n"
-        "> 3. Support each answer with at least one observed field, measurement, or behavior\n"
-        ">    from your attempt record.\n"
-        "> 4. Mark each answer **pass** or **retry** in your progress record.\n"
-        ">\n"
-        "> If an answer needs notes, reopen only the section that owns the weak concept,\n"
-        "> correct your explanation, close it, and retry. Continue only when every answer\n"
-        "> passes without looking."
+        "> Close the chapter and answer from memory, out loud or in writing. If one question\n"
+        "> stops you, reread only the section that covers it, then try again."
     )
 
 
@@ -862,8 +732,7 @@ def _render_phase_review(review: PhaseReview) -> list[str]:
         "",
         textwrap.fill(f"{review.prompt}.", width=99),
         "",
-        "Score the result against all four criteria below. Mark each criterion **pass** or",
-        "**retry** in your progress record; advance only at 4/4 and redo only missed criteria.",
+        "Your answer is ready when it covers all four of these:",
         "",
         *[_progress_item(label, f"{criterion}.") for label, criterion in review.criteria],
     ]
@@ -937,22 +806,12 @@ def render_progress_worksheet() -> str:
         "",
         "[← Teaching ladder](./)",
         "",
-        "This is a generated **blank template**. Copy it to a personal notes location before",
-        "checking boxes; regeneration restores this file to its blank state. Keep commands,",
-        "record names, measurements, and explanations in your copy—not credentials, raw audio,",
-        "or sensitive transcript text.",
+        "This is a generated blank template, so copy it somewhere of your own before ticking",
+        "boxes. Your notes are most useful if they keep the predictions you got wrong and what",
+        "changed your mind. Leave credentials, recordings, and private transcripts out.",
         "",
-        "A chapter is complete only when every box on its card is checked and its self-check",
-        "score reaches N/N. Retry only missed answers; preserve wrong predictions because they",
-        "are evidence to explain, not history to rewrite. Chapters 2-15 begin with a",
-        "two-chapter-lag recall. At each phase boundary, pass all four integration criteria at",
-        "4/4 before starting the next chapter card.",
-        "",
-        "Every card's **Prepare** and **Run** pair is the chapter's *hardware-free checkpoint*",
-        "probe — it needs no microphone and no provider keys. That is deliberately a smaller",
-        "install than the chapter's own `main.py`, whose prerequisites (extra provider markers,",
-        "API keys, transport extras) live in each chapter README and are linked from every",
-        "Prepare line. Follow the README when you run the chapter itself.",
+        "Every **Check** command runs without a microphone or an API key. The chapters'",
+        "own `main.py` scripts usually need both; each chapter lists its prerequisites.",
     ]
     for chapter in discover_chapters():
         checkpoint = _offline_checkpoint_for(chapter)
@@ -971,56 +830,16 @@ def render_progress_worksheet() -> str:
                 "",
             ]
         )
-        if spaced_retrieval := _spaced_retrieval_for(chapter):
-            earlier, _ = spaced_retrieval
-            sections.append(
-                _progress_item(
-                    "Recall earlier",
-                    f"before the narrative, retrieve {_chapter_title(earlier)} in "
-                    f"[Recall before reading](./{chapter.slug}/#recall-before-reading); keep "
-                    "the first answer and its evidence-backed repair.",
-                )
-            )
         sections.extend(
             [
                 _progress_item("Predict", str(checkpoint["prediction"])),
-                _progress_command_item(
-                    "Prepare",
-                    checkpoint["setup_command"],
-                    prefix="from the repository root, run ",
-                    suffix=(
-                        " — enough for this card's hardware-free checkpoint. The chapter's "
-                        f"own `main.py` may need more; see [its prerequisites]"
-                        f"(./{chapter.slug}/#prerequisites)."
-                    ),
-                ),
-                _progress_command_item("Run", checkpoint["command"]),
-                _progress_item(
-                    "Find",
-                    f"{checkpoint['evidence']}.",
-                ),
-                _progress_item(
-                    "Reflect",
-                    f"{checkpoint['reflection']}.",
-                ),
+                _progress_command_item("Check", checkpoint["command"]),
+                _progress_item("Explain", f"{checkpoint['reflection']}."),
                 _progress_item(
                     "Practice",
-                    f"complete [the chapter exercises](./{chapter.slug}/EXERCISES.md) and keep "
-                    "an attempt record for every task.",
-                ),
-                _progress_item(
-                    "Retrieve",
-                    f"pass all {question_count} numbered questions in "
-                    f"[the closed-book self-check](./{chapter.slug}/EXERCISES.md#self-check); "
-                    f"record {question_count}/{question_count} with one attempt-evidence "
-                    "citation per answer.",
-                ),
-                _progress_command_item(
-                    "Replay",
-                    "uv run python docs/teaching/offline_spine.py --run "
-                    f"--through {chapter_number} --jobs 4 --show-evidence",
-                    prefix="run ",
-                    suffix=" and explain any mismatch.",
+                    f"[the exercises](./{chapter.slug}/EXERCISES.md), then all "
+                    f"{question_count} [self-check](./{chapter.slug}/EXERCISES.md#self-check) "
+                    "questions from memory.",
                 ),
             ]
         )
@@ -1030,40 +849,26 @@ def render_progress_worksheet() -> str:
     return "\n".join(sections)
 
 
+def _quoted(label: str, content: object, *, terminator: str = "") -> str:
+    lines = textwrap.wrap(
+        f"**{label}** {content}{terminator}",
+        width=95,
+        break_long_words=False,
+        break_on_hyphens=False,
+    )
+    return "".join(f"> {line}\n" for line in lines)
+
+
 def render_offline_checkpoint(chapter: Chapter) -> str:
     checkpoint = _offline_checkpoint_for(chapter)
-    concept = checkpoint["concept"]
-    command = checkpoint["command"]
-    prediction_lines = textwrap.wrap(
-        f"**Predict first:** {checkpoint['prediction']}",
-        width=95,
-        break_long_words=False,
-        break_on_hyphens=False,
-    )
-    evidence_lines = textwrap.wrap(
-        f"**Evidence to find:** {checkpoint['evidence']}.",
-        width=95,
-        break_long_words=False,
-        break_on_hyphens=False,
-    )
-    reflection_lines = textwrap.wrap(
-        f"**Explain the result:** {checkpoint['reflection']}.",
-        width=95,
-        break_long_words=False,
-        break_on_hyphens=False,
-    )
     return (
-        f"\n> **Hardware-free checkpoint:** prove `{concept}` without a microphone,\n"
-        "> speakers, or provider credentials:\n"
-        ">\n" + "".join(f"> {line}\n" for line in prediction_lines) + ">\n" + "> ```bash\n"
-        f"> {command}\n"
-        "> ```\n"
+        "\n> **Try it now, no microphone or API key needed.**\n"
         ">\n"
-        + "".join(f"> {line}\n" for line in evidence_lines)
+        + _quoted("Predict:", checkpoint["prediction"])
+        + f">\n> ```bash\n> {checkpoint['command']}\n> ```\n>\n"
+        + _quoted("Look for:", checkpoint["evidence"], terminator=".")
         + ">\n"
-        + "".join(f"> {line}\n" for line in reflection_lines)
-        + ">\n"
-        + "> [See all 16 checkpoints](../#hardware-free-checkpoint-spine).\n"
+        + _quoted("Then explain:", checkpoint["reflection"], terminator=".")
     )
 
 
@@ -1119,18 +924,14 @@ def _ensure_offline_checkpoint(chapter: Chapter, text: str) -> str:
     if OFFLINE_CHECKPOINT_RE.search(text):
         return OFFLINE_CHECKPOINT_RE.sub(lambda _match: block, text)
 
-    navigation = NAVIGATION_RE.search(text)
-    if navigation is None:
-        raise ValueError(f"{chapter.slug}/README.md is missing generated navigation")
-    summary_start = navigation.end()
-    while summary_start < len(text) and text[summary_start] == "\n":
-        summary_start += 1
-    summary = re.match(r"(?:>[^\n]*(?:\n|$))+", text[summary_start:])
-    if summary is None:
-        raise ValueError(f"{chapter.slug}/README.md must open with a blockquote summary")
-    summary_end = summary_start + summary.end()
-    prefix = text[:summary_end].rstrip("\n")
-    remainder = text[summary_end:].lstrip("\n")
+    # Default to the end of the narrative: a checkpoint asks the learner to predict
+    # something, so the idea has to be explained before it. Authors can move the
+    # block next to the section it exercises; an existing block stays where it is.
+    target = re.search(r"^## Try breaking it$", text, re.MULTILINE)
+    if target is None:
+        raise ValueError(f"{chapter.slug}/README.md is missing its 'Try breaking it' section")
+    prefix = text[: target.start()].rstrip("\n")
+    remainder = text[target.start() :]
     return f"{prefix}\n\n{block}\n\n{remainder}"
 
 
@@ -1143,11 +944,18 @@ def _ensure_spaced_retrieval(chapter: Chapter, text: str) -> str:
     if SPACED_RETRIEVAL_RE.search(text):
         return SPACED_RETRIEVAL_RE.sub(lambda _match: block, text)
 
-    checkpoint = OFFLINE_CHECKPOINT_RE.search(text)
-    if checkpoint is None:
-        raise ValueError(f"{chapter.slug}/README.md is missing its hardware-free checkpoint")
-    prefix = text[: checkpoint.start()].rstrip("\n")
-    remainder = text[checkpoint.start() :].lstrip("\n")
+    navigation = NAVIGATION_RE.search(text)
+    if navigation is None:
+        raise ValueError(f"{chapter.slug}/README.md is missing generated navigation")
+    summary_start = navigation.end()
+    while summary_start < len(text) and text[summary_start] == "\n":
+        summary_start += 1
+    summary = re.match(r"(?:>[^\n]*(?:\n|$))+", text[summary_start:])
+    if summary is None:
+        raise ValueError(f"{chapter.slug}/README.md must open with a blockquote summary")
+    summary_end = summary_start + summary.end()
+    prefix = text[:summary_end].rstrip("\n")
+    remainder = text[summary_end:].lstrip("\n")
     return f"{prefix}\n\n{block}\n\n{remainder}"
 
 

@@ -18,6 +18,7 @@ def _load_main(monkeypatch: pytest.MonkeyPatch, stream: object):
     sounddevice = types.ModuleType("sounddevice")
     sounddevice.OutputStream = lambda **_kwargs: stream  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "sounddevice", sounddevice)
+    monkeypatch.syspath_prepend(str(CHAPTER))
 
     path = CHAPTER / "main.py"
     spec = importlib.util.spec_from_file_location("teaching_ch00_audio", path)

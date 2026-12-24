@@ -1,4 +1,6 @@
-"""Chapter 11 — Check EasyCat's production operating contract offline.
+"""Chapter 11: Check the settings and signals a production server relies on.
+
+No server is started. ``crash.py`` tests what a journal keeps after a crash.
 
 Dependencies:
     uv sync --group dev
@@ -44,12 +46,12 @@ def check_process_policy() -> VoiceServerConfig:
         host="0.0.0.0",
         port=8080,
         max_sessions=4,
-        drain_timeout_s=20.0,
+        drain_mode="await_natural_end",
+        drain_timeout_s=600.0,
         force_shutdown_timeout_s=5.0,
         auth=BearerTokenAuth(token="offline-checkpoint-token"),
     )
     assert config.auth is not None
-    assert config.drain_timeout_s + config.force_shutdown_timeout_s == 25.0
     print("PASS policy: public bind has auth, capacity, and bounded drain windows")
     return config
 

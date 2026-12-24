@@ -1,12 +1,15 @@
-"""Keep Chapter 6's streamed TTS delivery evidence executable."""
+"""Keep the accepted and rejected chunk counts of a streamed reply correct."""
 
 from __future__ import annotations
 
-import json
+import importlib.util
 import sys
+import types
 from pathlib import Path
 
-from tests.teaching import _script_runner as script_runner
+import pytest
+
+from easycat.events import STTEvent, STTEventType, TTSEventType
 from tests.teaching._source_guards import assert_sources_match
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -14,46 +17,81 @@ CHAPTER = ROOT / "docs" / "teaching" / "06-streaming-agent"
 STREAMING_SCRIPTS = [
     CHAPTER / "main.py",
     ROOT / "docs" / "teaching" / "07-tools" / "main.py",
-    ROOT / "docs" / "teaching" / "07-tools" / "blocking_tool.py",
     ROOT / "docs" / "teaching" / "08-smart-turn" / "main.py",
 ]
 
 
-def test_streamed_tts_probe_preserves_sentence_and_turn_counts() -> None:
-    completed = script_runner.run(
-        [sys.executable, str(CHAPTER / "tts_delivery_probe.py")],
-        cwd=ROOT,
-        check=True,
-        capture_output=True,
-        text=True,
+class Journal:
+    def __init__(self) -> None:
+        self.rows: list[dict] = []
+
+    def append(self, **row) -> None:
+        self.rows.append(row)
+
+
+class ScriptedSTT:
+    async def events(self):
+        yield STTEvent(type=STTEventType.FINAL, text="hello")
+
+
+class ScriptedTTS:
+    def __init__(self, chunks_per_sentence: list[int]) -> None:
+        self._chunks_per_sentence = iter(chunks_per_sentence)
+
+    async def synthesize(self, _payload):
+        for _ in range(next(self._chunks_per_sentence)):
+            yield types.SimpleNamespace(type=TTSEventType.AUDIO, audio=object())
+
+
+class ScriptedTransport:
+    def __init__(self, decisions: list[bool]) -> None:
+        self._decisions = iter(decisions)
+
+    async def send_audio(self, _chunk) -> bool:
+        return next(self._decisions)
+
+
+@pytest.mark.parametrize(
+    ("chunks_per_sentence", "decisions", "sentence_counts", "message"),
+    [
+        ([1, 1], [False, False], [(0, 1), (0, 1)], "transport rejected all 2 TTS chunks"),
+        ([1, 1], [False, True], [(0, 1), (1, 0)], "first audio accepted"),
+        ([0], [], [(0, 0)], "TTS produced no audio"),
+    ],
+    ids=("all-rejected", "mixed", "no-audio"),
+)
+async def test_sentence_counts_add_up_to_the_turn(
+    chunks_per_sentence, decisions, sentence_counts, message, monkeypatch, capsys
+) -> None:
+    monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(AsyncOpenAI=object))
+    spec = importlib.util.spec_from_file_location("teaching_06_delivery", CHAPTER / "main.py")
+    assert spec and spec.loader
+    chapter = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(chapter)
+
+    async def scripted_agent(_client, _text, queue, _journal) -> None:
+        for number in range(len(chunks_per_sentence)):
+            await queue.put(f"sentence {number + 1}")
+        await queue.put(None)
+
+    monkeypatch.setattr(chapter, "stream_sentences_to_tts", scripted_agent)
+    journal = Journal()
+    await chapter.run_turn(
+        ScriptedTransport(decisions),
+        ScriptedSTT(),
+        None,
+        ScriptedTTS(chunks_per_sentence),
+        journal,
     )
 
-    assert json.loads(completed.stdout) == {
-        "all_rejected": {
-            "accepted_chunks": 0,
-            "gap_available": False,
-            "outcome": "all_chunks_rejected",
-            "rejected_chunks": 2,
-            "sentence_counts": [[0, 1], [0, 1]],
-            "turn_counts_match": True,
-        },
-        "mixed_across_sentences": {
-            "accepted_chunks": 1,
-            "gap_available": True,
-            "outcome": "first_audio_accepted",
-            "rejected_chunks": 1,
-            "sentence_counts": [[0, 1], [1, 0]],
-            "turn_counts_match": True,
-        },
-        "no_audio": {
-            "accepted_chunks": 0,
-            "gap_available": False,
-            "outcome": "no_chunks_produced",
-            "rejected_chunks": 0,
-            "sentence_counts": [[0, 0]],
-            "turn_counts_match": True,
-        },
-    }
+    sentences = [row["data"] for row in journal.rows if row["name"] == "stage.tts.execute"]
+    gap = next(row["data"] for row in journal.rows if row["name"] == "turn.gap")
+    counts = [(row["accepted_chunks"], row["rejected_chunks"]) for row in sentences]
+    assert counts == sentence_counts
+    assert gap["tts_accepted_chunks"] == sum(accepted for accepted, _ in counts)
+    assert gap["tts_rejected_chunks"] == sum(rejected for _, rejected in counts)
+    assert (gap["total_gap_ms"] is not None) == any(decisions)
+    assert message in capsys.readouterr().out
 
 
 def test_streaming_chapter_copies_preserve_delivery_evidence() -> None:

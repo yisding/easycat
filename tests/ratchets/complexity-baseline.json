@@ -1,20 +1,12 @@
 {
   "version": 1,
-  "rationale": "Playback-aware end of a turn, transport pacing, bridge-owned MCP connections, replaced-agent release, and VAD that only detects barge-in when the STT ends turns.",
+  "rationale": "Rewritten teaching scripts no longer exceed the complexity limits.",
   "counts": {
-    "C901": 46,
-    "PLR0912": 28,
-    "PLR0915": 27
+    "C901": 43,
+    "PLR0912": 25,
+    "PLR0915": 25
   },
   "entries": [
-    "docs/teaching/07-tools/blocking_tool.py\tC901\trun_agent_blocking",
-    "docs/teaching/07-tools/blocking_tool.py\tPLR0912\trun_agent_blocking",
-    "docs/teaching/07-tools/main.py\tC901\trun_agent_streaming",
-    "docs/teaching/07-tools/main.py\tPLR0912\trun_agent_streaming",
-    "docs/teaching/10-cleaning-signal/wrong_order.py\tPLR0915\tmain",
-    "docs/teaching/12-evals-and-latency/evals.py\tC901\tmain",
-    "docs/teaching/12-evals-and-latency/evals.py\tPLR0912\tmain",
-    "docs/teaching/12-evals-and-latency/evals.py\tPLR0915\tmain",
     "examples/reconnecting_ws_client.py\tC901\tmain",
     "examples/telnyx_app.py\tC901\tcreate_app",
     "examples/telnyx_app.py\tPLR0915\tcreate_app",

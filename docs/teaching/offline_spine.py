@@ -76,165 +76,200 @@ CHECKPOINTS = (
     Checkpoint(
         0,
         "00-hello-audio",
-        "format_boundaries.py",
-        "audio format boundaries",
-        "Which rates belong to the wire, pipeline/provider input, provider defaults, and "
-        "WebRTC media boundaries?",
-        "wire, provider-input, pipeline, config-default, and media roles use different rates",
-        "If any rate surprised you, name the boundary and the conversion its neighbor requires",
+        "pcm_lab.py",
+        "bytes, loudness, and sample rate",
+        "You halve the rate of a 6,000 Hz tone, from 16,000 to 8,000 samples a second, by "
+        "throwing away every second sample. What do you hear? And how long does one second of "
+        "24,000 Hz audio last if you play it as 16,000 Hz?",
+        "the tone comes back at 2,000 Hz and just as loud unless it is filtered first; the "
+        "mislabelled second lasts 1.5 s",
+        "Say why the filter has to come before the skipping, and why no program can tell from the "
+        "bytes alone that the rate is wrong",
     ),
     Checkpoint(
         1,
         "01-echo",
-        "transport_contract_probe.py",
-        "transport acceptance",
-        "How many chunks will be accepted or rejected, and does matching `TransportLike` "
-        "imply full `Transport` conformance?",
-        "two chunks are accepted, one is rejected, and `version_info()` changes full conformance",
-        "Explain why structural compatibility can pass while full runtime conformance fails",
+        "buffer_probe.py",
+        "jitter buffer trade-off",
+        "Chunks are 20 ms long, and now and then one arrives up to 48 ms late. How many should "
+        "the speaker collect before it starts, so that you never hear a gap? What does that cost?",
+        "starting at once gives two gaps and waiting for three chunks gives none, yet both end up "
+        "50 ms behind",
+        "Say why the run that started at once ends up just as late, and why you would rather wait "
+        "before the first word",
     ),
     Checkpoint(
         2,
         "02-transcribe",
         "partial_policy_probe.py",
-        "partial vs final commitment",
-        "When a partial revises `fifteen` to `fifty`, which effects may happen before `FINAL`, "
-        "and which must wait?",
-        "revised partials cancel speculation; only the final `fifty` commits the safe action",
-        "Identify the irreversible side effect that would be wrong if it fired on a revised "
-        "partial",
+        "partial, final, end of turn",
+        'A caller says "Set a timer for fifty minutes", takes a breath, and adds "and call it '
+        'pasta". What is the agent asked to do if you act on every partial? On every final?',
+        "acting on partials starts a fifteen-minute timer, acting on finals sends two half "
+        "requests, and only the end of the turn gives one whole request",
+        "Name one thing you can safely do with a partial, and one that has to wait until the "
+        "caller has finished",
     ),
     Checkpoint(
         3,
         "03-parrot-naive",
         "timeout_policy_probe.py",
         "silence-timeout tradeoff",
-        "Can either a 500 ms or 2,000 ms silence timeout avoid both false splits and added "
-        "commit latency?",
-        "500 ms fires 45 ms before the next word; 2,000 ms adds a 2,005 ms commit wait",
-        "State which timeout failure you would accept for a target conversation and why",
+        "A bot replies when it has heard nothing new for 500 ms. Ten people each take one "
+        "ordinary turn. How many get cut off? How long would the bot have to wait before nobody "
+        "is, and who pays for that?",
+        "500 ms cuts off 5 of 10; 1,500 ms cuts off nobody and makes every single turn wait 1.5 s",
+        "Say which of the two mistakes you would rather make on a support line, and why no number "
+        "avoids both",
     ),
     Checkpoint(
         4,
         "04-vad-preroll",
         "preroll_probe.py",
         "VAD pre-roll frame order",
-        "Which frames disappear when pre-roll is disabled, and does the trigger frame itself "
-        "remain?",
-        "pre-roll restores both cached frames before trigger/live; disabling it starts at trigger",
-        "Use the frame order to explain which part of an utterance pre-roll protects",
+        'Someone says "hello". The VAD wants 250 ms of speech before it is sure, and only then '
+        "does sound go to STT. Which part of the word gets through? How much of the past must you "
+        "keep to save all of it: 250 ms, 300 ms, or more?",
+        "without pre-roll only `llloooo` is left, 300 ms still loses the start of the `h`, and "
+        "460 ms saves the whole word",
+        "Say why the VAD was sure later than 250 ms after the word began, and what that means for "
+        "the size of the pre-roll",
     ),
     Checkpoint(
         5,
         "05-blocking-agent",
         "gap_decomposition_probe.py",
         "blocking first-audio gap",
-        "Which sub-gap dominates first-audio latency, and does full TTS enqueue define when "
-        "the user first hears audio?",
-        "1,200 ms agent plus 450 ms TTS equals 1,650 ms total; full enqueue takes 800 ms",
-        "Point to the milestone that defines first audio and explain why full enqueue is not it",
+        "End silence and STT take 650 ms. The model starts writing after 400 ms and then writes "
+        "50 tokens a second. The voice needs 250 ms to start. If the bot waits for the whole "
+        "reply, how long is the silence for a 5-token reply, and for a 150-token one?",
+        "1.4 s for 5 tokens and 4.3 s for 150, and only the LLM step grows",
+        "Say which part of the LLM step the user has to wait for in any design, and which part "
+        "only this bot makes them wait for",
     ),
     Checkpoint(
         6,
         "06-streaming-agent",
-        "tts_delivery_probe.py",
-        "sentence-level TTS handoff",
-        "Do per-sentence acceptance counts stay independent, and do they add up to the turn "
-        "totals?",
-        "sentence delivery rows preserve acceptance separately and roll up to one matching turn",
-        "Trace one sentence row into the turn totals and explain what a rejected chunk changes",
+        "overlap_probe.py",
+        "speaking a reply while it is being written",
+        "Four replies are spoken whole and then sentence by sentence: one short sentence, five "
+        "sentences, `Sure!` plus a long sentence, and one long sentence. Which of them start "
+        "sooner by sentence, and which one has a hole in the middle?",
+        "five sentences start 760 ms sooner and `Sure!` starts 480 ms sooner with a 147 ms hole; "
+        "the two single sentences gain nothing",
+        "Say what has to be true of a reply before streaming can help it, and what the voice was "
+        "doing during the hole",
     ),
     Checkpoint(
         7,
         "07-tools",
-        "filler_delivery_probe.py",
-        "tool filler delivery",
-        "Does a fast tool need filler; when slow filler is rejected, which audio becomes first?",
-        "fast tools skip filler; rejected filler has zero accepted chunks and reply audio "
-        "comes first",
-        "Explain why filler production alone cannot establish what the caller heard first",
+        "tool_timeline_probe.py",
+        "dead air around a tool call",
+        "A tool takes 50, 500, 1,500 or 4,000 ms, and the bot says `Let me check.` if it has "
+        "waited 300 ms. In which cases does the answer itself come sooner? When is the user "
+        "still left in silence for seconds?",
+        "the answer never comes sooner, and at 500 ms it comes 87 ms later; the 4,000 ms tool "
+        "leaves 3,413 ms of silence after the filler",
+        "The 50 ms tool still leaves 1,420 ms of silence. Say where that time goes",
     ),
     Checkpoint(
         8,
         "08-smart-turn",
         "endpoint_wait_probe.py",
-        "endpoint wait decomposition",
-        "How do 200 ms early silence, 40 ms inference, and 800 ms fallback compare with the "
-        "800 ms VAD baseline?",
-        "smart accept takes 240 ms, VAD 800 ms, and fallback 1,040 ms from three components",
-        "Name the component each path adds or skips and which path wins against the baseline",
+        "the two endpointing mistakes",
+        "Twelve pauses are judged by silence alone (200, 500 and 800 ms) and by smart-turn. "
+        "Which silence length avoids both cutting people off and making them wait? How long "
+        "does smart-turn take when it says done, and when it says not done?",
+        "no silence length avoids both mistakes; smart-turn takes 240 ms after `done` and "
+        "1,040 ms after `not done`",
+        "Smart-turn's slow case is slower than plain 800 ms silence. Say why it is still quicker "
+        "on average, and when it would not be",
     ),
     Checkpoint(
         9,
         "09-interruption",
-        "barge_in_turn_probe.py",
-        "barge-in cancellation",
-        "Does the triggering speech event belong to the interrupted turn, and what must finish "
-        "before the next STT stream?",
-        "triggering speech remains unconsumed while bot cancellation precedes the next STT stream",
-        "Use the event order to explain how the next utterance survives interruption cleanup",
+        "heard_probe.py",
+        "written, sent and heard",
+        "A model writes a recipe of six sentences. The voice makes sound five times faster than "
+        "it plays, and the program holds back while two seconds are waiting. You interrupt after "
+        "four seconds of sound. How much was written, how much was sent, and how much did you "
+        "hear?",
+        "all six sentences were written and six seconds of sound were sent, but the speaker "
+        "stopped inside the first sentence, and the estimate names the same last word",
+        "Say what goes wrong in the next turn if the history keeps the written text, and what "
+        "still goes wrong if it keeps the sent text",
     ),
     Checkpoint(
         10,
         "10-cleaning-signal",
-        "replay_metrics_probe.py",
-        "NR/AEC replay metrics",
-        "Does every mic frame receive an aligned reference frame, and what must fail when "
-        "reference audio is missing or short?",
-        "both mic frames are fed a reference (`reference_frames_fed` = 2); the -12.041 dB comes "
-        "from two 0.5x stand-in filters, not echo removal; missing or short references fail "
-        "before AEC runs",
-        "Tie each failure to the missing replay input and explain why reference feeding alone "
-        "cannot prove echo removal",
+        "echo_canceller_probe.py",
+        "the echo canceller and its reference",
+        "An echo canceller is told what the speaker plays, and has to find out by itself that the "
+        "sound comes back 30 ms later. How long does it need? What if it is told 20 ms too "
+        "early, or half a second too early?",
+        "after the first second about 17 dB or more of the echo is gone; 20 ms early still works, "
+        "and the canceller learns 50 ms instead of 30; half a second early removes almost nothing",
+        "Say why 20 ms does no harm and half a second does, although the canceller is not told "
+        "about either",
     ),
     Checkpoint(
         11,
         "11-journal",
-        "query_coverage_probe.py",
-        "journal query coverage",
-        "How can marginal query counts distinguish an empty filter intersection from a "
-        "misspelled turn?",
-        "a zero-result intersection has marginal matches, while a misspelled turn has none",
-        "Use the marginal counts to decide whether to loosen a filter or fix an identifier",
+        "real_turn.py",
+        "reading one turn from its journal",
+        "The transcript is ready about 200 ms after the user goes quiet, and the agent is asked "
+        "about 300 ms later. What is EasyCat doing in between, and which record says so?",
+        "`stt_final` near 200 ms, then `turn_state_changed` from user_paused to processing near "
+        "500 ms, with `silence_timeout` as its reason",
+        "Name the largest part of the time before the first `tts_audio`, and what would go wrong "
+        "more often if you shortened it",
     ),
     Checkpoint(
         12,
         "12-evals-and-latency",
-        "p95_sensitivity_probe.py",
-        "small-sample P95 sensitivity",
-        "Which bundle controls P95, and how far should P95 move when that bundle is removed?",
-        "removing `turn_02_slow_agent.bundle` alone drops P95 by 1,260 ms",
-        "Explain why one slow bundle controls a small-sample percentile and what not to "
-        "generalize",
+        "where_is_the_wait.py",
+        "what the caller waits for and a dashboard does not count",
+        "You can take 200 ms off the agent, or 200 ms off the wait at the end of the turn. What "
+        "does each do to the dashboard's number, and what does it do for the caller?",
+        "the caller gets 200 ms either way (1,201 to 1,001), and the dashboard shows only the "
+        "agent's 200 (700 to 500)",
+        "Say which of the two changes can make the bot worse in another way, and what you would "
+        "count to notice it",
     ),
     Checkpoint(
         13,
         "13-swap-providers-and-transports",
-        "matrix_probe.py",
-        "provider × transport matrix",
-        "How many cells result from two provider mixes × three transports, and which values "
-        "stay fixed along each axis?",
-        "two provider mixes cross three transport configs into six cells without changing axes",
-        "Pick one row and column; name what changes on each axis and what must remain constant",
+        "critical_path_probe.py",
+        "which provider swaps the caller can hear",
+        "A bot waits 500 ms to be sure the caller has finished. Its STT delivers the final text "
+        "after 300 ms. If you buy an STT that needs only 30 ms, how much sooner does the bot "
+        "answer?",
+        "`faster STT` starts speaking at the same time as `baseline`, while `faster agent` and "
+        "`STT that writes punctuation` start earlier",
+        "Say which two waits run side by side, and which waits always add up",
     ),
     Checkpoint(
         14,
         "14-bring-your-own-agent",
-        "workflow_state_probe.py",
-        "plain workflow bridge contract",
-        "Can a plain workflow yield both reply text and a session action, and which bridge mode "
-        "should it report?",
-        "`MyWorkflow` yields a reply plus `EndCallAction`; the bridge reports deep mode",
-        "Trace the workflow yield into both reply and action without framework-specific state",
+        "barge_in_probe.py",
+        "generated text versus heard text",
+        "The caller interrupts half a second into a seven-sentence forecast. What does each "
+        "agent believe it has told the caller?",
+        "all four callers heard `Monday is`, but only the two agents with `apply_interruption` "
+        "remember exactly that",
+        "Describe what the caller would notice on the next question if the history were left "
+        "as it is",
     ),
     Checkpoint(
         15,
         "15-operate-in-production",
-        "manager_probe.py",
-        "multi-session manager rollback",
-        "Which failures release manager slots, and does one stop failure prevent the peer stop?",
-        "failed starts release slots; stop-all records one error and still attempts both sessions",
-        "Explain which rollback invariant prevents one failed session from blocking another",
+        "neighbour_stall_probe.py",
+        "one blocked event loop, many callers",
+        "Caller B's agent waits 1.2 seconds for a database. Under which of the three ways of "
+        "writing that wait does caller A's call freeze too?",
+        "only `blocking call` leaves caller A without service for more than 1,200 ms, and caller "
+        "A's own journal shows the loop lag",
+        "Explain why caller A suffers although nothing in caller A's code is slow",
     ),
 )
 

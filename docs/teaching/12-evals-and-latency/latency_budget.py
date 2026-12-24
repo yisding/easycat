@@ -1,101 +1,81 @@
-"""Chapter 12 — decompose one bundle's turn gap against a budget.
+"""Chapter 12: where did the time go in one turn?
 
     uv run python docs/teaching/12-evals-and-latency/latency_budget.py \\
-        docs/teaching/12-evals-and-latency/bundles/turn_01_fast.bundle
+        docs/teaching/12-evals-and-latency/bundles/turn_07_cut_off.bundle
 
-Prints the first-audio critical path for the bundle's main turn.
-Budgets are conventions, not limits — they help you *see* drift.
+Splits the wait between "the user went quiet" and "the first sound of the reply" into
+three parts and compares each part with a budget. Every bundle must hold one turn.
 """
 
 from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Iterable, Mapping
+from itertools import pairwise
 from pathlib import Path
+from typing import Any
 
 from easycat.debug.testing import load_bundle
 
-# Target: <1000 ms STT-final → first accepted audio.
+# Where this chapter starts, not limits that anyone enforces. They add up to 1,400 ms.
 BUDGET_MS = {
-    "stt_final_to_first_token": 600,
-    "first_token_to_audio": 400,
-    "total": 1000,
+    "waiting for the user to finish": 550,
+    "first word from the agent": 550,
+    "first sound from the voice": 300,
 }
+# The records that mark where one part ends and the next begins.
+MARKS = ("vad_stop_speaking", "agent_request_started", "agent_delta", "tts_audio")
 
 
-def measure(path: Path) -> dict[str, float | None]:
-    """Return the three first-audio critical-path measurements."""
-    bundle = load_bundle(path)
-    stt_final_t = None
-    first_token_t = None
-    first_audio_t = None
-    total_gap = None
+def split_the_wait(records: Iterable[Mapping[str, Any]]) -> dict[str, float]:
+    """Milliseconds from the user's silence to the first sound, in three parts."""
+    at: dict[str, float] = {}
+    for record in records:
+        name, ms = record["name"], record["timing"]["mono_ns"] / 1e6
+        if name == "vad_stop_speaking" and "agent_request_started" not in at:
+            at[name] = ms  # a user can pause more than once: keep the last pause
+        elif name in MARKS:
+            at.setdefault(name, ms)  # of everything else, keep the first
 
-    for r in bundle.records():
-        if r["name"] == "stt.final" and stt_final_t is None:
-            stt_final_t = r["data"].get("t_ms")
-        elif r["name"] == "agent.first_token" and first_token_t is None:
-            first_token_t = r["data"].get("t_ms")
-        elif r["name"] == "tts.first_audio" and first_audio_t is None:
-            first_audio_t = r["data"].get("t_ms")
-        elif r["name"] == "turn.gap" and total_gap is None:
-            total_gap = r["data"].get("total_gap_ms")
-
-    agent_dispatch_ms = (
-        first_token_t - stt_final_t
-        if stt_final_t is not None and first_token_t is not None
-        else None
-    )
-    first_token_to_audio_ms = (
-        first_audio_t - first_token_t
-        if first_audio_t is not None and first_token_t is not None
-        else None
-    )
-    return {
-        "stt_final_to_first_token_ms": agent_dispatch_ms,
-        "first_token_to_audio_ms": first_token_to_audio_ms,
-        "first_audio_gap_ms": total_gap,
-    }
+    missing = [name for name in MARKS if name not in at]
+    if missing:
+        raise ValueError(f"this turn never reached {missing[0]}")
+    times = [at[name] for name in MARKS]
+    lengths = [end - start for start, end in pairwise(times)]
+    return dict(zip(BUDGET_MS, lengths, strict=True))
 
 
-def analyze(path: Path) -> None:
-    metrics = measure(path)
-
+def show(path: Path) -> None:
+    records = list(load_bundle(path).records())
     print(f"=== {path.name} ===")
-    _row(
-        "stt final → first token",
-        metrics["stt_final_to_first_token_ms"],
-        BUDGET_MS["stt_final_to_first_token"],
-    )
-    _row(
-        "first token → first audio",
-        metrics["first_token_to_audio_ms"],
-        BUDGET_MS["first_token_to_audio"],
-    )
-    _row(
-        "stt final → first audio",
-        metrics["first_audio_gap_ms"],
-        BUDGET_MS["total"],
-    )
-
-
-def _row(label: str, actual: float | None, budget: float) -> None:
-    if actual is None:
-        print(f"  {label:28} {'(missing)':>10}     budget {budget:>5} ms")
+    try:
+        parts = split_the_wait(records)
+    except ValueError as exc:
+        print(f"  no first sound to measure: {exc}")
         return
-    marker = "OK" if actual <= budget else "OVER"
-    print(f"  {label:28} {actual:>8.0f} ms     budget {budget:>5} ms    {marker}")
+    for name, budget in BUDGET_MS.items():
+        _row(name, parts[name], budget)
+    _row("the caller waited", sum(parts.values()), sum(BUDGET_MS.values()))
+    for record in records:
+        if record["name"] == "turn_total_latency_ms":
+            print(f"  {'(turn_total_latency_ms says':32} {record['data']['value']:>5.0f} ms)")
+
+
+def _row(label: str, ms: float, budget: int) -> None:
+    verdict = "ok" if ms <= budget else "OVER"
+    print(f"  {label:32} {ms:>5.0f} ms   budget {budget:>5,} ms   {verdict}")
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("bundles", type=Path, nargs="+")
     args = ap.parse_args()
-    missing = [p for p in args.bundles if not p.exists()]
+    missing = [str(path) for path in args.bundles if not path.exists()]
     if missing:
-        sys.exit(f"Missing: {missing}. Run generate_bundles.py first.")
-    for p in args.bundles:
-        analyze(p)
+        sys.exit(f"Not found: {', '.join(missing)}")
+    for path in args.bundles:
+        show(path)
 
 
 if __name__ == "__main__":

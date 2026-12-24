@@ -1,17 +1,16 @@
-"""Chapter 9b — cancel on barge-in.
+"""Chapter 9b: stop when the user speaks.
 
-Same architecture as ``ignore.py`` plus a ``CancelToken`` per turn.
-When user speech starts while the bot is talking, we cancel:
+    uv run python docs/teaching/09-interruption/cancel.py
 
-- The agent stream (stop pulling tokens from OpenAI).
-- The TTS drain loop (stop enqueueing the current sentence).
-- The transport's outbound buffer (flush audio already queued for
-  playback — so the bot shuts up *immediately*, not "after the
-  current chunk").
+Same program as ``ignore.py`` plus a ``CancelToken`` for each reply. When you
+start speaking while the bot talks, three things stop, in this order:
 
-What we still don't do: update conversation history. The LLM will
-think next turn that it said its whole response. Version 9c fixes
-that.
+- the speaker: audio that is queued but not yet played is thrown away;
+- the voice: no further audio is synthesised or sent;
+- the agent: no further text is read from the model.
+
+One mistake is left in on purpose. The history still gets everything the model
+wrote, including the part you talked over. ``estimate.py`` fixes that.
 
 Dependencies:
     uv sync --extra quickstart --extra deepgram --group dev
@@ -31,6 +30,7 @@ import os
 import time
 import types
 from contextlib import AsyncExitStack
+from dataclasses import dataclass
 from pathlib import Path
 
 from openai import AsyncOpenAI
@@ -57,19 +57,35 @@ from easycat.vad import VADConfig
 from easycat.vad.factory import create_vad
 
 MODEL = "gpt-5.6-luna"
-PREROLL_FRAMES = 15
+SYSTEM_PROMPT = (
+    "You are talking out loud with someone. Answer in about six plain spoken sentences. "
+    "No lists, no markdown."
+)
+END_SILENCE_MS = 500  # quiet the VAD needs before it says "stopped"
+PREROLL_FRAMES = 23  # 23 x 20 ms = 460 ms of audio kept from *before* VAD fires
 RUNS_DIR = Path(__file__).parent / "runs"
+SESSION_ID = f"ch09b-cancel-{int(time.time())}"
+
+MAX_QUEUED_MS = 2_000  # stop sending while this much audio is waiting to play
 PLAYOUT_POLL_S = 0.02
 PLAYOUT_MARGIN_S = 0.5
-SESSION_ID = f"ch09b-cancel-{int(time.time())}"
+
+
+# ── Listening ─────────────────────────────────────────────────────
 
 
 class MiniTurnDetector:
-    """Same as chapter 4."""
+    """Unchanged from chapter 4."""
 
-    def __init__(self, vad, preroll_frames: int = PREROLL_FRAMES) -> None:
+    def __init__(
+        self,
+        vad,
+        preroll_frames: int = PREROLL_FRAMES,
+        silence_wait_ms: int = END_SILENCE_MS,
+    ) -> None:
         self._vad = vad
         self._preroll: collections.deque[AudioChunk] = collections.deque(maxlen=preroll_frames)
+        self._silence_wait_ms = silence_wait_ms
         self._speaking = False
 
     async def frames(self, audio_iter):
@@ -83,7 +99,9 @@ class MiniTurnDetector:
                         yield "frame", self._preroll.popleft()
                 elif isinstance(ev, VADStopSpeaking):
                     self._speaking = False
-                    yield "speech_ended", None
+                    # VAD speaks up only after the wait, so the user's last
+                    # sound was that long ago.
+                    yield "speech_ended", time.monotonic() - self._silence_wait_ms / 1000
             if self._speaking:
                 yield "frame", chunk
             else:
@@ -91,34 +109,43 @@ class MiniTurnDetector:
 
 
 async def mic_producer(detector, transport, queue: asyncio.Queue) -> None:
+    """Listen for the whole call, also while the bot is talking."""
     async for tag, chunk in detector.frames(transport.receive_audio()):
         await queue.put((tag, chunk))
 
 
-async def run_agent(client, user_text, sentence_queue, cancel: CancelToken):
-    """Consume the agent stream until cancelled."""
+async def finish_stt_turn(stt) -> str:
+    """End one STT stream and join its final segments."""
+    try:
+        await stt.end_stream()
+        finals: list[str] = []
+        async for event in stt.events():
+            if event.type == STTEventType.FINAL and event.text.strip():
+                finals.append(" ".join(event.text.split()))
+        return " ".join(finals)
+    finally:
+        await close_if_supported(stt)
+
+
+# ── Speaking ──────────────────────────────────────────────────────
+
+
+async def run_agent(client, messages, sentence_queue, cancel: CancelToken) -> str:
+    """Stream the reply, pass it on one sentence at a time, return all of it."""
     stream = await client.chat.completions.create(
         model=MODEL,
         reasoning_effort="none",
-        messages=[
-            {
-                "role": "system",
-                "content": (
-                    "You are a helpful voice assistant. "
-                    "Give a long-ish answer so the reader has something to interrupt."
-                ),
-            },
-            {"role": "user", "content": user_text},
-        ],
+        messages=messages,
         stream=True,
     )
-    buffer = ""
+    written = buffer = ""
     async for chunk in stream:
         if cancel.is_cancelled:
             break
         delta = chunk.choices[0].delta.content or ""
         if not delta:
             continue
+        written += delta
         buffer += delta
         ready, buffer = split_at_sentence_boundaries(buffer)
         if ready.strip():
@@ -130,69 +157,92 @@ async def run_agent(client, user_text, sentence_queue, cancel: CancelToken):
         if spoken:
             await sentence_queue.put(spoken)
     await sentence_queue.put(None)
+    return written
 
 
-async def drain_to_speaker(tts, transport, sentence_queue, cancel: CancelToken, journal):
-    """Synthesise and play, checking cancel between chunks."""
+async def wait_for_room(transport, cancel: CancelToken) -> None:
+    """Hold the next piece back while plenty of audio is still waiting to play.
+
+    TTS makes speech several times faster than it plays. LocalTransport keeps ten
+    seconds and drops the rest, so a long reply sent at full speed loses its end.
+    """
+    queued_ms = transport.pending_playout_ms()
+    while queued_ms > MAX_QUEUED_MS and not cancel.is_cancelled:
+        await asyncio.sleep(PLAYOUT_POLL_S)
+        queued_ms = transport.pending_playout_ms()
+
+
+async def drain_to_speaker(tts, transport, sentence_queue, cancel, journal) -> None:
+    """Synthesise sentence by sentence, checking for a cancel before every piece."""
     while True:
-        sentence = await sentence_queue.get()
-        if sentence is None or cancel.is_cancelled:
+        text = await sentence_queue.get()
+        if text is None or cancel.is_cancelled:
             break
-        synth_start = time.monotonic()
-        async for event in tts.synthesize(TTSInput(text=sentence)):
+        async for event in tts.synthesize(TTSInput(text=text)):
             if cancel.is_cancelled:
                 await tts.cancel()
                 break
             if event.type == TTSEventType.AUDIO and event.audio is not None:
-                await transport.send_audio(event.audio)
+                await wait_for_room(transport, cancel)
+                if not cancel.is_cancelled:
+                    await transport.send_audio(event.audio)
         journal.append(
             kind=JournalRecordKind.EVENT,
             name="stage.tts.execute",
             session_id=SESSION_ID,
             data={
                 "stage": "tts",
-                "elapsed_ms": (time.monotonic() - synth_start) * 1000,
-                "text": sentence,
+                "text": text,
                 "cancelled": cancel.is_cancelled,
             },
         )
 
 
 async def wait_for_playout(transport, cancel: CancelToken) -> None:
-    """Keep the bot task alive until queued speaker audio has played.
+    """Return when the speaker has played what we queued, or on a barge-in.
 
-    ``send_audio`` only enqueues: finished enqueueing is not finished
-    playing. There is no playout event to await, so poll the counter
-    and the cancel token, which lets barge-in still cut the tail. A reply
-    shorter than the transport pre-roll never starts playing, so the wait
-    is bounded by the queued duration plus a margin, as ``await_drain`` is;
-    audio still queued at the deadline is discarded so it cannot play at
-    the start of a later reply.
+    Until then the reply is not over: there is still sound to stop. The deadline
+    is for a scrap of audio too short to start playback; it is thrown away so it
+    cannot turn up at the start of the next reply.
     """
-    pending_playout_ms = getattr(transport, "pending_playout_ms", None)
-    if pending_playout_ms is None:
-        return
-    loop = asyncio.get_running_loop()
-    remaining_ms = pending_playout_ms()
-    deadline = loop.time() + remaining_ms / 1000 + PLAYOUT_MARGIN_S
-    while not cancel.is_cancelled and remaining_ms > 0 and loop.time() < deadline:
+    deadline = time.monotonic() + transport.pending_playout_ms() / 1000 + PLAYOUT_MARGIN_S
+    while transport.pending_playout_ms() > 0 and not cancel.is_cancelled:
+        if time.monotonic() > deadline:
+            await transport.clear_audio()
+            return
         await asyncio.sleep(PLAYOUT_POLL_S)
-        remaining_ms = pending_playout_ms()
-    if not cancel.is_cancelled and remaining_ms > 0:
-        await discard_stale_playout(transport)
 
 
-async def discard_stale_playout(transport) -> None:
-    """Drop audio that missed its playout deadline (e.g. below the pre-roll)."""
-    clear_audio = getattr(transport, "clear_audio", None)
-    if clear_audio is not None:
-        await clear_audio()
+@dataclass
+class Reply:
+    """A reply that is running in the background."""
+
+    task: asyncio.Task
+    token: CancelToken
+
+
+def start_reply(client, tts, transport, journal, history) -> Reply:
+    """Start answering without waiting for it, so the coordinator keeps listening."""
+    cancel = CancelToken()
+
+    async def speak() -> None:
+        sentences: asyncio.Queue = asyncio.Queue()
+        async with asyncio.TaskGroup() as tasks:
+            agent = tasks.create_task(run_agent(client, list(history), sentences, cancel))
+            tasks.create_task(drain_to_speaker(tts, transport, sentences, cancel, journal))
+        await wait_for_playout(transport, cancel)
+        # Interrupted or not, the history gets everything the model wrote.
+        history.append({"role": "assistant", "content": agent.result()})
+        print(f"  history, bot: {agent.result()!r}")
+
+    return Reply(asyncio.create_task(speak()), cancel)
 
 
 async def observe_bot_task(bot_task: asyncio.Task, journal) -> None:
-    """Retrieve a background result so failures never become orphan warnings."""
+    """Wait for a background reply to end and report it if it failed."""
     (result,) = await asyncio.gather(bot_task, return_exceptions=True)
     if isinstance(result, Exception):
+        print(f"  reply failed: {result!r}")
         journal.append(
             kind=JournalRecordKind.EVENT,
             name="bot_task.error",
@@ -201,52 +251,18 @@ async def observe_bot_task(bot_task: asyncio.Task, journal) -> None:
         )
 
 
-async def finish_stt_turn(stt) -> str:
-    """End, drain, and close one completed STT turn."""
-    try:
-        await stt.end_stream()
-        # A turn can yield several FINAL segments; join them (as chapters
-        # 4-8 do) instead of keeping only the last one.
-        finals: list[str] = []
-        async for event in stt.events():
-            if event.type == STTEventType.FINAL and event.text.strip():
-                finals.append(" ".join(event.text.split()))
-        return " ".join(finals)
-    finally:
-        await close_if_supported(stt)
+# ── Interrupting ──────────────────────────────────────────────────
 
 
-async def close_started_stt(stt) -> None:
-    """End and close an STT turn whose speech boundary never arrived."""
-    try:
-        await stt.end_stream()
-    finally:
-        await close_if_supported(stt)
-
-
-async def shutdown_coordinator(stt, bot_task, active_cancel, journal) -> None:
-    """Release both possible in-flight owners before shared providers close."""
-    try:
-        if stt is not None:
-            await close_started_stt(stt)
-    finally:
-        if bot_task is not None:
-            if active_cancel is not None:
-                active_cancel.cancel()
-            if not bot_task.done():
-                bot_task.cancel()
-            await observe_bot_task(bot_task, journal)
-
-
-async def route_barge_in(tag, bot_task, active_cancel, transport, journal):
-    """Cancel active output while preserving speech_started for STT below."""
-    if bot_task is None:
-        return bot_task, active_cancel, False
-    if bot_task.done():
-        await observe_bot_task(bot_task, journal)
-        return None, None, False
-    if tag != "speech_started" or active_cancel is None:
-        return bot_task, active_cancel, True
+async def route_barge_in(tag, reply: Reply | None, transport, journal):
+    """Stop a running reply when the user speaks. Returns ``(reply, consumed)``."""
+    if reply is None:
+        return None, False
+    if reply.task.done():
+        await observe_bot_task(reply.task, journal)
+        return None, False
+    if tag != "speech_started":
+        return reply, True
 
     started_at = time.monotonic()
     journal.append(
@@ -255,10 +271,12 @@ async def route_barge_in(tag, bot_task, active_cancel, transport, journal):
         session_id=SESSION_ID,
         data={"stage": "vad", "t_ms": started_at * 1000},
     )
-    active_cancel.cancel()
+    reply.token.cancel()
     await transport.clear_audio()
     clear_returned_at = time.monotonic()
-    await observe_bot_task(bot_task, journal)
+
+    # The speaker is quiet. Now there is time to tidy up.
+    await observe_bot_task(reply.task, journal)
     bot_returned_at = time.monotonic()
     journal.append(
         kind=JournalRecordKind.EVENT,
@@ -271,22 +289,36 @@ async def route_barge_in(tag, bot_task, active_cancel, transport, journal):
             "t_ms": bot_returned_at * 1000,
         },
     )
-    return None, None, False
+    # Not consumed: this speech_started also opens the user's next turn.
+    return None, False
 
 
-async def coordinator(mic_queue, stt_factory, client, tts, transport, journal):
+async def shutdown_coordinator(stt, reply: Reply | None, journal) -> None:
+    """Close whatever is still open when the program ends."""
+    try:
+        if stt is not None:
+            try:
+                await stt.end_stream()
+            finally:
+                await close_if_supported(stt)
+    finally:
+        if reply is not None:
+            reply.token.cancel()
+            reply.task.cancel()
+            await observe_bot_task(reply.task, journal)
+
+
+async def coordinator(mic_queue, stt_factory, client, tts, transport, journal) -> None:
+    """Turn microphone events into turns, replies and interruptions."""
+    history: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}]
     stt = None
-    bot_task: asyncio.Task | None = None
-    active_cancel: CancelToken | None = None
+    reply: Reply | None = None
 
     try:
         while True:
             tag, chunk = await mic_queue.get()
 
-            # Cancel output, but fall through with speech_started intact.
-            bot_task, active_cancel, consumed = await route_barge_in(
-                tag, bot_task, active_cancel, transport, journal
-            )
+            reply, consumed = await route_barge_in(tag, reply, transport, journal)
             if consumed:
                 continue
 
@@ -300,30 +332,28 @@ async def coordinator(mic_queue, stt_factory, client, tts, transport, journal):
                 active_stt = stt
                 stt = None
                 final_text = await finish_stt_turn(active_stt)
-                if not final_text.strip():
+                if not final_text:
                     continue
                 print(f"  user: {final_text!r}")
-
-                cancel = CancelToken()
-                active_cancel = cancel
-
-                async def _bot(text=final_text, ct=cancel):
-                    q: asyncio.Queue = asyncio.Queue()
-                    await asyncio.gather(
-                        run_agent(client, text, q, ct),
-                        drain_to_speaker(tts, transport, q, ct, journal),
-                    )
-                    await wait_for_playout(transport, ct)
-
-                bot_task = asyncio.create_task(_bot())
+                history.append({"role": "user", "content": final_text})
+                reply = start_reply(client, tts, transport, journal, history)
     finally:
-        await shutdown_coordinator(stt, bot_task, active_cancel, journal)
+        await shutdown_coordinator(stt, reply, journal)
+
+
+def write_bundle(journal: InMemoryRingBuffer, session_id: str) -> None:
+    """Save the journal. Called from ``finally``: a failed run is the one to read."""
+    RUNS_DIR.mkdir(exist_ok=True)
+    path = RUNS_DIR / f"{session_id}.bundle"
+    export_debug_bundle(types.SimpleNamespace(journal=journal), path, overwrite=True)
+    print(f"\nWrote bundle → {path}")
 
 
 async def main() -> None:
     if not (os.getenv("OPENAI_API_KEY") and os.getenv("DEEPGRAM_API_KEY")):
         raise SystemExit("Set OPENAI_API_KEY and DEEPGRAM_API_KEY.")
 
+    print("Wear headphones. Nothing here cancels echo yet, so on speakers the bot hears itself.")
     journal = InMemoryRingBuffer(capacity=10_000)
     transport = LocalTransport(LocalTransportConfig(audio_format=PCM16_MONO_24K))
 
@@ -336,37 +366,34 @@ async def main() -> None:
             )
         )
 
-    async with AsyncExitStack() as resources:
-        resources.push_async_callback(transport.disconnect)
-        await transport.connect()
+    try:
+        async with AsyncExitStack() as resources:
+            resources.push_async_callback(transport.disconnect)
+            await transport.connect()
 
-        vad = create_vad(VADConfig())
-        resources.push_async_callback(close_if_supported, vad)
-        detector = MiniTurnDetector(vad)
+            vad = create_vad(VADConfig(min_silence_duration_ms=END_SILENCE_MS))
+            resources.push_async_callback(close_if_supported, vad)
+            detector = MiniTurnDetector(vad)
 
-        client = AsyncOpenAI()
-        resources.push_async_callback(close_if_supported, client)
-        tts = create_tts_provider(
-            TTSProviderConfig(provider="openai", api_key=os.environ["OPENAI_API_KEY"])
-        )
-        resources.push_async_callback(close_if_supported, tts)
-
-        print("Cancel on barge-in. Interrupt freely. Ctrl-C to stop.\n")
-
-        mic_queue: asyncio.Queue = asyncio.Queue()
-        try:
-            await asyncio.gather(
-                mic_producer(detector, transport, mic_queue),
-                coordinator(mic_queue, stt_factory, client, tts, transport, journal),
+            client = AsyncOpenAI()
+            resources.push_async_callback(close_if_supported, client)
+            tts = create_tts_provider(
+                TTSProviderConfig(provider="openai", api_key=os.environ["OPENAI_API_KEY"])
             )
-        except (KeyboardInterrupt, asyncio.CancelledError):
-            pass
+            resources.push_async_callback(close_if_supported, tts)
 
-    RUNS_DIR.mkdir(exist_ok=True)
-    bundle_path = RUNS_DIR / f"{SESSION_ID}.bundle"
-    session_stub = types.SimpleNamespace(journal=journal)
-    export_debug_bundle(session_stub, bundle_path, overwrite=True)
-    print(f"\nWrote bundle → {bundle_path.relative_to(Path.cwd())}")
+            print("Stops when you speak. Interrupt freely. Ctrl-C to stop.\n")
+
+            mic_queue: asyncio.Queue = asyncio.Queue()
+            try:
+                await asyncio.gather(
+                    mic_producer(detector, transport, mic_queue),
+                    coordinator(mic_queue, stt_factory, client, tts, transport, journal),
+                )
+            except (KeyboardInterrupt, asyncio.CancelledError):
+                pass
+    finally:
+        write_bundle(journal, SESSION_ID)
 
 
 if __name__ == "__main__":

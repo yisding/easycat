@@ -1,34 +1,33 @@
 # Chapter 5 Exercises
 
-Use these exercises to choose an adapter deliberately and keep mutable agent
-state inside the right session boundary.
+Exercises 1, 2, 4, and 5 need no key and no microphone.
 
-## 1. Verify detection without credentials
+## 1. Move the first sound
 
-Run:
+`latency` prints when the first audio is ready. In `main.py`, make one change at a time,
+predict both numbers in both rows, and run it again. Undo each change before the next.
 
-```bash
-uv run python docs/using-easycat/05-agent-bridges/main.py matrix
-```
-
-Confirm that `SupportWorkflow` becomes `GenericWorkflowBridge` while
-`PlainAgent` remains unchanged until `AgentRunner` wraps it. Explain why the
-session factory, rather than `auto_adapt_agent()`, owns the plain agent's
-runner timeout configuration.
-
-## 2. Keep the speech pipeline and swap the brain
-
-Run the local voice checkpoint:
+1. `slow_model()` thinks for 1.0 seconds and not 0.4.
+2. `ANSWER` loses its first sentence, "Yes, we are open today."
+3. `ANSWER` becomes three times as long.
 
 ```bash
-uv run python docs/using-easycat/05-agent-bridges/main.py run
+uv run python docs/using-easycat/05-agent-bridges/main.py latency
 ```
 
-Ask for support hours twice, then ask which turn this is. Confirm that the
-workflow owns the turn counter while EasyCat still owns audio, transcription,
-turn detection, and synthesis.
+Which change would a caller notice least if the agent streams, and which least if it
+does not?
 
-Replace `SupportWorkflow()` with this minimal agent:
+## 2. Block the loop
+
+In `slow_model()`, replace `await asyncio.sleep(0.05)` with `time.sleep(0.05)` (and
+import `time`). Both sleeps last 50 ms, so the model writes at the same speed as before.
+Run `latency`. What happened to the "yields words" row, and why?
+
+## 3. Swap the agent, keep the voice
+
+Run the live workflow, ask for the support hours, and ask which turn this is. Then
+replace `SupportWorkflow()` in `build_live_app` with:
 
 ```python
 class ExerciseAgent:
@@ -36,65 +35,52 @@ class ExerciseAgent:
         return f"The agent received: {text}"
 ```
 
-Run again. Which adapter row now applies? Restore `SupportWorkflow` afterward.
+Which row of the table applies now? What did you have to change about the microphone,
+the STT, or the voice?
 
-## 3. Upgrade shallow workflow detection
+## 4. Choose a route
 
-Add keyword-only `recorder` and `cancel_token=None` parameters to
-`SupportWorkflow.on_user_turn`. The method does not need to use them yet.
+For each of these, name what you would pass to EasyCat, and say whether passing it
+directly is enough or you need to construct the bridge yourself:
 
-Run matrix mode and confirm that it now reports `deep_mode=True`. This is a
-signature-level capability choice: `GenericWorkflowBridge` inspects it when
-constructed.
+1. an OpenAI Agents SDK agent whose tools use `SessionActions`;
+2. a compiled LangGraph graph with a checkpointer;
+3. a PydanticAI agent whose tools need a database connection as a typed dependency;
+4. your company's own class that calls three services and a model.
 
-For a real slow operation, check `cancel_token.is_cancelled` between awaited
-steps and stop producing deltas promptly. Restore the shallow signature when
-you finish so the chapter output matches the documented checkpoint.
+For each one, may a browser server use the same object for every caller?
 
-## 4. Choose the bridge
+## 5. Give your workflow a memory
 
-For each application, name the input object and EasyCat route:
+Take this workflow and find what it will believe after a caller interrupts it in its
+second sentence. Then add what is missing.
 
-1. An LCEL prompt/model/parser chain with `astream_events()`.
-2. A multi-node agent with a persistent checkpointer and resumable thread.
-3. A typed agent whose tools receive a PydanticAI dependency object.
-4. A LlamaIndex workflow hosted by a separate workflow server.
-5. A company-owned orchestration class with `on_user_turn`.
-6. An agent service exposing `/v1/responses` over HTTP and SSE.
+```python
+class Planner:
+    def __init__(self) -> None:
+        self.said: list[str] = []
 
-For each one, decide whether auto-detection is sufficient or explicit bridge
-options are required.
+    async def on_user_turn(self, text: str):
+        plan = "On Monday we paint. On Tuesday it dries. On Friday you pay."
+        self.said.append(plan)
+        for sentence in plan.split(". "):
+            yield sentence + ". "
+```
 
-## 5. Preserve per-connection isolation
+## Self-check
 
-Imagine serving browser sessions with one module-level
-`SupportWorkflow()` instance. Its `turns` field would be shared by callers.
-
-Sketch a `config_factory` that creates both a fresh workflow and a fresh
-`EasyConfig` for each connection. Then compare that with passing one
-declarative OpenAI Agents SDK `Agent` spec: EasyCat can safely build a fresh
-bridge per session around the reusable spec, but it cannot prove your custom
-object's mutable state is isolated.
-
-## 6. Know when to author a full bridge
-
-Read [Writing a Custom Agent Bridge](../../extending/agent-bridge.md). List the
-three author-supplied responsibilities of `BridgeTemplate`:
-
-- translate framework events;
-- snapshot framework state;
-- plan and apply native interruption mutation.
-
-If your integration only needs `on_user_turn`, stop at
-`GenericWorkflowBridge`. A full bridge is justified when a framework has its
-own streaming event vocabulary and persistent execution state.
-
-## Done when
-
-You can look at an agent object and explain:
-
-- which EasyCat adapter will own it;
-- whether auto-detection is enough;
-- where conversation state lives;
-- what happens on barge-in;
-- whether a server needs a per-connection factory.
+- Exercise 1: a slower start moves every number by the same 600 ms. Without its short
+  first sentence, the streaming agent begins about 200 ms later, because it takes longer
+  until there is a piece worth saying. A longer answer does not move the first audio of
+  the streaming agent at all, and delays the other one the most.
+- Exercise 2: the first audio of the streaming agent moves from about 610 ms to about
+  2130, the same as the other row. The words arrive one by one, but EasyCat gets no
+  chance to do anything with them until the model has finished. In a live call it would
+  not read the microphone in that time either.
+- Exercise 4: 1 and 3 need a constructed bridge, for the context and the dependency. 2
+  can be passed directly. 4 can be passed directly if it has `on_user_turn`. Only plain
+  framework objects can be shared. Constructed bridges and your own class need a new one
+  for each caller.
+- Exercise 5: it will believe that it mentioned Friday's payment. It needs
+  `apply_interruption(self, delivered_text, mode)` that sets `self.said[-1]` to
+  `delivered_text`.
