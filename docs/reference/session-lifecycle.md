@@ -74,7 +74,8 @@ knobs and [observability](../observability.md) for the inspection tooling.
 Between start and stop, the session exposes turn-level controls:
 
 - `await session.cancel_turn()` — cancel the in-flight turn (agent + TTS) without
-  stopping the session.
+  stopping the session. An agent that was speaking keeps only the part that was
+  heard, as after an interruption by the caller.
 - `await session.prompt_agent(text, role="system", speak=True)` — run a
   journaled application-initiated agent turn. Spoken prompts use the normal
   cancellable TTS/playback path and require a started, non-text session; set

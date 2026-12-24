@@ -9,11 +9,17 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from easycat.integrations.agents._helpers import INTERRUPTION_NOTE
 from easycat.integrations.agents.base import CancellationMode
-from easycat.session.text import _cleanup_estimation_text, _truncate_partial_text_to_boundary
+from easycat.session.text import (
+    _cleanup_estimation_text,
+    _text_for_estimation_timeline,
+    _truncate_partial_text_to_boundary,
+)
+from easycat.tts.input import TTSInput
 
 if TYPE_CHECKING:
     from easycat._turn_context import TurnContext
@@ -25,6 +31,10 @@ logger = logging.getLogger(__name__)
 # of a sentence was spoken when a barge-in stops it before its full audio
 # length is known and no finished sentence in the reply gives a better figure.
 _DEFAULT_SPEECH_CHARS_PER_SECOND = 15.0
+
+# Texts whose lengths multiply to more than this are mapped by proportion
+# instead of being compared, which would hold up the event loop.
+_MAX_TEXT_COMPARISON = 1_000_000
 
 
 def notify_bridge_interruption(
@@ -75,6 +85,17 @@ class InterruptionNotification:
     notified: bool
 
 
+@dataclass(frozen=True)
+class RewrittenTTSInput(TTSInput):
+    """A payload whose text output processors changed for the voice.
+
+    Keeps the agent's own words, because those are what an interrupted agent
+    has to remember: it never wrote "shi-vawn", it wrote "Siobhan".
+    """
+
+    agent_text: str = ""
+
+
 class TtsChunk(NamedTuple):
     """A sentence-level TTS call's contribution to the playback timeline.
 
@@ -87,6 +108,38 @@ class TtsChunk(NamedTuple):
     text: str
     audio_bytes: int
     completed: bool
+    agent_text: str | None = None
+    """What the agent wrote, when output processors changed it for the voice."""
+
+    @classmethod
+    def for_payload(cls, payload: TTSInput, audio_bytes: int, completed: bool) -> TtsChunk:
+        agent_text = payload.agent_text if isinstance(payload, RewrittenTTSInput) else None
+        return cls(
+            _text_for_estimation_timeline(payload), audio_bytes, completed, agent_text=agent_text
+        )
+
+    def written(self, spoken: str) -> str:
+        """The agent's own words for ``spoken``, the start of this chunk's text."""
+        if self.agent_text is None:
+            return spoken
+        voiced = _cleanup_estimation_text(self.text)
+        heard = len(_cleanup_estimation_text(spoken))
+        chars = _matching_length(voiced, self.agent_text, heard)
+        return _truncate_partial_text_to_boundary(self.agent_text, chars)
+
+
+def _matching_length(voiced: str, written: str, heard: int) -> int:
+    """How much of ``written`` corresponds to the first ``heard`` chars of ``voiced``."""
+    if heard >= len(voiced):
+        return len(written)
+    if len(voiced) * len(written) > _MAX_TEXT_COMPARISON:
+        return heard * len(written) // len(voiced)
+    comparison = SequenceMatcher(None, voiced, written, autojunk=False)
+    for _tag, voiced_from, voiced_to, written_from, written_to in comparison.get_opcodes():
+        if heard < voiced_to:
+            share = (heard - voiced_from) / (voiced_to - voiced_from)
+            return written_from + int(share * (written_to - written_from))
+    return len(written)
 
 
 def _full_audio_bytes(
@@ -100,10 +153,10 @@ def _full_audio_bytes(
     so far covers only the start of the text, so the length is estimated from
     this reply's own finished sentences, or a typical speaking speed.
     """
-    text, audio_bytes, completed = chunk
+    text, audio_bytes, completed = chunk[:3]
     if completed or bytes_per_second <= 0:
         return audio_bytes
-    finished = [(len(t), b) for t, b, done in tts_chunks if done and t and b > 0]
+    finished = [(len(t), b) for t, b, done, *_ in tts_chunks if done and t and b > 0]
     if finished:
         bytes_per_char = sum(b for _, b in finished) / sum(chars for chars, _ in finished)
     else:
@@ -136,22 +189,22 @@ def _estimate_text_spoken(
 
     remaining = audio_bytes_sent
     spoken = ""
-    for chunk in tts_chunks:
-        chunk_text, chunk_audio = chunk[0], chunk[1]
+    for chunk in (TtsChunk(*chunk) for chunk in tts_chunks):
+        chunk_text, chunk_audio = chunk.text, chunk.audio_bytes
         if chunk_audio <= 0:
             # No audio produced for this chunk (e.g. cancelled before any
             # data) — skip.
             continue
-        full_audio = _full_audio_bytes(TtsChunk(*chunk), tts_chunks, bytes_per_second)
+        full_audio = _full_audio_bytes(chunk, tts_chunks, bytes_per_second)
         if remaining >= full_audio:
             # This entire chunk was delivered.
-            spoken += chunk_text
+            spoken += chunk.written(chunk_text)
             remaining -= full_audio
         else:
             # Partial chunk — estimate by fraction of audio delivered.
             fraction = min(remaining, chunk_audio) / full_audio
             chars = int(len(chunk_text) * fraction)
-            spoken += _truncate_partial_text_to_boundary(chunk_text, chars)
+            spoken += chunk.written(_truncate_partial_text_to_boundary(chunk_text, chars))
             break
     return spoken
 
@@ -167,9 +220,9 @@ def _all_tts_audio_delivered(
     """
     if not tts_chunks:
         return False
-    if not all(completed for _, _, completed in tts_chunks):
+    if not all(chunk[2] for chunk in tts_chunks):
         return False
-    total_audio = sum(max(chunk_audio, 0) for _, chunk_audio, _ in tts_chunks)
+    total_audio = sum(max(chunk[1], 0) for chunk in tts_chunks)
     return audio_bytes_delivered >= total_audio
 
 

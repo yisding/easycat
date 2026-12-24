@@ -28,15 +28,23 @@ _CHUNKS = st.lists(
         text=_TEXT,
         audio_bytes=st.integers(min_value=-50, max_value=5000),
         completed=st.booleans(),
+        agent_text=st.none() | _TEXT,
     ),
     max_size=6,
 )
 
 
+def _agents_words(chunks: list[TtsChunk]) -> str:
+    """The agent's own text; an output processor may have changed ``chunk.text``."""
+    return "".join(
+        chunk.text if chunk.agent_text is None else chunk.agent_text for chunk in chunks
+    )
+
+
 @given(chunks=_CHUNKS, sent=st.integers(min_value=-100, max_value=20000))
 def test_estimate_text_spoken_never_exceeds_total(chunks: list[TtsChunk], sent: int) -> None:
     spoken = _estimate_text_spoken(chunks, sent)
-    total = "".join(chunk.text for chunk in chunks)
+    total = _agents_words(chunks)
     # Never invents characters: the estimate is no longer than all the text.
     assert len(spoken) <= len(total)
 
@@ -47,7 +55,7 @@ def test_estimate_text_spoken_full_budget_returns_all_audible_text(
 ) -> None:
     huge_budget = sum(max(chunk.audio_bytes, 0) for chunk in chunks) + 1
     spoken = _estimate_text_spoken(chunks, huge_budget)
-    expected = "".join(chunk.text for chunk in chunks if chunk.audio_bytes > 0)
+    expected = _agents_words([chunk for chunk in chunks if chunk.audio_bytes > 0])
     assert spoken == expected
 
 
@@ -99,5 +107,5 @@ def test_all_delivered_implies_estimate_is_full_text(
     if not _all_tts_audio_delivered(chunks, total_audio):
         return
     spoken = _estimate_text_spoken(chunks, total_audio)
-    expected = "".join(chunk.text for chunk in chunks if chunk.audio_bytes > 0)
+    expected = _agents_words([chunk for chunk in chunks if chunk.audio_bytes > 0])
     assert spoken == expected

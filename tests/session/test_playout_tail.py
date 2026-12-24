@@ -32,6 +32,7 @@ from easycat.events import (
     VADStartSpeaking,
     VADStopSpeaking,
 )
+from easycat.llm_output_processing import PauseProcessor, PhoneticReplacementProcessor
 from easycat.recipes import speak
 from easycat.runtime import InMemoryRingBuffer
 from easycat.session._session import Session
@@ -480,6 +481,59 @@ def test_estimate_for_an_interrupted_first_sentence_uses_a_typical_pace() -> Non
 
     # One second of 32 kB/s audio is about 15 characters, cut at a word.
     assert _estimate_text_spoken([cut_off], 32000, bytes_per_second=32000) == "abcde fghij "
+
+
+async def test_cancelling_the_turn_over_the_tail_reports_what_was_heard() -> None:
+    async with _Call() as call:
+        call.far_end.caller_speaks()
+        await call.reply_sent()
+        await asyncio.sleep(0.2)
+        await call.session.cancel_turn()
+
+        [heard] = call.text_heard
+        assert heard and _REPLY.startswith(heard) and heard != _REPLY
+
+
+async def test_an_interrupted_agent_remembers_its_own_words_not_the_respelled_ones() -> None:
+    spelled_for_the_voice = [
+        PhoneticReplacementProcessor({"two": "tooooooooo", "ten": "tennn"}),
+        PauseProcessor(r"three four", unit_pattern=r"\S+"),
+    ]
+    async with _Call(output_processors=spelled_for_the_voice) as call:
+        call.far_end.caller_speaks()
+        await call.reply_sent()
+        await asyncio.sleep(0.3)
+        call.far_end.caller_starts()
+        await _until(lambda: call.text_heard)
+
+        [heard] = call.text_heard
+        assert "two" in heard and _REPLY.startswith(heard) and heard != _REPLY
+
+
+@pytest.mark.parametrize(
+    ("audio_heard", "remembered"),
+    [
+        (500, "Call "),  # part-way through the number
+        (800, "Call 911 now, "),
+        (1000, "Call 911 now, please."),
+    ],
+)
+def test_words_heard_are_matched_to_what_the_agent_wrote(
+    audio_heard: int, remembered: str
+) -> None:
+    voiced = "Call nine one one, now, please."
+    chunk = TtsChunk(voiced, 1000, True, agent_text="Call 911 now, please.")
+
+    assert _estimate_text_spoken([chunk], audio_heard) == remembered
+
+
+def test_a_very_long_rewritten_reply_is_matched_by_proportion() -> None:
+    written = "word " * 4000
+    chunk = TtsChunk("term " * 4000, 1000, True, agent_text=written)
+
+    started = time.monotonic()
+    assert _estimate_text_spoken([chunk], 500) == written[: len(written) // 2]
+    assert time.monotonic() - started < 0.2
 
 
 # ── Actions that end the audio ─────────────────────────────────────

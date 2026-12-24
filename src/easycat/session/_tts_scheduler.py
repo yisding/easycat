@@ -38,6 +38,7 @@ from easycat.llm_output_processing import (
 )
 from easycat.runtime.context import RunContext
 from easycat.session._journal_sink import SessionJournalSink
+from easycat.session.interruption import RewrittenTTSInput
 from easycat.stages.tts import TTSStage
 from easycat.timeouts import TimeoutConfig
 from easycat.tts.input import TTSInput, resolve_tts_input_policy, strip_ssml_tags
@@ -185,6 +186,8 @@ class TTSScheduler:
             is_streaming=is_streaming,
             is_final=is_final,
         )
+        if payload.text != text:
+            return RewrittenTTSInput(payload.text, payload.format, agent_text=text)
         return payload
 
     # ── Synthesis ──────────────────────────────────────────────

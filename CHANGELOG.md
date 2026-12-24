@@ -136,6 +136,11 @@ versioning contract that begins at 1.0.0 is documented in
   cuts off the goodbye.
 - A barge-in while a sentence is still being synthesized counts the part the
   caller heard. The agent used to be told that none of that sentence was heard.
+- An interrupted agent remembers its own words. With an output processor that
+  respells names or digits for the voice, it used to remember the respelled text
+  ("shi-vawn" for "Siobhan"). `session.cancel_turn()` now shortens the agent's
+  memory to what was heard at any point of the reply, not only while it is still
+  being synthesized.
 - `EasyConfig(mcp_servers=[...])` works with OpenAI Agents SDK agents. The URIs
   reached the SDK as plain strings, so every turn failed with an
   `AttributeError`. EasyCat now opens each server once per session and closes

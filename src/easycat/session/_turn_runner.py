@@ -71,7 +71,6 @@ from easycat.session.interruption import (
 from easycat.session.interruption import (
     notify_bridge_interruption as _notify_bridge_interruption,
 )
-from easycat.session.text import _text_for_estimation_timeline
 from easycat.stages.agent import AgentStage
 from easycat.strip_markdown import strip_markdown
 from easycat.teardown_budgets import (
@@ -1277,16 +1276,14 @@ class TurnRunner:
             try:
                 result = await self._synthesize_first_payload(st, payload, progress=progress)
             except BaseException:
-                st.chunks.append(
-                    TtsChunk(_text_for_estimation_timeline(payload), progress.audio_bytes, False)
-                )
+                st.chunks.append(TtsChunk.for_payload(payload, progress.audio_bytes, False))
                 raise
             finally:
                 st.synth_started = True
             assert result is not None
             st.chunks.append(
-                TtsChunk(
-                    _text_for_estimation_timeline(payload),
+                TtsChunk.for_payload(
+                    payload,
                     result.audio_bytes,
                     result.completed,
                 )
@@ -1344,7 +1341,7 @@ class TurnRunner:
         while not st.queue.empty():
             remaining = st.queue.get_nowait()
             if remaining is not None:
-                st.chunks.append(TtsChunk(_text_for_estimation_timeline(remaining), 0, False))
+                st.chunks.append(TtsChunk.for_payload(remaining, 0, False))
 
         if cancelled:
             raise asyncio.CancelledError
@@ -1359,11 +1356,11 @@ class TurnRunner:
                 break
             if not self._streaming_turn_is_current(st):
                 st.first_tts_lifecycle_ready.set()
-                st.chunks.append(TtsChunk(_text_for_estimation_timeline(payload), 0, False))
+                st.chunks.append(TtsChunk.for_payload(payload, 0, False))
                 break
             if st.token and st.token.is_cancelled:
                 st.first_tts_lifecycle_ready.set()
-                st.chunks.append(TtsChunk(_text_for_estimation_timeline(payload), 0, False))
+                st.chunks.append(TtsChunk.for_payload(payload, 0, False))
                 break
             if self._tts.is_playback_suppressed:
                 # Discard and keep draining rather than leaving the loop.
@@ -1386,7 +1383,7 @@ class TurnRunner:
                 # which point the ``_streaming_turn_is_current`` check above
                 # breaks first — so this turn can never resume synthesizing.
                 st.first_tts_lifecycle_ready.set()
-                st.chunks.append(TtsChunk(_text_for_estimation_timeline(payload), 0, False))
+                st.chunks.append(TtsChunk.for_payload(payload, 0, False))
                 continue
 
             progress = TTSSynthResult()
@@ -1396,16 +1393,14 @@ class TurnRunner:
                 # A barge-in usually lands here, part-way through a sentence.
                 # Record the part that was made, or the caller would seem to
                 # have heard none of it.
-                st.chunks.append(
-                    TtsChunk(_text_for_estimation_timeline(payload), progress.audio_bytes, False)
-                )
+                st.chunks.append(TtsChunk.for_payload(payload, progress.audio_bytes, False))
                 raise
             if result is None:
-                st.chunks.append(TtsChunk(_text_for_estimation_timeline(payload), 0, False))
+                st.chunks.append(TtsChunk.for_payload(payload, 0, False))
                 break
             st.chunks.append(
-                TtsChunk(
-                    _text_for_estimation_timeline(payload),
+                TtsChunk.for_payload(
+                    payload,
                     result.audio_bytes,
                     result.completed,
                 )
@@ -1642,6 +1637,10 @@ class TurnRunner:
         st: _StreamingTtsState,
         tts_task: asyncio.Task[None],
     ) -> None:
+        if st.token and st.token.is_cancelled and not tts_task.done():
+            # Cut off after synthesis had finished, while the caller was still
+            # listening to the end of the reply.
+            st.playback_cut_short = True
         await self._cancel_and_drain(tts_task)
         self._record_streaming_interruption(
             st,
