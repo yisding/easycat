@@ -1382,6 +1382,27 @@ class TestBundlePartialJournal:
         assert bundle.artifact_blobs[ref] == data
         assert bundle.artifact_index[ref].size_bytes == len(data)
 
+    def test_from_partial_journal_ignores_symlinks_and_misplaced_artifacts(self, tmp_path):
+        """Recovery must not copy a file from outside the artifact store into a bundle."""
+        db_path = tmp_path / "test.sqlite"
+        _write_sqlite_journal(db_path, [])
+        outside = tmp_path / "outside.txt"
+        outside.write_bytes(b"outside the store")
+        linked_ref = hashlib.sha256(b"outside the store").hexdigest()
+        misplaced_ref = hashlib.sha256(b"misplaced").hexdigest()
+        art_dir = tmp_path / "artifacts"
+        (art_dir / linked_ref[:2]).mkdir(parents=True)
+        try:
+            (art_dir / linked_ref[:2] / f"{linked_ref}.bin").symlink_to(outside)
+        except (NotImplementedError, OSError):
+            pytest.skip("symlinks are unavailable in this test environment")
+        (art_dir / "other").mkdir()
+        (art_dir / "other" / f"{misplaced_ref}.bin").write_bytes(b"misplaced")
+
+        bundle = RunBundle.from_partial_journal(db_path, artifact_root=art_dir)
+
+        assert bundle.artifact_blobs == {}
+
     def test_from_partial_journal_rejects_artifact_checksum_mismatch(self, tmp_path):
         """Recovery must not trust corrupted bytes stored under a digest filename."""
         db_path = tmp_path / "test.sqlite"
