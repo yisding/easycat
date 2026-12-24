@@ -47,9 +47,8 @@ _CHECKPOINT_ID_PREFIX = "cp_"
 def checkpoint_id(sequence: int) -> str:
     """Convert a monotonic journal sequence to its public checkpoint id.
 
-    The ``cp_<sequence>`` vocabulary is shared by the debugger UI, CLI
-    commands, and coding-agent prompts while the journal retains the integer
-    sequence used for ordering and indexing.
+    ``stage_error`` records and exported context packs use ``cp_<sequence>`` to
+    name another record. The journal itself orders records by the integer.
     """
     if sequence < 0:
         raise ValueError(f"checkpoint sequence must be non-negative, got {sequence}")
