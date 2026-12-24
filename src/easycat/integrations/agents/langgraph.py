@@ -869,9 +869,14 @@ class LangGraphBridge:
             return
         # An async-only checkpointer makes the write later, when the pending
         # writes are flushed. The success record has to wait for it.
-        self._pending_state_mutations[-1] = replace(
-            self._pending_state_mutations[-1], interruption=journal
-        )
+        #
+        # A failed write that carries a journal is not retried, because the
+        # journal already says that the interruption failed. Without a recorder
+        # nothing was announced, so the write stays an ordinary, retried one.
+        if recorder is not None:
+            self._pending_state_mutations[-1] = replace(
+                self._pending_state_mutations[-1], interruption=journal
+            )
 
     def reset(self) -> None:
         self._thread_id = str(uuid.uuid4())
@@ -1035,8 +1040,6 @@ class LangGraphBridge:
                 elif mutation.kind == "append_note":
                     update = self._interruption_note_update(str(mutation.payload))
                     if update is None:
-                        if mutation.interruption is not None:
-                            mutation.interruption.succeeded(self._serialize_framework_state)
                         continue
                 else:
                     update = mutation.payload
@@ -1074,19 +1077,18 @@ class LangGraphBridge:
                 )
 
             if mutation.interruption is not None:
-                post_payload = b"{}"
+                state = None
                 try:
                     state = await self._get_state(mutation.config)
                     if _config_thread_id(mutation.config) == self._thread_id:
                         self._last_state_snapshot = state
-                    post_payload = _serialize_state_values(state)
                 except Exception as exc:
                     recorder.record_framework_error(ErrorInfo.from_exception(exc))
                     logger.warning(
                         "Failed to read LangGraph state after interruption write",
                         exc_info=True,
                     )
-                mutation.interruption.succeeded(functools.partial(bytes, post_payload))
+                mutation.interruption.succeeded(functools.partial(_serialize_state_values, state))
 
     def _interruption_note_update(self, note: str) -> dict[str, Any] | None:
         if not self._messages_key_uses_add_messages():

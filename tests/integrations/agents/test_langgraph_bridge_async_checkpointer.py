@@ -181,6 +181,37 @@ async def test_async_interruption_failure_records_failure_without_success_bounda
     assert bridge._pending_state_mutations == []
 
 
+class _FailsOnceAsyncUpdateGraph(_AsyncOnlyGraph):
+    failures_left = 1
+
+    async def aupdate_state(
+        self,
+        config: dict[str, Any],
+        values: dict[str, Any],
+    ) -> dict[str, Any]:
+        if self.failures_left:
+            self.failures_left -= 1
+            raise RuntimeError("async state update failed")
+        return await super().aupdate_state(config, values)
+
+
+@pytest.mark.asyncio
+async def test_async_interruption_without_a_recorder_is_retried_after_a_failed_write() -> None:
+    graph = _FailsOnceAsyncUpdateGraph()
+    bridge = LangGraphBridge(graph)
+    async for _ in bridge.invoke(AgentTurnInput.from_text("one"), make_recorder()):
+        pass
+
+    bridge.apply_interruption("partial")
+    with pytest.raises(RuntimeError, match="async state update failed"):
+        await bridge.aclose()
+
+    await bridge.aclose()
+
+    assert graph._state.values["messages"][-1].content == "partial..."
+    assert bridge._pending_state_mutations == []
+
+
 @pytest.mark.asyncio
 async def test_reset_preserves_pending_write_for_original_thread() -> None:
     graph = _AsyncOnlyGraph()
