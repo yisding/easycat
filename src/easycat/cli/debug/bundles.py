@@ -65,10 +65,8 @@ from easycat.cli.debug.grep import journal_grep
 from easycat.cli.debug.latency import latency_command
 from easycat.cli.debug.promote import promote_turn
 from easycat.cli.debug.replay import replay_bundle
-from easycat.debug._issues import build_issues
 from easycat.debug.annotations import load_annotations
 from easycat.debug.bundle import (
-    RunBundle,
     discover_bundles_with_status,
 )
 
@@ -201,11 +199,6 @@ def list_bundles(
             status_fmt,
         )
     _print_wide(table, render_width)
-
-
-def _build_issue_summary(bundle: RunBundle) -> dict[str, Any]:
-    """Compute the severity-ranked issue rollup for *bundle*."""
-    return build_issues(list(bundle.records()), artifact_resolver=bundle.artifact_blobs.get)
 
 
 def _add_journal_rows(table: Table, summary: Mapping[str, Any]) -> None:
