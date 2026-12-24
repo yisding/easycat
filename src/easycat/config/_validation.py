@@ -18,35 +18,6 @@ _VALID_JOURNAL_REDACTION = {"secrets", "pii"}
 _VALID_JOURNAL_RETENTION = {"archive", "delete"}
 
 
-def _require_positive(name: str, value: object) -> None:
-    """Require a finite built-in number greater than zero."""
-    if not is_finite_number(value) or value <= 0:
-        raise EasyConfigError(f"{name} must be positive and finite")
-
-
-def _require_non_negative(name: str, value: object) -> None:
-    """Require a finite built-in number greater than or equal to zero."""
-    if not is_finite_number(value) or value < 0:
-        raise EasyConfigError(f"{name} must be non-negative and finite")
-
-
-def _require_positive_integer(name: str, value: object) -> None:
-    """Require a positive integer suitable for a counter or timer."""
-    if not is_finite_number(value) or not isinstance(value, int) or value <= 0:
-        raise EasyConfigError(f"{name} must be positive and a finite integer")
-
-
-def _require_non_negative_integer(name: str, value: object) -> None:
-    """Require a non-negative integer suitable for a provider parameter."""
-    if not is_finite_number(value) or not isinstance(value, int) or value < 0:
-        raise EasyConfigError(f"{name} must be non-negative and a finite integer")
-
-
-def _require_boolean(name: str, value: object) -> None:
-    if not isinstance(value, bool):
-        raise EasyConfigError(f"{name} must be a boolean")
-
-
 def _validate_on_agent_failure(
     policy: str | Callable[[Exception], str] | None,
 ) -> None:

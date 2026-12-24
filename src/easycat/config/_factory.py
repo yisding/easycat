@@ -9,10 +9,7 @@ same globals :func:`create_session` resolves them from.
 
 Telephony runtime wiring is imported LAZILY (inside :func:`create_session`)
 from :mod:`easycat.config._telephony_wiring`, so a non-telephony session never
-loads the outbound stack. The PEP 562 ``__getattr__`` below exposes
-:class:`OutboundCallManager` as a lazily-resolved module attribute (kept off
-the eager import set) that telephony wiring resolves — and tests patch —
-through ``easycat.config._factory.OutboundCallManager``.
+loads the outbound stack.
 """
 
 from __future__ import annotations
@@ -103,26 +100,6 @@ __all__ = [
     "create_session",
     "create_text_session",
 ]
-
-
-# Lazily-resolved telephony runtime class. Kept out of the module-level import
-# set so a non-telephony session never loads the outbound stack. Exposed as a
-# module attribute via PEP 562 ``__getattr__`` so ``_telephony_wiring`` can
-# reference it through the module namespace and tests can ``monkeypatch`` it.
-_LAZY_RUNTIME_IMPORTS = {
-    "OutboundCallManager": "easycat.telephony.outbound",
-}
-
-
-def __getattr__(name: str) -> Any:
-    module_path = _LAZY_RUNTIME_IMPORTS.get(name)
-    if module_path is not None:
-        import importlib
-
-        value = getattr(importlib.import_module(module_path), name)
-        globals()[name] = value
-        return value
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _transport_factories() -> dict[type[TransportConfig], Any]:

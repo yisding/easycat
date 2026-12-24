@@ -56,18 +56,3 @@ def _create_telephony_helpers(*args: object, **kwargs: object):
     from ._telephony_wiring import create_telephony_helpers
 
     return create_telephony_helpers(*args, **kwargs)  # type: ignore[arg-type]
-
-
-def __getattr__(name: str):
-    """Pass ``OutboundCallManager`` through to the factory's PEP 562 attr.
-
-    The lazy attribute itself lives on :mod:`easycat.config._factory` (so the
-    telephony wiring resolves and tests patch it there). This pass-through
-    keeps ``easycat.config.OutboundCallManager`` resolvable without importing
-    the telephony stack at ``easycat.config`` import time.
-    """
-    if name == "OutboundCallManager":
-        from . import _factory
-
-        return _factory.OutboundCallManager
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

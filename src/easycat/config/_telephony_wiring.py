@@ -25,14 +25,13 @@ from easycat.runtime.scope import BackgroundTaskScope
 from easycat.session.actions import SessionActionExecutor
 
 if TYPE_CHECKING:
+    from easycat.config._telephony_config import OutboundCallConfig, TelephonyConfig
     from easycat.session._session import Session
     from easycat.telephony.call_state import OutboundCallStateMachine
     from easycat.telephony.compliance import DNCStore
     from easycat.telephony.ivr import IVRDTMFSender
     from easycat.telephony.screening import CallScreeningDetector
     from easycat.telephony.voicemail import VoicemailDetector
-
-    from ._telephony_config import OutboundCallConfig, TelephonyConfig
 
 logger = logging.getLogger("easycat.config")
 _HOLD_AUDIO_MEMBER = "outbound_hold_audio"
@@ -104,14 +103,13 @@ def _build_outbound_helpers(
     dnc_list: DNCStore | None = None,
 ) -> None:
     """Build and wire the outbound call pipeline helpers."""
-    from easycat.config import _factory
-
-    from ._outbound_helpers import build_outbound_helpers
+    from easycat.config._outbound_helpers import build_outbound_helpers
+    from easycat.telephony.outbound import OutboundCallManager
 
     built = build_outbound_helpers(
         event_bus,
         oc,
-        manager_cls=_factory.OutboundCallManager,
+        manager_cls=OutboundCallManager,
         dnc_list=dnc_list,
     )
     result.helpers.extend(built.helpers)

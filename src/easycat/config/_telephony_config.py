@@ -6,13 +6,7 @@ import inspect
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
-from easycat.config._validation import (
-    _require_boolean,
-    _require_non_negative,
-    _require_non_negative_integer,
-    _require_positive,
-    _require_positive_integer,
-)
+from easycat._numeric import is_finite_number
 from easycat.errors import EasyConfigError
 from easycat.telephony.dtmf import DTMFAggregatorConfig
 from easycat.telephony.voicemail import VoicemailDetectorConfig
@@ -29,6 +23,35 @@ if TYPE_CHECKING:
 
 _VALID_VOICEMAIL_MODES = {"detect", "detect_end_of_greeting"}
 _VALID_IVR_DTMF_MODES = ("auto", "in_band", "rest")
+
+
+def _require_positive(name: str, value: object) -> None:
+    """Require a finite built-in number greater than zero."""
+    if not is_finite_number(value) or value <= 0:
+        raise EasyConfigError(f"{name} must be positive and finite")
+
+
+def _require_non_negative(name: str, value: object) -> None:
+    """Require a finite built-in number greater than or equal to zero."""
+    if not is_finite_number(value) or value < 0:
+        raise EasyConfigError(f"{name} must be non-negative and finite")
+
+
+def _require_positive_integer(name: str, value: object) -> None:
+    """Require a positive integer suitable for a counter or timer."""
+    if not is_finite_number(value) or not isinstance(value, int) or value <= 0:
+        raise EasyConfigError(f"{name} must be positive and a finite integer")
+
+
+def _require_non_negative_integer(name: str, value: object) -> None:
+    """Require a non-negative integer suitable for a provider parameter."""
+    if not is_finite_number(value) or not isinstance(value, int) or value < 0:
+        raise EasyConfigError(f"{name} must be non-negative and a finite integer")
+
+
+def _require_boolean(name: str, value: object) -> None:
+    if not isinstance(value, bool):
+        raise EasyConfigError(f"{name} must be a boolean")
 
 
 @dataclass

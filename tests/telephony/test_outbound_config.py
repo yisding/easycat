@@ -536,7 +536,7 @@ class TestTelephonyConfigExtension:
             async def hangup_owned_call(self, _call_sid: str) -> None:
                 pass
 
-        monkeypatch.setattr("easycat.config._factory.OutboundCallManager", _Manager)
+        monkeypatch.setattr("easycat.telephony.outbound.OutboundCallManager", _Manager)
 
         dnc = DNCList()
         helpers = _create_telephony_helpers(
@@ -576,7 +576,7 @@ class TestTelephonyConfigExtension:
                 hangups.append(call_sid)
                 hung_up.set()
 
-        monkeypatch.setattr("easycat.config._factory.OutboundCallManager", _Manager)
+        monkeypatch.setattr("easycat.telephony.outbound.OutboundCallManager", _Manager)
 
         bus = EventBus()
         result = _create_telephony_helpers(
