@@ -28,11 +28,9 @@ def test_funasr_state_anomalies_use_logger_not_stdout(
     numpy_stub = ModuleType("numpy")
     numpy_stub.ndarray = object  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "numpy", numpy_stub)
-    monkeypatch.delitem(
-        sys.modules,
-        "easycat.vad._funasr_runtime.e2e_vad",
-        raising=False,
-    )
+    # Import the module with this stand-in, and have the teardown forget that copy.
+    monkeypatch.setitem(sys.modules, "easycat.vad._funasr_runtime.e2e_vad", ModuleType("unused"))
+    del sys.modules["easycat.vad._funasr_runtime.e2e_vad"]
 
     from easycat.vad._funasr_runtime.e2e_vad import E2EVadModel
 
@@ -655,3 +653,15 @@ async def test_funasr_vad_keeps_buffered_audio_across_source_rate_switch(
     )
     assert abs(accounted - fed_samples_16k) <= 1
     assert float(vad._audio_time) == pytest.approx(len(frame_samples) * vad._chunk_size_ms / 1000)
+
+
+@pytest.mark.asyncio
+async def test_the_bundled_model_runs() -> None:
+    """The other tests replace the model, so only this one sees what it accepts."""
+    pytest.importorskip("kaldi_native_fbank")
+    pytest.importorskip("onnxruntime")
+    vad = FunASROnnxVAD()
+
+    silence = _make_chunk(0, n_samples=16_000)
+
+    assert [event async for event in vad.process(silence)] == []

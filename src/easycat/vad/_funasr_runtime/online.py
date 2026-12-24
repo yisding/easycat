@@ -165,8 +165,8 @@ class FunASROnlineRuntime:
         if feats.size:
             in_cache = self.prepare_cache(params.get("in_cache", []))
             vad_scorer = params.get("vad_scorer", self.vad_scorer)
-            inputs = [feats]
-            inputs.extend(in_cache)
+            # The frontend normalizes in float64, and the model takes float32 only.
+            inputs = [feats.astype(np.float32), *in_cache]
             outputs = self.ort_infer(inputs)
             scores, out_caches = outputs[0], outputs[1:]
             params["in_cache"] = out_caches
