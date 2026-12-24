@@ -33,8 +33,7 @@ bot's own voice from the captured mic signal.
   Owns ALL collaborator construction that used to be inlined in `__init__`:
   the 7 stages, the shared `RunContext`, the `no-turn` `TurnContext`, the
   journal sink, the outbound audio queue, and every collaborator
-  (AudioRouter/STTCommitter/TTSScheduler/CancelOrchestrator/TurnRunner/
-  GreetingController), plus their deferred event-bus
+  (AudioRouter/STTCommitter/TTSScheduler/TurnRunner/GreetingController), plus their deferred event-bus
   subscriptions and TurnManager bindings. Returns a frozen
   `SessionComponents` bundle the constructor unpacks onto private fields.
 - `session/_wiring.py` — `SessionWiringContext`, a typed frozen dataclass of
@@ -130,8 +129,7 @@ bot's own voice from the captured mic signal.
 - `redaction.py` — the rules that strip secrets and personal data from
   journals, bundles, and CLI output.
 - `stages/` — Pipeline stages wrapping providers with a uniform `execute` /
-  `snapshot_state` / `handle_upstream` surface and optional journal
-  recording. `Stage` protocol defined in `stages/base.py`;
+  `snapshot_state` surface and optional journal recording. `Stage` protocol defined in `stages/base.py`;
   `stages/_provider_stage.py` and `stages/_capture.py` hold the failure,
   latency, replay, and capture code the stages share.
 - `debug/` — `RunBundle` for serializing/loading complete session

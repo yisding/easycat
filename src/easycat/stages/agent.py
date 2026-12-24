@@ -425,7 +425,6 @@ class AgentStage(ProviderStage):
         *,
         ctx: RunContext | None = None,
         turn_id: str | None = None,
-        caused_by_signal_id: str | None = None,
     ) -> None:
         """Apply a barge-in to the bridge, threading a journal recorder.
 
@@ -439,7 +438,6 @@ class AgentStage(ProviderStage):
             delivered_text,
             mode,
             recorder=recorder,
-            caused_by_signal_id=caused_by_signal_id,
         )
 
     def append_interruption_note(

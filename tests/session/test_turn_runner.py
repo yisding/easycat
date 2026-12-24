@@ -4505,3 +4505,17 @@ async def test_agent_timeout_emits_error() -> None:
     session._turn = TurnContext("turn-timeout", CancelToken())
     await session._turn_runner.run_streaming_agent("hello", token=None)
     assert any(e.stage == ErrorStage.AGENT for e in errors)
+
+
+def test_negative_interruption_settings_count_as_zero() -> None:
+    session = Session(
+        _config(
+            interruption_latency_compensation_ms=-500,
+            interruption_ack_stale_ms=-500,
+            interruption_ack_tail_cap_ms=-500,
+        )
+    )
+    runner = session._turn_runner
+    assert runner._interruption_latency_ms == 0
+    assert runner._interruption_ack_stale_ms == 0
+    assert runner._interruption_ack_tail_cap_ms == 0

@@ -1,7 +1,7 @@
 """Typed late-binding wiring between a Session and its collaborators.
 
 The Session collaborators (AudioRouter, STTCommitter, TTSScheduler,
-CancelOrchestrator, TurnRunner) need to read live Session state —
+TurnRunner) need to read live Session state —
 the active turn, the running flag, the enable_* knobs, the agent /
 provider getters, ``emit`` and so on.  Rather than passing each
 collaborator its own pile of bare ``Callable[[], Any]`` lambdas
@@ -132,7 +132,6 @@ class SessionWiringContext:
     #: ``SessionActionFailed`` per dropped action and clearing the barge-in
     #: guard (gh 1099).
     fence_session_actions: Callable[[str], Awaitable[None]]
-    telephony_helpers_present: Callable[[], bool]
     caller_id_system_message: Callable[[], str | None]
 
     # ── Turn-state mutation ──────────────────────────────────────
@@ -142,7 +141,6 @@ class SessionWiringContext:
     # ── Lifecycle verbs ──────────────────────────────────────────
     cancel_turn: Callable[..., Awaitable[None]]
     cut_off_tts_for_text_replacement: Callable[[], Awaitable[None]]
-    begin_barge_in: Callable[[], Awaitable[None]]
     stop: Callable[[], Awaitable[None]]
 
 
@@ -198,13 +196,11 @@ def build_wiring(session: Session) -> SessionWiringContext:
         session_actions=lambda: session._session_actions,
         drain_session_actions=session._drain_session_actions,
         fence_session_actions=session._fence_session_actions,
-        telephony_helpers_present=lambda: bool(session.telephony.helpers),
         caller_id_system_message=session._caller_id.system_message,
         clear_turn=_clear_turn,
         reset_turn_state=session._reset_turn_state,
         cancel_turn=session.cancel_turn,
         cut_off_tts_for_text_replacement=session._cut_off_tts_for_text_replacement,
-        begin_barge_in=session._begin_barge_in,
         stop=lambda: session.stop(),
     )
 

@@ -1,8 +1,7 @@
 """EasyCat pipeline stages.
 
 Each stage wraps an existing provider with a uniform ``execute`` /
-``snapshot_state`` / ``handle_upstream`` surface and optional journal
-recording.
+``snapshot_state`` surface and optional journal recording.
 
 Exports load lazily via PEP 562 ``__getattr__`` so importing the
 package doesn't pull every stage module (and the cycle with
@@ -17,14 +16,8 @@ from typing import TYPE_CHECKING
 _LAZY: dict[str, tuple[str, str]] = {
     "AgentStage": ("easycat.stages.agent", "AgentStage"),
     "AudioStage": ("easycat.stages.audio", "AudioStage"),
-    "BackpressureSignal": ("easycat.stages.base", "BackpressureSignal"),
-    "CancelSignal": ("easycat.stages.base", "CancelSignal"),
-    "ControlSignal": ("easycat.stages.base", "ControlSignal"),
-    "InterruptSignal": ("easycat.stages.base", "InterruptSignal"),
     "NONDETERMINISTIC_FIELDS": ("easycat.stages.base", "NONDETERMINISTIC_FIELDS"),
-    "PauseSignal": ("easycat.stages.base", "PauseSignal"),
     "ReplaySpec": ("easycat.runtime.replay", "ReplaySpec"),
-    "ResumeSignal": ("easycat.stages.base", "ResumeSignal"),
     "STTStage": ("easycat.stages.stt", "STTStage"),
     "Stage": ("easycat.stages.base", "Stage"),
     "StageStateSnapshot": ("easycat.stages.base", "StageStateSnapshot"),
@@ -41,12 +34,6 @@ if TYPE_CHECKING:
     from easycat.stages.audio import AudioStage
     from easycat.stages.base import (
         NONDETERMINISTIC_FIELDS,
-        BackpressureSignal,
-        CancelSignal,
-        ControlSignal,
-        InterruptSignal,
-        PauseSignal,
-        ResumeSignal,
         Stage,
         StageStateSnapshot,
     )

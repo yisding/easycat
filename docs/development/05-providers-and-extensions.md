@@ -93,9 +93,8 @@ and runs during construction before provider work begins.
 Every concrete stage supplies:
 
 - an `execute` path;
-- a serializable state snapshot;
-- a replay path; and
-- `handle_upstream` for control-signal observation.
+- a serializable state snapshot; and
+- a replay path.
 
 ```mermaid
 sequenceDiagram
@@ -131,9 +130,8 @@ In `debug="light"`, stages avoid expensive per-frame artifacts and spans. In
 exceptions to a stable stage/provider/surface and attach journal sequence
 context.
 
-Control signals are observational in stages. `handle_upstream()` can update
-local evidence state and journal the signal, but real cancellation belongs to
-the session orchestrator and provider lifecycle calls.
+Stages do not cancel anything. Cancelling a turn belongs to `Session`, its
+`CancelToken`, and the provider lifecycle calls.
 
 ## 5.5 Provider Catalogs
 

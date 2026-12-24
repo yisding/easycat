@@ -83,8 +83,6 @@ _KIND_NAMES = {
     JournalRecordKind.CONTROL: [
         "interruption",
         "transport_degraded",
-        "control_signal",
-        "control_signal_cause",
         "warmup_failed",
         "buffer_overflow",
     ],
@@ -147,8 +145,6 @@ _REQUIRED_KEYS = {
     "audio_queue_drop": "queue kind queue_len total_drops",
     "dtmf_tones_completed": "mark_name outcome",
     "dtmf_tones_sent": "tone_count duration_ms mark_name transport_kind fence",
-    "control_signal": "stage observed_stage signal_kind signal_id direction cause",
-    "control_signal_cause": "signal_id cause",
     "pipeline_heartbeat": "interval_ms loop_lag_ms outbound_queue_len outbound_queue_drops",
     "task_cancelled": "task_name",
     "task_completed": "task_name",

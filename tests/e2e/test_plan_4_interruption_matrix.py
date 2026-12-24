@@ -3,7 +3,7 @@
 Exercises the four-step atomic mutation (plan -> commit -> apply ->
 record) across every bridge type. Each sub-test drives a real voice-like
 barge-in through the pipeline and verifies the journal records the
-canonical sequence: ControlSignalRecord -> FrameworkStateCommitted ->
+canonical sequence: interruption -> FrameworkStateCommitted ->
 CancellationBoundaryReached (or InterruptionApplyFailed on rollback).
 
 Bridges covered:

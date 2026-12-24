@@ -28,7 +28,6 @@ VAD_START_SPEAKING_RECORD_NAME = "vad_start_speaking"
 BOT_STOPPED_SPEAKING_RECORD_NAME = "bot_stopped_speaking"
 PLAYBACK_MARK_ACK_RECORD_NAME = "playback_mark_ack"
 INTERRUPTION_RECORD_NAME = "interruption"
-CONTROL_SIGNAL_RECORD_NAME = "control_signal"
 CALL_ENDED_RECORD_NAME = "call_ended"
 
 # ``turn_id`` of records written while no turn is open, such as idle VAD frames
@@ -48,7 +47,7 @@ class JournalRecordKind(enum.Enum):
     SPAN_START = "span_start"
     SPAN_END = "span_end"
     METRIC = "metric"
-    CONTROL = "control"  # control signals (interrupt, cancel, etc.)
+    CONTROL = "control"  # what bent the normal flow (interruption, degraded transport, ...)
     FRAMEWORK_TRANSITION = "framework_transition"  # agent bridge boundaries
     DEGRADED = "degraded"  # journal health
     RECOVERY = "recovery"  # crash recovery markers
@@ -246,23 +245,6 @@ class FrameworkTransitionRecord(JournalRecord):
     bridge_latency_ms: float | None = None
 
 
-@dataclass(frozen=True)
-class ControlSignalRecord(JournalRecord):
-    """Records a control signal propagating through the pipeline.
-
-    These five ``signal_kind`` values are the complete set emitted by
-    pipeline stages. Additions are journal schema changes and must remain
-    backward-compatible with older bundles.
-    """
-
-    kind: JournalRecordKind = JournalRecordKind.CONTROL
-    signal_kind: Literal["interrupt", "cancel", "pause", "resume", "backpressure"] = "cancel"
-    observed_stage: str = ""  # e.g. "stt", "tts", "agent"
-    direction: Literal["upstream", "downstream"] = "downstream"
-    signal_id: str = ""
-    cause: str | None = None  # e.g. "barge_in", "timeout", "user_cancel"
-
-
 # ── Framework transition record subtypes ────────────────────────
 
 
@@ -332,8 +314,8 @@ class FrameworkToolPhaseChanged(FrameworkTransitionRecord):
 class FrameworkCancellationBoundaryReached(FrameworkTransitionRecord):
     """Records that a cancellation boundary was reached.
 
-    ``caused_by_signal_id`` links back to the ``ControlSignalRecord`` that
-    triggered this boundary.
+    ``caused_by_signal_id`` is the id the caller of ``apply_interruption``
+    gave for whatever triggered this boundary, if it gave one.
     """
 
     cancellation_mode: str = ""

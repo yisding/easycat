@@ -25,13 +25,7 @@ from easycat.stages import (
     NONDETERMINISTIC_FIELDS,
     AgentStage,
     AudioStage,
-    BackpressureSignal,
-    CancelSignal,
-    ControlSignal,
-    InterruptSignal,
-    PauseSignal,
     ReplaySpec,
-    ResumeSignal,
     Stage,
     StageStateSnapshot,
     STTStage,
@@ -244,38 +238,6 @@ class TestRunContext:
         assert ctx.journal is j
 
 
-# ── ControlSignal types ──────────────────────────────────────────
-
-
-class TestControlSignals:
-    def test_interrupt_signal(self):
-        sig = InterruptSignal(signal_id="int-1")
-        assert sig.signal_id == "int-1"
-        assert isinstance(sig, ControlSignal)
-
-    def test_cancel_signal(self):
-        sig = CancelSignal(signal_id="can-1")
-        assert isinstance(sig, ControlSignal)
-
-    def test_pause_signal(self):
-        sig = PauseSignal(signal_id="pau-1")
-        assert isinstance(sig, ControlSignal)
-
-    def test_resume_signal(self):
-        sig = ResumeSignal(signal_id="res-1")
-        assert isinstance(sig, ControlSignal)
-
-    def test_backpressure_signal(self):
-        sig = BackpressureSignal(signal_id="bp-1")
-        assert isinstance(sig, ControlSignal)
-
-    def test_all_frozen(self):
-        for cls in (InterruptSignal, CancelSignal, PauseSignal, ResumeSignal, BackpressureSignal):
-            sig = cls(signal_id="test")
-            with pytest.raises(AttributeError):
-                sig.signal_id = "other"
-
-
 # ── StageStateSnapshot ───────────────────────────────────────────
 
 
@@ -418,63 +380,6 @@ class TestStageProtocol:
         assert "cassette" in impl_params
         # Passing the protocol's optional cassette must not raise.
         assert stage.replay(ReplaySpec(fidelity=ReplayFidelity.ARTIFACT), None) in (None, [])
-
-    @pytest.mark.parametrize(
-        "stage_cls,provider_cls",
-        _STAGE_CLASSES,
-        ids=[c[0].__name__ for c in _STAGE_CLASSES],
-    )
-    async def test_handle_upstream(self, stage_cls, provider_cls):
-        stage = stage_cls(provider_cls())
-        # Should not raise
-        await stage.handle_upstream(InterruptSignal(signal_id="test"))
-
-    @pytest.mark.parametrize(
-        "stage_cls,provider_cls",
-        _STAGE_CLASSES,
-        ids=[c[0].__name__ for c in _STAGE_CLASSES],
-    )
-    async def test_handle_upstream_journals_control_signal_when_ctx_supplied(
-        self, stage_cls, provider_cls
-    ):
-        """WS3 T3.8: every stage's ``handle_upstream`` writes a
-        ``ControlSignalRecord`` when called with a ``RunContext``.
-
-        Without ctx (legacy callers), it stays a silent passthrough so
-        the protocol change is non-breaking.
-        """
-        from easycat.runtime.records import JournalRecordKind
-
-        journal = InMemoryRingBuffer(capacity=32)
-        ctx = _make_ctx(journal=journal)
-        stage = stage_cls(provider_cls())
-
-        await stage.handle_upstream(InterruptSignal(signal_id="sig-1"), ctx)
-
-        records = journal.read()
-        signal_records = [r for r in records if r.kind == JournalRecordKind.CONTROL]
-        assert len(signal_records) == 1
-        rec = signal_records[0]
-        assert rec.name == "control_signal"
-        assert rec.data["signal_kind"] == "interrupt"
-        assert rec.data["signal_id"] == "sig-1"
-        assert rec.data["observed_stage"] == stage.name
-        assert rec.data["direction"] == "upstream"
-
-    @pytest.mark.parametrize(
-        "stage_cls,provider_cls",
-        _STAGE_CLASSES,
-        ids=[c[0].__name__ for c in _STAGE_CLASSES],
-    )
-    async def test_handle_upstream_without_ctx_is_silent(self, stage_cls, provider_cls):
-        """Legacy callers (no ctx) keep the historical no-op behaviour."""
-        from easycat.runtime.records import JournalRecordKind
-
-        journal = InMemoryRingBuffer(capacity=32)
-        stage = stage_cls(provider_cls(), journal=journal)
-        await stage.handle_upstream(InterruptSignal(signal_id="sig-1"))
-        signals = [r for r in journal.read() if r.kind == JournalRecordKind.CONTROL]
-        assert signals == []
 
     @pytest.mark.parametrize(
         "stage_cls,provider_cls",

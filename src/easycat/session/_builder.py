@@ -8,12 +8,12 @@ calls :func:`build_session` to construct everything else.
 This module owns ALL collaborator construction that used to be inlined in
 the constructor — the seven pipeline stages, the shared ``RunContext``,
 the ``no-turn`` ``TurnContext``, the journal sink, the outbound audio
-queue, the AudioRouter / STTCommitter / TTSScheduler / CancelOrchestrator
-/ TurnRunner, and the greeting collaborator — plus the
-deferred event-bus subscriptions and TurnManager bindings.  Pulling this
-out of ``__init__`` keeps construction and subscription from interleaving
-in the constructor body, and concentrates the dependency order here where
-the typed :class:`SessionWiringContext` makes it safe.
+queue, the AudioRouter / STTCommitter / TTSScheduler / TurnRunner, and the
+greeting collaborator — plus the deferred event-bus subscriptions and
+TurnManager bindings.  Pulling this out of ``__init__`` keeps construction
+and subscription from interleaving in the constructor body, and concentrates
+the dependency order here where the typed :class:`SessionWiringContext` makes
+it safe.
 """
 
 from __future__ import annotations
@@ -38,7 +38,6 @@ from easycat.events import (
 from easycat.runtime.context import RunContext
 from easycat.runtime.records import NO_TURN_ID
 from easycat.session._audio_router import AudioRouter
-from easycat.session._cancel_orchestrator import CancelOrchestrator
 from easycat.session._greeting import GreetingController
 from easycat.session._journal_sink import SessionJournalSink
 from easycat.session._stt_committer import STTCommitter
@@ -91,7 +90,6 @@ class SessionComponents:
     audio_router: AudioRouter
     stt_committer: STTCommitter
     tts_scheduler: TTSScheduler
-    cancel_orchestrator: CancelOrchestrator
     turn_runner: TurnRunner
 
     greeting: GreetingController
@@ -257,26 +255,7 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
         strip_markdown_enabled=cfg.strip_markdown,
     )
 
-    # ── CancelOrchestrator ───────────────────────────────────────
-    # Owns control-signal propagation and barge-in policy; needs all 7
-    # stages above.  Wired into the TurnManager as the barge-in callback.
-    cancel_orchestrator = CancelOrchestrator(
-        wiring=wiring,
-        transport_stage=transport_stage,
-        tts_stage=tts_stage,
-        agent_stage=agent_stage,
-        turn_stage=turn_stage,
-        stt_stage=stt_stage,
-        vad_stage=vad_stage,
-        audio_stage=audio_stage,
-        run_ctx=run_ctx,
-        journal_sink=journal_sink,
-        interruption_mode=cfg.interruption_mode,
-        interruption_latency_compensation_ms=cfg.interruption_latency_compensation_ms,
-        interruption_ack_stale_ms=cfg.interruption_ack_stale_ms,
-        interruption_ack_tail_cap_ms=cfg.interruption_ack_tail_cap_ms,
-    )
-    session._turn_manager.set_cancel_callback(cancel_orchestrator.for_barge_in)
+    session._turn_manager.set_cancel_callback(session._begin_barge_in)
 
     # ── TurnRunner ───────────────────────────────────────────────
     # The hub: depends on every collaborator above.  Its TurnStarted /
@@ -286,7 +265,6 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
         stt_committer=stt_committer,
         tts_scheduler=tts_scheduler,
         audio_router=audio_router,
-        cancel_orchestrator=cancel_orchestrator,
         turn_manager=session._turn_manager,
         agent_stage=agent_stage,
         run_ctx=run_ctx,
@@ -294,7 +272,7 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
         journal_sink=journal_sink,
         runtime_scope=session._runtime_scope,
         timeout_config=session._timeout_config,
-        on_agent_failure=cfg.on_agent_failure,
+        config=cfg,
         turn_handle=_SessionTurnHandle(session),
         stt_stage=stt_stage,
         session_id=session.session_id,
@@ -351,7 +329,6 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
         audio_router=audio_router,
         stt_committer=stt_committer,
         tts_scheduler=tts_scheduler,
-        cancel_orchestrator=cancel_orchestrator,
         turn_runner=turn_runner,
         greeting=greeting,
     )

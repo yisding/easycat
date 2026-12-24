@@ -1,11 +1,10 @@
 """Test helper: build a :class:`SessionWiringContext` for direct-construction fixtures.
 
-The session collaborators (AudioRouter, STTCommitter, TTSScheduler,
-CancelOrchestrator) take a single ``wiring`` object instead of a pile of
-individual callables.  Unit tests that construct a collaborator directly
-(without a host Session) use :func:`make_wiring` to assemble a context
-with no-op defaults, overriding only the accessors a given test cares
-about.
+The session collaborators (AudioRouter, STTCommitter, TTSScheduler) take a
+single ``wiring`` object instead of a pile of individual callables.  Unit
+tests that construct a collaborator directly (without a host Session) use
+:func:`make_wiring` to assemble a context with no-op defaults, overriding
+only the accessors a given test cares about.
 """
 
 from __future__ import annotations
@@ -52,13 +51,11 @@ def make_wiring(
     session_actions: Callable[[], Any] | None = None,
     drain_session_actions: Callable[[], Awaitable[bool]] | None = None,
     fence_session_actions: Callable[[str], Awaitable[None]] | None = None,
-    telephony_helpers_present: Callable[[], bool] | None = None,
     caller_id_system_message: Callable[[], str | None] | None = None,
     clear_turn: Callable[[], None] | None = None,
     reset_turn_state: Callable[[], None] | None = None,
     cancel_turn: Callable[..., Awaitable[None]] | None = None,
     cut_off_tts_for_text_replacement: Callable[[], Awaitable[None]] | None = None,
-    begin_barge_in: Callable[[], Awaitable[None]] | None = None,
     stop: Callable[[], Awaitable[None]] | None = None,
 ) -> SessionWiringContext:
     """Return a wiring context with no-op defaults; override what a test needs."""
@@ -84,12 +81,10 @@ def make_wiring(
         session_actions=session_actions or (lambda: None),
         drain_session_actions=drain_session_actions or _noop_drain,
         fence_session_actions=fence_session_actions or _noop_async,
-        telephony_helpers_present=telephony_helpers_present or (lambda: False),
         caller_id_system_message=caller_id_system_message or (lambda: None),
         clear_turn=clear_turn or (lambda: None),
         reset_turn_state=reset_turn_state or (lambda: None),
         cancel_turn=cancel_turn or _noop_async,
         cut_off_tts_for_text_replacement=cut_off_tts_for_text_replacement or _noop_async,
-        begin_barge_in=begin_barge_in or _noop_async,
         stop=stop or _noop_async,
     )

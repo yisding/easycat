@@ -35,7 +35,7 @@ _TYPED_RECORD_NAMES = {
     "JournalDegraded": "journal_degraded",
     "RecoveredSessionMarker": "recovered_session",
 }
-_CATALOG_SHA256 = "72ac0ad9c0c5836925e60a96229b5038b582d922a6a910f688a2d7fb5f2f1127"
+_CATALOG_SHA256 = "d7ce341bc7ea29c3d6c0b9b05b0576fa08fcbdc5d33d798348054ed2844245db"
 
 
 @dataclass(frozen=True)

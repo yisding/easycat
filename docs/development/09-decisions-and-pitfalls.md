@@ -94,7 +94,7 @@ flowchart TD
 - detaching cleanup to improve apparent cutoff latency.
 
 **Evidence.**
-[`session/_cancel_orchestrator.py`](../../src/easycat/session/_cancel_orchestrator.py),
+[`session/_session.py`](../../src/easycat/session/_session.py),
 [`session/interruption.py`](../../src/easycat/session/interruption.py),
 [`tests/session/test_session_streaming_barge_in.py`](../../tests/session/test_session_streaming_barge_in.py),
 and bridge cancellation suites under

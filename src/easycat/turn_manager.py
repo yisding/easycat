@@ -227,9 +227,8 @@ class TurnManager:
 
         # Callback for barge-in: expected to perform the audible cutoff and
         # arrange old-turn cleanup. The callback is the sole emitter of the
-        # Interruption event. Phase 4 of the session decomposition installs it
-        # late (after the CancelOrchestrator exists), so it is also settable
-        # post-construction via :meth:`set_cancel_callback`.
+        # Interruption event. Session installs its own via
+        # :meth:`set_cancel_callback`, because it builds this object first.
         self._cancel_turn_callback = cancel_turn_callback
 
         # Activity phase. Every change, including an IDLE reset while already
@@ -355,10 +354,8 @@ class TurnManager:
     def set_cancel_callback(self, callback: Any | None) -> None:
         """Install (or replace) the barge-in cancel callback.
 
-        Phase 4 of the session decomposition constructs TurnManager
-        before the CancelOrchestrator exists, so the callback is
-        installed late.  The callback is expected to be awaitable and
-        to return ``False`` when barge-in should be suppressed.
+        The callback is expected to be awaitable and to return ``False``
+        when barge-in should be suppressed.
         """
         self._cancel_turn_callback = callback
 

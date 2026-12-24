@@ -32,71 +32,6 @@ if TYPE_CHECKING:
     from easycat.runtime.replay import ReplayCassette, ReplaySpec
 
 
-# ── Control signals ──────────────────────────────────────────────
-
-
-@dataclass(frozen=True)
-class ControlSignal:
-    """Base for upstream control signals.
-
-    A control signal is an *observation* that is fanned out through every
-    stage's :meth:`Stage.handle_upstream` so the signal path shows up in
-    the journal.  Receiving a signal does not, by itself, change pipeline
-    behaviour: the actual cancel/truncate/pause work is owned by the
-    ``CancelOrchestrator`` and the turn runner, not by the stages that
-    observe the signal.  The verbs in the subclasses below describe the
-    intent the orchestrator acts on, not work that ``handle_upstream``
-    performs.
-    """
-
-    signal_id: str
-
-
-@dataclass(frozen=True)
-class InterruptSignal(ControlSignal):
-    """User barged in.
-
-    Intent: the orchestrator/turn runner cancels downstream work and
-    truncates playback.  Stages only observe and journal this signal.
-    """
-
-
-@dataclass(frozen=True)
-class CancelSignal(ControlSignal):
-    """Cancel the current operation.
-
-    Intent acted on by the orchestrator/turn runner; stages only observe
-    and journal this signal.
-    """
-
-
-@dataclass(frozen=True)
-class PauseSignal(ControlSignal):
-    """Pause the pipeline (e.g. during hold).
-
-    Intent acted on by the orchestrator; stages only observe and journal
-    this signal.
-    """
-
-
-@dataclass(frozen=True)
-class ResumeSignal(ControlSignal):
-    """Resume a previously paused pipeline.
-
-    Intent acted on by the orchestrator; stages only observe and journal
-    this signal.
-    """
-
-
-@dataclass(frozen=True)
-class BackpressureSignal(ControlSignal):
-    """Downstream is overwhelmed — slow down.
-
-    Intent acted on by the orchestrator; stages only observe and journal
-    this signal.
-    """
-
-
 # ── Stage state ──────────────────────────────────────────────────
 
 
@@ -142,21 +77,6 @@ class Stage(Protocol):
         detector-specific extension and is intentionally *not* part of the
         ``Stage`` contract — callers must narrow to the concrete type
         before using it.
-        """
-        ...
-
-    async def handle_upstream(self, signal: ControlSignal, ctx: RunContext | None = None) -> None:
-        """Observe (and journal) an upstream control signal.
-
-        This is observation/journaling only.  When *ctx* is supplied, the
-        stage journals a ``ControlSignalRecord`` so the signal path is
-        visible alongside normal stage events; it performs **no**
-        cancellation or truncation.  The real cancel/truncate work is
-        owned out-of-band by the ``CancelOrchestrator`` and the turn
-        runner (which cancel the in-flight task and call
-        ``provider.cancel()``).  Custom stages should follow the same
-        contract: react to a signal here by recording/adjusting local
-        observability state, not by trying to tear down downstream work.
         """
         ...
 
@@ -416,49 +336,3 @@ def live_replay_input(
                 if blob is not None:
                     return blob
     return None
-
-
-_SIGNAL_KIND_BY_CLASS: dict[str, str] = {
-    "InterruptSignal": "interrupt",
-    "CancelSignal": "cancel",
-    "PauseSignal": "pause",
-    "ResumeSignal": "resume",
-    "BackpressureSignal": "backpressure",
-}
-
-
-def journal_append_control_signal(
-    ctx: RunContext,
-    *,
-    stage: str,
-    signal: ControlSignal,
-    turn_id: str | None = None,
-    direction: Literal["upstream", "downstream"] = "upstream",
-    cause: str | None = None,
-) -> None:
-    """Append a ``ControlSignalRecord`` describing one stage observing a signal.
-
-    Emits ``kind=JournalRecordKind.CONTROL`` with the signal's class
-    mapped into the canonical ``signal_kind`` enum and the observing
-    stage stamped into ``data["observed_stage"]`` so the replay runner's
-    stage filter keeps working.  The ``signal_id`` is preserved so
-    upstream fan-out across stages can be correlated.
-    """
-    if ctx.journal is None:
-        return
-    signal_cls = type(signal).__name__
-    signal_kind = _SIGNAL_KIND_BY_CLASS.get(signal_cls, signal_cls.lower().replace("signal", ""))
-    ctx.journal.append(
-        kind=JournalRecordKind.CONTROL,
-        name="control_signal",
-        session_id=ctx.session_id,
-        turn_id=turn_id,
-        data={
-            "stage": stage,
-            "observed_stage": stage,
-            "signal_kind": signal_kind,
-            "signal_id": getattr(signal, "signal_id", ""),
-            "direction": direction,
-            "cause": cause,
-        },
-    )

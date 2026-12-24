@@ -1232,11 +1232,7 @@ async def test_stale_cancel_tts_playback_preserves_barge_in_successor():
 
 
 @pytest.mark.asyncio
-async def test_cancel_turn_barge_in_propagates_signal_through_all_stages():
-    """WS3 T3.8: a barge-in must dispatch an InterruptSignal through
-    every stage, producing one ControlSignalRecord per stage in the
-    journal so replay can see who observed the signal and when.
-    """
+async def test_cancel_turn_barge_in_journals_one_interruption():
     journal = InMemoryRingBuffer(capacity=64)
     session = Session(_full_config(journal=journal))
     session._turn_state = TurnState.BOT_SPEAKING
@@ -1244,30 +1240,8 @@ async def test_cancel_turn_barge_in_propagates_signal_through_all_stages():
 
     await session.cancel_turn(barge_in=True)
 
-    signal_records = [r for r in journal.read() if r.kind == JournalRecordKind.CONTROL]
-    # One per stage plus the trailing cause record.
-    stage_records = [r for r in signal_records if r.name == "control_signal"]
-    cause_records = [r for r in signal_records if r.name == "control_signal_cause"]
-    observed = {r.data["observed_stage"] for r in stage_records}
-    # Telephony doesn't have its own stage; the session only fans the
-    # signal through helpers when at least one is registered.
-    assert observed == {
-        "transport",
-        "tts",
-        "agent",
-        "turn",
-        "stt",
-        "vad",
-        "audio",
-    }
-    # Every stage record carries the same signal_id so a replay UI can
-    # group the upstream walk into one logical event.
-    signal_ids = {r.data["signal_id"] for r in stage_records}
-    assert len(signal_ids) == 1
-    # The cause record links the signal back to "barge_in".
-    assert len(cause_records) == 1
-    assert cause_records[0].data["cause"] == "barge_in"
-    assert cause_records[0].data["signal_id"] == next(iter(signal_ids))
+    (record,) = [r for r in journal.read() if r.kind == JournalRecordKind.CONTROL]
+    assert (record.name, record.turn_id) == ("interruption", "test-turn-signal")
 
 
 @pytest.mark.asyncio
@@ -1295,7 +1269,7 @@ async def test_runtime_barge_in_returns_after_cutoff_before_slow_handlers_finish
 
     session.event_bus.subscribe(Interruption, slow_handler)
 
-    result = await asyncio.wait_for(session._cancel.for_barge_in(), timeout=0.25)
+    result = await asyncio.wait_for(session._begin_barge_in(), timeout=0.25)
 
     assert result is True
     assert transport.cleared.is_set()
@@ -1325,7 +1299,7 @@ async def test_graceful_stop_drains_barge_in_cleanup_before_provider_teardown():
         handler_finished.set()
 
     session.event_bus.subscribe(Interruption, slow_handler)
-    assert await session._cancel.for_barge_in() is True
+    assert await session._begin_barge_in() is True
     await asyncio.wait_for(handler_started.wait(), timeout=0.25)
 
     stopping = asyncio.create_task(session.stop())
@@ -1395,7 +1369,7 @@ async def test_runtime_barge_in_bounds_a_stuck_transport_clear(
     session = Session(_full_config(transport=transport))
     session._turn = TurnContext("stuck-clear-turn", CancelToken())
 
-    result = await asyncio.wait_for(session._cancel.for_barge_in(), timeout=0.1)
+    result = await asyncio.wait_for(session._begin_barge_in(), timeout=0.1)
 
     assert result is True
     assert transport.clear_started.is_set()

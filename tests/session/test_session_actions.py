@@ -14,6 +14,7 @@ from easycat._turn_context import TurnContext
 from easycat.audio_format import PCM16_MONO_16K, AudioChunk
 from easycat.cancel import CancelToken
 from easycat.events import (
+    Interruption,
     SessionActionCompleted,
     SessionActionFailed,
     SessionActionRequested,
@@ -716,8 +717,8 @@ async def test_fence_clears_a_stranded_no_interrupt_guard() -> None:
     """A stranded guard must not suppress barge-in for the rest of the call.
 
     While an orphaned ``no_interrupt=True`` action sat in the queue,
-    ``CancelOrchestrator.for_barge_in`` returned ``False`` on *every* barge-in,
-    and nothing cleared it unless some later turn finalized (gh 1099).
+    ``Session._begin_barge_in`` returned ``False`` on *every* barge-in, and
+    nothing cleared it unless some later turn finalized (gh 1099).
     """
     actions = SessionActions()
     actions.end_call(reason="goodbye", no_interrupt=True)
@@ -728,6 +729,25 @@ async def test_fence_clears_a_stranded_no_interrupt_guard() -> None:
 
     assert actions.no_interrupt is False
     assert actions.has_pending is False
+
+
+@pytest.mark.asyncio
+async def test_barge_in_leaves_a_no_interrupt_announcement_playing() -> None:
+    actions = SessionActions()
+    session = Session(_config(session_actions=actions, action_executors=[RecordingExecutor()]))
+    interruptions: list[Interruption] = []
+    session.event_bus.subscribe(Interruption, interruptions.append)
+    session._turn = turn = TurnContext("t-goodbye", CancelToken())
+
+    actions.end_call(reason="caller_request")
+    assert await session._begin_barge_in() is False
+    assert turn.cancel_token.is_cancelled is False
+
+    actions.drain()
+    assert await session._begin_barge_in() is True
+    assert turn.cancel_token.is_cancelled is True
+    await session._runtime_scope.drain("barge_in_cleanup")
+    assert [event.turn_id for event in interruptions] == ["t-goodbye"]
 
 
 @pytest.mark.asyncio

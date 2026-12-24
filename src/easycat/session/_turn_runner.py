@@ -15,8 +15,7 @@ Responsibilities:
   audio pipeline.
 - Coordinate with STTCommitter (drain pending segments),
   TTSScheduler (prepare and synthesize payloads), AudioRouter
-  (drain outbound audio), CancelOrchestrator (signal propagation),
-  and TurnManager (lifecycle state transitions).
+  (drain outbound audio), and TurnManager (lifecycle state transitions).
 
 TurnRunner is the hub. It depends on every other collaborator. The
 constructor signature documents that explicitly — no surprises.
@@ -97,9 +96,9 @@ from easycat.turn_manager import TurnManager, TurnManagerState, TurnPublication
 if TYPE_CHECKING:
     from easycat.integrations.agents.base import AgentBridgeEvent
     from easycat.session._audio_router import AudioRouter
-    from easycat.session._cancel_orchestrator import CancelOrchestrator
     from easycat.session._stt_committer import STTCommitter
     from easycat.session._tts_scheduler import TTSScheduler
+    from easycat.session._types import SessionConfig
     from easycat.session._wiring import SessionWiringContext
     from easycat.stages.stt import STTStage
 
@@ -206,7 +205,6 @@ class TurnRunner:
         stt_committer: STTCommitter,
         tts_scheduler: TTSScheduler,
         audio_router: AudioRouter,
-        cancel_orchestrator: CancelOrchestrator,
         turn_manager: TurnManager,
         agent_stage: AgentStage,
         run_ctx: RunContext,
@@ -214,7 +212,7 @@ class TurnRunner:
         journal_sink: SessionJournalSink,
         runtime_scope: RuntimeScope,
         timeout_config: TimeoutConfig,
-        on_agent_failure: str | Callable[[Exception], str] | None,
+        config: SessionConfig,
         turn_handle: TurnHandle,
         stt_stage: STTStage,
         session_id: str,
@@ -223,7 +221,6 @@ class TurnRunner:
         self._stt = stt_committer
         self._tts = tts_scheduler
         self._audio = audio_router
-        self._cancel = cancel_orchestrator
         self._turn_manager = turn_manager
         self._agent_stage = agent_stage
         self._run_ctx = run_ctx
@@ -231,7 +228,12 @@ class TurnRunner:
         self._journal_sink = journal_sink
         self._runtime_scope = runtime_scope
         self._timeout_config = timeout_config
-        self._on_agent_failure = on_agent_failure
+        self._on_agent_failure = config.on_agent_failure
+        # How the agent learns what the caller heard of a reply that was cut off.
+        self._interruption_mode = config.interruption_mode
+        self._interruption_latency_ms = max(0, config.interruption_latency_compensation_ms)
+        self._interruption_ack_stale_ms = max(0, config.interruption_ack_stale_ms)
+        self._interruption_ack_tail_cap_ms = max(0, config.interruption_ack_tail_cap_ms)
         self._turn = turn_handle
         self._stt_stage = stt_stage
         self._stt_provider = wiring.stt
@@ -1753,20 +1755,41 @@ class TurnRunner:
             tts_playback_started=st.playback_started,
             tts_playback_cut_short=st.playback_cut_short,
             interrupted=interrupted,
-            interruption_mode=self._cancel.interruption_mode,
-            latency_compensation_ms=self._cancel.latency_compensation_ms,
-            ack_stale_ms=self._cancel.ack_stale_ms,
-            ack_tail_cap_ms=self._cancel.ack_tail_cap_ms,
+            interruption_mode=self._interruption_mode,
+            latency_compensation_ms=self._interruption_latency_ms,
+            ack_stale_ms=self._interruption_ack_stale_ms,
+            ack_tail_cap_ms=self._interruption_ack_tail_cap_ms,
             ctx=self._run_ctx,
         )
         if interruption_notification is not None:
-            self._cancel.record_interruption(
+            self._journal_interruption(
                 source=source,
                 mode=interruption_notification.mode,
                 text_spoken=interruption_notification.text_spoken,
                 notified=interruption_notification.notified,
                 turn_id=st.turn.id,
             )
+
+    def _journal_interruption(
+        self,
+        *,
+        source: str,
+        mode: str,
+        text_spoken: str,
+        notified: bool,
+        turn_id: str | None = None,
+    ) -> None:
+        """Journal how much of a cut-off reply the caller heard, and whether the agent knows."""
+        self._journal_sink.append_record(
+            name="assistant_interruption_notified",
+            turn_id=turn_id,
+            data={
+                "source": source,
+                "mode": mode,
+                "text_spoken": text_spoken,
+                "notified": notified,
+            },
+        )
 
     def _record_voice_total_latency(self, turn: TurnContext) -> None:
         """Record the turn's total latency from speech end to first audio."""
@@ -1799,12 +1822,12 @@ class TurnRunner:
         notified = _notify_bridge_interruption(
             self._agent_stage,
             delivered,
-            self._cancel.interruption_mode,
+            self._interruption_mode,
             ctx=self._run_ctx,
         )
-        self._cancel.record_interruption(
+        self._journal_interruption(
             source=source,
-            mode=self._cancel.interruption_mode,
+            mode=self._interruption_mode,
             text_spoken=delivered,
             notified=notified,
         )

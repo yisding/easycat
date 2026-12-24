@@ -45,7 +45,6 @@ from easycat.runtime._record_fields import record_name
 from easycat.runtime.records import (
     BOT_STARTED_SPEAKING_RECORD_NAME,
     BOT_STOPPED_SPEAKING_RECORD_NAME,
-    CONTROL_SIGNAL_RECORD_NAME,
     INTERRUPTION_RECORD_NAME,
     PLAYBACK_MARK_ACK_RECORD_NAME,
     VAD_START_SPEAKING_RECORD_NAME,
@@ -297,10 +296,9 @@ def _milestone_issues(
     return issues
 
 
-# Barge-in record names.  An ``interruption`` (or fanned ``control_signal``
-# with ``signal_kind == "interrupt"``) is an acted-on barge-in; a user starting
-# to talk over the bot is ``vad_start_speaking`` inside a playback window opened
-# by ``bot_started_speaking``.
+# Barge-in record names.  An ``interruption`` is an acted-on barge-in; a user
+# starting to talk over the bot is ``vad_start_speaking`` inside a playback
+# window opened by ``bot_started_speaking``.
 #
 # ``playback_mark_ack`` is the subtle one, and it is wrong in both directions to
 # treat it as "the bot went quiet".  Transports with playback acknowledgements
@@ -320,23 +318,10 @@ def _milestone_issues(
 # cards and the ``user_speech_start_to_bot_stopped_ms`` milestone agree on the
 # same journal.
 _INTERRUPTION = INTERRUPTION_RECORD_NAME
-_CONTROL_SIGNAL = CONTROL_SIGNAL_RECORD_NAME
 _BOT_STARTED_SPEAKING = BOT_STARTED_SPEAKING_RECORD_NAME
 _VAD_START_SPEAKING = VAD_START_SPEAKING_RECORD_NAME
 _BOT_STOPPED_NAMES = frozenset({BOT_STOPPED_SPEAKING_RECORD_NAME, PLAYBACK_MARK_ACK_RECORD_NAME})
 _BOT_WINDOW_CLOSED = BOT_STOPPED_SPEAKING_RECORD_NAME
-
-
-def _is_interruption(record: Mapping[str, Any]) -> bool:
-    """True when *record* is a barge-in (legacy event or fanned control signal)."""
-    name = record.get("name")
-    if name == _INTERRUPTION:
-        return True
-    if name == _CONTROL_SIGNAL:
-        data = record.get("data")
-        if isinstance(data, dict) and data.get("signal_kind") == "interrupt":
-            return True
-    return False
 
 
 def _barge_in_cards(
@@ -362,7 +347,7 @@ def _barge_in_cards(
         if wall is None:
             continue
         name = record_name(record)
-        if _is_interruption(record):
+        if name == _INTERRUPTION:
             by_turn.setdefault(turn_id, []).append((wall, _INTERRUPTION, True))
         elif name in (_BOT_STARTED_SPEAKING, _VAD_START_SPEAKING) or name in _BOT_STOPPED_NAMES:
             by_turn.setdefault(turn_id, []).append((wall, str(name), False))

@@ -1403,12 +1403,7 @@ def test_bundles_show_waterfall_surfaces_barge_in(cli: CliRunner, tmp_path: Path
         _rec(1, "turn_started", 0),
         _rec(2, "bot_started_speaking", 0),
         _rec(3, "vad_start_speaking", 100),
-        _rec(
-            4,
-            "control_signal",
-            150,
-            {"stage": "tts", "signal_kind": "interrupt", "signal_id": "s1"},
-        ),
+        _rec(4, "interruption", 150),
         _rec(5, "bot_stopped_speaking", 400),
         _rec(6, "turn_ended", 500),
     ]

@@ -124,9 +124,6 @@ from easycat.session.actions import (
     SessionActionExecutor,
     TransferCallAction,
 )
-from easycat.stages.base import (
-    InterruptSignal as _InterruptSignal,
-)
 from easycat.stubs import (
     NoopAgent,
     NoopSTT,
@@ -366,8 +363,8 @@ class Session:
         # ── Assemble collaborators ───────────────────────────────
         # The builder constructs the 7 stages, the shared RunContext, the
         # journal sink, the outbound queue, and every collaborator
-        # (AudioRouter, STTCommitter, TTSScheduler, CancelOrchestrator,
-        # TurnRunner, GreetingController), wires their event-bus
+        # (AudioRouter, STTCommitter, TTSScheduler, TurnRunner,
+        # GreetingController), wires their event-bus
         # subscriptions and TurnManager bindings, and returns the
         # assembled bundle for us to unpack onto private fields.
         try:
@@ -443,7 +440,6 @@ class Session:
         self._audio_router = components.audio_router
         self._stt_committer = components.stt_committer
         self._tts_scheduler = components.tts_scheduler
-        self._cancel = components.cancel_orchestrator
         self._turn_runner = components.turn_runner
         self._greeting = components.greeting
 
@@ -2201,15 +2197,6 @@ class Session:
         # Not through ``_emit``: that would count it against the caller's new turn.
         await self.event_bus.emit(Interruption(session_id=self.session_id, turn_id=None))
 
-    async def _notify_barge_in(self, turn: TurnContext | None) -> None:
-        turn_id = turn.id if turn is not None else None
-        await self._emit(Interruption(turn_id=turn_id))
-        await self._cancel.propagate_signal(
-            _InterruptSignal(signal_id=f"barge-in-{uuid4().hex[:8]}"),
-            cause="barge_in",
-            turn_id=turn_id,
-        )
-
     def _cancel_cleanup_owns_turn(
         self,
         turn: TurnContext | None,
@@ -2260,7 +2247,7 @@ class Session:
         stt_cleanup_complete = True
         try:
             if barge_in:
-                await self._notify_barge_in(turn)
+                await self._emit(Interruption(turn_id=turn.id if turn is not None else None))
             if not successor_expected and self._cancel_cleanup_owns_turn(turn, manager_token):
                 await self._turn_runner.cancel_preemptive_generation()
                 if self._cancel_cleanup_owns_turn(turn, manager_token):
@@ -2282,14 +2269,23 @@ class Session:
         if not barge_in and self._cancel_cleanup_owns_turn(turn, manager_token):
             self._reset_turn_state()
 
-    async def _begin_barge_in(self) -> None:
+    async def _begin_barge_in(self) -> bool:
         """Cut off playback inline and detach only old-turn cleanup work.
+
+        The turn manager calls this when the caller talks over the bot, and
+        starts no user turn when it returns ``False``: a queued action with
+        ``no_interrupt=True`` (an end-call or transfer announcement, say) is
+        spoken in full.
 
         This callback returns after the transport has been cleared so audio
         ingress can immediately resume and the turn manager can install the
-        successor user turn. Provider cleanup, application interruption
-        handlers, and signal journaling remain runtime-owned.
+        successor user turn. Provider cleanup and application interruption
+        handlers remain runtime-owned.
         """
+        actions = self._session_actions
+        if actions is not None and actions.no_interrupt:
+            logger.debug("Barge-in suppressed: queued action has no_interrupt=True")
+            return False
         turn = self._turn
         manager_token, tts_task, prompt_cleanup = await self._cut_off_turn_playback(
             turn, barge_in=True
@@ -2308,6 +2304,7 @@ class Session:
             turn_id=turn.id if turn is not None else None,
         )
         cleanup.add_done_callback(self._runtime_scope.log_task_exception)
+        return True
 
     async def cancel_turn(self, *, barge_in: bool = False) -> None:
         """Cancel the active turn and await full provider cleanup.
@@ -2495,10 +2492,9 @@ class Session:
         settles normally.  Every cancellation path left them behind, so an
         ``end_call`` requested during turn A fired after some later, unrelated
         turn C finalized — or never, if no further turn settled.  Worse, a
-        stranded ``no_interrupt=True`` action kept
-        ``CancelOrchestrator.for_barge_in`` returning ``False`` on *every*
-        subsequent barge-in: the caller could not interrupt the bot again for
-        the rest of the call (gh 1099).
+        stranded ``no_interrupt=True`` action kept ``_begin_barge_in``
+        returning ``False`` on *every* subsequent barge-in: the caller could
+        not interrupt the bot again for the rest of the call (gh 1099).
 
         Dropping rather than executing is deliberate: the turn that requested
         the action was cancelled, so its intent is stale — a caller who just

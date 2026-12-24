@@ -2,13 +2,12 @@
 
 Concrete stages own what is specific to them: how the provider is called,
 which inputs and outputs are captured, and how a recording is replayed.
-Failure recording, latency samples, state snapshots, and control-signal
-journaling are the same for every stage and live here.
+Failure recording, latency samples, and state snapshots are the same for
+every stage and live here.
 """
 
 from __future__ import annotations
 
-import logging
 import time
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
@@ -19,14 +18,9 @@ from easycat import _observability as observability
 from easycat.runtime.context import RunContext
 from easycat.runtime.replay import ReplayCassette, ReplaySpec
 from easycat.stages.base import (
-    ControlSignal,
     StageStateSnapshot,
-    journal_append_control_signal,
-    journal_ctx,
     record_stage_failure,
 )
-
-logger = logging.getLogger(__name__)
 
 _MISSING = object()
 
@@ -137,23 +131,6 @@ class ProviderStage:
 
     def snapshot_state(self) -> StageStateSnapshot:
         return StageStateSnapshot(stage_name=self.name, fields=self._state_fields())
-
-    async def handle_upstream(
-        self,
-        signal: ControlSignal,
-        ctx: RunContext | None = None,
-    ) -> None:
-        """Observe and journal an upstream control signal (no cancel here).
-
-        Cancellation is owned by the ``CancelOrchestrator`` / turn runner,
-        which cancels the in-flight task and the provider out-of-band. This
-        method only records that the stage saw the signal.
-        """
-        logger.debug("%s received upstream signal: %s", type(self).__name__, signal)
-        if ctx is not None:
-            journal_append_control_signal(
-                journal_ctx(ctx, self._journal), stage=self.name, signal=signal
-            )
 
 
 class DecisionStage(ProviderStage):

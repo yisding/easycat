@@ -155,18 +155,16 @@ specific code:
   [`session/_streaming.py`](../../src/easycat/session/_streaming.py), and the
   provider protocols.
 - Control: [`turn_manager.py`](../../src/easycat/turn_manager.py),
-  [`session/_cancel_orchestrator.py`](../../src/easycat/session/_cancel_orchestrator.py),
   [`session/_turn_runner.py`](../../src/easycat/session/_turn_runner.py), and
   [`runtime/scope.py`](../../src/easycat/runtime/scope.py).
 - Evidence: [`events.py`](../../src/easycat/events.py),
   [`session/_journal_sink.py`](../../src/easycat/session/_journal_sink.py),
   stage wrappers, and [`_observability.py`](../../src/easycat/_observability.py).
 
-A `ControlSignal` in [`stages/base.py`](../../src/easycat/stages/base.py) is an
-especially important example. Stages observe and journal the signal, but they
-do not own actual cancellation. The orchestrator cancels tasks and providers.
-This keeps the evidence trail visible without distributing teardown authority
-through every stage.
+An interruption is an especially important example. `Session` cancels the turn's
+`CancelToken` and the provider work behind it, then emits one `Interruption`
+event, which the journal sink records. The record is evidence that the cutoff
+happened. Nothing is cancelled by writing or reading it.
 
 ## 1.6 Read the Code in This Order
 
