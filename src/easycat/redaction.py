@@ -155,9 +155,9 @@ _KEY_VALUE_SECRET_RE = re.compile(
     r"(?i)((?:--(?:api[-_]?key|token|secret|password|access[-_]?token|client[-_]?secret)"
     r"\s+)|"
     r"(?:(?:--)?(?:api[-_]?key|token|secret|password|access[-_]?token|client[-_]?secret)"
-    # Bare ``key = value`` stays unmatched (TOML guidance such as
-    # ``token = 'bearer-env:NAME'`` names a reference, not a secret); spacing
-    # around ``=`` is tolerated only after a quoted key.
+    # Bare ``key = value`` stays unmatched, because it is mostly source code
+    # (``token = os.environ["NAME"]``); spacing around ``=`` is tolerated only
+    # after a quoted key.
     + r"""(?:\\?["'][ \t]*=[ \t]*|=))|"""
     r"(?:(?:api[-_]?key|x[-_]?api[-_]?key|xi[-_]?api[-_]?key|token|secret|password|"
     r"access[-_]?token|refresh[-_]?token|client[-_]?secret|signed[-_]?url|signature)"
@@ -172,8 +172,7 @@ _KEY_VALUE_SECRET_RE = re.compile(
 # only knows singular keywords. A bare ``_key`` suffix is not enough
 # (``record_key=cp_42`` names a lookup key), and a name that only starts with a
 # keyword (``token_count``) is left alone. Only the unspaced ``NAME=`` form and
-# a quoted ``"NAME": ...`` key are matched, keeping the TOML-reference carve-out
-# above.
+# a quoted ``"NAME": ...`` key are matched, for the reason given above.
 _COMPOUND_SECRET_NAME_RE = re.compile(
     r"(?i)((?<![\w.-])(?:--)?(?:[a-z0-9]+[_.-])*"
     r"(?:(?:secret|private|access|signing|encryption)[-_.]?keys?|"

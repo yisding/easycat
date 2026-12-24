@@ -398,7 +398,6 @@ EasyCat — voice bot framework
     init        Scaffold a new project from a template
     doctor      Check local readiness, configured credentials, and provider network liveness
     serve       Run the VoiceApp in a Python file or module
-    plan        Show the provider/capability plan for a manifest profile
 
   Debug with the journal
     bundles     List captured debug bundles and crash dumps
@@ -452,18 +451,6 @@ Docs: https://yisding.github.io/easycat/
   `websocket`, `webtransport`, `twilio` or `telnyx` to run the same app
   somewhere else. A non-loopback `--host` requires `EASYCAT_SERVE_TOKEN`;
   put a remote browser server behind TLS.
-- **`uv run easycat plan`** — resolves an `easycat.toml` profile into its
-  provider/capability plan across all seven pipeline roles
-  (`src/easycat/cli/plan.py`), reporting the selected provider per role plus
-  any missing API keys or optional extras — without instantiating providers.
-  It is the side-effect-free, ahead-of-deploy counterpart to a server's
-  `/health/ready` check; add `--json` (`uv run easycat plan --json`) for the
-  standard machine-readable envelope, and `--profile` to plan a non-default
-  `[voice.<profile>]`. Roles the session does not build, such as a
-  `noise_reducer` nobody enabled, are reported as `off`, and their extras are
-  not counted as gaps. If the profile's STT ends turns itself, the `vad` role
-  is marked `barge_in_only`: without a VAD the session still runs, so a missing
-  extra is a warning there.
 - **`uv run easycat explain <code>`** — looks up an error code in the
   registry (`src/easycat/cli/diagnose/explain.py`). When
   `EasyCatError` raises with `code="EASYCAT_E203"`, this is where

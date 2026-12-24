@@ -265,13 +265,11 @@ def test_registration_requires_name_and_rejects_empty_env_var() -> None:
         register_tts_provider("faketts", FakeTTS, FakeTTSConfig, env_var="")
 
 
-def test_credential_free_provider_supports_shortcuts_factory_plan_and_metadata(
+def test_credential_free_provider_supports_shortcuts_factory_and_metadata(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from easycat.cli.diagnose._env_checks import _provider_env
     from easycat.cli.scaffold import init as init_module
-    from easycat.planning import build_provider_plan
-    from easycat.project.schema import VoiceProfile
 
     monkeypatch.delenv("LOCALSTT_API_KEY", raising=False)
     register_stt_provider(
@@ -284,28 +282,16 @@ def test_credential_free_provider_supports_shortcuts_factory_plan_and_metadata(
 
     provider = create_stt_provider(STTProviderConfig(provider="localstt"))
     config = parse_stt_string("localstt/base")
-    plan = build_provider_plan(
-        VoiceProfile(
-            name="local",
-            transport="websocket",
-            stt="localstt/base",
-            tts="openai",
-        ),
-        environ={"OPENAI_API_KEY": "x"},
-    )
 
     assert isinstance(provider, LocalSTT)
     assert provider.config == LocalSTTConfig()
     assert config == LocalSTTConfig(model="base")
-    assert plan.selected["stt"].required_env is None
-    assert plan.missing_env == ()
     assert "localstt" not in _provider_env()
     assert "localstt" not in init_module._provider_to_env_var()
 
 
-def test_registered_stt_capabilities_drive_endpointing_and_planner() -> None:
+def test_registered_stt_capabilities_drive_endpointing() -> None:
     from easycat.config._provider_configs import _stt_uses_native_endpointing
-    from easycat.planning._resolution import _decide_catalog_role
 
     register_stt_provider(
         "fakestt",
@@ -317,13 +303,12 @@ def test_registered_stt_capabilities_drive_endpointing_and_planner() -> None:
     config = FakeSTTConfig(api_key="k")
 
     assert _stt_uses_native_endpointing(config) is True
-    selection = _decide_catalog_role("stt", config, catalog=STT_CATALOG)
-    assert selection.capabilities == frozenset({"native_endpointing", "word_timestamps"})
+    assert STT_CATALOG.capabilities_for_config(config) == frozenset(
+        {"native_endpointing", "word_timestamps"}
+    )
 
 
 def test_registered_stt_capability_resolver_can_vary_by_config_or_model() -> None:
-    from easycat.planning._resolution import _decide_catalog_role
-
     def resolve_capabilities(config: object, model: str | None) -> frozenset[str]:
         selected_model = config.model if isinstance(config, FakeSTTConfig) else model
         if selected_model and selected_model.endswith("-native"):
@@ -349,19 +334,10 @@ def test_registered_stt_capability_resolver_can_vary_by_config_or_model() -> Non
     assert STT_CATALOG.capabilities_for("fakestt", model="other-native") == frozenset(
         {"native_endpointing", "word_timestamps"}
     )
-    assert _decide_catalog_role("stt", native, catalog=STT_CATALOG).capabilities == frozenset(
-        {"native_endpointing", "word_timestamps"}
-    )
 
 
-def test_registered_probe_module_overrides_non_importable_extra_name(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import importlib.util
-
-    from easycat.planning import build_provider_plan
-    from easycat.planning.transport_registry import probe_module_for_extra
-    from easycat.project.schema import VoiceProfile
+def test_registered_probe_module_names_the_module_behind_an_extra() -> None:
+    from easycat._provider_registry import provider_probe_modules
 
     register_stt_provider(
         "fakestt",
@@ -372,107 +348,7 @@ def test_registered_probe_module_overrides_non_importable_extra_name(
         probe_module="acme_speech",
     )
 
-    assert probe_module_for_extra("acme-speech") == "acme_speech"
-    real_find_spec = importlib.util.find_spec
-    probed: list[str] = []
-
-    def fake_find_spec(name: str, package: str | None = None):
-        probed.append(name)
-        if name == "acme_speech":
-            return object()
-        return real_find_spec(name, package)
-
-    monkeypatch.setattr(importlib.util, "find_spec", fake_find_spec)
-    plan = build_provider_plan(
-        VoiceProfile(
-            name="extension",
-            transport="websocket",
-            stt="fakestt",
-            tts="openai",
-        ),
-        environ={"FAKESTT_API_KEY": "x", "OPENAI_API_KEY": "y"},
-    )
-
-    assert "acme_speech" in probed
-    assert "acme-speech" not in plan.missing_extras
-
-
-def test_selected_provider_without_explicit_probe_falls_back_to_extra_name(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import importlib.util
-
-    from easycat.planning import build_provider_plan
-    from easycat.project.schema import VoiceProfile
-
-    register_stt_provider(
-        "fakestt",
-        FakeSTT,
-        FakeSTTConfig,
-        env_var="FAKESTT_API_KEY",
-        extra="acme_speech",
-    )
-    real_find_spec = importlib.util.find_spec
-    probed: list[str] = []
-
-    def fake_find_spec(name: str, package: str | None = None):
-        probed.append(name)
-        if name == "acme_speech":
-            return object()
-        return real_find_spec(name, package)
-
-    monkeypatch.setattr(importlib.util, "find_spec", fake_find_spec)
-    plan = build_provider_plan(
-        VoiceProfile(
-            name="extension",
-            transport="websocket",
-            stt="fakestt",
-            tts="openai",
-        ),
-        environ={"FAKESTT_API_KEY": "x", "OPENAI_API_KEY": "y"},
-    )
-
-    assert "acme_speech" in probed
-    assert "acme_speech" not in plan.missing_extras
-
-
-def test_selected_provider_probe_keeps_identity_when_extra_name_is_shared(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import importlib.util
-
-    from easycat.planning import build_provider_plan
-    from easycat.project.schema import VoiceProfile
-
-    register_stt_provider(
-        "fakestt",
-        FakeSTT,
-        FakeSTTConfig,
-        env_var="FAKESTT_API_KEY",
-        extra="webrtc",
-        probe_module="acme_speech",
-    )
-    probed: list[str] = []
-
-    def fake_find_spec(name: str, package: str | None = None):
-        _ = package
-        probed.append(name)
-        return object() if name in {"acme_speech", "websockets"} else None
-
-    monkeypatch.setattr(importlib.util, "find_spec", fake_find_spec)
-    plan = build_provider_plan(
-        VoiceProfile(
-            name="shared-extra",
-            transport="websocket",
-            stt="fakestt",
-            tts="openai",
-        ),
-        environ={"FAKESTT_API_KEY": "x", "OPENAI_API_KEY": "y"},
-    )
-
-    assert "acme_speech" in probed
-    assert "aiortc" not in probed
-    assert "webrtc" not in plan.missing_extras
+    assert provider_probe_modules()["acme-speech"] == "acme_speech"
 
 
 # ── Layer 2: entry-point discovery ───────────────────────────────

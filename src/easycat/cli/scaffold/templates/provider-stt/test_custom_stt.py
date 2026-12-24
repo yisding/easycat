@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-from easycat import STTProviderConfig, available_stt_providers, create_stt_provider
-from easycat.planning import build_provider_plan
-from easycat.project.schema import VoiceProfile
-from easycat.stt.factory import parse_stt_string
+import pytest
+from easycat import EasyConfig, STTProviderConfig, available_stt_providers, create_stt_provider
 from easycat.testing import STTProviderContractSuite
 
 from custom_stt import ScriptedSTT, ScriptedSTTConfig, register
@@ -33,21 +31,12 @@ def test_version_info_reports_all_journal_fields() -> None:
     }
 
 
-def test_shortcut_config_and_capabilities_are_visible_to_the_planner() -> None:
+def test_easyconfig_resolves_the_shortcut_and_its_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
     register()
-    config = parse_stt_string("scripted/custom-model")
-    plan = build_provider_plan(
-        VoiceProfile(
-            name="test",
-            transport="websocket",
-            stt="scripted/custom-model",
-            tts="openai",
-        ),
-        environ={"OPENAI_API_KEY": "test"},
-    )
+    config = EasyConfig(stt="scripted/custom-model")
 
-    assert config == ScriptedSTTConfig(model="custom-model")
-    assert plan.selected["stt"].capabilities == frozenset({"offline"})
+    assert config.stt == ScriptedSTTConfig(model="custom-model")
 
 
 # LIVE TODO: add a separate test class marked ``integration_live``,

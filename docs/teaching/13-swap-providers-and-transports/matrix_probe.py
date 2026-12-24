@@ -16,7 +16,7 @@ from unittest.mock import patch
 import main as chapter
 
 from easycat import EasyConfig
-from easycat.planning import build_provider_plan
+from easycat.config._factory import _should_auto_turn_from_stt_final
 
 PLACEHOLDER_KEYS = {
     "OPENAI_API_KEY": "placeholder",
@@ -31,8 +31,7 @@ def describe(config: EasyConfig) -> dict[str, object]:
     """Pick out the settings that change how a turn feels."""
     speech_format = getattr(config.tts, "audio_format", None) or config.tts.output_format
     # An STT that ends turns itself leaves EasyCat's VAD one job: noticing barge-in.
-    vad = build_provider_plan(config).selected["vad"]
-    barge_in_only = "barge_in_only" in vad.capabilities
+    barge_in_only = _should_auto_turn_from_stt_final(config)
     return {
         "stt": type(config.stt).__name__,
         "tts": type(config.tts).__name__,

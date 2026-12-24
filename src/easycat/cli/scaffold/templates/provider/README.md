@@ -6,10 +6,9 @@ mic demo that selects the provider through `EasyConfig`.
 
 EasyCat providers are duck-typed: `custom_vad.py` implements the
 `VADProvider` Protocol structurally, with no base class. Its `register()`
-function makes `vad="energy"` available to `EasyConfig`, `easycat.toml`,
-and the provider planner. The `easycat.vad_providers` entry point in
-`pyproject.toml` performs that registration automatically once this package
-is installed.
+function makes `vad="energy"` available to `EasyConfig`. The
+`easycat.vad_providers` entry point in `pyproject.toml` performs that
+registration automatically once this package is installed.
 
 ## Install
 

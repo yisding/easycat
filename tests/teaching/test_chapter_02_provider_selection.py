@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from easycat import EasyConfig
 from easycat.audio_format import PCM16_MONO_24K, AudioChunk
 from easycat.debug.testing import load_bundle
 from easycat.events import STTEvent, STTEventType
@@ -162,9 +163,10 @@ def test_selector_names_the_missing_provider_credential(
 
 
 def test_streaming_defaults_to_easycats_own_default_provider() -> None:
-    from easycat.stt.factory import DEFAULT_STT_PROVIDER
+    first = _load_streaming().PROVIDERS[0]
 
-    assert _load_streaming().PROVIDERS[0] == DEFAULT_STT_PROVIDER
+    default = EasyConfig(openai_api_key="test").stt
+    assert EasyConfig(openai_api_key="test", stt=first).stt == default
 
 
 @pytest.mark.asyncio

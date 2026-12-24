@@ -152,8 +152,8 @@ flowchart TD
     SPEC["one ProviderSpec"]
     CONSTRUCT["factory construction"]
     PARSE["provider/model shortcut parsing"]
-    DOCTOR["doctor + readiness"]
-    SCAFFOLD["scaffold / planning"]
+    DOCTOR["doctor credential checks"]
+    SCAFFOLD["scaffold extras"]
     VALIDATE["validation matrix"]
     REDACT["sensitive-domain redaction"]
 
@@ -181,49 +181,16 @@ would make reverse dispatch ambiguous.
 the family catalogs only for consumers that need a cross-family view. Provider
 families remain independently importable.
 
-### The static planner
+### Rules several modules share
 
-[`planning/`](../../src/easycat/planning/) is the catalog's most demanding
-consumer, and the reason several of the rules above exist. It resolves all seven
-pipeline roles **without instantiating a provider or importing a heavy SDK**,
-then reports missing environment variables, missing extras, selected backends
-whose SDK is absent even without a pip extra, and incompatible provider/transport
-combinations. It backs `easycat plan` and the manifest
-preflight.
-
-The roles are decided exactly once, in the private
-[`planning/_resolution.py`](../../src/easycat/planning/_resolution.py), against
-an injected `ProbeEnvironment` (the "is this module importable?" / "is this env
-var set?" answers, passed in as data rather than read from the interpreter, so a
-test can state an environment instead of monkeypatching one). Resolution returns
-a typed `ResolvedConfiguration` carrying every role decision plus the pipeline
-booleans; `build_provider_plan()` is then a pure projection of that result into
-the public `ProviderPlan`. The pure decisions the planner shares with
-`create_session` — the live-provider duck checks, the noise-reduction switch and
-the STT-native-endpointing turn policy — live one layer lower again, in the
-stdlib-only leaf
-[`_pipeline_decisions.py`](../../src/easycat/_pipeline_decisions.py).
-
-"Side-effect-free" is a hard constraint, not an aspiration, and it shapes the
-implementation:
-
-- shortcut strings are split the same way `parse_string` splits them but
-  **without calling it**, because `parse_string` reads the environment, can
-  raise `EASYCAT_E203`, and constructs a config;
-- missing extras are detected with `importlib.util.find_spec`, not
-  `require_module`, which imports;
-- the catalog factories are imported lazily inside `_resolution._catalogs()`, so
-  `import easycat.planning` itself stays free of provider SDK imports.
-
-STT/TTS and registered third-party providers read their metadata from
-`ProviderCatalog`; the built-in VAD / noise-reduction / echo-cancellation
-fallback chains and the transport/agent roles keep declarative metadata in
-[`planning/transport_registry.py`](../../src/easycat/planning/transport_registry.py).
-
-The planner is the *static counterpart* to `create_session`, so a
-planner-versus-`create_session` parity test is the required gate: a preview that
-disagrees with startup is worse than no preview. That is also why the planner
-belongs here rather than in chapter 6 — it consumes catalogs, not journals.
+Session construction, the VAD, noise-reduction, and echo-cancellation factories,
+and the startup banner must agree on two questions: is this value already a
+provider or only its config, and is a noise reducer built at all? The answers
+live in one leaf that imports only the standard library,
+[`_pipeline_decisions.py`](../../src/easycat/_pipeline_decisions.py). Add a rule
+there only when more than one module needs the same answer; a rule that only
+`create_session` applies belongs in
+[`config/_factory.py`](../../src/easycat/config/_factory.py).
 
 ## 5.6 Registration and Entry Points
 

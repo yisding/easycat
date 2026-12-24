@@ -26,8 +26,7 @@ class CheckResult:
     requirement: Literal["required", "optional", "unused", "not_applicable"] = "required"
     code: str = ""  # EASYCAT_Exxx when status == "fail"
     fix: str = ""  # one-liner suggestion shown to TTY users
-    role: str = ""  # pipeline role that needs this, when a profile was selected
-    field: str = ""  # the env var / install extra / manifest path at fault
+    field: str = ""  # the env var the row is about
     probe: ProbeKind = "static"
 
     def as_dict(self) -> dict[str, Any]:
@@ -41,8 +40,6 @@ class CheckResult:
             payload["code"] = self.code
         if self.fix:
             payload["fix"] = self.fix
-        if self.role:
-            payload["role"] = self.role
         if self.field:
             payload["field"] = self.field
         payload["probe"] = self.probe
@@ -56,6 +53,14 @@ class ScaffoldRequirements:
     template: str
     required_env: tuple[str, ...]
     optional_env: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, Any]:
+        """The ``selection`` object in doctor's JSON envelope."""
+        return {
+            "template": self.template,
+            "required_env": list(self.required_env),
+            "optional_env": list(self.optional_env),
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,11 +89,10 @@ def _registry_fix(code: str, **context: str) -> str:
     template instead of raising.
 
     Only the rows whose hand-written fix DUPLICATED the registry are derived
-    this way (E201, E203, E210/E604). E204/E206/E207/E208/E209 deliberately keep
+    this way (E201, E203, E210). E204/E206/E207/E208/E209 deliberately keep
     their situational fixes (``chmod u+w {path}``, ``easycat doctor --fix  #
     creates {path}``, the PortAudio install line): those name the exact local
     condition doctor just observed and are strictly better than the registry's
-    generic text. ``EASYCAT_E202``'s extras row keeps ``install_fix`` for the
-    same reason — it respects a Git-/path-pinned ``easycat`` dependency.
+    generic text.
     """
     return EasyCatError(code, "", **context).rendered_fix() or ""

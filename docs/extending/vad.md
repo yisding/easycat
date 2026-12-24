@@ -101,8 +101,7 @@ instances as well as STT, TTS, and transports.
 
 ## Registering a named VAD
 
-Reusable packages can make a config selectable by shortcut from `EasyConfig`,
-`easycat.toml`, and the provider planner:
+Reusable packages can make a config selectable by shortcut from `EasyConfig`:
 
 ```python
 from easycat import register_vad_provider
@@ -118,8 +117,8 @@ def register() -> None:
 ```
 
 The provider constructor receives the registered config. `EasyConfig(vad="energy")`
-and a manifest `vad = "energy"` both resolve `EnergyVADConfig()` and construct
-`EnergyVAD(config)` when the session starts. If the config declares a model
+resolves `EnergyVADConfig()`, and the session constructs `EnergyVAD(config)` when
+it starts. If the config declares a model
 field (or a custom `MODEL_FIELD` class variable), `"energy/model-name"` fills
 that field using the same shortcut grammar as STT/TTS.
 
@@ -135,11 +134,6 @@ EasyCat loads this group lazily on the first VAD lookup. Registration metadata
 also accepts `extra`, `probe_module`, `capabilities`, optional `env_var`, and
 `api_domains`, matching the STT/TTS catalogs. Local VADs normally omit
 `env_var`; no dummy API key is required.
-
-A built-in or registered backend may declare a probe module so the planner can
-report it missing without a pip extra — the case for a commercial SDK that ships
-no PyPI package, where there is no extra to install and `easycat plan` would
-otherwise report a backend the session refuses to construct as ready.
 
 ## Verifying conformance
 

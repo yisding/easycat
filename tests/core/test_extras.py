@@ -144,17 +144,14 @@ def test_sounddevice_load_error_names_portaudio_system_package(monkeypatch) -> N
     assert "uv add 'easycat[local]'" not in message
 
 
-# ── DX2 PR2: startup names the same code as plan and doctor ───────────
+# ── a missing extra raises a coded error ──────────────────────────────
 
 
 def test_require_module_missing_extra_carries_e202(monkeypatch) -> None:
-    """E-7: a missing selected extra raises the code doctor already reports.
+    """The error is a plain ``ImportError`` that also carries ``EASYCAT_E202``.
 
-    The exception TYPE and its message are unchanged — only ``code``/``context``
-    and a note are attached — so every ``except ImportError`` in the tree and in
-    user code keeps working while ``easycat plan --json``'s ``issues``,
-    ``easycat doctor``'s ``extra_webrtc`` row, and the startup raise all name
-    ``EASYCAT_E202``.
+    Every ``except ImportError`` keeps working; ``code``, ``context`` and a note
+    lead the reader to ``easycat explain E202``.
     """
     monkeypatch.setattr("easycat._extras.importlib.util.find_spec", lambda _name: None)
 

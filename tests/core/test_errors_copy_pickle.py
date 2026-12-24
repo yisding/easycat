@@ -2,7 +2,7 @@
 
 Exceptions raised in ``ProcessPoolExecutor`` / ``multiprocessing`` workers are
 pickled back to the parent. ``EasyCatError.__init__`` takes
-``(error_code, message, *, fix, **context)`` but passes only the rendered
+``(error_code, message, **context)`` but passes only the rendered
 string to ``Exception.__init__``, so ``args`` alone cannot rebuild the
 instance; ``__reduce__`` restores it from instance state instead (gh 1261).
 """
@@ -40,14 +40,14 @@ def test_factory_error_survives_roundtrip(roundtrip) -> None:
 
 
 @pytest.mark.parametrize("roundtrip", _roundtrips())
-def test_hand_built_error_keeps_fix_override(roundtrip) -> None:
-    original = EasyCatError("EASYCAT_E999", "boom", fix="do the thing", detail=1)
+def test_hand_built_error_survives_roundtrip(roundtrip) -> None:
+    original = EasyCatError("EASYCAT_E999", "boom", detail=1)
 
     clone = roundtrip(original)
 
     assert clone.code == "EASYCAT_E999"
     assert clone.context == {"detail": 1}
-    assert clone.rendered_fix() == original.rendered_fix()
+    assert str(clone) == str(original)
 
 
 @pytest.mark.parametrize("roundtrip", _roundtrips())

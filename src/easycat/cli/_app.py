@@ -86,9 +86,8 @@ _COMMAND_TEXT: dict[str, _CommandText] = {
             "and module availability. Probes import optional modules, touch "
             "local disk or audio hardware, or make one bounded (2s) "
             "unauthenticated network request per configured provider; every "
-            "row reports its `probe` class in --json. Selecting "
-            "--manifest/--profile resolves the profile statically — it is "
-            "never imported or run, and no provider is called."
+            "row reports its `probe` class in --json. Your application is "
+            "never imported or run."
         ),
         journey="Check local readiness, configured credentials, and provider network liveness",
         short_help=(
@@ -106,10 +105,6 @@ _COMMAND_TEXT: dict[str, _CommandText] = {
         ),
         journey="Run the VoiceApp in a Python file or module",
         short_help="Run the VoiceApp in a Python file or module.",
-    ),
-    "plan": _CommandText(
-        help="Show the provider/capability plan for a manifest profile.",
-        journey="Show the provider/capability plan for a manifest profile",
     ),
     "explain": _CommandText(
         help="Look up errors and CLI schema topics.",
@@ -150,7 +145,7 @@ _COMMAND_TEXT: dict[str, _CommandText] = {
 }
 
 _JOURNEY_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Scaffold", ("console", "init", "doctor", "serve", "plan")),
+    ("Scaffold", ("console", "init", "doctor", "serve")),
     (
         "Debug with the journal",
         (
@@ -243,7 +238,6 @@ def _register_commands() -> None:
     )
     from easycat.cli.diagnose.doctor import doctor as doctor_cmd
     from easycat.cli.diagnose.explain import explain as explain_cmd
-    from easycat.cli.plan import plan as plan_cmd
     from easycat.cli.scaffold.init import init as init_cmd
     from easycat.cli.serve import serve as serve_cmd
 
@@ -259,7 +253,6 @@ def _register_commands() -> None:
         help=_COMMAND_TEXT["serve"].help,
         short_help=_COMMAND_TEXT["serve"].short_help,
     )(serve_cmd)
-    app.command(name="plan", help=_COMMAND_TEXT["plan"].help)(plan_cmd)
     app.command(name="explain", help=_COMMAND_TEXT["explain"].help)(explain_cmd)
     app.command(name="inspect", help=_COMMAND_TEXT["inspect"].help)(inspect_bundle)
     app.command(name="replay", help=_COMMAND_TEXT["replay"].help)(replay_bundle)

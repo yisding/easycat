@@ -481,14 +481,14 @@ telephony authentication tests, and public configuration compatibility tests.
 ## Layer Ownership
 
 The highest-risk architectural failure mode is overlapping abstractions that
-each own a different version of session construction, provider planning, server
-lifecycle, or debugging. The **Must Not Own** column is the load-bearing half:
+each own a different version of session construction, server lifecycle, or
+debugging. The **Must Not Own** column is the load-bearing half:
 
 | Layer | Owns | Must Not Own |
 |---|---|---|
-| `Session` | One conversation/call/client pipeline and lifecycle. | Process routing, multi-client server policy, manifests, deployment auth. |
+| `Session` | One conversation/call/client pipeline and lifecycle. | Process routing, multi-client server policy, deployment auth. |
 | `EasyConfig` | Detailed session/provider/transport/observability config. | Product-level run modes or process-level server lifecycle. |
-| Journals/bundles | Durable truth for runtime inspection and replay. | Project/application manifest semantics. |
+| Journals/bundles | Durable truth for runtime inspection and replay. | Application configuration. |
 | Evals | CI-friendly assertions over conversations, journals, and runtime metrics. | Live transport implementation details. |
 
 `Session` is the per-call pipeline object: STT, TTS, VAD, noise reduction, echo
@@ -502,19 +502,13 @@ process shutdown belong above it.
 constructs sessions should produce `EasyConfig` objects or accept user
 factories that produce them, rather than bypassing `create_session()`.
 
-Role resolution and resource construction are owned by different modules that
-never import each other: `easycat.planning` resolves every pipeline role
-statically (`planning/_resolution.py` decides once, `planning/provider_plan.py`
-projects the result into the public `ProviderPlan`), while `config/_factory.py`
-owns construction. The pure decisions both need — the live-provider predicates, the
-noise-reduction switch, and the STT-native-endpointing turn policy — live in the
-stdlib-only leaf `easycat._pipeline_decisions`, below both, and an Import Linter
-independence contract keeps the two layers from reaching for each other. Inside
-`config/_factory.py` the same split runs again in the small:
+`config/_factory.py` keeps deciding and constructing apart.
 `_decide_audio_pipeline` resolves every audio-pipeline decision — which specs
 each role uses, who ends the turns, whether noise reduction is on —
 without constructing any provider, and `_construct_audio_pipeline` builds only what
-those decisions selected, inside the rollback boundary.
+those decisions selected, inside the rollback boundary. The few rules that other
+modules must answer the same way, such as "is this value already a live
+provider?", live in the stdlib-only leaf `easycat._pipeline_decisions`.
 
 ## Non-goals
 

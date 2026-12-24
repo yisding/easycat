@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-from easycat import TTSProviderConfig, available_tts_providers, create_tts_provider
-from easycat.planning import build_provider_plan
-from easycat.project.schema import VoiceProfile
+import pytest
+from easycat import EasyConfig, TTSProviderConfig, available_tts_providers, create_tts_provider
 from easycat.testing import TTSProviderContractSuite
-from easycat.tts.factory import parse_tts_string
 
 from custom_tts import ToneTTS, ToneTTSConfig, register
 
@@ -33,21 +31,12 @@ def test_version_info_reports_all_journal_fields() -> None:
     }
 
 
-def test_shortcut_config_and_capabilities_are_visible_to_the_planner() -> None:
+def test_easyconfig_resolves_the_shortcut_and_its_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENAI_API_KEY", "test")
     register()
-    config = parse_tts_string("tone/custom-model")
-    plan = build_provider_plan(
-        VoiceProfile(
-            name="test",
-            transport="websocket",
-            stt="openai",
-            tts="tone/custom-model",
-        ),
-        environ={"OPENAI_API_KEY": "test"},
-    )
+    config = EasyConfig(tts="tone/custom-model")
 
-    assert config == ToneTTSConfig(model="custom-model")
-    assert plan.selected["tts"].capabilities == frozenset({"offline"})
+    assert config.tts == ToneTTSConfig(model="custom-model")
 
 
 # LIVE TODO: add a separate test class marked ``integration_live``,

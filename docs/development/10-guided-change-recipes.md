@@ -182,7 +182,7 @@ flowchart LR
     SPEC["ProviderSpec"]
     FACTORY["create/parse"]
     DOCTOR["doctor"]
-    SCAFFOLD["scaffold/planner"]
+    SCAFFOLD["scaffold"]
     REDACTION["domain redaction"]
     CONTRACT["contract matrix"]
 

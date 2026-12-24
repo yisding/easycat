@@ -266,7 +266,7 @@ versioning contract that begins at 1.0.0 is documented in
   these providers, so nothing noticed the caller speaking and the bot talked over
   them. It now runs the configured VAD to detect barge-in only; the provider
   still ends every turn. Without a VAD backend the session logs a warning and
-  runs as before, and `easycat plan` reports the missing extra as a warning.
+  runs as before.
 
 ## 0.1.0 - Unreleased
 
