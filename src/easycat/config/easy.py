@@ -130,7 +130,6 @@ class _AgentSessionPresetKwargs(TypedDict, total=False):
     journal_redaction: Literal["secrets", "pii"]
     journal_retention: Literal["archive", "delete"]
     warmup: bool
-    debugger_autolaunch: bool
     capture_audio: bool | Callable[[], bool]
     capture_aec_reference: bool
     emergency_export: bool
@@ -198,7 +197,6 @@ class _AgentSessionConfig:
     journal_redaction: Literal["secrets", "pii"] = "secrets"
     journal_retention: Literal["archive", "delete"] = "archive"
     warmup: bool = True
-    debugger_autolaunch: bool = False
     capture_audio: bool | Callable[[], bool] = True
     capture_aec_reference: bool = False
     emergency_export: bool = False

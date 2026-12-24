@@ -253,7 +253,7 @@ versioning contract that begins at 1.0.0 is documented in
   whitespace-only values as missing; env-var name validators reject a trailing
   newline; `require_module("pkg.sub")` keeps the install hint when `pkg` is
   missing; `EASYCAT_DEBUGGER_DISABLE=0`/`false` no longer disables the
-  debugger auto-launch.
+  dev debugger.
 - Audio: the linear streaming downsampler no longer fades in from zero or drops
   its last samples at `finish()`. TTS: default phone pauses cover `+`
   international numbers with 5+ digit groups, and chained SSML

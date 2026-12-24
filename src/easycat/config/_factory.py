@@ -938,17 +938,6 @@ def _wire_outbound_pipeline(built: _BuiltAudioSession) -> None:
     )
 
 
-def _maybe_launch_debugger(config: EasyConfig, session: Session) -> None:
-    if config.debug != "full":
-        return
-    from easycat.debugger._autolaunch import maybe_launch_debugger_ui
-
-    maybe_launch_debugger_ui(
-        session,
-        config_opt_in=config.debugger_autolaunch,
-    )
-
-
 def _maybe_arm_dev_session(session: Session) -> None:
     import os
     import sys
@@ -970,7 +959,6 @@ def _finalize_audio_session(config: EasyConfig, built: _BuiltAudioSession) -> No
     session._remote_agent_api_key = config.remote_agent_api_key
     _wire_outbound_pipeline(built)
     _subscribe_outbound_identity(session)
-    _maybe_launch_debugger(config, session)
     _maybe_arm_dev_session(session)
     if config.debug != "off" and _emergency_export_enabled(config):
         install_emergency_export(session)

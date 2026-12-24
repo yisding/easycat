@@ -147,8 +147,7 @@ def _aec_reference_env_override() -> bool | None:
     Returns ``True``/``False`` when the env var is set to an explicit truthy or
     falsy value, or ``None`` when it is unset so the config-derived default
     wins. The env var lets a developer flip per-frame AEC reference capture on
-    (or force it off) without touching code or config — mirroring the
-    ``EASYCAT_DEBUGGER_AUTOLAUNCH`` escape hatch.
+    (or force it off) without touching code or config.
     """
     raw = os.getenv("EASYCAT_CAPTURE_AEC_REFERENCE")
     if raw is None:

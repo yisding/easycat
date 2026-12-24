@@ -379,9 +379,8 @@ class VoiceApp:
 
         Dev mode (``VoiceApp(dev=True)``) defaults the session to durable
         debugging (``debug="full"``) when no explicit ``debug`` was supplied, so
-        the dev timeline has a journal to read. Durable journaling and UI
-        autolaunch stay separate concepts: this only enables the journal; the
-        UI launch is the additive dev opt-in in :meth:`_arm_dev_debugger`.
+        the dev timeline has a journal to read. This only enables the journal;
+        :meth:`_arm_dev_debugger` opens the UI.
         """
         forwarded = {
             key: value
@@ -598,10 +597,8 @@ class VoiceApp:
     def _arm_dev_debugger(self, session: Session) -> None:
         """Register *session* and launch the dev debugger UI once (dev mode only).
 
-        Purely additive over the ``_autolaunch.py`` guard (R7): this is a
-        SEPARATE trigger keyed on ``VoiceApp(dev=True)`` / ``EASYCAT_DEV`` and
-        never relaxes the ``debug='full'``-alone-never-autolaunches guarantee.
-        No-ops when dev mode is not opted in.
+        Does nothing unless ``VoiceApp(dev=True)`` or ``EASYCAT_DEV`` asks for
+        dev mode; ``debug='full'`` alone never opens the UI.
         """
         from easycat.debugger.dev import maybe_launch_dev_debugger
 
@@ -610,8 +607,8 @@ class VoiceApp:
     def _arm_dev_registry(self) -> None:
         """Launch the dev registry UI once for a per-connection server mode.
 
-        Additive over the ``_autolaunch.py`` guard (R7): a no-op unless dev mode
-        is opted in via ``VoiceApp(dev=True)`` / ``EASYCAT_DEV``.
+        Does nothing unless ``VoiceApp(dev=True)`` or ``EASYCAT_DEV`` asks for
+        dev mode.
         """
         from easycat.debugger.dev import maybe_launch_dev_registry_ui
 

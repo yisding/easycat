@@ -239,9 +239,8 @@ def _build_voice_app(
         instructions=instructions,
     )
     # ``EASYCAT_DEV=1 easycat serve`` arms the always-available dev debugger:
-    # durable journaling + a loopback session-selector UI launched once. Purely
-    # additive over the autolaunch guard (R7) — it never relaxes the
-    # debug='full'-alone-never-autolaunches invariant.
+    # durable journaling + a loopback session-selector UI launched once. It is
+    # the only thing that opens the UI: debug='full' on its own never does.
     return VoiceApp(config_factory=factory, dev=_dev_mode_enabled())
 
 

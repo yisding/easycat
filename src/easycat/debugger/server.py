@@ -277,7 +277,7 @@ def _probe_bind(host: str, port: int) -> None:
     ``serve_session(..., in_thread=True)`` runs ``web.run_app`` on a daemon
     thread, so a port-already-in-use ``OSError`` would otherwise fire *after*
     ``serve_session`` has already returned — an unhandled exception in a
-    background thread that the autolaunch try/except can never catch, and a
+    background thread that the caller can never catch, and a
     browser tab that was already opened. Probing the bind synchronously before
     the server thread starts (and before any ``webbrowser.open``) lets the
     failure propagate to the caller. There is an inherent TOCTOU window between

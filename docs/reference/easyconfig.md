@@ -84,9 +84,6 @@ Every keyword `EasyConfig(...)` accepts as a real (stored) field:
   this root in either mode. Unset falls back to `EASYCAT_DATA_DIR` or
   `.easycat`.
 - `warmup` — run provider warmup hooks at session start (default `True`).
-- `debugger_autolaunch` — opt in to auto-opening the local debugger UI in an
-  interactive terminal (default `False`). The
-  `EASYCAT_DEBUGGER_AUTOLAUNCH` env var also enables it.
 - `capture_audio` — persist live STT, TTS, VAD, transport, and AEC audio
   artifacts when `True` (default). Pass `False` to keep journal events and
   transcripts without audio blobs, or a zero-argument predicate for a dynamic

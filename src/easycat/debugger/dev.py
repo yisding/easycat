@@ -10,18 +10,16 @@ makes the journal/timeline debugger the default local feedback loop:
 - it launches ONE loopback debugger UI per process (a session selector lets the
   developer switch between concurrently running sessions).
 
-**Purely additive over the existing autolaunch guard (R7).** The
-``debug="full"``-alone-never-autolaunches guarantee lives in
-:mod:`easycat.debugger._autolaunch` and is unchanged: ``debug="full"`` on its
-own still arms no port bind and no browser tab. Dev mode adds a *separate*,
-explicit opt-in trigger (``EASYCAT_DEV`` / ``dev=True``); it never relaxes the
-``debug="full"`` behavior. The launch is funnelled through one hook
-(:func:`maybe_launch_dev_debugger`) so the acceptance test can assert it fires
-exactly once for the dev opt-in and never for ``debug="full"`` alone.
+Dev mode is the only thing that opens the UI on its own. ``debug="full"``
+records to disk but binds no port and opens no browser tab, so a server with
+many sessions never has them race for one port. The launch is funnelled through
+one hook (:func:`maybe_launch_dev_debugger`) so a test can assert that it fires
+exactly once.
 
-Safety mirrors :mod:`easycat.debugger._autolaunch`: loopback bind only, never in
-CI / non-interactive / pytest contexts, and the dev UI is gated behind the
-optional ``easycat[debugger]`` extra (a clean skip when aiohttp is absent).
+The UI binds loopback only and never starts in CI, under pytest, or without an
+interactive terminal. ``EASYCAT_DEBUGGER_DISABLE=1`` keeps it off and
+``EASYCAT_DEBUGGER_OPEN_BROWSER=0`` starts it without a browser tab. It needs
+the optional ``easycat[debugger]`` extra and is skipped when aiohttp is absent.
 """
 
 from __future__ import annotations
@@ -47,7 +45,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("easycat.debugger.dev")
 
 # The dev debugger UI binds loopback-only and is launched at most once per
-# process. These guards mirror ``_autolaunch.py`` so the two paths agree.
+# process.
 _DEV_ENV = "EASYCAT_DEV"
 _DEV_DISABLE_ENV = "EASYCAT_DEBUGGER_DISABLE"
 _DEV_PORT_ENV = "EASYCAT_DEV_DEBUGGER_PORT"
@@ -79,9 +77,8 @@ def dev_mode_opted_in(*, dev: bool = False) -> bool:
     """Whether dev debugger mode was explicitly requested.
 
     Opt-in only: armed when the ``EASYCAT_DEV`` env var is truthy, or the caller
-    passes ``dev=True`` (resolved from ``VoiceApp(dev=...)``). This is a
-    SEPARATE trigger from the ``_autolaunch.py`` opt-ins; ``debug="full"`` alone
-    never arms it.
+    passes ``dev=True`` (resolved from ``VoiceApp(dev=...)``). ``debug="full"``
+    alone never arms it.
     """
     if dev:
         return True

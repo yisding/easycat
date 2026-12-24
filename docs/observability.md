@@ -249,11 +249,11 @@ copies it no longer owns.
   second dev process — the UI scans the next few loopback ports automatically
   (override with `EASYCAT_DEV_DEBUGGER_PORT`).
 
-  Dev mode is **purely additive** over the autolaunch guard: it is a separate,
-  explicit opt-in. `debug="full"` on its own still keeps a durable journal and
-  never opens a browser tab — durable journaling and UI autolaunch remain
-  distinct concepts. Dev mode also never opens a tab in CI / non-interactive
-  shells (same loopback + interactive-terminal guards as the autolaunch path).
+  Dev mode is an explicit opt-in. `debug="full"` on its own keeps a durable
+  journal and never binds a port or opens a browser tab. Dev mode never opens a
+  tab in CI or in a non-interactive shell. Set `EASYCAT_DEBUGGER_DISABLE=1` to
+  keep the UI off, or `EASYCAT_DEBUGGER_OPEN_BROWSER=0` to start it without
+  opening a tab.
 
 ### D: OpenTelemetry facade
 
@@ -357,8 +357,8 @@ There are three independent knobs, and they control different things:
   Audio/VAD/STT spans and artifacts. Opt into `"full"` for replay-complete,
   crash-survivable on-disk stage detail; set `debug="off"` to skip recording
   entirely.
-  Debugger UI launch is an independent opt-in controlled by
-  `debugger_autolaunch=True`. `debug=` is **orthogonal to log level**:
+  It never opens the debugger UI; use `easycat debugger serve` or dev mode for
+  that. `debug=` is **orthogonal to log level**:
   `EASYCAT_LOG_LEVEL` decides how verbose the human console log is. Turning
   one up does not turn the other up.
 

@@ -2,9 +2,8 @@
 
 Covers the dev opt-in (``EASYCAT_DEV`` / ``VoiceApp(dev=True)``), the
 process-local session registry, the registry-backed debugger API additions
-(``/api/dev/sessions``, ``/api/dev/select``), and — most importantly — the R7
-PURELY-ADDITIVE invariant: the dev opt-in adds a fresh launch trigger but must
-NOT weaken the existing ``debug="full"``-alone-never-autolaunches guarantee.
+(``/api/dev/sessions``, ``/api/dev/select``), and — most importantly — that
+only the opt-in opens the UI: ``debug="full"`` alone never does.
 """
 
 from __future__ import annotations
@@ -129,14 +128,13 @@ def test_dev_registry_ui_launch_hook_fires_once(monkeypatch: pytest.MonkeyPatch)
     assert len(launches) == 1
 
 
-# ── R7: purely additive — debug="full" alone never launches ──────
+# ── debug="full" alone never launches ────────────────────────────
 
 
 def test_debug_full_alone_does_not_invoke_dev_launch(monkeypatch: pytest.MonkeyPatch):
-    """R7 regression: ``debug="full"`` with NO dev opt-in does NOT launch.
+    """``debug="full"`` with NO dev opt-in does NOT launch.
 
-    The dev opt-in is purely additive over the ``_autolaunch.py`` guard. With
-    neither ``EASYCAT_DEV`` nor ``dev=True``, the dev launch hook must never
+    With neither ``EASYCAT_DEV`` nor ``dev=True``, the dev launch hook must never
     fire — even in an interactive terminal — while the dev opt-in DOES fire it.
     """
     from easycat.debugger import dev as dev_mod
@@ -156,29 +154,45 @@ def test_debug_full_alone_does_not_invoke_dev_launch(monkeypatch: pytest.MonkeyP
     assert len(launches) == 1
 
 
-def test_autolaunch_guard_still_blocks_debug_full(monkeypatch: pytest.MonkeyPatch):
-    """The existing ``_autolaunch.py`` guarantee is unchanged by dev mode.
+@pytest.mark.parametrize("value", ["1", "true", "yes"])
+def test_truthy_disable_flag_suppresses_the_dev_debugger(
+    monkeypatch: pytest.MonkeyPatch, value: str
+):
+    from easycat.debugger import dev as dev_mod
 
-    Mirrors ``tests/test_dx_helpers.py``: ``maybe_launch_debugger_ui`` with no
-    ``EASYCAT_DEBUGGER_AUTOLAUNCH`` opt-in still no-ops, proving the dev path
-    did not relax the original guard.
-    """
-    from easycat.debugger._autolaunch import maybe_launch_debugger_ui
+    _force_interactive(monkeypatch)
+    monkeypatch.setenv("EASYCAT_DEBUGGER_DISABLE", value)
+    launches: list[int] = []
+    monkeypatch.setattr(dev_mod, "_launch_dev_ui", lambda *, port: launches.append(port))
 
-    calls: list[object] = []
-    monkeypatch.setattr(
-        "easycat.debugger.serve_session",
-        lambda session, **kw: calls.append(session),
-        raising=False,
-    )
-    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
-    monkeypatch.delenv("EASYCAT_DEBUGGER_DISABLE", raising=False)
-    monkeypatch.delenv("CI", raising=False)
-    monkeypatch.delenv("EASYCAT_DEBUGGER_AUTOLAUNCH", raising=False)
-    monkeypatch.setattr("sys.stderr.isatty", lambda: True, raising=False)
+    dev_mod.maybe_launch_dev_debugger(_FakeSession(), dev=True)
+    assert launches == []
 
-    maybe_launch_debugger_ui(session=object())
-    assert calls == []
+
+@pytest.mark.parametrize("value", ["0", "false", "no", "off"])
+def test_falsy_disable_flag_keeps_the_dev_debugger(monkeypatch: pytest.MonkeyPatch, value: str):
+    from easycat.debugger import dev as dev_mod
+
+    _force_interactive(monkeypatch)
+    monkeypatch.setenv("EASYCAT_DEBUGGER_DISABLE", value)
+    launches: list[int] = []
+    monkeypatch.setattr(dev_mod, "_launch_dev_ui", lambda *, port: launches.append(port))
+
+    dev_mod.maybe_launch_dev_debugger(_FakeSession(), dev=True)
+    assert len(launches) == 1
+
+
+def test_dev_no_op_without_a_terminal(monkeypatch: pytest.MonkeyPatch):
+    """A daemonised server has no TTY, so it must not open a tab."""
+    from easycat.debugger import dev as dev_mod
+
+    _force_interactive(monkeypatch)
+    monkeypatch.setattr("sys.stderr.isatty", lambda: False, raising=False)
+    launches: list[int] = []
+    monkeypatch.setattr(dev_mod, "_launch_dev_ui", lambda *, port: launches.append(port))
+
+    assert dev_mod.maybe_launch_dev_debugger(_FakeSession(), dev=True) is not None
+    assert launches == []
 
 
 def test_dev_no_op_under_ci(monkeypatch: pytest.MonkeyPatch):

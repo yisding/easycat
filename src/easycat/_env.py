@@ -2,7 +2,7 @@
 
 :func:`is_truthy` is the single source of truth for interpreting an env-var
 string as a boolean flag. All flag readers (``EASYCAT_DEV``, ``EASYCAT_EMERGENCY_EXPORT``,
-``EASYCAT_DEBUGGER_AUTOLAUNCH``, ``EASYCAT_CAPTURE_AEC_REFERENCE``, …) route
+``EASYCAT_DEBUGGER_DISABLE``, ``EASYCAT_CAPTURE_AEC_REFERENCE``, …) route
 their opt-in decision through :func:`is_truthy` so ``"0"``/``"false"``/``"no"``/
 ``"off"`` are consistently falsy and any other non-empty value is truthy.
 """
