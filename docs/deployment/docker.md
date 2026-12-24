@@ -218,11 +218,9 @@ for this. [DURABILITY.md](../../src/easycat/runtime/DURABILITY.md) says what a
 crash can lose without a copy.
 
 EasyCat writes one SQLite file per session, at
-`/app/.easycat/journals/{session_id}.sqlite`, while `debug="full"` is set. Mount
-the same `easycat-journal` volume into the Litestream container, and tell it to
-watch that directory. Pin a Litestream release that has the
-[directory watcher](https://litestream.io/guides/directory-watcher/), such as
-`litestream/litestream:0.5.14`:
+`/app/.easycat/journals/{session_id}.sqlite`, while `debug="full"` is set. Save
+this as `litestream.yml` next to `compose.yaml`. It tells Litestream to watch
+that directory:
 
 ```yaml
 dbs:
@@ -233,16 +231,32 @@ dbs:
       url: s3://your-bucket/easycat-journals
 ```
 
-The sidecar finds databases created after it started, and puts each one under its
-relative path in the bucket.
+Then add the sidecar to `compose.yaml`, on the same volume as the app:
+
+```yaml
+services:
+  litestream:
+    image: litestream/litestream:0.5.14
+    command: replicate
+    volumes:
+      - easycat-journal:/app/.easycat
+      - ./litestream.yml:/etc/litestream.yml:ro
+    environment:
+      LITESTREAM_ACCESS_KEY_ID: ${LITESTREAM_ACCESS_KEY_ID}
+      LITESTREAM_SECRET_ACCESS_KEY: ${LITESTREAM_SECRET_ACCESS_KEY}
+```
+
+If you pin another release, choose one that has the
+[directory watcher](https://litestream.io/guides/directory-watcher/). The
+sidecar finds databases created after it started, and puts each one under its
+relative path in the bucket. Only the app's user (uid 1000) and root can read
+the journal files, so run the sidecar as one of the two.
 
 Litestream copies the journal files only. The recorded audio in
 `/app/.easycat/artifacts` needs its own backup if you want to keep it.
 
-Give the replica credentials (for S3, `LITESTREAM_ACCESS_KEY_ID` and
-`LITESTREAM_SECRET_ACCESS_KEY`) to the sidecar, not to the app. Pass them the
-same way you pass `OPENAI_API_KEY`, through `-e` or a `.env` file, never baked
-into an image.
+The credentials above are for S3. Give them to the sidecar, not to the app, and
+keep them in `docker/.env`, never in an image.
 
 ## Scraping metrics
 
