@@ -91,7 +91,7 @@ def catalog() -> list[dict[str, object]]:
         _format_row(
             "elevenlabs_tts_config_default",
             "provider_config_default",
-            ElevenLabsTTSConfig().audio_format,
+            ElevenLabsTTSConfig().output_format,
         ),
         _row("webrtc_media_frames", "media", WEBRTC_SAMPLE_RATE),
     ]

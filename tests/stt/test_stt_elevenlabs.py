@@ -1053,7 +1053,9 @@ async def test_elevenlabs_realtime_reusable():
         call_count += 1
         return MockWebSocket([_el_transcript(f"stream {call_count}", is_final=True)])
 
-    config = ElevenLabsSTTConfig(api_key="k", ws_connect=mock_connect)
+    config = ElevenLabsSTTConfig(
+        api_key="k", final_transcript_timeout_s=0.05, ws_connect=mock_connect
+    )
     stt = ElevenLabsSTT(config)
 
     pcm = generate_pcm_sine(duration_ms=100)

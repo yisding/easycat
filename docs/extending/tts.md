@@ -144,9 +144,14 @@ construction; no provider is required to consume it. Live instances use
 `set_event_bus()` as described above. Credentialed providers declare
 `env_var=...` and need an `api_key` field; local/self-hosted providers omit
 both.
-For the `"yours/voice-name"` shortcut syntax, it also needs a `model` field (or
-a `MODEL_FIELD: ClassVar[str]` naming the field to use if it is called
-something else, e.g. ElevenLabs' `model_id`).
+For the `"yours/model-name"` shortcut syntax, it also needs a `model` field.
+Use the same names as the built-in configs where they apply: `api_key`,
+`model`, `voice`, `base_url`, and `sample_rate`.
+
+A config can also define `with_output_format(target: AudioFormat)` and return a
+copy that produces that format. EasyCat calls it to match the output to the
+transport, for example 8 kHz audio on a phone call. Without it, your config
+goes to the provider unchanged.
 
 Once registered, `"yours"` participates in `create_tts_provider`,
 `available_tts_providers`, and `tts="yours/some-voice"` resolution exactly

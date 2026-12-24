@@ -119,9 +119,9 @@ def register() -> None:
 
 The provider constructor receives the registered config. `EasyConfig(vad="energy")`
 and a manifest `vad = "energy"` both resolve `EnergyVADConfig()` and construct
-`EnergyVAD(config)` when the session starts. If the config declares a model
-field (or a custom `MODEL_FIELD` class variable), `"energy/model-name"` fills
-that field using the same shortcut grammar as STT/TTS.
+`EnergyVAD(config)` when the session starts. If the config declares a `model`
+field, `"energy/model-name"` fills it, using the same shortcut grammar as
+STT/TTS.
 
 For automatic discovery from an installed package, publish the zero-argument
 registrar under the `easycat.vad_providers` entry-point group:

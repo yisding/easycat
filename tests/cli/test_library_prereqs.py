@@ -256,14 +256,11 @@ def test_parse_stt_missing_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "DEEPGRAM_API_KEY" in excinfo.value.message
 
 
-def test_parse_tts_elevenlabs_uses_model_id(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """ElevenLabs names its field ``model_id`` — we bridge the name."""
+def test_parse_tts_elevenlabs_sets_the_model(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ELEVENLABS_API_KEY", "el-test")
     cfg = parse_tts_string("elevenlabs/eleven_flash_v2_5")
     assert isinstance(cfg, ElevenLabsTTSConfig)
-    assert cfg.model_id == "eleven_flash_v2_5"
+    assert cfg.model == "eleven_flash_v2_5"
 
 
 def test_parse_tts_openai(monkeypatch: pytest.MonkeyPatch) -> None:

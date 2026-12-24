@@ -245,13 +245,10 @@ def _is_injected_provider(role: Role, spec: Any) -> bool:
 def _spec_model(spec: Any) -> Any:
     """Read the model off a config instance or a live provider object.
 
-    Honours the config class's ``MODEL_FIELD`` override, exactly as the catalog
-    walk in :func:`_decide_catalog_role` always has — an injected stt/tts object
-    reports the same model it reported before it was routed to
-    :func:`_injected_decision`, so the plan's ``model`` field is unchanged by the
-    capability fix.
+    An injected stt/tts object reports the model it exposes, so the plan's
+    ``model`` field agrees with the constructed provider.
     """
-    return getattr(spec, getattr(type(spec), "MODEL_FIELD", "model"), None)
+    return getattr(spec, "model", None)
 
 
 def _decide_catalog_role(role: Role, spec: Any, *, catalog: Any) -> RoleDecision:

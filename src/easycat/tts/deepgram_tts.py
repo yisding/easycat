@@ -18,6 +18,7 @@ from easycat.audio_format import PCM16_MONO_24K, AudioFormat
 from easycat.events import TTSEvent
 from easycat.reconnecting_ws import ReconnectConfig, ReconnectingWebSocket
 from easycat.tts._ws_base import _WSTTSBase
+from easycat.tts.base import retarget_pcm_config
 from easycat.tts.input import TTSInput, coerce_tts_input
 
 logger = logging.getLogger(__name__)
@@ -64,6 +65,11 @@ class DeepgramTTSConfig:
             value = getattr(self, name)
             if not is_finite_number(value) or value <= 0:
                 raise ValueError(f"Deepgram {name} must be a finite number > 0")
+
+    def with_output_format(self, target: AudioFormat) -> DeepgramTTSConfig:
+        """Emit ``target`` unless a rate or format was already chosen."""
+        rate = target.sample_rate if target.sample_rate in (8000, 16000, 24000) else 24000
+        return retarget_pcm_config(self, target, sample_rate=rate)
 
 
 class DeepgramTTS(_WSTTSBase):

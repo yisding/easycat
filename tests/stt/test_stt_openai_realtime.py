@@ -321,7 +321,7 @@ async def test_openai_realtime_keeps_an_existing_query_string():
     factory = _MockWSFactory([_make_transcription_completed("hi")])
     config = OpenAIRealtimeSTTConfig(
         api_key="sk-test",
-        ws_url="wss://api.openai.com/v1/realtime?foo=bar",
+        base_url="wss://api.openai.com/v1/realtime?foo=bar",
         ws_connect=factory,
     )
     stt = OpenAIRealtimeSTT(config)

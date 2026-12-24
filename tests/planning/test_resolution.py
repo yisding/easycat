@@ -742,7 +742,7 @@ def test_an_injected_stt_or_tts_still_reports_the_model_it_exposes() -> None:
     """The D3 fix changes ``capabilities`` and NOTHING else on the selection.
 
     Before the fix an injected stt/tts fell through the catalog walk, which read
-    ``model`` off the object (honouring a ``MODEL_FIELD`` override). Routing it to
+    ``model`` off the object. Routing it to
     ``_injected_decision`` must not drop that: ``model`` is projected into
     ``easycat plan --json`` and printed by the human renderer, and
     ``tests/planning/_recording.py::assert_preview_matches_construction`` asserts
@@ -755,8 +755,7 @@ def test_an_injected_stt_or_tts_still_reports_the_model_it_exposes() -> None:
         model = "acme-asr-3"
 
     class _ModelledTTS(_InjectedTTS):
-        MODEL_FIELD = "voice_model"
-        voice_model = "acme-tts-2"
+        model = "acme-tts-2"
 
     resolved = resolve_from_easyconfig(
         _config(stt=_ModelledSTT(), tts=_ModelledTTS()),

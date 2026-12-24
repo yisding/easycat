@@ -73,7 +73,7 @@ class OpenAIRealtimeSTTConfig:
     # Optional latency/accuracy tradeoff for ``gpt-realtime-whisper``.
     # Supported by OpenAI: minimal, low, medium, high, xhigh.
     delay: str | None = None
-    ws_url: str = "wss://api.openai.com/v1/realtime"
+    base_url: str = "wss://api.openai.com/v1/realtime"
     # Bounded wait (seconds) for OpenAI's end-of-turn
     # ``...transcription.completed`` before promoting the
     # delta-accumulated partial to FINAL.  Lower trims the worst-case
@@ -168,7 +168,7 @@ class OpenAIRealtimeSTT(WebSocketSTTBase):
 
     def _websocket_url(self) -> str:
         """Build the Realtime WebSocket URL for transcription mode."""
-        parts = urlsplit(self._config.ws_url)
+        parts = urlsplit(self._config.base_url)
         query = dict(parse_qsl(parts.query, keep_blank_values=True))
         query.setdefault("intent", "transcription")
         return urlunsplit(

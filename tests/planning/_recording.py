@@ -264,8 +264,7 @@ def assert_preview_matches_construction(
     assert tts_selection.config_type == type(built.tts_spec).__name__
 
     for selection, spec in ((stt_selection, built.stt_spec), (tts_selection, built.tts_spec)):
-        model_field = getattr(type(spec), "MODEL_FIELD", "model")
-        assert selection.model == getattr(spec, model_field, None)
+        assert selection.model == getattr(spec, "model", None)
 
     # Every leaf VAD constructor "succeeds" here, so both paths must select a VAD
     # and agree on whether it ends turns or only detects barge-in.

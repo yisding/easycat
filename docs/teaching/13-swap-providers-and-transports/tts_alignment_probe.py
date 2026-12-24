@@ -25,10 +25,12 @@ from easycat.tts.deepgram_tts import DeepgramTTSConfig
 from easycat.tts.elevenlabs_tts import ElevenLabsTTSConfig
 from easycat.tts.openai_tts import _OPENAI_PCM_FORMAT, OpenAITTSConfig
 
+TTSConfig = CartesiaTTSConfig | DeepgramTTSConfig | ElevenLabsTTSConfig | OpenAITTSConfig
+
 # OpenAI's raw PCM rate is a fixed provider boundary, not a configurable
 # request field. This repo-local drift probe reads the runtime constant;
 # application code should not import underscore-prefixed names.
-TTS_FACTORIES: dict[str, Callable[[], object]] = {
+TTS_FACTORIES: dict[str, Callable[[], TTSConfig]] = {
     "cartesia": lambda: CartesiaTTSConfig(api_key="provider-free-probe"),
     "deepgram": lambda: DeepgramTTSConfig(api_key="provider-free-probe"),
     "elevenlabs": lambda: ElevenLabsTTSConfig(api_key="provider-free-probe"),
@@ -42,32 +44,20 @@ TRANSPORT_FACTORIES: dict[str, Callable[[], object]] = {
 }
 
 
-def _transport_output_rate_hz(tts: object) -> int:
-    if isinstance(tts, ElevenLabsTTSConfig):
-        return tts.audio_format.sample_rate
-    if isinstance(tts, (OpenAITTSConfig, DeepgramTTSConfig, CartesiaTTSConfig)):
-        return tts.output_format.sample_rate
-    raise TypeError(f"Unsupported TTS config: {type(tts).__name__}")
-
-
-def _provider_request_rate_hz(tts: object) -> int:
-    if isinstance(tts, ElevenLabsTTSConfig):
-        return int(tts.output_format.removeprefix("pcm_"))
-    if isinstance(tts, (DeepgramTTSConfig, CartesiaTTSConfig)):
-        return tts.sample_rate
+def _provider_request_rate_hz(tts: TTSConfig) -> int:
     if isinstance(tts, OpenAITTSConfig):
         return _OPENAI_PCM_FORMAT.sample_rate
-    raise TypeError(f"Unsupported TTS config: {type(tts).__name__}")
+    return tts.sample_rate
 
 
-def _rates(tts: object) -> dict[str, int]:
+def _rates(tts: TTSConfig) -> dict[str, int]:
     return {
         "provider_request_rate_hz": _provider_request_rate_hz(tts),
-        "transport_output_rate_hz": _transport_output_rate_hz(tts),
+        "transport_output_rate_hz": tts.output_format.sample_rate,
     }
 
 
-def _resolve(tts: object, transport: object, *, auto_align: bool = True) -> object:
+def _resolve(tts: TTSConfig, transport: object, *, auto_align: bool = True) -> TTSConfig:
     config = EasyConfig(
         stt=OpenAIRealtimeSTTConfig(api_key="provider-free-probe"),
         tts=tts,

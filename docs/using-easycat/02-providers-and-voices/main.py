@@ -119,8 +119,8 @@ def build_app(options: Options) -> VoiceApp:
             stt="deepgram/nova-2",
             tts=ElevenLabsTTSConfig(
                 api_key=require_env("ELEVENLABS_API_KEY"),
-                model_id="eleven_flash_v2_5",
-                voice_id=options.voice or "EXAVITQu4vr4xnSDxMaL",
+                model="eleven_flash_v2_5",
+                voice=options.voice or "EXAVITQu4vr4xnSDxMaL",
             ),
         )
 

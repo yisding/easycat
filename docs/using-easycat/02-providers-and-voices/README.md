@@ -116,8 +116,8 @@ provider's published accuracy comes from someone else's recordings.
 | `tts=` | How you pick the voice | Other controls |
 |---|---|---|
 | `openai` (default) | `voice="nova"` | `speed` |
-| `elevenlabs` | `voice_id="…"` | `stability`, `similarity_boost` |
-| `cartesia` | `voice_id="…"` | `speed`, `volume`, `emotion` |
+| `elevenlabs` | `voice="…"` (a voice ID) | `stability`, `similarity_boost` |
+| `cartesia` | `voice="…"` (a voice ID) | `speed`, `volume`, `emotion` |
 | `deepgram` | the model name is the voice: `deepgram/aura-asteria-en` | |
 
 Listen for three things, in this order:
@@ -170,14 +170,15 @@ app = VoiceApp(agent=agent, stt="deepgram/nova-2", tts=tts)
 ```
 
 Typed configs take precedence: EasyCat uses the object as it is and does not look up a
-key for you, so pass one. Field names follow each provider, so ElevenLabs has `voice_id`
-and `model_id` where OpenAI has `voice` and `model`:
+key for you, so pass one. The common fields have the same name in every config: `api_key`,
+`model`, `language`, `voice`. Only the value differs. ElevenLabs and Cartesia expect a voice
+ID where OpenAI expects a name:
 
 ```python
 ElevenLabsTTSConfig(
     api_key=require_env("ELEVENLABS_API_KEY"),
-    model_id="eleven_flash_v2_5",
-    voice_id="EXAVITQu4vr4xnSDxMaL",
+    model="eleven_flash_v2_5",
+    voice="EXAVITQu4vr4xnSDxMaL",
 )
 ```
 

@@ -182,10 +182,9 @@ construction; no provider is required to consume it. Live instances use
 `set_event_bus()` as described above. Credentialed providers declare
 `env_var=...` and need an `api_key` field; local/self-hosted providers omit
 both.
-For the `"yours/model-name"` shortcut syntax, it also needs a `model` field (or
-a `MODEL_FIELD: ClassVar[str]` naming the field to use if it is called
-something else; TTS configs such as `ElevenLabsTTSConfig` use
-`MODEL_FIELD = "model_id"`).
+For the `"yours/model-name"` shortcut syntax, it also needs a `model` field.
+Use the same names as the built-in configs where they apply: `api_key`,
+`model`, `language`, `base_url`, and `sample_rate`.
 
 Once registered, `"yours"` participates in `create_stt_provider`,
 `available_stt_providers`, and `stt="yours/some-model"` resolution exactly

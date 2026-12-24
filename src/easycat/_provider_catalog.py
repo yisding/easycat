@@ -326,7 +326,7 @@ class ProviderCatalog:
         )
         if provider is None:
             return frozenset()
-        model = getattr(config, getattr(config_type, "MODEL_FIELD", "model"), None)
+        model = getattr(config, "model", None)
         return self.capabilities_for(provider, config=config, model=model)
 
     def create_provider(
@@ -430,6 +430,5 @@ class ProviderCatalog:
         if api_key is not None:
             kwargs["api_key"] = api_key
         if model:
-            model_field = getattr(config_cls, "MODEL_FIELD", "model")
-            kwargs[model_field] = model
+            kwargs["model"] = model
         return config_cls(**kwargs)

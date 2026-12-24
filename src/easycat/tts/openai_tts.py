@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import AsyncIterable, AsyncIterator, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import httpx
 
@@ -82,6 +82,12 @@ class OpenAITTSConfig:
     def __post_init__(self) -> None:
         if not is_finite_number(self.speed) or not 0.25 <= self.speed <= 4.0:
             raise ValueError(f"OpenAI TTS speed must be in [0.25, 4.0], got {self.speed!r}")
+
+    def with_output_format(self, target: AudioFormat) -> OpenAITTSConfig:
+        """Emit ``target`` unless an output format was already chosen."""
+        if self.output_format != PCM16_MONO_24K:
+            return self
+        return replace(self, output_format=target)
 
 
 class OpenAITTS(ProviderErrorEmitter, TTSBase):

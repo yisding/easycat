@@ -305,7 +305,7 @@ def test_browser_preset_preserves_echo_cancellation_override(
         (OpenAITTSConfig(api_key="test-key"), 16000, PCM16_MONO_16K),
         (DeepgramTTSConfig(api_key="test-key"), 16000, PCM16_MONO_16K),
         (CartesiaTTSConfig(api_key="test-key"), 16000, PCM16_MONO_16K),
-        (ElevenLabsTTSConfig(api_key="test-key"), 16000, "pcm_16000"),
+        (ElevenLabsTTSConfig(api_key="test-key"), 16000, PCM16_MONO_16K),
     ],
 )
 def test_easycat_config_auto_aligns_default_tts_configs_to_transport(
@@ -321,13 +321,10 @@ def test_easycat_config_auto_aligns_default_tts_configs_to_transport(
 
     if isinstance(config.tts, OpenAITTSConfig):
         assert config.tts.output_format == expected_output
-    elif isinstance(config.tts, (DeepgramTTSConfig, CartesiaTTSConfig)):
+    else:
+        assert type(config.tts) is type(tts_config)
         assert config.tts.sample_rate == expected_rate
         assert config.tts.output_format == expected_output
-    else:
-        assert isinstance(config.tts, ElevenLabsTTSConfig)
-        assert config.tts.output_format == expected_output
-        assert config.tts.audio_format == PCM16_MONO_16K
 
 
 @pytest.mark.parametrize(
@@ -336,7 +333,7 @@ def test_easycat_config_auto_aligns_default_tts_configs_to_transport(
         (OpenAITTSConfig(api_key="test-key"), None, PCM16_MONO_8K),
         (DeepgramTTSConfig(api_key="test-key"), 8000, PCM16_MONO_8K),
         (CartesiaTTSConfig(api_key="test-key"), 8000, PCM16_MONO_8K),
-        (ElevenLabsTTSConfig(api_key="test-key"), None, "pcm_16000"),
+        (ElevenLabsTTSConfig(api_key="test-key"), 16000, PCM16_MONO_8K),
     ],
 )
 def test_easycat_config_auto_aligns_default_tts_configs_to_twilio_tts_preference(
@@ -352,13 +349,10 @@ def test_easycat_config_auto_aligns_default_tts_configs_to_twilio_tts_preference
 
     if isinstance(config.tts, OpenAITTSConfig):
         assert config.tts.output_format == expected_output
-    elif isinstance(config.tts, (DeepgramTTSConfig, CartesiaTTSConfig)):
+    else:
+        assert type(config.tts) is type(tts_config)
         assert config.tts.sample_rate == expected_rate
         assert config.tts.output_format == expected_output
-    else:
-        assert isinstance(config.tts, ElevenLabsTTSConfig)
-        assert config.tts.output_format == expected_output
-        assert config.tts.audio_format == PCM16_MONO_8K
 
 
 def test_easycat_config_auto_aligns_string_tts_shortcuts(monkeypatch: pytest.MonkeyPatch):
@@ -371,8 +365,8 @@ def test_easycat_config_auto_aligns_string_tts_shortcuts(monkeypatch: pytest.Mon
     )
 
     assert isinstance(config.tts, ElevenLabsTTSConfig)
-    assert config.tts.output_format == "pcm_16000"
-    assert config.tts.audio_format == PCM16_MONO_16K
+    assert config.tts.sample_rate == 16000
+    assert config.tts.output_format == PCM16_MONO_16K
 
 
 def test_easycat_config_preserves_explicit_tts_playback_when_auto_align_disabled():
@@ -384,8 +378,8 @@ def test_easycat_config_preserves_explicit_tts_playback_when_auto_align_disabled
     )
 
     assert isinstance(config.tts, ElevenLabsTTSConfig)
-    assert config.tts.output_format == "pcm_24000"
-    assert config.tts.audio_format == PCM16_MONO_24K
+    assert config.tts.sample_rate == 24000
+    assert config.tts.output_format == PCM16_MONO_24K
 
 
 def test_easycat_config_echo_cancellation_defaults_on_for_local_only():

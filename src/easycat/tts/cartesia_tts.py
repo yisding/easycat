@@ -6,7 +6,7 @@ import base64
 import json
 import logging
 from dataclasses import dataclass, field
-from typing import Any, ClassVar
+from typing import Any
 
 from easycat._numeric import is_finite_number
 from easycat._provider_helpers import get_package_version
@@ -19,7 +19,7 @@ from easycat.tts._multi_context_ws import (
     _Context,
     validate_context_queue_maxsize,
 )
-from easycat.tts.base import _AudioConversionState
+from easycat.tts.base import _AudioConversionState, retarget_pcm_config
 
 logger = logging.getLogger(__name__)
 
@@ -28,21 +28,16 @@ logger = logging.getLogger(__name__)
 class CartesiaTTSConfig:
     """Configuration for the Cartesia TTS (Sonic) WebSocket provider."""
 
-    # Name of the model field on this config — read by ``parse_tts_string``
-    # to know that ``"cartesia/<model>"`` shortcuts populate ``model_id``
-    # rather than the conventional ``model``.
-    MODEL_FIELD: ClassVar[str] = "model_id"
-
     api_key: str = field(default="", repr=False)
     # Sonic-3 is the default — best quality/latency balance (~90ms TTFA).
     # Use ``sonic-3.5`` for Cartesia's latest, highest-naturalness profile,
     # ``sonic-turbo`` (~40ms TTFA) for latency-critical templates, or
     # ``sonic-2`` for the prior-gen quality profile.
-    model_id: str = "sonic-3"
+    model: str = "sonic-3"
     # The public voice id used throughout Cartesia's own docs examples.
     # Override for production — Cartesia does not expose stable symbolic
     # voice names.
-    voice_id: str = "6ccbfb76-1fc6-48f7-b71d-91ac6298247b"
+    voice: str = "6ccbfb76-1fc6-48f7-b71d-91ac6298247b"
     language: str = "en"
     sample_rate: int = 24000
     cartesia_version: str = "2026-03-01"
@@ -79,6 +74,11 @@ class CartesiaTTSConfig:
             raise ValueError(f"Cartesia volume must be in [0.5, 2.0], got {self.volume}")
         if not is_finite_number(self.warmup_timeout_s) or self.warmup_timeout_s <= 0:
             raise ValueError("Cartesia warmup_timeout_s must be a finite number > 0")
+
+    def with_output_format(self, target: AudioFormat) -> CartesiaTTSConfig:
+        """Emit ``target`` unless a rate or format was already chosen."""
+        rate = target.sample_rate if target.sample_rate in (8000, 16000, 24000) else 24000
+        return retarget_pcm_config(self, target, sample_rate=rate)
 
 
 class CartesiaTTS(_MultiContextTTSBase):
@@ -188,10 +188,10 @@ class CartesiaTTS(_MultiContextTTSBase):
 
     def _build_request(self, text: str, context_id: str) -> dict[str, Any]:
         request: dict[str, Any] = {
-            "model_id": self._config.model_id,
+            "model_id": self._config.model,
             "transcript": text,
             "context_id": context_id,
-            "voice": {"mode": "id", "id": self._config.voice_id},
+            "voice": {"mode": "id", "id": self._config.voice},
             "language": self._config.language,
             "output_format": {
                 "container": "raw",
@@ -235,7 +235,7 @@ class CartesiaTTS(_MultiContextTTSBase):
     def version_info(self) -> dict[str, str]:
         return {
             "provider": "cartesia",
-            "model": self._config.model_id,
+            "model": self._config.model,
             "api_version": self._config.cartesia_version,
             "sdk_version": get_package_version("websockets"),
         }

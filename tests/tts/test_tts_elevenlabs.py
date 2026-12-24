@@ -12,6 +12,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from easycat._provider_helpers import get_package_version
+from easycat.audio_format import PCM16_MONO_24K
 from easycat.events import Error, EventBus, TTSEventType
 from easycat.tts.elevenlabs_tts import (
     ElevenLabsTTS,
@@ -37,11 +38,12 @@ async def _drain(agen) -> None:
 class TestElevenLabsTTSConfig:
     def test_defaults(self):
         config = ElevenLabsTTSConfig(api_key="test-key")
-        assert config.voice_id == "EXAVITQu4vr4xnSDxMaL"
-        assert config.model_id == "eleven_flash_v2_5"
+        assert config.voice == "EXAVITQu4vr4xnSDxMaL"
+        assert config.model == "eleven_flash_v2_5"
         assert config.stability == 0.5
         assert config.similarity_boost == 0.75
-        assert config.output_format == "pcm_24000"
+        assert config.sample_rate == 24000
+        assert config.output_format == PCM16_MONO_24K
         assert config.auto_mode is True
         assert config.warmup_timeout_s == 5.0
 
@@ -62,37 +64,34 @@ class TestElevenLabsTTSConfig:
     @pytest.mark.parametrize("model", ["eleven_v3", "eleven_v4_turbo"])
     def test_rejects_models_without_websocket_support(self, model):
         with pytest.raises(ValueError, match="does not serve .* over WebSocket"):
-            ElevenLabsTTSConfig(api_key="key", model_id=model)
+            ElevenLabsTTSConfig(api_key="key", model=model)
 
     def test_custom_values(self):
         config = ElevenLabsTTSConfig(
             api_key="key",
-            voice_id="custom-voice",
-            model_id="eleven_multilingual_v2",
+            voice="custom-voice",
+            model="eleven_multilingual_v2",
             stability=0.8,
             similarity_boost=0.9,
-            output_format="pcm_16000",
+            sample_rate=16000,
         )
-        assert config.voice_id == "custom-voice"
-        assert config.model_id == "eleven_multilingual_v2"
+        assert config.voice == "custom-voice"
+        assert config.model == "eleven_multilingual_v2"
         assert config.stability == 0.8
-        assert config.output_format == "pcm_16000"
+        assert config.sample_rate == 16000
 
 
 class TestElevenLabsTTSValidation:
-    def test_non_pcm_output_format_rejected_at_config(self):
-        """Non-PCM formats (mp3, opus, etc.) must be rejected at config creation."""
-        with pytest.raises(ValueError, match="Unsupported ElevenLabs output_format"):
-            ElevenLabsTTSConfig(api_key="key", output_format="mp3_44100")
+    @pytest.mark.parametrize("sample_rate", [8000, 48000, 0, "pcm_24000"])
+    def test_unsupported_sample_rate_rejected_at_config(self, sample_rate):
+        with pytest.raises(ValueError, match="ElevenLabs sample_rate must be one of"):
+            ElevenLabsTTSConfig(api_key="key", sample_rate=sample_rate)
 
-    def test_unknown_format_rejected_at_config(self):
-        with pytest.raises(ValueError, match="Only PCM formats are supported"):
-            ElevenLabsTTSConfig(api_key="key", output_format="ulaw_8000")
-
-    def test_all_pcm_formats_accepted(self):
-        for fmt in ("pcm_16000", "pcm_22050", "pcm_24000", "pcm_44100"):
-            provider = ElevenLabsTTS(ElevenLabsTTSConfig(api_key="key", output_format=fmt))
-            assert provider._source_format.sample_rate == int(fmt.split("_")[1])
+    @pytest.mark.parametrize("sample_rate", [16000, 22050, 24000, 44100])
+    def test_all_pcm_rates_accepted(self, sample_rate):
+        provider = ElevenLabsTTS(ElevenLabsTTSConfig(api_key="key", sample_rate=sample_rate))
+        assert provider._source_format.sample_rate == sample_rate
+        assert f"&output_format=pcm_{sample_rate}&" in provider._multi_stream_url()
 
     def test_invalid_text_normalization_rejected(self):
         with pytest.raises(ValueError, match="apply_text_normalization must be"):
@@ -541,7 +540,7 @@ class TestElevenLabsPersistent:
                 await self._queue.put(json.dumps({"audio": audio, "contextId": ctx_id}))
                 await self._queue.put(json.dumps({"is_final": True, "contextId": ctx_id}))
 
-        provider = self._make_provider(output_format="pcm_44100")
+        provider = self._make_provider(sample_rate=44100)
         fake = BufferedTailWS()
         cancelled = provider.synthesize("cancelled")
         successor = provider.synthesize("successor")

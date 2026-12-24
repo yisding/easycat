@@ -20,7 +20,7 @@ def _default_model_api_version(surface: Literal["stt", "tts"], provider: str) ->
     config = config_cls()
     model = getattr(config, "resolved_model", None)
     if model is None:
-        model = getattr(config, getattr(config_cls, "MODEL_FIELD", "model"))
+        model = config.model
     if model is None:
         raise ValueError(f"{provider}/{surface} config {config_cls.__name__} has no default model")
     return str(model)

@@ -82,11 +82,9 @@ _FAST_TURN = TurnManagerConfig(end_of_turn_silence_ms=1)
 
 # ── Config constructors ──────────────────────────────────────────────
 #
-# Every STT/TTS config in the registry needs at minimum an api_key.
-# Two providers (ElevenLabs TTS, Cartesia TTS) use ``model_id`` instead
-# of ``model`` and require a voice_id. We construct the configs with
-# the smallest valid kwargs so we exercise the dataclass defaults —
-# anything that breaks with defaults is a regression.
+# Every STT/TTS config in the registry needs at minimum an api_key. We
+# construct the configs with the smallest valid kwargs so we exercise the
+# dataclass defaults — anything that breaks with defaults is a regression.
 
 
 def _build_stt_config(config_cls: type) -> Any:
@@ -108,12 +106,7 @@ def _build_stt_config(config_cls: type) -> Any:
 
 
 def _build_tts_config(config_cls: type) -> Any:
-    kwargs: dict[str, Any] = {"api_key": "test-key"}
-    field_names = {f.name for f in fields(config_cls)}
-    # ElevenLabs + Cartesia require a voice_id (no default).
-    if "voice_id" in field_names:
-        kwargs["voice_id"] = "test-voice"
-    return config_cls(**kwargs)
+    return config_cls(api_key="test-key")
 
 
 # ── Parametrization ──────────────────────────────────────────────────

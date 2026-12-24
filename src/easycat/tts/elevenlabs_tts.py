@@ -6,7 +6,7 @@ import base64
 import json
 import logging
 from dataclasses import dataclass, field
-from typing import Any, ClassVar
+from typing import Any
 
 from easycat._numeric import is_finite_number
 from easycat._provider_helpers import get_package_version
@@ -19,42 +19,31 @@ from easycat.tts._multi_context_ws import (
     _Context,
     validate_context_queue_maxsize,
 )
-from easycat.tts.base import _AudioConversionState
+from easycat.tts.base import _AudioConversionState, retarget_pcm_config
 
 logger = logging.getLogger(__name__)
 
 # Model families the ElevenLabs WebSocket endpoints reject.
 _NO_WEBSOCKET_MODELS = ("eleven_v3", "eleven_v4")
 
-# Map ElevenLabs output_format strings to AudioFormat.
-# Only raw PCM formats are supported; compressed formats (mp3, opus, ulaw)
-# would require a decoder and must not be silently treated as PCM.
-_ELEVENLABS_FORMAT_MAP: dict[str, AudioFormat] = {
-    "pcm_16000": AudioFormat(sample_rate=16000, channels=1, sample_width=2),
-    "pcm_22050": AudioFormat(sample_rate=22050, channels=1, sample_width=2),
-    "pcm_24000": AudioFormat(sample_rate=24000, channels=1, sample_width=2),
-    "pcm_44100": AudioFormat(sample_rate=44100, channels=1, sample_width=2),
-}
+# PCM rates the WebSocket endpoint can return. Other formats (mp3, opus, ulaw)
+# would need a decoder.
+_SAMPLE_RATES = (16000, 22050, 24000, 44100)
 
 
 @dataclass
 class ElevenLabsTTSConfig:
     """Configuration for the ElevenLabs TTS provider."""
 
-    # Name of the model field on this config — read by ``parse_tts_string``
-    # to know that ``"elevenlabs/<model>"`` shortcuts populate ``model_id``
-    # rather than the conventional ``model``.
-    MODEL_FIELD: ClassVar[str] = "model_id"
-
     api_key: str = field(default="", repr=False)
-    voice_id: str = "EXAVITQu4vr4xnSDxMaL"  # Sarah (default)
+    voice: str = "EXAVITQu4vr4xnSDxMaL"  # Sarah (default)
     # ``eleven_monolingual_v1`` / ``eleven_multilingual_v1`` are deprecated
     # and rejected on newer accounts (free tier refuses with 1008 policy
     # violation).  ``eleven_flash_v2_5`` is the low-latency option
     # ElevenLabs recommends for voice bots today — keeps first-byte
     # latency near 75ms, so it stays the default. ElevenLabs does not serve the
     # ``eleven_v3`` and ``eleven_v4`` families over WebSocket.
-    model_id: str = "eleven_flash_v2_5"
+    model: str = "eleven_flash_v2_5"
     stability: float = 0.5
     similarity_boost: float = 0.75
     # Style exaggeration (0.0–1.0). 0.0 (default) is fastest and most stable;
@@ -63,7 +52,7 @@ class ElevenLabsTTSConfig:
     style: float = 0.0
     # Boost similarity to the original speaker. ElevenLabs' own default.
     use_speaker_boost: bool = True
-    output_format: str = "pcm_24000"
+    sample_rate: int = 24000
     # Controls spelling-out of numbers, dates, currency, etc.
     # "auto" (default) lets the model decide, "on" forces normalization,
     # "off" disables it. Note: "on" requires an Enterprise plan for
@@ -73,7 +62,7 @@ class ElevenLabsTTSConfig:
     # EasyCat sends, avoiding an unnecessary text-buffer wait before synthesis.
     auto_mode: bool = True
     base_url: str = "wss://api.elevenlabs.io/v1"
-    audio_format: AudioFormat = field(default_factory=lambda: PCM16_MONO_24K)
+    output_format: AudioFormat = field(default_factory=lambda: PCM16_MONO_24K)
     event_bus: object | None = None
     # Reconnect tuning for the synthesis WebSocket. Defaults match
     # ReconnectConfig; lower max_retries to fail fast and defer to
@@ -92,20 +81,17 @@ class ElevenLabsTTSConfig:
     context_queue_maxsize: int = 256
 
     def __post_init__(self) -> None:
-        if self.model_id.startswith(_NO_WEBSOCKET_MODELS):
+        if self.model.startswith(_NO_WEBSOCKET_MODELS):
             raise ValueError(
-                f"ElevenLabs does not serve {self.model_id!r} over WebSocket, which this "
+                f"ElevenLabs does not serve {self.model!r} over WebSocket, which this "
                 "provider uses. Use a realtime model such as 'eleven_flash_v2_5'."
             )
         validate_context_queue_maxsize(self.context_queue_maxsize, provider="ElevenLabs")
         if not is_finite_number(self.warmup_timeout_s) or self.warmup_timeout_s <= 0:
             raise ValueError("ElevenLabs warmup_timeout_s must be a finite number > 0")
-        if self.output_format not in _ELEVENLABS_FORMAT_MAP:
-            supported = ", ".join(sorted(_ELEVENLABS_FORMAT_MAP))
+        if self.sample_rate not in _SAMPLE_RATES:
             raise ValueError(
-                f"Unsupported ElevenLabs output_format: {self.output_format!r}. "
-                f"Only PCM formats are supported: {supported}. "
-                f"Non-PCM formats (mp3, opus, etc.) would require a decoder."
+                f"ElevenLabs sample_rate must be one of {_SAMPLE_RATES}, got {self.sample_rate!r}"
             )
         if self.apply_text_normalization not in {"auto", "on", "off"}:
             raise ValueError(
@@ -123,6 +109,11 @@ class ElevenLabsTTSConfig:
                 "ElevenLabs inactivity_timeout must be in [1, 180] seconds, "
                 f"got {self.inactivity_timeout}"
             )
+
+    def with_output_format(self, target: AudioFormat) -> ElevenLabsTTSConfig:
+        """Emit ``target`` unless a rate or format was already chosen."""
+        rate = min(_SAMPLE_RATES, key=lambda rate: abs(rate - target.sample_rate))
+        return retarget_pcm_config(self, target, sample_rate=rate)
 
 
 class ElevenLabsTTS(_MultiContextTTSBase):
@@ -144,9 +135,13 @@ class ElevenLabsTTS(_MultiContextTTSBase):
     _context_key = "contextId"
 
     def __init__(self, config: ElevenLabsTTSConfig) -> None:
-        super().__init__(output_format=config.audio_format)
+        super().__init__(output_format=config.output_format)
         self._config = config
-        self._source_format = _ELEVENLABS_FORMAT_MAP[config.output_format]
+        self._source_format = AudioFormat(
+            sample_rate=config.sample_rate,
+            channels=1,
+            sample_width=2,
+        )
 
     def _voice_settings(self) -> dict[str, float | bool]:
         """The ``voice_settings`` payload of the first frame of a context."""
@@ -162,9 +157,9 @@ class ElevenLabsTTS(_MultiContextTTSBase):
     def _multi_stream_url(self) -> str:
         return (
             f"{self._config.base_url}"
-            f"/text-to-speech/{self._config.voice_id}"
-            f"/multi-stream-input?model_id={self._config.model_id}"
-            f"&output_format={self._config.output_format}"
+            f"/text-to-speech/{self._config.voice}"
+            f"/multi-stream-input?model_id={self._config.model}"
+            f"&output_format=pcm_{self._config.sample_rate}"
             f"&apply_text_normalization={self._config.apply_text_normalization}"
             f"&inactivity_timeout={self._config.inactivity_timeout}"
             f"&auto_mode={str(self._config.auto_mode).lower()}"
@@ -268,7 +263,7 @@ class ElevenLabsTTS(_MultiContextTTSBase):
     def version_info(self) -> dict[str, str]:
         return {
             "provider": "elevenlabs",
-            "model": self._config.model_id,
+            "model": self._config.model,
             "api_version": "v1",
             "sdk_version": get_package_version("websockets"),
         }

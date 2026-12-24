@@ -556,7 +556,7 @@ class TestCartesiaPersistent:
 class TestCartesiaTTSConfig:
     def test_defaults(self):
         config = CartesiaTTSConfig(api_key="test-key")
-        assert config.model_id == "sonic-3"
+        assert config.model == "sonic-3"
         assert config.sample_rate == 24000
         assert config.output_format == PCM16_MONO_24K
         assert config.add_timestamps is True
@@ -597,12 +597,12 @@ class TestCartesiaTTSConfig:
     def test_custom_values(self):
         config = CartesiaTTSConfig(
             api_key="k",
-            model_id="sonic-turbo",
-            voice_id="voice-xyz",
+            model="sonic-turbo",
+            voice="voice-xyz",
             sample_rate=16000,
         )
-        assert config.model_id == "sonic-turbo"
-        assert config.voice_id == "voice-xyz"
+        assert config.model == "sonic-turbo"
+        assert config.voice == "voice-xyz"
         assert config.sample_rate == 16000
 
 
@@ -651,7 +651,7 @@ class TestCartesiaTTS:
         assert not provider.is_active
 
     async def test_synthesize_sends_expected_request(self):
-        provider = self._make_provider(model_id="sonic-turbo", voice_id="voice-abc")
+        provider = self._make_provider(model="sonic-turbo", voice="voice-abc")
         fake_ws = ScriptedContextSocket(messages=[_done_msg()])
 
         with patch.object(provider, "_build_multi_ws", fake_ws.attach):

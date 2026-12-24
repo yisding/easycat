@@ -404,13 +404,12 @@ def _build_session_with_flags(
         ).strip()
         tts_kwargs = {
             "api_key": elevenlabs_api_key,
-            "voice_id": tts_voice_id,
-            "model_id": elevenlabs_model,
-            "output_format": "pcm_24000",
+            "voice": tts_voice_id,
+            "model": elevenlabs_model,
         }
         if transport_fmt is not None:
-            tts_kwargs["output_format"] = f"pcm_{transport_fmt.sample_rate}"
-            tts_kwargs["audio_format"] = transport_fmt
+            tts_kwargs["sample_rate"] = transport_fmt.sample_rate
+            tts_kwargs["output_format"] = transport_fmt
         tts_config = ElevenLabsTTSConfig(**tts_kwargs)
     else:
         raise ValueError(f"Unsupported TTS provider for benchmark: {tts_provider!r}")
