@@ -165,6 +165,8 @@ what is left in its own queue and asks the transport to empty the speaker. It kn
 because it still counts the bot as speaking, although every other part of the answer was finished half
 a second before the user spoke.
 
+(The last two lines can swap places. EasyCat starts the new turn while it cleans up the old one.)
+
 That leaves a question no text chatbot ever faces: **what does the user think the bot said?** The model
 wrote about a whole week. The user heard a sentence and a half. If the conversation history keeps the
 full text, the agent will later refer to a sunny weekend it never mentioned aloud. So EasyCat estimates

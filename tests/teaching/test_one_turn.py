@@ -53,7 +53,9 @@ def test_one_turn_shows_a_turn_and_an_interruption_in_order() -> None:
         "BotStoppedSpeaking",
     )
     interrupted = rest.partition("Just tomorrow, please.")[2]
-    in_order(interrupted, "VADStartSpeaking", "speaker cleared", "TurnStarted", "Interruption")
+    # EasyCat starts the new turn while it cleans up the old one, so these two race.
+    for event in ("TurnStarted", "Interruption"):
+        in_order(interrupted, "VADStartSpeaking", "speaker cleared", event)
     # The whole answer existed as sound by then: only playback was left to interrupt.
     assert "140 frames made" in interrupted
 
