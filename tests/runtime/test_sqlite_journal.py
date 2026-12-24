@@ -26,7 +26,11 @@ from easycat.runtime import (
     journal_sqlite,
     run_retention,
 )
-from easycat.runtime._journal_codec import JournalVersionError
+from easycat.runtime._journal_codec import (
+    _SQLITE_SCHEMA,
+    JournalVersionError,
+    has_current_journal,
+)
 from easycat.runtime.artifacts import FilesystemArtifactStore
 from easycat.runtime.crash_sweep import crash_dump_artifact_root, is_journal_live
 from easycat.runtime.journal import append_journal_record_async
@@ -2084,6 +2088,31 @@ class TestJournalFormatVersion:
         versions = conn.execute("SELECT version FROM schema_version").fetchall()
         conn.close()
         assert versions == [(2,)]
+
+    def test_a_reader_never_sees_part_of_a_new_schema(self, tmp_path: Path) -> None:
+        """A tail may open the file while a session is still creating its tables."""
+        db_path = tmp_path / "new.sqlite"
+        writer = sqlite3.connect(db_path)
+        writer.execute("PRAGMA journal_mode=WAL")
+        seen: list[object] = []
+
+        def read_between_statements(_statement: str) -> None:
+            reader = sqlite3.connect(db_path)
+            try:
+                seen.append(has_current_journal(reader, db_path))
+            except sqlite3.Error as exc:
+                seen.append(exc)
+            finally:
+                reader.close()
+
+        writer.set_trace_callback(read_between_statements)
+        writer.executescript(_SQLITE_SCHEMA)
+        writer.set_trace_callback(None)
+
+        assert len(seen) > 5
+        assert set(seen) == {False}
+        assert has_current_journal(writer, db_path)
+        writer.close()
 
     @staticmethod
     def _write_other_version(tmp_path: Path, version: int) -> Path:
