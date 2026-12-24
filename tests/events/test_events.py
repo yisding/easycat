@@ -469,21 +469,6 @@ async def test_eventbus_no_cross_event_dispatch():
 
 
 @pytest.mark.asyncio
-async def test_eventbus_unsubscribe():
-    bus = EventBus()
-    received: list = []
-
-    def handler(event: STTFinal) -> None:
-        received.append(event)
-
-    bus.subscribe(STTFinal, handler)
-    bus.unsubscribe(STTFinal, handler)
-
-    await bus.emit(STTFinal(text="hello"))
-    assert len(received) == 0
-
-
-@pytest.mark.asyncio
 async def test_eventbus_subscription_token_unsubscribes_idempotently():
     bus = EventBus()
     received: list[STTFinal] = []

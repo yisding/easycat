@@ -23,6 +23,7 @@ from easycat.events import (
     CallScreening,
     CallStateChanged,
     EventBus,
+    EventSubscription,
     STTFinal,
     VADStartSpeaking,
     VADStopSpeaking,
@@ -201,6 +202,7 @@ class VoicemailDetector:
         self._speech_start: float | None = None
         self._has_emitted = False
         self._started = False
+        self._subscriptions: list[EventSubscription] = []
         self._call_sid: str = ""
         self._call_boundary_acceptor: _CallBoundaryAcceptor | None = None
 
@@ -216,19 +218,19 @@ class VoicemailDetector:
     def start(self) -> None:
         """Subscribe to VAD and call lifecycle events for monologue detection."""
         if not self._started:
-            self._event_bus.subscribe(CallInitiated, self._on_call_initiated)
-            self._event_bus.subscribe(CallAnswered, self._on_call_answered)
-            self._event_bus.subscribe(VADStartSpeaking, self._on_speech_start)
-            self._event_bus.subscribe(VADStopSpeaking, self._on_speech_stop)
+            self._subscriptions = [
+                self._event_bus.subscribe(CallInitiated, self._on_call_initiated),
+                self._event_bus.subscribe(CallAnswered, self._on_call_answered),
+                self._event_bus.subscribe(VADStartSpeaking, self._on_speech_start),
+                self._event_bus.subscribe(VADStopSpeaking, self._on_speech_stop),
+            ]
             self._started = True
 
     def stop(self) -> None:
         """Unsubscribe and reset state."""
         if self._started:
-            self._event_bus.unsubscribe(CallInitiated, self._on_call_initiated)
-            self._event_bus.unsubscribe(CallAnswered, self._on_call_answered)
-            self._event_bus.unsubscribe(VADStartSpeaking, self._on_speech_start)
-            self._event_bus.unsubscribe(VADStopSpeaking, self._on_speech_stop)
+            for subscription in self._subscriptions:
+                subscription.unsubscribe()
             self._started = False
         self.reset()
         self._call_sid = ""
@@ -386,6 +388,7 @@ class VoicemailPolicyHandler:
         self._expect_fused = expect_fused
         self._call_boundary_acceptor = call_boundary_acceptor
         self._started = False
+        self._subscriptions: list[EventSubscription] = []
         self._call_sid = ""
         self._action_taken = False
         self._last_action: dict[str, Any] | None = None
@@ -398,17 +401,18 @@ class VoicemailPolicyHandler:
     def start(self) -> None:
         """Subscribe to VoicemailDetected and CallStateChanged events."""
         if not self._started:
-            self._event_bus.subscribe(CallInitiated, self._on_call_initiated)
-            self._event_bus.subscribe(VoicemailDetected, self._on_voicemail_detected)
-            self._event_bus.subscribe(CallStateChanged, self._on_state_changed)
+            self._subscriptions = [
+                self._event_bus.subscribe(CallInitiated, self._on_call_initiated),
+                self._event_bus.subscribe(VoicemailDetected, self._on_voicemail_detected),
+                self._event_bus.subscribe(CallStateChanged, self._on_state_changed),
+            ]
             self._started = True
 
     def stop(self) -> None:
         """Unsubscribe and reset state."""
         if self._started:
-            self._event_bus.unsubscribe(CallInitiated, self._on_call_initiated)
-            self._event_bus.unsubscribe(VoicemailDetected, self._on_voicemail_detected)
-            self._event_bus.unsubscribe(CallStateChanged, self._on_state_changed)
+            for subscription in self._subscriptions:
+                subscription.unsubscribe()
         self._started = False
         self._call_sid = ""
         self._action_taken = False
@@ -745,6 +749,7 @@ class PostScreeningVoicemailDetector:
         self._call_sid = ""
         self._active = False
         self._started = False
+        self._subscriptions: list[EventSubscription] = []
         self._classified = False
         self._timer_tasks = BackgroundTaskScope(name="post-screening-voicemail")
         self._timeout_task: asyncio.Task[None] | None = None
@@ -756,16 +761,17 @@ class PostScreeningVoicemailDetector:
     def start(self) -> None:
         if self._started:
             return
-        self._event_bus.subscribe(CallInitiated, self._on_call_initiated)
-        self._event_bus.subscribe(CallScreening, self._on_screening)
-        self._event_bus.subscribe(STTFinal, self._on_stt_final)
+        self._subscriptions = [
+            self._event_bus.subscribe(CallInitiated, self._on_call_initiated),
+            self._event_bus.subscribe(CallScreening, self._on_screening),
+            self._event_bus.subscribe(STTFinal, self._on_stt_final),
+        ]
         self._started = True
 
     def stop(self) -> None:
         if self._started:
-            self._event_bus.unsubscribe(CallInitiated, self._on_call_initiated)
-            self._event_bus.unsubscribe(CallScreening, self._on_screening)
-            self._event_bus.unsubscribe(STTFinal, self._on_stt_final)
+            for subscription in self._subscriptions:
+                subscription.unsubscribe()
         self._cancel_timeout()
         self._started = False
         self._call_sid = ""
@@ -895,6 +901,7 @@ class STTAMDFusionClassifier:
         self._call_sid: str = ""
         self._emitted = False
         self._started = False
+        self._subscriptions: list[EventSubscription] = []
         self._call_answered = False
         self._screening_active = False
         self._tasks = BackgroundTaskScope()
@@ -911,20 +918,19 @@ class STTAMDFusionClassifier:
     def start(self) -> None:
         if self._started:
             return
-        self._event_bus.subscribe(CallInitiated, self._on_call_initiated)
-        self._event_bus.subscribe(CallAnswered, self._on_call_answered)
-        self._event_bus.subscribe(VoicemailDetected, self._on_voicemail_detected)
-        self._event_bus.subscribe(STTFinal, self._on_stt_final)
-        self._event_bus.subscribe(CallScreening, self._on_screening)
+        self._subscriptions = [
+            self._event_bus.subscribe(CallInitiated, self._on_call_initiated),
+            self._event_bus.subscribe(CallAnswered, self._on_call_answered),
+            self._event_bus.subscribe(VoicemailDetected, self._on_voicemail_detected),
+            self._event_bus.subscribe(STTFinal, self._on_stt_final),
+            self._event_bus.subscribe(CallScreening, self._on_screening),
+        ]
         self._started = True
 
     def stop(self) -> None:
         if self._started:
-            self._event_bus.unsubscribe(CallInitiated, self._on_call_initiated)
-            self._event_bus.unsubscribe(CallAnswered, self._on_call_answered)
-            self._event_bus.unsubscribe(VoicemailDetected, self._on_voicemail_detected)
-            self._event_bus.unsubscribe(STTFinal, self._on_stt_final)
-            self._event_bus.unsubscribe(CallScreening, self._on_screening)
+            for subscription in self._subscriptions:
+                subscription.unsubscribe()
         self._cancel_timeout()
         self._started = False
         self._amd_result = None

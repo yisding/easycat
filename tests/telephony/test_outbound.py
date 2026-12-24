@@ -41,6 +41,7 @@ def _make_bare_manager(**overrides: object) -> OutboundCallManager:
         "_synthetic_failure_event_ids": set(),
         "_session_id": None,
         "_started": False,
+        "_subscriptions": [],
         "_lifecycle_epoch": Epoch(None),
         "_place_call_lock": asyncio.Lock(),
     }

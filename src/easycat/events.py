@@ -723,9 +723,8 @@ class EventBus:
     dispatching remaining public handlers. Reserved internal lifecycle handlers
     always fail closed before public observation. Use
     ``handler_error_policy="raise"`` in tests or strict app code when any public
-    handler failure should abort dispatch and propagate to the emitter. Use the
-    returned :class:`EventSubscription` when lifecycle ownership matters; the
-    older ``unsubscribe(event_type, handler)`` form remains supported.
+    handler failure should abort dispatch and propagate to the emitter. Stop
+    listening through the :class:`EventSubscription` that ``subscribe`` returns.
     """
 
     def __init__(
@@ -788,16 +787,6 @@ class EventBus:
         for bucket in buckets:
             bucket.append(handler)
         return EventSubscription(handler, buckets)
-
-    def unsubscribe(self, event_type: type, handler: EventHandler) -> None:
-        """Remove a handler for a specific event type."""
-        handlers = self._handlers.get(event_type)
-        if not handlers:
-            return
-        try:
-            handlers.remove(handler)
-        except ValueError:
-            pass
 
     async def emit(self, event: Event) -> None:
         """Emit an event to its handlers.

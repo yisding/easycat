@@ -76,10 +76,10 @@ class _AnsweredHelper:
         self.call_sid = ""
 
     def start(self) -> None:
-        self._bus.subscribe(CallAnswered, self._on_answered)
+        self._subscription = self._bus.subscribe(CallAnswered, self._on_answered)
 
     def stop(self) -> None:
-        self._bus.unsubscribe(CallAnswered, self._on_answered)
+        self._subscription.unsubscribe()
 
     def _on_answered(self, event: CallAnswered) -> None:
         self.call_sid = event.call_sid

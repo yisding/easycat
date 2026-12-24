@@ -8,7 +8,14 @@ from collections import defaultdict
 from dataclasses import dataclass
 
 from easycat._privacy import redacted_phone_number_label
-from easycat.events import CallEnded, CallFailed, CallInitiated, CallStateChanged, EventBus
+from easycat.events import (
+    CallEnded,
+    CallFailed,
+    CallInitiated,
+    CallStateChanged,
+    EventBus,
+    EventSubscription,
+)
 from easycat.telephony.call_state import OutboundCallState
 from easycat.telephony.outbound import BLOCK_REASONS
 
@@ -79,20 +86,22 @@ class NumberHealthMonitor:
         self._terminal_call_sids: dict[str, None] = {}
         self._max_sid_tracking = 10_000
         self._started = False
+        self._subscriptions: list[EventSubscription] = []
 
     def start(self) -> None:
         if self._started:
             return
-        self._event_bus.subscribe(CallInitiated, self._on_call_initiated)
-        self._event_bus.subscribe(CallFailed, self._on_call_failed)
-        self._event_bus.subscribe(CallEnded, self._on_call_ended)
+        self._subscriptions = [
+            self._event_bus.subscribe(CallInitiated, self._on_call_initiated),
+            self._event_bus.subscribe(CallFailed, self._on_call_failed),
+            self._event_bus.subscribe(CallEnded, self._on_call_ended),
+        ]
         self._started = True
 
     def stop(self) -> None:
         if self._started:
-            self._event_bus.unsubscribe(CallInitiated, self._on_call_initiated)
-            self._event_bus.unsubscribe(CallFailed, self._on_call_failed)
-            self._event_bus.unsubscribe(CallEnded, self._on_call_ended)
+            for subscription in self._subscriptions:
+                subscription.unsubscribe()
         self._started = False
 
     def record_call(
@@ -372,18 +381,21 @@ class CallDispositionTracker:
         self._call_dispositions: dict[str, str] = {}
         self._failure_reasons: dict[str, str] = {}
         self._started = False
+        self._subscriptions: list[EventSubscription] = []
 
     def start(self) -> None:
         if self._started:
             return
-        self._event_bus.subscribe(CallFailed, self._on_call_failed)
-        self._event_bus.subscribe(CallStateChanged, self._on_state_changed)
+        self._subscriptions = [
+            self._event_bus.subscribe(CallFailed, self._on_call_failed),
+            self._event_bus.subscribe(CallStateChanged, self._on_state_changed),
+        ]
         self._started = True
 
     def stop(self) -> None:
         if self._started:
-            self._event_bus.unsubscribe(CallFailed, self._on_call_failed)
-            self._event_bus.unsubscribe(CallStateChanged, self._on_state_changed)
+            for subscription in self._subscriptions:
+                subscription.unsubscribe()
         self._started = False
 
     def record_disposition(self, disposition: str, call_sid: str = "") -> None:

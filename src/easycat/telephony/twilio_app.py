@@ -132,14 +132,12 @@ class TwilioCallSessionIndex:
             if event.call_sid == call_sid:
                 call_sid = None
 
-        session.event_bus.subscribe(CallAnswered, remember)
-        session.event_bus.subscribe(CallEnded, forget)
-        session.event_bus.subscribe(CallFailed, forget)
+        answered = session.event_bus.subscribe(CallAnswered, remember)
+        over = session.event_bus.subscribe((CallEnded, CallFailed), forget)
 
         def cleanup() -> None:
-            session.event_bus.unsubscribe(CallAnswered, remember)
-            session.event_bus.unsubscribe(CallEnded, forget)
-            session.event_bus.unsubscribe(CallFailed, forget)
+            answered.unsubscribe()
+            over.unsubscribe()
             if call_sid:
                 self._sessions.pop(call_sid, None)
 

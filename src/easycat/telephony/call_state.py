@@ -29,6 +29,7 @@ from easycat.events import (
     CallScreening,
     CallStateChanged,
     EventBus,
+    EventSubscription,
     ScreeningTimedOut,
     STTFinal,
     TTSAudio,
@@ -154,6 +155,7 @@ class ClassificationGate:
         # therefore preserves an in-progress replay.
         self._timeout_task: asyncio.Task[None] | None = None
         self._started = False
+        self._subscription: EventSubscription | None = None
         self._hold_audio_playing = False
         self._on_flush_async: Callable[[list[TTSAudio]], Any] | None = None
         # Callback invoked when hold audio should be played (set by session wiring).
@@ -188,18 +190,23 @@ class ClassificationGate:
     def start(self) -> None:
         if not self._enabled or self._started:
             return
-        self._event_bus.subscribe(TTSAudio, self._on_tts_audio)
+        self._subscription = self._event_bus.subscribe(TTSAudio, self._on_tts_audio)
         self._started = True
 
+    def _stop_buffering(self) -> None:
+        """Take the gate off the audio path."""
+        if self._subscription is not None:
+            self._subscription.unsubscribe()
+            self._subscription = None
+        self._started = False
+
     def stop(self) -> None:
-        if self._started:
-            self._event_bus.unsubscribe(TTSAudio, self._on_tts_audio)
+        self._stop_buffering()
         self._timeout_epoch.bump(None)
         self._cancel_timeout()
         self._cancel_detached_timeout()
         self._buffer.clear()
         self._closed = False
-        self._started = False
         self._hold_audio_playing = False
 
     def close(self) -> None:
@@ -223,9 +230,7 @@ class ClassificationGate:
         self._cancel_timeout()
         self._closed = False
         self._hold_audio_playing = False
-        if self._started:
-            self._event_bus.unsubscribe(TTSAudio, self._on_tts_audio)
-            self._started = False
+        self._stop_buffering()
         buffered = list(self._buffer)
         self._buffer.clear()
         if self._on_flush and buffered:
@@ -246,7 +251,7 @@ class ClassificationGate:
         self._buffer.clear()
         return await self._replay_and_open(buffered)
 
-    async def _replay_and_open(  # noqa: C901 invariant settlement keeps failures ordered
+    async def _replay_and_open(
         self,
         buffered: list[TTSAudio],
         *,
@@ -279,13 +284,7 @@ class ClassificationGate:
         late = list(self._buffer)
         self._buffer.clear()
         self._closed = False
-        if self._started:
-            try:
-                self._event_bus.unsubscribe(TTSAudio, self._on_tts_audio)
-            except Exception as exc:  # noqa: BLE001 - unsubscribe invariant boundary
-                errors.append(exc)
-            finally:
-                self._started = False
+        self._stop_buffering()
         # Replay late arrivals now that the gate is open.
         if self._on_flush_async and late:
             try:
@@ -316,9 +315,7 @@ class ClassificationGate:
         self._hold_audio_playing = False
         self._buffer.clear()
         self._closed = False
-        if self._started:
-            self._event_bus.unsubscribe(TTSAudio, self._on_tts_audio)
-            self._started = False
+        self._stop_buffering()
         if self._on_flush_async:
             await self._on_flush_async([])
 
@@ -430,6 +427,7 @@ class OutboundCallStateMachine:
         self._transition_lock = asyncio.Lock()
         self._active_transition_owner: asyncio.Task[Any] | None = None
         self._started = False
+        self._subscriptions: list[EventSubscription] = []
         self._timers = BackgroundTaskScope()
         self._max_duration_hangup: Callable[[str], Awaitable[None]] | None = None
 
@@ -503,30 +501,25 @@ class OutboundCallStateMachine:
         self._is_conversational = is_conversational
         self._classify_greeting = classify_greeting
 
-        self._event_bus.subscribe(CallInitiated, self._on_call_initiated)
-        self._event_bus.subscribe(CallRinging, self._on_ringing)
-        self._event_bus.subscribe(CallAnswered, self._on_answered)
-        self._event_bus.subscribe(CallFailed, self._on_failed)
-        self._event_bus.subscribe(CallEnded, self._on_ended)
-        self._event_bus.subscribe(VoicemailDetected, self._on_voicemail)
-        self._event_bus.subscribe(CallScreening, self._on_screening)
-        self._event_bus.subscribe(ScreeningTimedOut, self._on_screening_timed_out)
-        self._event_bus.subscribe(STTFinal, self._on_stt_final)
+        self._subscriptions = [
+            self._event_bus.subscribe(CallInitiated, self._on_call_initiated),
+            self._event_bus.subscribe(CallRinging, self._on_ringing),
+            self._event_bus.subscribe(CallAnswered, self._on_answered),
+            self._event_bus.subscribe(CallFailed, self._on_failed),
+            self._event_bus.subscribe(CallEnded, self._on_ended),
+            self._event_bus.subscribe(VoicemailDetected, self._on_voicemail),
+            self._event_bus.subscribe(CallScreening, self._on_screening),
+            self._event_bus.subscribe(ScreeningTimedOut, self._on_screening_timed_out),
+            self._event_bus.subscribe(STTFinal, self._on_stt_final),
+        ]
         self._gate.start()
         self._started = True
 
     def stop(self) -> None:
         if not self._started:
             return
-        self._event_bus.unsubscribe(CallInitiated, self._on_call_initiated)
-        self._event_bus.unsubscribe(CallRinging, self._on_ringing)
-        self._event_bus.unsubscribe(CallAnswered, self._on_answered)
-        self._event_bus.unsubscribe(CallFailed, self._on_failed)
-        self._event_bus.unsubscribe(CallEnded, self._on_ended)
-        self._event_bus.unsubscribe(VoicemailDetected, self._on_voicemail)
-        self._event_bus.unsubscribe(CallScreening, self._on_screening)
-        self._event_bus.unsubscribe(ScreeningTimedOut, self._on_screening_timed_out)
-        self._event_bus.unsubscribe(STTFinal, self._on_stt_final)
+        for subscription in self._subscriptions:
+            subscription.unsubscribe()
         self._gate.stop()
         self._cancel_timers()
         self._started = False

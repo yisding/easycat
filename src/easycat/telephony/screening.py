@@ -29,6 +29,7 @@ from easycat.events import (
     CallInitiated,
     CallScreening,
     EventBus,
+    EventSubscription,
     ScreeningResponse,
     ScreeningTimedOut,
     STTFinal,
@@ -628,6 +629,7 @@ class CallScreeningDetector:
         self._accumulated_text = ""
         self._screening_turns = 0
         self._started = False
+        self._subscriptions: list[EventSubscription] = []
         self._timer_tasks = BackgroundTaskScope(name="call-screening")
         self._agent_timeout_task: asyncio.Task[None] | None = None
         self._agent_timeout_fallback_started = False
@@ -653,22 +655,20 @@ class CallScreeningDetector:
     def start(self) -> None:
         if not self._enabled or self._started:
             return
-        self._event_bus.subscribe(CallInitiated, self._on_call_initiated)
-        self._event_bus.subscribe(CallAnswered, self._on_call_answered)
-        self._event_bus.subscribe(STTPartial, self._on_stt_partial)
-        self._event_bus.subscribe(STTFinal, self._on_stt_final)
-        self._event_bus.subscribe(VoicemailDetected, self._on_voicemail)
-        self._event_bus.subscribe(CallEnded, self._on_call_ended)
+        self._subscriptions = [
+            self._event_bus.subscribe(CallInitiated, self._on_call_initiated),
+            self._event_bus.subscribe(CallAnswered, self._on_call_answered),
+            self._event_bus.subscribe(STTPartial, self._on_stt_partial),
+            self._event_bus.subscribe(STTFinal, self._on_stt_final),
+            self._event_bus.subscribe(VoicemailDetected, self._on_voicemail),
+            self._event_bus.subscribe(CallEnded, self._on_call_ended),
+        ]
         self._started = True
 
     def stop(self) -> None:
         if self._started:
-            self._event_bus.unsubscribe(CallInitiated, self._on_call_initiated)
-            self._event_bus.unsubscribe(CallAnswered, self._on_call_answered)
-            self._event_bus.unsubscribe(STTPartial, self._on_stt_partial)
-            self._event_bus.unsubscribe(STTFinal, self._on_stt_final)
-            self._event_bus.unsubscribe(VoicemailDetected, self._on_voicemail)
-            self._event_bus.unsubscribe(CallEnded, self._on_call_ended)
+            for subscription in self._subscriptions:
+                subscription.unsubscribe()
         self._cancel_agent_timeout()
         self._started = False
         self._reset_internal()
