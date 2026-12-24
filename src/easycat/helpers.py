@@ -54,7 +54,7 @@ def require_env(name: str) -> str:
         # the attached-code convention differs) plus a note, leaving
         # ``args``/``code`` intact. Both imports are inside this failure branch,
         # so a successful ``require_env`` never triggers entry-point discovery.
-        from easycat._internal.provider_registry import credential_env_vars
+        from easycat._provider_registry import credential_env_vars
         from easycat.errors import EASYCAT_E203, EASYCAT_E210
 
         coded = (

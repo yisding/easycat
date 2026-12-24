@@ -176,7 +176,7 @@ using their catalogs for third-party config types. Their built-ins share one
 config type, so the catalog knows them by name only; registering the same
 config type several times would make reverse dispatch ambiguous.
 
-[`_internal/provider_registry.py`](../../src/easycat/_internal/provider_registry.py) aggregates
+[`_provider_registry.py`](../../src/easycat/_provider_registry.py) aggregates
 the family catalogs only for consumers that need a cross-family view. Provider
 families remain independently importable.
 

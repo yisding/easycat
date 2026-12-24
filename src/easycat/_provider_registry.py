@@ -1,8 +1,7 @@
-"""Cross-family aggregation for EasyCat's audio-provider catalogs.
+"""Every provider family's catalog in one place, for the CLI and error messages.
 
-Provider-family modules import only :mod:`easycat._internal.provider_catalog`, which
-contains the registration primitive. Consumers that need a global view use
-this module so STT, TTS, and VAD remain independent import families.
+The provider packages do not know about each other. This is the one module that
+imports them all, so it sits at the package root, above every one of them.
 """
 
 from __future__ import annotations

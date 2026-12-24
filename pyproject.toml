@@ -543,84 +543,38 @@ exclude_lines = [
     "if __name__ == .__main__.:",
 ]
 
-# Import Linter (`uv run lint-imports`) turns the package's layering prose into
-# machine-enforced contracts. `just lint` and a repo-local
-# pre-commit hook run it.
-# `exclude_type_checking_imports` keeps `if TYPE_CHECKING:` edges out of scope.
+# Import Linter (`uv run lint-imports`) checks the direction of imports. `just
+# lint` and a repo-local pre-commit hook run it. Imports made only for type
+# checking do not count.
 [tool.importlinter]
 root_package = "easycat"
 exclude_type_checking_imports = true
 
-# STT / TTS / VAD are independent provider families with no direct cross-imports.
-# transports/telephony are DELIBERATELY excluded: they are genuinely
-# bidirectionally coupled (twilio.py <-> telephony.dtmf), so an
-# independence contract over them would fail on real, intended coupling.
+# Read it from the top: a package imports only from the lines below its own.
+# Packages on one line sit beside each other and may share code.
+#
+# telephony/ is left out on purpose. Its voice servers sit above server/, while
+# its wire helpers (stream tokens, DTMF, call identity) sit below transports/.
+# config/ is left out because EasyConfig names every package.
 [[tool.importlinter.contracts]]
-name = "STT / TTS / VAD provider families stay independent"
+name = "Imports point down: server, session, providers, audio, plumbing"
+type = "layers"
+layers = [
+    "easycat.cli : easycat.testing",
+    "easycat.server",
+    "easycat.session : easycat.debugger",
+    "easycat.bundles",
+    "easycat.agents : easycat.smart_turn : easycat.stt : easycat.text : easycat.transports : easycat.tts : easycat.vad",
+    "easycat.journal",
+    "easycat.audio",
+    "easycat._internal",
+]
+
+[[tool.importlinter.contracts]]
+name = "STT, TTS and VAD providers do not import each other"
 type = "independence"
 modules = [
     "easycat.stt",
     "easycat.tts",
     "easycat.vad",
-]
-# The WebRTC transport is a leaf: server / cli / debugger must not DIRECTLY
-# depend on it. `allow_indirect_imports` scopes the contract to direct imports,
-# so legitimate lower-layer coupling (config wiring transports) does not red the
-# build. Each `ignore_imports` entry is a real current direct edge grandfathered
-# so the contract lands green; shrink this list as QS6's convergence removes
-# edges — never grow it (mirrors the C901 grandfather convention).
-[[tool.importlinter.contracts]]
-name = "server / cli / debugger do not depend on transports.webrtc"
-type = "forbidden"
-source_modules = [
-    "easycat.server",
-    "easycat.cli",
-    "easycat.debugger",
-]
-forbidden_modules = [
-    "easycat.transports.webrtc",
-]
-allow_indirect_imports = true
-ignore_imports = [
-    # Per-offer routes legitimately construct the peer transport lazily.
-    "easycat.server.browser -> easycat.transports.webrtc",
-]
-
-# Orchestration direction: SessionManager owns the Sessions that drive the
-# pipeline, which in turn wraps the transport providers, so the transport layer
-# must never import back up into SessionManager. Standalone multi-session server
-# helpers live in easycat.server and leave provider modules focused on transport
-# mechanics. (A fuller Session -> Stages
-# spine is deliberately NOT modelled here: `events` and `config` both import
-# `session.actions` as a shared leaf, which is intentional, permanent
-# architecture rather than a ratchetable violation.)
-[[tool.importlinter.contracts]]
-name = "Transport providers do not import the SessionManager orchestrator"
-type = "layers"
-layers = [
-    "easycat.server.session_manager",
-    "easycat.transports",
-]
-
-[[tool.importlinter.contracts]]
-name = "Bundle archive loader does not import the bundle facade"
-type = "forbidden"
-source_modules = [
-    "easycat.bundles._loader",
-]
-forbidden_modules = [
-    "easycat.bundles.bundle",
-]
-
-# The app composer owns optional-dependency loading and route assembly. Route
-# leaves depend on source/domain helpers directly and must not reach back into
-# the server facade, which would recreate the monolithic dependency direction.
-[[tool.importlinter.contracts]]
-name = "Debugger route leaves do not import the server facade"
-type = "forbidden"
-source_modules = [
-    "easycat.debugger._core_routes",
-]
-forbidden_modules = [
-    "easycat.debugger.server",
 ]

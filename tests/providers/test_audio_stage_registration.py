@@ -14,7 +14,7 @@ from easycat import (
     create_vad,
     register_vad_provider,
 )
-from easycat._internal.provider_registry import (
+from easycat._provider_registry import (
     provider_env_vars,
     provider_extras,
     provider_probe_modules,

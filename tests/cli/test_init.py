@@ -13,7 +13,7 @@ import pytest
 from rich.console import Console
 from typer.testing import CliRunner
 
-from easycat._internal.provider_registry import (
+from easycat._provider_registry import (
     provider_env_vars,
     provider_extras,
     stt_tts_catalogs,

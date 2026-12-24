@@ -207,7 +207,7 @@ def test_registration_requires_name_and_rejects_empty_env_var() -> None:
 def test_credential_free_provider_supports_shortcuts_factory_and_metadata(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat._internal.provider_registry import credential_env_vars, provider_env_vars
+    from easycat._provider_registry import credential_env_vars, provider_env_vars
 
     monkeypatch.delenv("LOCALSTT_API_KEY", raising=False)
     register_stt_provider(
@@ -275,7 +275,7 @@ def test_registered_stt_capability_resolver_can_vary_by_config_or_model() -> Non
 
 
 def test_registered_probe_module_names_the_module_behind_an_extra() -> None:
-    from easycat._internal.provider_registry import provider_probe_modules
+    from easycat._provider_registry import provider_probe_modules
 
     register_stt_provider(
         "fakestt",
@@ -353,7 +353,7 @@ def test_broken_entry_point_logs_warning_and_does_not_break_factories(
 
 
 def test_registered_provider_surfaces_in_doctor_env_checks() -> None:
-    from easycat._internal.provider_registry import credential_env_vars
+    from easycat._provider_registry import credential_env_vars
 
     _register_fake_stt()
     env = credential_env_vars()
