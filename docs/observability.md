@@ -264,8 +264,7 @@ production **metrics and traces**.
   configured, every span/metric call does nothing. OTel is an *optional*
   dependency; EasyCat never pulls it in as a hard dependency.
 - It is **PII-safe and low-cardinality**: span and metric attributes are
-  validated against an explicit allow-list (`easycat.*` and a small set of
-  `gen_ai.*` keys). Any attribute that is on the forbidden list, or whose name
+  validated against an explicit allow-list of `easycat.*` keys. Any attribute that is on the forbidden list, or whose name
   *contains* a high-risk substring (`transcript`, `prompt`, `content`, `text`,
   `body`, `secret`, `token`), is rejected with a `ValueError`. This is
   defense-in-depth so a new PII-bearing attribute cannot silently leak into
@@ -407,8 +406,3 @@ ids, but EasyCat avoids that boundary.
   the OTel latency histograms (D) and the `easycat latency` bundle summary to
   observe real numbers, and `assert_latency` from `easycat.debug.testing` to
   catch regressions in CI.
-- **`gen_ai.*` attributes are development status.** The committed
-  `gen_ai.operation.name`, `gen_ai.request.model`, and `gen_ai.system` span keys
-  track the OpenTelemetry GenAI semantic conventions, which are themselves still
-  evolving. Treat them as subject to change; do not build durable dashboards that
-  assume their stability.

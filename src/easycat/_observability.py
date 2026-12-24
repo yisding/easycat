@@ -28,7 +28,6 @@ SPAN_NAMES = frozenset(
         "easycat.agent.tool",
         "easycat.tts.synthesize",
         "easycat.transport.send",
-        "easycat.journal.append",
     }
 )
 
@@ -67,13 +66,9 @@ METRIC_DEFINITIONS: Mapping[str, MetricKind] = {
 LOW_CARDINALITY_ATTRIBUTE_KEYS = frozenset(
     {
         "easycat.provider",
-        "easycat.provider_family",
         "easycat.surface",
         "easycat.transport",
-        "easycat.debug_mode",
         "easycat.stage",
-        "easycat.condition_id",
-        "easycat.feature_set",
         "easycat.result",
         "easycat.error_type",
         # ── easycat.server.* labels (M8) ──────────────────────────────
@@ -89,15 +84,6 @@ LOW_CARDINALITY_ATTRIBUTE_KEYS = frozenset(
         "easycat.auth_result",
     }
 )
-
-SPAN_ATTRIBUTE_KEYS = LOW_CARDINALITY_ATTRIBUTE_KEYS | frozenset(
-    {
-        "gen_ai.operation.name",
-        "gen_ai.request.model",
-        "gen_ai.system",
-    }
-)
-ALLOWED_ATTRIBUTE_KEYS = LOW_CARDINALITY_ATTRIBUTE_KEYS
 
 FORBIDDEN_ATTRIBUTE_KEYS = frozenset(
     {
@@ -158,9 +144,9 @@ def span(
         raise ValueError(f"unknown EasyCat span name: {name}")
     tracer = _get_tracer()
     if tracer is None:
-        _validate_attribute_keys(attributes, allowed_keys=SPAN_ATTRIBUTE_KEYS)
+        _validate_attribute_keys(attributes)
         return _NOOP_SPAN
-    safe_attributes = sanitize_attributes(attributes, allowed_keys=SPAN_ATTRIBUTE_KEYS)
+    safe_attributes = sanitize_attributes(attributes)
     return tracer.start_as_current_span(name, attributes=safe_attributes)
 
 
@@ -214,27 +200,23 @@ def session_ended() -> None:
     observe_gauge("easycat.sessions.active", active)
 
 
-def sanitize_attributes(
-    attributes: Mapping[str, Any] | None = None,
-    *,
-    allowed_keys: frozenset[str] = ALLOWED_ATTRIBUTE_KEYS,
-) -> dict[str, Any]:
+def sanitize_attributes(attributes: Mapping[str, Any] | None = None) -> dict[str, Any]:
     if not attributes:
         return {}
 
     sanitized: dict[str, Any] = {}
     for key, value in attributes.items():
         normalized = str(key)
-        _validate_attribute_key(normalized, allowed_keys)
+        _validate_attribute_key(normalized)
         sanitized[normalized] = _safe_attribute_value(value)
     return sanitized
 
 
-def _validate_attribute_key(normalized: str, allowed_keys: frozenset[str]) -> None:
+def _validate_attribute_key(normalized: str) -> None:
     if normalized in FORBIDDEN_ATTRIBUTE_KEYS:
         raise ValueError(f"forbidden observability attribute: {normalized}")
     # Allow-list membership bypasses only the substring guard below.
-    if normalized in allowed_keys:
+    if normalized in LOW_CARDINALITY_ATTRIBUTE_KEYS:
         return
     lowered = normalized.lower()
     if any(substring in lowered for substring in _FORBIDDEN_SUBSTRINGS):
@@ -242,16 +224,12 @@ def _validate_attribute_key(normalized: str, allowed_keys: frozenset[str]) -> No
     raise ValueError(f"unsupported observability attribute: {normalized}")
 
 
-def _validate_attribute_keys(
-    attributes: Mapping[str, Any] | None,
-    *,
-    allowed_keys: frozenset[str] = ALLOWED_ATTRIBUTE_KEYS,
-) -> None:
+def _validate_attribute_keys(attributes: Mapping[str, Any] | None) -> None:
     """Validate attribute names without materializing an exporter payload."""
     if not attributes:
         return
     for key in attributes:
-        _validate_attribute_key(str(key), allowed_keys)
+        _validate_attribute_key(str(key))
 
 
 def _record_metric(
