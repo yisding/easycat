@@ -25,8 +25,6 @@ one-time call-bound stream token that the answer command embeds in
 call placement never reuses the inbound answer path.
 """
 
-from __future__ import annotations
-
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -131,6 +129,8 @@ def create_app(*, api_key: str | None = None, stream_url: str | None = None):
         capacity_reason="Too many active Telnyx sessions",
     )
 
+    # FastAPI reads the route annotations at run time, so this module must not
+    # turn them into strings with ``from __future__ import annotations``.
     from fastapi import FastAPI, HTTPException, Request, Response
 
     async def verified_envelope(request: Request) -> dict[str, object]:

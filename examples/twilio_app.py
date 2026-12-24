@@ -22,8 +22,6 @@ Setup:
   uv run --env-file .env uvicorn examples.twilio_app:create_app --factory --host 0.0.0.0
 """
 
-from __future__ import annotations
-
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -113,6 +111,8 @@ def create_app(*, api_key: str | None = None, stream_url: str | None = None):
         on_session=sessions_by_call_sid.track,
     )
 
+    # FastAPI reads the route annotations at run time, so this module must not
+    # turn them into strings with ``from __future__ import annotations``.
     from fastapi import FastAPI, HTTPException, Request, Response
 
     async def twilio_form(request: Request) -> list[tuple[str, str]]:
