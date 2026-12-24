@@ -49,8 +49,8 @@ learns that the user started speaking, a turn ended, the bot produced audio, etc
   idempotent subscription token. Keep that token when a component owns a
   callback lifecycle and call `token.unsubscribe()` during teardown.
 - Event handlers run inline in subscription order. By default, handler
-  exceptions are logged, counted on the bus, and do not stop later handlers from
-  running. Set `EasyConfig(handler_error_policy="raise")` (or the equivalent
+  exceptions are logged and do not stop later handlers from running. Set
+  `EasyConfig(handler_error_policy="raise")` (or the equivalent
   `TextSessionConfig` / `create_text_session` option) in tests or strict app
   code when a handler failure should abort dispatch and propagate to the
   emitter. Direct `EventBus` construction accepts the same option.

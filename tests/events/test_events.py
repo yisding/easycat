@@ -486,7 +486,7 @@ async def test_eventbus_subscription_token_unsubscribes_idempotently():
 
 
 @pytest.mark.asyncio
-async def test_eventbus_handler_error_does_not_stop_others():
+async def test_eventbus_handler_error_does_not_stop_others(caplog: pytest.LogCaptureFixture):
     bus = EventBus()
     received: list = []
 
@@ -501,11 +501,9 @@ async def test_eventbus_handler_error_does_not_stop_others():
 
     await bus.emit(STTFinal(text="hello"))
     assert len(received) == 1
-    assert bus.handler_failures == 1
-    assert bus.last_handler_error is not None
-    assert bus.last_handler_error.handler_name == "bad_handler"
-    assert bus.last_handler_error.event_type == "STTFinal"
-    assert isinstance(bus.last_handler_error.exception, RuntimeError)
+    [record] = caplog.records
+    assert record.getMessage() == "Error in handler bad_handler for event STTFinal"
+    assert record.exc_info is not None and record.exc_info[0] is RuntimeError
 
 
 def test_eventbus_rejects_unknown_handler_error_policy():
@@ -539,7 +537,9 @@ def test_eventbus_rejects_oversized_int_slow_handler_threshold_with_value_error(
 
 
 @pytest.mark.asyncio
-async def test_eventbus_raise_error_policy_stops_and_propagates():
+async def test_eventbus_raise_error_policy_stops_and_propagates(
+    caplog: pytest.LogCaptureFixture,
+):
     bus = EventBus(handler_error_policy="raise")
     received: list[STTFinal] = []
 
@@ -557,13 +557,13 @@ async def test_eventbus_raise_error_policy_stops_and_propagates():
 
     assert received == []
     assert bus.handler_error_policy == "raise"
-    assert bus.handler_failures == 1
-    assert bus.last_handler_error is not None
-    assert bus.last_handler_error.handler_name == "bad_handler"
+    assert "Error in handler bad_handler for event STTFinal" in caplog.text
 
 
 @pytest.mark.asyncio
-async def test_eventbus_raise_error_policy_propagates_async_handler_error():
+async def test_eventbus_raise_error_policy_propagates_async_handler_error(
+    caplog: pytest.LogCaptureFixture,
+):
     bus = EventBus(handler_error_policy="raise")
     received: list[STTFinal] = []
 
@@ -578,9 +578,7 @@ async def test_eventbus_raise_error_policy_propagates_async_handler_error():
         await bus.emit(STTFinal(text="hello"))
 
     assert received == []
-    assert bus.handler_failures == 1
-    assert bus.last_handler_error is not None
-    assert bus.last_handler_error.handler_name == "bad_handler"
+    assert "Error in handler bad_handler for event STTFinal" in caplog.text
 
 
 @pytest.mark.asyncio

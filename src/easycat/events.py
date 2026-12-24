@@ -741,17 +741,10 @@ class EventBus:
             raise ValueError("handler_error_policy must be either 'continue' or 'raise'")
         self._handlers: defaultdict[type, list[EventHandler]] = defaultdict(list)
         self._reserved_handlers: defaultdict[type, list[EventHandler]] = defaultdict(list)
-        self._handler_failures = 0
-        self._last_handler_error: HandlerDispatchError | None = None
         self._slow_handler_threshold_s = slow_handler_threshold_s
         self._handler_error_policy = handler_error_policy
         # Set by the Session that owns this bus. A bus serves one session.
         self._session_id: str | None = None
-
-    @property
-    def handler_failures(self) -> int:
-        """Number of handler exceptions observed by this bus."""
-        return self._handler_failures
 
     @property
     def slow_handler_threshold_s(self) -> float | None:
@@ -762,11 +755,6 @@ class EventBus:
     def handler_error_policy(self) -> EventHandlerErrorPolicy:
         """How ``emit`` handles exceptions raised by event handlers."""
         return self._handler_error_policy
-
-    @property
-    def last_handler_error(self) -> HandlerDispatchError | None:
-        """Most recent handler exception metadata, if any."""
-        return self._last_handler_error
 
     def subscribe(
         self, event_type: type | tuple[type, ...], handler: EventHandler
@@ -817,13 +805,7 @@ class EventBus:
                 result = handler(event)
                 if asyncio.iscoroutine(result):
                     await result
-            except Exception as exc:
-                self._handler_failures += 1
-                self._last_handler_error = HandlerDispatchError(
-                    handler_name=_handler_name(handler),
-                    event_type=event_type.__name__,
-                    exception=exc,
-                )
+            except Exception:
                 logger.exception(
                     "Error in handler %s for event %s",
                     _handler_name(handler),
@@ -844,15 +826,6 @@ class EventBus:
                         event_type.__name__,
                         elapsed,
                     )
-
-
-@dataclass(frozen=True)
-class HandlerDispatchError:
-    """Metadata for the most recent EventBus handler exception."""
-
-    handler_name: str
-    event_type: str
-    exception: Exception
 
 
 class EventSubscription:
