@@ -199,7 +199,6 @@ nav:
       - Journal records: reference/journal-records.md
       - Telnyx Call Control setup: reference/telnyx-setup.md
       - Session lifecycle: reference/session-lifecycle.md
-      - Validation vocabulary: reference/validation-vocabulary.md
       - Public API contract: public-api.md
       - Extending providers:
           - extending/README.md
@@ -209,7 +208,6 @@ nav:
           - Transport: extending/transport.md
           - Agent bridge: extending/agent-bridge.md
       - Latency: latency.md
-      - Validation workflow: validation.md
       - Observability: observability.md
       - Browser playground: browser-playground.md
       - Deployment:

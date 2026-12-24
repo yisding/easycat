@@ -19,6 +19,7 @@ import json
 import shlex
 import zipfile
 from pathlib import Path
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
@@ -26,8 +27,6 @@ from typer.testing import CliRunner
 from easycat.cli._app import app
 from easycat.cli.scaffold import init as init_module
 from easycat.debug.bundle import FORMAT_VERSION
-from easycat.validation.runner import ValidationRunResult
-from tests.cli._validation_helpers import _validation_run
 
 
 def _assert_envelope(payload: dict, command: str, status: str = "ok") -> None:
@@ -332,98 +331,6 @@ def test_doctor_usage_error_envelope(cli: CliRunner, tmp_path: Path) -> None:
     assert "context" not in payload
 
 
-def test_validate_quick_envelope(
-    cli: CliRunner,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def fake_run_validation_slice(slice_name: str, **kwargs: object) -> ValidationRunResult:
-        assert slice_name == "quick"
-        run = _validation_run()
-        result_report = tmp_path / "run" / "report.json"
-        result_report.parent.mkdir()
-        result_report.write_text(run.to_json())
-        return ValidationRunResult(
-            run=run,
-            run_dir=result_report.parent,
-            report_path=result_report,
-            exit_code=0,
-        )
-
-    monkeypatch.setattr("easycat.cli.validate.run_validation_slice", fake_run_validation_slice)
-
-    result = cli.invoke(app, ["validate", "quick", "--json"])
-
-    assert result.exit_code == 0
-    payload = json.loads(result.stdout)
-    _assert_envelope(payload, "validate quick")
-    assert payload["exit_code"] == 0
-    assert payload["validation"]["kind"] == "validation_run"
-
-
-def test_validate_usage_error_envelope(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["validate", "latency", "--smoke", "--sweep", "--json"])
-
-    assert result.exit_code == 2
-    payload = json.loads(result.stdout)
-    _assert_envelope(payload, "validate latency", status="error")
-    assert payload["exit_code"] == 2
-    assert "choose only one of --smoke or --sweep" in payload["message"]
-    assert "code" not in payload
-    assert "fix" not in payload
-    assert "context" not in payload
-
-
-def test_validate_report_envelope(cli: CliRunner, tmp_path: Path) -> None:
-    report_path = tmp_path / "report.json"
-    report_path.write_text(_validation_run().to_json())
-
-    result = cli.invoke(app, ["validate", "report", str(report_path), "--json"])
-
-    assert result.exit_code == 0
-    payload = json.loads(result.stdout)
-    _assert_envelope(payload, "validate report")
-    assert payload["report_path"] == str(report_path)
-    assert payload["exit_code"] == 0
-    assert payload["validation"]["kind"] == "validation_run"
-
-
-def test_validate_report_command_error_envelope(cli: CliRunner, tmp_path: Path) -> None:
-    report_path = tmp_path / "report.json"
-    report_path.write_text("{not-json")
-
-    result = cli.invoke(app, ["validate", "report", str(report_path), "--json"])
-
-    assert result.exit_code == 2
-    payload = json.loads(result.stdout)
-    _assert_envelope(payload, "validate report", status="error")
-    assert payload["report_path"] == str(report_path)
-    assert payload["exit_code"] == 2
-    assert "invalid validation report JSON" in payload["message"]
-    assert "code" not in payload
-    assert "fix" not in payload
-    assert "context" not in payload
-
-
-def test_validate_report_missing_command_error_envelope(
-    cli: CliRunner,
-    tmp_path: Path,
-) -> None:
-    report_path = tmp_path / "missing.json"
-
-    result = cli.invoke(app, ["validate", "report", str(report_path), "--json"])
-
-    assert result.exit_code == 2
-    payload = json.loads(result.stdout)
-    _assert_envelope(payload, "validate report", status="error")
-    assert payload["report_path"] == str(report_path)
-    assert payload["exit_code"] == 2
-    assert "validation report not found" in payload["message"]
-    assert "code" not in payload
-    assert "fix" not in payload
-    assert "context" not in payload
-
-
 def test_bundles_list_envelope(cli: CliRunner, tmp_path: Path) -> None:
     recordings = tmp_path / "recordings"
     recordings.mkdir()
@@ -587,10 +494,9 @@ def _json_command_paths() -> list[tuple[str, ...]]:
     """Walk the registered CLI tree, returning every command exposing ``--json``.
 
     Each entry is the command path as a tuple of names (e.g. ``("plan",)`` or
-    ``("validate", "quick")``). A command is included when any of its params
+    ``("bundles", "list")``). A command is included when any of its params
     declares the ``--json`` flag.
     """
-    import click
     from typer.main import get_command
 
     from easycat.cli._app import _register_commands
@@ -600,9 +506,12 @@ def _json_command_paths() -> list[tuple[str, ...]]:
 
     found: list[tuple[str, ...]] = []
 
-    def _walk(command: click.Command, path: tuple[str, ...]) -> None:
-        if isinstance(command, click.Group):
-            for name, sub in command.commands.items():
+    def _walk(command: Any, path: tuple[str, ...]) -> None:
+        # Typer vendors its own Click, so an isinstance check against ``click.Group``
+        # would miss every command group.
+        subcommands = getattr(command, "commands", None)
+        if subcommands is not None:
+            for name, sub in subcommands.items():
                 _walk(sub, (*path, name))
             return
         has_json = any("--json" in (p.opts or []) for p in command.params)
@@ -614,17 +523,20 @@ def _json_command_paths() -> list[tuple[str, ...]]:
     return found
 
 
-# Pre-existing ``--json`` commands whose envelope ``command`` token does not
-# match their CLI path and that predate this coverage guard. ``inspect`` and
-# ``latency`` are top-level ALIASES of ``bundles show`` / ``validate latency``,
-# so they emit (and are asserted under) the canonical tokens ``"bundles_show"``
-# / ``"validate latency"`` — never their bare path. (The old substring guard
-# matched them vacuously off unrelated occurrences; the AST guard below requires
-# this explicit acknowledgement.) New ``--json`` commands (like ``plan``) must
-# NOT be added here — they must carry a real envelope assertion instead, which is
-# the whole point of the guard.
+# ``--json`` commands without an envelope assertion of their own in this file.
+# ``inspect`` is an alias of ``bundles show`` and emits its ``"bundles_show"``
+# token. ``tests/cli/test_bundles.py`` asserts the ``journal`` envelopes. Do not
+# add commands here: give a new one a real envelope assertion.
 _LEGACY_JSON_COMMANDS_WITHOUT_ENVELOPE_ASSERTION = frozenset(
-    {"diff", "tail", "inspect", "latency"}
+    {
+        "diff",
+        "tail",
+        "inspect",
+        "latency",
+        "journal_follow",
+        "journal_grep",
+        "journal_promote",
+    }
 )
 
 
@@ -658,17 +570,15 @@ def test_every_json_command_has_an_envelope_assertion() -> None:
     ``--json`` envelope, and it has no registry walk — so a new ``--json``
     command would otherwise slip past uncovered. This walks the CLI tree and
     fails when a ``--json``-capable command lacks an ``_assert_envelope(payload,
-    "<command>")`` (or ``"<group> <sub>"``) call in this file (matched by AST,
+    "<command>")`` (or ``"<group>_<sub>"``) call in this file (matched by AST,
     not substring, so the assertion must be real). A small allow-list of legacy
     commands that predate the guard is excluded; new commands must not be added.
     """
     asserted = _asserted_envelope_command_tokens()
     missing: list[str] = []
     for path in _json_command_paths():
-        # The envelope ``command`` field uses the space-joined command path
-        # (matching how validate uses "validate quick"); single commands use the
-        # bare name.
-        command_token = " ".join(path)
+        # The envelope of ``easycat bundles list`` names the command ``bundles_list``.
+        command_token = "_".join(path)
         if command_token in _LEGACY_JSON_COMMANDS_WITHOUT_ENVELOPE_ASSERTION:
             continue
         if command_token not in asserted:
@@ -751,7 +661,7 @@ def test_plan_envelope_reports_missing_backends_without_extras(
     """The extras-free peer of ``test_plan_envelope``.
 
     ``test_plan_envelope`` is gated on three ``importorskip`` calls and SKIPS in
-    a dev-group-only environment (``just check``, ``easycat validate quick``), so
+    a dev-group-only environment (``just check``, ``just test-fast``), so
     it gates nothing about the plan envelope there. ``websocket`` + ``krisp``
     need no installed extra at all, so this row runs everywhere — and it is the
     one that pins the ``missing_backends`` key, whose whole point is a selection

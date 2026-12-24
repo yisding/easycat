@@ -1,6 +1,6 @@
-"""Property-based tests for validation/report secret redaction.
+"""Property-based tests for secret redaction.
 
-Redaction protects cassettes and validation artifacts from leaking
+Redaction protects journals, bundles, CLI output and cassettes from leaking
 secrets, URLs, phone numbers, request ids, and home paths. The two
 critical invariants: redaction is idempotent (re-redacting a redacted
 string is a fixed point, so repeated serialization never corrupts the
@@ -636,14 +636,14 @@ def test_shared_detector_tracks_dynamically_registered_provider_domains() -> Non
 
 
 def test_redact_command_redacts_split_secret_flags() -> None:
-    assert redact_command(["easycat", "validate", "--api-key", "short"]) == [
+    assert redact_command(["easycat", "doctor", "--api-key", "short"]) == [
         "easycat",
-        "validate",
+        "doctor",
         "--api-key",
         REDACTED_SECRET,
     ]
-    assert redact_command("easycat validate --api-key=short") == (
-        f"easycat validate --api-key={REDACTED_SECRET}"
+    assert redact_command("easycat doctor --api-key=short") == (
+        f"easycat doctor --api-key={REDACTED_SECRET}"
     )
 
 

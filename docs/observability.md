@@ -274,6 +274,14 @@ production **metrics and traces**.
   attributes — they are logging-only correlation (see below) and would also be
   high-cardinality span attributes.
 
+EasyCat records these metrics besides the `easycat.server.*` ones below:
+
+| Kind | Names |
+|---|---|
+| Histogram, in seconds | `easycat.turn.latency`, `easycat.stage.latency`, `easycat.journal.append.latency`, `easycat.event_loop.lag`, `easycat.interruption.cutoff_latency` |
+| Counter | `easycat.turns.total`, `easycat.audio.bytes.total`, `easycat.audio.frames.total`, `easycat.provider.errors.total`, `easycat.session.errors.total`, `easycat.transport.disconnects.total`, `easycat.queue.dropped.total`, `easycat.interruption.total` |
+| Gauge | `easycat.sessions.active`, `easycat.queue.depth`, `easycat.journal.degraded` |
+
 > **`easycat.server.*` server metrics are registered and emitted (M8).** The
 > `easycat.server` process layer registers its five metric names
 > (`easycat.server.requests.total`, `easycat.server.request.duration`,

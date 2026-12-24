@@ -7,10 +7,7 @@ third-party implementations use
 planner report built-in ``extra`` / ``required_env`` / ``capabilities`` without
 instantiating a provider.
 
-Capabilities are declared NET-NEW here. ``validation/provider_capabilities.py``
-is a LIVE-derived report (it probes a running provider), NOT a static table, so
-the planner must not import it — the static capability sets below are the plan's
-source of truth.
+The static capability sets below are the plan's source of truth.
 
 The catalog stores the pyproject EXTRA NAME (e.g. ``"silero-vad"``), which is
 not an importable module. :data:`EXTRA_PROBE_MODULE` maps every extra name

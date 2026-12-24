@@ -37,11 +37,6 @@ def provider_catalogs() -> tuple[ProviderCatalog, ...]:
     return catalogs
 
 
-def provider_names() -> frozenset[str]:
-    """Every registered provider name, merged across audio-pipeline catalogs."""
-    return frozenset(name for catalog in provider_catalogs() for name in catalog.providers)
-
-
 def _provider_metadata_catalogs() -> tuple[ProviderCatalog, ...]:
     """Order catalogs so speech-provider metadata wins name collisions."""
     catalogs = provider_catalogs()

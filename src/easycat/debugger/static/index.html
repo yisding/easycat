@@ -1941,10 +1941,8 @@ function renderOverviewView() {
 // the bar stays connected; the single biggest measured segment is marked
 // .dominant.  Built entirely with el() — no innerHTML.
 //
-// Ordered milestone segments. The budget bands derive from the two
-// validation defaults that have one (see validation/latency.py
-// DEFAULT_BUDGETS: llm_ttft 2500ms, tts_ttfb 1500ms). Stages without a
-// validation budget have a null budget and never colour amber/red.
+// Ordered milestone segments. Two of them have a latency budget; a segment
+// with a null budget never colours amber/red.
 const CP_SEGMENTS = [
   { key: "vad_endpoint_to_stt_final_ms", label: "vad→stt", budget: null },
   { key: "stt_final_to_agent_request_ms", label: "stt→request", budget: null },

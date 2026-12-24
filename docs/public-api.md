@@ -169,9 +169,6 @@ lightweight:
 - `ProviderContractSuite`
 - `RecordingAgentRecorder`
 - `AGENT_BRIDGE_EVENT_KINDS`
-- `ProviderCapabilities`
-- `ProviderCapabilityReport`
-- `ProviderIdentifier`
 - `contains_unredacted_sensitive_text`
 
 ```python

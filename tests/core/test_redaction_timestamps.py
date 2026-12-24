@@ -17,7 +17,7 @@ from easycat.redaction import redact_text
 )
 def test_pii_redaction_keeps_space_separated_timestamps(text: str) -> None:
     # Log-style timestamps are not phone numbers; redacting them corrupts
-    # validation reports (e.g. ``[REDACTED_PHONE]:30:00Z``).
+    # exported records (e.g. ``[REDACTED_PHONE]:30:00Z``).
     assert redact_text(text, policy="pii") == text
 
 

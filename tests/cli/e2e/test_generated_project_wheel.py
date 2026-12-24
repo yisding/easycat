@@ -10,13 +10,10 @@ lives only in a throwaway venv this module builds), and that it does so
 *outside* the source tree, installed the way a real user installs it — from a
 wheel, with no ``[tool.uv.sources]`` pin back to this repo.
 
-**No automated lane runs this file.** It is marked ``integration_external``,
-which the default ``addopts`` (``pyproject.toml``), every ``just guard-*``
-recipe, and ``ci.yml`` all deselect. It exists so a maintainer can reproduce
-locally, in one command, what the *actual* automated proof —
-``.github/workflows/ci.yml``'s ``generated-app-smoke`` job, which runs on
-every push and pull request — does in CI. Treat a green run here as a local
-rehearsal, never as a substitute for that job passing on the PR.
+It is marked ``integration_external``, which the default ``addopts``
+(``pyproject.toml``) deselects, because it downloads packages. The
+``generated-app-smoke`` job in ``.github/workflows/ci.yml`` runs it on every push
+and pull request.
 
 Run with: ``uv run pytest tests/cli/e2e/test_generated_project_wheel.py -m integration_external``
 """
@@ -42,7 +39,7 @@ from tests.cli.e2e.test_scaffold_smoke import (
 # when it fires.  The module-scoped `app_venv` fixture -- a wheel build, a
 # `uv venv` and a `uv pip install` of the agent SDK -- is charged to whichever
 # test runs first, and on a cold uv cache that alone exceeds 60 s.  Without
-# this override the maintainer's reproduction command dies with a process
+# this override the run dies with a process
 # abort instead of reporting a result.
 pytestmark = [pytest.mark.integration_external, pytest.mark.timeout(900)]
 

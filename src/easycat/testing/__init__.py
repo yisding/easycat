@@ -15,11 +15,6 @@ Suites run offline by default; set ``live = True`` plus
 ``credential_env_var`` on a subclass for an optional live mode that skips
 when the credential is missing. See :mod:`easycat.testing.contracts` for
 the per-surface contracts and override points.
-
-The capability-report models re-exported here come from
-:mod:`easycat.validation` (the same redaction-aware shapes EasyCat's
-``validate`` lanes emit), so provider authors publish capability metadata
-through one shared, secret-safe schema instead of inventing their own.
 """
 
 from easycat.redaction import contains_unredacted_sensitive_text
@@ -34,20 +29,12 @@ from easycat.testing.contracts import (
     VADProviderContractSuite,
 )
 from easycat.testing.recorder import RecordingAgentRecorder
-from easycat.validation.provider_capabilities import (
-    ProviderCapabilities,
-    ProviderCapabilityReport,
-    ProviderIdentifier,
-)
 
 __all__ = [
     "AGENT_BRIDGE_EVENT_KINDS",
     "AgentBridgeContractSuite",
     "ContractSuite",
-    "ProviderCapabilities",
-    "ProviderCapabilityReport",
     "ProviderContractSuite",
-    "ProviderIdentifier",
     "RecordingAgentRecorder",
     "STTProviderContractSuite",
     "TTSProviderContractSuite",

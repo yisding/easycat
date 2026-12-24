@@ -1,7 +1,7 @@
 """Typer application construction and top-level ``main`` entry point.
 
-Commands are grouped into the Scaffold, Debug with the journal, and Validation
-sections for a journey-ordered bare ``easycat`` menu.
+Commands are grouped into the Scaffold and Debug with the journal sections for a
+journey-ordered bare ``easycat`` menu.
 Typer does not offer first-class command grouping, so we render our own menu
 on the bare ``easycat`` invocation via a no-argument callback.
 """
@@ -139,10 +139,6 @@ _COMMAND_TEXT: dict[str, _CommandText] = {
         help="Live-tail a SQLite journal as it grows.",
         journey="Live-tail a SQLite journal as it grows",
     ),
-    "validate": _CommandText(
-        help="Run validation checks and inspect validation reports.",
-        journey="Run validation checks and inspect validation reports",
-    ),
 }
 
 _JOURNEY_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -161,7 +157,6 @@ _JOURNEY_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "explain",
         ),
     ),
-    ("Validation", ("validate",)),
 )
 
 _JOURNEY_FOOTER = (
@@ -243,7 +238,6 @@ def _register_commands() -> None:
     from easycat.cli.plan import plan as plan_cmd
     from easycat.cli.scaffold.init import init as init_cmd
     from easycat.cli.serve import serve as serve_cmd
-    from easycat.cli.validate import validate_app
 
     app.command(name="console", help=_COMMAND_TEXT["console"].help)(console_cmd)
     app.command(name="init", help=_COMMAND_TEXT["init"].help)(init_cmd)
@@ -263,7 +257,6 @@ def _register_commands() -> None:
     app.add_typer(bundles_app, name="bundles", help=_COMMAND_TEXT["bundles"].help)
     app.add_typer(debugger_app, name="debugger", help=_COMMAND_TEXT["debugger"].help)
     app.add_typer(journal_app, name="journal", help=_COMMAND_TEXT["journal"].help)
-    app.add_typer(validate_app, name="validate", help=_COMMAND_TEXT["validate"].help)
     _COMMANDS_REGISTERED = True
 
 

@@ -172,7 +172,7 @@ re-verified today.
 | 4.6 | ONNX weights ship in the base wheel | `pyproject.toml:203-204` source-excludes `plan`/`plan/**` but not `src/easycat/models`, which holds `silero_vad.onnx` (2.3 MB), `smart-turn-v3.2-cpu.onnx` (8.3 MB), and `funasr_fsmn_vad/model.onnx` (1.7 MB) in a 13 MB tree — measured with `du`, regardless of extras. |
 | 4.7 | No bridge capability matrix | `ls docs/extending/` → `README.md`, `agent-bridge.md`, `stt.md`, `transport.md`, `tts.md`, `vad.md`. None documents how the six bridges differ on tool visibility, structured output, or tool-call identity, so users cannot choose on evidence. |
 | 4.8 | The release path has never run | `git tag` is empty and `pyproject.toml` is at `0.1.0`, so `release.yml`, `release-validation.yml`, and `scripts/check_release_tag.py` have never executed against a real tag. This also moots the "missing migration guide" cross-referenced from four retired workstream files: there is no released version to migrate from. |
-| 4.9 | `src/easycat/validation` ships to users | 5,541 LOC (`find … \| xargs wc -l`), absent from the `pyproject.toml` source-exclude list. `validation/provider_reports.py:122` hard-codes `live_pytest_target="tests/stt/test_stt_openai.py::test_live_openai_stt"` and the lane shells out to `uv run pytest` in an installed user's cwd. |
+| 4.9 | Closed. | The wheel no longer contains `src/easycat/validation`. The lanes are `pytest` markers and `just` recipes. |
 | 4.10 | The bind guard is not a primitive | `src/easycat/transports/webrtc.py:301` and `src/easycat/transports/twilio_media.py:1212` each hand-roll `is_loopback_host`; `enforce_bind_guard` appears only in `server/{webrtc_routes,websocket,voice_server,auth}.py` and `transports/webtransport.py`. A new transport can still open a socket without passing the check. **Overlaps WS5.1** — reconcile, do not execute blind. |
 | 4.11 | No audio-path benchmark | `perf/` holds 14 benches; none references `resample`. soxr is a base dependency and spectral alias tests exist, so only the benchmark half of the T2 fix is untouched. |
 | 4.12 | No published latency numbers | **Narrowed after verification.** `docs/latency.md:61-105` already carries the comparison method, dispatch boundaries, the runnable `perf/bench_framework_latency.py` command, and explicit positioning against LiveKit Agents and Pipecat. The survey's "no comparative positioning" claim is false. Only committed result numbers are missing. |
@@ -215,54 +215,30 @@ the slice before starting so the work is not done twice or in conflict.
 
 ---
 
-## 6. Validation and guard residue
+## 6. Test-coverage residue
 
-### 6.1 Close the provider-surface cassette gap and build the schema registry
+### 6.1 Close the provider-surface cassette gap
 
 `tests/contracts/provider_surface_matrix.py` has exactly **3** rows at
 `cassette_status="required"` against **22** at `"deferred"`, and
 `tests/cassettes` holds exactly 3 files
 (`http/openai-stt.json`, `sse/remote-responses-api.json`,
-`ws/openai-realtime-stt.json`). `tests/contracts/schema_fingerprints.py` is a
-comparison helper, not a provider-keyed registry — every rule is constructed
-inline in the test file. The cassette JSON format and the schema-registry design
-travel with this item; they were carried out of the retired validation reference
-and now sit alongside the shipped vocabulary in
-[../../docs/reference/validation-vocabulary.md](../../docs/reference/validation-vocabulary.md).
+`ws/openai-realtime-stt.json`). [CONTRIBUTING.md](../../CONTRIBUTING.md)
+describes how to refresh one.
 
 ### 6.2 Automate browser-driven WebRTC validation
 
 Zero `playwright`/`puppeteer`/`selenium` references across `pyproject.toml`,
 `.github/`, `scripts/`, and `tests/`. The consuming half exists and is unfed: the
-stats env var at `validation/_slice_runner.py:271` and the artifact path at
-`transports/_webrtc_stats.py:77`. The WebRTC stats capture protocol is the spec
-for the missing driver.
+artifact path at `transports/_webrtc_stats.py:77`. The WebRTC stats capture
+protocol is the spec for the missing driver.
 
-### 6.3 Make `release-validation.yml` call `easycat validate release`
+### 6.3 to 6.5 Closed
 
-`release-validation.yml:130,138,152,161` invoke `quick`, `stress`, `live`, and
-`latency` individually and never call `validate release`, while
-`src/easycat/validation/_release_runner.py:40` defines
-`RELEASE_SLICES = ("quick", "guard", "stress", "contracts")`. The workflow
-therefore silently skips the **guard** and **contracts** gates. Two
-implementations of one gate that can drift — collapse to one.
-
-### 6.4 Resolve Open Decision 6: should `easycat validate unit` exist?
-
-No `unit` command exists in `src/easycat/cli/validate.py`, which ships
-`quick`/`socket`/`stress`/`contracts`/`latency`/`live`/`release`/`report`. The
-other five open decisions in the retired validation reference are all resolved in
-code; this is the only survivor. The deliverable is a decision, not necessarily a
-command.
-
-### 6.5 Make `tests/cli/test_json_schema.py` walk the command registry
-
-The file is **32** hand-written per-command test functions with zero iteration
-over the Typer command registry (`grep -c 'registered_commands\|for cmd in'` → 0).
-Adding a `--json` command therefore produces no envelope assertion and nothing
-fails. Origin: TEST-5 in
-[../archive/neo-plan-review.md](../archive/neo-plan-review.md), recorded nowhere
-else in the repo.
+6.3 and 6.4 were about the `easycat validate` command, which is gone: each job in
+`.github/workflows/release-validation.yml` runs plain commands. 6.5 is
+`test_every_json_command_has_an_envelope_assertion` in
+`tests/cli/test_json_schema.py`.
 
 ### 6.6 Guard source and docs citations of `plan/` filenames
 

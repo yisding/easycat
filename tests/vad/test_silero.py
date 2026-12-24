@@ -181,7 +181,7 @@ def test_silero_torch_backend_does_not_call_torch_hub(monkeypatch: pytest.Monkey
 async def test_silero_process_mocked_onnx(monkeypatch: pytest.MonkeyPatch):
     """SileroVAD should detect speech with the ONNX fallback backend."""
     # ``process()`` vectorizes PCM via ``numpy`` (part of the silero-vad
-    # extra), so skip when it is absent (e.g. the minimal validate-quick lane).
+    # extra), so skip when it is absent (e.g. under ``just test-fast``).
     # RecursionError can occur in numpy 2.x under pytest's import hooks.
     try:
         import numpy  # noqa: F401
@@ -356,7 +356,7 @@ def test_silero_falls_back_to_onnx_after_torch_failure(monkeypatch: pytest.Monke
 async def test_silero_downmixes_stereo_to_mono(monkeypatch: pytest.MonkeyPatch):
     """Interleaved stereo input is downmixed before frame slicing."""
     # ``process()`` vectorizes PCM via ``numpy`` (part of the silero-vad
-    # extra), so skip when it is absent (e.g. the minimal validate-quick lane).
+    # extra), so skip when it is absent (e.g. under ``just test-fast``).
     # RecursionError can occur in numpy 2.x under pytest's import hooks.
     try:
         import numpy  # noqa: F401

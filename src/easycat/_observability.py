@@ -43,7 +43,6 @@ METRIC_DEFINITIONS: Mapping[str, MetricKind] = {
     "easycat.provider.errors.total": "counter",
     "easycat.session.errors.total": "counter",
     "easycat.transport.disconnects.total": "counter",
-    "easycat.validation.failures.total": "counter",
     "easycat.queue.depth": "observable_gauge",
     "easycat.queue.dropped.total": "counter",
     "easycat.event_loop.lag": "histogram",

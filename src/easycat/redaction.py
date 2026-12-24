@@ -29,7 +29,7 @@ ArtifactRedactionOperation: TypeAlias = Literal["parse", "scrub", "serialize"]
 
 
 class ArtifactRedactionError(Exception):
-    """A validation artifact could not be safely transformed for publication."""
+    """A text artifact could not be safely transformed for publication."""
 
     def __init__(
         self,
@@ -322,7 +322,7 @@ def _runtime_secret_text_variants(secrets: Sequence[str] | None) -> tuple[str, .
         # serialized source text remains available.
         variants.add(json.dumps(secret, ensure_ascii=True)[1:-1])
         variants.add(json.dumps(secret, ensure_ascii=False)[1:-1])
-        # JUnit is XML but is treated as an unstructured validation artifact.
+        # JUnit is XML but is treated as an unstructured artifact.
         # Match its entity-escaped secret spelling before general text policy
         # runs, or values such as ``token&value`` leak as ``token&amp;value``.
         variants.add(xml_escape(secret, {'"': "&quot;", "'": "&apos;"}))
@@ -475,7 +475,7 @@ def redact_runtime_secrets_in_file(
     artifact_format: TextArtifactFormat = "text",
     raise_on_error: bool = False,
 ) -> bool:
-    """Scrub one validation-owned text artifact without damaging binary files.
+    """Scrub one text artifact without damaging binary files.
 
     JSON and JSONL are decoded before redaction so secrets containing quotes or
     backslashes are removed from their logical string values, then serialized
@@ -491,8 +491,7 @@ def redact_runtime_secrets_in_file(
         value = path.read_text(encoding="utf-8")
     except UnicodeDecodeError:
         # The artifact is corrupt as text and its normal parser will report
-        # that, but it still crosses the validation artifact boundary. Remove
-        # exact UTF-8 secret bytes before callers publish the path.
+        # that. Remove exact UTF-8 secret bytes before callers publish the path.
         try:
             _scrub_binary_runtime_secret_bytes(path, secrets)
         except OSError as exc:
@@ -642,7 +641,7 @@ def _normalize_key_name(key: str | None) -> str | None:
 def _is_secret_value_key(key: str | None) -> bool:
     """Classify repeated schema keys without rerunning the policy regex.
 
-    Journal and validation records repeatedly use a small vocabulary of field
+    Journal records repeatedly use a small vocabulary of field
     names.  The bound prevents arbitrary input keys from growing process memory
     while keeping those common names on the constant-time path.
     """

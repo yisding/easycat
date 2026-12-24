@@ -115,8 +115,7 @@ _TRACEBACK_FILE_HEADER = re.compile(r'File "(?P<path>.*)", line \d+')
 # gutter and split the very run this helper exists to join.
 _TRACEBACK_GROUP_SEPARATOR = re.compile(r"^[ \t]*\+-+", re.MULTILINE)
 
-# EasyCat ships as a wheel and therefore normally lives in ``site-packages`` too
-# (``validation/_release_runner.py`` asserts exactly that for a release install).
+# EasyCat ships as a wheel and therefore normally lives in ``site-packages`` too.
 # A bare ``"site-packages" in path`` test would consequently collapse EasyCat's
 # own frames and hide which module raised, so the package root is excluded.
 _EASYCAT_PACKAGE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

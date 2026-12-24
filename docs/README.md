@@ -103,8 +103,7 @@ Use this page as the map for the maintained docs. Planning notes live under
   [public API contract](public-api.md) before changing `easycat.__all__`.
 - Maintaining provider and protocol contracts: review the
   [provider contract map](../tests/contracts/README.md) before changing
-  provider adapters, protocol cassettes, schema fingerprints, or bridge event
-  grammar. Run `just test-contracts` afterwards.
+  provider adapters, protocol cassettes, or bridge event grammar. Run `just test-contracts` afterwards.
 - Building a custom provider or transport: follow the
   [extending guides](extending/) for the duck-typed STT, TTS, VAD, transport,
   and agent-bridge surfaces, complete out-of-tree examples, and conformance

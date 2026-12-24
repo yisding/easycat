@@ -11,7 +11,6 @@ first, debug second, safety net third, and infrastructure last.
 | 1 | CLI boot integrity | `test_app.py` + E2E §1 |
 | 2 | `explain` catalog completeness | `test_explain.py` + `test_errors.py` |
 | 3 | `explain` fuzzy + meta paths | `test_explain.py` |
-| 4 | `docs` route map | `test_app.py` + `tests/docs` + `test_json_schema.py` |
 | 5 | `init` template rendering | `test_init.py` + `test_templates.py` |
 | 6 | `init` schema rejection paths | `test_init.py` |
 | 7 | `init` overwrite safety | `test_init.py` |
@@ -20,7 +19,6 @@ first, debug second, safety net third, and infrastructure last.
 | 10 | Error-code registry integrity | `test_errors.py` |
 | 11 | Exit-code contract stability | `test_errors.py` + `test_exit_codes.py` |
 | 12 | JSON envelope stability | `test_json_schema.py` |
-| 13 | `validate` command and report rendering | `test_validate_cli.py` + `test_validate_report_cli.py` + `test_validate_runner.py` |
 | 14 | Library prereqs — `run()` lifecycle | `test_library_prereqs.py` |
 | 15 | Library prereqs — string-keyed providers | `test_library_prereqs.py` |
 | 16 | Packaging — wheel and sdist ship template dotfiles, metadata, and clean contents | `test_packaging.py` (integration) |
@@ -28,14 +26,12 @@ first, debug second, safety net third, and infrastructure last.
 
 Plans 1-10 are fast unit tests. Plans 11-15 add coverage for cross-
 cutting contracts. Plan 16 and `test_scaffold_smoke.py` are marked
-`integration_local` so validation lanes and maintainers can select or filter
+`integration_local` so maintainers can select or filter
 them explicitly; bare `pytest` still collects them unless the caller supplies
 a marker expression. Plan 17's `test_generated_project_wheel.py` is the
-exception: it is `integration_external`, which the default `addopts` and every
-`just guard-*` recipe deselect, so **no automated lane runs it**. It is a
-maintainer reproduction tool for `.github/workflows/ci.yml`'s
-`generated-app-smoke` job — the job is the gate, and
-`tests/test_generated_app_smoke_lane.py` pins its load-bearing contents.
+exception: it is `integration_external`, which the default `addopts` deselects.
+The `generated-app-smoke` job in `.github/workflows/ci.yml` and the release
+workflow run it.
 
 ---
 
@@ -326,10 +322,9 @@ bumping without a migration; stderr content leaking into the JSON on
 stdout and corrupting `jq` consumers.
 
 **Checks.**
-- `--json` output from `init`, `doctor`, `docs`, `explain` (both
+- `--json` output from `init`, `doctor`, `explain` (both
   single-code and `--list`), `bundles list`, `bundles show`,
-  `bundles export`, `inspect`, `replay`, `validate quick`,
-  `validate contracts`, `validate release`, and `validate report` all include
+  `bundles export`, `inspect`, and `replay` all include
   `schema_version: 1`, a `command` field matching the command name,
   and a `status` in {ok, error}.
 - The JSON payload appears on stdout; stderr is either empty or
@@ -338,50 +333,14 @@ stdout and corrupting `jq` consumers.
   and `exit_code`; command-specific errors still include `message` and
   `exit_code` without inventing a fake `EASYCAT_Exxx` code.
 - Early command-specific usage errors, such as `explain` missing `CODE`,
-  `init` missing `NAME`, `doctor --env-file` parse failures, and mutually
-  exclusive `validate` flags, still emit the envelope in `--json` mode.
+  `init` missing `NAME`, and `doctor --env-file` parse failures, still emit
+  the envelope in `--json` mode.
 - Debug-bundle failures in `bundles show`, `bundles export`, and
   `replay` keep their documented exit codes while emitting parseable
   `--json` error envelopes.
 
 **Backed by.** `test_json_schema.py` for the shared envelope shape, plus
 command-specific CLI suites for deeper payload details.
-
----
-
-## Plan 13 — `validate` command and report rendering
-
-**Concern.** Validation should have one obvious command surface while
-preserving the global `--json` stdout envelope contract and keeping
-persisted reports under `--report`.
-
-**Risks.** Accidentally exposing raw pytest exit codes; report JSON
-becoming unreadable on failure; missing report artifacts not being
-called out; `--json` output diverging from the standard envelope.
-
-**Checks.**
-- `easycat validate quick --report PATH` writes a report and renders a
-  concise human summary.
-- `easycat validate quick --json` emits the standard JSON envelope on
-  stdout.
-- `easycat validate socket` returns the validation exit code, not the
-  raw pytest exit code.
-- `easycat validate contracts --json` dispatches the contract marker
-  slice and emits the standard JSON envelope on stdout.
-- `easycat validate release --json` dispatches the installed-wheel
-  release gate, preserves release options, and emits the standard JSON
-  envelope on stdout.
-- `easycat validate report .easycat/validation/latest.json` renders run
-  status, checks, git dirty state, expected skips, failures, artifact paths,
-  and missing artifact warnings.
-- `easycat validate report .easycat/validation/latest.json --json` re-emits
-  the saved validation run inside the standard envelope and keeps failed
-  reports parseable.
-- Missing, invalid, unsupported-schema, and unknown-kind report files
-  fail explicitly.
-
-**Backed by.** `test_validate_cli.py`, `test_validate_report_cli.py`,
-`test_validate_report_model.py`, and `test_validate_runner.py`.
 
 ---
 
@@ -491,7 +450,7 @@ support module failing at import time; env var not loading from `.env`.
   pre-launch `[tool.uv.sources]` wiring). Skipped when `uv` is missing
   or PyPI is unreachable. A full `uv sync` round-trip is intentionally
   *not* run — it would download numpy/onnxruntime wheels on every
-  guard run; resolution proves the install path without the weight.
+  run; resolution proves the install path without the weight.
 
 **Backed by.** `tests/cli/e2e/test_scaffold_smoke.py` (covers
 `py_compile` + `ruff` + `uv lock` resolution per template) and
@@ -499,5 +458,4 @@ support module failing at import time; env var not loading from `.env`.
 wheel plus the agent SDK into a throwaway venv outside this checkout, then
 scaffolds and runs a generated project's own tests there with an ambient
 credential and outbound provider traffic blocked. That module is
-`integration_external` and runs only when a maintainer selects it; the
-automated peer is `ci.yml`'s `generated-app-smoke` job.
+`integration_external`; `ci.yml`'s `generated-app-smoke` job runs it.

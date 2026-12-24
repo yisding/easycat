@@ -127,11 +127,8 @@ bot's own voice from the captured mic signal.
   holds the shared SQL journal, with one module per backend beside it:
   `runtime/journal_sqlite.py`, `runtime/journal_litestream.py`, and
   `runtime/journal_libsql.py`.
-- `validation/` — Validation report models, redaction, and runner helpers
-  behind the `easycat validate` lanes. `validation/_lane_harness.py` holds
-  `LaneHarness`, the shared start/finish bookkeeping (run-id allocation,
-  report directory, atomic report writes, `latest.json`) every lane runs
-  through.
+- `redaction.py` — the rules that strip secrets and personal data from
+  journals, bundles, and CLI output.
 - `stages/` — Pipeline stages wrapping providers with a uniform `execute` /
   `snapshot_state` / `handle_upstream` surface and optional journal
   recording. `Stage` protocol defined in `stages/base.py`;
@@ -155,7 +152,7 @@ bot's own voice from the captured mic signal.
   `debugger/_aec_diagnostics.py` shapes the `debugger/_aec.py` signal math,
   and `debugger/_audio.py` coerces PCM.
 - `cli/` — Typer command surface for `init`, `doctor`, `bundles`,
-  `inspect`, `replay`, and `validate`. The `bundles`/`journal` command
+  `inspect`, and `replay`. The `bundles`/`journal` command
   implementations live one-per-file under `cli/debug/` (follow, grep,
   diff, export, promote, latency, replay), with `cli/debug/bundles.py`
   as the Typer app assembly.
@@ -438,27 +435,24 @@ field, allowing one SDK extra to cross a major boundary, and using empty extras
 as discovery metadata. Enforce it in `tests/test_dependency_policy.py`, extras
 matrix tests, minimum-version CI, and release validation.
 
-### Documentation generation and validation lanes
+### Documentation and test selection
 
-- Human explanations are authored prose. Route tables, generated command
-  blocks, navigation fragments, and schema-derived references have exactly one
-  generator and one checked-in output.
-- Documentation guards validate commands, links, anchors, schemas, generated
-  drift, and public contracts. They do not snapshot incidental prose wording.
-- Generated-output guards remain in place even when prose-scanning tests are
-  simplified. Tests that execute product behavior remain in the fast product
-  loop rather than being reclassified wholesale as documentation guards.
-- `validate quick` is deterministic, credential-free, and time-bounded.
+- Human explanations are authored prose. Schema-derived references and generated
+  command blocks have exactly one generator and one checked-in output, and a
+  test fails when the two differ.
+- Documentation tests check what can break for a reader: links, anchors,
+  generated references, and code that runs. They do not assert wording.
+- Tests that execute product behavior stay in the fast loop.
+- `just test-fast` is deterministic, credential-free, and time-bounded.
   Optional extras, supported minimums, and real installed SDK contracts run in
-  dedicated CI or nightly lanes. Live provider tests remain explicitly marked
+  dedicated CI or nightly jobs. Live provider tests stay explicitly marked
   and separate.
 - In-process documentation/script tests restore every module and global they
   replace; otherwise they use subprocess isolation.
 
 This supersedes exact-prose guards, multiple generated sources of truth, and
 moving behavioral coverage out of the fast loop for convenience. Enforce it
-with the maintained docs, teaching, examples, validation, and contributing
-guard recipes.
+with `just test` and `just docs`.
 
 ### Transport ingress and server ownership
 

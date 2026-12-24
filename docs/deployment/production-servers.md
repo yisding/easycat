@@ -255,7 +255,9 @@ The route paths differ by surface, but the handlers are one shared
 implementation (`easycat.server.webrtc_routes.WebRTCRoutes`):
 
 - **Standalone `run_webrtc_config_server()`** keeps the **flat** routes
-  `/offer`, `/config`, `/stats` (and root + bundled client at `/`).
+  `/offer`, `/config`, `/stats` (and root + bundled client at `/`). Set
+  `EASYCAT_WEBRTC_STATS_PATH` to append sanitized browser connection stats to
+  a JSONL file.
 - **`VoiceServer`** mounts the **namespaced** routes `/webrtc/offer`,
   `/webrtc/config`, `/webrtc/stats` on the same aiohttp listener as
   `/health/*`. WebRTC offers reserve through the SAME capacity gate as `/ws`,

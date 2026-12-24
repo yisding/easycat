@@ -357,7 +357,6 @@ extend-immutable-calls = ["typer.Option", "typer.Argument"]
 "src/easycat/server/webrtc_routes.py" = ["T201"]
 "src/easycat/server/websocket.py" = ["T201"]
 "src/easycat/server/webtransport.py" = ["T201"]
-"src/easycat/validation/runner.py" = ["T201"]
 # ── Complexity-lint grandfather list (M4) ─────────────────────────
 # Pre-existing C901/PLR0912/PLR0915 offenders at the time the rules were
 # enabled.  Fix a file → delete its line.  Do not add new entries.
@@ -398,7 +397,6 @@ extend-immutable-calls = ["typer.Option", "typer.Argument"]
 "tests/integration/test_ws_transport_e2e.py" = ["PLR0915"]
 "tests/session/test_session_smoke.py" = ["PLR0915"]
 "tests/teaching/test_diagrams.py" = ["C901", "PLR0912"]
-"tests/teaching/test_ladder_index.py" = ["PLR0915"]
 # ── flake8-async / flake8-bugbear grandfather list (QW9) ──────────
 # Pre-existing ASYNC/B offenders at the time ASYNC/B/RUF006 were enabled.
 # Fix a file → delete its line; never add. RUF006 and B023 have zero hits
@@ -421,7 +419,6 @@ extend-immutable-calls = ["typer.Option", "typer.Argument"]
 "tests/transports/test_twilio_transport.py" = ["B905"]
 "tests/tts/test_tts_cancellation.py" = ["B007"]
 "tests/tts/test_tts_elevenlabs.py" = ["B017"]
-"tests/validation/test_reliability.py" = ["ASYNC251"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -517,8 +514,6 @@ module = [
     "easycat.session.*",
     "easycat.integrations.*",
     "easycat.planning.*",
-    "easycat.validation._lane_harness.*",
-    "easycat.validation._live_runner.*",
     "easycat.debugger._records.*",
     "easycat.debugger._sources.*",
     "easycat.debugger._aec_routes.*",
@@ -648,33 +643,6 @@ source_modules = [
 ]
 forbidden_modules = [
     "easycat.debug.bundle",
-]
-
-# `validation.latency` is the documented outward-facing facade. Internal
-# validation code imports focused domain leaves directly so the facade cannot
-# regress into a god module or create cycles between policy and orchestration.
-[[tool.importlinter.contracts]]
-name = "Validation internals do not depend on the public latency facade"
-type = "forbidden"
-source_modules = [
-    "easycat.validation._environment",
-    "easycat.validation._failure_classification",
-    "easycat.validation._lane_harness",
-    "easycat.validation._latency_artifacts",
-    "easycat.validation._latency_baseline",
-    "easycat.validation._latency_budgets",
-    "easycat.validation._latency_models",
-    "easycat.validation._latency_runner",
-    "easycat.validation._latency_selectors",
-    "easycat.validation._live_runner",
-    "easycat.validation._release_runner",
-    "easycat.validation._reliability_policy",
-    "easycat.validation._runner_support",
-    "easycat.validation._slice_runner",
-    "easycat.validation.reliability",
-]
-forbidden_modules = [
-    "easycat.validation.latency",
 ]
 
 # The app composer owns optional-dependency loading and route assembly. Route

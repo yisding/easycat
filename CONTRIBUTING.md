@@ -170,8 +170,7 @@ this). When a provider's wire protocol changes:
 1. Capture the new exchange against the live API in a throwaway script.
 2. Redact credentials, account ids, and timestamps.
 3. Update the JSON cassette and the expected frame order in the replay test.
-4. Run `just test-one tests/contracts/` and confirm the schema-fingerprint
-   checks (`tests/contracts/schema_fingerprints.py`) still pass.
+4. Run `just test-one tests/contracts/`.
 
 Never commit a cassette containing a real key — codespell and the redaction
 test are backstops, not a substitute for review.
@@ -239,7 +238,7 @@ EasyCat uses **registries**, not inheritance. To add a provider:
    cassette status) — or add an explicit exclusion with a reason. The matrix
    tests fail if a registered provider has no row. Review the
    [provider contract map](tests/contracts/README.md) before changing provider
-   adapters, protocol cassettes, schema fingerprints, or bridge event grammar.
+   adapters, protocol cassettes, or bridge event grammar.
 5. **Add an extra** in `pyproject.toml` `[project.optional-dependencies]` if
    the provider needs an SDK, and wire it into `all` / `quickstart` as
    appropriate.

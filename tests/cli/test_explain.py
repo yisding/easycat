@@ -15,7 +15,6 @@ from easycat.cli.diagnose._codes import META_ENTRIES
 from easycat.cli.scaffold._schema import SCHEMA_V1_KEYS, available_templates
 from easycat.debug.bundle import FORMAT_VERSION
 from easycat.errors import REGISTRY, register
-from tests.cli._validation_helpers import _validation_run
 
 
 def _json_schema_catalog_block(body: str) -> str:
@@ -27,15 +26,6 @@ def _catalog_entry_keys_from_cli(cli: CliRunner) -> set[str]:
     assert result.exit_code == 0
     payload = json.loads(result.stdout)
     return set(payload["catalog"][0])
-
-
-def _validate_report_keys_from_cli(cli: CliRunner, tmp_path: Path) -> set[str]:
-    report_path = tmp_path / "report.json"
-    report_path.write_text(_validation_run().to_json())
-    result = cli.invoke(app, ["validate", "report", str(report_path), "--json"])
-    assert result.exit_code == 0
-    payload = json.loads(result.stdout)
-    return set(payload) - {"schema_version", "command", "status"}
 
 
 def _doctor_keys_from_cli(
@@ -538,15 +528,8 @@ def test_explain_meta_json_schema_documents_error_fix(
     assert "`GET /plan` returns the same keys plus" in stdout
     assert "`name`, `status`, and `detail`" in stdout
     assert "`code` and `fix` when the check fails" in stdout
-    for key in _validate_report_keys_from_cli(cli, tmp_path):
-        assert f"`{key}`" in result.stdout
     for key in _debug_command_success_keys_from_cli(cli, tmp_path):
         assert f"`{key}`" in result.stdout
-    assert "easycat validate quick --json" in result.stdout
-    assert "easycat validate contracts --json" in result.stdout
-    assert "easycat validate release --json" in result.stdout
-    assert "easycat validate report PATH --json" in result.stdout
-    assert "redacted validation report object" in stdout
     assert "easycat bundles list --json" in result.stdout
     assert "easycat bundles show PATH --json" in result.stdout
     assert "easycat inspect PATH --json" in result.stdout
@@ -556,10 +539,8 @@ def test_explain_meta_json_schema_documents_error_fix(
     assert "easycat init NAME --json" in result.stdout
     assert "`fix`, `context`, and `exit_code`" in result.stdout
     assert "without inventing a fake" in result.stdout
-    assert "`report_path`" in result.stdout
     assert "`path`" in result.stdout
     assert "`output_path`" in result.stdout
-    assert "validate report .easycat/validation/latest.json --json" in stdout
     assert "bundles show PATH --json" in result.stdout
     assert "bundles export PATH --output DIR --json" in result.stdout
     assert "branch on `command`" in result.stdout

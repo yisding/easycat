@@ -192,12 +192,6 @@ entry points include:
                          the server's authenticated
                          `GET /plan` returns the same keys plus
                          `manifest_loaded`
-  `validation`, `report_path`, `exit_code` -
-                         `easycat validate quick --json`,
-                         `easycat validate contracts --json`,
-                         `easycat validate release --json`, and
-                         `easycat validate report PATH --json`; `validation`
-                         contains the redacted validation report object
   `bundles`, `scanned` - `easycat bundles list --json`
   `path`, `session_id`, `turn_count`, `turns`, `issues`, `errors`,
   `error_type`, `failing_turn_id`, `tool_calls`, `records`, `duration_ms`,
@@ -228,7 +222,6 @@ entry points include:
 When an error is about a file or directory, commands include the
 relevant path field when it helps automation recover:
 
-  `report_path` - `easycat validate report .easycat/validation/latest.json --json`
   `path`        - `easycat bundles show PATH --json` and `easycat replay PATH --json`
   `output_path` - `easycat bundles export PATH --output DIR --json`
 

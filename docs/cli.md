@@ -183,32 +183,6 @@ coding-agent context pack. Journal search/follow output is redacted; promoted
 turns become deterministic replay fixtures. See [observability](observability.md)
 for lifecycle, retention, privacy, and storage-budget guidance.
 
-## Validation
-
-```bash
-easycat validate quick
-easycat validate quick --json
-easycat validate socket
-easycat validate socket --json
-easycat validate stress
-easycat validate stress --json
-easycat validate contracts
-easycat validate contracts --json
-easycat validate latency --smoke
-easycat validate latency --smoke --json
-easycat validate live
-easycat validate live --json
-easycat validate release
-easycat validate release --json
-easycat validate report .easycat/validation/latest.json
-easycat validate report .easycat/validation/latest.json --json
-```
-
-`quick` is deterministic and credential-free. `socket`, `stress`, and
-`contracts` are explicit local lanes; `latency` and `live` can use provider
-credentials and may incur charges. See the [validation workflow](validation.md)
-for lane selection and release requirements.
-
 ## JSON contract
 
 Commands that support `--json` return the standard envelope described by:
@@ -218,14 +192,13 @@ easycat explain json-schema
 ```
 
 The command families include template catalogs, scaffold output,
-doctor environment/check rows, plans, validation runs/reports, bundle
+doctor environment/check rows, plans, bundle
 list/show/export, inspection, and replay. Command-specific success fields
 include `catalog`, `command_note`, `base_requirement`, `create_command`, `repo_create_command`,
 `next_step_commands`, `pyproject_name`, `run_command`, `check_command`,
 `fix_command`, `easycat_source`, `easycat_git`, `easycat_git_rev`, `environment`,
-`checks`, `validation`, `source_path`, and
-`fidelity_effective`. Errors add fields such as `report_path`, `path`, and
-`output_path` where relevant.
+`checks`, `source_path`, and `fidelity_effective`. Errors add fields such as
+`path` and `output_path` where relevant.
 
 Replace uppercase or angle-bracket placeholders such as `PATH`, `DIR`,
 `TURN_ID`, and `<session_id>` before executing copied commands.

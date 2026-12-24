@@ -7,7 +7,7 @@ driven through a scripted session.
 
 `tests/contracts/` owns provider protocol contracts. These tests stay offline
 by default and cover normalized provider behavior, protocol cassette replay,
-schema drift fingerprints, and bridge event grammar. A provider surface must
+and bridge event grammar. A provider surface must
 have a row in [`provider_surface_matrix.py`](provider_surface_matrix.py) or an
 explicit exclusion with a reason before it can be considered covered.
 
@@ -30,8 +30,7 @@ When adding or changing provider behavior:
    [`test_vad_provider_contracts.py`](test_vad_provider_contracts.py),
    [`test_transport_contracts.py`](test_transport_contracts.py), or
    [`test_agent_bridge_contracts.py`](test_agent_bridge_contracts.py).
-3. Refresh cassettes or schema fingerprints only when the provider protocol
-   shape changes; keep the factory/session wiring assertions in the session
+3. Refresh cassettes only when the provider protocol shape changes; keep the factory/session wiring assertions in the session
    matrix separate from protocol contract assertions.
 
 From the repository root, run `just test-contracts` for every test marked
