@@ -39,25 +39,22 @@ inside the target. The caller says the bot is slow. Here is what happened after 
  1,201 ms   the first sound of the reply
 ```
 
-The dashboard starts its clock at the second line, because that is when the software gets to work. She
-started hers at the first. She waited 1,201 ms, and the longest part of it is the one that nobody
-showed you.
+The dashboard starts its clock at 501 ms, when the turn is declared over, because that is when the
+software gets to work. She started hers at 0, when she stopped talking. She waited 1,201 ms, and the
+longest part of it is the one that nobody showed you.
 
 The time from the user's last sound to the bot's first sound is the **voice-to-voice gap**. It always has
 these three parts:
 
 - **End of turn.** Nobody announces that they have finished speaking, so the bot listens to the silence
-  for a while. EasyCat waits 500 ms, or 200 ms when the transcript already ends in a full stop or a
-  question mark. [Chapter 8](../08-smart-turn/) is about this wait.
+  for a while. EasyCat waits 500 ms, or 200 ms when the transcript already ends in a full stop, a
+  question mark or an exclamation mark. [Chapter 8](../08-smart-turn/) is about this wait.
 - **First word.** The language model reads the whole conversation and starts to answer.
 - **First sound.** The voice needs something to say, usually one sentence, and then a moment to turn it
   into audio.
 
-People answer each other's questions after [about 200 ms on average](https://pmc.ncbi.nlm.nih.gov/articles/PMC2705608/).
-Good voice bots are much slower than that. Twilio aims for
-[1,115 ms in the median and 1,400 at most](https://www.twilio.com/en-us/blog/developers/best-practices/guide-core-latency-ai-voice-agents),
-and a developer who measured 23 simple turns of one bot got
-[1,392 ms in the median](https://huggingface.co/blog/dvalle08/voice-agent-latency-playbook).
+You know the two yardsticks from [How a voice agent works](../how-voice-agents-work.md): people answer
+each other after about 0.2 seconds, and a well-built voice bot after 1.1 to 1.4.
 
 Different tools start and stop this clock at different places. Before you compare two numbers, find out
 which of these you are looking at:
@@ -69,13 +66,15 @@ which of these you are looking at:
 | `vad->tts` in `easycat latency`, and this chapter's scripts | `vad_stop_speaking` | both ends of the line, see below |
 | what the caller feels | their own last sound | nothing |
 
-The journal cannot see the two ends. The VAD needs about 100 ms of silence before it reports a stop, and
-the finished sound still has to travel to the caller and wait in a buffer. Together that is often another
-200 to 300 ms. To measure it, record a call on the caller's side and look at the gap in the recording.
+The journal cannot see the two ends. The VAD reports a stop almost 200 ms after the last sound (188 ms in
+[chapter 4](../04-vad-preroll/)'s trace), and the finished sound still has to travel to the caller and
+wait in a buffer. Together that is often another 300 to 400 ms. To measure it, record a call on the
+caller's side and look at the gap in the recording.
 
 ## Prerequisites
 
-- `uv sync --group dev`. Everything except the language-model judge runs from recordings, without a key.
+- If you come from an earlier chapter, install nothing. In a fresh checkout, `uv sync --group dev` is enough.
+  Everything except the language-model judge runs from recordings, without a key.
 - [Chapter 11](../11-journal/), or some practice in reading a journal.
 - Only for the judge: `OPENAI_API_KEY`. Check it with `uv run easycat doctor`, or with
   `uv run easycat doctor --env-file .env` if the key lives in `.env`

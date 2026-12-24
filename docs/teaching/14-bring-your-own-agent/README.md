@@ -152,14 +152,37 @@ code is in the middle of an `await` at that moment, a cancellation is raised the
 
 ### 3. Correct the history
 
-Add one more method. EasyCat calls it after an interruption:
+So far the agent has no memory. Give it one, a list like the one from chapter 5:
+
+```python
+class Agent:
+    def __init__(self):
+        self.history = []
+
+    async def on_user_turn(self, text: str):
+        self.history.append({"role": "user", "content": text})
+        written = ""
+        try:
+            async for word in ask_the_model(self.history):
+                written += word
+                yield word
+        finally:
+            self.history.append({"role": "assistant", "content": written})
+```
+
+The `finally` matters. When EasyCat closes the generator after an interruption, the lines after the loop
+never run, and the reply would be missing from the history altogether.
+
+Now the last entry holds everything that was *written*. EasyCat calls one more method after an
+interruption, if the agent has it:
 
 ```python
     def apply_interruption(self, delivered_text: str, mode) -> None:
         self.history[-1]["content"] = delivered_text
 ```
 
-`delivered_text` is the estimate of what the caller heard. With this method the last column of the
+`delivered_text` is the estimate of what the caller heard. `mode` says how the reply was stopped, and you
+can ignore it here. With this method the last column of the
 table finally agrees with the one before it. `MyWorkflow` in [`main.py`](./main.py) also adds `...`
 at the end, so that the model can see it was cut off, and it checks that it changes the reply of
 *this* turn and not an older one.

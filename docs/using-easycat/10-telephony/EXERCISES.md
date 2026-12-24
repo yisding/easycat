@@ -20,7 +20,8 @@ uv run python docs/using-easycat/10-telephony/one_call.py
 Try 20 as well. Why does the first number stop at 5.0? By then EasyCat has nothing left to send. How can it
 know that the caller is interrupting?
 
-<details><summary>Answer</summary>
+<details markdown="1">
+<summary>Answer</summary>
 
 On paper it is 4 s sent, 0.5 s heard and 3.5 s to clear. The script measures a little less, about 3.4
 and 2.8 s, because small waits add up. At 20 times, the whole answer has been sent after a quarter of a
@@ -38,7 +39,8 @@ The scripted caller also speaks during the goodbye, 0.8 seconds into the call. N
 the call in `Desk.run` to `end_call(reason="caller is done", no_interrupt=False)` and run the script
 again. What is different? When would you want that?
 
-<details><summary>Answer</summary>
+<details markdown="1">
+<summary>Answer</summary>
 
 Next to nothing in the first row, about 2.2 s in the second and all 3 s in the third: the time of the
 hang-up minus the time when everything was sent.

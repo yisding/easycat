@@ -12,7 +12,8 @@ to send callers to a server, how to deploy under live calls, and what survives a
 
 - Complete [chapter 7](../07-observability/) for journals, [chapter 9](../09-multi-caller/) for capacity and
   shutdown, and [chapter 10](../10-telephony/) if people phone in.
-- Run `uv sync --group dev` from the repository root.
+- If you followed the earlier chapters, you have everything you need. Otherwise run `uv sync --group dev`
+  from the repository root.
 - You need no key and no server for the scripts.
 
 ## A voice service is not a web service

@@ -80,7 +80,9 @@ async with session:
 ```
 
 Whatever happens inside, an exception included, leaving the block stops the session, and it does so
-at once. There are gentler ways to end a call. They differ in what the caller still hears:
+at once. That is the safety net. On Ctrl-C you will not notice it, because `wait_for_shutdown_signal`
+first calls the gentler `session.stop()` itself. The ways to end a call differ in what the caller still
+hears:
 
 | You write | A reply that is being spoken |
 |---|---|
@@ -268,7 +270,10 @@ One match, in just that turn. The model is innocent. Even if its answer had arri
 to read it.
 
 **Who stopped the loop?** Nothing in caller A's journal can say, because caller A did nothing wrong.
-So look at who else was in the process at the time. Only one other call was:
+So look at who else was in the process at the time. The output above shows no clock, but every record
+carries one, `timing.wall_ns` ([chapter 11](../11-journal/)). On a busy server you would compare it across
+all the calls, with `load_bundle(path).records()` in Python. Here only one other call was running, so the
+search is short:
 
 ```bash
 uv run easycat journal grep docs/teaching/15-operate-in-production/runs/incident/caller-b.bundle \
@@ -344,15 +349,15 @@ your agent for calls from a browser or over a WebSocket:
 | You need | In `VoiceServer` |
 |---|---|
 | one session per call | a factory you provide, and a `SessionManager` inside |
-| to refuse callers early | `max_sessions=64`. Above that, a WebSocket is closed with code 1013 and a WebRTC offer gets a 503 |
+| to refuse callers early | `max_sessions`. The default of 64 is far too many for a small server, so set what you measured, for example 10 on one vCPU. Above it, a WebSocket is closed with code 1013 and a WebRTC offer gets a 503 |
 | two health checks | `/health/live` and `/health/ready`; the second says `at_capacity` or `draining` |
 | to drain | `drain_mode="await_natural_end"` and a `drain_timeout_s` that fits your calls |
 | metrics | `/metrics` counts sessions, requests and refusals as JSON; latencies and the loop lag go out through OpenTelemetry |
 | no open door | it does not listen beyond this machine without a login |
 
-Mind the default for draining. `drain_mode="stop_sessions"` does not wait for callers to finish:
-calls over a WebSocket are cut off at once, in mid-sentence, and calls over WebRTC end after the
-reply that is being spoken. And `drain_timeout_s` is 30 seconds, less than most calls.
+Mind the default for draining. `drain_mode="stop_sessions"` does not wait for callers to finish: every
+call ends after the reply that is being spoken, or at once if there is none. And `drain_timeout_s` is 30
+seconds, less than most calls.
 
 The [multi-caller chapter](../../using-easycat/09-multi-caller/) shows the code, and
 [production operations](../../using-easycat/11-production-ops/) and

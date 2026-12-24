@@ -119,7 +119,8 @@ def build_live_session(tool_delay: float = 0.0) -> Session:
             name="contact-guide",
             instructions=(
                 "You are a concise voice assistant for a fictional contact directory. "
-                "Use lookup_contact for contact questions. When the user says goodbye, "
+                "Use lookup_contact for contact questions. Open the answer with the short "
+                "sentence 'I found that contact.' When the user says goodbye, "
                 "use finish_conversation. Do not invent contacts or phone numbers."
             ),
             tools=[lookup_contact, finish_conversation],

@@ -152,8 +152,11 @@ uv run python docs/teaching/offline_spine.py --run --jobs 4
 uv run python docs/teaching/offline_spine.py --run --jobs 4 --json
 ```
 
-They need only `uv sync --group dev`. The runner removes every `*_API_KEY` variable from the scripts
-it starts, so nothing can call a provider by accident, and a full run leaves the checkout unchanged.
+They need only `uv sync --group dev`. The `Setup:` line that the list prints for each one is for the
+whole chapter, microphone scripts included, so you can ignore it here.
+
+The runner removes every `*_API_KEY` variable from the scripts it starts, so nothing can call a provider
+by accident, and a full run leaves the checkout unchanged.
 
 ## Changing a chapter
 

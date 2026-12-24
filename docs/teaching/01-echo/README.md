@@ -251,6 +251,16 @@ the same methods, so `echo()` would work with them unchanged.
 3. Replace it with `await asyncio.sleep(0.2)`. The event loop is free again and the line comes
    back. Does the echo get any better? Exercise 2 works out what happens next.
 
+<details markdown="1">
+<summary>Answer to 2</summary>
+
+`await` gives other tasks a turn only when it really has to wait. While one chunk is being handled for
+200 ms, ten new ones arrive, so the next ten `await`s have nothing to wait for. Those ten take two
+seconds, and in that time a hundred arrive. Each stretch without a pause is ten times as long as the
+one before.
+
+</details>
+
 <!-- BEGIN auto:practice-handoff -->
 ## Practice
 

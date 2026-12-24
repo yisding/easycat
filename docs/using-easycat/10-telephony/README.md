@@ -11,7 +11,8 @@ use Twilio. EasyCat supports Telnyx in the same way, and the differences are nea
 ## Prerequisites
 
 - Complete [chapter 9](../09-multi-caller/). A phone server is a server for many callers.
-- Run `uv sync --group dev` from the repository root.
+- If you followed the earlier chapters, you have everything you need. Otherwise run `uv sync --group dev`
+  from the repository root.
 - You need no account, key or phone number until the last section.
 
 ## What is different about phone sound
@@ -132,6 +133,10 @@ PASS handoff: signed webhook minted one-use media authorization
 PASS callbacks: DTMF, status, screening, and IVR inputs classified
 PASS actions: DTMF, transfer, and hangup mapped to Twilio updates
 ```
+
+*DTMF* is the name for the tones of a phone's keys. *Screening* means that a phone or a service asks who is
+calling before the person picks up. An *IVR* is a company's phone menu, "press 1 for sales". All three are
+explained below.
 
 ## Inbound media is one session per call
 
@@ -345,7 +350,8 @@ while people depend on it.
 
 ## Key tones in detail
 
-<details><summary>Key tones, a live test for them, number health, and your own token check</summary>
+<details markdown="1">
+<summary>Key tones, a live test for them, number health, and your own token check</summary>
 
 `TwilioSessionActionConfig.dtmf_mode` (or `TWILIO_DTMF_MODE`) decides how `SendDTMFAction` works:
 
@@ -355,13 +361,19 @@ while people depend on it.
 | `"in_band"` | EasyCat plays the tones on the stream. The session continues. Fails if the session cannot play tones. Needs no Twilio REST credentials. |
 | `"auto"` | In-band. Falls back to REST, with a warning, when the session cannot play tones or the sequence is longer than 60 s (`max_total_ms`). An error during playback is not retried, because some keys may already have been pressed. |
 
-`DTMFToneConfig` sets the sound: 100 ms tones, 100 ms gaps, and pauses of 0.5 s (`w`) and 1 s (`W`). On
-Twilio, the tones wait for up to 10 s (`fence_timeout_s`) for earlier speech to finish. An interruption
-during the tones waits until they are done, or for their length plus 5 s. Keys that arrive during the
-tones and for 500 ms after them are ignored as echo (`suppress_inbound_dtmf_during_tones`,
-`dtmf_echo_suppress_tail_ms` in `TwilioTransportConfig`), so a real key press then is lost too. A
-playback `"timeout"` counts as success, so that nothing presses the keys twice. Telnyx sends keys with
-its own command, and its stream always continues.
+`DTMFToneConfig` sets the sound: 100 ms tones, 100 ms gaps, and pauses of 0.5 s (`w`) and 1 s (`W`). What to
+expect on Twilio while the bot sends tones:
+
+- **Earlier speech finishes first.** The tones wait for it, for up to 10 s (`fence_timeout_s`).
+- **The caller speaks.** The interruption takes effect after the last tone. It waits for the length of the
+  tones plus 5 s at most.
+- **The caller presses a key.** It is lost until 500 ms after the last tone, because EasyCat cannot tell it
+  from an echo of its own tones (`suppress_inbound_dtmf_during_tones` and `dtmf_echo_suppress_tail_ms` in
+  `TwilioTransportConfig`).
+- **Twilio does not confirm the tones in time.** EasyCat reports `"timeout"` and counts it as success, so that
+  nothing presses the keys twice.
+
+Telnyx sends keys with its own command, and its stream always continues.
 
 For menus, `OutboundCallConfig.ivr_dtmf_mode` makes the same choice. The
 [configuration reference](../../reference/easyconfig.md) describes it, with the rules for a custom

@@ -186,6 +186,11 @@ you are talking
   turn over, 231 ms after your last sound
 ```
 
+The script cannot know when your last sound was. It subtracts its 200 ms setting from the moment the
+detector reported the pause. [Chapter 4](../04-vad-preroll/) showed that this report comes about 140
+ms later than the setting says, so the real wait is nearer to 370 ms. The same 140 ms are missing from
+every wait on this page, so you can still compare them with each other.
+
 Play with it for a few minutes. Try a phone number, a list, a question, "um", and a single "yes".
 You will soon find something that it gets wrong.
 
@@ -296,7 +301,7 @@ digit number should simply wait longer.
 
 | This chapter | EasyCat | What that prevents |
 |---|---|---|
-| asks after 200 ms of quiet | asks as soon as the voice detector reports a pause: 50 ms by setting, about 100 in practice | 100 ms of waiting on every turn |
+| asks after 200 ms of quiet, about 350 in practice | asks as soon as the voice detector reports a pause: 50 ms by setting, about 190 in practice ([chapter 4](../04-vad-preroll/) measured both) | about 150 ms of waiting on every turn |
 | "not done" allows 800 ms more | allows `end_of_turn_silence_ms` more, 500 by default (`TurnManager` in `turn_manager.py`) | a turn that never ends |
 | stops with an error if the model fails | an error, or no answer within 2 seconds, counts as "not done" | a call that dies because of a helper |
 | always on | on by default for the local microphone, and off if the STT service finds the end of the turn itself. Otherwise you choose, with `EasyConfig(smart_turn=True)` | two judges that disagree |
@@ -315,10 +320,9 @@ end in a full stop. With it, only the endings that the model misses get slower, 
 sentence gets more than a second to continue. The
 [feature guide](../../using-easycat/03-conversation-controls/) shows the settings.
 
-When you look at the numbers, remember where they start. EasyCat's `turn_total_latency_ms` begins
-when the turn has been declared over, so nothing in this chapter will show up in it. With STT that
-delivers its text while the turn is still open, the wait is most of `stt_final_to_agent_request_ms`.
-The [latency guide](../../latency.md) has the full list.
+One warning for later, when you measure a bot ([chapter 12](../12-evals-and-latency/)): EasyCat's total
+latency per turn starts when the turn has been declared over. Nothing you gain or lose in this chapter
+shows up in it. The wait has a number of its own there.
 
 ## Try breaking it
 

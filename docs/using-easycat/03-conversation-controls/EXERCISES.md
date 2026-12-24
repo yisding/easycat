@@ -50,6 +50,12 @@ that a phone caller cannot?
 - Exercise 1: sensitivity changes only the "unsure" column, from 30 to about 430. The
   clock then changes every column where the model was not sure, to about 930. Finished
   sentences stay at 30. The caller gets the same quick answers and more room to think.
+- Exercise 2: by the sum in the README, `vad-only` should just survive the half-second
+  pause (0.1 + 0.7 - 0.25 is a little over half a second). `fast` has a clock of only 0.4
+  seconds, so it answers into that pause even when smart turn hears that you are not done.
+  Neither survives a full second. After a complete question `fast` is
+  quicker, because smart turn does not wait for the clock. To get both, keep smart turn on
+  and raise the clock, as in exercise 1.
 - Exercise 3: in the first case there is no voice yet, and the old answer is dropped. In
   the second and the fourth the voice stops, although in the fourth the whole answer had
   been made long before. An "mm-hm" stops the bot if it lasts long enough. If you were so

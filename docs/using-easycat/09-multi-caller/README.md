@@ -10,7 +10,8 @@ This chapter runs a small server and shows the rule behind each of those.
 ## Prerequisites
 
 - Complete [chapter 6](../06-session-control/) for the life of one session.
-- Run `uv sync --group dev` from the repository root.
+- If you followed the earlier chapters, you have everything you need. Otherwise run `uv sync --group dev`
+  from the repository root.
 - You need no key and no microphone. The scripts use the network only inside your own machine.
 
 ## Three callers, two slots
@@ -98,9 +99,14 @@ WebSocketSessionServerConfig(auth_token=token)  # from easycat.transports
 Authorization: Bearer <token>
 ```
 
-You can also set `EASYCAT_WS_TOKEN` in the environment. Browsers cannot add that header to a
-WebSocket. `run_websocket_config_server(..., allow_query_token=True)` accepts the token in the address
-instead, but addresses end up in logs and histories, so keep that for development.
+`run_websocket_config_server(config_for)`, called without a config object, reads the token from
+`EASYCAT_WS_TOKEN`. As soon as you pass a config object, that variable is ignored and `auth_token=` is what
+counts. `serve_websocket_config_sessions` never reads it. (`VoiceApp` uses another name,
+`EASYCAT_SERVE_TOKEN`, and so does the `VoiceServer` example below.)
+
+Browsers cannot add that header to a WebSocket. `run_websocket_config_server(..., allow_query_token=True)`
+accepts the token in the address instead, but addresses end up in logs and histories, so keep that for
+development.
 
 A token answers "may you come in?" It does not say who is calling. When different customers need
 different agents or data, use a signed token per caller and read it again inside `config_for`. The
@@ -174,8 +180,9 @@ server). WebSocket is the easier choice between two servers on a good network.
 ## Use `VoiceServer` for one production process policy
 
 `VoiceServer` serves WebRTC and WebSocket from one process, with one limit and one token for both, and
-adds health and metrics addresses. It needs the `webrtc` extra even if you only use WebSocket
-(`uv sync --extra webrtc --group dev`):
+adds health and metrics addresses. It needs the `webrtc` extra even if you only use WebSocket. Keep
+`quickstart` as well, because your app's agent and VAD come from it
+(`uv sync --extra quickstart --extra webrtc --group dev`):
 
 ```python
 from easycat.server import VoiceServer, VoiceServerConfig, bearer_auth_from_env
@@ -209,15 +216,14 @@ You deploy a new version while forty people are talking. The old process gets a 
 
 | | `drain_mode="stop_sessions"` (default) | `drain_mode="await_natural_end"` |
 |---|---|---|
-| A caller who is waiting for a reply, or hearing one | WebRTC: hears it to the end, then the call is over. WebSocket: cut off at once | carries on until they hang up |
+| A caller who is waiting for a reply, or hearing one | hears it to the end, then the call is over | carries on until they hang up |
 | Every other caller | the call is over at once | carries on until they hang up |
 | `drain_timeout_s` (default 30) | the longest that last reply and the cleanup may take | how long callers get before they are cut off |
 | Good for | development, scripts, an emergency | rolling deploys |
 
 The default sounds more patient than it is. It stops every session straight away, and all that a stopped
 session still does is finish its current reply, for up to ten seconds
-([chapter 6](../06-session-control/)). WebSocket callers do not even get that, because `VoiceServer`
-closes their connection first.
+([chapter 6](../06-session-control/)).
 
 For deploys, choose `await_natural_end` and set `drain_timeout_s` near your longest acceptable call.
 Thirty seconds is shorter than most phone calls. Then give the process manager more time than

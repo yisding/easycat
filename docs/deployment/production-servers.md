@@ -186,12 +186,11 @@ stay up meanwhile.
 `stop(force=True)` collapses the drain window to zero and force-stops
 immediately.
 
-What a caller hears depends on the mode, the transport, and the moment:
+What a caller hears depends on the mode and the moment:
 
 | The caller is | `stop_sessions` (default) | `await_natural_end` |
 |---|---|---|
-| waiting for a reply, or hearing one, over WebRTC | the reply finishes (at most 10 s), then the call ends | the call goes on |
-| the same, over `/ws` | cut off at once: step 2 closes the socket (code `1001`) | the call goes on |
+| waiting for a reply, or hearing one | the reply finishes (at most 10 s), then the call ends | the call goes on |
 | talking, or silent | the call ends at once | the call goes on |
 | still connected after `drain_timeout_s` (default 30 s) | cut off | cut off, also in mid-reply |
 

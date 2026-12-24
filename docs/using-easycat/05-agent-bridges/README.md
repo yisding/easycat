@@ -64,9 +64,10 @@ async def on_user_turn(self, text):  # yields words
         yield word
 ```
 
-EasyCat collects the words it is given and sends TTS the first piece it can: up to a
-comma or a full stop, or about 48 characters if neither comes. After that it sends whole
-sentences. A short opening like "Yes, we are open today." therefore helps twice. It is a
+EasyCat collects the words it is given and sends TTS the first piece it can. That piece
+ends at a comma or a full stop, but only if it has at least 12 characters, because a lone
+"Yes," sounds clipped. If no such place comes, it ends after about 48 characters. After that
+EasyCat sends whole sentences. A short opening like "Yes, we are open today." therefore helps twice. It is a
 natural thing to say, and it can be spoken almost at once.
 
 The bridges for agent frameworks stream by themselves. This matters for code you write.
@@ -90,7 +91,7 @@ EasyConfig.mic(agent=my_agent)
 | LangChain `Runnable` | `LangChainBridge` | `langchain`, or `langchain-v0` for 0.3 |
 | Compiled LangGraph graph | `LangGraphBridge` | `langgraph` |
 | LlamaIndex Workflow (LlamaAgents) | `LlamaAgentsBridge` | `llama-agents` |
-| Address of a Remote Responses API | `RemoteResponsesAPIBridge`, needs `agent_model` | none |
+| A Remote Responses API: the web address of an agent server that speaks OpenAI's Responses format, your own or a hosted one | `RemoteResponsesAPIBridge`, needs `agent_model` | none |
 | Your object with `on_user_turn(text)` | `GenericWorkflowBridge` | none |
 | Your object with `async run(text)` | `AgentRunner` | none |
 
@@ -154,24 +155,14 @@ to a thread with `asyncio.to_thread(...)`.
 
 ## Remember what was heard
 
-Suppose the caller asks for the weather this week. The agent writes six sentences, and
-the caller interrupts during the second:
+[Chapter 3](../03-conversation-controls/) showed that after an interruption EasyCat
+shortens the agent's memory to what the caller heard. The bridges for the frameworks above
+know where that memory is kept, so there you have nothing to do.
 
-```text
-Written  Monday will be sunny and warm. Tuesday brings some rain in the morning. Wednesday...
-Heard    Monday will be sunny and warm. Tuesday...
-```
-
-If the agent remembers what it wrote, it may later say "as I mentioned, Saturday is
-better". The caller never heard about Saturday. So after an interruption EasyCat
-estimates what was played and shortens the agent's memory to match. The bridges for the
-frameworks above know where that memory is kept.
-`uv run python docs/teaching/one_turn.py` shows an example, and
-[Bring your own agent](../../teaching/14-bring-your-own-agent/) explains the parts.
-
-For your own workflow, EasyCat cannot know where you keep history. Barge-in still works
-and the voice still stops, but the memory stays as it was until you write
-`apply_interruption`, which EasyCat calls with the text the caller heard:
+For your own workflow, EasyCat cannot know where you keep history. The voice still stops,
+but the agent goes on remembering the whole answer, and may later say "as I mentioned" about
+something nobody heard. So write `apply_interruption`, which EasyCat calls with the text the
+caller heard:
 
 ```python
 async def on_user_turn(self, text):
@@ -186,6 +177,9 @@ async def on_user_turn(self, text):
 def apply_interruption(self, delivered_text, mode):
     self.history[-1]["content"] = delivered_text
 ```
+
+[Bring your own agent](../../teaching/14-bring-your-own-agent/) in the scratch ladder explains
+the parts and lets you compare an agent with and without it.
 
 ## Custom workflows have shallow and deep modes
 
@@ -226,10 +220,19 @@ If you want to connect a whole framework and not one workflow, subclass public
 `BridgeTemplate`. [Writing a custom agent bridge](../../extending/agent-bridge.md) is
 the guide.
 
-One more option for speed: `AgentRunnerConfig(preemptive_generation=True)` starts an
-`async run(text)` agent as soon as a transcript exists, before EasyCat is sure that you
-have finished. If you go on speaking, that work is thrown away and done again. It buys
-time with tokens, so use it only for agents without side effects.
+One more option for speed works only for `async run(text)` agents:
+
+```python
+from easycat.integrations.agents import AgentRunnerConfig
+
+EasyConfig.mic(agent=my_agent, agent_runner=AgentRunnerConfig(preemptive_generation=True))
+```
+
+The agent then starts as soon as a transcript exists, before EasyCat is sure that you have
+finished. If you go on speaking, that work is thrown away and done again. It buys time with
+tokens, so use it only for agents without side effects. A bridge cannot do this, because it
+cannot take back what it has already added to its history. An agent that streams from
+`on_user_turn` usually gains more.
 
 Continue with [the exercises](./EXERCISES.md).
 

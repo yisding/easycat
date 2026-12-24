@@ -41,7 +41,10 @@ and which print `Your turn — you can speak now.`?
 ## Self-check
 
 - Exercise 1: the longest gap runs from `VADStopSpeaking` to `TurnEnded`. Nothing is
-  being computed in it. EasyCat is giving the user time to go on.
+  being computed in it. This script runs without smart turn, so EasyCat gives the user a
+  fixed time to go on: 0.2 seconds when the transcript ends in a full stop, a question mark
+  or an exclamation mark, and 0.5 seconds otherwise. Your live app has smart turn, which
+  replaces that wait with a quick check when you sound finished.
 - Exercise 2: trailing off should cost up to about half a second more. The agent and the
   voice are as fast as before; EasyCat gave you time to go on.
 - Exercise 3: the two pauses should be close. Speaking starts with the first clause,

@@ -16,7 +16,8 @@ which check will fail, or that none will:
 uv run python docs/using-easycat/08-testing-evals/main.py
 ```
 
-<details><summary>What you should see</summary>
+<details markdown="1">
+<summary>What you should see</summary>
 
 1. `assert_speakable`: a link would be read aloud. 2. `assert_exact_match` on `hours`. 3.
 `assert_speakable` again, because of the second question. The pattern is content: the order number

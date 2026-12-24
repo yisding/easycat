@@ -65,6 +65,14 @@ versioning contract that begins at 1.0.0 is documented in
 
 ### Changed
 
+- Both teaching ladders are rewritten: [`docs/teaching/`](docs/teaching/) builds a
+  voice agent by hand, and [`docs/using-easycat/`](docs/using-easycat/) builds one with
+  EasyCat. Each chapter now starts from something you can hear, explains it, and says how
+  EasyCat handles it. Both open with
+  [How a voice agent works](docs/teaching/how-voice-agents-work.md), and
+  `docs/teaching/one_turn.py` shows one real turn, and one interruption, without a key or
+  a microphone. Several probe scripts were merged, moved or removed, so links to
+  individual files in the old chapters may break.
 - `BotStoppedSpeaking` now fires when the listener should have heard the whole
   reply, as documented. It used to fire when synthesis finished, which with a
   fast TTS service could be seconds earlier. Until then `session.turn_state`

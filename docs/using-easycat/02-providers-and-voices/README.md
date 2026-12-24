@@ -93,8 +93,8 @@ finished, and its whole running time comes on top of that wait, in every turn.
 called *native endpointing*. EasyCat then leaves the decision to them, which has two
 effects you should know about:
 
-- EasyCat's silence and smart-turn settings, the subject of
-  [chapter 3](../03-conversation-controls/), do nothing. How long a pause survives is up
+- EasyCat's silence settings, such as `end_of_turn_silence_ms`
+  ([chapter 3](../03-conversation-controls/)), do nothing. How long a pause survives is up
   to the provider. `ElevenLabsSTTConfig` has a field for it,
   `realtime_vad_silence_threshold_secs`; the Deepgram and Cartesia configs have none.
 - EasyCat's voice activity detection (VAD) has one job left: while the bot thinks or
@@ -102,9 +102,10 @@ effects you should know about:
   VAD is installed. The `quickstart` extra includes one. Without any, EasyCat logs a
   warning when the session is created, and the bot cannot be interrupted.
 
-To compare the provider's judgement with EasyCat's, `EasyConfig.mic(..., smart_turn=True)`
-gives the decision back to EasyCat. Test that combination with your provider before you
-depend on it.
+Smart turn is off with these providers, and switching it on changes who decides. With
+`smart_turn=True`, or with any `smart_turn_sensitivity`, EasyCat ends the turns again and
+ignores the provider's judgement. That lets you compare the two. Test the combination with
+your provider before you depend on it.
 
 After that, compare candidates on your own callers' speech: their language and accent,
 your product names, spelled-out codes, numbers, and phone audio if you take calls. A
@@ -253,14 +254,15 @@ At the `You:` lines. If the transcript is wrong, the agent answered it correctly
 > With `stt="deepgram/flux"`, who decides that the caller has finished? And who notices
 > when the caller talks over the bot?
 
-Flux decides the first, so EasyCat's silence and smart-turn settings have no effect.
-EasyCat's own VAD notices the second.
+Flux decides the first, so EasyCat's silence settings have no effect unless you turn smart
+turn on. EasyCat's own VAD notices the second.
 
 > Two TTS providers sound equally good. One takes 300 ms longer to start. How much does
 > that cost in a call with 20 answers?
 
 300 ms of extra silence, 20 times. The caller hears a bot that hesitates before every
-sentence.
+answer. Inside an answer they usually notice nothing, because the next sentence is made
+while the current one is playing.
 
 > `stt->req` is 500 ms and every other column is small. Will a faster model help?
 

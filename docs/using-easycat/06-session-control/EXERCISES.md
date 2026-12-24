@@ -13,7 +13,8 @@ about 45 seconds:
 uv run python docs/using-easycat/06-session-control/main.py turn
 ```
 
-<details><summary>What you should see</summary>
+<details markdown="1">
+<summary>What you should see</summary>
 
 `stop(force=True)` still plays 9 frames. `stop()` plays about 490, because it waits ten seconds and
 then gives up. `end_call()` plays all 600. Its goodbye has no time limit, so a rambling one keeps the
@@ -36,8 +37,18 @@ Predict the last event you will see, then run `turn` again. Now add this line in
 config.on_agent_failure = "Sorry, I hit a problem. Say that again?"
 ```
 
-Run it once more. Which event tells your code that something went wrong in the first run, and which
-one shows that the caller heard something in the second?
+Run it once more. Which event tells your code that something went wrong in the first run? (The script does
+not print it. Import `Error` from `easycat` and add it to `TIMELINE`.) And which one shows that the caller
+heard something in the second?
+
+<details markdown="1">
+<summary>What you should see</summary>
+
+Without the line, `AgentRequestStarted` is the last sign of life on the caller's side, and the event for your
+code is `Error`. With the line, `BotStartedSpeaking`, `AudioOut` and `BotStoppedSpeaking` follow: the caller
+heard your sentence.
+
+</details>
 
 ## 3. Slow down a handler
 
@@ -71,7 +82,8 @@ For each situation, name the call and say what the caller hears:
 5. You are closing the shop's web page at five o'clock, and the bot is in the middle of an answer.
 6. The process has to exit now, and a provider has stopped responding.
 
-<details><summary>One set of answers</summary>
+<details markdown="1">
+<summary>One set of answers</summary>
 
 1. `end_call()` from the agent: a normal goodbye. 2. `reset_state()`: the bot goes quiet and starts
 fresh. 3. `stop(force=True)`: cut off at once. 4. `cancel_turn()`: the bot goes quiet and remembers. 5.

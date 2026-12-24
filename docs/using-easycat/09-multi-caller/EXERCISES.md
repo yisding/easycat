@@ -28,9 +28,21 @@ many callers are refused, and does "later" still get through?
 `blocking_lookup` uses `time.sleep(1)`, which stands for a library that has no async version. Keep
 `time.sleep` and change the function so that caller B hears no gap. You need one line:
 
-<details><summary>Hint</summary>
+<details markdown="1">
+<summary>Hint</summary>
 
 `asyncio.to_thread` runs an ordinary function in another thread and gives you something to await.
+
+</details>
+
+<details markdown="1">
+<summary>Answers to 1 to 3</summary>
+
+1. A, B and "later" all say "This is conversation 0." If `Receptionist` had stored A's name, B would hear
+   it.
+2. With 3 slots, C gets conversation 3 and "later" gets conversation 4. With 1 slot, B and C are refused.
+   "Later" still gets through, because the first caller has hung up by then.
+3. `await asyncio.to_thread(time.sleep, 1)`. The longest silence goes back to a little over 20 ms.
 
 </details>
 
@@ -64,7 +76,8 @@ deploy one process at a time.
 3. What does the process manager need to know?
 4. How long does the whole deploy take in the worst case?
 
-<details><summary>One set of answers</summary>
+<details markdown="1">
+<summary>One set of answers</summary>
 
 1. 80, and 60 while one process is draining. 2. `await_natural_end` with 900 seconds, or less if you
 accept cutting off the longest calls. 3. A termination period longer than `drain_timeout_s` plus

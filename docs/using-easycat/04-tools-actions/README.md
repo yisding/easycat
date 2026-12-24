@@ -167,8 +167,12 @@ phone number looks like. If you write your own with `PauseProcessor` or
 
 Two limits:
 
-- While an answer streams, a processor gets it one sentence at a time. A pattern cannot
-  match something that begins in one sentence and ends in the next.
+- While an answer streams, a processor gets it one piece at a time. Most pieces are whole
+  sentences, but the first may end at a comma or after about 48 characters
+  ([chapter 5](../05-agent-bridges/)). A phone number in a long first sentence can be cut
+  in two, `+1 (555)` and `123-4567`, and then the rule does not recognise it. `preview`
+  cannot show this, because it gets the whole text at once. That is why this agent's
+  instructions ask for a short opening, "I found that contact."
 - `PauseProcessor(style="ssml")` writes exact pauses as SSML, a markup language for
   speech. EasyCat removes the tags again before every built-in TTS provider, because it
   sends them plain text. Stay with `"ellipsis"` or `"emdash"`.

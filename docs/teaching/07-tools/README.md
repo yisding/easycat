@@ -311,11 +311,11 @@ So there are two kinds of thing a model can ask for:
 | "That's all, bye." | nothing back | after "Goodbye!" has been played |
 | "Can I talk to a person?" | nothing back | after "I'll connect you." has been played |
 
-The first is a tool. EasyCat calls the other two **session actions**. The agent puts them into a
-queue, and EasyCat carries them out at the end of the reply. Hanging up and transferring wait longest,
-until the caller has heard the last word, because they would cut off whatever is still playing.
-[Chapter 9](../09-interruption/) explains how EasyCat can tell. This script lists the actions it
-knows:
+The first is a tool. EasyCat calls the other two **session actions**. The agent puts them into a queue,
+and EasyCat carries them out at the end of the reply. Hanging up, transferring and pressing keys on the
+phone line wait longest, until the caller has heard the last word, because each of them would cut off
+whatever is still playing. [Chapter 9](../09-interruption/) explains how EasyCat can tell. This script
+lists the actions it knows:
 
 ```bash
 uv run python docs/teaching/07-tools/action_catalog.py

@@ -147,8 +147,11 @@ one turn does not show them. Look for them separately before you conclude that n
 
 ## Prerequisites
 
-- `uv sync --group dev`. No API keys needed. Everything runs from recordings, so you can do this
-  chapter on a plane, without API keys, without a mic.
+- No API keys needed, and no microphone. The bugs come from saved recordings, and `real_turn.py` runs a
+  real session with a scripted caller, recognizer and voice.
+- If you come from an earlier chapter, install nothing. In a fresh checkout, `uv sync --group dev` is
+  enough. (After chapter 10 that command would remove the audio packages again, because `uv sync`
+  removes every extra you do not name.)
 - [Chapters 0-10](../) if you are following the ladder. Arriving from the
   [starting-point table](../README.md#choose-a-starting-point), chapter 2 and
   [How a voice agent works](../how-voice-agents-work.md) are enough.

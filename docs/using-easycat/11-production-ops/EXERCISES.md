@@ -17,7 +17,8 @@ Then predict and test each change in `crash.py`:
    number?
 2. Restore it, and set `RECORD_NAME = "turn_ended"`.
 
-<details><summary>Answer</summary>
+<details markdown="1">
+<summary>Answer</summary>
 
 1. 100. A batch is saved after 100 ms or 100 records. Here the 100 records come first, and the process
    dies before the next batch is saved. 2. All 157. The end of a turn is always saved at once, so a crash
@@ -52,6 +53,18 @@ for change in ({}, {"active_sessions": 20}, {"state": "draining", "draining": Tr
 
 Which of your four situations does readiness not notice at all? What would tell you?
 
+<details markdown="1">
+<summary>Answer</summary>
+
+1. Leave it alone. Live answers 200. Ready answers 503 with `at_capacity`, so new callers go elsewhere.
+2. Restart it. A blocked loop answers nothing at all, so both addresses time out, and the platform counts a
+   timeout as a failure.
+3. Neither helps, and readiness does not notice: it knows nothing about a provider that breaks while you are
+   serving. The provider error metric tells you (`easycat.provider.errors.total`).
+4. Redirect. Ready fails with `draining`, and the process stays up until the calls are over.
+
+</details>
+
 ## 3. Try to leak a phone number
 
 ```python
@@ -73,7 +86,8 @@ You have 5 processes with 20 sessions each, and replace one at a time.
 3. How long can the whole deploy take?
 4. How many callers can you accept during it, if you stop old processes before starting new ones?
 
-<details><summary>Answer</summary>
+<details markdown="1">
+<summary>Answer</summary>
 
 1. 15 seconds or a little more, `await_natural_end`, 480 seconds. 2. 15 + 480 + 10 (`force_shutdown_timeout_s`)
 = 505 seconds, so set about 530. 3. About 42 minutes for five in a row. 4. 80.

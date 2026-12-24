@@ -113,7 +113,8 @@ in order, or jump to the feature you need.
 ## Prerequisites
 
 - Python 3.11+.
-- `uv sync --extra quickstart --group dev` from the repository root.
+- `uv sync --extra quickstart --group dev` from the repository root. `uv sync` removes
+  every extra that you do not name, so when a chapter adds one, name `quickstart` again.
 - `OPENAI_API_KEY` for the default OpenAI STT, TTS, and example agent. Check it with
   `uv run easycat doctor`, or `uv run easycat doctor --env-file .env` if it lives in a
   project `.env`.

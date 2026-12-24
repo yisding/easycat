@@ -32,7 +32,9 @@ Try it first, then open one hint at a time.
 <details markdown="1">
 <summary>Hint 1 of 3</summary>
 
-"What time is it?" can only go wrong in two ways: said twice, or late. Which settings make it which?
+"What time is it?" is so short that it usually goes wrong in only two ways: said twice, or late. Which
+settings make it which? (With 0.2 seconds it may also be cut in half, if a partial happens to arrive in
+the middle.)
 
 </details>
 

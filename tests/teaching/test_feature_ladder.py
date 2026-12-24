@@ -99,6 +99,19 @@ def test_feature_chapters_have_self_contained_reader_entrypoints() -> None:
     assert not missing, "Feature chapters missing reader entrypoints: " + ", ".join(missing)
 
 
+@pytest.mark.parametrize("ladder", ["teaching", "using-easycat"])
+def test_folded_answers_are_rendered_on_the_docs_site(ladder: str) -> None:
+    """MkDocs shows the Markdown in a plain ``<details>`` as raw text."""
+    raw = [
+        f"{page.relative_to(REPO_ROOT)}:{number}"
+        for page in sorted((REPO_ROOT / "docs" / ladder).rglob("*.md"))
+        for number, line in enumerate(page.read_text(encoding="utf-8").splitlines(), 1)
+        if "<details" in line and not line.startswith('<details markdown="1">')
+    ]
+
+    assert raw == [], 'start the line with <details markdown="1">, outside any list'
+
+
 def test_feature_chapter_prerequisites_cover_script_requirements() -> None:
     stale: list[str] = []
 

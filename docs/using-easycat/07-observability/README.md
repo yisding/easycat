@@ -10,8 +10,11 @@ complaint, open the recordings, and find the cause of all three.
 ## Prerequisites
 
 - Complete [chapter 6](../06-session-control/), or know how a `Session` starts and stops.
-- Run `uv sync --group dev` from the repository root. You need no key, microphone or network.
-- For the optional browser view, run `uv sync --extra debugger --group dev`.
+- If you followed the earlier chapters, you have everything you need. Otherwise run `uv sync --group dev`
+  from the repository root. You need no key, microphone or network.
+- For the optional browser view, run `uv sync --extra debugger --group dev`. `uv sync` removes every extra
+  that you do not name, so to keep the microphone apps of the earlier chapters working, run
+  `uv sync --extra quickstart --extra debugger --group dev` instead.
 - Recordings of real calls contain what people said and how they sounded. Store and share them the
   way you would store a voicemail.
 
@@ -61,7 +64,8 @@ ms in the first column. Depending on when your STT settles its text, the same wa
 second. [Chapter 3](../03-conversation-controls/) is where you change it, and
 [Why was that turn slow?](../../latency.md) lists the settings that add delay.
 
-For a recording with many turns, ask for percentiles instead of reading rows:
+For a recording with many turns, ask for percentiles instead of reading rows. The columns are the ones you
+have just seen. (`token->tts` here is `agent→tts` above.)
 
 ```bash
 uv run easycat latency .easycat/tutorial/ch07/slow.bundle
@@ -106,8 +110,9 @@ bot     I can help with opening hours. Which day do you need?
 
 The caller said "hours". The speech recognizer heard "offers", and the agent gave a sensible reply to
 the wrong question. A text transcript alone would have you rewriting the prompt. With `debug="full"`
-the bundle also holds the caller's audio, so you can listen and decide whether the microphone, the
-line or the recognizer let you down. The browser view below plays it.
+the bundle also holds the caller's audio. In a real recording you can listen and decide whether the
+microphone, the line or the recognizer let you down, and the browser view below plays it. (In this scripted
+call you will hear only a hum. Nobody really spoke.)
 
 The script does this in three lines, and `RunBundle` is public, so you can do the same:
 

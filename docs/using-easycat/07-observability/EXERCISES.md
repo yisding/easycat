@@ -16,7 +16,8 @@ record again, and check with:
 uv run easycat bundles show .easycat/tutorial/ch07/good.bundle
 ```
 
-<details><summary>What you should see</summary>
+<details markdown="1">
+<summary>What you should see</summary>
 
 Only `agent→tts` grows, to about 1,200 ms, and `vad→tts` becomes about 2,100: 500 for the end-of-turn
 wait, 400 for the agent and 1,200 for the voice.
@@ -35,7 +36,8 @@ For each complaint, name the first command you would run and what in its output 
 3. "It takes ages, but only sometimes."
 4. "It told me the wrong opening hours."
 
-<details><summary>One set of answers</summary>
+<details markdown="1">
+<summary>One set of answers</summary>
 
 1. `inspect --issues`: an error on that turn, or an empty transcript. 2. The conversation. A question
 split over two turns, or a reply to half a sentence, means the turn ended too early

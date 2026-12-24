@@ -338,6 +338,11 @@ extra one is there for something the small one cannot do:
 | `PROCESSING` | the turn is over and the agent is working | the bot answers a question you have already corrected |
 | `BOT_SPEAKING` | the reply is playing, and you have not heard the end of it yet | nobody notices that you are interrupting |
 
+One thing got worse on the way here. Chapter 3 had a task of its own that read the microphone all the
+time. This chapter's loop reads a chunk, waits for the turn to end and then speaks, all in one line, so
+nobody listens while the bot talks. That keeps the code short, and chapter 9 puts it right. EasyCat never
+stops listening:
+
 | Toy | EasyCat | Where |
 |---|---|---|
 | one 500 ms wait | 50 ms in the VAD, then 500 ms, or 200 ms after a final ending in `.`, `!` or `?` | `VADConfig`, `TurnManagerConfig` |

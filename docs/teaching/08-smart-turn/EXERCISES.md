@@ -68,9 +68,10 @@ to choose a number for a real product.
 
 ## 2. When does it pay?
 
-**Task.** Now with EasyCat's numbers. The voice detector reports a pause after about 100 ms and the
-model needs 40. "Done" ends the turn at once, and "not done" waits for `end_of_turn_silence_ms`
-more. Without smart-turn, a turn ends 100 ms plus `end_of_turn_silence_ms` after the last sound.
+**Task.** Now with EasyCat's numbers. The voice detector reports a pause after about 190 ms
+([chapter 4](../04-vad-preroll/)) and the model needs 40. "Done" ends the turn at once, and "not
+done" waits for `end_of_turn_silence_ms` more. Without smart-turn, a turn ends 190 ms plus
+`end_of_turn_silence_ms` after the last sound.
 
 Which share of the endings must the model recognise for smart-turn to be faster on average, if
 `end_of_turn_silence_ms` is 500 in both cases? And if you raise it to 1,500 only for the bot with
@@ -84,7 +85,7 @@ Try it first, then open one hint at a time.
 <details markdown="1">
 <summary>Hint 1 of 4</summary>
 
-Call the share `a`. With smart-turn the average wait is `a` x 140 + (1 - `a`) x (140 + the silence
+Call the share `a`. With smart-turn the average wait is `a` x 230 + (1 - `a`) x (230 + the silence
 setting).
 
 </details>
@@ -92,7 +93,7 @@ setting).
 <details markdown="1">
 <summary>Hint 2 of 4</summary>
 
-The silence rule alone takes 600 ms. With 500 ms, the model's misses take 640.
+The silence rule alone takes 690 ms. With 500 ms, the model's misses take 730.
 
 </details>
 
@@ -107,9 +108,9 @@ model needed.
 <details markdown="1">
 <summary>Hint 4 of 4</summary>
 
-In the second case a miss takes 1,640 ms, and the point is at about 69%. If the model recognises
-90%, the average is 290 ms, less than half of the 600 you started with, and people get more than a
-second to think.
+In the second case a miss takes 1,730 ms, and the point is at about 69%. If the model recognises
+90%, the average is 380 ms, a little more than half of the 690 you started with, and people get more
+than a second to think.
 
 </details>
 <!-- END auto:exercise-hints -->

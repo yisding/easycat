@@ -155,8 +155,8 @@ Your answer is ready when it covers all four of these:
 [Narrative](./10-cleaning-signal/) · [Exercises](./10-cleaning-signal/EXERCISES.md)
 
 - [ ] **Predict:** An echo canceller is told what the speaker plays, and has to find out by itself
-  that the sound takes 30 ms to cross the room. How long does it need? What if it is told 20 ms too
-  early, or half a second too early?
+  that the sound comes back 30 ms later. How long does it need? What if it is told 20 ms too early,
+  or half a second too early?
 - [ ] **Check:** `uv run python docs/teaching/10-cleaning-signal/echo_canceller_probe.py`.
 - [ ] **Explain:** Say why 20 ms does no harm and half a second does, although the canceller is not
   told about either.

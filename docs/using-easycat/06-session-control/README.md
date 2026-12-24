@@ -140,8 +140,9 @@ await session.prompt_agent("The caller just joined. Greet them in one sentence."
 ```
 
 The text is an instruction to your agent, and its reply is spoken. A workflow with a plain
-`on_user_turn(text)` method cannot see instructions, so pass `role="user"` there and it receives
-your text as if the user had said it.
+`on_user_turn(text)` method, or an agent with only `run(text)`, cannot see instructions. Pass
+`role="user"` there, and it receives your text as if the user had said it. Without it, a `run(text)` agent
+says nothing: `prompt_agent` returns an empty string, and the reason is in an `Error` event and in the log.
 
 The call returns when the caller has heard the reply. If they talk over it, the await raises
 `asyncio.CancelledError`, so catch that if the surrounding task has more to do.
@@ -153,7 +154,7 @@ halfway through, so check `session.turn_state` first if the prompt can wait.
 
 | What you want | Call | What the user notices |
 |---|---|---|
-| Drop this reply, keep the conversation | `await session.cancel_turn()` | the bot goes quiet and still remembers |
+| Drop this reply, keep the conversation | `await session.cancel_turn()` | the bot goes quiet and remembers what you heard of the reply |
 | Begin a new conversation | `await session.reset_state()` | the bot goes quiet and has forgotten everything |
 | Finish this reply, then end | `await session.stop()` | the bot completes its answer and the session ends |
 | End now | `await session.stop(force=True)` | the bot is cut off |
@@ -178,9 +179,8 @@ end_call()        played 50 of 50 frames
 ```
 
 - **`stop()` lets the bot finish.** The agent completes its answer and the caller hears it. They cannot
-  interrupt it, because nothing would answer them. The wait ends after 10 seconds, or 5 for a reply that
-  `prompt_agent` started. If the caller is still talking or has hung up, there is no reply to wait
-  for, and the session ends at once.
+  interrupt it, because nothing would answer them. The wait ends after 10 seconds. If the caller is still
+  talking or has hung up, there is no reply to wait for, and the session ends at once.
 - **`stop(force=True)` cuts the bot off.** Use it when a provider is stuck, a deadline has passed, or
   silence matters more than the sentence.
 - **`end_call()` is for the agent.** Its tool or workflow calls `actions.end_call(reason="...")`, as in

@@ -11,7 +11,8 @@ This chapter builds checks for that, starting with the ones that run in a second
 
 - Complete [chapter 7](../07-observability/), or know that EasyCat keeps a record of each turn. The
   checks here read that record.
-- Run `uv sync --group dev` from the repository root.
+- If you followed the earlier chapters, you have everything you need. Otherwise run `uv sync --group dev`
+  from the repository root.
 - The chapter's script needs no key, microphone or network. The live checks near the end call real
   services and cost a little money.
 
@@ -80,22 +81,29 @@ In your project, make each case a normal pytest test. There is no separate `easy
 def test_support_case(case):
     result = asyncio.run(run_text_turn(SupportAgent(), case.prompt))
     assert_no_error(result, turn_id=result.turn_id)
-    assert_regex(result, pattern=case.pattern)
+    if case.exact is not None:
+        assert_exact_match(result, expected=case.exact)
+    if case.pattern is not None:
+        assert_regex(result, pattern=case.pattern)
 ```
 
 ### One pass proves little with a real model
 
 A model can answer the same question differently each time. If a case goes wrong in one run out of
 ten, a single run passes nine times out of ten. Run it 20 times and the chance of missing the problem
-falls to about 12%. So for a real agent, repeat each important case and require a pass rate:
+falls to about 12%. So for a real agent, repeat each important case:
 
 ```python
 passed = 0
 for _ in range(20):
     result = await run_text_turn(agent, case.prompt)
     passed += bool(re.search(case.pattern, result.response))
-assert passed >= 19, f"{case.name}: only {passed} of 20"
+assert passed == 20, f"{case.name}: only {passed} of 20"
 ```
+
+The 12% belong to this strict version. If you let one failure through (`passed >= 19`), an agent that
+fails one time in ten passes 39% of the time. To allow some failures and still notice such an agent, run
+the case more often.
 
 ## Assertions work on turns and bundles
 

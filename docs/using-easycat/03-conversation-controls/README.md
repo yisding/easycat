@@ -150,10 +150,12 @@ both parts by hand.
 
 ## Finishing: how long a pause survives
 
-A pause costs more than the clock suggests. When you go on speaking, VAD again needs 250
-ms to be sure of it, and the clock keeps running meanwhile. With smart turn off and the
-default 500 ms, the longest pause that stays inside one turn is therefore about 300 ms.
-After a transcript that ends in a full stop, it is almost nothing.
+You can pause for less time than the clock suggests. VAD needs a little over 0.1 seconds to
+notice that you have stopped, and only then does the 0.5 second clock start. When you go on
+speaking, VAD needs 0.25 seconds to be sure of it, and the clock keeps running meanwhile. So
+with smart turn off, the longest pause that stays inside one turn is 0.1 + 0.5 - 0.25
+seconds, about a third of a second. After a transcript that ends in a full stop the clock is
+0.2 seconds, and almost nothing is left.
 
 That is short. People pause for longer than that to find a word. When they do, EasyCat
 sends the first half of the sentence to the agent, the bot starts to answer it, and the
@@ -262,7 +264,7 @@ to finish a sentence. The price is one more thing to learn and hold.
 | A quick "stop" does not stop it | the word is over before VAD has heard 250 ms of speech | lower `min_speech_duration_ms`, and accept more false stops |
 | It misses my first word | the pre-roll is too short | `pre_roll_ms` at least 150 above `min_speech_duration_ms` |
 | It talks on however long I speak | your client ignores `clear`, or no VAD is installed and the STT ends the turns | [chapter 1](../01-runtime-modes/) for the client; a warning in the log for the VAD |
-| The silence and smart-turn settings do nothing | the STT provider decides when turns end | see the table in [chapter 2](../02-providers-and-voices/) |
+| The silence settings do nothing | the STT provider decides when turns end | see the table in [chapter 2](../02-providers-and-voices/); `smart_turn=True` gives the decision back to EasyCat |
 
 Change one setting at a time, and test it with sentences that contain a pause.
 

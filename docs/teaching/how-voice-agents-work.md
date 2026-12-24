@@ -4,6 +4,10 @@
 > where the waiting comes from, and see what has to happen when you interrupt. The chapters then
 > build each part.
 
+EasyCat has two courses, and this page opens both. The chapter numbers here belong to the
+[voice-pipeline ladder](./README.md), which builds every part by hand. The
+[feature ladder](../using-easycat/README.md) has chapter numbers of its own.
+
 ## A phone call has no send button
 
 A text chatbot gets a finished message. You type, you fix a typo, you press Enter, and the program
@@ -49,9 +53,9 @@ flowchart TB
 | **TTS** (text to speech) | one sentence at a time | chunks of audio | [3](./03-parrot-naive/), [6](./06-streaming-agent/) |
 
 Drawn like that it looks like a relay race, each runner waiting for the last. A bot built that way
-works, and you will build one in chapter 5. It is painfully slow. In a good agent the steps overlap:
-speech is being transcribed while you are still talking, and the first sentence is being spoken while
-the model is still writing the third.
+works, and you will build one in [chapter 5](./05-blocking-agent/). It is painfully slow. In a good
+agent the steps overlap: speech is being transcribed while you are still talking, and the first sentence
+is being spoken while the model is still writing the third.
 
 ## Watch one
 
@@ -89,8 +93,9 @@ Four things to notice:
   last 450 ms of sound (the *pre-roll*) and hands it to the recognizer first, so the opening syllable
   is not lost. A real VAD wants 250 ms of speech before it commits, which makes this matter much more.
 - **The words arrive before the decision.** `STTFinal` comes at 553 and `TurnEnded` at 753. For those
-  200 ms EasyCat has the text and is waiting in case the user carries on. A sentence ending in `?`
-  earns this short wait. Without that punctuation the default is 500 ms.
+  200 ms EasyCat has the text and is waiting in case the user carries on. A sentence that
+  ends in a full stop, a question mark or an exclamation mark earns this short wait. Without such an
+  ending the default is 500 ms.
 - **The bot speaks before it has finished writing.** The first few words go to the voice at 776. The
   agent finishes at 836.
 - **The sound outlasts the work.** The agent was done at 836 and the last sound was played at 1644.
@@ -100,7 +105,7 @@ Four things to notice:
 ## Where the wait comes from
 
 When people call a voice agent slow, they mean one number: the time from their last sound to the bot's
-first sound. This ladder calls it the **voice-to-voice gap**.
+first sound. We call it the **voice-to-voice gap**.
 
 People are extremely quick at this. In a study of ten languages, answers to questions began
 [about 208 ms after the question ended](https://pmc.ncbi.nlm.nih.gov/articles/PMC2705608/), on average.
@@ -135,7 +140,8 @@ finished.
 
 You could cut that wait to nothing. Then the bot would talk over everyone who pauses to think.
 Every endpointing rule sits somewhere between those two mistakes, cutting people off and leaving dead
-air. Chapters 3, 4 and 8 are about getting less of both.
+air. Chapters [3](./03-parrot-naive/), [4](./04-vad-preroll/) and [8](./08-smart-turn/) are about getting
+less of both.
 
 ## When you interrupt
 

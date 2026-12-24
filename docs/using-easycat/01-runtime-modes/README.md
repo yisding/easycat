@@ -110,9 +110,10 @@ your laptop and finds no microphone from another machine, that is why.
 
 ### WebSocket
 
-This starts a server with no page. Your own client connects, sends microphone audio as
-16-bit PCM, and plays what comes back. It suits a mobile app, a kiosk, or another server
-on a good network.
+This starts a server with no page. Your own client connects, sends microphone audio, and
+plays what comes back. The format is 16-bit PCM: one signed 16-bit number per sample, one
+channel, no compression, 16,000 samples a second unless the client announces another rate in
+its first message. This mode suits a mobile app, a kiosk, or another server on a good network.
 
 Whoever writes the client takes on three jobs that the bundled browser page does for
 you:

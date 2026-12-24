@@ -151,7 +151,8 @@ The sum leaves out three things:
 
 - The TTS usually gets a whole sentence. A model that opens with forty words delays the first sound
   even if its first token is quick ([chapter 6](../06-streaming-agent/)).
-- The clock starts when the VAD *reports* silence, around 100 ms after the caller's last sound.
+- The clock starts when the VAD *reports* silence. That is almost 200 ms after the caller's last sound
+  ([chapter 4](../04-vad-preroll/)), and the caller waits through it too.
 - With Smart Turn on, the first wait is different. A model listens to how the sentence ends. If it
   is sure, the wait is over at once, and now a faster STT does help. If it is not, the full 500 ms
   apply, with or without a question mark.
@@ -349,7 +350,7 @@ look.
 | `finish_stt_turn` | 9, 10 | `STTCommitter` in `session/_stt_committer.py` | several finals in one turn, a final that never comes |
 | `stream_sentences_to_tts` | 6, 8 | `_SentenceStreamBuffer` in `session/_streaming.py` | abbreviations, decimals, markdown, text without punctuation |
 | `drain_to_speaker` | 9, 10 | `TTSScheduler` in `session/_tts_scheduler.py` | output processors, timeouts, a queue with a limit |
-| `route_barge_in` | 9, 10 | `CancelOrchestrator` in `session/_cancel_orchestrator.py` | stops agent, TTS and playback together |
+| `route_barge_in` | 9, 10 | `TurnManager._handle_barge_in`, then `Session._begin_barge_in` in `session/_session.py` | first asks `CancelOrchestrator` whether a queued hang-up forbids the interruption, then stops agent, TTS and playback together |
 | `TurnLedger` | 9, 10 | `session/interruption.py` | uses confirmations from the far end when there are any |
 | `clean_audio_pipeline` | 10 | `AudioStage` in `stages/audio.py`, `AudioRouter` in `session/_audio_router.py` | feeds the canceller what was really played |
 | the journal | 11 | `SessionJournalSink` in `session/_journal_sink.py`, `runtime/` | redaction, storage on disk |

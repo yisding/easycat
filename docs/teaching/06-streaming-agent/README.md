@@ -324,9 +324,11 @@ Paris," as soon as the comma arrives. With the same fake model and voice, that g
 break falls where a speaker would pause anyway, and only the opening is cut short, when the user is
 waiting. After that EasyCat goes back to whole sentences.
 
-EasyCat does not cure "Sure!". It is a complete sentence, so it still goes out alone. But the next
-piece may then end at the comma, which brings it in sooner and shrinks the hole from 147 ms to 28.
-The prompt is still the better place to fix it.
+EasyCat does not cure "Sure!". It looks for a first clause and finds no comma yet, so it falls back to
+whole sentences, and "Sure!" is one. It still goes out alone. (In exercise 3 you use
+`split_first_clause` without that fallback.) But the next piece may then end at the comma, which
+brings it in sooner and shrinks the hole from 147 ms to 28. The prompt is still the better place to
+fix it.
 
 `strip_markdown` is off by default. When you turn it on, it also changes the text that EasyCat
 reports as the agent's reply and keeps in the conversation, so a transcript on screen loses its
