@@ -278,7 +278,7 @@ record a **journal**, and the file it is saved in a **bundle**. Each script prin
 end. Open one:
 
 ```python
-from easycat.testing.turns import load_bundle
+from easycat.testing import load_bundle
 
 b = load_bundle("docs/teaching/02-transcribe/runs/<file>.bundle")
 for rec in b.records():
@@ -399,9 +399,9 @@ hard "they have finished" is to decide.
 +import numpy as np
 
  from easycat import LocalTransportConfig
--from easycat.audio.format import AudioChunk
-+from easycat.audio.format import PCM16_MONO_24K
-+from easycat.bundles.export import export_debug_bundle
+-from easycat.audio import AudioChunk
++from easycat.audio import PCM16_MONO_24K
++from easycat.bundles import export_debug_bundle
 +from easycat.events import EventBus, STTEventType
 +from easycat.journal import InMemoryRingBuffer, JournalRecordKind
 +from easycat.providers import STTProvider, close_if_supported

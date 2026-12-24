@@ -37,7 +37,7 @@ string — the smallest shape that exercises the whole contract:
 import asyncio
 from collections.abc import AsyncIterator
 
-from easycat.audio.format import AudioChunk
+from easycat.audio import AudioChunk
 from easycat.events import STTEvent, STTEventType
 
 

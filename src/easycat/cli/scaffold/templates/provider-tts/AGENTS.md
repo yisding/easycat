@@ -31,7 +31,7 @@ wired and the pipeline is healthy; it says nothing about live model quality.
 
 ## Conventions
 
-- Use `easycat.testing.turns.run_text_turn` / `run_text_turns` /
+- Use `easycat.testing.run_text_turn` / `run_text_turns` /
   `run_scripted_audio_turn` for deterministic turn regressions; reserve
   `assert_llm_judge` for an explicitly credentialed evaluation lane.
 - Keep the offline `TTSProviderContractSuite` green while adapting the SDK.

@@ -25,8 +25,8 @@ import types
 from pathlib import Path
 
 from easycat import LocalTransportConfig
-from easycat.audio.format import PCM16_MONO_24K
-from easycat.bundles.export import export_debug_bundle
+from easycat.audio import PCM16_MONO_24K
+from easycat.bundles import export_debug_bundle
 from easycat.journal import InMemoryRingBuffer, JournalRecordKind
 from easycat.transports.local import LocalTransport
 

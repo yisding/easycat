@@ -175,7 +175,7 @@ Try it first, then open one hint at a time.
 <summary>Hint 1 of 3</summary>
 
 The `agent.sentence` records in the bundle hold the exact text that went to the voice.
-`load_bundle(PATH).records()` from `easycat.testing.turns` gives you all records as dictionaries.
+`load_bundle(PATH).records()` from `easycat.testing` gives you all records as dictionaries.
 
 </details>
 

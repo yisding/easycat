@@ -14,10 +14,10 @@ import gc
 
 import pytest
 
+from easycat.server import CapacityGate
 from easycat.server import capacity as _capacity
 from easycat.server.browser import WebRTCRoutes
 from easycat.server.session_manager import SessionManager
-from easycat.server.transports import CapacityGate
 from easycat.transports.webrtc_config import WebRTCTransportConfig
 
 

@@ -482,14 +482,13 @@ Compared with chapter 9's `estimate.py`:
  import asyncio
  import collections
  import os
-@@ -32,7 +35,9 @@
- from openai import AsyncOpenAI
+@@ -33,6 +36,8 @@
 
  from easycat import CancelToken, LocalTransportConfig
+ from easycat.audio import PCM16_MONO_24K, AudioChunk
 +from easycat.audio.echo_cancellation import EchoCancellationConfig, create_echo_canceller
- from easycat.audio.format import PCM16_MONO_24K, AudioChunk
 +from easycat.audio.noise_reduction import NoiseReducerConfig, create_noise_reducer
- from easycat.bundles.export import export_debug_bundle
+ from easycat.bundles import export_debug_bundle
  from easycat.events import (
      EventBus,
 @@ -60,7 +65,7 @@

@@ -29,7 +29,7 @@ from pathlib import Path
 import numpy as np
 import sounddevice as sd
 
-from easycat.bundles.export import export_debug_bundle
+from easycat.bundles import export_debug_bundle
 from easycat.journal import InMemoryRingBuffer, JournalRecordKind
 from easycat.recipes import transcribe_file
 

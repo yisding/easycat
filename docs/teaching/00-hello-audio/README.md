@@ -244,7 +244,7 @@ EasyCat never passes bare bytes around. Every piece of audio is an `AudioChunk`,
 `AudioFormat`, so the label from a WAV header travels with each 20 ms:
 
 ```python
-from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+from easycat.audio import PCM16_MONO_16K, AudioChunk
 
 chunk = AudioChunk(data=bytes(640), format=PCM16_MONO_16K)
 print(chunk.duration_ms)  # 20.0

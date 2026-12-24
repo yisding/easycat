@@ -32,7 +32,7 @@ validates credentials at construction, so the offline test stops at the
 workflow. A green run means the app is wired and the pipeline is healthy; it
 says nothing about live model quality — an offline stub cannot decide which
 specialist a model would pick. Build on it with the helpers in
-`easycat.testing.turns`:
+`easycat.testing`:
 
 - `run_text_turn(agent_or_config, "...")` drives one real text turn
   and returns a journal-backed `TurnResult`.

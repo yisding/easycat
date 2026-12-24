@@ -98,7 +98,7 @@ turn is over. None of these eight recordings can tell you how many people that w
 ## 3. Make a slow bot fail a test
 
 **Task.** Write a pytest test that loads the eight turns, computes each caller's wait with `split_the_wait`,
-and fails when P95 is over 1,400 ms. Use `assert_latency` from `easycat.testing.turns`. Put it in
+and fails when P95 is over 1,400 ms. Use `assert_latency` from `easycat.testing`. Put it in
 `.easycat/test_wait.py` and run it with `uv run pytest .easycat/test_wait.py`.
 
 What does the failure message tell you? Then explain what this test would *not* notice if you replaced the

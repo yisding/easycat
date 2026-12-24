@@ -153,7 +153,7 @@ bot's own voice from the captured mic signal.
   draining), `server/health.py` answers `/health/live`, `/health/ready`, and
   `/metrics` for these servers and the phone servers,
   `server/websocket_runtime.py` holds `WebSocketSessionRuntime`, and
-  `server/transports.py` is the import path for both in application code.
+  Application code imports both from `easycat.server`.
   `_internal/auth.py` owns the unified `AuthPolicy` / `BearerTokenAuth` layer,
   and `transports/webrtc_signaling.py` holds `WebRTCSignalingHandlers`, the
   single copy of the stateless WebRTC config/stats/health/root/CORS

@@ -36,9 +36,9 @@ import pytest
 
 from easycat._internal.auth import BearerTokenAuth
 from easycat._internal.net import normalize_auth_token
+from easycat.server import CapacityGate
 from easycat.server.browser import WebRTCRoutes
 from easycat.server.session_manager import SessionManager
-from easycat.server.transports import CapacityGate
 from easycat.transports.webrtc import WebRTCTransport, WebRTCTransportConfig
 
 from ._webrtc_fakes import _FakeWeb

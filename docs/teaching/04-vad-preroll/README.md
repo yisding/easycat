@@ -443,9 +443,9 @@ tuned.
  from pathlib import Path
 
  from easycat import LocalTransportConfig
--from easycat.audio.format import PCM16_MONO_24K
-+from easycat.audio.format import PCM16_MONO_24K, AudioChunk
- from easycat.bundles.export import export_debug_bundle
+-from easycat.audio import PCM16_MONO_24K
++from easycat.audio import PCM16_MONO_24K, AudioChunk
+ from easycat.bundles import export_debug_bundle
 -from easycat.events import Error, EventBus, STTEvent, STTEventType
 +from easycat.events import EventBus, STTEventType, VADStartSpeaking, VADStopSpeaking
  from easycat.journal import InMemoryRingBuffer, JournalRecordKind

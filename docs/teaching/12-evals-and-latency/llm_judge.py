@@ -26,7 +26,8 @@ from pathlib import Path
 
 from openai import AsyncOpenAI
 
-from easycat.testing import turns as testing
+from easycat.testing import extract_transcript as read_transcript
+from easycat.testing import load_bundle
 
 JUDGE_MODEL = "gpt-5.6-luna"
 SCORE_KEYS = ("relevance", "fluency", "appropriate_length")
@@ -45,7 +46,7 @@ Return JSON with keys {relevance, fluency, appropriate_length, reasoning}.
 
 def extract_transcript(bundle_path: Path) -> str:
     """What the STT wrote down and what the agent answered. The sound is not in here."""
-    return testing.extract_transcript(testing.load_bundle(bundle_path))
+    return read_transcript(load_bundle(bundle_path))
 
 
 def parse_judgment(raw: str) -> dict:

@@ -31,7 +31,7 @@ asserted as built behind `pytest.importorskip("agents")`, and
 machinery (the send_text path, the audio pipeline, journal, and latency
 metrics) runs end to end. A green run means the app is wired and the
 pipeline is healthy; it says nothing about live model quality. Build on
-it with the helpers in `easycat.testing.turns`:
+it with the helpers in `easycat.testing`:
 
 - `run_text_turn(agent_or_config, "...")` drives one real text turn
   and returns a journal-backed `TurnResult`.

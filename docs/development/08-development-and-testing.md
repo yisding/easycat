@@ -123,7 +123,7 @@ streaming tests, not a paid provider call. A provider
 wire-protocol change needs unit/cassette/contract evidence and likely a
 separate live canary.
 
-For agent logic, [`easycat.testing.turns`](../../src/easycat/testing/turns.py)
+For agent logic, [`easycat.testing`](../../src/easycat/testing/turns.py)
 provides a similar product-level ladder:
 
 1. load a checked-in bundle and assert records;

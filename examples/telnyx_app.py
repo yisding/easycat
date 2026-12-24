@@ -42,7 +42,7 @@ from easycat import (
     create_session,
     require_env,
 )
-from easycat.server.transports import RuntimeSupervisor, WebSocketSessionRuntime
+from easycat.server import RuntimeSupervisor, WebSocketSessionRuntime
 from easycat.telephony import (
     bearer_token_matches,
     build_answer_payload,

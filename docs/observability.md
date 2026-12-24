@@ -405,5 +405,5 @@ ids, but EasyCat avoids that boundary.
   (voice, once first TTS audio is available) or `text_turn_latency_ms` (text)
   metric record. EasyCat does not reject or alert on slow turns at runtime; use
   the OTel latency histograms (D) and the `easycat latency` bundle summary to
-  observe real numbers, and `assert_latency` from `easycat.testing.turns` to
+  observe real numbers, and `assert_latency` from `easycat.testing` to
   catch regressions in CI.

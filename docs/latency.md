@@ -193,7 +193,7 @@ effects for an unconfirmed transcript.
   `text_turn_latency_ms` (text) metric record, so slow turns are findable; see
   [observability](observability.md). EasyCat does not slow down or reject turns
   to hit a target. For regression gating in CI, use
-  `assert_latency` from `easycat.testing.turns`.
+  `assert_latency` from `easycat.testing`.
 
 ## A worked triage
 

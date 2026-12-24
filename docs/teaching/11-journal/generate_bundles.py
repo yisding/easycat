@@ -20,7 +20,7 @@ import argparse
 import types
 from pathlib import Path
 
-from easycat.bundles.export import export_debug_bundle
+from easycat.bundles import export_debug_bundle
 from easycat.journal.record_contracts import (
     BUILTIN_JOURNAL_RECORD_CONTRACTS,
     validate_builtin_record,

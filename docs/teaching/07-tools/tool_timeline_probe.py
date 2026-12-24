@@ -32,7 +32,7 @@ from typing import Any
 
 from easycat.events import STTEvent, STTEventType, TTSEventType
 from easycat.journal import InMemoryRingBuffer
-from easycat.testing.turns import load_bundle
+from easycat.testing import load_bundle
 
 FIRST_TOKEN_MS = 400  # every model call pays this again
 TOKEN_MS = 20

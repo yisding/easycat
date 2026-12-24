@@ -1,17 +1,12 @@
-"""EasyCat execution journal runtime."""
+"""Writing down what happens in a conversation, while it happens.
 
-from easycat._internal.task_scope import (
-    BackgroundTaskScope,
-    RuntimeCohortSignal,
-    RuntimeMemberKind,
-    RuntimeMemberPolicy,
-    RuntimeResultStatus,
-    RuntimeScope,
-    RuntimeScopeState,
-    RuntimeTaskAction,
-    RuntimeTaskPolicy,
-    RuntimeTerminalResult,
-)
+A journal is an ordered list of records: every provider call, every turn, every
+error. ``memory`` keeps it in a ring buffer and ``sqlite`` keeps it on disk.
+``artifacts`` stores the audio next to it, ``sanitize`` keeps secrets out of it,
+and ``retention`` and ``crash_sweep`` tidy up what older sessions left behind.
+DURABILITY.md says what survives a crash.
+"""
+
 from easycat.journal.artifacts import (
     ArtifactStore,
     FilesystemArtifactStore,
@@ -32,7 +27,6 @@ from easycat.journal.views import FrozenJournalSnapshot, ReadonlySqliteJournal
 
 __all__ = [
     "ArtifactStore",
-    "BackgroundTaskScope",
     "ErrorInfo",
     "ExecutionJournal",
     "FilesystemArtifactStore",
@@ -43,15 +37,6 @@ __all__ = [
     "JournalRecordKind",
     "JournalView",
     "ReadonlySqliteJournal",
-    "RuntimeCohortSignal",
-    "RuntimeMemberKind",
-    "RuntimeMemberPolicy",
-    "RuntimeResultStatus",
-    "RuntimeScope",
-    "RuntimeScopeState",
-    "RuntimeTaskAction",
-    "RuntimeTaskPolicy",
-    "RuntimeTerminalResult",
     "SqliteJournal",
     "TimingInfo",
     "run_retention",

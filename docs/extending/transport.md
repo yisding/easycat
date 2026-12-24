@@ -114,7 +114,7 @@ custom events should copy the bound ID into their `session_id` field too.
 ## Verifying conformance
 
 ```python
-from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+from easycat.audio import PCM16_MONO_16K, AudioChunk
 from easycat.testing import TransportContractSuite
 
 

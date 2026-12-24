@@ -18,8 +18,8 @@ from easycat._internal.concurrency import (
     reap,
     start_owned,
 )
+from easycat.server import WebSocketSessionRuntime, cancel_handler_tasks
 from easycat.server.session_manager import SessionManager
-from easycat.server.transports import WebSocketSessionRuntime, cancel_handler_tasks
 
 
 class _Server:

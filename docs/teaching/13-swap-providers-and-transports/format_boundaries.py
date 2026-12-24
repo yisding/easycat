@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 
-from easycat.audio.format import AudioFormat
+from easycat.audio import AudioFormat
 from easycat.stt.cartesia import CartesiaSTTConfig
 from easycat.stt.deepgram import DeepgramSTTConfig
 from easycat.stt.elevenlabs import ElevenLabsSTTConfig

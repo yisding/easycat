@@ -14,7 +14,7 @@ import json
 from collections.abc import Callable
 
 from easycat import EasyConfig
-from easycat.audio.format import PCM16_MONO_16K
+from easycat.audio import PCM16_MONO_16K
 from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
 from easycat.transports.local import LocalTransportConfig
 from easycat.transports.twilio import TwilioTransportConfig

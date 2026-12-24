@@ -19,7 +19,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from easycat import create_text_session
-from easycat.bundles.bundle import RunBundle
+from easycat.bundles import RunBundle
 
 
 async def probe() -> dict[str, object]:

@@ -15,7 +15,7 @@ import asyncio
 import re
 
 import pytest
-from easycat.testing.turns import (
+from easycat.testing import (
     assert_latency,
     assert_no_error,
     assert_turn_completed,

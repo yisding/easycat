@@ -6,6 +6,10 @@ over WebSocket, or a browser over WebTransport. The Twilio and Telnyx phone
 servers live in :mod:`easycat.telephony` and use the same capacity, drain, health
 and token code.
 
+To put EasyCat in a server of your own, use the parts: :class:`SessionManager`
+owns the sessions, :class:`CapacityGate` limits and drains them, and
+:class:`WebSocketSessionRuntime` runs one session per WebSocket connection.
+
 A server module, and the optional SDK it needs, is imported only when it is
 accessed, so ``import easycat.server`` stays light.
 """
@@ -22,6 +26,7 @@ from easycat._internal.auth import (
     bearer_auth_from_env,
     enforce_bind_guard,
 )
+from easycat._internal.concurrency import RuntimeSupervisor
 from easycat.server.capacity import CapacityGate
 
 if TYPE_CHECKING:
@@ -30,10 +35,17 @@ if TYPE_CHECKING:
         run_webrtc_config_server,
         serve_webrtc_config_sessions,
     )
+    from easycat.server.session_manager import SessionManager
+    from easycat.server.supervisor import SessionAudioBroadcaster
     from easycat.server.websocket import (
         run_websocket_config_server,
         serve_websocket_config_sessions,
         serve_websocket_sessions,
+    )
+    from easycat.server.websocket_runtime import (
+        WebSocketSessionRuntime,
+        cancel_handler_tasks,
+        close_websocket_connections,
     )
     from easycat.server.webtransport import (
         run_webtransport_config_server,
@@ -45,9 +57,15 @@ __all__ = [
     "AuthResult",
     "BearerTokenAuth",
     "CapacityGate",
+    "RuntimeSupervisor",
+    "SessionAudioBroadcaster",
+    "SessionManager",
     "WebRTCRoutes",
+    "WebSocketSessionRuntime",
     "authorized_bind",
     "bearer_auth_from_env",
+    "cancel_handler_tasks",
+    "close_websocket_connections",
     "enforce_bind_guard",
     "run_webrtc_config_server",
     "run_websocket_config_server",
@@ -59,6 +77,11 @@ __all__ = [
 ]
 
 _LAZY_ATTRS = {
+    "SessionAudioBroadcaster": "easycat.server.supervisor",
+    "SessionManager": "easycat.server.session_manager",
+    "WebSocketSessionRuntime": "easycat.server.websocket_runtime",
+    "cancel_handler_tasks": "easycat.server.websocket_runtime",
+    "close_websocket_connections": "easycat.server.websocket_runtime",
     "WebRTCRoutes": "easycat.server.browser",
     "run_webrtc_config_server": "easycat.server.browser",
     "serve_webrtc_config_sessions": "easycat.server.browser",

@@ -16,7 +16,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
-from easycat.testing.turns import load_bundle
+from easycat.testing import load_bundle
 
 # The record that marks each milestone, and where its time is kept during a turn.
 MILESTONES = {

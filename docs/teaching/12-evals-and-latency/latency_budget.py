@@ -16,7 +16,7 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
-from easycat.testing.turns import load_bundle
+from easycat.testing import load_bundle
 
 # Where this chapter starts, not limits that anyone enforces. They add up to 1,400 ms.
 BUDGET_MS = {

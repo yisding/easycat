@@ -1,24 +1,17 @@
-"""Text-first eval helpers and bundle-driven pytest assertions.
+"""Runs turns of an agent and checks what happened in them.
 
-These helpers live in the library (LiveKit 1.0 pattern — ship the
-testing surface in core, not a sidecar package) so authors can turn a
-production failure into a regression test in the same PR that fixes
-it.  The ladder of evals, smallest to largest:
+From the smallest test to the largest:
 
-1. **Bundle fixtures** — :func:`load_bundle` a checked-in ``RunBundle``
-   and assert on its records (``assert_exact_match`` and friends).  This
-   checks the recording and runs no agent.
-2. **Text turns** — :func:`run_text_turn` drives one real agent-bridge
-   turn through ``Session.send_text`` with Noop audio stages and
-   returns a journal-backed :class:`TurnResult` that the same
-   ``assert_*`` helpers accept.  :func:`run_text_turns` runs several
-   inputs against one session, and :func:`run_scripted_audio_turn`
-   drives one turn through the real *audio* pipeline with scripted
-   stub I/O — it checks pipeline wiring, not speech quality.
-3. **Latency + judge** — :func:`assert_latency` budgets turn latency
-   at a percentile; :func:`assert_llm_judge` scores conversational
-   quality with an LLM rubric (teaching chapter 12 promotes the same
-   rubric).
+1. **A recording.** :func:`load_bundle` opens a bundle that you checked in, and
+   ``assert_exact_match`` and the others check its records. No agent runs.
+2. **A text turn.** :func:`run_text_turn` runs your real agent for one turn, with
+   no audio, and returns a :class:`TurnResult` that the same ``assert_*``
+   functions accept. :func:`run_text_turns` runs several turns in one session.
+   :func:`run_scripted_audio_turn` sends one turn through the real audio pipeline
+   with scripted providers: it checks the wiring, not how speech sounds.
+3. **Speed and quality.** :func:`assert_latency` sets a budget for the latency of
+   a percentile of turns, and :func:`assert_llm_judge` asks a model to score a
+   conversation against a rubric.
 """
 
 from __future__ import annotations

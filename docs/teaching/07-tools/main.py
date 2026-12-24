@@ -39,8 +39,8 @@ from typing import NamedTuple
 from openai import AsyncOpenAI
 
 from easycat import LocalTransportConfig
-from easycat.audio.format import PCM16_MONO_24K, AudioChunk
-from easycat.bundles.export import export_debug_bundle
+from easycat.audio import PCM16_MONO_24K, AudioChunk
+from easycat.bundles import export_debug_bundle
 from easycat.events import (
     EventBus,
     STTEventType,

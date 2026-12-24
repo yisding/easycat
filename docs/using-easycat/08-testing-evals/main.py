@@ -15,7 +15,7 @@ import asyncio
 import re
 from dataclasses import dataclass
 
-from easycat.testing.turns import (
+from easycat.testing import (
     TurnResult,
     assert_exact_match,
     assert_latency,

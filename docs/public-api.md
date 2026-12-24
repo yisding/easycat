@@ -188,6 +188,19 @@ or network. They do not need pytest:
   `ScriptedTTS` — the parts themselves.
 - `silent_pcm16_chunk` — one chunk of silence.
 
+The turn helpers test an agent, or check a recorded bundle. The
+[testing guide](testing-and-evals.md) shows how to use them:
+
+- `run_text_turn`, `run_text_turns`, `run_scripted_audio_turn` — run turns and
+  return a `TurnResult`.
+- `load_bundle` — open a recorded bundle. A `TurnResult` and a bundle are both a
+  `RecordSource`, so every check below accepts either.
+- `assert_exact_match`, `assert_regex`, `assert_no_error`,
+  `assert_tool_called`, `assert_turn_completed`, `assert_latency` — the checks.
+- `assert_llm_judge` — a check that asks a model, with `JUDGE_RUBRIC`.
+- `extract_transcript`, `find_record`, `iter_records`, `turn_records` — read the
+  records yourself.
+
 ## Agent Bridge Extension Surface
 
 Agent framework bridges are public from `easycat.agents`, not from

@@ -13,7 +13,7 @@ import json
 import sys
 from pathlib import Path
 
-from easycat.testing.turns import load_bundle
+from easycat.testing import load_bundle
 
 TURN = "ch11-bug02-turn-1"
 

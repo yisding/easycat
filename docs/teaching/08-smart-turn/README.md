@@ -405,8 +405,8 @@ This chapter starts from chapter 6, so the tools from chapter 7 are gone again.
 
 -from easycat import LocalTransportConfig
 +from easycat import LocalTransportConfig, SmartTurnConfig
- from easycat.audio.format import PCM16_MONO_24K, AudioChunk
- from easycat.bundles.export import export_debug_bundle
+ from easycat.audio import PCM16_MONO_24K, AudioChunk
+ from easycat.bundles import export_debug_bundle
  from easycat.events import (
 @@ -44,6 +45,7 @@
  from easycat.journal import InMemoryRingBuffer, JournalRecordKind

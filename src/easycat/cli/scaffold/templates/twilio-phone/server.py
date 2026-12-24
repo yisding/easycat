@@ -17,7 +17,7 @@ from easycat import (
     create_session,
     require_env,
 )
-from easycat.server.transports import RuntimeSupervisor, WebSocketSessionRuntime
+from easycat.server import RuntimeSupervisor, WebSocketSessionRuntime
 from easycat.telephony import (
     reconstruct_public_url,
     twilio_webhook_idempotency_key,

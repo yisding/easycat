@@ -394,7 +394,7 @@ just test-socket
    ```
 
 5. Store only a redacted/minimized fixture appropriate for the repository.
-6. Load it with [`easycat.testing.turns`](../../src/easycat/testing/turns.py).
+6. Load it with [`easycat.testing`](../../src/easycat/testing/turns.py).
 7. Assert the failing record sequence, transcript, tool call, or latency.
 8. Add a smaller unit/property test too when the root cause can be isolated.
 

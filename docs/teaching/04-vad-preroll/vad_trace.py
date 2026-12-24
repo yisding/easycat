@@ -32,7 +32,7 @@ import numpy as np
 from main import END_SILENCE_MS, PREROLL_FRAMES, MiniTurnDetector
 from naive_threshold import rms_energy
 
-from easycat.audio.format import PCM16_MONO_24K, AudioChunk
+from easycat.audio import PCM16_MONO_24K, AudioChunk
 from easycat.events import VADStartSpeaking
 from easycat.vad.silero import SileroVAD
 

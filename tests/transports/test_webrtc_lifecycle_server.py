@@ -1891,8 +1891,8 @@ async def test_serve_webrtc_config_sessions_bounds_shutdown(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     import easycat._internal.extras as extras_module
+    import easycat.server.capacity as capacity_module
     import easycat.server.session_manager as manager_module
-    import easycat.server.transports as transports_module
 
     web, runner, site = _fake_serve_web()
     monkeypatch.setattr(extras_module, "require_module", lambda *_args, **_kwargs: web)
@@ -1915,7 +1915,7 @@ async def test_serve_webrtc_config_sessions_bounds_shutdown(
         assert force
         await asyncio.Event().wait()
 
-    monkeypatch.setattr(transports_module.CapacityGate, "drain", record_drain)
+    monkeypatch.setattr(capacity_module.CapacityGate, "drain", record_drain)
     monkeypatch.setattr(manager_module.SessionManager, "stop_all", hanging_stop_all)
     stop_event = asyncio.Event()
     stop_event.set()
@@ -2001,7 +2001,7 @@ async def test_serve_webrtc_config_sessions_drains_after_listener_stop_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import easycat._internal.extras as extras_module
-    import easycat.server.transports as transports_module
+    import easycat.server.capacity as capacity_module
 
     web, runner, site = _fake_serve_web()
     site.stop = AsyncMock(side_effect=RuntimeError("listener stop failed"))
@@ -2017,7 +2017,7 @@ async def test_serve_webrtc_config_sessions_drains_after_listener_stop_failure(
         assert tuple(sessions_for_keys()) == ()
         drain_called = True
 
-    monkeypatch.setattr(transports_module.CapacityGate, "drain", record_drain)
+    monkeypatch.setattr(capacity_module.CapacityGate, "drain", record_drain)
     stop_event = asyncio.Event()
     stop_event.set()
 
