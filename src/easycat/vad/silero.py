@@ -14,7 +14,7 @@ from typing import Any
 
 from easycat._audio_utils import AudioFrameAligner, PCM16StreamResampler, to_mono_chunk
 from easycat._extras import require_module
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio_format import AudioChunk
 from easycat.events import Event
 from easycat.vad._base import _VADBase
 
@@ -49,20 +49,6 @@ def _reset_onnx_session_cache_after_fork() -> None:
 
 if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_reset_onnx_session_cache_after_fork)
-
-
-def _silero_backend_override() -> str | None:
-    override = os.getenv("EASYCAT_SILERO_BACKEND", "").strip().lower()
-    if override in {"torch", "onnx"}:
-        return override
-    return None
-
-
-def _silero_backend_candidates() -> tuple[str, ...]:
-    override = _silero_backend_override()
-    if override is not None:
-        return (override,)
-    return ("onnx",)
 
 
 def _silero_onnx_model_path() -> str:
@@ -198,7 +184,6 @@ class SileroVAD(_VADBase):
     def __init__(self) -> None:
         super().__init__()
         self._model: Any = None
-        self._backend: str | None = None
 
         # Accumulation buffer for sub-frame chunks
         self._buffer: bytes = b""
@@ -209,125 +194,66 @@ class SileroVAD(_VADBase):
         self._load_model()
 
     def _load_model(self) -> None:
-        """Load the Silero VAD model."""
-        errors: list[str] = []
-        for backend in _silero_backend_candidates():
-            try:
-                if backend == "onnx":
-                    self._load_onnx_model()
-                else:
-                    self._load_torch_model()
-                logger.info("Silero VAD model loaded successfully via %s", self._backend)
-                return
-            except (ImportError, RuntimeError) as exc:
-                errors.append(f"{backend}: {exc}")
-                # A single backend being unavailable is an expected fallback,
-                # so log at debug; the aggregate RuntimeError below surfaces if
-                # every backend candidate fails.
-                logger.debug("Silero VAD %s backend unavailable: %s", backend, exc)
-
-        joined = "; ".join(errors) or "no backend candidates"
-        raise RuntimeError(f"Failed to load Silero VAD model: {joined}")
-
-    def _load_torch_model(self) -> None:
-        raise RuntimeError(
-            "Silero VAD torch backend is disabled because torch.hub loads remote "
-            "Python code without repository pinning or hash verification. Use the "
-            "bundled ONNX model instead: uv add 'easycat[silero-vad]'. From the "
-            "EasyCat repo, use: uv sync --extra silero-vad --group dev."
-        )
-
-    def _load_onnx_model(self) -> None:
+        """Load the bundled Silero VAD ONNX model."""
         try:
-            model_path = _silero_onnx_model_path()
-            self._model = _SileroOnnxModel(model_path)
-        except ImportError as exc:
-            raise RuntimeError(str(exc)) from exc
+            self._model = _SileroOnnxModel(_silero_onnx_model_path())
         except Exception as exc:
-            raise RuntimeError(f"onnx loader failed: {exc}") from exc
-        self._backend = "onnx"
+            raise RuntimeError(f"Failed to load Silero VAD model: {exc}") from exc
+        logger.info("Silero VAD model loaded")
 
-    async def process(self, chunk: AudioChunk) -> AsyncIterator[Event]:  # noqa: C901, PLR0912
+    async def process(self, chunk: AudioChunk) -> AsyncIterator[Event]:
         """Process an audio chunk and yield VAD events.
 
         The chunk must be mono PCM16; the byte stream is decoded as a flat
         int16 sequence. Interleaved multi-channel input is downmixed to mono
         first so frame boundaries and resampling stay correct.
         """
-        np = require_module("numpy", extra="silero-vad", purpose="Silero VAD ONNX")
         chunk = self._source_frame_aligner.align(chunk)
         if chunk.format.channels > 1:
             chunk = to_mono_chunk(chunk)
-        # Silero v6.2.1 handles 8 kHz and 16 kHz natively.  Anything else (24 k,
-        # 48 k, …) resamples to 16 kHz to preserve fidelity.
-        if chunk.format.sample_rate not in _SILERO_SUPPORTED_RATES:
-            chunk = AudioChunk(
-                data=self._audio_resampler.process(
-                    chunk.data,
-                    chunk.format.sample_rate,
-                ),
-                format=PCM16_MONO_16K,
-                timestamp=chunk.timestamp,
-            )
-        elif self._audio_resampler.source_rate is not None:
-            # A native-rate chunk starts a new format segment. Flush the old
-            # converter tail and feed it through VAD before resetting, instead
-            # of discarding ~32ms of audio (gh 1034).
-            tail = self._audio_resampler.finish()
-            if tail:
-                if self._buffer_rate == _SILERO_DEFAULT_RATE and chunk.format.sample_rate == 8000:
-                    # Tail is 16 kHz while next chunk is 8 kHz — flush 16 kHz
-                    # frames before discarding partial remainder, otherwise
-                    # appending tail then clearing for rate switch drops it.
-                    self._buffer += tail
-                    frame_samples_old = _SILERO_FRAME_SAMPLES_AT[_SILERO_DEFAULT_RATE]
-                    frame_bytes_old = frame_samples_old * 2
-                    while len(self._buffer) >= frame_bytes_old:
-                        frame_data = self._buffer[:frame_bytes_old]
-                        self._buffer = self._buffer[frame_bytes_old:]
-                        float_samples = (
-                            np.frombuffer(frame_data, dtype="<i2").astype(np.float32) / 32768.0
-                        )
-                        speech_prob = self._model.predict(float_samples, _SILERO_DEFAULT_RATE)
-                        audio_time = self._advance_audio_time(
-                            frame_samples_old, _SILERO_DEFAULT_RATE
-                        )
-                        for event in self._evaluate_speech(speech_prob, audio_time):
-                            yield event
-                        if len(self._buffer) >= frame_bytes_old:
-                            await asyncio.sleep(0)
-                    self._buffer = b""
-                else:
-                    self._buffer += tail
-        target_rate = chunk.format.sample_rate
+        model_rate = chunk.format.sample_rate
+        if model_rate in _SILERO_SUPPORTED_RATES:
+            # Silero v6.2.1 handles 8 kHz and 16 kHz natively. A native-rate
+            # chunk starts a new format segment, so take what the resampler
+            # still holds instead of discarding ~32ms of audio (gh 1034).
+            self._buffer += self._audio_resampler.finish()
+            pcm = chunk.data
+        else:
+            # Anything else (24 k, 48 k, …) resamples to 16 kHz to preserve fidelity.
+            pcm = self._audio_resampler.process(chunk.data, model_rate)
+            model_rate = _SILERO_DEFAULT_RATE
 
         # A mid-stream 8k<->16k switch would concatenate old-rate remainder
         # bytes with new-rate bytes and slice at the new frame size, garbling
-        # one boundary frame. Drop the stale remainder instead of raising —
-        # VAD is continuous.
-        if self._buffer_rate is not None and self._buffer_rate != target_rate:
+        # one boundary frame. Run the whole old-rate frames, then drop the
+        # partial one instead of raising — VAD is continuous.
+        if self._buffer_rate is not None and self._buffer_rate != model_rate:
+            async for event in self._run_buffered_frames(self._buffer_rate):
+                yield event
             self._buffer = b""
-        self._buffer_rate = target_rate
+        self._buffer_rate = model_rate
 
-        # Accumulate into buffer
-        self._buffer += chunk.data
+        self._buffer += pcm
+        async for event in self._run_buffered_frames(model_rate):
+            yield event
 
-        # Process complete frames
-        frame_samples = _SILERO_FRAME_SAMPLES_AT[target_rate]
+    async def _run_buffered_frames(self, rate: int) -> AsyncIterator[Event]:
+        """Run the model on every complete frame in the buffer."""
+        import numpy as np
+
+        frame_samples = _SILERO_FRAME_SAMPLES_AT[rate]
         frame_bytes = frame_samples * 2  # 2 bytes per PCM16 sample
         while len(self._buffer) >= frame_bytes:
             frame_data = self._buffer[:frame_bytes]
             self._buffer = self._buffer[frame_bytes:]
-
-            # Convert PCM16 to float32 tensor
             float_samples = np.frombuffer(frame_data, dtype="<i2").astype(np.float32) / 32768.0
 
             # Run predict inline rather than via asyncio.to_thread: the ONNX
             # call is ~100us at ~31 frames/s (<0.5% of the 32ms frame budget),
             # so the ~40us thread-hop dispatch adds latency and a context
             # switch per frame without meaningfully freeing the event loop.
-            speech_prob = self._model.predict(float_samples, target_rate)
-            audio_time = self._advance_audio_time(frame_samples, target_rate)
+            speech_prob = self._model.predict(float_samples, rate)
+            audio_time = self._advance_audio_time(frame_samples, rate)
 
             for event in self._evaluate_speech(speech_prob, audio_time):
                 yield event
@@ -387,10 +313,9 @@ class SileroVAD(_VADBase):
             sdk_ver = version("onnxruntime")
         except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
             pass
-        model_name = "silero-vad-v6.2.1-onnx" if self._backend == "onnx" else "silero-vad-unknown"
         return {
             "provider": "silero",
-            "model": model_name,
+            "model": "silero-vad-v6.2.1-onnx",
             "api_version": "unknown",
             "sdk_version": sdk_ver,
         }

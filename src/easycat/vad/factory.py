@@ -51,7 +51,6 @@ class VADConfig:
     funasr_device_id: str | int = "-1"
     funasr_quantize: bool = False
     funasr_intra_op_num_threads: int = 4
-    funasr_cache_dir: str | None = None
     # Shared VAD settings
     # min_speech_duration_ms doubles as the only barge-in debounce: a
     # confirmed VADStartSpeaking during bot playback cancels in-flight
@@ -96,7 +95,6 @@ def _build_funasr(config: VADConfig) -> VADProvider:
         device_id=config.funasr_device_id,
         quantize=config.funasr_quantize,
         intra_op_num_threads=config.funasr_intra_op_num_threads,
-        cache_dir=config.funasr_cache_dir,
     )
 
 

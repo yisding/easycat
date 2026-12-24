@@ -183,4 +183,4 @@ async def test_ten_vad_keeps_buffered_audio_across_source_rate_switch(
         sum(frame_samples) + len(vad._buffer) // 2 + vad._audio_resampler.pending_output_bytes // 2
     )
     assert abs(accounted - fed_samples_16k) <= 1
-    assert vad._audio_time_s == pytest.approx(len(frame_samples) * vad._hop_size / 16_000)
+    assert float(vad._audio_time) == pytest.approx(len(frame_samples) * vad._hop_size / 16_000)

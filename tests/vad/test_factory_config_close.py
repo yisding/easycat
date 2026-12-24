@@ -130,7 +130,7 @@ def test_vad_factory_explicit_silero_fails(monkeypatch: pytest.MonkeyPatch):
             raise RuntimeError("Silero missing")
 
     monkeypatch.setattr(vad_factory_module, "SileroVAD", _BrokenSilero)
-    with pytest.raises(RuntimeError, match="torch|PyTorch|Silero"):
+    with pytest.raises(RuntimeError, match="Silero"):
         create_vad(VADConfig(backend="silero"))
 
 
@@ -174,14 +174,7 @@ def test_vad_factory_explicit_funasr(monkeypatch: pytest.MonkeyPatch):
         "device_id": 0,
         "quantize": True,
         "intra_op_num_threads": 2,
-        "cache_dir": None,
     }
-
-
-def test_vad_factory_explicit_funasr_rejects_cache_dir():
-    """funasr_cache_dir is obsolete with the in-tree runtime."""
-    with pytest.raises(ValueError, match="cache_dir is not supported"):
-        create_vad(VADConfig(backend="funasr", funasr_cache_dir="/tmp/funasr-cache"))
 
 
 def test_vad_factory_silero_preferred(monkeypatch: pytest.MonkeyPatch):
@@ -305,13 +298,10 @@ def test_silero_close_releases_model(monkeypatch: pytest.MonkeyPatch):
         def reset_states(self) -> None:
             pass
 
-    def _load_onnx_model(self: SileroVAD) -> None:
+    def _load_model(self: SileroVAD) -> None:
         self._model = _FakeOnnxModel()
-        self._backend = "onnx"
-        self._torch = None
 
-    monkeypatch.setattr(vad_silero_module, "_silero_backend_candidates", lambda: ("onnx",))
-    monkeypatch.setattr(SileroVAD, "_load_onnx_model", _load_onnx_model)
+    monkeypatch.setattr(SileroVAD, "_load_model", _load_model)
 
     vad = SileroVAD()
     inner = vad._model
@@ -321,7 +311,6 @@ def test_silero_close_releases_model(monkeypatch: pytest.MonkeyPatch):
 
     assert inner.closed is True
     assert vad._model is None
-    assert vad._torch is None
 
 
 def test_silero_onnx_model_close_drops_session():

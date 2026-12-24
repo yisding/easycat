@@ -178,10 +178,10 @@ def test_vad_audio_clock_tracks_consumed_seconds_and_resets() -> None:
         now = vad._advance_audio_time(160, 48_000)
 
     assert now == 10
-    assert vad._audio_time_s == 10.0
+    assert float(vad._audio_time) == 10.0
 
     vad.reset()
 
-    assert vad._audio_time_s == 0.0
+    assert float(vad._audio_time) == 0.0
     assert vad._advance_audio_time(512, 16_000) == Fraction(32, 1000)
-    assert vad._audio_time_s == 0.032
+    assert float(vad._audio_time) == 0.032

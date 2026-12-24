@@ -17,17 +17,7 @@ from easycat.vad import (
     SileroVAD,
 )
 from easycat.vad import silero as vad_silero_module
-from tests.vad._helpers import _assert_extra_hint, _make_chunk
-
-
-def test_silero_backend_candidates_prefer_onnx_by_default(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.delenv("EASYCAT_SILERO_BACKEND", raising=False)
-    assert vad_silero_module._silero_backend_candidates() == ("onnx",)
-
-
-def test_silero_backend_candidates_respect_override(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setenv("EASYCAT_SILERO_BACKEND", "torch")
-    assert vad_silero_module._silero_backend_candidates() == ("torch",)
+from tests.vad._helpers import _make_chunk
 
 
 def test_silero_onnx_model_path_uses_bundled_asset():
@@ -146,40 +136,9 @@ def test_silero_cache_lock_is_reset_after_fork() -> None:
             os.waitpid(pid, 0)
 
 
-def test_silero_fails_when_only_torch_backend_is_allowed(monkeypatch: pytest.MonkeyPatch):
-    """SileroVAD should reject the remote-code-executing torch backend."""
-    monkeypatch.setattr(vad_silero_module, "_silero_backend_candidates", lambda: ("torch",))
-
-    with pytest.raises(RuntimeError) as exc_info:
-        SileroVAD()
-    message = str(exc_info.value)
-    assert "torch backend is disabled" in message
-    _assert_extra_hint(message, "silero-vad")
-
-
-def test_silero_torch_backend_does_not_call_torch_hub(monkeypatch: pytest.MonkeyPatch):
-    """The disabled torch path must not reach torch.hub.load."""
-    mock_torch = MagicMock()
-
-    def _require_module(module_name: str, **_: object) -> object:
-        if module_name == "torch":
-            return mock_torch
-        raise AssertionError(f"unexpected module load: {module_name}")
-
-    monkeypatch.setattr(vad_silero_module, "require_module", _require_module)
-
-    with pytest.raises(RuntimeError) as exc_info:
-        SileroVAD._load_torch_model(MagicMock())
-    message = str(exc_info.value)
-    assert "torch backend is disabled" in message
-    _assert_extra_hint(message, "silero-vad")
-
-    mock_torch.hub.load.assert_not_called()
-
-
 @pytest.mark.asyncio
 async def test_silero_process_mocked_onnx(monkeypatch: pytest.MonkeyPatch):
-    """SileroVAD should detect speech with the ONNX fallback backend."""
+    """SileroVAD should detect speech with the ONNX model."""
     # ``process()`` vectorizes PCM via ``numpy`` (part of the silero-vad
     # extra), so skip when it is absent (e.g. under ``just test-fast``).
     # RecursionError can occur in numpy 2.x under pytest's import hooks.
@@ -201,13 +160,10 @@ async def test_silero_process_mocked_onnx(monkeypatch: pytest.MonkeyPatch):
         def reset_states(self) -> None:
             pass
 
-    def _load_onnx_model(self: SileroVAD) -> None:
+    def _load_model(self: SileroVAD) -> None:
         self._model = _FakeOnnxModel()
-        self._backend = "onnx"
-        self._torch = None
 
-    monkeypatch.setattr(vad_silero_module, "_silero_backend_candidates", lambda: ("onnx",))
-    monkeypatch.setattr(SileroVAD, "_load_onnx_model", _load_onnx_model)
+    monkeypatch.setattr(SileroVAD, "_load_model", _load_model)
 
     vad = SileroVAD()
     vad._min_speech_duration_ms = 0
@@ -219,7 +175,6 @@ async def test_silero_process_mocked_onnx(monkeypatch: pytest.MonkeyPatch):
         events.append(event)
 
     assert any(isinstance(e, VADStartSpeaking) for e in events)
-    assert vad._backend == "onnx"
 
 
 @pytest.mark.asyncio
@@ -241,12 +196,10 @@ async def test_silero_burst_debounce_uses_consumed_audio_time(
         def reset_states(self) -> None:
             pass
 
-    def _load_onnx_model(self: SileroVAD) -> None:
+    def _load_model(self: SileroVAD) -> None:
         self._model = _SpeechModel()
-        self._backend = "onnx"
 
-    monkeypatch.setattr(vad_silero_module, "_silero_backend_candidates", lambda: ("onnx",))
-    monkeypatch.setattr(SileroVAD, "_load_onnx_model", _load_onnx_model)
+    monkeypatch.setattr(SileroVAD, "_load_model", _load_model)
 
     vad = SileroVAD()
     vad.configure(min_speech_duration_ms=250, min_silence_duration_ms=150)
@@ -257,22 +210,20 @@ async def test_silero_burst_debounce_uses_consumed_audio_time(
     events = [event async for event in vad.process(chunk)]
 
     assert [type(event) for event in events] == [VADStartSpeaking]
-    assert vad._audio_time_s == pytest.approx(1.024)
+    assert float(vad._audio_time) == pytest.approx(1.024)
 
 
 def test_vad_reset_restarts_audio_position_clock(monkeypatch: pytest.MonkeyPatch):
-    def _load_onnx_model(self: SileroVAD) -> None:
+    def _load_model(self: SileroVAD) -> None:
         self._model = MagicMock()
-        self._backend = "onnx"
 
-    monkeypatch.setattr(vad_silero_module, "_silero_backend_candidates", lambda: ("onnx",))
-    monkeypatch.setattr(SileroVAD, "_load_onnx_model", _load_onnx_model)
+    monkeypatch.setattr(SileroVAD, "_load_model", _load_model)
     vad = SileroVAD()
     vad._advance_audio_time(8000, 16000)
 
     vad.reset()
 
-    assert vad._audio_time_s == 0.0
+    assert float(vad._audio_time) == 0.0
 
 
 @pytest.mark.asyncio
@@ -292,13 +243,10 @@ async def test_silero_warmup_primes_model_then_resets(monkeypatch: pytest.Monkey
         def reset_states(self) -> None:
             self.reset_calls += 1
 
-    def _load_onnx_model(self: SileroVAD) -> None:
+    def _load_model(self: SileroVAD) -> None:
         self._model = _FakeOnnxModel()
-        self._backend = "onnx"
-        self._torch = None
 
-    monkeypatch.setattr(vad_silero_module, "_silero_backend_candidates", lambda: ("onnx",))
-    monkeypatch.setattr(SileroVAD, "_load_onnx_model", _load_onnx_model)
+    monkeypatch.setattr(SileroVAD, "_load_model", _load_model)
 
     vad = SileroVAD()
     await vad.warmup()
@@ -320,36 +268,14 @@ async def test_silero_warmup_swallows_errors(monkeypatch: pytest.MonkeyPatch):
         def reset_states(self) -> None:
             pass
 
-    def _load_onnx_model(self: SileroVAD) -> None:
+    def _load_model(self: SileroVAD) -> None:
         self._model = _ExplodingOnnxModel()
-        self._backend = "onnx"
-        self._torch = None
 
-    monkeypatch.setattr(vad_silero_module, "_silero_backend_candidates", lambda: ("onnx",))
-    monkeypatch.setattr(SileroVAD, "_load_onnx_model", _load_onnx_model)
+    monkeypatch.setattr(SileroVAD, "_load_model", _load_model)
 
     vad = SileroVAD()
     # Returns cleanly despite the predict raising.
     await vad.warmup()
-
-
-def test_silero_falls_back_to_onnx_after_torch_failure(monkeypatch: pytest.MonkeyPatch):
-    """SileroVAD should use ONNX if an overridden torch loader fails."""
-    monkeypatch.setattr(vad_silero_module, "_silero_backend_candidates", lambda: ("torch", "onnx"))
-
-    def _load_torch_model(self: SileroVAD) -> None:
-        raise RuntimeError("torch loader failed")
-
-    def _load_onnx_model(self: SileroVAD) -> None:
-        self._model = MagicMock()
-        self._backend = "onnx"
-        self._torch = None
-
-    monkeypatch.setattr(SileroVAD, "_load_torch_model", _load_torch_model)
-    monkeypatch.setattr(SileroVAD, "_load_onnx_model", _load_onnx_model)
-
-    vad = SileroVAD()
-    assert vad._backend == "onnx"
 
 
 @pytest.mark.asyncio
@@ -375,13 +301,10 @@ async def test_silero_downmixes_stereo_to_mono(monkeypatch: pytest.MonkeyPatch):
         def reset_states(self) -> None:
             pass
 
-    def _load_onnx_model(self: SileroVAD) -> None:
+    def _load_model(self: SileroVAD) -> None:
         self._model = _FakeOnnxModel()
-        self._backend = "onnx"
-        self._torch = None
 
-    monkeypatch.setattr(vad_silero_module, "_silero_backend_candidates", lambda: ("onnx",))
-    monkeypatch.setattr(SileroVAD, "_load_onnx_model", _load_onnx_model)
+    monkeypatch.setattr(SileroVAD, "_load_model", _load_model)
 
     vad = SileroVAD()
 
@@ -409,12 +332,10 @@ async def test_silero_preserves_stereo_frames_split_across_chunks(
         def reset_states(self) -> None:
             pass
 
-    def _load_onnx_model(self: SileroVAD) -> None:
+    def _load_model(self: SileroVAD) -> None:
         self._model = _FakeOnnxModel()
-        self._backend = "onnx"
 
-    monkeypatch.setattr(vad_silero_module, "_silero_backend_candidates", lambda: ("onnx",))
-    monkeypatch.setattr(SileroVAD, "_load_onnx_model", _load_onnx_model)
+    monkeypatch.setattr(SileroVAD, "_load_model", _load_model)
     monkeypatch.setattr(vad_silero_module, "require_module", lambda *_args, **_kwargs: object())
     vad = SileroVAD()
     fmt = AudioFormat(sample_rate=16_000, channels=2, sample_width=2)
@@ -455,13 +376,10 @@ async def test_silero_discards_stale_remainder_on_rate_change(
         def reset_states(self) -> None:
             pass
 
-    def _load_onnx_model(self: SileroVAD) -> None:
+    def _load_model(self: SileroVAD) -> None:
         self._model = _FakeOnnxModel()
-        self._backend = "onnx"
-        self._torch = None
 
-    monkeypatch.setattr(vad_silero_module, "_silero_backend_candidates", lambda: ("onnx",))
-    monkeypatch.setattr(SileroVAD, "_load_onnx_model", _load_onnx_model)
+    monkeypatch.setattr(SileroVAD, "_load_model", _load_model)
 
     vad = SileroVAD()
 
