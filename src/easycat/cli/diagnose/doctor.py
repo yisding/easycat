@@ -1,7 +1,7 @@
 """``easycat doctor`` — first-run environment verification.
 
 Runs checks against the local environment (python, easycat, env vars,
-provider reachability, onnxruntime, audio resampling, microphone, journal, disk)
+provider reachability, onnxruntime, microphone, journal, disk)
 and prints a Rich table.  Every failure row is tagged with its
 ``EASYCAT_Exxx`` code so the user (or their coding agent) can look up
 the fix via ``easycat explain``.
@@ -40,7 +40,6 @@ from easycat.cli.diagnose._host_checks import (
     check_microphone,
     check_onnxruntime,
     check_python_version,
-    check_resampling_backend,
     check_selected_backends,
     check_selected_extras,
     check_selection_defects,
@@ -157,7 +156,6 @@ def _run_all_checks(
     results.extend(check_selected_backends(selected))
     results.extend(check_provider_reachability(only_provider=only_provider, selected=selected))
     results.append(check_onnxruntime())
-    results.append(check_resampling_backend())
     # The local microphone is only meaningful for the dev profile's
     # local transport; server deployments (production) have no mic, so
     # running the probe there only produces a noisy, irrelevant skip. A

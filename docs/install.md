@@ -193,8 +193,7 @@ separate from DNS/TLS/endpoint reachability.
 ## Runtime notes
 
 - SoXR is a core dependency because transports and providers cross sample-rate
-  boundaries. A dependency-free filtered resampler remains a fallback if the
-  native backend fails.
+  boundaries.
 - Cartesia and ElevenLabs WebSocket TTS keep one context-multiplexed socket per
   voice session by default and warm it during startup. Set
   `persistent_ws=False` to use one socket per utterance.

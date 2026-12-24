@@ -8,7 +8,6 @@ import os
 import sys
 from pathlib import Path
 
-from easycat._audio_utils import resample_backend
 from easycat._extras import PORTAUDIO_INSTALL_FIX
 from easycat.cli.diagnose._requirements import SelectedApp, install_fix
 from easycat.cli.diagnose._results import CheckResult, _registry_fix
@@ -271,29 +270,6 @@ def check_onnxruntime() -> CheckResult:
         name="onnxruntime",
         status="ok",
         detail="onnxruntime importable",
-        requirement="optional",
-        probe="import",
-    )
-
-
-def check_resampling_backend() -> CheckResult:
-    """Report whether high-quality audio resampling is available."""
-    backend = resample_backend()
-    if backend == "linear":
-        return CheckResult(
-            name="audio_resampling",
-            status="skip",
-            detail=(
-                "filtered linear fallback; install an audio extra such as "
-                "easycat[quickstart] for SoXR"
-            ),
-            requirement="optional",
-            probe="import",
-        )
-    return CheckResult(
-        name="audio_resampling",
-        status="ok",
-        detail=f"{backend} high-quality backend",
         requirement="optional",
         probe="import",
     )

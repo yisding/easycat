@@ -77,9 +77,6 @@ def _clip_round_to_pcm16_bytes(samples: np.ndarray) -> bytes:
         struct.pack(f"<{n}h", *(max(-32768, min(32767, int(round(v)))) for v in samples))
     ``np.rint`` uses round-half-to-even, matching Python's built-in ``round()``,
     so the output is byte-identical to the scalar implementation.
-
-    numpy is imported lazily so importing this module does not require numpy
-    to be installed unless a noise-reduction backend that needs it is used.
     """
     import numpy as np
 

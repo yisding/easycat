@@ -434,8 +434,7 @@ Docs: https://yisding.github.io/easycat/
   (`uv run easycat init --list-templates --json` emits the
   same template catalog and post-scaffold command previews).
 - **`uv run easycat doctor`** — reports Python/EasyCat versions, provider
-  credentials and reachability, optional `onnxruntime`, the audio resampling
-  backend, the dev-profile microphone, journal writability, and disk space
+  credentials and reachability, optional `onnxruntime`, the dev-profile microphone, journal writability, and disk space
   (`src/easycat/cli/diagnose/doctor.py`). Use
   `--environment production` to omit the local-microphone probe and
   `--provider <name>` to require and probe one provider. If a scaffolded app

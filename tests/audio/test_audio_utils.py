@@ -1,4 +1,4 @@
-"""Tests for audio utilities: resampling, mono downmix, chunk sizing."""
+"""Tests for audio utilities: resampling, mono downmix."""
 
 import math
 import struct
@@ -8,7 +8,6 @@ import pytest
 from easycat._audio_utils import (
     AudioFrameAligner,
     PCM16StreamResampler,
-    chunk_frames,
     resample,
     resample_chunk,
     to_mono,
@@ -24,25 +23,6 @@ from easycat.audio_format import (
 )
 
 # ── Resampling tests ──────────────────────────────────────────────
-
-
-@pytest.fixture(autouse=True)
-def _reset_resample_backend_state():
-    """Reset the module-global resample backend cache and per-backend
-    log-once tracking before each test so resample tests are
-    order-independent (no cross-test coupling via process-wide globals)."""
-    import easycat._audio_utils as au
-
-    saved_backend = au._resolved_backend
-    saved_logged = set(au._logged_runtime_failure)
-    au._resolved_backend = None
-    au._logged_runtime_failure.clear()
-    try:
-        yield
-    finally:
-        au._resolved_backend = saved_backend
-        au._logged_runtime_failure.clear()
-        au._logged_runtime_failure.update(saved_logged)
 
 
 def test_resample_same_rate_noop():
@@ -96,10 +76,15 @@ def test_resample_chunk_same_rate_returns_same():
     assert result is chunk
 
 
-def test_resample_chunk_resamples_stereo_channels_independently(monkeypatch):
-    import easycat._audio_utils as au
+def _repeat_samples(data: bytes, from_rate: int, to_rate: int) -> bytes:
+    """Upsample by repetition, so the expected samples are exact."""
+    samples = struct.unpack(f"<{len(data) // 2}h", data)
+    repeated = [sample for sample in samples for _ in range(to_rate // from_rate)]
+    return struct.pack(f"<{len(repeated)}h", *repeated)
 
-    monkeypatch.setattr(au, "_resolved_backend", "linear")
+
+def test_resample_chunk_resamples_stereo_channels_independently(monkeypatch):
+    monkeypatch.setattr("easycat._audio_utils.resample", _repeat_samples)
     stereo = AudioFormat(sample_rate=8000, channels=2, sample_width=2)
     data = struct.pack("<8h", *([10_000, -10_000] * 4))
 
@@ -112,9 +97,7 @@ def test_resample_chunk_resamples_stereo_channels_independently(monkeypatch):
 
 
 def test_resample_chunk_drops_incomplete_multichannel_frame(monkeypatch):
-    import easycat._audio_utils as au
-
-    monkeypatch.setattr(au, "_resolved_backend", "linear")
+    monkeypatch.setattr("easycat._audio_utils.resample", _repeat_samples)
     stereo = AudioFormat(sample_rate=8000, channels=2, sample_width=2)
     # One complete stereo frame followed by an orphaned left-channel sample.
     data = struct.pack("<3h", 100, -100, 999)
@@ -125,10 +108,7 @@ def test_resample_chunk_drops_incomplete_multichannel_frame(monkeypatch):
     assert len(result.data) % result.format.frame_size == 0
 
 
-def test_resample_chunk_preserves_timestamp_and_routing_metadata(monkeypatch):
-    import easycat._audio_utils as au
-
-    monkeypatch.setattr(au, "_resolved_backend", "linear")
+def test_resample_chunk_preserves_timestamp_and_routing_metadata():
     turn_ref = object()
     chunk = AudioChunk(data=struct.pack("<2h", 100, 200), format=PCM16_MONO_8K, timestamp=1.5)
     chunk._easycat_replay_chunk = True
@@ -209,19 +189,6 @@ RATE_PAIRS = [
     (48000, 22050),
 ]
 
-# 44.1 kHz-family pairs whose float ratio is not exactly representable. The
-# linear fallback used to divide by that rounded ratio and drop one sample.
-FRACTIONAL_RATE_PAIRS = [
-    (48000, 44100),
-    (24000, 44100),
-    (24000, 22050),
-    (48000, 22050),
-    (24000, 11025),
-    (48000, 11025),
-    (44100, 48000),
-    (44100, 16000),
-]
-
 
 @pytest.mark.parametrize("from_rate,to_rate", RATE_PAIRS)
 def test_resample_rate_pairs_sample_count(from_rate: int, to_rate: int):
@@ -232,40 +199,6 @@ def test_resample_rate_pairs_sample_count(from_rate: int, to_rate: int):
     n_output = len(result) // 2
     expected = int(n_input * to_rate / from_rate)
     assert n_output == expected
-
-
-@pytest.mark.parametrize("n_input", [240, 480, 960])
-@pytest.mark.parametrize(
-    "from_rate,to_rate", list(dict.fromkeys(RATE_PAIRS + FRACTIONAL_RATE_PAIRS))
-)
-def test_linear_resample_sample_count_is_exact_for_fractional_ratios(
-    monkeypatch: pytest.MonkeyPatch, from_rate: int, to_rate: int, n_input: int
-) -> None:
-    """The linear fallback must emit floor(n * to_rate / from_rate) samples.
-
-    It used to compute ``int(n / (from_rate / to_rate))``. For 48 kHz -> 44.1 kHz
-    the rounded float ratio made 480 / ratio land at 440.999..., so every
-    10 ms frame that fell back to linear was one sample short.
-    """
-    import easycat._audio_utils as au
-
-    monkeypatch.setattr(au, "_resolved_backend", "linear")
-    data = struct.pack(f"<{n_input}h", *([500] * n_input))
-    n_output = len(au.resample(data, from_rate, to_rate)) // 2
-    assert n_output == (n_input * to_rate) // from_rate
-
-
-def test_linear_resample_48k_to_44k1_10ms_frame_yields_441_samples(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A 10 ms 48 kHz frame (480 samples) is exactly 441 samples at 44.1 kHz."""
-    import easycat._audio_utils as au
-
-    monkeypatch.setattr(au, "_resolved_backend", "linear")
-    data = struct.pack("<480h", *([500] * 480))
-    assert len(au._resample_linear(data, 48000, 44100)) // 2 == 441
-    data = struct.pack("<240h", *([500] * 240))
-    assert len(au._resample_linear(data, 24000, 44100)) // 2 == 441
 
 
 @pytest.mark.parametrize("from_rate,to_rate", RATE_PAIRS)
@@ -299,43 +232,12 @@ def test_batch_soxr_resample_rounds_dc_exactly(value: int, from_rate: int, to_ra
     (and -1000 as -999): a sign-dependent bias toward zero. The streaming
     soxr path rounds, so the batch path must match it exactly.
     """
-    import easycat._audio_utils as au
-
-    assert au.resample_backend() == "soxr"
     n_input = 1600
     data = struct.pack(f"<{n_input}h", *([value] * n_input))
     result = resample(data, from_rate, to_rate)
     body = _dc_body(struct.unpack(f"<{len(result) // 2}h", result))
     assert body
     assert set(body) == {value}
-
-
-@pytest.mark.parametrize("from_rate,to_rate", [(16000, 48000), (48000, 16000), (24000, 16000)])
-def test_batch_scipy_resample_rounds_to_nearest(from_rate: int, to_rate: int):
-    """Batch scipy must round float output to nearest, like the soxr paths.
-
-    ``resample_poly`` does not reproduce DC exactly for every ratio, so compare
-    against its own float output: rounding stays within 0.5 LSB, whereas the
-    old truncation toward zero was off by up to 1 LSB on both signs.
-    """
-    pytest.importorskip("scipy.signal")
-    np = pytest.importorskip("numpy")
-    from scipy.signal import resample_poly
-
-    import easycat._audio_utils as au
-
-    n_input = 1600
-    source = [
-        int(12000 * math.sin(2 * math.pi * 440 * index / from_rate)) for index in range(n_input)
-    ]
-    data = struct.pack(f"<{n_input}h", *source)
-    result = au._resample_scipy_impl(data, from_rate, to_rate)
-    out = np.frombuffer(result, dtype=np.int16).astype(np.float64)
-    g = math.gcd(from_rate, to_rate)
-    samples = np.asarray(source, dtype=np.float32) / 32768.0
-    expected = resample_poly(samples, to_rate // g, from_rate // g) * 32768.0
-    assert out.shape == expected.shape
-    assert float(np.max(np.abs(out - expected))) <= 0.5 + 1e-6
 
 
 # ── Odd-length chunk handling (split 16-bit sample) ───────────────
@@ -351,71 +253,6 @@ def test_resample_odd_length_does_not_crash():
 def test_resample_single_byte_returns_empty():
     """A lone byte carries no complete sample and resamples to nothing."""
     assert resample(b"\x01", 16000, 24000) == b""
-
-
-def test_resample_odd_length_linear_fallback_does_not_crash(monkeypatch):
-    """The pure-Python (no numpy/soxr/scipy) path must also tolerate an odd
-    trailing byte rather than raising struct.error."""
-    import easycat._audio_utils as au
-
-    monkeypatch.setattr(au, "_resolved_backend", "linear")
-    result = au.resample(b"\x01\x02\x03\x04\x05", 16000, 8000)
-    assert isinstance(result, bytes)
-
-
-def test_resample_runtime_failure_retries_high_quality_backend(monkeypatch, caplog):
-    """A transient soxr failure must fall back to linear for that chunk only
-    and retry soxr on the next chunk, rather than permanently pinning the whole
-    process to the linear resampler (the original one-strike-out bug)."""
-    import easycat._audio_utils as au
-
-    monkeypatch.setattr(au, "_resolved_backend", "soxr")
-
-    calls: list[bytes] = []
-
-    def flaky_soxr(data, from_rate, to_rate):
-        calls.append(data)
-        if len(calls) == 1:
-            raise RuntimeError("transient native-lib hiccup")
-        return b"\x00\x00" * 4
-
-    monkeypatch.setattr(au, "_resample_soxr_impl", flaky_soxr, raising=False)
-
-    payload = struct.pack("<4h", 0, 1000, 2000, 3000)
-
-    # First call: soxr raises -> falls back to linear, but backend stays "soxr".
-    with caplog.at_level("WARNING"):
-        first = au.resample(payload, 8000, 16000)
-    assert isinstance(first, bytes)
-    assert au._resolved_backend == "soxr"
-    assert len(calls) == 1
-    assert sum("soxr resampling failed" in r.message for r in caplog.records) == 1
-
-    # Second call: soxr is retried (not permanently downgraded to linear).
-    second = au.resample(payload, 8000, 16000)
-    assert isinstance(second, bytes)
-    assert len(calls) == 2
-
-
-def test_resample_runtime_failure_logs_once(monkeypatch, caplog):
-    """Repeated soxr failures should warn only once to avoid per-chunk log
-    spam, while still attempting the high-quality backend each time."""
-    import easycat._audio_utils as au
-
-    monkeypatch.setattr(au, "_resolved_backend", "soxr")
-
-    def always_fail(data, from_rate, to_rate):
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr(au, "_resample_soxr_impl", always_fail, raising=False)
-
-    payload = struct.pack("<4h", 0, 1000, 2000, 3000)
-    with caplog.at_level("WARNING"):
-        for _ in range(5):
-            au.resample(payload, 8000, 16000)
-
-    warnings = [r for r in caplog.records if "soxr resampling failed" in r.message]
-    assert len(warnings) == 1
 
 
 def _ten_khz_alias_attenuation_db() -> float:
@@ -448,9 +285,6 @@ def _ten_khz_alias_attenuation_db() -> float:
 
 def test_default_resampler_suppresses_downsampling_alias():
     """Every install must use the native anti-aliased path by default."""
-    import easycat._audio_utils as au
-
-    assert au.resample_backend() == "soxr"
     assert _ten_khz_alias_attenuation_db() < -60
 
 
@@ -506,23 +340,11 @@ def test_default_stream_resampler_bounds_voice_startup_delay(
     assert any(outputs)
 
 
-def test_linear_fallback_suppresses_downsampling_alias(monkeypatch):
-    """The dependency-free recovery path must not fold a 10 kHz tone into speech."""
-    import easycat._audio_utils as au
-
-    monkeypatch.setattr(au, "_resolved_backend", "linear")
-    assert _ten_khz_alias_attenuation_db() < -40
-
-
 @pytest.mark.parametrize(("from_rate", "to_rate"), [(24_000, 16_000), (48_000, 16_000)])
 def test_stream_resampler_matches_whole_signal_across_chunk_boundaries(
     from_rate: int,
     to_rate: int,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import easycat._audio_utils as au
-
-    monkeypatch.setattr(au, "_resolved_backend", "linear")
     samples = [
         int(14_000 * math.sin(2 * math.pi * 1_100 * index / from_rate))
         for index in range(from_rate // 5)
@@ -555,37 +377,6 @@ def test_stream_resampler_matches_whole_signal_across_chunk_boundaries(
     )
 
 
-@pytest.mark.parametrize(
-    ("backend", "state_name"),
-    [
-        ("soxr", "_StreamingSoxrState"),
-        ("scipy", "_StreamingScipyState"),
-    ],
-)
-def test_stream_resampler_uses_selected_quality_backend(
-    monkeypatch: pytest.MonkeyPatch,
-    backend: str,
-    state_name: str,
-) -> None:
-    import easycat._audio_utils as au
-
-    class _State:
-        pending_output_bytes = 0
-
-        def process(self, _samples, *, final):
-            _ = final
-            return b""
-
-    sentinel = _State()
-    monkeypatch.setattr(au, "_resolved_backend", backend)
-    monkeypatch.setattr(au, state_name, lambda _from, _to: sentinel)
-
-    stream = PCM16StreamResampler(16_000)
-    stream.process(b"\x00\x00", 48_000)
-
-    assert stream._state is sentinel
-
-
 def test_stream_resampler_carries_split_sample_byte() -> None:
     stream = PCM16StreamResampler(16_000)
 
@@ -597,65 +388,14 @@ def test_stream_resampler_carries_split_sample_byte() -> None:
     assert stream.finish() == b""
 
 
-@pytest.mark.parametrize(
-    ("from_rate", "to_rate"),
-    [(48_000, 16_000), (16_000, 24_000), *FRACTIONAL_RATE_PAIRS],
-)
-@pytest.mark.parametrize("sample_count", [*range(1, 12), 240, 480, 960])
-def test_linear_stream_resampler_short_input_count_matches_batch(
-    monkeypatch: pytest.MonkeyPatch,
-    from_rate: int,
-    to_rate: int,
-    sample_count: int,
-) -> None:
-    import easycat._audio_utils as au
-
-    monkeypatch.setattr(au, "_resolved_backend", "linear")
-    data = struct.pack(f"<{sample_count}h", *range(sample_count))
-    stream = PCM16StreamResampler(to_rate)
-
-    output = b"".join(
-        stream.process(data[index : index + 2], from_rate) for index in range(0, len(data), 2)
-    )
-    output += stream.finish()
-
-    assert len(output) == len(au._resample_linear(data, from_rate, to_rate))
-
-
-@pytest.mark.parametrize(("from_rate", "to_rate"), [(24_000, 44_100), (44_100, 48_000)])
-@pytest.mark.parametrize("sample_count", [240, 480, 960])
-def test_linear_upsample_stream_matches_batch_for_fractional_ratios(
-    monkeypatch: pytest.MonkeyPatch,
-    from_rate: int,
-    to_rate: int,
-    sample_count: int,
-) -> None:
-    """Batch and streaming linear upsampling interpolate at identical positions.
-
-    Both compute each source position as ``divmod(i * from_rate, to_rate)``,
-    so with no anti-alias filter in play the output bytes must be equal.
-    """
-    import easycat._audio_utils as au
-
-    monkeypatch.setattr(au, "_resolved_backend", "linear")
-    data = struct.pack(f"<{sample_count}h", *range(sample_count))
-    stream = PCM16StreamResampler(to_rate)
-
-    output = stream.process(data, from_rate) + stream.finish()
-
-    assert output == au._resample_linear(data, from_rate, to_rate)
-
-
 def test_stream_resampler_reports_output_retained_until_finish() -> None:
-    import easycat._audio_utils as au
-
     data = struct.pack("<1600h", *range(1600))
     stream = PCM16StreamResampler(24_000)
 
     emitted = stream.process(data, 16_000)
     pending = stream.pending_output_bytes
 
-    assert pending == len(au._resample_linear(data, 16_000, 24_000)) - len(emitted)
+    assert pending == 1600 * 3 // 2 * 2 - len(emitted)
     assert len(stream.finish()) == pending
     assert stream.pending_output_bytes == 0
 
@@ -691,20 +431,6 @@ def test_stream_resampler_finishes_before_source_rate_change() -> None:
     second_segment = PCM16StreamResampler(16_000)
     expected += second_segment.process(second_source, 24_000) + second_segment.finish()
     assert output == expected
-
-
-def test_linear_fallback_does_not_restart_from_zero_for_stream_frames(monkeypatch):
-    """Every constant frame should begin at its signal level, not FIR zero padding."""
-    import easycat._audio_utils as au
-
-    monkeypatch.setattr(au, "_resolved_backend", "linear")
-    frame = struct.pack("<960h", *([12_000] * 960))
-
-    first_samples = [
-        struct.unpack_from("<h", au.resample(frame, 48_000, 16_000))[0] for _ in range(4)
-    ]
-
-    assert min(first_samples) > 11_900
 
 
 def test_resample_chunk_to_48k():
@@ -795,77 +521,3 @@ def test_audio_frame_aligner_discards_partial_frame_on_format_change():
 
 
 # ── Chunk sizing tests ────────────────────────────────────────────
-
-
-def test_chunk_frames_10ms_at_16k():
-    audio = bytes(640)
-    frames = list(chunk_frames(audio, frame_duration_ms=10, sample_rate=16000))
-    assert len(frames) == 2
-    assert all(len(f) == 320 for f in frames)
-
-
-def test_chunk_frames_20ms_at_16k():
-    audio = bytes(1280)
-    frames = list(chunk_frames(audio, frame_duration_ms=20, sample_rate=16000))
-    assert len(frames) == 2
-    assert all(len(f) == 640 for f in frames)
-
-
-def test_chunk_frames_30ms_at_16k():
-    audio = bytes(960)
-    frames = list(chunk_frames(audio, frame_duration_ms=30, sample_rate=16000))
-    assert len(frames) == 1
-    assert len(frames[0]) == 960
-
-
-def test_chunk_frames_partial_final_frame():
-    audio = bytes(500)
-    frames = list(chunk_frames(audio, frame_duration_ms=10, sample_rate=16000))
-    assert len(frames) == 2
-    assert len(frames[0]) == 320
-    assert len(frames[1]) == 180
-
-
-def test_chunk_frames_8k_10ms():
-    audio = bytes(480)
-    frames = list(chunk_frames(audio, frame_duration_ms=10, sample_rate=8000))
-    assert len(frames) == 3
-    assert all(len(f) == 160 for f in frames)
-
-
-def test_chunk_frames_empty_audio():
-    frames = list(chunk_frames(b"", frame_duration_ms=10, sample_rate=16000))
-    assert frames == []
-
-
-@pytest.mark.parametrize(
-    "kwargs",
-    [
-        {"frame_duration_ms": 0, "sample_rate": 16000},
-        {"frame_duration_ms": -10, "sample_rate": 16000},
-        {"frame_duration_ms": 10, "sample_rate": 0},
-        {"frame_duration_ms": 10, "sample_rate": -16000},
-        {"frame_duration_ms": 10, "sample_rate": 16000, "sample_width": 0},
-        {"frame_duration_ms": 10, "sample_rate": 16000, "channels": 0},
-        {"frame_duration_ms": 1, "sample_rate": 999},
-    ],
-)
-def test_chunk_frames_rejects_non_positive_or_zero_byte_frames(kwargs):
-    with pytest.raises(ValueError):
-        list(chunk_frames(b"\x00" * 10, **kwargs))
-
-
-@pytest.mark.parametrize(
-    "kwargs",
-    [
-        {"frame_duration_ms": True, "sample_rate": 16000},
-        {"frame_duration_ms": 10.0, "sample_rate": 16000},
-        {"frame_duration_ms": 10, "sample_rate": True},
-        {"frame_duration_ms": 10, "sample_rate": "16000"},
-        {"frame_duration_ms": 10, "sample_rate": 16000, "sample_width": 2.0},
-        {"frame_duration_ms": 10, "sample_rate": 16000, "channels": False},
-    ],
-)
-def test_chunk_frames_rejects_non_integer_parameters(kwargs):
-    with pytest.raises(TypeError):
-        list(chunk_frames(b"\x00" * 10, **kwargs))
