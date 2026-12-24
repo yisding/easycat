@@ -48,8 +48,8 @@ uv run pytest test_custom_tts.py
 ```
 
 The installable `TTSProviderContractSuite` checks string and typed input,
-normalized audio events, idempotent stop/cancel, and all four
-`version_info()` fields without network access. Bare `uv run pytest` excludes
+normalized audio events, and idempotent stop/cancel without network access.
+Bare `uv run pytest` excludes
 `integration_live`, even when provider credentials are present. Run the live
 lane explicitly after adding it:
 

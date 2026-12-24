@@ -20,7 +20,7 @@ intentionally remains the VAD starter so existing automation does not break.
 | --- | --- |
 | `process(chunk) -> AsyncIterator[Event]` | Yield `VADStartSpeaking` / `VADStopSpeaking` as speech state changes. |
 | `configure(*, min_speech_duration_ms, min_silence_duration_ms, sensitivity)` | Adjust detection thresholds. |
-| `version_info() -> dict[str, str]` | `provider` / `model` / `api_version` / `sdk_version` for the journal. |
+| `version_info() -> dict[str, str]` | Optional: `provider` / `model` / `api_version` / `sdk_version` for the journal. Without it, the journal shows the class name. |
 
 ## A complete provider
 
@@ -74,9 +74,6 @@ class EnergyVAD:
         sensitivity: float = 0.5,
     ) -> None:
         self._threshold = 1000.0 * (1.0 - sensitivity)
-
-    def version_info(self) -> dict[str, str]:
-        return {"provider": "energy", "model": "rms", "api_version": "v1", "sdk_version": "none"}
 ```
 
 A production VAD should also debounce with the configured

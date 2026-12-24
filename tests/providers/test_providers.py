@@ -22,21 +22,13 @@ from easycat.providers import (
     NoiseReducer,
     STTProvider,
     Transport,
-    TransportLike,
     TTSProvider,
     VADProvider,
+    provider_version_info,
 )
 from easycat.tts.input import TTSInput
 
 # ── Stub implementations ──────────────────────────────────────────
-
-
-_STUB_VERSION = {
-    "provider": "stub",
-    "model": "unknown",
-    "api_version": "unknown",
-    "sdk_version": "unknown",
-}
 
 
 class StubSTT:
@@ -55,9 +47,6 @@ class StubSTT:
     async def events(self) -> AsyncIterator[STTEvent]:
         yield STTEvent(type=STTEventType.FINAL, text="stub")
 
-    def version_info(self) -> dict[str, str]:
-        return _STUB_VERSION
-
 
 class StubTTS:
     async def synthesize(self, payload: TTSInput) -> AsyncIterator[TTSEvent]:
@@ -71,9 +60,6 @@ class StubTTS:
 
     async def cancel(self) -> None:
         pass
-
-    def version_info(self) -> dict[str, str]:
-        return _STUB_VERSION
 
 
 class StubVAD:
@@ -89,16 +75,10 @@ class StubVAD:
     ) -> None:
         pass
 
-    def version_info(self) -> dict[str, str]:
-        return _STUB_VERSION
-
 
 class StubNoiseReducer:
     async def process(self, chunk: AudioChunk) -> AudioChunk:
         return chunk
-
-    def version_info(self) -> dict[str, str]:
-        return _STUB_VERSION
 
 
 class StubTransport:
@@ -116,9 +96,6 @@ class StubTransport:
 
     async def clear_audio(self) -> None:
         pass
-
-    def version_info(self) -> dict[str, str]:
-        return _STUB_VERSION
 
 
 # ── Protocol conformance tests ────────────────────────────────────
@@ -144,36 +121,13 @@ def test_stub_transport_is_transport():
     assert isinstance(StubTransport(), Transport)
 
 
-class LegacyTransport:
-    """A custom transport satisfying the audio contract but lacking version_info()."""
+def test_version_info_is_optional_and_defaults_to_the_class_name():
+    class _Versioned(StubSTT):
+        def version_info(self) -> dict[str, str]:
+            return {"provider": "acme", "model": "m1"}
 
-    async def connect(self) -> None:
-        pass
-
-    async def disconnect(self) -> None:
-        pass
-
-    async def receive_audio(self) -> AsyncIterator[AudioChunk]:
-        yield AudioChunk(data=b"\x00\x00", format=PCM16_MONO_16K)
-
-    async def send_audio(self, chunk: AudioChunk) -> None:
-        pass
-
-    async def clear_audio(self) -> None:
-        pass
-
-
-def test_legacy_transport_lacks_version_info_fails_full_protocol():
-    # The full Transport protocol now requires version_info(); a transport that
-    # predates that contract no longer satisfies isinstance(..., Transport).
-    assert not isinstance(LegacyTransport(), Transport)
-
-
-def test_legacy_transport_satisfies_transport_like():
-    # ...but it still matches the narrow audio contract used to discriminate a
-    # pre-built transport instance from a transport config in _create_transport.
-    assert isinstance(LegacyTransport(), TransportLike)
-    assert isinstance(StubTransport(), TransportLike)
+    assert provider_version_info(StubSTT()) == {"provider": "StubSTT"}
+    assert provider_version_info(_Versioned()) == {"provider": "acme", "model": "m1"}
 
 
 class _NoClearTransport:
@@ -190,9 +144,6 @@ class _NoClearTransport:
 
     async def send_audio(self, chunk: AudioChunk) -> None:
         pass
-
-    def version_info(self) -> dict[str, str]:
-        return _STUB_VERSION
 
 
 def test_transport_without_clear_audio_satisfies_protocol():

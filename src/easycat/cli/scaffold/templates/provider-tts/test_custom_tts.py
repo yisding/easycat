@@ -18,15 +18,6 @@ def test_registers_named_tts_shortcut() -> None:
     assert isinstance(create_tts("tone"), ToneTTS)
 
 
-def test_version_info_reports_all_journal_fields() -> None:
-    assert set(ToneTTS().version_info()) >= {
-        "provider",
-        "model",
-        "api_version",
-        "sdk_version",
-    }
-
-
 def test_shortcut_and_options_reach_the_config() -> None:
     register()
     provider = create_tts("tone/custom-model", duration_ms=40)

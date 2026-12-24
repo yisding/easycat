@@ -459,10 +459,6 @@ def test_speech_provider_templates_ship_registration_and_authoring_contracts(
     assert pyproject["tool"]["setuptools"]["py-modules"] == [module_name]
     assert f"register_{role}_provider(" in provider_source
     assert 'capabilities=frozenset({"offline"})' in provider_source
-    assert '"provider"' in provider_source
-    assert '"model"' in provider_source
-    assert '"api_version"' in provider_source
-    assert '"sdk_version"' in provider_source
     assert f'{role}="{provider_name}"' in (template / "agent.py").read_text(encoding="utf-8")
     assert "ProviderContractSuite" in test_source
     assert "integration_live" in test_source

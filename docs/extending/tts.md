@@ -12,9 +12,9 @@ uv run easycat init my-tts --template provider-tts
 ```
 
 It includes the config, `easycat.tts_providers` entry point, named
-registration, `offline` capability declaration, all four `version_info()`
-fields, an offline `TTSProviderContractSuite`, and explicit TODOs for adding
-credentials and an `integration_live` suite without contaminating local tests.
+registration, `offline` capability declaration, an offline
+`TTSProviderContractSuite`, and explicit TODOs for adding credentials and an
+`integration_live` suite without contaminating local tests.
 
 ## The surface
 
@@ -23,7 +23,7 @@ credentials and an `integration_live` suite without contaminating local tests.
 | `synthesize(payload) -> AsyncIterator[TTSEvent]` | Stream audio for one text payload (`str` or `TTSInput`). |
 | `async stop()` | Gracefully stop the current synthesis. |
 | `async cancel()` | Immediately cancel and discard pending output (barge-in). |
-| `version_info() -> dict[str, str]` | `provider` / `model` / `api_version` / `sdk_version` for the journal. |
+| `version_info() -> dict[str, str]` | Optional: `provider` / `model` / `api_version` / `sdk_version` for the journal. Without it, the journal shows the class name. |
 
 ## A complete provider
 
@@ -59,9 +59,6 @@ class SilenceTTS:
 
     async def cancel(self) -> None:
         self._cancelled = True
-
-    def version_info(self) -> dict[str, str]:
-        return {"provider": "silence", "model": "none", "api_version": "v1", "sdk_version": "none"}
 ```
 
 ## Injecting it
@@ -225,8 +222,9 @@ breaking every other provider.
 
 - `cancel()` is the barge-in path — it must take effect quickly, even
   mid-stream. `stop()` may drain what was already buffered.
-- Expose the optional typed `input_policy` property (`TTSInputPolicyProvider`
-  in `easycat.providers`) when the provider accepts more than plain text.
+- Expose the optional `input_policy` property (a
+  `easycat.tts.input.TTSInputPolicy`) when the provider accepts more than plain
+  text.
 - Best-effort word/phoneme alignment can be surfaced as
   `TTSEvent(type=TTSEventType.MARKERS, markers=[...])`; the shape is
   provider-native and recorded for debugging only.

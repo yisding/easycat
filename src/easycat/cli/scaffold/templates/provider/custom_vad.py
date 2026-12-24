@@ -1,9 +1,8 @@
 """EnergyVAD — a custom EasyCat ``VADProvider``.
 
 Implements the Protocol structurally (no base class): ``process`` yields
-speech start/stop events, ``configure`` adjusts thresholds, and
-``version_info`` feeds the session journal. Swap the RMS gate for your own
-detector and keep the same surface.
+speech start/stop events, and ``configure`` adjusts thresholds. Swap the RMS
+gate for your own detector and keep the same surface.
 """
 
 from __future__ import annotations
@@ -56,9 +55,6 @@ class EnergyVAD:
         sensitivity: float = 0.5,
     ) -> None:
         self._config = EnergyVADConfig(threshold=1000.0 * (1.0 - sensitivity))
-
-    def version_info(self) -> dict[str, str]:
-        return {"provider": "energy", "model": "rms", "api_version": "v1", "sdk_version": "none"}
 
 
 def register() -> None:

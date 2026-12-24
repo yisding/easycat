@@ -84,7 +84,7 @@ configuration.
 `easycat init` ships one focused package starter per speech surface. Every
 starter generates `pyproject.toml`, a typed config, a structural provider,
 the matching lazy-discovery entry point, declared capabilities, an offline
-contract suite, complete version metadata, and an opt-in live-test checklist:
+contract suite, and an opt-in live-test checklist:
 
 | Surface | Template | Entry-point group | Offline example |
 | --- | --- | --- | --- |
@@ -121,9 +121,10 @@ uv run pytest tests/contracts                              # offline protocol co
 
 - **Async-first** — all I/O methods are `async`; streaming output is an
   async iterator.
-- **`version_info()`** — every provider returns a `dict[str, str]` with
-  `provider`, `model`, `api_version`, and `sdk_version` keys; the journal
-  records it for postmortems.
+- **Optional `version_info()`** — return a `dict[str, str]` with `provider`,
+  `model`, `api_version`, and `sdk_version` keys, and the journal records it
+  for postmortems. Without it, the journal records the class name. Never put
+  credentials in it.
 - **Cooperative cancellation** — react to `stop()` / `cancel()` /
   `CancelToken` promptly instead of raising.
 - **Optional teardown** — implement `async def aclose(self)` (or `close`)

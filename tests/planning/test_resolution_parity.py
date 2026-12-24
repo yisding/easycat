@@ -123,7 +123,7 @@ class _DuckEchoCanceller:
 
 
 class _DuckTransport:
-    """Satisfies ``TransportLike`` but is registered with no built-in backend."""
+    """Satisfies ``Transport`` but is registered with no built-in backend."""
 
     async def connect(self) -> None:
         pass
@@ -505,7 +505,7 @@ def _custom_instances_checks(
     assert built.echo_spec is config.echo_cancellation
     assert built.transport_spec is config.transport
     # The transport role is recorded BELOW ``_create_transport`` (see
-    # ``_recording._patch_transport_leaves``), so its ``TransportLike``
+    # ``_recording._patch_transport_leaves``), so its ``Transport``
     # injected-instance branch really ran and the SessionConfig holds the caller's
     # own object rather than anything this harness fabricated.
     assert built.session_config.transport is config.transport

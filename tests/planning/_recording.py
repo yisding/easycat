@@ -104,7 +104,7 @@ class _FakeTransport:
 #
 # The ``transport`` role is deliberately ABSENT here: ``_create_transport``
 # (``_factory.py:147``) is a role wrapper, not a leaf — it owns the
-# ``isinstance(config, TransportLike)`` injected-instance branch and the
+# ``isinstance(config, Transport)`` injected-instance branch and the
 # ``config._event_bus`` injection, unlike ``_create_stt``/``_create_vad``/… whose
 # predicates sit above the leaf they call. Patching it out would delete both from
 # the code under test and turn every ``built.transport_spec is config.transport``
@@ -133,7 +133,7 @@ def _patch_transport_leaves(monkeypatch: pytest.MonkeyPatch, record: Any) -> Non
 
     ``_transport_factories()`` (``_factory.py:116``) is the real leaf: it is
     called only after ``_create_transport`` has already handled an injected
-    ``TransportLike`` instance and the ``_event_bus`` injection, so replacing its
+    ``Transport`` instance and the ``_event_bus`` injection, so replacing its
     per-config-type entries leaves both of those branches executing for real
     while still keeping every built-in transport SDK out of the test.
     """

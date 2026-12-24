@@ -51,7 +51,7 @@ from easycat.integrations.agents._agent_runner import (
 )
 from easycat.integrations.agents._factory import auto_adapt_agent
 from easycat.noise_reduction import NoiseReducerConfig, create_noise_reducer
-from easycat.providers import TransportLike
+from easycat.providers import Transport, provider_version_info
 from easycat.runtime.artifacts import FilesystemArtifactStore, InMemoryArtifactStore
 from easycat.runtime.capabilities import (
     bind_identity_sink_if_supported,
@@ -154,13 +154,7 @@ def _transport_factories() -> dict[type[TransportConfig], Any]:
 
 
 def _create_transport(config: TransportConfig, event_bus: EventBus) -> Any:
-    # Discriminate a pre-built transport *instance* from a transport *config*
-    # using the narrow audio contract (TransportLike) rather than the full
-    # Transport protocol. The full protocol also requires version_info(), so
-    # checking it here would silently reject custom transports that satisfy the
-    # audio contract but do not implement version_info(), routing them to the
-    # config-factory path and raising a misleading "Unsupported ..." error.
-    if isinstance(config, TransportLike):
+    if isinstance(config, Transport):
         if hasattr(config, "_event_bus") and config._event_bus is None:
             config._event_bus = event_bus
         return config
@@ -429,8 +423,8 @@ def _emit_provider_versions(
         ("echo_canceller", echo_canceller),
         ("agent", agent),
     ]:
-        if provider is not None and hasattr(provider, "version_info"):
-            versions[role] = provider.version_info()
+        if provider is not None:
+            versions[role] = provider_version_info(provider)
     kind = JournalRecordKind.EVENT
     validate_builtin_record(name="provider_versions", kind=kind, data=versions)
     journal.append(
@@ -480,8 +474,8 @@ class _AudioDecisions:
 class _AudioPipeline:
     """Resolved provider instances and their derived runtime flags."""
 
-    # These remain gradual because the public factory deliberately accepts
-    # pre-version_info provider shapes in addition to the full protocols.
+    # These remain gradual because the public factory accepts any object with
+    # the methods that Session calls.
     stt: Any
     tts: Any
     vad: Any

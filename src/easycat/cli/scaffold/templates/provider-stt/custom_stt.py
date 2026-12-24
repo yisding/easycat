@@ -58,14 +58,6 @@ class ScriptedSTT:
         while (event := await self._queue.get()) is not None:
             yield event
 
-    def version_info(self) -> dict[str, str]:
-        return {
-            "provider": "scripted",
-            "model": self.config.model,
-            "api_version": "offline-v1",
-            "sdk_version": "none",
-        }
-
 
 def register() -> None:
     """Make ``stt="scripted"`` available to ``create_stt`` and every config."""

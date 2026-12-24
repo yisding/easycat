@@ -180,7 +180,7 @@ down as a `Protocol` in `src/easycat/providers.py`, and any class that has them 
 not it has ever heard of EasyCat:
 
 ```python
-class STTProvider(VersionedProvider, Protocol):
+class STTProvider(Protocol):
     async def start_stream(self) -> None: ...
     async def send_audio(self, chunk: AudioChunk) -> None: ...
     async def commit_segment(self) -> bool: ...  # "that was a sentence, settle it"

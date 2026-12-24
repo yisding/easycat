@@ -57,9 +57,6 @@ class LoggingVAD:
             sensitivity=sensitivity,
         )
 
-    def version_info(self) -> dict[str, str]:
-        return {**self._inner.version_info(), "wrapper": "logging"}
-
 
 def main() -> None:
     require_env("OPENAI_API_KEY")

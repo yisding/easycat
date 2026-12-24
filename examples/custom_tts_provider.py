@@ -54,9 +54,6 @@ class LoggingTTS:
     async def cancel(self) -> None:
         await self._inner.cancel()
 
-    def version_info(self) -> dict[str, str]:
-        return {**self._inner.version_info(), "wrapper": "logging"}
-
 
 def main() -> None:
     api_key = require_env("OPENAI_API_KEY")

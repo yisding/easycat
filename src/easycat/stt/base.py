@@ -724,7 +724,7 @@ class STTBase:
         Unknown fields are ``"unknown"`` rather than omitted.
         """
         return {
-            "provider": "unknown",
+            "provider": type(self).__name__,
             "model": "unknown",
             "api_version": "unknown",
             "sdk_version": "unknown",

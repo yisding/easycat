@@ -42,11 +42,6 @@ def test_registers_named_vad_shortcut() -> None:
     assert isinstance(create_vad("energy"), EnergyVAD)
 
 
-def test_version_info_reports_journal_fields() -> None:
-    info = EnergyVAD().version_info()
-    assert {"provider", "model", "api_version", "sdk_version"} <= set(info)
-
-
 def test_emits_events_only_on_speech_transitions() -> None:
     vad = EnergyVAD(EnergyVADConfig(threshold=100.0))
 

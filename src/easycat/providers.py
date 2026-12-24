@@ -16,35 +16,27 @@ from easycat.audio_format import AudioChunk
 from easycat.events import Event, EventBus, STTEvent, TTSEvent
 
 if TYPE_CHECKING:
-    from easycat.tts.input import TTSInput, TTSInputPolicy
+    from easycat.tts.input import TTSInput
 
-# ── Versioned Provider ─────────────────────────────────────────────
+# ── Optional provider capabilities ─────────────────────────────────
 
 
 @runtime_checkable
 class VersionedProvider(Protocol):
-    """Shared contract for providers that report their version info.
+    """Optional capability: name the exact backend behind a provider.
 
-    The framework's journal records a ``provider_versions`` event by calling
-    ``version_info()`` on every wired provider. Implementing this method is a
-    de-facto part of the provider contract; mixing this Protocol into each
-    provider interface makes that dependency explicit and type-checkable.
-
-    Field conventions
-    -----------------
-    The returned mapping may include extra fields, but the installable
-    provider contract suite requires the following four non-empty keys so
-    postmortem diagnosis stays legible across providers. Use ``"unknown"``
-    when a field does not apply:
+    Each session journals what :func:`provider_version_info` returns for its
+    providers, so a bundle shows which backend produced a failure. Every
+    built-in provider implements this method with four non-empty keys, and
+    writes ``"unknown"`` where a field does not apply:
 
     - ``provider``: stable short name of the provider (e.g. ``"openai"``).
-    - ``model``: the model that actually produced the output for this
-      session.
-    - ``api_version``: the provider HTTP/WS API version (e.g. ``"v1"``).
-    - ``sdk_version``: the version of the transport library the *active
-      mode* actually uses — ``"websockets"`` when the provider streams over
-      a WebSocket, ``"httpx"`` when it issues HTTP requests. Providers with
-      a runtime mode switch must mirror the branch they will actually take.
+    - ``model``: the model that produced the output.
+    - ``api_version``: the provider's HTTP/WebSocket API version.
+    - ``sdk_version``: the version of the client library in use, such as
+      ``websockets`` or ``httpx``.
+
+    Never return credentials, signed URLs, or request ids.
     """
 
     def version_info(self) -> dict[str, str]:
@@ -52,7 +44,11 @@ class VersionedProvider(Protocol):
         ...
 
 
-# ── Optional provider capabilities ─────────────────────────────────
+def provider_version_info(provider: object) -> dict[str, str]:
+    """Return ``provider``'s version metadata, or its class name if it has none."""
+    if isinstance(provider, VersionedProvider):
+        return provider.version_info()
+    return {"provider": type(provider).__name__}
 
 
 @runtime_checkable
@@ -73,7 +69,7 @@ class EventBusBindable(Protocol):
 
 
 @runtime_checkable
-class STTProvider(VersionedProvider, Protocol):
+class STTProvider(Protocol):
     """Speech-to-text provider interface.
 
     Providers stream audio in via `send_audio` and produce `STTEvent` objects
@@ -148,7 +144,7 @@ class PendingCommitReporter(Protocol):
 
 
 @runtime_checkable
-class TTSProvider(VersionedProvider, Protocol):
+class TTSProvider(Protocol):
     """Text-to-speech provider interface.
 
     Call `synthesize` with text to get an async iterator of TTSEvent objects.
@@ -182,21 +178,11 @@ class TTSProvider(VersionedProvider, Protocol):
         ...
 
 
-@runtime_checkable
-class TTSInputPolicyProvider(Protocol):
-    """Optional TTS-provider capability: report typed input handling."""
-
-    @property
-    def input_policy(self) -> TTSInputPolicy:
-        """Provider-facing input policy for TTS payload preparation."""
-        ...
-
-
 # ── VAD Provider ───────────────────────────────────────────────────
 
 
 @runtime_checkable
-class VADProvider(VersionedProvider, Protocol):
+class VADProvider(Protocol):
     """Voice activity detection provider interface.
 
     Process audio chunks and yield speech start/stop events.
@@ -221,7 +207,7 @@ class VADProvider(VersionedProvider, Protocol):
 
 
 @runtime_checkable
-class NoiseReducer(VersionedProvider, Protocol):
+class NoiseReducer(Protocol):
     """Noise reduction provider interface.
 
     Processes an audio chunk and returns a cleaned version.
@@ -236,7 +222,7 @@ class NoiseReducer(VersionedProvider, Protocol):
 
 
 @runtime_checkable
-class EchoCanceller(VersionedProvider, Protocol):
+class EchoCanceller(Protocol):
     """Echo cancellation provider interface.
 
     Processes near-end (mic) audio and accepts far-end (speaker) reference.
@@ -255,35 +241,7 @@ class EchoCanceller(VersionedProvider, Protocol):
 
 
 @runtime_checkable
-class TransportLike(Protocol):
-    """Narrow structural contract for an already-constructed transport.
-
-    This mirrors :class:`Transport`'s audio/connection surface but deliberately
-    omits :meth:`VersionedProvider.version_info`. It exists so that the identity
-    discrimination in ``_create_transport`` (distinguishing a pre-built transport
-    instance from a transport *config*) does not silently reject third-party
-    transports that satisfy the audio contract but predate ``version_info()``.
-    """
-
-    async def connect(self) -> None:
-        """Establish the transport connection."""
-        ...
-
-    async def disconnect(self) -> None:
-        """Close the transport connection."""
-        ...
-
-    def receive_audio(self) -> AsyncIterator[AudioChunk]:
-        """Return an async iterator that yields incoming audio chunks."""
-        ...
-
-    async def send_audio(self, chunk: AudioChunk) -> bool:
-        """Send an audio chunk to the remote end."""
-        ...
-
-
-@runtime_checkable
-class Transport(VersionedProvider, Protocol):
+class Transport(Protocol):
     """Audio transport interface for sending/receiving audio.
 
     Handles connection lifecycle and bidirectional audio streaming.

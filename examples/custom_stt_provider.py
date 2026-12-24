@@ -59,9 +59,6 @@ class LoggingSTT:
             print(f"[stt] {event.type.name:<8} {text[:80]}")
             yield event
 
-    def version_info(self) -> dict[str, str]:
-        return {**self._inner.version_info(), "wrapper": "logging"}
-
 
 def main() -> None:
     api_key = require_env("OPENAI_API_KEY")

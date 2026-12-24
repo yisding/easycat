@@ -150,7 +150,7 @@ emitting the new public event themselves.
 ### Implement
 
 1. Add one provider module with a typed config dataclass.
-2. Implement the protocol and `version_info()`.
+2. Implement the protocol, and `version_info()` for a built-in provider.
 3. Normalize all outputs to `STTEvent` or `TTSEvent`.
 4. Implement prompt cancellation and resource teardown.
 5. Publish provider failures through the injected bus without awaiting app

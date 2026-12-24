@@ -36,6 +36,7 @@ from easycat.debug.bundle import (
     RunBundle,
 )
 from easycat.errors import EASYCAT_E401, _attach_error_code
+from easycat.providers import provider_version_info
 from easycat.runtime._record_fields import record_sequence
 
 
@@ -640,9 +641,9 @@ def _collect_provider_versions(session: object) -> dict[str, Any]:
         "agent",
     ):
         provider = getattr(session, attr, None)
-        if provider is not None and hasattr(provider, "version_info"):
+        if provider is not None:
             try:
-                versions[attr] = provider.version_info()
+                versions[attr] = provider_version_info(provider)
             except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
                 pass
     return versions

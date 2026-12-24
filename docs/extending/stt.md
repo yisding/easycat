@@ -13,9 +13,9 @@ uv run easycat init my-stt --template provider-stt
 ```
 
 It includes the config, `easycat.stt_providers` entry point, named
-registration, `offline` capability declaration, all four `version_info()`
-fields, an offline `STTProviderContractSuite`, and explicit TODOs for adding
-credentials and an `integration_live` suite without contaminating local tests.
+registration, `offline` capability declaration, an offline
+`STTProviderContractSuite`, and explicit TODOs for adding credentials and an
+`integration_live` suite without contaminating local tests.
 
 ## The surface
 
@@ -26,7 +26,7 @@ credentials and an `integration_live` suite without contaminating local tests.
 | `async commit_segment() -> bool` | Finalize the current segment without ending the stream; return `False` if unsupported. |
 | `async end_stream()` | Signal that no more audio will be sent. |
 | `events() -> AsyncIterator[STTEvent]` | Yield `STTEvent(type=PARTIAL\|FINAL, text=...)` objects. |
-| `version_info() -> dict[str, str]` | `provider` / `model` / `api_version` / `sdk_version` for the journal. |
+| `version_info() -> dict[str, str]` | Optional: `provider` / `model` / `api_version` / `sdk_version` for the journal. Without it, the journal shows the class name. |
 
 ## A complete provider
 
@@ -64,9 +64,6 @@ class FixedSTT:
     async def events(self) -> AsyncIterator[STTEvent]:
         while (event := await self._events.get()) is not None:
             yield event
-
-    def version_info(self) -> dict[str, str]:
-        return {"provider": "fixed", "model": "none", "api_version": "v1", "sdk_version": "none"}
 ```
 
 ## Injecting it

@@ -48,8 +48,8 @@ uv run pytest test_custom_stt.py
 ```
 
 The installable `STTProviderContractSuite` checks stream reuse, commit
-acceptance, normalized final events, idempotent shutdown, and all four
-`version_info()` fields without network access. Bare `uv run pytest` excludes
+acceptance, normalized final events, and idempotent shutdown without network
+access. Bare `uv run pytest` excludes
 `integration_live`, even when provider credentials are present. Run the live
 lane explicitly after adding it:
 

@@ -386,6 +386,10 @@ async def test_version_info_test_rejects_missing_provider_without_echoing_mappin
     assert "api_key" not in str(exc_info.value)
 
 
+async def test_version_info_test_accepts_a_provider_without_the_method() -> None:
+    await _KitSTTSuite().test_version_info_is_a_redacted_string_mapping(object())
+
+
 async def test_version_info_test_rejects_missing_diagnostic_fields() -> None:
     class _IncompleteSTT(_KitSTT):
         def version_info(self) -> dict[str, str]:

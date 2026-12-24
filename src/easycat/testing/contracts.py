@@ -158,14 +158,15 @@ def _fail_version_info_contract(message: str) -> None:
 class ProviderContractSuite(ContractSuite):
     """Adds the cross-surface ``version_info()`` contract shared by all providers.
 
-    Providers must report the stable four-field diagnostic shape documented by
-    :class:`easycat.providers.VersionedProvider`; use ``"unknown"`` when a
-    field does not apply rather than omitting it.
+    ``version_info()`` is optional. A provider that has it must report the
+    four-field shape documented by :class:`easycat.providers.VersionedProvider`;
+    use ``"unknown"`` when a field does not apply rather than omitting it.
     """
 
     async def test_version_info_is_a_redacted_string_mapping(self, provider: Any) -> None:
-        """``version_info()`` returns str→str metadata free of secrets."""
-        assert isinstance(provider, VersionedProvider)
+        """``version_info()``, if present, returns str→str metadata free of secrets."""
+        if not isinstance(provider, VersionedProvider):
+            return
         info = provider.version_info()
         if not isinstance(info, dict):
             del info

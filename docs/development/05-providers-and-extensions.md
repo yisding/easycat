@@ -43,9 +43,10 @@ The core protocols are runtime-checkable and use duck typing:
 | `EchoCanceller` | near-end audio in/out, far-end reference in | `process`, `feed_reference` |
 | `Transport` | bidirectional audio | `connect`, `disconnect`, `receive_audio`, `send_audio` |
 
-All versioned providers expose `version_info()`. The agreed keys let a bundle
+Built-in providers also have `version_info()`. Its agreed keys let a bundle
 identify the provider/model/API/SDK that produced a failure without leaking
-credentials.
+credentials. The method is optional: for a custom provider without it, the
+journal records the class name.
 
 Runtime-checkable protocols verify member presence, not full async semantics,
 stream termination, return types, or resource behavior. They are dispatch
@@ -416,7 +417,7 @@ class TestAcmeSTT(STTProviderContractSuite):
 ```
 
 The suite checks more than protocol membership: lifecycle, event types,
-iterator termination/freshness, cancellation, version metadata, and redaction.
+iterator termination/freshness, cancellation, and secret-free version metadata.
 EasyCat's own provider contract map is
 [`tests/contracts/README.md`](../../tests/contracts/README.md).
 
@@ -436,7 +437,7 @@ For an in-tree STT/TTS provider:
 
 1. add one implementation module and typed config;
 2. add one `ProviderSpec` to the family catalog;
-3. implement `version_info`, teardown, normalized events, and error
+3. implement teardown, normalized events, and error
    publication;
 4. verify string parsing and config construction;
 5. add unit and offline contract/cassette coverage;
