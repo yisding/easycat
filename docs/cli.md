@@ -91,21 +91,35 @@ project that depends on a published `easycat` gets the registry guidance
 instead. `doctor --manifest` classifies the dependency source of the directory
 holding the manifest, so the fix is right even when you run it from elsewhere.
 
-## Running an application or playground
+## Running an application
 
 ```bash
-easycat serve
-easycat serve --mode browser
-easycat serve --manifest easycat.toml
-easycat serve --manifest easycat.toml --profile production
+easycat serve bot.py               # the VoiceApp named app in bot.py, in the browser
+easycat serve bot.py local         # the same app on this computer's microphone
+easycat serve bot.py twilio --port 8000 # and on the phone; also telnyx
+easycat serve my_package.bots:support websocket --host 0.0.0.0 --port 8765
+```
+
+`serve` imports the file or module you name, finds the `VoiceApp` in it (called
+`app` unless you add `:name`), and calls `app.run(...)` for the place you choose:
+`browser` (the default), `local`, `websocket`, `webtransport`, `twilio`, or
+`telnyx`. Keep the file's own `app.run(...)` under `if __name__ == "__main__":`,
+so that importing it starts nothing.
+
+Everything else comes from the same environment variables `app.run(...)` reads:
+`EASYCAT_SERVE_TOKEN` when a browser, WebSocket or WebTransport server listens
+beyond loopback, `EASYCAT_WEBTRANSPORT_CERT` and `EASYCAT_WEBTRANSPORT_KEY` for
+the TLS files WebTransport needs, and the `TWILIO_*` or `TELNYX_*` settings for
+phone calls. For a phone server, `--port` is the public webhook port.
+
+## Planning a manifest
+
+```bash
 easycat plan --manifest easycat.toml
 easycat plan --manifest easycat.toml --profile production --json
 ```
 
-Without `--manifest`, `serve` starts EasyCat's bundled playground agent. It does
-not import a `VoiceApp` from the current directory. With a manifest, it builds
-the selected `VoiceServer` profile. `plan` resolves the same provider and
-capability inputs without starting the server — and
+`plan` resolves provider and capability inputs without starting a server — and
 `easycat doctor --manifest easycat.toml --profile default` diagnoses that same
 selection against the local machine, so the two describe one selection
 mechanism rather than two. Roles the session does not build, such as a

@@ -443,15 +443,14 @@ Docs: https://yisding.github.io/easycat/
   (`uv run easycat doctor --json`,
   `uv run easycat doctor --env-file .env --json`) for parseable first-run
   environment checks.
-- **`uv run easycat serve`** — serves the browser voice playground on
-  localhost (`src/easycat/cli/serve.py`): one command that wires
-  `EasyConfig.browser()` to the bundled WebRTC client and prints an
+- **`uv run easycat serve examples/voice_app.py`** — runs the `VoiceApp` in a
+  file or module on localhost (`src/easycat/cli/serve.py`): one command that
+  serves it with the bundled WebRTC client and prints an
   `Open http://localhost:8080` URL, with live transcript, interruption
-  indicator, and per-turn latency readout in the page. Needs an OpenAI
-  key; a non-loopback `--host` requires `--token` (or
-  `EASYCAT_SERVE_TOKEN`). Put a remote browser serve behind TLS and pass its
-  HTTPS origin with `--public-url` (or `EASYCAT_SERVE_PUBLIC_URL`); EasyCat
-  will not print a token-bearing direct-HTTP link.
+  indicator, and per-turn latency readout in the page. Add `local`,
+  `websocket`, `webtransport`, `twilio` or `telnyx` to run the same app
+  somewhere else. A non-loopback `--host` requires `EASYCAT_SERVE_TOKEN`;
+  put a remote browser server behind TLS.
 - **`uv run easycat plan`** — resolves an `easycat.toml` profile into its
   provider/capability plan across all seven pipeline roles
   (`src/easycat/cli/plan.py`), reporting the selected provider per role plus

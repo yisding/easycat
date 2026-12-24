@@ -221,7 +221,7 @@ copies it no longer owns.
   opt in to dev mode instead of launching the debugger by hand:
 
   ```bash
-  EASYCAT_DEV=1 easycat serve
+  EASYCAT_DEV=1 easycat serve bot.py
   ```
 
   ```python

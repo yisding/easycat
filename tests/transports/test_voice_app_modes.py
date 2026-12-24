@@ -1,8 +1,8 @@
-"""Browser + WebSocket mode delegation, per-connection factories, and the
-non-loopback token guard.
+"""Browser, WebSocket and WebTransport mode delegation, per-connection
+factories, and the non-loopback token guard.
 
 Server delegation is exercised by monkeypatching the synchronous config-server
-helpers (``run_webrtc_config_server`` / ``run_websocket_config_server``) so the
+helpers (``run_webrtc_config_server`` and its two peers) so the
 tests never open a socket; the captured factory is then invoked with a fake
 transport to assert it builds a fresh per-connection config.
 """
@@ -15,6 +15,7 @@ import pytest
 
 import easycat.server.webrtc_routes as webrtc_module
 import easycat.server.websocket as websocket_module
+import easycat.server.webtransport as webtransport_module
 from easycat.config import EasyConfig
 from easycat.voice_app import VoiceApp
 
@@ -513,7 +514,60 @@ def test_websocket_uses_supplied_config_factory(
     assert captured_websocket["factory"] is factory
 
 
-# ── Non-loopback token guard (BOTH paths) ────────────────────────────
+# ── WebTransport mode delegation ─────────────────────────────────────
+
+
+@pytest.fixture
+def captured_webtransport(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    captured: dict[str, Any] = {}
+
+    def _fake_run(factory: Any, config: Any, **kwargs: Any) -> None:
+        captured["factory"] = factory
+        captured["config"] = config
+
+    monkeypatch.setattr(webtransport_module, "run_webtransport_config_server", _fake_run)
+    monkeypatch.delenv("EASYCAT_WEBTRANSPORT_CERT", raising=False)
+    monkeypatch.delenv("EASYCAT_WEBTRANSPORT_KEY", raising=False)
+    monkeypatch.delenv("EASYCAT_SERVE_TOKEN", raising=False)
+    return captured
+
+
+def test_webtransport_run_builds_the_server_config(
+    monkeypatch: pytest.MonkeyPatch, captured_webtransport: dict[str, Any]
+) -> None:
+    monkeypatch.setenv("EASYCAT_WEBTRANSPORT_CERT", "cert.pem")
+    monkeypatch.setenv("EASYCAT_WEBTRANSPORT_KEY", "key.pem")
+
+    VoiceApp(agent="wt-agent", max_sessions=3).run(
+        "webtransport", host="0.0.0.0", port=4444, serve_token="secret"
+    )
+
+    config = captured_webtransport["config"]
+    assert (config.host, config.port) == ("0.0.0.0", 4444)
+    assert (config.certfile, config.keyfile) == ("cert.pem", "key.pem")
+    assert config.auth_token == "secret"
+    assert config.max_concurrent_sessions == 3
+    transport = _FakeWebSocketTransport()
+    session_config = captured_webtransport["factory"](transport)
+    assert session_config.transport is transport
+    assert session_config.agent == "wt-agent"
+
+
+def test_webtransport_requires_a_certificate(captured_webtransport: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="EASYCAT_WEBTRANSPORT_CERT.*openssl"):
+        VoiceApp(agent="a").run("webtransport")
+    assert captured_webtransport == {}
+
+
+def test_webtransport_non_loopback_requires_token(captured_webtransport: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="without a token"):
+        VoiceApp(agent="a").run(
+            "webtransport", host="0.0.0.0", certfile="cert.pem", keyfile="key.pem"
+        )
+    assert captured_webtransport == {}
+
+
+# ── Non-loopback token guard (every path) ────────────────────────────
 
 
 def test_browser_non_loopback_requires_token(

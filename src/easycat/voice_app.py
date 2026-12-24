@@ -14,7 +14,7 @@ Construction accepts inputs three **mutually exclusive** ways:
 #. A static ``config=EasyConfig.<preset>(...)`` — valid for ``local`` only,
    because a transport-bearing config cannot be safely cloned per connection.
 #. A per-transport ``config_factory`` — the only safe per-connection path for
-   ``browser`` / ``websocket`` / ``twilio`` / ``telnyx``.
+   ``browser`` / ``websocket`` / ``webtransport`` / ``twilio`` / ``telnyx``.
 
 The module imports no heavy provider SDKs at import time; transport and session
 construction is deferred to the per-mode methods.
@@ -34,12 +34,23 @@ if TYPE_CHECKING:
     from easycat.transports.webrtc import WebRTCTransport
     from easycat.transports.websocket import WebSocketConnectionTransport
 
-VoiceMode = Literal["local", "browser", "websocket", "twilio", "telnyx"]
-VoiceModeInput = Literal["local", "browser", "websocket", "twilio", "telnyx", "mic", "ws", "phone"]
+VoiceMode = Literal["local", "browser", "websocket", "webtransport", "twilio", "telnyx"]
+VoiceModeInput = Literal[
+    "local",
+    "browser",
+    "websocket",
+    "webtransport",
+    "twilio",
+    "telnyx",
+    "mic",
+    "ws",
+    "phone",
+]
 
 _LocalMode = Literal["local", "mic"]
 _BrowserMode = Literal["browser"]
 _WebSocketMode = Literal["websocket", "ws"]
+_WebTransportMode = Literal["webtransport"]
 _TwilioMode = Literal["twilio", "phone"]
 _TelnyxMode = Literal["telnyx"]
 
@@ -86,6 +97,12 @@ class _WebSocketModeKwargs(_ServerModeKwargs):
     pass
 
 
+class _WebTransportModeKwargs(_ServerModeKwargs, total=False):
+    certfile: str | None
+    keyfile: str | None
+    allow_query_token: bool
+
+
 class _TwilioModeKwargs(TypedDict, total=False):
     host: str
     media_port: int
@@ -126,7 +143,9 @@ _MODE_ALIASES: dict[str, VoiceMode] = {
     "ws": "websocket",
     "phone": "twilio",
 }
-_CANONICAL_MODES: frozenset[str] = frozenset({"local", "browser", "websocket", "twilio", "telnyx"})
+_CANONICAL_MODES: frozenset[str] = frozenset(
+    {"local", "browser", "websocket", "webtransport", "twilio", "telnyx"}
+)
 
 # High-level ``EasyConfig`` fields ``VoiceApp`` forwards into the chosen preset.
 # These are the ONLY keys forwarded into ``mic()`` / ``browser()`` / ``phone()``
@@ -271,7 +290,7 @@ def _is_shareable_spec(field: str, value: Any) -> bool:
 
 class VoiceApp:
     """A product-level voice bot that runs across local / browser / websocket /
-    twilio / telnyx.
+    webtransport / twilio / telnyx.
 
     Examples
     --------
@@ -462,6 +481,10 @@ class VoiceApp:
             from easycat.transports.websocket import WebSocketTransportConfig
 
             return EasyConfig(transport=WebSocketTransportConfig(), **forwarded)
+        if resolved == "webtransport":
+            from easycat.transports._webtransport_config import WebTransportTransportConfig
+
+            return EasyConfig(transport=WebTransportTransportConfig(), **forwarded)
         provider: Literal["twilio", "telnyx"] = "telnyx" if resolved == "telnyx" else "twilio"
         return EasyConfig.phone(provider=provider, **forwarded)
 
@@ -484,6 +507,13 @@ class VoiceApp:
         self,
         mode: _WebSocketMode,
         **kwargs: Unpack[_WebSocketModeKwargs],
+    ) -> None: ...
+
+    @overload
+    async def serve(
+        self,
+        mode: _WebTransportMode,
+        **kwargs: Unpack[_WebTransportModeKwargs],
     ) -> None: ...
 
     @overload
@@ -519,6 +549,8 @@ class VoiceApp:
             await self._serve_browser(**mode_kwargs)
         elif resolved == "websocket":
             await self._serve_websocket(**mode_kwargs)
+        elif resolved == "webtransport":
+            await self._serve_webtransport(**mode_kwargs)
         elif resolved == "telnyx":
             await self._serve_telnyx(**mode_kwargs)
         else:  # twilio
@@ -543,6 +575,13 @@ class VoiceApp:
         self,
         mode: _WebSocketMode,
         **kwargs: Unpack[_WebSocketModeKwargs],
+    ) -> None: ...
+
+    @overload
+    def run(
+        self,
+        mode: _WebTransportMode,
+        **kwargs: Unpack[_WebTransportModeKwargs],
     ) -> None: ...
 
     @overload
@@ -579,6 +618,8 @@ class VoiceApp:
             self._run_browser(**mode_kwargs)
         elif resolved == "websocket":
             self._run_websocket(**mode_kwargs)
+        elif resolved == "webtransport":
+            self._run_webtransport(**mode_kwargs)
         elif resolved == "telnyx":
             self._run_telnyx(**mode_kwargs)
         else:  # twilio
@@ -729,7 +770,7 @@ class VoiceApp:
         # ``run_webrtc_config_server`` blocks until shutdown, so the URL must be
         # announced first. Pass ``announce=False`` to suppress the helper's own
         # "Server ready..." line and avoid a duplicate. Callers that already
-        # printed the URL (e.g. ``easycat serve``) pass ``announce=False`` here.
+        # printed the URL pass ``announce=False`` here.
         if announce:
             self._announce_browser_url(transport_config)
         run_webrtc_config_server(
@@ -829,6 +870,62 @@ class VoiceApp:
             self._websocket_factory(),
             server_config,
             unsafe_allow_no_auth=unsafe_allow_no_auth,
+        )
+
+    # ── WebTransport mode ────────────────────────────────────────────
+
+    def _webtransport_server_config(self, **kwargs: Any) -> Any:
+        """Build the server config; the TLS certificate and key are required.
+
+        ``certfile`` / ``keyfile`` fall back to ``EASYCAT_WEBTRANSPORT_CERT`` /
+        ``EASYCAT_WEBTRANSPORT_KEY``.
+        """
+        from easycat.transports._webtransport_config import WebTransportTransportConfig
+
+        host = kwargs.pop("host", self._config_kwargs.get("host", "127.0.0.1"))
+        port = kwargs.pop("port", self._config_kwargs.get("port", 4433))
+        max_sessions = kwargs.pop("max_sessions", self._config_kwargs.get("max_sessions"))
+        unsafe_allow_no_auth = kwargs.pop("unsafe_allow_no_auth", False)
+        token = self._resolve_serve_token(
+            kwargs.pop("serve_token", self._config_kwargs.get("serve_token")),
+            host=host,
+            unsafe_allow_no_auth=unsafe_allow_no_auth,
+        )
+        certfile = kwargs.pop("certfile", None) or os.environ.get("EASYCAT_WEBTRANSPORT_CERT")
+        keyfile = kwargs.pop("keyfile", None) or os.environ.get("EASYCAT_WEBTRANSPORT_KEY")
+        allow_query_token = kwargs.pop("allow_query_token", False)
+        self._reject_unknown_mode_kwargs("webtransport", kwargs)
+        if not certfile or not keyfile:
+            raise ValueError(
+                "webtransport needs a TLS certificate and key. Set "
+                "EASYCAT_WEBTRANSPORT_CERT and EASYCAT_WEBTRANSPORT_KEY, or pass certfile= "
+                "and keyfile=. Make a local pair with: openssl req -x509 -newkey rsa:2048 "
+                '-keyout key.pem -out cert.pem -days 1 -nodes -subj "/CN=localhost"'
+            )
+        capacity = {} if max_sessions is None else {"max_concurrent_sessions": max_sessions}
+        return WebTransportTransportConfig(
+            host=host,
+            port=port,
+            certfile=certfile,
+            keyfile=keyfile,
+            auth_token=token,
+            allow_query_token=allow_query_token,
+            unsafe_allow_no_auth=unsafe_allow_no_auth,
+            **capacity,
+        )
+
+    def _run_webtransport(self, **kwargs: Any) -> None:
+        from easycat.server.webtransport import run_webtransport_config_server
+
+        server_config = self._webtransport_server_config(**kwargs)
+        run_webtransport_config_server(self._per_connection_factory("webtransport"), server_config)
+
+    async def _serve_webtransport(self, **kwargs: Any) -> None:
+        from easycat.server.webtransport import serve_webtransport_config_sessions
+
+        server_config = self._webtransport_server_config(**kwargs)
+        await serve_webtransport_config_sessions(
+            self._per_connection_factory("webtransport"), server_config
         )
 
     # ── Twilio mode ──────────────────────────────────────────────────
@@ -1096,12 +1193,12 @@ class VoiceApp:
         if mode in {"twilio", "telnyx"}:
             return _phone_preset_factory(mode, forwarded)
 
-        # WebSocket has no dedicated preset; build EasyConfig with the
-        # per-connection transport directly.
-        def _ws_config(transport: Any) -> EasyConfig:
+        # WebSocket and WebTransport have no dedicated preset; build EasyConfig
+        # with the per-connection transport directly.
+        def _socket_config(transport: Any) -> EasyConfig:
             return EasyConfig(transport=transport, **forwarded)
 
-        return _ws_config
+        return _socket_config
 
     def _resolve_serve_token(
         self,
@@ -1112,8 +1209,8 @@ class VoiceApp:
     ) -> str | None:
         """Enforce the non-loopback token guard for server modes.
 
-        A non-loopback bind requires a token for BOTH the WebRTC and WebSocket
-        paths. The token falls back to ``EASYCAT_SERVE_TOKEN``. The only
+        A non-loopback bind requires a token on the browser, WebSocket and
+        WebTransport paths. The token falls back to ``EASYCAT_SERVE_TOKEN``. The only
         structured escape hatch is ``unsafe_allow_no_auth=True``.
 
         Blank or whitespace-only tokens are normalized to ``None`` (via the
