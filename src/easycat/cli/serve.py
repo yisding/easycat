@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import importlib
 import importlib.util
 import os
@@ -15,6 +16,7 @@ import typer
 from easycat._env import is_truthy
 from easycat.cli._errors import cli_command
 from easycat.cli._output import emit_command_error
+from easycat.errors import EasyCatError
 
 _DEFAULT_ATTRIBUTE = "app"
 _Place = Literal["browser", "local", "websocket", "webtransport", "twilio", "telnyx"]
@@ -44,6 +46,12 @@ def _import_file(path: Path) -> ModuleType:
 
 def _import_module(name: str) -> ModuleType:
     """Import a dotted module name, looking in the working directory first."""
+    not_found = (
+        f"No module named {name!r} in {os.getcwd()}. Pass a file path instead "
+        "(easycat serve path/to/bot.py), or run the command from the project folder."
+    )
+    if not all(name.split(".")):  # "." or ".bot", which import_module does not accept
+        _fail(not_found)
     sys.path.insert(0, os.getcwd())
     try:
         return importlib.import_module(name)
@@ -51,10 +59,7 @@ def _import_module(name: str) -> ModuleType:
         # A missing import inside the target is the target's own error.
         if exc.name is None or not f"{name}.".startswith(f"{exc.name}."):
             raise
-        _fail(
-            f"No module named {name!r} in {os.getcwd()}. Pass a file path instead "
-            "(easycat serve path/to/bot.py), or run the command from the project folder."
-        )
+        _fail(not_found)
 
 
 def load_voice_app(target: str) -> Any:
@@ -72,9 +77,9 @@ def load_voice_app(target: str) -> Any:
     if isinstance(found, VoiceApp):
         return found
     problem = (
-        f"{source} has no attribute {attribute!r}."
-        if found is None
-        else f"{source}:{attribute} is a {type(found).__name__}, not a VoiceApp."
+        f"{source}:{attribute} is not a VoiceApp. Its type is {type(found).__name__}."
+        if hasattr(module, attribute)
+        else f"{source} has no attribute {attribute!r}."
     )
     others = [name for name, value in vars(module).items() if isinstance(value, VoiceApp)]
     if others:
@@ -91,6 +96,18 @@ def _listen_options(where: _Place, host: str | None, port: int | None) -> dict[s
         # Two listeners: --port is the public webhook, --host binds both.
         options = {"host": host, "http_host": host, "http_port": port}
     return {name: value for name, value in options.items() if value is not None}
+
+
+def _settings_problem(exc: ValueError | OSError) -> str | None:
+    """Say what to change when a setting stopped the server, or return ``None``."""
+    if isinstance(exc, ValueError):
+        return str(exc)  # VoiceApp checks its settings and names the fix itself
+    if exc.errno == errno.EADDRINUSE:
+        return (
+            f"Cannot start: {exc.strerror}. Stop the program that uses this port, "
+            "or pass another --port."
+        )
+    return None
 
 
 @cli_command
@@ -124,8 +141,16 @@ def serve(
         app.dev = True
     try:
         app.run(where, **options)
-    except ValueError as exc:
-        # VoiceApp rejects unusable settings with a message that names the fix.
-        if os.environ.get("EASYCAT_DEBUG") == "1":
+    except EasyCatError:
+        raise
+    except ImportError as exc:
+        # A missing extra carries its error code, and the message names the extra.
+        code = getattr(exc, "code", None)
+        if code is None:
             raise
-        _fail(str(exc))
+        raise EasyCatError(code, str(exc), **getattr(exc, "context", {})) from exc
+    except (ValueError, OSError) as exc:
+        problem = _settings_problem(exc)
+        if problem is None or os.environ.get("EASYCAT_DEBUG") == "1":
+            raise
+        _fail(problem)

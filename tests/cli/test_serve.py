@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -129,7 +130,10 @@ def test_serve_dev_mode_comes_from_the_environment(
         (["missing_bot.py"], "No such file: missing_bot.py", "easycat serve bot.py"),
         (["missing_package.bot"], "No module named 'missing_package.bot'", "path/to/bot.py"),
         (["odd_bot.py:nope"], "has no attribute 'nope'", "easycat serve odd_bot.py:desk"),
-        (["odd_bot.py"], "is a str, not a VoiceApp", "easycat serve odd_bot.py:desk"),
+        (["."], "No module named '.'", "path/to/bot.py"),
+        ([""], "No module named ''", "path/to/bot.py"),
+        (["odd_bot.py"], "is not a VoiceApp. Its type is str", "easycat serve odd_bot.py:desk"),
+        (["odd_bot.py:unset"], "Its type is NoneType", "easycat serve odd_bot.py:desk"),
         (["empty_bot.py"], "has no attribute 'app'", "app = VoiceApp(agent=...)"),
         (["odd_bot.py:desk", "local", "--port", "1"], "--port do not apply", "microphone"),
         (["odd_bot.py:desk", "fax"], "'fax' is not one of", "'telnyx'"),
@@ -146,7 +150,8 @@ def test_serve_errors_name_the_problem_and_the_next_step(
     next_step: str,
 ) -> None:
     (tmp_path / "odd_bot.py").write_text(
-        "from easycat import VoiceApp\n\napp = 'hello'\ndesk = VoiceApp(agent='assistant')\n",
+        "from easycat import VoiceApp\n\n"
+        "app = 'hello'\nunset = None\ndesk = VoiceApp(agent='assistant')\n",
         encoding="utf-8",
     )
     (tmp_path / "empty_bot.py").write_text("", encoding="utf-8")
@@ -171,19 +176,64 @@ def test_serve_leaves_errors_inside_the_target_alone(
     assert result.exception.name == "not_installed_anywhere"
 
 
-def test_serve_reports_a_public_bind_without_a_token(
-    cli: CliRunner, typer_app, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The real ``VoiceApp.run`` refuses before it opens a socket."""
-    bot = tmp_path / "public_bot.py"
+@pytest.fixture
+def real_bot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    """A bot file whose real ``VoiceApp.run`` is used."""
+    bot = tmp_path / "real_bot.py"
     bot.write_text(_BOT, encoding="utf-8")
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.delenv("EASYCAT_SERVE_TOKEN", raising=False)
+    monkeypatch.delenv("EASYCAT_DEBUG", raising=False)
     monkeypatch.setenv("EASYCAT_DEBUGGER_DISABLE", "1")
+    yield str(bot)
+    sys.modules.pop("real_bot", None)
 
-    result = cli.invoke(typer_app, ["serve", str(bot), "--host", "0.0.0.0"])
-    sys.modules.pop("public_bot", None)
+
+def test_serve_reports_a_public_bind_without_a_token(
+    cli: CliRunner, typer_app, real_bot: str
+) -> None:
+    result = cli.invoke(typer_app, ["serve", real_bot, "--host", "0.0.0.0"])
 
     assert result.exit_code == 2, result.output
     assert "Refusing to bind '0.0.0.0' without a token" in result.output
     assert "EASYCAT_SERVE_TOKEN" in result.output
+
+
+def test_serve_names_the_extra_that_a_place_needs(
+    cli: CliRunner, typer_app, real_bot: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("easycat._extras._module_is_missing", lambda name: name == "aiohttp.web")
+
+    result = cli.invoke(typer_app, ["serve", real_bot, "browser"])
+
+    assert result.exit_code == 4, result.output
+    assert "EASYCAT_E202" in result.output
+    assert "uv add 'easycat[webrtc]'" in result.output
+
+
+def test_serve_leaves_an_import_error_without_a_code_alone(
+    cli: CliRunner, typer_app, real_bot: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken_factory(self: VoiceApp, mode: str, **_kwargs: Any) -> None:
+        import not_installed_anywhere  # noqa: F401
+
+    monkeypatch.setattr(VoiceApp, "run", broken_factory)
+
+    result = cli.invoke(typer_app, ["serve", real_bot])
+
+    assert isinstance(result.exception, ModuleNotFoundError)
+
+
+@pytest.mark.integration_socket
+def test_serve_reports_a_port_that_is_in_use(cli: CliRunner, typer_app, real_bot: str) -> None:
+    with socket.socket() as other_program:
+        other_program.bind(("127.0.0.1", 0))
+        other_program.listen()
+        port = str(other_program.getsockname()[1])
+
+        result = cli.invoke(typer_app, ["serve", real_bot, "websocket", "--port", port])
+
+    assert result.exit_code == 2, result.output
+    message = " ".join(result.output.split())
+    assert port in message
+    assert "pass another --port" in message
