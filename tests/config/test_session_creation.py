@@ -20,11 +20,11 @@ from easycat import (
 from easycat.config import EasyConfigError, OutboundCallConfig, TelephonyConfig
 from easycat.config import _factory as config_factory
 from easycat.runtime.artifacts import ArtifactWriteReceipt
-from easycat.session._types import CallIdentity
 from easycat.stages._capture import put_artifact_async
 from easycat.stt.deepgram_provider import DeepgramSTTConfig
 from easycat.stt.factory import create_stt
 from easycat.stt.openai_provider import OpenAISTT, OpenAISTTConfig
+from easycat.telephony.call_identity import CallIdentity
 from easycat.telephony.retry import RetryStrategyConfig
 from easycat.timeouts import TimeoutConfig
 from easycat.transports.twilio_media import TwilioConnectionTransport

@@ -7,14 +7,14 @@ import logging
 import math
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import TypeVar
+from typing import Any, TypeVar
 
 import httpx
 
 from easycat._audio_utils import pcm_to_wav as _pcm_to_wav
 from easycat._concurrency import shielded_cleanup
 from easycat.audio_format import AudioChunk, AudioFormat
-from easycat.events import STTEvent
+from easycat.events import STTEvent, WordTimestamp
 from easycat.runtime.scope import (
     RuntimeMemberPolicy,
     RuntimeScope,
@@ -729,3 +729,29 @@ class STTBase:
             "api_version": "unknown",
             "sdk_version": "unknown",
         }
+
+
+def word_timestamps_from_words(words: Any) -> list[WordTimestamp] | None:
+    """Read a provider's JSON word list, skipping entries without text or usable times."""
+    if not isinstance(words, list):
+        return None
+
+    timestamps: list[WordTimestamp] = []
+    for item in words:
+        if not isinstance(item, dict):
+            continue
+        word = item.get("word")
+        if not isinstance(word, str):
+            word = item.get("text")
+        start = item.get("start")
+        end = item.get("end")
+        if not isinstance(word, str) or start is None or end is None:
+            continue
+        try:
+            start_float = float(start)
+            end_float = float(end)
+        except (TypeError, ValueError):
+            continue
+        timestamps.append(WordTimestamp(word=word, start=start_float, end=end_float))
+
+    return timestamps or None

@@ -1,4 +1,4 @@
-"""Helpers for optional dependencies and extras."""
+"""Optional dependencies: import one or say which extra installs it, and read its version."""
 
 from __future__ import annotations
 
@@ -102,3 +102,13 @@ def require_module(
             ImportError(f"{label} could not load {module_name}: {exc}.{hint}"),
             None if portaudio else extra,
         ) from exc
+
+
+def get_package_version(package: str) -> str:
+    """Return the installed version of *package*, or ``"unknown"``."""
+    from importlib.metadata import version
+
+    try:
+        return version(package)
+    except Exception:  # noqa: BLE001 a broken install must not break version reporting
+        return "unknown"

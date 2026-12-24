@@ -10,12 +10,16 @@ from typing import Any
 from urllib.parse import urlencode
 
 from easycat._audio_utils import PCM16StreamResampler
+from easycat._extras import get_package_version
 from easycat._numeric import is_finite_number
-from easycat._provider_helpers import get_package_version, word_timestamps_from_words
 from easycat.audio_format import AudioChunk
 from easycat.events import STTEvent, STTEventType
 from easycat.runtime.scope import RuntimeScope
-from easycat.stt.base import _STT_RECEIVE_FINISH_POLICY, _STT_RUNTIME_CANCEL_POLICY
+from easycat.stt.base import (
+    _STT_RECEIVE_FINISH_POLICY,
+    _STT_RUNTIME_CANCEL_POLICY,
+    word_timestamps_from_words,
+)
 from easycat.stt.websocket_base import _RECEIVE_TASK, WebSocketSTTBase
 
 logger = logging.getLogger(__name__)

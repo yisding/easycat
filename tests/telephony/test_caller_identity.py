@@ -28,8 +28,8 @@ from easycat.integrations.agents.base import (
     AgentTurnInput,
 )
 from easycat.runtime.context import RunContext
-from easycat.session._types import CallIdentity
 from easycat.stages.agent import AgentStage
+from easycat.telephony.call_identity import CallIdentity
 from easycat.telephony.compliance import DNCList
 from easycat.transports.twilio_media import TwilioTransport, TwilioTransportConfig
 

@@ -17,13 +17,11 @@ from typing import Any
 import pytest
 
 from easycat._concurrency import RuntimeSupervisor
-from easycat._provider_helpers import (
-    ProviderErrorEmitter,
-    get_package_version,
-    word_timestamps_from_words,
-)
+from easycat._extras import get_package_version
+from easycat._provider_helpers import ProviderErrorEmitter
 from easycat.events import Error, ErrorStage
 from easycat.runtime.scope import RuntimeScope, RuntimeScopeState
+from easycat.stt.base import word_timestamps_from_words
 
 
 @dataclass

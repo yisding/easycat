@@ -180,15 +180,13 @@ config type several times would make reverse dispatch ambiguous.
 the family catalogs only for consumers that need a cross-family view. Provider
 families remain independently importable.
 
-### Rules several modules share
+### Provider or config?
 
-Session construction, the VAD, noise-reduction, and echo-cancellation factories,
-and the startup banner must agree on two questions: is this value already a
-provider or only its config, and is a noise reducer built at all? The answers
-live in one leaf that imports only the standard library,
-[`_pipeline_decisions.py`](../../src/easycat/_pipeline_decisions.py). Add a rule
-there only when more than one module needs the same answer; a rule that only
-`create_session` applies belongs in
+Session construction and the VAD, noise-reduction, and echo-cancellation
+factories must agree on one question: is this value already a provider or only
+its config? The answer lives in one leaf that imports only the standard library,
+[`_pipeline_decisions.py`](../../src/easycat/_pipeline_decisions.py). A rule that
+only `create_session` applies belongs in
 [`config/_factory.py`](../../src/easycat/config/_factory.py).
 
 ## 5.6 Registration and Entry Points

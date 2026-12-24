@@ -498,9 +498,9 @@ factories that produce them, rather than bypassing `create_session()`.
 `_decide_audio_pipeline` resolves every audio-pipeline decision — which specs
 each role uses, who ends the turns, whether noise reduction is on —
 without constructing any provider, and `_construct_audio_pipeline` builds only what
-those decisions selected, inside the rollback boundary. The few rules that other
-modules must answer the same way, such as "is this value already a live
-provider?", live in the stdlib-only leaf `easycat._pipeline_decisions`.
+those decisions selected, inside the rollback boundary. Every catalog must answer
+"is this value already a live provider?" the same way, so that rule lives in the
+stdlib-only leaf `easycat._pipeline_decisions`.
 
 ## Non-goals
 

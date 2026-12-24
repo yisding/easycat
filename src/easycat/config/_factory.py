@@ -33,7 +33,6 @@ from easycat._pipeline_decisions import (
     is_stt_provider_instance,
     is_tts_provider_instance,
     is_vad_provider_instance,
-    noise_reduction_enabled,
 )
 from easycat._provider_catalog import inject_event_bus
 from easycat.config._emergency_export import _emergency_export_enabled, install_emergency_export
@@ -47,7 +46,11 @@ from easycat.integrations.agents._agent_runner import (
     inject_agent_runtime,
 )
 from easycat.integrations.agents._factory import auto_adapt_agent
-from easycat.noise_reduction import NoiseReducerConfig, create_noise_reducer
+from easycat.noise_reduction import (
+    NoiseReducerConfig,
+    create_noise_reducer,
+    noise_reduction_enabled,
+)
 from easycat.providers import (
     Transport,
     bind_identity_sink_if_supported,
@@ -880,7 +883,7 @@ def _build_audio_session(
 
 def _subscribe_outbound_identity(session: Session) -> None:
     from easycat.events import CallInitiated
-    from easycat.session._types import CallIdentity
+    from easycat.telephony.call_identity import CallIdentity
 
     def on_call_initiated(event: CallInitiated) -> None:
         identity = session._caller_id.private_identity

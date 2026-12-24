@@ -5,7 +5,8 @@ from __future__ import annotations
 import pytest
 
 from easycat.errors import EasyCatError, EasyConfigError
-from easycat.session._types import CallIdentity, SessionConfig
+from easycat.session._types import SessionConfig
+from easycat.telephony.call_identity import CallIdentity
 
 
 @pytest.mark.parametrize(

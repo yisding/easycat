@@ -14,6 +14,7 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 from easycat.telephony._stream_tokens import StreamTokenContext
+from easycat.telephony.call_identity import CallIdentity
 from easycat.transports._telephony_media import parse_wire_int as _parse_twilio_int
 from easycat.transports._telephony_media import run_stream_token_validation
 
@@ -30,10 +31,8 @@ def _parse_twilio_start_identity(
     call_sid: str | None,
     *,
     excluded_parameter_names: set[str] | None = None,
-) -> tuple[Any, str, str]:
+) -> tuple[CallIdentity, str, str]:
     """Build a CallIdentity from Twilio ``start.customParameters``."""
-    from easycat.session._types import CallIdentity
-
     params = _custom_parameters(start) or {}
     for name in excluded_parameter_names or set():
         params.pop(name, None)

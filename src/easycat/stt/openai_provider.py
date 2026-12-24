@@ -9,8 +9,9 @@ from dataclasses import dataclass, field
 
 import httpx
 
+from easycat._extras import get_package_version
 from easycat._numeric import is_finite_number
-from easycat._provider_helpers import ProviderErrorEmitter, get_package_version
+from easycat._provider_helpers import ProviderErrorEmitter
 from easycat.audio_format import AudioChunk, AudioFormat
 from easycat.events import ErrorStage, STTEvent, STTEventType
 from easycat.stt.base import (

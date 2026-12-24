@@ -1,11 +1,8 @@
-"""Small pipeline rules that several modules must answer the same way.
+"""Is this value a built provider, or only the config of one?
 
-* Is this value already a provider, or only its config? Session construction and
-  the provider catalogs behind ``create_stt``, ``create_vad`` and the others all
-  ask it.
-* Is a noise reducer built? Session construction and the startup banner ask it.
-
-The module imports only the standard library, so any of them can import it.
+Session construction and the provider catalogs behind ``create_stt``,
+``create_vad`` and the others all ask it. This module imports only the standard
+library, so any of them can import it.
 """
 
 from __future__ import annotations
@@ -63,12 +60,3 @@ def is_noise_reducer_instance(value: Any) -> bool:
 def is_echo_canceller_instance(value: Any) -> bool:
     """Whether ``value`` is a live echo canceller rather than an AEC config."""
     return is_provider_instance(value, ECHO_CANCELLER_INSTANCE_METHODS)
-
-
-def noise_reduction_enabled(*, enable_noise_reduction: Any, noise_reduction: Any) -> bool:
-    """The single expression that decides whether a reducer is built at all.
-
-    An explicit ``noise_reduction=`` value opts in on its own, so the flag only
-    has to carry the "default reducer, please" case.
-    """
-    return bool(enable_noise_reduction or noise_reduction is not None)

@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 from typing import Any, ClassVar, Protocol
 from uuid import uuid4
 
+from easycat.events import SessionActionResult
+
 logger = logging.getLogger(__name__)
 
 MAX_DTMF_DIGITS = 128
@@ -154,14 +156,6 @@ class CustomAction(SessionAction):
 
     name: str = ""
     payload: dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass(frozen=True, slots=True)
-class SessionActionResult:
-    """Result returned by an action executor."""
-
-    stop_session: bool = False
-    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 class SessionActionExecutor(Protocol):

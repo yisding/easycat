@@ -1,4 +1,4 @@
-"""Shared helpers for STT/TTS provider implementations."""
+"""Reports provider failures as ``Error`` events without losing the task that sends them."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING, Any
 
-from easycat.events import WordTimestamp
 from easycat.runtime._event_tasks import RuntimeEventTaskScope
 from easycat.runtime.scope import RuntimeScope
 
@@ -130,37 +129,3 @@ class ProviderErrorEmitter:
     async def _drain_provider_error_tasks(self) -> None:
         """Implement STTBase's explicit provider-error drain hook."""
         await self._drain_emit_tasks()
-
-
-def get_package_version(pkg: str) -> str:
-    try:
-        from importlib.metadata import version
-
-        return version(pkg)
-    except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
-        return "unknown"
-
-
-def word_timestamps_from_words(words: Any) -> list[WordTimestamp] | None:
-    if not isinstance(words, list):
-        return None
-
-    timestamps: list[WordTimestamp] = []
-    for item in words:
-        if not isinstance(item, dict):
-            continue
-        word = item.get("word")
-        if not isinstance(word, str):
-            word = item.get("text")
-        start = item.get("start")
-        end = item.get("end")
-        if not isinstance(word, str) or start is None or end is None:
-            continue
-        try:
-            start_float = float(start)
-            end_float = float(end)
-        except (TypeError, ValueError):
-            continue
-        timestamps.append(WordTimestamp(word=word, start=start_float, end=end_float))
-
-    return timestamps or None

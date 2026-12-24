@@ -25,7 +25,7 @@ from easycat.events import (
 from easycat.noise_reduction import PassthroughNoiseReducer
 from easycat.runtime import InMemoryRingBuffer
 from easycat.session._session import Session
-from easycat.session._types import CallIdentity, SessionConfig
+from easycat.session._types import SessionConfig
 from easycat.session.actions import (
     MAX_DTMF_DIGITS,
     MAX_DTMF_INTER_DIGIT_DELAY_MS,
@@ -41,6 +41,7 @@ from easycat.session.actions import (
     TransferCallAction,
     TransferPlan,
 )
+from easycat.telephony.call_identity import CallIdentity
 from easycat.telephony.compliance import DNCList
 from easycat.tts.input import TTSInput
 from easycat.turn_manager import TurnManagerConfig

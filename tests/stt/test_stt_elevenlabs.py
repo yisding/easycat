@@ -1035,7 +1035,7 @@ async def test_elevenlabs_realtime_keeps_late_final_when_no_partial_promoted(mon
 
 
 def test_elevenlabs_version_info_reports_the_websocket_library():
-    from easycat._provider_helpers import get_package_version
+    from easycat._extras import get_package_version
 
     stt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k"))
     assert stt.version_info()["sdk_version"] == get_package_version("websockets")

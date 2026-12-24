@@ -16,7 +16,7 @@ from collections.abc import Sequence
 from typing import Any
 from urllib.parse import unquote
 
-from easycat._provider_helpers import get_package_version
+from easycat._extras import get_package_version
 from easycat.integrations.agents.base import AgentRecorder, BridgeConfigurationError
 
 logger = logging.getLogger(__name__)

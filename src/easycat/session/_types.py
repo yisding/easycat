@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import enum
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol, cast, runtime_checkable
 
@@ -21,6 +21,7 @@ from easycat.providers import (
     VADProvider,
 )
 from easycat.session.actions import SessionActionExecutor, SessionActions
+from easycat.telephony.call_identity import CallIdentity
 from easycat.timeouts import TimeoutConfig
 from easycat.turn_manager import TurnManager, TurnManagerConfig, TurnManagerState
 
@@ -58,13 +59,11 @@ class TurnState(enum.Enum):
     BOT_SPEAKING = "bot_speaking"
 
 
-# ── Call identity ──────────────────────────────────────────────────
+# ── Policies ───────────────────────────────────────────────────────
 
 
-CallDirection = Literal["inbound", "outbound", "unknown"]
 CallerIdExposure = Literal["off", "system_message", "tools_only"]
 
-_CALL_DIRECTIONS = frozenset({"inbound", "outbound", "unknown"})
 _CALLER_ID_EXPOSURES = frozenset({"off", "system_message", "tools_only"})
 _JOURNAL_DETAILS = frozenset({"off", "light", "full"})
 _INTERRUPTION_MODES = frozenset({"truncate", "message"})
@@ -85,41 +84,6 @@ def _validate_caller_id_exposure(value: object) -> CallerIdExposure:
         CallerIdExposure,
         _validate_policy("caller_id_exposure", value, _CALLER_ID_EXPOSURES),
     )
-
-
-@dataclass(frozen=True)
-class CallIdentity:
-    """Caller / callee metadata for a telephony session.
-
-    Populated from the Twilio ``<Stream>`` ``customParameters`` for
-    inbound calls and from :meth:`OutboundCallManager.place_call` for
-    outbound calls.  Exposed to the agent and to tools via
-    :attr:`Session.call_identity`; visibility to tools and the agent
-    prompt is controlled by :attr:`SessionConfig.caller_id_exposure`.
-
-    ``caller_number`` is the far-end (the human), ``called_number`` is
-    the near-end (the bot's DID).  ``display_name`` is the optional
-    caller-ID name if the carrier provided one.  ``city`` / ``state``
-    / ``zip_code`` / ``country`` carry Twilio's geographic metadata
-    (``FromCity`` / ``FromState`` / ``FromZip`` / ``FromCountry`` on
-    the voice webhook) when the inbound TwiML forwards them.
-    ``custom_fields`` carries extra metadata the transport or app
-    attached (e.g. CRM account id, SIP headers).
-    """
-
-    caller_number: str = ""
-    called_number: str = ""
-    direction: CallDirection = "unknown"
-    display_name: str | None = None
-    call_sid: str | None = None
-    city: str | None = None
-    state: str | None = None
-    zip_code: str | None = None
-    country: str | None = None
-    custom_fields: dict[str, str] = field(default_factory=dict)
-
-    def __post_init__(self) -> None:
-        _validate_policy("direction", self.direction, _CALL_DIRECTIONS)
 
 
 # Mapping from TurnManagerState to the Session-level TurnState.

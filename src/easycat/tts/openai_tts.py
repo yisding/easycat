@@ -8,8 +8,9 @@ from dataclasses import dataclass, field, replace
 
 import httpx
 
+from easycat._extras import get_package_version
 from easycat._numeric import is_finite_number
-from easycat._provider_helpers import ProviderErrorEmitter, get_package_version
+from easycat._provider_helpers import ProviderErrorEmitter
 from easycat.audio_format import PCM16_MONO_24K, AudioFormat
 from easycat.events import ErrorStage, TTSEvent
 from easycat.tts.base import TTSBase

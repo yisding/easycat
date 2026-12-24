@@ -5,9 +5,7 @@ from __future__ import annotations
 from easycat.session._session import Session
 from easycat.session._types import (
     Agent,
-    CallDirection,
     CallerIdExposure,
-    CallIdentity,
     SessionConfig,
     TurnState,
 )
@@ -25,6 +23,7 @@ from easycat.session.actions import (
     TransferPlan,
 )
 from easycat.session.text import split_at_sentence_boundaries
+from easycat.telephony.call_identity import CallDirection, CallIdentity
 
 __all__ = [
     "Agent",

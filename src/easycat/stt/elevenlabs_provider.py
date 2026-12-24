@@ -11,10 +11,11 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from easycat._audio_utils import PCM16StreamResampler
+from easycat._extras import get_package_version
 from easycat._numeric import is_finite_number
-from easycat._provider_helpers import get_package_version, word_timestamps_from_words
 from easycat.audio_format import AudioChunk
 from easycat.events import STTEvent, STTEventType
+from easycat.stt.base import word_timestamps_from_words
 from easycat.stt.websocket_base import WebSocketSTTBase
 
 logger = logging.getLogger(__name__)

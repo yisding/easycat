@@ -19,7 +19,7 @@ import websockets
 from websockets.asyncio.server import Server, ServerConnection
 
 from easycat import _observability as observability
-from easycat._provider_helpers import get_package_version
+from easycat._extras import get_package_version
 from easycat.audio_format import AudioChunk, AudioFormat
 from easycat.events import EventBus, TransportDegraded
 from easycat.runtime._event_tasks import RuntimeEventTaskScope, RuntimeTaskScope

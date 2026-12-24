@@ -19,18 +19,10 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from easycat._numeric import is_finite_number
-from easycat.audio_format import AudioChunk
 
 if TYPE_CHECKING:
-    from easycat.session.actions import SessionAction, SessionActionResult
-
-
-def _default_session_action_result() -> SessionActionResult:
-    """Late-bound default factory — breaks the events ↔ session cycle."""
-    from easycat.session.actions import SessionActionResult
-
-    return SessionActionResult()
-
+    from easycat.audio_format import AudioChunk
+    from easycat.session.actions import SessionAction
 
 logger = logging.getLogger(__name__)
 
@@ -575,13 +567,21 @@ class SessionActionStarted(Event):
     executor: str
 
 
+@dataclass(frozen=True, slots=True)
+class SessionActionResult:
+    """What an action executor returns, and :class:`SessionActionCompleted` carries."""
+
+    stop_session: bool = False
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
 @dataclass(frozen=True)
 class SessionActionCompleted(Event):
     """A session action completed successfully."""
 
     action: SessionAction
     executor: str
-    result: SessionActionResult = field(default_factory=_default_session_action_result)
+    result: SessionActionResult = field(default_factory=SessionActionResult)
 
 
 @dataclass(frozen=True)

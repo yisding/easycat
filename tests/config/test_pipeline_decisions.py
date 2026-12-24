@@ -1,4 +1,4 @@
-"""The small pipeline rules several modules must answer the same way."""
+"""Telling a built provider from its config, and when a noise reducer is built."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import pytest
 
 from easycat import _pipeline_decisions as decisions
 from easycat import providers
-from easycat.noise_reduction import NoiseReducerConfig
+from easycat.noise_reduction import NoiseReducerConfig, noise_reduction_enabled
 
 _ROLE_PREDICATES: dict[str, tuple[Any, tuple[str, ...]]] = {
     "stt": (decisions.is_stt_provider_instance, decisions.STT_INSTANCE_METHODS),
@@ -147,18 +147,7 @@ def test_leaf_factories_reject_a_provider_class(role: str) -> None:
 
 def test_noise_reduction_enabled_table() -> None:
     cfg = NoiseReducerConfig()
-    assert (
-        decisions.noise_reduction_enabled(enable_noise_reduction=False, noise_reduction=None)
-        is False
-    )
-    assert (
-        decisions.noise_reduction_enabled(enable_noise_reduction=True, noise_reduction=None)
-        is True
-    )
-    assert (
-        decisions.noise_reduction_enabled(enable_noise_reduction=False, noise_reduction=cfg)
-        is True
-    )
-    assert (
-        decisions.noise_reduction_enabled(enable_noise_reduction=True, noise_reduction=cfg) is True
-    )
+    assert noise_reduction_enabled(enable_noise_reduction=False, noise_reduction=None) is False
+    assert noise_reduction_enabled(enable_noise_reduction=True, noise_reduction=None) is True
+    assert noise_reduction_enabled(enable_noise_reduction=False, noise_reduction=cfg) is True
+    assert noise_reduction_enabled(enable_noise_reduction=True, noise_reduction=cfg) is True

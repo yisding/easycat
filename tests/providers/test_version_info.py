@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from easycat._provider_helpers import get_package_version
+from easycat._extras import get_package_version
 from easycat.stt.base import STTBase
 from easycat.stt.deepgram_provider import DeepgramSTT, DeepgramSTTConfig
 from easycat.stt.elevenlabs_provider import ElevenLabsSTT, ElevenLabsSTTConfig

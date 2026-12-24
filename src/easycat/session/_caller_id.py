@@ -21,11 +21,8 @@ from __future__ import annotations
 
 import re
 
-from easycat.session._types import (
-    CallerIdExposure,
-    CallIdentity,
-    _validate_caller_id_exposure,
-)
+from easycat.session._types import CallerIdExposure, _validate_caller_id_exposure
+from easycat.telephony.call_identity import CallIdentity
 
 _SYSTEM_PHONE_RE = re.compile(r"^\+?[0-9]{3,15}$")
 # Disallow "." and "," (and cap the length) so an attacker-controlled

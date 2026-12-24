@@ -141,7 +141,7 @@ if TYPE_CHECKING:
         serve_webrtc_config_sessions,
     )
     from easycat.session._session import Session
-    from easycat.session._types import CallIdentity, SessionConfig
+    from easycat.session._types import SessionConfig
     from easycat.session.actions import SessionActions
     from easycat.session_manager import SessionManager
     from easycat.smart_turn import SmartTurnConfig
@@ -151,6 +151,7 @@ if TYPE_CHECKING:
         register_stt_provider,
     )
     from easycat.supervisor import SessionAudioBroadcaster
+    from easycat.telephony.call_identity import CallIdentity
     from easycat.telephony.session_actions import TwilioSessionActionConfig
     from easycat.transports._webrtc_config import (
         ICEServer,

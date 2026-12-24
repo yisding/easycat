@@ -96,7 +96,6 @@ from easycat.session._types import (
     _TM_TO_TURN_STATE,
     Agent,
     CallerIdExposure,
-    CallIdentity,
     SessionConfig,
     TurnState,
 )
@@ -124,6 +123,7 @@ from easycat.teardown_budgets import (
     SESSION_GRACEFUL_SPOKEN_TURN_TIMEOUT_S,
     SESSION_SUPERSEDED_STOP_TIMEOUT_S,
 )
+from easycat.telephony.call_identity import CallIdentity
 from easycat.turn_manager import TurnManager, TurnManagerState
 
 logger = logging.getLogger(__name__)

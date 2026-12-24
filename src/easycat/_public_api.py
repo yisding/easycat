@@ -40,7 +40,7 @@ _register("easycat._logging", "set_easycat_log_level")
 # Session and advanced app construction.
 _register("easycat.cancel", "CancelToken")
 _register("easycat.session._session", "Session")
-_register("easycat.session._types", "CallIdentity", "SessionConfig")
+_register("easycat.session._types", "SessionConfig")
 _register("easycat.session.actions", "SessionActions")
 _register("easycat.session_manager", "SessionManager")
 _register("easycat.voice_app", "VoiceApp")
@@ -160,6 +160,7 @@ _register(
 _register("easycat.transports.local", "LocalTransportConfig")
 _register("easycat.transports.telnyx_media", "TelnyxConnectionTransport")
 _register("easycat.transports.twilio_media", "TwilioConnectionTransport")
+_register("easycat.telephony.call_identity", "CallIdentity")
 _register("easycat.telephony.session_actions", "TwilioSessionActionConfig")
 _register("easycat.transports._webrtc_config", "ICEServer", "WebRTCTransportConfig")
 _register(

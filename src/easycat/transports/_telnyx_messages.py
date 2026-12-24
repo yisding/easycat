@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, urlsplit
 from websockets.asyncio.server import ServerConnection
 
 from easycat.telephony._stream_tokens import StreamTokenContext
+from easycat.telephony.call_identity import CallIdentity
 from easycat.telephony.dtmf import VALID_DTMF_DIGITS
 from easycat.transports._telephony_media import parse_wire_int as _parse_telnyx_int
 from easycat.transports._telephony_media import run_stream_token_validation
@@ -117,15 +118,13 @@ def _parse_telnyx_start_identity(
     start: dict[str, Any],
     call_control_id: str | None,
     client_state_fields: Mapping[str, str],
-) -> tuple[Any, str, str]:
+) -> tuple[CallIdentity, str, str]:
     """Build a :class:`CallIdentity` from a Telnyx ``start`` frame.
 
     Caller/called numbers come from the start frame; direction comes from the
     ``client_state`` blob embedded by our answer/dial commands (defaulting to
     inbound). Remaining client-state fields survive as custom fields.
     """
-    from easycat.session._types import CallIdentity
-
     fields = dict(client_state_fields)
     direction = parse_call_direction(str(fields.pop("direction", "")))
     caller = _clean_telnyx_number(start.get("from")) or fields.pop("from_", "")

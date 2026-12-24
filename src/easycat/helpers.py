@@ -10,11 +10,11 @@ from typing import TYPE_CHECKING, Literal
 
 from easycat._credentials import has_usable_credential
 from easycat._env import is_truthy
-from easycat._pipeline_decisions import noise_reduction_enabled
 from easycat._signals import create_shutdown_event as _create_shutdown_event
 from easycat._signals import scoped_shutdown_signal_handlers as _shutdown_signal_handler_scope
 from easycat.echo_cancellation import EchoCancellationConfig
 from easycat.events import AgentFinal, BotStoppedSpeaking, Interruption, STTFinal, TurnStarted
+from easycat.noise_reduction import noise_reduction_enabled
 from easycat.runtime._event_tasks import RuntimeTaskScope
 from easycat.session._session import Session
 
@@ -350,8 +350,8 @@ def _wired_summary(config: EasyConfig) -> str:
 
     # Noise reduction is opt-in: a reducer is only wired when
     # ``enable_noise_reduction`` is set or an explicit config is provided. This
-    # is literally the rule ``create_session`` applies — the same shared leaf
-    # function — so the banner cannot drift from what was actually wired.
+    # is literally the rule ``create_session`` applies — the same function —
+    # so the banner cannot drift from what was actually wired.
     nr_on = noise_reduction_enabled(
         enable_noise_reduction=config.enable_noise_reduction,
         noise_reduction=config.noise_reduction,
