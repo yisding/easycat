@@ -22,7 +22,8 @@ import httpx
 
 from easycat.cancel import CancelToken
 from easycat.integrations.agents._context import normalize_context_messages
-from easycat.integrations.agents._helpers import INTERRUPTION_NOTE
+from easycat.integrations.agents._helpers import INTERRUPTION_NOTE, truncated_reply
+from easycat.integrations.agents._interruption import journal_interruption
 from easycat.integrations.agents._responses_api_events import (
     parse_sse_line,
     translate_sse_event,
@@ -32,13 +33,9 @@ from easycat.integrations.agents.base import (
     AgentBridgeEvent,
     AgentRecorder,
     AgentTurnInput,
-    CancellationMode,
-    CommitRule,
     ExecutionCursor,
     FrameworkStateSnapshot,
-    InterruptionPlan,
     UnitKind,
-    run_interruption_journal_protocol,
 )
 from easycat.runtime._event_tasks import RuntimeTaskScope
 from easycat.runtime.records import ErrorInfo
@@ -279,9 +276,6 @@ class RemoteResponsesAPIBridge:
         selected model's default; latency-sensitive callers can pass ``"none"``.
     """
 
-    COMMITTABLE_BOUNDARIES: ClassVar[Mapping[UnitKind | str, CommitRule]] = {
-        UnitKind.AGENT: CommitRule.BETWEEN_TURNS,
-    }
     MANAGES_CONVERSATION_HISTORY: ClassVar[bool] = True
 
     def __init__(
@@ -555,19 +549,19 @@ class RemoteResponsesAPIBridge:
     def apply_interruption(
         self,
         delivered_text: str,
-        mode: CancellationMode,
+        *,
+        note: str | None = None,
         recorder: AgentRecorder | None = None,
-        caused_by_signal_id: str | None = None,
     ) -> None:
-        # Step 1: plan the mutation.
-        plan = self._plan_interruption(delivered_text, mode)
-        applied = run_interruption_journal_protocol(
-            plan,
-            mode,
+        if note is not None:
+            self._append_note(note)
+            return
+        applied = journal_interruption(
             recorder,
-            caused_by_signal_id,
+            kind="interrupt_n1_chain",
+            state_ref=f"responses-{id(self):x}",
             serialize_state=self._serialize_framework_state,
-            apply_mutation=self._apply_planned_mutation,
+            change=lambda: self._truncate_reply(delivered_text),
         )
         if not applied:
             return
@@ -576,7 +570,7 @@ class RemoteResponsesAPIBridge:
         # supports the EasyCat extension can use richer interruption semantics.
         turn_meta: dict[str, str] = {
             "easycat.delivered_text": delivered_text,
-            "easycat.cancellation_mode": mode.value if hasattr(mode, "value") else str(mode),
+            "easycat.cancellation_mode": "immediate_stop",
         }
         if self._interrupted_response_id:
             turn_meta["easycat.interrupted_response_id"] = self._interrupted_response_id
@@ -595,25 +589,7 @@ class RemoteResponsesAPIBridge:
             }
         )
 
-    def _plan_interruption(self, delivered_text: str, mode: CancellationMode) -> InterruptionPlan:
-        truncated = delivered_text + "..." if delivered_text else ""
-        pre_ref = f"responses-pre-{id(self):x}"
-        post_ref = f"responses-post-{id(self):x}"
-        return InterruptionPlan(
-            mutation_kind="interrupt_n1_chain",
-            pre_state_ref=pre_ref,
-            post_state_ref=post_ref,
-            framework_instructions={
-                "delivered_text": delivered_text,
-                "truncated_text": truncated,
-                "accumulated_items": getattr(self, "_last_accumulated_items", []),
-                "user_text": getattr(self, "_last_user_text", None),
-                "response_id": getattr(self, "_last_turn_response_id", None),
-                "replay_prefix_items": getattr(self, "_last_turn_replay_items", []),
-            },
-        )
-
-    def _apply_planned_mutation(self, plan: InterruptionPlan) -> None:
+    def _truncate_reply(self, delivered_text: str) -> None:
         """Apply N-1 chain interruption.
 
         Reconstructs the interrupted turn as input items for the next
@@ -627,13 +603,7 @@ class RemoteResponsesAPIBridge:
         chain pointer back to its predecessor. The next invoke then chains from
         N-1 while replaying the truncated N turn.
         """
-        instructions = plan.framework_instructions
-        truncated = instructions.get("truncated_text", "")
-        accumulated_items = instructions.get("accumulated_items", [])
-        user_text = instructions.get("user_text")
-        response_id = instructions.get("response_id")
-        replay_prefix_items = instructions.get("replay_prefix_items", [])
-
+        response_id = self._last_turn_response_id
         if (
             isinstance(response_id, str)
             and self._completed_response_ids
@@ -650,17 +620,17 @@ class RemoteResponsesAPIBridge:
         # If this turn consumed replay from an earlier interruption, preserve
         # that prefix whenever the current response is non-durable or rolled
         # back after playback interruption.
-        for item in replay_prefix_items:
+        for item in self._last_turn_replay_items:
             if isinstance(item, Mapping):
                 replay.append(dict(item))
 
         # Add the user message from the interrupted turn so the model
         # sees the question it was answering when interrupted.
-        if user_text:
-            replay.append({"role": "user", "content": user_text})
+        if self._last_user_text:
+            replay.append({"role": "user", "content": self._last_user_text})
 
         # Add completed tool calls from interrupted turn.
-        for item in accumulated_items:
+        for item in self._last_accumulated_items:
             if not isinstance(item, Mapping):
                 continue
             item_type = item.get("type", "")
@@ -683,13 +653,8 @@ class RemoteResponsesAPIBridge:
                 )
 
         # Add truncated assistant text.
-        if truncated:
-            replay.append(
-                {
-                    "role": "assistant",
-                    "content": truncated,
-                }
-            )
+        if delivered_text:
+            replay.append({"role": "assistant", "content": truncated_reply(delivered_text)})
 
         self._replay_items = replay if replay else None
         self._pending_interruption_note = INTERRUPTION_NOTE
@@ -762,7 +727,7 @@ class RemoteResponsesAPIBridge:
             }
         )
 
-    def append_interruption_note(self, note: str) -> None:
+    def _append_note(self, note: str) -> None:
         """Queue an interruption note for the next request."""
         if self._pending_interruption_note is not None:
             self._pending_interruption_note += "\n" + note

@@ -13,7 +13,6 @@ from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from easycat.integrations.agents._helpers import INTERRUPTION_NOTE
-from easycat.integrations.agents.base import CancellationMode
 from easycat.session.text import (
     _cleanup_estimation_text,
     _text_for_estimation_timeline,
@@ -45,31 +44,23 @@ def notify_bridge_interruption(
     ctx: Any | None = None,
     turn_id: str | None = None,
 ) -> bool:
-    """Notify a bridge about an end-of-turn interruption.
+    """Tell the agent about an interruption through ``apply_interruption``.
 
-    ``mode="truncate"`` calls :meth:`ExternalAgentBridge.apply_interruption`
-    with :class:`CancellationMode.IMMEDIATE_STOP` so the bridge rewrites
-    the last assistant message to what was actually heard.  ``mode="message"``
-    calls :meth:`append_interruption_note` instead.  Returns ``True`` on
-    success, ``False`` if the bridge raised.
+    ``mode="truncate"`` makes the bridge rewrite the last assistant message to
+    what was actually heard.  ``mode="message"`` passes a note instead, and the
+    bridge adds that to its history.  Returns ``True`` on success, ``False`` if
+    the bridge raised.
 
-    ``agent`` is normally the :class:`~easycat.stages.agent.AgentStage`, whose
-    ``apply_interruption`` / ``append_interruption_note`` accept ``ctx`` /
-    ``turn_id`` so the mutation is journaled on the recording boundary.  Plain
-    bridges (no journal kwargs) are still supported: the kwargs are only passed
-    when a ``ctx`` is supplied and otherwise omitted to keep the bare-bridge
-    call shape unchanged.
+    ``agent`` is normally the :class:`~easycat.stages.agent.AgentStage`, which
+    accepts ``ctx`` / ``turn_id`` so the change is journaled.  They are only
+    passed when a ``ctx`` is supplied, so a plain bridge works here too.
     """
+    note = INTERRUPTION_NOTE if mode == "message" else None
     journal_kwargs: dict[str, Any] = {}
     if ctx is not None:
         journal_kwargs = {"ctx": ctx, "turn_id": turn_id}
     try:
-        if mode == "message":
-            agent.append_interruption_note(INTERRUPTION_NOTE, **journal_kwargs)
-        else:
-            agent.apply_interruption(
-                delivered_text, CancellationMode.IMMEDIATE_STOP, **journal_kwargs
-            )
+        agent.apply_interruption(delivered_text, note=note, **journal_kwargs)
         return True
     except Exception:
         logger.debug("bridge interruption notification failed", exc_info=True)

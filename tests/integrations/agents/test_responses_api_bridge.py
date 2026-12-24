@@ -9,7 +9,6 @@ Covers:
 - AC2C.7:  Graceful degradation on server error
 - AC2C.8:  EasyConfig URL detection
 - AC2C.9:  API key not in journal
-- AC2C.10: COMMITTABLE_BOUNDARIES correct
 - AC2C.11: No WebSocket protocol
 - AC2C.12: All tests pass
 - AC2C.13: Integration test (gated)
@@ -17,7 +16,6 @@ Covers:
 
 from __future__ import annotations
 
-import ast
 import asyncio
 import inspect
 import json
@@ -35,12 +33,7 @@ from easycat.integrations.agents._responses_api_events import (
 )
 from easycat.integrations.agents.base import (
     AgentTurnInput,
-    CancellationMode,
-    CommitRule,
     ExternalAgentBridge,
-    InterruptionPlan,
-    MutationInjectedError,
-    UnitKind,
 )
 from easycat.integrations.agents.responses_api import RemoteResponsesAPIBridge
 from easycat.runtime import InMemoryRingBuffer
@@ -165,9 +158,6 @@ class TestProtocolConformance:
         server = MockResponsesServer()
         bridge = _make_bridge(server)
         assert isinstance(bridge, ExternalAgentBridge)
-
-    def test_has_committable_boundaries(self):
-        assert hasattr(RemoteResponsesAPIBridge, "COMMITTABLE_BOUNDARIES")
 
     def test_has_invoke(self):
         assert hasattr(RemoteResponsesAPIBridge, "invoke")
@@ -315,7 +305,7 @@ class TestN1ChainInterruption:
 
         # Generation completed, but playback was interrupted. Rewind the
         # remote chain to turn 1 and replay the delivered prefix of turn 2.
-        bridge.apply_interruption("Second resp", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("Second resp")
 
         assert bridge._last_completed_response_id == first_id
         assert bridge._completed_response_ids == [first_id]
@@ -369,7 +359,7 @@ class TestN1ChainInterruption:
         assert bridge._last_accumulated_items == []
         await stream.aclose()
 
-        bridge.apply_interruption("partial", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("partial")
 
         assert bridge._last_completed_response_id == "resp_1"
         assert bridge._completed_response_ids == ["resp_1"]
@@ -402,7 +392,7 @@ class TestN1ChainInterruption:
         )
         async for _ in bridge.invoke(AgentTurnInput.from_text("turn 2"), make_recorder()):
             pass
-        bridge.apply_interruption("heard 2", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("heard 2")
 
         third_lines = [
             'data: {"type":"response.created","response":{"id":"resp_3"}}',
@@ -419,7 +409,7 @@ class TestN1ChainInterruption:
         ):
             if not third_response_completes and event.kind == "text_delta":
                 token.cancel()
-        bridge.apply_interruption("heard 3", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("heard 3")
 
         body = bridge._build_request_body(AgentTurnInput.from_text("turn 4"))
 
@@ -440,7 +430,7 @@ class TestN1ChainInterruption:
         async for _ in bridge.invoke(AgentTurnInput.from_text("hello"), rec):
             pass
 
-        bridge.apply_interruption("Full resp", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("Full resp")
 
         assert bridge._replay_items is not None
         # Should have truncated assistant text.
@@ -460,7 +450,7 @@ class TestN1ChainInterruption:
         async for _ in bridge.invoke(AgentTurnInput.from_text("hello"), rec):
             pass
 
-        bridge.apply_interruption("Full resp", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("Full resp")
 
         # Next invoke should include replay items.
         server.response_text = "Next response"
@@ -487,7 +477,7 @@ class TestN1ChainInterruption:
             pass
 
         bridge.replace_last_assistant_text("Full response text")
-        bridge.apply_interruption("Full resp", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("Full resp")
 
         body = bridge._build_request_body(AgentTurnInput.from_text("continue"))
         assistant_items = [item for item in body["input"] if item.get("role") == "assistant"]
@@ -509,7 +499,7 @@ class TestN1ChainInterruption:
         async for _ in bridge.invoke(AgentTurnInput.from_text("search"), rec):
             pass
 
-        bridge.apply_interruption("Found", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("Found")
 
         assert bridge._replay_items is not None
         # Should have function_call and function_call_output items.
@@ -543,7 +533,7 @@ class TestN1ChainInterruption:
         async for _ in bridge.invoke(AgentTurnInput.from_text("hello"), rec):
             pass
 
-        bridge.apply_interruption("partial", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("partial")
 
         assert bridge._last_accumulated_items == []
         assert bridge._replay_items is not None
@@ -1371,31 +1361,6 @@ class TestAPIKeyNotInJournal:
             assert "api_key" not in data_str.lower() or "base_url" in data_str
 
 
-# ── AC2C.10: COMMITTABLE_BOUNDARIES correct ─────────────────────
-
-
-class TestCommittableBoundaries:
-    """AC2C.10 -- COMMITTABLE_BOUNDARIES mapping is correct."""
-
-    def test_mapping_present(self):
-        assert hasattr(RemoteResponsesAPIBridge, "COMMITTABLE_BOUNDARIES")
-
-    def test_mapping_non_empty(self):
-        assert len(RemoteResponsesAPIBridge.COMMITTABLE_BOUNDARIES) > 0
-
-    def test_agent_is_between_turns(self):
-        boundaries = RemoteResponsesAPIBridge.COMMITTABLE_BOUNDARIES
-        assert boundaries[UnitKind.AGENT] == CommitRule.BETWEEN_TURNS
-
-    def test_values_are_commit_rules(self):
-        for rule in RemoteResponsesAPIBridge.COMMITTABLE_BOUNDARIES.values():
-            assert isinstance(rule, CommitRule)
-
-    def test_keys_are_unit_kinds(self):
-        for kind in RemoteResponsesAPIBridge.COMMITTABLE_BOUNDARIES:
-            assert isinstance(kind, UnitKind)
-
-
 # ── AC2C.11: No WebSocket protocol ──────────────────────────────
 
 
@@ -1417,66 +1382,11 @@ class TestNoWebSocketProtocol:
         assert "self._client.stream" in source
 
 
-# ── Four-step atomic ordering ────────────────────────────────────
+# ── Interruption journal ─────────────────────────────────────────
 
 
-class TestApplyInterruptionFourStep:
-    """Four-step atomic write ordering for RemoteResponsesAPIBridge."""
-
-    def test_four_step_method_calls_present(self):
-        assert hasattr(RemoteResponsesAPIBridge, "_plan_interruption")
-        assert hasattr(RemoteResponsesAPIBridge, "_apply_planned_mutation")
-        assert hasattr(RemoteResponsesAPIBridge, "apply_interruption")
-
-        import textwrap
-
-        source = textwrap.dedent(inspect.getsource(RemoteResponsesAPIBridge.apply_interruption))
-        tree = ast.parse(source)
-
-        # The four-step atomic write ordering is owned by the shared
-        # ``run_interruption_journal_protocol`` helper.  ``apply_interruption``
-        # plans the mutation, then delegates to the helper, wiring its own
-        # ``_apply_planned_mutation`` in as the mutation callback.
-        call_names = set()
-        attr_names = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                call_names.add(node.func.attr)
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-                call_names.add(node.func.id)
-            if isinstance(node, ast.Attribute):
-                attr_names.add(node.attr)
-
-        assert "_plan_interruption" in call_names
-        assert "run_interruption_journal_protocol" in call_names
-        # _apply_planned_mutation is passed to the helper as the mutation
-        # callback (an attribute reference, not a direct call here).
-        assert "_apply_planned_mutation" in attr_names
-
-    def test_record_state_committed_before_apply(self):
-        import textwrap
-
-        source = textwrap.dedent(inspect.getsource(RemoteResponsesAPIBridge.apply_interruption))
-        tree = ast.parse(source)
-
-        calls_with_line: list[tuple[int, str]] = []
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                calls_with_line.append((node.lineno, node.func.attr))
-        calls_with_line.sort(key=lambda x: x[0])
-        call_order = [name for _, name in calls_with_line]
-
-        if "record_state_committed" in call_order and "_apply_planned_mutation" in call_order:
-            committed_idx = call_order.index("record_state_committed")
-            apply_idx = call_order.index("_apply_planned_mutation")
-            assert committed_idx < apply_idx
-
-    def test_no_direct_mutation_outside_apply_planned(self):
-        import textwrap
-
-        source = textwrap.dedent(inspect.getsource(RemoteResponsesAPIBridge.apply_interruption))
-        assert "_replay_items" not in source
-        assert "_last_completed_response_id" not in source
+class _InjectedError(RuntimeError):
+    pass
 
 
 class TestInterruptionApplyFailed:
@@ -1489,12 +1399,12 @@ class TestInterruptionApplyFailed:
         rec = make_recorder(journal)
 
         def _raise(_plan):
-            raise MutationInjectedError("injected")
+            raise _InjectedError("injected")
 
-        bridge._apply_planned_mutation = _raise
+        bridge._truncate_reply = _raise
 
-        with pytest.raises(MutationInjectedError):
-            bridge.apply_interruption("partial", CancellationMode.IMMEDIATE_STOP, recorder=rec)
+        with pytest.raises(_InjectedError):
+            bridge.apply_interruption("partial", recorder=rec)
 
         records = journal.read()
         names = [r.name for r in records]
@@ -1505,14 +1415,8 @@ class TestInterruptionApplyFailed:
         server = MockResponsesServer()
         bridge = _make_bridge(server)
 
-        original_apply = bridge._apply_planned_mutation
         apply_called = []
-
-        def _tracking_apply(plan):
-            apply_called.append(True)
-            return original_apply(plan)
-
-        bridge._apply_planned_mutation = _tracking_apply
+        bridge._truncate_reply = lambda _delivered_text: apply_called.append(True)
 
         journal = InMemoryRingBuffer(capacity=1000)
         rec = make_recorder(journal)
@@ -1522,24 +1426,16 @@ class TestInterruptionApplyFailed:
 
         rec.record_state_committed = _raise_on_commit
 
-        bridge.apply_interruption("heard", CancellationMode.IMMEDIATE_STOP, recorder=rec)
+        bridge.apply_interruption("heard", recorder=rec)
 
         assert len(apply_called) == 0
         assert bridge._pending_turn_metadata is None
 
 
-class TestCancellationModeMatrix:
-    """All three cancellation modes work on RemoteResponsesAPIBridge."""
+class TestInterruptionRecords:
+    """RemoteResponsesAPIBridge journals an interruption like the other bridges."""
 
-    @pytest.mark.parametrize(
-        "mode",
-        [
-            CancellationMode.IMMEDIATE_STOP,
-            CancellationMode.DRAIN_CURRENT_UNIT,
-            CancellationMode.DRAIN_TO_COMMIT_POINT,
-        ],
-    )
-    def test_mode_produces_correct_journal_records(self, mode):
+    def test_produces_correct_journal_records(self):
         server = MockResponsesServer()
         bridge = _make_bridge(server)
         # Seed accumulated items so interruption has something to act on.
@@ -1547,12 +1443,7 @@ class TestCancellationModeMatrix:
         journal = InMemoryRingBuffer(capacity=1000)
         rec = make_recorder(journal)
 
-        bridge.apply_interruption(
-            "heard text",
-            mode,
-            recorder=rec,
-            caused_by_signal_id="sig-42",
-        )
+        bridge.apply_interruption("heard text", recorder=rec)
 
         records = journal.read()
         names = [r.name for r in records]
@@ -1567,19 +1458,19 @@ class TestCancellationModeMatrix:
         assert "interruption_apply_failed" not in names
 
         boundary_rec = records[boundary_idx]
-        assert boundary_rec.data["caused_by_signal_id"] == "sig-42"
-        assert boundary_rec.data["cancellation_mode"] == mode.value
+        assert boundary_rec.data["boundary_reason"] == "interrupt_n1_chain"
+        assert boundary_rec.data["cancellation_mode"] == "immediate_stop"
 
 
-class TestBackwardCompatibility:
-    """apply_interruption works without recorder (legacy path)."""
+class TestInterruptionWithoutRecorder:
+    """apply_interruption works without a recorder."""
 
     def test_no_recorder(self):
         server = MockResponsesServer()
         bridge = _make_bridge(server)
         bridge._last_accumulated_items = []
         # Should not raise.
-        bridge.apply_interruption("partial", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("partial")
 
 
 # ── SSE parser unit tests ───────────────────────────────────────
@@ -2111,35 +2002,20 @@ class TestExports:
         assert Imported is RemoteResponsesAPIBridge
 
 
-# ── InterruptionPlan tests ──────────────────────────────────────
+# ── Truncated text in the replayed turn ─────────────────────────
 
 
-class TestInterruptionPlan:
-    """Verify _plan_interruption produces valid InterruptionPlan."""
+@pytest.mark.parametrize(
+    ("delivered_text", "expected_reply"), [("hello world", "hello world..."), ("", None)]
+)
+def test_replayed_turn_carries_only_the_heard_text(delivered_text, expected_reply):
+    bridge = _make_bridge(MockResponsesServer())
+    bridge._last_user_text = "question"
 
-    def test_plan_returns_valid_plan(self):
-        server = MockResponsesServer()
-        bridge = _make_bridge(server)
-        bridge._last_accumulated_items = []
-        plan = bridge._plan_interruption("text", CancellationMode.IMMEDIATE_STOP)
-        assert isinstance(plan, InterruptionPlan)
-        assert plan.mutation_kind == "interrupt_n1_chain"
-        assert plan.pre_state_ref != ""
-        assert plan.post_state_ref != ""
+    bridge.apply_interruption(delivered_text)
 
-    def test_plan_includes_truncated_text(self):
-        server = MockResponsesServer()
-        bridge = _make_bridge(server)
-        bridge._last_accumulated_items = []
-        plan = bridge._plan_interruption("hello world", CancellationMode.IMMEDIATE_STOP)
-        assert plan.framework_instructions["truncated_text"] == "hello world..."
-
-    def test_plan_empty_delivered_text(self):
-        server = MockResponsesServer()
-        bridge = _make_bridge(server)
-        bridge._last_accumulated_items = []
-        plan = bridge._plan_interruption("", CancellationMode.IMMEDIATE_STOP)
-        assert plan.framework_instructions["truncated_text"] == ""
+    replies = [i["content"] for i in bridge._replay_items if i.get("role") == "assistant"]
+    assert replies == ([expected_reply] if expected_reply is not None else [])
 
 
 # ── AC2C.13: Integration test (gated) ──────────────────────────

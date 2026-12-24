@@ -35,16 +35,18 @@ import inspect
 import logging
 import time
 import uuid
-from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
-from dataclasses import dataclass
-from typing import Any, ClassVar
+from collections.abc import AsyncIterator, Iterator, Sequence
+from dataclasses import dataclass, replace
+from typing import Any
 from uuid import uuid4
 
 from easycat.cancel import CancelToken
 from easycat.integrations.agents._context import normalize_context_messages
 from easycat.integrations.agents._helpers import (
     aclose_quietly,
+    truncated_reply,
 )
+from easycat.integrations.agents._interruption import InterruptionJournal
 from easycat.integrations.agents._langchain_events import (
     _custom_event_text,
     cancellation_drain_state,
@@ -65,13 +67,9 @@ from easycat.integrations.agents.base import (
     AgentRecorder,
     AgentTurnInput,
     BridgeInputError,
-    CancellationMode,
-    CommitRule,
     ExecutionCursor,
     FrameworkStateSnapshot,
-    InterruptionPlan,
     UnitKind,
-    apply_standard_interruption,
 )
 from easycat.runtime.records import ErrorInfo
 
@@ -159,16 +157,7 @@ class _PendingStateMutation:
     kind: str
     payload: Any
     config: dict[str, Any]
-    interruption: _PendingInterruptionJournal | None = None
-
-
-@dataclass(frozen=True)
-class _PendingInterruptionJournal:
-    plan: InterruptionPlan
-    mode: CancellationMode
-    recorder: AgentRecorder
-    actual_pre_ref: str
-    caused_by_signal_id: str | None
+    interruption: InterruptionJournal | None = None
 
 
 class LangGraphBridge:
@@ -201,13 +190,6 @@ class LangGraphBridge:
         ``BaseLLM`` nodes are lost.  Pass an explicit tuple only when
         performance demands it for a very chatty graph.
     """
-
-    COMMITTABLE_BOUNDARIES: ClassVar[Mapping[UnitKind | str, CommitRule]] = {
-        UnitKind.AGENT: CommitRule.BETWEEN_TURNS,
-        UnitKind.WORKFLOW_NODE: CommitRule.BETWEEN_NODES,
-        UnitKind.MODEL_NODE: CommitRule.NON_COMMITTABLE,
-        UnitKind.TOOL_CALL: CommitRule.BETWEEN_PHASES,
-    }
 
     def __init__(
         self,
@@ -863,67 +845,32 @@ class LangGraphBridge:
     def apply_interruption(
         self,
         delivered_text: str,
-        mode: CancellationMode,
+        *,
+        note: str | None = None,
         recorder: AgentRecorder | None = None,
-        caused_by_signal_id: str | None = None,
     ) -> None:
-        if not self._async_state_surface:
-            apply_standard_interruption(self, delivered_text, mode, recorder, caused_by_signal_id)
+        if note is not None:
+            self._append_note(note)
             return
-
-        plan = self._plan_interruption(delivered_text, mode)
-        if recorder is None:
-            self._apply_planned_mutation(plan)
-            return
-
-        actual_pre_ref = recorder.record_state_snapshot(
-            plan.pre_state_ref,
-            payload=self._serialize_framework_state(),
+        journal = InterruptionJournal(
+            recorder, kind="interrupt_truncate", state_ref=f"langgraph-{self._thread_id}"
         )
-        try:
-            recorder.record_state_committed(
-                mutation_kind=plan.mutation_kind,
-                pre_state_ref=actual_pre_ref,
-                post_state_ref=plan.post_state_ref,
-            )
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
-            # Match the standard protocol: a degraded journal prevents the
-            # framework mutation from being scheduled.
+        if not journal.begin(self._serialize_framework_state):
             return
-
         pending_before = len(self._pending_state_mutations)
         try:
-            self._apply_planned_mutation(plan)
+            self.replace_last_assistant_text(truncated_reply(delivered_text))
         except Exception as exc:
-            recorder.record_interruption_apply_failed(
-                mutation_kind=plan.mutation_kind,
-                pre_state_ref=actual_pre_ref,
-                post_state_ref=plan.post_state_ref,
-                failure_error=ErrorInfo.from_exception(exc),
-            )
+            journal.failed(exc)
             raise
-
-        journal = _PendingInterruptionJournal(
-            plan=plan,
-            mode=mode,
-            recorder=recorder,
-            actual_pre_ref=actual_pre_ref,
-            caused_by_signal_id=caused_by_signal_id,
-        )
         if len(self._pending_state_mutations) == pending_before:
-            # The rewrite was a legitimate no-op (for example, this turn has
-            # no assistant message). No async persistence remains outstanding.
-            self._record_interruption_success(
-                journal,
-                payload=self._serialize_framework_state(),
-            )
+            # The rewrite is complete, or this turn has no assistant message.
+            journal.succeeded(self._serialize_framework_state)
             return
-        mutation = self._pending_state_mutations[-1]
-        self._pending_state_mutations[-1] = _PendingStateMutation(
-            mutation.kind,
-            mutation.payload,
-            mutation.config,
-            interruption=journal,
+        # An async-only checkpointer makes the write later, when the pending
+        # writes are flushed. The success record has to wait for it.
+        self._pending_state_mutations[-1] = replace(
+            self._pending_state_mutations[-1], interruption=journal
         )
 
     def reset(self) -> None:
@@ -963,7 +910,7 @@ class LangGraphBridge:
         else:
             self._rewrite_last_ai_message(text)
 
-    def append_interruption_note(self, note: str) -> None:
+    def _append_note(self, note: str) -> None:
         """Append an interruption note to graph history so the next turn sees it."""
         # On a plain ``LastValue`` channel ``update_state`` would replace
         # the whole messages list with just this note, dropping the
@@ -1081,19 +1028,15 @@ class LangGraphBridge:
                     update = self._rewrite_update_for_state(state, str(mutation.payload))
                     if update is None:
                         if mutation.interruption is not None:
-                            self._record_interruption_success(
-                                mutation.interruption,
-                                payload=_serialize_state_values(state),
+                            mutation.interruption.succeeded(
+                                functools.partial(_serialize_state_values, state)
                             )
                         continue
                 elif mutation.kind == "append_note":
                     update = self._interruption_note_update(str(mutation.payload))
                     if update is None:
                         if mutation.interruption is not None:
-                            self._record_interruption_success(
-                                mutation.interruption,
-                                payload=self._serialize_framework_state(),
-                            )
+                            mutation.interruption.succeeded(self._serialize_framework_state)
                         continue
                 else:
                     update = mutation.payload
@@ -1104,13 +1047,8 @@ class LangGraphBridge:
                     # This commit intent is now terminally paired with a
                     # failure record. Do not later attach a success boundary
                     # to the same intent via a blind retry; a caller may submit
-                    # a fresh interruption plan explicitly.
-                    mutation.interruption.recorder.record_interruption_apply_failed(
-                        mutation_kind=mutation.interruption.plan.mutation_kind,
-                        pre_state_ref=mutation.interruption.actual_pre_ref,
-                        post_state_ref=mutation.interruption.plan.post_state_ref,
-                        failure_error=ErrorInfo.from_exception(exc),
-                    )
+                    # a fresh interruption explicitly.
+                    mutation.interruption.failed(exc)
                     self._pending_state_mutations = (
                         pending[index + 1 :] + self._pending_state_mutations
                     )
@@ -1148,33 +1086,7 @@ class LangGraphBridge:
                         "Failed to read LangGraph state after interruption write",
                         exc_info=True,
                     )
-                self._record_interruption_success(
-                    mutation.interruption,
-                    payload=post_payload,
-                )
-
-    @staticmethod
-    def _record_interruption_success(
-        journal: _PendingInterruptionJournal,
-        *,
-        payload: bytes,
-    ) -> None:
-        try:
-            journal.recorder.record_state_snapshot(
-                journal.plan.post_state_ref,
-                payload=payload,
-            )
-            journal.recorder.record_cancellation_boundary(
-                mode=journal.mode,
-                reason=journal.plan.mutation_kind,
-                caused_by_signal_id=journal.caused_by_signal_id,
-            )
-        except Exception:
-            logger.debug(
-                "interruption post-snapshot/boundary journal write failed; "
-                "mutation already applied",
-                exc_info=True,
-            )
+                mutation.interruption.succeeded(functools.partial(bytes, post_payload))
 
     def _interruption_note_update(self, note: str) -> dict[str, Any] | None:
         if not self._messages_key_uses_add_messages():
@@ -1583,25 +1495,6 @@ class LangGraphBridge:
         if state is None:
             return b"{}"
         return _serialize_state_values(state)
-
-    def _plan_interruption(self, delivered_text: str, mode: CancellationMode) -> InterruptionPlan:
-        replacement = delivered_text + "..." if delivered_text else ""
-        pre_ref = f"langgraph-pre-{self._thread_id}"
-        post_ref = f"langgraph-post-{self._thread_id}"
-        return InterruptionPlan(
-            mutation_kind="interrupt_truncate",
-            pre_state_ref=pre_ref,
-            post_state_ref=post_ref,
-            framework_instructions={
-                "replacement": replacement,
-                "delivered_text": delivered_text,
-                "mode": mode.value,
-            },
-        )
-
-    def _apply_planned_mutation(self, plan: InterruptionPlan) -> None:
-        replacement = plan.framework_instructions["replacement"]
-        self.replace_last_assistant_text(replacement)
 
     def _rewrite_last_ai_message(self, replacement: str) -> None:
         """Replace the last AI message in graph state with ``replacement``.

@@ -13,16 +13,18 @@ from __future__ import annotations
 import inspect
 import logging
 import time
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
-from typing import Any, ClassVar
+from typing import Any
 from uuid import uuid4
 
 from easycat.cancel import CancelToken
 from easycat.integrations.agents._context import normalize_context_messages
 from easycat.integrations.agents._helpers import (
     aclose_quietly,
+    truncated_reply,
 )
+from easycat.integrations.agents._interruption import journal_interruption
 from easycat.integrations.agents._langchain_events import (
     _plain_chunk_text,
     cancellation_drain_state,
@@ -42,13 +44,9 @@ from easycat.integrations.agents.base import (
     AgentRecorder,
     AgentTurnInput,
     BridgeInputError,
-    CancellationMode,
-    CommitRule,
     ExecutionCursor,
     FrameworkStateSnapshot,
-    InterruptionPlan,
     UnitKind,
-    apply_standard_interruption,
 )
 from easycat.runtime.records import ErrorInfo
 
@@ -162,12 +160,6 @@ class LangChainBridge:
         caller-supplied ``configurable.session_id`` is preserved rather
         than overwritten by the resolved default.
     """
-
-    COMMITTABLE_BOUNDARIES: ClassVar[Mapping[UnitKind | str, CommitRule]] = {
-        UnitKind.AGENT: CommitRule.BETWEEN_TURNS,
-        UnitKind.MODEL_NODE: CommitRule.NON_COMMITTABLE,
-        UnitKind.TOOL_CALL: CommitRule.BETWEEN_PHASES,
-    }
 
     def __init__(
         self,
@@ -542,11 +534,20 @@ class LangChainBridge:
     def apply_interruption(
         self,
         delivered_text: str,
-        mode: CancellationMode,
+        *,
+        note: str | None = None,
         recorder: AgentRecorder | None = None,
-        caused_by_signal_id: str | None = None,
     ) -> None:
-        apply_standard_interruption(self, delivered_text, mode, recorder, caused_by_signal_id)
+        if note is not None:
+            self._append_note(note)
+            return
+        journal_interruption(
+            recorder,
+            kind="interrupt_truncate",
+            state_ref=f"langchain-{id(self._message_history):x}",
+            serialize_state=self._serialize_framework_state,
+            change=lambda: self._rewrite_last_ai_content(truncated_reply(delivered_text)),
+        )
 
     def reset(self) -> None:
         self._message_history.clear()
@@ -569,7 +570,7 @@ class LangChainBridge:
         """
         self._rewrite_last_ai_content(text)
 
-    def append_interruption_note(self, note: str) -> None:
+    def _append_note(self, note: str) -> None:
         """Append an interruption note so the next turn sees it."""
         try:
             from langchain_core.messages import SystemMessage
@@ -857,25 +858,6 @@ class LangChainBridge:
         except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
             return b"[]"
         return serialize_framework_state(payload, fallback=b"[]")
-
-    def _plan_interruption(self, delivered_text: str, mode: CancellationMode) -> InterruptionPlan:
-        replacement = delivered_text + "..." if delivered_text else ""
-        pre_ref = f"langchain-pre-{id(self._message_history):x}"
-        post_ref = f"langchain-post-{id(self._message_history):x}"
-        return InterruptionPlan(
-            mutation_kind="interrupt_truncate",
-            pre_state_ref=pre_ref,
-            post_state_ref=post_ref,
-            framework_instructions={
-                "replacement": replacement,
-                "delivered_text": delivered_text,
-                "mode": mode.value,
-            },
-        )
-
-    def _apply_planned_mutation(self, plan: InterruptionPlan) -> None:
-        replacement = plan.framework_instructions["replacement"]
-        self._rewrite_last_ai_content(replacement)
 
     def _handle_cursor_lifecycle(
         self,

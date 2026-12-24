@@ -18,16 +18,14 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from easycat.cancel import CancelToken
-from easycat.integrations.agents._helpers import aclose_quietly
+from easycat.integrations.agents._helpers import aclose_quietly, pass_note_to_hook
 from easycat.integrations.agents._state_serialization import serialize_framework_state
 from easycat.integrations.agents.base import (
     AgentBridgeEvent,
     AgentRecorder,
     AgentTurnInput,
     BridgeInputError,
-    CancellationMode,
     FrameworkStateSnapshot,
-    InterruptionPlan,
     ShallowModeInterruptionError,
 )
 from easycat.integrations.agents.template import BridgeTemplate
@@ -63,9 +61,8 @@ class GenericWorkflowBridge(BridgeTemplate):
     ----------------------------------
     **Deep mode** exposes the session's cancellation token so the workflow
     can stop upstream work cooperatively.  The session's streaming path then
-    calls :meth:`apply_interruption`, and the bridge runs the four-step atomic
-    write ordering (plan -> commit -> mutate -> paired record) used by
-    journaled interruption handling.
+    calls :meth:`apply_interruption`, and the bridge journals the interruption
+    around the workflow's own hook.
 
     In **shallow mode**, the bridge still observes cancellation and stops
     forwarding streamed chunks, while the session cancels queued output.
@@ -75,9 +72,11 @@ class GenericWorkflowBridge(BridgeTemplate):
     implements its own reconciliation hook.
 
     To opt in to mid-turn interruption in shallow mode, implement
-    ``apply_interruption(delivered_text, mode)`` directly on the workflow
-    object.  The bridge delegates to it via the same four-step atomic
-    write ordering used by deep mode.
+    ``apply_interruption(self, delivered_text)`` directly on the workflow
+    object.  ``delivered_text`` is what the user heard of the reply.  Give the
+    hook a ``note=None`` parameter to support ``interruption_mode="message"``
+    as well: ``note`` then holds the text to add to the history, and the reply
+    stays as it is.
     """
 
     TURN_UNIT_ID_PREFIX = "workflow"
@@ -120,6 +119,11 @@ class GenericWorkflowBridge(BridgeTemplate):
                 "a default."
             )
         self._mcp_warning_emitted = False
+        self.interruption_kind = (
+            "interrupt_workflow_override"
+            if hasattr(workflow, "apply_interruption")
+            else "interrupt_cancel_token"
+        )
 
     @property
     def deep_mode(self) -> bool:
@@ -170,17 +174,6 @@ class GenericWorkflowBridge(BridgeTemplate):
             kind="generic_workflow",
         )
 
-    def check_interruption_supported(self) -> None:
-        # Shallow mode without explicit override → raise immediately.
-        if not self._deep_mode and not hasattr(self._workflow, "apply_interruption"):
-            raise ShallowModeInterruptionError(
-                "Interruption is not supported in GenericWorkflowBridge "
-                "shallow mode. Convert the workflow to deep mode by adding "
-                "a `recorder: AgentRecorder` parameter to `on_user_turn`, "
-                "or implement `workflow.apply_interruption(delivered_text, "
-                "mode)` on the workflow object itself."
-            )
-
     def _serialize_framework_state(self) -> bytes:
         """Serialize workflow state for artifact storage.
 
@@ -216,27 +209,29 @@ class GenericWorkflowBridge(BridgeTemplate):
         except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
             return b"{}"
 
-    def _plan_interruption(self, delivered_text: str, mode: CancellationMode) -> InterruptionPlan:
-        has_override = hasattr(self._workflow, "apply_interruption")
-        mutation_kind = "interrupt_workflow_override" if has_override else "interrupt_cancel_token"
-        pre_ref = f"workflow-pre-{id(self._workflow):x}"
-        post_ref = f"workflow-post-{id(self._workflow):x}"
-        return InterruptionPlan(
-            mutation_kind=mutation_kind,
-            pre_state_ref=pre_ref,
-            post_state_ref=post_ref,
-            framework_instructions={
-                "has_override": has_override,
-                "delivered_text": delivered_text,
-                "mode": mode.value,
-            },
-        )
+    def apply_interruption(
+        self,
+        delivered_text: str,
+        *,
+        note: str | None = None,
+        recorder: AgentRecorder | None = None,
+    ) -> None:
+        if note is not None:
+            pass_note_to_hook(self._workflow, delivered_text, note)
+            return
+        if not self._deep_mode and not hasattr(self._workflow, "apply_interruption"):
+            raise ShallowModeInterruptionError(
+                "Interruption is not supported in GenericWorkflowBridge "
+                "shallow mode. Convert the workflow to deep mode by adding "
+                "a `recorder: AgentRecorder` parameter to `on_user_turn`, "
+                "or implement `workflow.apply_interruption(delivered_text)` "
+                "on the workflow object itself."
+            )
+        super().apply_interruption(delivered_text, recorder=recorder)
 
-    def _apply_planned_mutation(self, plan: InterruptionPlan) -> None:
-        instructions = plan.framework_instructions
-        if instructions.get("has_override"):
-            mode = CancellationMode(instructions["mode"])
-            self._workflow.apply_interruption(instructions["delivered_text"], mode)
+    def truncate_reply(self, delivered_text: str) -> None:
+        if hasattr(self._workflow, "apply_interruption"):
+            self._workflow.apply_interruption(delivered_text)
         else:
             # Deep mode without explicit apply_interruption — best-effort.
             logger.debug(
@@ -261,15 +256,6 @@ class GenericWorkflowBridge(BridgeTemplate):
                 fn(text)
             except Exception:
                 logger.debug("Workflow replace_last_assistant_text failed", exc_info=True)
-
-    def append_interruption_note(self, note: str) -> None:
-        """Delegate to the workflow if it supports interruption notes."""
-        fn = getattr(self._workflow, "append_interruption_note", None)
-        if callable(fn):
-            try:
-                fn(note)
-            except Exception:
-                logger.debug("Workflow append_interruption_note failed", exc_info=True)
 
     # ── Shallow mode ─────────────────────────────────────────────
 

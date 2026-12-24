@@ -185,6 +185,3 @@ class TestLangGraphExample:
             "langgraph:cp-step-2",
             "langgraph:cp-final",
         ]
-
-    def test_committable_boundaries_published(self):
-        assert LangGraphBridge.COMMITTABLE_BOUNDARIES

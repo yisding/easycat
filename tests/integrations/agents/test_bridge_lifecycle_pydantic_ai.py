@@ -14,7 +14,6 @@ from easycat.cancel import CancelToken
 from easycat.integrations.agents.base import (
     AgentBridgeEvent,
     AgentTurnInput,
-    CancellationMode,
     FrameworkStateSnapshot,
 )
 from easycat.integrations.agents.pydantic_ai import PydanticAIBridge
@@ -301,11 +300,7 @@ class _PydanticAILifecycleDriver:
         after_cancel.extend([event async for event in stream])
         phases = tuple(recorder.tool_phases())
         committed_assistant_text = self._history()[-1].text
-        self.bridge.apply_interruption(
-            delivered_text,
-            CancellationMode.DRAIN_CURRENT_UNIT,
-            recorder=recorder,
-        )
+        self.bridge.apply_interruption(delivered_text, recorder=recorder)
 
         return ToolCancellationObservation(
             events_before_cancel=tuple(before_cancel),
@@ -376,11 +371,7 @@ class _PydanticAILifecycleDriver:
         with contextlib.suppress(asyncio.CancelledError):
             await pending_event
         await stream.aclose()
-        self.bridge.apply_interruption(
-            "",
-            CancellationMode.IMMEDIATE_STOP,
-            recorder=recorder,
-        )
+        self.bridge.apply_interruption("", recorder=recorder)
         return HistoryIsolationObservation(
             prior_history_before=before,
             prior_history_after=self._project_prior_history(),

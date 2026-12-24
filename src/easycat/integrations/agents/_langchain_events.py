@@ -22,7 +22,6 @@ from easycat.integrations.agents._langchain_messages import message_text
 from easycat.integrations.agents.base import (
     AgentBridgeEvent,
     AgentRecorder,
-    CancellationMode,
     ExecutionCursor,
 )
 
@@ -238,10 +237,7 @@ def cancellation_drain_state(
 ) -> tuple[bool, bool]:
     """Record cancellation once and decide whether a framework loop can stop."""
     if requested and not active:
-        recorder.record_cancellation_boundary(
-            mode=CancellationMode.IMMEDIATE_STOP,
-            reason="cancel_token_set",
-        )
+        recorder.record_cancellation_boundary(reason="cancel_token_set")
         active = True
     return active, requested and not has_pending_tool_calls(state)
 

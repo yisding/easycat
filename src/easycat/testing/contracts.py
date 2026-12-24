@@ -48,7 +48,6 @@ from easycat.integrations.agents.base import (
     AgentBridgeEvent,
     AgentEventKind,
     AgentTurnInput,
-    CancellationMode,
     ExternalAgentBridge,
     FrameworkStateSnapshot,
 )
@@ -584,12 +583,7 @@ class AgentBridgeContractSuite(ContractSuite):
     ) -> None:
         """With a recorder, an interruption journals commit + boundary records."""
         await self.run_turn(provider, recorder)
-        provider.apply_interruption(
-            self.interrupted_text,
-            CancellationMode.IMMEDIATE_STOP,
-            recorder=recorder,
-            caused_by_signal_id="sig-contract-kit",
-        )
+        provider.apply_interruption(self.interrupted_text, recorder=recorder)
         if not self.expects_interruption_journal:
             return
         await self.settle_interruption(provider)
@@ -600,6 +594,17 @@ class AgentBridgeContractSuite(ContractSuite):
         assert "cancellation_boundary" in kinds, (
             "apply_interruption() must journal a cancellation_boundary record"
         )
+
+    async def test_apply_interruption_accepts_a_note(
+        self, provider: Any, recorder: RecordingAgentRecorder
+    ) -> None:
+        """Sessions with ``interruption_mode="message"`` pass a note to add."""
+        await self.run_turn(provider, recorder)
+        provider.apply_interruption(
+            self.interrupted_text, note="[The user interrupted.]", recorder=recorder
+        )
+        await self.settle_interruption(provider)
+        json.dumps(provider.snapshot_state().fields)
 
     async def test_reset_returns_bridge_to_a_json_safe_state(
         self, provider: Any, recorder: RecordingAgentRecorder

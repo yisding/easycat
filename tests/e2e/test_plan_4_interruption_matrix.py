@@ -28,7 +28,6 @@ import pytest
 
 from easycat.integrations.agents.base import (
     AgentRecorder,
-    CancellationMode,
     ExecutionCursor,
     ShallowModeInterruptionError,
     UnitKind,
@@ -78,11 +77,7 @@ async def test_shallow_workflow_downgrade_on_mid_turn_interruption() -> None:
     # Calling apply_interruption on a shallow bridge (with no
     # workflow.apply_interruption override) raises the sentinel.
     with pytest.raises(ShallowModeInterruptionError):
-        bridge.apply_interruption(
-            delivered_text="reply: hi",
-            mode=CancellationMode.IMMEDIATE_STOP,
-            recorder=None,
-        )
+        bridge.apply_interruption(delivered_text="reply: hi", recorder=None)
 
 
 # ---------------------------------------------------------------------------
@@ -176,12 +171,7 @@ async def test_openai_agents_bridge_atomic_interruption_ordering() -> None:
         ),
     )
 
-    bridge.apply_interruption(
-        delivered_text="Hello,",
-        mode=CancellationMode.IMMEDIATE_STOP,
-        recorder=recorder,
-        caused_by_signal_id="sig-1",
-    )
+    bridge.apply_interruption(delivered_text="Hello,", recorder=recorder)
 
     records = journal.read()
     names = [r.name for r in records]
@@ -265,12 +255,7 @@ async def test_remote_bridge_applies_interruption_with_n1_chain() -> None:
     # Seed minimal chain state.
     bridge._last_completed_response_id = "resp_previous"
 
-    bridge.apply_interruption(
-        delivered_text="Hello,",
-        mode=CancellationMode.IMMEDIATE_STOP,
-        recorder=recorder,
-        caused_by_signal_id="sig-1",
-    )
+    bridge.apply_interruption(delivered_text="Hello,", recorder=recorder)
 
     # The bridge should not have advanced its chain ID past the
     # previous one.

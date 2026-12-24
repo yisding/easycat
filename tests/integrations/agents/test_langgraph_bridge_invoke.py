@@ -13,10 +13,8 @@ from ._langgraph_bridge_support import (
     AsyncIterator,
     BridgeInputError,
     CancelToken,
-    CommitRule,
     InMemoryRingBuffer,
     LangGraphBridge,
-    UnitKind,
     _MockAIMessageChunk,
     _MockCompiledGraph,
     _MockMessage,
@@ -82,12 +80,6 @@ class TestLangGraphBridgeConstruction:
 
         with pytest.raises(BridgeInputError, match="checkpointer"):
             LangGraphBridge(GraphTrueCP())
-
-    def test_committable_boundaries_published(self):
-        assert LangGraphBridge.COMMITTABLE_BOUNDARIES[UnitKind.WORKFLOW_NODE] == (
-            CommitRule.BETWEEN_NODES
-        )
-        assert LangGraphBridge.COMMITTABLE_BOUNDARIES[UnitKind.AGENT] == (CommitRule.BETWEEN_TURNS)
 
 
 class TestLangGraphBridgeInvoke:

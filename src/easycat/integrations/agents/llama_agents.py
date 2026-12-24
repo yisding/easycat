@@ -12,24 +12,25 @@ import inspect
 import logging
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
-from typing import Any, ClassVar, Literal
+from typing import Any, Literal
 from uuid import uuid4
 
 from easycat.cancel import CancelToken
-from easycat.integrations.agents._helpers import INTERRUPTION_NOTE
+from easycat.integrations.agents._helpers import (
+    INTERRUPTION_NOTE,
+    pass_note_to_hook,
+    truncated_reply,
+)
+from easycat.integrations.agents._interruption import journal_interruption
 from easycat.integrations.agents._state_serialization import serialize_framework_state
 from easycat.integrations.agents.base import (
     AgentBridgeEvent,
     AgentRecorder,
     AgentTurnInput,
     BridgeInputError,
-    CancellationMode,
-    CommitRule,
     ExecutionCursor,
     FrameworkStateSnapshot,
-    InterruptionPlan,
     UnitKind,
-    apply_standard_interruption,
 )
 from easycat.runtime._event_tasks import RuntimeTaskScope
 from easycat.runtime.records import ErrorInfo
@@ -85,10 +86,6 @@ class LlamaAgentsBridge:
     supplied through ``context_key`` remains available independently of
     workflow-internal ``ctx.store`` state.
     """
-
-    COMMITTABLE_BOUNDARIES: ClassVar[Mapping[UnitKind | str, CommitRule]] = {
-        UnitKind.WORKFLOW_NODE: CommitRule.BETWEEN_NODES,
-    }
 
     def __init__(
         self,
@@ -256,11 +253,22 @@ class LlamaAgentsBridge:
     def apply_interruption(
         self,
         delivered_text: str,
-        mode: CancellationMode,
+        *,
+        note: str | None = None,
         recorder: AgentRecorder | None = None,
-        caused_by_signal_id: str | None = None,
     ) -> None:
-        apply_standard_interruption(self, delivered_text, mode, recorder, caused_by_signal_id)
+        if note is not None:
+            self._pending_interruption_note = note
+            for target in (self._workflow, self._client):
+                pass_note_to_hook(target, delivered_text, note)
+            return
+        journal_interruption(
+            recorder,
+            kind="interrupt_llama_workflow",
+            state_ref=f"llama-{id(self):x}",
+            serialize_state=self._serialize_framework_state,
+            change=lambda: self._truncate_reply(delivered_text),
+        )
 
     def replace_last_assistant_text(self, text: str) -> None:
         self._last_output_text = text
@@ -271,16 +279,6 @@ class LlamaAgentsBridge:
                     fn(text)
                 except Exception:
                     logger.debug("LlamaAgents replace_last_assistant_text failed", exc_info=True)
-
-    def append_interruption_note(self, note: str) -> None:
-        self._pending_interruption_note = note
-        for target in (self._workflow, self._client):
-            fn = getattr(target, "append_interruption_note", None)
-            if callable(fn):
-                try:
-                    fn(note)
-                except Exception:
-                    logger.debug("LlamaAgents append_interruption_note failed", exc_info=True)
 
     def reset(self) -> None:
         # A reset after an InputRequiredEvent pause must not just drop the
@@ -956,36 +954,16 @@ class LlamaAgentsBridge:
         }
         return serialize_framework_state(state)
 
-    def _plan_interruption(self, delivered_text: str, mode: CancellationMode) -> InterruptionPlan:
-        pre_ref = f"llama-pre-{id(self):x}"
-        post_ref = f"llama-post-{id(self):x}"
-        mutation_kind = "interrupt_llama_workflow"
-        return InterruptionPlan(
-            mutation_kind=mutation_kind,
-            pre_state_ref=pre_ref,
-            post_state_ref=post_ref,
-            framework_instructions={
-                "delivered_text": delivered_text,
-                "replacement": delivered_text + "..." if delivered_text else "",
-                "mode": mode.value,
-            },
-        )
-
-    def _apply_planned_mutation(self, plan: InterruptionPlan) -> None:
-        replacement = plan.framework_instructions["replacement"]
-        delivered_text = plan.framework_instructions["delivered_text"]
-        mode = CancellationMode(plan.framework_instructions["mode"])
-        self._last_output_text = replacement
-        # The default session mode is ``truncate``, which calls
-        # apply_interruption() rather than append_interruption_note(). Queue
-        # the note here too so a stock workflow always learns that its prior
-        # run was cut off, even when it has no custom interruption hook.
+    def _truncate_reply(self, delivered_text: str) -> None:
+        self._last_output_text = truncated_reply(delivered_text)
+        # Queue the note in this mode too, so a stock workflow always learns
+        # that its prior run was cut off, even when it has no interruption hook.
         self._pending_interruption_note = INTERRUPTION_NOTE
 
         target = self._workflow if self._mode == "local" else self._client
-        fn = getattr(target, "apply_interruption", None)
-        if callable(fn):
-            fn(delivered_text, mode)
+        hook = getattr(target, "apply_interruption", None)
+        if callable(hook):
+            hook(delivered_text)
 
     # ── Helpers ───────────────────────────────────────────────────
 

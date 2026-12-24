@@ -166,12 +166,10 @@ AGENT_BRIDGE_EXTENSION_SURFACE = (
     "AgentRunnerConfig",
     "AgentTurnInput",
     "BridgeTemplate",
-    "CancellationMode",
     "ExternalAgentBridge",
     "FrameworkStateSnapshot",
     "GenericWorkflowBridge",
     "INTERRUPTION_NOTE",
-    "InterruptionPlan",
     "LangChainBridge",
     "LangGraphBridge",
     "LlamaAgentsBridge",
@@ -181,6 +179,7 @@ AGENT_BRIDGE_EXTENSION_SURFACE = (
     "auto_adapt_agent",
     "clear_agent_detectors",
     "is_reusable_agent_spec",
+    "journal_interruption",
     "register_agent_detector",
 )
 

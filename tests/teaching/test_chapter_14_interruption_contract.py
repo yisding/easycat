@@ -17,7 +17,6 @@ from easycat.cancel import CancelToken
 from easycat.integrations.agents.base import (
     NULL_RECORDER,
     AgentTurnInput,
-    CancellationMode,
     ShallowModeInterruptionError,
 )
 from easycat.integrations.agents.generic_workflow import GenericWorkflowBridge
@@ -95,7 +94,7 @@ async def test_deep_workflow_rewrites_private_history_to_delivered_text(
     assert completions.stream.closed
     assert workflow._history[-1] == {"role": "assistant", "content": "Hello "}
 
-    bridge.apply_interruption("Hello", CancellationMode.IMMEDIATE_STOP)
+    bridge.apply_interruption("Hello")
     assert workflow._history[-1] == {"role": "assistant", "content": "Hello..."}
 
     workflow.replace_last_assistant_text("Hello")
@@ -110,7 +109,7 @@ async def test_deep_workflow_rewrites_private_history_to_delivered_text(
     )
     with pytest.raises(StopAsyncIteration):
         await anext(empty_stream)
-    workflow.apply_interruption("", CancellationMode.IMMEDIATE_STOP)
+    workflow.apply_interruption("")
     assert workflow._history[-2] == {"role": "assistant", "content": "Hello"}
     assert workflow._history[-1] == {"role": "user", "content": "second turn"}
 
@@ -141,7 +140,7 @@ async def test_shallow_bridge_stops_forwarding_after_cancellation() -> None:
     assert [event for event in remaining if event.kind == "text_delta"] == []
     assert workflow.produced == ["first", "not forwarded"]
     with pytest.raises(ShallowModeInterruptionError):
-        bridge.apply_interruption("first", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("first")
 
 
 @pytest.mark.asyncio

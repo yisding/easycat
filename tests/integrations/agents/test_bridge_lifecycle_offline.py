@@ -6,7 +6,6 @@ import asyncio
 import contextlib
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import ClassVar
 
 import pytest
 
@@ -15,8 +14,6 @@ from easycat.integrations.agents.base import (
     AgentBridgeEvent,
     AgentRecorder,
     AgentTurnInput,
-    CancellationMode,
-    CommitRule,
     ExecutionCursor,
     ExternalAgentBridge,
     FrameworkStateSnapshot,
@@ -83,11 +80,6 @@ class _ScriptedInnerStream:
 
 class _OfflineLifecycleBridge:
     """Deterministic bridge that models provider translation and cleanup."""
-
-    COMMITTABLE_BOUNDARIES: ClassVar[dict[UnitKind | str, CommitRule]] = {
-        UnitKind.AGENT: CommitRule.BETWEEN_TURNS,
-        UnitKind.TOOL_CALL: CommitRule.BETWEEN_PHASES,
-    }
 
     def __init__(self) -> None:
         self.history: list[NormalizedHistoryEntry] = []
@@ -231,29 +223,25 @@ class _OfflineLifecycleBridge:
     def apply_interruption(
         self,
         delivered_text: str,
-        mode: CancellationMode,
-        recorder: AgentRecorder | None = None,
-        caused_by_signal_id: str | None = None,
+        *,
+        note: str | None = None,
+        recorder=None,
     ) -> None:
+        if note is not None:
+            self.history.append(NormalizedHistoryEntry(role="system", text=note))
+            return
         if self._current_assistant_index is not None:
             self.history[self._current_assistant_index] = NormalizedHistoryEntry(
                 role="assistant", text=delivered_text
             )
         if recorder is not None:
-            recorder.record_cancellation_boundary(
-                mode,
-                reason="offline lifecycle model",
-                caused_by_signal_id=caused_by_signal_id,
-            )
+            recorder.record_cancellation_boundary(reason="offline lifecycle model")
 
     def replace_last_assistant_text(self, text: str) -> None:
         for index in range(len(self.history) - 1, -1, -1):
             if self.history[index].role == "assistant":
                 self.history[index] = NormalizedHistoryEntry(role="assistant", text=text)
                 return
-
-    def append_interruption_note(self, note: str) -> None:
-        self.history.append(NormalizedHistoryEntry(role="system", text=note))
 
     def reset(self) -> None:
         assert self.active_streams == 0
@@ -312,11 +300,7 @@ class _OfflineLifecycleDriver:
         gate.set()
         after_cancel = [await pending_result]
         after_cancel.extend([event async for event in stream])
-        self.bridge.apply_interruption(
-            delivered_text,
-            CancellationMode.DRAIN_CURRENT_UNIT,
-            recorder=recorder,
-        )
+        self.bridge.apply_interruption(delivered_text, recorder=recorder)
         assistant_entries = [
             entry.text for entry in self.bridge.history if entry.role == "assistant"
         ]
@@ -399,11 +383,7 @@ class _OfflineLifecycleDriver:
         with contextlib.suppress(asyncio.CancelledError):
             await pending_event
         await stream.aclose()
-        self.bridge.apply_interruption(
-            "",
-            CancellationMode.IMMEDIATE_STOP,
-            recorder=recorder,
-        )
+        self.bridge.apply_interruption("", recorder=recorder)
         return HistoryIsolationObservation(
             prior_history_before=before,
             prior_history_after=tuple(self.bridge.history),

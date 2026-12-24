@@ -597,7 +597,7 @@ Compared with chapter 14's `main.py`:
      wait_for_shutdown_signal,
  )
 -from easycat.cancel import CancelToken
--from easycat.integrations.agents.base import AgentRecorder, CancellationMode
+-from easycat.integrations.agents.base import AgentRecorder
 -from easycat.llm_output_processing import LLMOutputProcessor
 -from easycat.session.actions import EndCallAction, SessionActions
 
@@ -714,9 +714,9 @@ Compared with chapter 14's `main.py`:
 -            if full:
 -                self._history.append({"role": "assistant", "content": full})
 -
--    def apply_interruption(self, delivered_text: str, mode: CancellationMode) -> None:
+-    def apply_interruption(self, delivered_text: str) -> None:
 -        """EasyCat calls this after a barge-in with the text the caller heard."""
--        suffix = "..." if delivered_text and mode is CancellationMode.IMMEDIATE_STOP else ""
+-        suffix = "..." if delivered_text else ""
 -        self.replace_last_assistant_text(f"{delivered_text}{suffix}")
 -
 -    def replace_last_assistant_text(self, text: str) -> None:

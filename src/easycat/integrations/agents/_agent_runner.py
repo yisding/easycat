@@ -17,22 +17,20 @@ import contextlib
 import logging
 import time
 from collections import Counter
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any, ClassVar, Literal, TypeVar
+from typing import Any, Literal, TypeVar
 from uuid import uuid4
 
 from easycat._numeric import is_finite_number
 from easycat.cancel import CancelToken
-from easycat.integrations.agents._helpers import INTERRUPTION_NOTE, aclose_quietly
+from easycat.integrations.agents._helpers import INTERRUPTION_NOTE, aclose_quietly, truncated_reply
 from easycat.integrations.agents._text_stream import AgentTextStream
 from easycat.integrations.agents.base import (
     NULL_RECORDER,
     AgentBridgeEvent,
     AgentRecorder,
     AgentTurnInput,
-    CancellationMode,
-    CommitRule,
     ExecutionCursor,
     ExternalAgentBridge,
     FrameworkStateSnapshot,
@@ -272,10 +270,6 @@ class AgentRunner:
     turn completes successfully, so it never claims a timed-out/errored
     turn that the inner bridge has already partially committed.
     """
-
-    COMMITTABLE_BOUNDARIES: ClassVar[Mapping[UnitKind | str, CommitRule]] = {
-        UnitKind.AGENT: CommitRule.BETWEEN_TURNS,
-    }
 
     def __init__(
         self,
@@ -645,23 +639,16 @@ class AgentRunner:
     def apply_interruption(
         self,
         delivered_text: str,
-        mode: CancellationMode,
+        *,
+        note: str | None = None,
         recorder: AgentRecorder | None = None,
-        caused_by_signal_id: str | None = None,
     ) -> None:
-        # Match the truncation form used by every real bridge: an empty
-        # delivered_text clears the assistant message to "" (not a bare
-        # "..."), keeping interruption semantics consistent across the
-        # apply_interruption contract.
-        replacement = delivered_text + "..." if delivered_text else ""
-        self._rewrite_current_turn_assistant(replacement)
+        if note is not None:
+            self._append_note(note)
+        else:
+            self._rewrite_current_turn_assistant(truncated_reply(delivered_text))
         if self._is_bridge:
-            self._agent.apply_interruption(
-                delivered_text,
-                mode,
-                recorder=recorder,
-                caused_by_signal_id=caused_by_signal_id,
-            )
+            self._agent.apply_interruption(delivered_text, note=note, recorder=recorder)
 
     def _rewrite_current_turn_assistant(self, replacement: str) -> str | None:
         """Rewrite the in-flight turn's assistant entry, if it has one.
@@ -698,7 +685,7 @@ class AgentRunner:
         if self._is_bridge:
             self._agent.replace_last_assistant_text(text)
 
-    def append_interruption_note(self, note: str) -> None:
+    def _append_note(self, note: str) -> None:
         # Deduplicate: don't add a second note if one already follows
         # the last user message.
         already_present = False
@@ -710,8 +697,6 @@ class AgentRunner:
                 break
         if not already_present:
             self._history.append({"role": "system", "content": note})
-        if self._is_bridge:
-            self._agent.append_interruption_note(note)
 
     def reset(self) -> None:
         self._history.clear()

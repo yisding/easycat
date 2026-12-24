@@ -9,8 +9,6 @@ from easycat.integrations.agents.base import (
     AgentBridgeEvent,
     AgentTurnInput,
     BridgeInputError,
-    CancellationMode,
-    CommitRule,
     ExecutionCursor,
     FrameworkStateSnapshot,
     RecorderContext,
@@ -108,15 +106,6 @@ class TestProtocolTypes:
             mcp_servers=("stdio://foo",),
         )
         assert ctx.mcp_servers == ("stdio://foo",)
-
-    def test_cancellation_mode_enum(self):
-        assert CancellationMode.IMMEDIATE_STOP.value == "immediate_stop"
-        assert CancellationMode.DRAIN_CURRENT_UNIT.value == "drain_current_unit"
-        assert CancellationMode.DRAIN_TO_COMMIT_POINT.value == "drain_to_commit_point"
-
-    def test_commit_rule_enum(self):
-        assert CommitRule.BETWEEN_PHASES.value == "between_phases"
-        assert CommitRule.BETWEEN_TURNS.value == "between_turns"
 
     def test_unit_kind_enum(self):
         assert UnitKind.AGENT.value == "agent"

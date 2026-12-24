@@ -151,8 +151,8 @@ class _GenericWorkflow:
     async def on_user_turn(self, text: str) -> str:
         return f"hello from generic workflow: {text}"
 
-    def apply_interruption(self, delivered_text: str, mode: Any) -> None:
-        del delivered_text, mode
+    def apply_interruption(self, delivered_text: str) -> None:
+        del delivered_text
 
 
 def _generic_workflow_bridge() -> GenericWorkflowBridge:

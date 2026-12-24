@@ -117,8 +117,7 @@ cancel path back into an unbounded shutdown wait.
 Llama and Remote Responses also run each cancel-token-versus-next-item race in
 a short-lived named scope. Both sides are cancelled and joined before the
 iterator closes; Llama still lets cancellation win immediately, while Remote
-Responses still drains an in-flight tool lifecycle when its commit rule
-requires that behavior.
+Responses first lets an in-flight tool call finish.
 
 ## 4.3 The Agent Stage
 
@@ -385,8 +384,8 @@ flowchart TD
     EVIDENCE["playback acks / accepted delivery estimate"]
     DELIVERED["delivered text prefix"]
     MODE{"interruption_mode"}
-    TRUNC["replace last assistant text"]
-    NOTE["append interruption note"]
+    TRUNC["apply_interruption(delivered_text)"]
+    NOTE["apply_interruption(delivered_text, note=...)"]
 
     FULL --> CHUNKS
     CHUNKS --> DELIVERED
@@ -395,6 +394,10 @@ flowchart TD
     MODE -->|truncate| TRUNC
     MODE -->|message| NOTE
 ```
+
+`apply_interruption` is the only interruption method a bridge has. Without a
+`note` it rewrites the last assistant reply to what was heard; with one it
+leaves the reply alone and adds the note.
 
 The user's current request remains in history. Undelivered assistant output
 does not. See the property and timing tests in
@@ -408,20 +411,19 @@ Conversation history is not the only state a framework may hold. Graph
 checkpoints, workflow cursors, tool state, and model response ids can also
 change on interruption.
 
-The shared helper in
-[`integrations/agents/base.py`](../../src/easycat/integrations/agents/base.py)
-uses four-step ordering:
+Every bridge makes its change through `journal_interruption` in
+[`integrations/agents/_interruption.py`](../../src/easycat/integrations/agents/_interruption.py),
+which fixes the order:
 
-1. plan a mutation and persist its pre-state;
-2. write `FrameworkStateCommitted`;
-3. apply the planned mutation; and
-4. persist post-state plus a cancellation boundary, or record
-   `InterruptionApplyFailed`.
+1. persist the state before the change;
+2. write `state_committed`, which announces the change;
+3. make the change; and
+4. persist the new state plus a `cancellation_boundary`, or record
+   `interruption_apply_failed`.
 
-If the journal is already degraded before the mutation commit record, the
-bridge skips the mutation and falls back rather than creating unrecorded state
-change. Tests live in
-[`tests/integrations/agents/test_apply_standard_interruption.py`](../../tests/integrations/agents/test_apply_standard_interruption.py).
+If the journal cannot take the announcement, the bridge skips the change, so
+no state changes without a record. Tests live in
+[`tests/integrations/agents/test_journal_interruption.py`](../../tests/integrations/agents/test_journal_interruption.py).
 
 ## 4.11 Agent and Interruption Pitfalls
 

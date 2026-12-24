@@ -14,7 +14,7 @@ import time
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import replace
-from typing import Any, ClassVar
+from typing import Any
 from uuid import uuid4
 
 from easycat.cancel import CancelToken
@@ -26,7 +26,9 @@ from easycat.integrations.agents._helpers import (
     resolve_model_name,
     split_replacement_by_original_parts,
     split_stdio_mcp_uri,
+    truncated_reply,
 )
+from easycat.integrations.agents._interruption import journal_interruption
 from easycat.integrations.agents._pydantic_ai_events import translate_event
 from easycat.integrations.agents._state_serialization import serialize_framework_state
 from easycat.integrations.agents._text_stream import AgentTextStream, is_text_event
@@ -36,13 +38,9 @@ from easycat.integrations.agents.base import (
     AgentTurnInput,
     BridgeConfigurationError,
     BridgeInputError,
-    CancellationMode,
-    CommitRule,
     ExecutionCursor,
     FrameworkStateSnapshot,
-    InterruptionPlan,
     UnitKind,
-    run_interruption_journal_protocol,
 )
 from easycat.runtime.records import ErrorInfo
 
@@ -124,14 +122,6 @@ class PydanticAIBridge:
     Accepts either ``agent=`` (single-agent mode) or ``graph=`` with
     ``state_factory`` and ``initial_node_factory`` (graph mode).
     """
-
-    COMMITTABLE_BOUNDARIES: ClassVar[Mapping[UnitKind | str, CommitRule]] = {
-        UnitKind.AGENT: CommitRule.BETWEEN_TURNS,
-        UnitKind.MODEL_NODE: CommitRule.NON_COMMITTABLE,
-        UnitKind.TOOL_CALL: CommitRule.BETWEEN_PHASES,
-        UnitKind.USER_PROMPT: CommitRule.NON_COMMITTABLE,
-        UnitKind.WORKFLOW_NODE: CommitRule.BETWEEN_NODES,
-    }
 
     def __init__(
         self,
@@ -441,23 +431,23 @@ class PydanticAIBridge:
     def apply_interruption(
         self,
         delivered_text: str,
-        mode: CancellationMode,
+        *,
+        note: str | None = None,
         recorder: AgentRecorder | None = None,
-        caused_by_signal_id: str | None = None,
     ) -> None:
-        # Step 1: plan the mutation.
+        if note is not None:
+            if recorder is not None:
+                self._last_history_key = self._history_key_for_recorder(recorder)
+            self._append_note(note)
+            return
         history_key = self._history_key_for_recorder(recorder)
         self._last_history_key = history_key
-        plan = self._plan_interruption(delivered_text, mode, history_key)
-        run_interruption_journal_protocol(
-            plan,
-            mode,
+        journal_interruption(
             recorder,
-            caused_by_signal_id,
+            kind=("interrupt_truncate_graph" if self._mode == "graph" else "interrupt_truncate"),
+            state_ref=f"pydantic-{id(self._history_for_key(history_key)):x}",
             serialize_state=lambda: self._serialize_framework_state(history_key),
-            apply_mutation=lambda mutation_plan: self._apply_planned_mutation(
-                mutation_plan, history_key
-            ),
+            change=lambda: self._truncate_reply(delivered_text, history_key),
         )
 
     def _serialize_framework_state(self, history_key: str | None = None) -> bytes:
@@ -465,45 +455,15 @@ class PydanticAIBridge:
         history = self._history_for_key(history_key or self._last_history_key)
         return serialize_framework_state(history, fallback=b"[]")
 
-    def _plan_interruption(
-        self, delivered_text: str, mode: CancellationMode, history_key: str | None = None
-    ) -> InterruptionPlan:
-        replacement = delivered_text + "..." if delivered_text else ""
-        mutation_kind = "interrupt_truncate"
+    def _truncate_reply(self, delivered_text: str, history_key: str | None = None) -> None:
         if self._mode == "graph":
-            mutation_kind = "interrupt_truncate_graph"
-        history = self._history_for_key(history_key or self._last_history_key)
-        state = self._graph_state_for_key_if_present(history_key)
-        pre_ref = f"pydantic-pre-{id(history):x}"
-        post_ref = f"pydantic-post-{id(history):x}"
-        return InterruptionPlan(
-            mutation_kind=mutation_kind,
-            pre_state_ref=pre_ref,
-            post_state_ref=post_ref,
-            framework_instructions={
-                "replacement": replacement,
-                "mode": self._mode,
-                "use_custom_truncation": (
-                    self._mode == "graph"
-                    and state is not None
-                    and hasattr(state, "truncate_last_assistant")
-                ),
-                "delivered_text": delivered_text,
-            },
-        )
-
-    def _apply_planned_mutation(
-        self, plan: InterruptionPlan, history_key: str | None = None
-    ) -> None:
-        instructions = plan.framework_instructions
-        replacement = instructions["replacement"]
-
-        if instructions.get("use_custom_truncation"):
             state = self._graph_state_for_key_if_present(history_key)
-            if state is not None:
-                state.truncate_last_assistant(instructions["delivered_text"])
-            return
+            truncate = getattr(state, "truncate_last_assistant", None)
+            if truncate is not None:
+                truncate(delivered_text)
+                return
 
+        replacement = truncated_reply(delivered_text)
         try:
             from pydantic_ai.messages import (
                 ModelRequest,
@@ -598,7 +558,7 @@ class PydanticAIBridge:
                     object.__setattr__(part, "content", repl)
             return
 
-    def append_interruption_note(self, note: str) -> None:
+    def _append_note(self, note: str) -> None:
         """Append an interruption note to PydanticAI message history.
 
         Appends a ``ModelRequest`` containing a ``SystemPromptPart`` so

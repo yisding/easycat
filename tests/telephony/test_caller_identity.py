@@ -26,8 +26,6 @@ from easycat.integrations.agents._agent_runner import AgentRunner
 from easycat.integrations.agents.base import (
     AgentBridgeEvent,
     AgentTurnInput,
-    CommitRule,
-    UnitKind,
 )
 from easycat.runtime.context import RunContext
 from easycat.session._types import CallIdentity
@@ -38,8 +36,6 @@ from easycat.transports.twilio_media import TwilioTransport, TwilioTransportConf
 
 class _CaptureBridge:
     """ExternalAgentBridge stub that records every turn_input.context."""
-
-    COMMITTABLE_BOUNDARIES = {UnitKind.AGENT: CommitRule.BETWEEN_TURNS}  # noqa: RUF012 test fake uses shared class fixture
 
     def __init__(self) -> None:
         self.captured_contexts: list[list[dict[str, str]]] = []
@@ -63,9 +59,6 @@ class _CaptureBridge:
         pass
 
     def replace_last_assistant_text(self, text: str) -> None:  # pragma: no cover
-        pass
-
-    def append_interruption_note(self, note: str) -> None:  # pragma: no cover
         pass
 
     def reset(self) -> None:  # pragma: no cover

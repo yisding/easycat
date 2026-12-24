@@ -13,7 +13,6 @@ from easycat.cancel import CancelToken
 from easycat.integrations.agents.base import (
     AgentBridgeEvent,
     AgentTurnInput,
-    CancellationMode,
     FrameworkStateSnapshot,
 )
 from easycat.integrations.agents.langchain import LangChainBridge
@@ -230,11 +229,7 @@ class _LangChainFamilyLifecycleDriver:
         after_cancel.extend([event async for event in stream])
         phases = tuple(recorder.tool_phases())
         committed_assistant_text = self._last_assistant_text()
-        self.bridge.apply_interruption(
-            delivered_text,
-            CancellationMode.DRAIN_CURRENT_UNIT,
-            recorder=recorder,
-        )
+        self.bridge.apply_interruption(delivered_text, recorder=recorder)
 
         return ToolCancellationObservation(
             events_before_cancel=tuple(before_cancel),
@@ -322,11 +317,7 @@ class _LangChainFamilyLifecycleDriver:
         with contextlib.suppress(asyncio.CancelledError):
             await pending_event
         await stream.aclose()
-        self.bridge.apply_interruption(
-            "",
-            CancellationMode.IMMEDIATE_STOP,
-            recorder=recorder,
-        )
+        self.bridge.apply_interruption("", recorder=recorder)
         return HistoryIsolationObservation(
             prior_history_before=before,
             prior_history_after=self._project_prior_history(),

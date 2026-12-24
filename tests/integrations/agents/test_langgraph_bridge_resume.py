@@ -7,7 +7,6 @@ from tests.integrations.agents._recorder_support import make_recorder
 from ._langgraph_bridge_support import (
     AgentTurnInput,
     Any,
-    CancellationMode,
     InMemoryRingBuffer,
     LangGraphBridge,
     _BoundConfigGraph,
@@ -164,7 +163,7 @@ class TestLangGraphBridgeBoundCheckpointId:
 
 class TestLangGraphBridgeBaselineAfterStateWrite:
     """``replace_last_assistant_text`` / ``apply_interruption`` /
-    ``append_interruption_note`` call ``update_state`` *between* turns,
+    interruption notes call ``update_state`` *between* turns,
     creating a fresh checkpoint.  The trail baseline must advance to it
     so the next turn's checkpoint trail doesn't re-record that
     rewrite/interruption checkpoint as a ``state_snapshot`` belonging to
@@ -227,12 +226,12 @@ class TestLangGraphBridgeBaselineAfterStateWrite:
             pass
         assert bridge._last_checkpoint_id == "cp-1"
 
-        bridge.apply_interruption("raw", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("raw")
         assert graph.update_state_calls
         assert bridge._last_checkpoint_id == "cp-2"
 
     @pytest.mark.asyncio
-    async def test_append_interruption_note_advances_baseline(self):
+    async def test_interruption_note_advances_baseline(self):
         graph = self._turn_one_graph()
         bridge = LangGraphBridge(graph)
 
@@ -240,6 +239,6 @@ class TestLangGraphBridgeBaselineAfterStateWrite:
             pass
         assert bridge._last_checkpoint_id == "cp-1"
 
-        bridge.append_interruption_note("[user interrupted]")
+        bridge.apply_interruption("", note="[user interrupted]")
         assert graph.update_state_calls
         assert bridge._last_checkpoint_id == "cp-2"

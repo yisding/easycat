@@ -1,7 +1,7 @@
 """BridgeTemplate — starter base class for new agent bridges.
 
 The :class:`~easycat.integrations.agents.base.ExternalAgentBridge`
-protocol is six methods, and the shipped bridges run 1,000+ lines
+protocol is five methods, and the shipped bridges run 1,000+ lines
 because they translate large framework event vocabularies.  The
 *boilerplate*, however, is identical everywhere.  ``BridgeTemplate``
 owns it so a new bridge author implements exactly three things:
@@ -9,8 +9,8 @@ owns it so a new bridge author implements exactly three things:
 1. :meth:`stream_events` — translate one framework turn into
    :class:`~easycat.integrations.agents.base.AgentBridgeEvent` items
    (event streaming).
-2. :meth:`_plan_interruption` / :meth:`_apply_planned_mutation` —
-   interruption planning and its (pure) application.
+2. :meth:`truncate_reply` — cut the last assistant message down to what
+   the user heard before they interrupted.
 3. :meth:`snapshot_state` — a JSON-safe snapshot of framework state.
 
 Everything else is inherited:
@@ -19,23 +19,19 @@ Everything else is inherited:
   / ``safe_exit_cursor`` cleanup arm that keeps the recorder's strict
   enter/exit stack invariant intact when ``AgentRunner`` cancels a
   timed-out turn;
-- the public :meth:`apply_interruption`, which delegates the four-step
-  atomic write ordering to
-  :func:`~easycat.integrations.agents.base.run_interruption_journal_protocol`;
-- a default ``COMMITTABLE_BOUNDARIES`` mapping;
+- the public :meth:`apply_interruption`, which writes the journal records
+  around :meth:`truncate_reply`
+  (see :func:`~easycat.integrations.agents.journal_interruption`);
 - :meth:`_serialize_framework_state`, a secret-scrubbed JSON
   serialization of :meth:`snapshot_state` for artifact storage;
-- safe no-op history-mutation methods
-  (:meth:`replace_last_assistant_text`, :meth:`append_interruption_note`,
-  :meth:`reset`).
+- safe no-op history methods (:meth:`append_note`,
+  :meth:`replace_last_assistant_text`, :meth:`reset`).
 
 Minimal example::
 
-    from easycat.integrations.agents.base import (
-        AgentBridgeEvent, CancellationMode, FrameworkStateSnapshot,
-        InterruptionPlan,
+    from easycat.integrations.agents import (
+        AgentBridgeEvent, BridgeTemplate, FrameworkStateSnapshot,
     )
-    from easycat.integrations.agents.template import BridgeTemplate
 
     class MyFrameworkBridge(BridgeTemplate):
         def __init__(self, agent) -> None:
@@ -46,22 +42,14 @@ Minimal example::
             async for chunk in self._agent.stream(turn_input.text):
                 yield AgentBridgeEvent(kind="text_delta", text=chunk)
 
+        def truncate_reply(self, delivered_text: str) -> None:
+            self._agent.truncate(delivered_text)
+
         def snapshot_state(self) -> FrameworkStateSnapshot:
             return FrameworkStateSnapshot(
                 fields={"history_len": len(self._agent.history)},
                 kind="my_framework",
             )
-
-        def _plan_interruption(self, delivered_text, mode):
-            return InterruptionPlan(
-                mutation_kind="interrupt_truncate",
-                pre_state_ref=f"my-pre-{id(self._agent):x}",
-                post_state_ref=f"my-post-{id(self._agent):x}",
-                framework_instructions={"delivered_text": delivered_text},
-            )
-
-        def _apply_planned_mutation(self, plan) -> None:
-            self._agent.truncate(plan.framework_instructions["delivered_text"])
 
 Pair a finished bridge with
 :func:`~easycat.integrations.agents._factory.register_agent_detector`
@@ -72,40 +60,33 @@ in-tree reference implementation.
 
 from __future__ import annotations
 
-import logging
 import time
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator
 from typing import Any, ClassVar
 from uuid import uuid4
 
 from easycat.cancel import CancelToken
 from easycat.integrations.agents._helpers import aclose_quietly
+from easycat.integrations.agents._interruption import journal_interruption
 from easycat.integrations.agents._state_serialization import serialize_framework_state
 from easycat.integrations.agents._text_stream import AgentTextStream
 from easycat.integrations.agents.base import (
     AgentBridgeEvent,
     AgentRecorder,
     AgentTurnInput,
-    CancellationMode,
-    CommitRule,
     ExecutionCursor,
     FrameworkStateSnapshot,
-    InterruptionPlan,
     UnitKind,
-    run_interruption_journal_protocol,
 )
-
-logger = logging.getLogger(__name__)
 
 
 class BridgeTemplate:
     """Concrete base class owning the boilerplate every bridge repeats.
 
-    Subclasses implement :meth:`stream_events`,
-    :meth:`_plan_interruption` / :meth:`_apply_planned_mutation`, and
+    Subclasses implement :meth:`stream_events`, :meth:`truncate_reply`, and
     :meth:`snapshot_state`; everything else (cursor lifecycle, the
-    interruption journal protocol, scrubbed state serialization, safe
-    no-op mutation methods) is inherited.  Matches the ``STTBase`` /
+    interruption journal records, scrubbed state serialization, safe
+    no-op history methods) is inherited.  Matches the ``STTBase`` /
     ``TTSBase`` precedent: protocol for the contract, base class for
     the shared plumbing.
 
@@ -119,16 +100,14 @@ class BridgeTemplate:
     legitimately omit it.
     """
 
-    #: Default committable-boundary map; override per framework.
-    COMMITTABLE_BOUNDARIES: ClassVar[Mapping[UnitKind | str, CommitRule]] = {
-        UnitKind.WORKFLOW_NODE: CommitRule.BETWEEN_TURNS,
-    }
-
     #: ``unit_kind`` stamped on the per-turn cursor; override per framework.
     TURN_UNIT_KIND: ClassVar[UnitKind | str] = UnitKind.WORKFLOW_NODE
 
     #: Prefix for generated per-turn cursor ids (``<prefix>-<hex8>``).
     TURN_UNIT_ID_PREFIX: ClassVar[str] = "turn"
+
+    #: What the journal calls this bridge's interruption change.
+    interruption_kind: str = "interrupt_truncate"
 
     def __init__(self, *, display_name: str | None = None) -> None:
         self._display_name = display_name or type(self).__name__
@@ -157,28 +136,20 @@ class BridgeTemplate:
         """Return a JSON-safe snapshot of the current framework state."""
         raise NotImplementedError(f"{type(self).__name__} must implement snapshot_state()")
 
-    def _plan_interruption(self, delivered_text: str, mode: CancellationMode) -> InterruptionPlan:
-        """Describe the intended interruption mutation without applying it."""
-        raise NotImplementedError(f"{type(self).__name__} must implement _plan_interruption()")
+    def truncate_reply(self, delivered_text: str) -> None:
+        """Cut the last assistant message down to ``delivered_text``.
 
-    def _apply_planned_mutation(self, plan: InterruptionPlan) -> None:
-        """Apply a previously planned mutation to framework state."""
-        raise NotImplementedError(
-            f"{type(self).__name__} must implement _apply_planned_mutation()"
-        )
+        ``delivered_text`` is what the user heard of the interrupted reply, or
+        ``""`` when they heard nothing.  Change only the current turn: stop at
+        the latest user message, because an interruption can come before this
+        turn has an assistant message.
+        """
+        raise NotImplementedError(f"{type(self).__name__} must implement truncate_reply()")
 
     # ── Optional hooks ────────────────────────────────────────────
 
     def on_turn_start(self, turn_input: AgentTurnInput, recorder: AgentRecorder) -> None:
         """Per-turn setup hook, called after the turn cursor is entered."""
-
-    def check_interruption_supported(self) -> None:
-        """Raise to reject :meth:`apply_interruption` before planning.
-
-        Default accepts.  Override to raise (e.g.
-        ``ShallowModeInterruptionError``) when the bridge cannot honor
-        a mid-turn interruption.
-        """
 
     def _serialize_framework_state(self) -> bytes:
         """Serialize framework state for artifact storage, scrubbed.
@@ -239,38 +210,36 @@ class BridgeTemplate:
             structured_output=self._last_output,
         )
 
-    # ── Inherited boilerplate: interruption protocol ──────────────
+    # ── Inherited boilerplate: interruption ───────────────────────
 
     def apply_interruption(
         self,
         delivered_text: str,
-        mode: CancellationMode,
+        *,
+        note: str | None = None,
         recorder: AgentRecorder | None = None,
-        caused_by_signal_id: str | None = None,
     ) -> None:
-        """Plan, journal, and apply an interruption mutation.
-
-        Runs the four-step atomic write ordering (plan →
-        ``FrameworkStateCommitted`` → apply → paired success/failure)
-        via :func:`run_interruption_journal_protocol`.
-        """
-        self.check_interruption_supported()
-        plan = self._plan_interruption(delivered_text, mode)
-        run_interruption_journal_protocol(
-            plan,
-            mode,
+        """Append ``note``, or journal and run :meth:`truncate_reply`."""
+        if note is not None:
+            self.append_note(note)
+            return
+        journal_interruption(
             recorder,
-            caused_by_signal_id,
+            kind=self.interruption_kind,
+            state_ref=f"{self.TURN_UNIT_ID_PREFIX}-{id(self):x}",
             serialize_state=self._serialize_framework_state,
-            apply_mutation=self._apply_planned_mutation,
+            change=lambda: self.truncate_reply(delivered_text),
         )
 
-    # ── Inherited boilerplate: safe no-op mutation methods ────────
+    # ── Inherited boilerplate: safe no-op history methods ─────────
+
+    def append_note(self, note: str) -> None:
+        """Add an interruption note to the history, for ``interruption_mode="message"``.
+
+        No-op by default; override if the bridge keeps its own history.
+        """
 
     def replace_last_assistant_text(self, text: str) -> None:
-        """No-op by default; override if the bridge keeps its own history."""
-
-    def append_interruption_note(self, note: str) -> None:
         """No-op by default; override if the bridge keeps its own history."""
 
     def reset(self) -> None:

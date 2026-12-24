@@ -22,13 +22,8 @@ from easycat.integrations.agents.base import (
     AgentRecorder,
     AgentTurnInput,
     BridgeInputError,
-    CancellationMode,
-    CommitRule,
     ExternalAgentBridge,
     FrameworkStateSnapshot,
-    InterruptionPlan,
-    MutationInjectedError,
-    UnitKind,
 )
 from easycat.runtime import InMemoryRingBuffer
 from tests.integrations.agents._recorder_support import make_recorder
@@ -39,7 +34,7 @@ class _MinimalBridge(BridgeTemplate):
 
     def __init__(self) -> None:
         super().__init__(display_name="Minimal")
-        self.applied: list[InterruptionPlan] = []
+        self.applied: list[str] = []
         self.api_key = "sk-secret"  # exercised by scrub tests
 
     async def stream_events(
@@ -57,16 +52,8 @@ class _MinimalBridge(BridgeTemplate):
             kind="minimal",
         )
 
-    def _plan_interruption(self, delivered_text: str, mode: CancellationMode) -> InterruptionPlan:
-        return InterruptionPlan(
-            mutation_kind="interrupt_truncate",
-            pre_state_ref="min-pre",
-            post_state_ref="min-post",
-            framework_instructions={"delivered_text": delivered_text},
-        )
-
-    def _apply_planned_mutation(self, plan: InterruptionPlan) -> None:
-        self.applied.append(plan)
+    def truncate_reply(self, delivered_text: str) -> None:
+        self.applied.append(delivered_text)
 
 
 class _FailingBridge(_MinimalBridge):
@@ -173,22 +160,17 @@ class TestInvokeLifecycle:
                 pass
 
 
-# ── Defaults: boundaries, protocol conformance, no-op mutators ───
+# ── Defaults: protocol conformance, no-op mutators ───
 
 
 class TestTemplateDefaults:
-    def test_default_committable_boundaries(self):
-        assert BridgeTemplate.COMMITTABLE_BOUNDARIES == {
-            UnitKind.WORKFLOW_NODE: CommitRule.BETWEEN_TURNS,
-        }
-
     def test_minimal_subclass_satisfies_bridge_protocol(self):
         assert isinstance(_MinimalBridge(), ExternalAgentBridge)
 
     def test_safe_noop_mutation_methods(self):
         bridge = _MinimalBridge()
         bridge.replace_last_assistant_text("cleaned")
-        bridge.append_interruption_note("note")
+        bridge.apply_interruption("", note="note")
         bridge._last_output = "stale"
         bridge.reset()
         assert bridge._last_output is None
@@ -442,7 +424,7 @@ class TestTemplateDefaults:
         assert _Broken()._serialize_framework_state() == b"{}"
 
 
-# ── apply_interruption: four-step protocol delegation ────────────
+# ── apply_interruption ───────────────────────────────────────────
 
 
 class TestApplyInterruption:
@@ -450,16 +432,9 @@ class TestApplyInterruption:
         journal = InMemoryRingBuffer(capacity=1000)
         bridge = _MinimalBridge()
 
-        bridge.apply_interruption(
-            "heard text",
-            CancellationMode.IMMEDIATE_STOP,
-            recorder=make_recorder(journal),
-            caused_by_signal_id="sig-1",
-        )
+        bridge.apply_interruption("heard text", recorder=make_recorder(journal))
 
-        assert [p.framework_instructions["delivered_text"] for p in bridge.applied] == [
-            "heard text"
-        ]
+        assert bridge.applied == ["heard text"]
         names = [r.name for r in journal.read()]
         assert "state_committed" in names
         assert "cancellation_boundary" in names
@@ -469,33 +444,34 @@ class TestApplyInterruption:
         journal = InMemoryRingBuffer(capacity=1000)
         bridge = _MinimalBridge()
 
-        def _raise(_plan):
-            raise MutationInjectedError("injected")
+        def _raise(_delivered_text):
+            raise RuntimeError("injected")
 
-        bridge._apply_planned_mutation = _raise
+        bridge.truncate_reply = _raise
 
-        with pytest.raises(MutationInjectedError):
-            bridge.apply_interruption(
-                "partial", CancellationMode.IMMEDIATE_STOP, recorder=make_recorder(journal)
-            )
+        with pytest.raises(RuntimeError, match="injected"):
+            bridge.apply_interruption("partial", recorder=make_recorder(journal))
 
         names = [r.name for r in journal.read()]
         assert "state_committed" in names
         assert "interruption_apply_failed" in names
 
-    def test_check_interruption_supported_short_circuits(self):
-        class _Refusing(_MinimalBridge):
-            def check_interruption_supported(self) -> None:
-                raise RuntimeError("not supported here")
+    def test_note_goes_to_append_note_and_leaves_the_reply(self):
+        class _NoteBridge(_MinimalBridge):
+            notes: tuple[str, ...] = ()
 
-        journal = InMemoryRingBuffer(capacity=1000)
-        bridge = _Refusing()
-        with pytest.raises(RuntimeError, match="not supported here"):
-            bridge.apply_interruption(
-                "text", CancellationMode.IMMEDIATE_STOP, recorder=make_recorder(journal)
-            )
+            def append_note(self, note: str) -> None:
+                self.notes += (note,)
+
+        bridge = _NoteBridge()
+        bridge.apply_interruption("heard", note="[interrupted]", recorder=make_recorder())
+
+        assert bridge.notes == ("[interrupted]",)
         assert bridge.applied == []
-        assert journal.read() == []
+
+    async def test_unimplemented_truncate_reply_names_the_method(self):
+        with pytest.raises(NotImplementedError, match="truncate_reply"):
+            BridgeTemplate().apply_interruption("heard")
 
 
 # ── register_agent_detector ──────────────────────────────────────

@@ -13,7 +13,6 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Literal
 
 from easycat.integrations.agents.base import (
-    CancellationMode,
     ExecutionCursor,
     RecorderContext,
     RecorderInvariantError,
@@ -241,19 +240,14 @@ class JournalAgentRecorder(TurnCursorMixin):
 
     # ── Cancellation boundaries ──────────────────────────────────
 
-    def record_cancellation_boundary(
-        self,
-        mode: CancellationMode,
-        reason: str | None = None,
-        caused_by_signal_id: str | None = None,
-    ) -> None:
+    def record_cancellation_boundary(self, reason: str | None = None) -> None:
         self._append(
             kind=JournalRecordKind.FRAMEWORK_TRANSITION,
             name="cancellation_boundary",
             data={
-                "cancellation_mode": mode.value,
+                "cancellation_mode": "immediate_stop",
                 "boundary_reason": reason,
-                "caused_by_signal_id": caused_by_signal_id,
+                "caused_by_signal_id": None,
             },
         )
 

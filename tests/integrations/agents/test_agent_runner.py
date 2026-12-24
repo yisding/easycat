@@ -22,7 +22,6 @@ from easycat.integrations.agents._recorder import JournalAgentRecorder
 from easycat.integrations.agents.base import (
     AgentBridgeEvent,
     AgentTurnInput,
-    CancellationMode,
     ExternalAgentBridge,
     NullAgentRecorder,
     RecorderContext,
@@ -442,7 +441,7 @@ async def test_invoke_cancelled_before_completion_skips_events():
 async def test_apply_interruption_truncates_last_assistant():
     runner = AgentRunner(EchoAgent())
     await _drain(runner, "hello")
-    runner.apply_interruption("Echo: hel", CancellationMode.IMMEDIATE_STOP)
+    runner.apply_interruption("Echo: hel")
     assert runner.history[-1] == {"role": "assistant", "content": "Echo: hel..."}
 
 
@@ -452,7 +451,7 @@ async def test_apply_interruption_empty_text_clears_assistant():
     # delivered rewrites the assistant message to "" (not a bare "...").
     runner = AgentRunner(EchoAgent())
     await _drain(runner, "hello")
-    runner.apply_interruption("", CancellationMode.IMMEDIATE_STOP)
+    runner.apply_interruption("")
     assert runner.history[-1] == {"role": "assistant", "content": ""}
 
 
@@ -484,7 +483,7 @@ class _NeverDoneBridge(ExternalAgentBridge):
         yield AgentBridgeEvent(kind="text_delta", text="partial")
         await asyncio.Event().wait()  # pragma: no cover - never completes
 
-    def apply_interruption(self, delivered_text, mode, recorder=None, caused_by_signal_id=None):
+    def apply_interruption(self, delivered_text: str, *, note: str | None = None, recorder=None):
         self.interruptions.append(delivered_text)
 
     def replace_last_assistant_text(self, text: str) -> None:
@@ -498,7 +497,7 @@ class _OneTurnBridge(ExternalAgentBridge):
         yield AgentBridgeEvent(kind="text_delta", text="turn one reply")
         yield AgentBridgeEvent(kind="done", text="turn one reply")
 
-    def apply_interruption(self, delivered_text, mode, recorder=None, caused_by_signal_id=None):
+    def apply_interruption(self, delivered_text: str, *, note: str | None = None, recorder=None):
         pass
 
     def replace_last_assistant_text(self, text: str) -> None:
@@ -532,7 +531,7 @@ async def test_mid_stream_interruption_leaves_the_previous_turn_intact():
     # Swap in a bridge whose turn never completes, then interrupt it.
     runner._agent = _NeverDoneBridge()
     await _start_and_abandon(runner, "second question")
-    runner.apply_interruption("", CancellationMode.IMMEDIATE_STOP)
+    runner.apply_interruption("")
 
     # Turn one's delivered reply survives untouched.
     assert runner.history == [
@@ -562,25 +561,25 @@ async def test_interruption_after_done_still_truncates_its_own_turn():
     runner = AgentRunner(_OneTurnBridge())
     await _drain(runner, "first question")
 
-    runner.apply_interruption("turn one", CancellationMode.IMMEDIATE_STOP)
+    runner.apply_interruption("turn one")
 
     assert runner.history[-1] == {"role": "assistant", "content": "turn one..."}
 
 
 @pytest.mark.asyncio
-async def test_append_interruption_note_adds_system_entry():
+async def test_interruption_note_adds_system_entry():
     runner = AgentRunner(EchoAgent())
     await _drain(runner, "hello")
-    runner.append_interruption_note(INTERRUPTION_NOTE)
+    runner.apply_interruption("", note=INTERRUPTION_NOTE)
     assert runner.history[-1] == {"role": "system", "content": INTERRUPTION_NOTE}
 
 
 @pytest.mark.asyncio
-async def test_append_interruption_note_dedupes():
+async def test_interruption_note_dedupes():
     runner = AgentRunner(EchoAgent())
     await _drain(runner, "hello")
-    runner.append_interruption_note(INTERRUPTION_NOTE)
-    runner.append_interruption_note(INTERRUPTION_NOTE)
+    runner.apply_interruption("", note=INTERRUPTION_NOTE)
+    runner.apply_interruption("", note=INTERRUPTION_NOTE)
     notes = [e for e in runner.history if e["role"] == "system"]
     assert len(notes) == 1
 
@@ -589,8 +588,6 @@ async def test_append_interruption_note_dedupes():
 
 
 class _FakeBridge:
-    COMMITTABLE_BOUNDARIES: dict = {}  # noqa: RUF012 test fake uses shared class fixture
-
     def __init__(self):
         self.invoke_called = False
         self.interruption_called = False
@@ -608,14 +605,14 @@ class _FakeBridge:
 
         return FrameworkStateSnapshot(fields={}, kind="fake")
 
-    def apply_interruption(self, delivered_text, mode, recorder=None, caused_by_signal_id=None):
-        self.interruption_called = True
+    def apply_interruption(self, delivered_text: str, *, note: str | None = None, recorder=None):
+        if note is None:
+            self.interruption_called = True
+        else:
+            self.appended_note = note
 
     def replace_last_assistant_text(self, text):
         self.replaced_text = text
-
-    def append_interruption_note(self, note):
-        self.appended_note = note
 
     def reset(self):
         self.reset_called = True
@@ -783,9 +780,9 @@ async def test_wrapped_bridge_preserves_pending_tool_multiplicity_after_cancella
 def test_agent_runner_wrapping_a_bridge_delegates_history_ops():
     inner = _FakeBridge()
     runner = AgentRunner(inner)
-    runner.apply_interruption("spoken", CancellationMode.IMMEDIATE_STOP)
+    runner.apply_interruption("spoken")
     runner.replace_last_assistant_text("clean")
-    runner.append_interruption_note(INTERRUPTION_NOTE)
+    runner.apply_interruption("", note=INTERRUPTION_NOTE)
     runner.reset()
     assert inner.interruption_called
     assert inner.replaced_text == "clean"
@@ -853,8 +850,6 @@ async def test_agent_runner_rollback_warmup_delegates_to_inner_bridge() -> None:
 
 
 class _PostDoneHangingBridge:
-    COMMITTABLE_BOUNDARIES: dict = {}  # noqa: RUF012 test fake uses shared class fixture
-
     def __init__(self):
         self.closed = False
 
@@ -872,13 +867,10 @@ class _PostDoneHangingBridge:
 
         return FrameworkStateSnapshot(fields={}, kind="post-done-hanging")
 
-    def apply_interruption(self, delivered_text, mode, recorder=None, caused_by_signal_id=None):
+    def apply_interruption(self, delivered_text: str, *, note: str | None = None, recorder=None):
         pass
 
     def replace_last_assistant_text(self, text):
-        pass
-
-    def append_interruption_note(self, note):
         pass
 
     def reset(self):
@@ -936,8 +928,6 @@ async def test_bridge_delegation_closes_inner_stream_on_early_consumer_close():
 
 
 class _HangingBridge:
-    COMMITTABLE_BOUNDARIES: dict = {}  # noqa: RUF012 test fake uses shared class fixture
-
     async def invoke(self, turn_input, recorder, cancel_token=None):
         await asyncio.Event().wait()
         yield AgentBridgeEvent(kind="done", text="never")  # pragma: no cover
@@ -947,13 +937,10 @@ class _HangingBridge:
 
         return FrameworkStateSnapshot(fields={}, kind="hanging")
 
-    def apply_interruption(self, delivered_text, mode, recorder=None, caused_by_signal_id=None):
+    def apply_interruption(self, delivered_text: str, *, note: str | None = None, recorder=None):
         pass
 
     def replace_last_assistant_text(self, text):
-        pass
-
-    def append_interruption_note(self, note):
         pass
 
     def reset(self):
@@ -992,8 +979,6 @@ async def test_configured_timeout_keeps_bridge_iteration_in_caller_task():
 class _SucceedThenHangBridge:
     """Replies normally on the first turn, then hangs forever."""
 
-    COMMITTABLE_BOUNDARIES: dict = {}  # noqa: RUF012 test fake uses shared class fixture
-
     def __init__(self):
         self.turn = 0
 
@@ -1011,13 +996,10 @@ class _SucceedThenHangBridge:
 
         return FrameworkStateSnapshot(fields={}, kind="succeed-then-hang")
 
-    def apply_interruption(self, delivered_text, mode, recorder=None, caused_by_signal_id=None):
+    def apply_interruption(self, delivered_text: str, *, note: str | None = None, recorder=None):
         pass
 
     def replace_last_assistant_text(self, text):
-        pass
-
-    def append_interruption_note(self, note):
         pass
 
     def reset(self):
@@ -1046,8 +1028,6 @@ async def test_bridge_timeout_leaves_no_dangling_user_entry():
 
 
 class _ContextCapturingBridge:
-    COMMITTABLE_BOUNDARIES: dict = {}  # noqa: RUF012 test fake uses shared class fixture
-
     def __init__(self):
         self.seen_contexts: list[list[dict[str, str]]] = []
 
@@ -1061,13 +1041,10 @@ class _ContextCapturingBridge:
 
         return FrameworkStateSnapshot(fields={}, kind="ctx")
 
-    def apply_interruption(self, delivered_text, mode, recorder=None, caused_by_signal_id=None):
+    def apply_interruption(self, delivered_text: str, *, note: str | None = None, recorder=None):
         pass
 
     def replace_last_assistant_text(self, text):
-        pass
-
-    def append_interruption_note(self, note):
         pass
 
     def reset(self):

@@ -174,7 +174,7 @@ async def on_user_turn(self, text):
         yield word
 
 
-def apply_interruption(self, delivered_text, mode):
+def apply_interruption(self, delivered_text):
     self.history[-1]["content"] = delivered_text
 ```
 

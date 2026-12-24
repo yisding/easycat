@@ -99,8 +99,6 @@ async def test_stage_capture_skips_artifact_puts_when_journal_is_degraded(
 
 
 class _ContextRecordingBridge:
-    COMMITTABLE_BOUNDARIES = {}  # noqa: RUF012 test fake uses shared class fixture
-
     def __init__(self, response: str = "ok") -> None:
         self.response = response
         self.contexts: list[list[dict[str, str]]] = []
@@ -123,9 +121,6 @@ class _ContextRecordingBridge:
         pass
 
     def replace_last_assistant_text(self, text: str) -> None:
-        pass
-
-    def append_interruption_note(self, note: str) -> None:
         pass
 
     def reset(self) -> None:
@@ -699,8 +694,6 @@ class TestStageExecuteRecording:
 
     async def test_agent_stage_journals_delta_before_yield_on_stream_close(self):
         class _OneDeltaBridge:
-            COMMITTABLE_BOUNDARIES = {}  # noqa: RUF012 test fake uses shared class fixture
-
             async def invoke(
                 self,
                 turn_input: AgentTurnInput,
@@ -718,9 +711,6 @@ class TestStageExecuteRecording:
                 pass
 
             def replace_last_assistant_text(self, text: str) -> None:
-                pass
-
-            def append_interruption_note(self, note: str) -> None:
                 pass
 
             def reset(self) -> None:
@@ -748,8 +738,6 @@ class TestStageExecuteRecording:
 
     async def test_agent_stage_excludes_cancelled_delta_from_completion_history(self):
         class _CancelledDeltaBridge:
-            COMMITTABLE_BOUNDARIES = {}  # noqa: RUF012 test fake uses shared class fixture
-
             async def invoke(
                 self,
                 turn_input: AgentTurnInput,
@@ -766,9 +754,6 @@ class TestStageExecuteRecording:
                 pass
 
             def replace_last_assistant_text(self, text: str) -> None:
-                pass
-
-            def append_interruption_note(self, note: str) -> None:
                 pass
 
             def reset(self) -> None:
@@ -1086,7 +1071,6 @@ class TestStageExecuteRecording:
         the bridge so four-step interruption records flow to the journal."""
         from easycat.integrations.agents.base import (
             AgentBridgeEvent,
-            CancellationMode,
         )
         from tests._bridge_helpers import _TestBridgeBase
 
@@ -1102,7 +1086,7 @@ class TestStageExecuteRecording:
                 pass
 
             def apply_interruption(
-                self, delivered_text, mode, recorder=None, caused_by_signal_id=None
+                self, delivered_text: str, *, note: str | None = None, recorder=None
             ):
                 seen["delivered"] = delivered_text
                 seen["recorder_is_none"] = recorder is None
@@ -1110,12 +1094,7 @@ class TestStageExecuteRecording:
         journal = InMemoryRingBuffer(capacity=100)
         ctx = _make_ctx(journal=journal)
         stage = AgentStage(_RecordingBridge(), journal=journal)
-        stage.apply_interruption(
-            "heard this",
-            CancellationMode.IMMEDIATE_STOP,
-            ctx=ctx,
-            turn_id="turn-y",
-        )
+        stage.apply_interruption("heard this", ctx=ctx, turn_id="turn-y")
         assert seen["delivered"] == "heard this"
         # A recorder must be threaded so the bridge can journal its
         # four-step atomic interruption write ordering.

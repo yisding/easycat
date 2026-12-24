@@ -6,17 +6,14 @@ from pathlib import Path
 
 import pytest
 
+from easycat.integrations.agents import journal_interruption
 from easycat.integrations.agents.base import (
     AgentBridgeEvent,
     AgentRecorder,
     AgentTurnInput,
-    CancellationMode,
-    CommitRule,
     ExecutionCursor,
     FrameworkStateSnapshot,
-    InterruptionPlan,
     UnitKind,
-    run_interruption_journal_protocol,
 )
 from easycat.testing import AgentBridgeContractSuite, RecordingAgentRecorder
 from tests.contracts.provider_surface_matrix import PROVIDER_SURFACE_CONTRACTS
@@ -31,11 +28,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 class _ContractBridge:
-    COMMITTABLE_BOUNDARIES = {UnitKind.AGENT: CommitRule.BETWEEN_TURNS}  # noqa: RUF012 test fake uses shared class fixture
-
     def __init__(self) -> None:
         self.history: list[str] = []
-        self.interruptions: list[tuple[str, CancellationMode]] = []
+        self.interruptions: list[str] = []
 
     async def invoke(
         self,
@@ -82,17 +77,16 @@ class _ContractBridge:
     def apply_interruption(
         self,
         delivered_text: str,
-        mode: CancellationMode,
-        recorder: AgentRecorder | None = None,
-        caused_by_signal_id: str | None = None,
+        *,
+        note: str | None = None,
+        recorder=None,
     ) -> None:
-        self.interruptions.append((delivered_text, mode))
+        if note is not None:
+            self.history.append(note)
+            return
+        self.interruptions.append(delivered_text)
         if recorder is not None:
-            recorder.record_cancellation_boundary(
-                mode,
-                reason="contract",
-                caused_by_signal_id=caused_by_signal_id,
-            )
+            recorder.record_cancellation_boundary(reason="contract")
             recorder.record_state_snapshot("pre", payload=b"{}")
             recorder.record_state_committed(
                 "interrupt_truncate",
@@ -105,9 +99,6 @@ class _ContractBridge:
         if self.history:
             self.history[-1] = text
 
-    def append_interruption_note(self, note: str) -> None:
-        self.history.append(note)
-
     def reset(self) -> None:
         self.history.clear()
 
@@ -118,7 +109,7 @@ class _DeferredIdentityContractBridge(_ContractBridge):
     def __init__(self) -> None:
         super().__init__()
         self.thread_id = 1
-        self._pending_journal: tuple[AgentRecorder, CancellationMode, str | None] | None = None
+        self._pending_journal: AgentRecorder | None = None
 
     def snapshot_state(self) -> FrameworkStateSnapshot:
         return FrameworkStateSnapshot(
@@ -129,11 +120,14 @@ class _DeferredIdentityContractBridge(_ContractBridge):
     def apply_interruption(
         self,
         delivered_text: str,
-        mode: CancellationMode,
-        recorder: AgentRecorder | None = None,
-        caused_by_signal_id: str | None = None,
+        *,
+        note: str | None = None,
+        recorder=None,
     ) -> None:
-        self.interruptions.append((delivered_text, mode))
+        if note is not None:
+            self.history.append(note)
+            return
+        self.interruptions.append(delivered_text)
         if recorder is None:
             return
         recorder.record_state_snapshot("pre", payload=b"{}")
@@ -142,19 +136,15 @@ class _DeferredIdentityContractBridge(_ContractBridge):
             pre_state_ref="pre",
             post_state_ref="post",
         )
-        self._pending_journal = (recorder, mode, caused_by_signal_id)
+        self._pending_journal = recorder
 
     async def aclose(self) -> None:
         if self._pending_journal is None:
             return
-        recorder, mode, caused_by_signal_id = self._pending_journal
+        recorder = self._pending_journal
         self._pending_journal = None
         recorder.record_state_snapshot("post", payload=b"{}")
-        recorder.record_cancellation_boundary(
-            mode,
-            reason="contract",
-            caused_by_signal_id=caused_by_signal_id,
-        )
+        recorder.record_cancellation_boundary(reason="contract")
 
     def reset(self) -> None:
         super().reset()
@@ -232,14 +222,9 @@ class TestAgentBridgeContractSuite(AgentBridgeContractSuite):
     async def test_fake_interruption_records_exact_journal_sequence(
         self, provider: _ContractBridge, recorder: RecordingAgentRecorder
     ) -> None:
-        provider.apply_interruption(
-            "hello",
-            CancellationMode.IMMEDIATE_STOP,
-            recorder=recorder,
-            caused_by_signal_id="sig-1",
-        )
+        provider.apply_interruption("hello", recorder=recorder)
 
-        assert provider.interruptions == [("hello", CancellationMode.IMMEDIATE_STOP)]
+        assert provider.interruptions == ["hello"]
         assert recorder.kinds() == [
             "cancellation_boundary",
             "state_snapshot",
@@ -269,8 +254,8 @@ class TestDeferredIdentityAgentBridgeContractSuite(AgentBridgeContractSuite):
         await provider.aclose()
 
 
-def test_interruption_protocol_swallows_post_commit_journal_failure() -> None:
-    """A step-4b journal failure must not escape or undo the mutation.
+def test_journal_interruption_swallows_a_failure_after_the_change() -> None:
+    """A journal failure after the change must not escape or undo it.
 
     Once ``record_state_committed`` has succeeded and the mutation has been
     applied, a degraded journal raising on the post-snapshot /
@@ -280,34 +265,24 @@ def test_interruption_protocol_swallows_post_commit_journal_failure() -> None:
     """
 
     class _FailingBoundaryRecorder(RecordingAgentRecorder):
-        def record_cancellation_boundary(
-            self,
-            mode: CancellationMode,
-            reason: str | None = None,
-            caused_by_signal_id: str | None = None,
-        ) -> None:
+        def record_cancellation_boundary(self, reason: str | None = None) -> None:
             raise RuntimeError("journal degraded")
 
     recorder = _FailingBoundaryRecorder()
-    applied: list[InterruptionPlan] = []
-    plan = InterruptionPlan(
-        mutation_kind="interrupt_truncate",
-        pre_state_ref="pre",
-        post_state_ref="post",
-    )
+    applied: list[bool] = []
 
     # Must not raise even though record_cancellation_boundary blows up.
-    run_interruption_journal_protocol(
-        plan,
-        CancellationMode.IMMEDIATE_STOP,
+    changed = journal_interruption(
         recorder,
-        "sig-1",
+        kind="interrupt_truncate",
+        state_ref="contract",
         serialize_state=lambda: b"{}",
-        apply_mutation=applied.append,
+        change=lambda: applied.append(True),
     )
 
     # The mutation applied and the commit was journaled before the failure.
-    assert applied == [plan]
+    assert changed is True
+    assert applied == [True]
     record_kinds = recorder.kinds()
     assert "state_committed" in record_kinds
     # The post-mutation snapshot write precedes the failing boundary write,
@@ -315,7 +290,7 @@ def test_interruption_protocol_swallows_post_commit_journal_failure() -> None:
     assert record_kinds == ["state_snapshot", "state_committed", "state_snapshot"]
 
 
-def test_interruption_protocol_skips_mutation_when_commit_fails() -> None:
+def test_journal_interruption_skips_the_change_when_the_commit_fails() -> None:
     """A degraded journal at the commit step skips the mutation entirely."""
 
     class _FailingCommitRecorder(RecordingAgentRecorder):
@@ -328,21 +303,16 @@ def test_interruption_protocol_skips_mutation_when_commit_fails() -> None:
             raise RuntimeError("journal degraded")
 
     recorder = _FailingCommitRecorder()
-    applied: list[InterruptionPlan] = []
-    plan = InterruptionPlan(
-        mutation_kind="interrupt_truncate",
-        pre_state_ref="pre",
-        post_state_ref="post",
-    )
+    applied: list[bool] = []
 
-    run_interruption_journal_protocol(
-        plan,
-        CancellationMode.IMMEDIATE_STOP,
+    changed = journal_interruption(
         recorder,
-        "sig-1",
+        kind="interrupt_truncate",
+        state_ref="contract",
         serialize_state=lambda: b"{}",
-        apply_mutation=applied.append,
+        change=lambda: applied.append(True),
     )
 
     # Commit failed → mutation must not have been applied.
+    assert changed is False
     assert applied == []

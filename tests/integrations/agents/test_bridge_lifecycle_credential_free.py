@@ -17,7 +17,6 @@ from easycat.integrations.agents.base import (
     AgentBridgeEvent,
     AgentRecorder,
     AgentTurnInput,
-    CancellationMode,
     ExecutionCursor,
     FrameworkStateSnapshot,
     UnitKind,
@@ -132,8 +131,7 @@ class _GenericLifecycleWorkflow:
             self.active_streams -= 1
             self.close_calls += 1
 
-    def apply_interruption(self, delivered_text: str, mode: CancellationMode) -> None:
-        del mode
+    def apply_interruption(self, delivered_text: str) -> None:
         if not delivered_text or not self.current_user_text:
             return
         self.history.extend(
@@ -191,11 +189,7 @@ class _GenericWorkflowLifecycleDriver:
         after_cancel = [await pending_terminal]
         after_cancel.extend([event async for event in stream])
         phases = tuple(recorder.tool_phases())
-        self.bridge.apply_interruption(
-            delivered_text,
-            CancellationMode.DRAIN_CURRENT_UNIT,
-            recorder=recorder,
-        )
+        self.bridge.apply_interruption(delivered_text, recorder=recorder)
 
         return ToolCancellationObservation(
             events_before_cancel=before_cancel,
@@ -249,11 +243,7 @@ class _GenericWorkflowLifecycleDriver:
         with contextlib.suppress(asyncio.CancelledError):
             await pending_event
         await stream.aclose()
-        self.bridge.apply_interruption(
-            "",
-            CancellationMode.IMMEDIATE_STOP,
-            recorder=recorder,
-        )
+        self.bridge.apply_interruption("", recorder=recorder)
         return HistoryIsolationObservation(
             prior_history_before=before,
             prior_history_after=tuple(self.workflow.history),
@@ -434,11 +424,7 @@ class _RemoteResponsesLifecycleDriver:
         after_cancel = [await pending_result]
         after_cancel.extend([event async for event in stream])
         phases = tuple(recorder.tool_phases())
-        self.bridge.apply_interruption(
-            delivered_text,
-            CancellationMode.DRAIN_CURRENT_UNIT,
-            recorder=recorder,
-        )
+        self.bridge.apply_interruption(delivered_text, recorder=recorder)
         replay_items = self.bridge._replay_items or []
         assistant_text = next(
             str(item.get("content", ""))
@@ -555,11 +541,7 @@ class _RemoteResponsesLifecycleDriver:
         with contextlib.suppress(asyncio.CancelledError):
             await pending_event
         await stream.aclose()
-        self.bridge.apply_interruption(
-            "",
-            CancellationMode.IMMEDIATE_STOP,
-            recorder=recorder,
-        )
+        self.bridge.apply_interruption("", recorder=recorder)
         return HistoryIsolationObservation(
             prior_history_before=before,
             prior_history_after=self._project_prior_history(),
