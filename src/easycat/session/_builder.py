@@ -5,15 +5,12 @@ config, resolves provider fallbacks, sets up the agent, runs noop
 validation, creates the event bus / turn manager / caller-id state, then
 calls :func:`build_session` to construct everything else.
 
-This module owns ALL collaborator construction that used to be inlined in
-the constructor — the seven pipeline stages, the shared ``RunContext``,
-the ``no-turn`` ``TurnContext``, the journal sink, the outbound audio
-queue, the AudioRouter / STTCommitter / TTSScheduler / TurnRunner, and the
-greeting collaborator — plus the deferred event-bus subscriptions and
-TurnManager bindings.  Pulling this out of ``__init__`` keeps construction
-and subscription from interleaving in the constructor body, and concentrates
-the dependency order here where the typed :class:`SessionWiringContext` makes
-it safe.
+This module constructs every collaborator — the seven pipeline stages, the
+shared ``RunContext``, the ``no-turn`` ``TurnContext``, the journal sink, the
+outbound audio queue, the AudioRouter / STTCommitter / TTSScheduler /
+TurnRunner, and the greeting — and then makes the event-bus subscriptions and
+TurnManager bindings. The dependency order lives here, where the typed
+:class:`SessionWiringContext` makes it safe.
 """
 
 from __future__ import annotations
@@ -170,7 +167,7 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
     transport_stage = TransportStage(session.transport)
     agent_stage = AgentStage(session.agent, mcp_servers=tuple(cfg.mcp_servers))
 
-    # ── Typed late-binding wiring (replaces ~40 inline lambdas) ──
+    # ── Typed late-binding wiring ────────────────────────────────
     # Built once from the live Session; every collaborator reads its
     # Session-derived getters off this single object.  The getters
     # resolve live state when called, so construction order below is not

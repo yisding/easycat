@@ -159,8 +159,8 @@ class TurnManagerConfig:
     # ``result.probability > endpoint_threshold`` instead of trusting the
     # provider-precomputed ``result.prediction``.  This lets callers tune
     # endpoint sensitivity without reconstructing the provider.  When None
-    # (default), the provider's own ``prediction`` int is used, preserving
-    # back-compat.  The comparison is strict-greater, matching the provider:
+    # (default), the provider's own ``prediction`` int is used.
+    # The comparison is strict-greater, matching the provider:
     # ``probability == endpoint_threshold`` stays incomplete.
     #
     # Precedence: this manager-level threshold *wins* over the provider's
@@ -378,9 +378,7 @@ class TurnManager:
 
         The debug log line is derived from the real ``from_state`` /
         ``to_state`` / ``reason`` so it can never disagree with the journal
-        record (callers no longer pass a hardcoded ``log_msg`` that could
-        drift from the actual transition — e.g. a barge-in from PROCESSING
-        used to falsely log a from-state of BOT_SPEAKING).
+        record.
         """
         from_state = self.state
         generation = self._activity.bump(to_state)

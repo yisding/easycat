@@ -54,7 +54,7 @@ def _record_matches(
         or (record.get("turn_id") is None and record.get("session_id") in session_context_ids)
     )
     return (
-        (stage is None or data.get("stage") == stage or data.get("observed_stage") == stage)
+        (stage is None or data.get("stage") == stage)
         and turn_matches
         and (sequence is None or record.get("sequence") == sequence)
         and (name is None or fnmatch.fnmatchcase(str(record.get("name")), name))
@@ -164,11 +164,7 @@ def query_diagnostics(
         {
             stage_name
             for record in records
-            for stage_name in (
-                (record.get("data") or {}).get("stage"),
-                (record.get("data") or {}).get("observed_stage"),
-            )
-            if stage_name
+            if (stage_name := (record.get("data") or {}).get("stage"))
         }
     )
     sequences = [record.get("sequence") for record in records]

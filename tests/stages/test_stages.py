@@ -310,7 +310,7 @@ class TestReplaySpec:
         assert spec.to_sequence == 10
 
 
-# ── Stage protocol conformance ───────────────────────────────────
+# ── What every stage has in common ───────────────────────────────
 
 
 _STAGE_CLASSES = [
@@ -323,7 +323,7 @@ _STAGE_CLASSES = [
 ]
 
 
-class TestStageProtocol:
+class TestEveryStage:
     @pytest.mark.parametrize(
         "stage_cls,provider_cls",
         _STAGE_CLASSES,
@@ -359,7 +359,7 @@ class TestStageProtocol:
         assert result is None or result == []
 
 
-class TestAudioStageProtocol:
+class TestAudioStage:
     """AudioStage has extra ctor params; test separately."""
 
     def test_has_name(self):

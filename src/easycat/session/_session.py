@@ -316,8 +316,7 @@ class Session:
         self._heartbeat_task: asyncio.Task[None] | None = None
         self._session_log_token: Token[str | None] | None = None
         self._event_subscriptions: list[EventSubscription] = []
-        # Canonical turn-identity owner. Private compatibility properties below
-        # keep existing focused harnesses on the same publication seam.
+        # Owns which turn is the current one; ``_turn`` below reads it.
         self._turn_lifecycle = TurnLifecycle()
 
         self.session_id = cfg.session_id or f"session-{uuid4().hex[:12]}"
@@ -408,12 +407,7 @@ class Session:
         )
 
     def _unpack(self, components: SessionComponents) -> None:
-        """Assign the assembled collaborator bundle onto private fields.
-
-        Field names are preserved (``_audio_router``, ``_stt_committer``,
-        …) so the orchestration in this class — and the tests that poke
-        these internals — keep working.
-        """
+        """Assign the assembled collaborators to private fields of the same names."""
         self._run_ctx = components.run_ctx
         self._no_turn = components.no_turn
         self._journal_sink = components.journal_sink

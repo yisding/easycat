@@ -18,7 +18,7 @@ from easycat.helpers import run_session
 
 session = create_session(EasyConfig(agent=my_agent, debug="full"))
 subscription = session.on(STTFinal, lambda e: print(e.text))
-run_session(session)  # start, wait for shutdown signal, stop
+run_session(session)  # start, wait until the conversation ends or Ctrl+C, stop
 ```
 
 Construction is safe off the event-loop thread. Async servers that build

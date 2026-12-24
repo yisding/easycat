@@ -1,4 +1,4 @@
-"""Tests for ``TTSScheduler`` extracted from Session in Phase 3."""
+"""Tests for ``TTSScheduler``."""
 
 from __future__ import annotations
 

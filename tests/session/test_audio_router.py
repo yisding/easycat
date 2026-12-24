@@ -1,4 +1,4 @@
-"""Tests for ``AudioRouter`` extracted from Session in Phase 2."""
+"""Tests for ``AudioRouter``."""
 
 from __future__ import annotations
 

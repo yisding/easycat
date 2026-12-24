@@ -2,8 +2,7 @@
 
 Each turn (user speaks → agent responds → bot speaks) gets its own
 ``TurnContext``.  Session creates one at turn start and discards it at
-turn end, replacing the 15+ per-turn instance variables that previously
-lived on Session.
+turn end.
 
 Per-turn STT futures (``pending_stt_segment_futures``) also live here so
 that a stale callback from the previous turn cannot resolve a future on
@@ -15,9 +14,8 @@ Epoch and cancellation primitives) rather than under ``session/`` so both the
 ``session`` layer *and* the lower ``stages`` layer can import it
 *downward*.  Stages receive a ``TurnContext`` per ``execute`` call but
 must not depend on the ``session`` package; keeping the type here
-preserves the documented ``Session → Stages → Providers`` direction and
-avoids the import cycle that previously forced a lazy ``__getattr__`` in
-``session/__init__.py``.
+keeps the documented ``Session → Stages → Providers`` direction free of
+import cycles.
 """
 
 from __future__ import annotations

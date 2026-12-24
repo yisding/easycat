@@ -1,8 +1,7 @@
 """Focused unit tests for :class:`TurnRunner`.
 
 These tests exercise the runner via its host Session and verify the
-load-bearing per-turn agent loop invariants that survived the Phase 5
-decomposition.
+load-bearing invariants of the per-turn agent loop.
 """
 
 from __future__ import annotations

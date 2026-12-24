@@ -281,8 +281,11 @@ def run(config: EasyConfig, *, feedback: FeedbackMode = "auto") -> None:
     """Run a voice agent to completion from a synchronous entry point.
 
     Replaces the ``asyncio.run(main())`` wrapper, manual
-    ``await session.start()``, signal waiting, and teardown ceremony
-    that every example used to carry. Internally it uses the public
+    ``await session.start()``, signal waiting, and teardown ceremony.
+    Returns when the conversation is over (the caller leaves or the bot ends
+    the call) or on Ctrl+C.
+
+    Internally it uses the public
     ``async with session:`` lifecycle: entering starts the session and
     exiting calls ``stop(force=True)``. ``feedback="auto"`` preserves
     the default first-run behavior: runtime feedback (``Listening...``,

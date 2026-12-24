@@ -128,11 +128,7 @@ def _tts_consumer_is_gone(st: _StreamingTtsState) -> bool:
 
 @dataclass
 class _StreamingTtsState:
-    """Mutable per-turn TTS state shared between the streaming phases.
-
-    Replaces the closure locals that ``run_streaming_agent`` used to share
-    with its nested ``_process_tts`` consumer.
-    """
+    """Mutable per-turn TTS state shared between the streaming phases."""
 
     turn: TurnContext
     identity: Lease[TurnContext | None]
@@ -772,8 +768,8 @@ class TurnRunner:
     ) -> None:
         """Finalize STT, run the agent, synthesize TTS.
 
-        ``turn`` defaults to the active session turn for backwards
-        compatibility; internal callers always pass it explicitly.
+        ``turn`` defaults to the active session turn. The session itself always
+        passes it.
         """
         identity = identity or self._turn.capture_identity()
         activity = activity or self._turn_manager.capture_activity()
@@ -1632,8 +1628,7 @@ class TurnRunner:
         except asyncio.CancelledError:
             current_task = asyncio.current_task()
             if current_task is None or current_task.cancelling() == 0:
-                # The TTS task was cancelled independently. Preserve the
-                # historical behavior of treating that as a settled consumer.
+                # The TTS task was cancelled on its own, so it has settled.
                 return
 
             await self._cancel_tts_for_streaming_turn(st, tts_task)

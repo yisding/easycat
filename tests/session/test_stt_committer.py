@@ -1,4 +1,4 @@
-"""Tests for ``STTCommitter`` extracted from Session in Phase 1."""
+"""Tests for ``STTCommitter``."""
 
 from __future__ import annotations
 
