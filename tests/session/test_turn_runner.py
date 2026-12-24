@@ -4391,6 +4391,90 @@ async def test_agent_timeout_delivers_the_stop_sentinel_on_a_full_queue() -> Non
     assert session._turn_manager.state == TurnManagerState.IDLE
 
 
+class _TalkativeAgent(_TestBridgeBase):
+    """Yields more sentences than the TTS queue holds."""
+
+    async def run(self, text: str) -> str:
+        return ""
+
+    async def invoke(
+        self,
+        turn_input: AgentTurnInput,
+        recorder: AgentRecorder,
+        cancel_token: CancelToken | None = None,
+    ) -> AsyncIterator[AgentBridgeEvent]:
+        _ = turn_input, recorder, cancel_token
+        for index in range(200):
+            yield AgentBridgeEvent(kind="text_delta", text=f"Sentence {index}. ")
+            if index == 0:
+                await asyncio.sleep(0.05)
+        yield AgentBridgeEvent(kind="done", text="")
+
+
+async def test_agent_timeout_after_the_runner_timeout_still_ends_the_turn() -> None:
+    """The runner's own timeout and ``agent_timeout`` are equal by default.
+
+    When the runner's fires first, the producer reports the error and waits for
+    room to send the stop sentinel. ``agent_timeout`` then cancels that wait.
+    """
+    errors: list[Error] = []
+
+    class _SlowTTS(FakeTTS):
+        async def synthesize(self, payload: TTSInput) -> AsyncIterator[TTSEvent]:
+            if len(errors) < 2:
+                await asyncio.sleep(0.05)
+            yield TTSEvent(type=TTSEventType.AUDIO, audio=_chunk())
+
+    session = Session(
+        _config(
+            agent=AgentRunner(_TalkativeAgent(), AgentRunnerConfig(timeout=0.14)),
+            tts=_SlowTTS(),
+            timeout_config=TimeoutConfig(agent_timeout=0.18),
+        )
+    )
+    session.event_bus.subscribe(Error, lambda e: errors.append(e))
+    session._turn = TurnContext("turn-two-timeouts", CancelToken())
+
+    await asyncio.wait_for(
+        session._turn_runner.run_streaming_agent("hello", token=None),
+        timeout=10,
+    )
+
+    assert errors and all(e.stage == ErrorStage.AGENT for e in errors)
+    assert session._turn_manager.state == TurnManagerState.IDLE
+
+
+async def test_long_reply_after_a_tts_failure_still_ends_the_turn() -> None:
+    """The consumer keeps reading after TTS fails, so the agent can finish."""
+
+    class _BrokenTTS(FakeTTS):
+        async def synthesize(self, payload: TTSInput) -> AsyncIterator[TTSEvent]:
+            raise RuntimeError("tts down")
+            yield
+
+    session = Session(
+        _config(
+            agent=AgentRunner(_TalkativeAgent()),
+            tts=_BrokenTTS(),
+            timeout_config=TimeoutConfig(agent_timeout=60.0),
+        )
+    )
+    errors: list[Error] = []
+    finals: list[AgentFinal] = []
+    session.event_bus.subscribe(Error, lambda e: errors.append(e))
+    session.event_bus.subscribe(AgentFinal, lambda e: finals.append(e))
+    session._turn = TurnContext("turn-tts-down", CancelToken())
+
+    await asyncio.wait_for(
+        session._turn_runner.run_streaming_agent("hello", token=None),
+        timeout=10,
+    )
+
+    assert [e.stage for e in errors] == [ErrorStage.TTS]
+    assert len(finals) == 1 and "Sentence 199." in finals[0].text
+    assert session._turn_manager.state == TurnManagerState.IDLE
+
+
 @pytest.mark.asyncio
 async def test_agent_timeout_emits_error() -> None:
     """Hitting the agent timeout emits an Error event."""

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from unittest.mock import AsyncMock
 
 import pytest
@@ -468,6 +468,90 @@ async def test_consume_agent_stream_sentinel_waits_when_the_consumer_is_alive():
 
     assert result.interrupted is True
     assert await asyncio.wait_for(tts_queue.get(), timeout=1.0) is None
+
+
+class _StreamThatClosesSlowly:
+    """An empty agent stream whose ``aclose()`` never returns by itself."""
+
+    def __aiter__(self) -> _StreamThatClosesSlowly:
+        return self
+
+    async def __anext__(self) -> AgentBridgeEvent:
+        raise StopAsyncIteration
+
+    async def aclose(self) -> None:
+        await asyncio.Event().wait()
+
+
+async def _finished_reply() -> AsyncIterator[AgentBridgeEvent]:
+    yield AgentBridgeEvent(kind="done", text="")
+
+
+async def _reply_with_unsent_text() -> AsyncIterator[AgentBridgeEvent]:
+    yield AgentBridgeEvent(kind="text_delta", text="Hello")
+
+
+def _start_producer_on_a_full_queue(
+    stream_factory: Callable[[], AsyncIterator[AgentBridgeEvent]],
+) -> tuple[asyncio.Task[object], asyncio.Queue[TTSInput | None]]:
+    from easycat.session._streaming import consume_agent_stream
+
+    turn = TurnContext(turn_id="t1", cancel_token=CancelToken())
+    tts_queue: asyncio.Queue[TTSInput | None] = asyncio.Queue(maxsize=1)
+    tts_queue.put_nowait(TTSInput(text="already here"))
+    producer = asyncio.create_task(
+        consume_agent_stream(
+            stream_factory,
+            cancel_token=turn.cancel_token,
+            tts_queue=tts_queue,
+            emit=AsyncMock(),
+            prepare_tts_payload=lambda text, **_: TTSInput(text=text),
+            strip_md=False,
+            turn=turn,
+            consumer_gone=lambda: False,
+        )
+    )
+    return producer, tts_queue
+
+
+@pytest.mark.parametrize(
+    "stream_factory",
+    [_finished_reply, _reply_with_unsent_text, _StreamThatClosesSlowly],
+    ids=["waiting to send the sentinel", "sending the last text", "closing the stream"],
+)
+async def test_consume_agent_stream_cancel_while_finishing_still_stops_the_consumer(
+    stream_factory: Callable[[], AsyncIterator[AgentBridgeEvent]],
+) -> None:
+    """The agent timeout can cancel the producer at any point of its cleanup.
+
+    It cancels only the producer. The TTS consumer is still reading, and waits
+    forever if the stop sentinel is lost with the cancelled step.
+    """
+    producer, tts_queue = _start_producer_on_a_full_queue(stream_factory)
+    await asyncio.sleep(0.02)
+    assert not producer.done()
+
+    producer.cancel()
+
+    first = await asyncio.wait_for(tts_queue.get(), timeout=1.0)
+    assert first is not None and first.text == "already here"
+    assert await asyncio.wait_for(tts_queue.get(), timeout=1.0) is None
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(producer, timeout=1.0)
+
+
+async def test_consume_agent_stream_second_cancel_does_not_wait_for_the_consumer() -> None:
+    """Tearing down the turn must not wait until the current sentence is spoken."""
+    producer, _tts_queue = _start_producer_on_a_full_queue(_finished_reply)
+    await asyncio.sleep(0.02)
+    producer.cancel()
+    await asyncio.sleep(0.02)
+    assert not producer.done()
+
+    producer.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(producer, timeout=1.0)
 
 
 async def _run_streaming_payloads(deltas: list[str], *, strip_md: bool) -> list[tuple[str, bool]]:

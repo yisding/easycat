@@ -158,6 +158,8 @@ class _StreamingTtsState:
     #: sentinel can tell "the consumer is gone" from "the consumer is still
     #: draining" (gh 1063).
     tts_consumer_task: asyncio.Task[None] | None = None
+    #: The consumer read the stop sentinel, so nothing more is coming.
+    sentinel_received: bool = False
     #: The consumer received its first payload and decided gating/playback.
     synth_started: bool = False
     #: Gate state snapshotted at first-payload time (see ``_settle_turn_after_tts``).
@@ -1107,9 +1109,9 @@ class TurnRunner:
             # applies natural backpressure via consume_agent_stream's awaited
             # put(), matching the BoundedAudioQueue convention used elsewhere
             # in the pipeline.  The payloads are lightweight per-sentence
-            # text, so 64 is ample headroom; the producer is bounded by
-            # agent_timeout and runs inside the cancellable agent_task, so a
-            # full queue cannot deadlock.
+            # text, so 64 is ample headroom.  A live consumer reads until the
+            # stop sentinel, even after a TTS error, so a full queue cannot
+            # deadlock.
             queue=asyncio.Queue(maxsize=64),
         )
 
@@ -1338,6 +1340,12 @@ class TurnRunner:
         # playback, not a later turn retroactively cancelling the token.
         st.playback_cut_short = bool(st.token and st.token.is_cancelled)
 
+        if not cancelled:
+            try:
+                await self._discard_payloads_until_sentinel(st)
+            except asyncio.CancelledError:
+                cancelled = True
+
         while not st.queue.empty():
             remaining = st.queue.get_nowait()
             if remaining is not None:
@@ -1347,11 +1355,31 @@ class TurnRunner:
             raise asyncio.CancelledError
         await self._settle_turn_after_tts(st)
 
+    @staticmethod
+    async def _discard_payloads_until_sentinel(st: _StreamingTtsState) -> None:
+        """Keep reading after synthesis stopped early, for example on a TTS error.
+
+        The agent may still be talking. If nobody read its payloads, a long
+        reply would fill the queue and leave the agent, and then this turn,
+        waiting forever.
+        """
+        current_task = asyncio.current_task()
+        if current_task is not None and current_task.cancelling() > 0:
+            # The agent does not wait for a cancelled consumer.
+            return
+        while not st.sentinel_received:
+            payload = await st.queue.get()
+            if payload is None:
+                st.sentinel_received = True
+            else:
+                st.chunks.append(TtsChunk.for_payload(payload, 0, False))
+
     async def _synthesize_queued_payloads(self, st: _StreamingTtsState) -> None:
         """Drain the payload queue through the synthesizer until the sentinel."""
         while True:
             payload = await st.queue.get()
             if payload is None:
+                st.sentinel_received = True
                 st.first_tts_lifecycle_ready.set()
                 break
             if not self._streaming_turn_is_current(st):
