@@ -249,7 +249,7 @@ EasyCat-level events are emitted on the session EventBus: audio
 (`TTSAudio`/`TTSMarkers`), turn lifecycle (`TurnStarted`, `TurnEnded`,
 `BotStartedSpeaking`, `BotStoppedSpeaking`, `Interruption`), telephony
 (`CallAnswered`, `CallEnded`, `CallFailed`), supervisor taps, and
-`Error`. Subscribe with `session.subscribe_event(STTFinal, handler)`;
+`Error`. Subscribe with `session.on(STTFinal, handler)`;
 every event carries `session_id` / `turn_id` correlation fields.
 
 Provider-scoped events (`STTEvent`, `TTSEvent`) are produced by STT/TTS

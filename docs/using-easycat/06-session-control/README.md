@@ -73,34 +73,25 @@ The caller can interrupt until `BotStoppedSpeaking`. If they do, you get `Interr
 A "speaking" light that you switch on at `BotStartedSpeaking` therefore has to go out at either one.
 [Scratch chapter 9](../../teaching/09-interruption/) builds interruption step by step.
 
-## Choose the event subscription surface
+## Listen to events
 
-There are two ways to listen. `session.on(...)` takes plain callbacks and passes each one only the
-useful value. Use it for a screen or a quick script:
-
-```python
-session.on(
-    user_transcript=lambda text: show("you", text),
-    agent_response=lambda text: show("bot", text),
-    interruption=lambda: show("bot", "(interrupted)"),
-    error=lambda exc, stage: log.error("%s failed: %s", stage, exc),
-)
-```
-
-`session.subscribe_event(EventType, handler)` passes the whole event, with its turn id and
-timestamp. Use it when you store or correlate events:
+`session.on(EventType, handler)` calls your handler with every event of that type. The event carries
+its values, a turn id and a timestamp:
 
 ```python
-from easycat import STTFinal
+from easycat import AgentFinal, Error, Interruption, STTFinal
 
-subscription = session.subscribe_event(STTFinal, lambda event: save(event.turn_id, event.text))
-subscription.unsubscribe()
+session.on(STTFinal, lambda event: show("you", event.text))
+session.on(AgentFinal, lambda event: show("bot", event.text))
+session.on(Interruption, lambda event: show("bot", "(interrupted)"))
+session.on(Error, lambda event: log.error("%s failed: %s", event.stage.value, event.exception))
 ```
 
-`stop()` removes callbacks added with `on(...)`. A `subscribe_event` subscription stays until you
-unsubscribe it. The [event catalog](../../reference/events.md) lists every type.
+Give it a tuple of types to use one handler for several, or `Event` to hear everything. `on` returns
+a subscription, and `subscription.unsubscribe()` ends it. The
+[event catalog](../../reference/events.md) lists every type.
 
-Connect `error` early. When the agent raises an exception the caller hears nothing at all, unless you
+Connect `Error` early. When the agent raises an exception the caller hears nothing at all, unless you
 set `on_agent_failure=` ([chapter 4](../04-tools-actions/)).
 
 **Keep handlers short.** They run on the same event loop that moves the audio, so a handler that

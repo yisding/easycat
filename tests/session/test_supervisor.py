@@ -15,6 +15,7 @@ from easycat.events import (
     AudioIn,
     AudioOut,
     EventBus,
+    EventSubscription,
     SupervisorListenerAttached,
     SupervisorListenerDetached,
 )
@@ -36,11 +37,8 @@ class _DummySession:
         self.session_id = session_id
         self.event_bus = EventBus()
 
-    def subscribe_event(self, event_type, handler) -> None:
-        self.event_bus.subscribe(event_type, handler)
-
-    def unsubscribe_event(self, event_type, handler) -> None:
-        self.event_bus.unsubscribe(event_type, handler)
+    def on(self, event_type, handler) -> EventSubscription:
+        return self.event_bus.subscribe(event_type, handler)
 
 
 class _ScopedDummySession(_DummySession):

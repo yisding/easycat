@@ -106,7 +106,7 @@ async def run_one_turn_then_stop(session: Session, *, timeout_s: float = 5.0) ->
     and raises instead of producing the bundle the test inspects.
     """
     reply_finished = asyncio.Event()
-    subscription = session.subscribe_event(BotStoppedSpeaking, lambda _event: reply_finished.set())
+    subscription = session.on(BotStoppedSpeaking, lambda _event: reply_finished.set())
     try:
         await session.start()
         await asyncio.wait_for(reply_finished.wait(), timeout_s)

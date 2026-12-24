@@ -21,7 +21,10 @@ from easycat import (
     PCM16_MONO_16K,
     AudioChunk,
     AudioIn,
+    BotStartedSpeaking,
+    BotStoppedSpeaking,
     EasyConfig,
+    Event,
     VADStartSpeaking,
     VADStopSpeaking,
     create_session,
@@ -201,9 +204,10 @@ async def main() -> None:
             text = getattr(event, "text", "")
             log.append((event.timestamp, "event", type(event).__name__, text and repr(text)))
 
-    session.event_bus.subscribe_all(on_event)
+    session.on(Event, on_event)  # every event
     bot_started, bot_stopped = asyncio.Event(), asyncio.Event()
-    session.on(bot_started_speaking=bot_started.set, bot_stopped_speaking=bot_stopped.set)
+    session.on(BotStartedSpeaking, lambda _event: bot_started.set())
+    session.on(BotStoppedSpeaking, lambda _event: bot_stopped.set())
 
     async with session:
         await asyncio.sleep(0.5)

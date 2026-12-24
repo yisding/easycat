@@ -139,7 +139,7 @@ async def answer_the_phone(socket, scene: str, speed: int | None, twilio: Twilio
     def note_frame(event: AudioIn) -> None:
         twilio.frame_inside_easycat = max(twilio.frame_inside_easycat, len(event.chunk.data))
 
-    session.subscribe_event(AudioIn, note_frame)
+    session.on(AudioIn, note_frame)
     async with session:  # until the caller or the bot hangs up
         endings = [
             asyncio.create_task(socket.wait_closed()),

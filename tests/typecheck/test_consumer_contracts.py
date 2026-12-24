@@ -24,8 +24,8 @@ def wrong_event(event: AgentFinal) -> None:
     pass
 
 def register(session: Session) -> None:
-    session.subscribe_event(STTFinal, wrong_event)
-    session.subscribe_event(STTFinal, lambda event: print(event.does_not_exist))
+    session.on(STTFinal, wrong_event)
+    session.on(STTFinal, lambda event: print(event.does_not_exist))
 """,
             {7, 8},
         ),

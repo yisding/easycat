@@ -130,7 +130,7 @@ async def measure(parts: Parts) -> dict[str, int]:
         )
     )
     replied = asyncio.Event()
-    session.event_bus.subscribe(BotStoppedSpeaking, lambda _event: replied.set())
+    session.on(BotStoppedSpeaking, lambda _event: replied.set())
     async with session:
         await asyncio.wait_for(replied.wait(), timeout=20)
 

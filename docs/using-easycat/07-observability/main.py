@@ -31,6 +31,8 @@ from typing import Literal, cast
 from easycat import (
     PCM16_MONO_16K,
     AudioChunk,
+    BotStoppedSpeaking,
+    Error,
     RunBundle,
     create_session,
     create_text_session,
@@ -165,7 +167,7 @@ async def record_call(path: Path, call: Call) -> None:
 
     session = create_session(config)
     over = asyncio.Event()
-    session.on(bot_stopped_speaking=over.set, error=lambda _exc, _stage: over.set())
+    session.on((BotStoppedSpeaking, Error), lambda _event: over.set())
     async with session:
         await asyncio.wait_for(over.wait(), timeout=15)
     session.export_debug_bundle(str(path), overwrite=True)

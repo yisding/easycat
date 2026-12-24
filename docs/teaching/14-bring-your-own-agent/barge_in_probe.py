@@ -151,11 +151,11 @@ async def interrupt(agent: Forecaster) -> dict[str, object]:
     )
     interrupted = asyncio.Event()
     loop = asyncio.get_running_loop()
-    session.event_bus.subscribe(
+    session.on(
         BotStartedSpeaking,
         lambda _event: loop.call_later(INTERRUPT_AFTER_S, setattr, caller, "interrupting", True),
     )
-    session.event_bus.subscribe(Interruption, lambda _event: interrupted.set())
+    session.on(Interruption, lambda _event: interrupted.set())
     async with session:
         await asyncio.wait_for(interrupted.wait(), timeout=20)
         await asyncio.sleep(0.2)  # let the cancelled reply finish its bookkeeping

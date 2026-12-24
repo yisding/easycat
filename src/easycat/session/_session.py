@@ -38,11 +38,6 @@ from easycat._turn_context import TurnContext
 from easycat.cancel import CancelToken
 from easycat.echo_cancellation import PassthroughAEC
 from easycat.events import (
-    AgentDelta,
-    AgentFinal,
-    BotStartedSpeaking,
-    BotStoppedSpeaking,
-    Error,
     Event,
     EventBus,
     EventHandler,
@@ -52,14 +47,8 @@ from easycat.events import (
     SessionActionFailed,
     SessionActionRequested,
     SessionActionStarted,
-    STTFinal,
-    ToolCallDelta,
-    ToolCallResult,
-    ToolCallStarted,
-    TurnEnded,
     TurnStarted,
     VADStartSpeaking,
-    VADStopSpeaking,
 )
 from easycat.integrations.agents._agent_runner import AgentRunner
 from easycat.integrations.agents._factory import auto_adapt_agent
@@ -747,12 +736,17 @@ class Session:
 
     # ── Properties ─────────────────────────────────────────────
 
-    def subscribe_event(
+    def on(
         self,
-        event_type: type[_EventT],
+        event_type: type[_EventT] | tuple[type[_EventT], ...],
         handler: Callable[[_EventT], None | Awaitable[None]],
     ) -> EventSubscription:
-        """Subscribe a typed handler and return its idempotent unsubscribe token."""
+        """Call ``handler`` with each event of a type, or of any type in a tuple.
+
+        ``session.on(Event, handler)`` receives every event. The handler may be
+        sync or async, and it runs on the loop that moves the audio, so keep it
+        short. Stop listening with ``unsubscribe()`` on the returned object.
+        """
         return self.event_bus.subscribe(event_type, cast(EventHandler, handler))
 
     def _subscribe_owned(self, event_type: type, handler: EventHandler) -> EventSubscription:
@@ -774,123 +768,6 @@ class Session:
         subscriptions, self._event_subscriptions = self._event_subscriptions, []
         for subscription in subscriptions:
             subscription.unsubscribe()
-
-    def unsubscribe_event(
-        self,
-        event_type: type[_EventT],
-        handler: Callable[[_EventT], None | Awaitable[None]],
-    ) -> None:
-        """Unsubscribe a handler previously attached with ``subscribe_event``."""
-        self.event_bus.unsubscribe(event_type, cast(EventHandler, handler))
-
-    def subscribe_agent_events(
-        self,
-        *,
-        on_delta: EventHandler | None = None,
-        on_final: EventHandler | None = None,
-        on_tool_started: EventHandler | None = None,
-        on_tool_delta: EventHandler | None = None,
-        on_tool_result: EventHandler | None = None,
-    ) -> list[tuple[type, EventHandler]]:
-        """Subscribe handlers for agent and tool-call events in one call.
-
-        Returns a list of ``(event_type, handler)`` registrations that can be
-        passed to :meth:`unsubscribe_handlers`.
-        """
-        registrations: list[tuple[type, EventHandler]] = []
-
-        for event_type, handler in (
-            (AgentDelta, on_delta),
-            (AgentFinal, on_final),
-            (ToolCallStarted, on_tool_started),
-            (ToolCallDelta, on_tool_delta),
-            (ToolCallResult, on_tool_result),
-        ):
-            if handler is None:
-                continue
-            self._subscribe_owned(event_type, handler)
-            registrations.append((event_type, handler))
-
-        return registrations
-
-    def on(
-        self,
-        *,
-        user_started_speaking: Callable[[], Any] | None = None,
-        user_stopped_speaking: Callable[[], Any] | None = None,
-        user_transcript: Callable[[str], Any] | None = None,
-        agent_delta: Callable[[str], Any] | None = None,
-        agent_response: Callable[[str], Any] | None = None,
-        tool_started: Callable[[str, str], Any] | None = None,
-        tool_result: Callable[[str, str], Any] | None = None,
-        turn_started: Callable[[], Any] | None = None,
-        turn_ended: Callable[[], Any] | None = None,
-        bot_started_speaking: Callable[[], Any] | None = None,
-        bot_stopped_speaking: Callable[[], Any] | None = None,
-        interruption: Callable[[], Any] | None = None,
-        error: Callable[[BaseException, str], Any] | None = None,
-    ) -> list[tuple[type, EventHandler]]:
-        """Subscribe to common session events with simple callbacks.
-
-        Each callback receives only the most useful fields — no event type
-        imports needed.  Pass only the callbacks you care about::
-
-            session.on(
-                user_transcript=lambda text: print(f"User: {text}"),
-                agent_response=lambda text: print(f"Bot: {text}"),
-                interruption=lambda: print("Interrupted!"),
-            )
-
-        Returns registrations that can be passed to :meth:`unsubscribe_handlers`.
-        """
-        _mappings: list[tuple[type, Any, Callable[..., EventHandler]]] = [
-            (VADStartSpeaking, user_started_speaking, lambda cb: lambda _e: cb()),
-            (VADStopSpeaking, user_stopped_speaking, lambda cb: lambda _e: cb()),
-            (STTFinal, user_transcript, lambda cb: lambda e: cb(e.text)),
-            (AgentDelta, agent_delta, lambda cb: lambda e: cb(e.text)),
-            (AgentFinal, agent_response, lambda cb: lambda e: cb(e.text)),
-            (
-                ToolCallStarted,
-                tool_started,
-                lambda cb: lambda e: cb(e.tool_name, e.call_id),
-            ),
-            (ToolCallResult, tool_result, lambda cb: lambda e: cb(e.call_id, e.result)),
-            (TurnStarted, turn_started, lambda cb: lambda _e: cb()),
-            (TurnEnded, turn_ended, lambda cb: lambda _e: cb()),
-            (BotStartedSpeaking, bot_started_speaking, lambda cb: lambda _e: cb()),
-            (BotStoppedSpeaking, bot_stopped_speaking, lambda cb: lambda _e: cb()),
-            (Interruption, interruption, lambda cb: lambda _e: cb()),
-            (
-                Error,
-                error,
-                lambda cb: (
-                    lambda e: cb(
-                        e.exception,
-                        f"{e.stage.value}:{e.provider}" if e.provider else e.stage.value,
-                    )
-                ),
-            ),
-        ]
-
-        registrations: list[tuple[type, EventHandler]] = []
-        for event_type, cb, wrap in _mappings:
-            if cb is None:
-                continue
-            handler = wrap(cb)
-            self._subscribe_owned(event_type, handler)
-            registrations.append((event_type, handler))
-        return registrations
-
-    def unsubscribe_handlers(self, registrations: list[tuple[type, EventHandler]]) -> None:
-        """Unsubscribe a batch of event handlers from prior registrations."""
-        for event_type, handler in registrations:
-            for index, subscription in enumerate(self._event_subscriptions):
-                if subscription.event_type is event_type and subscription.handler is handler:
-                    subscription.unsubscribe()
-                    del self._event_subscriptions[index]
-                    break
-            else:
-                self.event_bus.unsubscribe(event_type, handler)
 
     def get_helper(self, helper_type: type[_HelperT]) -> _HelperT | None:
         """Return the first attached telephony helper matching *helper_type*.

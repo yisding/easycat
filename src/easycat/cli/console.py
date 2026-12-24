@@ -199,8 +199,8 @@ async def _run_voice_demo(record_dir: Path) -> None:
         stdout_console.print(f"bot: {event.text}", markup=False, highlight=False)
         turn_done.set()
 
-    session.subscribe_event(STTFinal, _on_transcript)
-    session.subscribe_event(AgentFinal, _on_reply)
+    session.on(STTFinal, _on_transcript)
+    session.on(AgentFinal, _on_reply)
     async with session:
         try:
             await asyncio.wait_for(turn_done.wait(), timeout=_VOICE_DEMO_TIMEOUT_S)

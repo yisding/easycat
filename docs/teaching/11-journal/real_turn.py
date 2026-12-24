@@ -21,7 +21,7 @@ from pathlib import Path
 # The start-up log line goes to stderr. Here only the journal should speak.
 os.environ.setdefault("EASYCAT_LOG_LEVEL", "warning")
 
-from easycat import PCM16_MONO_16K, AudioChunk, EasyConfig, create_session
+from easycat import PCM16_MONO_16K, AudioChunk, BotStoppedSpeaking, EasyConfig, create_session
 from easycat.events import STTEvent, STTEventType, TTSEvent, TTSEventType
 from easycat.stubs import ScriptedTransport, ScriptedTTS, ScriptedVAD
 
@@ -107,7 +107,7 @@ async def record_one_turn(save_to: Path | None = None) -> list:
         )
     )
     finished = asyncio.Event()
-    session.on(bot_stopped_speaking=finished.set)
+    session.on(BotStoppedSpeaking, lambda _event: finished.set())
     async with session:
         # A turn that goes wrong may never get this far. Its journal is worth reading too.
         with contextlib.suppress(TimeoutError):

@@ -179,7 +179,7 @@ class _Call:
         self.unheard_at: dict[type[Event], list[float]] = {}
         for event_type in (BotStoppedSpeaking, Interruption):
             self.unheard_at[event_type] = []
-            self.session.subscribe_event(event_type, self._record)
+            self.session.on(event_type, self._record)
 
     def _record(self, event: Event) -> None:
         self.unheard_at[type(event)].append(self.far_end.unheard_ms)
@@ -716,7 +716,7 @@ async def test_stop_from_a_call_ended_handler_does_not_wait() -> None:
     async def _stop(_event: Event) -> None:
         await call.session.stop()
 
-    call.session.subscribe_event(CallEnded, _stop)
+    call.session.on(CallEnded, _stop)
     call.far_end.caller_speaks()
     await call.reply_sent(frames=200)
     started = time.monotonic()
@@ -755,7 +755,7 @@ async def test_stop_from_an_audio_out_handler_does_not_wait_for_itself() -> None
             await call.session.stop()
             took.append(time.monotonic() - started)
 
-    call.session.subscribe_event(AudioOut, _stop)
+    call.session.on(AudioOut, _stop)
     call.far_end.caller_speaks()
     await _until(lambda: took)
 

@@ -1072,7 +1072,7 @@ class _FakeSession:
     async def start(self) -> None:
         self._events.append("start")
 
-    def subscribe_event(self, *_args: Any, **_kwargs: Any) -> None:
+    def on(self, *_args: Any, **_kwargs: Any) -> None:
         return None
 
     async def stop(self, *, force: bool = False) -> None:

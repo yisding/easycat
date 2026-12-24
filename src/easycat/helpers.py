@@ -111,13 +111,11 @@ def attach_runtime_feedback(session: Session) -> None:
         # user/assistant content) intact rather than letting Rich reinterpret it.
         feedback_console.print(text, markup=False, highlight=False)
 
-    session.subscribe_event(TurnStarted, lambda _e: _say("\U0001f3a4 Listening\u2026"))
-    session.subscribe_event(STTFinal, lambda e: _say(f"\U0001f4dd You: {e.text}"))
-    session.subscribe_event(AgentFinal, lambda e: _say(f"\U0001f916 Assistant: {e.text}"))
-    session.subscribe_event(
-        BotStoppedSpeaking, lambda _e: _say("\u2705 Your turn \u2014 you can speak now.")
-    )
-    session.subscribe_event(Interruption, lambda _e: _say("\u26a1 Interruption detected."))
+    session.on(TurnStarted, lambda _e: _say("\U0001f3a4 Listening\u2026"))
+    session.on(STTFinal, lambda e: _say(f"\U0001f4dd You: {e.text}"))
+    session.on(AgentFinal, lambda e: _say(f"\U0001f916 Assistant: {e.text}"))
+    session.on(BotStoppedSpeaking, lambda _e: _say("\u2705 Your turn \u2014 you can speak now."))
+    session.on(Interruption, lambda _e: _say("\u26a1 Interruption detected."))
 
 
 def _feedback_enabled(

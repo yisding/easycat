@@ -86,7 +86,7 @@ class _StubSession:
     async def __aexit__(self, *exc) -> None:
         await self.stop(force=True)
 
-    def subscribe_event(self, *a, **kw) -> None:
+    def on(self, *a, **kw) -> None:
         self.events.append("subscribe")
 
 

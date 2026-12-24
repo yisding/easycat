@@ -16,6 +16,7 @@ from easycat.events import (
     BotStoppedSpeaking,
     Error,
     ErrorStage,
+    Event,
     Interruption,
     STTEvent,
     STTEventType,
@@ -1310,7 +1311,7 @@ async def test_session_events_have_correlation_ids(
     session = create_session(config)
 
     all_events: list = []
-    session.event_bus.subscribe_all(lambda e: all_events.append(e))
+    session.on(Event, all_events.append)
 
     collector = EventCollector(session.event_bus)
     collector.subscribe(BotStoppedSpeaking)

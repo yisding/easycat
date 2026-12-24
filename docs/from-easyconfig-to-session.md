@@ -46,7 +46,7 @@ agent = Agent(name="Support", instructions="Help customers with account issues."
 
 def main() -> None:
     session = create_session(EasyConfig.mic(agent=agent))
-    subscription = session.subscribe_event(STTFinal, lambda e: print("You said:", e.text))
+    subscription = session.on(STTFinal, lambda e: print("You said:", e.text))
     try:
         run_session(session)
     finally:
@@ -75,27 +75,17 @@ postmortem view.
 
 ## 3. Subscribe to events
 
-`session.subscribe_event(event_type, handler)` attaches a sync or async
+`session.on(event_type, handler)` attaches a sync or async
 handler on the session's `EventBus` and returns a subscription you can
-`unsubscribe()`. The events you will reach for first:
+`unsubscribe()`. A tuple of event types works too. The events you will reach for first:
 
 ```python
 from easycat import AgentFinal, Interruption, STTFinal, TurnEnded, TurnStarted
 
-session.subscribe_event(STTFinal, lambda e: print("user:", e.text))
-session.subscribe_event(AgentFinal, lambda e: print("bot:", e.text))
-session.subscribe_event(TurnStarted, on_turn_started)  # sync or async handler
-session.subscribe_event(Interruption, on_barge_in)
-```
-
-For agent and tool-call streams there is a one-call helper that registers
-`AgentDelta` / `AgentFinal` / tool-call handlers together:
-
-```python
-registrations = session.subscribe_agent_events(
-    on_delta=lambda e: print(e.text, end="", flush=True),
-    on_final=lambda e: print(),
-)
+session.on(STTFinal, lambda e: print("user:", e.text))
+session.on(AgentFinal, lambda e: print("bot:", e.text))
+session.on(TurnStarted, on_turn_started)  # sync or async handler
+session.on(Interruption, on_barge_in)
 ```
 
 Handlers run on the session's event loop, so keep them fast; offload

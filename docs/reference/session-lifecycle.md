@@ -17,7 +17,7 @@ from easycat import EasyConfig, STTFinal, create_session
 from easycat.helpers import run_session
 
 session = create_session(EasyConfig(agent=my_agent, debug="full"))
-subscription = session.subscribe_event(STTFinal, lambda e: print(e.text))
+subscription = session.on(STTFinal, lambda e: print(e.text))
 run_session(session)  # start, wait for shutdown signal, stop
 ```
 

@@ -428,7 +428,7 @@ async def test_audio_out_has_no_turn_and_is_masked_under_pii(redaction: str) -> 
         artifact_store=store,
         journal_redaction=redaction,
     )
-    session.subscribe_event(AudioOut, received.append)
+    session.on(AudioOut, received.append)
     captured = b""
     async with session:
         await session.start_turn()
@@ -525,7 +525,7 @@ async def test_reporting_transport_keeps_tones_out_of_the_turn_and_masks_them() 
     received: list[AudioOut] = []
     session = _session(transport, journal_redaction="pii")
     transport.bus = session.event_bus
-    session.subscribe_event(AudioOut, received.append)
+    session.on(AudioOut, received.append)
     async with session:
         await session.start_turn()
         turn = session.current_turn
@@ -917,7 +917,7 @@ async def test_stop_from_an_outbound_handler_does_not_wait_on_a_pending_burst(
 
     from easycat.events import Error
 
-    session.subscribe_event(AudioOut if handler_kind == "audio_out" else Error, stop_once)
+    session.on(AudioOut if handler_kind == "audio_out" else Error, stop_once)
     await session.start()
     await session._audio_router.queue_outbound(_make_chunk())
     play = asyncio.create_task(session.play_dtmf_tones("1"))
@@ -949,7 +949,7 @@ async def test_stop_from_a_tone_handler_does_not_wait_on_a_queued_burst() -> Non
         await session.stop()
         stopped.set()
 
-    session.subscribe_event(AudioOut, stop_on_first_tone)
+    session.on(AudioOut, stop_on_first_tone)
     await session.start()
     first = asyncio.create_task(session.play_dtmf_tones("1"))
     second = asyncio.create_task(session.play_dtmf_tones("2"))
@@ -980,7 +980,7 @@ async def test_play_dtmf_tones_from_an_outbound_handler_is_rejected(handler_on: 
             errors.append(exc)
         handled.set()
 
-    session.subscribe_event(AudioOut, nested_burst)
+    session.on(AudioOut, nested_burst)
     async with session:
         if handler_on == "tts_frame":
             await session._audio_router.queue_outbound(_make_chunk())

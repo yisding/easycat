@@ -11,19 +11,14 @@ from easycat.events import (
     AgentDelta,
     AgentFinal,
     AudioOut,
-    BotStartedSpeaking,
-    BotStoppedSpeaking,
     CallAnswered,
-    Error,
-    ErrorStage,
+    Event,
     EventBus,
     EventHandler,
     EventSubscription,
     Interruption,
     PlaybackMarkAck,
     STTFinal,
-    ToolCallResult,
-    ToolCallStarted,
     TransportAudioDelivered,
     TurnEnded,
     TurnStarted,
@@ -45,7 +40,7 @@ async def test_session_event_bus_accessible():
     session = Session(_full_config())
     assert session.event_bus is not None
     received: list = []
-    token = session.subscribe_event(STTFinal, lambda e: received.append(e))
+    token = session.on(STTFinal, lambda e: received.append(e))
     await session.event_bus.emit(STTFinal(text="test"))
     token.unsubscribe()
     await session.event_bus.emit(STTFinal(text="ignored"))
@@ -55,133 +50,25 @@ async def test_session_event_bus_accessible():
 
 
 @pytest.mark.asyncio
-async def test_session_subscribe_agent_events_helper():
+async def test_session_on_accepts_a_tuple_of_event_types() -> None:
     session = Session(_full_config())
+    received: list[Event] = []
 
-    deltas: list[str] = []
-    finals: list[str] = []
-    tools_started: list[str] = []
-    tools_results: list[str] = []
+    async def handler(event: Event) -> None:
+        received.append(event)
 
-    registrations = session.subscribe_agent_events(
-        on_delta=lambda e: deltas.append(e.text),
-        on_final=lambda e: finals.append(e.text),
-        on_tool_started=lambda e: tools_started.append(e.tool_name),
-        on_tool_result=lambda e: tools_results.append(e.result),
-    )
+    subscription = session.on((AgentDelta, AgentFinal), handler)
+    events = [AgentDelta(text="hi "), AgentFinal(text="hi there")]
+    for event in (*events, STTFinal(text="not subscribed")):
+        await session.event_bus.emit(event)
+    assert received == events
 
-    await session.event_bus.emit(AgentDelta(text="chunk"))
-    await session.event_bus.emit(AgentFinal(text="done"))
-    await session.event_bus.emit(ToolCallStarted(tool_name="lookup", call_id="c1"))
-    await session.event_bus.emit(ToolCallResult(call_id="c1", result="42"))
-
-    assert deltas == ["chunk"]
-    assert finals == ["done"]
-    assert tools_started == ["lookup"]
-    assert tools_results == ["42"]
-
-    session.unsubscribe_handlers(registrations)
-    await session.event_bus.emit(AgentFinal(text="done again"))
-    assert deltas == ["chunk"]
-    assert finals == ["done"]
-
-
-@pytest.mark.asyncio
-async def test_session_on_convenience_method():
-    """session.on() subscribes with unwrapped callback arguments."""
-    session = Session(_full_config())
-
-    transcripts: list[str] = []
-    responses: list[str] = []
-    deltas: list[str] = []
-    tools: list[tuple[str, str]] = []
-    tool_results: list[tuple[str, str]] = []
-    lifecycle: list[str] = []
-    errors: list[tuple[BaseException, str]] = []
-
-    registrations = session.on(
-        user_transcript=lambda text: transcripts.append(text),
-        agent_response=lambda text: responses.append(text),
-        agent_delta=lambda text: deltas.append(text),
-        tool_started=lambda name, cid: tools.append((name, cid)),
-        tool_result=lambda cid, result: tool_results.append((cid, result)),
-        turn_started=lambda: lifecycle.append("turn_started"),
-        turn_ended=lambda: lifecycle.append("turn_ended"),
-        bot_started_speaking=lambda: lifecycle.append("bot_started"),
-        bot_stopped_speaking=lambda: lifecycle.append("bot_stopped"),
-        interruption=lambda: lifecycle.append("interruption"),
-        error=lambda exc, ctx: errors.append((exc, ctx)),
-    )
-
-    # Emit events and verify callbacks receive unwrapped args.
-    await session.event_bus.emit(STTFinal(text="hello"))
-    await session.event_bus.emit(AgentDelta(text="hi "))
-    await session.event_bus.emit(AgentFinal(text="hi there"))
-    await session.event_bus.emit(ToolCallStarted(tool_name="search", call_id="c1"))
-    await session.event_bus.emit(ToolCallResult(call_id="c1", result="found"))
-    await session.event_bus.emit(TurnStarted())
-    await session.event_bus.emit(TurnEnded())
-    await session.event_bus.emit(BotStartedSpeaking())
-    await session.event_bus.emit(BotStoppedSpeaking())
-    await session.event_bus.emit(Interruption())
-    await session.event_bus.emit(Error(exception=ValueError("boom"), stage=ErrorStage.AGENT))
-
-    assert transcripts == ["hello"]
-    assert responses == ["hi there"]
-    assert deltas == ["hi "]
-    assert tools == [("search", "c1")]
-    assert tool_results == [("c1", "found")]
-    assert lifecycle == [
-        "turn_started",
-        "turn_ended",
-        "bot_started",
-        "bot_stopped",
-        "interruption",
-    ]
-    assert len(errors) == 1
-    assert str(errors[0][0]) == "boom"
-    assert errors[0][1] == "agent"
-
-    # Unsubscribe and verify no further callbacks.
-    session.unsubscribe_handlers(registrations)
-    await session.event_bus.emit(STTFinal(text="ignored"))
-    assert transcripts == ["hello"]
-
-
-@pytest.mark.asyncio
-async def test_session_stop_releases_convenience_handlers_from_shared_bus() -> None:
-    bus = EventBus(handler_error_policy="raise")
-    session = Session(_full_config(event_bus=bus, session_id="owned-session"))
-    transcripts: list[str] = []
-    agent_finals: list[str] = []
-    external_events: list[STTFinal] = []
-
-    def observe_external(event: STTFinal) -> None:
-        external_events.append(event)
-
-    external = bus.subscribe(STTFinal, observe_external)
-    on_registrations = session.on(user_transcript=transcripts.append)
-    agent_registrations = session.subscribe_agent_events(
-        on_final=lambda event: agent_finals.append(event.text)
-    )
-
-    try:
-        await session.stop(force=True)
-        late_transcript = STTFinal(text="late transcript", session_id=session.session_id)
-        await bus.emit(late_transcript)
-        await bus.emit(AgentFinal(text="late response", session_id=session.session_id))
-
-        assert transcripts == []
-        assert agent_finals == []
-        assert external_events == [late_transcript]
-        assert all(
-            handler not in bus._handlers[event_type]
-            for event_type, handler in (*on_registrations, *agent_registrations)
-        )
-        assert session._event_subscriptions == []
-        assert external.active is True
-    finally:
-        external.unsubscribe()
+    subscription.unsubscribe()
+    subscription.unsubscribe()
+    for event in events:
+        await session.event_bus.emit(event)
+    assert received == events
+    assert subscription.active is False
 
 
 @pytest.mark.asyncio
@@ -236,7 +123,7 @@ async def test_hand_built_turn_started_installs_identity_before_public_observati
         turn = session.current_turn
         observed_turn_ids.append((source, turn.id if turn is not None else None))
 
-    global_external = bus.subscribe_all(lambda event: observe("global", event))
+    any_external = bus.subscribe(Event, lambda event: observe("any", event))
     external = bus.subscribe(TurnStarted, lambda event: observe("exact", event))
     session = Session(_full_config(event_bus=bus, session_id="command-session"))
     session._is_running = True
@@ -246,11 +133,11 @@ async def test_hand_built_turn_started_installs_identity_before_public_observati
         assert session.current_turn is not None
         assert session.current_turn.id == "hand-built-turn"
         assert observed_turn_ids == [
-            ("global", "hand-built-turn"),
             ("exact", "hand-built-turn"),
+            ("any", "hand-built-turn"),
         ]
     finally:
-        global_external.unsubscribe()
+        any_external.unsubscribe()
         external.unsubscribe()
         await session.stop(force=True)
 
@@ -271,7 +158,7 @@ async def test_internal_voice_publication_precedes_existing_public_observers() -
             )
         )
 
-    global_external = bus.subscribe_all(lambda event: observe("global", event))
+    any_external = bus.subscribe(Event, lambda event: observe("any", event))
 
     def observe_exact(event: TurnStarted) -> None:
         public_events.append(event)
@@ -286,14 +173,14 @@ async def test_internal_voice_publication_precedes_existing_public_observers() -
         assert session.current_turn is not None
         turn_id = session.current_turn.id
         assert observations == [
-            ("global", turn_id, True),
             ("exact", turn_id, True),
+            ("any", turn_id, True),
         ]
         assert len(public_events) == 1
         assert not hasattr(public_events[0], "activity")
         assert not hasattr(public_events[0], "identity")
     finally:
-        global_external.unsubscribe()
+        any_external.unsubscribe()
         external.unsubscribe()
         await session.stop(force=True)
 

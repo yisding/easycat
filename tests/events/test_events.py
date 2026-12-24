@@ -406,16 +406,16 @@ async def test_eventbus_async_handler():
 
 
 @pytest.mark.asyncio
-async def test_eventbus_reserved_handler_precedes_global_and_public_observers() -> None:
+async def test_eventbus_reserved_handler_precedes_public_observers() -> None:
     bus = EventBus()
     order: list[str] = []
     reserved = bus._subscribe_reserved(STTFinal, lambda _event: order.append("reserved"))
-    bus.subscribe_all(lambda _event: order.append("global"))
+    bus.subscribe(Event, lambda _event: order.append("any"))
     public = bus.subscribe(STTFinal, lambda _event: order.append("public"))
 
     await bus.emit(STTFinal(text="first"))
 
-    assert order == ["reserved", "global", "public"]
+    assert order == ["reserved", "public", "any"]
     assert len(bus._handlers[STTFinal]) == 1
 
     reserved.unsubscribe()
@@ -424,7 +424,7 @@ async def test_eventbus_reserved_handler_precedes_global_and_public_observers() 
     await bus.emit(STTFinal(text="second"))
 
     assert not reserved.active
-    assert order == ["global"]
+    assert order == ["any"]
 
 
 @pytest.mark.asyncio
@@ -436,7 +436,7 @@ async def test_eventbus_reserved_failure_prevents_public_observation() -> None:
         raise RuntimeError("private lifecycle failed")
 
     bus._subscribe_reserved(STTFinal, fail)
-    bus.subscribe_all(observed.append)
+    bus.subscribe(Event, observed.append)
     bus.subscribe(STTFinal, observed.append)
 
     with pytest.raises(RuntimeError, match="private lifecycle failed"):
@@ -625,21 +625,6 @@ async def test_eventbus_handler_error_with_partial_logs_and_continues(
 
 
 @pytest.mark.asyncio
-async def test_eventbus_subscribe_all_receives_multiple_event_types():
-    bus = EventBus()
-    received: list[str] = []
-
-    def handler(event: object) -> None:
-        received.append(type(event).__name__)
-
-    bus.subscribe_all(handler)
-    await bus.emit(STTPartial(text="p"))
-    await bus.emit(STTFinal(text="f"))
-
-    assert received == ["STTPartial", "STTFinal"]
-
-
-@pytest.mark.asyncio
 async def test_eventbus_event_subscriber_receives_telephony_helper_events():
     bus = EventBus()
     received: list[Event] = []
@@ -654,36 +639,6 @@ async def test_eventbus_event_subscriber_receives_telephony_helper_events():
     await bus.emit(changed)
 
     assert received == [screening, action, changed]
-
-
-@pytest.mark.asyncio
-async def test_eventbus_unsubscribe_all():
-    bus = EventBus()
-    received: list[str] = []
-
-    def handler(event: object) -> None:
-        received.append(type(event).__name__)
-
-    bus.subscribe_all(handler)
-    bus.unsubscribe_all(handler)
-    await bus.emit(STTFinal(text="hello"))
-
-    assert not received
-
-
-@pytest.mark.asyncio
-async def test_eventbus_subscribe_all_token_unsubscribes_idempotently():
-    bus = EventBus()
-    received: list[str] = []
-
-    token = bus.subscribe_all(lambda event: received.append(type(event).__name__))
-    token.unsubscribe()
-    token.unsubscribe()
-
-    await bus.emit(STTFinal(text="hello"))
-
-    assert token.active is False
-    assert received == []
 
 
 @pytest.mark.asyncio

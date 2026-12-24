@@ -330,7 +330,7 @@ message needs a phone provider connected to it.
 |---|---|---|
 | our own loop: model, tools, model | your agent framework runs that loop. EasyCat only listens to it, through an adapter called a *bridge* (`integrations/agents/`) | writing your tools a second time for voice |
 | text and tool pieces kept apart by hand | the bridge labels every event, and only text goes to the voice (`session/_streaming.py`) | JSON read out loud |
-| `tool.call.started` and `tool.call.result` in the journal | `tool_call_started` and `tool_call_result` in the journal, and `session.on(tool_started=..., tool_result=...)` for your own code | a slow turn that nobody can explain |
+| `tool.call.started` and `tool.call.result` in the journal | `tool_call_started` and `tool_call_result` in the journal, and `session.on(ToolCallStarted, ...)` and `session.on(ToolCallResult, ...)` for your own code | a slow turn that nobody can explain |
 | 8 seconds for each tool | 30 seconds for the whole agent run, by default (`TimeoutConfig.agent_timeout`). A limit for a single tool is up to you | a caller waiting on a stuck service |
 | a failed tool becomes text for the model | agent frameworks do much the same. If the agent itself fails, `EasyConfig(on_agent_failure="Sorry, ...")` says a line of your choice | a crash that the caller hears as silence |
 | a filler after 300 ms | **EasyCat has none.** The user hears what the agent writes, and nothing else | nothing: this one is yours to add |

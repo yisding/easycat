@@ -1389,8 +1389,8 @@ class TestTwilioSharedBusSessionCorrelation:
             if event.session_id == "session-right":
                 right_events.append(event)
 
-        event_bus.subscribe_all(collect_left)
-        event_bus.subscribe_all(collect_right)
+        event_bus.subscribe(Event, collect_left)
+        event_bus.subscribe(Event, collect_right)
         left = TwilioConnectionTransport(_DummyTwilioWebSocket(), event_bus=event_bus)
         right = TwilioConnectionTransport(_DummyTwilioWebSocket(), event_bus=event_bus)
         left.set_session_id("session-left")
