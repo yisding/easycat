@@ -5,14 +5,14 @@ Date: 2026-08-03. Every evidence line below was re-verified against the working
 tree at `958b0c18` by reading the cited file, grepping the cited symbol, or
 executing the cited expression. Claims that could not be confirmed are marked.
 
-This is the single consolidated queue for work **outside** the bug-resistant
-refactor program. That program has its own backlog in
-[2026-08-02-bug-resistant-refactor-plan.md](2026-08-02-bug-resistant-refactor-plan.md);
-separable feature work lives in [../peripherals/README.md](../peripherals/README.md).
+This is the main queue. Separable feature work lives in
+[../peripherals/README.md](../peripherals/README.md). The bug-resistant
+refactor program that some items cite as `WS…` is archived:
+[../archive/2026-08-02-bug-resistant-refactor-plan.md](../archive/2026-08-02-bug-resistant-refactor-plan.md).
 Items here are not tier-gated and can be picked up independently, but several
 carry a stated sequencing constraint — honour it.
 
-Nothing in `../archive/` or `../critique/` is a queue. Where an item originated
+Nothing in `../archive/` is a queue. Where an item originated
 there, the origin is cited so the rationale can be read, not re-executed.
 
 2026-09-05 addition: [§8](#8-next-level-developer-experience) sequences the next
@@ -23,13 +23,6 @@ work. This addition does not reclassify old findings as still open.
 ---
 
 ## 1. Security and privacy, now
-
-The highest-severity live leak is **not** in this file: WS5.2 in the refactor
-plan covers `WebTransportTransportConfig.auth_token`
-(`src/easycat/transports/webtransport.py:372` declares
-`auth_token: str | None = None` with no `repr=False`, against ~60 `repr=False`
-sites elsewhere in `src/`). It is marked "immediately, independent of the peer
-decision". Do that first.
 
 ### 1.1 Harden `journal promote` against committing production data
 
@@ -158,7 +151,7 @@ is even allowed to contain.
 
 ## 4. Critique residue (API-DX and packaging)
 
-From [../critique/2026-07-26-full-critique.md](../critique/2026-07-26-full-critique.md).
+From [../archive/2026-07-26-full-critique.md](../archive/2026-07-26-full-critique.md).
 Nineteen of its twenty HIGH findings are closed; these are the survivors, each
 re-verified today.
 
@@ -223,7 +216,7 @@ the slice before starting so the work is not done twice or in conflict.
 `cassette_status="required"` against **22** at `"deferred"`, and
 `tests/cassettes` holds exactly 3 files
 (`http/openai-stt.json`, `sse/remote-responses-api.json`,
-`ws/openai-realtime-stt.json`). [CONTRIBUTING.md](../../CONTRIBUTING.md)
+`ws/openai-realtime-stt.json`). [../../CONTRIBUTING.md](../../CONTRIBUTING.md)
 describes how to refresh one.
 
 ### 6.2 Automate browser-driven WebRTC validation
@@ -282,21 +275,20 @@ slices: shared configuration resolution, selected-app diagnostics, tests of the
 generated application, narrower session interfaces, portable failure-to-test
 workflows, the external provider journey, and contributor feedback.
 
-Start with DX1–DX3. The plan supplies source evidence, dependencies, PR
+DX1–DX3 landed. The plan supplies source evidence, dependencies, PR
 boundaries, acceptance criteria, compatibility constraints, and focused checks.
-Its references to sections 1–6 and the bug-resistant program schedule existing
-work under its original owner; they do not replace those specifications or
-bypass their structural prerequisites. Keep this entry as the intake route
+Its references to sections 1–6 schedule existing work under its original
+owner; they do not replace those specifications. Keep this entry as the intake route
 and update delivery status in the linked plan.
 
 ## Where the rest went
 
 | Looking for | Now in |
 |---|---|
-| The active refactor slices and structural prerequisites | [2026-08-02-bug-resistant-refactor-plan.md](2026-08-02-bug-resistant-refactor-plan.md) |
+| The bug-resistant refactor slices | [../archive/2026-08-02-bug-resistant-refactor-plan.md](../archive/2026-08-02-bug-resistant-refactor-plan.md) |
 | The peer-set decision and its twelve obligation rows | [2026-08-03-peer-set-adr.md](2026-08-03-peer-set-adr.md) |
-| Outcome-observation definitions and the frozen cohorts | [../metrics/README.md](../metrics/README.md) and [../metrics/refactor-families.json](../metrics/refactor-families.json) |
+| Outcome-observation definitions and the frozen cohorts | [../archive/metrics/README.md](../archive/metrics/README.md) and [../archive/metrics/refactor-families.json](../archive/metrics/refactor-families.json) |
 | Separable feature work (mu-law, Smart Turn, evals UI, CLI flags) | [../peripherals/README.md](../peripherals/README.md) |
 | Per-platform deployment runbooks | [../peripherals/peripheral-deployment.md](../peripherals/peripheral-deployment.md) |
-| The 2026-07-26 audit in full, including [T5 on the meta-layer](../critique/2026-07-26-full-critique.md#t5-—-the-meta-layer-became-a-second-product-competing-for-the-same-maintenance-budget) | [../critique/2026-07-26-full-critique.md](../critique/2026-07-26-full-critique.md) |
+| The 2026-07-26 audit in full, including [T5 on the meta-layer](../archive/2026-07-26-full-critique.md#t5-—-the-meta-layer-became-a-second-product-competing-for-the-same-maintenance-budget) | [../archive/2026-07-26-full-critique.md](../archive/2026-07-26-full-critique.md) |
 | Why a retired plan said what it said | [../archive/](../archive/) — historical only, never a queue |

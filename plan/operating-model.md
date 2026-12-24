@@ -23,20 +23,10 @@ If a document mixes these roles, split it or add clear sections named
 
 ## Directory Roles
 
-- `roadmap/`: cross-cutting status and backlog. Keep
-  `roadmap/current-code-status.md` as the broad source-tree snapshot.
-- `validation/`: active validation strategy and implementation backlog. This
-  should stay the highest-signal active plan until the validation CLI, reports,
-  and CI artifacts exist.
-- `workstreams/`: historical implementation records for the debug-first
-  runtime redesign. Re-open items only after checking current code.
-- `session-decomposition/`: historical extraction plans plus residual cleanup
-  guidance for shrinking `Session`.
-- `peripherals/`: separable follow-up initiatives. Promote work out of here
-  only when it becomes part of an active roadmap slice.
-- `teaching/`: chapter planning records. Shipped curriculum belongs in
-  `docs/teaching/`.
-- `testing/`: broad test strategy plans that are larger than one feature PR.
+- `roadmap/`: accepted decisions and the open backlogs.
+- `peripherals/`: separable follow-up initiatives, each item pinned to a source
+  path.
+- `archive/`: completed and superseded documents.
 
 ## Status Labels
 
@@ -64,16 +54,13 @@ after the code has already moved on.
 
 ## Review Cadence
 
-- At the start of a larger work session, read `plan/README.md` and
-  `roadmap/current-code-status.md`.
+- At the start of a larger work session, read `plan/README.md`.
 - Before implementing from any old checklist, verify the named files/classes
   still exist with `rg` or `find`.
 - When a PR changes behavior covered by an active plan, update that plan in
   the same PR or mark the plan as stale.
 - After a major feature lands, update the relevant subdirectory README and
   move detailed completed plans to historical status.
-- Periodically refresh `roadmap/current-code-status.md` with a static
-  inspection date and explicit test evidence.
 
 ## Backlog Shape
 
@@ -94,13 +81,8 @@ checklist. Keep raw notes in `archive/` or a reference document.
 For documentation-only plan changes, run at least:
 
 ```bash
-find plan -name '*.md' -print
-rg 'easycat validate|scripts/validate.py|EventTraceLogger|SpanManager|InMemoryMetrics|agent_runner.py' plan -n
+uv run pytest tests/test_markdown_links.py
 ```
-
-Then inspect whether the matches are intentionally current, planned, or
-historical. For larger reorganizations, also run a Markdown relative-link
-check before committing.
 
 ## Amendments (2026-08-04)
 
@@ -134,24 +116,12 @@ module, a maintained docs route, or shipped code. Prefer a test over a plan.
 ### Archive rather than delete, but archive decisively
 
 Move a superseded document to `archive/` with a `Status: historical record`
-banner naming the current source of truth. Do this as a pure `git mv` and add
-the banner in a separate commit, so rename detection stays at R100 and
-`git log --follow` keeps working.
+banner naming the current source of truth. Leave the body as it was, apart from
+relative links, so `git log --follow` keeps working.
 
 `archive/` has no index by design: each file carries its own banner, and nothing
 routes work through the directory. Deleting is reserved for genuine duplicates
 and for documents fully superseded by shipped code plus tests.
-
-### Corrected directory roles
-
-- `roadmap/`: the active program, the open backlog, the completion log, and the
-  source-tree snapshot.
-- `peripherals/`: separable follow-up initiatives, each item pinned to a source
-  path.
-- `metrics/`: pre-registered measurement inputs. The JSON files are frozen by
-  test; never edit them to make a gate pass.
-- `critique/`: adversarial audits, kept for their findings, not their status.
-- `archive/`: retired plans.
 
 ### Word count is a symptom, not the target
 

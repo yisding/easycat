@@ -4,11 +4,17 @@ Status: accepted.
 Date: 2026-08-03.
 Decider: Yi Ding.
 Supersedes: nothing. This is the first record of the peer-set decision.
+Known drift: the refactor plan, its metrics, and
+`tests/test_refactor_metrics.py` were retired on 2026-12-24, so "Measurement
+membership" below is history. The decision and its obligations still hold.
+`tests/integrations/agents/test_bridge_lifecycle_matrix.py` and
+`tests/transports/test_lifecycle_matrix.py` check that every peer runs every
+required scenario.
 
 This ADR discharges the blocking decision named in
-[the bug-resistant refactor plan](2026-08-02-bug-resistant-refactor-plan.md)
+[the bug-resistant refactor plan](../archive/2026-08-02-bug-resistant-refactor-plan.md)
 and in §6 of
-[the bug-resistant architecture proposal](2026-08-02-bug-resistant-architecture.md).
+[the bug-resistant architecture proposal](../archive/2026-08-02-bug-resistant-architecture.md).
 It exists to answer one question before per-peer implementation migrations
 start: which transports and agent bridges will still be in this repository when
 those migrations finish.

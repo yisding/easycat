@@ -1,6 +1,10 @@
 # Current Code Status
 
-Status: current snapshot.
+> **Status: historical record.** Archived 2026-12-24 from
+> `plan/roadmap/current-code-status.md`. What replaced it: the code, and
+> [../../docs/architecture.md](../../docs/architecture.md) for the map of it.
+> Known drift: this snapshot is from 2026-07-27. The `easycat docs` and
+> `easycat validate` commands it lists no longer exist.
 
 Snapshot date: 2026-07-27.
 
@@ -130,5 +134,5 @@ survive the 2026-08-04 reorganization:
   implementation records, not authoritative source truth. Re-open an item only
   after verifying against current code — several findings there are now done.
 - Work that is genuinely still open was consolidated into
-  [open-backlog.md](open-backlog.md) with per-item evidence. Prefer it over any
+  [../roadmap/open-backlog.md](../roadmap/open-backlog.md) with per-item evidence. Prefer it over any
   older checklist for deciding what to pick up.

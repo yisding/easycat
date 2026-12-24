@@ -9,8 +9,9 @@
 > PLR0915 156 against 50. Every finding here that was still live on that date
 > was relocated to `plan/roadmap/open-backlog.md`; work the backlog, not this
 > file. The body below is unchanged and is cited by finding number and by
-> heading anchor from other documents, so it is not compressed, renumbered, or
-> moved.
+> heading anchor from other documents, so it is not compressed or renumbered.
+> Archived 2026-12-24 from `plan/critique/2026-07-26-full-critique.md`.
+> [../roadmap/open-backlog.md](../roadmap/open-backlog.md) replaced it.
 
 **Date:** 2026-07-26 · **Commit:** `adc346e7` · **Scope:** the whole repository
 

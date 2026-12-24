@@ -4,10 +4,7 @@ Status: active backlog.
 
 Snapshot: every item below was verified against the tree on 2026-08-03.
 
-These are separable follow-ups. None of them is on the critical path of the
-bug-resistant refactor program in
-[../roadmap/2026-08-02-bug-resistant-refactor-plan.md](../roadmap/2026-08-02-bug-resistant-refactor-plan.md),
-and none of them blocks a shipped user workflow. Work outside this file — the
+These are separable follow-ups. None of them blocks a shipped user workflow. Work outside this file — the
 security, contract, evals, DX, structural, and validation queues — lives in
 [../roadmap/open-backlog.md](../roadmap/open-backlog.md).
 

@@ -2,7 +2,7 @@
 
 > **Status: historical record.** Archived 2026-08-03, replacing the eight
 > documents that were `plan/workstreams/`. Current source of truth: the code
-> and its tests, [../roadmap/current-code-status.md](../roadmap/current-code-status.md)
+> and its tests, [current-code-status.md](current-code-status.md)
 > for source-tree status, and [../roadmap/open-backlog.md](../roadmap/open-backlog.md)
 > for the gaps these records left open. Nothing in this file is actionable.
 

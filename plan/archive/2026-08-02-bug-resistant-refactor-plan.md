@@ -1,6 +1,16 @@
 # Bug-resistant refactor: implementation plan
 
-Status: active backlog.
+> **Status: historical record.** Archived 2026-12-24 from
+> `plan/roadmap/2026-08-02-bug-resistant-refactor-plan.md`. What replaced it:
+> [../../docs/architecture.md](../../docs/architecture.md) for the decisions the
+> finished slices left behind, the
+> [peer-set ADR](../roadmap/2026-08-03-peer-set-adr.md), which stays binding, and
+> [../roadmap/open-backlog.md](../roadmap/open-backlog.md) for open work.
+> Known drift: Tier A landed, and the code has adopted epochs and scopes beyond
+> it. `BridgeEngine` (WS3.3) and `TransportLifecycleController` (WS4.2) were
+> not built. `tests/ratchets/`, `scripts/refactor_metrics.py`, and the `guard-*`
+> recipes that the acceptance rows name no longer exist.
+
 Date: 2026-08-02 (re-reviewed after PR 795/main; accepted concurrency,
 epoch/session, execution/measurement, and security findings incorporated).
 Companion to
@@ -33,7 +43,7 @@ proposal first; sections referenced as §N below are its sections.
 
 ## Blocking decision: the peer set
 
-**Resolved 2026-08-03 by [the peer-set ADR](2026-08-03-peer-set-adr.md):**
+**Resolved 2026-08-03 by [the peer-set ADR](../roadmap/2026-08-03-peer-set-adr.md):**
 every shipped transport and agent bridge is retained in-tree; nothing is
 demoted or deleted, reversing T1's recommendation on the grounds that WS3.1 and
 WS4.1 supplied the compatibility signal whose absence was T1's mechanism. The
@@ -976,7 +986,7 @@ runs without skip; duplicated lifecycle code is deleted.
 Completed — see [completion log](2026-08-02-bug-resistant-completion-log.md#ws61b).
 
 - Remaining work is explicitly out of this implementation plan and lives in
-  [critique T5](../critique/2026-07-26-full-critique.md#t5-—-the-meta-layer-became-a-second-product-competing-for-the-same-maintenance-budget).
+  [critique T5](2026-07-26-full-critique.md#t5-—-the-meta-layer-became-a-second-product-competing-for-the-same-maintenance-budget).
   Standing rules here: new guards assert values, never prose; a new generated
   output has one generator + drift check; add the mkdocs-nav guard in WS0.3.
 

@@ -1,7 +1,15 @@
 # Refactor outcome measurement
 
-Status: pre-registered inputs from WS6.1a and the WS6.1b report engine for the
-[bug-resistant refactor plan](../roadmap/2026-08-02-bug-resistant-refactor-plan.md).
+> **Status: historical record.** Archived 2026-12-24 from `plan/metrics/`,
+> together with the JSON inputs and the generated report beside this file.
+> Nothing replaced it: the measurement was optional telemetry for the
+> [bug-resistant refactor plan](../2026-08-02-bug-resistant-refactor-plan.md),
+> which is archived too. Known drift: `scripts/refactor_metrics.py` and
+> `tests/test_refactor_metrics.py`, which generated and froze these files, were
+> removed on 2026-12-24, so the commands below no longer run.
+
+Pre-registered inputs from WS6.1a and the WS6.1b report engine for the
+[bug-resistant refactor plan](../2026-08-02-bug-resistant-refactor-plan.md).
 
 These files freeze the measurement choices before the bug-resistant refactor
 changes production code. The report is longitudinal telemetry and never blocks

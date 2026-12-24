@@ -1,14 +1,22 @@
 # A bug-resistant architecture for EasyCat
 
-Status: design reference.
+> **Status: historical record.** Archived 2026-12-24 from
+> `plan/roadmap/2026-08-02-bug-resistant-architecture.md`. What replaced it: the
+> primitives it proposed are in the code (`src/easycat/_concurrency.py`,
+> `src/easycat/_epoch.py`, `src/easycat/runtime/scope.py`), and
+> [../../docs/architecture.md](../../docs/architecture.md) holds the firm
+> decisions. Known drift: the enforcement ratchets of §7 (`tests/ratchets/`)
+> were removed on 2026-12-24. The bridge and transport engines of the later
+> tiers were not built.
+
 Date: 2026-08-02 (adversarially reviewed in two passes; the post-PR-795 pass
 covered concurrency/scope/transport, epoch/session/bridge contracts, and
 execution/measurement/security, with accepted findings incorporated).
 Scope: structural changes that eliminate recurring implementation-bug classes
 and reduce churn. Companion to
-[the full critique](../critique/2026-07-26-full-critique.md) (what is wrong
+[the full critique](2026-07-26-full-critique.md) (what is wrong
 today), the firm decisions in
-[docs/architecture.md](../../docs/architecture.md) (what the semantics must
+[../../docs/architecture.md](../../docs/architecture.md) (what the semantics must
 be), and [the refactor plan](2026-08-02-bug-resistant-refactor-plan.md)
 (the PR-level work). This document is about *mechanism*: how to restructure
 the code so the bug classes that dominate the fix history stop being

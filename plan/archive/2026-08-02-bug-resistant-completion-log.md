@@ -1,6 +1,13 @@
 # Bug-resistant refactor: completion log
 
-Status: historical record.
+> **Status: historical record.** Archived 2026-12-24 from
+> `plan/roadmap/2026-08-02-bug-resistant-completion-log.md`. What replaced it:
+> the code and tests each entry describes. Known drift: the source ratchets,
+> manifests, and metrics that several entries count were removed on 2026-12-24.
+> `tests/integrations/agents/test_bridge_lifecycle_matrix.py`,
+> `tests/transports/test_lifecycle_matrix.py`, and
+> `tests/session/test_session_stop_coverage.py` now show that every bridge,
+> transport, and stop phase is covered.
 
 The completed-work record for
 [the bug-resistant refactor plan](2026-08-02-bug-resistant-refactor-plan.md).

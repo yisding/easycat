@@ -3,6 +3,9 @@
 Status: active backlog.
 Date: 2026-09-05.
 Evidence baseline: `2c59760107d963807d009f4c9aa2ad8d13e45efb`.
+Progress: DX1 to DX3 landed (`src/easycat/_pipeline_decisions.py`,
+`easycat doctor --manifest`, and the importable scaffold factories that
+`tests/cli/e2e/test_generated_project_wheel.py` tests).
 
 Make EasyCat easier to adopt, debug, and extend by connecting its existing
 product surfaces and reducing the number of places that own the same decision.
@@ -12,8 +15,9 @@ failure into a useful regression. A maintainer can change one runtime policy
 without rediscovering its lifecycle obligations across the package.
 
 This is the execution detail for [open backlog §8](open-backlog.md#8-next-level-developer-experience).
-It proposes future behavior; it does not document shipped APIs. Existing
-bug-resistant work keeps its [original ordering and acceptance gates](2026-08-02-bug-resistant-refactor-plan.md).
+It proposes future behavior; it does not document shipped APIs. The
+bug-resistant work it cites as WS1, WS2, and so on is in the
+[archived refactor plan](../archive/2026-08-02-bug-resistant-refactor-plan.md).
 Items referenced below retain their original owner; they are not new copies
 of that work. Implement one concern per PR and refresh its evidence first.
 
@@ -29,10 +33,10 @@ The source inspection found strong foundations worth preserving:
 | Session already has collaborators, epochs, scopes, and a typed wiring object. | [`SessionWiringContext`](../../src/easycat/session/_wiring.py) exposes turn state, flags, providers, telephony, and lifecycle verbs to every collaborator. [`_session.py`](../../src/easycat/session/_session.py) is 2,511 lines at this revision. | Narrow collaborator capabilities and finish the existing ownership migrations. File size is a navigation signal, not a success target. |
 | [`run_text_turn`](../../src/easycat/debug/testing.py), portable provider contracts, and generated offline tests already exist. | The default scaffold's [`test_agent.py`](../../src/easycat/cli/scaffold/templates/openai-agents/tests/test_agent.py) tests a separate `StubAgent`; its [`agent.py`](../../src/easycat/cli/scaffold/templates/openai-agents/agent.py) starts local mode at module scope. | Make generated tests exercise an importable application factory with injected boundaries. |
 | Bundle replay and `journal promote` already exist. | [`_iter_artifacts`](../../src/easycat/debug/export.py) depends on private `_store`/`_dir` shapes; [`promote`](../../src/easycat/cli/debug/promote.py) validates saved-record replay and prints a test stub. | Make storage portable and distinguish an artifact consistency test from a test of changed application code. |
-| [Import Linter contracts and mypy](../../pyproject.toml), ratchets, and [named validation lanes](../../justfile) are established. | The wiring still includes `Any` and broad callables; stricter mypy settings are incremental. | Strengthen the interfaces changed by this program using the existing tools. |
+| [Import Linter contracts and mypy](../../pyproject.toml) and [the `just` recipes](../../justfile) are established. | The wiring still includes `Any` and broad callables; stricter mypy settings are incremental. | Strengthen the interfaces changed by this program using the existing tools. |
 
 These are scoped observations, not a fresh audit of every backlog claim. The
-[July snapshot](current-code-status.md) and August backlog contain historical
+[July snapshot](../archive/current-code-status.md) and August backlog contain historical
 premises; for example, the current README already leads with `VoiceApp`.
 Use current code and tests before reviving an old API cleanup.
 
@@ -168,7 +172,7 @@ makes its generated test fail. Cover two turns on one session, tool failure,
 and forced stop with no owned tasks left behind. Keep at least one real-audio
 stub scenario so a text-only success cannot stand in for audio coverage.
 
-**Verify:** `just guard-examples` and `uv run pytest tests/debug tests/cli/test_console.py`;
+**Verify:** `uv run pytest tests/examples tests/cli tests/debug`;
 record a generated-project run using the built wheel, not a source-tree import.
 
 ## DX4: narrow session dependencies without changing lifecycle policy
@@ -198,8 +202,8 @@ expanding. Continue only if the pilot reduces dependencies and test setup;
 moving methods into more files alone does not justify migration.
 
 **Verify:** `just typecheck`, `just lint`, and
-`uv run pytest tests/session tests/integration/test_session_lifecycle_e2e.py tests/ratchets`.
-Run the existing contracts/stress lanes when an adoption changes their domain.
+`uv run pytest tests/session tests/integration/test_session_lifecycle_e2e.py`.
+Run `just test-contracts` and the `stress` tests when an adoption changes their domain.
 
 ## DX5: make failure capture portable and regression tests meaningful
 
@@ -256,7 +260,7 @@ behavior does not require edits to CLI switch statements. Cover registration
 collision, unknown capabilities, and clear contract failure messages. Keep
 provider SDK dependencies optional and the default contract path offline.
 
-**Verify:** `just guard-contracts`, `just guard-examples`, and the installed
+**Verify:** `just test-contracts`, `uv run pytest tests/cli`, and the installed
 fixture smoke. This work owns the journey; [backlog 4.7 and 6.1](open-backlog.md)
 continue to own the broader bridge matrix and provider cassette coverage.
 
@@ -264,9 +268,9 @@ continue to own the broader bridge matrix and provider cassette coverage.
 
 **Change.** Measure existing local lanes and document the smallest reliable
 command for a config, provider, lifecycle, scaffold, or docs change. Derive any
-new routing from maintained guard/lane metadata; avoid another handwritten
+new routing from pytest markers; avoid another handwritten
 test-selection table. Keep the full required checks as the pre-merge authority.
-Profile a slow guard before adding caching or changing its scope.
+Profile a slow test before adding caching or changing its scope.
 
 Strengthen the existing mypy/import contracts at newly narrowed boundaries.
 Use consumer typing fixtures for APIs touched by DX1–DX3. Run the flagship
@@ -285,8 +289,8 @@ arbitrary line ceiling. Installed-consumer checks catch accidental imports of
 checkout-only modules. Reuse the current checker rather than adding a second
 authoritative type checker.
 
-**Verify:** relevant guard recipes plus `just check` for implementation PRs;
-`just validate-release` for the installed-package milestone.
+**Verify:** `just check` for implementation PRs, and the "Release Validation"
+workflow for the installed-package milestone.
 
 ## Milestone review and compatibility
 
