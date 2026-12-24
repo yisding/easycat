@@ -12,7 +12,6 @@ from easycat.audio_format import AudioChunk
 from easycat.integrations.agents._helpers import aclose_quietly
 from easycat.runtime.context import RunContext
 from easycat.runtime.replay import ReplayCassette, ReplayFidelity, ReplaySpec
-from easycat.stages._capture import audio_capture_allowed, set_audio_capture_allowed
 from easycat.stages._provider_stage import (
     DecisionStage,
     replay_recorded_output,
@@ -68,7 +67,7 @@ class VADStage(DecisionStage):
             )
         events: list[Any] = []
         async with self._recorded_call(ctx, turn, audio=input, span="easycat.vad.detect") as call:
-            stream = self._provider.process(self._mono_frames(input, ctx))
+            stream = self._provider.process(self._mono_frames(input))
             try:
                 async for event in stream:
                     events.append(event)
@@ -85,7 +84,7 @@ class VADStage(DecisionStage):
             call.fields = {"events": [_serialize_event(event) for event in events]}
         return events
 
-    def _mono_frames(self, input: Any, ctx: RunContext) -> Any:
+    def _mono_frames(self, input: Any) -> Any:
         """Return *input* as the whole mono frames that VAD backends expect.
 
         Backends read the bytes as flat int16 mono. Whole source frames come
@@ -95,11 +94,7 @@ class VADStage(DecisionStage):
         """
         if not isinstance(input, AudioChunk):
             return input
-        frames = self._input_frame_aligner.align(input)
-        if frames.format.channels > 1:
-            frames = to_mono_chunk(frames)
-            set_audio_capture_allowed(frames, audio_capture_allowed(ctx, input))
-        return frames
+        return to_mono_chunk(self._input_frame_aligner.align(input))
 
     def replay(
         self,
