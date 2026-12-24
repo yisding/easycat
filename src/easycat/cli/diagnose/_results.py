@@ -9,8 +9,8 @@ from easycat.errors import EasyCatError
 
 # How a check row learned what it reports. ``static`` reads declared metadata,
 # environment variables, and module availability (``find_spec``); the other four
-# name the resource the row actually touched, so the probe boundary the plan asks
-# for is visible in ``--json`` without a new flag.
+# name the resource the row actually touched, so ``--json`` shows which checks were
+# live probes.
 ProbeKind = Literal["static", "import", "filesystem", "network", "hardware"]
 
 PROBE_KINDS: tuple[ProbeKind, ...] = ("static", "import", "filesystem", "network", "hardware")
