@@ -253,7 +253,7 @@ Debug bundles and journals.
 **Not an EasyCat journal: {path}**
 
 - **Cause:** The file is not a SQLite database, or it is a SQLite database with no `journal` table. `easycat tail` retries a missing table briefly — a live session creates it moments after the file appears — then reports the target as unusable rather than waiting forever.
-- **Fix:** Point at a `.sqlite` journal written by a session with `debug="light"` or `debug="full"` (by default under `.easycat/journals/`). Use `easycat bundles show <path>` for an exported ZIP bundle.
+- **Fix:** Point at a `.sqlite` journal written by a session with `debug="full"` (by default under `.easycat/journals/`); `debug="light"` keeps its journal in memory. Use `easycat bundles show <path>` for an exported ZIP bundle.
 - **Example:** `easycat tail .easycat/journals/session-abc123.sqlite`
 - **Related:** [EASYCAT_E207](#easycat_e207), [EASYCAT_E402](#easycat_e402)
 

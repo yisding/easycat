@@ -284,9 +284,10 @@ docs/teaching/09-interruption/.
 
 _JOURNAL_BODY = """\
 The execution journal is EasyCat's single source of truth for
-observability. With `EasyConfig(debug="light")` or `debug="full"` every
-session records events, spans, and metrics (and, in full mode, audio
-artifacts) into an SQLite-backed journal under `.easycat/journals/`.
+observability: events, stage records, and metrics, plus the audio they
+point at. `EasyConfig(debug="light")`, the default, keeps the newest
+records in memory. `debug="full"` writes every record to an SQLite file
+under `.easycat/journals/`. `debug="off"` records nothing.
 
 It is debug-first: `session.journal.read()` works during the session and
 keeps working after a clean `session.stop()` through a preserved

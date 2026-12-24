@@ -744,9 +744,9 @@ EASYCAT_E404 = register(
     ),
     fix=(
         "Point at a `.sqlite` journal written by a session with "
-        '`debug="light"` or `debug="full"` (by default under '
-        "`.easycat/journals/`). Use `easycat bundles show <path>` for an "
-        "exported ZIP bundle."
+        '`debug="full"` (by default under `.easycat/journals/`); '
+        '`debug="light"` keeps its journal in memory. '
+        "Use `easycat bundles show <path>` for an exported ZIP bundle."
     ),
     example="easycat tail .easycat/journals/session-abc123.sqlite",
     related=["EASYCAT_E207", "EASYCAT_E402"],
