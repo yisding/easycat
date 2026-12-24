@@ -220,6 +220,30 @@ class TestInterruption:
         # Should not raise — falls back to cancel_token.
         bridge.apply_interruption("hello")
 
+    def test_note_reaches_a_hook_that_takes_one(self):
+        calls: list[tuple[str, str | None]] = []
+
+        class _NoteWorkflow(_ShallowWorkflow):
+            def apply_interruption(self, delivered_text: str, note: str | None = None) -> None:
+                calls.append((delivered_text, note))
+
+        GenericWorkflowBridge(_NoteWorkflow()).apply_interruption("heard", note="interrupted")
+
+        assert calls == [("heard", "interrupted")]
+
+    def test_note_leaves_a_hook_without_a_note_parameter_alone(self):
+        """Calling it would truncate a reply that note mode keeps as it is."""
+        calls: list[str] = []
+
+        class _TruncateOnlyWorkflow(_ShallowWorkflow):
+            def apply_interruption(self, delivered_text: str) -> None:
+                calls.append(delivered_text)
+
+        bridge = GenericWorkflowBridge(_TruncateOnlyWorkflow())
+        bridge.apply_interruption("heard", note="interrupted")
+
+        assert calls == []
+
     def test_state_snapshot_artifact_bytes_scrub_secret_keys_and_values(self):
         class _SecretSnapshotWorkflow(_InterruptibleShallowWorkflow):
             def snapshot_state(self):

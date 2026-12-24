@@ -393,6 +393,12 @@ class TestN1ChainInterruption:
         async for _ in bridge.invoke(AgentTurnInput.from_text("turn 2"), make_recorder()):
             pass
         bridge.apply_interruption("heard 2")
+        body = bridge._build_request_body(AgentTurnInput.from_text("turn 3"))
+        assert body["metadata"] == {
+            "easycat.delivered_text": "heard 2",
+            "easycat.cancellation_mode": "immediate_stop",
+            "easycat.interrupted_response_id": "resp_2",
+        }
 
         third_lines = [
             'data: {"type":"response.created","response":{"id":"resp_3"}}',

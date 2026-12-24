@@ -915,6 +915,22 @@ class TestOpenAIAgentsBridgeHistoryPostProcessing:
         bridge.apply_interruption("", note="note")
         assert bridge._message_history[-1] == {"role": "developer", "content": "note"}
 
+    def test_truncation_reaches_a_stored_response_as_a_developer_message(self):
+        """The provider keeps the full reply, so the next input says what was heard."""
+        bridge = _openai_bridge()
+        bridge._use_previous_response_id = True
+        bridge._previous_response_id = "resp-prior"
+
+        bridge.apply_interruption("Hel")
+
+        heard = [
+            item["content"]
+            for item in bridge._build_input("next question")
+            if item["role"] == "developer"
+        ]
+        assert len(heard) == 1
+        assert 'They approximately heard: "Hel..."' in heard[0]
+
     def test_interruption_note_sets_pending_in_response_id_mode(self):
         bridge = _openai_bridge()
         bridge._use_previous_response_id = True

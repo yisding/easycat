@@ -1100,6 +1100,32 @@ class TestStageExecuteRecording:
         # four-step atomic interruption write ordering.
         assert seen["recorder_is_none"] is False
 
+    async def test_agent_stage_journals_and_forwards_an_interruption_note(self):
+        from tests._bridge_helpers import _TestBridgeBase
+
+        seen: list[tuple[str, str | None]] = []
+
+        class _NoteBridge(_TestBridgeBase):
+            async def invoke(
+                self, turn_input, recorder, cancel_token=None
+            ) -> AsyncIterator[AgentBridgeEvent]:
+                yield AgentBridgeEvent(kind="done", text="hi")
+
+            def apply_interruption(
+                self, delivered_text: str, *, note: str | None = None, recorder=None
+            ):
+                seen.append((delivered_text, note))
+
+        journal = InMemoryRingBuffer(capacity=100)
+        stage = AgentStage(_NoteBridge(), journal=journal)
+        stage.apply_interruption(
+            "heard this", note="interrupted", ctx=_make_ctx(journal=journal), turn_id="turn-y"
+        )
+
+        assert seen == [("heard this", "interrupted")]
+        [record] = [r for r in journal.read() if r.name == "interruption_note"]
+        assert (record.turn_id, record.data["note"]) == ("turn-y", "interrupted")
+
     async def test_transport_stage_returns_true_when_send_audio_returns_true(self):
         class _DeliveringTransport:
             async def send_audio(self, chunk):
