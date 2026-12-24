@@ -359,15 +359,12 @@ def _build_session_with_flags(
     from openai.types.shared import Reasoning
 
     import easycat.config as config_module
-    from easycat import (
-        EasyConfig,
-        ElevenLabsSTTConfig,
-        ElevenLabsTTSConfig,
-        OpenAIRealtimeSTTConfig,
-        OpenAITTSConfig,
-    )
+    from easycat import EasyConfig
     from easycat.smart_turn import SmartTurnConfig
-    from easycat.tts.elevenlabs_tts import ElevenLabsStreamMode
+    from easycat.stt.elevenlabs_provider import ElevenLabsSTTConfig
+    from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTTConfig
+    from easycat.tts.elevenlabs_tts import ElevenLabsStreamMode, ElevenLabsTTSConfig
+    from easycat.tts.openai_tts import OpenAITTSConfig
 
     api_key = os.environ["OPENAI_API_KEY"]
     llm_model = os.environ.get("EASYCAT_BENCHMARK_LLM_MODEL", "gpt-5.4")
@@ -817,6 +814,8 @@ def _append_latency_sample(
     )
 
 
+# Up to 28 live turns, about 3-5 minutes in all.
+@pytest.mark.timeout(900)
 async def test_latency_benchmark_by_pipeline_flags(
     voice_fixtures: dict[str, pathlib.Path],
     ws_server_factory,

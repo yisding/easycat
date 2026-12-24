@@ -7,8 +7,9 @@ half an hour.
 
 from __future__ import annotations
 
-import re
 import shlex
+import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -86,25 +87,26 @@ def test_xdist_auto_workers_reject_invalid_overrides(
         _xdist_auto_worker_count()
 
 
-def test_ci_serial_lanes_list_every_serial_test_file() -> None:
-    """The CI serial commands enumerate files; a new serial file must be added.
-
-    Both workflows run the serial slice as an explicit file list (to skip a
-    full collection pass), so a ``serial``-marked test in a file missing from
-    those lists would silently never run in CI.
-    """
-    marker = re.compile(r"^\s*@pytest\.mark\.serial\b", re.MULTILINE)
-    serial_files = sorted(
-        path.relative_to(REPO_ROOT).as_posix()
-        for path in (REPO_ROOT / "tests").rglob("*.py")
-        if marker.search(path.read_text(encoding="utf-8"))
+@pytest.mark.parametrize(("flags", "exit_code"), [([], 0), (["--fail-on-skip"], 1)])
+def test_fail_on_skip_turns_a_skipped_test_into_a_failed_run(
+    tmp_path: Path, flags: list[str], exit_code: int
+) -> None:
+    (tmp_path / "test_skipped.py").write_text(
+        "import pytest\n\n\n@pytest.mark.skip\ndef test_it() -> None: ...\n", encoding="utf-8"
     )
-    assert serial_files, "expected at least one serial-marked test file"
+    config = tmp_path / "pytest.ini"
+    config.write_text("[pytest]\n", encoding="utf-8")
 
-    for workflow in (".github/workflows/ci.yml", ".github/workflows/nightly-validation.yml"):
-        text = (REPO_ROOT / workflow).read_text(encoding="utf-8")
-        missing = [name for name in serial_files if name not in text]
-        assert missing == [], f"{workflow} serial lane is missing {missing}"
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "-p", "tests.conftest", "-c", config, tmp_path, *flags],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert "1 skipped" in result.stdout
+    assert result.returncode == exit_code, result.stdout
 
 
 def test_sync_tests_do_not_start_an_asyncio_runner(request: pytest.FixtureRequest) -> None:

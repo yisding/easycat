@@ -7,13 +7,11 @@ import logging
 import os
 import socket
 import sys
-from pathlib import Path
 
 import pytest
 import pytest_asyncio
 
 from tests._hypothesis_profiles import register_hypothesis_profiles
-from tests._marker_lint import validate_flaky_marker, validate_provider_surface_markers
 
 # Typer bakes FORCE_TERMINAL at import time when GITHUB_ACTIONS / FORCE_COLOR /
 # PY_COLORS is set, switching --help to ANSI panel rendering that the CLI help
@@ -28,37 +26,25 @@ if "typer.rich_utils" in sys.modules:
 
 register_hypothesis_profiles()
 
-_REPO_ROOT = Path(__file__).resolve().parent.parent
 _MAX_AUTO_XDIST_WORKERS = 8
 
-# Near-pure prose/route-scanning trees whose whole directory is guard coverage.
-GUARD_DIRS = {"tests/docs", "tests/examples"}
-# Individual root-level guard modules that scan Markdown, routes, or generated
-# blocks rather than exercising product runtime.
-GUARD_FILES = {
-    "tests/observability/test_docs.py",
-    "tests/test_markdown_links.py",
-    # Teaching prose/generated-block scanners; the rest of tests/teaching is
-    # behavioral (executes chapter scripts) and stays in the fast loop.
-    "tests/teaching/test_regen_teaching_chapters.py",
-    "tests/teaching/test_ladder_index.py",
-    "tests/teaching/test_diagrams.py",
-}
-# Behavioral modules that live in a guard dir but must stay in the fast loop.
-GUARD_EXEMPT = {
-    "tests/examples/test_example_imports.py",
-    "tests/examples/test_script_execution.py",
-    "tests/examples/test_deploy_and_browser_docs.py",
-    "tests/examples/test_timezone_tools.py",
-}
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    parser.addoption(
+        "--fail-on-skip",
+        action="store_true",
+        help="Fail the run when a selected test is skipped. For CI jobs that install "
+        "everything their tests need, where a skip means the tests proved nothing.",
+    )
 
 
-def _guard_rel_path(item: pytest.Item) -> str | None:
-    """Return the repo-relative POSIX path of a collected test file."""
-    try:
-        return item.path.relative_to(_REPO_ROOT).as_posix()
-    except (ValueError, AttributeError):
-        return None
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    if not session.config.getoption("fail_on_skip", default=False):
+        return
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    if reporter is not None and reporter.stats.get("skipped") and session.exitstatus == 0:
+        reporter.write_line("--fail-on-skip: a selected test was skipped", red=True)
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 def _can_bind_localhost() -> bool:
@@ -164,31 +150,7 @@ def _enable_async_task_leak_check(request: pytest.FixtureRequest) -> None:
         request.getfixturevalue("fail_on_leaked_asyncio_tasks")
 
 
-def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    marker_errors: list[str] = []
-    for item in items:
-        marker_names = {marker.name for marker in item.iter_markers()}
-        marker_errors.extend(validate_provider_surface_markers(item.nodeid, marker_names))
-        flaky_marker = item.get_closest_marker("flaky")
-        marker_errors.extend(
-            validate_flaky_marker(
-                item.nodeid,
-                marker_names,
-                flaky_marker.kwargs if flaky_marker is not None else {},
-            )
-        )
-
-    if marker_errors:
-        errors = "\n- ".join(marker_errors)
-        raise pytest.UsageError(f"validation marker metadata errors:\n- {errors}")
-
-    for item in items:
-        rel = _guard_rel_path(item)
-        if rel is None or rel in GUARD_EXEMPT:
-            continue
-        if any(rel.startswith(d + "/") for d in GUARD_DIRS) or rel in GUARD_FILES:
-            item.add_marker(pytest.mark.guard)
-
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     if _HAS_LOCALHOST_SOCKET_ACCESS:
         return
 

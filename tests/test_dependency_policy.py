@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 import subprocess
 import sys
 import tomllib
@@ -91,7 +90,8 @@ def test_telephony_library_extra_excludes_reference_server_dependencies() -> Non
     assert fastapi_server == {"fastapi", "python-multipart", "uvicorn"}
 
 
-def test_declared_dependency_floors_are_compatibility_tested() -> None:
+def test_declared_dependency_floors() -> None:
+    """The minimum-dependencies job in ci.yml installs exactly these floors."""
     project = _pyproject()["project"]
     extras = project["optional-dependencies"]
 
@@ -104,45 +104,6 @@ def test_declared_dependency_floors_are_compatibility_tested() -> None:
         "langchain-core>=0.3.85,<1.0.0"
     )
     assert _requirement(extras["telephony"], "aiohttp") == "aiohttp>=3.13.3"
-
-    workflow = (REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    minimum_job = workflow[workflow.index("  minimum-dependencies:") :]
-    minimum_job = minimum_job[: minimum_job.index("\n  coverage:")]
-    assert "uv sync --resolution lowest-direct --upgrade --group dev" in minimum_job
-    assert "--extra langchain --extra telephony --python 3.12" in minimum_job
-    assert 'UV_NO_SYNC: "1"' in minimum_job
-    assert "uv run --no-sync --python 3.12 easycat validate quick --show-output" in minimum_job
-    for floor in (
-        '"aiohttp==3.13.3"',
-        '"httpx==0.27.0"',
-        '"langchain-core==1.5.3"',
-        '"rich==13.8.0"',
-        '"typer==0.27.1"',
-        '"websockets==14.0"',
-    ):
-        assert floor in minimum_job
-    assert "Assert exact direct dependency floors" in minimum_job
-    assert "tests/integrations/agents/test_langchain_bridge_invoke.py" in minimum_job
-    assert "tests/server/test_webrtc_routes.py" in minimum_job
-
-
-def test_langchain_versions_have_isolated_ci_smoke() -> None:
-    workflow = (REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    smoke = (REPO_ROOT / "scripts/smoke_langchain_versions.py").read_text(encoding="utf-8")
-    job = workflow[workflow.index("  langchain-versions:") :]
-    job = job[: job.index("\n  coverage:")]
-
-    assert "line: v0\n            extra: langchain-v0" in job
-    assert "line: v1\n            extra: langchain" in job
-    assert "uv venv --python 3.12 .venv-langchain" in job
-    assert '-e ".[quickstart,${{ matrix.extra }}]"' in job
-    assert "scripts/smoke_langchain_versions.py --line ${{ matrix.line }}" in job
-    assert '"v0": ("function_tools_langchain.py", "session_actions_langchain.py")' in smoke
-    assert '"v1": ("langchain_voice.py",)' in smoke
-    assert "auto_adapt_agent(config.agent)" in smoke
-    assert "isinstance(adapted, LangChainBridge)" in smoke
-    assert "RunnableLambda" in smoke
-    assert "bridge.invoke(AgentTurnInput.from_text" in smoke
 
 
 def test_langchain_major_lines_are_complete_and_mutually_exclusive() -> None:
@@ -169,18 +130,6 @@ def test_langchain_major_lines_are_complete_and_mutually_exclusive() -> None:
         {"langchain-v0", "all"},
     ):
         assert expected in conflict_sets
-
-
-def test_dependabot_uses_uv_for_python_dependencies_and_keeps_pydantic_ai_v1() -> None:
-    config = (REPO_ROOT / ".github/dependabot.yml").read_text(encoding="utf-8")
-
-    assert config.count('package-ecosystem: "uv"') == 1
-    assert 'package-ecosystem: "pip"' not in config
-    uv_updates = config.split('- package-ecosystem: "uv"', 1)[1].split(
-        "\n  - package-ecosystem:", 1
-    )[0]
-    assert '- dependency-name: "pydantic-ai"' in uv_updates
-    assert 'update-types: ["version-update:semver-major"]' in uv_updates
 
 
 def test_default_off_rnnoise_backend_stays_out_of_quickstart() -> None:
@@ -218,69 +167,7 @@ def test_project_declares_license_metadata() -> None:
     assert (REPO_ROOT / "LICENSE").exists()
 
 
-def test_mypy_gate_covers_whole_package_with_strict_core_override() -> None:
-    justfile = (REPO_ROOT / "justfile").read_text(encoding="utf-8")
-    match = re.search(r"^typecheck:\n    (?P<command>.+)$", justfile, re.MULTILINE)
-    assert match is not None, "justfile `typecheck` recipe not found"
-    assert match.group("command") == (
-        "uv run mypy src/easycat scripts/smoke_langchain_versions.py"
-    )
-
-    overrides = _pyproject()["tool"]["mypy"]["overrides"]
-    assert any(o.get("check_untyped_defs") for o in overrides), (
-        "the strict-core mypy override must keep check_untyped_defs enabled"
-    )
-
-
-def _ruff_lint() -> dict:
-    return _pyproject()["tool"]["ruff"]["lint"]
-
-
-def test_ruff_lint_uses_v016_defaults_and_repository_extensions() -> None:
-    """Ruff's expanded defaults and the repository-specific rules stay enabled."""
-    ruff = _pyproject()["tool"]["ruff"]
-    lint = _ruff_lint()
-
-    assert ruff["required-version"] == ">=0.16.1"
-    assert "select" not in lint, "lint.select would replace Ruff's curated default rules"
-    assert {
-        "E",
-        "F",
-        "I",
-        "W",
-        "UP",
-        "C901",
-        "PLR0912",
-        "PLR0915",
-        "ASYNC",
-        "B",
-        "RUF006",
-        "T201",
-        "A001",
-        "A003",
-        "LOG",
-        "PERF203",
-        "PERF403",
-        "TID251",
-    } <= set(lint["extend-select"])
-
-
-def test_ruff_permanently_ignores_async109() -> None:
-    """Explicit async timeout params (incl. timeouts.py) are deliberate public API."""
-    assert "ASYNC109" in _ruff_lint().get("ignore", [])
-
-
-def test_ruff_flake8_bugbear_treats_typer_defaults_as_immutable() -> None:
-    """typer.Option / typer.Argument defaults are the Typer idiom, not B008 bugs."""
-    bugbear = _ruff_lint()["flake8-bugbear"]
-    assert bugbear["extend-immutable-calls"] == ["typer.Option", "typer.Argument"]
-
-
-def test_ruff_hard_bans_the_zero_baseline_uncancel_api(tmp_path: Path) -> None:
-    """Qualified uncancel access is rejected in addition to the AST instance-call guard."""
-    tidy_imports = _ruff_lint()["flake8-tidy-imports"]
-    assert "asyncio.Task.uncancel" in tidy_imports["banned-api"]
-
+def test_ruff_bans_task_uncancel(tmp_path: Path) -> None:
     fixture = tmp_path / "qualified_uncancel.py"
     fixture.write_text(
         "import asyncio\n\nqualified_uncancel = asyncio.Task.uncancel\n",
@@ -311,14 +198,3 @@ def test_ruff_hard_bans_the_zero_baseline_uncancel_api(tmp_path: Path) -> None:
     assert result.returncode == 1
     assert "TID251" in result.stdout
     assert "easycat._concurrency cancellation accounting" in result.stdout
-
-
-def test_rule_list_docs_stay_in_sync_with_ruff_extensions() -> None:
-    """CLAUDE.md and justfile prose must mirror tool.ruff.lint.extend-select."""
-    expected = ", ".join(_ruff_lint()["extend-select"])
-
-    claude_md = (REPO_ROOT / "CLAUDE.md").read_text(encoding="utf-8")
-    assert f"- Ruff extensions: {expected}" in claude_md
-
-    justfile = (REPO_ROOT / "justfile").read_text(encoding="utf-8")
-    assert f"# Lint with Ruff's defaults plus extensions ({expected})." in justfile

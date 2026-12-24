@@ -70,7 +70,6 @@ repos:
     - id: actionlint
 
 - repo: https://github.com/woodruffw/zizmor-pre-commit
-  # Keep this pin aligned with the `uvx zizmor` CLI used by ci.yml's lint job.
   rev: v1.33.1
   hooks:
     - id: zizmor

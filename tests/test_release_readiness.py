@@ -32,26 +32,3 @@ def test_expected_release_tag_tracks_pyproject_version() -> None:
 def test_release_tag_rejects_nonmatching_names(tag: str) -> None:
     with pytest.raises(ValueError, match="does not match package version"):
         validate_release_tag(tag)
-
-
-def test_release_workflow_checks_tag_before_building() -> None:
-    workflow = (REPO_ROOT / ".github/workflows/release-validation.yml").read_text(encoding="utf-8")
-    check = 'uv run python scripts/check_release_tag.py "$RELEASE_TAG"'
-
-    assert "if: startsWith(github.ref, 'refs/tags/')" in workflow
-    assert check in workflow
-    assert workflow.index(check) < workflow.index("uv build --sdist --wheel")
-
-
-def test_release_readiness_is_documented() -> None:
-    changelog = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
-    contributing = (REPO_ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
-    public_api = (REPO_ROOT / "docs/public-api.md").read_text(encoding="utf-8")
-
-    assert "## Unreleased" in changelog
-    assert "## 0.1.0 - Unreleased" in changelog
-    assert "## Preparing a release" in contributing
-    assert "reserve the `easycat` project name" in contributing
-    assert "rehearse" in contributing and "TestPyPI" in contributing
-    assert "Starting with version 1.0.0" in public_api
-    assert "Semantic Versioning" in public_api

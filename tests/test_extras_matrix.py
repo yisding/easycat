@@ -59,158 +59,30 @@ def test_extras_matrix_main_emits_github_output_json_assignment() -> None:
         cwd=REPO_ROOT,
     )
     key, _, payload = result.stdout.strip().partition("=")
+    cells = {cell["extra"]: cell["backend_tests"] for cell in json.loads(payload)}
 
-    assert key == "extras"
-    extras = json.loads(payload)
-    assert isinstance(extras, list)
-    assert extras and all(isinstance(extra, str) for extra in extras)
-    assert "ten-vad" not in extras
-
-
-def test_nightly_extra_cells_execute_sdk_gated_bridge_tests() -> None:
-    workflow = (REPO_ROOT / ".github" / "workflows" / "nightly-validation.yml").read_text(
-        encoding="utf-8"
-    )
-
-    assert (
-        'pytest tests/contracts tests/integrations/agents -q -m "not integration_live"' in workflow
-    )
+    assert key == "include"
+    assert cells["langgraph"].endswith("::TestRealLangGraphBridgeContract")
+    assert cells["local"] == ""
+    assert "ten-vad" not in cells
 
 
-def test_bridge_contract_extras_have_exact_nodes_and_sha_evidence() -> None:
-    evidence = _load_script("bridge_extras_evidence")
-    declared = _declared_extras()
+def test_every_agent_framework_extra_runs_its_real_sdk_contract() -> None:
+    extras_matrix = _load_script("extras_matrix")
+    extras_smoke = _load_script("extras_smoke")
+    from tests.integrations.agents import test_real_sdk_bridge_contracts
 
-    assert set(evidence.BRIDGE_CONTRACT_NODES) == {
-        "langchain",
-        "langchain-v0",
-        "langgraph",
-        "llama-agents",
-        "openai-agents",
-        "pydantic-ai",
-        "pydantic-ai-v2",
+    framework_extras = {
+        extra
+        for extra in extras_matrix.planned_extras()
+        if any(".integrations.agents." in name for name in extras_smoke.adapter_targets(extra))
     }
-    assert set(evidence.BRIDGE_CONTRACT_NODES) <= declared
-    assert all(
-        node.startswith("tests/integrations/agents/test_real_sdk_bridge_contracts.py::TestReal")
-        for node in evidence.BRIDGE_CONTRACT_NODES.values()
-    )
 
-    workflow = (REPO_ROOT / ".github" / "workflows" / "nightly-validation.yml").read_text(
-        encoding="utf-8"
-    )
-    assert "scripts/bridge_extras_evidence.py node" in workflow
-    assert "scripts/bridge_extras_evidence.py report" in workflow
-    assert '--expected-sha "$CANDIDATE_SHA"' in workflow
-    assert "CANDIDATE_SHA: ${{ github.sha }}" in workflow
-    assert '--junitxml="$BRIDGE_EXTRAS_EVIDENCE_DIR/junit.xml"' in workflow
-    assert "bridge-extras-proof-${{ matrix.extra }}-${{ github.sha }}" in workflow
-
-
-def test_bridge_extras_evidence_requires_exact_sha_and_unskipped_tests(tmp_path: Path) -> None:
-    evidence = _load_script("bridge_extras_evidence")
-    junit = tmp_path / "junit.xml"
-    junit.write_text(
-        '<testsuites><testsuite tests="7" failures="0" errors="0" skipped="0" /></testsuites>',
-        encoding="utf-8",
-    )
-
-    report, problems = evidence.SUITE.build_evidence(
-        extra="openai-agents",
-        expected_sha="a" * 40,
-        checkout_sha="a" * 40,
-        junit_path=junit,
-    )
-
-    assert problems == []
-    assert report["status"] == "passed"
-    assert report["exact_candidate_checkout"] is True
-    assert report["junit"] == {"tests": 7, "failures": 0, "errors": 0, "skipped": 0}
-
-
-def test_bridge_extras_evidence_rejects_wrong_sha_or_skips(tmp_path: Path) -> None:
-    evidence = _load_script("bridge_extras_evidence")
-    junit = tmp_path / "junit.xml"
-    junit.write_text(
-        '<testsuite tests="7" failures="0" errors="0" skipped="1" />',
-        encoding="utf-8",
-    )
-
-    report, problems = evidence.SUITE.build_evidence(
-        extra="pydantic-ai-v2",
-        expected_sha="a" * 40,
-        checkout_sha="b" * 40,
-        junit_path=junit,
-    )
-
-    assert report["status"] == "failed"
-    assert report["exact_candidate_checkout"] is False
-    assert any("does not match candidate SHA" in problem for problem in problems)
-    assert any("1 skipped" in problem for problem in problems)
-
-
-def test_transport_backend_extras_have_exact_nodes_and_sha_evidence() -> None:
-    evidence = _load_script("transport_extras_evidence")
-    declared = _declared_extras()
-
-    assert evidence.TRANSPORT_CONTRACT_NODES == {
-        "webrtc": "tests/transports/test_webrtc_outbound_audio.py",
-        "webtransport": "tests/transports/test_webtransport_server_protocol.py",
-    }
-    assert set(evidence.TRANSPORT_CONTRACT_NODES) <= declared
-
-    workflow = (REPO_ROOT / ".github" / "workflows" / "nightly-validation.yml").read_text(
-        encoding="utf-8"
-    )
-    assert "scripts/transport_extras_evidence.py node" in workflow
-    assert "scripts/transport_extras_evidence.py report" in workflow
-    assert '--expected-sha "$CANDIDATE_SHA"' in workflow
-    assert '--junitxml="$TRANSPORT_EXTRAS_EVIDENCE_DIR/junit.xml"' in workflow
-    assert "transport-extras-proof-${{ matrix.extra }}-${{ github.sha }}" in workflow
-
-
-def test_transport_extras_evidence_requires_exact_sha_and_unskipped_tests(
-    tmp_path: Path,
-) -> None:
-    evidence = _load_script("transport_extras_evidence")
-    junit = tmp_path / "junit.xml"
-    junit.write_text(
-        '<testsuites><testsuite tests="17" failures="0" errors="0" skipped="0" /></testsuites>',
-        encoding="utf-8",
-    )
-
-    report, problems = evidence.SUITE.build_evidence(
-        extra="webtransport",
-        expected_sha="a" * 40,
-        checkout_sha="a" * 40,
-        junit_path=junit,
-    )
-
-    assert problems == []
-    assert report["status"] == "passed"
-    assert report["exact_candidate_checkout"] is True
-    assert report["junit"] == {"tests": 17, "failures": 0, "errors": 0, "skipped": 0}
-
-
-def test_transport_extras_evidence_rejects_wrong_sha_or_skips(tmp_path: Path) -> None:
-    evidence = _load_script("transport_extras_evidence")
-    junit = tmp_path / "junit.xml"
-    junit.write_text(
-        '<testsuite tests="17" failures="0" errors="0" skipped="1" />',
-        encoding="utf-8",
-    )
-
-    report, problems = evidence.SUITE.build_evidence(
-        extra="webrtc",
-        expected_sha="a" * 40,
-        checkout_sha="b" * 40,
-        junit_path=junit,
-    )
-
-    assert report["status"] == "failed"
-    assert report["exact_candidate_checkout"] is False
-    assert any("does not match candidate SHA" in problem for problem in problems)
-    assert any("1 skipped" in problem for problem in problems)
+    assert framework_extras <= set(extras_matrix.BACKEND_TESTS) <= _declared_extras()
+    for target in extras_matrix.BACKEND_TESTS.values():
+        path, _, suite = target.partition("::")
+        assert (REPO_ROOT / path).is_file()
+        assert not suite or hasattr(test_real_sdk_bridge_contracts, suite)
 
 
 def test_smoke_adapter_targets_derive_from_required_extra_mapping() -> None:

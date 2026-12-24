@@ -278,10 +278,8 @@ docs = [
     "pymdown-extensions==12.3",
 ]
 dev = [
-    "diff-cover>=10.4.1",
     "hypothesis>=6.165.2",
     "import-linter>=2",
-    "mutmut>=3.7.0",
     "mypy>=2.3.0",
     # NumPy 2.5+ requires Python 3.12 and uses 3.12-only syntax in its stubs.
     # Keep the dev environment compatible with mypy's Python 3.11 target. NumPy
@@ -390,7 +388,6 @@ extend-immutable-calls = ["typer.Option", "typer.Argument"]
 "src/easycat/stages/agent.py" = ["C901", "PLR0912", "PLR0915"]
 "src/easycat/stt/openai_realtime_provider.py" = ["C901", "PLR0912"]
 "src/easycat/transports/webrtc.py" = ["C901", "PLR0915"]
-"tests/_command_hints.py" = ["C901"]
 "tests/cli/test_explain.py" = ["PLR0915"]
 "tests/cli/test_templates.py" = ["C901", "PLR0912"]
 "tests/e2e/test_plan_1_baseline_voice_roundtrip.py" = ["PLR0915"]
@@ -463,11 +460,8 @@ markers = [
     "slow: long-running end-to-end tests; opt in with '-m slow'",
     "contract: provider, protocol, or bridge contract tests",
     "latency: latency measurement or latency SLO tests",
-    "stress: load, soak, or high-volume validation tests",
-    "release: release-gate validation tests",
-    "flaky: quarantined intermittent test; requires linked issue, owner, and review date",
+    "stress: load, soak, or high-volume tests",
     "allow_task_leak: async test intentionally leaves background tasks beyond the test body",
-    "guard: docs/onboarding/prose guard test — scans Markdown, docstrings, routes, or generated blocks rather than exercising product runtime; excluded from the fast dev loop but always run in `just test`/`check` and in the guard-* lanes.",
     "provider_openai: OpenAI provider coverage",
     "provider_deepgram: Deepgram provider coverage",
     "provider_elevenlabs: ElevenLabs provider coverage",
@@ -558,51 +552,9 @@ exclude_lines = [
     "if __name__ == .__main__.:",
 ]
 
-[tool.mutmut]
-# OPT-IN mutation testing. Run manually/nightly, NEVER per-PR:
-#   uv run --group dev mutmut run
-#   uv run --group dev mutmut results
-# Scope is deliberately a handful of PURE-LOGIC modules with strong,
-# fast unit tests -- mutation testing on async/IO/provider code is
-# slow and noisy. Expand `paths_to_mutate` only as targeted coverage grows.
-# NOTE: the key MUST be `paths_to_mutate` -- mutmut 3.x silently ignores any
-# unknown key and falls back to guessing (which mutates the whole src/ tree).
-paths_to_mutate = [
-    "src/easycat/session/text.py",
-    "src/easycat/session/interruption.py",
-    "src/easycat/_audio_utils.py",
-    "src/easycat/strip_markdown.py",
-]
-# Only run the focused unit tests that actually exercise the modules
-# above, so each mutant is checked in seconds, not against the full
-# tests. `-p no:cacheprovider` keeps the copied mutants/ tree clean.
-pytest_add_cli_args_test_selection = [
-    "tests/core/test_strip_markdown_utils.py",
-    "tests/audio/test_audio_utils.py",
-    "tests/session/test_session_helpers.py",
-    "tests/session/test_session_streaming_segmentation.py",
-]
-# mutmut copies source + the selected tests into a mutants/ tree and
-# re-runs pytest there. The selected tests import tests-package support
-# modules through conftest.py, so these must be copied too or every
-# mutant errors on import and is miscounted.
-also_copy = [
-    "tests/__init__.py",
-    "tests/conftest.py",
-    "tests/_marker_lint.py",
-]
-# Disable the global 60s timeout (mutmut applies its own per-mutant
-# timeout) and silence collection-cache noise inside the mutants copy.
-pytest_add_cli_args = [
-    "-o",
-    "timeout=0",
-    "-p",
-    "no:cacheprovider",
-]
-
 # Import Linter (`uv run lint-imports`) turns the package's layering prose into
-# machine-enforced contracts. Wired into `just lint`, ci.yml's lint job, and a
-# repo-local pre-commit hook so the contracts are enforced everywhere at once.
+# machine-enforced contracts. `just lint` and a repo-local
+# pre-commit hook run it.
 # `exclude_type_checking_imports` keeps `if TYPE_CHECKING:` edges out of scope.
 [tool.importlinter]
 root_package = "easycat"
