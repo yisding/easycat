@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import select
 import struct
+from collections import Counter
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -402,3 +403,45 @@ async def test_silero_discards_stale_remainder_on_rate_change(
     for values in frames_16k:
         assert stale not in values
         assert values == frozenset({fresh})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("native_format", "expected_frames"),
+    [
+        # 3,200 resampled samples fill six 16 kHz frames, and the rest is dropped.
+        (PCM16_MONO_8K, {16_000: 6, 8_000: 2}),
+        # At the same model rate the rest joins the native samples.
+        (PCM16_MONO_16K, {16_000: 7}),
+    ],
+)
+async def test_silero_hears_the_resampler_tail_before_a_native_rate_chunk(
+    monkeypatch: pytest.MonkeyPatch,
+    native_format: AudioFormat,
+    expected_frames: dict[int, int],
+) -> None:
+    """The resampler still holds audio when the input switches to a native rate."""
+    frames: Counter[int] = Counter()
+
+    class _FakeOnnxModel:
+        def predict(self, _samples: object, sample_rate: int) -> float:
+            frames[sample_rate] += 1
+            return 0.1
+
+        def reset_states(self) -> None:
+            pass
+
+    def _load_model(self: SileroVAD) -> None:
+        self._model = _FakeOnnxModel()
+
+    monkeypatch.setattr(SileroVAD, "_load_model", _load_model)
+    vad = SileroVAD()
+    studio = AudioFormat(sample_rate=48_000, channels=1, sample_width=2)
+
+    async for _ in vad.process(AudioChunk(data=b"\x01\x00" * 9_600, format=studio)):
+        pass
+    assert vad._audio_resampler.pending_output_bytes > 0
+    async for _ in vad.process(AudioChunk(data=b"\x01\x00" * 512, format=native_format)):
+        pass
+
+    assert dict(frames) == expected_frames
