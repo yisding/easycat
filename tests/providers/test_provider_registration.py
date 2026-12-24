@@ -110,6 +110,20 @@ def test_registered_stt_provider_gets_string_shortcuts(monkeypatch: pytest.Monke
     assert config.model == "fake-2"
 
 
+def test_easyconfig_resolves_registered_shortcuts(monkeypatch: pytest.MonkeyPatch) -> None:
+    from easycat.config import EasyConfig
+
+    _register_fake_stt()
+    _register_fake_tts()
+    monkeypatch.setenv("FAKESTT_API_KEY", "stt-key")
+    monkeypatch.setenv("FAKETTS_API_KEY", "tts-key")
+
+    config = EasyConfig(stt="fakestt/fake-2", tts="faketts")
+
+    assert config.stt == FakeSTTConfig(api_key="stt-key", model="fake-2")
+    assert config.tts == FakeTTSConfig(api_key="tts-key")
+
+
 def test_registered_tts_provider_is_listed_and_config_recognized() -> None:
     _register_fake_tts()
 
