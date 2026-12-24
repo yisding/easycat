@@ -173,18 +173,20 @@ def _print_wide(renderable: object, width: int) -> None:
 
 
 def _crash_dump_artifact_root(sqlite_path: Path) -> Path | None:
-    """Locate the sibling artifact dir for a ``crash-dumps/<id>.sqlite`` file.
+    """Locate the artifact dir of a ``.sqlite`` journal.
 
-    New crash dumps own a sibling ``<id>.artifacts/`` snapshot.  Its presence
-    deliberately suppresses the legacy shared ``artifacts/<id>/`` fallback:
-    that directory may now belong to a later session that reused the id.
-    Old dumps without the sibling directory retain the legacy lookup.
+    A crash dump owns a sibling ``<id>.artifacts/`` snapshot, and nothing else
+    may stand in for it: a later session that reused the id owns the shared
+    ``artifacts/<id>/`` directory now. Every other journal uses that shared
+    directory.
     """
     owned_root = crash_dump_artifact_root(sqlite_path)
     if owned_root.is_dir():
         return owned_root if any(owned_root.rglob("*.bin")) else None
-    legacy_root = sqlite_path.parent.parent / "artifacts" / sqlite_path.stem
-    return legacy_root if legacy_root.is_dir() else None
+    if sqlite_path.parent.name == "crash-dumps":
+        return None
+    shared_root = sqlite_path.parent.parent / "artifacts" / sqlite_path.stem
+    return shared_root if shared_root.is_dir() else None
 
 
 def _load_bundle_or_journal(
@@ -216,7 +218,7 @@ def _load_bundle_or_journal(
     except BundleVersionError as exc:
         emit_command_error(
             command,
-            f"Bundle was written by a newer easycat ({exc}); upgrade easycat to inspect it.",
+            str(exc),
             json_output=json_output,
             exit_code=5,
             path=str(bundle_path),

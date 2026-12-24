@@ -37,7 +37,7 @@ def test_printed_debugger_command_invokes_the_registered_cli(
     bundle = tmp_path / "path with spaces" / "ch15.bundle"
     bundle.parent.mkdir()
     record = JournalRecord(sequence=1, session_id="ch15", name="session_started")
-    journal = SimpleNamespace(read=lambda: [record])
+    journal = SimpleNamespace(read=lambda start, limit: [record])
     export_debug_bundle(SimpleNamespace(journal=journal), bundle)
     calls: list[dict[str, object]] = []
 

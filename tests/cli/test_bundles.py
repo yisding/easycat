@@ -27,6 +27,7 @@ from easycat.cli.debug.follow import (
 from easycat.debug.bundle import FORMAT_VERSION
 from easycat.debug.export import export_debug_bundle
 from easycat.errors import EasyCatError
+from easycat.runtime._journal_codec import _SQLITE_SCHEMA
 from easycat.runtime.records import ErrorInfo, JournalRecord, TimingInfo
 
 
@@ -123,28 +124,22 @@ def test_bundles_show_surfaces_dropped_journal_records(
 def _make_crash_dump(path: Path, records: list[dict]) -> None:
     """Write a minimal crash-dump SQLite journal at *path*.
 
-    Mirrors the ``journal`` table schema that ``_read_journal_ndjson``
-    reads from a crashed session's SQLite file.
+    Writes the rows straight into the file, as a crashed session leaves them.
     """
     conn = sqlite3.connect(path)
     try:
-        conn.execute(
-            "CREATE TABLE journal ("
-            "sequence INTEGER, session_id TEXT, kind TEXT, name TEXT, "
-            "wall_ns INTEGER, mono_ns INTEGER, turn_id TEXT, data TEXT, "
-            "error_type TEXT, error_msg TEXT, input_ref TEXT, output_ref TEXT, tags TEXT)"
-        )
+        conn.executescript(_SQLITE_SCHEMA)
         for r in records:
             conn.execute(
                 "INSERT INTO journal (sequence, session_id, kind, name, wall_ns, "
                 "mono_ns, turn_id, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     r.get("sequence"),
-                    r.get("session_id"),
+                    r.get("session_id", "sess"),
                     r.get("kind", "event"),
                     r.get("name"),
-                    r.get("wall_ns"),
-                    r.get("mono_ns"),
+                    r.get("wall_ns", 0),
+                    r.get("mono_ns", 0),
                     r.get("turn_id"),
                     json.dumps(r.get("data", {})),
                 ),
@@ -348,12 +343,7 @@ def test_inspect_crashed_journal_reports_error_type(cli: CliRunner, tmp_path: Pa
     crash = crash_dir / "errored.sqlite"
     conn = sqlite3.connect(crash)
     try:
-        conn.execute(
-            "CREATE TABLE journal ("
-            "sequence INTEGER, session_id TEXT, kind TEXT, name TEXT, "
-            "wall_ns INTEGER, mono_ns INTEGER, turn_id TEXT, data TEXT, "
-            "error_type TEXT, error_msg TEXT, input_ref TEXT, output_ref TEXT, tags TEXT)"
-        )
+        conn.executescript(_SQLITE_SCHEMA)
         conn.execute(
             "INSERT INTO journal (sequence, session_id, kind, name, turn_id, "
             "error_type, error_msg) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -2235,6 +2225,39 @@ def test_empty_owned_crash_artifact_snapshot_suppresses_legacy_lookup(tmp_path: 
     (tmp_path / "artifacts" / "sess").mkdir(parents=True)
 
     assert _crash_dump_artifact_root(crash) is None
+
+
+def test_crash_dump_without_its_snapshot_has_no_artifacts(tmp_path: Path) -> None:
+    """The shared directory belongs to a later session that reused the id."""
+    crash = tmp_path / "crash-dumps" / "sess.sqlite"
+    (tmp_path / "artifacts" / "sess").mkdir(parents=True)
+    journal = tmp_path / "journals" / "sess.sqlite"
+
+    assert _crash_dump_artifact_root(crash) is None
+    assert _crash_dump_artifact_root(journal) == tmp_path / "artifacts" / "sess"
+
+
+@pytest.mark.parametrize(
+    ("argv", "command"),
+    [(["inspect"], "bundles_show"), (["tail"], "journal_follow")],
+)
+def test_journal_from_another_format_version_is_refused(
+    cli: CliRunner, tmp_path: Path, argv: list[str], command: str
+) -> None:
+    journal = tmp_path / "old.sqlite"
+    _make_crash_dump(journal, [{"sequence": 1, "name": "ev"}])
+    conn = sqlite3.connect(journal)
+    conn.execute("UPDATE schema_version SET version = 1")
+    conn.commit()
+    conn.close()
+
+    result = cli.invoke(app, [*argv, str(journal), "--json"])
+
+    payload = json.loads(result.stdout)
+    assert result.exit_code == 5
+    assert payload["command"] == command
+    detail = payload.get("context", {}).get("detail", payload["message"])
+    assert "has journal format version 1, and this easycat reads only version 2" in detail
 
 
 def test_inspect_locked_sqlite_journal_message(

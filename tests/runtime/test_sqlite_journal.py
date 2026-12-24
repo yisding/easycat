@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import os
 import signal
 import sqlite3
@@ -13,7 +12,6 @@ import tarfile
 import textwrap
 import threading
 import time
-from collections.abc import Iterable
 from pathlib import Path
 from unittest import mock
 
@@ -28,6 +26,7 @@ from easycat.runtime import (
     journal_sqlite,
     run_retention,
 )
+from easycat.runtime._journal_codec import JournalVersionError
 from easycat.runtime.artifacts import FilesystemArtifactStore
 from easycat.runtime.crash_sweep import crash_dump_artifact_root, is_journal_live
 from easycat.runtime.journal import append_journal_record_async
@@ -287,47 +286,6 @@ class TestSqliteJournalBasics:
         assert [child.type for child in rec.error.children] == ["ValueError", "RuntimeError"]
         assert rec.error.children[0].notes == "stage=stt"
         assert rec.error.children[1].message == "provider failed"
-
-    def test_readonly_journal_loads_old_error_info_rows_without_children_column(self, tmp_path):
-        db_path = tmp_path / "old.sqlite"
-        conn = sqlite3.connect(db_path)
-        conn.executescript(
-            """
-            CREATE TABLE journal (
-                sequence     INTEGER PRIMARY KEY,
-                session_id   TEXT    NOT NULL,
-                kind         TEXT    NOT NULL,
-                name         TEXT    NOT NULL DEFAULT '',
-                wall_ns      INTEGER NOT NULL DEFAULT 0,
-                mono_ns      INTEGER NOT NULL DEFAULT 0,
-                cpu_ns       INTEGER NOT NULL DEFAULT 0,
-                turn_id      TEXT,
-                data         TEXT    NOT NULL DEFAULT '{}',
-                error_type   TEXT,
-                error_msg    TEXT,
-                error_tb     TEXT,
-                error_notes  TEXT,
-                input_ref    TEXT,
-                output_ref   TEXT,
-                tags         TEXT    NOT NULL DEFAULT ''
-            );
-            """
-        )
-        conn.execute(
-            "INSERT INTO journal "
-            "(sequence, session_id, kind, name, data, error_type, error_msg) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (1, "old-session", "event", "fail", '{"stage": "stt"}', "ValueError", "bad"),
-        )
-        conn.commit()
-        conn.close()
-
-        rec = ReadonlySqliteJournal(db_path).read()[0]
-
-        assert rec.data == {"stage": "stt"}
-        assert rec.error is not None
-        assert rec.error.type == "ValueError"
-        assert rec.error.children == ()
 
     def test_tags_roundtrip(self, journal):
         journal.append(
@@ -1954,73 +1912,7 @@ class TestSqliteHotPathBehavior:
         )
 
 
-# ── Indexed stage/turn/tag queries + old-schema migration ────────
-
-
-# The journal schema exactly as it shipped *before* the indexed ``stage``
-# column and the ``journal_tags`` junction were added: 17 columns (through
-# ``error_children``), no stage column, no indexes, no junction table.  Files
-# written by that version must still open, read, migrate, and — when unclean —
-# promote to a crash dump with a recovered-session marker.
-_PRE_STAGE_SCHEMA = """
-CREATE TABLE journal (
-    sequence     INTEGER PRIMARY KEY,
-    session_id   TEXT    NOT NULL,
-    kind         TEXT    NOT NULL,
-    name         TEXT    NOT NULL DEFAULT '',
-    wall_ns      INTEGER NOT NULL DEFAULT 0,
-    mono_ns      INTEGER NOT NULL DEFAULT 0,
-    cpu_ns       INTEGER NOT NULL DEFAULT 0,
-    turn_id      TEXT,
-    data         TEXT    NOT NULL DEFAULT '{}',
-    error_type   TEXT,
-    error_msg    TEXT,
-    error_tb     TEXT,
-    error_notes  TEXT,
-    input_ref    TEXT,
-    output_ref   TEXT,
-    tags         TEXT    NOT NULL DEFAULT '',
-    error_children TEXT
-);
-CREATE TABLE schema_version (version INTEGER PRIMARY KEY);
-CREATE TABLE session_state (key TEXT PRIMARY KEY, value TEXT);
-"""
-
-
-def _write_pre_stage_journal(
-    db_path: Path,
-    rows: list[tuple[int, str, str | None, dict[str, object], Iterable[str]]],
-    *,
-    clean_close: bool = False,
-) -> None:
-    """Create an old-schema (pre-stage) journal file with *rows*.
-
-    Each row is ``(sequence, name, turn_id, data_dict, tags_iterable)``.
-    """
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(db_path)
-    conn.executescript(_PRE_STAGE_SCHEMA)
-    for sequence, name, turn_id, data, tags in rows:
-        conn.execute(
-            "INSERT INTO journal "
-            "(sequence, session_id, kind, name, turn_id, data, tags) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (
-                sequence,
-                "old-session",
-                JournalRecordKind.EVENT.value,
-                name,
-                turn_id,
-                json.dumps(data),
-                ",".join(sorted(tags)),
-            ),
-        )
-    if clean_close:
-        conn.execute(
-            "INSERT OR REPLACE INTO session_state (key, value) VALUES ('clean_close', '1')"
-        )
-    conn.commit()
-    conn.close()
+# ── Indexed stage/turn/tag queries and the format version ───────
 
 
 class TestIndexedStageTurnTagQueries:
@@ -2184,220 +2076,61 @@ class TestIndexedStageTurnTagQueries:
         journal.close()
 
 
-class TestOldSchemaJournalMigration:
-    def test_index_migration_uses_bounded_keyset_batches(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        from easycat.runtime import _journal_codec as journal_codec
+class TestJournalFormatVersion:
+    def test_new_file_records_the_current_version(self, tmp_path: Path) -> None:
+        SqliteJournal("sess", data_dir=tmp_path).close()
 
-        db_path = tmp_path / "batched.sqlite"
-        _write_pre_stage_journal(
-            db_path,
-            rows=[
-                (sequence, f"row-{sequence}", None, {"stage": "stt"}, {"tagged"})
-                for sequence in range(1, 6)
-            ],
-        )
-        conn = sqlite3.connect(db_path)
-        journal_codec._ensure_journal_schema(conn)
-        monkeypatch.setattr(journal_codec, "_INDEX_BACKFILL_BATCH_SIZE", 2)
-        statements: list[str] = []
-        conn.set_trace_callback(statements.append)
-
-        journal_codec._ensure_index_backfill(conn)
-
-        batch_reads = [
-            statement
-            for statement in statements
-            if "SELECT sequence, data, tags FROM journal" in statement
-        ]
-        assert len(batch_reads) == 4  # three populated batches plus the terminating read
-        assert all("LIMIT 2" in statement for statement in batch_reads)
-        assert all("WHERE sequence >" in statement for statement in batch_reads[1:])
-        assert conn.execute("SELECT COUNT(*) FROM journal WHERE stage = 'stt'").fetchone()[0] == 5
-        assert conn.execute("SELECT COUNT(*) FROM journal_tags").fetchone()[0] == 5
+        conn = sqlite3.connect(tmp_path / "journals" / "sess.sqlite")
+        versions = conn.execute("SELECT version FROM schema_version").fetchall()
         conn.close()
+        assert versions == [(2,)]
 
-    def test_ensure_schema_migrates_pre_stage_file_additively(self, tmp_path: Path) -> None:
-        from easycat.runtime._journal_codec import _ensure_index_backfill, _ensure_journal_schema
-
-        db_path = tmp_path / "old.sqlite"
-        _write_pre_stage_journal(
-            db_path,
-            rows=[
-                (1, "stage_start", "t1", {"stage": "stt"}, {"stt", "slow"}),
-                (2, "control", "t1", {"stage": "agent", "observed_stage": "agent"}, set()),
-                (3, "plain", "t2", {"note": "x"}, {"vad"}),
-            ],
-        )
-
+    @staticmethod
+    def _write_other_version(tmp_path: Path, version: int) -> Path:
+        journal = SqliteJournal("sess", data_dir=tmp_path)
+        journal.append(kind=JournalRecordKind.EVENT, name="kept", session_id="sess")
+        journal.close()
+        db_path = tmp_path / "journals" / "sess.sqlite"
         conn = sqlite3.connect(db_path)
-        _ensure_journal_schema(conn)
-        _ensure_index_backfill(conn)
-
-        # Column, indexes, and junction table were added additively.
-        cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(journal)").fetchall()}
-        assert {"stage", "observed_stage"} <= cols
-        idx = {r[1] for r in conn.execute("PRAGMA index_list(journal)").fetchall()}
-        assert {
-            "idx_journal_stage",
-            "idx_journal_observed_stage",
-            "idx_journal_turn_id",
-        } <= idx
-        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        assert "journal_tags" in tables
-
-        # Stage column was backfilled from data['stage']/observed_stage.
-        stages = {
-            row[0]: (row[1], row[2])
-            for row in conn.execute(
-                "SELECT sequence, stage, observed_stage FROM journal"
-            ).fetchall()
-        }
-        assert stages == {1: ("stt", None), 2: ("agent", "agent"), 3: (None, None)}
-
-        # Tags were backfilled into the junction from the comma string.
-        junction = {
-            (r[0], r[1]) for r in conn.execute("SELECT tag, sequence FROM journal_tags").fetchall()
-        }
-        assert junction == {("slow", 1), ("stt", 1), ("vad", 3)}
+        conn.execute("DELETE FROM schema_version")
+        conn.execute("INSERT INTO schema_version (version) VALUES (?)", (version,))
         conn.commit()
         conn.close()
+        return db_path
 
-        # Running migration again is a no-op (completion marker already present).
-        conn2 = sqlite3.connect(db_path)
-        _ensure_journal_schema(conn2)
-        _ensure_index_backfill(conn2)
-        again = {
-            (r[0], r[1])
-            for r in conn2.execute("SELECT tag, sequence FROM journal_tags").fetchall()
-        }
-        assert again == junction
-        assert conn2.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 2
-        conn2.close()
-
-    def test_interrupted_index_migration_resumes(self, tmp_path: Path) -> None:
-        from easycat.runtime._journal_codec import _ensure_index_backfill, _ensure_journal_schema
-
-        db_path = tmp_path / "interrupted.sqlite"
-        _write_pre_stage_journal(
-            db_path,
-            rows=[
-                (1, "first", "t1", {"stage": "stt"}, {"stt", "slow"}),
-                (2, "second", "t2", {"observed_stage": "agent"}, {"agent"}),
-            ],
-        )
-        interrupted = sqlite3.connect(db_path)
-        interrupted.execute("ALTER TABLE journal ADD COLUMN stage TEXT")
-        interrupted.execute("ALTER TABLE journal ADD COLUMN observed_stage TEXT")
-        interrupted.execute(
-            "CREATE TABLE journal_tags ("
-            "tag TEXT NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (tag, sequence))"
-        )
-        interrupted.execute("UPDATE journal SET stage = 'stt' WHERE sequence = 1")
-        interrupted.execute("INSERT INTO journal_tags (tag, sequence) VALUES ('stt', 1)")
-        interrupted.commit()
-        interrupted.close()
-
-        resumed = sqlite3.connect(db_path)
-        _ensure_journal_schema(resumed)
-        _ensure_index_backfill(resumed)
-
-        assert resumed.execute("SELECT MAX(version) FROM schema_version").fetchone()[0] == 2
-        assert resumed.execute(
-            "SELECT sequence, stage, observed_stage FROM journal ORDER BY sequence"
-        ).fetchall() == [(1, "stt", None), (2, None, "agent")]
-        assert set(resumed.execute("SELECT tag, sequence FROM journal_tags")) == {
-            ("stt", 1),
-            ("slow", 1),
-            ("agent", 2),
-        }
-        resumed.close()
-
-    def test_readonly_reads_pre_stage_file(self, tmp_path: Path) -> None:
-        db_path = tmp_path / "old.sqlite"
-        _write_pre_stage_journal(
-            db_path,
-            rows=[
-                (1, "stage_start", "t1", {"stage": "stt"}, {"stt"}),
-                (2, "other", "t2", {"observed_stage": "agent"}, set()),
-            ],
-        )
-        ro = ReadonlySqliteJournal(db_path)
-        # Reads work despite the missing stage column / junction table.
-        assert [r.name for r in ro.read()] == ["stage_start", "other"]
-        # filter_by_turn goes through slice(turn_id=) — works on the old column.
-        view = JournalView(ro)
-        assert [r.name for r in view.filter_by_turn("t1")] == ["stage_start"]
-        # filter_by_stage falls back to the scan (read-only view has no indexed
-        # helper) and still honors both stage and observed_stage.
-        assert [r.name for r in view.filter_by_stage("stt")] == ["stage_start"]
-        assert [r.name for r in view.filter_by_stage("agent")] == ["other"]
-        # Tag slicing on the read-only path uses the comma-string LIKE, which
-        # works on a file that predates the junction table.
-        assert [r.name for r in ro.slice(tags=frozenset({"stt"}))] == ["stage_start"]
-
-    def test_unclean_pre_stage_file_promotes_crash_dump_with_recovery_marker(
-        self,
-        tmp_path: Path,
+    @pytest.mark.parametrize("version", [1, 3])
+    def test_writer_refuses_another_version_and_keeps_the_file(
+        self, tmp_path: Path, version: int
     ) -> None:
-        # An old-schema file left unclean (no clean_close marker) must still be
-        # promoted to a crash dump and generate a recovered-session marker when
-        # its session id is reopened by the current backend.
-        db_path = tmp_path / "journals" / "sess.sqlite"
-        _write_pre_stage_journal(
-            db_path,
-            rows=[
-                (1, "ev1", "t1", {"stage": "stt"}, {"stt"}),
-                (2, "ev2", "t1", {"stage": "tts"}, set()),
-            ],
-            clean_close=False,
+        db_path = self._write_other_version(tmp_path, version)
+
+        # Twice: the refused open must not leave the path claimed.
+        for _attempt in range(2):
+            with pytest.raises(JournalVersionError, match=f"journal format version {version}"):
+                SqliteJournal("sess", data_dir=tmp_path)
+
+        conn = sqlite3.connect(db_path)
+        assert conn.execute("SELECT name FROM journal").fetchall() == [("kept",)]
+        conn.close()
+        assert not (tmp_path / "crash-dumps").exists()
+
+    @pytest.mark.parametrize("version", [1, 3])
+    def test_readonly_view_refuses_another_version(self, tmp_path: Path, version: int) -> None:
+        view = ReadonlySqliteJournal(self._write_other_version(tmp_path, version))
+
+        with pytest.raises(JournalVersionError, match=f"journal format version {version}"):
+            view.read()
+
+
+def test_readonly_view_slices_by_tag(tmp_path: Path) -> None:
+    journal = SqliteJournal("sess", data_dir=tmp_path)
+    for name, tags in (("hit", {"stt", "slow"}), ("miss", {"not_stt"})):
+        journal.append(
+            kind=JournalRecordKind.EVENT, name=name, session_id="sess", tags=frozenset(tags)
         )
+    journal.close()
 
-        j2 = SqliteJournal("sess", data_dir=tmp_path)
-        assert j2._recovered is True
+    view = ReadonlySqliteJournal(tmp_path / "journals" / "sess.sqlite")
 
-        records = j2.read(start=0)
-        recovery = [r for r in records if r.kind == JournalRecordKind.RECOVERY]
-        assert len(recovery) == 1
-        assert isinstance(recovery[0], RecoveredSessionMarker)
-        assert recovery[0].recovered_record_count == 2
-
-        # New session starts fresh at sequence=1 and its stage/tag indexes work.
-        seq = j2.append(
-            kind=JournalRecordKind.EVENT,
-            name="fresh",
-            session_id="sess",
-            turn_id="t9",
-            data={"stage": "vad"},
-            tags=frozenset({"live"}),
-        )
-        assert seq == 1
-        view = JournalView(j2)
-        assert [r.name for r in view.filter_by_stage("vad")] == ["fresh"]
-        assert [r.name for r in view.filter_by_turn("t9")] == ["fresh"]
-        assert [r.name for r in j2.slice(tags=frozenset({"live"}))] == ["fresh"]
-        j2.close()
-
-        # The crash dump preserves the prior (old-schema) records and is
-        # readable through the read-only view.
-        crash_dump = tmp_path / "crash-dumps" / "sess.sqlite"
-        assert crash_dump.exists()
-        dumped = {r.name for r in ReadonlySqliteJournal(crash_dump).read()}
-        assert {"ev1", "ev2"} <= dumped
-
-    def test_clean_pre_stage_file_reuse_starts_fresh(self, tmp_path: Path) -> None:
-        db_path = tmp_path / "journals" / "sess.sqlite"
-        _write_pre_stage_journal(
-            db_path,
-            rows=[(1, "old", "t1", {"stage": "stt"}, {"stt"})],
-            clean_close=True,
-        )
-        j2 = SqliteJournal("sess", data_dir=tmp_path)
-        assert j2._recovered is False
-        # Prior rows are truncated on clean reuse; junction is cleared too.
-        assert [r.name for r in j2.read() if r.kind == JournalRecordKind.EVENT] == []
-        assert j2._conn.execute("SELECT COUNT(*) FROM journal_tags").fetchone()[0] == 0
-        j2.close()
+    assert [r.name for r in view.slice(tags=frozenset({"stt"}))] == ["hit"]
+    assert [r.name for r in view.slice(tags=frozenset({"stt", "slow"}))] == ["hit"]

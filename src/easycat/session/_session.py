@@ -979,7 +979,6 @@ class Session:
         self,
         path: str,
         *,
-        inline_artifacts: bool = False,
         overwrite: bool = False,
     ) -> None:
         """Export a debug bundle from this running or cleanly stopped session.
@@ -991,7 +990,6 @@ class Session:
         export_debug_bundle(
             self,
             path,
-            inline_artifacts=inline_artifacts,
             overwrite=overwrite,
         )
 

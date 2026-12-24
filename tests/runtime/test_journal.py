@@ -795,27 +795,6 @@ class TestReadonlyStageSlices:
         assert [r.name for r in view.slice_by_stage("tts")] == ["other"]
         assert view.slice_by_stage("missing") == []
 
-    def test_readonly_sqlite_falls_back_to_scan_for_legacy_schema(self, tmp_path):
-        from easycat.runtime.journal_views import ReadonlySqliteJournal
-
-        db_path = self._seed(tmp_path)
-        # Strip the derived stage columns to mimic a journal written before
-        # they existed; the read-only view cannot ALTER the file to add them.
-        conn = sqlite3.connect(str(db_path))
-        try:
-            conn.execute("DROP INDEX IF EXISTS idx_journal_stage")
-            conn.execute("DROP INDEX IF EXISTS idx_journal_observed_stage")
-            conn.execute("ALTER TABLE journal DROP COLUMN stage")
-            conn.execute("ALTER TABLE journal DROP COLUMN observed_stage")
-            conn.commit()
-        finally:
-            conn.close()
-        view = ReadonlySqliteJournal(db_path)
-
-        assert [r.name for r in view.slice_by_stage("stt")] == ["direct", "observed"]
-        assert [r.name for r in view.slice_by_stage("agent")] == ["observed"]
-        assert view.slice_by_stage("missing") == []
-
     def test_readonly_sqlite_propagates_unrelated_operational_errors(self, tmp_path, monkeypatch):
         from easycat.runtime.journal_views import ReadonlySqliteJournal
 

@@ -7,21 +7,17 @@ containing the journal, artifacts, and manifest metadata.
 
 from __future__ import annotations
 
-import base64
 import hashlib
-import inspect
 import json
 import tempfile
 import zipfile
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
-from itertools import chain
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
 from easycat.debug._bundle_models import (
     _ARTIFACT_SIZE_CAP,
-    _INLINE_ARTIFACT_COUNT_CAP,
     _SHA256_REF,
 )
 from easycat.debug._serialize import record_to_dict, safe_config_snapshot_from_session
@@ -77,7 +73,6 @@ def export_debug_bundle(
     session: object,
     path: str | Path,
     *,
-    inline_artifacts: bool = False,
     overwrite: bool = False,
 ) -> None:
     """Export a debug bundle from a running or cleanly stopped session."""
@@ -99,7 +94,6 @@ def export_debug_bundle(
             manifest=manifest,
             journal=journal,
             artifact_sources=artifact_sources,
-            inline_artifacts=inline_artifacts,
         )
     except Exception as exc:
         _attach_error_code(
@@ -146,10 +140,9 @@ def _iter_serialized_journal(
         return
 
     snapshot_end = _journal_snapshot_end(journal)
-    supports_paging = _journal_supports_paging(journal)
     cursor = 0
     while True:
-        page = _read_journal_page(journal, cursor, supports_paging=supports_paging)
+        page = list(journal.read(start=cursor, limit=_JOURNAL_PAGE_SIZE))
         if not page:
             return
         _validate_page_continuity(page, cursor)
@@ -164,7 +157,7 @@ def _iter_serialized_journal(
                 last_sequence = sequence
             yield serialized, json.dumps(serialized, default=str).encode("utf-8")
 
-        if not supports_paging or len(page) != _JOURNAL_PAGE_SIZE:
+        if len(page) != _JOURNAL_PAGE_SIZE:
             return
         if last_sequence is None or last_sequence < cursor:
             return
@@ -214,33 +207,6 @@ def _journal_snapshot_end(journal: _JournalReader) -> int | None:
     return sequence
 
 
-def _journal_supports_paging(journal: _JournalReader) -> bool:
-    try:
-        parameters = inspect.signature(journal.read).parameters
-    except (TypeError, ValueError):
-        return True
-    return (
-        "start" in parameters
-        and "limit" in parameters
-        or any(
-            parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()
-        )
-    )
-
-
-def _read_journal_page(
-    journal: _JournalReader,
-    cursor: int,
-    *,
-    supports_paging: bool,
-) -> list[object]:
-    if not supports_paging:
-        # Compatibility for small session-like stubs that predate the paged
-        # protocol. Production journals all support start+limit.
-        return list(journal.read())
-    return list(journal.read(start=cursor, limit=_JOURNAL_PAGE_SIZE))
-
-
 def _journal_dropped_records(journal: _JournalReader | None) -> int:
     value = getattr(journal, "dropped_records", 0)
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
@@ -284,17 +250,8 @@ def _iter_filesystem_artifacts(artifact_dir: Path) -> Iterator[_ArtifactSource]:
     if unsafe_directory:
         return
 
-    # New stores are sharded one directory deep. Read those first, then
-    # legacy flat files that do not have a sharded counterpart.
     for artifact_file in artifact_dir.glob("*/*.bin"):
         if artifact_file.parent.name != artifact_file.stem[:2]:
-            continue
-        source = _filesystem_artifact_source(artifact_file)
-        if source is not None:
-            yield source
-    for artifact_file in artifact_dir.glob("*.bin"):
-        sharded = artifact_dir / artifact_file.stem[:2] / artifact_file.name
-        if sharded.is_file():
             continue
         source = _filesystem_artifact_source(artifact_file)
         if source is not None:
@@ -339,7 +296,6 @@ def _write_bundle_archive(
     manifest: Manifest,
     journal: _JournalReader | None,
     artifact_sources: Iterable[_ArtifactSource],
-    inline_artifacts: bool,
 ) -> None:
     manifest_dict = _manifest_to_dict(manifest)
     artifact_sources = tuple(artifact_sources)
@@ -354,19 +310,11 @@ def _write_bundle_archive(
                 referenced_artifact_refs,
                 {source.ref for source in artifact_sources},
             )
-            artifact_iter = iter(
-                source for source in artifact_sources if source.ref in referenced_artifact_refs
+            zf.writestr("manifest.json", json.dumps(manifest_dict, indent=2))
+            _write_artifact_members(
+                zf,
+                (source for source in artifact_sources if source.ref in referenced_artifact_refs),
             )
-            first_artifact = next(artifact_iter, None)
-            all_artifacts = (
-                chain((first_artifact,), artifact_iter) if first_artifact is not None else iter(())
-            )
-            if inline_artifacts and first_artifact is not None:
-                _write_inline_manifest(zf, manifest_dict, all_artifacts)
-            else:
-                zf.writestr("manifest.json", json.dumps(manifest_dict, indent=2))
-            if not inline_artifacts and first_artifact is not None:
-                _write_artifact_members(zf, all_artifacts)
         Path(tmp_name).replace(path)
     except Exception:
         if tmp_name and Path(tmp_name).exists():
@@ -441,42 +389,6 @@ def _write_artifact_members(
             _copy_artifact(source, member.write, budget)
 
 
-def _write_inline_manifest(
-    archive: zipfile.ZipFile,
-    manifest: dict[str, Any],
-    artifacts: Iterable[_ArtifactSource],
-) -> None:
-    budget = _ArtifactBudget()
-    with archive.open("manifest.json", "w", force_zip64=True) as member:
-        member.write(b"{")
-        first_field = True
-        for key, value in manifest.items():
-            if not first_field:
-                member.write(b",")
-            member.write(json.dumps(str(key)).encode("utf-8"))
-            member.write(b":")
-            member.write(json.dumps(value).encode("utf-8"))
-            first_field = False
-        if not first_field:
-            member.write(b",")
-        member.write(b'"inline_artifacts":{')
-
-        for count, source in enumerate(artifacts, start=1):
-            if count > _INLINE_ARTIFACT_COUNT_CAP:
-                raise BundleValidationError(
-                    f"Bundle has more than {_INLINE_ARTIFACT_COUNT_CAP} inline artifacts",
-                    reason_code="SIZE_EXCEEDED",
-                )
-            _validate_artifact_ref(source.ref)
-            if count > 1:
-                member.write(b",")
-            member.write(json.dumps(source.ref).encode("ascii"))
-            member.write(b':"')
-            _copy_artifact_base64(source, member.write, budget)
-            member.write(b'"')
-        member.write(b"}}")
-
-
 def _validate_artifact_ref(ref: str) -> None:
     if not _SHA256_REF.fullmatch(ref):
         raise BundleValidationError(
@@ -513,26 +425,6 @@ def _copy_artifact(
             reason_code="CHECKSUM_MISMATCH",
         )
     budget.total_size += copied
-
-
-def _copy_artifact_base64(
-    source: _ArtifactSource,
-    write: Callable[[bytes], Any],
-    budget: _ArtifactBudget,
-) -> None:
-    carry = b""
-
-    def write_encoded(chunk: bytes) -> None:
-        nonlocal carry
-        combined = carry + chunk
-        encodable_size = len(combined) - (len(combined) % 3)
-        if encodable_size:
-            write(base64.b64encode(combined[:encodable_size]))
-        carry = combined[encodable_size:]
-
-    _copy_artifact(source, write_encoded, budget)
-    if carry:
-        write(base64.b64encode(carry))
 
 
 def _artifact_chunks(source: _ArtifactSource) -> Iterator[bytes]:

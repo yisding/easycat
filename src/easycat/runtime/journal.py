@@ -240,12 +240,9 @@ class JournalView:
         """Return records whose ``data['stage']`` or ``data['observed_stage']``
         matches *stage_name*.  Mirrors :meth:`RunBundle.filter_by_stage`.
 
-        The live SQL backends persist derived ``stage`` and ``observed_stage``
-        columns with indexes and expose ``slice_by_stage`` for an index lookup,
-        so this no longer deserializes every record on those backends.
-        Backends without the indexed column (read-only views over older files,
-        frozen in-memory snapshots) fall back to a scan — correct everywhere,
-        fast where the index exists.
+        A SQLite journal answers from its indexed ``stage`` and
+        ``observed_stage`` columns through ``slice_by_stage``. A journal
+        without that method is scanned.
         """
         indexed = getattr(self._journal, "slice_by_stage", None)
         if indexed is not None:

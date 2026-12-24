@@ -7,8 +7,6 @@ decompression budgets, manifest parsing, and journal checks in one boundary.
 
 from __future__ import annotations
 
-import base64
-import binascii
 import hashlib
 import json
 import zipfile
@@ -19,8 +17,6 @@ from typing import Any
 
 from easycat.debug._bundle_models import (
     _ARTIFACT_SIZE_CAP,
-    _INLINE_ARTIFACT_COUNT_CAP,
-    _INLINE_ARTIFACT_ENTRY_OVERHEAD,
     _SHA256_REF,
     FORMAT_VERSION,
     ArtifactEntry,
@@ -31,16 +27,8 @@ from easycat.debug._bundle_models import (
 )
 from easycat.errors import EASYCAT_E402, _attach_error_code
 
-# Inline artifacts expand by 4/3 when base64 encoded into ``manifest.json``.
-# Keep the manifest bounded independently from decoded artifact bytes while
-# leaving room for the full 500 MB inline budget plus normal JSON metadata and
-# per-artifact refs. The decoded artifacts still pass through the stricter
-# aggregate ``_ARTIFACT_SIZE_CAP`` below.
-_BASE64_ARTIFACT_SIZE_CAP = 4 * ((_ARTIFACT_SIZE_CAP + 2) // 3)
-_MANIFEST_METADATA_ALLOWANCE = (
-    2_000_000 + _INLINE_ARTIFACT_COUNT_CAP * _INLINE_ARTIFACT_ENTRY_OVERHEAD
-)
-_MANIFEST_SIZE_CAP = _BASE64_ARTIFACT_SIZE_CAP + _MANIFEST_METADATA_ALLOWANCE
+# Room for a large config snapshot, far below what would strain memory.
+_MANIFEST_SIZE_CAP = 10_000_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,8 +163,13 @@ def _read_manifest(archive: zipfile.ZipFile) -> tuple[Manifest, dict[str, Any]]:
         )
     if format_version > FORMAT_VERSION:
         raise BundleVersionError(
-            f"Bundle format_version {format_version} is newer than "
-            f"supported version {FORMAT_VERSION}"
+            f"Bundle format_version {format_version} is newer than supported version "
+            f"{FORMAT_VERSION}. A newer easycat wrote it; upgrade easycat to inspect it."
+        )
+    if format_version < FORMAT_VERSION:
+        raise BundleVersionError(
+            f"Bundle format_version {format_version} is older than supported version "
+            f"{FORMAT_VERSION}. Open it with the easycat that wrote it."
         )
 
     provider_versions = _manifest_object(raw, "provider_versions")
@@ -259,46 +252,6 @@ def _read_file_artifacts(
                 "Total artifact size exceeds 500MB cap",
                 reason_code="SIZE_EXCEEDED",
             )
-        artifacts.add(ref, data)
-
-
-def _read_inline_artifacts(
-    raw_manifest: dict[str, Any],
-    artifacts: _ArtifactAccumulator,
-) -> None:
-    raw_inline = raw_manifest.get("inline_artifacts", {})
-    if not isinstance(raw_inline, dict):
-        raise BundleValidationError(
-            "Bundle inline_artifacts must be a JSON object",
-            reason_code="INVALID_MANIFEST",
-        )
-    if len(raw_inline) > _INLINE_ARTIFACT_COUNT_CAP:
-        raise BundleValidationError(
-            f"Bundle has more than {_INLINE_ARTIFACT_COUNT_CAP} inline artifacts",
-            reason_code="SIZE_EXCEEDED",
-        )
-
-    for ref, encoded in raw_inline.items():
-        if ref in artifacts.index:
-            continue
-        if not _SHA256_REF.fullmatch(ref):
-            raise BundleValidationError(
-                f"Invalid inline artifact ref: {ref!r}",
-                reason_code="INVALID_REF",
-            )
-        if not isinstance(encoded, str):
-            raise BundleValidationError(
-                f"Inline artifact {ref!r} must be a base64 string",
-                reason_code="INVALID_MANIFEST",
-            )
-        artifacts.ensure_capacity((len(encoded) * 3) // 4)
-        try:
-            data = base64.b64decode(encoded, validate=True)
-        except (binascii.Error, ValueError) as exc:
-            raise BundleValidationError(
-                f"Invalid base64 for inline artifact {ref!r}: {exc}",
-                reason_code="INVALID_BASE64",
-            ) from exc
         artifacts.add(ref, data)
 
 
@@ -461,7 +414,6 @@ def _load_bundle(bundle_path: Path) -> LoadedBundle:
         )
         artifacts = _ArtifactAccumulator()
         _read_file_artifacts(archive, artifacts)
-        _read_inline_artifacts(raw_manifest, artifacts)
         _validate_journal_metadata(
             journal_ndjson,
             artifact_refs=set(artifacts.index),

@@ -43,7 +43,9 @@ def _production_bundle(path: Path) -> None:
                 )
             )
             sequence += 1
-    export_debug_bundle(SimpleNamespace(journal=SimpleNamespace(read=lambda: records)), path)
+    export_debug_bundle(
+        SimpleNamespace(journal=SimpleNamespace(read=lambda start, limit: records)), path
+    )
 
 
 def _run_gate(

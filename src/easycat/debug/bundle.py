@@ -21,7 +21,6 @@ import tempfile
 import zipfile
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from itertools import chain
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -47,6 +46,11 @@ from easycat.debug._bundle_models import (
     Manifest,
     checkpoint_id,
     parse_checkpoint_id,
+)
+from easycat.runtime._journal_codec import (
+    _RECORD_COLUMNS,
+    JournalVersionError,
+    has_current_journal,
 )
 from easycat.runtime._private_files import sqlite_readonly_uri
 
@@ -313,28 +317,14 @@ class RunBundle:
             raise BundleRecoveryError(f"Cannot open journal: {e}") from e
 
         try:
-            journal_ndjson = _read_journal_ndjson(conn)
+            journal_ndjson = _read_journal_ndjson(conn, journal_path)
+        except JournalVersionError as e:
+            raise BundleVersionError(str(e)) from e
         except sqlite3.DatabaseError as e:
             raise BundleRecoveryError(f"Cannot read journal records: {e}") from e
         finally:
             conn.close()
-        # Walk artifact directory.  Read blobs so downstream replay has
-        # the bytes available; respect the same 500MB cap as ``load`` to
-        # avoid OOM on a corrupted artifact tree.
-        artifacts = _ArtifactAccumulator()
-        if artifact_root and Path(artifact_root).exists():
-            root = Path(artifact_root)
-            for f in chain(root.glob("*/*.bin"), root.glob("*.bin")):
-                if f.is_symlink() or not f.is_file():
-                    continue
-                ref = f.stem
-                if f.parent != root and f.parent.name != ref[:2]:
-                    continue
-                if not _SHA256_REF.fullmatch(ref) or ref in artifacts.index:
-                    continue
-                size = f.stat().st_size
-                artifacts.ensure_capacity(size)
-                artifacts.add(ref, f.read_bytes())
+        artifacts = _read_artifact_directory(artifact_root)
         _validate_journal_metadata(
             journal_ndjson,
             artifact_refs=set(artifacts.index) if artifact_root is not None else None,
@@ -349,6 +339,22 @@ class RunBundle:
             artifact_index=artifacts.index,
             artifact_blobs=artifacts.blobs,
         )
+
+
+def _read_artifact_directory(artifact_root: str | Path | None) -> _ArtifactAccumulator:
+    """Read a session's artifact blobs, under the same 500MB cap as ``load``."""
+    artifacts = _ArtifactAccumulator()
+    if not artifact_root or not Path(artifact_root).exists():
+        return artifacts
+    for f in Path(artifact_root).glob("*/*.bin"):
+        if f.is_symlink() or not f.is_file():
+            continue
+        ref = f.stem
+        if f.parent.name != ref[:2] or not _SHA256_REF.fullmatch(ref):
+            continue
+        artifacts.ensure_capacity(f.stat().st_size)
+        artifacts.add(ref, f.read_bytes())
+    return artifacts
 
 
 def _partial_journal_error(
@@ -386,7 +392,7 @@ def _partial_journal_error(
 
 
 def _add_partial_journal_data(record: dict[str, Any], raw_data: Any) -> None:
-    """Recover one current-schema data cell without losing malformed evidence."""
+    """Recover one data cell without losing malformed evidence."""
     if not raw_data or raw_data == "{}":
         return
     try:
@@ -400,7 +406,7 @@ def _add_partial_journal_data(record: dict[str, Any], raw_data: Any) -> None:
 
 
 def _serialize_partial_record(record: dict[str, Any], *, sequence: Any) -> str:
-    """Serialize a recovered current-schema row with contextual validation."""
+    """Serialize a recovered row with contextual validation."""
     try:
         return json.dumps(record, default=str)
     except Exception as exc:
@@ -410,83 +416,41 @@ def _serialize_partial_record(record: dict[str, Any], *, sequence: Any) -> str:
         ) from exc
 
 
-def _serialize_legacy_journal_data(data: Any, *, sequence: Any) -> str:
-    """Serialize one legacy data cell or normalize its failure contract."""
-    if isinstance(data, str):
-        return data
-    try:
-        return json.dumps(data)
-    except Exception as exc:
-        raise BundleValidationError(
-            f"Legacy journal sequence {sequence!r} data cannot be serialized",
-            reason_code="INVALID_JOURNAL",
-        ) from exc
-
-
-def _read_journal_ndjson(conn: sqlite3.Connection) -> bytes:
-    """Read journal records from a SQLite database and return NDJSON bytes.
-
-    Tries the current ``journal`` table schema first, then falls back to
-    the legacy ``records(sequence, data)`` table for backwards compat.
-    """
-    # Check which tables exist.
-    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-
-    lines: list[str] = []
-
-    if "journal" in tables:
-        columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(journal)").fetchall()}
-
-        def select_column(name: str, fallback: str) -> str:
-            return name if name in columns else f"{fallback} AS {name}"
-
-        cursor = conn.execute(
-            "SELECT sequence, session_id, kind, name, wall_ns, mono_ns, "
-            f"{select_column('cpu_ns', '0')}, "
-            "turn_id, data, error_type, error_msg, "
-            f"{select_column('error_tb', 'NULL')}, "
-            f"{select_column('error_notes', 'NULL')}, "
-            "input_ref, output_ref, tags, "
-            f"{select_column('error_children', 'NULL')} "
-            "FROM journal ORDER BY sequence"
-        )
-        for row in cursor:
-            record: dict[str, Any] = {
-                "sequence": row[0],
-                "session_id": row[1],
-                "kind": row[2],
-                "name": row[3],
-                "wall_ns": row[4],
-                "mono_ns": row[5],
-                "cpu_ns": row[6],
-                "turn_id": row[7],
-            }
-            _add_partial_journal_data(record, row[8])
-            error = _partial_journal_error(
-                row[0],
-                row[9],
-                row[10],
-                row[11],
-                row[12],
-                row[16],
-            )
-            if error is not None:
-                record["error"] = error
-            if row[13]:
-                record["input_ref"] = row[13]
-            if row[14]:
-                record["output_ref"] = row[14]
-            if isinstance(row[15], str) and row[15]:
-                record["tags"] = row[15].split(",")
-            lines.append(_serialize_partial_record(record, sequence=row[0]))
-    elif "records" in tables:
-        # Legacy schema: single JSON blob per row.
-        cursor = conn.execute("SELECT sequence, data FROM records ORDER BY sequence")
-        for sequence, data in cursor:
-            lines.append(_serialize_legacy_journal_data(data, sequence=sequence))
-    else:
+def _read_journal_ndjson(conn: sqlite3.Connection, path: Path) -> bytes:
+    """Read journal records from a SQLite database and return NDJSON bytes."""
+    if not has_current_journal(conn, path):
         raise sqlite3.OperationalError("no recognized journal table found")
 
+    lines: list[str] = []
+    for row in conn.execute(f"SELECT {_RECORD_COLUMNS} FROM journal ORDER BY sequence"):
+        record: dict[str, Any] = {
+            "sequence": row[0],
+            "session_id": row[1],
+            "kind": row[2],
+            "name": row[3],
+            "wall_ns": row[4],
+            "mono_ns": row[5],
+            "cpu_ns": row[6],
+            "turn_id": row[7],
+        }
+        _add_partial_journal_data(record, row[8])
+        error = _partial_journal_error(
+            row[0],
+            row[9],
+            row[10],
+            row[11],
+            row[12],
+            row[16],
+        )
+        if error is not None:
+            record["error"] = error
+        if row[13]:
+            record["input_ref"] = row[13]
+        if row[14]:
+            record["output_ref"] = row[14]
+        if isinstance(row[15], str) and row[15]:
+            record["tags"] = row[15].split(",")
+        lines.append(_serialize_partial_record(record, sequence=row[0]))
     return "\n".join(lines).encode("utf-8")
 
 
@@ -494,9 +458,8 @@ def discover_bundles(data_dir: str | None = None) -> list[Path]:
     """Discover bundles in standard directories.
 
     Scans ``recordings/``, ``crash-dumps/``, and ``journals/`` so live and
-    crashed SQLite journals show up alongside exported ZIP bundles.  The
-    list[Path] signature is preserved for back-compat; callers that need a
-    per-path status use :func:`discover_bundles_with_status`.
+    crashed SQLite journals show up alongside exported ZIP bundles. Callers
+    that need a per-path status use :func:`discover_bundles_with_status`.
     """
     if data_dir is None:
         data_dir = os.environ.get("EASYCAT_DATA_DIR", ".easycat")

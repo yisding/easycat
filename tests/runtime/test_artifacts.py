@@ -2196,21 +2196,6 @@ if child_mode:
         assert reopened.put(b"b" * 60) == ""
         assert reopened.get(ref) == b"a" * 60
 
-    def test_legacy_flat_artifacts_remain_readable_and_counted(self, tmp_path):
-        payload = b"legacy-data"
-        ref = hashlib.sha256(payload).hexdigest()
-        artifact_dir = tmp_path / "artifacts" / "sess"
-        artifact_dir.mkdir(parents=True)
-        legacy_path = artifact_dir / f"{ref}.bin"
-        legacy_path.write_bytes(payload)
-
-        store = FilesystemArtifactStore("sess", data_dir=tmp_path, max_bytes=len(payload))
-
-        assert store._current_bytes == len(payload)
-        assert store.get(ref) == payload
-        assert store.has(ref)
-        assert store.put(payload) == ref
-
     def test_delete_reclaims_seeded_byte_budget(self, tmp_path):
         store = FilesystemArtifactStore("sess", data_dir=tmp_path, max_bytes=10)
         ref = store.put(b"a" * 10)

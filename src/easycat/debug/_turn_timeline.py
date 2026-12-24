@@ -213,10 +213,9 @@ def summarise_turns(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 if isinstance(audio_bytes, int) and stage == "stt":
                     bucket["stt_audio_bytes"] += audio_bytes
         # A single barge-in fans an InterruptSignal across all stages, so it
-        # produces one ``control_signal`` record per stage plus the legacy
-        # ``interruption`` event. We bookkeep both here and resolve the
-        # deduped count in the post-pass below so record order doesn't affect
-        # the result.
+        # produces one ``control_signal`` record per stage plus one
+        # ``interruption`` event. Count both here and choose in the post-pass
+        # below, so record order doesn't affect the result.
         if r.get("name") == CONTROL_SIGNAL_RECORD_NAME:
             data = r.get("data") or {}
             if isinstance(data, dict) and data.get("signal_kind") == "interrupt":
@@ -225,17 +224,17 @@ def summarise_turns(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     signal_id if isinstance(signal_id, str) else ""
                 )
         elif r.get("name") == INTERRUPTION_RECORD_NAME:
-            bucket["_legacy_interruptions"] = bucket.get("_legacy_interruptions", 0) + 1
+            bucket["_interruption_events"] = bucket.get("_interruption_events", 0) + 1
         if r.get("error"):
             bucket["error_count"] += 1
     rolled: list[dict[str, Any]] = []
     for turn_id in order:
         bucket = by_turn[turn_id]
-        # Prefer the deduped signal-id count; fall back to legacy
-        # ``interruption`` event count for older bundles.
+        # Prefer the distinct signal ids; a turn without them still has its
+        # ``interruption`` events.
         signal_count = len(bucket["_interrupt_signal_ids"])
-        legacy_count = bucket.pop("_legacy_interruptions", 0)
-        bucket["interruption_count"] = signal_count if signal_count else legacy_count
+        event_count = bucket.pop("_interruption_events", 0)
+        bucket["interruption_count"] = signal_count if signal_count else event_count
         bucket.pop("_interrupt_signal_ids", None)
         first = bucket["first_wall_ns"]
         last = bucket["last_wall_ns"]

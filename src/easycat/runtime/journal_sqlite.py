@@ -21,15 +21,15 @@ from easycat.redaction import RedactionPolicy, validate_redaction_policy
 from easycat.runtime._crash_sweep_schedule import _sweep_crashed_journals_if_due
 from easycat.runtime._journal_codec import (
     _JOURNAL_INSERT_SQL,
+    _RECORD_COLUMNS,
     _SQLITE_SCHEMA,
     _build_slice_where,
     _encode_journal_row,
-    _ensure_index_backfill,
-    _ensure_journal_schema,
     _insert_tag_index_rows,
     _journal_record_for_append,
     _persist_degraded_marker,
     _row_to_record,
+    has_current_journal,
 )
 from easycat.runtime._journal_lock import journal_file_claim
 from easycat.runtime._private_files import harden_sqlite_files, mkdir_private, touch_private_file
@@ -189,10 +189,10 @@ class SqliteJournal:
 
             # Eager warmup — open DB and apply PRAGMAs now.
             self._conn = self._open_connection()
-            self._conn.executescript(_SQLITE_SCHEMA)
-            _ensure_journal_schema(self._conn)
 
             try:
+                if not has_current_journal(self._conn, self._db_path):
+                    self._conn.executescript(_SQLITE_SCHEMA)
                 self._claim_live_journal()
                 self._initialize_live_journal(session_id, existed=existed)
                 _begin_filesystem_artifact_epoch(root, session_id, self._conn)
@@ -257,9 +257,6 @@ class SqliteJournal:
 
     def _initialize_live_journal(self, session_id: str, *, existed: bool) -> None:
         prior_count = self._reconcile_prior_session(session_id) if existed else 0
-        # After reconcile the live table is empty (prior rows were promoted
-        # or truncated), so the pre-v2 backfill only stamps the version.
-        _ensure_index_backfill(self._conn)
 
         # Clear prior-session state markers (we're starting a new session).
         self._conn.execute("DELETE FROM session_state WHERE key IN ('clean_close', 'degraded')")
@@ -501,7 +498,7 @@ class SqliteJournal:
     def read(self, start: int = 0, limit: int | None = None) -> list[JournalRecord]:
         _validate_read_limit(limit)
         with self._lock:
-            sql = "SELECT * FROM journal WHERE sequence >= ? ORDER BY sequence"
+            sql = f"SELECT {_RECORD_COLUMNS} FROM journal WHERE sequence >= ? ORDER BY sequence"
             params: list[Any] = [start]
             if limit is not None:
                 sql += " LIMIT ?"
@@ -524,14 +521,10 @@ class SqliteJournal:
             turn_id=turn_id,
             name=name,
             tags=tags,
-            # A live journal always has the ``journal_tags`` junction (created +
-            # backfilled on open), so tag filters use the index rather than a
-            # comma-string scan.
-            use_tag_index=True,
         )
         with self._lock:
             rows = self._conn.execute(
-                f"SELECT * FROM journal{where} ORDER BY sequence", params
+                f"SELECT {_RECORD_COLUMNS} FROM journal{where} ORDER BY sequence", params
             ).fetchall()
         return [_row_to_record(r) for r in rows]
 
@@ -544,7 +537,8 @@ class SqliteJournal:
         """
         with self._lock:
             rows = self._conn.execute(
-                "SELECT * FROM journal WHERE stage = ? OR observed_stage = ? ORDER BY sequence",
+                f"SELECT {_RECORD_COLUMNS} FROM journal "
+                "WHERE stage = ? OR observed_stage = ? ORDER BY sequence",
                 [stage_name, stage_name],
             ).fetchall()
         return [_row_to_record(r) for r in rows]

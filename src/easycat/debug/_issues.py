@@ -328,7 +328,7 @@ _BOT_WINDOW_CLOSED = BOT_STOPPED_SPEAKING_RECORD_NAME
 
 
 def _is_interruption(record: Mapping[str, Any]) -> bool:
-    """True when *record* is a barge-in (legacy event or fanned control signal)."""
+    """True when *record* is a barge-in (event or fanned control signal)."""
     name = record.get("name")
     if name == _INTERRUPTION:
         return True

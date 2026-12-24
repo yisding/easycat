@@ -353,17 +353,13 @@ def _referenced_artifact_refs(db_path: Path) -> set[str] | None:
 
 
 def _artifact_source_path(source_root: Path, ref: str) -> Path | None:
-    """Find one non-symlink artifact in sharded or legacy-flat storage."""
-    for path in (source_root / ref[:2] / f"{ref}.bin", source_root / f"{ref}.bin"):
-        try:
-            valid_source = (
-                not path.parent.is_symlink() and path.is_file() and not path.is_symlink()
-            )
-        except OSError:
-            continue
-        if valid_source:
-            return path
-    return None
+    """Find one artifact, refusing a symlink."""
+    path = source_root / ref[:2] / f"{ref}.bin"
+    try:
+        valid_source = not path.parent.is_symlink() and path.is_file() and not path.is_symlink()
+    except OSError:
+        return None
+    return path if valid_source else None
 
 
 def _crashed_state(db_path: Path) -> str:

@@ -683,6 +683,7 @@ def _flat_journal_bundle(tmp_path, rows, blobs):
     import sqlite3
 
     from easycat.debug.bundle import RunBundle
+    from easycat.runtime._journal_codec import _SQLITE_SCHEMA
 
     artifacts = tmp_path / "artifacts"
     refs = {}
@@ -693,14 +694,11 @@ def _flat_journal_bundle(tmp_path, rows, blobs):
         refs[key] = digest
     db = tmp_path / "journal.sqlite"
     conn = sqlite3.connect(db)
-    conn.execute(
-        "CREATE TABLE journal (sequence INTEGER, session_id TEXT, kind TEXT, name TEXT, "
-        "wall_ns INTEGER, mono_ns INTEGER, turn_id TEXT, data TEXT, error_type TEXT, "
-        "error_msg TEXT, input_ref TEXT, output_ref TEXT, tags TEXT)"
-    )
+    conn.executescript(_SQLITE_SCHEMA)
     for seq, name, mono_ns, data, output_key in rows:
         conn.execute(
-            "INSERT INTO journal VALUES (?,'s','event',?,?,?,'t1',?,NULL,NULL,NULL,?,NULL)",
+            "INSERT INTO journal (sequence, session_id, kind, name, wall_ns, mono_ns, turn_id, "
+            "data, output_ref) VALUES (?,'s','event',?,?,?,'t1',?,?)",
             (seq, name, mono_ns, mono_ns, json.dumps(data), refs.get(output_key)),
         )
     conn.commit()

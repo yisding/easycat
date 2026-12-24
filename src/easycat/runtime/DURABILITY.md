@@ -175,8 +175,7 @@ prior epoch with no surviving journal reference are deleted with the same
 crash-recoverable accounting protocol used by explicit deletes. Artifacts
 written before the first journal exists are initially unbound and adopted by
 that first journal. Unknown or invalid ownership metadata is preserved rather
-than guessed at, and artifacts created before ownership metadata was introduced
-remain unmanaged for backward compatibility.
+than guessed at, and so is an artifact with no ownership file.
 
 ### Crashed-journal sweep
 

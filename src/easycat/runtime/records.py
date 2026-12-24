@@ -1,7 +1,6 @@
 """Structured record types for the ExecutionJournal.
 
-All record dataclasses are frozen.  Fields added after the initial release
-must have defaults so older bundles remain loadable.
+All record dataclasses are frozen.
 """
 
 from __future__ import annotations

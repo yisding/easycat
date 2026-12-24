@@ -28,6 +28,7 @@ from easycat.debug.bundle import (
 )
 from easycat.debug.export import export_debug_bundle
 from easycat.debug.testing import load_bundle
+from easycat.runtime._journal_codec import _SQLITE_SCHEMA
 from easycat.runtime.artifacts import FilesystemArtifactStore, InMemoryArtifactStore
 from easycat.runtime.journal_memory import InMemoryRingBuffer
 from easycat.runtime.records import ErrorInfo, JournalRecord, JournalRecordKind, TimingInfo
@@ -790,25 +791,6 @@ class TestBundleExport:
         assert not path.exists()
         assert outside_path.read_bytes() == payload
 
-    def test_inline_export_streams_sharded_files(self, tmp_path):
-        payload = b"inline-streamed-artifact"
-        store = FilesystemArtifactStore("sess", data_dir=tmp_path)
-        ref = store.put(payload)
-        path = tmp_path / "inline-streamed.zip"
-
-        export_debug_bundle(
-            _FakeSession(
-                debug="full",
-                journal=_FakeJournal([{"sequence": 1, "input_ref": ref}]),
-                artifact_store=store,
-            ),
-            path,
-            inline_artifacts=True,
-        )
-
-        loaded = RunBundle.load(path)
-        assert loaded.artifact_blobs[ref] == payload
-
     def test_export_rejects_oversize_artifact_before_reading_it(self, tmp_path, monkeypatch):
         import easycat.debug.export as export_module
 
@@ -885,29 +867,6 @@ class TestBundleExport:
         }
         assert path.read_bytes() == b"existing archive"
         assert list(tmp_path.glob("*.tmp")) == []
-
-    def test_inline_export_rejects_artifact_count_overflow(self, tmp_path, monkeypatch):
-        import easycat.debug.export as export_module
-
-        monkeypatch.setattr(export_module, "_INLINE_ARTIFACT_COUNT_CAP", 1)
-        first_ref = hashlib.sha256(b"first").hexdigest()
-        second_ref = hashlib.sha256(b"second").hexdigest()
-        artifacts = {first_ref: b"first", second_ref: b"second"}
-        session = _FakeSession(
-            debug="full",
-            journal=_FakeJournal(
-                [
-                    {"sequence": 1, "input_ref": first_ref},
-                    {"sequence": 2, "output_ref": second_ref},
-                ]
-            ),
-            artifact_store=_FakeArtifactStore(artifacts),
-        )
-
-        with pytest.raises(BundleValidationError) as exc_info:
-            export_debug_bundle(session, tmp_path / "too-many-inline.zip", inline_artifacts=True)
-
-        assert exc_info.value.reason_code == "SIZE_EXCEEDED"
 
     def test_export_omits_stale_artifacts_after_clean_journal_reuse(self, tmp_path):
         from easycat.runtime import SqliteJournal
@@ -1140,6 +1099,12 @@ class TestBundleValidation:
         with pytest.raises(BundleVersionError, match="newer than"):
             RunBundle.load(bundle_path)
 
+    @pytest.mark.parametrize("manifest", [{"format_version": 0}, {}])
+    def test_format_version_too_old(self, tmp_path, manifest):
+        bundle_path = _make_bundle_zip(tmp_path, manifest=manifest)
+        with pytest.raises(BundleVersionError, match="format_version 0 is older than"):
+            RunBundle.load(bundle_path)
+
     @pytest.mark.parametrize(
         "manifest",
         [
@@ -1150,25 +1115,6 @@ class TestBundleValidation:
     )
     def test_invalid_manifest_shape_is_rejected(self, tmp_path, manifest):
         bundle_path = _make_bundle_zip(tmp_path, manifest=manifest)
-        with pytest.raises(BundleValidationError) as exc_info:
-            RunBundle.load(bundle_path)
-        assert exc_info.value.reason_code == "INVALID_MANIFEST"
-
-    @pytest.mark.parametrize(
-        "inline_artifacts",
-        [
-            [],
-            {"a" * 64: 123},
-        ],
-    )
-    def test_invalid_inline_artifacts_shape_is_rejected(self, tmp_path, inline_artifacts):
-        bundle_path = _make_bundle_zip(
-            tmp_path,
-            manifest={
-                "format_version": FORMAT_VERSION,
-                "inline_artifacts": inline_artifacts,
-            },
-        )
         with pytest.raises(BundleValidationError) as exc_info:
             RunBundle.load(bundle_path)
         assert exc_info.value.reason_code == "INVALID_MANIFEST"
@@ -1238,6 +1184,20 @@ class TestBundleValidation:
 # ── TestBundlePartialJournal ────────────────────────────────────
 
 
+def _write_sqlite_journal(path: Path, records: list[dict]) -> None:
+    """Write *records* into a SQLite journal without going through a session."""
+    conn = sqlite3.connect(path)
+    conn.executescript(_SQLITE_SCHEMA)
+    for record in records:
+        conn.execute(
+            "INSERT INTO journal (sequence, session_id, kind, data, output_ref) "
+            "VALUES (?, 'sess', 'event', ?, ?)",
+            (record["sequence"], json.dumps(record.get("data", {})), record.get("output_ref")),
+        )
+    conn.commit()
+    conn.close()
+
+
 class TestBundlePartialJournal:
     @pytest.mark.parametrize("directory_name", ["runs?blue", "runs#blue"])
     def test_from_partial_journal_handles_reserved_uri_characters(
@@ -1248,14 +1208,7 @@ class TestBundlePartialJournal:
         data_dir = tmp_path / directory_name
         data_dir.mkdir()
         db_path = data_dir / "partial.sqlite"
-        conn = sqlite3.connect(db_path)
-        conn.execute("CREATE TABLE records (sequence INTEGER PRIMARY KEY, data TEXT)")
-        conn.execute(
-            "INSERT INTO records (sequence, data) VALUES (?, ?)",
-            (1, json.dumps({"sequence": 1, "data": {"stage": "agent"}})),
-        )
-        conn.commit()
-        conn.close()
+        _write_sqlite_journal(db_path, [{"sequence": 1, "data": {"stage": "agent"}}])
 
         bundle = RunBundle.from_partial_journal(db_path)
 
@@ -1264,18 +1217,13 @@ class TestBundlePartialJournal:
     def test_from_partial_journal(self, tmp_path):
         """from_partial_journal should load from SQLite journal + artifacts."""
         db_path = tmp_path / "test.sqlite"
-        conn = sqlite3.connect(str(db_path))
-        conn.execute("CREATE TABLE records (sequence INTEGER PRIMARY KEY, data TEXT)")
-        conn.execute(
-            "INSERT INTO records (sequence, data) VALUES (?, ?)",
-            (1, json.dumps({"sequence": 1, "data": {"stage": "stt"}})),
+        _write_sqlite_journal(
+            db_path,
+            [
+                {"sequence": 1, "data": {"stage": "stt"}},
+                {"sequence": 2, "data": {"stage": "agent"}},
+            ],
         )
-        conn.execute(
-            "INSERT INTO records (sequence, data) VALUES (?, ?)",
-            (2, json.dumps({"sequence": 2, "data": {"stage": "agent"}})),
-        )
-        conn.commit()
-        conn.close()
 
         bundle = RunBundle.from_partial_journal(db_path)
         records = list(bundle.records())
@@ -1470,7 +1418,7 @@ class TestBundlePartialJournal:
         conn = sqlite3.connect(db_path)
         conn.execute(
             "UPDATE journal SET tags = ? WHERE sequence = ?",
-            (sqlite3.Binary(b"legacy"), sequence),
+            (sqlite3.Binary(b"blob"), sequence),
         )
         conn.commit()
         conn.close()
@@ -1479,117 +1427,39 @@ class TestBundlePartialJournal:
 
         assert "tags" not in recovered
 
-    def test_from_partial_legacy_journal_table_without_optional_columns(self, tmp_path):
-        db_path = tmp_path / "legacy.sqlite"
-        conn = sqlite3.connect(str(db_path))
-        conn.execute(
-            "CREATE TABLE journal ("
-            "sequence INTEGER PRIMARY KEY, session_id TEXT, kind TEXT, name TEXT, "
-            "wall_ns INTEGER, mono_ns INTEGER, turn_id TEXT, data TEXT, "
-            "error_type TEXT, error_msg TEXT, input_ref TEXT, output_ref TEXT, tags TEXT)"
-        )
-        conn.execute(
-            "INSERT INTO journal VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                1,
-                "legacy-session",
-                "event",
-                "legacy_failure",
-                10,
-                20,
-                None,
-                "{}",
-                "ValueError",
-                "bad",
-                None,
-                None,
-                "",
-            ),
-        )
+    @pytest.mark.parametrize("version", [1, 3, None])
+    def test_from_partial_journal_refuses_another_format_version(self, tmp_path, version):
+        db_path = tmp_path / "other-version.sqlite"
+        _write_sqlite_journal(db_path, [{"sequence": 1}])
+        conn = sqlite3.connect(db_path)
+        conn.execute("DELETE FROM schema_version")
+        if version is not None:
+            conn.execute("INSERT INTO schema_version (version) VALUES (?)", (version,))
         conn.commit()
         conn.close()
 
-        recovered = next(iter(RunBundle.from_partial_journal(db_path).records()))
-
-        assert recovered["cpu_ns"] == 0
-        assert recovered["error"] == {
-            "type": "ValueError",
-            "message": "bad",
-            "traceback": None,
-            "notes": None,
-            "children": [],
-        }
-
-    def test_from_partial_journal_rejects_malformed_legacy_record(self, tmp_path):
-        db_path = tmp_path / "malformed.sqlite"
-        conn = sqlite3.connect(str(db_path))
-        conn.execute("CREATE TABLE records (sequence INTEGER PRIMARY KEY, data TEXT)")
-        conn.execute(
-            "INSERT INTO records (sequence, data) VALUES (?, ?)",
-            (1, "not-json"),
-        )
-        conn.commit()
-        conn.close()
-
-        with pytest.raises(BundleValidationError, match="line 1 is not valid JSON") as exc_info:
+        with pytest.raises(BundleVersionError) as exc_info:
             RunBundle.from_partial_journal(db_path)
 
-        assert exc_info.value.reason_code == "INVALID_JOURNAL"
-
-    def test_from_partial_journal_normalizes_unserializable_legacy_data(self, tmp_path):
-        db_path = tmp_path / "malformed-blob.sqlite"
-        conn = sqlite3.connect(str(db_path))
-        conn.execute("CREATE TABLE records (sequence INTEGER PRIMARY KEY, data BLOB)")
-        conn.execute(
-            "INSERT INTO records (sequence, data) VALUES (?, ?)",
-            (7, sqlite3.Binary(b"\xff")),
+        assert str(exc_info.value) == (
+            f"{db_path} has journal format version {version}, and this easycat reads only "
+            "version 2. Open it with the easycat that wrote it."
         )
-        conn.commit()
-        conn.close()
 
-        with pytest.raises(
-            BundleValidationError,
-            match="Legacy journal sequence 7 data cannot be serialized",
-        ) as exc_info:
-            RunBundle.from_partial_journal(db_path)
-
-        assert exc_info.value.reason_code == "INVALID_JOURNAL"
-        assert isinstance(exc_info.value.__cause__, TypeError)
-
-    def test_from_partial_journal_with_artifacts(self, tmp_path):
-        """Legacy flat artifacts from the filesystem should be indexed."""
-        db_path = tmp_path / "test.sqlite"
-        conn = sqlite3.connect(str(db_path))
+    def test_from_partial_journal_refuses_a_database_without_a_journal(self, tmp_path):
+        db_path = tmp_path / "other.sqlite"
+        conn = sqlite3.connect(db_path)
         conn.execute("CREATE TABLE records (sequence INTEGER PRIMARY KEY, data TEXT)")
-        conn.execute(
-            "INSERT INTO records (sequence, data) VALUES (?, ?)",
-            (1, json.dumps({"sequence": 1})),
-        )
         conn.commit()
         conn.close()
 
-        art_dir = tmp_path / "artifacts"
-        art_dir.mkdir()
-        data = b"artifact-content"
-        ref = hashlib.sha256(data).hexdigest()
-        (art_dir / f"{ref}.bin").write_bytes(data)
-
-        bundle = RunBundle.from_partial_journal(db_path, artifact_root=art_dir)
-        assert ref in bundle.artifact_index
-        assert bundle.artifact_index[ref].ref == ref
-        assert bundle.artifact_index[ref].size_bytes == len(data)
+        with pytest.raises(BundleRecoveryError, match="no recognized journal table found"):
+            RunBundle.from_partial_journal(db_path)
 
     def test_from_partial_journal_rejects_dangling_artifact_reference(self, tmp_path):
         db_path = tmp_path / "dangling.sqlite"
-        conn = sqlite3.connect(str(db_path))
-        conn.execute("CREATE TABLE records (sequence INTEGER PRIMARY KEY, data TEXT)")
         ref = "a" * 64
-        conn.execute(
-            "INSERT INTO records (sequence, data) VALUES (?, ?)",
-            (1, json.dumps({"sequence": 1, "output_ref": ref})),
-        )
-        conn.commit()
-        conn.close()
+        _write_sqlite_journal(db_path, [{"sequence": 1, "output_ref": ref}])
         artifact_root = tmp_path / "artifacts"
         artifact_root.mkdir()
 
@@ -1600,15 +1470,8 @@ class TestBundlePartialJournal:
 
     def test_from_partial_journal_allows_unresolved_refs_without_artifact_root(self, tmp_path):
         db_path = tmp_path / "dangling.sqlite"
-        conn = sqlite3.connect(str(db_path))
-        conn.execute("CREATE TABLE records (sequence INTEGER PRIMARY KEY, data TEXT)")
         ref = "a" * 64
-        conn.execute(
-            "INSERT INTO records (sequence, data) VALUES (?, ?)",
-            (1, json.dumps({"sequence": 1, "output_ref": ref})),
-        )
-        conn.commit()
-        conn.close()
+        _write_sqlite_journal(db_path, [{"sequence": 1, "output_ref": ref}])
 
         recovered = list(RunBundle.from_partial_journal(db_path).records())
 
@@ -1616,14 +1479,7 @@ class TestBundlePartialJournal:
 
     def test_from_partial_journal_with_sharded_artifacts(self, tmp_path):
         db_path = tmp_path / "test.sqlite"
-        conn = sqlite3.connect(str(db_path))
-        conn.execute("CREATE TABLE records (sequence INTEGER PRIMARY KEY, data TEXT)")
-        conn.execute(
-            "INSERT INTO records (sequence, data) VALUES (?, ?)",
-            (1, json.dumps({"sequence": 1})),
-        )
-        conn.commit()
-        conn.close()
+        _write_sqlite_journal(db_path, [{"sequence": 1}])
 
         store = FilesystemArtifactStore("sess", data_dir=tmp_path)
         data = b"sharded-artifact-content"
@@ -1640,15 +1496,12 @@ class TestBundlePartialJournal:
     def test_from_partial_journal_rejects_artifact_checksum_mismatch(self, tmp_path):
         """Recovery must not trust corrupted bytes stored under a digest filename."""
         db_path = tmp_path / "test.sqlite"
-        conn = sqlite3.connect(str(db_path))
-        conn.execute("CREATE TABLE records (sequence INTEGER PRIMARY KEY, data TEXT)")
-        conn.commit()
-        conn.close()
+        _write_sqlite_journal(db_path, [])
 
         art_dir = tmp_path / "artifacts"
-        art_dir.mkdir()
         ref = hashlib.sha256(b"expected").hexdigest()
-        (art_dir / f"{ref}.bin").write_bytes(b"tampered")
+        (art_dir / ref[:2]).mkdir(parents=True)
+        (art_dir / ref[:2] / f"{ref}.bin").write_bytes(b"tampered")
 
         with pytest.raises(BundleValidationError) as exc_info:
             RunBundle.from_partial_journal(db_path, artifact_root=art_dir)

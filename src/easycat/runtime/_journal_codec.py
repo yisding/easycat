@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import json
 import logging
+import sqlite3
 import time
+from pathlib import Path
 from typing import Any
 
 from easycat.redaction import RedactionPolicy
@@ -28,8 +30,14 @@ from easycat.runtime.safe_defaults import apply_write_filter
 logger = logging.getLogger(__name__)
 
 
-_SQLITE_SCHEMA = """\
-CREATE TABLE IF NOT EXISTS journal (
+# Bump this when the tables below change. A file with another version is refused,
+# not converted.
+JOURNAL_SCHEMA_VERSION = 2
+
+# One transaction, so a file has all of the schema or none of it.
+_SQLITE_SCHEMA = f"""\
+BEGIN;
+CREATE TABLE journal (
     sequence     INTEGER PRIMARY KEY,
     session_id   TEXT    NOT NULL,
     kind         TEXT    NOT NULL,
@@ -38,7 +46,7 @@ CREATE TABLE IF NOT EXISTS journal (
     mono_ns      INTEGER NOT NULL DEFAULT 0,
     cpu_ns       INTEGER NOT NULL DEFAULT 0,
     turn_id      TEXT,
-    data         TEXT    NOT NULL DEFAULT '{}',
+    data         TEXT    NOT NULL DEFAULT '{{}}',
     error_type   TEXT,
     error_msg    TEXT,
     error_tb     TEXT,
@@ -50,28 +58,62 @@ CREATE TABLE IF NOT EXISTS journal (
     stage        TEXT,
     observed_stage TEXT
 );
-CREATE TABLE IF NOT EXISTS schema_version (
-    version INTEGER PRIMARY KEY
+CREATE INDEX idx_journal_turn_id ON journal(turn_id);
+CREATE INDEX idx_journal_stage ON journal(stage);
+CREATE INDEX idx_journal_observed_stage ON journal(observed_stage);
+CREATE TABLE journal_tags (
+    tag      TEXT    NOT NULL,
+    sequence INTEGER NOT NULL,
+    PRIMARY KEY (tag, sequence)
 );
-CREATE TABLE IF NOT EXISTS session_state (
+CREATE TABLE session_state (
     key   TEXT PRIMARY KEY,
     value TEXT
 );
-INSERT OR IGNORE INTO schema_version (version) VALUES (1);
+CREATE TABLE schema_version (
+    version INTEGER PRIMARY KEY
+);
+INSERT INTO schema_version (version) VALUES ({JOURNAL_SCHEMA_VERSION});
+COMMIT;
 """
 
-_INDEX_MIGRATION_VERSION = 2
-_INDEX_BACKFILL_BATCH_SIZE = 500
+
+class JournalVersionError(sqlite3.DatabaseError):
+    """The file is a journal, but in a format this EasyCat does not read."""
 
 
-# The column list, the placeholders and the value-tuple builder
-# (``_encode_journal_row``) must stay in the same order; ``_row_to_record``
-# decodes what they write.
-_JOURNAL_INSERT_SQL = (
-    "INSERT INTO journal "
-    "(sequence, session_id, kind, name, wall_ns, mono_ns, cpu_ns, "
+def has_current_journal(conn: sqlite3.Connection, path: str | Path) -> bool:
+    """Return whether the file holds a journal; raise if its version is not ours.
+
+    ``False`` means the file has no ``journal`` table: it is new, or it is some
+    other SQLite database.
+    """
+    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "journal" not in tables:
+        return False
+    version = None
+    if "schema_version" in tables:
+        version = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
+    if version != JOURNAL_SCHEMA_VERSION:
+        raise JournalVersionError(
+            f"{path} has journal format version {version}, and this easycat reads only "
+            f"version {JOURNAL_SCHEMA_VERSION}. Open it with the easycat that wrote it."
+        )
+    return True
+
+
+# The fields of a record, in the order ``_row_to_record`` unpacks them. ``stage``
+# and ``observed_stage`` are not listed: they are search columns copied out of
+# ``data``.
+_RECORD_COLUMNS = (
+    "sequence, session_id, kind, name, wall_ns, mono_ns, cpu_ns, "
     "turn_id, data, error_type, error_msg, error_tb, error_notes, "
-    "input_ref, output_ref, tags, error_children, stage, observed_stage) "
+    "input_ref, output_ref, tags, error_children"
+)
+
+# ``_encode_journal_row`` builds the values in this column order.
+_JOURNAL_INSERT_SQL = (
+    f"INSERT INTO journal ({_RECORD_COLUMNS}, stage, observed_stage) "
     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 )
 
@@ -115,28 +157,16 @@ def _build_slice_where(
     turn_id: str | None = None,
     name: str | None = None,
     tags: frozenset[str] | None = None,
-    use_tag_index: bool = False,
 ) -> tuple[str, list[Any]]:
-    """Build the ``WHERE`` clause + params shared by every SQL ``slice``.
+    """Build the ``WHERE`` clause + params for ``slice``.
 
     ``kind``/``session_id``/``turn_id``/``name`` map to indexed equality
     predicates (``turn_id`` is backed by ``idx_journal_turn_id``).
 
     ``tags`` uses subset semantics — a record matches when every requested tag
     is present — matching the in-memory backend (``requested <= record.tags``).
-    Two tag strategies are available:
-
-    * ``use_tag_index=True`` (live SQL backends): each requested tag becomes a
-      ``sequence IN (SELECT sequence FROM journal_tags WHERE tag = ?)``
-      predicate served by the ``journal_tags(tag, sequence)`` primary-key
-      index — no full-table scan.
-    * ``use_tag_index=False`` (default; read-only views over arbitrary/older
-      files that may predate the junction table): each requested tag matches
-      the comma-wrapped ``tags`` column exactly via
-      ``instr(',' || tags || ',', ',tag,') > 0``.  ``instr`` compares bytes, so
-      the match is case-sensitive like the tag index (SQLite ``LIKE`` folds
-      ASCII case) and has no wildcard characters to escape.  This stays
-      correct on files that lack ``journal_tags`` at the cost of a scan.
+    The primary key of ``journal_tags`` serves each tag, so there is no
+    full-table scan.
     """
     clauses: list[str] = []
     params: list[Any] = []
@@ -154,12 +184,8 @@ def _build_slice_where(
         params.append(name)
     if tags:
         for tag in sorted(tags):
-            if use_tag_index:
-                clauses.append("sequence IN (SELECT sequence FROM journal_tags WHERE tag = ?)")
-                params.append(tag)
-            else:
-                clauses.append("instr(',' || tags || ',', ?) > 0")
-                params.append(f",{tag},")
+            clauses.append("sequence IN (SELECT sequence FROM journal_tags WHERE tag = ?)")
+            params.append(tag)
     where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
     return where, params
 
@@ -241,120 +267,6 @@ def _error_info_from_dict(value: Any) -> ErrorInfo | None:
     )
 
 
-def _ensure_journal_schema(conn: Any) -> None:
-    """Additively migrate an existing ``journal`` table to the current schema.
-
-    ``CREATE TABLE IF NOT EXISTS`` keeps a pre-existing table's *old* column
-    set, so a file written by an older EasyCat needs the newer columns, index
-    predicates, and side tables added by ``ALTER``/``CREATE ... IF NOT
-    EXISTS`` here.  All operations are additive — no data is dropped — so
-    crash-dump promotion and the recovered-session marker flow keep working.
-
-    This applies only additive DDL. The stage/tag-index *backfill* is a
-    separate step (:func:`_ensure_index_backfill`) that callers run after
-    prior-session reconciliation, so rows that are about to be truncated
-    (crash-dump promotion, clean reuse) are never rewritten first.
-    """
-    columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(journal)").fetchall()}
-    if "error_children" not in columns:
-        conn.execute("ALTER TABLE journal ADD COLUMN error_children TEXT")
-    if "stage" not in columns:
-        conn.execute("ALTER TABLE journal ADD COLUMN stage TEXT")
-    if "observed_stage" not in columns:
-        conn.execute("ALTER TABLE journal ADD COLUMN observed_stage TEXT")
-    # Idempotent for a current-schema file (already created by _SQLITE_SCHEMA);
-    # this is what backfills the query surface for an older file.
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_journal_turn_id ON journal(turn_id)")
-    conn.execute("CREATE INDEX IF NOT EXISTS idx_journal_stage ON journal(stage)")
-    conn.execute(
-        "CREATE INDEX IF NOT EXISTS idx_journal_observed_stage ON journal(observed_stage)"
-    )
-    conn.execute(
-        "CREATE TABLE IF NOT EXISTS journal_tags ("
-        "tag TEXT NOT NULL, sequence INTEGER NOT NULL, PRIMARY KEY (tag, sequence))"
-    )
-
-
-def _ensure_index_backfill(conn: Any) -> None:
-    """Backfill derived stage columns and tag-index rows for pre-v2 files.
-
-    Tracked by ``schema_version``: completion is recorded only after every
-    historical row has been processed, so a process failure mid-backfill
-    safely resumes on the next open. Run this *after* prior-session
-    reconciliation — the live table is empty by then (prior rows were
-    promoted/truncated), so the scan is O(0).
-    """
-    version_row = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()
-    version = int(version_row[0]) if version_row and version_row[0] is not None else 0
-    if version < _INDEX_MIGRATION_VERSION:
-        _backfill_index_columns(conn)
-        conn.execute(
-            "INSERT OR IGNORE INTO schema_version (version) VALUES (?)",
-            (_INDEX_MIGRATION_VERSION,),
-        )
-
-
-def _index_updates_for_rows(
-    rows: list[tuple[Any, Any, Any]],
-) -> tuple[list[tuple[str, int]], list[tuple[str, int]], list[tuple[str, int]]]:
-    """Decode one migration batch into bulk update parameters."""
-    stage_updates: list[tuple[str, int]] = []
-    observed_stage_updates: list[tuple[str, int]] = []
-    tag_rows: list[tuple[str, int]] = []
-    for sequence, data_str, tags_str in rows:
-        try:
-            data = json.loads(data_str) if data_str else {}
-        except (TypeError, ValueError):
-            data = {}
-        record_data = data if isinstance(data, dict) else None
-        stage = _stage_of(record_data)
-        observed_stage = _observed_stage_of(record_data)
-        if stage is not None:
-            stage_updates.append((stage, sequence))
-        if observed_stage is not None:
-            observed_stage_updates.append((observed_stage, sequence))
-        if tags_str:
-            tag_rows.extend((tag, sequence) for tag in str(tags_str).split(",") if tag)
-    return stage_updates, observed_stage_updates, tag_rows
-
-
-def _backfill_index_columns(conn: Any) -> None:
-    """Idempotently populate derived indexes in bounded keyset batches."""
-    last_sequence: int | None = None
-    while True:
-        if last_sequence is None:
-            rows = conn.execute(
-                "SELECT sequence, data, tags FROM journal ORDER BY sequence LIMIT ?",
-                (_INDEX_BACKFILL_BATCH_SIZE,),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                "SELECT sequence, data, tags FROM journal WHERE sequence > ? "
-                "ORDER BY sequence LIMIT ?",
-                (last_sequence, _INDEX_BACKFILL_BATCH_SIZE),
-            ).fetchall()
-        if not rows:
-            return
-
-        stage_updates, observed_stage_updates, tag_rows = _index_updates_for_rows(rows)
-        if stage_updates:
-            conn.executemany(
-                "UPDATE journal SET stage = ? WHERE sequence = ?",
-                stage_updates,
-            )
-        if observed_stage_updates:
-            conn.executemany(
-                "UPDATE journal SET observed_stage = ? WHERE sequence = ?",
-                observed_stage_updates,
-            )
-        if tag_rows:
-            conn.executemany(
-                "INSERT OR IGNORE INTO journal_tags (tag, sequence) VALUES (?, ?)",
-                tag_rows,
-            )
-        last_sequence = int(rows[-1][0])
-
-
 def _journal_record_for_append(
     *,
     sequence: int,
@@ -389,7 +301,7 @@ def _journal_record_for_append(
 
 
 def _persist_degraded_marker(conn: Any, session_id: str, exc: Exception) -> None:
-    """Best-effort: record that a SQL-backed journal entered degraded mode.
+    """Best-effort: record that the journal entered degraded mode.
 
     Makes degradation recoverable from the persisted file itself (so a bundle
     loaded fresh from disk can tell the journal silently dropped records), to
@@ -403,8 +315,7 @@ def _persist_degraded_marker(conn: Any, session_id: str, exc: Exception) -> None
       records;
     * a ``JournalDegraded`` row in the ``journal`` table at ``sequence=-1``
       (mirroring ``InMemoryRingBuffer``), so ``slice(kind=DEGRADED)`` and
-      ``read(start=-1)`` rehydrate it via the existing ``_row_to_record``
-      branch that was otherwise dead for the persistent backends.
+      ``read(start=-1)`` return it.
 
     The journal table has a ``sequence INTEGER PRIMARY KEY`` so a second
     failure is idempotent via ``INSERT OR REPLACE``.
@@ -447,27 +358,7 @@ def _persist_degraded_marker(conn: Any, session_id: str, exc: Exception) -> None
         logger.debug("Failed to commit degraded markers", exc_info=True)
 
 
-def _normalize_journal_row(row: tuple[Any, ...]) -> tuple[Any, ...]:
-    """Coerce a raw ``SELECT *`` row to the 17 canonical record columns.
-
-    The first 17 columns are the record's own fields; anything after them is a
-    derived index column recomputed from ``data`` on write, so it is dropped
-    here rather than round-tripped. A 16-column row predates
-    ``error_children`` (an older on-disk file read via a read-only view that
-    cannot ALTER); pad it with a trailing ``None``.
-    """
-    n = len(row)
-    if n == 16:
-        return (*row, None)
-    if n >= 18:
-        return row[:17]
-    if n != 17:
-        raise ValueError(f"Unexpected journal row shape with {n} columns.")
-    return row
-
-
 def _row_to_record(row: tuple[Any, ...]) -> JournalRecord:
-    row = _normalize_journal_row(row)
     (
         sequence,
         session_id,

@@ -328,7 +328,6 @@ class FilesystemArtifactStore:
 
     Files are sharded as ``<sha256[:2]>/<sha256>.bin`` with ``0o600``
     permissions. Directories are created lazily on first write with ``0o700``.
-    Legacy flat ``<sha256>.bin`` files remain readable.
 
     Bounded by ``max_bytes`` (default 512 MB) so a long or chatty session
     cannot fill the disk: once the running total of stored payloads would
@@ -1096,13 +1095,12 @@ class FilesystemArtifactStore:
         ref: str,
     ) -> int:
         if not _SUPPORTS_DESCRIPTOR_ARTIFACT_IO:
-            return sum(self._regular_path_size(path) for path in self._ref_paths(ref))
+            return self._regular_path_size(self._ref_path(ref))
         try:
             session_fd, owns_session_fd = self._active_or_open_session_fd(create=False)
         except FileNotFoundError:
             return 0
         try:
-            total = self._regular_file_size_at(session_fd, f"{ref}.bin")
             try:
                 shard_fd = self._open_shard(session_fd, ref, create=False)
             except FileNotFoundError:
@@ -1125,12 +1123,12 @@ class FilesystemArtifactStore:
                         shard_fd = None
                     else:
                         raise exc
-            if shard_fd is not None:
-                try:
-                    total += self._regular_file_size_at(shard_fd, f"{ref}.bin")
-                finally:
-                    os.close(shard_fd)
-            return total
+            if shard_fd is None:
+                return 0
+            try:
+                return self._regular_file_size_at(shard_fd, f"{ref}.bin")
+            finally:
+                os.close(shard_fd)
         finally:
             if owns_session_fd:
                 os.close(session_fd)
@@ -1169,9 +1167,6 @@ class FilesystemArtifactStore:
             return 0
         return metadata.st_size
 
-    def _ref_paths(self, ref: str) -> tuple[Path, Path]:
-        return (self._ref_path(ref), self._legacy_ref_path(ref))
-
     def _ensure_artifacts_dir(self) -> None:
         if _SUPPORTS_DESCRIPTOR_ARTIFACT_IO:
             artifacts_fd = open_directory_chain(self._artifacts_dir, create=True)
@@ -1207,9 +1202,6 @@ class FilesystemArtifactStore:
                     self._unlink_name(shard_fd, f"{ref}{_MANAGED_ARTIFACT_SUFFIX}")
                 finally:
                     os.close(shard_fd)
-            self._delete_name(session_fd, f"{ref}.bin")
-            self._unlink_name(session_fd, f"{ref}.token")
-            self._unlink_name(session_fd, f"{ref}{_MANAGED_ARTIFACT_SUFFIX}")
         finally:
             if owns_session_fd:
                 os.close(session_fd)
@@ -1572,18 +1564,11 @@ class FilesystemArtifactStore:
             return self._open_ref_with_paths(ref)
         session_fd, owns_session_fd = self._active_or_open_session_fd(create=False)
         try:
+            shard_fd = self._open_shard(session_fd, ref, create=False)
             try:
-                shard_fd = self._open_shard(session_fd, ref, create=False)
-            except OSError:
-                shard_fd = None
-            if shard_fd is not None:
-                try:
-                    return _open_regular_at(shard_fd, f"{ref}.bin")
-                except OSError:
-                    pass
-                finally:
-                    os.close(shard_fd)
-            return _open_regular_at(session_fd, f"{ref}.bin")
+                return _open_regular_at(shard_fd, f"{ref}.bin")
+            finally:
+                os.close(shard_fd)
         finally:
             if owns_session_fd:
                 os.close(session_fd)
@@ -1605,7 +1590,7 @@ class FilesystemArtifactStore:
         except OSError:
             return
 
-    def _stored_bytes(self) -> int:  # noqa: C901 - explicit no-follow traversal
+    def _stored_bytes(self) -> int:
         if not _SUPPORTS_DESCRIPTOR_ARTIFACT_IO:
             return self._stored_bytes_with_paths()
         try:
@@ -1616,9 +1601,6 @@ class FilesystemArtifactStore:
         try:
             with os.scandir(session_fd) as entries:
                 for entry in entries:
-                    if entry.name.endswith(".bin"):
-                        total += self._regular_file_size_at(session_fd, entry.name)
-                        continue
                     try:
                         metadata = entry.stat(follow_symlinks=False)
                     except FileNotFoundError:
@@ -1649,9 +1631,6 @@ class FilesystemArtifactStore:
     def _ref_path(self, ref: str) -> Path:
         return self._dir / ref[:2] / f"{ref}.bin"
 
-    def _legacy_ref_path(self, ref: str) -> Path:
-        return self._dir / f"{ref}.bin"
-
     def _cleanup_token_path(self, ref: str) -> Path:
         return self._dir / ref[:2] / f"{ref}.token"
 
@@ -1662,20 +1641,17 @@ class FilesystemArtifactStore:
         return self._dir / _ACCOUNTING_FILENAME
 
     def _open_ref_with_paths(self, ref: str) -> int:
-        for path in (self._ref_path(ref), self._legacy_ref_path(ref)):
-            try:
-                if path_has_link_or_reparse(path):
-                    continue
-                fd = os.open(path, _FILE_OPEN_FLAGS)
-            except OSError:
-                continue
-            try:
-                if stat.S_ISREG(os.fstat(fd).st_mode):
-                    return fd
-            except BaseException:
-                os.close(fd)
-                raise
+        path = self._ref_path(ref)
+        if path_has_link_or_reparse(path):
+            raise FileNotFoundError(ref)
+        fd = os.open(path, _FILE_OPEN_FLAGS)
+        try:
+            if stat.S_ISREG(os.fstat(fd).st_mode):
+                return fd
+        except BaseException:
             os.close(fd)
+            raise
+        os.close(fd)
         raise FileNotFoundError(ref)
 
     def _put_with_paths(self, ref: str, payload: bytes) -> None:
@@ -1809,17 +1785,16 @@ class FilesystemArtifactStore:
         return managed
 
     def _delete_with_paths(self, ref: str) -> None:
-        for path in (self._ref_path(ref), self._legacy_ref_path(ref)):
-            try:
-                if path_has_link_or_reparse(path):
-                    if path_is_link_or_reparse(path):
-                        path.unlink()
-                    continue
-                if not path.is_file():
-                    continue
+        path = self._ref_path(ref)
+        try:
+            if path_has_link_or_reparse(path):
+                if path_is_link_or_reparse(path):
+                    path.unlink()
+                return
+            if path.is_file():
                 path.unlink()
-            except OSError:
-                continue
+        except OSError:
+            return
 
     def _stored_bytes_with_paths(self) -> int:  # noqa: C901 - fail-closed traversal
         if path_has_link_or_reparse(self._dir):
