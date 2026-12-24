@@ -1,4 +1,4 @@
-"""Value types and errors shared by bundle readers, writers, and replay."""
+"""Value types and errors shared by bundle readers and writers."""
 
 from __future__ import annotations
 
@@ -47,7 +47,7 @@ _CHECKPOINT_ID_PREFIX = "cp_"
 def checkpoint_id(sequence: int) -> str:
     """Convert a monotonic journal sequence to its public checkpoint id.
 
-    The ``cp_<sequence>`` vocabulary is shared by the debugger UI, replay
+    The ``cp_<sequence>`` vocabulary is shared by the debugger UI, CLI
     commands, and coding-agent prompts while the journal retains the integer
     sequence used for ordering and indexing.
     """
@@ -68,18 +68,6 @@ def parse_checkpoint_id(value: str) -> int:
     if sequence < 0:
         raise ValueError(f"Invalid checkpoint id {value!r}: negative sequence")
     return sequence
-
-
-@dataclass(frozen=True)
-class CommittableCheckpoint:
-    sequence: int
-    stage: str
-    unit_id: str = ""
-
-    @property
-    def checkpoint_id(self) -> str:
-        """Return the ``cp_<sequence>`` public id for this checkpoint."""
-        return checkpoint_id(self.sequence)
 
 
 @dataclass(frozen=True)

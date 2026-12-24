@@ -93,8 +93,7 @@ and runs during construction before provider work begins.
 Every concrete stage supplies:
 
 - an `execute` path;
-- a serializable state snapshot;
-- a replay path; and
+- a serializable state snapshot; and
 - `handle_upstream` for control-signal observation.
 
 ```mermaid
@@ -127,7 +126,7 @@ detail, and capture-consent access. `TurnContext` carries the turn correlation
 and cancellation state.
 
 In `debug="light"`, stages avoid expensive per-frame artifacts and spans. In
-`full`, input/output refs permit replay. Stage wrappers also attribute
+`full`, input/output refs keep the audio that went in and came out. Stage wrappers also attribute
 exceptions to a stable stage/provider/surface and attach journal sequence
 context.
 

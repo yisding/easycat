@@ -17,7 +17,6 @@ from easycat.debug._bundle_models import (
     FORMAT_VERSION,
     ArtifactEntry,
     BundleValidationError,
-    CommittableCheckpoint,
     Manifest,
 )
 
@@ -29,7 +28,6 @@ def test_run_bundle_load_is_a_thin_facade(monkeypatch: pytest.MonkeyPatch) -> No
         journal_ndjson=b'{"sequence": 1}\n',
         artifact_index={ref: ArtifactEntry(ref=ref, size_bytes=4)},
         artifact_blobs={ref: b"data"},
-        replay_entry_points=[CommittableCheckpoint(sequence=1, stage="agent")],
     )
     seen_paths: list[object] = []
 
@@ -46,7 +44,6 @@ def test_run_bundle_load_is_a_thin_facade(monkeypatch: pytest.MonkeyPatch) -> No
     assert bundle.journal_ndjson == loaded.journal_ndjson
     assert bundle.artifact_index is loaded.artifact_index
     assert bundle.artifact_blobs is loaded.artifact_blobs
-    assert bundle.replay_entry_points is loaded.replay_entry_points
     assert bundle.sharing_banner == "share safely"
 
 

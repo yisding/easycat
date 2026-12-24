@@ -164,7 +164,7 @@ easycat bundles export PATH # write a redacted coding-agent context pack
 easycat bundles export PATH --output DIR --json # emit context-pack metadata
 easycat inspect PATH      # summarise a debug bundle or SQLite journal
 easycat inspect PATH --json # emit machine-readable bundle/journal summary
-easycat replay PATH       # replay a debug bundle or SQLite journal
+easycat replay PATH       # read a recording back in order; runs nothing
 easycat replay PATH --json # emit machine-readable replay summary
 easycat latency PATH
 easycat latency PATH --json
@@ -179,8 +179,10 @@ easycat debugger serve PATH --no-open-browser
 
 Use `bundles list` to discover files instead of guessing paths. `show` and
 `inspect` accept a debug bundle or SQLite journal. `export` writes a redacted
-coding-agent context pack. Journal search/follow output is redacted; promoted
-turns become deterministic replay fixtures. See [observability](observability.md)
+coding-agent context pack. Journal search/follow output is redacted. `replay`
+reads the records back in order and counts them; it runs no provider, model, or
+tool. `journal promote` saves one turn as its own bundle and prints a test that
+checks that recording, not a fresh run of your agent. See [observability](observability.md)
 for lifecycle, retention, privacy, and storage-budget guidance.
 
 ## JSON contract
@@ -197,7 +199,7 @@ list/show/export, inspection, and replay. Command-specific success fields
 include `catalog`, `command_note`, `base_requirement`, `create_command`, `repo_create_command`,
 `next_step_commands`, `pyproject_name`, `run_command`, `check_command`,
 `fix_command`, `easycat_source`, `easycat_git`, `easycat_git_rev`, `environment`,
-`checks`, `source_path`, and `fidelity_effective`. Errors add fields such as
+`checks`, `source_path`, and `frames`. Errors add fields such as
 `path` and `output_path` where relevant.
 
 Replace uppercase or angle-bracket placeholders such as `PATH`, `DIR`,

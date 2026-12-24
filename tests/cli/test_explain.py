@@ -148,7 +148,6 @@ def _make_bundle(path: Path) -> None:
                 {
                     "format_version": FORMAT_VERSION,
                     "provider_versions": {"stt": "openai-realtime-1.0"},
-                    "replay_entry_points": [{"sequence": 1, "stage": "stt", "unit_id": "u1"}],
                 }
             ),
         )

@@ -43,18 +43,6 @@ def test_static_index_blocks_protocol_relative_urls():
     assert r"\/[^/]" in text
 
 
-def test_static_index_force_destructive_check():
-    """Round-3 follow-up: the JS ``isDestructive`` check must include
-    ``force`` so a future force toggle can't bypass the confirm dialog."""
-    static_path = (
-        pathlib.Path(__file__).resolve().parent.parent.parent
-        / "src/easycat/debugger/static/index.html"
-    )
-    text = static_path.read_text(encoding="utf-8")
-    assert "isDestructive" in text
-    assert "|| force" in text
-
-
 def test_static_index_has_issues_tab_without_innerhtml():
     """The Issues tab must exist and be built with safe DOM helpers only.
 

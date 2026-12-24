@@ -403,7 +403,7 @@ EasyCat — voice bot framework
     bundles     List captured debug bundles and crash dumps
     debugger    Open the browser debugger for a captured call
     inspect     Summarise a debug bundle or SQLite journal
-    replay      Replay a debug bundle or SQLite journal
+    replay      Read a recording back in order; runs no provider, model, or tool
     latency     Summarise critical-path latency percentiles for a bundle
     diff        Diff two bundles turn-by-turn for milestone regressions
     journal     Search and tail captured journals and crash dumps
@@ -479,10 +479,9 @@ Docs: https://yisding.github.io/easycat/
   that a coding agent can read without copying raw journal payloads.
 - **`uv run easycat inspect <path>`** — friendly alias for
   `uv run easycat bundles show <path>` for bundles and SQLite journals.
-- **`uv run easycat replay <path>`** — replay a debug bundle or SQLite
-  journal from the shell. It defaults to artifact fidelity and denies
-  recorded tool frames unless you choose `--tool-policy stub` or
-  `--tool-policy allow`; the CLI itself never invokes external tools.
+- **`uv run easycat replay <path>`** — read a debug bundle or SQLite
+  journal back in order and count its records. It runs nothing: no provider,
+  model, or tool is called.
 - **`uv run easycat latency <path>`** — summarise critical-path latency
   percentiles (p50/p90/p95/p99) for a bundle or SQLite journal, splitting the
   pipeline dispatch wait from the model's first-token time so you can tell a
@@ -493,7 +492,7 @@ Docs: https://yisding.github.io/easycat/
 - **`uv run easycat journal grep <path> --query TEXT`** / **`uv run easycat journal
   follow <path>`** / **`uv run easycat journal promote <path> TURN_ID --out FILE`** —
   full-text search a journal or bundle, live-tail a SQLite journal as it grows,
-  or promote a single turn from either source into a replayable, self-contained
+  or promote a single turn from either source into a self-contained
   regression bundle. Every emitted line is redacted.
 - **`uv run easycat tail <path>`** — live-tail a SQLite journal as it grows; a
   short alias for `uv run easycat journal follow <path>`.

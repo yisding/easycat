@@ -7,7 +7,6 @@ from typing import Any
 
 from easycat._turn_context import TurnContext
 from easycat.runtime.context import RunContext
-from easycat.runtime.replay import ReplayCassette, ReplayFidelity, ReplaySpec
 from easycat.stages._capture import (
     audio_capture_allowed,
     audio_payload,
@@ -15,15 +14,8 @@ from easycat.stages._capture import (
     captures_verbose_stage_io,
     put_artifact_async,
 )
-from easycat.stages._provider_stage import (
-    ProviderStage,
-    replay_recorded_output,
-)
-from easycat.stages.base import (
-    journal_append_event_async,
-    journal_ctx,
-    live_replay_input,
-)
+from easycat.stages._provider_stage import ProviderStage
+from easycat.stages.base import journal_append_event_async, journal_ctx
 
 
 class STTStage(ProviderStage):
@@ -33,8 +25,8 @@ class STTStage(ProviderStage):
     provider's ``send_audio``, and journals a ``stage_start`` /
     ``stage_complete`` pair.  The chunk's bytes are stored as a
     ``replay_critical`` artifact and attached to ``stage_start`` via
-    ``input_ref`` so a LIVE-fidelity replay can re-drive a fresh STT
-    provider from the original audio.
+    ``input_ref``, so a recording holds the exact audio the provider
+    received.
     """
 
     name = "stt"
@@ -81,26 +73,3 @@ class STTStage(ProviderStage):
                     data_extra={"elapsed_ms": (time.perf_counter() - started) * 1000},
                 )
             return input
-
-    def replay(
-        self,
-        spec: ReplaySpec,
-        cassette: ReplayCassette | None = None,
-    ) -> Any:
-        """Replay STT stage.
-
-        Precedence: explicit ``spec.overrides["transcript"]`` wins (the
-        escape hatch for unit tests), otherwise the cassette's last
-        ``stage_complete`` record supplies the transcript. For ``LIVE``
-        fidelity, the stage returns the captured input bytes so the caller
-        can re-run ``send_audio`` on a fresh provider.
-
-        Caveat: this stage's own ``execute`` does not journal the
-        transcript (STT results arrive asynchronously via the event bus,
-        ``STTFinal``, outside ``execute``), so a real recording's
-        ``stage_complete`` may not carry one — the cassette read below
-        primarily serves ``SIMULATED`` and synthetic cassettes that do.
-        """
-        if spec.fidelity is ReplayFidelity.LIVE:
-            return live_replay_input(spec, cassette)
-        return replay_recorded_output(spec, cassette, "transcript", "text", "result", blob="last")

@@ -130,7 +130,6 @@ def _serialize_frame(frame: Any) -> dict[str, Any]:
         "input_blob_size": len(frame.input_blob) if frame.input_blob else 0,
         "output_blob_size": len(frame.output_blob) if frame.output_blob else 0,
         "error": frame.error,
-        "side_effecting": frame.side_effecting,
     }
 
 

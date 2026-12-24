@@ -38,7 +38,6 @@ def _empty_dev_source() -> DebuggerSource:
             "supports_export": False,
             "supports_annotate": False,
             "active_session": None,
-            "replay_entry_points": [],
         },
         _bundle_fn=None,
         _replay_fn=None,

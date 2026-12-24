@@ -20,7 +20,7 @@ Routes:
 - ``GET  /api/audio/waveform/<turn>`` — greyscale waveform PNG (``?track=tts|mic&w=&h=``)
 - ``GET  /api/aec/<turn>``            — AEC diagnostics (ERLE / double-talk / self-echo / tracks)
 - ``POST /api/aec/<turn>/vad-whatif`` — re-run VAD at an alternate threshold (bundle only)
-- ``POST /api/replay``                — run replay against the source
+- ``POST /api/replay``                — read the bundle's records back in order
 - ``POST /api/export``                — export the source as a bundle ZIP (``?turn=`` slices one)
 - ``POST /api/annotate``              — persist a per-turn verdict sidecar (bundle only)
 - ``GET  /api/annotations``           — read the per-turn verdict sidecar map (bundle only)

@@ -22,7 +22,6 @@ from easycat.debug._bundle_models import (
     ArtifactEntry,
     BundleValidationError,
     BundleVersionError,
-    CommittableCheckpoint,
     Manifest,
 )
 from easycat.errors import EASYCAT_E402, _attach_error_code
@@ -37,7 +36,6 @@ class LoadedBundle:
     journal_ndjson: bytes
     artifact_index: dict[str, ArtifactEntry]
     artifact_blobs: dict[str, bytes]
-    replay_entry_points: list[CommittableCheckpoint]
 
 
 @dataclass(slots=True)
@@ -127,7 +125,7 @@ def _manifest_object(raw: dict[str, Any], field_name: str) -> dict[str, Any]:
     return value
 
 
-def _read_manifest(archive: zipfile.ZipFile) -> tuple[Manifest, dict[str, Any]]:
+def _read_manifest(archive: zipfile.ZipFile) -> Manifest:
     encoded = _read_zip_member(
         archive,
         "manifest.json",
@@ -197,16 +195,13 @@ def _read_manifest(archive: zipfile.ZipFile) -> tuple[Manifest, dict[str, Any]]:
             reason_code="INVALID_MANIFEST",
         )
 
-    return (
-        Manifest(
-            format_version=format_version,
-            provider_versions=provider_versions,
-            config_snapshot=config_snapshot,
-            env_metadata=env_metadata,
-            journal_dropped_records=journal_dropped_records,
-            sharing_banner=sharing_banner,
-        ),
-        raw,
+    return Manifest(
+        format_version=format_version,
+        provider_versions=provider_versions,
+        config_snapshot=config_snapshot,
+        env_metadata=env_metadata,
+        journal_dropped_records=journal_dropped_records,
+        sharing_banner=sharing_banner,
     )
 
 
@@ -344,40 +339,6 @@ def _validate_journal_metadata(
                 )
 
 
-def _parse_replay_entry_points(
-    raw_manifest: dict[str, Any],
-) -> list[CommittableCheckpoint]:
-    raw_entry_points = raw_manifest.get("replay_entry_points", [])
-    if not isinstance(raw_entry_points, list):
-        raise BundleValidationError(
-            "Bundle replay_entry_points must be a list",
-            reason_code="INVALID_REPLAY_ENTRY_POINT",
-        )
-
-    entry_points: list[CommittableCheckpoint] = []
-    for raw_entry_point in raw_entry_points:
-        if not isinstance(raw_entry_point, dict):
-            raise BundleValidationError(
-                "Bundle replay_entry_points entries must be objects",
-                reason_code="INVALID_REPLAY_ENTRY_POINT",
-            )
-        sequence = raw_entry_point.get("sequence", 0)
-        if not isinstance(sequence, int) or isinstance(sequence, bool) or sequence < 0:
-            raise BundleValidationError(
-                "Bundle replay_entry_points sequence must be a non-negative integer",
-                reason_code="INVALID_REPLAY_ENTRY_POINT",
-            )
-        stage = raw_entry_point.get("stage", "")
-        unit_id = raw_entry_point.get("unit_id", "")
-        if not isinstance(stage, str) or not isinstance(unit_id, str):
-            raise BundleValidationError(
-                "Bundle replay_entry_points stage and unit_id must be strings",
-                reason_code="INVALID_REPLAY_ENTRY_POINT",
-            )
-        entry_points.append(CommittableCheckpoint(sequence=sequence, stage=stage, unit_id=unit_id))
-    return entry_points
-
-
 def load_bundle(path: str | Path) -> LoadedBundle:
     """Read and validate a bundle archive without constructing its facade."""
     bundle_path = Path(path)
@@ -405,7 +366,7 @@ def _load_bundle(bundle_path: Path) -> LoadedBundle:
 
     with archive:
         _validate_member_names(archive)
-        manifest, raw_manifest = _read_manifest(archive)
+        manifest = _read_manifest(archive)
         journal_ndjson = _read_zip_member(
             archive,
             "journal.ndjson",
@@ -418,12 +379,10 @@ def _load_bundle(bundle_path: Path) -> LoadedBundle:
             journal_ndjson,
             artifact_refs=set(artifacts.index),
         )
-        replay_entry_points = _parse_replay_entry_points(raw_manifest)
 
     return LoadedBundle(
         manifest=manifest,
         journal_ndjson=journal_ndjson,
         artifact_index=artifacts.index,
         artifact_blobs=artifacts.blobs,
-        replay_entry_points=replay_entry_points,
     )

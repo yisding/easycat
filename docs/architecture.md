@@ -132,7 +132,7 @@ bot's own voice from the captured mic signal.
   `snapshot_state` / `handle_upstream` surface and optional journal
   recording. `Stage` protocol defined in `stages/base.py`;
   `stages/_provider_stage.py` and `stages/_capture.py` hold the failure,
-  latency, replay, and capture code the stages share.
+  latency, and capture code the stages share.
 - `debug/` — `RunBundle` for serializing/loading complete session
   recordings. `load_bundle()` for test fixtures. `debug/_serialize.py` is
   the canonical record/config → JSON-safe-dict walk shared by the bundle
@@ -539,24 +539,23 @@ a runtime:
 | Cost model | STT seconds + text tokens + TTS characters | Audio input/output tokens (10–30× per-word cost) |
 | Provider landscape | Deepgram, Cartesia, ElevenLabs, OpenAI STT/TTS | OpenAI Realtime, Gemini Live |
 | Failure modes | STT errors, VAD false positives, TTS drift | Model hallucinations, WebSocket drops, audio token overruns |
-| Debugging primitives | STT cassette replay, TTS cassette replay, turn-by-turn journal | Bidirectional audio cassette replay against live provider |
+| Debugging primitives | Recorded STT input, recorded TTS output, turn-by-turn journal | Recorded bidirectional audio |
 
 Serving both with one runtime would force every abstraction to satisfy both the
 "discrete turn with clean STT/Agent/TTS boundaries" model and the "continuous
 multimodal session" model, so every abstraction would compromise on both. The
 `Stage` protocol would grow fused-stage escape hatches, the journal would need
 partial deferred records, the interruption contract would need two code paths,
-replay would need two fidelity stories, the debugger UI would need two views,
+the debugger UI would need two views,
 and users would need two mental models. The common-runtime savings are small;
 the per-abstraction compromises compound everywhere.
 
 The debug-first thesis is *only* credible if the runtime can answer "what
-happened and can I replay it" uniformly. Chained pipelines support that
-completely: STT outputs are captured, VAD and Smart Turn decisions are
-byte-reproducible, TTS is cassette-replayable, and every stage boundary is
-journaled. Voice-to-voice sessions do not: transcripts are provider-decided,
-audio is bidirectional and huge, tool calls happen mid-stream without commit
-boundaries, replay depends on the live provider API, and "which stage was slow"
+happened, and at which stage" uniformly. Chained pipelines support that
+completely: transcripts, VAD and Smart Turn decisions, agent text, and TTS audio
+are recorded, and every stage boundary is journaled. Voice-to-voice sessions do
+not: transcripts are provider-decided, audio is bidirectional and huge, tool
+calls happen mid-stream without commit boundaries, and "which stage was slow"
 collapses into "the model was slow, we don't know why".
 
 Users who want voice-to-voice should use the provider SDK directly (OpenAI

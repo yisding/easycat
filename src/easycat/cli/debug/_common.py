@@ -141,15 +141,6 @@ def _summarise_bundle(
         "provider_versions": dict(bundle.manifest.provider_versions),
         "journal_dropped_records": bundle.manifest.journal_dropped_records,
         "artifact_count": len(bundle.artifact_index),
-        "replay_entry_points": [
-            {
-                "sequence": cp.sequence,
-                "checkpoint_id": cp.checkpoint_id,
-                "stage": cp.stage,
-                "unit_id": cp.unit_id,
-            }
-            for cp in bundle.replay_entry_points
-        ],
     }
 
 

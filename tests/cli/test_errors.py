@@ -200,7 +200,7 @@ def test_suggest_codes_returns_close_matches() -> None:
 
 
 def test_runtime_and_bundle_ranges_are_registered() -> None:
-    """The documented E3xx (runtime) and E4xx (bundle/replay) ranges exist."""
+    """The documented E3xx (runtime) and E4xx (bundle/journal) ranges exist."""
     for code in (
         "EASYCAT_E301",
         "EASYCAT_E302",
@@ -209,7 +209,6 @@ def test_runtime_and_bundle_ranges_are_registered() -> None:
         "EASYCAT_E305",
         "EASYCAT_E401",
         "EASYCAT_E402",
-        "EASYCAT_E403",
     ):
         assert code in REGISTRY
 
@@ -642,7 +641,6 @@ def test_no_new_error_codes_were_added() -> None:
         "EASYCAT_E305",
         "EASYCAT_E401",
         "EASYCAT_E402",
-        "EASYCAT_E403",
         "EASYCAT_E404",
         "EASYCAT_E501",
         "EASYCAT_E601",

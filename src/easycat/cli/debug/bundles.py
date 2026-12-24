@@ -28,9 +28,8 @@ output; it is not a separate bundle file format.
     responses until the full redaction-policy layer lands.
 
 ``replay <path>``
-    Walk a debug bundle or SQLite journal through ``RunBundle.replay``
-    with safe defaults, including artifact fidelity and denied tool
-    side effects.
+    Read a debug bundle or SQLite journal back in order through
+    ``RunBundle.replay`` and count its records. Runs nothing.
 """
 
 from __future__ import annotations
@@ -268,12 +267,6 @@ def _show_bundle_summary(bundle_path: Path, *, json_output: bool, issues: bool =
             table.add_row("failing_turn_id", escape(str(failing_turn_id)))
     _add_annotations_row(table, summary["annotations"])
     table.add_row("artifacts", str(summary["artifact_count"]))
-    entry_points = summary["replay_entry_points"]
-    if isinstance(entry_points, list) and entry_points:
-        rendered = escape(", ".join(str(ep["checkpoint_id"]) for ep in entry_points))
-        table.add_row("replay_entry_points", rendered)
-    else:
-        table.add_row("replay_entry_points", "0")
     providers = summary["provider_versions"]
     if isinstance(providers, dict) and providers:
         pv = escape(", ".join(f"{k}={v}" for k, v in sorted(providers.items())))
@@ -528,7 +521,7 @@ journal_app.command(
 
 journal_app.command(
     name="promote",
-    help="Promote one turn into a replayable, self-contained regression bundle.",
+    help="Copy one turn into a self-contained bundle and print a pytest stub.",
 )(promote_turn)
 
 

@@ -46,7 +46,7 @@ FAILURE_TYPES: tuple[str, ...] = (
     "self_echo",
 )
 
-# Bump if the on-disk shape changes; loaders tolerate older/unknown values.
+# Bump if the on-disk shape changes; loaders accept any value.
 SCHEMA_VERSION = 1
 
 # Cap on the free-text note so a runaway client can't write an unbounded

@@ -19,7 +19,7 @@ import os
 import sqlite3
 import tempfile
 import zipfile
-from collections.abc import Callable
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -41,7 +41,6 @@ from easycat.debug._bundle_models import (
     BundleRecoveryError,
     BundleValidationError,
     BundleVersionError,
-    CommittableCheckpoint,
     DebugCaptureDisabledError,
     Manifest,
     checkpoint_id,
@@ -63,7 +62,6 @@ __all__ = [
     "BundleRecoveryError",
     "BundleValidationError",
     "BundleVersionError",
-    "CommittableCheckpoint",
     "DebugCaptureDisabledError",
     "Manifest",
     "RunBundle",
@@ -74,12 +72,7 @@ __all__ = [
 ]
 
 if TYPE_CHECKING:
-    from easycat.runtime.replay import (
-        ReplayAudioChunk,
-        ReplayCassette,
-        ReplayResult,
-        ReplaySpec,
-    )
+    from easycat.runtime.replay import ReplayAudioChunk, ReplayFrame
 
 
 @dataclass
@@ -89,7 +82,6 @@ class RunBundle:
     journal_ndjson: bytes = b""
     artifact_index: dict[str, ArtifactEntry] = field(default_factory=dict)
     artifact_blobs: dict[str, bytes] = field(default_factory=dict)
-    replay_entry_points: list[CommittableCheckpoint] = field(default_factory=list)
     sharing_banner: str = ""
 
     def records(self):
@@ -124,96 +116,43 @@ class RunBundle:
         """
         return self.lookup_by_sequence(parse_checkpoint_id(cid))
 
-    # ── Replay surface ────────────────────────────────────────
-
-    def cassette_for_stage(
-        self,
-        stage_name: str,
-        *,
-        turn_id: str | None = None,
-    ) -> ReplayCassette:
-        """Return a :class:`ReplayCassette` slicing this bundle for one stage.
-
-        The cassette holds every journal record for the named stage
-        (optionally restricted to one turn) and a resolver closure that
-        looks refs up in :attr:`artifact_blobs`.  Stages consume this
-        via :meth:`easycat.stages.base.Stage.replay`.
-        """
-        from easycat.runtime.replay import ReplayCassette
-
-        records = self.filter_by_stage(stage_name)
-        if turn_id is not None:
-            records = [r for r in records if r.get("turn_id") == turn_id]
-        blobs = self.artifact_blobs
-
-        def _resolver(ref: str) -> bytes | None:
-            return blobs.get(ref)
-
-        return ReplayCassette(
-            stage_name=stage_name,
-            records=tuple(records),
-            _resolver=_resolver,
-        )
+    # ── Replay ────────────────────────────────────────────────
 
     def replay(
         self,
-        spec: ReplaySpec,
         *,
-        installed_versions: dict[str, str] | None = None,
-        stage_replayers: dict[str, Callable[[ReplaySpec, ReplayCassette], Any]] | None = None,
-        tool_executor: Callable[[dict[str, Any]], Any] | None = None,
-    ) -> ReplayResult:
-        """Orchestrate a replay of this bundle under *spec*.
+        from_sequence: int | None = None,
+        to_sequence: int | None = None,
+        stages: Collection[str] | None = None,
+    ) -> list[ReplayFrame]:
+        """Return the recorded journal records in order, with their artifacts.
 
-        Thin wrapper around :class:`easycat.runtime.replay.ReplayRunner`.
-        Pass ``installed_versions`` (``{"stt": "openai-1.2.3", ...}``) to
-        enable provider-version match checks; omit it for
-        offline replay where version skew is acceptable. Applications
-        that own live provider or tool clients may supply synchronous
-        ``stage_replayers`` and ``tool_executor`` callbacks; the CLI
-        intentionally uses only the provider-free built-in replay path.
+        This reads the recording and runs nothing: no provider, model, or tool
+        is called.  See :func:`easycat.runtime.replay.replay_frames`.
         """
-        from easycat.runtime.replay import ReplayRunner
+        from easycat.runtime.replay import replay_frames
 
-        runner = ReplayRunner(
-            self,
-            spec,
-            installed_versions=installed_versions,
-            stage_replayers=stage_replayers,
-            tool_executor=tool_executor,
+        return replay_frames(
+            self, from_sequence=from_sequence, to_sequence=to_sequence, stages=stages
         )
-        return runner.run()
 
-    def replay_audio(
-        self,
-        *,
-        turn_id: str | None = None,
-    ) -> list[ReplayAudioChunk]:
-        """Return the TTS audio chunks the user heard during recording.
+    def replay_audio(self, *, turn_id: str | None = None) -> list[ReplayAudioChunk]:
+        """Return the speech the session played, byte for byte.
 
-        Byte-identical reconstruction of the outbound audio stream, no
-        live providers involved.  See
-        :func:`easycat.runtime.replay.replay_audio` for the guarantees.
+        See :func:`easycat.runtime.replay.replay_audio`.
         """
-        from easycat.runtime.replay import replay_audio as _replay_audio
+        from easycat.runtime.replay import replay_audio
 
-        return _replay_audio(self, turn_id=turn_id)
+        return replay_audio(self, turn_id=turn_id)
 
-    def replay_stt_audio(
-        self,
-        *,
-        turn_id: str | None = None,
-        include_preroll: bool = True,
-    ) -> list[ReplayAudioChunk]:
-        """Return the audio chunks the session handed to STT during recording.
+    def replay_stt_audio(self, *, turn_id: str | None = None) -> list[ReplayAudioChunk]:
+        """Return the audio the session sent to speech recognition, byte for byte.
 
-        Useful for LIVE-fidelity replay: feed these to a fresh STT
-        provider to re-transcribe offline.  See
-        :func:`easycat.runtime.replay.replay_stt_audio` for filter options.
+        See :func:`easycat.runtime.replay.replay_stt_audio`.
         """
-        from easycat.runtime.replay import replay_stt_audio as _replay_stt
+        from easycat.runtime.replay import replay_stt_audio
 
-        return _replay_stt(self, turn_id=turn_id, include_preroll=include_preroll)
+        return replay_stt_audio(self, turn_id=turn_id)
 
     def save(self, path: str | Path) -> None:
         """Write this bundle to ``path`` as a portable ``.zip`` archive.
@@ -223,8 +162,7 @@ class RunBundle:
         ``artifacts/<sha256>.bin``) so a saved bundle round-trips through
         :meth:`load` with equal records and artifacts.  Unlike the session
         exporter, ``save`` is the in-memory writer: it serialises whatever
-        is already on this :class:`RunBundle`, including
-        :attr:`replay_entry_points` (which the session exporter omits).
+        is already on this :class:`RunBundle`.
 
         Every artifact ref, digest, and aggregate size is validated before a
         single byte is written, and every archive member name is checked by
@@ -242,10 +180,6 @@ class RunBundle:
             "env_metadata": dict(self.manifest.env_metadata),
             "journal_dropped_records": self.manifest.journal_dropped_records,
             "sharing_banner": self.manifest.sharing_banner or self.sharing_banner,
-            "replay_entry_points": [
-                {"sequence": cp.sequence, "stage": cp.stage, "unit_id": cp.unit_id}
-                for cp in self.replay_entry_points
-            ],
         }
 
         # Validate artifact refs and member names before opening the archive
@@ -290,7 +224,6 @@ class RunBundle:
             journal_ndjson=loaded.journal_ndjson,
             artifact_index=loaded.artifact_index,
             artifact_blobs=loaded.artifact_blobs,
-            replay_entry_points=loaded.replay_entry_points,
             sharing_banner=loaded.manifest.sharing_banner,
         )
 

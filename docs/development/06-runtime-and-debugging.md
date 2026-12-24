@@ -110,8 +110,8 @@ consumers live in [`runtime/records.py`](../../src/easycat/runtime/records.py)
 and schema rules in
 [`runtime/record_contracts.py`](../../src/easycat/runtime/record_contracts.py).
 
-Adding a field after release requires a default so older bundles remain
-loadable. Renaming a record or changing meaning is a persisted-schema change,
+A new field needs a default, so bundles already written in the current format
+stay loadable. Renaming a record or changing meaning is a persisted-schema change,
 not a private refactor.
 
 ## 6.4 Artifacts and Atomic References
@@ -265,7 +265,7 @@ flowchart TD
 [`RunBundle`](../../src/easycat/debug/bundle.py) validates archive paths,
 artifact hashes, limits, format versions, and manifests. It can load exported
 archives or recover a raw SQLite journal plus artifacts. A bundle can filter
-by stage/turn/sequence and create a per-stage replay cassette.
+by stage, turn, or sequence range.
 
 Export reads a stable record/artifact snapshot or surfaces a gap. It must not
 silently claim that a racing partial snapshot is complete. Writes use an
@@ -297,36 +297,23 @@ human decides after the fact belongs beside the bundle, never inside it.
 
 ## 6.9 Replay
 
-[`runtime/replay.py`](../../src/easycat/runtime/replay.py) defines one replay
-spec and three fidelity levels:
+[`runtime/replay.py`](../../src/easycat/runtime/replay.py) reads a recording
+back. It never runs a stage, a provider, a model, or a tool, so it says what
+happened and not what the current code would do.
 
-| Fidelity | Behavior |
+| Call | Returns |
 | --- | --- |
-| `ARTIFACT` | use captured stage outputs for deterministic reconstruction |
-| `SIMULATED` | execute simulated boundaries according to replay support |
-| `LIVE` | re-drive selected live providers from captured inputs |
+| `RunBundle.replay()` | one `ReplayFrame` per record, in recorded order, with the artifact bytes the record refers to |
+| `RunBundle.replay_audio()` | the TTS audio the session sent to its transport |
+| `RunBundle.replay_stt_audio()` | the audio the session sent to STT |
 
-Tool replay defaults to `DENY`; callers explicitly select `STUB` or `ALLOW`.
-Live side effects are never a harmless default.
+`replay()` takes an inclusive sequence range and a set of stages. The audio
+calls raise `ReplayError` when a record refers to audio the bundle does not
+contain, so a truncated recording cannot pass for a complete one.
 
-```mermaid
-flowchart LR
-    SPEC["ReplaySpec\nfidelity + range + stages + tool policy"]
-    RUNNER["ReplayRunner"]
-    RECORDS["bundle records"]
-    CASSETTES["per-stage cassettes"]
-    FRAMES["ReplayResult frames"]
-
-    SPEC --> RUNNER
-    RECORDS --> RUNNER
-    RUNNER --> CASSETTES
-    CASSETTES --> FRAMES
-```
-
-Fast artifact replay masks known nondeterministic fields such as clocks.
-Provider version checks surface skew; forcing through mismatch may downgrade
-the determinism claim. Replay only starts at committable checkpoints when
-framework state requires it.
+`easycat journal promote` copies one turn into its own bundle and prints a test
+that checks that recording. To test new code against an old turn, feed the
+recorded input to your agent or recognizer in a test of your own.
 
 See [`tests/runtime/test_replay.py`](../../tests/runtime/test_replay.py) and
 [`tests/debug/test_replay_and_bundle.py`](../../tests/debug/test_replay_and_bundle.py).
@@ -392,14 +379,14 @@ or format bug.
 - **Using EventBus as storage:** it disappears with the process.
 - **Treating raw bundles as share-safe:** transcripts and tools are sensitive.
 - **Appending before artifact commit:** creates dangling durable refs.
-- **Evicting referenced artifacts:** breaks replay of retained records.
-- **Adding record fields without defaults:** older bundles stop loading.
+- **Evicting referenced artifacts:** leaves retained records without their audio.
+- **Adding record fields without defaults:** bundles already written stop loading.
 - **Ignoring ring-buffer gaps:** absence of a record is not proof when
   eviction occurred.
 - **Running blocking artifact writes on the audio loop:** diagnostics become
   the latency bug.
-- **Allowing replay tools by default:** a debug command can repeat production
-  side effects.
+- **Running tools from a debug command:** it can repeat production side
+  effects.
 - **Duplicating serialization/filter rules:** CLI, debugger, and bundle views
   drift.
 - **Closing the journal before owned cleanup:** final cancellation/error
@@ -411,7 +398,7 @@ or format bug.
 2. Why does a journal record reference an artifact only after `put()`?
 3. What evidence disappears in light mode, and what remains?
 4. Why are redaction and retention separate knobs?
-5. What is the safe default replay tool policy?
+5. What does replay run?
 6. How would you prove that a missing event was actually never emitted rather
    than evicted?
 

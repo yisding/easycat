@@ -1,7 +1,8 @@
-"""Tests for WS4: Replay and Bundle Export."""
+"""Tests for debug bundles: export, load, save, slice, and discovery."""
 
 from __future__ import annotations
 
+import enum
 import hashlib
 import json
 import sqlite3
@@ -20,7 +21,6 @@ from easycat.debug.bundle import (
     BundleRecoveryError,
     BundleValidationError,
     BundleVersionError,
-    CommittableCheckpoint,
     DebugCaptureDisabledError,
     Manifest,
     RunBundle,
@@ -32,16 +32,6 @@ from easycat.runtime._journal_codec import _SQLITE_SCHEMA
 from easycat.runtime.artifacts import FilesystemArtifactStore, InMemoryArtifactStore
 from easycat.runtime.journal_memory import InMemoryRingBuffer
 from easycat.runtime.records import ErrorInfo, JournalRecord, JournalRecordKind, TimingInfo
-from easycat.runtime.replay import (
-    REPLAY_IGNORE_FIELDS,
-    ProviderVersionMismatchError,
-    ReplayFidelity,
-    ReplaySideEffectBlocked,
-    ReplaySpec,
-    ToolReplayPolicy,
-)
-from easycat.runtime.replay import ReplaySpec as StubReplaySpec
-from easycat.stages.base import NONDETERMINISTIC_FIELDS
 
 # ── Helpers ──────────────────────────────────────────────────────
 
@@ -104,106 +94,6 @@ class _FakeSession:
         self._journal = journal
         self._artifact_store = artifact_store
         self._config = config
-
-
-# ── TestReplaySpec ───────────────────────────────────────────────
-
-
-class TestReplaySpec:
-    def test_fidelity_is_required(self):
-        """ReplaySpec must require fidelity (no default)."""
-        with pytest.raises(TypeError):
-            ReplaySpec()  # type: ignore[call-arg]
-
-    def test_construction_with_fidelity(self):
-        spec = ReplaySpec(fidelity=ReplayFidelity.ARTIFACT)
-        assert spec.fidelity == ReplayFidelity.ARTIFACT
-        assert spec.from_sequence is None
-        assert spec.to_sequence is None
-        assert spec.stage_filter is None
-        assert spec.overrides == {}
-        assert spec.timing == "fast"
-        assert spec.force is False
-        assert spec.tool_policy == ToolReplayPolicy.DENY
-
-    def test_tool_policy_defaults_to_deny(self):
-        spec = ReplaySpec(fidelity=ReplayFidelity.LIVE)
-        assert spec.tool_policy == ToolReplayPolicy.DENY
-
-    def test_overrides_and_filter(self):
-        spec = ReplaySpec(
-            fidelity=ReplayFidelity.SIMULATED,
-            from_sequence=5,
-            to_sequence=10,
-            stage_filter=["stt", "agent"],
-            overrides={"key": "val"},
-            timing="wall",
-            force=True,
-            tool_policy=ToolReplayPolicy.ALLOW,
-        )
-        assert spec.from_sequence == 5
-        assert spec.to_sequence == 10
-        assert spec.stage_filter == ["stt", "agent"]
-        assert spec.overrides == {"key": "val"}
-        assert spec.timing == "wall"
-        assert spec.force is True
-        assert spec.tool_policy == ToolReplayPolicy.ALLOW
-
-    def test_frozen(self):
-        spec = ReplaySpec(fidelity=ReplayFidelity.ARTIFACT)
-        with pytest.raises(AttributeError):
-            spec.fidelity = ReplayFidelity.LIVE  # type: ignore[misc]
-
-
-# ── TestReplayFidelity ──────────────────────────────────────────
-
-
-class TestReplayFidelity:
-    def test_enum_values(self):
-        assert ReplayFidelity.ARTIFACT.value == "artifact"
-        assert ReplayFidelity.SIMULATED.value == "simulated"
-        assert ReplayFidelity.LIVE.value == "live"
-
-    def test_all_members(self):
-        assert set(ReplayFidelity) == {
-            ReplayFidelity.ARTIFACT,
-            ReplayFidelity.SIMULATED,
-            ReplayFidelity.LIVE,
-        }
-
-
-# ── TestToolReplayPolicy ────────────────────────────────────────
-
-
-class TestToolReplayPolicy:
-    def test_enum_values(self):
-        assert ToolReplayPolicy.DENY.value == "deny"
-        assert ToolReplayPolicy.STUB.value == "stub"
-        assert ToolReplayPolicy.ALLOW.value == "allow"
-
-    def test_all_members(self):
-        assert set(ToolReplayPolicy) == {
-            ToolReplayPolicy.DENY,
-            ToolReplayPolicy.STUB,
-            ToolReplayPolicy.ALLOW,
-        }
-
-
-# ── TestReplayIgnoreFields ──────────────────────────────────────
-
-
-class TestReplayIgnoreFields:
-    def test_includes_nondeterministic_fields(self):
-        """REPLAY_IGNORE_FIELDS must be a superset of NONDETERMINISTIC_FIELDS."""
-        assert NONDETERMINISTIC_FIELDS.issubset(REPLAY_IGNORE_FIELDS)
-
-    def test_includes_ws4_extensions(self):
-        assert "timing.wall_deadline_ns" in REPLAY_IGNORE_FIELDS
-        assert "artifact_written_at" in REPLAY_IGNORE_FIELDS
-        assert "artifact_hashed_at" in REPLAY_IGNORE_FIELDS
-
-    def test_is_frozenset(self):
-        assert isinstance(REPLAY_IGNORE_FIELDS, frozenset)
 
 
 # ── TestRunBundleFormat ──────────────────────────────────────────
@@ -287,14 +177,13 @@ class TestRunBundleFormat:
 
 class TestRunBundleSave:
     def test_save_round_trips_records_and_artifacts(self, tmp_path):
-        """RunBundle.save → load preserves records, artifacts, and entry points."""
+        """RunBundle.save → load preserves records and artifacts."""
         ref = hashlib.sha256(b"audio").hexdigest()
         src_path = _make_bundle_zip(
             tmp_path,
             manifest={
                 "format_version": FORMAT_VERSION,
                 "provider_versions": {"stt": "openai-1.0"},
-                "replay_entry_points": [{"sequence": 1, "stage": "stt", "unit_id": "u1"}],
             },
             journal_lines=[
                 json.dumps({"sequence": 1, "turn_id": "t1", "output_ref": ref}),
@@ -312,7 +201,6 @@ class TestRunBundleSave:
         assert list(reloaded.records()) == list(original.records())
         assert reloaded.artifact_blobs == original.artifact_blobs
         assert reloaded.manifest.provider_versions == {"stt": "openai-1.0"}
-        assert [cp.sequence for cp in reloaded.replay_entry_points] == [1]
 
     def test_save_mirrors_export_member_layout(self, tmp_path):
         """The saved zip uses the same member names export_debug_bundle writes."""
@@ -405,13 +293,6 @@ class TestSliceBundleByTurn:
         ref_b = hashlib.sha256(b"b").hexdigest()
         src_path = _make_bundle_zip(
             tmp_path,
-            manifest={
-                "format_version": FORMAT_VERSION,
-                "replay_entry_points": [
-                    {"sequence": 1, "stage": "stt", "unit_id": "u1"},
-                    {"sequence": 9, "stage": "tts", "unit_id": "u9"},
-                ],
-            },
             journal_lines=[
                 json.dumps({"sequence": 1, "turn_id": "t1", "output_ref": ref_a}),
                 json.dumps({"sequence": 2, "turn_id": "t2", "output_ref": ref_b}),
@@ -427,8 +308,6 @@ class TestSliceBundleByTurn:
         assert {r["turn_id"] for r in records} == {"t1"}
         # Only t1's referenced artifact survives; t2's blob is dropped.
         assert set(sliced.artifact_blobs) == {ref_a}
-        # Entry points are filtered to the sliced sequence set.
-        assert [cp.sequence for cp in sliced.replay_entry_points] == [1]
 
     def test_slice_missing_turn_raises(self, tmp_path):
         from easycat.debug.export import slice_bundle_by_turn
@@ -910,6 +789,9 @@ class TestBundleExport:
         assert f"artifacts/{stale_ref}.bin" not in names
 
     def test_export_serializes_nested_enum_values(self, tmp_path):
+        class Policy(enum.Enum):
+            ALLOW = "allow"
+
         record = JournalRecord(
             sequence=1,
             session_id="sess",
@@ -917,7 +799,7 @@ class TestBundleExport:
             name="metric",
             timing=TimingInfo(wall_ns=1, mono_ns=2, cpu_ns=3),
             data={
-                "policy": ToolReplayPolicy.ALLOW,
+                "policy": Policy.ALLOW,
                 "nested": {"kind": JournalRecordKind.EVENT},
                 "mixed_set": {1, "a"},
             },
@@ -1596,337 +1478,6 @@ class TestBundleDiscovery:
         bundles = discover_bundles(data_dir=str(tmp_path))
         assert len(bundles) == 1
         assert bundles[0].name == "crashed.zip"
-
-
-# ── TestCommittableBoundary ──────────────────────────────────────
-
-
-class TestCommittableBoundary:
-    def test_replay_entry_points(self, tmp_path):
-        """Bundle should load replay_entry_points from manifest."""
-        manifest = {
-            "format_version": FORMAT_VERSION,
-            "replay_entry_points": [
-                {"sequence": 10, "stage": "agent", "unit_id": "u1"},
-                {"sequence": 20, "stage": "tts", "unit_id": "u2"},
-            ],
-        }
-        bundle_path = _make_bundle_zip(tmp_path, manifest=manifest)
-        loaded = RunBundle.load(bundle_path)
-        assert len(loaded.replay_entry_points) == 2
-        assert loaded.replay_entry_points[0].sequence == 10
-        assert loaded.replay_entry_points[0].stage == "agent"
-        assert loaded.replay_entry_points[0].unit_id == "u1"
-        assert loaded.replay_entry_points[1].sequence == 20
-
-    @pytest.mark.parametrize(
-        "entry_point",
-        [
-            {"sequence": "not-an-int", "stage": "agent", "unit_id": "u1"},
-            {"sequence": -1, "stage": "agent", "unit_id": "u1"},
-            {"sequence": True, "stage": "agent", "unit_id": "u1"},
-            {"sequence": 1, "stage": ["agent"], "unit_id": "u1"},
-            {"sequence": 1, "stage": "agent", "unit_id": {"bad": "id"}},
-        ],
-    )
-    def test_replay_entry_points_reject_invalid_values(self, tmp_path, entry_point):
-        """Bundle-controlled checkpoint metadata should be validated at load time."""
-        manifest = {"format_version": FORMAT_VERSION, "replay_entry_points": [entry_point]}
-        bundle_path = _make_bundle_zip(tmp_path, manifest=manifest)
-
-        with pytest.raises(BundleValidationError) as exc_info:
-            RunBundle.load(bundle_path)
-
-        assert exc_info.value.reason_code == "INVALID_REPLAY_ENTRY_POINT"
-
-    @pytest.mark.parametrize("entry_points", ["not-a-list", [{"sequence": 1}, "not-an-object"]])
-    def test_replay_entry_points_reject_invalid_container_shapes(self, tmp_path, entry_points):
-        """Malformed checkpoint containers should fail with a bundle validation error."""
-        manifest = {"format_version": FORMAT_VERSION, "replay_entry_points": entry_points}
-        bundle_path = _make_bundle_zip(tmp_path, manifest=manifest)
-
-        with pytest.raises(BundleValidationError) as exc_info:
-            RunBundle.load(bundle_path)
-
-        assert exc_info.value.reason_code == "INVALID_REPLAY_ENTRY_POINT"
-
-    def test_committable_checkpoint_is_frozen(self):
-        cp = CommittableCheckpoint(sequence=1, stage="stt")
-        with pytest.raises(AttributeError):
-            cp.sequence = 2  # type: ignore[misc]
-
-
-# ── TestStageReplay ──────────────────────────────────────────────
-
-
-class TestStageReplay:
-    """All stages should support replay() without raising NotImplementedError."""
-
-    def test_stt_live(self):
-        from easycat.stages.stt import STTStage
-
-        class _Stub:
-            async def send_audio(self, chunk):
-                pass
-
-        stage = STTStage(_Stub())
-        spec = StubReplaySpec(fidelity="live")
-        result = stage.replay(spec)
-        assert result is None  # no overrides provided
-
-    def test_stt_artifact(self):
-        from easycat.stages.stt import STTStage
-
-        class _Stub:
-            async def send_audio(self, chunk):
-                pass
-
-        stage = STTStage(_Stub())
-        spec = StubReplaySpec(fidelity="artifact")
-        result = stage.replay(spec)
-        assert result is None  # no overrides by default
-
-    def test_tts_artifact(self):
-        from easycat.stages.tts import TTSStage
-
-        class _Stub:
-            def synthesize(self, text):
-                return b"audio"
-
-        stage = TTSStage(_Stub())
-        spec = StubReplaySpec(fidelity="artifact")
-        result = stage.replay(spec)
-        assert result is None
-
-    def test_tts_live(self):
-        from easycat.stages.tts import TTSStage
-
-        class _Stub:
-            def synthesize(self, text):
-                return b"audio"
-
-        stage = TTSStage(_Stub())
-        spec = StubReplaySpec(fidelity="live")
-        result = stage.replay(spec)
-        assert result is None
-
-    def test_vad_artifact(self):
-        from easycat.stages.vad import VADStage
-
-        class _Stub:
-            async def process(self, chunk):
-                return
-                yield
-
-        stage = VADStage(_Stub())
-        spec = StubReplaySpec(fidelity="artifact")
-        result = stage.replay(spec)
-        assert result == []
-
-    def test_agent_simulated(self):
-        from easycat.stages.agent import AgentStage
-
-        class _Stub:
-            async def run(self, text):
-                return "response"
-
-        stage = AgentStage(_Stub())
-        spec = StubReplaySpec(fidelity="simulated")
-        result = stage.replay(spec)
-        assert result is None  # no overrides
-
-    def test_agent_live(self):
-        from easycat.stages.agent import AgentStage
-
-        class _Stub:
-            async def run(self, text):
-                return "response"
-
-        stage = AgentStage(_Stub())
-        spec = StubReplaySpec(fidelity="live")
-        result = stage.replay(spec)
-        assert result is None
-
-    def test_audio_artifact(self):
-        from easycat.stages.audio import AudioStage
-
-        class _Stub:
-            async def process(self, chunk):
-                return chunk
-
-        stage = AudioStage(_Stub())
-        spec = StubReplaySpec(fidelity="artifact")
-        result = stage.replay(spec)
-        assert result is None
-
-    def test_transport_artifact(self):
-        from easycat.stages.transport import TransportStage
-
-        class _Stub:
-            async def send_audio(self, chunk):
-                pass
-
-        stage = TransportStage(_Stub())
-        spec = StubReplaySpec(fidelity="artifact")
-        result = stage.replay(spec)
-        assert result is None
-
-    def test_turn_artifact(self):
-        from easycat.stages.turn import TurnStage
-
-        class _Stub:
-            async def detect(self, audio):
-                return {"prediction": 1}
-
-        stage = TurnStage(_Stub())
-        spec = StubReplaySpec(fidelity="artifact")
-        result = stage.replay(spec)
-        assert result is None
-
-    def test_vad_replay_decision(self):
-        from easycat.stages.base import StageStateSnapshot
-        from easycat.stages.vad import VADStage
-
-        class _Stub:
-            async def process(self, chunk):
-                return
-                yield
-
-        stage = VADStage(_Stub())
-        snapshot = StageStateSnapshot(stage_name="vad", fields={"decision": True})
-        result = stage.replay_decision(snapshot)
-        assert result is True
-
-    def test_turn_replay_decision(self):
-        from easycat.stages.base import StageStateSnapshot
-        from easycat.stages.turn import TurnStage
-
-        class _Stub:
-            async def detect(self, audio):
-                return {"prediction": 1}
-
-        stage = TurnStage(_Stub())
-        snapshot = StageStateSnapshot(stage_name="turn", fields={"decision": "end"})
-        result = stage.replay_decision(snapshot)
-        assert result == "end"
-
-
-# ── TestStageReplayWithWS4Spec ──────────────────────────────────
-
-
-class TestStageReplayWithWS4Spec:
-    """Test stage replay using the WS4 ReplaySpec (from runtime.replay)."""
-
-    def test_stt_artifact_with_overrides(self):
-        from easycat.stages.stt import STTStage
-
-        class _Stub:
-            async def send_audio(self, chunk):
-                pass
-
-        stage = STTStage(_Stub())
-        # WS4 ReplaySpec uses ReplayFidelity enum
-        spec = ReplaySpec(
-            fidelity=ReplayFidelity.ARTIFACT,
-            overrides={"transcript": "hello world"},
-        )
-        result = stage.replay(spec)
-        assert result == "hello world"
-
-    def test_tts_artifact_with_overrides(self):
-        from easycat.stages.tts import TTSStage
-
-        class _Stub:
-            def synthesize(self, text):
-                return b"audio"
-
-        stage = TTSStage(_Stub())
-        spec = ReplaySpec(
-            fidelity=ReplayFidelity.ARTIFACT,
-            overrides={"audio": b"captured-audio"},
-        )
-        result = stage.replay(spec)
-        assert result == b"captured-audio"
-
-    def test_agent_simulated_with_overrides(self):
-        from easycat.stages.agent import AgentStage
-
-        class _Stub:
-            async def run(self, text):
-                return "response"
-
-        stage = AgentStage(_Stub())
-        spec = ReplaySpec(
-            fidelity=ReplayFidelity.SIMULATED,
-            overrides={"events": [{"type": "delta", "text": "hi"}]},
-        )
-        result = stage.replay(spec)
-        assert result == [{"type": "delta", "text": "hi"}]
-
-    def test_agent_artifact_with_overrides(self):
-        from easycat.stages.agent import AgentStage
-
-        class _Stub:
-            async def run(self, text):
-                return "response"
-
-        stage = AgentStage(_Stub())
-        spec = ReplaySpec(
-            fidelity=ReplayFidelity.ARTIFACT,
-            overrides={"response": "captured-response"},
-        )
-        result = stage.replay(spec)
-        assert result == "captured-response"
-
-
-# ── TestToolReplayPolicies ──────────────────────────────────────
-
-
-class TestToolReplayPolicies:
-    def test_deny_blocks(self):
-        """DENY policy should raise ReplaySideEffectBlocked."""
-        with pytest.raises(ReplaySideEffectBlocked):
-            raise ReplaySideEffectBlocked("tool call blocked by DENY policy")
-
-    def test_side_effect_blocked_is_runtime_error(self):
-        assert issubclass(ReplaySideEffectBlocked, RuntimeError)
-
-    def test_deny_is_default(self):
-        spec = ReplaySpec(fidelity=ReplayFidelity.ARTIFACT)
-        assert spec.tool_policy == ToolReplayPolicy.DENY
-
-    def test_stub_uses_captured(self):
-        spec = ReplaySpec(
-            fidelity=ReplayFidelity.ARTIFACT,
-            tool_policy=ToolReplayPolicy.STUB,
-        )
-        assert spec.tool_policy == ToolReplayPolicy.STUB
-
-    def test_allow_policy(self):
-        spec = ReplaySpec(
-            fidelity=ReplayFidelity.LIVE,
-            tool_policy=ToolReplayPolicy.ALLOW,
-        )
-        assert spec.tool_policy == ToolReplayPolicy.ALLOW
-
-
-# ── TestProviderVersionMatch ────────────────────────────────────
-
-
-class TestProviderVersionMatch:
-    def test_unknown_provider(self, tmp_path):
-        """Unknown providers in the manifest should not cause errors."""
-        manifest = {
-            "format_version": FORMAT_VERSION,
-            "provider_versions": {"custom_stt": "v1.0"},
-        }
-        bundle_path = _make_bundle_zip(tmp_path, manifest=manifest)
-        loaded = RunBundle.load(bundle_path)
-        assert loaded.manifest.provider_versions.get("custom_stt") == "v1.0"
-
-    def test_custom_error_code(self):
-        err = ProviderVersionMismatchError("msg", error_code="CUSTOM_CODE")
-        assert err.error_code == "CUSTOM_CODE"
 
 
 # ── TestLoadBundleHelper ────────────────────────────────────────

@@ -226,9 +226,9 @@ Session execution: providers, transports, turns.
 - **Fix:** Check sustained network connectivity and the provider's status page, then restart the session. Raise the reconnect attempt limit only if the outage is expected to be transient.
 - **Related:** [EASYCAT_E304](#easycat_e304)
 
-## E4xx — Bundle and replay
+## E4xx — Bundle and journal
 
-Debug bundles, journals, and replay inputs.
+Debug bundles and journals.
 
 ### EASYCAT_E401
 
@@ -246,15 +246,7 @@ Debug bundles, journals, and replay inputs.
 - **Cause:** The bundle could not be read or parsed — the file is missing, truncated, not a valid EasyCat bundle, or was produced by an incompatible schema version.
 - **Fix:** Confirm the path points at a complete bundle produced by a compatible EasyCat version. Re-export from the source session if the file is corrupt.
 - **Example:** `load_bundle('/tmp/run.zip')`
-- **Related:** [EASYCAT_E401](#easycat_e401), [EASYCAT_E403](#easycat_e403)
-
-### EASYCAT_E403
-
-**Replay diverged from recorded bundle: {detail}**
-
-- **Cause:** Replaying a recorded bundle produced output that no longer matches the recording — pipeline behavior changed, or the bundle was recorded with a different configuration.
-- **Fix:** Inspect the divergence detail and the bundle's recorded config. If the change is intentional, re-record the bundle; otherwise treat the divergence as a regression.
-- **Related:** [EASYCAT_E402](#easycat_e402)
+- **Related:** [EASYCAT_E401](#easycat_e401)
 
 ### EASYCAT_E404
 

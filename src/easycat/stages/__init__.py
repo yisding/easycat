@@ -5,8 +5,8 @@ Each stage wraps an existing provider with a uniform ``execute`` /
 recording.
 
 Exports load lazily via PEP 562 ``__getattr__`` so importing the
-package doesn't pull every stage module (and the cycle with
-``runtime.replay``) — only the symbols a caller actually touches.
+package doesn't pull every stage module — only the symbols a caller
+actually touches.
 """
 
 from __future__ import annotations
@@ -21,9 +21,7 @@ _LAZY: dict[str, tuple[str, str]] = {
     "CancelSignal": ("easycat.stages.base", "CancelSignal"),
     "ControlSignal": ("easycat.stages.base", "ControlSignal"),
     "InterruptSignal": ("easycat.stages.base", "InterruptSignal"),
-    "NONDETERMINISTIC_FIELDS": ("easycat.stages.base", "NONDETERMINISTIC_FIELDS"),
     "PauseSignal": ("easycat.stages.base", "PauseSignal"),
-    "ReplaySpec": ("easycat.runtime.replay", "ReplaySpec"),
     "ResumeSignal": ("easycat.stages.base", "ResumeSignal"),
     "STTStage": ("easycat.stages.stt", "STTStage"),
     "Stage": ("easycat.stages.base", "Stage"),
@@ -36,11 +34,9 @@ _LAZY: dict[str, tuple[str, str]] = {
 
 
 if TYPE_CHECKING:
-    from easycat.runtime.replay import ReplaySpec
     from easycat.stages.agent import AgentStage
     from easycat.stages.audio import AudioStage
     from easycat.stages.base import (
-        NONDETERMINISTIC_FIELDS,
         BackpressureSignal,
         CancelSignal,
         ControlSignal,

@@ -14,26 +14,21 @@ from ._server_helpers import _SAFE_HEADERS, _build_voice_bundle, _DeterministicA
 
 
 async def test_api_replay_runs_against_bundle(tmp_path):
-    """``POST /api/replay`` should invoke the bundle's replay runner and
-    return a structured result with fidelity_label and frame_count."""
+    """``POST /api/replay`` returns the bundle's records as frames."""
     bundle_path = await _build_voice_bundle(tmp_path)
     source = _bundle_source(bundle_path)
     app = _make_app(source)
     from aiohttp.test_utils import TestClient, TestServer
 
     async with TestClient(TestServer(app)) as client:
-        resp = await client.post(
-            "/api/replay", json={"fidelity": "artifact"}, headers=_SAFE_HEADERS
-        )
+        resp = await client.post("/api/replay", json={}, headers=_SAFE_HEADERS)
         assert resp.status == 200
         body = await resp.json()
-        assert body["fidelity_label"] == "artifact"
         assert body["frame_count"] > 0
-        assert body["side_effecting"] is False
 
 
 async def test_api_replay_runs_off_event_loop_thread(tmp_path):
-    """Synchronous wall pacing and stage replay must not block aiohttp."""
+    """Reading a large bundle must not block aiohttp."""
     import threading
 
     bundle_path = await _build_voice_bundle(tmp_path)
@@ -52,9 +47,7 @@ async def test_api_replay_runs_off_event_loop_thread(tmp_path):
     from aiohttp.test_utils import TestClient, TestServer
 
     async with TestClient(TestServer(app)) as client:
-        resp = await client.post(
-            "/api/replay", json={"fidelity": "artifact"}, headers=_SAFE_HEADERS
-        )
+        resp = await client.post("/api/replay", json={}, headers=_SAFE_HEADERS)
         assert resp.status == 200
 
     assert replay_threads
@@ -82,9 +75,7 @@ async def test_api_replay_rejected_for_live_sessions():
     from aiohttp.test_utils import TestClient, TestServer
 
     async with TestClient(TestServer(app)) as client:
-        resp = await client.post(
-            "/api/replay", json={"fidelity": "artifact"}, headers=_SAFE_HEADERS
-        )
+        resp = await client.post("/api/replay", json={}, headers=_SAFE_HEADERS)
         assert resp.status == 405
 
 
@@ -196,84 +187,6 @@ async def test_export_rejected_for_bundle_source(tmp_path):
         assert resp.status == 405
 
 
-async def test_replay_destructive_combos_require_confirm(tmp_path):
-    """LIVE fidelity, ALLOW tool policy, or force=True must be gated on
-    an explicit ``confirm: true`` flag so a CSRF / drive-by from another
-    tab can't fire them silently."""
-    bundle_path = await _build_voice_bundle(tmp_path)
-    source = _bundle_source(bundle_path)
-    app = _make_app(source)
-    from aiohttp.test_utils import TestClient, TestServer
-
-    async with TestClient(TestServer(app)) as client:
-        for body in (
-            {"fidelity": "live"},
-            {"tool_policy": "allow"},
-            {"fidelity": "artifact", "force": True},
-        ):
-            resp = await client.post("/api/replay", json=body, headers=_SAFE_HEADERS)
-            assert resp.status == 409, f"expected 409 for body {body}, got {resp.status}"
-            data = await resp.json()
-            assert data["destructive"] is True
-
-        # With confirm=true the request proceeds (force still fires the
-        # ARTIFACT path, which works since we don't check provider versions).
-        resp = await client.post(
-            "/api/replay",
-            json={"fidelity": "artifact", "force": True, "confirm": True},
-            headers=_SAFE_HEADERS,
-        )
-        assert resp.status == 200
-        body = await resp.json()
-        assert body["destructive"] is True
-
-
-async def test_replay_destructive_confirm_must_be_literal_true(tmp_path):
-    """Truthy JSON values like ``"false"`` must not satisfy confirmation."""
-    bundle_path = await _build_voice_bundle(tmp_path)
-    source = _bundle_source(bundle_path)
-    app = _make_app(source)
-    from aiohttp.test_utils import TestClient, TestServer
-
-    async with TestClient(TestServer(app)) as client:
-        for confirm in ("true", "false", 1):
-            resp = await client.post(
-                "/api/replay",
-                json={"fidelity": "artifact", "force": True, "confirm": confirm},
-                headers=_SAFE_HEADERS,
-            )
-            assert resp.status == 409
-
-
-async def test_replay_force_must_be_literal_boolean(tmp_path):
-    """Truthy JSON values like ``"false"`` or ``1`` must not enable force."""
-    bundle_path = await _build_voice_bundle(tmp_path)
-    source = _bundle_source(bundle_path)
-    app = _make_app(source)
-    from aiohttp.test_utils import TestClient, TestServer
-
-    async with TestClient(TestServer(app)) as client:
-        for force in ("true", "false", 1):
-            resp = await client.post(
-                "/api/replay",
-                json={"fidelity": "artifact", "force": force},
-                headers=_SAFE_HEADERS,
-            )
-            assert resp.status == 400
-            body = await resp.json()
-            assert body["error_code"] == "BAD_REQUEST"
-            assert "force must be a boolean" in body["message"]
-
-        resp = await client.post(
-            "/api/replay",
-            json={"fidelity": "artifact", "force": False},
-            headers=_SAFE_HEADERS,
-        )
-        assert resp.status == 200
-        body = await resp.json()
-        assert body["destructive"] is False
-
-
 async def test_replay_rejects_unknown_keys(tmp_path):
     bundle_path = await _build_voice_bundle(tmp_path)
     source = _bundle_source(bundle_path)
@@ -283,7 +196,7 @@ async def test_replay_rejects_unknown_keys(tmp_path):
     async with TestClient(TestServer(app)) as client:
         resp = await client.post(
             "/api/replay",
-            json={"fidelity": "artifact", "rm_rf": "/"},
+            json={"rm_rf": "/"},
             headers=_SAFE_HEADERS,
         )
         assert resp.status == 400
@@ -355,27 +268,6 @@ async def test_export_without_journal_returns_409(tmp_path):
         assert resp.status == 409
 
 
-async def test_replay_force_artifact_with_confirm_succeeds(tmp_path):
-    """``force=True`` with ``fidelity=artifact`` is destructive but must
-    still run when ``confirm=true`` is supplied — the gate exists to
-    require acknowledgement, not to disable force entirely."""
-    bundle_path = await _build_voice_bundle(tmp_path)
-    source = _bundle_source(bundle_path)
-    app = _make_app(source)
-    from aiohttp.test_utils import TestClient, TestServer
-
-    async with TestClient(TestServer(app)) as client:
-        resp = await client.post(
-            "/api/replay",
-            json={"fidelity": "artifact", "force": True, "confirm": True},
-            headers=_SAFE_HEADERS,
-        )
-        assert resp.status == 200
-        body = await resp.json()
-        assert body["destructive"] is True
-        assert body["fidelity_label"] == "artifact"
-
-
 async def test_api_replay_returns_serialized_frames(tmp_path):
     """``POST /api/replay`` should return the frame list, with bytes
     blobs stripped (raw bytes can't go through JSON) and refs preserved
@@ -386,9 +278,7 @@ async def test_api_replay_returns_serialized_frames(tmp_path):
     from aiohttp.test_utils import TestClient, TestServer
 
     async with TestClient(TestServer(app)) as client:
-        resp = await client.post(
-            "/api/replay", json={"fidelity": "artifact"}, headers=_SAFE_HEADERS
-        )
+        resp = await client.post("/api/replay", json={}, headers=_SAFE_HEADERS)
         assert resp.status == 200
         body = await resp.json()
         assert isinstance(body["frames"], list)
@@ -406,9 +296,7 @@ async def test_api_replay_returns_serialized_frames(tmp_path):
 
 
 async def test_api_replay_accepts_window_and_stage_filter(tmp_path):
-    """Window keys (``from_sequence``/``to_sequence``) and ``stage_filter``
-    should reach the runner.  When filtered to one stage, every frame
-    must report that stage."""
+    """``from_sequence``/``to_sequence`` and ``stage_filter`` pick the frames."""
     bundle_path = await _build_voice_bundle(tmp_path)
     source = _bundle_source(bundle_path)
     app = _make_app(source)
@@ -417,7 +305,7 @@ async def test_api_replay_accepts_window_and_stage_filter(tmp_path):
     async with TestClient(TestServer(app)) as client:
         resp = await client.post(
             "/api/replay",
-            json={"fidelity": "artifact", "stage_filter": ["tts"]},
+            json={"stage_filter": ["tts"]},
             headers=_SAFE_HEADERS,
         )
         assert resp.status == 200
@@ -425,6 +313,16 @@ async def test_api_replay_accepts_window_and_stage_filter(tmp_path):
         assert body["frames"], "tts stage should produce at least one frame"
         for frame in body["frames"]:
             assert frame["stage"] == "tts"
+
+        first = body["frames"][0]["sequence"]
+        resp = await client.post(
+            "/api/replay",
+            json={"from_sequence": first, "to_sequence": first},
+            headers=_SAFE_HEADERS,
+        )
+        assert resp.status == 200
+        body = await resp.json()
+        assert [frame["sequence"] for frame in body["frames"]] == [first]
 
 
 async def test_api_replay_rejects_unknown_stage(tmp_path):
@@ -438,251 +336,13 @@ async def test_api_replay_rejects_unknown_stage(tmp_path):
     async with TestClient(TestServer(app)) as client:
         resp = await client.post(
             "/api/replay",
-            json={"fidelity": "artifact", "stage_filter": ["bogus_stage"]},
+            json={"stage_filter": ["bogus_stage"]},
             headers=_SAFE_HEADERS,
         )
         assert resp.status == 400
         body = await resp.json()
         assert body["error_code"] == "BAD_REQUEST"
         assert "bogus_stage" in body["message"]
-
-
-async def test_api_replay_rejects_invalid_timing(tmp_path):
-    bundle_path = await _build_voice_bundle(tmp_path)
-    source = _bundle_source(bundle_path)
-    app = _make_app(source)
-    from aiohttp.test_utils import TestClient, TestServer
-
-    async with TestClient(TestServer(app)) as client:
-        resp = await client.post(
-            "/api/replay",
-            json={"fidelity": "artifact", "timing": "not-a-timing-mode"},
-            headers=_SAFE_HEADERS,
-        )
-        assert resp.status == 400
-        body = await resp.json()
-        assert body["error_code"] == "BAD_REQUEST"
-        assert "timing" in body["message"]
-
-
-@pytest.mark.parametrize(
-    ("name", "value"),
-    [("fidelity", []), ("tool_policy", {})],
-)
-async def test_api_replay_rejects_unhashable_enum_controls(tmp_path, name, value):
-    bundle_path = await _build_voice_bundle(tmp_path)
-    source = _bundle_source(bundle_path)
-    app = _make_app(source)
-    from aiohttp.test_utils import TestClient, TestServer
-
-    async with TestClient(TestServer(app)) as client:
-        resp = await client.post(
-            "/api/replay",
-            json={name: value},
-            headers=_SAFE_HEADERS,
-        )
-        assert resp.status == 400
-        body = await resp.json()
-        assert body["error_code"] == "BAD_REQUEST"
-        assert name in body["message"]
-
-
-async def test_api_replay_returns_structured_version_mismatch(tmp_path):
-    """When the runner raises :class:`ProviderVersionMismatchError`, the
-    handler must return a 409 with ``error_code`` and a ``mismatches``
-    detail array — not a stringified message."""
-    from easycat.runtime.replay import (
-        ProviderVersionMismatchError,
-        VersionMismatch,
-    )
-
-    bundle_path = await _build_voice_bundle(tmp_path)
-    source = _bundle_source(bundle_path)
-
-    def _raise(**_kwargs):
-        raise ProviderVersionMismatchError(
-            "openai: bundle='1.0' installed='2.0' (MISMATCH)",
-            error_code="PROVIDER_VERSION_MISMATCH",
-            mismatches=(
-                VersionMismatch(
-                    provider="openai",
-                    bundle_version="1.0",
-                    installed_version="2.0",
-                    code="MISMATCH",
-                ),
-            ),
-        )
-
-    source._replay_fn = _raise
-    app = _make_app(source)
-    from aiohttp.test_utils import TestClient, TestServer
-
-    async with TestClient(TestServer(app)) as client:
-        resp = await client.post(
-            "/api/replay", json={"fidelity": "artifact"}, headers=_SAFE_HEADERS
-        )
-        assert resp.status == 409
-        body = await resp.json()
-        assert body["error_code"] == "PROVIDER_VERSION_MISMATCH"
-        assert body["details"]["mismatches"] == [
-            {
-                "provider": "openai",
-                "bundle_version": "1.0",
-                "installed_version": "2.0",
-                "code": "MISMATCH",
-            }
-        ]
-
-
-async def test_api_replay_returns_structured_replay_error(tmp_path):
-    """:class:`ReplayError` (non-committable boundary) must surface the
-    requested sequence and nearest committable checkpoints so the UI can
-    render snap-to-checkpoint buttons."""
-    from easycat.runtime.replay import ReplayError
-
-    bundle_path = await _build_voice_bundle(tmp_path)
-    source = _bundle_source(bundle_path)
-
-    def _raise(**_kwargs):
-        raise ReplayError(
-            "Replay start sequence 7 is not a committable boundary.",
-            requested_sequence=7,
-            nearest_committable_before=5,
-            nearest_committable_after=10,
-            stage="agent",
-        )
-
-    source._replay_fn = _raise
-    app = _make_app(source)
-    from aiohttp.test_utils import TestClient, TestServer
-
-    async with TestClient(TestServer(app)) as client:
-        resp = await client.post(
-            "/api/replay",
-            json={"fidelity": "artifact", "from_sequence": 7},
-            headers=_SAFE_HEADERS,
-        )
-        assert resp.status == 409
-        body = await resp.json()
-        assert body["error_code"] == "REPLAY_NON_COMMITTABLE"
-        assert body["details"] == {
-            "requested_sequence": 7,
-            "nearest_committable_before": 5,
-            "nearest_committable_after": 10,
-            "stage": "agent",
-        }
-
-
-async def test_api_replay_returns_structured_divergence_error(tmp_path):
-    """Stage output mismatches retain EASYCAT_E403 and digest details."""
-    from easycat.runtime.replay import ReplayDivergenceError
-
-    bundle_path = await _build_voice_bundle(tmp_path)
-    source = _bundle_source(bundle_path)
-
-    def _raise(**_kwargs):
-        raise ReplayDivergenceError(
-            "stage='agent', turn_id='turn-1'",
-            stage="agent",
-            turn_id="turn-1",
-            expected_digest="expected",
-            actual_digest="actual",
-            requested_sequence=7,
-        )
-
-    source._replay_fn = _raise
-    app = _make_app(source)
-    from aiohttp.test_utils import TestClient, TestServer
-
-    async with TestClient(TestServer(app)) as client:
-        resp = await client.post(
-            "/api/replay",
-            json={"fidelity": "artifact"},
-            headers=_SAFE_HEADERS,
-        )
-        assert resp.status == 409
-        body = await resp.json()
-        assert body["error_code"] == "EASYCAT_E403"
-        assert body["details"] == {
-            "requested_sequence": 7,
-            "stage": "agent",
-            "turn_id": "turn-1",
-            "expected_digest": "expected",
-            "actual_digest": "actual",
-        }
-
-
-async def test_api_replay_returns_structured_side_effect_blocked(tmp_path):
-    """:class:`ReplaySideEffectBlocked` becomes ``REPLAY_SIDE_EFFECT_BLOCKED``
-    so the UI can hint at switching tool policy."""
-    from easycat.runtime.replay import ReplaySideEffectBlocked
-
-    bundle_path = await _build_voice_bundle(tmp_path)
-    source = _bundle_source(bundle_path)
-
-    def _raise(**_kwargs):
-        raise ReplaySideEffectBlocked("tool 'send_email' blocked at sequence 42")
-
-    source._replay_fn = _raise
-    app = _make_app(source)
-    from aiohttp.test_utils import TestClient, TestServer
-
-    async with TestClient(TestServer(app)) as client:
-        resp = await client.post(
-            "/api/replay", json={"fidelity": "artifact"}, headers=_SAFE_HEADERS
-        )
-        assert resp.status == 409
-        body = await resp.json()
-        assert body["error_code"] == "REPLAY_SIDE_EFFECT_BLOCKED"
-        assert "send_email" in body["message"]
-
-
-async def test_api_manifest_includes_replay_entry_points(tmp_path):
-    """Bundle manifests must surface ``replay_entry_points`` so the UI
-    can populate a checkpoint-snap picker.  Entries serialise the four
-    fields the UI cares about; live-session manifests carry an empty list
-    for shape symmetry."""
-    bundle_path = await _build_voice_bundle(tmp_path)
-    source = _bundle_source(bundle_path)
-    app = _make_app(source)
-    from aiohttp.test_utils import TestClient, TestServer
-
-    async with TestClient(TestServer(app)) as client:
-        resp = await client.get("/api/manifest")
-        assert resp.status == 200
-        body = await resp.json()
-        assert "replay_entry_points" in body
-        assert isinstance(body["replay_entry_points"], list)
-        for entry in body["replay_entry_points"]:
-            assert set(entry.keys()) == {"sequence", "stage", "unit_id", "checkpoint_id"}
-            assert entry["checkpoint_id"] == f"cp_{entry['sequence']}"
-
-
-async def test_api_manifest_session_has_empty_replay_entry_points():
-    """Live session sources expose ``replay_entry_points: []`` so the UI
-    can read the field unconditionally."""
-    artifact_store = InMemoryArtifactStore()
-    journal = InMemoryRingBuffer(capacity=4, artifact_store=artifact_store)
-
-    class _StubSession:
-        session_id = "live-1"
-        is_running = True
-        turn_state = "IDLE"
-        _artifact_store = artifact_store
-
-        @property
-        def journal(self):
-            return journal
-
-    source = _session_source(_StubSession())
-    app = _make_app(source)
-    from aiohttp.test_utils import TestClient, TestServer
-
-    async with TestClient(TestServer(app)) as client:
-        resp = await client.get("/api/manifest")
-        assert resp.status == 200
-        body = await resp.json()
-        assert body["replay_entry_points"] == []
 
 
 async def test_api_replay_caps_frame_count(tmp_path, monkeypatch):
@@ -702,9 +362,7 @@ async def test_api_replay_caps_frame_count(tmp_path, monkeypatch):
     from aiohttp.test_utils import TestClient, TestServer
 
     async with TestClient(TestServer(app)) as client:
-        resp = await client.post(
-            "/api/replay", json={"fidelity": "artifact"}, headers=_SAFE_HEADERS
-        )
+        resp = await client.post("/api/replay", json={}, headers=_SAFE_HEADERS)
         assert resp.status == 200
         body = await resp.json()
         assert body["frames_truncated"] is True

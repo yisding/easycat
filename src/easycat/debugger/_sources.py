@@ -184,72 +184,32 @@ class DebuggerSource:
         return self._export_turn_fn(turn_id)
 
 
-def _validated_replay_kwargs(kwargs: dict[str, Any]) -> dict[str, Any]:
-    """Type-check and normalise the optional windowing/filter keys.
+def _validated_replay_kwargs(payload: dict[str, Any]) -> dict[str, Any]:
+    """Check the sequence range and stage names of a replay request.
 
     Raises :class:`ValueError` on bad input so the handler maps it to a
     400 with a structured ``BAD_REQUEST`` error_code.  Unknown stage
     names are rejected here rather than silently ignored — a typo in a
     UI checkbox should surface, not produce surprising frame slices.
     """
-    from easycat.runtime.replay import _STAGE_NAMES, ReplayFidelity, ToolReplayPolicy
+    from easycat.runtime.replay import STAGE_NAMES
 
-    out: dict[str, Any] = _validated_replay_timing(kwargs)
-    out.update(
-        _validated_replay_choice(
-            kwargs, "fidelity", frozenset(member.value for member in ReplayFidelity)
-        )
-    )
-    out.update(
-        _validated_replay_choice(
-            kwargs, "tool_policy", frozenset(member.value for member in ToolReplayPolicy)
-        )
-    )
-    if "force" in kwargs:
-        value = kwargs["force"]
-        if not isinstance(value, bool):
-            raise ValueError("force must be a boolean")
-        out["force"] = value
-    if "from_sequence" in kwargs and kwargs["from_sequence"] is not None:
-        value = kwargs["from_sequence"]
-        if not isinstance(value, int) or isinstance(value, bool):
-            raise ValueError("from_sequence must be an integer")
-        out["from_sequence"] = value
-    if "to_sequence" in kwargs and kwargs["to_sequence"] is not None:
-        value = kwargs["to_sequence"]
-        if not isinstance(value, int) or isinstance(value, bool):
-            raise ValueError("to_sequence must be an integer")
-        out["to_sequence"] = value
-    if "stage_filter" in kwargs and kwargs["stage_filter"] is not None:
-        value = kwargs["stage_filter"]
+    out: dict[str, Any] = {}
+    for key in ("from_sequence", "to_sequence"):
+        value = payload.get(key)
+        if value is not None:
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise ValueError(f"{key} must be an integer")
+            out[key] = value
+    value = payload.get("stage_filter")
+    if value is not None:
         if not isinstance(value, list) or not all(isinstance(s, str) for s in value):
             raise ValueError("stage_filter must be a list of strings")
-        unknown = [s for s in value if s not in _STAGE_NAMES]
+        unknown = [s for s in value if s not in STAGE_NAMES]
         if unknown:
             raise ValueError(f"unknown stage(s) in stage_filter: {sorted(unknown)}")
-        out["stage_filter"] = list(value)
+        out["stages"] = value
     return out
-
-
-def _validated_replay_timing(kwargs: dict[str, Any]) -> dict[str, str]:
-    if "timing" not in kwargs:
-        return {}
-    value = kwargs["timing"]
-    if not isinstance(value, str) or value not in {"fast", "wall"}:
-        raise ValueError("timing must be 'fast' or 'wall'")
-    return {"timing": value}
-
-
-def _validated_replay_choice(
-    kwargs: dict[str, Any], name: str, allowed: frozenset[str]
-) -> dict[str, str]:
-    if name not in kwargs:
-        return {}
-    value = kwargs[name]
-    if not isinstance(value, str) or value not in allowed:
-        choices = ", ".join(repr(choice) for choice in sorted(allowed))
-        raise ValueError(f"{name} must be one of {choices}")
-    return {name: value}
 
 
 def _run_bundle_source(
@@ -264,42 +224,13 @@ def _run_bundle_source(
     cached_records = list(bundle.records())
 
     def _replay(**kwargs: Any) -> Any:
-        from easycat.runtime.replay import (
-            ReplayFidelity,
-            ReplaySpec,
-            ToolReplayPolicy,
-        )
-
-        validated = _validated_replay_kwargs(kwargs)
-        fidelity = ReplayFidelity(validated.get("fidelity", "artifact"))
-        timing = validated.get("timing", "fast")
-        tool_policy = ToolReplayPolicy(validated.get("tool_policy", "deny"))
-        force = validated.get("force", False)
-        spec = ReplaySpec(
-            fidelity=fidelity,
-            timing=timing,
-            force=force,
-            tool_policy=tool_policy,
-            from_sequence=validated.get("from_sequence"),
-            to_sequence=validated.get("to_sequence"),
-            stage_filter=validated.get("stage_filter"),
-        )
-        result = bundle.replay(spec)
-        total_frames = len(result.frames)
-        truncated = total_frames > _REPLAY_FRAME_LIMIT
-        kept = result.frames[:_REPLAY_FRAME_LIMIT] if truncated else result.frames
+        frames = bundle.replay(**kwargs)
+        kept = frames[:_REPLAY_FRAME_LIMIT]
         return {
-            "fidelity_label": result.fidelity_label.value,
             "frame_count": len(kept),
-            "total_frames": total_frames,
-            "frames_truncated": truncated,
+            "total_frames": len(frames),
+            "frames_truncated": len(frames) > len(kept),
             "frames": [_serialize_frame(f) for f in kept],
-            "stage_replays": len(result.stage_replays),
-            "side_effecting": result.side_effecting,
-            "blocked_tool_calls": result.blocked_tool_calls,
-            "stubbed_tool_calls": result.stubbed_tool_calls,
-            "allowed_tool_calls": result.allowed_tool_calls,
-            "executed_tool_calls": result.executed_tool_calls,
         }
 
     return DebuggerSource(
@@ -328,15 +259,6 @@ def _run_bundle_source(
             # path to write that sidecar to.
             "supports_annotate": annotate_path is not None,
             "is_live": False,
-            "replay_entry_points": [
-                {
-                    "sequence": cp.sequence,
-                    "stage": cp.stage,
-                    "unit_id": cp.unit_id,
-                    "checkpoint_id": cp.checkpoint_id,
-                }
-                for cp in bundle.replay_entry_points
-            ],
         },
         _bundle_fn=lambda: bundle,
         _replay_fn=_replay,
@@ -433,7 +355,6 @@ def _session_manifest(session: Any) -> dict[str, Any]:
         # against; verdicts are recorded after capture, on a bundle.
         "supports_annotate": False,
         "is_live": True,
-        "replay_entry_points": [],
     }
 
 

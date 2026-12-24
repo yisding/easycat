@@ -74,7 +74,7 @@ bundle with `export_debug_bundle()`, or inspect a bundle with the `easycat` CLI.
   and control history while omitting per-frame Audio/VAD/STT spans and their
   artifacts.
 - It is **PII-bearing by design**: it records transcripts, agent output, and tool
-  arguments so a session can be faithfully replayed and debugged.
+  arguments so a session can be read back and debugged.
 - `journal_redaction="secrets"` (the default) preserves that replay content
   while removing credentials. Set `journal_redaction="pii"` to irreversibly
   redact phone numbers, URLs, request IDs, home paths, prompts, transcripts,
@@ -186,7 +186,7 @@ copies it no longer owns.
   over a journal or bundle, `easycat journal follow <path>` live-tails a SQLite
   journal as it grows (redacting every line), and
   `easycat journal promote <path> TURN_ID --out FILE` saves one turn as a
-  replayable, self-contained regression bundle.
+  self-contained regression bundle and prints a test that checks the recording.
   `easycat tail <path>` is the short alias for `easycat journal follow <path>`.
 - Optional debugger UI:
   install the extra with `uv sync --extra debugger --group dev` from this repo,

@@ -37,7 +37,7 @@ The progression is a ladder, not a set of competing APIs:
 - [`Session`](../../src/easycat/session/_session.py) owns exactly one
   conversation and delegates focused concerns to collaborators.
 - [`stages`](../../src/easycat/stages) wrap live boundaries with uniform
-  recording, snapshots, error metadata, and replay behavior.
+  recording, snapshots, and error metadata.
 - [`providers.py`](../../src/easycat/providers.py) defines structural
   interfaces. Implementations live in the provider subpackages.
 
