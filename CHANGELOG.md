@@ -131,6 +131,19 @@ versioning contract that begins at 1.0.0 is documented in
   cuts off the goodbye.
 - A barge-in while a sentence is still being synthesized counts the part the
   caller heard. The agent used to be told that none of that sentence was heard.
+- `EasyConfig(mcp_servers=[...])` works with OpenAI Agents SDK agents. The URIs
+  reached the SDK as plain strings, so every turn failed with an
+  `AttributeError`. EasyCat now opens each server once per session and closes
+  it when the session stops. A server that cannot connect fails the turn with
+  a `BridgeConfigurationError` that names it.
+- MCP servers set on an OpenAI Agents SDK `Agent`, or passed to
+  `OpenAIAgentsBridge` or `PydanticAIBridge`, are no longer dropped when the
+  session has no `mcp_servers`. The session's servers are added to them.
+- Raising `TimeoutConfig.agent_timeout` above 30 seconds takes effect.
+  `AgentRunnerConfig.timeout` follows it unless you set one. `TextSessionConfig`
+  now accepts `timeouts`, of which a text session uses `agent_timeout`.
+- `session.stop()` releases what an agent replaced through `session.agent = ...`
+  still holds open.
 - `TwilioSessionActionExecutor` now requests session stop after a
   `SendDTMFAction`. Twilio plays outbound DTMF by replacing the call's TwiML,
   which ends the session's `<Connect><Stream>` media stream and then the call,

@@ -56,9 +56,9 @@ Every keyword `EasyConfig(...)` accepts as a real (stored) field:
   and retried.
 - `wrap_agent` — when `True` (default), plain agents are wrapped in
   `AgentRunner`; set `False` only when passing a fully-constructed bridge.
-- `mcp_servers` — optional list of MCP server URIs (`stdio://`, `sse://`,
-  `http://`, `https://`) passed through to agent bridges; frozen per
-  session.
+- `mcp_servers` — optional list of MCP server URIs whose tools the agent can
+  call, on top of any servers it was built with. The list is fixed for the
+  session. See [MCP servers](#mcp-servers).
 - `debug` — journal mode: `"off"` (no journal), `"light"` (default), or
   `"full"`. The default keeps the journal and audio artifacts in memory so
   per-frame capture does not touch disk on the live audio loop. Use `"full"`
@@ -210,6 +210,53 @@ Every keyword `EasyConfig(...)` accepts as a real (stored) field:
 - `record_to` — directory path; when set, every session exports a
   timestamped debug bundle there on stop/shutdown ("always be recording").
   Requires `debug != "off"`.
+
+## MCP Servers
+
+Three agent types read `mcp_servers`: OpenAI Agents SDK agents, PydanticAI
+agents, and custom workflows whose `on_user_turn()` takes a `recorder`, which
+find the URIs in `recorder.context.mcp_servers`. LangChain, LangGraph, LlamaAgents, and Remote
+Responses agents ignore it. Give those their MCP tools in the framework.
+
+| URI | Connection |
+|---|---|
+| `stdio://npx -y my-server --root /data` | Runs the command and talks to it over stdin and stdout. Shell quoting and percent-encoding work; shell features such as pipes and variables do not. |
+| `https://tools.example.com/mcp`, `http://...` | Streamable HTTP. |
+| `sse://localhost:4000/sse` | The older HTTP and SSE transport. A loopback host uses HTTP and any other host HTTPS. For plain HTTP elsewhere, write `sse://http://tools:4000/sse`. PydanticAI does not accept `sse://`; pass it the `http://` or `https://` address of the SSE endpoint. |
+
+A `PydanticAIBridge` built with `toolsets=` uses only those.
+
+With an OpenAI Agents SDK agent, EasyCat opens the servers when a voice session
+starts, or on the first turn of a text session, and closes them when the
+session stops. A stdio command therefore runs once per session. A turn waits
+for a server that is still connecting, within its `agent_timeout`. If one does
+not connect, the turn fails with a `BridgeConfigurationError` that names it,
+and the next turn tries again. A server that stops after it connected is not
+reopened during the session.
+
+A URI has no room for headers, environment variables, tool filters, or
+timeouts. When a server needs them, or when many sessions should share one
+connection, build the SDK's own server object and put it on the agent. EasyCat
+uses it and leaves connecting and closing it to you:
+
+```python
+from agents import Agent
+from agents.mcp import MCPServerStreamableHttp
+
+async with MCPServerStreamableHttp(
+    params={
+        "url": "https://tools.example.com/mcp",
+        "headers": {"Authorization": f"Bearer {token}"},
+    },
+) as orders:
+    agent = Agent(name="Support", mcp_servers=[orders])
+    async with create_session(EasyConfig.mic(agent=agent)) as session:
+        ...
+```
+
+The session's servers are added to the agent that starts each turn. An agent
+reached by a handoff keeps only its own servers until the next turn, which it
+starts.
 
 ## Related Pages
 

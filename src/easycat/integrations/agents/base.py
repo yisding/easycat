@@ -572,7 +572,7 @@ class BridgeInputError(ValueError):
 
 
 class BridgeConfigurationError(RuntimeError):
-    """Raised when a bridge detects a configuration problem at construction."""
+    """Raised when a bridge's configuration is invalid or cannot be used."""
 
 
 class ConventionViolationError(RuntimeError):

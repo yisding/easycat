@@ -26,6 +26,16 @@ class _Agent:
         self.mcp_servers = [] if mcp_servers is None else mcp_servers
 
 
+class _McpServer:
+    """Stands in for a server object the user built and connected."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    async def list_tools(self) -> list[Any]:
+        return []
+
+
 class _RunResult:
     def __init__(
         self,
@@ -220,11 +230,11 @@ async def test_stream_error_records_usage_before_unit_exit(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_constructor_options_forwarded_and_mcp_restored_after_success(monkeypatch):
+async def test_constructor_options_forwarded_and_agent_mcp_list_untouched(monkeypatch):
     import easycat.integrations.agents.openai_agents as openai_agents_module
 
-    original_mcp_servers = ["stdio://original"]
-    temporary_mcp_servers = ["stdio://session", "https://remote.example.test/mcp"]
+    agent_server, bridge_server = _McpServer("agent"), _McpServer("bridge")
+    original_mcp_servers = [agent_server]
     agent = _Agent(mcp_servers=original_mcp_servers)
     run_config = object()
     context = object()
@@ -238,7 +248,7 @@ async def test_constructor_options_forwarded_and_mcp_restored_after_success(monk
         context=context,
         max_turns=7,
         hooks=hooks,
-        mcp_servers=temporary_mcp_servers,
+        mcp_servers=[bridge_server],
     )
 
     events = [
@@ -248,7 +258,7 @@ async def test_constructor_options_forwarded_and_mcp_restored_after_success(monk
     assert [event.kind for event in events] == ["done"]
     assert len(runner.calls) == 1
     call = runner.calls[0]
-    assert call.agent is agent
+    assert call.agent.name == agent.name
     assert call.input_data == "hello"
     assert call.kwargs == {
         "run_config": run_config,
@@ -257,9 +267,9 @@ async def test_constructor_options_forwarded_and_mcp_restored_after_success(monk
         "max_turns": 7,
         "hooks": hooks,
     }
-    assert call.mcp_servers_at_call == temporary_mcp_servers
+    assert call.mcp_servers_at_call == [agent_server, bridge_server]
     assert agent.mcp_servers is original_mcp_servers
-    assert agent.mcp_servers == ["stdio://original"]
+    assert original_mcp_servers == [agent_server]
 
 
 @pytest.mark.asyncio
@@ -297,22 +307,23 @@ async def test_previous_response_id_is_passed_on_second_turn(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_mcp_servers_restored_when_runner_call_fails(monkeypatch):
+async def test_agent_mcp_list_untouched_when_runner_call_fails(monkeypatch):
     import easycat.integrations.agents.openai_agents as openai_agents_module
 
-    original_mcp_servers = ["stdio://original"]
+    agent_server, bridge_server = _McpServer("agent"), _McpServer("bridge")
+    original_mcp_servers = [agent_server]
     agent = _Agent(mcp_servers=original_mcp_servers)
     runner = _FakeRunner(call_error=RuntimeError("runner failed"))
     monkeypatch.setattr(openai_agents_module, "Runner", runner)
-    bridge = OpenAIAgentsBridge(agent, mcp_servers=["stdio://temporary"])
+    bridge = OpenAIAgentsBridge(agent, mcp_servers=[bridge_server])
 
     with pytest.raises(RuntimeError, match="runner failed"):
         async for _ in bridge.invoke(AgentTurnInput.from_text("hello"), make_recorder()):
             pass
 
-    assert runner.calls[0].mcp_servers_at_call == ["stdio://temporary"]
+    assert runner.calls[0].mcp_servers_at_call == [agent_server, bridge_server]
     assert agent.mcp_servers is original_mcp_servers
-    assert agent.mcp_servers == ["stdio://original"]
+    assert original_mcp_servers == [agent_server]
 
 
 @pytest.mark.asyncio
@@ -346,10 +357,11 @@ async def test_runner_start_failure_keeps_chained_interruption_note_for_retry(mo
 
 
 @pytest.mark.asyncio
-async def test_mcp_servers_restored_when_stream_iteration_fails(monkeypatch):
+async def test_agent_mcp_list_untouched_when_stream_iteration_fails(monkeypatch):
     import easycat.integrations.agents.openai_agents as openai_agents_module
 
-    original_mcp_servers = ["stdio://original"]
+    agent_server, bridge_server = _McpServer("agent"), _McpServer("bridge")
+    original_mcp_servers = [agent_server]
     agent = _Agent(mcp_servers=original_mcp_servers)
     runner = _FakeRunner(
         [
@@ -360,15 +372,15 @@ async def test_mcp_servers_restored_when_stream_iteration_fails(monkeypatch):
         ]
     )
     monkeypatch.setattr(openai_agents_module, "Runner", runner)
-    bridge = OpenAIAgentsBridge(agent, mcp_servers=["stdio://temporary"])
+    bridge = OpenAIAgentsBridge(agent, mcp_servers=[bridge_server])
 
     with pytest.raises(RuntimeError, match="stream failed"):
         async for _ in bridge.invoke(AgentTurnInput.from_text("hello"), make_recorder()):
             pass
 
-    assert runner.calls[0].mcp_servers_at_call == ["stdio://temporary"]
+    assert runner.calls[0].mcp_servers_at_call == [agent_server, bridge_server]
     assert agent.mcp_servers is original_mcp_servers
-    assert agent.mcp_servers == ["stdio://original"]
+    assert original_mcp_servers == [agent_server]
 
 
 @pytest.mark.asyncio

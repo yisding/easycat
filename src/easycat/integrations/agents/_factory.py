@@ -405,10 +405,10 @@ def is_reusable_agent_spec(agent: Any) -> bool:
     *same* checkpointer thread / history store and corrupt each other. Such a
     runnable is rejected here so it is routed through a ``config_factory``.
 
-    Advanced setups that push *per-session* mutable framework configuration onto
-    a single shared instance (e.g. distinct MCP servers per connection, which
-    the OpenAI bridge applies to the wrapped agent for the duration of a turn)
+    Advanced setups that change the agent object itself for one connection
     should also use a ``config_factory`` so each connection owns its own agent.
+    Session MCP servers do not need one: the OpenAI bridge adds them to a copy
+    of the agent, and the PydanticAI bridge passes them to each run.
     """
     # OpenAI Agents SDK ``Agent`` -> fresh ``OpenAIAgentsBridge`` per session.
     try:

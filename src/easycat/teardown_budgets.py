@@ -17,6 +17,10 @@ AGENT_POST_DONE_STREAM_DRAIN_TIMEOUT_S: Final = 0.01
 # this is the final safety net for a non-cooperative workflow step.
 LLAMA_POST_CANCEL_AWAIT_TIMEOUT_S: Final = 2.0
 
+# Close one MCP server that EasyCat connected for the OpenAI Agents SDK. The MCP
+# client first gives a stdio server two seconds to exit after closing its stdin.
+OPENAI_AGENTS_MCP_CLEANUP_TIMEOUT_S: Final = 5.0
+
 # Give a terminal Remote Responses SSE stream a brief opportunity to reach EOF
 # and close its nested line reader.
 REMOTE_RESPONSES_COMPLETED_STREAM_DRAIN_TIMEOUT_S: Final = 0.05

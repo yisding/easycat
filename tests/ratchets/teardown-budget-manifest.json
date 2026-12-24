@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "update_rationale": "agent timeout: text sessions take TimeoutConfig and the runner default follows it",
+  "update_rationale": "OpenAI Agents bridge: bound closing the MCP servers it opened",
   "counts": {
     "configurable": 29,
-    "lifecycle_budget": 102,
+    "lifecycle_budget": 103,
     "not_teardown": 37,
     "protocol_local": 53
   },
@@ -164,6 +164,7 @@
     "named_constant\tteardown_budgets.py\t<module>\tconstant JOURNAL_LITESTREAM_STDERR_JOIN_TIMEOUT_S\t44ccab70a721dc13\t0\tlifecycle_budget\tCaps Litestream stderr-thread shutdown.",
     "named_constant\tteardown_budgets.py\t<module>\tconstant JOURNAL_LITESTREAM_TERMINATE_TIMEOUT_S\t4610ef680cfd485d\t0\tlifecycle_budget\tCaps graceful Litestream termination.",
     "named_constant\tteardown_budgets.py\t<module>\tconstant LLAMA_POST_CANCEL_AWAIT_TIMEOUT_S\t47820ceec1dbfaf2\t0\tlifecycle_budget\tCaps post-cancellation acknowledgement.",
+    "named_constant\tteardown_budgets.py\t<module>\tconstant OPENAI_AGENTS_MCP_CLEANUP_TIMEOUT_S\t4e68f3530b813c4f\t0\tlifecycle_budget\tCaps closing one MCP server the OpenAI Agents bridge opened.",
     "named_constant\tteardown_budgets.py\t<module>\tconstant REMOTE_RESPONSES_COMPLETED_STREAM_DRAIN_TIMEOUT_S\t1cd1f9d44e61971c\t0\tlifecycle_budget\tCaps completed response-stream drain.",
     "named_constant\tteardown_budgets.py\t<module>\tconstant SERVER_DRAIN_TIMEOUT_S\tef96f2ef28bdd39e\t0\tconfigurable\tDefines the default graceful multi-session server drain budget.",
     "named_constant\tteardown_budgets.py\t<module>\tconstant SERVER_FORCE_SHUTDOWN_TIMEOUT_S\t9e2f0114a5d908d7\t0\tconfigurable\tDefines the default hard multi-session server shutdown budget.",

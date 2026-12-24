@@ -234,6 +234,15 @@ that need timeout/cancellation/history. `auto_adapt_agent()` in
 the right bridge. `integrations/agents/_langchain_messages.py` holds the
 message handling common to the LangChain and LangGraph bridges.
 
+`integrations/agents/_openai_agents_mcp.py` turns the MCP server URIs in
+`EasyConfig.mcp_servers` into OpenAI Agents SDK servers and owns their
+connections. An MCP client has to be closed by the task that connected it, and
+every turn runs in its own task, so each server has one background task that
+connects it, waits, and closes it. The bridge connects during warmup or on the
+first turn and closes in `aclose()`. Servers the user built belong to the user.
+Sessions can share one SDK `Agent`, so the bridge runs a copy of it carrying
+the extra servers and never changes the original.
+
 Bridge text is either a flat sequence of unindexed `text_delta` events or an
 indexed sequence whose `text_replace` snapshots replace complete response
 parts and whose deltas append within those parts. Session repairs replacements

@@ -257,10 +257,12 @@ class EasyConfig(_AgentSessionConfig):
             diagnostics and failure handling.
         greeting / dnc_list / caller_id_exposure: Conversation and telephony
             policies.
-        mcp_servers: Optional list of MCP server URIs to pass through to
-            agent bridges.  Accepted schemes: ``stdio://``, ``sse://``,
-            ``http://``, ``https://``.  Frozen per session — mid-session
-            changes are not supported.
+        mcp_servers: Optional list of MCP server URIs whose tools the agent
+            can call, on top of any servers it was built with.  Accepted
+            schemes: ``stdio://``, ``sse://``, ``http://``, ``https://``.
+            Read by OpenAI Agents SDK agents, PydanticAI agents, and custom
+            workflows.  Frozen per session — mid-session changes are not
+            supported.
     """
 
     openai_api_key: str | None = field(default=None, repr=False)
