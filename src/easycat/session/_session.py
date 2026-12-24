@@ -224,9 +224,7 @@ class Session:
         self._enable_noise_reduction = cfg.enable_noise_reduction or is_active_provider(
             self.noise_reducer
         )
-        self._enable_aec = (
-            cfg.enable_echo_cancellation or is_active_provider(self.echo_canceller)
-        ) and is_active_provider(self.echo_canceller)
+        self._enable_aec = is_active_provider(self.echo_canceller)
         self._enable_vad = cfg.enable_vad
         self._auto_turn_from_stt_final = cfg.auto_turn_from_stt_final
         self._audio_gate = cfg.audio_gate

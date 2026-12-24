@@ -343,7 +343,6 @@ async def _aec_bundle(tmp_path):
             noise_reducer=PassthroughNoiseReducer(),
             echo_canceller=_PassthroughAEC(),
             enable_noise_reduction=False,
-            enable_echo_cancellation=True,
             capture_aec_reference=True,
             turn_manager_config=TurnManagerConfig(end_of_turn_silence_ms=1),
             journal=journal,

@@ -146,7 +146,6 @@ class SessionParts:
 
     # Pipeline flags
     enable_noise_reduction: bool = False
-    enable_echo_cancellation: bool = False
     enable_vad: bool = True
     # STT finals end the turns; an enabled VAD then only detects barge-in.
     auto_turn_from_stt_final: bool = False

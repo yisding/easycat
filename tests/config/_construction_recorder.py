@@ -158,7 +158,7 @@ class ConstructedInputs:
 
     @property
     def enable_echo_cancellation(self) -> bool:
-        return bool(self.session_config.enable_echo_cancellation)
+        return self.echo_spec is not None and self.echo_spec.enabled
 
     @property
     def auto_turn_from_stt_final(self) -> bool:

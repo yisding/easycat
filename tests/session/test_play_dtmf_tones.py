@@ -361,7 +361,7 @@ async def test_aec_receives_tone_reference_at_the_near_end_rate() -> None:
     aec = _RecordingAEC()
     inbound = [AudioChunk(data=bytes(640), format=PCM16_MONO_16K)]
     transport = _RecordingTransport(inbound=inbound)
-    async with _session(transport, echo_canceller=aec, enable_echo_cancellation=True) as session:
+    async with _session(transport, echo_canceller=aec) as session:
         await asyncio.wait_for(transport.inbound_consumed.wait(), _WAIT_S)
         await asyncio.sleep(0.01)
         playback = await session.play_dtmf_tones("4")
@@ -402,7 +402,7 @@ async def test_tone_before_first_mic_frame_does_not_pin_the_aec_rate() -> None:
     """With no near-end rate yet, the tone reference is skipped, not fed at 8 kHz."""
     aec = _RateLatchingAEC()
     transport = _RecordingTransport()
-    async with _session(transport, echo_canceller=aec, enable_echo_cancellation=True) as session:
+    async with _session(transport, echo_canceller=aec) as session:
         await session.play_dtmf_tones("4")
         assert aec.references == []
         assert aec.rate is None
@@ -580,7 +580,6 @@ async def test_drained_aec_reference_capture_is_masked_under_pii(
     session = _session(
         transport,
         echo_canceller=aec,
-        enable_echo_cancellation=True,
         artifact_store=InMemoryArtifactStore(),
         capture_aec_reference=True,
         journal_redaction=redaction,
@@ -626,7 +625,6 @@ async def test_local_flagged_reference_stays_masked_after_the_mask_tail(
     session = _session(
         transport,
         echo_canceller=aec,
-        enable_echo_cancellation=True,
         artifact_store=InMemoryArtifactStore(),
         capture_aec_reference=True,
         journal_redaction="pii",

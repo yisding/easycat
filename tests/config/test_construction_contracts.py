@@ -316,7 +316,7 @@ def test_live_providers_are_used_as_they_are(monkeypatch: pytest.MonkeyPatch) ->
         assert session_config.vad is config.vad
         assert session_config.noise_reducer is config.noise_reduction
         assert session_config.echo_canceller is config.echo_cancellation
-        assert built.enable_echo_cancellation is False
+        assert built.session._enable_aec is True
         assert session_config.transport is config.transport
 
 

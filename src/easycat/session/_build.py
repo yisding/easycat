@@ -31,7 +31,7 @@ from easycat._internal.provider_instances import (
 from easycat.agents import ExternalAgentBridge
 from easycat.agents.factory import auto_adapt_agent
 from easycat.agents.runner import AgentRunner, AgentRunnerConfig, inject_agent_runtime
-from easycat.audio.echo_cancellation import EchoCancellationConfig, create_echo_canceller
+from easycat.audio.echo_cancellation import create_echo_canceller
 from easycat.audio.noise_reduction import create_noise_reducer
 from easycat.errors import EasyCatError, EasyConfigError
 from easycat.events import CallInitiated, EventBus
@@ -135,7 +135,6 @@ def build(
                 audio_gate=_audio_gate(helpers),
                 enable_vad=providers.vad is not None,
                 enable_noise_reduction=providers.noise_reducer is not None,
-                enable_echo_cancellation=_wants_echo_cancellation(bot),
                 auto_turn_from_stt_final=bot.stt_ends_turns,
                 strip_markdown=bot.strip_markdown,
                 output_processors=bot.output_processors,
@@ -320,12 +319,6 @@ def _providers(
         echo_canceller=echo_canceller,
         transport=_transport(bot.where if transport is None else transport, bus),
     )
-
-
-def _wants_echo_cancellation(bot: Resolved) -> bool:
-    # A canceller the caller built, or a registered one, decides for itself.
-    echo = bot.echo_cancellation
-    return isinstance(echo, EchoCancellationConfig) and echo.enabled
 
 
 def _transport_factories() -> dict[type, Callable[[Any, EventBus], Any]]:
