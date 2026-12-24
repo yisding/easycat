@@ -96,11 +96,11 @@ async def test_streaming_selector_drives_factory_and_bundle(
     monkeypatch.setenv(env_var, secret)
     chapter.RUNS_DIR = tmp_path / "runs"
 
-    configs = []
+    built = []
     fake_stt = FakeSTT()
 
-    def create_stt(config):
-        configs.append(config)
+    def create_stt(spec, **options):
+        built.append((spec, options))
         return fake_stt
 
     transports: list[FakeTransport] = []
@@ -110,20 +110,19 @@ async def test_streaming_selector_drives_factory_and_bundle(
         transports.append(transport)
         return transport
 
-    monkeypatch.setattr(chapter, "create_stt_provider", create_stt)
+    monkeypatch.setattr(chapter, "create_stt", create_stt)
     monkeypatch.setattr(chapter, "LocalTransport", create_transport)
 
     await chapter.main(provider)
 
-    assert len(configs) == 1
-    config = configs[0]
-    assert config.provider == provider
-    assert config.api_key == secret
+    assert len(built) == 1
+    spec, options = built[0]
+    assert spec == provider
     if provider != "deepgram":
-        assert config.params is None
+        assert options == {}
     else:
-        assert config.params["sample_rate"] == 24_000
-        assert config.params["event_bus"] is not None
+        assert options["sample_rate"] == 24_000
+        assert options["event_bus"] is not None
 
     assert transports[0].events == ["connect", "disconnect"]
     assert fake_stt.events_seen == ["start", "send", "end", "close"]
@@ -159,7 +158,7 @@ def test_selector_names_the_missing_provider_credential(
     monkeypatch.delenv(env_var, raising=False)
 
     with pytest.raises(SystemExit, match=env_var):
-        chapter.build_stt_config(provider)
+        chapter.build_stt(provider)
 
 
 def test_streaming_defaults_to_easycats_own_default_provider() -> None:
@@ -216,7 +215,7 @@ async def test_a_failed_run_still_writes_its_bundle(
         async def start_stream(self) -> None:
             raise RuntimeError("provider refused the connection")
 
-    monkeypatch.setattr(chapter, "create_stt_provider", lambda _config: BrokenSTT())
+    monkeypatch.setattr(chapter, "create_stt", lambda _spec, **_options: BrokenSTT())
     monkeypatch.setattr(chapter, "LocalTransport", FakeTransport)
 
     with pytest.raises(RuntimeError, match="refused"):

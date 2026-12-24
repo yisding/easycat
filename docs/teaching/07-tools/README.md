@@ -844,8 +844,8 @@ make sure that you are done. [Chapter 8](../08-smart-turn/) replaces part of tha
          if v2v_gap is not None:
              print(f"  (voice-to-voice gap: {v2v_gap:.0f} ms — your last sound → first audio)")
 
-@@ -359,7 +533,7 @@
-             )
+@@ -351,7 +525,7 @@
+             tts = create_tts("openai")
              resources.push_async_callback(close_if_supported, tts)
 
 -            print("Ask for something that takes a few sentences. Ctrl-C to stop.\n")

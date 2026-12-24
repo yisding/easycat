@@ -138,12 +138,6 @@ markers so tooling such as `easycat doctor` can enumerate the provider surface
 uniformly; naming one is harmless and makes intent explicit, but do not expect
 `uv sync --extra deepgram --group dev` to change your lockfile.
 
-Krisp is supplied outside the optional-dependency table:
-
-```bash
-uv pip install krisp_audio
-```
-
 Deepgram, ElevenLabs, and Cartesia use EasyCat's core WebSocket/HTTP stack, so
 their extras are install markers and do not add vendor SDKs. The `langchain`
 and `langchain-v0` extras each install a complete, compatible LangChain and
@@ -199,11 +193,9 @@ separate from DNS/TLS/endpoint reachability.
 ## Runtime notes
 
 - SoXR is a core dependency because transports and providers cross sample-rate
-  boundaries. A dependency-free filtered resampler remains a fallback if the
-  native backend fails.
-- Cartesia and ElevenLabs WebSocket TTS keep one context-multiplexed socket per
-  voice session by default and warm it during startup. Set
-  `persistent_ws=False` to use one socket per utterance.
+  boundaries.
+- Cartesia, Deepgram, and ElevenLabs TTS keep one socket per voice session and
+  warm it during startup.
 - Python 3.11 through 3.15 are supported. onnxruntime does not publish
   Python 3.15 wheels yet, so the extras that need it (`quickstart`,
   `silero-vad`, `smart-turn`, `ten-vad`, `funasr-vad`, and `all`) install on

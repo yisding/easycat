@@ -507,7 +507,7 @@ class AudioQueueMixin:
     def version_info(self) -> dict[str, str]:
         """Return stable-shape dict identifying this transport."""
         return {
-            "provider": "unknown",
+            "provider": type(self).__name__,
             "model": "unknown",
             "api_version": "unknown",
             "sdk_version": "unknown",

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import AsyncIterable, AsyncIterator, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import httpx
 
@@ -74,14 +74,19 @@ class OpenAITTSConfig:
     speed: float = 1.0
     base_url: str = "https://api.openai.com/v1"
     output_format: AudioFormat = field(default_factory=lambda: PCM16_MONO_24K)
-    # Declaring this field lets ``create_tts_provider_from_config`` auto-wire
-    # the session event bus (it detects the field structurally), so OpenAI TTS
-    # emits journal-visible provider Errors on failure like the WS providers.
+    # Session construction fills this field with the session event bus, so a
+    # failure reaches the journal as a provider Error, like the WS providers.
     event_bus: object | None = None
 
     def __post_init__(self) -> None:
         if not is_finite_number(self.speed) or not 0.25 <= self.speed <= 4.0:
             raise ValueError(f"OpenAI TTS speed must be in [0.25, 4.0], got {self.speed!r}")
+
+    def with_output_format(self, target: AudioFormat) -> OpenAITTSConfig:
+        """Emit ``target`` unless an output format was already chosen."""
+        if self.output_format != PCM16_MONO_24K:
+            return self
+        return replace(self, output_format=target)
 
 
 class OpenAITTS(ProviderErrorEmitter, TTSBase):

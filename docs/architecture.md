@@ -209,10 +209,11 @@ per-connection transport live in `transports/_webtransport_h3.py`,
 `transports/_webtransport_connection.py`.
 
 `stt/factory.py` and `tts/factory.py` each build a `ProviderCatalog`
-(`_provider_catalog.py`) from one `ProviderSpec` per backend. The catalog
-derives the `_PROVIDER_TO_CONFIG`, credential, install-extra, and API-domain
-views used by doctor, scaffolding, validation, and redaction. To add a new
-STT/TTS provider, add one spec and its config dataclass.
+(`_provider_catalog.py`) from one `ProviderSpec` per backend. Construction,
+doctor, scaffolding, and redaction all read that spec. To add a new STT/TTS
+provider, write its module and add one spec. `create_stt(spec, **options)` and
+`create_tts(spec, **options)` build a provider from a name, a config, or an
+already built provider.
 
 ## Agent Bridges
 
@@ -245,12 +246,12 @@ final transcript.
 
 ## Dual-Backend Fallback
 
-- VAD: `create_vad` auto-resolves Silero → FunASR → TEN → Krisp and raises if
+- VAD: `create_vad` auto-resolves Silero → FunASR → TEN and raises if
   none resolve. When the STT provider ends the turns (`native_endpointing`), the
   VAD only detects barge-in, so `create_session` logs a warning and runs without
   it instead of failing.
-- Noise reduction: `create_noise_reducer` auto-resolves Krisp → RNNoise →
-  passthrough.
+- Noise reduction: `create_noise_reducer` uses RNNoise when it is installed,
+  else passthrough.
 - Echo cancellation: `create_echo_canceller` builds from
   `EchoCancellationConfig` — LiveKitAEC when enabled and available, else
   `PassthroughAEC`; `EasyConfig` derives a transport-aware default via

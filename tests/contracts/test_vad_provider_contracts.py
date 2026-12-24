@@ -48,7 +48,7 @@ class _ContractVAD:
 def test_vad_provider_contract_matrix_has_rows() -> None:
     rows = [row for row in PROVIDER_SURFACE_CONTRACTS if row.surface == "vad"]
 
-    assert {row.provider for row in rows} == {"silero", "funasr", "ten", "krisp"}
+    assert {row.provider for row in rows} == {"silero", "funasr", "ten"}
     assert all(
         row.contract_path == "tests/contracts/test_vad_provider_contracts.py" for row in rows
     )

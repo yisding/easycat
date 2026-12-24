@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import replace
 
 import pytest
 
@@ -115,6 +116,17 @@ def _constructed(
         asyncio.run(built.session.stop(force=True))
 
 
+def _assert_speech_specs_only_gain_the_session_bus(
+    built: ConstructedInputs, config: EasyConfig
+) -> None:
+    """Each constructor gets the caller's own settings; the caller's config stays as it was."""
+    bus = built.session_config.event_bus
+    assert bus is not None
+    for received, given in ((built.stt_spec, config.stt), (built.tts_spec, config.tts)):
+        assert given.event_bus is None
+        assert received == replace(given, event_bus=bus)
+
+
 def _config(**fields: object) -> EasyConfig:
     fields = {
         "transport": WebSocketTransportConfig(),
@@ -183,8 +195,7 @@ def test_typed_provider_configs_reach_their_constructors_unchanged(
         transport=LocalTransportConfig(),
     )
     with _constructed(monkeypatch, config) as built:
-        assert built.stt_spec is config.stt
-        assert built.tts_spec is config.tts
+        _assert_speech_specs_only_gain_the_session_bus(built, config)
         assert built.vad_spec is config.vad
         assert built.transport_spec is config.transport
 
@@ -333,8 +344,8 @@ def test_a_key_in_the_provider_config_needs_no_environment_variable(
         vad=_DuckVAD(),
     )
     with _constructed(monkeypatch, config) as built:
-        assert built.stt_spec is config.stt
-        assert built.tts_spec is config.tts
+        assert built.stt_spec.api_key == built.tts_spec.api_key == "sk-inline"
+        _assert_speech_specs_only_gain_the_session_bus(built, config)
 
 
 # ── Changing the config after writing it ──────────────────────────────

@@ -226,17 +226,12 @@ EasyCat uses **registries**, not inheritance. To add a provider:
 1. **Implement** one provider per file under `src/easycat/stt/` or
    `src/easycat/tts/`, satisfying the `STTProvider` / `TTSProvider` Protocol
    in `src/easycat/providers.py`. Reuse `STTBase` / `TTSBase` plumbing.
-2. **Add a config dataclass** for the provider's options, then add it to the
-   built-in `STTConfig` or `TTSConfig` typing union in the matching factory.
-   The union is for static typing; runtime extension dispatch remains catalog-based.
-3. **Register** one `ProviderSpec` containing the provider/config pair plus catalog
-   metadata (credential env var, install extra, API domains — the
-   `ProviderCatalog` rejects incomplete entries at import):
+2. **Add a config dataclass** for the provider's options. Use the shared field
+   names: `api_key`, `model`, `voice`, `language`, `base_url`, `sample_rate`.
+3. **Register** one `ProviderSpec` containing the provider/config pair plus its
+   metadata (credential env var, install extra, API domains, probe URL):
    - STT: `_CATALOG` in `src/easycat/stt/factory.py`.
    - TTS: `_CATALOG` in `src/easycat/tts/factory.py`.
-
-   Do not edit `_PROVIDER_TO_CONFIG`, `_PROVIDERS`, or the metadata maps
-   directly; they are derived catalog views kept for compatibility.
 
    `easycat doctor`, `easycat init` scaffolding, and redaction's sensitive-URL policy all derive from the
    catalog, so they pick the new provider up automatically.

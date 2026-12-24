@@ -1,23 +1,19 @@
 """WS2B: Interruption contract and MCP pass-through tests.
 
 Covers:
-- AC2B.2: Four-step atomic write ordering (AST-level)
+- AC2B.2: The journal announces a change before the bridge makes it
 - AC2B.3: interruption_apply_failed emission on controlled failure
-- AC2B.4: Three cancellation modes end-to-end per bridge/mode
-- AC2B.5: drain_to_commit_point respects COMMITTABLE_BOUNDARIES
+- AC2B.4: Interruption records per bridge/mode
 - AC2B.6: Atomicity on mutation failure (apply failure)
 - AC2B.7: Atomicity on journal-write failure (commit failure)
 - AC2B.8: Shallow-mode downgrade path
 - AC2B.9: MCP mock wiring, shallow warning, deep pass-through
 - AC2B.10: EasyConfig MCP URI validation
 - AC2B.11: No EasyCat-native tool code (guardrail re-run)
-- AC2B.12: Signal-to-framework cancellation linkage
 """
 
 from __future__ import annotations
 
-import ast
-import inspect
 import subprocess
 from typing import Any
 from unittest.mock import MagicMock
@@ -27,20 +23,21 @@ import pytest
 from easycat.integrations.agents._recorder import JournalAgentRecorder
 from easycat.integrations.agents.base import (
     AgentTurnInput,
-    CancellationMode,
-    InterruptionPlan,
-    MutationInjectedError,
     RecorderContext,
     ShallowModeInterruptionError,
-    UnitKind,
 )
 from easycat.integrations.agents.generic_workflow import GenericWorkflowBridge
 from easycat.integrations.agents.openai_agents import OpenAIAgentsBridge
 from easycat.integrations.agents.pydantic_ai import PydanticAIBridge
+from easycat.integrations.agents.template import BridgeTemplate
 from easycat.runtime import InMemoryRingBuffer
 from easycat.runtime.records import ErrorInfo
 
 # ── Helpers ─────────────────────────────────────────────────────
+
+
+class _InjectedError(RuntimeError):
+    pass
 
 
 def _recorder(journal=None, mcp_servers=()):
@@ -115,15 +112,13 @@ class _DeepWorkflow:
     def __init__(self):
         self.interrupted = False
         self.last_delivered = ""
-        self.last_mode = None
 
     async def on_user_turn(self, text: str, *, recorder=None, cancel_token=None) -> str:
         return f"Response: {text}"
 
-    def apply_interruption(self, delivered_text: str, mode: CancellationMode) -> None:
+    def apply_interruption(self, delivered_text: str) -> None:
         self.interrupted = True
         self.last_delivered = delivered_text
-        self.last_mode = mode
 
 
 class _DeepWorkflowNoOverride:
@@ -149,7 +144,7 @@ class _ShallowWorkflowWithOverride:
     async def on_user_turn(self, text: str) -> str:
         return f"Shallow: {text}"
 
-    def apply_interruption(self, delivered_text: str, mode: CancellationMode) -> None:
+    def apply_interruption(self, delivered_text: str) -> None:
         self.interrupted = True
 
 
@@ -169,106 +164,43 @@ def _generic_shallow_bridge_with_override():
     return GenericWorkflowBridge(workflow=_ShallowWorkflowWithOverride())
 
 
-# ── AC2B.2: Four-step atomic write ordering (AST-level) ────────
+def _replace_change(bridge, change) -> None:
+    """Swap in ``change(delivered_text, ...)`` for the bridge's history rewrite."""
+    name = "truncate_reply" if isinstance(bridge, BridgeTemplate) else "_truncate_reply"
+    assert callable(getattr(bridge, name))
+    setattr(bridge, name, change)
 
 
-class TestApplyInterruptionFourStepOrder:
-    """AC2B.2 — AST-level assertion that each bridge's apply_interruption
-    consists of _plan_interruption → journal write → apply → paired write."""
+# ── AC2B.2: The journal announces a change before it is made ────
 
-    @pytest.mark.parametrize(
-        "bridge_cls",
-        [OpenAIAgentsBridge, PydanticAIBridge, GenericWorkflowBridge],
-    )
-    def test_four_step_method_calls_present(self, bridge_cls):
-        """Each bridge has _plan_interruption, _apply_planned_mutation, and
-        the public apply_interruption plans then delegates the four-step
-        atomic write ordering to the shared
-        ``run_interruption_journal_protocol`` helper, wiring its own
-        ``_apply_planned_mutation`` in as the mutation callback."""
-        assert hasattr(bridge_cls, "_plan_interruption")
-        assert hasattr(bridge_cls, "_apply_planned_mutation")
-        assert hasattr(bridge_cls, "apply_interruption")
 
-        # AST-level: verify apply_interruption plans the mutation, delegates to
-        # the shared journal protocol, and passes _apply_planned_mutation as the
-        # mutation callback.
-        import textwrap
+@pytest.mark.parametrize(
+    "factory",
+    [
+        _openai_bridge,
+        _pydantic_ai_bridge_agent,
+        _pydantic_ai_bridge_graph,
+        _generic_deep_bridge,
+    ],
+)
+def test_change_runs_between_commit_record_and_boundary_record(factory):
+    bridge = factory()
+    journal = InMemoryRingBuffer(capacity=1000)
+    journaled_before_change = []
 
-        source = textwrap.dedent(inspect.getsource(bridge_cls.apply_interruption))
-        tree = ast.parse(source)
+    def _observe(*_args, **_kwargs):
+        journaled_before_change.extend(r.name for r in journal.read())
 
-        call_names = set()
-        attr_names = set()
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                call_names.add(node.func.attr)
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-                call_names.add(node.func.id)
-            if isinstance(node, ast.Attribute):
-                attr_names.add(node.attr)
+    _replace_change(bridge, _observe)
+    bridge.apply_interruption("heard", recorder=_recorder(journal))
 
-        if "apply_standard_interruption" in call_names:
-            # Bridge delegates the whole four-step protocol to the shared
-            # ``apply_standard_interruption`` helper (REFACTOR #30), which plans
-            # then runs ``run_interruption_journal_protocol`` with the bridge's
-            # own ``_apply_planned_mutation``. Nothing further to assert here.
-            return
-        assert "_plan_interruption" in call_names, (
-            f"{bridge_cls.__name__}.apply_interruption must call _plan_interruption"
-        )
-        assert "run_interruption_journal_protocol" in call_names, (
-            f"{bridge_cls.__name__}.apply_interruption must delegate to "
-            "run_interruption_journal_protocol"
-        )
-        assert "_apply_planned_mutation" in attr_names, (
-            f"{bridge_cls.__name__}.apply_interruption must wire "
-            "_apply_planned_mutation as the mutation callback"
-        )
-
-    @pytest.mark.parametrize(
-        "bridge_cls",
-        [OpenAIAgentsBridge, PydanticAIBridge, GenericWorkflowBridge],
-    )
-    def test_apply_interruption_calls_record_state_committed(self, bridge_cls):
-        """apply_interruption calls record_state_committed before _apply_planned_mutation."""
-        import textwrap
-
-        source = textwrap.dedent(inspect.getsource(bridge_cls.apply_interruption))
-        tree = ast.parse(source)
-
-        # Collect calls in line-number order.
-        calls_with_line: list[tuple[int, str]] = []
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
-                calls_with_line.append((node.lineno, node.func.attr))
-        calls_with_line.sort(key=lambda x: x[0])
-        call_order = [name for _, name in calls_with_line]
-
-        # record_state_committed must appear before _apply_planned_mutation.
-        if "record_state_committed" in call_order and "_apply_planned_mutation" in call_order:
-            committed_idx = call_order.index("record_state_committed")
-            apply_idx = call_order.index("_apply_planned_mutation")
-            assert committed_idx < apply_idx, (
-                f"{bridge_cls.__name__}: record_state_committed must come "
-                "before _apply_planned_mutation"
-            )
-
-    @pytest.mark.parametrize(
-        "bridge_cls",
-        [OpenAIAgentsBridge, PydanticAIBridge, GenericWorkflowBridge],
-    )
-    def test_no_direct_framework_mutation_outside_apply_planned(self, bridge_cls):
-        """apply_interruption does not directly mutate framework state
-        outside of _apply_planned_mutation."""
-        import textwrap
-
-        source = textwrap.dedent(inspect.getsource(bridge_cls.apply_interruption))
-        # Should not contain direct message_history mutation.
-        assert "_message_history" not in source, (
-            f"{bridge_cls.__name__}.apply_interruption must not "
-            "directly reference _message_history"
-        )
+    assert journaled_before_change == ["state_snapshot", "state_committed"]
+    assert [r.name for r in journal.read()] == [
+        "state_snapshot",
+        "state_committed",
+        "state_snapshot",
+        "cancellation_boundary",
+    ]
 
 
 # ── AC2B.3: interruption_apply_failed emission ───────────────────
@@ -283,12 +215,12 @@ class TestInterruptionApplyFailedEmitted:
         rec = _recorder(journal)
 
         def _raise(*_args, **_kwargs):
-            raise MutationInjectedError("injected")
+            raise _InjectedError("injected")
 
-        bridge._apply_planned_mutation = _raise
+        _replace_change(bridge, _raise)
 
-        with pytest.raises(MutationInjectedError):
-            bridge.apply_interruption("partial", CancellationMode.IMMEDIATE_STOP, recorder=rec)
+        with pytest.raises(_InjectedError):
+            bridge.apply_interruption("partial", recorder=rec)
 
         records = journal.read()
         names = [r.name for r in records]
@@ -301,12 +233,12 @@ class TestInterruptionApplyFailedEmitted:
         rec = _recorder(journal)
 
         def _raise(*_args, **_kwargs):
-            raise MutationInjectedError("injected")
+            raise _InjectedError("injected")
 
-        bridge._apply_planned_mutation = _raise
+        _replace_change(bridge, _raise)
 
-        with pytest.raises(MutationInjectedError):
-            bridge.apply_interruption("partial", CancellationMode.IMMEDIATE_STOP, recorder=rec)
+        with pytest.raises(_InjectedError):
+            bridge.apply_interruption("partial", recorder=rec)
 
         records = journal.read()
         names = [r.name for r in records]
@@ -319,12 +251,12 @@ class TestInterruptionApplyFailedEmitted:
         rec = _recorder(journal)
 
         def _raise(*_args, **_kwargs):
-            raise MutationInjectedError("injected")
+            raise _InjectedError("injected")
 
-        bridge._apply_planned_mutation = _raise
+        _replace_change(bridge, _raise)
 
-        with pytest.raises(MutationInjectedError):
-            bridge.apply_interruption("partial", CancellationMode.IMMEDIATE_STOP, recorder=rec)
+        with pytest.raises(_InjectedError):
+            bridge.apply_interruption("partial", recorder=rec)
 
         records = journal.read()
         names = [r.name for r in records]
@@ -337,12 +269,12 @@ class TestInterruptionApplyFailedEmitted:
         rec = _recorder(journal)
 
         def _raise(*_args, **_kwargs):
-            raise MutationInjectedError("injected")
+            raise _InjectedError("injected")
 
-        bridge._apply_planned_mutation = _raise
+        _replace_change(bridge, _raise)
 
-        with pytest.raises(MutationInjectedError):
-            bridge.apply_interruption("partial", CancellationMode.IMMEDIATE_STOP, recorder=rec)
+        with pytest.raises(_InjectedError):
+            bridge.apply_interruption("partial", recorder=rec)
 
         records = journal.read()
         names = [r.name for r in records]
@@ -350,7 +282,7 @@ class TestInterruptionApplyFailedEmitted:
         assert "interruption_apply_failed" in names
 
 
-# ── AC2B.4: Three cancellation modes per bridge/mode ───────────
+# ── AC2B.4: Interruption records per bridge/mode ───────────────
 
 
 _INTERRUPTIBLE_BRIDGES = [
@@ -362,29 +294,17 @@ _INTERRUPTIBLE_BRIDGES = [
     ("generic_shallow_with_override", _generic_shallow_bridge_with_override),
 ]
 
-_ALL_MODES = [
-    CancellationMode.IMMEDIATE_STOP,
-    CancellationMode.DRAIN_CURRENT_UNIT,
-    CancellationMode.DRAIN_TO_COMMIT_POINT,
-]
 
-
-class TestCancellationModeMatrix:
-    """AC2B.4 — three modes work on every interruptible bridge/mode."""
+class TestInterruptionRecords:
+    """AC2B.4 — an interruption is journaled on every interruptible bridge/mode."""
 
     @pytest.mark.parametrize("bridge_name,factory", _INTERRUPTIBLE_BRIDGES)
-    @pytest.mark.parametrize("mode", _ALL_MODES)
-    def test_mode_produces_correct_journal_records(self, bridge_name, factory, mode):
+    def test_produces_correct_journal_records(self, bridge_name, factory):
         bridge = factory()
         journal = InMemoryRingBuffer(capacity=1000)
         rec = _recorder(journal)
 
-        bridge.apply_interruption(
-            "heard text",
-            mode,
-            recorder=rec,
-            caused_by_signal_id="sig-42",
-        )
+        bridge.apply_interruption("heard text", recorder=rec)
 
         records = journal.read()
         names = [r.name for r in records]
@@ -401,10 +321,8 @@ class TestCancellationModeMatrix:
         # No interruption_apply_failed on success.
         assert "interruption_apply_failed" not in names
 
-        # Cancellation boundary carries the signal ID.
         boundary_rec = records[boundary_idx]
-        assert boundary_rec.data["caused_by_signal_id"] == "sig-42"
-        assert boundary_rec.data["cancellation_mode"] == mode.value
+        assert boundary_rec.data["cancellation_mode"] == "immediate_stop"
 
 
 class TestShallowModeDowngradePath:
@@ -413,53 +331,23 @@ class TestShallowModeDowngradePath:
 
     def test_shallow_no_override_raises(self):
         bridge = _generic_shallow_bridge()
+        journal = InMemoryRingBuffer(capacity=1000)
         with pytest.raises(ShallowModeInterruptionError):
-            bridge.apply_interruption("partial", CancellationMode.IMMEDIATE_STOP)
+            bridge.apply_interruption("partial", recorder=_recorder(journal))
+        assert journal.read() == []
 
     def test_shallow_with_override_succeeds(self):
         bridge = _generic_shallow_bridge_with_override()
         journal = InMemoryRingBuffer(capacity=1000)
         rec = _recorder(journal)
 
-        bridge.apply_interruption(
-            "partial",
-            CancellationMode.IMMEDIATE_STOP,
-            recorder=rec,
-            caused_by_signal_id="sig-1",
-        )
+        bridge.apply_interruption("partial", recorder=rec)
 
         assert bridge._workflow.interrupted
         records = journal.read()
         names = [r.name for r in records]
         assert "state_committed" in names
         assert "cancellation_boundary" in names
-
-
-# ── AC2B.5: drain_to_commit_point respects boundaries ──────────
-
-
-class TestDrainToCommitPointRespectsBoundaries:
-    """AC2B.5 — each bridge's COMMITTABLE_BOUNDARIES is consistent
-    with its _plan_interruption output."""
-
-    @pytest.mark.parametrize("bridge_name,factory", _INTERRUPTIBLE_BRIDGES)
-    def test_plan_returns_valid_mutation_kind(self, bridge_name, factory):
-        bridge = factory()
-        plan = bridge._plan_interruption("text", CancellationMode.DRAIN_TO_COMMIT_POINT)
-        assert isinstance(plan, InterruptionPlan)
-        assert plan.mutation_kind != ""
-        assert plan.pre_state_ref != ""
-        assert plan.post_state_ref != ""
-
-    def test_openai_boundaries_match_unit_kinds(self):
-        bridge = _openai_bridge()
-        for kind in bridge.COMMITTABLE_BOUNDARIES:
-            assert isinstance(kind, UnitKind)
-
-    def test_generic_boundaries_match_unit_kinds(self):
-        bridge = _generic_deep_bridge()
-        for kind in bridge.COMMITTABLE_BOUNDARIES:
-            assert isinstance(kind, UnitKind)
 
 
 # ── AC2B.6: Atomicity on apply failure ─────────────────────────
@@ -483,12 +371,12 @@ class TestAtomicityOnApplyFailure:
         rec = _recorder(journal)
 
         def _raise(*_args, **_kwargs):
-            raise MutationInjectedError("controlled failure")
+            raise _InjectedError("controlled failure")
 
-        bridge._apply_planned_mutation = _raise
+        _replace_change(bridge, _raise)
 
-        with pytest.raises(MutationInjectedError):
-            bridge.apply_interruption("heard", CancellationMode.IMMEDIATE_STOP, recorder=rec)
+        with pytest.raises(_InjectedError):
+            bridge.apply_interruption("heard", recorder=rec)
 
         records = journal.read()
         names = [r.name for r in records]
@@ -523,18 +411,18 @@ class TestAtomicityOnApplyFailure:
         rec = _recorder(journal)
 
         def _raise(*_args, **_kwargs):
-            raise MutationInjectedError("controlled failure")
+            raise _InjectedError("controlled failure")
 
-        bridge._apply_planned_mutation = _raise
+        _replace_change(bridge, _raise)
 
-        with pytest.raises(MutationInjectedError):
-            bridge.apply_interruption("heard", CancellationMode.IMMEDIATE_STOP, recorder=rec)
+        with pytest.raises(_InjectedError):
+            bridge.apply_interruption("heard", recorder=rec)
 
         records = journal.read()
         failed_records = [r for r in records if r.name == "interruption_apply_failed"]
         assert len(failed_records) == 1
         assert failed_records[0].error is not None
-        assert "MutationInjectedError" in failed_records[0].error.type
+        assert "_InjectedError" in failed_records[0].error.type
 
 
 # ── AC2B.7: Atomicity on journal-write failure ─────────────────
@@ -555,15 +443,8 @@ class TestAtomicityOnCommitWriteFailure:
     def test_commit_write_failure_skips_mutation(self, factory):
         bridge = factory()
 
-        # Capture whether _apply_planned_mutation was called.
-        original_apply = bridge._apply_planned_mutation
         apply_called = []
-
-        def _tracking_apply(plan):
-            apply_called.append(True)
-            return original_apply(plan)
-
-        bridge._apply_planned_mutation = _tracking_apply
+        _replace_change(bridge, lambda *_args, **_kwargs: apply_called.append(True))
 
         # Create a recorder whose record_state_committed raises.
         journal = InMemoryRingBuffer(capacity=1000)
@@ -575,9 +456,9 @@ class TestAtomicityOnCommitWriteFailure:
         rec.record_state_committed = _raise_on_commit
 
         # apply_interruption should return without applying.
-        bridge.apply_interruption("heard", CancellationMode.IMMEDIATE_STOP, recorder=rec)
+        bridge.apply_interruption("heard", recorder=rec)
 
-        # _apply_planned_mutation must NOT have been called.
+        # The change must NOT have been made.
         assert len(apply_called) == 0
 
         # Only a pre-state snapshot may be in the journal (captured before
@@ -872,70 +753,6 @@ class TestNoToolRegistryAfterMCP:
             )
 
 
-# ── AC2B.12: Signal-to-framework cancellation linkage ──────────
-
-
-class TestSignalToFrameworkCancellationLinkage:
-    """AC2B.12 — caused_by_signal_id links boundary to signal."""
-
-    @pytest.mark.parametrize("bridge_name,factory", _INTERRUPTIBLE_BRIDGES)
-    def test_cancellation_boundary_carries_signal_id(self, bridge_name, factory):
-        bridge = factory()
-        journal = InMemoryRingBuffer(capacity=1000)
-        rec = _recorder(journal)
-
-        signal_id = f"sig-{bridge_name}-001"
-        bridge.apply_interruption(
-            "heard text",
-            CancellationMode.IMMEDIATE_STOP,
-            recorder=rec,
-            caused_by_signal_id=signal_id,
-        )
-
-        records = journal.read()
-        boundary_records = [r for r in records if r.name == "cancellation_boundary"]
-        assert len(boundary_records) == 1
-        assert boundary_records[0].data["caused_by_signal_id"] == signal_id
-
-
-# ── InterruptionPlan dataclass tests ────────────────────────────
-
-
-class TestInterruptionPlan:
-    """Verify InterruptionPlan construction and immutability."""
-
-    def test_construction(self):
-        plan = InterruptionPlan(
-            mutation_kind="interrupt_truncate",
-            pre_state_ref="pre-abc",
-            post_state_ref="post-abc",
-            framework_instructions={"replacement": "hello..."},
-        )
-        assert plan.mutation_kind == "interrupt_truncate"
-        assert plan.framework_instructions["replacement"] == "hello..."
-
-    def test_frozen(self):
-        plan = InterruptionPlan(
-            mutation_kind="test",
-            pre_state_ref="pre",
-            post_state_ref="post",
-        )
-        with pytest.raises(AttributeError):
-            plan.mutation_kind = "changed"  # type: ignore[misc]
-
-
-# ── MutationInjectedError tests ────────────────────────────────
-
-
-class TestMutationInjectedError:
-    def test_is_runtime_error(self):
-        assert issubclass(MutationInjectedError, RuntimeError)
-
-    def test_constructible(self):
-        err = MutationInjectedError("test failure")
-        assert str(err) == "test failure"
-
-
 # ── Recorder new methods tests ──────────────────────────────────
 
 
@@ -997,7 +814,7 @@ class TestBackwardCompatibility:
 
     def test_openai_no_recorder(self):
         bridge = _openai_bridge()
-        bridge.apply_interruption("partial", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("partial")
         # Should still mutate message history.
         content = bridge._message_history[1]["content"]
         text_parts = [
@@ -1007,13 +824,13 @@ class TestBackwardCompatibility:
 
     def test_generic_deep_no_recorder(self):
         bridge = _generic_deep_bridge()
-        bridge.apply_interruption("partial", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("partial")
         assert bridge._workflow.interrupted
 
     def test_generic_deep_no_override_no_recorder(self):
         bridge = _generic_deep_bridge_no_override()
         # Should not raise — just logs debug.
-        bridge.apply_interruption("partial", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("partial")
 
 
 # ── Bridge history post-processing (markdown strip + message-mode note) ──
@@ -1021,7 +838,7 @@ class TestBackwardCompatibility:
 
 class TestOpenAIAgentsBridgeHistoryPostProcessing:
     """OpenAIAgentsBridge.replace_last_assistant_text and
-    append_interruption_note must mutate the bridge's own
+    an interruption note must mutate the bridge's own
     ``_message_history`` so subsequent turns see the update."""
 
     def test_replace_last_assistant_text_list_content(self):
@@ -1093,25 +910,41 @@ class TestOpenAIAgentsBridgeHistoryPostProcessing:
         bridge.replace_last_assistant_text("anything")
         assert bridge._message_history == [{"role": "user", "content": "hi"}]
 
-    def test_append_interruption_note_adds_developer_message(self):
+    def test_interruption_note_adds_developer_message(self):
         bridge = _openai_bridge()
-        bridge.append_interruption_note("note")
+        bridge.apply_interruption("", note="note")
         assert bridge._message_history[-1] == {"role": "developer", "content": "note"}
 
-    def test_append_interruption_note_sets_pending_in_response_id_mode(self):
+    def test_truncation_reaches_a_stored_response_as_a_developer_message(self):
+        """The provider keeps the full reply, so the next input says what was heard."""
         bridge = _openai_bridge()
         bridge._use_previous_response_id = True
         bridge._previous_response_id = "resp-prior"
-        bridge.append_interruption_note("note")
+
+        bridge.apply_interruption("Hel")
+
+        heard = [
+            item["content"]
+            for item in bridge._build_input("next question")
+            if item["role"] == "developer"
+        ]
+        assert len(heard) == 1
+        assert 'They approximately heard: "Hel..."' in heard[0]
+
+    def test_interruption_note_sets_pending_in_response_id_mode(self):
+        bridge = _openai_bridge()
+        bridge._use_previous_response_id = True
+        bridge._previous_response_id = "resp-prior"
+        bridge.apply_interruption("", note="note")
         assert bridge._pending_interruption == "note"
 
-    def test_append_interruption_note_survives_subsequent_build_input(self):
+    def test_interruption_note_survives_subsequent_build_input(self):
         """The appended note must participate in the next _build_input()
         so a new turn actually sees the interruption signal."""
         bridge = _openai_bridge()
         bridge._use_previous_response_id = False
         bridge._previous_response_id = None
-        bridge.append_interruption_note("note")
+        bridge.apply_interruption("", note="note")
         input_data = bridge._build_input("next question")
         assert isinstance(input_data, list)
         assert any(
@@ -1124,7 +957,7 @@ class TestOpenAIAgentsBridgeHistoryPostProcessing:
 
 class TestPydanticAIBridgeHistoryPostProcessing:
     """PydanticAIBridge.replace_last_assistant_text must mutate the last
-    ``ModelResponse``'s ``TextPart``. append_interruption_note must
+    ``ModelResponse``'s ``TextPart``. an interruption note must
     append a new ``ModelRequest`` with ``SystemPromptPart``."""
 
     def test_replace_last_assistant_text(self):
@@ -1137,10 +970,10 @@ class TestPydanticAIBridgeHistoryPostProcessing:
         text_part = next(p for p in last.parts if type(p).__name__ == "TextPart")
         assert text_part.content == "cleaned"
 
-    def test_append_interruption_note(self):
+    def test_interruption_note(self):
         bridge = _pydantic_ai_bridge_agent()
         original_len = len(bridge._message_history)
-        bridge.append_interruption_note("interrupted")
+        bridge.apply_interruption("", note="interrupted")
         from pydantic_ai.messages import ModelRequest, SystemPromptPart
 
         assert len(bridge._message_history) == original_len + 1

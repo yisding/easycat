@@ -80,7 +80,7 @@ class TestRemoteLlamaAgentsBridge:
 
         client = _FailOnceClient()
         bridge = LlamaAgentsBridge(client=client, workflow_name="greet")
-        bridge.append_interruption_note("retry-note")
+        bridge.apply_interruption("", note="retry-note")
 
         with pytest.raises(RuntimeError, match="remote workflow start failed"):
             async for _ in bridge.invoke(AgentTurnInput.from_text("next"), make_recorder()):

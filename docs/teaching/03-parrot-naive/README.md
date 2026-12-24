@@ -357,7 +357,7 @@ speaker, and it creates a new problem with the first syllable of every sentence.
 ```diff
 --- docs/teaching/02-transcribe/streaming.py
 +++ docs/teaching/03-parrot-naive/main.py
-@@ -1,122 +1,261 @@
+@@ -1,117 +1,261 @@
 -"""Chapter 2 — streaming transcription.
 -
 -Send microphone audio to a speech-to-text (STT) provider while you talk,
@@ -411,11 +411,12 @@ speaker, and it creates a new problem with the first syllable of every sentence.
  from easycat.audio_format import PCM16_MONO_24K
  from easycat.debug.export import export_debug_bundle
 -from easycat.events import EventBus, STTEventType
+-from easycat.providers import STTProvider
 +from easycat.events import Error, EventBus, STTEvent, STTEventType
 +from easycat.recipes import speak
  from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
  from easycat.runtime.capabilities import close_if_supported
- from easycat.stt.factory import STTProviderConfig, create_stt_provider
+ from easycat.stt.factory import create_stt
  from easycat.transports.local import LocalTransport
 
 -DURATION_S = 5
@@ -450,27 +451,21 @@ speaker, and it creates a new problem with the first syllable of every sentence.
 -        return (moment - self.last_sound) * 1000
 -
 -
--def build_stt_config(provider: str) -> STTProviderConfig:
--    """Look up the provider's API key and settings."""
+-def build_stt(provider: str) -> STTProvider:
+-    """Check that the provider has an API key, then build it with its settings."""
 -    if provider not in PROVIDER_ENV_VARS:
 -        choices = ", ".join(PROVIDERS)
 -        raise ValueError(f"Unknown STT provider {provider!r}; choose one of: {choices}")
 -
 -    env_var = PROVIDER_ENV_VARS[provider]
--    api_key = os.getenv(env_var)
--    if not api_key:
+-    if not os.getenv(env_var):
 -        raise SystemExit(f"Set {env_var} in your environment first.")
 -
--    params = None
 -    if provider == "deepgram":
 -        # Ask Deepgram for the rate the microphone already uses, so nothing
 -        # has to be resampled on the way.
--        params = {
--            "sample_rate": PCM16_MONO_24K.sample_rate,
--            "event_bus": EventBus(),
--        }
--
--    return STTProviderConfig(provider=provider, api_key=api_key, params=params)
+-        return create_stt(provider, sample_rate=PCM16_MONO_24K.sample_rate, event_bus=EventBus())
+-    return create_stt(provider)
 -
 -
 -def loudness_dbfs(pcm: bytes) -> float:
@@ -708,7 +703,7 @@ speaker, and it creates a new problem with the first syllable of every sentence.
          resources.push_async_callback(transport.disconnect)
          resources.push_async_callback(close_if_supported, stt)
          await transport.connect()
-@@ -124,91 +263,20 @@
+@@ -119,91 +263,20 @@
          await stt.start_stream()
          resources.push_async_callback(stt.end_stream)
 
@@ -813,23 +808,20 @@ speaker, and it creates a new problem with the first syllable of every sentence.
 
 
  def write_bundle(journal: InMemoryRingBuffer, session_id: str) -> None:
-@@ -219,43 +287,40 @@
+@@ -214,42 +287,32 @@
      print(f"\nWrote bundle → {path}")
 
 
 -async def main(provider: str = PROVIDERS[0]) -> None:
--    config = build_stt_config(provider)
+-    # Only the settings differ between providers. The code that sends audio and
+-    # reads events is the same for all of them.
+-    stt = build_stt(provider)
 -    session_id = f"ch02-streaming-{provider}-{int(time.time())}"
 +async def main() -> None:
-+    oai_key = os.getenv("OPENAI_API_KEY")
-+    dg_key = os.getenv("DEEPGRAM_API_KEY")
-+    if not oai_key or not dg_key:
++    if not os.getenv("OPENAI_API_KEY") or not os.getenv("DEEPGRAM_API_KEY"):
 +        raise SystemExit("Set OPENAI_API_KEY (for TTS) and DEEPGRAM_API_KEY (for STT).")
 
      journal = InMemoryRingBuffer(capacity=10_000)
--    # Only the config differs between providers. The code that sends audio and
--    # reads events is the same for all of them.
--    stt = create_stt_provider(config)
      transport = LocalTransport(LocalTransportConfig(audio_format=PCM16_MONO_24K))
 
 -    journal.append(
@@ -849,13 +841,7 @@ speaker, and it creates a new problem with the first syllable of every sentence.
 +    provider_errors: list[BaseException] = []
 +    event_bus = EventBus()
 +    event_bus.subscribe(Error, lambda event: provider_errors.append(event.exception))
-+    stt = create_stt_provider(
-+        STTProviderConfig(
-+            provider="deepgram",
-+            api_key=dg_key,
-+            params={"sample_rate": 24000, "event_bus": event_bus},
-+        )
-+    )
++    stt = create_stt("deepgram", sample_rate=24000, event_bus=event_bus)
 +
 +    print("Wear headphones. Nothing here cancels echo yet, so on speakers the bot hears itself.")
      try:

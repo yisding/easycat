@@ -62,7 +62,6 @@ class FunASROnnxVAD(_VADBase):
         device_id: str | int = "-1",
         quantize: bool = False,
         intra_op_num_threads: int = 4,
-        cache_dir: str | None = None,
     ) -> None:
         super().__init__()
         # FunASR applies the end-of-speech silence inside the model via
@@ -73,12 +72,6 @@ class FunASROnnxVAD(_VADBase):
         self._model_end_sil_ms: int = self._min_silence_duration_ms
         self._min_silence_duration_ms = 0
         self._threshold = 0.5
-        if cache_dir is not None:
-            raise ValueError(
-                "cache_dir is not supported by EasyCat's in-tree FunASR runtime; "
-                "pass model_dir/funasr_model_dir to an existing local model directory "
-                "or omit cache_dir to use the bundled model assets."
-            )
         require_positive_int("chunk_size_ms", chunk_size_ms)
         require_positive_int("intra_op_num_threads", intra_op_num_threads)
 

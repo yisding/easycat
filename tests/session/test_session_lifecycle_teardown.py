@@ -111,9 +111,9 @@ async def test_session_attaches_runtime_bindables_and_provider_emitters() -> Non
     transport = ScopedFakeTransport()
     session = Session(_full_config(stt=stt, tts=tts, transport=transport))
 
-    assert stt._emit_scope is not None
-    assert stt._emit_scope.parent is session._runtime_scope
-    assert stt._emit_scope.name == "stt-provider-events"
+    assert stt._event_tasks.scope is not None
+    assert stt._event_tasks.scope.parent is session._runtime_scope
+    assert stt._event_tasks.scope.name == "stt-provider-events"
     assert stt._runtime_scope is not None
     assert stt._runtime_scope.parent is session._runtime_scope
     assert stt._runtime_scope.name == "stt-provider-runtime"
@@ -163,15 +163,15 @@ async def test_force_stop_finishes_provider_error_emission_before_close() -> Non
     stopping = asyncio.create_task(session.stop(force=True))
     await asyncio.sleep(0)
 
-    assert stt._emit_tasks
-    assert all(not task.cancelled() for task in stt._emit_tasks)
+    assert stt._event_tasks.tasks()
+    assert all(not task.cancelled() for task in stt._event_tasks.tasks())
 
     release_handler.set()
     await stopping
 
     assert len(received) == 1
     assert str(received[0].exception) == "provider failed"
-    assert not stt._emit_tasks
+    assert not stt._event_tasks.tasks()
 
 
 @pytest.mark.asyncio

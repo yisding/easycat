@@ -37,17 +37,6 @@ class TestFrameworkStateSnapshotSafety:
         )
         serialized = json.dumps(snap.fields)
         assert "TestAgent" in serialized
-        assert snap.state_ref is None
-
-    def test_snapshot_state_ref_format(self):
-        """Non-null state_ref should be a plausible artifact ref."""
-        snap = FrameworkStateSnapshot(
-            fields={"summary": "large_state"},
-            state_ref="a" * 64,
-            kind="test",
-        )
-        assert len(snap.state_ref) == 64
-        assert all(c in "0123456789abcdef" for c in snap.state_ref)
 
     def test_snapshot_kind_non_empty(self):
         snap = FrameworkStateSnapshot(fields={}, kind="openai_agents")
@@ -63,23 +52,6 @@ class TestFrameworkStateSnapshotSafety:
         serialized = json.dumps(snap.fields)
         assert "api_key" not in serialized.lower()
         assert "secret" not in serialized.lower()
-
-    def test_snapshot_4kb_overflow_detection(self):
-        """Snapshots over 4KB should use state_ref (PydanticAI graph mode)."""
-        # The PydanticAIBridge.snapshot_state() checks len > 4096
-        # and sets state_ref. We verify the threshold logic directly.
-        fields = {"data": "x" * 5000}
-        inline = json.dumps(fields)
-        assert len(inline) > 4096
-        # A bridge producing this should set state_ref.
-        # We test the contract, not a specific bridge.
-        snap = FrameworkStateSnapshot(
-            fields={"state_summary": "LargeState"},
-            state_ref="abcdef" * 11,  # simulated artifact ref
-            kind="pydantic_ai_graph",
-        )
-        assert snap.state_ref is not None
-        assert len(json.dumps(snap.fields)) < 4096
 
 
 # ── AC2.17: Handoff record triple ────────────────────────────────

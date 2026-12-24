@@ -47,9 +47,9 @@ from easycat.runtime.capabilities import close_if_supported
 from easycat.session import split_at_sentence_boundaries
 from easycat.smart_turn import create_smart_turn
 from easycat.strip_markdown import strip_markdown
-from easycat.stt.factory import STTProviderConfig, create_stt_provider
+from easycat.stt.factory import create_stt
 from easycat.transports.local import LocalTransport
-from easycat.tts.factory import TTSProviderConfig, create_tts_provider
+from easycat.tts.factory import create_tts
 from easycat.tts.input import TTSInput
 from easycat.vad import VADConfig
 from easycat.vad.factory import create_vad
@@ -437,13 +437,7 @@ async def main() -> None:
     transport = LocalTransport(LocalTransportConfig(audio_format=PCM16_MONO_24K))
 
     def stt_factory():
-        return create_stt_provider(
-            STTProviderConfig(
-                provider="deepgram",
-                api_key=os.environ["DEEPGRAM_API_KEY"],
-                params={"sample_rate": 24000, "event_bus": EventBus()},
-            )
-        )
+        return create_stt("deepgram", sample_rate=24000, event_bus=EventBus())
 
     print("Wear headphones. Nothing here cancels echo yet, so on speakers the bot hears itself.")
     print(f"Backend: {args.backend}. The VAD reports a pause after {silence_ms} ms of quiet.")
@@ -466,9 +460,7 @@ async def main() -> None:
 
             # One TTS provider for the whole call. Opening a new connection for
             # every reply would add its set-up time to every silence.
-            tts = create_tts_provider(
-                TTSProviderConfig(provider="openai", api_key=os.environ["OPENAI_API_KEY"])
-            )
+            tts = create_tts("openai")
             resources.push_async_callback(close_if_supported, tts)
 
             print("Talk, and try stopping mid-sentence to think. Ctrl-C to stop.\n")

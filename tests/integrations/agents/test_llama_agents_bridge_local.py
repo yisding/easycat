@@ -9,7 +9,6 @@ from ._llama_agents_bridge_support import (
     AgentTurnInput,
     Any,
     BridgeInputError,
-    CancellationMode,
     CancelToken,
     InMemoryArtifactStore,
     InMemoryRingBuffer,
@@ -337,9 +336,9 @@ class TestLocalLlamaAgentsBridge:
         bridge = LlamaAgentsBridge(workflow=workflow)
         journal = InMemoryRingBuffer(capacity=1000)
 
-        bridge.apply_interruption("part", CancellationMode.IMMEDIATE_STOP, make_recorder(journal))
+        bridge.apply_interruption("part", recorder=make_recorder(journal))
 
-        assert workflow.interruption == ("part", CancellationMode.IMMEDIATE_STOP)
+        assert workflow.interruption == "part"
         assert bridge._pending_interruption_note == INTERRUPTION_NOTE
         names = [record.name for record in journal.read()]
         assert "state_committed" in names
@@ -350,7 +349,7 @@ class TestLocalLlamaAgentsBridge:
         workflow = _LocalWorkflow(result="ok")
         bridge = LlamaAgentsBridge(workflow=workflow)
 
-        bridge.apply_interruption("part", CancellationMode.IMMEDIATE_STOP, make_recorder())
+        bridge.apply_interruption("part", recorder=make_recorder())
         async for _ in bridge.invoke(AgentTurnInput.from_text("next"), make_recorder()):
             pass
 
@@ -375,7 +374,7 @@ class TestLocalLlamaAgentsBridge:
 
         workflow = _FailOnceWorkflow()
         bridge = LlamaAgentsBridge(workflow=workflow)
-        bridge.append_interruption_note("retry-note")
+        bridge.apply_interruption("", note="retry-note")
 
         with pytest.raises(RuntimeError, match="workflow start failed"):
             async for _ in bridge.invoke(AgentTurnInput.from_text("next"), make_recorder()):
@@ -408,7 +407,7 @@ class TestLocalLlamaAgentsBridge:
             context=RecorderContext(run_id="r1", session_id="s1", turn_id="t1"),
         )
 
-        bridge.apply_interruption("part", CancellationMode.IMMEDIATE_STOP, recorder)
+        bridge.apply_interruption("part", recorder=recorder)
 
         refs = [
             r.output_ref for r in journal.read() if r.name == "state_snapshot" and r.output_ref

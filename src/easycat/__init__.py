@@ -146,9 +146,8 @@ if TYPE_CHECKING:
     from easycat.session_manager import SessionManager
     from easycat.smart_turn import SmartTurnConfig
     from easycat.stt.factory import (
-        STTProviderConfig,
         available_stt_providers,
-        create_stt_provider,
+        create_stt,
         register_stt_provider,
     )
     from easycat.supervisor import SessionAudioBroadcaster
@@ -170,9 +169,8 @@ if TYPE_CHECKING:
         WebTransportTransportConfig,
     )
     from easycat.tts.factory import (
-        TTSProviderConfig,
         available_tts_providers,
-        create_tts_provider,
+        create_tts,
         register_tts_provider,
     )
     from easycat.turn_manager import TurnManagerConfig, TurnMode

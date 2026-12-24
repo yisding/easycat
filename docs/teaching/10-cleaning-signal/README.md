@@ -385,7 +385,7 @@ has little left to do, and what it gets no longer resembles the reference.
 | `clean_audio_pipeline` | `session/_audio_router.py` feeds the reference, then `stages/audio.py` runs AEC and NR, then comes the VAD | The same order as here. |
 | `drain_aec_reference_frames()` | The same method. Transports without it get the sent audio as reference, plus a `TransportDegraded` event with the reason `aec_reference_degraded` | The early-reference mistake is at least reported. |
 | `fallback_policy="error"` | The default is a warning | See below. |
-| `--nr on` | Krisp if it is installed, then RNNoise, else nothing | Off unless you ask for it. |
+| `--nr on` | RNNoise if it is installed, else nothing | Off unless you ask for it. |
 
 EasyCat's own canceller is on by default in two cases: with `LocalTransport`, and with the
 `EasyConfig.browser()` preset, where it runs after the browser's. With WebSockets, WebTransport,
@@ -628,8 +628,8 @@ Compared with chapter 9's `estimate.py`:
 +    transport = transport_type(LocalTransportConfig(audio_format=PCM16_MONO_24K))
 
      def stt_factory():
-         return create_stt_provider(
-@@ -446,9 +508,24 @@
+         return create_stt("deepgram", sample_rate=24000, event_bus=EventBus())
+@@ -440,31 +502,48 @@
              resources.push_async_callback(transport.disconnect)
              await transport.connect()
 
@@ -655,8 +655,7 @@ Compared with chapter 9's `estimate.py`:
 
              client = AsyncOpenAI()
              resources.push_async_callback(close_if_supported, client)
-@@ -457,22 +534,24 @@
-             )
+             tts = create_tts("openai")
              resources.push_async_callback(close_if_supported, tts)
 
 -            print("Stops when you speak, and remembers what you heard. Ctrl-C to stop.\n")

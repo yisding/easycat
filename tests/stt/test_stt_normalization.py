@@ -116,38 +116,20 @@ def _make_deepgram(
     async def connect(url, **kw):
         return ws
 
-    return DeepgramSTT(DeepgramSTTConfig(api_key="k", persistent_ws=False, ws_connect=connect))
-
-
-def _make_elevenlabs_batch(
-    text: str = "elevenlabs result",
-    language_code: str | None = None,
-    language_probability: float | None = None,
-) -> ElevenLabsSTT:
-    # Mirrors the documented ``POST /v1/speech-to-text`` response: there is no
-    # top-level transcription ``confidence`` field (gh 1064).
-    body: dict = {"text": text}
-    if language_code is not None:
-        body["language_code"] = language_code
-    if language_probability is not None:
-        body["language_probability"] = language_probability
-    resp = httpx.Response(
-        status_code=200,
-        json=body,
-        request=httpx.Request("POST", "https://api.elevenlabs.io/v1/speech-to-text"),
+    return DeepgramSTT(
+        DeepgramSTTConfig(api_key="k", final_transcript_timeout_s=0.02, ws_connect=connect)
     )
-    mock_client = AsyncMock(spec=httpx.AsyncClient)
-    mock_client.post = AsyncMock(return_value=resp)
-    mock_client.aclose = AsyncMock()
-    return ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k", mode="batch", http_client=mock_client))
 
 
-def _make_elevenlabs_realtime(
+def _make_elevenlabs(
     text: str = "elevenlabs rt",
     confidence: float | None = None,
     words: list[dict] | None = None,
+    language_code: str | None = None,
 ) -> ElevenLabsSTT:
     msg_data: dict = {"message_type": "committed_transcript", "text": text}
+    if language_code is not None:
+        msg_data["language_code"] = language_code
     if confidence is not None:
         msg_data["confidence"] = confidence
     if words:
@@ -158,7 +140,9 @@ def _make_elevenlabs_realtime(
     async def connect(url, **kw):
         return ws
 
-    return ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k", mode="realtime", ws_connect=connect))
+    return ElevenLabsSTT(
+        ElevenLabsSTTConfig(api_key="k", final_transcript_timeout_s=0.02, ws_connect=connect)
+    )
 
 
 # ── Normalization tests ──────────────────────────────────────────
@@ -208,16 +192,8 @@ async def test_deepgram_event_schema():
 
 
 @pytest.mark.asyncio
-async def test_elevenlabs_batch_event_schema():
-    events = await collect_stt_events(_make_elevenlabs_batch(), _audio())
-    assert len(events) == 1
-    _assert_stt_event_schema(events[0])
-    assert events[0].type == STTEventType.FINAL
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_realtime_event_schema():
-    events = await collect_stt_events(_make_elevenlabs_realtime(), _audio())
+async def test_elevenlabs_event_schema():
+    events = await collect_stt_events(_make_elevenlabs(), _audio())
     assert len(events) == 1
     _assert_stt_event_schema(events[0])
     assert events[0].type == STTEventType.FINAL
@@ -232,8 +208,7 @@ async def test_all_providers_produce_final_events():
     providers = [
         _make_openai(),
         _make_deepgram(),
-        _make_elevenlabs_batch(),
-        _make_elevenlabs_realtime(),
+        _make_elevenlabs(),
     ]
     for provider in providers:
         events = await collect_stt_events(provider, _audio())
@@ -253,21 +228,8 @@ async def test_deepgram_provides_confidence():
 
 
 @pytest.mark.asyncio
-async def test_elevenlabs_batch_confidence_is_none():
-    """The batch response carries no top-level transcription confidence.
-
-    Its only top-level score is ``language_probability`` — language-detection
-    confidence, a different quantity — and per-word scores are ``logprob``
-    values inside ``words``. Neither belongs in ``STTEvent.confidence`` (gh
-    1064).
-    """
-    events = await collect_stt_events(_make_elevenlabs_batch(language_probability=0.85), _audio())
-    assert events[0].confidence is None
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_batch_provides_detected_language():
-    events = await collect_stt_events(_make_elevenlabs_batch(language_code="deu"), _audio())
+async def test_elevenlabs_provides_detected_language():
+    events = await collect_stt_events(_make_elevenlabs(language_code="deu"), _audio())
     assert events[0].language == "deu"
 
 
@@ -290,8 +252,8 @@ async def test_deepgram_word_timestamps():
 
 
 @pytest.mark.asyncio
-async def test_elevenlabs_realtime_word_timestamps():
+async def test_elevenlabs_word_timestamps():
     words = [{"text": "test", "start": 0.1, "end": 0.5}]
-    events = await collect_stt_events(_make_elevenlabs_realtime(words=words), _audio())
+    events = await collect_stt_events(_make_elevenlabs(words=words), _audio())
     assert events[0].word_timestamps is not None
     assert events[0].word_timestamps[0].word == "test"

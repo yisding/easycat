@@ -1,7 +1,7 @@
 """``easycat doctor`` — first-run environment verification.
 
 Runs checks against the local environment (python, easycat, env vars,
-provider reachability, onnxruntime, audio resampling, microphone, journal, disk)
+provider reachability, onnxruntime, microphone, journal, disk)
 and prints a Rich table.  Every failure row is tagged with its
 ``EASYCAT_Exxx`` code so the user (or their coding agent) can look up
 the fix via ``easycat explain``.
@@ -21,13 +21,12 @@ from rich.markup import escape
 from rich.table import Table
 
 from easycat._env import temporary_environ
+from easycat._provider_registry import credential_env_vars, provider_env_vars
 from easycat.cli._errors import cli_command
 from easycat.cli._output import emit_command_error, emit_json, json_envelope, stderr_console
 from easycat.cli.diagnose._env_checks import (
     _load_scaffold_requirements,
     _parse_env_file,
-    _provider_env,
-    _scoped_provider_env,
     check_env_vars,
     check_provider_reachability,
 )
@@ -39,7 +38,6 @@ from easycat.cli.diagnose._host_checks import (
     check_microphone,
     check_onnxruntime,
     check_python_version,
-    check_resampling_backend,
 )
 from easycat.cli.diagnose._results import (
     PROBE_KINDS,
@@ -138,7 +136,6 @@ def _run_all_checks(
     results.extend(check_env_vars(only_provider=only_provider, scaffold=scaffold))
     results.extend(check_provider_reachability(only_provider=only_provider, scaffold=scaffold))
     results.append(check_onnxruntime())
-    results.append(check_resampling_backend())
     # The local microphone is only meaningful for the dev profile's
     # local transport; server deployments (production) have no mic, so
     # running the probe there only produces a noisy, irrelevant skip.
@@ -266,11 +263,11 @@ def doctor(
     json_output: bool = typer.Option(False, "--json", help="Emit machine-readable output."),
 ) -> None:
     """Check credentials, extras, providers, audio backends, and local resources."""
-    provider_env = _provider_env()
+    provider_env = credential_env_vars()
     _validate_doctor_scope(
         environment=environment,
         only_provider=only_provider,
-        provider_env=_scoped_provider_env(),
+        provider_env=provider_env_vars(),
         json_output=json_output,
     )
 

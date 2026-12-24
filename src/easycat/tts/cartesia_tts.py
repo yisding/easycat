@@ -2,15 +2,11 @@
 
 from __future__ import annotations
 
-import asyncio
 import base64
-import contextlib
 import json
 import logging
-from collections.abc import AsyncGenerator, AsyncIterator
 from dataclasses import dataclass, field
-from typing import Any, ClassVar
-from uuid import uuid4
+from typing import Any
 
 from easycat._numeric import is_finite_number
 from easycat._provider_helpers import get_package_version
@@ -23,41 +19,26 @@ from easycat.tts._multi_context_ws import (
     _Context,
     validate_context_queue_maxsize,
 )
-from easycat.tts.base import _AudioConversionState
-from easycat.tts.input import TTSInput, coerce_tts_input
+from easycat.tts.base import _AudioConversionState, retarget_pcm_config
 
 logger = logging.getLogger(__name__)
-
-
-# Byte-width per sample for each encoding Cartesia returns on the wire.
-# Only PCM16 is decoded into the internal audio contract in v1; float32
-# / μ-law support belongs to the telephony-native output plan.
-_ENCODING_SAMPLE_WIDTH: dict[str, int] = {
-    "pcm_s16le": 2,
-}
 
 
 @dataclass
 class CartesiaTTSConfig:
     """Configuration for the Cartesia TTS (Sonic) WebSocket provider."""
 
-    # Name of the model field on this config — read by ``parse_tts_string``
-    # to know that ``"cartesia/<model>"`` shortcuts populate ``model_id``
-    # rather than the conventional ``model``.
-    MODEL_FIELD: ClassVar[str] = "model_id"
-
     api_key: str = field(default="", repr=False)
     # Sonic-3 is the default — best quality/latency balance (~90ms TTFA).
     # Use ``sonic-3.5`` for Cartesia's latest, highest-naturalness profile,
     # ``sonic-turbo`` (~40ms TTFA) for latency-critical templates, or
     # ``sonic-2`` for the prior-gen quality profile.
-    model_id: str = "sonic-3"
+    model: str = "sonic-3"
     # The public voice id used throughout Cartesia's own docs examples.
     # Override for production — Cartesia does not expose stable symbolic
     # voice names.
-    voice_id: str = "6ccbfb76-1fc6-48f7-b71d-91ac6298247b"
+    voice: str = "6ccbfb76-1fc6-48f7-b71d-91ac6298247b"
     language: str = "en"
-    encoding: str = "pcm_s16le"
     sample_rate: int = 24000
     cartesia_version: str = "2026-03-01"
     base_url: str = "wss://api.cartesia.ai/tts/websocket"
@@ -78,33 +59,15 @@ class CartesiaTTSConfig:
     reconnect_max_retries: int = 3
     reconnect_base_delay: float = 1.0
     reconnect_max_delay: float = 30.0
-    # Persistent multi-context socket. Default ``True`` keeps one WebSocket
-    # warm across turns and removes connection setup from reply latency. Each
-    # utterance is scoped by a fresh context_id, and barge-in cancels just the
-    # context (falling back to a full socket close) rather than tearing the
-    # socket down. Set ``False`` to restore the one-shot-per-synthesize path.
-    # Accepted tradeoff: a mid-stream reconnect replays the context from the
-    # top (audible repetition). Socket warmth between turns
-    # relies on WebSocket-level ping/pong; after a very long idle gap the socket
-    # may be closed server-side and is transparently reconnected on the next
-    # utterance.
-    persistent_ws: bool = True
     # Keep best-effort session startup bounded even when synthesis itself uses
     # unlimited reconnects. A timed-out attempt is discarded and first use
     # retries with the normal synthesis policy.
     warmup_timeout_s: float = 5.0
-    # Bounded per-context queue for the persistent demux reader.
+    # Bounded per-context queue for the shared demux reader.
     context_queue_maxsize: int = 256
 
     def __post_init__(self) -> None:
         validate_context_queue_maxsize(self.context_queue_maxsize, provider="Cartesia")
-        if self.encoding not in _ENCODING_SAMPLE_WIDTH:
-            supported = ", ".join(sorted(_ENCODING_SAMPLE_WIDTH))
-            raise ValueError(
-                f"Unsupported Cartesia encoding: {self.encoding!r}. "
-                f"Only PCM encodings are supported in v1: {supported}. "
-                "μ-law / float32 support is tracked separately."
-            )
         if self.speed is not None and not 0.6 <= self.speed <= 1.5:
             raise ValueError(f"Cartesia speed must be in [0.6, 1.5], got {self.speed}")
         if self.volume is not None and not 0.5 <= self.volume <= 2.0:
@@ -112,14 +75,24 @@ class CartesiaTTSConfig:
         if not is_finite_number(self.warmup_timeout_s) or self.warmup_timeout_s <= 0:
             raise ValueError("Cartesia warmup_timeout_s must be a finite number > 0")
 
+    def with_output_format(self, target: AudioFormat) -> CartesiaTTSConfig:
+        """Emit ``target`` unless a rate or format was already chosen."""
+        rate = target.sample_rate if target.sample_rate in (8000, 16000, 24000) else 24000
+        return retarget_pcm_config(self, target, sample_rate=rate)
+
 
 class CartesiaTTS(_MultiContextTTSBase):
     """TTS provider using Cartesia's Sonic WebSocket API.
 
-    By default one multi-context WebSocket is warmed at session startup and
-    reused across turns. Set ``persistent_ws=False`` to open one connection
-    per :meth:`synthesize` call. Synthesis requests are sent as JSON frames and
-    audio arrives in base64-encoded ``chunk`` messages.
+    One multi-context WebSocket is warmed at session startup and reused across
+    turns, which removes connection setup from reply latency. Each utterance is
+    scoped by a fresh ``context_id``, and barge-in cancels just that context
+    (falling back to a full socket close). Synthesis requests are sent as JSON
+    frames and audio arrives in base64-encoded ``chunk`` messages.
+
+    Two accepted tradeoffs: a mid-stream reconnect replays the utterance from
+    the top, so audio already emitted is repeated, and a socket the server
+    closed after a very long idle gap is reconnected on the next utterance.
     """
 
     _provider_error_name = "cartesia"
@@ -131,21 +104,12 @@ class CartesiaTTS(_MultiContextTTSBase):
         self._source_format = AudioFormat(
             sample_rate=config.sample_rate,
             channels=1,
-            sample_width=_ENCODING_SAMPLE_WIDTH[config.encoding],
+            sample_width=2,
         )
-        self._context_id: str | None = None
-        # The synthesis request frame for the in-flight utterance, replayed
-        # by the on_reconnect hook so a mid-stream drop restarts the utterance
-        # from the top instead of aborting it. Known tradeoff: Cartesia
-        # synthesis is one-shot, so any audio already emitted before the drop
-        # is re-emitted after the restart (audible repetition), not a seamless
-        # resume.
-        self._pending_request: str | None = None
 
-    def _create_ws(self) -> ReconnectingWebSocket:
-        return self._build_ws(self._replay_request)
+    # ── Multi-context wire format ─────────────────────────────────
 
-    def _build_ws(self, on_reconnect) -> ReconnectingWebSocket:
+    def _build_multi_ws(self, on_reconnect) -> ReconnectingWebSocket:
         return ReconnectingWebSocket(
             url=self._config.base_url,
             config=ReconnectConfig(
@@ -161,11 +125,6 @@ class CartesiaTTS(_MultiContextTTSBase):
             provider_name="cartesia_tts",
             on_reconnect=on_reconnect,
         )
-
-    # ── Persistent multi-context wire format ──────────────────────
-
-    def _build_multi_ws(self, on_reconnect) -> ReconnectingWebSocket:
-        return self._build_ws(on_reconnect)
 
     def _context_request_frames(self, text: str, context_id: str) -> list[str]:
         return [json.dumps(self._build_request(text, context_id))]
@@ -192,20 +151,6 @@ class CartesiaTTS(_MultiContextTTSBase):
         # locally, or it keeps producing billed audio as unroutable late frames.
         await mgr.cancel_context(ctx)
 
-    async def warmup(self) -> None:
-        """Best-effort connect the persistent socket before the first reply."""
-        if not self._persistent_enabled():
-            return
-        try:
-            await asyncio.wait_for(
-                self._get_mgr().warmup(),
-                timeout=self._config.warmup_timeout_s,
-            )
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
-            # Startup warmup is an optimization, not a new availability gate.
-            # The manager clears a failed socket so synthesize() can retry.
-            logger.debug("Cartesia TTS warmup skipped: %s", exc)
-
     def _decode_message(
         self,
         msg: dict[str, Any],
@@ -214,9 +159,7 @@ class CartesiaTTS(_MultiContextTTSBase):
     ) -> tuple[list[TTSEvent], bool]:
         """Decode one parsed Cartesia message into (events, is_terminal).
 
-        Single source of the chunk/timestamps/done/error wire decoding, shared
-        by the one-shot ``synthesize`` loop and the persistent path so they
-        cannot drift. Emits a provider error internally for ``error`` frames.
+        Emits a provider error internally for ``error`` frames.
         """
         msg_type = msg.get("type")
         if msg_type == "chunk":
@@ -243,38 +186,16 @@ class CartesiaTTS(_MultiContextTTSBase):
             return [], True
         return [], False
 
-    async def _replay_request(self) -> None:
-        """Re-send the in-flight synthesis request after a reconnect.
-
-        Cartesia synthesis is one-shot: the request frame carries the full
-        transcript, so replaying it restarts the utterance from the top on a
-        fresh socket — it does NOT resume from the drop point. Any audio
-        already emitted before the drop is re-emitted, producing audible
-        repetition; this is an accepted tradeoff of stateless one-shot replay
-        in exchange for not aborting the utterance entirely. Without this hook
-        a transient drop would re-raise out of recv_iter and abort the
-        utterance.
-        """
-        ws = self._ws
-        request = self._pending_request
-        if ws is None or request is None or self._cancelled:
-            return
-        # The replayed stream restarts from the top and is sample-aligned in
-        # its own right, so drop any sub-sample byte held from before the drop
-        # to avoid shifting every replayed sample by one byte.
-        self._reset_audio_alignment()
-        await ws.send(request)
-
     def _build_request(self, text: str, context_id: str) -> dict[str, Any]:
         request: dict[str, Any] = {
-            "model_id": self._config.model_id,
+            "model_id": self._config.model,
             "transcript": text,
             "context_id": context_id,
-            "voice": {"mode": "id", "id": self._config.voice_id},
+            "voice": {"mode": "id", "id": self._config.voice},
             "language": self._config.language,
             "output_format": {
                 "container": "raw",
-                "encoding": self._config.encoding,
+                "encoding": "pcm_s16le",
                 "sample_rate": self._config.sample_rate,
             },
             "continue": False,
@@ -298,109 +219,9 @@ class CartesiaTTS(_MultiContextTTSBase):
             request["generation_config"] = generation_config
         return request
 
-    async def synthesize(self, payload: TTSInput | str) -> AsyncIterator[TTSEvent]:
-        # The default input policy makes the scheduler deliver plain text here.
-        text = coerce_tts_input(payload).text
-        if self._persistent_enabled():
-            # ``async for`` alone does not close a delegated async generator
-            # when our caller stops early. Own it so its finally sends the
-            # context-scoped remote cancel rather than leaving synthesis live.
-            async with contextlib.aclosing(self._synthesize_persistent(text)) as stream:
-                async for event in stream:
-                    yield event
-            return
-
-        # The one-shot stream has its own socket-closing ``finally``. Own the
-        # delegated generator just as we do the persistent path: closing this
-        # public generator after first audio otherwise abandons that finally
-        # and leaves the one-shot connection live until garbage collection.
-        async with contextlib.aclosing(self._synthesize_oneshot(text)) as stream:
-            async for event in stream:
-                yield event
-
-    async def _synthesize_oneshot(self, text: str) -> AsyncGenerator[TTSEvent, None]:
-        ws = await self._replace_oneshot_ws(self._create_ws)
-        self._start_synthesis()
-
-        context_id = str(uuid4())
-        self._context_id = context_id
-
-        request = json.dumps(self._build_request(text, context_id))
-        # Leave replay disarmed until the request has actually been sent on a
-        # connected stream. ``on_reconnect`` fires for retries during the
-        # *initial* connect too, and arming earlier would replay the request
-        # before the send below, duplicating the utterance.
-        self._pending_request = None
-        terminal_received = False
-
-        try:
-            await ws.connect()
-            await ws.send(request)
-            # Request is now live: arm replay so a *mid-stream* reconnect
-            # re-sends it and restarts the utterance from the top (see
-            # ``_replay_request`` for the duplicate-audio tradeoff).
-            self._pending_request = request
-
-            async for message in ws.recv_iter():
-                if self._cancelled:
-                    break
-                msg = self._parse_frame(message)
-                if msg is None:
-                    continue
-                events, terminal = self._decode_message(msg)
-                for event in events:
-                    yield event
-                if terminal:
-                    terminal_received = True
-                    break
-            self._require_terminal_response(
-                terminal_received,
-                terminal_label="done/error",
-            )
-            tail = self._finish_audio_event()
-            if tail is not None:
-                yield tail
-
-        except Exception as exc:
-            if not self._cancelled:
-                self._report_synthesis_failure(exc)
-                raise
-        finally:
-            try:
-                await self._close_ws()
-            finally:
-                self._context_id = None
-                self._pending_request = None
-                self._end_synthesis()
-
     def _report_synthesis_failure(self, exc: Exception) -> None:
         logger.error("Cartesia TTS error: %s", exc)
         self._emit_provider_error(exc)
-
-    async def stop(self) -> None:
-        if self._persistent_enabled():
-            await super().stop()
-            await self._cancel_live_contexts()
-            return
-        await super().stop()
-        await self._close_ws()
-
-    async def cancel(self) -> None:
-        # Mark cancelled BEFORE sending the cancel frame so the receive
-        # loop treats any in-flight chunk as discarded.
-        was_active = self._active
-        await super().cancel()
-        if self._persistent_enabled():
-            await self._cancel_live_contexts()
-            return
-        ws = self._ws
-        ctx_id = self._context_id
-        if was_active and ws is not None and ctx_id is not None:
-            try:
-                await ws.send(json.dumps({"context_id": ctx_id, "cancel": True}))
-            except Exception:
-                logger.debug("Error sending Cartesia cancel", exc_info=True)
-        await self._close_ws()
 
     def _emit_provider_error_from_msg(self, msg: dict[str, Any]) -> None:
         message = msg.get("message") or msg.get("title") or "Cartesia TTS error"
@@ -414,7 +235,7 @@ class CartesiaTTS(_MultiContextTTSBase):
     def version_info(self) -> dict[str, str]:
         return {
             "provider": "cartesia",
-            "model": self._config.model_id,
+            "model": self._config.model,
             "api_version": self._config.cartesia_version,
             "sdk_version": get_package_version("websockets"),
         }

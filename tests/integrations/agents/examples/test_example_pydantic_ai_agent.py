@@ -228,6 +228,3 @@ class TestPydanticAIAgentExample:
         bridge = PydanticAIBridge(agent=agent)
         snap = bridge.snapshot_state()
         assert snap.kind == "pydantic_ai_agent"
-
-    def test_committable_boundaries_published(self):
-        assert PydanticAIBridge.COMMITTABLE_BOUNDARIES

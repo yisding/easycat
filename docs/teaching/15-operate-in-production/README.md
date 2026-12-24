@@ -434,8 +434,7 @@ Docs: https://yisding.github.io/easycat/
   (`uv run easycat init --list-templates --json` emits the
   same template catalog and post-scaffold command previews).
 - **`uv run easycat doctor`** — reports Python/EasyCat versions, provider
-  credentials and reachability, optional `onnxruntime`, the audio resampling
-  backend, the dev-profile microphone, journal writability, and disk space
+  credentials and reachability, optional `onnxruntime`, the dev-profile microphone, journal writability, and disk space
   (`src/easycat/cli/diagnose/doctor.py`). Use
   `--environment production` to omit the local-microphone probe and
   `--provider <name>` to require and probe one provider. If a scaffolded app
@@ -584,7 +583,7 @@ Compared with chapter 14's `main.py`:
      wait_for_shutdown_signal,
  )
 -from easycat.cancel import CancelToken
--from easycat.integrations.agents.base import AgentRecorder, CancellationMode
+-from easycat.integrations.agents.base import AgentRecorder
 -from easycat.llm_output_processing import LLMOutputProcessor
 -from easycat.session.actions import EndCallAction, SessionActions
 
@@ -701,9 +700,9 @@ Compared with chapter 14's `main.py`:
 -            if full:
 -                self._history.append({"role": "assistant", "content": full})
 -
--    def apply_interruption(self, delivered_text: str, mode: CancellationMode) -> None:
+-    def apply_interruption(self, delivered_text: str) -> None:
 -        """EasyCat calls this after a barge-in with the text the caller heard."""
--        suffix = "..." if delivered_text and mode is CancellationMode.IMMEDIATE_STOP else ""
+-        suffix = "..." if delivered_text else ""
 -        self.replace_last_assistant_text(f"{delivered_text}{suffix}")
 -
 -    def replace_last_assistant_text(self, text: str) -> None:

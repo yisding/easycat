@@ -11,36 +11,8 @@ from pathlib import Path
 from typing import Literal
 
 from easycat._credentials import has_usable_credential
-from easycat._provider_registry import credential_env_vars, provider_env_vars
+from easycat._provider_registry import credential_env_vars, provider_env_vars, provider_probe_urls
 from easycat.cli.diagnose._results import CheckResult, ScaffoldRequirements, _registry_fix
-
-
-def _provider_env() -> dict[str, str]:
-    """Provider → env var that holds its API key.
-
-    Used for both the env-var presence check (E203) and the reachability
-    check (E204).  Derived from the live STT/TTS provider catalogs (which
-    run entry-point discovery), so third-party providers registered via
-    ``register_stt_provider`` / ``register_tts_provider`` or the
-    ``easycat.stt_providers`` / ``easycat.tts_providers`` entry-point
-    groups get the same checks as built-ins.  Providers sharing an env
-    var are collapsed to one row (e.g. ``openai`` and ``openai-realtime``
-    both use ``OPENAI_API_KEY``).  ``--provider NAME`` scoping uses
-    :func:`_scoped_provider_env` instead, so every provider name is accepted.
-    """
-    return credential_env_vars()
-
-
-def _scoped_provider_env() -> dict[str, str]:
-    """Every credentialed provider → env var, without credential dedup.
-
-    ``doctor --provider NAME`` validates and resolves *NAME* against this
-    map so a provider that shares a credential with another (for example
-    ``openai-realtime``, which shares ``OPENAI_API_KEY`` with ``openai``)
-    is still a valid scope.
-    """
-    return provider_env_vars()
-
 
 # ``\Z``, not ``$``: ``$`` also matches before a trailing newline.
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\Z")
@@ -415,7 +387,7 @@ def check_env_vars(
     # key for *that* provider must fail — otherwise `doctor --provider X`
     # can false-green when a different provider happens to be configured.
     if only_provider is not None:
-        var = _scoped_provider_env().get(only_provider)
+        var = provider_env_vars().get(only_provider)
         if var is None:
             return []
         state = _env_value_state(os.getenv(var))
@@ -430,7 +402,7 @@ def check_env_vars(
             ]
         return [_missing_provider_result(only_provider, var, state=state)]
 
-    provider_env = _provider_env()
+    provider_env = credential_env_vars()
     required_env_names = scaffold.required_env if scaffold is not None else ()
     optional_env_names = scaffold.optional_env if scaffold is not None else ()
     requirements_scoped = scaffold is not None
@@ -473,17 +445,6 @@ def check_env_vars(
     return results
 
 
-# Provider → base URL probed with a HEAD request.  Failures here are
-# almost always network/DNS/regional, not auth — the HEAD request
-# does not include the API key.
-_PROVIDER_PROBE_URL: dict[str, str] = {
-    "openai": "https://api.openai.com/v1",
-    "deepgram": "https://api.deepgram.com",
-    "elevenlabs": "https://api.elevenlabs.io/v1",
-    "cartesia": "https://api.cartesia.ai",
-}
-
-
 def check_provider_reachability(
     only_provider: str | None = None,
     timeout: float = 2.0,
@@ -496,13 +457,16 @@ def check_provider_reachability(
     requirements_scoped = scaffold is not None
     required = set(scaffold.required_env) if scaffold is not None else set()
     scoped = required | (set(scaffold.optional_env) if scaffold is not None else set())
-    provider_env = _provider_env()
+    provider_env = credential_env_vars()
+    # Failures here are almost always network/DNS/regional, not auth: the HEAD
+    # request carries no API key.
+    probe_urls = provider_probe_urls()
     probe_provider = only_provider
     if only_provider:
         # A scoped provider that shares its credential with another (for
         # example ``openai-realtime`` → ``OPENAI_API_KEY``) probes the
         # canonical provider that owns that credential's row (``openai``).
-        scoped_var = _scoped_provider_env().get(only_provider)
+        scoped_var = provider_env_vars().get(only_provider)
         probe_provider = next(
             (name for name, var in provider_env.items() if var == scoped_var),
             only_provider,
@@ -516,10 +480,8 @@ def check_provider_reachability(
             # Skip probes for unconfigured providers; we only care that
             # the configured ones are reachable.
             continue
-        url = _PROVIDER_PROBE_URL.get(provider)
+        url = probe_urls.get(provider)
         if url is None:
-            # Discovered third-party providers carry no probe URL; their
-            # availability is covered by the env-var check above.
             continue
         try:
             r = httpx.head(url, timeout=timeout, follow_redirects=True)

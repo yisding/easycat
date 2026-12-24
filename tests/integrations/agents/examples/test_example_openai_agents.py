@@ -139,6 +139,3 @@ class TestOpenAIAgentsExample:
         snap = bridge.snapshot_state()
         assert snap.kind == "openai_agents"
         assert snap.fields["agent"] == "SupportAgent"
-
-    def test_committable_boundaries_published(self):
-        assert OpenAIAgentsBridge.COMMITTABLE_BOUNDARIES

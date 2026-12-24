@@ -43,9 +43,10 @@ The core protocols are runtime-checkable and use duck typing:
 | `EchoCanceller` | near-end audio in/out, far-end reference in | `process`, `feed_reference` |
 | `Transport` | bidirectional audio | `connect`, `disconnect`, `receive_audio`, `send_audio` |
 
-All versioned providers expose `version_info()`. The agreed keys let a bundle
+Built-in providers also have `version_info()`. Its agreed keys let a bundle
 identify the provider/model/API/SDK that produced a failure without leaking
-credentials.
+credentials. The method is optional: for a custom provider without it, the
+journal records the class name.
 
 Runtime-checkable protocols verify member presence, not full async semantics,
 stream termination, return types, or resource behavior. They are dispatch
@@ -144,6 +145,7 @@ and discovery metadata:
 - optional-dependency extra;
 - sensitive API domains;
 - optional import probe module;
+- probe URL for `easycat doctor`;
 - static and config/model-dependent capabilities.
 
 ```mermaid
@@ -172,9 +174,9 @@ STT and TTS define built-in specs in
 [`stt/factory.py`](../../src/easycat/stt/factory.py) and
 [`tts/factory.py`](../../src/easycat/tts/factory.py). VAD, noise reduction,
 and echo cancellation keep optimized built-in fallback configuration while
-using extension-only catalogs for third-party config types. Their built-ins
-share one config type, so registering the same config type several times
-would make reverse dispatch ambiguous.
+using their catalogs for third-party config types. Their built-ins share one
+config type, so the catalog knows them by name only; registering the same
+config type several times would make reverse dispatch ambiguous.
 
 [`_provider_registry.py`](../../src/easycat/_provider_registry.py) aggregates
 the family catalogs only for consumers that need a cross-family view. Provider
@@ -231,8 +233,8 @@ out-of-tree examples.
 
 There are two supported construction cases:
 
-1. A provider config dataclass declares an optional `event_bus` field. The
-   catalog/factory returns a replaced config with the shared bus when the field
+1. A provider config dataclass declares an optional `event_bus` field. Session
+   construction passes a copy of the config with the shared bus when the field
    is unset.
 2. A prebuilt live instance implements `set_event_bus(event_bus)`. `Session`
    calls it before work starts.
@@ -340,10 +342,10 @@ transcript.
 
 Fallback is explicit policy, not exception swallowing:
 
-- VAD auto mode tries Silero, FunASR, TEN, then Krisp and raises with collected
+- VAD auto mode tries Silero, FunASR, then TEN and raises with collected
   installation evidence when none resolves. A session whose STT ends the turns
   catches that error, warns that the caller cannot interrupt the bot, and runs.
-- Noise reduction auto mode tries Krisp, then RNNoise, then follows its
+- Noise reduction auto mode tries RNNoise, then follows its
   `fallback_policy` (passthrough or error).
 - Echo cancellation uses LiveKit AEC when enabled/available, then follows its
   fallback policy.
@@ -381,7 +383,7 @@ class TestAcmeSTT(STTProviderContractSuite):
 ```
 
 The suite checks more than protocol membership: lifecycle, event types,
-iterator termination/freshness, cancellation, version metadata, and redaction.
+iterator termination/freshness, cancellation, and secret-free version metadata.
 EasyCat's own provider contract map is
 [`tests/contracts/README.md`](../../tests/contracts/README.md).
 
@@ -400,10 +402,8 @@ external provider behavior are genuinely in scope.
 For an in-tree STT/TTS provider:
 
 1. add one implementation module and typed config;
-2. add one `ProviderSpec` to the family catalog and add its config class to
-   the `STTConfig`/`TTSConfig` union in the same factory (pinned by
-   [`test_builtin_config_typing_unions_match_catalog_specs`](../../tests/providers/test_provider_registration.py));
-3. implement `version_info`, teardown, normalized events, and error
+2. add one `ProviderSpec` to the family catalog;
+3. implement teardown, normalized events, and error
    publication;
 4. verify string parsing and config construction;
 5. add unit and offline contract/cassette coverage;

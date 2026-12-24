@@ -13,10 +13,8 @@ from ._langchain_bridge_support import (
     AsyncIterator,
     BridgeInputError,
     CancelToken,
-    CommitRule,
     InMemoryRingBuffer,
     LangChainBridge,
-    UnitKind,
     _content_of_history_item,
     _MockAIMessageChunk,
     _MockRunnable,
@@ -51,10 +49,6 @@ class TestLangChainBridgeConstruction:
 
         with pytest.raises(BridgeInputError):
             LangChainBridge(AinvokeOnly())
-
-    def test_committable_boundaries_published(self):
-        assert LangChainBridge.COMMITTABLE_BOUNDARIES
-        assert LangChainBridge.COMMITTABLE_BOUNDARIES[UnitKind.AGENT] == CommitRule.BETWEEN_TURNS
 
 
 class TestLangChainBridgeInvoke:

@@ -11,7 +11,6 @@ import pytest
 from easycat.integrations.agents._recorder import JournalAgentRecorder
 from easycat.integrations.agents.base import (
     AgentTurnInput,
-    CancellationMode,
     RecorderContext,
 )
 from easycat.integrations.agents.pydantic_ai import PydanticAIBridge
@@ -199,11 +198,7 @@ async def test_aclose_commits_current_turn_before_interruption_rewrite(
     assert first.kind == "text_delta"
     await stream.aclose()
 
-    bridge.apply_interruption(
-        "heard",
-        CancellationMode.IMMEDIATE_STOP,
-        recorder=recorder,
-    )
+    bridge.apply_interruption("heard", recorder=recorder)
 
     assert prior_response.parts[0].content == "previous complete"
     assert current_response.parts[0].content == "heard..."
@@ -307,11 +302,7 @@ async def test_real_sdk_aclose_preserves_prior_turn_and_commits_current_turn() -
     assert first.part_index == 0
     await stream.aclose()
 
-    bridge.apply_interruption(
-        "heard",
-        CancellationMode.IMMEDIATE_STOP,
-        recorder=_recorder(),
-    )
+    bridge.apply_interruption("heard", recorder=_recorder())
 
     history = bridge._history_for_key("session-1")
     assert history[:2] == [prior_user, prior_response]
@@ -335,7 +326,7 @@ def test_interruption_synthesizes_response_at_current_user_boundary(
     bridge = PydanticAIBridge(agent=object())
     bridge._message_history = [prior_response, current_user]
 
-    bridge.apply_interruption("wrong turn", CancellationMode.IMMEDIATE_STOP)
+    bridge.apply_interruption("wrong turn")
     bridge.replace_last_assistant_text("also wrong")
 
     assert prior_response.parts[0].content == "previous complete"

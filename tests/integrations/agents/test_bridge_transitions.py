@@ -1020,10 +1020,10 @@ class TestPydanticAIGraphModeTransitions:
 
 
 class TestPydanticAISnapshotOverflow:
-    """AC2.6c — large state produces artifact ref, inline < 4KB."""
+    """AC2.6c — a large state is named, not copied, so a snapshot stays < 4KB."""
 
-    def test_graph_mode_large_state_uses_artifact_ref(self):
-        """A graph state > 4KB triggers state_ref in snapshot."""
+    def test_graph_mode_large_state_is_only_named(self):
+        """A graph state > 4KB appears as its type name in the snapshot."""
         from easycat.integrations.agents.pydantic_ai import PydanticAIBridge
 
         node = _MockGraphNode("Node")
@@ -1045,14 +1045,14 @@ class TestPydanticAISnapshotOverflow:
         bridge._state = _LargeGraphState(big_field="x" * 500_000)
 
         snap = bridge.snapshot_state()
-        assert snap.state_ref is not None
-        assert snap.state_ref.startswith("state-")
+        assert snap.fields["state_summary"] == "_LargeGraphState"
+        assert "state" not in snap.fields
         # Inline fields must be < 4KB.
         inline_size = len(json.dumps(snap.fields))
         assert inline_size < 4096
 
     def test_graph_mode_small_state_inlined(self):
-        """A graph state < 4KB is inlined without state_ref."""
+        """A graph state < 4KB is copied into the snapshot."""
         from easycat.integrations.agents.pydantic_ai import PydanticAIBridge
 
         node = _MockGraphNode("Node")
@@ -1072,18 +1072,16 @@ class TestPydanticAISnapshotOverflow:
 
         bridge._state = _LargeGraphState(big_field="small")
         snap = bridge.snapshot_state()
-        assert snap.state_ref is None
         assert "state" in snap.fields  # inlined, not state_summary
 
     def test_agent_mode_snapshot_always_small(self):
-        """Agent mode snapshot is always small — no state_ref."""
+        """Agent mode snapshot is always small."""
         from easycat.integrations.agents.pydantic_ai import PydanticAIBridge
 
         agent = _MockPydanticAgent("TestAgent", [])
         bridge = PydanticAIBridge(agent=agent)
 
         snap = bridge.snapshot_state()
-        assert snap.state_ref is None
         assert snap.kind == "pydantic_ai_agent"
         inline_size = len(json.dumps(snap.fields))
         assert inline_size < 4096

@@ -1,9 +1,10 @@
-"""Persistent multi-context synthesis shared by the Cartesia and ElevenLabs TTS."""
+"""Multi-context synthesis shared by the Cartesia and ElevenLabs TTS."""
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 from easycat.audio_format import PCM16_MONO_24K, AudioFormat
@@ -12,16 +13,16 @@ from easycat.reconnecting_ws import ReconnectingWebSocket
 from easycat.tts._multi_context_ws import MultiContextAdapter, MultiContextWSManager, _Context
 from easycat.tts._ws_base import _WSTTSBase
 from easycat.tts.base import _AudioConversionState
+from easycat.tts.input import TTSInput, coerce_tts_input
 
 logger = logging.getLogger(__name__)
 
 
 class _MultiContextTTSBase(_WSTTSBase):
-    """A WebSocket TTS provider that can keep one socket open across turns.
+    """A WebSocket TTS provider that keeps one socket open across turns.
 
-    Subclasses describe their wire format through the hooks below. Decoding
-    goes through the same :meth:`_decode_message` as their one-shot path, so
-    the two paths cannot drift.
+    Each utterance runs in its own context on the shared socket. Subclasses
+    describe their wire format through the hooks below.
     """
 
     # Response key that names the context a frame belongs to.
@@ -29,7 +30,7 @@ class _MultiContextTTSBase(_WSTTSBase):
 
     def __init__(self, output_format: AudioFormat = PCM16_MONO_24K) -> None:
         super().__init__(output_format=output_format)
-        self._persistent_audio_states: dict[str, _AudioConversionState] = {}
+        self._context_audio_states: dict[str, _AudioConversionState] = {}
 
     # ── Wire-format hooks ─────────────────────────────────────────
 
@@ -39,8 +40,7 @@ class _MultiContextTTSBase(_WSTTSBase):
     ) -> ReconnectingWebSocket:
         """Build the shared socket with the manager's reconnect hook.
 
-        The manager replays every live context on reconnect, so the provider's
-        own single-request replay must not be wired here.
+        The manager replays every live context on reconnect.
         """
         raise NotImplementedError
 
@@ -89,14 +89,14 @@ class _MultiContextTTSBase(_WSTTSBase):
         return parsed.get(self._context_key) if isinstance(parsed, dict) else None
 
     def _get_mgr(self) -> MultiContextWSManager:
-        """Build the persistent multi-context manager on first use."""
+        """Build the multi-context manager on first use."""
         if self._mgr is None:
             adapter = MultiContextAdapter(
                 connect_factory=lambda on_reconnect: self._build_multi_ws(on_reconnect),
                 parse_frame=self._parse_frame,
                 route_key=self._route_key,
                 context_cancel_frames=self._context_cancel_frames,
-                on_context_replay=self._reset_persistent_audio_alignment,
+                on_context_replay=self._reset_context_audio_alignment,
                 socket_close_frames=self._socket_close_frames,
                 on_global_frame=self._on_global_frame,
                 context_queue_maxsize=self._config.context_queue_maxsize,
@@ -104,13 +104,13 @@ class _MultiContextTTSBase(_WSTTSBase):
             self._mgr = self._make_multi_context_manager(adapter)
         return self._mgr
 
-    def _reset_persistent_audio_alignment(self, context_id: str) -> None:
-        state = self._persistent_audio_states.get(context_id)
+    def _reset_context_audio_alignment(self, context_id: str) -> None:
+        state = self._context_audio_states.get(context_id)
         if state is not None:
             self._reset_audio_alignment(state=state)
 
-    def _discard_persistent_audio_state(self, context_id: str) -> None:
-        state = self._persistent_audio_states.pop(context_id, None)
+    def _discard_context_audio_state(self, context_id: str) -> None:
+        state = self._context_audio_states.pop(context_id, None)
         if state is not None:
             self._reset_audio_alignment(state=state)
 
@@ -125,24 +125,46 @@ class _MultiContextTTSBase(_WSTTSBase):
         if self._mgr is not None:
             await self._mgr.cancel_all()
 
-    async def _synthesize_persistent(self, text: str) -> AsyncGenerator[TTSEvent, None]:
-        """Synthesize over the shared persistent multi-context socket.
+    async def warmup(self) -> None:
+        """Best-effort connect the shared socket before the first reply."""
+        try:
+            await asyncio.wait_for(
+                self._get_mgr().connect(),
+                timeout=self._config.warmup_timeout_s,
+            )
+        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+            # Startup warmup is an optimization, not a new availability gate.
+            # The manager clears a failed socket so synthesize() can retry.
+            logger.debug("%s TTS warmup skipped: %s", self._provider_log_label, exc)
 
-        Only the transport differs from the one-shot path: a reused socket and
-        a per-context queue of already-parsed frames.
-        """
+    async def stop(self) -> None:
+        """Stop the live utterances and keep the shared socket open."""
+        await super().stop()
+        await self._cancel_live_contexts()
+
+    async def cancel(self) -> None:
+        """Cancel the live utterances and keep the shared socket open."""
+        # Mark cancelled BEFORE sending the cancel frames so the receive loop
+        # treats any in-flight chunk as discarded.
+        await super().cancel()
+        await self._cancel_live_contexts()
+
+    async def synthesize(self, payload: TTSInput | str) -> AsyncIterator[TTSEvent]:
+        """Synthesize one utterance in its own context on the shared socket."""
+        # The default input policy makes the scheduler deliver plain text here.
+        text = coerce_tts_input(payload).text
         self._start_synthesis()
         mgr = self._get_mgr()
         # open_context() performs the initial connect when the socket is cold,
         # so it lives INSIDE the guarded block: a failed first connect must
         # still emit the provider error and run _end_synthesis() (clearing
-        # is_active), exactly like the one-shot path.
+        # is_active).
         ctx: _Context | None = None
         terminal_received = False
         try:
             ctx = await mgr.open_context()
             audio_state = self._new_audio_conversion_state()
-            self._persistent_audio_states[ctx.context_id] = audio_state
+            self._context_audio_states[ctx.context_id] = audio_state
             await mgr.send(ctx, self._context_request_frames(text, ctx.context_id))
 
             async for msg in ctx.frames():
@@ -179,5 +201,5 @@ class _MultiContextTTSBase(_WSTTSBase):
                 try:
                     await self._release_context(mgr, ctx, terminal_received=terminal_received)
                 finally:
-                    self._discard_persistent_audio_state(ctx.context_id)
+                    self._discard_context_audio_state(ctx.context_id)
             self._end_synthesis()

@@ -58,8 +58,8 @@ def _frames_to_fire(
         (512, 320),
         (512, 64),
         (256, 160),  # TEN 256-sample (16 ms) hop @ 16 kHz
-        (160, 250),  # Krisp 10 ms chunks
-        (320, 150),  # Krisp 20 ms chunks, default min_silence_duration_ms
+        (160, 250),  # 10 ms chunks
+        (320, 150),  # 20 ms chunks, default min_silence_duration_ms
     ],
 )
 def test_vad_debounce_frame_count_is_independent_of_stream_position(
@@ -178,10 +178,10 @@ def test_vad_audio_clock_tracks_consumed_seconds_and_resets() -> None:
         now = vad._advance_audio_time(160, 48_000)
 
     assert now == 10
-    assert vad._audio_time_s == 10.0
+    assert float(vad._audio_time) == 10.0
 
     vad.reset()
 
-    assert vad._audio_time_s == 0.0
+    assert float(vad._audio_time) == 0.0
     assert vad._advance_audio_time(512, 16_000) == Fraction(32, 1000)
-    assert vad._audio_time_s == 0.032
+    assert float(vad._audio_time) == 0.032

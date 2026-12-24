@@ -1,11 +1,7 @@
 """Shared persistent multi-context WebSocket manager for streaming TTS.
 
-This is the opt-in counterpart to the one-shot-per-socket model used by the
-WebSocket TTS providers. Where the default path opens a fresh
-:class:`~easycat.reconnecting_ws.ReconnectingWebSocket` per ``synthesize`` call
-and tears it down in a ``finally`` block, this manager keeps ONE socket alive
-across many sequential utterances, each scoped by a per-utterance
-``context_id``.
+The manager keeps ONE :class:`~easycat.reconnecting_ws.ReconnectingWebSocket`
+alive across many utterances, each scoped by a per-utterance ``context_id``.
 
 Design goals and the correctness hardenings baked in:
 
@@ -37,8 +33,8 @@ Design goals and the correctness hardenings baked in:
   any frame routed to a context that has been cancelled, so a stray late frame
   from a superseded turn cannot bleed into the next one.
 - **Manager-owned reconnect replay.** The socket is built with the manager's
-  own ``on_reconnect`` hook (NOT the provider's single-context replay), which
-  replays every live, armed, non-cancelled context.
+  own ``on_reconnect`` hook, which replays every live, armed, non-cancelled
+  context.
 """
 
 from __future__ import annotations
@@ -106,8 +102,8 @@ class MultiContextAdapter:
     """
 
     # Build a fresh ReconnectingWebSocket. The provider MUST wire the manager's
-    # ``on_reconnect`` hook here (passed in as the single argument), not its own
-    # single-context replay, so reconnect replays every live context.
+    # ``on_reconnect`` hook here (passed in as the single argument), so a
+    # reconnect replays every live context.
     connect_factory: Callable[[Callable[[], Awaitable[None]]], Any]
     # Parse a raw wire frame into the provider's decoded object (a dict), or
     # ``None`` to ignore it (non-text/binary, unparseable). The frame is parsed
@@ -146,8 +142,8 @@ class _Context:
     pending_frames: list[str] | None = None
     # Terminal failure (connection death / reconnect-budget exhaustion) recorded
     # by the reader when the socket dies mid-utterance. Re-raised from frames()
-    # so the persistent path surfaces a provider error + raise, matching the
-    # one-shot path instead of looking like a clean truncated completion.
+    # so a truncated utterance surfaces a provider error instead of looking like
+    # a clean completion.
     error: BaseException | None = None
 
     async def frames(self):
@@ -278,20 +274,12 @@ class MultiContextWSManager:
         """Establish the shared socket without opening an utterance context.
 
         This is safe to call concurrently and lets provider warmup move DNS,
-        TLS, and WebSocket-upgrade latency out of the first spoken reply.
+        TLS, and WebSocket-upgrade latency out of the first spoken reply. The
+        next :meth:`open_context` reuses the connected socket.
         """
         if self._closed:
             raise RuntimeError("MultiContextWSManager is closed")
         await self._ensure_socket()
-
-    async def warmup(self) -> None:
-        """Open the shared socket without creating a synthesis context.
-
-        Session startup calls this before user traffic, moving DNS, TLS, and
-        WebSocket-upgrade latency out of the first spoken reply. The next
-        :meth:`open_context` reuses the connected socket.
-        """
-        await self.connect()
 
     async def open_context(self) -> _Context:
         """Register a fresh context, lazily connecting the socket on first use."""
@@ -681,8 +669,8 @@ class MultiContextWSManager:
             return
         # Backpressure rather than drop: a blocking put means a slow consumer
         # stalls THIS reader, which stops draining recv_iter and lets TCP
-        # backpressure flow to the server — mirroring the one-shot path. Never
-        # silently drop a frame (e.g. the terminal done/isFinal).
+        # backpressure flow to the server. Never silently drop a frame (e.g.
+        # the terminal done/isFinal).
         # finish_context() marks the context done before draining. Race the
         # bounded put with that marker so a late frame cannot re-fill the queue
         # after teardown and leave this shared reader stuck forever.
@@ -737,8 +725,7 @@ class MultiContextWSManager:
         terminates every live context. Unless this was a deliberate teardown
         (aclose / cancel-fallback), surfaces a terminal error on still-live
         contexts so a mid-utterance socket death is not downgraded to a clean
-        truncated completion — matching the one-shot path, where recv_iter
-        raising aborts synthesize().
+        truncated completion.
         """
         self._ws = None
         if not self._closing:

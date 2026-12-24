@@ -52,24 +52,63 @@ orchestration can journal tool calls and support mid-turn barge-in:
 async def on_user_turn(self, text, *, recorder, cancel_token=None) -> str: ...
 ```
 
+After an interruption EasyCat calls `apply_interruption(self, delivered_text)` on
+the workflow, if it has that method, with the part of the reply that the user
+heard. Cut the last reply in your own history down to it. If you use
+`interruption_mode="message"`, also accept a `note=None` parameter: when `note` is
+set, add it to the history and leave the reply as it is.
+
 ## Tier 3: the full bridge protocol
 
-Implement `ExternalAgentBridge` when you own a framework with internal
-execution state. The members (see `easycat/integrations/agents/base.py` for
-the authoritative docstrings):
+Write a bridge when you own a framework with internal execution state. Start
+from `BridgeTemplate`, which implements the whole protocol and leaves you three
+methods:
+
+```python
+from easycat.integrations.agents import (
+    AgentBridgeEvent,
+    BridgeTemplate,
+    FrameworkStateSnapshot,
+)
+
+
+class MyFrameworkBridge(BridgeTemplate):
+    def __init__(self, agent) -> None:
+        super().__init__(display_name=type(agent).__name__)
+        self._agent = agent
+
+    async def stream_events(self, turn_input, recorder, cancel_token):
+        async for chunk in self._agent.stream(turn_input.text):
+            yield AgentBridgeEvent(kind="text_delta", text=chunk)
+
+    def truncate_reply(self, delivered_text: str) -> None:
+        self._agent.truncate(delivered_text)
+
+    def snapshot_state(self) -> FrameworkStateSnapshot:
+        return FrameworkStateSnapshot(
+            fields={"history_len": len(self._agent.history)}, kind="my_framework"
+        )
+```
+
+Override `append_note(note)` as well to support `interruption_mode="message"`.
+[`generic_workflow.py`](../../src/easycat/integrations/agents/generic_workflow.py)
+is a shipped bridge that is built this way.
+
+The session talks to these members of `ExternalAgentBridge` (see
+`easycat/integrations/agents/base.py` for the authoritative docstrings). You can
+also implement them directly, without the template:
 
 | Member | Purpose |
 | --- | --- |
-| `COMMITTABLE_BOUNDARIES` | Map of unit kinds to commit rules for interruption handling. |
 | `async invoke(turn_input, recorder, cancel_token)` | Run one turn, yielding `AgentBridgeEvent`s (`text_delta`, `text_replace`, `tool_started`, ...). |
 | `snapshot_state()` | JSON-safe `FrameworkStateSnapshot` of framework state. |
-| `apply_interruption(delivered_text, mode, ...)` | Truncate history to what the user actually heard. |
+| `apply_interruption(delivered_text, note=None, recorder=None)` | Without a `note`, cut the last reply down to what the user heard. With one, leave the reply and add the note to the history. |
 | `replace_last_assistant_text(text)` | Adopt the post-processed (Markdown-stripped) reply. |
-| `append_interruption_note(note)` | Alternative interruption style: annotate instead of truncate. |
 | `reset()` | Clear all framework state for a fresh session. |
 
-Start from `easycat/integrations/agents/generic_workflow.py` — it is the
-reference implementation that maps a minimal surface onto the full protocol.
+Change the history through `journal_interruption(...)` from
+`easycat.integrations.agents`, as `BridgeTemplate` does. It writes the journal
+records around the change, and skips the change if the journal cannot record it.
 
 ## Verifying conformance
 

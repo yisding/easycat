@@ -16,6 +16,7 @@ import sys
 import pytest
 
 from easycat import EasyConfig, create_session
+from easycat._provider_catalog import ProviderSpec
 from easycat.stt.cartesia_provider import CartesiaSTTConfig
 from easycat.stt.elevenlabs_provider import ElevenLabsSTTConfig
 from easycat.stubs import NoopVAD
@@ -87,16 +88,7 @@ def test_elevenlabs_realtime_vad_ends_turns_and_keeps_vad_for_barge_in(monkeypat
 
 def test_elevenlabs_manual_commit_keeps_local_vad(monkeypatch):
     _stub_audio_backends(monkeypatch)
-    config = _build(ElevenLabsSTTConfig(api_key="k", realtime_commit_strategy="manual"))
-
-    session = create_session(config)
-    assert session._enable_vad is True
-    assert session._auto_turn_from_stt_final is False
-
-
-def test_elevenlabs_batch_keeps_local_vad(monkeypatch):
-    _stub_audio_backends(monkeypatch)
-    config = _build(ElevenLabsSTTConfig(api_key="k", mode="batch"))
+    config = _build(ElevenLabsSTTConfig(api_key="k", commit_strategy="manual"))
 
     session = create_session(config)
     assert session._enable_vad is True
@@ -147,14 +139,13 @@ def test_invalid_vad_backend_still_fails_when_the_stt_ends_turns():
 
 
 def test_registered_vad_without_its_key_warns_when_the_stt_ends_turns(monkeypatch, caplog):
-    """The provider catalog reports an unbuildable backend as ``EasyConfigError``."""
+    """The provider catalog reports a missing key as an ``EasyCatError``."""
 
     class _KeyedVADConfig:
         api_key = None
 
-    monkeypatch.setitem(VAD_CATALOG.providers, "keyedvad", (NoopVAD, _KeyedVADConfig))
-    monkeypatch.setitem(VAD_CATALOG.env_vars, "keyedvad", "KEYED_VAD_API_KEY")
-    monkeypatch.setitem(VAD_CATALOG.config_to_provider, _KeyedVADConfig, NoopVAD)
+    spec = ProviderSpec(NoopVAD, _KeyedVADConfig, env_var="KEYED_VAD_API_KEY")
+    monkeypatch.setitem(VAD_CATALOG.specs, "keyedvad", spec)
 
     with caplog.at_level(logging.WARNING, logger="easycat"):
         session = create_session(
@@ -162,7 +153,7 @@ def test_registered_vad_without_its_key_warns_when_the_stt_ends_turns(monkeypatc
         )
 
     assert session._enable_vad is False
-    assert "API key is required for VAD provider 'keyedvad'" in caplog.text
+    assert "Missing API key: KEYED_VAD_API_KEY" in caplog.text
 
 
 def test_passthrough_vad_is_accepted_when_the_stt_ends_turns(caplog):

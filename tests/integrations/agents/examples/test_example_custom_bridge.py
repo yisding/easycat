@@ -19,8 +19,6 @@ from easycat.integrations.agents.base import (
     AgentBridgeEvent,
     AgentRecorder,
     AgentTurnInput,
-    CancellationMode,
-    CommitRule,
     ExecutionCursor,
     FrameworkStateSnapshot,
     UnitKind,
@@ -34,8 +32,6 @@ from tests.integrations.agents._recorder_support import make_recorder
 
 class DirectChatBridge:
     """Minimal custom bridge: mocked chat completions with no framework."""
-
-    COMMITTABLE_BOUNDARIES = {UnitKind.AGENT: CommitRule.BETWEEN_TURNS}  # noqa: RUF012 test fake uses shared class fixture
 
     def __init__(self, *, model: str, system: str) -> None:
         self._model = model
@@ -53,7 +49,6 @@ class DirectChatBridge:
             unit_kind=UnitKind.AGENT,
             display_name="DirectChat",
             parent_unit_id=None,
-            sequence=len(self._history) + 1,
             entered_at=time.monotonic_ns(),
             committable=False,
         )
@@ -89,11 +84,13 @@ class DirectChatBridge:
     def apply_interruption(
         self,
         delivered_text: str,
-        mode: CancellationMode,
+        *,
+        note: str | None = None,
         recorder=None,
-        caused_by_signal_id=None,
     ) -> None:
-        if self._history and self._history[-1]["role"] == "assistant":
+        if note is not None:
+            self._history.append({"role": "system", "content": note})
+        elif self._history and self._history[-1]["role"] == "assistant":
             if delivered_text:
                 self._history[-1]["content"] = delivered_text + "..."
             else:
@@ -104,9 +101,6 @@ class DirectChatBridge:
             if entry["role"] == "assistant":
                 entry["content"] = text
                 break
-
-    def append_interruption_note(self, note: str) -> None:
-        self._history.append({"role": "system", "content": note})
 
     def reset(self) -> None:
         self._history.clear()
@@ -160,7 +154,7 @@ class TestCustomBridgeExample:
             {"role": "user", "content": "hi"},
             {"role": "assistant", "content": "Hello, how can I help?"},
         ]
-        bridge.apply_interruption("Hello", mode=CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("Hello")
         assert bridge._history[-1]["content"] == "Hello..."
 
     def test_apply_interruption_removes_empty_delivery(self):
@@ -169,7 +163,7 @@ class TestCustomBridgeExample:
             {"role": "user", "content": "hi"},
             {"role": "assistant", "content": "Hello!"},
         ]
-        bridge.apply_interruption("", mode=CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("")
         assert len(bridge._history) == 1
 
     def test_reset_clears_history(self):
@@ -177,10 +171,6 @@ class TestCustomBridgeExample:
         bridge._history = [{"role": "user", "content": "hi"}]
         bridge.reset()
         assert len(bridge._history) == 0
-
-    def test_committable_boundaries_published(self):
-        assert DirectChatBridge.COMMITTABLE_BOUNDARIES
-        assert UnitKind.AGENT in DirectChatBridge.COMMITTABLE_BOUNDARIES
 
     def test_implements_external_agent_bridge(self):
         """Custom bridge must implement ExternalAgentBridge directly."""

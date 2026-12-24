@@ -15,7 +15,6 @@ from ._langchain_bridge_support import (
     AgentTurnInput,
     Any,
     AsyncIterator,
-    CancellationMode,
     InMemoryRingBuffer,
     LangChainBridge,
     _content_of_history_item,
@@ -36,7 +35,7 @@ class TestLangChainBridgeInterruption:
             {"role": "user", "content": "hi"},
             {"role": "assistant", "content": "the full reply"},
         ]
-        bridge.apply_interruption("the full", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("the full")
         assert bridge._message_history[-1]["content"] == "the full..."
 
     def test_apply_interruption_with_journal(self):
@@ -48,7 +47,7 @@ class TestLangChainBridgeInterruption:
         ]
         journal = InMemoryRingBuffer(capacity=100)
         rec = make_recorder(journal)
-        bridge.apply_interruption("long", CancellationMode.IMMEDIATE_STOP, recorder=rec)
+        bridge.apply_interruption("long", recorder=rec)
         names = [r.name for r in journal.read()]
         assert "state_committed" in names
         assert "cancellation_boundary" in names
@@ -110,7 +109,7 @@ class TestLangChainBridgePartialTurnOnCancel:
         assert _content_of_history_item(bridge._message_history[-1]) == "Hello world"
 
         # Interruption truncates *this* turn; the prior turn is untouched.
-        bridge.apply_interruption("Hello world", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("Hello world")
         assert _content_of_history_item(bridge._message_history[-1]) == "Hello world..."
         assert _content_of_history_item(bridge._message_history[1]) == "a1"
 
@@ -151,7 +150,7 @@ class TestLangChainBridgePartialTurnOnCancel:
         assert _role_of_msg(bridge._message_history[-1]) in ("user", "human")
 
         # apply_interruption("") must not reach back into the prior turn.
-        bridge.apply_interruption("", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("")
         assert _content_of_history_item(bridge._message_history[1]) == "a1"
         # No phantom assistant message was injected either.
         assert len(bridge._message_history) == 3
@@ -223,7 +222,7 @@ class TestAgentStageAclosePropagation:
         assert _content_of_history_item(bridge._message_history[-1]) == "Hello world"
 
         # apply_interruption truncates *this* turn; the prior turn is intact.
-        bridge.apply_interruption("Hello world", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("Hello world")
         assert _content_of_history_item(bridge._message_history[-1]) == "Hello world..."
         assert _content_of_history_item(bridge._message_history[1]) == "a1"
 
@@ -301,6 +300,6 @@ class TestLangChainBridgeCancelTokenStoreMirror:
         assert _content_of_history_item(store.messages[-1]) == "Hello world"
         # ...so apply_interruption() truncates *this* turn in the store,
         # leaving the prior turn's assistant message intact.
-        bridge.apply_interruption("Hello world", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("Hello world")
         assert _content_of_history_item(store.messages[-1]) == "Hello world..."
         assert _content_of_history_item(store.messages[1]) == "a1"

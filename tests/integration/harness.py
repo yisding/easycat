@@ -383,13 +383,13 @@ def patch_provider_factories(
 
     monkeypatch.setattr(
         factory_module,
-        "create_stt_provider_from_config",
-        lambda config, event_bus: stt,
+        "create_stt",
+        lambda config: stt,
     )
     monkeypatch.setattr(
         factory_module,
-        "create_tts_provider_from_config",
-        lambda config, event_bus: tts,
+        "create_tts",
+        lambda config: tts,
     )
     monkeypatch.setattr(factory_module, "create_vad", lambda config: vad)
     monkeypatch.setattr(

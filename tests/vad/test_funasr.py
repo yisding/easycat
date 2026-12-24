@@ -95,12 +95,6 @@ def test_funasr_vad_initializes_in_tree_runtime(monkeypatch: pytest.MonkeyPatch)
     }
 
 
-def test_funasr_vad_rejects_unsupported_cache_dir():
-    """The in-tree runtime only supports local model dirs, not download caches."""
-    with pytest.raises(ValueError, match="cache_dir is not supported"):
-        FunASROnnxVAD(cache_dir="/tmp/funasr-cache")
-
-
 @pytest.mark.asyncio
 async def test_funasr_vad_process_streaming_segments(monkeypatch: pytest.MonkeyPatch):  # noqa: C901
     """FunASR boundaries should map to EasyCat start/stop events."""
@@ -660,4 +654,4 @@ async def test_funasr_vad_keeps_buffered_audio_across_source_rate_switch(
         sum(frame_samples) + len(vad._buffer) // 2 + vad._audio_resampler.pending_output_bytes // 2
     )
     assert abs(accounted - fed_samples_16k) <= 1
-    assert vad._audio_time_s == pytest.approx(len(frame_samples) * vad._chunk_size_ms / 1000)
+    assert float(vad._audio_time) == pytest.approx(len(frame_samples) * vad._chunk_size_ms / 1000)

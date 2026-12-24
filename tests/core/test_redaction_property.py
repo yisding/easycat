@@ -510,7 +510,7 @@ def test_shared_detector_tracks_dynamically_registered_provider_domains() -> Non
     class Config:
         pass
 
-    catalog = ProviderCatalog(specs={}, kind="TEST")
+    catalog = ProviderCatalog("TEST", instance_methods=("run",))
     catalog.register(
         "custom",
         Provider,

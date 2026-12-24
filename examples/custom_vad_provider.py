@@ -6,7 +6,7 @@ speech detector, a tee that mirrors VAD events to a debug sink, or a
 deterministic stub that fires speech start/stop on schedule for tests.
 
 Here we wrap whichever VAD ``create_vad`` selects (Silero → FunASR →
-TEN → Krisp) with ``LoggingVAD``, then pass it as
+TEN) with ``LoggingVAD``, then pass it as
 ``EasyConfig.mic(vad=...)``.
 
 Setup:
@@ -56,9 +56,6 @@ class LoggingVAD:
             min_silence_duration_ms=min_silence_duration_ms,
             sensitivity=sensitivity,
         )
-
-    def version_info(self) -> dict[str, str]:
-        return {**self._inner.version_info(), "wrapper": "logging"}
 
 
 def main() -> None:

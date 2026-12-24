@@ -13,9 +13,9 @@ uv run easycat init my-stt --template provider-stt
 ```
 
 It includes the config, `easycat.stt_providers` entry point, named
-registration, `offline` capability declaration, all four `version_info()`
-fields, an offline `STTProviderContractSuite`, and explicit TODOs for adding
-credentials and an `integration_live` suite without contaminating local tests.
+registration, `offline` capability declaration, an offline
+`STTProviderContractSuite`, and explicit TODOs for adding credentials and an
+`integration_live` suite without contaminating local tests.
 
 ## The surface
 
@@ -26,7 +26,7 @@ credentials and an `integration_live` suite without contaminating local tests.
 | `async commit_segment() -> bool` | Finalize the current segment without ending the stream; return `False` if unsupported. |
 | `async end_stream()` | Signal that no more audio will be sent. |
 | `events() -> AsyncIterator[STTEvent]` | Yield `STTEvent(type=PARTIAL\|FINAL, text=...)` objects. |
-| `version_info() -> dict[str, str]` | `provider` / `model` / `api_version` / `sdk_version` for the journal. |
+| `version_info() -> dict[str, str]` | Optional: `provider` / `model` / `api_version` / `sdk_version` for the journal. Without it, the journal shows the class name. |
 
 ## A complete provider
 
@@ -64,9 +64,6 @@ class FixedSTT:
     async def events(self) -> AsyncIterator[STTEvent]:
         while (event := await self._events.get()) is not None:
             yield event
-
-    def version_info(self) -> dict[str, str]:
-        return {"provider": "fixed", "model": "none", "api_version": "v1", "sdk_version": "none"}
 ```
 
 ## Injecting it
@@ -131,8 +128,8 @@ lives in
 
 Injecting an instance (above) works for one session. To make your provider
 selectable everywhere built-ins are — `stt="yours/model"` string shortcuts,
-`easycat doctor` credential checks, `easycat init` scaffold extras, and
-validation's URL redaction — register it with the catalog instead.
+`easycat doctor` credential checks, `easycat init` scaffold extras, and URL
+redaction — register it with the catalog instead.
 
 ```python
 from easycat import register_stt_provider
@@ -146,6 +143,7 @@ register_stt_provider(
     probe_module="easycat_yours",  # optional: module that extra installs
     capabilities=frozenset({"native_endpointing"}),  # if the provider owns turns
     api_domains=("yours.example.com",),  # optional: for URL redaction
+    probe_url="https://yours.example.com",  # optional: doctor's network check
 )
 ```
 
@@ -182,14 +180,13 @@ construction; no provider is required to consume it. Live instances use
 `set_event_bus()` as described above. Credentialed providers declare
 `env_var=...` and need an `api_key` field; local/self-hosted providers omit
 both.
-For the `"yours/model-name"` shortcut syntax, it also needs a `model` field (or
-a `MODEL_FIELD: ClassVar[str]` naming the field to use if it is called
-something else; TTS configs such as `ElevenLabsTTSConfig` use
-`MODEL_FIELD = "model_id"`).
+For the `"yours/model-name"` shortcut syntax, it also needs a `model` field.
+Use the same names as the built-in configs where they apply: `api_key`,
+`model`, `language`, `base_url`, and `sample_rate`.
 
-Once registered, `"yours"` participates in `create_stt_provider`,
-`available_stt_providers`, and `stt="yours/some-model"` resolution exactly
-like `"openai"` or `"deepgram"` do.
+Once registered, `"yours"` works like `"openai"` or `"deepgram"` in
+`create_stt("yours/some-model", ...)`, `available_stt_providers()`, and
+`stt="yours/some-model"`.
 
 What each metadata field feeds:
 
@@ -200,7 +197,8 @@ What each metadata field feeds:
 | `probe_module` | the Python module that must be importable for the provider to work; set it when that name differs from `extra`, or when there is no pip extra |
 | `capabilities` | session behavior; declare `native_endpointing` when STT finals own turn boundaries |
 | `capability_resolver` | model/config-dependent capabilities; returns a `frozenset[str]` that is combined with static capabilities |
-| `api_domains` | validation's redaction, to scrub your API host from exported debug bundles |
+| `api_domains` | redaction, to scrub your API host from exported debug bundles |
+| `probe_url` | `easycat doctor`, to check that your API can be reached from this machine |
 
 When `native_endpointing` is declared, `EasyConfig` ends turns on STT FINAL
 events whose `ends_turn` is true, and leaves smart turn off. Omit it when the
@@ -280,5 +278,5 @@ of breaking every other provider.
   `PendingCommitReporter` capability) so the journal can explain commit
   decisions.
 - Need the session `EventBus`? Declare the optional `event_bus` field on the
-  provider config as shown above; both session construction and the public
-  factory inject it when the caller has not already supplied one.
+  provider config as shown above; session construction fills it when the caller
+  has not already supplied one.

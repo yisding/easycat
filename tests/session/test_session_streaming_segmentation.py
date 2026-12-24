@@ -1008,7 +1008,7 @@ def test_long_turn_evicted_send_log_does_not_notify_when_fully_delivered(monkeyp
         def __init__(self) -> None:
             self.interruptions: list[str] = []
 
-        def apply_interruption(self, delivered_text, cancellation_mode, **kwargs):
+        def apply_interruption(self, delivered_text: str, **kwargs):
             self.interruptions.append(delivered_text)
 
     monkeypatch.setattr("easycat._turn_context.time.monotonic", monotonic)

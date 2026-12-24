@@ -47,7 +47,6 @@ class SupportOrchestrator:
             unit_kind=UnitKind.SPECIALIST,
             display_name="IntentClassifier",
             parent_unit_id=None,
-            sequence=1,
             entered_at=time.monotonic_ns(),
             committable=False,
         )
@@ -79,7 +78,6 @@ class SupportOrchestrator:
             unit_kind=UnitKind.AGENT,
             display_name="ResponseWriter",
             parent_unit_id=None,
-            sequence=2,
             entered_at=time.monotonic_ns(),
             committable=False,
         )

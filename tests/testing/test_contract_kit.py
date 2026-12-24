@@ -27,10 +27,7 @@ from easycat.integrations.agents.base import (
     AgentBridgeEvent,
     AgentRecorder,
     AgentTurnInput,
-    CancellationMode,
-    CommitRule,
     FrameworkStateSnapshot,
-    UnitKind,
 )
 from easycat.testing import (
     AGENT_BRIDGE_EVENT_KINDS,
@@ -160,8 +157,6 @@ class _KitTransport:
 
 
 class _KitBridge:
-    COMMITTABLE_BOUNDARIES = {UnitKind.AGENT: CommitRule.BETWEEN_TURNS}  # noqa: RUF012 test fake uses shared class fixture
-
     def __init__(self) -> None:
         self.history: list[str] = []
 
@@ -182,24 +177,20 @@ class _KitBridge:
     def apply_interruption(
         self,
         delivered_text: str,
-        mode: CancellationMode,
-        recorder: AgentRecorder | None = None,
-        caused_by_signal_id: str | None = None,
+        *,
+        note: str | None = None,
+        recorder=None,
     ) -> None:
-        del delivered_text, mode
-        if recorder is not None:
+        del delivered_text
+        if note is not None:
+            self.history.append(note)
+        elif recorder is not None:
             recorder.record_state_committed("interrupt_truncate")
-            recorder.record_cancellation_boundary(
-                CancellationMode.IMMEDIATE_STOP,
-                caused_by_signal_id=caused_by_signal_id,
-            )
+            recorder.record_cancellation_boundary()
 
     def replace_last_assistant_text(self, text: str) -> None:
         if self.history:
             self.history[-1] = text
-
-    def append_interruption_note(self, note: str) -> None:
-        self.history.append(note)
 
     def reset(self) -> None:
         self.history.clear()
@@ -384,6 +375,10 @@ async def test_version_info_test_rejects_missing_provider_without_echoing_mappin
 
     assert leaked_secret not in str(exc_info.value)
     assert "api_key" not in str(exc_info.value)
+
+
+async def test_version_info_test_accepts_a_provider_without_the_method() -> None:
+    await _KitSTTSuite().test_version_info_is_a_redacted_string_mapping(object())
 
 
 async def test_version_info_test_rejects_missing_diagnostic_fields() -> None:

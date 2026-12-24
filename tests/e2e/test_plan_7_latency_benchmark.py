@@ -363,7 +363,7 @@ def _build_session_with_flags(
     from easycat.smart_turn import SmartTurnConfig
     from easycat.stt.elevenlabs_provider import ElevenLabsSTTConfig
     from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTTConfig
-    from easycat.tts.elevenlabs_tts import ElevenLabsStreamMode, ElevenLabsTTSConfig
+    from easycat.tts.elevenlabs_tts import ElevenLabsTTSConfig
     from easycat.tts.openai_tts import OpenAITTSConfig
 
     api_key = os.environ["OPENAI_API_KEY"]
@@ -380,7 +380,7 @@ def _build_session_with_flags(
         elevenlabs_api_key = os.environ.get("ELEVENLABS_API_KEY")
         if not elevenlabs_api_key:
             pytest.skip("ELEVENLABS_API_KEY required for ElevenLabs latency benchmark")
-        stt_config = ElevenLabsSTTConfig(api_key=elevenlabs_api_key, mode="realtime")
+        stt_config = ElevenLabsSTTConfig(api_key=elevenlabs_api_key)
     else:
         raise ValueError(f"Unsupported STT provider for benchmark: {stt_provider!r}")
 
@@ -399,17 +399,17 @@ def _build_session_with_flags(
         elevenlabs_api_key = os.environ.get("ELEVENLABS_API_KEY")
         if not elevenlabs_api_key:
             pytest.skip("ELEVENLABS_API_KEY required for ElevenLabs latency benchmark")
-        elevenlabs_model = os.environ.get("EASYCAT_BENCHMARK_TTS_MODEL", "eleven_v3").strip()
+        elevenlabs_model = os.environ.get(
+            "EASYCAT_BENCHMARK_TTS_MODEL", "eleven_flash_v2_5"
+        ).strip()
         tts_kwargs = {
             "api_key": elevenlabs_api_key,
-            "voice_id": tts_voice_id,
-            "model_id": elevenlabs_model,
-            "stream_mode": ElevenLabsStreamMode.HTTP,
-            "output_format": "pcm_24000",
+            "voice": tts_voice_id,
+            "model": elevenlabs_model,
         }
         if transport_fmt is not None:
-            tts_kwargs["output_format"] = f"pcm_{transport_fmt.sample_rate}"
-            tts_kwargs["audio_format"] = transport_fmt
+            tts_kwargs["sample_rate"] = transport_fmt.sample_rate
+            tts_kwargs["output_format"] = transport_fmt
         tts_config = ElevenLabsTTSConfig(**tts_kwargs)
     else:
         raise ValueError(f"Unsupported TTS provider for benchmark: {tts_provider!r}")

@@ -177,12 +177,11 @@ Now the last entry holds everything that was *written*. EasyCat calls one more m
 interruption, if the agent has it:
 
 ```python
-    def apply_interruption(self, delivered_text: str, mode) -> None:
+    def apply_interruption(self, delivered_text: str) -> None:
         self.history[-1]["content"] = delivered_text
 ```
 
-`delivered_text` is the estimate of what the caller heard. `mode` says how the reply was stopped, and you
-can ignore it here. With this method the last column of the
+`delivered_text` is the estimate of what the caller heard. With this method the last column of the
 table finally agrees with the one before it. `MyWorkflow` in [`main.py`](./main.py) also adds `...`
 at the end, so that the model can see it was cut off, and it checks that it changes the reply of
 *this* turn and not an older one.
@@ -505,7 +504,7 @@ Compared with chapter 13's `main.py`:
  )
 -
 +from easycat.cancel import CancelToken
-+from easycat.integrations.agents.base import AgentRecorder, CancellationMode
++from easycat.integrations.agents.base import AgentRecorder
 +from easycat.llm_output_processing import LLMOutputProcessor
 +from easycat.session.actions import EndCallAction, SessionActions
 +
@@ -663,9 +662,9 @@ Compared with chapter 13's `main.py`:
 +            if full:
 +                self._history.append({"role": "assistant", "content": full})
 +
-+    def apply_interruption(self, delivered_text: str, mode: CancellationMode) -> None:
++    def apply_interruption(self, delivered_text: str) -> None:
 +        """EasyCat calls this after a barge-in with the text the caller heard."""
-+        suffix = "..." if delivered_text and mode is CancellationMode.IMMEDIATE_STOP else ""
++        suffix = "..." if delivered_text else ""
 +        self.replace_last_assistant_text(f"{delivered_text}{suffix}")
 +
 +    def replace_last_assistant_text(self, text: str) -> None:

@@ -7,7 +7,6 @@ import pytest
 
 from easycat import (
     EasyConfig,
-    STTProviderConfig,
     create_session,
 )
 from easycat.config import TelephonyConfig
@@ -67,16 +66,13 @@ def test_create_session_lets_deepgram_flux_string_shortcut_end_turns(
     assert session._auto_turn_from_stt_final is True
 
 
-def test_named_provider_config_preserves_flux_endpointing_capabilities(
+def test_provider_name_preserves_flux_endpointing_capabilities(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setenv("DEEPGRAM_API_KEY", "test-key")
     _stub_audio_backends(monkeypatch)
     config = EasyConfig(
-        stt=STTProviderConfig(
-            provider="deepgram",
-            api_key="test-key",
-            params={"model": "flux-general-en"},
-        ),
+        stt="deepgram/flux-general-en",
         tts=OpenAITTSConfig(api_key="test-key"),
         agent=_DummyAgent(),
     )

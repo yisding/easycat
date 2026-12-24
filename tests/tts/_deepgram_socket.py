@@ -1,4 +1,4 @@
-"""Queue-backed Deepgram WebSocket fake shared by tests and benchmarks."""
+"""Queue-backed Deepgram WebSocket fake shared by the TTS tests."""
 
 from __future__ import annotations
 

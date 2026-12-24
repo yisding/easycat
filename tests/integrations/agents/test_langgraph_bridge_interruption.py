@@ -12,7 +12,6 @@ from ._langgraph_bridge_support import (
     AgentRunnerConfig,
     Any,
     AsyncIterator,
-    CancellationMode,
     InMemoryRingBuffer,
     LangGraphBridge,
     _content,
@@ -107,7 +106,7 @@ class TestLangGraphBridgeAclosePropagation:
         assert msgs[-1] is not prior_ai
 
         # apply_interruption truncates *this* turn; the prior turn is intact.
-        bridge.apply_interruption("Hello world", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("Hello world")
         msgs = graph._state.values["messages"]
         assert _content(msgs[-1]) == "Hello world..."
         assert _content(msgs[0]) == "previous turn"

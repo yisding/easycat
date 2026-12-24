@@ -10,8 +10,8 @@ import asyncio
 import copy
 import logging
 import time
-from collections.abc import AsyncIterator, Mapping
-from typing import TYPE_CHECKING, Any, ClassVar
+from collections.abc import AsyncIterator
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from easycat.cancel import CancelToken
@@ -21,7 +21,9 @@ from easycat.integrations.agents._helpers import (
     bridge_version_info,
     record_usage_from_result,
     split_replacement_by_original_parts,
+    truncated_reply,
 )
+from easycat.integrations.agents._interruption import journal_interruption
 from easycat.integrations.agents._openai_agents_events import (
     extract_text_delta,
     extract_tool_delta,
@@ -33,13 +35,9 @@ from easycat.integrations.agents.base import (
     AgentBridgeEvent,
     AgentRecorder,
     AgentTurnInput,
-    CancellationMode,
-    CommitRule,
     ExecutionCursor,
     FrameworkStateSnapshot,
-    InterruptionPlan,
     UnitKind,
-    apply_standard_interruption,
 )
 from easycat.runtime.records import ErrorInfo
 
@@ -156,12 +154,6 @@ class OpenAIAgentsBridge:
     calls when it stops. A server given as an SDK object is only used: connect
     it before the first turn and clean it up yourself, as without EasyCat.
     """
-
-    COMMITTABLE_BOUNDARIES: ClassVar[Mapping[UnitKind | str, CommitRule]] = {
-        UnitKind.TOOL_CALL: CommitRule.BETWEEN_PHASES,
-        UnitKind.MODEL_NODE: CommitRule.NON_COMMITTABLE,
-        UnitKind.AGENT: CommitRule.BETWEEN_TURNS,
-    }
 
     def __init__(
         self,
@@ -520,29 +512,27 @@ class OpenAIAgentsBridge:
     def apply_interruption(
         self,
         delivered_text: str,
-        mode: CancellationMode,
+        *,
+        note: str | None = None,
         recorder: AgentRecorder | None = None,
-        caused_by_signal_id: str | None = None,
     ) -> None:
-        apply_standard_interruption(self, delivered_text, mode, recorder, caused_by_signal_id)
+        if note is not None:
+            self._append_note(note)
+            return
+        journal_interruption(
+            recorder,
+            kind="interrupt_truncate",
+            state_ref=f"openai-{id(self._message_history):x}",
+            serialize_state=self._serialize_framework_state,
+            change=lambda: self._truncate_reply(delivered_text),
+        )
 
     def _serialize_framework_state(self) -> bytes:
         """Serialize message history for artifact storage."""
         return serialize_framework_state(self._message_history, fallback=b"[]")
 
-    def _plan_interruption(self, delivered_text: str, mode: CancellationMode) -> InterruptionPlan:
-        replacement = delivered_text + "..." if delivered_text else ""
-        pre_ref = f"openai-pre-{id(self._message_history):x}"
-        post_ref = f"openai-post-{id(self._message_history):x}"
-        return InterruptionPlan(
-            mutation_kind="interrupt_truncate",
-            pre_state_ref=pre_ref,
-            post_state_ref=post_ref,
-            framework_instructions={"replacement": replacement},
-        )
-
-    def _apply_planned_mutation(self, plan: InterruptionPlan) -> None:
-        replacement = plan.framework_instructions["replacement"]
+    def _truncate_reply(self, delivered_text: str) -> None:
+        replacement = truncated_reply(delivered_text)
         for i in range(len(self._message_history) - 1, -1, -1):
             item = self._message_history[i]
             role = _history_role(item)
@@ -620,7 +610,7 @@ class OpenAIAgentsBridge:
             self._previous_response_id = None
             self._pending_interruption = None
 
-    def append_interruption_note(self, note: str) -> None:
+    def _append_note(self, note: str) -> None:
         """Append an interruption note so the next turn sees it.
 
         Appends a ``developer``-role message to ``_message_history`` for

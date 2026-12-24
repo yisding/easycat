@@ -6,7 +6,6 @@ import pytest
 
 from easycat.integrations.agents._recorder import JournalAgentRecorder
 from easycat.integrations.agents.base import (
-    CancellationMode,
     ExecutionCursor,
     NullAgentRecorder,
     RecorderContext,
@@ -65,14 +64,11 @@ class TestRecorderLifecycle:
         assert records[0].data["to_unit"] == "AgentB"
 
     def test_cancellation_boundary_recorded(self, recorder, journal):
-        recorder.record_cancellation_boundary(
-            CancellationMode.IMMEDIATE_STOP,
-            reason="barge_in",
-            caused_by_signal_id="sig-1",
-        )
+        recorder.record_cancellation_boundary(reason="barge_in")
         records = journal.read()
         assert len(records) == 1
-        assert records[0].data["caused_by_signal_id"] == "sig-1"
+        assert records[0].data["boundary_reason"] == "barge_in"
+        assert records[0].data["cancellation_mode"] == "immediate_stop"
 
     def test_framework_error_recorded(self, recorder, journal):
         recorder.record_framework_error(ErrorInfo(type="RuntimeError", message="fail"))

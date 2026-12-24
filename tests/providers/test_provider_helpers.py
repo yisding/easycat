@@ -74,8 +74,8 @@ async def test_emit_uses_config_bus_and_tts_stage():
 
     probe._emit_provider_error(RuntimeError("boom"), code=42)
 
-    assert len(probe._emit_tasks) == 1  # strongly referenced while pending
-    await asyncio.gather(*list(probe._emit_tasks))
+    assert len(probe._event_tasks.tasks()) == 1  # strongly referenced while pending
+    await asyncio.gather(*probe._event_tasks.tasks())
 
     assert len(bus.events) == 1
     emitted = bus.events[0]
@@ -84,7 +84,7 @@ async def test_emit_uses_config_bus_and_tts_stage():
     assert emitted.provider == "probe-tts"
     notes = getattr(emitted.exception, "__notes__", [])
     assert any("code=42" in n for n in notes)
-    assert probe._emit_tasks == set()  # done-callback discards the task
+    assert not probe._event_tasks.tasks()  # done-callback discards the task
 
 
 @pytest.mark.asyncio
@@ -94,7 +94,7 @@ async def test_resolve_event_bus_override_and_stt_stage():
     probe._provider_event_bus = bus
 
     probe._emit_provider_error(RuntimeError("boom"))
-    await asyncio.gather(*list(probe._emit_tasks))
+    await asyncio.gather(*probe._event_tasks.tasks())
 
     assert len(bus.events) == 1
     assert bus.events[0].stage is ErrorStage.STT
@@ -105,11 +105,11 @@ async def test_resolve_event_bus_override_and_stt_stage():
 async def test_emit_is_noop_without_bus():
     probe = _ConfigProbe(_Config(event_bus=None))
     probe._emit_provider_error(RuntimeError("boom"))
-    assert probe._emit_tasks == set()
+    assert not probe._event_tasks.tasks()
 
     per_conn = _PerConnectionProbe()  # _provider_event_bus left None
     per_conn._emit_provider_error(RuntimeError("boom"))
-    assert per_conn._emit_tasks == set()
+    assert not per_conn._event_tasks.tasks()
 
 
 def test_emit_with_bus_outside_running_loop_does_not_leak_a_coroutine(
@@ -121,7 +121,7 @@ def test_emit_with_bus_outside_running_loop_does_not_leak_a_coroutine(
     probe._emit_provider_error(RuntimeError("boom"))
     gc.collect()
 
-    assert probe._emit_tasks == set()
+    assert not probe._event_tasks.tasks()
     assert not [warning for warning in recwarn if issubclass(warning.category, RuntimeWarning)]
 
 
@@ -131,7 +131,7 @@ async def test_none_context_values_are_skipped():
     probe = _ConfigProbe(_Config(event_bus=bus))
 
     probe._emit_provider_error(RuntimeError("boom"), code=None, status_code=400)
-    await asyncio.gather(*list(probe._emit_tasks))
+    await asyncio.gather(*probe._event_tasks.tasks())
 
     notes = getattr(bus.events[0].exception, "__notes__", [])
     assert any("status_code=400" in n for n in notes)
@@ -144,11 +144,11 @@ async def test_drain_awaits_pending_tasks():
     probe = _ConfigProbe(_Config(event_bus=bus))
 
     probe._emit_provider_error(RuntimeError("boom"), code=7)
-    assert len(probe._emit_tasks) == 1  # scheduled, not yet awaited
+    assert len(probe._event_tasks.tasks()) == 1  # scheduled, not yet awaited
 
     await probe._drain_emit_tasks()
 
-    assert probe._emit_tasks == set()
+    assert not probe._event_tasks.tasks()
     assert len(bus.events) == 1
 
 
@@ -157,14 +157,14 @@ async def test_standalone_drain_closes_and_releases_the_emitter_root():
     bus = _RecordingBus()
     probe = _ConfigProbe(_Config(event_bus=bus))
     probe._emit_provider_error(RuntimeError("boom"))
-    scope = probe._emit_scope
+    scope = probe._event_tasks.scope
     assert scope is not None
     assert scope.survivor_registry is None
 
     await probe._drain_emit_tasks()
 
     assert scope.state is RuntimeScopeState.CLOSED
-    assert probe._emit_scope is None
+    assert probe._event_tasks.scope is None
 
 
 @pytest.mark.asyncio
@@ -183,7 +183,7 @@ async def test_attached_emitter_uses_parent_tree_and_stays_reusable_after_drain(
     assert len(root.tasks("provider_error_emit")) == 1
     await probe._drain_emit_tasks()
 
-    child = probe._emit_scope
+    child = probe._event_tasks.scope
     assert child is not None
     assert child.parent is root
     assert child.state is RuntimeScopeState.OPEN
@@ -213,7 +213,7 @@ async def test_emit_is_a_quiet_noop_after_attached_scope_closes(
     gc.collect()
 
     assert bus.events == []
-    assert probe._emit_tasks == set()
+    assert not probe._event_tasks.tasks()
     assert not [warning for warning in recwarn if issubclass(warning.category, RuntimeWarning)]
 
 
@@ -228,7 +228,7 @@ async def test_drain_preserves_log_and_drop_policy_for_emitter_failure():
 
     await probe._drain_emit_tasks()
 
-    assert probe._emit_tasks == set()
+    assert not probe._event_tasks.tasks()
 
 
 @pytest.mark.asyncio

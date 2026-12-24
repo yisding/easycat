@@ -9,7 +9,6 @@ from ._langgraph_bridge_support import (
     Any,
     AsyncIterator,
     BridgeInputError,
-    CancellationMode,
     InMemoryRingBuffer,
     LangGraphBridge,
     _MockAIMessageChunk,
@@ -38,7 +37,7 @@ class TestLangGraphBridgeState:
         graph = _MockCompiledGraph(state=state)
         bridge = LangGraphBridge(graph)
 
-        bridge.apply_interruption("the full", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("the full")
         assert graph.update_state_calls
         _cfg, values = graph.update_state_calls[0]
         assert "messages" in values
@@ -49,7 +48,7 @@ class TestLangGraphBridgeState:
         state = _MockState(values={"messages": [_MockMessage("user", "hi")]})
         graph = _MockCompiledGraph(state=state)
         bridge = LangGraphBridge(graph)
-        bridge.apply_interruption("something", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("something")
         assert not graph.update_state_calls
 
     def test_reset_rotates_thread_id(self):
@@ -59,10 +58,10 @@ class TestLangGraphBridgeState:
         bridge.reset()
         assert bridge._thread_id != "original"
 
-    def test_append_interruption_note(self):
+    def test_interruption_note(self):
         graph = _MockCompiledGraph(state=_MockState(values={"messages": []}))
         bridge = LangGraphBridge(graph)
-        bridge.append_interruption_note("user interrupted")
+        bridge.apply_interruption("", note="user interrupted")
         assert graph.update_state_calls
 
     @pytest.mark.asyncio

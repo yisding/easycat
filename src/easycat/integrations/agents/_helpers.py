@@ -28,6 +28,28 @@ INTERRUPTION_NOTE = (
 )
 
 
+def truncated_reply(delivered_text: str) -> str:
+    """Return the assistant message for a reply that was cut off after ``delivered_text``."""
+    return f"{delivered_text}..." if delivered_text else ""
+
+
+def pass_note_to_hook(target: Any, delivered_text: str, note: str) -> None:
+    """Give an interruption note to ``target``'s own ``apply_interruption`` hook.
+
+    Best effort: a target without the hook, or whose hook takes no ``note``,
+    does not keep notes.
+    """
+    hook = getattr(target, "apply_interruption", None)
+    if not callable(hook):
+        return
+    try:
+        parameters = inspect.signature(hook).parameters.values()
+        if any(p.name == "note" or p.kind is p.VAR_KEYWORD for p in parameters):
+            hook(delivered_text, note=note)
+    except Exception:
+        logger.debug("interruption note hook failed", exc_info=True)
+
+
 def resolve_model_name(candidate: Any) -> str | None:
     """Return a model identifier from common string and SDK object shapes."""
     if isinstance(candidate, str):

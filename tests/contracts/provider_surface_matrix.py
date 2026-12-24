@@ -4,8 +4,8 @@ from dataclasses import dataclass
 from typing import Literal
 
 from easycat.config import _transport_factories
-from easycat.stt.factory import _PROVIDER_TO_CONFIG as _STT_REGISTRY
-from easycat.tts.factory import _PROVIDER_TO_CONFIG as _TTS_REGISTRY
+from easycat.stt.factory import _CATALOG as _STT_CATALOG
+from easycat.tts.factory import _CATALOG as _TTS_CATALOG
 from easycat.vad._base import _VALID_VAD_BACKENDS, VADBackend
 
 Surface = Literal["stt", "tts", "vad", "transport", "agent_bridge"]
@@ -15,12 +15,12 @@ LiveCanaryStatus = Literal["required", "deferred", "not_applicable"]
 
 def _default_model_api_version(surface: Literal["stt", "tts"], provider: str) -> str:
     """Return the model a provider's config uses when the caller names none."""
-    registry = _STT_REGISTRY if surface == "stt" else _TTS_REGISTRY
-    config_cls = registry[provider][1]
+    registry = _STT_CATALOG.specs if surface == "stt" else _TTS_CATALOG.specs
+    config_cls = registry[provider].config_cls
     config = config_cls()
     model = getattr(config, "resolved_model", None)
     if model is None:
-        model = getattr(config, getattr(config_cls, "MODEL_FIELD", "model"))
+        model = config.model
     if model is None:
         raise ValueError(f"{provider}/{surface} config {config_cls.__name__} has no default model")
     return str(model)
@@ -317,20 +317,6 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
         live_canary_status="not_applicable",
     ),
     ProviderSurfaceContract(
-        provider="krisp",
-        surface="vad",
-        adapter="easycat.vad.krisp.KrispVAD",
-        protocol="python-sdk",
-        mode="streaming",
-        model_api_version="krisp-audio",
-        required_extra="krisp",
-        credential_env_var="",
-        contract_path="tests/contracts/test_vad_provider_contracts.py",
-        cassette_path="tests/cassettes/vad/krisp.json",
-        cassette_status="deferred",
-        live_canary_status="not_applicable",
-    ),
-    ProviderSurfaceContract(
         provider="local",
         surface="transport",
         adapter="easycat.transports.local.LocalTransport",
@@ -421,8 +407,8 @@ EXPLICIT_PROVIDER_SURFACE_EXCLUSIONS: dict[tuple[str, Surface], str] = {}
 
 def missing_registered_provider_surfaces() -> list[tuple[str, Surface]]:
     registered = {
-        *((provider, "stt") for provider in _STT_REGISTRY),
-        *((provider, "tts") for provider in _TTS_REGISTRY),
+        *((provider, "stt") for provider in _STT_CATALOG.specs),
+        *((provider, "tts") for provider in _TTS_CATALOG.specs),
         *((provider, "vad") for provider in _registered_vad_backends()),
         *((provider, "transport") for provider in _registered_transport_names()),
     }

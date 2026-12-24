@@ -14,18 +14,13 @@ from easycat.integrations.agents.base import (
     AgentRecorder,
     AgentTurnInput,
     BridgeInputError,
-    CancellationMode,
-    CommitRule,
     ExternalAgentBridge,
     FrameworkStateSnapshot,
-    UnitKind,
 )
 
 
 class _CustomBridge:
     """Minimal ExternalAgentBridge implementation."""
-
-    COMMITTABLE_BOUNDARIES = {UnitKind.AGENT: CommitRule.BETWEEN_TURNS}  # noqa: RUF012 test fake uses shared class fixture
 
     async def invoke(
         self,
@@ -39,13 +34,10 @@ class _CustomBridge:
     def snapshot_state(self) -> FrameworkStateSnapshot:
         return FrameworkStateSnapshot(fields={}, kind="custom")
 
-    def apply_interruption(self, delivered_text: str, mode: CancellationMode, **_) -> None:
+    def apply_interruption(self, delivered_text: str, **_) -> None:
         pass
 
     def replace_last_assistant_text(self, text: str) -> None:
-        pass
-
-    def append_interruption_note(self, note: str) -> None:
         pass
 
     def reset(self) -> None:

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import asyncio
 from array import array
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Any, Self
 
@@ -179,32 +179,15 @@ class _NativeSTTConfig:
 
 
 @pytest.fixture
-def native_stt_registered() -> Iterator[None]:
-    """Register the fake as a native-endpointing provider, then restore the catalog."""
-    saved = {
-        name: dict(getattr(_CATALOG, name))
-        for name in (
-            "providers",
-            "env_vars",
-            "extras",
-            "api_domains",
-            "probe_modules",
-            "capabilities",
-            "capability_resolvers",
-            "config_to_provider",
-        )
-    }
+def native_stt_registered(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Register the fake as a native-endpointing provider for one test."""
+    monkeypatch.setattr(_CATALOG, "specs", dict(_CATALOG.specs))
     register_stt_provider(
         "native-fake",
         _NativeSTT,
         _NativeSTTConfig,
         capabilities=frozenset({"native_endpointing"}),
     )
-    yield
-    for name, entries in saved.items():
-        table = getattr(_CATALOG, name)
-        table.clear()
-        table.update(entries)
 
 
 class _Call:

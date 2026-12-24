@@ -34,6 +34,7 @@ classifiers = [
 ]
 dependencies = [
     "httpx>=0.27",
+    "numpy>=1.24.0",
     "rich>=13.8",
     "sentencesplit>=0.1.0",
     "soxr>=1.0.0",

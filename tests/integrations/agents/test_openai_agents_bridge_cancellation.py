@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 
 from easycat.cancel import CancelToken
-from easycat.integrations.agents.base import AgentTurnInput, CancellationMode
+from easycat.integrations.agents.base import AgentTurnInput
 from easycat.integrations.agents.openai_agents import OpenAIAgentsBridge
 from tests.integrations.agents._recorder_support import make_recorder
 
@@ -125,7 +125,7 @@ def test_empty_current_turn_interruption_does_not_rewrite_prior_assistant() -> N
         {"role": "user", "content": "current question"},
     ]
 
-    bridge.apply_interruption("", CancellationMode.IMMEDIATE_STOP)
+    bridge.apply_interruption("")
 
     assert bridge._message_history[1]["content"] == "prior answer"
 

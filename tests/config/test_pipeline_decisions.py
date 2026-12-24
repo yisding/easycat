@@ -97,16 +97,6 @@ def test_instance_predicates_reject_a_class_object(role: str) -> None:
 
 
 @pytest.mark.parametrize("role", _ROLES)
-def test_provider_shape_accepts_a_class_object(role: str) -> None:
-    # The looser predicate the leaf factories apply: ``create_vad`` and friends
-    # hand a shape-matching CLASS straight back.
-    _predicate, methods = _ROLE_PREDICATES[role]
-    assert decisions.has_provider_shape(_shaped_class(methods), methods) is True
-    assert decisions.has_provider_shape(_shaped_class(methods)(), methods) is True
-    assert decisions.has_provider_shape(None, methods) is False
-
-
-@pytest.mark.parametrize("role", _ROLES)
 def test_instance_predicates_reject_a_config_and_a_string(role: str) -> None:
     predicate, _methods = _ROLE_PREDICATES[role]
     assert predicate(None) is False
@@ -133,8 +123,8 @@ def _leaf_factory(role: str) -> Any:
 def test_leaf_factories_hand_back_exactly_the_shared_shape(role: str) -> None:
     """``create_vad`` / ``create_noise_reducer`` / ``create_echo_canceller`` agree.
 
-    An object matching the shared tuple is returned unchanged, and dropping any
-    one method takes it off the injected path entirely.
+    An object matching the stage's method tuple is returned unchanged, and
+    dropping any one method takes it off the injected path entirely.
     """
     _predicate, methods = _ROLE_PREDICATES[role]
     factory = _leaf_factory(role)
@@ -149,11 +139,10 @@ def test_leaf_factories_hand_back_exactly_the_shared_shape(role: str) -> None:
 
 
 @pytest.mark.parametrize("role", _LEAF_FACTORY_ROLES)
-def test_leaf_factories_hand_back_a_shape_matching_class(role: str) -> None:
-    # Unlike ``is_provider_instance``, these factories have no class-object guard.
+def test_leaf_factories_reject_a_provider_class(role: str) -> None:
     _predicate, methods = _ROLE_PREDICATES[role]
-    shaped = _shaped_class(methods)
-    assert _leaf_factory(role)(shaped) is shaped
+    with pytest.raises(ValueError, match="is a class, so create an instance of it first"):
+        _leaf_factory(role)(_shaped_class(methods))
 
 
 def test_noise_reduction_enabled_table() -> None:

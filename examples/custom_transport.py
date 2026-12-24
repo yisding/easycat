@@ -3,7 +3,7 @@
 The mirror of ``custom_stt_provider.py`` / ``custom_tts_provider.py`` /
 ``custom_vad_provider.py`` for the transport stage.  Transports implement
 the ``Transport`` Protocol structurally (connect / disconnect /
-receive_audio / send_audio / version_info) — no base class required.
+receive_audio / send_audio) — no base class required.
 
 Here ``CountingTransport`` wraps the built-in ``LocalTransport`` and
 tallies the audio bytes flowing each way, then is passed straight to
@@ -73,9 +73,6 @@ class CountingTransport:
     @property
     def audio_format(self) -> AudioFormat:
         return self._inner.audio_format
-
-    def version_info(self) -> dict[str, str]:
-        return {**self._inner.version_info(), "wrapper": "counting"}
 
 
 def main() -> None:

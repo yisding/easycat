@@ -77,7 +77,7 @@ class Streaming(Forecaster):
 class StreamingWithRepair(Streaming):
     """Rung 2 plus the hook that corrects the history."""
 
-    def apply_interruption(self, delivered_text, mode) -> None:
+    def apply_interruption(self, delivered_text: str) -> None:
         self.history[-1]["content"] = delivered_text
 
 

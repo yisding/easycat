@@ -77,7 +77,7 @@ class _QueueWebSocket:
     ) -> None:
         self._responder = responder
         self._queue: asyncio.Queue[str | object] = asyncio.Queue()
-        self._closed = False
+        self.close_code: int | None = None
 
     async def send(self, message: str | bytes) -> None:
         response, terminal = self._responder(message)
@@ -88,9 +88,9 @@ class _QueueWebSocket:
         await asyncio.sleep(0)
 
     async def close(self) -> None:
-        if self._closed:
+        if self.close_code is not None:
             return
-        self._closed = True
+        self.close_code = 1000
         await self._queue.put(self._STOP)
 
     def __aiter__(self) -> _QueueWebSocket:
@@ -129,16 +129,13 @@ def _openai_realtime_response(message: str | bytes) -> tuple[str | None, bool]:
                     "transcript": "hello from OpenAI Realtime",
                 }
             ),
-            True,
+            False,
         )
     return (None, False)
 
 
 def _deepgram_response(message: str | bytes) -> tuple[str | None, bool]:
-    message_type = _json_message(message).get("type")
-    if message_type == "CloseStream":
-        return (None, True)
-    if message_type != "Finalize":
+    if _json_message(message).get("type") != "Finalize":
         return (None, False)
     return (
         json.dumps(
@@ -149,7 +146,7 @@ def _deepgram_response(message: str | bytes) -> tuple[str | None, bool]:
                 "from_finalize": True,
             }
         ),
-        True,
+        False,
     )
 
 
@@ -208,7 +205,6 @@ def _openai_realtime_stt() -> OpenAIRealtimeSTT:
     return OpenAIRealtimeSTT(
         OpenAIRealtimeSTTConfig(
             api_key="contract-key",
-            persistent_ws=False,
             ws_connect=_ws_connect(_openai_realtime_response),
         )
     )
@@ -218,7 +214,6 @@ def _deepgram_stt() -> DeepgramSTT:
     return DeepgramSTT(
         DeepgramSTTConfig(
             api_key="contract-key",
-            persistent_ws=False,
             ws_connect=_ws_connect(_deepgram_response),
         )
     )
@@ -228,8 +223,7 @@ def _elevenlabs_stt() -> ElevenLabsSTT:
     return ElevenLabsSTT(
         ElevenLabsSTTConfig(
             api_key="contract-key",
-            mode="realtime",
-            realtime_commit_strategy="manual",
+            commit_strategy="manual",
             ws_connect=_ws_connect(_elevenlabs_response),
         )
     )

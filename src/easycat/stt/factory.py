@@ -1,37 +1,17 @@
-"""STT provider factory — create providers by name with validated config."""
+"""The STT provider table, and :func:`create_stt` to build one from it."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass, field
 from typing import Any
 
-from easycat._provider_catalog import (
-    ProviderCapabilityResolver,
-    ProviderCatalog,
-    ProviderSpec,
-)
-from easycat.events import EventBus
-from easycat.stt.base import STTBase
+from easycat._pipeline_decisions import STT_INSTANCE_METHODS
+from easycat._provider_catalog import ProviderCatalog, ProviderSpec
+from easycat.providers import STTProvider
 from easycat.stt.cartesia_provider import CartesiaSTT, CartesiaSTTConfig
 from easycat.stt.deepgram_provider import DeepgramSTT, DeepgramSTTConfig
 from easycat.stt.elevenlabs_provider import ElevenLabsSTT, ElevenLabsSTTConfig
 from easycat.stt.openai_provider import OpenAISTT, OpenAISTTConfig
 from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTT, OpenAIRealtimeSTTConfig
-
-# Typing aliases for the *built-in* configs. The runtime registry is open:
-# third-party providers registered via :func:`register_stt_provider` (or the
-# ``easycat.stt_providers`` entry-point group) dispatch through the catalog,
-# so runtime checks must use :func:`is_stt_config`, never ``isinstance``
-# against this union.
-STTConfig = (
-    OpenAISTTConfig
-    | OpenAIRealtimeSTTConfig
-    | DeepgramSTTConfig
-    | ElevenLabsSTTConfig
-    | CartesiaSTTConfig
-)
-STT_PROVIDER_ENTRY_POINT_GROUP = "easycat.stt_providers"
 
 
 def _deepgram_capabilities(config: Any, model: str | None) -> frozenset[str]:
@@ -55,141 +35,82 @@ def _cartesia_capabilities(config: Any, model: str | None) -> frozenset[str]:
 def _elevenlabs_capabilities(config: Any, model: str | None) -> frozenset[str]:
     del model
     if isinstance(config, ElevenLabsSTTConfig):
-        mode = config.mode
-        commit_strategy = config.realtime_commit_strategy
+        commit_strategy = config.commit_strategy
     else:
-        mode = ElevenLabsSTTConfig.mode
-        commit_strategy = ElevenLabsSTTConfig.realtime_commit_strategy
-    if mode == "realtime" and commit_strategy == "vad":
+        commit_strategy = ElevenLabsSTTConfig.commit_strategy
+    if commit_strategy == "vad":
         return frozenset({"native_endpointing"})
     return frozenset()
 
 
 _CATALOG = ProviderCatalog(
+    "STT",
+    instance_methods=STT_INSTANCE_METHODS,
+    entry_point_group="easycat.stt_providers",
     specs={
-        # implementation, config, credential env, install extra, API domains
         "openai": ProviderSpec(
             OpenAISTT,
             OpenAISTTConfig,
-            "OPENAI_API_KEY",
-            "openai",
-            ("openai.com",),
+            env_var="OPENAI_API_KEY",
+            extra="openai",
+            api_domains=("openai.com",),
+            probe_url="https://api.openai.com/v1",
         ),
         "openai-realtime": ProviderSpec(
             OpenAIRealtimeSTT,
             OpenAIRealtimeSTTConfig,
-            "OPENAI_API_KEY",
-            "openai",
-            ("openai.com",),
+            env_var="OPENAI_API_KEY",
+            extra="openai",
+            api_domains=("openai.com",),
+            probe_url="https://api.openai.com/v1",
         ),
         "deepgram": ProviderSpec(
             DeepgramSTT,
             DeepgramSTTConfig,
-            "DEEPGRAM_API_KEY",
-            "deepgram",
-            ("deepgram.com",),
+            env_var="DEEPGRAM_API_KEY",
+            extra="deepgram",
+            api_domains=("deepgram.com",),
+            probe_url="https://api.deepgram.com",
             capability_resolver=_deepgram_capabilities,
         ),
         "elevenlabs": ProviderSpec(
             ElevenLabsSTT,
             ElevenLabsSTTConfig,
-            "ELEVENLABS_API_KEY",
-            "elevenlabs",
-            ("elevenlabs.io",),
+            env_var="ELEVENLABS_API_KEY",
+            extra="elevenlabs",
+            api_domains=("elevenlabs.io",),
+            probe_url="https://api.elevenlabs.io/v1",
             capability_resolver=_elevenlabs_capabilities,
         ),
         "cartesia": ProviderSpec(
             CartesiaSTT,
             CartesiaSTTConfig,
-            "CARTESIA_API_KEY",
-            "cartesia",
-            ("cartesia.ai",),
+            env_var="CARTESIA_API_KEY",
+            extra="cartesia",
+            api_domains=("cartesia.ai",),
+            probe_url="https://api.cartesia.ai",
             capability_resolver=_cartesia_capabilities,
         ),
     },
-    kind="STT",
-    entry_point_group=STT_PROVIDER_ENTRY_POINT_GROUP,
 )
-_PROVIDER_TO_CONFIG = _CATALOG.providers
-_PROVIDER_ENV_VAR = _CATALOG.env_vars
+
+register_stt_provider = _CATALOG.register
+available_stt_providers = _CATALOG.available_names
+is_stt_config = _CATALOG.is_config_instance
+parse_stt_string = _CATALOG.parse_string
 
 
-def register_stt_provider(
-    name: str,
-    provider_cls: type,
-    config_cls: type,
-    *,
-    env_var: str | None = None,
-    extra: str | None = None,
-    api_domains: tuple[str, ...] = (),
-    probe_module: str | None = None,
-    capabilities: frozenset[str] = frozenset(),
-    capability_resolver: ProviderCapabilityResolver | None = None,
-) -> None:
-    """Register an STT provider and its credential, discovery, and capability metadata.
+def create_stt(spec: object, **options: Any) -> STTProvider:
+    """Build an STT provider.
 
-    ``capability_resolver`` receives the concrete config (when available) and
-    selected model. Its result is combined with the static ``capabilities``.
+    ``spec`` is a name such as ``"deepgram"`` or ``"deepgram/nova-3"``, a config
+    such as ``DeepgramSTTConfig(...)``, or a provider you already built, which is
+    returned unchanged. ``options`` are config fields and win over the ones in
+    ``spec``::
+
+        stt = create_stt("deepgram/nova-3", language="nl")
+
+    Without an ``api_key``, the key comes from the provider's environment
+    variable. :func:`available_stt_providers` lists the names.
     """
-    _CATALOG.register(
-        name,
-        provider_cls,
-        config_cls,
-        env_var=env_var,
-        extra=extra,
-        api_domains=api_domains,
-        probe_module=probe_module,
-        capabilities=capabilities,
-        capability_resolver=capability_resolver,
-    )
-
-
-def is_stt_config(value: object) -> bool:
-    """True when ``value`` is an instance of a registered STT config class."""
-    return _CATALOG.is_config_instance(value)
-
-
-@dataclass
-class STTProviderConfig:
-    """Named STT provider, credential, and provider-specific parameters."""
-
-    provider: str
-    api_key: str | None = field(default=None, repr=False)
-    params: dict[str, Any] | None = None
-
-    def __repr__(self) -> str:
-        # Import lazily: safe_defaults discovers provider catalogs while it is
-        # initializing its redaction policy.
-        from easycat.runtime.safe_defaults import _safe_repr
-
-        return (
-            f"STTProviderConfig(provider={_safe_repr(self.provider)}, "
-            f"params={_safe_repr(self.params)})"
-        )
-
-
-def create_stt_provider(config: STTProviderConfig, event_bus: EventBus | None = None) -> STTBase:
-    """Create a registered STT provider, optionally wiring its event bus."""
-    return _CATALOG.create_provider(
-        config.provider,
-        params=config.params,
-        api_key=config.api_key,
-        event_bus=event_bus,
-    )
-
-
-def create_stt_provider_from_config(config: STTConfig, event_bus: EventBus) -> STTBase:
-    """Create an STT provider from a concrete provider config."""
-    return _CATALOG.create_from_config(config, event_bus)
-
-
-def available_stt_providers() -> list[str]:
-    """Return every valid ``stt=`` provider name, sorted."""
-    return _CATALOG.available_names()
-
-
-def parse_stt_string(
-    spec: str, *, api_key_overrides: Mapping[str, str] | None = None
-) -> STTConfig:
-    """Parse a ``provider/model`` shortcut into a concrete STT config."""
-    return _CATALOG.parse_string(spec, api_key_overrides=api_key_overrides)
+    return _CATALOG.create(spec, options)

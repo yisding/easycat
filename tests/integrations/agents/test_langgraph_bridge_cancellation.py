@@ -11,7 +11,6 @@ from ._langgraph_bridge_support import (
     AgentTurnInput,
     Any,
     AsyncIterator,
-    CancellationMode,
     LangGraphBridge,
     _CancelAfter,
     _content,
@@ -62,7 +61,7 @@ class TestLangGraphBridgePartialTurnOnCancel:
 
         # The interruption rewrite now targets *this* turn, not the
         # previous one.
-        bridge.apply_interruption("partial reply", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("partial reply")
         msgs = graph._state.values["messages"]
         assert _content(msgs[-1]) == "partial reply..."
         assert _content(msgs[0]) == "previous turn"  # prior turn untouched
@@ -115,7 +114,7 @@ class TestLangGraphBridgePartialTurnOnCancel:
             async for _ in runner.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
                 pass
 
-        bridge.apply_interruption("", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("")
 
         # The prior turn's reply is untouched and no rewrite was issued.
         assert _content(graph._state.values["messages"][-1]) == "previous turn"
@@ -153,7 +152,7 @@ class TestLangGraphBridgePartialCommitOnCancelToken:
 
         # apply_interruption() therefore truncates *this* turn; the
         # previous turn's AI message stays intact.
-        bridge.apply_interruption("Hello partial", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("Hello partial")
         assert _content(graph._state.values["messages"][-1]) == "Hello partial..."
         assert _content(prior_ai) == "prior reply"
 
@@ -217,7 +216,7 @@ class TestLangGraphBridgeNoAiMessageThisTurn:
         async for _ in bridge.invoke(AgentTurnInput.from_text("q2"), make_recorder()):
             pass
 
-        bridge.apply_interruption("**progress**", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("**progress**")
 
         assert _content(prior_ai) == "prior reply"
         assert graph.update_state_calls == []

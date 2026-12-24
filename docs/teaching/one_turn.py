@@ -140,7 +140,7 @@ class WeatherAgent:
             self.history[-1][1] += word + " "
             yield word + " "
 
-    def apply_interruption(self, delivered_text: str, _mode) -> None:
+    def apply_interruption(self, delivered_text: str) -> None:
         # EasyCat estimates what the user heard. The agent forgets the rest.
         self.history[-1][1] = delivered_text.strip() + "..."
 

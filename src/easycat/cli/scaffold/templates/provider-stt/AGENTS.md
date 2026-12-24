@@ -36,6 +36,6 @@ wired and the pipeline is healthy; it says nothing about live model quality.
   `assert_llm_judge` for an explicitly credentialed evaluation lane.
 - Keep the offline `STTProviderContractSuite` green while adapting the SDK.
 - Emit provider-scoped `STTEvent` values; EasyCat maps them to app events.
-- Keep secrets in `.env`, and never return them from `version_info()`.
+- Keep secrets in `.env`.
 - Mark real backend tests `integration_live`, `provider_custom`, and
   `surface_stt`; gate them on their credential. Bare pytest excludes them.

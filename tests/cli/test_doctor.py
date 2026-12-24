@@ -13,8 +13,8 @@ import pytest
 from rich.console import Console
 from typer.testing import CliRunner
 
+from easycat._provider_registry import provider_probe_urls
 from easycat.cli._app import _COMMAND_TEXT, app
-from easycat.cli.diagnose import _env_checks as env_checks_module
 from easycat.cli.diagnose import _host_checks as host_checks_module
 from easycat.cli.diagnose import doctor as doctor_module
 from easycat.errors import REGISTRY
@@ -495,7 +495,7 @@ def test_doctor_provider_accepts_credential_sharing_provider(
     assert reach_rows == ["reach_openai"]
     assert checks["reach_openai"]["requirement"] == "required"
     assert checks["reach_openai"]["field"] == "OPENAI_API_KEY"
-    assert probed == [env_checks_module._PROVIDER_PROBE_URL["openai"]]
+    assert probed == [provider_probe_urls()["openai"]]
 
 
 def test_doctor_provider_credential_sharing_provider_fails_when_key_missing(
@@ -957,7 +957,7 @@ required_env = ["OPENAI_API_KEY"]
     assert checks["env_openai"]["requirement"] == "required"
     assert checks["env_deepgram"]["status"] == "skip"
     assert checks["env_deepgram"]["requirement"] == "unused"
-    assert probed == [env_checks_module._PROVIDER_PROBE_URL["openai"]]
+    assert probed == [provider_probe_urls()["openai"]]
 
 
 def test_doctor_check_functions_are_pure() -> None:
@@ -965,29 +965,6 @@ def test_doctor_check_functions_are_pure() -> None:
     py_check = doctor_module.check_python_version()
     assert py_check.status == "ok"
     assert "Python" in py_check.detail
-
-
-@pytest.mark.parametrize(
-    ("backend", "status", "detail"),
-    [
-        ("soxr", "ok", "soxr high-quality backend"),
-        ("scipy", "ok", "scipy high-quality backend"),
-        ("linear", "skip", "filtered linear fallback"),
-    ],
-)
-def test_doctor_reports_resampling_backend(
-    monkeypatch: pytest.MonkeyPatch,
-    backend: str,
-    status: str,
-    detail: str,
-) -> None:
-    monkeypatch.setattr(host_checks_module, "resample_backend", lambda: backend)
-
-    result = doctor_module.check_resampling_backend()
-
-    assert result.name == "audio_resampling"
-    assert result.status == status
-    assert detail in result.detail
 
 
 def test_doctor_version_detail_is_plain_text(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1384,7 +1361,6 @@ def test_doctor_env_file_carries_the_scaffold_variables(
         (lambda: doctor_module.check_python_version(), "static"),
         (lambda: doctor_module.check_easycat_version(), "import"),
         (lambda: doctor_module.check_onnxruntime(), "import"),
-        (lambda: doctor_module.check_resampling_backend(), "import"),
         (lambda: doctor_module.check_microphone(), "hardware"),
         (lambda: doctor_module.check_journal_writable(), "filesystem"),
         (lambda: doctor_module.check_disk_space(), "filesystem"),

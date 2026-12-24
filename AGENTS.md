@@ -57,9 +57,8 @@ Prefer the `just` recipes when available; they shell out through `uv`.
 - Use 4-space indentation and keep lines within Ruff’s configured limit (`99`).
 - Naming: modules/functions `snake_case`, classes `PascalCase`, constants `UPPER_SNAKE_CASE`.
 - Keep provider implementations focused (one provider per file) and prefer small, composable modules.
-- When adding built-in STT/TTS providers, add the config dataclass to the
-  matching typing union and add one `ProviderSpec` to the central catalog;
-  do not edit derived provider maps directly.
+- When adding built-in STT/TTS providers, add one `ProviderSpec` to the
+  central catalog.
 - Let Ruff manage import ordering and common style rules; run it before opening a PR.
 
 ## Testing Guidelines

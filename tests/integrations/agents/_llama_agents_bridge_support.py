@@ -17,7 +17,6 @@ from easycat.integrations.agents._recorder import JournalAgentRecorder
 from easycat.integrations.agents.base import (
     AgentTurnInput,
     BridgeInputError,
-    CancellationMode,
     RecorderContext,
 )
 from easycat.integrations.agents.llama_agents import LlamaAgentsBridge
@@ -30,7 +29,6 @@ __all__ = [
     "AsyncIterator",
     "BridgeInputError",
     "CancelToken",
-    "CancellationMode",
     "InMemoryArtifactStore",
     "InMemoryRingBuffer",
     "JournalAgentRecorder",
@@ -160,7 +158,7 @@ class _LocalWorkflow(_FakeWorkflowBase):
         self.result = result
         self.calls: list[dict[str, Any]] = []
         self.last_handler: _FakeHandler | None = None
-        self.interruption: tuple[str, CancellationMode] | None = None
+        self.interruption: str | None = None
 
     def run(self, **kwargs: Any) -> _FakeHandler:
         self.calls.append(kwargs)
@@ -172,8 +170,8 @@ class _LocalWorkflow(_FakeWorkflowBase):
         self.last_handler = handler
         return handler
 
-    def apply_interruption(self, delivered_text: str, mode: CancellationMode) -> None:
-        self.interruption = (delivered_text, mode)
+    def apply_interruption(self, delivered_text: str) -> None:
+        self.interruption = delivered_text
 
 
 class _BlockingHandler:

@@ -14,7 +14,6 @@ import re
 import shlex
 import subprocess
 from dataclasses import dataclass
-from difflib import get_close_matches
 from importlib.resources import files
 from pathlib import Path
 from string import Template
@@ -25,7 +24,7 @@ import typer
 from rich.markup import escape
 from rich.prompt import Prompt
 
-from easycat._provider_registry import provider_env_vars, provider_extras
+from easycat._provider_registry import provider_env_vars, provider_extras, stt_tts_catalogs
 from easycat.cli._errors import cli_command
 from easycat.cli._output import (
     emit_command_error,
@@ -47,11 +46,8 @@ from easycat.errors import (
     EASYCAT_E101,
     EASYCAT_E102,
     EASYCAT_E103,
-    EASYCAT_E104,
     EasyCatError,
 )
-from easycat.stt.factory import available_stt_providers
-from easycat.tts.factory import available_tts_providers
 
 _SCAFFOLD_DEFAULTS: dict[str, str] = {
     "AGENT_NAME": "Support",
@@ -64,31 +60,6 @@ _SCAFFOLD_DEFAULTS: dict[str, str] = {
 # Files we'll run through ``string.Template`` before copying.  Anything
 # else is copied byte-for-byte.
 _TEMPLATED_SUFFIXES: frozenset[str] = frozenset({".py", ".toml", ".md", ".txt", ".example"})
-
-
-def _provider_to_extra() -> dict[str, str]:
-    """Provider name → optional extra that ships its SDK.
-
-    Used to keep the scaffolded ``pyproject.toml`` in sync with the
-    requested providers (e.g. ``stt="deepgram/flux"`` adds ``deepgram``
-    to the extras list).  Derived from the live STT/TTS provider catalogs
-    (entry-point discovery included) so new providers scaffold correctly
-    without touching this file.
-    """
-    return provider_extras()
-
-
-def _provider_to_env_var() -> dict[str, str]:
-    """Provider name → env var that holds its API key.
-
-    Used to extend the scaffolded ``.env.example`` so the developer sees
-    every key they need.  Derived from the live STT/TTS provider catalogs
-    (entry-point discovery included), so third-party providers registered
-    via ``register_stt_provider`` / ``register_tts_provider`` or the
-    ``easycat.stt_providers`` / ``easycat.tts_providers`` entry-point
-    groups surface here too.
-    """
-    return provider_env_vars()
 
 
 _FALLBACK_EASYCAT_VERSION_FLOOR = "0.1.0"
@@ -763,10 +734,11 @@ def _validate_for_template(cfg: InitConfig) -> None:
     # ``easycat init`` accepted.  Without this, a typo like
     # ``stt="deepgrm/flux"`` writes happily and explodes with
     # ``EASYCAT_E104`` only when the user runs ``python agent.py``.
+    stt_catalog, tts_catalog = stt_tts_catalogs()
     if cfg.stt:
-        _validate_provider_spec(cfg.stt, available_stt_providers(), kind="STT")
+        stt_catalog.validate_name(_provider_name(cfg.stt))
     if cfg.tts:
-        _validate_provider_spec(cfg.tts, available_tts_providers(), kind="TTS")
+        tts_catalog.validate_name(_provider_name(cfg.tts))
     if cfg.mcp_servers:
         for uri in cfg.mcp_servers:
             if not any(uri.startswith(scheme) for scheme in _VALID_MCP_SCHEMES):
@@ -777,25 +749,6 @@ def _validate_for_template(cfg: InitConfig) -> None:
                         "'stdio://npx -y @modelcontextprotocol/server-filesystem')."
                     )
                 )
-
-
-def _validate_provider_spec(spec: str, available: list[str], *, kind: str) -> None:
-    """Ensure ``"provider/model"`` shortcuts use a known provider name.
-
-    Mirrors the registry/fuzzy-suggest behavior of ``parse_stt_string`` /
-    ``parse_tts_string`` without requiring an API key — which the user
-    typically has not exported yet at scaffold time.
-    """
-    provider = spec.partition("/")[0].strip().lower()
-    if provider in available:
-        return
-    suggestion = get_close_matches(provider, available, n=1, cutoff=0.5)
-    hint = f" Did you mean {suggestion[0]!r}?" if suggestion else ""
-    raise EASYCAT_E104(
-        provider=f"{provider} ({kind})",
-        available=", ".join(available),
-        hint=hint,
-    )
 
 
 def _config_extra_kwargs(cfg: InitConfig) -> str:
@@ -826,7 +779,7 @@ def _extras_for(cfg: InitConfig) -> str:
     for spec in (cfg.stt, cfg.tts):
         if not spec:
             continue
-        extra = _provider_to_extra().get(_provider_name(spec))
+        extra = provider_extras().get(_provider_name(spec))
         if extra and extra not in seen:
             extras.append(extra)
             seen.add(extra)
@@ -845,7 +798,7 @@ def _extra_env_vars(cfg: InitConfig) -> str:
     for spec in (cfg.stt, cfg.tts):
         if not spec:
             continue
-        var = _provider_to_env_var().get(_provider_name(spec))
+        var = provider_env_vars().get(_provider_name(spec))
         if var and var not in seen:
             extra.append(f"{var}=")
             seen.add(var)
@@ -861,7 +814,7 @@ def _required_env_for(cfg: InitConfig) -> tuple[str, ...]:
     for provider_spec in (cfg.stt, cfg.tts):
         if not provider_spec:
             continue
-        var = _provider_to_env_var().get(_provider_name(provider_spec))
+        var = provider_env_vars().get(_provider_name(provider_spec))
         if var and var not in seen:
             required.append(var)
             seen.add(var)

@@ -54,17 +54,9 @@ class ToneTTS:
     async def cancel(self) -> None:
         self._cancelled = True
 
-    def version_info(self) -> dict[str, str]:
-        return {
-            "provider": "tone",
-            "model": self.config.model,
-            "api_version": "offline-v1",
-            "sdk_version": "none",
-        }
-
 
 def register() -> None:
-    """Make ``tts="tone"`` available to ``EasyConfig``."""
+    """Make ``tts="tone"`` available to ``create_tts`` and every config."""
     register_tts_provider(
         "tone",
         ToneTTS,

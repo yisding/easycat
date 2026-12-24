@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import pytest
-from easycat import EasyConfig, STTProviderConfig, available_stt_providers, create_stt_provider
+from easycat import available_stt_providers, create_stt
 from easycat.testing import STTProviderContractSuite
 
 from custom_stt import ScriptedSTT, ScriptedSTTConfig, register
@@ -16,27 +15,15 @@ class TestScriptedSTTContract(STTProviderContractSuite):
 def test_registers_named_stt_shortcut() -> None:
     register()
     assert "scripted" in available_stt_providers()
-    assert isinstance(
-        create_stt_provider(STTProviderConfig(provider="scripted")),
-        ScriptedSTT,
-    )
+    assert isinstance(create_stt("scripted"), ScriptedSTT)
 
 
-def test_version_info_reports_all_journal_fields() -> None:
-    assert set(ScriptedSTT().version_info()) >= {
-        "provider",
-        "model",
-        "api_version",
-        "sdk_version",
-    }
-
-
-def test_easyconfig_resolves_the_shortcut_and_its_model(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("OPENAI_API_KEY", "test")
+def test_shortcut_and_options_reach_the_config() -> None:
     register()
-    config = EasyConfig(stt="scripted/custom-model")
+    provider = create_stt("scripted/custom-model", transcript="Hi.")
 
-    assert config.stt == ScriptedSTTConfig(model="custom-model")
+    assert isinstance(provider, ScriptedSTT)
+    assert provider.config == ScriptedSTTConfig(model="custom-model", transcript="Hi.")
 
 
 # LIVE TODO: add a separate test class marked ``integration_live``,

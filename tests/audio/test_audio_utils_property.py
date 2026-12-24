@@ -3,9 +3,7 @@
 These complement the example-based tests in ``test_audio_utils.py`` by
 asserting structural invariants over randomized PCM16 input: same-rate
 identity, output sized within int16 bounds, valid byte alignment, and
-never-crash on odd trailing bytes. They exercise the pure-Python linear
-backend directly so results are deterministic regardless of which
-optional native backend (soxr/scipy) happens to be installed.
+never-crash on odd trailing bytes.
 """
 
 from __future__ import annotations
@@ -15,7 +13,6 @@ import struct
 from hypothesis import given
 from hypothesis import strategies as st
 
-import easycat._audio_utils as au
 from easycat._audio_utils import resample, to_mono
 
 _INT16 = st.integers(min_value=-32768, max_value=32767)
@@ -37,10 +34,10 @@ def test_resample_same_rate_is_identity(samples: list[int], rate: int) -> None:
     from_rate=_RATES,
     to_rate=_RATES,
 )
-def test_resample_linear_output_is_aligned_int16(
+def test_resample_output_is_aligned_int16(
     samples: list[int], from_rate: int, to_rate: int
 ) -> None:
-    out = au._resample_linear(_pcm16(samples), from_rate, to_rate)
+    out = resample(_pcm16(samples), from_rate, to_rate)
     # Output is whole PCM16 frames and every decoded sample is in range.
     assert len(out) % 2 == 0
     decoded = struct.unpack(f"<{len(out) // 2}h", out)

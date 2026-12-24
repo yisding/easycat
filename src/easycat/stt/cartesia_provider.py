@@ -40,7 +40,6 @@ class CartesiaSTTConfig:
     # ``language != "en"`` config. Pin ``model`` explicitly to override.
     model: str | None = None
     language: str = "en"
-    encoding: str = "pcm_s16le"
     sample_rate: int = 16000
     # VAD threshold (0.0–1.0), ``ink-whisper`` only. Kept at 0.0 so
     # EasyCat's own turn manager owns endpointing decisions; ink-whisper
@@ -58,18 +57,6 @@ class CartesiaSTTConfig:
     ws_connect: Any = field(default=None, repr=False)
     # Optional EventBus for provider-error observability
     event_bus: Any = field(default=None, repr=False)
-
-    def __post_init__(self) -> None:
-        normalized_encoding = (
-            self.encoding.strip().lower() if isinstance(self.encoding, str) else ""
-        )
-        if normalized_encoding != "pcm_s16le":
-            raise ValueError(
-                f"Unsupported Cartesia STT encoding: {self.encoding!r}. "
-                "EasyCat's streaming STT path sends pcm_s16le PCM; other "
-                "encodings require a matching encoder."
-            )
-        self.encoding = normalized_encoding
 
     @property
     def resolved_model(self) -> str:
@@ -112,15 +99,9 @@ class CartesiaSTT(WebSocketSTTBase):
     """
 
     def __init__(self, config: CartesiaSTTConfig) -> None:
-        # Like the other bundled streaming STT providers, accept any upstream
-        # PCM rate and resample to the configured ``sample_rate`` in
-        # ``_on_audio`` rather than rejecting mismatches. ``expected_sample_rate``
-        # is left as ``None`` so the base validator only enforces PCM encoding
-        # and callers can swap providers without crashing.
         super().__init__(
             provider_name="cartesia_stt",
             provider_error_name="cartesia",
-            expected_sample_rate=None,
             close_timeout=5.0,
         )
         self._config = config
@@ -176,16 +157,11 @@ class CartesiaSTT(WebSocketSTTBase):
             return
 
         sent = await ws.send_prepared(lambda: prepare() or None)
+        # A send fenced behind reconnect belongs to the replacement socket, not
+        # the socket whose reconnect callback is currently closing its
+        # transcript boundary. Count it only after the send succeeds so that
+        # callback cannot finalize a future epoch.
         if sent:
-            self._audio_epoch += 1
-
-    async def _append_audio(self, data: bytes) -> None:
-        if data:
-            await self._send_ws(data)
-            # A send fenced behind reconnect belongs to the replacement
-            # socket, not the socket whose reconnect callback is currently
-            # closing its transcript boundary. Count it only after the send
-            # succeeds so that callback cannot finalize a future epoch.
             self._audio_epoch += 1
 
     async def _flush_audio_resampler(self) -> None:
@@ -254,7 +230,7 @@ class CartesiaSTT(WebSocketSTTBase):
         params = {
             "model": self._config.resolved_model,
             "language": self._config.language,
-            "encoding": self._config.encoding,
+            "encoding": "pcm_s16le",
             "sample_rate": str(self._config.sample_rate),
         }
         # ``min_volume`` / ``max_silence_duration_secs`` configure the

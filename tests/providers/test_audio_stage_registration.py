@@ -122,53 +122,10 @@ class FakeEchoCanceller:
 
 
 @pytest.fixture(autouse=True)
-def restore_audio_stage_catalogs():
-    snapshots = []
+def restore_audio_stage_catalogs(monkeypatch: pytest.MonkeyPatch) -> None:
     for catalog in (VAD_CATALOG, NOISE_CATALOG, ECHO_CATALOG):
-        snapshots.append(
-            (
-                catalog,
-                dict(catalog.providers),
-                dict(catalog.env_vars),
-                dict(catalog.extras),
-                dict(catalog.api_domains),
-                dict(catalog.probe_modules),
-                dict(catalog.capabilities),
-                dict(catalog.capability_resolvers),
-                dict(catalog.config_to_provider),
-                catalog._discovered,
-            )
-        )
-    yield
-    for (
-        catalog,
-        providers,
-        env_vars,
-        extras,
-        api_domains,
-        probe_modules,
-        capabilities,
-        capability_resolvers,
-        reverse,
-        discovered,
-    ) in snapshots:
-        catalog.providers.clear()
-        catalog.providers.update(providers)
-        catalog.env_vars.clear()
-        catalog.env_vars.update(env_vars)
-        catalog.extras.clear()
-        catalog.extras.update(extras)
-        catalog.api_domains.clear()
-        catalog.api_domains.update(api_domains)
-        catalog.probe_modules.clear()
-        catalog.probe_modules.update(probe_modules)
-        catalog.capabilities.clear()
-        catalog.capabilities.update(capabilities)
-        catalog.capability_resolvers.clear()
-        catalog.capability_resolvers.update(capability_resolvers)
-        catalog.config_to_provider.clear()
-        catalog.config_to_provider.update(reverse)
-        object.__setattr__(catalog, "_discovered", discovered)
+        monkeypatch.setattr(catalog, "specs", dict(catalog.specs))
+        monkeypatch.setattr(catalog, "_discovered", catalog._discovered)
 
 
 def _easy_config(**kwargs) -> EasyConfig:

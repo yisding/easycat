@@ -1,10 +1,10 @@
-"""Noise reduction implementations: RNNoise (open-source) and Krisp (commercial).
+"""Noise reduction with RNNoise.
 
-Both implement the NoiseReducer protocol from providers.py:
+Reducers implement the NoiseReducer protocol from providers.py:
     async def process(self, chunk: AudioChunk) -> AudioChunk
 
-The factory function `create_noise_reducer` selects the best available backend
-with automatic fallback from Krisp -> RNNoise -> passthrough.
+The factory function `create_noise_reducer` uses RNNoise when it is installed
+and otherwise passes audio through unchanged.
 """
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ from easycat._audio_utils import PCM16StreamResampler, to_mono, validate_pcm16_f
 from easycat._extras import require_module
 from easycat._pipeline_decisions import (
     NOISE_REDUCER_INSTANCE_METHODS,
-    has_provider_shape,
 )
 from easycat._provider_catalog import ProviderCatalog
 from easycat.audio_format import AudioChunk, AudioFormat
@@ -29,18 +28,8 @@ logger = logging.getLogger(__name__)
 
 # Frame size expected by RNNoise: 480 samples at 48 kHz (10 ms)
 _RNNOISE_FRAME_SAMPLES = 480
-NoiseReducerBackend: TypeAlias = Literal["auto", "krisp", "rnnoise"]
-_VALID_NOISE_REDUCER_BACKENDS: tuple[NoiseReducerBackend, ...] = (
-    "auto",
-    "krisp",
-    "rnnoise",
-)
-NOISE_REDUCER_PROVIDER_ENTRY_POINT_GROUP = "easycat.noise_reducer_providers"
-_CATALOG = ProviderCatalog(
-    specs={},
-    kind="noise reducer",
-    entry_point_group=NOISE_REDUCER_PROVIDER_ENTRY_POINT_GROUP,
-)
+NoiseReducerBackend: TypeAlias = Literal["auto", "rnnoise"]
+_VALID_NOISE_REDUCER_BACKENDS: tuple[NoiseReducerBackend, ...] = ("auto", "rnnoise")
 NoiseReducerFallbackPolicy: TypeAlias = Literal["passthrough", "error"]
 _VALID_NOISE_REDUCER_FALLBACK_POLICIES: tuple[NoiseReducerFallbackPolicy, ...] = (
     "passthrough",
@@ -50,9 +39,9 @@ _VALID_NOISE_REDUCER_FALLBACK_POLICIES: tuple[NoiseReducerFallbackPolicy, ...] =
 _NOISE_REDUCER_INSTALL_HINT = (
     "No noise-reduction backend is installed. Install RNNoise with: "
     "uv add 'easycat[rnnoise]'. From the EasyCat repo, use: "
-    "uv sync --extra rnnoise --group dev. Or configure Krisp (krisp-audio). "
-    "Pass NoiseReducerConfig(backend='rnnoise') / backend='krisp' to require a "
-    "specific backend, or fallback_policy='error' to fail loudly instead of "
+    "uv sync --extra rnnoise --group dev. "
+    "Pass NoiseReducerConfig(backend='rnnoise') to require it, or "
+    "fallback_policy='error' to fail loudly instead of "
     "passing audio through unchanged."
 )
 
@@ -81,9 +70,6 @@ def _clip_round_to_pcm16_bytes(samples: np.ndarray) -> bytes:
         struct.pack(f"<{n}h", *(max(-32768, min(32767, int(round(v)))) for v in samples))
     ``np.rint`` uses round-half-to-even, matching Python's built-in ``round()``,
     so the output is byte-identical to the scalar implementation.
-
-    numpy is imported lazily so importing this module does not require numpy
-    to be installed unless a noise-reduction backend that needs it is used.
     """
     import numpy as np
 
@@ -92,7 +78,7 @@ def _clip_round_to_pcm16_bytes(samples: np.ndarray) -> bytes:
     return clipped.tobytes()
 
 
-# ── RNNoise integration (open-source fallback) ─────────────────────
+# ── RNNoise integration ─────────────────────
 
 
 class RNNoiseReducer:
@@ -292,85 +278,6 @@ class RNNoiseReducer:
         }
 
 
-# ── Krisp integration (commercial) ─────────────────────────────────
-
-
-class KrispNoiseReducer:
-    """Noise reducer using Krisp SDK (commercial voice isolation).
-
-    Requires the Krisp SDK to be installed and a valid license.
-    If Krisp is not configured or the license is missing, raises RuntimeError.
-    """
-
-    def __init__(self, model_path: str | None = None) -> None:
-        self._session: Any = None
-        self._model_path = model_path
-        self._krisp_audio: Any = None
-        self._initialize()
-
-    def _initialize(self) -> None:
-        """Initialize the Krisp SDK and create a noise cancellation session."""
-        try:
-            krisp_audio = require_module("krisp_audio", purpose="Krisp noise reduction")
-        except ImportError as exc:
-            raise RuntimeError(str(exc)) from exc
-        config = {}
-        if self._model_path:
-            config["model_path"] = self._model_path
-        try:
-            self._session = krisp_audio.create_noise_cancellation_session(**config)
-        except Exception as exc:
-            raise RuntimeError(
-                f"Krisp SDK initialization failed (license or config issue): {exc}"
-            ) from exc
-        self._krisp_audio = krisp_audio
-        logger.info("Krisp noise reduction initialized")
-
-    async def process(self, chunk: AudioChunk) -> AudioChunk:
-        """Process audio through Krisp noise cancellation."""
-        if self._krisp_audio is None:
-            self._krisp_audio = require_module("krisp_audio", purpose="Krisp noise reduction")
-        cleaned_data = self._krisp_audio.process_frame(
-            self._session, chunk.data, chunk.format.sample_rate
-        )
-        return AudioChunk(
-            data=cleaned_data,
-            format=chunk.format,
-            timestamp=chunk.timestamp,
-        )
-
-    def close(self) -> None:
-        """Release Krisp session resources."""
-        if self._session is not None:
-            try:
-                if self._krisp_audio is None:
-                    self._krisp_audio = require_module(
-                        "krisp_audio", purpose="Krisp noise reduction"
-                    )
-                self._krisp_audio.destroy_session(self._session)
-            except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
-                pass
-            self._session = None
-
-    def __del__(self) -> None:
-        self.close()
-
-    def version_info(self) -> dict[str, str]:
-        sdk_ver = "unknown"
-        try:
-            from importlib.metadata import version
-
-            sdk_ver = version("krisp-audio")
-        except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
-            pass
-        return {
-            "provider": "krisp",
-            "model": "krisp-nc",
-            "api_version": "unknown",
-            "sdk_version": sdk_ver,
-        }
-
-
 # ── Factory ────────────────────────────────────────────────────────
 
 
@@ -378,17 +285,15 @@ class KrispNoiseReducer:
 class NoiseReducerConfig:
     """Configuration for noise reducer factory."""
 
-    # "krisp", "rnnoise", or "auto" (try krisp first, then rnnoise)
+    # "rnnoise", or "auto" (use rnnoise when it is installed)
     backend: NoiseReducerBackend = "auto"
     # What ``auto`` mode does when no real backend is installed:
     #   "passthrough" (default) — log a warning and pass audio through unchanged
     #     (graceful degradation, mirrors EchoCancellationConfig.fallback_policy).
     #   "error" — raise RuntimeError with an actionable install hint, the
-    #     safest-in-prod behavior. Forcing ``backend="rnnoise"``/"krisp" also
-    #     fails loudly when that specific backend is missing.
+    #     safest-in-prod behavior. Forcing ``backend="rnnoise"`` also
+    #     fails loudly when it is missing.
     fallback_policy: NoiseReducerFallbackPolicy = "passthrough"
-    # Krisp-specific
-    krisp_model_path: str | None = None
 
     def __post_init__(self) -> None:
         self.backend = _validate_noise_reducer_backend(self.backend)
@@ -412,68 +317,27 @@ class PassthroughNoiseReducer:
         }
 
 
-def register_noise_reducer_provider(
-    name: str,
-    provider_cls: type,
-    config_cls: type,
-    *,
-    env_var: str | None = None,
-    extra: str | None = None,
-    api_domains: tuple[str, ...] = (),
-    probe_module: str | None = None,
-    capabilities: frozenset[str] = frozenset(),
-) -> None:
-    """Register a third-party noise reducer and its discovery metadata."""
-    normalized = name.strip().lower() if isinstance(name, str) else ""
-    if normalized in _VALID_NOISE_REDUCER_BACKENDS:
-        raise ValueError(
-            f"Noise reducer provider name {normalized!r} is reserved by a built-in backend."
-        )
-    _CATALOG.register(
-        name,
-        provider_cls,
-        config_cls,
-        env_var=env_var,
-        extra=extra,
-        api_domains=api_domains,
-        probe_module=probe_module,
-        capabilities=capabilities,
-    )
+_CATALOG = ProviderCatalog(
+    "noise reducer",
+    instance_methods=NOISE_REDUCER_INSTANCE_METHODS,
+    entry_point_group="easycat.noise_reducer_providers",
+    builtin_names=_VALID_NOISE_REDUCER_BACKENDS,
+    builtin_config=lambda name: NoiseReducerConfig(backend=_validate_noise_reducer_backend(name)),
+)
 
-
-def available_noise_reducer_providers() -> list[str]:
-    """Return every built-in or registered noise-reducer provider name."""
-    return sorted(set(_VALID_NOISE_REDUCER_BACKENDS) | set(_CATALOG.available_names()))
-
-
-def is_noise_reducer_config(value: object) -> bool:
-    """True when ``value`` is a built-in or registered noise-reducer config."""
-    return isinstance(value, NoiseReducerConfig) or _CATALOG.is_config_instance(value)
-
-
-def parse_noise_reducer_string(spec: str) -> Any:
-    """Parse a built-in or registered ``provider/model`` shortcut."""
-    provider, separator, model = spec.partition("/")
-    normalized = provider.strip().lower()
-    if normalized in _VALID_NOISE_REDUCER_BACKENDS:
-        if separator and model.strip():
-            raise ValueError(
-                f"Built-in noise reducer backend {normalized!r} does not accept a model."
-            )
-        return NoiseReducerConfig(backend=normalized)
-    return _CATALOG.parse_string(spec)
+register_noise_reducer_provider = _CATALOG.register
+available_noise_reducer_providers = _CATALOG.available_names
+parse_noise_reducer_string = _CATALOG.parse_string
 
 
 def create_noise_reducer(config: Any = None) -> Any:
     """Create the best available noise reducer.
 
     Selection order:
-      1. If config.backend == "krisp": use Krisp (fail if unavailable)
-      2. If config.backend == "rnnoise": use RNNoise (fail if unavailable)
-      3. If config.backend == "auto" (default):
-         - Try Krisp first
-         - Fall back to RNNoise
-         - When neither is installed, honor ``fallback_policy``:
+      1. If config.backend == "rnnoise": use RNNoise (fail if unavailable)
+      2. If config.backend == "auto" (default):
+         - Try RNNoise
+         - When it is not installed, honor ``fallback_policy``:
            "passthrough" (default) logs a warning and returns a no-op
            passthrough; "error" raises RuntimeError with an install hint.
 
@@ -481,38 +345,23 @@ def create_noise_reducer(config: Any = None) -> Any:
     """
     if isinstance(config, str):
         config = parse_noise_reducer_string(config)
-    if config is not None and has_provider_shape(config, NOISE_REDUCER_INSTANCE_METHODS):
-        return config
-    if _CATALOG.is_config_instance(config):
-        return _CATALOG.create_from_config(config, event_bus=None)
+    if config is None:
+        config = NoiseReducerConfig()
+    if not isinstance(config, NoiseReducerConfig):
+        return _CATALOG.create(config)
+    backend = _validate_noise_reducer_backend(config.backend)
+    fallback_policy = _validate_noise_reducer_fallback_policy(config.fallback_policy)
 
-    cfg = config or NoiseReducerConfig()
-    if not isinstance(cfg, NoiseReducerConfig):
-        raise ValueError(  # noqa: TRY004 domain-specific validation error
-            f"Unsupported noise reducer configuration type: {type(cfg).__name__!r}. "
-            "Pass NoiseReducerConfig, a registered config, or a noise-reducer instance."
-        )
-    cfg.backend = _validate_noise_reducer_backend(cfg.backend)
-    cfg.fallback_policy = _validate_noise_reducer_fallback_policy(cfg.fallback_policy)
-
-    if cfg.backend == "krisp":
-        return KrispNoiseReducer(model_path=cfg.krisp_model_path)
-
-    if cfg.backend == "rnnoise":
+    if backend == "rnnoise":
         return RNNoiseReducer()
 
-    # Auto mode: try Krisp -> RNNoise -> fallback_policy
-    try:
-        return KrispNoiseReducer(model_path=cfg.krisp_model_path)
-    except (RuntimeError, ImportError):
-        logger.info("Krisp not available, trying RNNoise fallback")
-
+    # Auto mode: try RNNoise, then follow fallback_policy
     try:
         return RNNoiseReducer()
     except (RuntimeError, ImportError):
         logger.info("RNNoise not available")
 
-    if cfg.fallback_policy == "error":
+    if fallback_policy == "error":
         raise RuntimeError(_NOISE_REDUCER_INSTALL_HINT)
 
     logger.warning(

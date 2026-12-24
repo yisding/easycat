@@ -25,7 +25,7 @@ _LAZY: dict[str, tuple[str, str]] = {
     "OpenAISTT": ("easycat.stt.openai_provider", "OpenAISTT"),
     "OpenAISTTConfig": ("easycat.stt.openai_provider", "OpenAISTTConfig"),
     "STTBase": ("easycat.stt.base", "STTBase"),
-    "create_stt_provider": ("easycat.stt.factory", "create_stt_provider"),
+    "create_stt": ("easycat.stt.factory", "create_stt"),
 }
 
 
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from easycat.stt.cartesia_provider import CartesiaSTT, CartesiaSTTConfig
     from easycat.stt.deepgram_provider import DeepgramSTT, DeepgramSTTConfig
     from easycat.stt.elevenlabs_provider import ElevenLabsSTT, ElevenLabsSTTConfig
-    from easycat.stt.factory import create_stt_provider
+    from easycat.stt.factory import create_stt
     from easycat.stt.openai_provider import OpenAISTT, OpenAISTTConfig
     from easycat.stt.openai_realtime_provider import (
         OpenAIRealtimeSTT,

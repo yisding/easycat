@@ -1,19 +1,28 @@
-"""Shared provider registration, lookup, discovery, and metadata."""
+"""The table of providers behind each audio stage.
+
+Each stage (STT, TTS, VAD, noise reduction, echo cancellation) owns one
+:class:`ProviderCatalog`, and each provider is one :class:`ProviderSpec` in it.
+Building a provider, ``easycat doctor``, ``easycat init``, and redaction all
+read that spec, so a fact about a provider is written once.
+"""
 
 from __future__ import annotations
 
+import copy
 import importlib.metadata
 import logging
 import os
 import threading
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field, fields, is_dataclass, replace
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, fields, is_dataclass, replace
 from difflib import get_close_matches
 from typing import Any
 
 from easycat._credentials import has_usable_credential
+from easycat._pipeline_decisions import is_provider_instance
 from easycat._provider_domains import register_sensitive_api_domains
-from easycat.errors import EasyCatError, EasyConfigError
+from easycat.errors import EASYCAT_E104, EASYCAT_E203, EasyCatError, EasyConfigError
 
 logger = logging.getLogger("easycat")
 
@@ -21,16 +30,13 @@ ProviderCapabilityResolver = Callable[[Any, str | None], frozenset[str]]
 
 
 def inject_event_bus(config: Any, event_bus: Any) -> Any:
-    """Return *config* with ``event_bus`` structurally injected when possible.
+    """Return *config* with ``event_bus`` set when it declares an empty one.
 
-    "Needs an event bus" is derived from the config dataclass itself (it
-    declares an ``event_bus`` field) rather than from a hand-maintained
-    isinstance tuple, so any future event-bus-aware provider is included
-    automatically. An ``event_bus`` already set on the config wins.
+    "Needs an event bus" is read off the config dataclass itself, so a new
+    provider only has to declare the field. An ``event_bus`` already set on the
+    config wins.
     """
-    if event_bus is None:
-        return config
-    if not is_dataclass(config) or isinstance(config, type):
+    if event_bus is None or not is_dataclass(config) or isinstance(config, type):
         return config
     dataclass_config: Any = config
     if any(f.name == "event_bus" for f in fields(config)) and dataclass_config.event_bus is None:
@@ -38,115 +44,87 @@ def inject_event_bus(config: Any, event_bus: Any) -> Any:
     return config
 
 
+def _with_fields(config: Any, values: Mapping[str, Any]) -> Any:
+    """Return a copy of *config* with *values* set, leaving the original alone."""
+    if not values:
+        return config
+    if is_dataclass(config) and not isinstance(config, type):
+        return replace(config, **values)
+    clone = copy.copy(config)
+    for name, value in values.items():
+        if not hasattr(clone, name):
+            raise TypeError(f"{type(config).__name__} has no field {name!r}")
+        setattr(clone, name, value)
+    return clone
+
+
+def _resolve_api_key(env_var: str, given: object, overrides: Mapping[str, str] | None) -> str:
+    """Return the key the caller gave, else the override, else the environment variable's.
+
+    ``overrides`` maps an environment variable name to a key. Raises
+    ``EASYCAT_E203`` when every candidate is missing or blank.
+    """
+    for key in (given, (overrides or {}).get(env_var), os.getenv(env_var)):
+        if has_usable_credential(key):
+            return key
+    raise EASYCAT_E203(var=env_var)
+
+
 @dataclass(frozen=True)
 class ProviderSpec:
-    """Classes and discovery metadata for one provider."""
+    """Everything EasyCat knows about one provider."""
 
+    #: Called with one ``config_cls`` instance to build the provider.
     provider_cls: Callable[..., Any]
     config_cls: type
-    env_var: str | None
-    extra: str
-    api_domains: tuple[str, ...]
+    #: Environment variable holding the API key. ``None`` means no key is needed.
+    env_var: str | None = None
+    #: Install extra that ``easycat init`` adds to a generated project.
+    extra: str | None = None
+    #: Domains whose URLs are redacted from logs and bundles.
+    api_domains: tuple[str, ...] = ()
+    #: Module to look for when checking that the provider's SDK is installed.
     probe_module: str | None = None
-    capabilities: frozenset[str] = field(default_factory=frozenset)
+    #: URL that ``easycat doctor`` requests to check the network.
+    probe_url: str | None = None
+    capabilities: frozenset[str] = frozenset()
+    #: Adds capabilities that depend on the config or the selected model.
     capability_resolver: ProviderCapabilityResolver | None = None
 
 
-def _same_alias_metadata(first: ProviderSpec, second: ProviderSpec) -> bool:
-    """Whether two names are interchangeable after construction loses the name."""
-    return (
-        first.env_var == second.env_var
-        and first.extra == second.extra
-        and first.api_domains == second.api_domains
-        and first.probe_module == second.probe_module
-        and first.capabilities == second.capabilities
-        and first.capability_resolver is second.capability_resolver
-    )
-
-
-@dataclass(frozen=True)
 class ProviderCatalog:
-    """Open provider registry shared by audio-stage factories."""
+    """The named providers of one audio stage.
 
-    specs: Mapping[str, ProviderSpec]
-    kind: str
-    entry_point_group: str | None = None
-    providers: dict[str, tuple[Callable[..., Any], type]] = field(init=False)
-    env_vars: dict[str, str | None] = field(init=False)
-    extras: dict[str, str] = field(init=False)
-    api_domains: dict[str, tuple[str, ...]] = field(init=False)
-    probe_modules: dict[str, str | None] = field(init=False)
-    capabilities: dict[str, frozenset[str]] = field(init=False)
-    capability_resolvers: dict[str, ProviderCapabilityResolver | None] = field(init=False)
-    config_to_provider: dict[type, Callable[..., Any]] = field(init=False)
-    _discovered: bool = field(init=False, default=False)
-    _discovery_owner: int | None = field(init=False, default=None, repr=False, compare=False)
-    _discovery_lock: threading.RLock = field(
-        init=False,
-        default_factory=threading.RLock,
-        repr=False,
-        compare=False,
-    )
+    ``instance_methods`` are the methods that tell a built provider from a
+    config. VAD, noise reduction, and echo cancellation have built-in backends
+    that share one config class, so they are not in the table: such a stage
+    passes their names and ``builtin_config``, which turns a name into that
+    config.
+    """
 
-    def __post_init__(self) -> None:
-        config_to_provider: dict[type, Callable[..., Any]] = {}
-        config_to_name: dict[type, str] = {}
-        for name, spec in self.specs.items():
-            existing_provider = config_to_provider.get(spec.config_cls)
-            if existing_provider is not None:
-                existing_name = config_to_name[spec.config_cls]
-                existing_spec = self.specs[existing_name]
-                if existing_provider is not spec.provider_cls:
-                    raise ValueError(
-                        f"{self.kind} config class {spec.config_cls.__name__!r} is already "
-                        f"registered for provider {existing_name!r}; it cannot also map to "
-                        f"provider {name!r} with a different implementation."
-                    )
-                if not _same_alias_metadata(existing_spec, spec):
-                    raise ValueError(
-                        f"{self.kind} provider alias {name!r} shares config class "
-                        f"{spec.config_cls.__name__!r} with {existing_name!r}, so both "
-                        "aliases must use identical metadata."
-                    )
-            config_to_provider[spec.config_cls] = spec.provider_cls
-            config_to_name.setdefault(spec.config_cls, name)
+    def __init__(
+        self,
+        kind: str,
+        *,
+        instance_methods: Sequence[str],
+        entry_point_group: str | None = None,
+        specs: Mapping[str, ProviderSpec] | None = None,
+        builtin_names: Iterable[str] = (),
+        builtin_config: Callable[[str], Any] | None = None,
+    ) -> None:
+        self.kind = kind
+        self.instance_methods = tuple(instance_methods)
+        self.entry_point_group = entry_point_group
+        self.builtin_names = frozenset(builtin_names)
+        self.specs: dict[str, ProviderSpec] = {}
+        self._builtin_config = builtin_config
+        self._discovered = False
+        self._discovery_owner: int | None = None
+        self._lock = threading.RLock()
+        for name, spec in (specs or {}).items():
+            self._add(name, spec)
 
-        register_sensitive_api_domains(
-            domain for spec in self.specs.values() for domain in spec.api_domains
-        )
-        providers = {
-            name: (spec.provider_cls, spec.config_cls) for name, spec in self.specs.items()
-        }
-        object.__setattr__(self, "providers", providers)
-        object.__setattr__(
-            self, "env_vars", {name: spec.env_var for name, spec in self.specs.items()}
-        )
-        object.__setattr__(self, "extras", {name: spec.extra for name, spec in self.specs.items()})
-        object.__setattr__(
-            self,
-            "api_domains",
-            {name: spec.api_domains for name, spec in self.specs.items()},
-        )
-        object.__setattr__(
-            self,
-            "probe_modules",
-            {name: spec.probe_module for name, spec in self.specs.items()},
-        )
-        object.__setattr__(
-            self,
-            "capabilities",
-            {name: frozenset(spec.capabilities) for name, spec in self.specs.items()},
-        )
-        object.__setattr__(
-            self,
-            "capability_resolvers",
-            {name: spec.capability_resolver for name, spec in self.specs.items()},
-        )
-        object.__setattr__(
-            self,
-            "config_to_provider",
-            config_to_provider,
-        )
+    # ── Registration ─────────────────────────────────────────────
 
     def register(
         self,
@@ -156,96 +134,79 @@ class ProviderCatalog:
         *,
         env_var: str | None = None,
         extra: str | None = None,
-        api_domains: tuple[str, ...] = (),
+        api_domains: Iterable[str] = (),
         probe_module: str | None = None,
-        capabilities: frozenset[str] = frozenset(),
+        probe_url: str | None = None,
+        capabilities: Iterable[str] = (),
         capability_resolver: ProviderCapabilityResolver | None = None,
     ) -> None:
-        """Register a provider; identical registration is idempotent."""
+        """Register a provider under *name*.
+
+        ``provider_cls`` is called with one ``config_cls`` instance. The keyword
+        arguments are optional metadata; see :class:`ProviderSpec` for what each
+        one feeds. ``capability_resolver`` receives the config (when there is
+        one) and the selected model, and its result is added to
+        ``capabilities``. Registering the same provider twice does nothing.
+        """
+        self._add(
+            name,
+            ProviderSpec(
+                provider_cls=provider_cls,
+                config_cls=config_cls,
+                env_var=env_var,
+                extra=extra,
+                api_domains=tuple(api_domains),
+                probe_module=probe_module,
+                probe_url=probe_url,
+                capabilities=frozenset(capabilities),
+                capability_resolver=capability_resolver,
+            ),
+        )
+
+    def _add(self, name: str, spec: ProviderSpec) -> None:
         normalized = name.strip().lower() if isinstance(name, str) else ""
         if not normalized:
             raise ValueError(f"{self.kind} provider name must be a non-empty string.")
-        if env_var is not None and not env_var.strip():
+        if normalized in self.builtin_names:
+            raise ValueError(
+                f"{self.kind} provider name {normalized!r} is reserved by a built-in backend."
+            )
+        if spec.env_var is not None and not spec.env_var.strip():
             raise ValueError(
                 f"{self.kind} provider {normalized!r} env_var must be non-empty or None."
             )
-        with self._discovery_lock:
-            existing = self.providers.get(normalized)
+        with self._lock:
+            existing = self.specs.get(normalized)
+            if existing == spec:
+                return
             if existing is not None:
-                same_metadata = (
-                    self.env_vars[normalized] == env_var
-                    and self.extras.get(normalized, "") == (extra or "")
-                    and self.api_domains.get(normalized, ()) == tuple(api_domains)
-                    and self.probe_modules.get(normalized) == probe_module
-                    and self.capabilities.get(normalized, frozenset()) == frozenset(capabilities)
-                    and self.capability_resolvers.get(normalized) is capability_resolver
-                )
-                if existing == (provider_cls, config_cls) and same_metadata:
-                    return
                 raise ValueError(
                     f"{self.kind} provider {normalized!r} is already registered "
-                    f"with a different provider/config/env_var."
+                    "with different classes or metadata."
                 )
-            existing_provider = self.config_to_provider.get(config_cls)
-            if existing_provider is not None:
-                existing_name = next(
-                    name
-                    for name, (candidate_provider, candidate_config) in self.providers.items()
-                    if candidate_config is config_cls and candidate_provider is existing_provider
-                )
-                if existing_provider is not provider_cls:
+            # Two names may share a config class only as plain aliases: once a
+            # config is built, nothing records which name it came from.
+            for other_name, other in self.specs.items():
+                if other.config_cls is spec.config_cls and other != spec:
                     raise ValueError(
-                        f"{self.kind} config class {config_cls.__name__!r} is already registered "
-                        f"for provider {existing_name!r}; it cannot also map to provider "
-                        f"{normalized!r} with a different implementation."
+                        f"{self.kind} config class {spec.config_cls.__name__!r} is already "
+                        f"registered for provider {other_name!r}. A second name for it, "
+                        f"{normalized!r}, must use the same provider class and metadata."
                     )
-                alias_spec = ProviderSpec(
-                    provider_cls=provider_cls,
-                    config_cls=config_cls,
-                    env_var=env_var,
-                    extra=extra or "",
-                    api_domains=tuple(api_domains),
-                    probe_module=probe_module,
-                    capabilities=frozenset(capabilities),
-                    capability_resolver=capability_resolver,
-                )
-                existing_spec = ProviderSpec(
-                    provider_cls=provider_cls,
-                    config_cls=config_cls,
-                    env_var=self.env_vars[existing_name],
-                    extra=self.extras[existing_name],
-                    api_domains=self.api_domains[existing_name],
-                    probe_module=self.probe_modules[existing_name],
-                    capabilities=self.capabilities[existing_name],
-                    capability_resolver=self.capability_resolvers[existing_name],
-                )
-                if not _same_alias_metadata(existing_spec, alias_spec):
-                    raise ValueError(
-                        f"{self.kind} provider alias {normalized!r} shares config class "
-                        f"{config_cls.__name__!r} with {existing_name!r}, so both aliases "
-                        "must use identical metadata."
-                    )
-            self.providers[normalized] = (provider_cls, config_cls)
-            self.env_vars[normalized] = env_var
-            self.extras[normalized] = extra or ""
-            self.api_domains[normalized] = tuple(api_domains)
-            self.probe_modules[normalized] = probe_module
-            self.capabilities[normalized] = frozenset(capabilities)
-            self.capability_resolvers[normalized] = capability_resolver
-            self.config_to_provider[config_cls] = provider_cls
-            register_sensitive_api_domains(api_domains)
+            self.specs[normalized] = spec
+            register_sensitive_api_domains(spec.api_domains)
 
     def discover(self) -> None:
         """Load entry-point registration callbacks once, logging failures."""
         if self._discovered or not self.entry_point_group:
             return
-        with self._discovery_lock:
+        with self._lock:
             if self._discovered:
                 return
             owner = threading.get_ident()
             if self._discovery_owner == owner:
                 return
-            object.__setattr__(self, "_discovery_owner", owner)
+            self._discovery_owner = owner
             try:
                 entry_points = importlib.metadata.entry_points(group=self.entry_point_group)
                 for entry_point in entry_points:
@@ -274,127 +235,23 @@ class ProviderCatalog:
             else:
                 # Completion is published only after every registration
                 # callback finishes, so the lock-free fast path cannot observe
-                # partially populated catalog dictionaries.
-                object.__setattr__(self, "_discovered", True)
+                # a partially populated catalog.
+                self._discovered = True
             finally:
-                object.__setattr__(self, "_discovery_owner", None)
+                self._discovery_owner = None
+
+    # ── Lookup ───────────────────────────────────────────────────
 
     def available_names(self) -> list[str]:
-        """Return every registered provider name, sorted."""
+        """Return every valid provider name for this stage, sorted."""
         self.discover()
-        return sorted(self.providers)
-
-    def is_config_instance(self, value: object) -> bool:
-        """True when ``value`` is an instance of a registered config class."""
-        self.discover()
-        return type(value) in self.config_to_provider
-
-    def provider_for_config(self, config_type: type) -> Callable[..., Any]:
-        """Look up the provider class implementing ``config_type``."""
-        self.discover()
-        provider_cls = self.config_to_provider.get(config_type)
-        if provider_cls is None:
-            raise ValueError(f"Unsupported {self.kind} configuration type.")
-        return provider_cls
-
-    def capabilities_for(
-        self,
-        provider: str,
-        *,
-        config: Any = None,
-        model: str | None = None,
-    ) -> frozenset[str]:
-        """Resolve static and config/model-dependent capabilities."""
-        self.discover()
-        resolved = set(self.capabilities.get(provider, ()))
-        resolver = self.capability_resolvers.get(provider)
-        if resolver is not None:
-            resolved.update(resolver(config, model))
-        return frozenset(resolved)
-
-    def capabilities_for_config(self, config: Any) -> frozenset[str]:
-        """Resolve capabilities for a registered concrete config instance."""
-        self.discover()
-        config_type = type(config)
-        provider = next(
-            (
-                name
-                for name, (_provider, candidate) in self.providers.items()
-                if candidate is config_type
-            ),
-            None,
-        )
-        if provider is None:
-            return frozenset()
-        model = getattr(config, getattr(config_type, "MODEL_FIELD", "model"), None)
-        return self.capabilities_for(provider, config=config, model=model)
-
-    def create_provider(
-        self,
-        provider: object,
-        *,
-        params: Mapping[str, Any] | None = None,
-        api_key: str | None = None,
-        event_bus: Any = None,
-    ) -> Any:
-        """Build a provider from its registered name and config parameters."""
-        name = self.validate_name(provider)
-        provider_cls, config_cls = self.providers[name]
-        kwargs = dict(params or {})
-        if api_key is not None:
-            kwargs["api_key"] = api_key
-        try:
-            config = config_cls(**kwargs)
-        except EasyCatError:
-            raise
-        except (TypeError, ValueError) as exc:
-            raise EasyConfigError(
-                f"Invalid params for {provider!r} {self.kind} provider: {exc}"
-            ) from exc
-        if self.env_vars[name] is not None and not has_usable_credential(
-            getattr(config, "api_key", None)
-        ):
-            raise EasyConfigError(f"API key is required for {self.kind} provider '{provider}'")
-        try:
-            return provider_cls(inject_event_bus(config, event_bus))
-        except EasyCatError:
-            raise
-        except (TypeError, ValueError) as exc:
-            raise EasyConfigError(
-                f"Could not construct {provider!r} {self.kind} provider: {exc}"
-            ) from exc
-
-    def create_from_config(self, config: Any, event_bus: Any) -> Any:
-        """Build a provider, injecting an event bus when its config declares one."""
-        config_type = type(config)
-        provider_cls = self.provider_for_config(config_type)
-        provider_name = next(
-            name
-            for name, (candidate_provider, candidate_config) in self.providers.items()
-            if candidate_config is config_type and candidate_provider is provider_cls
-        )
-        if self.env_vars[provider_name] is not None and not has_usable_credential(
-            getattr(config, "api_key", None)
-        ):
-            raise EasyConfigError(
-                f"API key is required for {self.kind} provider {provider_name!r}"
-            )
-        try:
-            return provider_cls(inject_event_bus(config, event_bus))
-        except EasyCatError:
-            raise
-        except (TypeError, ValueError) as exc:
-            raise EasyConfigError(
-                f"Could not construct {provider_name!r} {self.kind} provider: {exc}"
-            ) from exc
+        return sorted(self.builtin_names | self.specs.keys())
 
     def validate_name(self, provider: object) -> str:
         """Return a normalized registered name or raise ``EASYCAT_E104``."""
-        from easycat.errors import EASYCAT_E104
-
         self.discover()
         name = provider.strip().lower() if isinstance(provider, str) else ""
-        if name not in self.providers:
+        if name not in self.specs:
             available = self.available_names()
             suggestion = get_close_matches(name, available, n=1, cutoff=0.5)
             hint = f" Did you mean {suggestion[0]!r}?" if suggestion else ""
@@ -405,31 +262,138 @@ class ProviderCatalog:
             )
         return name
 
-    def parse_string(
-        self, spec: str, *, api_key_overrides: Mapping[str, str] | None = None
-    ) -> Any:
-        """Parse ``provider/model`` and resolve its credential."""
-        from easycat.errors import EASYCAT_E203
+    def name_for_config(self, config: object) -> str | None:
+        """Return the provider name behind a config object, or ``None``.
 
-        provider, _, model_token = spec.partition("/")
-        model = model_token.strip() or None
-        provider = self.validate_name(provider)
+        A subclass of a registered config class belongs to the same provider.
+        """
+        self.discover()
+        return next(
+            (
+                name
+                for config_type in type(config).__mro__
+                for name, spec in self.specs.items()
+                if spec.config_cls is config_type
+            ),
+            None,
+        )
 
-        env_var = self.env_vars[provider]
-        api_key: str | None = None
-        if env_var is not None:
-            if api_key_overrides is not None and env_var in api_key_overrides:
-                api_key = api_key_overrides[env_var]
+    def is_config_instance(self, value: object) -> bool:
+        """True when ``value`` is an instance of a registered config class."""
+        return self.name_for_config(value) is not None
+
+    def capabilities_for(
+        self,
+        provider: str,
+        *,
+        config: Any = None,
+        model: str | None = None,
+    ) -> frozenset[str]:
+        """Resolve static and config/model-dependent capabilities."""
+        self.discover()
+        spec = self.specs.get(provider)
+        if spec is None:
+            return frozenset()
+        if spec.capability_resolver is None:
+            return spec.capabilities
+        return spec.capabilities | spec.capability_resolver(config, model)
+
+    def capabilities_for_config(self, config: Any) -> frozenset[str]:
+        """Resolve capabilities for a registered concrete config instance."""
+        provider = self.name_for_config(config)
+        if provider is None:
+            return frozenset()
+        return self.capabilities_for(provider, config=config, model=getattr(config, "model", None))
+
+    # ── Building ─────────────────────────────────────────────────
+
+    def create(self, spec: object, options: Mapping[str, Any] | None = None) -> Any:
+        """Build a provider from a name string or a config.
+
+        ``options`` are config fields and win over the ones in ``spec``. A
+        provider that is already built is returned unchanged and takes no
+        options.
+        """
+        options = options or {}
+        if is_provider_instance(spec, self.instance_methods):
+            if options:
+                raise EasyConfigError(
+                    f"{type(spec).__name__} is already built, so it takes no options "
+                    f"(got {', '.join(sorted(options))}). Set them where you build it."
+                )
+            return spec
+        if isinstance(spec, str):
+            config = self.parse_string(spec, options)
+        elif options and self.is_config_instance(spec):
+            with self._readable_errors("Invalid options for", self.name_for_config(spec)):
+                config = _with_fields(spec, options)
+        else:
+            config = spec
+        name = self.name_for_config(config)
+        if name is None:
+            if isinstance(config, type):
+                problem = f"{config.__name__} is a class, so create an instance of it first."
             else:
-                api_key = os.getenv(env_var, "")
-            if not has_usable_credential(api_key):
-                raise EASYCAT_E203(var=env_var)
+                problem = f"Unsupported {self.kind} configuration type: {type(config).__name__!r}."
+            raise ValueError(
+                f"{problem} Pass a provider name, a {self.kind} provider config, or a built "
+                f"{self.kind} provider."
+            )
+        config = self.with_credential(config)
+        with self._readable_errors("Could not construct", name):
+            return self.specs[name].provider_cls(config)
 
-        _, config_cls = self.providers[provider]
-        kwargs: dict[str, Any] = {}
-        if api_key is not None:
-            kwargs["api_key"] = api_key
-        if model:
-            model_field = getattr(config_cls, "MODEL_FIELD", "model")
-            kwargs[model_field] = model
-        return config_cls(**kwargs)
+    def parse_string(
+        self,
+        spec: str,
+        options: Mapping[str, Any] | None = None,
+        *,
+        api_key_overrides: Mapping[str, str] | None = None,
+    ) -> Any:
+        """Turn ``"provider"`` or ``"provider/model"`` into a config with its API key."""
+        provider, _, model = (part.strip() for part in spec.partition("/"))
+        if self._builtin_config is not None and provider.lower() in self.builtin_names:
+            if model:
+                raise ValueError(
+                    f"Built-in {self.kind} backend {provider.lower()!r} does not accept a model."
+                )
+            return _with_fields(self._builtin_config(provider.lower()), options or {})
+
+        name = self.validate_name(provider)
+        provider_spec = self.specs[name]
+        values = {"model": model, **(options or {})} if model else dict(options or {})
+        if provider_spec.env_var is not None:
+            values["api_key"] = _resolve_api_key(
+                provider_spec.env_var, values.get("api_key"), api_key_overrides
+            )
+        with self._readable_errors("Invalid options for", name):
+            return provider_spec.config_cls(**values)
+
+    def with_credential(
+        self, config: Any, *, api_key_overrides: Mapping[str, str] | None = None
+    ) -> Any:
+        """Return ``config`` with a usable API key, or raise ``EASYCAT_E203``.
+
+        A key found elsewhere goes on a copy, because the caller may share one
+        config between sessions.
+        """
+        name = self.name_for_config(config)
+        env_var = self.specs[name].env_var if name is not None else None
+        if env_var is None:
+            return config
+        given = getattr(config, "api_key", None)
+        api_key = _resolve_api_key(env_var, given, api_key_overrides)
+        if api_key == given:
+            return config
+        with self._readable_errors("Invalid options for", name):
+            return _with_fields(config, {"api_key": api_key})
+
+    @contextmanager
+    def _readable_errors(self, problem: str, name: str | None) -> Iterator[None]:
+        """Turn a constructor's ``TypeError`` or ``ValueError`` into ``EasyConfigError``."""
+        try:
+            yield
+        except EasyCatError:
+            raise
+        except (TypeError, ValueError) as exc:
+            raise EasyConfigError(f"{problem} {name!r} {self.kind} provider: {exc}") from exc

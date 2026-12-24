@@ -193,9 +193,9 @@ depend on this surface:
 - `AgentBridgeEvent` — normalized stream event yielded by bridges, including
   append-only text deltas and indexed text-part replacements.
 - `AgentRecorder` — write-side journal protocol passed into bridge turns.
-- `CancellationMode` — supported interruption and drain strategies.
 - `FrameworkStateSnapshot` — JSON-safe framework state captured by bridges.
-- `InterruptionPlan` — planned framework mutation used by interruption handling.
+- `journal_interruption` — writes the journal records around the history change
+  that a bridge makes in `apply_interruption`.
 - `INTERRUPTION_NOTE` — standard history note used when a partial assistant
   response is interrupted.
 - `BridgeTemplate` — starter base class for custom bridge authors; constructor
@@ -276,15 +276,13 @@ from easycat.integrations.agents import PydanticAIBridge
 - `TTSProvider`
 - `VADProvider`
 - `NoiseReducerConfig`
-- `STTProviderConfig`
-- `TTSProviderConfig`
 - `VADConfig`
 - `available_stt_providers`
 - `available_tts_providers`
 - `available_vad_providers`
 - `create_noise_reducer`
-- `create_stt_provider`
-- `create_tts_provider`
+- `create_stt`
+- `create_tts`
 - `create_vad`
 - `register_stt_provider`
 - `register_tts_provider`

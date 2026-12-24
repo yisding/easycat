@@ -38,6 +38,7 @@ from easycat._pipeline_decisions import (
 from easycat._provider_catalog import inject_event_bus
 from easycat.config._emergency_export import _emergency_export_enabled, install_emergency_export
 from easycat.echo_cancellation import EchoCancellationConfig, create_echo_canceller
+from easycat.errors import EasyCatError
 from easycat.events import EventBus
 from easycat.integrations.agents import ExternalAgentBridge
 from easycat.integrations.agents._agent_runner import (
@@ -47,7 +48,7 @@ from easycat.integrations.agents._agent_runner import (
 )
 from easycat.integrations.agents._factory import auto_adapt_agent
 from easycat.noise_reduction import NoiseReducerConfig, create_noise_reducer
-from easycat.providers import TransportLike
+from easycat.providers import Transport, provider_version_info
 from easycat.runtime.artifacts import FilesystemArtifactStore, InMemoryArtifactStore
 from easycat.runtime.capabilities import (
     bind_identity_sink_if_supported,
@@ -60,11 +61,7 @@ from easycat.session._types import Agent as _AgentProto
 from easycat.session._types import SessionConfig, SessionHelper
 from easycat.session.actions import SessionActionExecutor
 from easycat.smart_turn import SmartTurnConfig, create_smart_turn
-from easycat.stt.factory import (
-    STTProviderConfig,
-    create_stt_provider,
-    create_stt_provider_from_config,
-)
+from easycat.stt.factory import create_stt
 from easycat.stubs import NoopAgent
 from easycat.transports._webrtc_config import WebRTCTransportConfig
 from easycat.transports.local import LocalTransportConfig
@@ -72,11 +69,7 @@ from easycat.transports.telnyx_media import TelnyxTransportConfig
 from easycat.transports.twilio_media import TwilioTransportConfig
 from easycat.transports.websocket import WebSocketTransportConfig
 from easycat.transports.webtransport import WebTransportTransportConfig
-from easycat.tts.factory import (
-    TTSProviderConfig,
-    create_tts_provider,
-    create_tts_provider_from_config,
-)
+from easycat.tts.factory import create_tts
 from easycat.turn_manager import TurnManagerConfig, TurnMode
 from easycat.vad import create_vad
 
@@ -99,8 +92,7 @@ logger = logging.getLogger("easycat.config")
 
 # Re-export the provider factories so they keep their historical
 # ``easycat.config`` binding semantics — see the module docstring on
-# monkeypatching. ``create_stt_provider_from_config`` /
-# ``create_tts_provider_from_config`` / ``create_vad`` /
+# monkeypatching. ``create_stt`` / ``create_tts`` / ``create_vad`` /
 # ``create_noise_reducer`` / ``create_echo_canceller`` are referenced
 # unqualified below so a patch on this module's namespace takes effect.
 __all__ = [
@@ -160,13 +152,7 @@ def _transport_factories() -> dict[type[TransportConfig], Any]:
 
 
 def _create_transport(config: TransportConfig, event_bus: EventBus) -> Any:
-    # Discriminate a pre-built transport *instance* from a transport *config*
-    # using the narrow audio contract (TransportLike) rather than the full
-    # Transport protocol. The full protocol also requires version_info(), so
-    # checking it here would silently reject custom transports that satisfy the
-    # audio contract but do not implement version_info(), routing them to the
-    # config-factory path and raising a misleading "Unsupported ..." error.
-    if isinstance(config, TransportLike):
+    if isinstance(config, Transport):
         if hasattr(config, "_event_bus") and config._event_bus is None:
             config._event_bus = event_bus
         return config
@@ -180,28 +166,16 @@ def _create_transport(config: TransportConfig, event_bus: EventBus) -> Any:
     return factory(config, event_bus)
 
 
-def _is_stt_provider_instance(value: Any) -> bool:
-    return is_stt_provider_instance(value)
-
-
 def _create_stt(config: Any, event_bus: EventBus) -> Any:
-    if _is_stt_provider_instance(config):
+    if is_stt_provider_instance(config):
         return config
-    if isinstance(config, STTProviderConfig):
-        return create_stt_provider(config, event_bus)
-    return create_stt_provider_from_config(config, event_bus)
-
-
-def _is_tts_provider_instance(value: Any) -> bool:
-    return is_tts_provider_instance(value)
+    return create_stt(inject_event_bus(config, event_bus))
 
 
 def _create_tts(config: Any, event_bus: EventBus) -> Any:
-    if _is_tts_provider_instance(config):
+    if is_tts_provider_instance(config):
         return config
-    if isinstance(config, TTSProviderConfig):
-        return create_tts_provider(config, event_bus)
-    return create_tts_provider_from_config(config, event_bus)
+    return create_tts(inject_event_bus(config, event_bus))
 
 
 def _is_vad_provider_instance(value: Any) -> bool:
@@ -219,14 +193,14 @@ def _create_barge_in_vad(config: Any) -> Any | None:
 
     The STT ends the turns in this mode, so a call works without a VAD; the
     caller just cannot interrupt the bot. A backend that cannot be built is
-    therefore a warning, never a failed call. ``EasyConfigError`` is how the
+    therefore a warning, never a failed call. ``EasyCatError`` is how the
     provider catalog reports a registered backend it could not construct, such
     as one with no API key. Invalid built-in settings raise a plain
     ``ValueError`` and still propagate.
     """
     try:
         vad = _create_vad(config)
-    except (RuntimeError, ImportError, EasyConfigError) as exc:
+    except (RuntimeError, ImportError, EasyCatError) as exc:
         logger.warning(
             "No VAD could be built, so the caller cannot interrupt the bot while it "
             "thinks or speaks. The STT provider still ends the caller's turns. Cause: %s",
@@ -474,8 +448,8 @@ def _emit_provider_versions(
         ("echo_canceller", echo_canceller),
         ("agent", agent),
     ]:
-        if provider is not None and hasattr(provider, "version_info"):
-            versions[role] = provider.version_info()
+        if provider is not None:
+            versions[role] = provider_version_info(provider)
     kind = JournalRecordKind.EVENT
     validate_builtin_record(name="provider_versions", kind=kind, data=versions)
     journal.append(
@@ -525,8 +499,8 @@ class _AudioDecisions:
 class _AudioPipeline:
     """Resolved provider instances and their derived runtime flags."""
 
-    # These remain gradual because the public factory deliberately accepts
-    # pre-version_info provider shapes in addition to the full protocols.
+    # These remain gradual because the public factory accepts any object with
+    # the methods that Session calls.
     stt: Any
     tts: Any
     vad: Any

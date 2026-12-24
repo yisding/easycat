@@ -12,7 +12,6 @@ from tests.integrations.agents._recorder_support import make_recorder
 from ._langgraph_bridge_support import (
     AgentTurnInput,
     BridgeInputError,
-    CancellationMode,
     InMemoryRingBuffer,
     LangGraphBridge,
     _MockCompiledGraph,
@@ -89,8 +88,8 @@ async def test_async_only_graph_uses_async_state_apis_and_flushes_queued_rewrite
     assert graph.async_history_calls
     assert graph.sync_calls == []
 
-    bridge.apply_interruption("partial", CancellationMode.IMMEDIATE_STOP)
-    bridge.append_interruption_note("[user interrupted]")
+    bridge.apply_interruption("partial")
+    bridge.apply_interruption("", note="[user interrupted]")
     assert graph.async_update_calls == []
 
     async for _ in bridge.invoke(AgentTurnInput.from_text("two"), make_recorder()):
@@ -111,8 +110,8 @@ async def test_aclose_flushes_final_rewrite_and_interruption_note() -> None:
     async for _ in bridge.invoke(AgentTurnInput.from_text("one"), make_recorder()):
         pass
 
-    bridge.apply_interruption("partial", CancellationMode.IMMEDIATE_STOP)
-    bridge.append_interruption_note("[user interrupted]")
+    bridge.apply_interruption("partial")
+    bridge.apply_interruption("", note="[user interrupted]")
 
     await bridge.aclose()
 
@@ -133,12 +132,7 @@ async def test_async_interruption_boundary_waits_for_persisted_state() -> None:
     async for _ in bridge.invoke(AgentTurnInput.from_text("one"), recorder):
         pass
 
-    bridge.apply_interruption(
-        "partial",
-        CancellationMode.IMMEDIATE_STOP,
-        recorder=recorder,
-        caused_by_signal_id="sig-async",
-    )
+    bridge.apply_interruption("partial", recorder=recorder)
 
     names = [record.name for record in journal.read()]
     assert "state_committed" in names
@@ -151,7 +145,7 @@ async def test_async_interruption_boundary_waits_for_persisted_state() -> None:
     names = [record.name for record in records]
     assert "cancellation_boundary" in names
     boundary = next(record for record in records if record.name == "cancellation_boundary")
-    assert boundary.data["caused_by_signal_id"] == "sig-async"
+    assert boundary.data["boundary_reason"] == "interrupt_truncate"
     assert graph._state.values["messages"][-1].content == "partial..."
 
 
@@ -173,11 +167,7 @@ async def test_async_interruption_failure_records_failure_without_success_bounda
     async for _ in bridge.invoke(AgentTurnInput.from_text("one"), recorder):
         pass
 
-    bridge.apply_interruption(
-        "partial",
-        CancellationMode.IMMEDIATE_STOP,
-        recorder=recorder,
-    )
+    bridge.apply_interruption("partial", recorder=recorder)
     assert graph._state.values["messages"][-1].content == "partial answer"
 
     with pytest.raises(RuntimeError, match="async state update failed"):
@@ -188,6 +178,37 @@ async def test_async_interruption_failure_records_failure_without_success_bounda
     assert "interruption_apply_failed" in names
     assert "cancellation_boundary" not in names
     assert graph._state.values["messages"][-1].content == "partial answer"
+    assert bridge._pending_state_mutations == []
+
+
+class _FailsOnceAsyncUpdateGraph(_AsyncOnlyGraph):
+    failures_left = 1
+
+    async def aupdate_state(
+        self,
+        config: dict[str, Any],
+        values: dict[str, Any],
+    ) -> dict[str, Any]:
+        if self.failures_left:
+            self.failures_left -= 1
+            raise RuntimeError("async state update failed")
+        return await super().aupdate_state(config, values)
+
+
+@pytest.mark.asyncio
+async def test_async_interruption_without_a_recorder_is_retried_after_a_failed_write() -> None:
+    graph = _FailsOnceAsyncUpdateGraph()
+    bridge = LangGraphBridge(graph)
+    async for _ in bridge.invoke(AgentTurnInput.from_text("one"), make_recorder()):
+        pass
+
+    bridge.apply_interruption("partial")
+    with pytest.raises(RuntimeError, match="async state update failed"):
+        await bridge.aclose()
+
+    await bridge.aclose()
+
+    assert graph._state.values["messages"][-1].content == "partial..."
     assert bridge._pending_state_mutations == []
 
 

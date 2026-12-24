@@ -20,7 +20,7 @@ intentionally remains the VAD starter so existing automation does not break.
 | --- | --- |
 | `process(chunk) -> AsyncIterator[Event]` | Yield `VADStartSpeaking` / `VADStopSpeaking` as speech state changes. |
 | `configure(*, min_speech_duration_ms, min_silence_duration_ms, sensitivity)` | Adjust detection thresholds. |
-| `version_info() -> dict[str, str]` | `provider` / `model` / `api_version` / `sdk_version` for the journal. |
+| `version_info() -> dict[str, str]` | Optional: `provider` / `model` / `api_version` / `sdk_version` for the journal. Without it, the journal shows the class name. |
 
 ## A complete provider
 
@@ -74,9 +74,6 @@ class EnergyVAD:
         sensitivity: float = 0.5,
     ) -> None:
         self._threshold = 1000.0 * (1.0 - sensitivity)
-
-    def version_info(self) -> dict[str, str]:
-        return {"provider": "energy", "model": "rms", "api_version": "v1", "sdk_version": "none"}
 ```
 
 A production VAD should also debounce with the configured
@@ -118,9 +115,8 @@ def register() -> None:
 
 The provider constructor receives the registered config. `EasyConfig(vad="energy")`
 resolves `EnergyVADConfig()`, and the session constructs `EnergyVAD(config)` when
-it starts. If the config declares a model
-field (or a custom `MODEL_FIELD` class variable), `"energy/model-name"` fills
-that field using the same shortcut grammar as STT/TTS.
+it starts. If the config declares a `model` field, `"energy/model-name"` fills it,
+using the same shortcut grammar as STT/TTS.
 
 For automatic discovery from an installed package, publish the zero-argument
 registrar under the `easycat.vad_providers` entry-point group:
@@ -131,8 +127,8 @@ energy = "my_energy_vad:register"
 ```
 
 EasyCat loads this group lazily on the first VAD lookup. Registration metadata
-also accepts `extra`, `probe_module`, `capabilities`, optional `env_var`, and
-`api_domains`, matching the STT/TTS catalogs. Local VADs normally omit
+also accepts `extra`, `probe_module`, `capabilities`, optional `env_var`,
+`api_domains`, and `probe_url`, matching the STT/TTS catalogs. Local VADs normally omit
 `env_var`; no dummy API key is required.
 
 ## Verifying conformance

@@ -335,7 +335,7 @@ async def test_runner_start_failure_keeps_chained_interruption_note_for_retry(mo
     monkeypatch.setattr(openai_agents_module, "Runner", runner)
     bridge = OpenAIAgentsBridge(agent, use_previous_response_id=True)
     bridge._previous_response_id = "resp-prior"
-    bridge.append_interruption_note("[user interrupted]")
+    bridge.apply_interruption("", note="[user interrupted]")
 
     with pytest.raises(RuntimeError, match="runner failed"):
         async for _ in bridge.invoke(AgentTurnInput.from_text("retry me"), make_recorder()):

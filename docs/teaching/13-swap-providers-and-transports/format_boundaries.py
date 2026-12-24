@@ -54,7 +54,7 @@ def catalog() -> list[dict[str, object]]:
         _row(
             "elevenlabs_realtime_stt_target",
             "provider_input",
-            ElevenLabsSTTConfig().realtime_sample_rate,
+            ElevenLabsSTTConfig().sample_rate,
         ),
         _format_row(
             "websocket_pipeline_target",
@@ -91,7 +91,7 @@ def catalog() -> list[dict[str, object]]:
         _format_row(
             "elevenlabs_tts_config_default",
             "provider_config_default",
-            ElevenLabsTTSConfig().audio_format,
+            ElevenLabsTTSConfig().output_format,
         ),
         _row("webrtc_media_frames", "media", WEBRTC_SAMPLE_RATE),
     ]

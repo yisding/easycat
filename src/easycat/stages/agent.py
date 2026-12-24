@@ -412,44 +412,28 @@ class AgentStage(ProviderStage):
     def apply_interruption(
         self,
         delivered_text: str,
-        mode: Any,
         *,
+        note: str | None = None,
         ctx: RunContext | None = None,
         turn_id: str | None = None,
-        caused_by_signal_id: str | None = None,
     ) -> None:
-        """Apply a barge-in to the bridge, threading a journal recorder.
+        """Apply a barge-in to the bridge and journal it.
 
-        The recorder lets the bridge emit its four-step atomic
-        interruption records (plan → committed → apply → success/failure)
-        tied to this turn, matching the streaming path's recording.
+        The recorder lets the bridge write its interruption records tied to
+        this turn, matching the streaming path's recording.  A ``note`` is
+        journaled here, because a bridge only adds it to its history.
         """
         run_ctx = journal_ctx(ctx, self._journal) if ctx is not None else None
-        recorder = self._make_recorder(turn_id, run_ctx) if run_ctx is not None else None
-        self._provider.apply_interruption(
-            delivered_text,
-            mode,
-            recorder=recorder,
-            caused_by_signal_id=caused_by_signal_id,
-        )
-
-    def append_interruption_note(
-        self,
-        note: str,
-        *,
-        ctx: RunContext | None = None,
-        turn_id: str | None = None,
-    ) -> None:
-        """Append an interruption note to the bridge and journal the fact."""
-        if ctx is not None:
+        if note is not None and run_ctx is not None:
             journal_append_event(
-                journal_ctx(ctx, self._journal),
+                run_ctx,
                 stage=self.name,
                 name="interruption_note",
                 turn_id=turn_id,
                 data_extra={"note": note},
             )
-        self._provider.append_interruption_note(note)
+        recorder = self._make_recorder(turn_id, run_ctx) if run_ctx is not None else None
+        self._provider.apply_interruption(delivered_text, note=note, recorder=recorder)
 
     def replace_last_assistant_text(
         self,

@@ -8,7 +8,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from easycat._audio_utils import resample_backend
+from easycat._audio_utils import load_resampler
 from easycat.runtime.capabilities import warmup_if_supported, warmupable
 from easycat.runtime.records import JournalRecordKind
 
@@ -30,10 +30,10 @@ WarmupComponent = tuple[str, Any]
 
 
 class AudioResamplingWarmup:
-    """Resolve optional numeric audio dependencies off the live audio path."""
+    """Load the audio resampler off the live audio path."""
 
     async def warmup(self) -> None:
-        await asyncio.to_thread(resample_backend)
+        await asyncio.to_thread(load_resampler)
 
 
 @dataclass(frozen=True, slots=True)

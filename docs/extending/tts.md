@@ -12,9 +12,9 @@ uv run easycat init my-tts --template provider-tts
 ```
 
 It includes the config, `easycat.tts_providers` entry point, named
-registration, `offline` capability declaration, all four `version_info()`
-fields, an offline `TTSProviderContractSuite`, and explicit TODOs for adding
-credentials and an `integration_live` suite without contaminating local tests.
+registration, `offline` capability declaration, an offline
+`TTSProviderContractSuite`, and explicit TODOs for adding credentials and an
+`integration_live` suite without contaminating local tests.
 
 ## The surface
 
@@ -23,7 +23,7 @@ credentials and an `integration_live` suite without contaminating local tests.
 | `synthesize(payload) -> AsyncIterator[TTSEvent]` | Stream audio for one text payload (`str` or `TTSInput`). |
 | `async stop()` | Gracefully stop the current synthesis. |
 | `async cancel()` | Immediately cancel and discard pending output (barge-in). |
-| `version_info() -> dict[str, str]` | `provider` / `model` / `api_version` / `sdk_version` for the journal. |
+| `version_info() -> dict[str, str]` | Optional: `provider` / `model` / `api_version` / `sdk_version` for the journal. Without it, the journal shows the class name. |
 
 ## A complete provider
 
@@ -59,9 +59,6 @@ class SilenceTTS:
 
     async def cancel(self) -> None:
         self._cancelled = True
-
-    def version_info(self) -> dict[str, str]:
-        return {"provider": "silence", "model": "none", "api_version": "v1", "sdk_version": "none"}
 ```
 
 ## Injecting it
@@ -119,9 +116,9 @@ add live-backend cases for provider-specific cancellation and teardown.
 ## Register a shortcut name
 
 Injecting an instance (above) works for one session. To make your provider
-selectable everywhere built-ins are — `tts="yours/voice"` string shortcuts,
-`easycat doctor` credential checks, `easycat init` scaffold extras, and
-validation's URL redaction — register it with the catalog instead.
+selectable everywhere built-ins are — `tts="yours/model"` string shortcuts,
+`easycat doctor` credential checks, `easycat init` scaffold extras, and URL
+redaction — register it with the catalog instead.
 
 ```python
 from easycat import register_tts_provider
@@ -134,6 +131,7 @@ register_tts_provider(
     extra="yours",  # optional: install extra shipping your deps
     probe_module="easycat_yours",  # optional: module that extra installs
     api_domains=("yours.example.com",),  # optional: for URL redaction
+    probe_url="https://yours.example.com",  # optional: doctor's network check
 )
 ```
 
@@ -144,23 +142,29 @@ construction; no provider is required to consume it. Live instances use
 `set_event_bus()` as described above. Credentialed providers declare
 `env_var=...` and need an `api_key` field; local/self-hosted providers omit
 both.
-For the `"yours/voice-name"` shortcut syntax, it also needs a `model` field (or
-a `MODEL_FIELD: ClassVar[str]` naming the field to use if it is called
-something else, e.g. ElevenLabs' `model_id`).
+For the `"yours/model-name"` shortcut syntax, it also needs a `model` field.
+Use the same names as the built-in configs where they apply: `api_key`,
+`model`, `voice`, `base_url`, and `sample_rate`.
 
-Once registered, `"yours"` participates in `create_tts_provider`,
-`available_tts_providers`, and `tts="yours/some-voice"` resolution exactly
-like `"openai"` or `"elevenlabs"` do.
+A config can also define `with_output_format(target: AudioFormat)` and return a
+copy that produces that format. EasyCat calls it to match the output to the
+transport, for example 8 kHz audio on a phone call. Without it, your config
+goes to the provider unchanged.
+
+Once registered, `"yours"` works like `"openai"` or `"elevenlabs"` in
+`create_tts("yours/some-model", ...)`, `available_tts_providers()`, and
+`tts="yours/some-model"`.
 
 What each metadata field feeds:
 
 | Field | Consumed by |
 | --- | --- |
-| `env_var` | Optional `easycat doctor` credential check and auto-filled API key for `"yours/voice"` shortcuts; omit for local/self-hosted providers |
+| `env_var` | Optional `easycat doctor` credential check and auto-filled API key for `"yours/model"` shortcuts; omit for local/self-hosted providers |
 | `extra` | `easycat init` scaffold, to add the right install extra to a generated `pyproject.toml` |
 | `probe_module` | the Python module that must be importable for the provider to work; set it when that name differs from `extra`, or when there is no pip extra |
 | `capabilities` | free-form tokens that describe the provider; EasyCat reads none of them for TTS |
-| `api_domains` | validation's redaction, to scrub your API host from exported debug bundles |
+| `api_domains` | redaction, to scrub your API host from exported debug bundles |
+| `probe_url` | `easycat doctor`, to check that your API can be reached from this machine |
 
 For a credential-free local provider, omit `env_var`; shortcut parsing then
 constructs the config without reading an API key:
@@ -210,7 +214,7 @@ def register() -> None:
 
 EasyCat scans this entry-point group lazily, once, the first time any TTS
 factory function is called — so simply `pip install`ing the package is
-enough for `tts="yours/voice"` to work with no import or registration call in
+enough for `tts="yours/model"` to work with no import or registration call in
 the app. A plugin that fails to load or register logs a warning instead of
 breaking every other provider.
 
@@ -218,8 +222,9 @@ breaking every other provider.
 
 - `cancel()` is the barge-in path — it must take effect quickly, even
   mid-stream. `stop()` may drain what was already buffered.
-- Expose the optional typed `input_policy` property (`TTSInputPolicyProvider`
-  in `easycat.providers`) when the provider accepts more than plain text.
+- Expose the optional `input_policy` property (a
+  `easycat.tts.input.TTSInputPolicy`) when the provider accepts more than plain
+  text.
 - Best-effort word/phoneme alignment can be surfaced as
   `TTSEvent(type=TTSEventType.MARKERS, markers=[...])`; the shape is
   provider-native and recorded for debugging only.

@@ -11,7 +11,6 @@ import pytest
 from easycat.cancel import CancelToken
 from easycat.integrations.agents.base import (
     AgentTurnInput,
-    CancellationMode,
     FrameworkStateSnapshot,
 )
 from easycat.integrations.agents.llama_agents import LlamaAgentsBridge
@@ -184,8 +183,10 @@ class _ControlledWorkflow:
                 self.history[index] = NormalizedHistoryEntry(role="assistant", text=text)
                 return
 
-    def append_interruption_note(self, note: str) -> None:
-        self.interruption_notes.append(note)
+    def apply_interruption(self, delivered_text: str, *, note: str | None = None) -> None:
+        del delivered_text
+        if note is not None:
+            self.interruption_notes.append(note)
 
     def reset(self) -> None:
         self.handler = None
@@ -264,11 +265,7 @@ class _LlamaAgentsLifecycleDriver:
             NormalizedHistoryEntry(role="assistant", text=delivered_text),
         ]
         committed_assistant_text = self.workflow.history[-1].text
-        self.bridge.apply_interruption(
-            delivered_text,
-            CancellationMode.DRAIN_CURRENT_UNIT,
-            recorder=recorder,
-        )
+        self.bridge.apply_interruption(delivered_text, recorder=recorder)
         assert self.source is not None
 
         return ToolCancellationObservation(

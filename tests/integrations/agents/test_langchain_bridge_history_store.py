@@ -11,7 +11,6 @@ from ._langchain_bridge_support import (
     AgentTurnInput,
     Any,
     AsyncIterator,
-    CancellationMode,
     LangChainBridge,
     _content_of_history_item,
     _CopyStoreHistoryRunnable,
@@ -54,13 +53,13 @@ class TestLangChainBridgeHistoryStoreSync:
     @pytest.mark.asyncio
     async def test_interruption_truncation_mirrored_into_store(self):
         bridge, store = await self._bridge_after_turn()
-        bridge.apply_interruption("raw", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("raw")
         assert _content_of_history_item(store.messages[-1]) == "raw..."
 
     @pytest.mark.asyncio
     async def test_interruption_note_mirrored_into_store(self):
         bridge, store = await self._bridge_after_turn()
-        bridge.append_interruption_note("[user interrupted]")
+        bridge.apply_interruption("", note="[user interrupted]")
         last = store.messages[-1]
         assert _content_of_history_item(last) == "[user interrupted]"
         role = last.get("role") if isinstance(last, dict) else getattr(last, "type", None)
@@ -143,7 +142,7 @@ class TestLangChainBridgeHistoryStoreSync:
         assert _content_of_history_item(store.messages[-1]) == "Hello world"
         # ...so apply_interruption() truncates *this* turn in the store,
         # leaving the prior turn's assistant message intact.
-        bridge.apply_interruption("Hello world", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("Hello world")
         assert _content_of_history_item(store.messages[-1]) == "Hello world..."
         assert _content_of_history_item(store.messages[1]) == "a1"
 
@@ -171,7 +170,7 @@ class TestLangChainBridgeCopyReturningStore:
     @pytest.mark.asyncio
     async def test_interruption_truncation_persisted_through_backend(self):
         bridge, store = await self._bridge_after_turn()
-        bridge.apply_interruption("raw", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("raw")
         assert _content_of_history_item(store.messages[-1]) == "raw..."
         # The user turn is untouched and not duplicated by the re-add.
         roles = [
@@ -246,7 +245,7 @@ class TestLangChainBridgeSingleCustomHistoryKey:
     @pytest.mark.asyncio
     async def test_interruption_truncation_mirrored_into_single_custom_store(self):
         bridge, store, _ = await self._bridge_after_turn()
-        bridge.apply_interruption("raw", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("raw")
         assert _content_of_history_item(store.messages[-1]) == "raw..."
 
     @pytest.mark.asyncio

@@ -15,7 +15,6 @@ from typing import Any
 
 from easycat.integrations.agents._recorder import TurnCursorMixin
 from easycat.integrations.agents.base import (
-    CancellationMode,
     ExecutionCursor,
     RecorderContext,
 )
@@ -100,19 +99,8 @@ class RecordingAgentRecorder(TurnCursorMixin):
     ) -> None:
         self.records.append(("handoff", (from_unit, to_unit), {"reason": reason}))
 
-    def record_cancellation_boundary(
-        self,
-        mode: CancellationMode,
-        reason: str | None = None,
-        caused_by_signal_id: str | None = None,
-    ) -> None:
-        self.records.append(
-            (
-                "cancellation_boundary",
-                (mode,),
-                {"reason": reason, "caused_by_signal_id": caused_by_signal_id},
-            )
-        )
+    def record_cancellation_boundary(self, reason: str | None = None) -> None:
+        self.records.append(("cancellation_boundary", (), {"reason": reason}))
 
     def record_framework_error(self, error: ErrorInfo) -> None:
         self.records.append(("framework_error", (error,), {}))

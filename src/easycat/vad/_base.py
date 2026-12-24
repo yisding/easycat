@@ -9,8 +9,8 @@ from typing import Literal, TypeAlias
 from easycat._numeric import is_finite_real, require_probability
 from easycat.events import Event, VADStartSpeaking, VADStopSpeaking
 
-VADBackend: TypeAlias = Literal["auto", "silero", "funasr", "ten", "krisp"]
-_VALID_VAD_BACKENDS: tuple[VADBackend, ...] = ("auto", "silero", "funasr", "ten", "krisp")
+VADBackend: TypeAlias = Literal["auto", "silero", "funasr", "ten"]
+_VALID_VAD_BACKENDS: tuple[VADBackend, ...] = ("auto", "silero", "funasr", "ten")
 
 _DEFAULT_VAD_SENSITIVITY = 0.5
 
@@ -65,10 +65,8 @@ class _VADBase:
         # frames appear to have zero duration and suppress speech/stop events.
         # The position is an exact rational sum of ``samples / sample_rate``;
         # summing float (or rounded) frame durations drifts and makes debounce
-        # depend on how much audio preceded the speech. ``_audio_time_s`` is a
-        # float mirror for readers; debounce decisions use the exact value.
+        # depend on how much audio preceded the speech.
         self._audio_time: Fraction = Fraction(0)
-        self._audio_time_s: float = 0.0
 
     def configure(
         self,
@@ -90,7 +88,6 @@ class _VADBase:
     def _advance_audio_time(self, frame_samples: int, sample_rate: int) -> Fraction:
         """Advance by one frame and return the exact consumed-audio position (s)."""
         self._audio_time += Fraction(frame_samples, sample_rate)
-        self._audio_time_s = float(self._audio_time)
         return self._audio_time
 
     def _evaluate_speech(
@@ -141,7 +138,6 @@ class _VADBase:
         self._silence_start_time = None
         self._speech_confirmed = False
         self._audio_time = Fraction(0)
-        self._audio_time_s = 0.0
 
     def close(self) -> None:
         """Release any native model/session handle held by the backend.
@@ -153,7 +149,7 @@ class _VADBase:
         differently-named handle override this; see ``SileroVAD``/``TenVAD``.
         This makes the cleanup contract uniform across the subpackage so the
         ``close`` hook invoked by ``Session.stop()`` is honoured by every
-        backend, not just the commercial ones.
+        backend.
         """
         inner_close = getattr(getattr(self, "_model", None), "close", None)
         if callable(inner_close):

@@ -13,7 +13,7 @@ import pytest
 from easycat.audio_format import PCM16_MONO_24K
 from easycat.events import Error, ErrorStage, EventBus, TTSEventType
 from easycat.tts.deepgram_tts import DeepgramTTS, DeepgramTTSConfig
-from perf._deepgram_socket import QueueDeepgramSocket
+from tests.tts._deepgram_socket import QueueDeepgramSocket
 from tests.tts._harness import extract_audio_chunks, verify_pcm16_audio
 
 
@@ -346,10 +346,8 @@ class TestDeepgramTTSConfig:
     def test_defaults(self):
         config = DeepgramTTSConfig(api_key="test-key")
         assert config.model == "aura-asteria-en"
-        assert config.encoding == "linear16"
         assert config.sample_rate == 24000
         assert config.output_format == PCM16_MONO_24K
-        assert config.persistent_ws is True
         assert config.clear_timeout_s == 1.0
         assert config.warmup_timeout_s == 5.0
 
@@ -364,20 +362,6 @@ class TestDeepgramTTSConfig:
         with pytest.raises(ValueError, match="sample_rate must be a positive integer"):
             DeepgramTTSConfig(api_key="test-key", sample_rate=sample_rate)
 
-    @pytest.mark.parametrize("encoding", ["mulaw", "alaw", "mp3"])
-    def test_rejects_non_linear16_encoding(self, encoding):
-        with pytest.raises(
-            ValueError,
-            match="TTS audio normalizer only supports linear16 PCM",
-        ):
-            DeepgramTTSConfig(api_key="test-key", encoding=encoding)
-
-    @pytest.mark.parametrize("encoding", ["linear16", "LINEAR16", " Linear16 "])
-    def test_normalizes_linear16_encoding(self, encoding):
-        config = DeepgramTTSConfig(api_key="test-key", encoding=encoding)
-
-        assert config.encoding == "linear16"
-
     def test_custom_values(self):
         config = DeepgramTTSConfig(
             api_key="key",
@@ -390,7 +374,7 @@ class TestDeepgramTTSConfig:
 
 class TestDeepgramTTS:
     def _make_provider(self, api_key: str = "test-key") -> DeepgramTTS:
-        return DeepgramTTS(DeepgramTTSConfig(api_key=api_key, persistent_ws=False))
+        return DeepgramTTS(DeepgramTTSConfig(api_key=api_key))
 
     def test_build_url(self):
         provider = self._make_provider()
@@ -398,17 +382,6 @@ class TestDeepgramTTS:
         assert "model=aura-asteria-en" in url
         assert "encoding=linear16" in url
         assert "sample_rate=24000" in url
-
-    def test_build_url_uses_normalized_linear16_encoding(self):
-        provider = DeepgramTTS(
-            DeepgramTTSConfig(
-                api_key="test-key",
-                encoding=" LINEAR16 ",
-                persistent_ws=False,
-            )
-        )
-
-        assert "encoding=linear16" in provider._build_url()
 
     async def test_synthesize_yields_audio_events(self):
         provider = self._make_provider()
@@ -429,31 +402,6 @@ class TestDeepgramTTS:
 
         chunks = extract_audio_chunks(events)
         assert verify_pcm16_audio(chunks)
-
-    async def test_synthesize_does_not_overwrite_retained_failed_socket(self):
-        class _RetainedWS:
-            def __init__(self) -> None:
-                self.close_calls = 0
-
-            async def close(self) -> None:
-                self.close_calls += 1
-                raise RuntimeError("retained socket close failed")
-
-        provider = self._make_provider()
-        retained = _RetainedWS()
-        factory = MagicMock()
-        provider._ws = retained  # type: ignore[assignment]
-
-        with (
-            patch.object(provider, "_create_ws", factory),
-            pytest.raises(RuntimeError, match="retained socket close failed"),
-        ):
-            await anext(provider.synthesize("Hello"))
-
-        factory.assert_not_called()
-        assert provider._ws is retained
-        assert retained.close_calls == 1
-        assert not provider.is_active
 
     async def test_synthesize_sends_text_and_flush(self):
         provider = self._make_provider()
@@ -531,17 +479,6 @@ class TestDeepgramTTS:
                 assert provider.is_active
             assert not provider.is_active
 
-    async def test_websocket_closed_after_synthesis(self):
-        provider = self._make_provider()
-        flushed = json.dumps({"type": "Flushed"})
-        fake_ws = FakeReconnectingWS(messages=[flushed])
-
-        with patch.object(provider, "_create_ws", return_value=fake_ws):
-            async for _ in provider.synthesize("test"):
-                pass
-
-        assert fake_ws._closed
-
     async def test_replay_disarmed_during_initial_connect(self):
         """on_reconnect fires for retries during the *initial* connect too.
 
@@ -610,6 +547,8 @@ class TestDeepgramTTS:
             {"type": "Speak", "text": "Hello"},
             {"type": "Flush"},
         ]
+        # Deepgram counts Flushes per connection, and only the replay used the new one.
+        assert len(provider._flush_times) == 1
 
     async def test_replay_request_noop_when_cancelled(self):
         """Replay is a no-op once the provider is cancelled."""
@@ -626,7 +565,7 @@ class TestDeepgramTTS:
     async def test_replay_request_resets_sample_carry(self):
         """A held sub-sample byte is dropped before the utterance restarts.
 
-        Without this reset, an odd-byte remainder left in ``_sample_carry``
+        Without this reset, an odd-byte remainder left in the sample carry
         when the socket dropped would be prepended to the restarted-from-top
         stream's first chunk, shifting every replayed sample by one byte.
         """
@@ -635,23 +574,12 @@ class TestDeepgramTTS:
         provider._ws = fake_ws
         provider._pending_text = "Hello"
         # Simulate a split 16-bit sample held across the dropped frame.
-        provider._sample_carry = b"\x01"
+        provider._default_audio_state.sample_carry = b"\x01"
 
         await provider._replay_request()
 
-        assert provider._sample_carry == b""
+        assert provider._default_audio_state.sample_carry == b""
         assert len(fake_ws._sent) == 2
-
-    async def test_stop_closes_one_shot_ws_without_redundant_flush(self):
-        provider = self._make_provider()
-        fake_ws = FakeReconnectingWS()
-        provider._ws = fake_ws
-
-        await provider.stop()
-        assert not provider.is_active
-        assert fake_ws._sent == []
-        assert fake_ws._closed
-        assert provider._ws is None
 
     async def test_error_frame_posted_to_event_bus(self):
         bus = EventBus()

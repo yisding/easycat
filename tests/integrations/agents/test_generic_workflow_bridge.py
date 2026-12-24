@@ -11,7 +11,6 @@ from easycat.integrations.agents._recorder import JournalAgentRecorder
 from easycat.integrations.agents.base import (
     AgentTurnInput,
     BridgeInputError,
-    CancellationMode,
     ExecutionCursor,
     RecorderContext,
     ShallowModeInterruptionError,
@@ -72,7 +71,7 @@ class _InterruptibleShallowWorkflow:
     async def on_user_turn(self, text: str) -> str:
         return f"Echo: {text}"
 
-    def apply_interruption(self, delivered_text: str, mode: CancellationMode) -> None:
+    def apply_interruption(self, delivered_text: str) -> None:
         pass  # Accept interruption.
 
 
@@ -209,17 +208,41 @@ class TestInterruption:
     def test_shallow_without_apply_raises(self):
         bridge = GenericWorkflowBridge(workflow=_ShallowWorkflow())
         with pytest.raises(ShallowModeInterruptionError, match="shallow mode"):
-            bridge.apply_interruption("hello", CancellationMode.IMMEDIATE_STOP)
+            bridge.apply_interruption("hello")
 
     def test_shallow_with_explicit_opt_in(self):
         bridge = GenericWorkflowBridge(workflow=_InterruptibleShallowWorkflow())
         # Should not raise.
-        bridge.apply_interruption("hello", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("hello")
 
     def test_deep_without_apply_does_not_raise(self):
         bridge = GenericWorkflowBridge(workflow=_DeepWorkflow())
         # Should not raise — falls back to cancel_token.
-        bridge.apply_interruption("hello", CancellationMode.IMMEDIATE_STOP)
+        bridge.apply_interruption("hello")
+
+    def test_note_reaches_a_hook_that_takes_one(self):
+        calls: list[tuple[str, str | None]] = []
+
+        class _NoteWorkflow(_ShallowWorkflow):
+            def apply_interruption(self, delivered_text: str, note: str | None = None) -> None:
+                calls.append((delivered_text, note))
+
+        GenericWorkflowBridge(_NoteWorkflow()).apply_interruption("heard", note="interrupted")
+
+        assert calls == [("heard", "interrupted")]
+
+    def test_note_leaves_a_hook_without_a_note_parameter_alone(self):
+        """Calling it would truncate a reply that note mode keeps as it is."""
+        calls: list[str] = []
+
+        class _TruncateOnlyWorkflow(_ShallowWorkflow):
+            def apply_interruption(self, delivered_text: str) -> None:
+                calls.append(delivered_text)
+
+        bridge = GenericWorkflowBridge(_TruncateOnlyWorkflow())
+        bridge.apply_interruption("heard", note="interrupted")
+
+        assert calls == []
 
     def test_state_snapshot_artifact_bytes_scrub_secret_keys_and_values(self):
         class _SecretSnapshotWorkflow(_InterruptibleShallowWorkflow):
@@ -239,7 +262,7 @@ class TestInterruption:
         )
 
         bridge = GenericWorkflowBridge(_SecretSnapshotWorkflow())
-        bridge.apply_interruption("hello", CancellationMode.IMMEDIATE_STOP, recorder)
+        bridge.apply_interruption("hello", recorder=recorder)
 
         refs = [
             record.output_ref
@@ -301,14 +324,6 @@ class TestConstruction:
         bridge = GenericWorkflowBridge(workflow=w)
         bridge.reset()
         assert w.reset_called
-
-
-class TestCommittableBoundaries:
-    """AC2.16 — COMMITTABLE_BOUNDARIES published."""
-
-    def test_boundaries_present(self):
-        assert hasattr(GenericWorkflowBridge, "COMMITTABLE_BOUNDARIES")
-        assert len(GenericWorkflowBridge.COMMITTABLE_BOUNDARIES) > 0
 
 
 class _SlowStreamingWorkflow:

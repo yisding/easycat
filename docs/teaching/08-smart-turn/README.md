@@ -414,7 +414,7 @@ This chapter starts from chapter 6, so the tools from chapter 7 are gone again.
  from easycat.session import split_at_sentence_boundaries
 +from easycat.smart_turn import create_smart_turn
  from easycat.strip_markdown import strip_markdown
- from easycat.stt.factory import STTProviderConfig, create_stt_provider
+ from easycat.stt.factory import create_stt
  from easycat.transports.local import LocalTransport
 @@ -52,45 +54,132 @@
  from easycat.vad import VADConfig
@@ -592,8 +592,8 @@ This chapter starts from chapter 6, so the tools from chapter 7 are gone again.
      journal = InMemoryRingBuffer(capacity=10_000)
      transport = LocalTransport(LocalTransportConfig(audio_format=PCM16_MONO_24K))
 
-@@ -340,14 +446,20 @@
-         )
+@@ -334,14 +440,20 @@
+         return create_stt("deepgram", sample_rate=24000, event_bus=EventBus())
 
      print("Wear headphones. Nothing here cancels echo yet, so on speakers the bot hears itself.")
 +    print(f"Backend: {args.backend}. The VAD reports a pause after {silence_ms} ms of quiet.")
@@ -615,8 +615,8 @@ This chapter starts from chapter 6, so the tools from chapter 7 are gone again.
 
              client = AsyncOpenAI()
              resources.push_async_callback(close_if_supported, client)
-@@ -359,13 +471,13 @@
-             )
+@@ -351,13 +463,13 @@
+             tts = create_tts("openai")
              resources.push_async_callback(close_if_supported, tts)
 
 -            print("Ask for something that takes a few sentences. Ctrl-C to stop.\n")

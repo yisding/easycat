@@ -115,6 +115,3 @@ class TestLangChainExample:
         assert names.count("unit_entered") == 2
         kinds = {r.data["unit_kind"] for r in records if r.name == "unit_entered"}
         assert kinds == {"agent", "model_node"}
-
-    def test_committable_boundaries_published(self):
-        assert LangChainBridge.COMMITTABLE_BOUNDARIES

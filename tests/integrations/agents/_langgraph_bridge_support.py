@@ -15,8 +15,6 @@ from easycat.integrations.agents._recorder import JournalAgentRecorder
 from easycat.integrations.agents.base import (
     AgentTurnInput,
     BridgeInputError,
-    CancellationMode,
-    CommitRule,
     RecorderContext,
     UnitKind,
 )
@@ -33,8 +31,6 @@ __all__ = [
     "AsyncIterator",
     "BridgeInputError",
     "CancelToken",
-    "CancellationMode",
-    "CommitRule",
     "InMemoryRingBuffer",
     "JournalAgentRecorder",
     "LangGraphBridge",
