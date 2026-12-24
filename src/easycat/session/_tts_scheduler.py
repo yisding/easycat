@@ -238,6 +238,8 @@ class TTSScheduler:
                 await self._audio_router.await_playout(turn, still_wanted=still_speaking)
             else:
                 await self._audio_router.await_drain()
+                if still_speaking():
+                    await self._audio_router.flush_trailing_playback_mark(turn)
             if still_speaking():
                 settled_activity = await self._turn_manager.bot_stopped_speaking()
         finally:

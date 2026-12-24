@@ -438,6 +438,37 @@ async def test_without_a_vad_the_caller_is_heard_as_soon_as_the_reply_is_sent(
         await call.wait_for(AgentFinal, predicate=lambda event: "turn 2" in event.text)
 
 
+@pytest.mark.parametrize("frames", [1, 30], ids=["short reply", "long reply"])
+async def test_without_a_vad_the_last_playback_mark_covers_the_whole_reply(frames: int) -> None:
+    class _MarkingMic(_Mic):
+        """Notes how much of the reply each playback mark follows."""
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.frames_at_mark: list[int] = []
+
+        async def send_playback_mark(self, name: str | None = None) -> str:
+            self.frames_at_mark.append(len(self.sent))
+            return name or "mark"
+
+    session = Session(
+        SessionConfig(
+            transport=_MarkingMic(),
+            stt=_NativeSTT(),
+            tts=ScriptedTTS([NOISE] * frames),
+            agent=_Agent(),
+            enable_vad=False,
+            auto_turn_from_stt_final=True,
+        )
+    )
+    async with _Call(session) as call:
+        await call.mic.say(NOISE, NOISE, END_OF_TURN)
+        await call.wait_for(BotStoppedSpeaking)
+
+        assert len(call.mic.sent) == frames
+        assert call.mic.frames_at_mark[-1:] == [frames]
+
+
 async def test_only_speech_the_vad_confirms_interrupts_the_greeting(start_call) -> None:
     async with start_call(greeting="Welcome to the clinic.") as call:
         await call.session.event_bus.emit(CallAnswered(call_sid="CA1"))
