@@ -251,7 +251,7 @@ class BridgeTemplate:
         """Plan, journal, and apply an interruption mutation.
 
         Runs the four-step atomic write ordering (plan →
-        ``FrameworkStateCommitted`` → apply → paired success/failure)
+        ``state_committed`` → apply → paired success/failure)
         via :func:`run_interruption_journal_protocol`.
         """
         self.check_interruption_supported()

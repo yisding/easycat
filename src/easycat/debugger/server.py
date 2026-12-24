@@ -364,34 +364,8 @@ def _serve(
 # ── Async-friendly variant for callers already inside an event loop ─
 
 
-async def run_app_async(
-    source: DebuggerSource,
-    *,
-    host: str = "127.0.0.1",
-    port: int = 8765,
-    allow_remote: bool = False,
-) -> Any:
-    """Start the debugger app inside an existing asyncio loop.
-
-    Returns the ``aiohttp`` ``AppRunner`` so the caller can ``cleanup``
-    it during shutdown.  Useful for unit tests that need to drive the
-    server from inside a pytest-asyncio test.
-    """
-    _ensure_aiohttp()
-    from aiohttp import web
-
-    _check_host(host, allow_remote)
-    app = _make_app(source, allow_remote=allow_remote)
-    runner = web.AppRunner(app)
-    await runner.setup()
-    site = web.TCPSite(runner, host=host, port=port)
-    await site.start()
-    return runner
-
-
 __all__ = [
     "DebuggerSource",
-    "run_app_async",
     "serve_bundle",
     "serve_dev_registry",
     "serve_run_bundle",

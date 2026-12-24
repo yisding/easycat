@@ -8,9 +8,7 @@ import pytest
 
 from easycat.runtime.records import (
     BufferOverflow,
-    ControlSignalRecord,
     ErrorInfo,
-    FrameworkTransitionRecord,
     JournalDegraded,
     JournalRecord,
     JournalRecordKind,
@@ -350,8 +348,6 @@ class TestSubclassDefaultsRule:
         required_no_default = {"sequence", "session_id"}
         for cls in [
             JournalRecord,
-            FrameworkTransitionRecord,
-            ControlSignalRecord,
             RecoveredSessionMarker,
             BufferOverflow,
             JournalDegraded,

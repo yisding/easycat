@@ -2,7 +2,7 @@
 
 Covers:
 - AC2B.2: Four-step atomic write ordering (AST-level)
-- AC2B.3: InterruptionApplyFailed emission on controlled failure
+- AC2B.3: interruption_apply_failed emission on controlled failure
 - AC2B.4: Three cancellation modes end-to-end per bridge/mode
 - AC2B.5: drain_to_commit_point respects COMMITTABLE_BOUNDARIES
 - AC2B.6: Atomicity on mutation failure (apply failure)
@@ -271,11 +271,11 @@ class TestApplyInterruptionFourStepOrder:
         )
 
 
-# ── AC2B.3: InterruptionApplyFailed emission ───────────────────
+# ── AC2B.3: interruption_apply_failed emission ───────────────────
 
 
 class TestInterruptionApplyFailedEmitted:
-    """AC2B.3 — controlled mutation failure emits InterruptionApplyFailed."""
+    """AC2B.3 — controlled mutation failure emits interruption_apply_failed."""
 
     def test_openai_bridge_failure(self):
         bridge = _openai_bridge()
@@ -466,7 +466,7 @@ class TestDrainToCommitPointRespectsBoundaries:
 
 
 class TestAtomicityOnApplyFailure:
-    """AC2B.6 — mutation failure after FrameworkStateCommitted write."""
+    """AC2B.6 — mutation failure after state_committed write."""
 
     @pytest.mark.parametrize(
         "factory",
@@ -493,14 +493,14 @@ class TestAtomicityOnApplyFailure:
         records = journal.read()
         names = [r.name for r in records]
 
-        # FrameworkStateCommitted followed by InterruptionApplyFailed.
+        # state_committed followed by interruption_apply_failed.
         assert "state_committed" in names
         assert "interruption_apply_failed" in names
         committed_idx = names.index("state_committed")
         failed_idx = names.index("interruption_apply_failed")
         assert committed_idx < failed_idx
 
-        # No FrameworkCancellationBoundaryReached on failure.
+        # No cancellation_boundary on failure.
         assert "cancellation_boundary" not in names
 
         # Mutation kinds match.
@@ -581,7 +581,7 @@ class TestAtomicityOnCommitWriteFailure:
         assert len(apply_called) == 0
 
         # Only a pre-state snapshot may be in the journal (captured before
-        # the failed commit).  No FrameworkStateCommitted or boundary records.
+        # the failed commit).  No state_committed or boundary records.
         records = journal.read()
         for r in records:
             assert r.data.get("state_ref") is not None or False, f"unexpected record: {r}"

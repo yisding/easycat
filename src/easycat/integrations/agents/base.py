@@ -192,7 +192,7 @@ def run_interruption_journal_protocol(
 
     Bridges build an :class:`InterruptionPlan` and provide ``serialize_state``
     / ``apply_mutation`` callbacks; this helper owns the journal write
-    ordering (plan → ``FrameworkStateCommitted`` → apply → paired
+    ordering (plan → ``state_committed`` → apply → paired
     success/failure) so the degraded-journal guards live in one place
     instead of being copy-pasted across every bridge.
     """
@@ -204,7 +204,7 @@ def run_interruption_journal_protocol(
             payload=serialize_state(),
         )
 
-    # Step 2: write FrameworkStateCommitted to the journal.
+    # Step 2: write ``state_committed`` to the journal.
     if recorder is not None:
         try:
             recorder.record_state_committed(
@@ -220,7 +220,7 @@ def run_interruption_journal_protocol(
     try:
         apply_mutation(plan)
     except Exception as exc:
-        # Step 4a: mutation failed — write InterruptionApplyFailed.
+        # Step 4a: mutation failed — write ``interruption_apply_failed``.
         if recorder is not None:
             recorder.record_interruption_apply_failed(
                 mutation_kind=plan.mutation_kind,
@@ -360,7 +360,7 @@ class AgentRecorder(Protocol):
         pre_state_ref: str | None = None,
         post_state_ref: str | None = None,
     ) -> None:
-        """Write a ``FrameworkStateCommitted`` record before applying a mutation."""
+        """Write a ``state_committed`` record before applying a mutation."""
         ...
 
     def record_interruption_apply_failed(
@@ -370,7 +370,7 @@ class AgentRecorder(Protocol):
         post_state_ref: str | None = None,
         failure_error: ErrorInfo | None = None,
     ) -> None:
-        """Write an ``InterruptionApplyFailed`` record on mutation failure."""
+        """Write an ``interruption_apply_failed`` record on mutation failure."""
         ...
 
 
@@ -523,7 +523,7 @@ class ExternalAgentBridge(Protocol):
         """Mutate framework state to reflect an interruption.
 
         Uses four-step atomic write ordering when ``recorder`` is provided:
-        plan → ``FrameworkStateCommitted`` → apply → paired success/failure.
+        plan → ``state_committed`` → apply → paired success/failure.
         """
         ...
 

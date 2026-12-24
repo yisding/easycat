@@ -354,10 +354,6 @@ class JournalView:
             await asyncio.sleep(poll_interval)
 
     @property
-    def enabled(self) -> bool:
-        return True
-
-    @property
     def latest_sequence(self) -> int:
         """The highest sequence number appended so far (``0`` when empty).
 

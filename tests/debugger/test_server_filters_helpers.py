@@ -29,9 +29,9 @@ from easycat.runtime import InMemoryRingBuffer
 from easycat.runtime.artifacts import InMemoryArtifactStore
 from easycat.runtime.records import (
     ErrorInfo,
-    FrameworkTransitionRecord,
     JournalRecord,
     JournalRecordKind,
+    RecoveredSessionMarker,
     TimingInfo,
 )
 
@@ -365,9 +365,8 @@ def test_live_and_bundle_serialization_agree_with_tags_and_subclass_fields(tmp_p
     record identically — including ``tags`` and record-subclass fields.
 
     Regression for #28: the server used to walk a hardcoded attribute tuple that
-    dropped ``tags`` and ``FrameworkTransitionRecord`` fields
-    (``framework`` / ``direction`` / ``bridge_latency_ms``), so a record looked
-    narrower live than in a bundle. Both paths now share
+    dropped ``tags`` and the extra fields of record subclasses, so a record
+    looked narrower live than in a bundle. Both paths now share
     :func:`easycat.debug._serialize.record_to_dict`, so they must agree.
     """
     records = [
@@ -381,16 +380,14 @@ def test_live_and_bundle_serialization_agree_with_tags_and_subclass_fields(tmp_p
             data={"text": "hello"},
             tags=frozenset({"debug", "runtime"}),
         ),
-        FrameworkTransitionRecord(
+        RecoveredSessionMarker(
             sequence=2,
             session_id="sess-agree",
-            name="framework_enter",
             timing=TimingInfo(wall_ns=4, mono_ns=5, cpu_ns=6),
             turn_id="turn-1",
             tags=frozenset({"agent"}),
-            framework="openai_agents",
-            direction="enter",
-            bridge_latency_ms=12.5,
+            recovered_record_count=3,
+            original_session_id="sess-crashed",
         ),
     ]
     session = _DualSession(records)
@@ -409,12 +406,11 @@ def test_live_and_bundle_serialization_agree_with_tags_and_subclass_fields(tmp_p
     assert live == bundle
 
     # The server now GAINS the fields it used to drop.
-    base, transition = live
+    base, marker = live
     assert base["tags"] == ["debug", "runtime"]
-    assert transition["tags"] == ["agent"]
-    assert transition["framework"] == "openai_agents"
-    assert transition["direction"] == "enter"
-    assert transition["bridge_latency_ms"] == 12.5
+    assert marker["tags"] == ["agent"]
+    assert marker["recovered_record_count"] == 3
+    assert marker["original_session_id"] == "sess-crashed"
 
 
 def test_journal_view_exposes_latest_sequence():

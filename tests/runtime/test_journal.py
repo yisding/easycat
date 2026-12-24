@@ -595,11 +595,6 @@ class TestJournalView:
         events = view.slice(kind=JournalRecordKind.EVENT)
         assert len(events) == 1
 
-    def test_enabled(self):
-        j = InMemoryRingBuffer(capacity=10)
-        view = JournalView(j)
-        assert view.enabled is True
-
     def test_degraded(self):
         j = InMemoryRingBuffer(capacity=10)
         view = JournalView(j)
