@@ -117,7 +117,7 @@ async def run_text_turn(config_or_session: Any, user_input: str) -> TurnResult:
       its lifecycle and can run many turns against it;
     - a :class:`~easycat.config.TextSessionConfig` or
       :class:`~easycat.config.EasyConfig` — a throwaway text session is
-      built around its agent settings (audio stages are Noop stubs);
+      built around its agent settings (the audio stages are silent);
     - any agent object ``create_text_session`` accepts (a framework
       agent, an ``ExternalAgentBridge``, or a plain object with
       ``async run(text) -> str``).
@@ -176,7 +176,7 @@ async def run_scripted_audio_turn(
 ) -> TurnResult:
     """Drive one turn through the *audio* pipeline with scripted stub I/O.
 
-    Uses :func:`easycat.stubs.scripted_turn_config` — a scripted
+    Uses :func:`easycat.testing.scripted.scripted_turn_config` — a scripted
     transport, VAD, STT and TTS around the caller's *agent* — so
     transport → VAD → STT → agent → TTS really runs with no microphone,
     no provider extra and no network.  The audio is synthetic: this
@@ -199,7 +199,7 @@ async def run_scripted_audio_turn(
     from easycat.config import create_session
     from easycat.debug._serialize import record_to_dict
     from easycat.events import AgentFinal
-    from easycat.stubs import scripted_turn_config
+    from easycat.testing.scripted import scripted_turn_config
 
     config = scripted_turn_config(agent=agent, transcript=transcript)
     session = create_session(config)

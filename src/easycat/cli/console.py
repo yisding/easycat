@@ -159,7 +159,7 @@ async def _run_text_mode(mode: ConsoleMode, record_dir: Path) -> None:
     from easycat import create_text_session
 
     if mode == "keyless-text":
-        from easycat.stubs import NoopAgent
+        from easycat.session._silent import NoopAgent
 
         agent: object = NoopAgent()
     else:
@@ -182,7 +182,7 @@ async def _run_voice_demo(record_dir: Path) -> None:
     """One scripted no-key turn through the full audio pipeline."""
     from easycat import create_session
     from easycat.events import AgentFinal, STTFinal
-    from easycat.stubs import scripted_turn_config
+    from easycat.testing.scripted import scripted_turn_config
 
     config = scripted_turn_config(
         transcript="Hello, EasyCat!",

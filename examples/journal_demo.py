@@ -17,7 +17,7 @@ import asyncio
 from collections import Counter
 
 from easycat import EasyConfig, TurnManagerConfig, create_session
-from easycat.stubs import scripted_turn_providers
+from easycat.testing.scripted import scripted_turn_providers
 
 
 async def main() -> None:

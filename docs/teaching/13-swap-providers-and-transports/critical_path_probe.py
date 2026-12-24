@@ -20,7 +20,7 @@ from dataclasses import dataclass, replace
 
 from easycat import EasyConfig, create_session
 from easycat.events import BotStoppedSpeaking, STTEvent, STTEventType
-from easycat.stubs import ScriptedSTT, ScriptedTransport, ScriptedTTS, ScriptedVAD
+from easycat.testing.scripted import ScriptedSTT, ScriptedTransport, ScriptedTTS, ScriptedVAD
 from easycat.turn_manager import TurnManagerConfig
 
 FRAME_S = 0.02

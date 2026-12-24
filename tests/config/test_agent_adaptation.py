@@ -8,7 +8,7 @@ from easycat import (
 )
 from easycat.config import TextSessionConfig, _factory
 from easycat.integrations.agents._agent_runner import AgentRunner
-from easycat.stubs import NoopAgent
+from easycat.session._silent import NoopAgent
 from easycat.turn_manager import TurnManagerConfig
 from tests.config._helpers import (
     _DummyAgent,

@@ -16,7 +16,7 @@ from easycat.errors import EasyConfigError
 from easycat.integrations.agents import AgentRunner, AgentRunnerConfig
 from easycat.integrations.agents._agent_runner import _DefaultTimeout
 from easycat.session import Session, SessionConfig
-from easycat.stubs import scripted_turn_config
+from easycat.testing.scripted import scripted_turn_config
 from easycat.timeouts import AgentTimeoutError, TimeoutConfig
 
 _DEFAULT_S = 0.05

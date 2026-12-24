@@ -20,7 +20,7 @@ from pathlib import Path
 
 from easycat import EasyConfig, Session, SessionManager, create_session, export_debug_bundle
 from easycat.events import STTEvent, STTEventType, VADStartSpeaking, VADStopSpeaking
-from easycat.stubs import ScriptedSTT, ScriptedTransport, ScriptedTTS, ScriptedVAD
+from easycat.testing.scripted import ScriptedSTT, ScriptedTransport, ScriptedTTS, ScriptedVAD
 
 RUNS_DIR = Path(__file__).parent / "runs"
 

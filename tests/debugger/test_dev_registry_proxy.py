@@ -265,7 +265,7 @@ def test_create_session_registers_after_dev_registry_ui_arms(monkeypatch: pytest
     from easycat import EasyConfig, create_session
     from easycat.debugger import dev as dev_mod
     from easycat.debugger.session_registry import list_sessions
-    from easycat.stubs import (
+    from easycat.testing.scripted import (
         ScriptedAgent,
         ScriptedSTT,
         ScriptedTransport,

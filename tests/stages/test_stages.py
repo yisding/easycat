@@ -1358,7 +1358,7 @@ class TestTextMode:
         # real providers, so we directly test the guard by constructing
         # a text_session and then overriding the mode.
         from easycat.config import create_text_session
-        from easycat.stubs import NoopAgent
+        from easycat.session._silent import NoopAgent
 
         session = create_text_session(agent=NoopAgent(), wrap_agent=False)
         session._runtime_mode = "chained_pipeline"

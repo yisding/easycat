@@ -35,7 +35,7 @@ from easycat._logging import (
     enable_console_logging,
     set_easycat_log_level,
 )
-from easycat.stubs import NoopAgent, NoopSTT, NoopTransport, NoopTTS, NoopVAD
+from easycat.session._silent import NoopAgent, NoopSTT, NoopTransport, NoopTTS, NoopVAD
 
 
 @pytest.fixture

@@ -520,7 +520,8 @@ source = ["src/easycat"]
 branch = true
 # coverage.py reads these tables, not pytest, so strict_config is unaffected.
 omit = [
-    "src/easycat/stubs.py",
+    "src/easycat/session/_silent.py",
+    "src/easycat/testing/scripted.py",
     "src/easycat/__main__.py",
     "src/easycat/cli/__main__.py",
     "src/easycat/cli/scaffold/templates/*",

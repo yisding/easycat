@@ -153,10 +153,19 @@ TESTING_EXTENSION_SURFACE = (
     "ProviderContractSuite",
     "RecordingAgentRecorder",
     "STTProviderContractSuite",
+    "ScriptedAgent",
+    "ScriptedSTT",
+    "ScriptedTTS",
+    "ScriptedTransport",
+    "ScriptedTurnProviders",
+    "ScriptedVAD",
     "TTSProviderContractSuite",
     "TransportContractSuite",
     "VADProviderContractSuite",
     "contains_unredacted_sensitive_text",
+    "scripted_turn_config",
+    "scripted_turn_providers",
+    "silent_pcm16_chunk",
 )
 
 AGENT_BRIDGE_EXTENSION_SURFACE = (

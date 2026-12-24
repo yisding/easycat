@@ -266,8 +266,12 @@ VAD and noise reduction can each be forced to a single backend via
   Injected STT/TTS/VAD/noise/AEC/transport instances that emit
   provider-scoped events expose synchronous `set_event_bus(bus)`. Private
   attribute probes are compatibility-only.
-- **Noop stubs** (`stubs.py`) — `NoopSTT`, `NoopTTS`, `NoopVAD`,
-  `NoopTransport` for test isolation.
+- **Silent stand-ins** (`session/_silent.py`) — `NoopSTT`, `NoopTTS`,
+  `NoopVAD`, `NoopTransport` fill the parts a session was built without, such
+  as every audio stage of a text session.
+- **Scripted providers** (`testing/scripted.py`) — `ScriptedSTT`,
+  `ScriptedTTS`, `ScriptedVAD`, `ScriptedTransport` play one voice turn in
+  tests and demos with no microphone, key, or network.
 
 ## Firm Architecture Decisions
 

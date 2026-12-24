@@ -40,7 +40,7 @@ from easycat import (
     require_env,
 )
 from easycat.smart_turn import SmartTurnResult
-from easycat.stubs import silent_pcm16_chunk
+from easycat.testing.scripted import silent_pcm16_chunk
 from easycat.turn_manager import TurnManager
 
 Profile = Literal["balanced", "vad-only", "fast", "clean", "raw"]

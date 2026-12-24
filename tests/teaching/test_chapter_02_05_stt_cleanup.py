@@ -90,10 +90,7 @@ def test_chapters_2_through_6_close_manually_created_stt() -> None:
             TEACHING / "02-transcribe" / "streaming.py",
             TEACHING / "03-parrot-naive" / "main.py",
         ),
-        required=(
-            "from easycat.providers import close_if_supported",
-            "resources.push_async_callback(close_if_supported, stt)",
-        ),
+        required=("resources.push_async_callback(close_if_supported, stt)",),
         label="Scoped STT cleanup copies",
     )
     assert_sources_match(

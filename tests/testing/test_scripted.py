@@ -1,7 +1,7 @@
 import pytest
 
 from easycat.events import STTEventType, TTSEventType, VADStartSpeaking, VADStopSpeaking
-from easycat.stubs import (
+from easycat.testing.scripted import (
     ScriptedAgent,
     ScriptedTransport,
     ScriptedTTS,

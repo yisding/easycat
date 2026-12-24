@@ -39,7 +39,7 @@ from easycat.session._session import Session
 from easycat.session._types import SessionConfig
 from easycat.session.actions import SessionActions
 from easycat.stt.factory import _CATALOG, register_stt_provider
-from easycat.stubs import ScriptedTransport, ScriptedTTS
+from easycat.testing.scripted import ScriptedTransport, ScriptedTTS
 from easycat.turn_manager import TurnManagerState
 from easycat.vad import VADConfig
 from tests.integration.harness import EventCollector

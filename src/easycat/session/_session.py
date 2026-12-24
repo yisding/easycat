@@ -90,6 +90,7 @@ from easycat.session._dtmf_output import (
     dtmf_output_format,
     dtmf_tone_chunks,
 )
+from easycat.session._silent import NoopAgent, NoopSTT, NoopTransport, NoopTTS, NoopVAD
 from easycat.session._telephony_facade import TelephonyFacade
 from easycat.session._turn_lifecycle import TurnLifecycle
 from easycat.session._types import (
@@ -106,13 +107,6 @@ from easycat.session.actions import (
     SessionAction,
     SessionActionExecutor,
     TransferCallAction,
-)
-from easycat.stubs import (
-    NoopAgent,
-    NoopSTT,
-    NoopTransport,
-    NoopTTS,
-    NoopVAD,
 )
 from easycat.teardown_budgets import (
     SESSION_BARGE_IN_CUTOFF_TIMEOUT_S as _BARGE_IN_CUTOFF_TIMEOUT_S,
@@ -176,7 +170,7 @@ class Session:
         cfg = config
         self._config = cfg
 
-        # ── Providers (fall back to no-op stubs) ─────────────────
+        # ── Providers (silent stand-ins for missing ones) ────────
         self.stt = cfg.stt or NoopSTT()
         self.tts = cfg.tts or NoopTTS()
         self.vad = cfg.vad or NoopVAD()

@@ -23,7 +23,7 @@ from easycat import (
     TwilioConnectionTransport,
 )
 from easycat.events import CallAnswered, CallEnded, EventBus, ScreeningResponse
-from easycat.stubs import NoopAgent
+from easycat.session._silent import NoopAgent
 from easycat.transports.local import LocalTransport, LocalTransportConfig
 from easycat.transports.twilio_media import TwilioTransport, TwilioTransportConfig
 from tests.session._session_core_helpers import FakeTransport, _full_config

@@ -25,7 +25,7 @@ import websockets
 
 from easycat import EasyConfig
 from easycat.server import serve_websocket_config_sessions
-from easycat.stubs import ScriptedSTT, ScriptedTTS, ScriptedVAD
+from easycat.testing.scripted import ScriptedSTT, ScriptedTTS, ScriptedVAD
 from easycat.transports import WebSocketSessionServerConfig
 from easycat.turn_manager import TurnManagerConfig
 

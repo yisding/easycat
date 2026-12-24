@@ -25,7 +25,7 @@ from easycat.events import (
     STTEventType,
     VADStartSpeaking,
 )
-from easycat.stubs import ScriptedSTT, ScriptedTransport, ScriptedTTS, ScriptedVAD
+from easycat.testing.scripted import ScriptedSTT, ScriptedTransport, ScriptedTTS, ScriptedVAD
 from easycat.turn_manager import TurnManagerConfig
 
 FORECAST = (

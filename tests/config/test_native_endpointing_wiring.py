@@ -17,9 +17,9 @@ import pytest
 
 from easycat import EasyConfig, create_session
 from easycat._provider_catalog import ProviderSpec
+from easycat.session._silent import NoopVAD
 from easycat.stt.cartesia_provider import CartesiaSTTConfig
 from easycat.stt.elevenlabs_provider import ElevenLabsSTTConfig
-from easycat.stubs import NoopVAD
 from easycat.tts.openai_tts import OpenAITTSConfig
 from easycat.vad import VADConfig
 from easycat.vad.factory import _CATALOG as VAD_CATALOG

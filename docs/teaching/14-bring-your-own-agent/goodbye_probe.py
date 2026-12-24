@@ -21,7 +21,7 @@ import main as chapter
 from easycat import create_session
 from easycat.integrations.agents import GenericWorkflowBridge
 from easycat.session.actions import SessionActions
-from easycat.stubs import ScriptedTransport, ScriptedTTS, scripted_turn_config
+from easycat.testing.scripted import ScriptedTransport, ScriptedTTS, scripted_turn_config
 
 STEPS = (
     "stt_final",

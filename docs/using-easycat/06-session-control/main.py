@@ -52,7 +52,7 @@ from easycat import (
     require_env,
 )
 from easycat.helpers import run_session
-from easycat.stubs import (
+from easycat.testing.scripted import (
     ScriptedTransport,
     ScriptedTTS,
     ScriptedVAD,

@@ -257,7 +257,7 @@ def test_browser_allows_registered_extension_vad_config(
     monkeypatch: pytest.MonkeyPatch,
     captured_webrtc: dict[str, Any],
 ) -> None:
-    from easycat.stubs import NoopVAD
+    from easycat.session._silent import NoopVAD
     from easycat.vad.factory import _CATALOG, register_vad_provider
 
     monkeypatch.setattr(_CATALOG, "specs", dict(_CATALOG.specs))

@@ -1342,8 +1342,8 @@ def test_rendered_app_kwargs_resolve_to_real_providers(
     feeds the literal kwargs to the template's own ``EasyConfig`` preset.
     """
     from easycat.config import EasyConfig
+    from easycat.session._silent import NoopAgent
     from easycat.stt.factory import parse_stt_string
-    from easycat.stubs import NoopAgent
     from easycat.tts.factory import parse_tts_string
 
     for env_name in (

@@ -43,7 +43,7 @@ from easycat.integrations.agents._openai_agents_mcp import (
 from easycat.integrations.agents.base import AgentTurnInput, BridgeConfigurationError
 from easycat.integrations.agents.openai_agents import OpenAIAgentsBridge
 from easycat.runtime import InMemoryRingBuffer
-from easycat.stubs import scripted_turn_config
+from easycat.testing.scripted import scripted_turn_config
 from tests.integrations.agents._recorder_support import make_recorder
 
 _ORDERS = "stdio://orders"

@@ -21,7 +21,13 @@ from itertools import pairwise
 
 from easycat import EasyConfig, SessionManager, create_session
 from easycat.events import STTEvent, STTEventType
-from easycat.stubs import ScriptedAgent, ScriptedSTT, ScriptedTransport, ScriptedTTS, ScriptedVAD
+from easycat.testing.scripted import (
+    ScriptedAgent,
+    ScriptedSTT,
+    ScriptedTransport,
+    ScriptedTTS,
+    ScriptedVAD,
+)
 
 LOOKUP_S = 1.2
 

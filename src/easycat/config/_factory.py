@@ -61,12 +61,12 @@ from easycat.runtime.artifacts import FilesystemArtifactStore, InMemoryArtifactS
 from easycat.runtime.journal_memory import InMemoryRingBuffer
 from easycat.runtime.journal_sqlite import SqliteJournal
 from easycat.session._session import Session
+from easycat.session._silent import NoopAgent
 from easycat.session._types import Agent as _AgentProto
 from easycat.session._types import SessionConfig, SessionHelper
 from easycat.session.actions import SessionActionExecutor
 from easycat.smart_turn import SmartTurnConfig, create_smart_turn
 from easycat.stt.factory import create_stt
-from easycat.stubs import NoopAgent
 from easycat.transports._webrtc_config import WebRTCTransportConfig
 from easycat.transports.local import LocalTransportConfig
 from easycat.transports.telnyx_media import TelnyxTransportConfig
@@ -1062,7 +1062,7 @@ def create_text_session(
 
         # Text sessions use noop providers — validation is skipped because
         # runtime_mode="text_session" never enters the audio pipeline.
-        from easycat.stubs import NoopSTT, NoopTransport, NoopTTS, NoopVAD
+        from easycat.session._silent import NoopSTT, NoopTransport, NoopTTS, NoopVAD
 
         session = Session(
             SessionConfig(

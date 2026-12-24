@@ -38,7 +38,7 @@ from easycat import (
 )
 from easycat.events import Event
 from easycat.integrations.agents import AgentRunner, GenericWorkflowBridge
-from easycat.stubs import scripted_turn_config
+from easycat.testing.scripted import scripted_turn_config
 
 Mode = Literal["latency", "matrix", "run"]
 

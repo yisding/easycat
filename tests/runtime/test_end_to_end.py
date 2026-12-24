@@ -15,7 +15,7 @@ import pytest
 from easycat.events import BotStoppedSpeaking
 from easycat.session._session import Session
 from easycat.session._types import SessionConfig
-from easycat.stubs import scripted_turn_providers
+from easycat.testing.scripted import scripted_turn_providers
 from easycat.turn_manager import TurnManagerConfig
 
 

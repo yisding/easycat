@@ -23,7 +23,7 @@ os.environ.setdefault("EASYCAT_LOG_LEVEL", "warning")
 
 from easycat import PCM16_MONO_16K, AudioChunk, BotStoppedSpeaking, EasyConfig, create_session
 from easycat.events import STTEvent, STTEventType, TTSEvent, TTSEventType
-from easycat.stubs import ScriptedTransport, ScriptedTTS, ScriptedVAD
+from easycat.testing.scripted import ScriptedTransport, ScriptedTTS, ScriptedVAD
 
 FRAME_MS = 20
 FRAME = AudioChunk(bytes(PCM16_MONO_16K.sample_rate * 2 * FRAME_MS // 1000), PCM16_MONO_16K)

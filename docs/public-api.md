@@ -153,10 +153,9 @@ custom transport.
 
 ## Provider Testing Extension Surface
 
-Out-of-tree provider and bridge packages can subclass the offline contract
-suites shipped from `easycat.testing`. This module is versioned as an extension
-surface but is not re-exported at the top level, keeping `import easycat`
-lightweight:
+`easycat.testing` is versioned as an extension surface but is not re-exported at
+the top level, keeping `import easycat` lightweight. Out-of-tree provider and
+bridge packages can subclass its offline contract suites:
 
 - `STTProviderContractSuite`
 - `TTSProviderContractSuite`
@@ -179,6 +178,15 @@ class TestAcmeSTT(STTProviderContractSuite):
 
 The [extending guides](extending/) show the corresponding suite for each
 provider surface and how to add optional live checks.
+
+The scripted providers play one whole voice turn with no microphone, API key,
+or network. They do not need pytest:
+
+- `scripted_turn_config` — an `EasyConfig` with every scripted part in place.
+- `scripted_turn_providers` — the same parts as a `ScriptedTurnProviders` value.
+- `ScriptedTransport`, `ScriptedVAD`, `ScriptedSTT`, `ScriptedAgent`,
+  `ScriptedTTS` — the parts themselves.
+- `silent_pcm16_chunk` — one chunk of silence.
 
 ## Agent Bridge Extension Surface
 

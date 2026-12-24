@@ -29,8 +29,8 @@ from easycat import (
     VADStopSpeaking,
     create_session,
 )
-from easycat.stubs import ScriptedSTT, ScriptedTTS, ScriptedVAD
 from easycat.telephony import TwilioSessionActionConfig, TwilioSessionActionExecutor
+from easycat.testing.scripted import ScriptedSTT, ScriptedTTS, ScriptedVAD
 from easycat.transports import TwilioConnectionTransport, TwilioTransportConfig
 from easycat.turn_manager import TurnManagerConfig
 
