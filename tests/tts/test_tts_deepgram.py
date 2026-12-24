@@ -547,6 +547,8 @@ class TestDeepgramTTS:
             {"type": "Speak", "text": "Hello"},
             {"type": "Flush"},
         ]
+        # Deepgram counts Flushes per connection, and only the replay used the new one.
+        assert len(provider._flush_times) == 1
 
     async def test_replay_request_noop_when_cancelled(self):
         """Replay is a no-op once the provider is cancelled."""

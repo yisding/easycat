@@ -625,6 +625,30 @@ class TestElevenLabsPersistent:
         assert any("boom" in str(e.exception) for e in errors)
         await provider.close()
 
+    async def test_error_frame_without_a_context_is_surfaced(self):
+        bus = EventBus()
+        errors: list[Error] = []
+        bus.subscribe(Error, errors.append)
+        provider = self._make_provider(event_bus=bus)
+        fake = FakePersistentWS()
+        fake._queue.put_nowait(json.dumps({"message": "quota exceeded"}))
+
+        with patch.object(provider, "_build_multi_ws", return_value=fake):
+            assert await _collect_audio(provider, "hi")
+        await provider.close()
+
+        assert ["quota exceeded" in str(error.exception) for error in errors] == [True]
+
+    async def test_completed_reply_keeps_its_resampler_tail(self):
+        """The resampler holds back the end of a reply until the reply is complete."""
+        provider = self._make_provider(sample_rate=44_100)
+
+        with patch.object(provider, "_build_multi_ws", return_value=FakePersistentWS()):
+            audio = await _collect_audio(provider, "hi")
+        await provider.close()
+
+        assert len(audio) // 2 == round(120 * 24_000 / 44_100)
+
     async def test_persistent_midstream_socket_death_surfaces_error(self):
         # The socket dies mid-utterance (recv_iter ends before isFinal). That
         # must surface a provider error and raise.

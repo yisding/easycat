@@ -25,6 +25,17 @@ from easycat.audio_format import (
 # ── Resampling tests ──────────────────────────────────────────────
 
 
+def test_resample_clips_the_overshoot_of_a_full_scale_step():
+    """An overshoot past the int16 range would wrap around to the other sign."""
+    step = struct.pack("<400h", *([32767] * 200 + [-32768] * 200))
+    result = resample(step, 16000, 48000)
+    samples = struct.unpack(f"<{len(result) // 2}h", result)
+    assert max(samples) == 32767
+    assert min(samples) == -32768
+    assert min(samples[:590]) > 0
+    assert max(samples[610:]) < 0
+
+
 def test_resample_same_rate_noop():
     data = struct.pack("<4h", 100, 200, 300, 400)
     result = resample(data, 16000, 16000)
@@ -518,6 +529,3 @@ def test_audio_frame_aligner_discards_partial_frame_on_format_change():
 
     assert aligner.align(AudioChunk(data=b"\x00\x00", format=stereo)).data == b""
     assert aligner.align(AudioChunk(data=b"\x01\x00", format=mono)).data == b"\x01\x00"
-
-
-# ── Chunk sizing tests ────────────────────────────────────────────
