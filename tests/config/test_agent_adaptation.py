@@ -92,19 +92,6 @@ def test_inject_agent_runtime_uses_configure_runtime_surface():
     }
 
 
-def test_inject_agent_runtime_falls_back_to_private_attrs():
-    """A bridge without configure_runtime still gets _mcp_servers (back-compat)."""
-    from easycat.integrations.agents._agent_runner import inject_agent_runtime
-
-    class _LegacyBridge:
-        def __init__(self) -> None:
-            self._mcp_servers = None
-
-    bridge = _LegacyBridge()
-    inject_agent_runtime(bridge, mcp_servers=("stdio://srv",))
-    assert bridge._mcp_servers == ["stdio://srv"]
-
-
 def test_inject_agent_runtime_clears_mcp_when_empty():
     """An empty mcp_servers must overwrite a stale list (no leak across sessions)."""
     from easycat.integrations.agents._agent_runner import inject_agent_runtime

@@ -62,21 +62,6 @@ class ProviderErrorEmitter:
             failure_message="Provider Error event emission failed",
         )
 
-    @property
-    def _emit_scope(self) -> RuntimeScope | None:
-        """Compatibility inspection of the provider event scope."""
-        return self._event_tasks.scope
-
-    @property
-    def _owns_emit_root(self) -> bool:
-        """Compatibility inspection of standalone provider ownership."""
-        return self._event_tasks.owns_root
-
-    @property
-    def _emit_tasks(self) -> set[asyncio.Task[Any]]:
-        """Compatibility inspection of provider-event tasks owned by the scope."""
-        return set(self._event_tasks.tasks())
-
     def _attach_provider_event_scope(self, parent: RuntimeScope, *, name: str) -> None:
         """Attach provider-event work to its owning application lifecycle."""
         self._event_tasks.attach(parent, name=name)

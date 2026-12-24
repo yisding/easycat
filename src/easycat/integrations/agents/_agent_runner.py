@@ -768,15 +768,9 @@ def inject_agent_runtime(
     Unwraps an ``AgentRunner`` to reach the inner bridge.  Does not
     return a new agent — applies settings to the bridge in place.
 
-    Prefers the declared :meth:`ExternalAgentBridge.configure_runtime`
-    surface when the bridge exposes it (every built-in bridge that
-    consumes these settings does), so the wiring targets a documented
-    contract instead of private attribute names.  Falls back to the
-    historical private-attribute mutation for bridges that predate the
-    method, keeping back-compat.
+    A bridge opts in by defining the optional ``configure_runtime`` method;
+    a bridge without it ignores these settings.
     """
-    from easycat.integrations.agents.responses_api import RemoteResponsesAPIBridge
-
     inner = agent._agent if isinstance(agent, AgentRunner) else agent
 
     configure = getattr(inner, "configure_runtime", None)
@@ -788,18 +782,6 @@ def inject_agent_runtime(
             model=agent_model or None,
             api_key=remote_agent_api_key or None,
         )
-        return
-
-    # Back-compat path for bridges without configure_runtime.
-    if hasattr(inner, "_mcp_servers"):
-        # Always overwrite (even with empty tuple) so a bridge reused
-        # across sessions doesn't leak a previous MCP list.
-        inner._mcp_servers = list(mcp_servers)
-    if isinstance(inner, RemoteResponsesAPIBridge):
-        if agent_model:
-            inner._model = agent_model
-        if remote_agent_api_key:
-            inner._api_key = remote_agent_api_key
 
 
 __all__ = ["INTERRUPTION_NOTE", "AgentRunner", "AgentRunnerConfig"]

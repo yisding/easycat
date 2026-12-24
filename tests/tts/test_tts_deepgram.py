@@ -346,7 +346,6 @@ class TestDeepgramTTSConfig:
     def test_defaults(self):
         config = DeepgramTTSConfig(api_key="test-key")
         assert config.model == "aura-asteria-en"
-        assert config.encoding == "linear16"
         assert config.sample_rate == 24000
         assert config.output_format == PCM16_MONO_24K
         assert config.clear_timeout_s == 1.0
@@ -362,20 +361,6 @@ class TestDeepgramTTSConfig:
     def test_rejects_invalid_sample_rate(self, sample_rate):
         with pytest.raises(ValueError, match="sample_rate must be a positive integer"):
             DeepgramTTSConfig(api_key="test-key", sample_rate=sample_rate)
-
-    @pytest.mark.parametrize("encoding", ["mulaw", "alaw", "mp3"])
-    def test_rejects_non_linear16_encoding(self, encoding):
-        with pytest.raises(
-            ValueError,
-            match="TTS audio normalizer only supports linear16 PCM",
-        ):
-            DeepgramTTSConfig(api_key="test-key", encoding=encoding)
-
-    @pytest.mark.parametrize("encoding", ["linear16", "LINEAR16", " Linear16 "])
-    def test_normalizes_linear16_encoding(self, encoding):
-        config = DeepgramTTSConfig(api_key="test-key", encoding=encoding)
-
-        assert config.encoding == "linear16"
 
     def test_custom_values(self):
         config = DeepgramTTSConfig(
@@ -397,16 +382,6 @@ class TestDeepgramTTS:
         assert "model=aura-asteria-en" in url
         assert "encoding=linear16" in url
         assert "sample_rate=24000" in url
-
-    def test_build_url_uses_normalized_linear16_encoding(self):
-        provider = DeepgramTTS(
-            DeepgramTTSConfig(
-                api_key="test-key",
-                encoding=" LINEAR16 ",
-            )
-        )
-
-        assert "encoding=linear16" in provider._build_url()
 
     async def test_synthesize_yields_audio_events(self):
         provider = self._make_provider()
@@ -588,7 +563,7 @@ class TestDeepgramTTS:
     async def test_replay_request_resets_sample_carry(self):
         """A held sub-sample byte is dropped before the utterance restarts.
 
-        Without this reset, an odd-byte remainder left in ``_sample_carry``
+        Without this reset, an odd-byte remainder left in the sample carry
         when the socket dropped would be prepended to the restarted-from-top
         stream's first chunk, shifting every replayed sample by one byte.
         """
@@ -597,11 +572,11 @@ class TestDeepgramTTS:
         provider._ws = fake_ws
         provider._pending_text = "Hello"
         # Simulate a split 16-bit sample held across the dropped frame.
-        provider._sample_carry = b"\x01"
+        provider._default_audio_state.sample_carry = b"\x01"
 
         await provider._replay_request()
 
-        assert provider._sample_carry == b""
+        assert provider._default_audio_state.sample_carry == b""
         assert len(fake_ws._sent) == 2
 
     async def test_error_frame_posted_to_event_bus(self):

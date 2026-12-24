@@ -1420,7 +1420,7 @@ async def test_openai_realtime_aclose_joins_errors_emitted_during_socket_close()
     await stt.aclose()
 
     assert [str(event.exception) for event in delivered] == ["late close error"]
-    assert stt._emit_tasks == set()
+    assert not stt._event_tasks.tasks()
     assert socket.close_code == 1000
     assert stt._running is False
 

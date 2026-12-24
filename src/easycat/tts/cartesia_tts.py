@@ -24,14 +24,6 @@ from easycat.tts.base import _AudioConversionState
 logger = logging.getLogger(__name__)
 
 
-# Byte-width per sample for each encoding Cartesia returns on the wire.
-# Only PCM16 is decoded into the internal audio contract in v1; float32
-# / μ-law support belongs to the telephony-native output plan.
-_ENCODING_SAMPLE_WIDTH: dict[str, int] = {
-    "pcm_s16le": 2,
-}
-
-
 @dataclass
 class CartesiaTTSConfig:
     """Configuration for the Cartesia TTS (Sonic) WebSocket provider."""
@@ -52,7 +44,6 @@ class CartesiaTTSConfig:
     # voice names.
     voice_id: str = "6ccbfb76-1fc6-48f7-b71d-91ac6298247b"
     language: str = "en"
-    encoding: str = "pcm_s16le"
     sample_rate: int = 24000
     cartesia_version: str = "2026-03-01"
     base_url: str = "wss://api.cartesia.ai/tts/websocket"
@@ -82,13 +73,6 @@ class CartesiaTTSConfig:
 
     def __post_init__(self) -> None:
         validate_context_queue_maxsize(self.context_queue_maxsize, provider="Cartesia")
-        if self.encoding not in _ENCODING_SAMPLE_WIDTH:
-            supported = ", ".join(sorted(_ENCODING_SAMPLE_WIDTH))
-            raise ValueError(
-                f"Unsupported Cartesia encoding: {self.encoding!r}. "
-                f"Only PCM encodings are supported in v1: {supported}. "
-                "μ-law / float32 support is tracked separately."
-            )
         if self.speed is not None and not 0.6 <= self.speed <= 1.5:
             raise ValueError(f"Cartesia speed must be in [0.6, 1.5], got {self.speed}")
         if self.volume is not None and not 0.5 <= self.volume <= 2.0:
@@ -120,7 +104,7 @@ class CartesiaTTS(_MultiContextTTSBase):
         self._source_format = AudioFormat(
             sample_rate=config.sample_rate,
             channels=1,
-            sample_width=_ENCODING_SAMPLE_WIDTH[config.encoding],
+            sample_width=2,
         )
 
     # ── Multi-context wire format ─────────────────────────────────
@@ -211,7 +195,7 @@ class CartesiaTTS(_MultiContextTTSBase):
             "language": self._config.language,
             "output_format": {
                 "container": "raw",
-                "encoding": self._config.encoding,
+                "encoding": "pcm_s16le",
                 "sample_rate": self._config.sample_rate,
             },
             "continue": False,

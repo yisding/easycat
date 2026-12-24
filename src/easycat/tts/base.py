@@ -49,30 +49,6 @@ class TTSBase:
         """Create isolated alignment state for one provider stream/context."""
         return _AudioConversionState(self._output_format.sample_rate)
 
-    @property
-    def _sample_carry(self) -> bytes:
-        return self._default_audio_state.sample_carry
-
-    @_sample_carry.setter
-    def _sample_carry(self, value: bytes) -> None:
-        self._default_audio_state.sample_carry = value
-
-    @property
-    def _sample_carry_format(self) -> AudioFormat | None:
-        return self._default_audio_state.sample_carry_format
-
-    @_sample_carry_format.setter
-    def _sample_carry_format(self, value: AudioFormat | None) -> None:
-        self._default_audio_state.sample_carry_format = value
-
-    @property
-    def _resampler(self) -> PCM16StreamResampler:
-        return self._default_audio_state.resampler
-
-    @_resampler.setter
-    def _resampler(self, value: PCM16StreamResampler) -> None:
-        self._default_audio_state.resampler = value
-
     def _audio_state(self, state: _AudioConversionState | None) -> _AudioConversionState:
         return self._default_audio_state if state is None else state
 
@@ -109,7 +85,7 @@ class TTSBase:
     def _end_synthesis(self) -> None:
         """Mark synthesis as complete and discard unfinished conversion state.
 
-        Any non-empty ``_sample_carry`` here is a sub-frame remainder (less
+        A non-empty sample carry here is a sub-frame remainder (less
         than one complete sample across all source channels) that no following
         frame ever completed. It is intentionally dropped rather than
         zero-padded and emitted: a fabricated partial frame would inject a
@@ -129,11 +105,11 @@ class TTSBase:
         WebSocket providers replay the request on a mid-stream reconnect,
         restarting the utterance from the top on a fresh stream. The first
         chunk of that restarted stream is sample-aligned in its own right, so
-        a stale ``_sample_carry`` byte left over from before the drop would
-        prepend a spurious half-sample and shift every subsequent sample by
-        one byte for the entire replayed utterance (turning the accepted
-        audible repetition into full-duration static). Providers call this at
-        the top of their ``_replay_request`` hook, mirroring the carry reset
+        a stale carried byte left over from before the drop would prepend a
+        spurious half-sample and shift every subsequent sample by one byte for
+        the entire replayed utterance (turning the accepted audible repetition
+        into full-duration static). Providers call this first in their
+        reconnect hook, mirroring the carry reset
         ``_start_synthesis``/``_end_synthesis`` perform around a synthesis run.
         """
         self._reset_audio_state(state)

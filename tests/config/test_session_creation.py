@@ -406,7 +406,7 @@ def test_create_session_accepts_root_exported_named_provider_configs() -> None:
             STTProviderConfig(
                 provider="deepgram",
                 api_key="test-key",
-                params={"encoding": "mp3"},
+                params={"warmup_timeout_s": 0},
             ),
             "STT",
         ),
@@ -415,7 +415,7 @@ def test_create_session_accepts_root_exported_named_provider_configs() -> None:
             TTSProviderConfig(
                 provider="deepgram",
                 api_key="test-key",
-                params={"encoding": "mp3"},
+                params={"warmup_timeout_s": 0},
             ),
             "TTS",
         ),
@@ -433,7 +433,7 @@ def test_named_provider_configs_wrap_value_validation_errors(
         EasyConfig(**{field_name: provider_config})
 
     assert isinstance(exc_info.value.__cause__, ValueError)
-    assert f"Unsupported Deepgram {kind} encoding" in str(exc_info.value)
+    assert "Deepgram warmup_timeout_s must be" in str(exc_info.value)
 
 
 _NAMED_WRAPPERS = pytest.mark.parametrize(

@@ -99,18 +99,10 @@ class STTBase:
     def __init__(
         self,
         *,
-        expected_sample_rate: int | None = None,
         allow_end_during_audio_send: bool = False,
     ) -> None:
-        # ``expected_sample_rate`` controls the strict-rate contract enforced
-        # by ``_validate_audio``. When set, ``send_audio`` rejects any chunk
-        # whose rate differs. When ``None`` (the convention used by all
-        # EasyCat-bundled streaming providers), the provider is responsible
-        # for resampling mismatched input to its own target rate in
-        # ``_on_audio`` so callers can swap providers without crashing.
         self._event_queue: asyncio.Queue[STTEvent | None] = asyncio.Queue()
         self._running = False
-        self._expected_sample_rate = expected_sample_rate
         self._allow_end_during_audio_send = allow_end_during_audio_send
         # Serialize queue replacement/closure with provider hooks. Batch providers
         # may emit events after awaiting a cap-triggered transcription in
@@ -630,20 +622,17 @@ class STTBase:
         return wav_data
 
     def _validate_audio(self, chunk: AudioChunk) -> None:
+        """Reject anything but PCM16. Any sample rate is fine.
+
+        Each provider resamples to its own target rate in ``_on_audio``, so
+        callers can swap providers without matching their input rate to them.
+        """
         if chunk.format.encoding != "pcm":
             raise ValueError(f"Expected PCM encoding, got '{chunk.format.encoding}'")
         if chunk.format.sample_width != 2:
             raise ValueError(f"Expected PCM16 (sample_width=2), got {chunk.format.sample_width}")
         if chunk.format.channels <= 0:
             raise ValueError(f"Expected positive channel count, got {chunk.format.channels}")
-        if (
-            self._expected_sample_rate is not None
-            and chunk.format.sample_rate != self._expected_sample_rate
-        ):
-            raise ValueError(
-                f"Expected sample rate {self._expected_sample_rate}, "
-                f"got {chunk.format.sample_rate}"
-            )
 
     def _prepare_audio(self, chunk: AudioChunk) -> AudioChunk:
         """Normalize a validated chunk before passing it to the provider hook."""

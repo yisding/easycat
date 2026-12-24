@@ -7,7 +7,7 @@ import asyncio
 import pytest
 
 from easycat._concurrency import RuntimeSupervisor
-from easycat.audio_format import PCM16_MONO_8K, PCM16_MONO_16K, AudioChunk, AudioFormat
+from easycat.audio_format import PCM16_MONO_16K, AudioChunk, AudioFormat
 from easycat.events import STTEvent, STTEventType
 from easycat.runtime.scope import RuntimeScope, RuntimeScopeState
 from easycat.stt.base import STTBase
@@ -485,16 +485,6 @@ async def test_base_validates_pcm_encoding():
         format=AudioFormat(sample_rate=16000, channels=1, sample_width=2, encoding="mulaw"),
     )
     with pytest.raises(ValueError, match="PCM encoding"):
-        await stt.send_audio(bad_chunk)
-    await stt.end_stream()
-
-
-@pytest.mark.asyncio
-async def test_base_validates_sample_rate():
-    stt = STTBase(expected_sample_rate=16000)
-    await stt.start_stream()
-    bad_chunk = AudioChunk(data=b"\x00\x00", format=PCM16_MONO_8K)
-    with pytest.raises(ValueError, match="sample rate"):
         await stt.send_audio(bad_chunk)
     await stt.end_stream()
 

@@ -30,7 +30,7 @@ class _MultiContextTTSBase(_WSTTSBase):
 
     def __init__(self, output_format: AudioFormat = PCM16_MONO_24K) -> None:
         super().__init__(output_format=output_format)
-        self._persistent_audio_states: dict[str, _AudioConversionState] = {}
+        self._context_audio_states: dict[str, _AudioConversionState] = {}
 
     # ── Wire-format hooks ─────────────────────────────────────────
 
@@ -96,7 +96,7 @@ class _MultiContextTTSBase(_WSTTSBase):
                 parse_frame=self._parse_frame,
                 route_key=self._route_key,
                 context_cancel_frames=self._context_cancel_frames,
-                on_context_replay=self._reset_persistent_audio_alignment,
+                on_context_replay=self._reset_context_audio_alignment,
                 socket_close_frames=self._socket_close_frames,
                 on_global_frame=self._on_global_frame,
                 context_queue_maxsize=self._config.context_queue_maxsize,
@@ -104,13 +104,13 @@ class _MultiContextTTSBase(_WSTTSBase):
             self._mgr = self._make_multi_context_manager(adapter)
         return self._mgr
 
-    def _reset_persistent_audio_alignment(self, context_id: str) -> None:
-        state = self._persistent_audio_states.get(context_id)
+    def _reset_context_audio_alignment(self, context_id: str) -> None:
+        state = self._context_audio_states.get(context_id)
         if state is not None:
             self._reset_audio_alignment(state=state)
 
-    def _discard_persistent_audio_state(self, context_id: str) -> None:
-        state = self._persistent_audio_states.pop(context_id, None)
+    def _discard_context_audio_state(self, context_id: str) -> None:
+        state = self._context_audio_states.pop(context_id, None)
         if state is not None:
             self._reset_audio_alignment(state=state)
 
@@ -164,7 +164,7 @@ class _MultiContextTTSBase(_WSTTSBase):
         try:
             ctx = await mgr.open_context()
             audio_state = self._new_audio_conversion_state()
-            self._persistent_audio_states[ctx.context_id] = audio_state
+            self._context_audio_states[ctx.context_id] = audio_state
             await mgr.send(ctx, self._context_request_frames(text, ctx.context_id))
 
             async for msg in ctx.frames():
@@ -201,5 +201,5 @@ class _MultiContextTTSBase(_WSTTSBase):
                 try:
                     await self._release_context(mgr, ctx, terminal_received=terminal_received)
                 finally:
-                    self._discard_persistent_audio_state(ctx.context_id)
+                    self._discard_context_audio_state(ctx.context_id)
             self._end_synthesis()

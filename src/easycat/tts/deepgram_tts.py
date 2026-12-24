@@ -34,7 +34,6 @@ class DeepgramTTSConfig:
 
     api_key: str = field(default="", repr=False)
     model: str = "aura-asteria-en"
-    encoding: str = "linear16"
     sample_rate: int = 24000
     base_url: str = "wss://api.deepgram.com/v1/speak"
     output_format: AudioFormat = field(default_factory=lambda: PCM16_MONO_24K)
@@ -61,16 +60,6 @@ class DeepgramTTSConfig:
             or self.sample_rate <= 0
         ):
             raise ValueError("Deepgram sample_rate must be a positive integer")
-        normalized_encoding = (
-            self.encoding.strip().lower() if isinstance(self.encoding, str) else ""
-        )
-        if normalized_encoding != "linear16":
-            raise ValueError(
-                f"Unsupported Deepgram TTS encoding: {self.encoding!r}. "
-                "EasyCat's TTS audio normalizer only supports linear16 PCM; "
-                "mulaw, alaw, and compressed encodings require decoding first."
-            )
-        self.encoding = normalized_encoding
         for name in ("clear_timeout_s", "warmup_timeout_s"):
             value = getattr(self, name)
             if not is_finite_number(value) or value <= 0:
@@ -122,7 +111,7 @@ class DeepgramTTS(_WSTTSBase):
         return (
             f"{self._config.base_url}"
             f"?model={self._config.model}"
-            f"&encoding={self._config.encoding}"
+            "&encoding=linear16"
             f"&sample_rate={self._config.sample_rate}"
         )
 

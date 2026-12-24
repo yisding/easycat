@@ -145,15 +145,15 @@ class TestTTSBase:
 
         # Half a stereo frame cannot be completed by a later mono chunk.
         assert base._make_audio_event(struct.pack("<h", 100), stereo_format) is None
-        assert base._sample_carry == struct.pack("<h", 100)
-        assert base._sample_carry_format == stereo_format
+        assert base._default_audio_state.sample_carry == struct.pack("<h", 100)
+        assert base._default_audio_state.sample_carry_format == stereo_format
 
         event = base._make_audio_event(struct.pack("<h", 200), PCM16_MONO_24K)
 
         assert event is not None and event.audio is not None
         assert struct.unpack("<h", event.audio.data) == (200,)
-        assert base._sample_carry == b""
-        assert base._sample_carry_format is None
+        assert base._default_audio_state.sample_carry == b""
+        assert base._default_audio_state.sample_carry_format is None
 
     def test_resampler_tail_is_upmixed_to_stereo_output(self):
         stereo_output = AudioFormat(sample_rate=8_000, channels=2, sample_width=2)
@@ -218,7 +218,7 @@ class TestTTSBase:
         assert event.audio is not None
         assert len(event.audio.data) % 2 == 0
         assert event.audio.data == b"\x01\x02\x03\x04"
-        assert base._sample_carry == b"\x05"
+        assert base._default_audio_state.sample_carry == b"\x05"
 
     def test_make_audio_event_carries_split_sample_across_frames(self):
         """The byte held back from one frame is prepended to the next so no
@@ -229,12 +229,12 @@ class TestTTSBase:
         assert first is not None
         assert first.audio is not None
         assert first.audio.data == b"\xaa\xbb"
-        assert base._sample_carry == b"\xcc"
+        assert base._default_audio_state.sample_carry == b"\xcc"
         second = base._make_audio_event(b"\xdd", PCM16_MONO_24K)
         assert second is not None
         assert second.audio is not None
         assert second.audio.data == b"\xcc\xdd"
-        assert base._sample_carry == b""
+        assert base._default_audio_state.sample_carry == b""
 
     def test_make_audio_event_aligns_without_explicit_format(self):
         """Even when no source format is passed, an odd frame is aligned to the
@@ -245,13 +245,13 @@ class TestTTSBase:
         assert event is not None
         assert event.audio is not None
         assert len(event.audio.data) % 2 == 0
-        assert base._sample_carry == b"\x03"
+        assert base._default_audio_state.sample_carry == b"\x03"
 
     def test_start_synthesis_resets_sample_carry(self):
         base = TTSBase(output_format=PCM16_MONO_24K)
-        base._sample_carry = b"\x99"
+        base._default_audio_state.sample_carry = b"\x99"
         base._start_synthesis()
-        assert base._sample_carry == b""
+        assert base._default_audio_state.sample_carry == b""
 
     def test_make_markers_event(self):
         base = TTSBase()
@@ -264,7 +264,7 @@ class TestTTSBase:
     def test_make_audio_event_odd_chunk_with_resample_does_not_crash(self):
         """An odd-length frame routed through the real _make_audio_event ->
         _normalize_audio resample path must not raise struct.error: the
-        sub-sample byte is held back by _sample_carry before resample."""
+        sub-sample byte is held back by the sample carry before resample."""
         base = TTSBase(output_format=PCM16_MONO_24K)
         base._start_synthesis()
         # 5 bytes at 16kHz -> resampled to 24kHz; the trailing byte is held.
@@ -272,7 +272,7 @@ class TestTTSBase:
         if event is not None:
             assert event.audio is not None
             assert isinstance(event.audio.data, bytes)
-        assert base._sample_carry == b"\x05"
+        assert base._default_audio_state.sample_carry == b"\x05"
 
     def test_make_audio_event_carries_split_sample_across_resample_chunks(self):
         """Through the real call path, the byte held back from one resampled
@@ -281,10 +281,10 @@ class TestTTSBase:
         base._start_synthesis()
         # First chunk: 3 bytes -> one full sample resampled, one byte carried.
         base._make_audio_event(b"\xaa\xbb\xcc", PCM16_MONO_16K)
-        assert base._sample_carry == b"\xcc"
+        assert base._default_audio_state.sample_carry == b"\xcc"
         # Second chunk: carry (1) + 1 byte = 2 bytes -> a full sample, no carry.
         base._make_audio_event(b"\xdd", PCM16_MONO_16K)
-        assert base._sample_carry == b""
+        assert base._default_audio_state.sample_carry == b""
 
     def test_isolated_audio_states_do_not_share_carry_or_resampler(self):
         """Interleaved streams must match their separately rendered PCM."""
@@ -343,9 +343,9 @@ class TestTTSBase:
         base = TTSBase(output_format=PCM16_MONO_24K)
         base._start_synthesis()
         base._make_audio_event(b"\x01\x02\x03", PCM16_MONO_24K)
-        assert base._sample_carry == b"\x03"
+        assert base._default_audio_state.sample_carry == b"\x03"
         base._end_synthesis()
-        assert base._sample_carry == b""
+        assert base._default_audio_state.sample_carry == b""
 
     def test_normalize_stereo_to_mono(self):
         base = TTSBase(output_format=PCM16_MONO_24K)

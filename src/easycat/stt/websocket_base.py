@@ -46,14 +46,10 @@ class WebSocketSTTBase(ProviderErrorEmitter, STTBase):
         *,
         provider_name: str,
         provider_error_name: str,
-        expected_sample_rate: int | None = None,
         close_timeout: float = 2.0,
         dynamic_event_queue: bool = False,
     ) -> None:
-        super().__init__(
-            expected_sample_rate=expected_sample_rate,
-            allow_end_during_audio_send=True,
-        )
+        super().__init__(allow_end_during_audio_send=True)
         self._provider_name = provider_name
         self._provider_error_name = provider_error_name
         self._close_timeout = close_timeout
@@ -74,13 +70,10 @@ class WebSocketSTTBase(ProviderErrorEmitter, STTBase):
 
     def _validate_audio(self, chunk: AudioChunk) -> None:
         super()._validate_audio(chunk)
-        if self._uses_streaming_audio_path():
-            validate_pcm16_format("Streaming STT input", chunk.format)
+        validate_pcm16_format("Streaming STT input", chunk.format)
 
     def _prepare_audio(self, chunk: AudioChunk) -> AudioChunk:
         """Frame-align and downmix before provider-specific resampling."""
-        if not self._uses_streaming_audio_path():
-            return chunk
         if (
             self._source_frame_generation != self._stream_generation
             or self._source_frame_carry_format != chunk.format
@@ -97,10 +90,6 @@ class WebSocketSTTBase(ProviderErrorEmitter, STTBase):
         else:
             self._source_frame_carry = b""
         return to_mono_chunk(replace(chunk, data=source_data))
-
-    def _uses_streaming_audio_path(self) -> bool:
-        """Whether this stream sends raw PCM through the WebSocket path."""
-        return True
 
     def _resolve_event_bus(self) -> Any | None:
         # Providers still source the bus from their own static config object

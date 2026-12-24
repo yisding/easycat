@@ -289,7 +289,7 @@ class TestElevenLabsTTSWebSocket:
         )
 
         with patch.object(provider, "_build_multi_ws", fake_ws.attach):
-            audio = await _collect_persistent_audio(provider, "Test")
+            audio = await _collect_audio(provider, "Test")
 
         assert audio == b"\x01\x00" * 2
         sent_texts = [json.loads(msg).get("text") for msg in fake_ws._sent]
@@ -373,7 +373,7 @@ class InterleavedPersistentWS(FakePersistentWS):
             self.contexts_ready.set()
 
 
-async def _collect_persistent_audio(provider: ElevenLabsTTS, text: str) -> bytes:
+async def _collect_audio(provider: ElevenLabsTTS, text: str) -> bytes:
     chunks = []
     async for event in provider.synthesize(text):
         if event.type == TTSEventType.AUDIO and event.audio is not None:
@@ -498,8 +498,8 @@ class TestElevenLabsPersistent:
         provider = self._make_provider()
         fake = InterleavedPersistentWS()
         with patch.object(provider, "_build_multi_ws", return_value=fake):
-            first = asyncio.create_task(_collect_persistent_audio(provider, "first"))
-            second = asyncio.create_task(_collect_persistent_audio(provider, "second"))
+            first = asyncio.create_task(_collect_audio(provider, "first"))
+            second = asyncio.create_task(_collect_audio(provider, "second"))
             try:
                 await asyncio.wait_for(fake.contexts_ready.wait(), timeout=1)
                 contexts = {
@@ -522,7 +522,7 @@ class TestElevenLabsPersistent:
                 first_audio, second_audio = await asyncio.gather(first, second)
                 assert first_audio == b"\x01\x00"
                 assert second_audio == b"\x02\x00"
-                assert provider._persistent_audio_states == {}
+                assert provider._context_audio_states == {}
             finally:
                 await _cancel_tasks(first, second)
                 await provider.close()

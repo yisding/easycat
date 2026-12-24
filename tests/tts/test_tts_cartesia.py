@@ -143,7 +143,7 @@ class InterleavedPersistentWS(FakePersistentWS):
             self.contexts_ready.set()
 
 
-async def _collect_persistent_audio(provider: CartesiaTTS, text: str) -> bytes:
+async def _collect_audio(provider: CartesiaTTS, text: str) -> bytes:
     chunks = []
     async for event in provider.synthesize(text):
         if event.type == TTSEventType.AUDIO and event.audio is not None:
@@ -402,8 +402,8 @@ class TestCartesiaPersistent:
         provider = self._make_provider()
         fake = InterleavedPersistentWS()
         with patch.object(provider, "_build_multi_ws", return_value=fake):
-            first = asyncio.create_task(_collect_persistent_audio(provider, "first"))
-            second = asyncio.create_task(_collect_persistent_audio(provider, "second"))
+            first = asyncio.create_task(_collect_audio(provider, "first"))
+            second = asyncio.create_task(_collect_audio(provider, "second"))
             try:
                 await asyncio.wait_for(fake.contexts_ready.wait(), timeout=1)
                 contexts = {
@@ -426,7 +426,7 @@ class TestCartesiaPersistent:
                 first_audio, second_audio = await asyncio.gather(first, second)
                 assert first_audio == b"\x01\x00"
                 assert second_audio == b"\x02\x00"
-                assert provider._persistent_audio_states == {}
+                assert provider._context_audio_states == {}
             finally:
                 await _cancel_tasks(first, second)
                 await provider.close()
@@ -557,15 +557,10 @@ class TestCartesiaTTSConfig:
     def test_defaults(self):
         config = CartesiaTTSConfig(api_key="test-key")
         assert config.model_id == "sonic-3"
-        assert config.encoding == "pcm_s16le"
         assert config.sample_rate == 24000
         assert config.output_format == PCM16_MONO_24K
         assert config.add_timestamps is True
         assert config.base_url.startswith("wss://api.cartesia.ai")
-
-    def test_rejects_unsupported_encoding(self):
-        with pytest.raises(ValueError, match="Unsupported Cartesia encoding"):
-            CartesiaTTSConfig(api_key="k", encoding="pcm_mulaw")
 
     def test_rejects_out_of_range_speed(self):
         with pytest.raises(ValueError, match="speed must be in"):
@@ -702,7 +697,7 @@ class TestCartesiaTTS:
         fake_ws = ScriptedContextSocket(messages=messages)
 
         with patch.object(provider, "_build_multi_ws", fake_ws.attach):
-            assert await _collect_persistent_audio(provider, "hi") == pcm
+            assert await _collect_audio(provider, "hi") == pcm
 
     async def test_timestamps_emitted_as_markers(self):
         provider = self._make_provider()
@@ -761,7 +756,7 @@ class TestCartesiaTTS:
         )
 
         with patch.object(provider, "_build_multi_ws", fake_ws.attach):
-            audio = await _collect_persistent_audio(provider, "Hello world")
+            audio = await _collect_audio(provider, "Hello world")
 
         assert audio == b"\x01\x00" * 2
         # Initial send plus the replayed request: two identical frames.

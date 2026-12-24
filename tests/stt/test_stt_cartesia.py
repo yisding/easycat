@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 
 import pytest
 import websockets
@@ -498,19 +499,6 @@ def test_cartesia_default_model_is_ink2():
     assert config.uses_volume_gate is False
 
 
-@pytest.mark.parametrize("encoding", ["pcm_s16le", "PCM_S16LE", " pcm_s16le "])
-def test_cartesia_config_normalizes_pcm16_encoding(encoding: str):
-    config = CartesiaSTTConfig(api_key="k", encoding=encoding)
-
-    assert config.encoding == "pcm_s16le"
-
-
-@pytest.mark.parametrize("encoding", ["pcm_f32le", "mulaw", "", None])
-def test_cartesia_config_rejects_unsupported_encoding(encoding: object):
-    with pytest.raises(ValueError, match="Unsupported Cartesia STT encoding"):
-        CartesiaSTTConfig(api_key="k", encoding=encoding)  # type: ignore[arg-type]
-
-
 def test_cartesia_default_falls_back_to_ink_whisper_for_non_english():
     # ink-2 is English-only; a non-English config with no explicit model must
     # resolve to the multilingual ink-whisper (and use its volume-gate params).
@@ -609,15 +597,16 @@ async def test_cartesia_reconnect_does_not_finalize_replacement_socket_send():
     send_started = asyncio.Event()
     release_send = asyncio.Event()
 
-    async def blocked_send(_data: bytes) -> None:
+    async def blocked_send(_prepare) -> bool:
         send_started.set()
         await release_send.wait()
+        return True
 
     stt._emit_event = emitted.append  # type: ignore[method-assign]
-    stt._send_ws = blocked_send  # type: ignore[method-assign]
+    stt._ws = SimpleNamespace(send_prepared=blocked_send)  # type: ignore[assignment]
     stt._latest_partial = STTEvent(type=STTEventType.PARTIAL, text="dropped socket")
 
-    send_task = asyncio.create_task(stt._append_audio(b"replacement audio"))
+    send_task = asyncio.create_task(stt._prepare_and_send_audio(lambda: b"replacement audio"))
     try:
         await asyncio.wait_for(send_started.wait(), timeout=0.5)
         assert stt._audio_epoch == 0

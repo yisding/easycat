@@ -40,9 +40,7 @@ class DeepgramSTTConfig:
     api_key: str = field(default="", repr=False)
     model: str = "nova-2"
     language: str = "en"
-    encoding: str = "linear16"
     sample_rate: int = 16000
-    channels: int = 1
     punctuate: bool = True
     interim_results: bool = True
     smart_format: bool = False
@@ -66,16 +64,6 @@ class DeepgramSTTConfig:
     event_bus: Any = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
-        normalized_encoding = (
-            self.encoding.strip().lower() if isinstance(self.encoding, str) else ""
-        )
-        if normalized_encoding != "linear16":
-            raise ValueError(
-                f"Unsupported Deepgram STT encoding: {self.encoding!r}. "
-                "EasyCat's streaming STT path sends linear16 PCM; other "
-                "encodings require a matching encoder."
-            )
-        self.encoding = normalized_encoding
         for name in (
             "keepalive_interval_s",
             "warmup_timeout_s",
@@ -101,14 +89,9 @@ class DeepgramSTT(WebSocketSTTBase):
     """
 
     def __init__(self, config: DeepgramSTTConfig) -> None:
-        # Like the realtime STT providers, accept any upstream PCM rate and
-        # resample to the configured ``sample_rate`` in ``_on_audio`` rather
-        # than rejecting mismatches. ``expected_sample_rate`` is left as
-        # ``None`` so the base validator only enforces PCM encoding.
         super().__init__(
             provider_name="deepgram_stt",
             provider_error_name="deepgram",
-            expected_sample_rate=None,
             close_timeout=5.0,
             dynamic_event_queue=not config.is_flux,
         )
@@ -598,7 +581,7 @@ class DeepgramSTT(WebSocketSTTBase):
     def _build_url(self) -> str:
         params = {
             "model": self._config.model,
-            "encoding": self._config.encoding,
+            "encoding": "linear16",
             "sample_rate": str(self._config.sample_rate),
         }
         if self._config.is_flux:

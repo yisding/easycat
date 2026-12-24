@@ -322,7 +322,7 @@ async def test_failed_start_error_observer_can_close_after_resource_cleanup() ->
     assert socket.close_calls == 2
     assert probe._ws is None
     assert probe._failed_start_cleanup_pending is False
-    assert probe._emit_tasks == set()
+    assert not probe._event_tasks.tasks()
     assert probe._lifecycle_lock.locked() is False
 
 
@@ -376,7 +376,7 @@ async def test_failed_end_error_observer_can_close_and_retry_exact_cleanup() -> 
     assert probe._ws is None
     assert probe._failed_end_cleanup_pending is False
     assert probe._failed_end_cleanup_error is None
-    assert probe._emit_tasks == set()
+    assert not probe._event_tasks.tasks()
     assert probe._lifecycle_lock.locked() is False
 
 
@@ -493,7 +493,7 @@ async def test_receive_loop_emits_error_on_abnormal_death():
     probe._ws = _FakeAbnormalWS(died_abnormally=True, attempts=3)  # type: ignore[assignment]
 
     await probe._receive_loop()
-    await asyncio.gather(*list(probe._emit_tasks))
+    await asyncio.gather(*probe._event_tasks.tasks())
 
     errors = [e for e in bus.events if isinstance(e, Error)]
     assert errors, "expected an Error event on abnormal WS death"
@@ -619,7 +619,7 @@ async def test_receive_loop_no_error_on_clean_end():
     probe._ws = _FakeAbnormalWS(died_abnormally=False)  # type: ignore[assignment]
 
     await probe._receive_loop()
-    await asyncio.gather(*list(probe._emit_tasks))
+    await asyncio.gather(*probe._event_tasks.tasks())
 
     assert bus.events == []
     assert probe._event_queue.get_nowait() is None
@@ -706,12 +706,12 @@ async def test_emit_provider_error_tracks_task_until_complete():
     probe._emit_provider_error(RuntimeError("boom"), code=42)
 
     # Task is tracked while pending.
-    assert len(probe._emit_tasks) == 1
+    assert len(probe._event_tasks.tasks()) == 1
     # Let it run to completion; the event must have been emitted.
-    await asyncio.gather(*list(probe._emit_tasks))
+    await asyncio.gather(*probe._event_tasks.tasks())
     assert len(bus.events) == 1
     # Done-callback discards the finished task.
-    assert probe._emit_tasks == set()
+    assert not probe._event_tasks.tasks()
 
 
 @pytest.mark.asyncio
@@ -719,7 +719,7 @@ async def test_emit_provider_error_noop_without_bus():
     probe = _Probe()
     probe._provider_event_bus = None
     probe._emit_provider_error(RuntimeError("boom"))
-    assert probe._emit_tasks == set()
+    assert not probe._event_tasks.tasks()
 
 
 @pytest.mark.asyncio
@@ -746,11 +746,11 @@ async def test_close_drains_pending_emit_tasks_after_websocket_cleanup():
     probe._receive_task = None
 
     probe._emit_provider_error(RuntimeError("boom"), code=7)
-    assert len(probe._emit_tasks) == 1  # scheduled, not yet awaited
+    assert len(probe._event_tasks.tasks()) == 1  # scheduled, not yet awaited
 
     await probe.close()
 
     # The emit task was awaited during teardown — nothing left pending.
-    assert probe._emit_tasks == set()
+    assert not probe._event_tasks.tasks()
     assert len(bus.events) == 1
     assert socket.close_calls == 1
