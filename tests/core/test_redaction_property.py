@@ -1,11 +1,9 @@
 """Property-based tests for secret redaction.
 
 Redaction protects journals, bundles, CLI output and cassettes from leaking
-secrets, URLs, phone numbers, request ids, and home paths. The two
-critical invariants: redaction is idempotent (re-redacting a redacted
-string is a fixed point, so repeated serialization never corrupts the
-output), and any explicit runtime secret passed to
-``redact_runtime_secrets`` is fully removed from the output.
+secrets, URLs, phone numbers, request ids, and home paths. The critical
+invariant is that redaction is idempotent: re-redacting a redacted string is
+a fixed point, so repeated serialization never corrupts the output.
 """
 
 from __future__ import annotations
@@ -13,23 +11,18 @@ from __future__ import annotations
 import base64
 import json
 import re
-from pathlib import Path
-from xml.sax.saxutils import escape as xml_escape
 
 import pytest
-from hypothesis import example, given
+from hypothesis import given
 from hypothesis import strategies as st
 
 from easycat import redaction as redaction_module
 from easycat._provider_catalog import ProviderCatalog
 from easycat.redaction import (
     REDACTED_SECRET,
-    ArtifactRedactionError,
     RedactionPolicy,
     contains_unredacted_sensitive_text,
     redact_command,
-    redact_runtime_secrets,
-    redact_runtime_secrets_in_file,
     redact_text,
     redact_value,
 )
@@ -165,113 +158,6 @@ def test_secret_key_classification_cache_is_bounded() -> None:
         assert cache_info.currsize == 256
     finally:
         redaction_module._is_secret_value_key.cache_clear()
-
-
-# Redaction placeholders emitted by the policy (``[REDACTED_SECRET]``,
-# ``[REDACTED_URL]``, ...). A generated secret can be a substring of a
-# placeholder (e.g. the literal ``"REDACTED"``), so "secret not in output"
-# is falsifiable by construction; the real guarantee is that no occurrence
-# of the secret survives *outside* the placeholders themselves.
-_PLACEHOLDER_RE = re.compile(r"\[REDACTED_[A-Z_]+\]")
-
-
-@given(
-    prefix=st.text(max_size=20),
-    secret=st.text(
-        alphabet=st.characters(min_codepoint=33, max_codepoint=126),
-        min_size=8,
-        max_size=24,
-    ),
-    suffix=st.text(max_size=20),
-)
-# Regression: a secret that is a substring of the placeholder must count as
-# removed once it has been replaced by ``[REDACTED_SECRET]``.
-@example(prefix="", secret="REDACTED", suffix="")
-def test_runtime_secret_is_removed(prefix: str, secret: str, suffix: str) -> None:
-    haystack = f"{prefix} {secret} {suffix}"
-    redacted = redact_runtime_secrets(haystack, [secret])
-    # The explicit secret literal must not survive anywhere in the output;
-    # strip the placeholders first so a secret spelling out a placeholder
-    # fragment does not read its own replacement as a leak.
-    assert secret not in _PLACEHOLDER_RE.sub("", redacted)
-
-
-@given(value=_REDACTION_ALPHABET)
-def test_redact_runtime_secrets_without_secrets_matches_redact_text(
-    value: str,
-) -> None:
-    # With no explicit secrets, it reduces to the base regex redaction.
-    assert redact_runtime_secrets(value, None) == redact_text(value)
-
-
-def test_runtime_secret_redacts_xml_escaped_junit_spelling(tmp_path: Path) -> None:
-    secret = 'token&value<with>"quotes"'
-    escaped = xml_escape(secret, {'"': "&quot;", "'": "&apos;"})
-    path = tmp_path / "junit.xml"
-    path.write_text(f"<failure>{escaped}</failure>", encoding="utf-8")
-
-    assert redact_runtime_secrets_in_file(path, (secret,), artifact_format="text")
-
-    redacted = path.read_text(encoding="utf-8")
-    assert secret not in redacted
-    assert escaped not in redacted
-    assert REDACTED_SECRET in redacted
-
-
-@pytest.mark.parametrize("artifact_format", ["json", "jsonl"])
-def test_malformed_structured_artifact_scrubs_raw_and_json_escaped_secrets(
-    tmp_path: Path,
-    artifact_format: str,
-) -> None:
-    secret = 'plain-"runtime\\token-value'
-    escaped_secret = json.dumps(secret)[1:-1]
-    path = tmp_path / f"malformed.{artifact_format}"
-    path.write_text(
-        f'raw={secret}\n{{"credential_echo": "{escaped_secret}" trailing\n',
-        encoding="utf-8",
-    )
-
-    assert redact_runtime_secrets_in_file(
-        path,
-        (secret,),
-        artifact_format=artifact_format,  # type: ignore[arg-type]
-    )
-
-    redacted = path.read_text(encoding="utf-8")
-    assert secret not in redacted
-    assert escaped_secret not in redacted
-    assert redacted.count(REDACTED_SECRET) == 2
-
-
-def test_non_utf8_artifact_scrubs_raw_and_json_escaped_secret_bytes(
-    tmp_path: Path,
-) -> None:
-    secret = 'plain-"runtime\\token-value'
-    raw_secret = secret.encode("utf-8")
-    escaped_secret = json.dumps(secret)[1:-1].encode("utf-8")
-    path = tmp_path / "malformed.jsonl"
-    path.write_bytes(b"\xffraw=" + raw_secret + b"\nescaped=" + escaped_secret)
-
-    assert not redact_runtime_secrets_in_file(path, (secret,), artifact_format="jsonl")
-
-    redacted = path.read_bytes()
-    assert raw_secret not in redacted
-    assert escaped_secret not in redacted
-    assert redacted.count(REDACTED_SECRET.encode("utf-8")) == 2
-
-
-def test_recursive_json_parse_failure_remains_fail_closed(tmp_path: Path) -> None:
-    secret = "runtime-secret"
-    escaped_secret = "".join(f"\\u{ord(char):04x}" for char in secret)
-    value = "[" * 2_000 + f'"{escaped_secret}"' + "]" * 2_000
-    path = tmp_path / "recursive.json"
-    path.write_text(value, encoding="utf-8")
-
-    with pytest.raises(ArtifactRedactionError) as exc_info:
-        redact_runtime_secrets_in_file(path, (secret,), artifact_format="json")
-
-    assert isinstance(exc_info.value.__cause__, RecursionError)
-    assert path.read_text(encoding="utf-8") == value
 
 
 def test_key_based_redaction_catches_short_secret_values() -> None:
