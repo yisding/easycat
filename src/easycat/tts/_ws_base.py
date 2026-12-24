@@ -11,7 +11,6 @@ OpenAI HTTP TTS provider) lives on
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
 from typing import Any
 
 from easycat._json import decode_json_object
@@ -53,10 +52,8 @@ class _WSTTSBase(ProviderErrorEmitter, TTSBase):
     def __init__(self, output_format: AudioFormat = PCM16_MONO_24K) -> None:
         super().__init__(output_format=output_format)
         self._ws: ReconnectingWebSocket | None = None
-        # Persistent multi-context socket manager. Stays ``None`` (and the
-        # one-shot-per-synthesize path runs byte-for-byte) unless the provider's
-        # config enables ``persistent_ws`` and the provider builds it lazily.
-        # Deepgram and custom providers never create one.
+        # Multi-context socket manager, built lazily by the Cartesia and
+        # ElevenLabs providers. Deepgram owns its socket directly in ``_ws``.
         self._mgr: MultiContextWSManager | None = None
         self._runtime_scope: RuntimeScope | None = None
         self._owns_runtime_scope = False
@@ -94,16 +91,6 @@ class _WSTTSBase(ProviderErrorEmitter, TTSBase):
         """Build a manager beneath this provider's lifecycle scope."""
         return MultiContextWSManager(adapter, runtime_scope=self._ensure_runtime_scope())
 
-    def _persistent_enabled(self) -> bool:
-        """Whether the opt-in persistent multi-context socket is enabled.
-
-        Reads ``persistent_ws`` off the provider config by name so providers
-        whose config lacks the field (including custom out-of-tree providers)
-        are unaffected and always run the default one-shot path. Deepgram owns
-        its serialized persistent socket directly and does not call this helper.
-        """
-        return bool(getattr(self._config, "persistent_ws", False))
-
     @staticmethod
     def _parse_frame(frame: Any) -> dict[str, Any] | None:
         """Parse a raw wire frame to a dict once (None for non-text/non-object)."""
@@ -125,33 +112,13 @@ class _WSTTSBase(ProviderErrorEmitter, TTSBase):
             if self._ws is ws:
                 self._ws = None
 
-    async def _replace_oneshot_ws(
-        self,
-        factory: Callable[[], ReconnectingWebSocket],
-    ) -> ReconnectingWebSocket:
-        """Close retained ownership before publishing a fresh one-shot socket.
-
-        A failed provider close deliberately leaves the exact wrapper in
-        ``self._ws`` so teardown can retry it. One-shot synthesis must honor
-        that retry ledger: creating first and assigning over the retained
-        wrapper would leak the old connection permanently.
-        """
-        await self._close_ws()
-        ws = factory()
-        self._ws = ws
-        return ws
-
     async def close(self) -> None:
         """Close the WebSocket and drain in-flight Error-emit tasks.
 
-        Shared teardown for every WS TTS provider (Cartesia/Deepgram inherit
-        this as-is; ElevenLabs extends it for its HTTP client) so the
-        fire-and-forget ``_emit_provider_error`` tasks are awaited rather than
-        left dangling into interpreter shutdown.
-
-        When a persistent multi-context manager is in use, it owns the socket,
-        so it is closed first; ``_close_ws`` is then a no-op (``self._ws`` is
-        ``None`` in persistent mode).
+        Shared teardown for every WebSocket TTS provider. The fire-and-forget
+        ``_emit_provider_error`` tasks are awaited rather than left dangling
+        into interpreter shutdown. A multi-context manager owns its socket, so
+        ``_close_ws`` is then a no-op.
         """
         try:
             if self._mgr is not None:
@@ -178,11 +145,3 @@ class _WSTTSBase(ProviderErrorEmitter, TTSBase):
         if self._runtime_scope is scope:
             self._runtime_scope = None
             self._owns_runtime_scope = False
-
-    def _require_terminal_response(self, terminal_received: bool, *, terminal_label: str) -> None:
-        """Reject provider EOF before a terminal response unless cancelled."""
-        if not self._cancelled and not terminal_received:
-            raise ConnectionError(
-                f"{self._provider_log_label} TTS stream ended before a terminal "
-                f"{terminal_label} response"
-            )

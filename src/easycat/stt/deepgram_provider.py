@@ -47,11 +47,6 @@ class DeepgramSTTConfig:
     interim_results: bool = True
     smart_format: bool = False
     base_url: str = "wss://api.deepgram.com/v1/listen"
-    # Reuse one Nova WebSocket across turns by default. ``None`` selects the
-    # model-aware default: enabled for v1/Nova and disabled for Flux, whose v2
-    # endpoint does not support the explicit Finalize control message needed
-    # to delimit EasyCat-managed turns without closing the connection.
-    persistent_ws: bool | None = None
     # Deepgram closes an idle streaming socket after 10 seconds. Its documented
     # recommendation is one text-frame KeepAlive every 3-5 seconds.
     keepalive_interval_s: float = 4.0
@@ -81,14 +76,6 @@ class DeepgramSTTConfig:
                 "encodings require a matching encoder."
             )
         self.encoding = normalized_encoding
-        requested_persistence = self.persistent_ws
-        if requested_persistence is None:
-            self.persistent_ws = not self.is_flux
-        if requested_persistence is True and self.is_flux:
-            raise ValueError(
-                "Deepgram persistent_ws=True is not supported for Flux; "
-                "the v2 endpoint does not support Finalize"
-            )
         for name in (
             "keepalive_interval_s",
             "warmup_timeout_s",
@@ -107,10 +94,10 @@ class DeepgramSTTConfig:
 class DeepgramSTT(WebSocketSTTBase):
     """Real-time streaming STT using Deepgram WebSocket API.
 
-    Nova keeps one warmed WebSocket across logical turns by default, delimiting
-    each turn with ``Finalize`` and sending Deepgram ``KeepAlive`` text frames
-    while idle. Flux and explicit ``persistent_ws=False`` configurations keep
-    the one-socket-per-turn lifecycle.
+    Nova keeps one warmed WebSocket across logical turns, delimiting each turn
+    with ``Finalize`` and sending Deepgram ``KeepAlive`` text frames while idle.
+    Flux opens one socket per turn, because its v2 endpoint has no ``Finalize``
+    message that could end a turn without closing the connection.
     """
 
     def __init__(self, config: DeepgramSTTConfig) -> None:
@@ -123,7 +110,7 @@ class DeepgramSTT(WebSocketSTTBase):
             provider_error_name="deepgram",
             expected_sample_rate=None,
             close_timeout=5.0,
-            dynamic_event_queue=bool(config.persistent_ws and not config.is_flux),
+            dynamic_event_queue=not config.is_flux,
         )
         self._config = config
         self._keepalive_task: asyncio.Task[None] | None = None
@@ -191,12 +178,9 @@ class DeepgramSTT(WebSocketSTTBase):
         self._runtime_scope = attached
         self._owns_runtime_scope = False
 
-    def _persistent_enabled(self) -> bool:
-        return bool(self._config.persistent_ws and not self._config.is_flux)
-
     async def warmup(self) -> None:
         """Best-effort establish the reusable Nova socket before user audio."""
-        if not self._persistent_enabled():
+        if self._config.is_flux:
             return
         async with self._lifecycle_lock:
             try:
@@ -216,7 +200,7 @@ class DeepgramSTT(WebSocketSTTBase):
         self._final_received = None
         self._final_wait_sequence = None
         self._bare_finalize_ack_pending = False
-        if self._persistent_enabled():
+        if not self._config.is_flux:
             await self._ensure_persistent_connection()
             return
         self._pending_finalizes.clear()
@@ -397,7 +381,7 @@ class DeepgramSTT(WebSocketSTTBase):
 
     async def _on_end(self) -> None:
         await self._flush_audio_resampler()
-        if self._persistent_enabled():
+        if not self._config.is_flux:
             await self._finish_persistent_turn()
             return
         if self._ws is not None:

@@ -307,7 +307,7 @@ class TestMultiContextWSManager:
         ws = SlowConnectWS()
         mgr = MultiContextWSManager(_make_adapter(ws))
 
-        warmup = asyncio.create_task(mgr.warmup())
+        warmup = asyncio.create_task(mgr.connect())
         await ws.connect_entered.wait()
         first_context = asyncio.create_task(mgr.open_context())
         second_context = asyncio.create_task(mgr.open_context())
@@ -1042,7 +1042,7 @@ class TestMultiContextWSManager:
         # recv_iter ends mid-utterance (no gate wait) simulating budget
         # exhaustion / unexpected server close while a context is live: this is
         # a truncation, so frames() must raise (not end cleanly) so the provider
-        # surfaces a real failure — matching the one-shot path.
+        # surfaces a real failure.
         class EndingWS(FakeMultiContextWS):
             async def recv_iter(self):
                 for frame in self._script:

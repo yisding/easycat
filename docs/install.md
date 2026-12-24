@@ -194,9 +194,8 @@ separate from DNS/TLS/endpoint reachability.
 
 - SoXR is a core dependency because transports and providers cross sample-rate
   boundaries.
-- Cartesia and ElevenLabs WebSocket TTS keep one context-multiplexed socket per
-  voice session by default and warm it during startup. Set
-  `persistent_ws=False` to use one socket per utterance.
+- Cartesia, Deepgram, and ElevenLabs TTS keep one socket per voice session and
+  warm it during startup.
 - Python 3.11 through 3.15 are supported. onnxruntime does not publish
   Python 3.15 wheels yet, so the extras that need it (`quickstart`,
   `silero-vad`, `smart-turn`, `ten-vad`, `funasr-vad`, and `all`) install on

@@ -11,16 +11,13 @@ from __future__ import annotations
 
 import json
 import struct
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 
 from easycat.tts.deepgram_tts import DeepgramTTS, DeepgramTTSConfig
-from easycat.tts.elevenlabs_tts import (
-    ElevenLabsStreamMode,
-    ElevenLabsTTS,
-    ElevenLabsTTSConfig,
-)
+from easycat.tts.elevenlabs_tts import ElevenLabsTTS, ElevenLabsTTSConfig
 from easycat.tts.openai_tts import OpenAITTS, OpenAITTSConfig
-from perf._deepgram_socket import QueueDeepgramSocket
+from tests.tts._deepgram_socket import QueueDeepgramSocket
+from tests.tts._harness import ScriptedContextSocket
 
 
 def _pcm16_bytes(n_samples: int = 480) -> bytes:
@@ -62,24 +59,6 @@ class FakeHTTPStream:
 
     async def __aexit__(self, *args):
         await self.aclose()
-
-
-class FakeWS:
-    def __init__(self, messages: list[bytes | str]):
-        self._messages = messages
-        self._sent: list[str | bytes] = []
-        self._closed = False
-        self.connect = AsyncMock()
-
-    async def send(self, message: str | bytes) -> None:
-        self._sent.append(message)
-
-    async def recv_iter(self):
-        for msg in self._messages:
-            yield msg
-
-    async def close(self) -> None:
-        self._closed = True
 
 
 # ── OpenAI cancellation ──────────────────────────────────────────
@@ -196,65 +175,12 @@ class TestDeepgramCancellation:
         assert json.loads(fake_ws._sent[-1])["type"] == "Clear"
 
 
-# ── ElevenLabs HTTP cancellation ─────────────────────────────────
-
-
-class TestElevenLabsHTTPCancellation:
-    def _make_provider(self) -> ElevenLabsTTS:
-        return ElevenLabsTTS(
-            ElevenLabsTTSConfig(
-                api_key="test",
-                stream_mode=ElevenLabsStreamMode.HTTP,
-            )
-        )
-
-    async def test_cancel_mid_stream(self):
-        """Cancel ElevenLabs HTTP TTS after receiving 3 chunks."""
-        provider = self._make_provider()
-        many_chunks = [_pcm16_bytes() for _ in range(20)]
-        fake_response = FakeHTTPStream(many_chunks)
-
-        client = provider._get_http_client()
-        with patch.object(client, "stream", return_value=fake_response):
-            events = []
-            async for event in provider.synthesize(LONG_TEXT):
-                events.append(event)
-                if len(events) == 3:
-                    await provider.cancel()
-
-        assert len(events) == 3
-        assert provider.is_cancelled
-        assert not provider.is_active
-
-    async def test_cancel_cleanup(self):
-        """Verify no resource leaks after HTTP cancel."""
-        provider = self._make_provider()
-        fake_response = FakeHTTPStream([_pcm16_bytes()] * 5)
-
-        client = provider._get_http_client()
-        with patch.object(client, "stream", return_value=fake_response):
-            events = []
-            async for event in provider.synthesize(LONG_TEXT):
-                events.append(event)
-                if len(events) == 1:
-                    await provider.cancel()
-
-        assert provider._response is None
-        assert not provider.is_active
-
-
 # ── ElevenLabs WebSocket cancellation ────────────────────────────
 
 
 class TestElevenLabsWSCancellation:
     def _make_provider(self) -> ElevenLabsTTS:
-        return ElevenLabsTTS(
-            ElevenLabsTTSConfig(
-                api_key="test",
-                stream_mode=ElevenLabsStreamMode.WEBSOCKET,
-                persistent_ws=False,
-            )
-        )
+        return ElevenLabsTTS(ElevenLabsTTSConfig(api_key="test"))
 
     def _audio_msg(self, n_samples: int = 480) -> str:
         import base64
@@ -266,12 +192,9 @@ class TestElevenLabsWSCancellation:
         """Cancel ElevenLabs WS TTS after receiving 3 audio messages."""
         provider = self._make_provider()
         messages = [self._audio_msg() for _ in range(20)]
-        fake_ws = FakeWS(messages=messages)
+        fake_ws = ScriptedContextSocket(messages, context_key="contextId")
 
-        with patch(
-            "easycat.tts.elevenlabs_tts.ReconnectingWebSocket",
-            return_value=fake_ws,
-        ):
+        with patch.object(provider, "_build_multi_ws", fake_ws.attach):
             events = []
             async for event in provider.synthesize(LONG_TEXT):
                 events.append(event)
@@ -281,20 +204,18 @@ class TestElevenLabsWSCancellation:
         assert len(events) == 3
         assert provider.is_cancelled
         assert not provider.is_active
+        await provider.close()
 
-    async def test_cancel_closes_websocket(self):
-        """Verify WS connection is cleaned up after cancel."""
+    async def test_cancel_closes_the_context_and_keeps_the_socket(self):
         provider = self._make_provider()
         messages = [self._audio_msg() for _ in range(10)]
-        fake_ws = FakeWS(messages=messages)
+        fake_ws = ScriptedContextSocket(messages, context_key="contextId")
 
-        with patch(
-            "easycat.tts.elevenlabs_tts.ReconnectingWebSocket",
-            return_value=fake_ws,
-        ):
+        with patch.object(provider, "_build_multi_ws", fake_ws.attach):
             async for event in provider.synthesize(LONG_TEXT):
                 await provider.cancel()
-                break
 
-        assert provider._ws is None
+        assert json.loads(fake_ws._sent[-1])["close_context"] is True
+        assert not fake_ws._closed
         assert not provider.is_active
+        await provider.close()

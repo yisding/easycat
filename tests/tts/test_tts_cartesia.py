@@ -6,6 +6,7 @@ import asyncio
 import base64
 import json
 import struct
+from collections.abc import AsyncIterator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -15,7 +16,11 @@ from easycat.events import Error, ErrorStage, EventBus, TTSEventType
 from easycat.session._session import Session
 from easycat.tts.cartesia_tts import CartesiaTTS, CartesiaTTSConfig
 from tests.session._session_core_helpers import _full_config
-from tests.tts._harness import extract_audio_chunks, verify_pcm16_audio
+from tests.tts._harness import (
+    ScriptedContextSocket,
+    extract_audio_chunks,
+    verify_pcm16_audio,
+)
 
 
 def _pcm16_bytes(n_samples: int = 240) -> bytes:
@@ -64,41 +69,6 @@ def _error_msg() -> str:
             "done": True,
         }
     )
-
-
-class FakeReconnectingWS:
-    """Mock ReconnectingWebSocket for Cartesia TTS tests."""
-
-    def __init__(
-        self,
-        messages: list[str | bytes] | None = None,
-        on_reconnect=None,
-        reconnect_after: int | None = None,
-    ) -> None:
-        self._messages = messages or []
-        self._sent: list[str | bytes] = []
-        self._closed = False
-        # ``on_reconnect`` mirrors the hook the provider passes to the real
-        # ReconnectingWebSocket constructor. ``reconnect_after`` (when set)
-        # makes ``recv_iter`` invoke that hook after yielding that many
-        # messages, simulating a mid-stream recv_iter-driven reconnect.
-        self._on_reconnect = on_reconnect
-        self._reconnect_after = reconnect_after
-        self.connect = AsyncMock()
-
-    async def send(self, message: str | bytes) -> None:
-        self._sent.append(message)
-
-    async def recv_iter(self):
-        for i, msg in enumerate(self._messages):
-            yield msg
-            if self._reconnect_after is not None and i + 1 == self._reconnect_after:
-                result = self._on_reconnect()
-                if asyncio.iscoroutine(result):
-                    await result
-
-    async def close(self) -> None:
-        self._closed = True
 
 
 class FakePersistentWS:
@@ -190,19 +160,17 @@ async def _cancel_tasks(*tasks) -> None:
 
 class TestCartesiaPersistent:
     def _make_provider(self, **kwargs) -> CartesiaTTS:
-        return CartesiaTTS(CartesiaTTSConfig(api_key="test-key", persistent_ws=True, **kwargs))
+        return CartesiaTTS(CartesiaTTSConfig(api_key="test-key", **kwargs))
 
     async def test_one_socket_across_two_synthesize_calls(self):
         provider = self._make_provider()
         fake = FakePersistentWS()
         factory = MagicMock(return_value=fake)
 
-        with patch.object(provider, "_build_ws", factory):
-            ctx_ids = []
+        with patch.object(provider, "_build_multi_ws", factory):
             for text in ("first", "second"):
                 async for _ in provider.synthesize(text):
                     pass
-                ctx_ids.append(provider._context_id or "cleared")
 
         # connect_factory was invoked exactly once -> one socket reused.
         assert factory.call_count == 1
@@ -221,7 +189,7 @@ class TestCartesiaPersistent:
         close_error = RuntimeError("persistent socket close failed")
         fake.close = AsyncMock(side_effect=[close_error, None])  # type: ignore[method-assign]
 
-        with patch.object(provider, "_build_ws", return_value=fake):
+        with patch.object(provider, "_build_multi_ws", return_value=fake):
             async for _ in provider.synthesize("hi"):
                 pass
 
@@ -242,7 +210,7 @@ class TestCartesiaPersistent:
         fake = FakePersistentWS()
         factory = MagicMock(return_value=fake)
 
-        with patch.object(provider, "_build_ws", factory):
+        with patch.object(provider, "_build_multi_ws", factory):
             await provider.warmup()
             assert factory.call_count == 1
             assert provider._mgr is not None and provider._mgr._contexts == {}
@@ -257,7 +225,7 @@ class TestCartesiaPersistent:
         provider = self._make_provider()
         fake = FakePersistentWS()
 
-        with patch.object(provider, "_build_ws", return_value=fake):
+        with patch.object(provider, "_build_multi_ws", return_value=fake):
             await provider.warmup()
             standalone = provider._runtime_scope
             assert standalone is not None
@@ -284,7 +252,7 @@ class TestCartesiaPersistent:
 
         working = FakePersistentWS()
         factory = MagicMock(side_effect=[FailingConnectWS(), working])
-        with patch.object(provider, "_build_ws", factory):
+        with patch.object(provider, "_build_multi_ws", factory):
             await provider.warmup()
             assert provider._mgr is not None and provider._mgr._contexts == {}
             async for _ in provider.synthesize("retry"):
@@ -304,7 +272,7 @@ class TestCartesiaPersistent:
         working = FakePersistentWS()
         factory = MagicMock(side_effect=[hanging, working])
 
-        with patch.object(provider, "_build_ws", factory):
+        with patch.object(provider, "_build_multi_ws", factory):
             await asyncio.wait_for(provider.warmup(), timeout=0.1)
             async for _ in provider.synthesize("retry after warmup timeout"):
                 pass
@@ -313,21 +281,11 @@ class TestCartesiaPersistent:
         assert factory.call_count == 2
         await provider.close()
 
-    async def test_warmup_is_noop_when_persistent_disabled(self):
-        provider = CartesiaTTS(CartesiaTTSConfig(api_key="test-key", persistent_ws=False))
-        factory = MagicMock(return_value=FakePersistentWS())
-
-        with patch.object(provider, "_build_ws", factory):
-            await provider.warmup()
-
-        assert factory.call_count == 0
-        await provider.close()
-
     async def test_synthesize_yields_audio(self):
         provider = self._make_provider()
         fake = FakePersistentWS()
 
-        with patch.object(provider, "_build_ws", return_value=fake):
+        with patch.object(provider, "_build_multi_ws", return_value=fake):
             audio = [e async for e in provider.synthesize("hello") if e.type == TTSEventType.AUDIO]
         assert len(audio) == 1
         chunks = extract_audio_chunks(audio)
@@ -358,7 +316,7 @@ class TestCartesiaPersistent:
                 )
 
         provider = self._make_provider()
-        with patch.object(provider, "_build_ws", return_value=fake):
+        with patch.object(provider, "_build_multi_ws", return_value=fake):
             fake.send = _send_with_stray  # type: ignore[method-assign]
             audio = [e async for e in provider.synthesize("hi") if e.type == TTSEventType.AUDIO]
         assert len(audio) == 1
@@ -369,7 +327,7 @@ class TestCartesiaPersistent:
         provider = self._make_provider()
         fake = FakePersistentWS()
 
-        with patch.object(provider, "_build_ws", return_value=fake):
+        with patch.object(provider, "_build_multi_ws", return_value=fake):
             events = []
             async for event in provider.synthesize("long text"):
                 events.append(event)
@@ -405,7 +363,7 @@ class TestCartesiaPersistent:
 
         provider = self._make_provider()
         fake = _TwoContextWS()
-        with patch.object(provider, "_build_ws", return_value=fake):
+        with patch.object(provider, "_build_multi_ws", return_value=fake):
             first = asyncio.create_task(consume("first"))
             second = asyncio.create_task(consume("second"))
             try:
@@ -443,7 +401,7 @@ class TestCartesiaPersistent:
 
         provider = self._make_provider()
         fake = InterleavedPersistentWS()
-        with patch.object(provider, "_build_ws", return_value=fake):
+        with patch.object(provider, "_build_multi_ws", return_value=fake):
             first = asyncio.create_task(_collect_persistent_audio(provider, "first"))
             second = asyncio.create_task(_collect_persistent_audio(provider, "second"))
             try:
@@ -501,7 +459,7 @@ class TestCartesiaPersistent:
         fake = BufferedTailWS()
         cancelled = provider.synthesize("cancelled")
         successor = provider.synthesize("successor")
-        with patch.object(provider, "_build_ws", return_value=fake):
+        with patch.object(provider, "_build_multi_ws", return_value=fake):
             try:
                 first = await anext(cancelled)
                 assert first.type == TTSEventType.AUDIO
@@ -538,7 +496,7 @@ class TestCartesiaPersistent:
 
         provider = self._make_provider()
         fake = UnfinishedPersistentWS()
-        with patch.object(provider, "_build_ws", return_value=fake):
+        with patch.object(provider, "_build_multi_ws", return_value=fake):
             stream = provider.synthesize("long text")
             event = await anext(stream)
             assert event.type == TTSEventType.AUDIO
@@ -556,7 +514,7 @@ class TestCartesiaPersistent:
         # First send (the transcript) succeeds; the cancel frame send fails.
         fake = FakePersistentWS(fail_send_at={2})
 
-        with patch.object(provider, "_build_ws", return_value=fake):
+        with patch.object(provider, "_build_multi_ws", return_value=fake):
             async for event in provider.synthesize("text"):
                 if event.type == TTSEventType.AUDIO:
                     await provider.cancel()
@@ -569,7 +527,7 @@ class TestCartesiaPersistent:
         provider = self._make_provider()
         fake = FakePersistentWS()
 
-        with patch.object(provider, "_build_ws", return_value=fake):
+        with patch.object(provider, "_build_multi_ws", return_value=fake):
             async for _ in provider.synthesize("hi"):
                 pass
             await provider.close()
@@ -578,81 +536,21 @@ class TestCartesiaPersistent:
         assert provider._mgr is not None and provider._mgr._closed
 
     async def test_persistent_connect_failure_ends_synthesis(self):
-        # A failed initial connect on the persistent path must emit the error
-        # and clear is_active (run _end_synthesis), like the one-shot path —
-        # not leave the provider stuck active.
+        # A failed initial connect must emit the error and clear is_active (run
+        # _end_synthesis), not leave the provider stuck active.
         provider = self._make_provider()
 
         class FailingConnectWS(FakePersistentWS):
             async def connect(self) -> None:
                 raise RuntimeError("connect boom")
 
-        with patch.object(provider, "_build_ws", return_value=FailingConnectWS()):  # noqa: SIM117 nested scopes clarify setup and cleanup
+        with patch.object(provider, "_build_multi_ws", return_value=FailingConnectWS()):  # noqa: SIM117 nested scopes clarify setup and cleanup
             with pytest.raises(RuntimeError, match="connect boom"):
                 async for _ in provider.synthesize("hi"):
                     pass
 
         assert not provider.is_active
         await provider.close()
-
-
-class TestCartesiaPersistentEquivalence:
-    """Persistent transport must not change the emitted audio bytes."""
-
-    async def test_decoded_pcm_identical_persistent_vs_default(self):
-        audio_chunks = [_pcm16_bytes(241), _pcm16_bytes(239)]  # odd splits
-
-        # Explicit one-shot path.
-        default_provider = CartesiaTTS(CartesiaTTSConfig(api_key="k", persistent_ws=False))
-        default_msgs = [_chunk_msg(c) for c in audio_chunks] + [_done_msg()]
-        default_ws = FakeReconnectingWS(messages=default_msgs)
-        with patch.object(default_provider, "_create_ws", return_value=default_ws):
-            default_audio = b"".join(
-                [
-                    bytes(e.audio.data)
-                    async for e in default_provider.synthesize("Hi")
-                    if e.type == TTSEventType.AUDIO
-                ]
-            )
-
-        # Persistent path: feed the SAME audio frames addressed to the ctx.
-        persistent_provider = CartesiaTTS(CartesiaTTSConfig(api_key="k", persistent_ws=True))
-
-        class ScriptedPersistentWS(FakePersistentWS):
-            async def send(self, message: str) -> None:
-                self._send_count += 1
-                self.sent.append(message)
-                msg = json.loads(message)
-                if "transcript" in msg:
-                    cid = msg["context_id"]
-                    for c in audio_chunks:
-                        await self._queue.put(
-                            json.dumps(
-                                {
-                                    "type": "chunk",
-                                    "context_id": cid,
-                                    "data": base64.b64encode(c).decode("ascii"),
-                                    "done": False,
-                                }
-                            )
-                        )
-                    await self._queue.put(
-                        json.dumps({"type": "done", "context_id": cid, "done": True})
-                    )
-
-        scripted = ScriptedPersistentWS()
-        with patch.object(persistent_provider, "_build_ws", return_value=scripted):
-            persistent_audio = b"".join(
-                [
-                    bytes(e.audio.data)
-                    async for e in persistent_provider.synthesize("Hi")
-                    if e.type == TTSEventType.AUDIO
-                ]
-            )
-        await persistent_provider.close()
-
-        assert persistent_audio == default_audio
-        assert len(persistent_audio) > 0
 
 
 class TestCartesiaTTSConfig:
@@ -663,9 +561,7 @@ class TestCartesiaTTSConfig:
         assert config.sample_rate == 24000
         assert config.output_format == PCM16_MONO_24K
         assert config.add_timestamps is True
-        assert config.persistent_ws is True
         assert config.base_url.startswith("wss://api.cartesia.ai")
-        assert config.persistent_ws is True
 
     def test_rejects_unsupported_encoding(self):
         with pytest.raises(ValueError, match="Unsupported Cartesia encoding"):
@@ -716,17 +612,25 @@ class TestCartesiaTTSConfig:
 
 
 class TestCartesiaTTS:
+    @pytest.fixture(autouse=True)
+    async def _close_providers(self) -> AsyncIterator[None]:
+        self._providers: list[CartesiaTTS] = []
+        yield
+        for provider in self._providers:
+            await provider.close()
+
     def _make_provider(self, **kwargs) -> CartesiaTTS:
-        kwargs.setdefault("persistent_ws", False)
-        return CartesiaTTS(CartesiaTTSConfig(api_key="test-key", **kwargs))
+        provider = CartesiaTTS(CartesiaTTSConfig(api_key="test-key", **kwargs))
+        self._providers.append(provider)
+        return provider
 
     async def test_synthesize_yields_audio_events(self):
         provider = self._make_provider()
         audio_chunks = [_pcm16_bytes(240), _pcm16_bytes(240)]
         messages = [_chunk_msg(c) for c in audio_chunks] + [_done_msg()]
-        fake_ws = FakeReconnectingWS(messages=messages)
+        fake_ws = ScriptedContextSocket(messages=messages)
 
-        with patch.object(provider, "_create_ws", return_value=fake_ws):
+        with patch.object(provider, "_build_multi_ws", fake_ws.attach):
             events = []
             async for event in provider.synthesize("Hello"):
                 events.append(event)
@@ -736,85 +640,26 @@ class TestCartesiaTTS:
         chunks = extract_audio_chunks(audio_events)
         assert verify_pcm16_audio(chunks)
 
-    async def test_synthesize_does_not_overwrite_retained_failed_socket(self):
-        class _RetainedWS:
-            def __init__(self) -> None:
-                self.close_calls = 0
-
-            async def close(self) -> None:
-                self.close_calls += 1
-                raise RuntimeError("retained socket close failed")
-
-        provider = self._make_provider()
-        retained = _RetainedWS()
-        factory = MagicMock()
-        provider._ws = retained  # type: ignore[assignment]
-
-        with (
-            patch.object(provider, "_create_ws", factory),
-            pytest.raises(RuntimeError, match="retained socket close failed"),
-        ):
-            await anext(provider.synthesize("Hello"))
-
-        factory.assert_not_called()
-        assert provider._ws is retained
-        assert retained.close_calls == 1
-        assert not provider.is_active
-
-    async def test_synthesize_close_failure_still_clears_logical_state(self):
-        provider = self._make_provider()
-        fake_ws = FakeReconnectingWS(messages=[_done_msg()])
-        fake_ws.close = AsyncMock(side_effect=RuntimeError("socket close failed"))  # type: ignore[method-assign]
-
-        with (
-            patch.object(provider, "_create_ws", return_value=fake_ws),
-            pytest.raises(RuntimeError, match="socket close failed"),
-        ):
-            async for _ in provider.synthesize("Hello"):
-                pass
-
-        assert provider._ws is fake_ws
-        assert provider._context_id is None
-        assert provider._pending_request is None
-        assert not provider.is_active
-
-    async def test_early_consumer_close_closes_oneshot_socket(self):
-        """Closing the public stream must finalize its delegated generator."""
-        provider = self._make_provider()
-        fake_ws = FakeReconnectingWS(messages=[_chunk_msg(_pcm16_bytes(120))])
-
-        with patch.object(provider, "_create_ws", return_value=fake_ws):
-            stream = provider.synthesize("abandoned")
-            event = await anext(stream)
-            assert event.type == TTSEventType.AUDIO
-
-            await stream.aclose()
-
-        assert fake_ws._closed
-        assert provider._ws is None
-        assert not provider.is_active
-
     async def test_synthesize_raises_when_stream_ends_before_terminal_response(self):
         provider = self._make_provider()
-        fake_ws = FakeReconnectingWS(messages=[_chunk_msg(_pcm16_bytes(100))])
+        fake_ws = ScriptedContextSocket(messages=[_chunk_msg(_pcm16_bytes(100))], drop=True)
         events = []
 
         with (
-            patch.object(provider, "_create_ws", return_value=fake_ws),
-            pytest.raises(ConnectionError, match="before a terminal done/error"),
+            patch.object(provider, "_build_multi_ws", fake_ws.attach),
+            pytest.raises(ConnectionError, match="closed mid-stream"),
         ):
             async for event in provider.synthesize("truncated"):
                 events.append(event)
 
         assert len(events) == 1
-        assert fake_ws._closed
         assert not provider.is_active
 
     async def test_synthesize_sends_expected_request(self):
         provider = self._make_provider(model_id="sonic-turbo", voice_id="voice-abc")
-        fake_ws = FakeReconnectingWS(messages=[_done_msg()])
+        fake_ws = ScriptedContextSocket(messages=[_done_msg()])
 
-        with patch.object(provider, "_create_ws", return_value=fake_ws):
+        with patch.object(provider, "_build_multi_ws", fake_ws.attach):
             async for _ in provider.synthesize("Hello world"):
                 pass
 
@@ -841,14 +686,23 @@ class TestCartesiaTTS:
             # Anything after `done: true` must be ignored.
             _chunk_msg(_pcm16_bytes(999)),
         ]
-        fake_ws = FakeReconnectingWS(messages=messages)
+        fake_ws = ScriptedContextSocket(messages=messages)
 
-        with patch.object(provider, "_create_ws", return_value=fake_ws):
+        with patch.object(provider, "_build_multi_ws", fake_ws.attach):
             audio_events = [
                 e async for e in provider.synthesize("test") if e.type == TTSEventType.AUDIO
             ]
 
         assert len(audio_events) == 2
+
+    async def test_odd_chunk_splits_do_not_change_the_audio(self):
+        provider = self._make_provider()
+        pcm = bytes(range(64))
+        messages = [_chunk_msg(pcm[:5]), _chunk_msg(pcm[5:32]), _chunk_msg(pcm[32:]), _done_msg()]
+        fake_ws = ScriptedContextSocket(messages=messages)
+
+        with patch.object(provider, "_build_multi_ws", fake_ws.attach):
+            assert await _collect_persistent_audio(provider, "hi") == pcm
 
     async def test_timestamps_emitted_as_markers(self):
         provider = self._make_provider()
@@ -857,9 +711,9 @@ class TestCartesiaTTS:
             _timestamps_msg(),
             _done_msg(),
         ]
-        fake_ws = FakeReconnectingWS(messages=messages)
+        fake_ws = ScriptedContextSocket(messages=messages)
 
-        with patch.object(provider, "_create_ws", return_value=fake_ws):
+        with patch.object(provider, "_build_multi_ws", fake_ws.attach):
             events = [e async for e in provider.synthesize("hello world")]
 
         markers = [e for e in events if e.type == TTSEventType.MARKERS]
@@ -877,10 +731,10 @@ class TestCartesiaTTS:
         errors: list[Error] = []
         bus.subscribe(Error, lambda e: errors.append(e))
 
-        provider = CartesiaTTS(CartesiaTTSConfig(api_key="k", event_bus=bus, persistent_ws=False))
-        fake_ws = FakeReconnectingWS(messages=[_error_msg()])
+        provider = self._make_provider(event_bus=bus)
+        fake_ws = ScriptedContextSocket(messages=[_error_msg()])
 
-        with patch.object(provider, "_create_ws", return_value=fake_ws):
+        with patch.object(provider, "_build_multi_ws", fake_ws.attach):
             async for _ in provider.synthesize("test"):
                 pass
 
@@ -894,99 +748,28 @@ class TestCartesiaTTS:
         assert any("code=invalid_voice" in n for n in notes)
         assert any("status_code=400" in n for n in notes)
 
-    async def test_cancel_sends_cancel_frame(self):
-        provider = self._make_provider()
-        audio = [_chunk_msg(_pcm16_bytes(100)) for _ in range(10)]
-        fake_ws = FakeReconnectingWS(messages=audio)
-
-        with patch.object(provider, "_create_ws", return_value=fake_ws):
-            events = []
-            async for event in provider.synthesize("long text"):
-                events.append(event)
-                if len(events) == 2:
-                    await provider.cancel()
-
-        assert len(events) == 2
-        assert provider.is_cancelled
-        cancel_msgs = [json.loads(s) for s in fake_ws._sent if isinstance(s, str)]
-        assert any(m.get("cancel") is True for m in cancel_msgs)
-
-    async def test_websocket_closed_after_synthesis(self):
-        provider = self._make_provider()
-        fake_ws = FakeReconnectingWS(messages=[_done_msg()])
-
-        with patch.object(provider, "_create_ws", return_value=fake_ws):
-            async for _ in provider.synthesize("test"):
-                pass
-
-        assert fake_ws._closed
-
     async def test_replay_request_resends_armed_request_mid_stream(self):
-        """A mid-stream recv_iter-driven reconnect replays the armed request.
+        """A mid-stream reconnect re-sends the request and restarts the utterance.
 
-        Drives the on_reconnect hook after the first chunk and asserts the
-        full synthesis request is re-sent on the (fake) socket, restarting the
-        utterance from the top.
+        The dropped connection leaves half a sample behind. It must not shift
+        the replayed audio by one byte.
         """
         provider = self._make_provider()
-        fake_ws = FakeReconnectingWS(
-            messages=[_chunk_msg(_pcm16_bytes(100)), _done_msg()],
-            on_reconnect=provider._replay_request,
+        fake_ws = ScriptedContextSocket(
+            messages=[_chunk_msg(b"\x01\x00\x02"), _done_msg()],
             reconnect_after=1,
         )
 
-        with patch.object(provider, "_create_ws", return_value=fake_ws):
-            async for _ in provider.synthesize("Hello world"):
-                pass
+        with patch.object(provider, "_build_multi_ws", fake_ws.attach):
+            audio = await _collect_persistent_audio(provider, "Hello world")
 
+        assert audio == b"\x01\x00" * 2
         # Initial send plus the replayed request: two identical frames.
         assert len(fake_ws._sent) == 2
         first = json.loads(fake_ws._sent[0])
         second = json.loads(fake_ws._sent[1])
         assert first["transcript"] == "Hello world"
         assert second == first
-
-    async def test_replay_request_noop_when_unarmed(self):
-        """Replay is a no-op when armed state is None (initial-connect retry)."""
-        provider = self._make_provider()
-        fake_ws = FakeReconnectingWS()
-        provider._ws = fake_ws
-        provider._pending_request = None
-
-        await provider._replay_request()
-
-        assert fake_ws._sent == []
-
-    async def test_replay_request_noop_when_cancelled(self):
-        """Replay is a no-op once the provider is cancelled."""
-        provider = self._make_provider()
-        fake_ws = FakeReconnectingWS()
-        provider._ws = fake_ws
-        provider._pending_request = json.dumps({"transcript": "Hello"})
-        await provider.cancel()
-
-        await provider._replay_request()
-
-        assert fake_ws._sent == []
-
-    async def test_replay_request_resets_sample_carry(self):
-        """A held sub-sample byte is dropped before the utterance restarts.
-
-        Without this reset, an odd-byte remainder left in ``_sample_carry``
-        when the socket dropped would be prepended to the restarted-from-top
-        stream's first chunk, shifting every replayed sample by one byte.
-        """
-        provider = self._make_provider()
-        fake_ws = FakeReconnectingWS()
-        provider._ws = fake_ws
-        provider._pending_request = json.dumps({"transcript": "Hello"})
-        # Simulate a split 16-bit sample held across the dropped frame.
-        provider._sample_carry = b"\x01"
-
-        await provider._replay_request()
-
-        assert provider._sample_carry == b""
-        assert len(fake_ws._sent) == 1
 
     async def test_ignores_malformed_json(self):
         provider = self._make_provider()
@@ -995,9 +778,9 @@ class TestCartesiaTTS:
             _chunk_msg(_pcm16_bytes(100)),
             _done_msg(),
         ]
-        fake_ws = FakeReconnectingWS(messages=messages)
+        fake_ws = ScriptedContextSocket(messages=messages)
 
-        with patch.object(provider, "_create_ws", return_value=fake_ws):
+        with patch.object(provider, "_build_multi_ws", fake_ws.attach):
             audio = [e async for e in provider.synthesize("test") if e.type == TTSEventType.AUDIO]
         assert len(audio) == 1
 
@@ -1008,17 +791,17 @@ class TestCartesiaTTS:
             _chunk_msg(_pcm16_bytes(100)),
             _done_msg(),
         ]
-        fake_ws = FakeReconnectingWS(messages=messages)
+        fake_ws = ScriptedContextSocket(messages=messages)
 
-        with patch.object(provider, "_create_ws", return_value=fake_ws):
+        with patch.object(provider, "_build_multi_ws", fake_ws.attach):
             audio = [e async for e in provider.synthesize("test") if e.type == TTSEventType.AUDIO]
         assert len(audio) == 1
 
     async def test_request_carries_max_buffer_delay_when_set(self):
         provider = self._make_provider(max_buffer_delay_ms=500)
-        fake_ws = FakeReconnectingWS(messages=[_done_msg()])
+        fake_ws = ScriptedContextSocket(messages=[_done_msg()])
 
-        with patch.object(provider, "_create_ws", return_value=fake_ws):
+        with patch.object(provider, "_build_multi_ws", fake_ws.attach):
             async for _ in provider.synthesize("hi"):
                 pass
 
@@ -1027,9 +810,9 @@ class TestCartesiaTTS:
 
     async def test_request_omits_max_buffer_delay_when_unset(self):
         provider = self._make_provider()
-        fake_ws = FakeReconnectingWS(messages=[_done_msg()])
+        fake_ws = ScriptedContextSocket(messages=[_done_msg()])
 
-        with patch.object(provider, "_create_ws", return_value=fake_ws):
+        with patch.object(provider, "_build_multi_ws", fake_ws.attach):
             async for _ in provider.synthesize("hi"):
                 pass
 

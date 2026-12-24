@@ -39,9 +39,7 @@ class VersionedProvider(Protocol):
 
     - ``provider``: stable short name of the provider (e.g. ``"openai"``).
     - ``model``: the model that actually produced the output for this
-      session. For providers that connect with a separate "connection"
-      model distinct from the transcription/generation model, also report
-      that under ``connection_model`` rather than dropping it.
+      session.
     - ``api_version``: the provider HTTP/WS API version (e.g. ``"v1"``).
     - ``sdk_version``: the version of the transport library the *active
       mode* actually uses — ``"websockets"`` when the provider streams over

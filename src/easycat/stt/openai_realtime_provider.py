@@ -69,11 +69,6 @@ class OpenAIRealtimeSTTConfig:
 
     api_key: str = field(default="", repr=False)
     model: str = "gpt-realtime-whisper"
-    # Transcription-only Realtime WebSocket sessions connect with
-    # ``intent=transcription``.  Set this to a realtime voice model (for
-    # example, ``gpt-realtime-mini``) only when intentionally using the
-    # legacy realtime-session transcription path.
-    connection_model: str | None = None
     language: str | None = None
     # Optional latency/accuracy tradeoff for ``gpt-realtime-whisper``.
     # Supported by OpenAI: minimal, low, medium, high, xhigh.
@@ -91,11 +86,6 @@ class OpenAIRealtimeSTTConfig:
     ws_connect: Any = field(default=None, repr=False)
     # Optional EventBus for reconnect observability
     event_bus: Any = field(default=None, repr=False)
-    # Keep one transcription WebSocket across logical voice turns. Appended
-    # after the original public fields to preserve positional construction.
-    # OpenAI's commit event clears the input buffer, so a single session can
-    # accept the next turn without another connection/session.update handshake.
-    persistent_ws: bool = True
 
     def __post_init__(self) -> None:
         if (
@@ -112,11 +102,11 @@ class OpenAIRealtimeSTTConfig:
 class OpenAIRealtimeSTT(WebSocketSTTBase):
     """Streaming STT using the OpenAI Realtime API WebSocket.
 
-    Keeps one warmed WebSocket across logical turns by default, forwards audio
-    chunks in real time via ``send_audio``, and parses incoming transcription
-    events in a background receive loop. Audio is sent as base64-encoded PCM
-    in ``input_audio_buffer.append`` messages; commits delimit turns and clear
-    the server buffer.
+    Keeps one warmed WebSocket across logical turns, forwards audio chunks in
+    real time via ``send_audio``, and parses incoming transcription events in a
+    background receive loop. Audio is sent as base64-encoded PCM in
+    ``input_audio_buffer.append`` messages. A commit delimits a turn and clears
+    the server buffer, so the same session accepts the next turn.
 
     The session is configured with ``turn_detection: null`` so that
     EasyCat's own VAD controls turn boundaries, and with
@@ -127,7 +117,7 @@ class OpenAIRealtimeSTT(WebSocketSTTBase):
         super().__init__(
             provider_name="openai_realtime_stt",
             provider_error_name="openai-realtime",
-            dynamic_event_queue=config.persistent_ws,
+            dynamic_event_queue=True,
         )
         self._config = config
         self._close_task: asyncio.Task[None] | None = None
@@ -157,49 +147,30 @@ class OpenAIRealtimeSTT(WebSocketSTTBase):
         # adopt the socket that is about to be torn down.
         self._aclose_in_progress = 0
 
-    def _persistent_enabled(self) -> bool:
-        return self._config.persistent_ws
-
     async def warmup(self) -> None:
         """Best-effort prime the Realtime connection before user audio.
 
-        Persistent mode (the default) keeps the completed handshake alive for
-        the first and subsequent turns. One-shot mode retains the historical
-        connect-handshake-close warmup. Failures are swallowed because warmup
-        must not make ``Session.start()`` fail.
+        The completed handshake stays alive for the first and subsequent turns.
+        Failures are swallowed because warmup must not make
+        ``Session.start()`` fail.
         """
-        if self._persistent_enabled():
-            try:
-                async with self._lifecycle_lock:
-                    await self._ensure_persistent_connection()
-            except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
-                logger.debug("OpenAI Realtime warmup skipped: %s", exc)
-                try:
-                    await self._discard_connection()
-                except asyncio.CancelledError:
-                    raise
-                except Exception:
-                    logger.debug("OpenAI Realtime warmup cleanup failed", exc_info=True)
-            return
         try:
-            await self.start_stream()
+            async with self._lifecycle_lock:
+                await self._ensure_connection()
         except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
             logger.debug("OpenAI Realtime warmup skipped: %s", exc)
-            await self._drain_scheduled_close()
-            return
-        try:
-            await self.end_stream()
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
-            logger.debug("OpenAI Realtime warmup close skipped: %s", exc)
+            try:
+                await self._discard_connection()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.debug("OpenAI Realtime warmup cleanup failed", exc_info=True)
 
     def _websocket_url(self) -> str:
         """Build the Realtime WebSocket URL for transcription mode."""
         parts = urlsplit(self._config.ws_url)
         query = dict(parse_qsl(parts.query, keep_blank_values=True))
-        if self._config.connection_model:
-            query.setdefault("model", self._config.connection_model)
-        else:
-            query.setdefault("intent", "transcription")
+        query.setdefault("intent", "transcription")
         return urlunsplit(
             (parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment)
         )
@@ -213,17 +184,13 @@ class OpenAIRealtimeSTT(WebSocketSTTBase):
             )
         if self._close_task is not None:
             # ``start_stream`` installs this turn's queue before entering the
-            # provider hook. The old persistent receive loop may terminate
+            # provider hook. The old socket's receive loop may terminate
             # that queue while its close task drains, so replace it only after
             # the task has fully completed.
             await self._drain_scheduled_close()
-            if self._persistent_enabled():
-                self._event_queue = asyncio.Queue()
+            self._event_queue = asyncio.Queue()
         self._reset_logical_turn_state()
-        if self._persistent_enabled():
-            await self._ensure_persistent_connection()
-            return
-        await self._connect_new_websocket()
+        await self._ensure_connection()
 
     def _reset_logical_turn_state(self) -> None:
         """Reset state that belongs to one EasyCat voice turn."""
@@ -236,7 +203,7 @@ class OpenAIRealtimeSTT(WebSocketSTTBase):
         self._final_wait_timed_out = False
         self._audio_resampler.reset()
 
-    async def _ensure_persistent_connection(self) -> None:
+    async def _ensure_connection(self) -> None:
         ws = self._ws
         if (
             ws is not None
@@ -247,8 +214,8 @@ class OpenAIRealtimeSTT(WebSocketSTTBase):
             return
         if ws is not None:
             await self._discard_connection()
-            # A persistent receive loop signals the current logical queue when
-            # it exits. Replace that just-terminated queue before this turn
+            # The receive loop signals the current logical queue when it
+            # exits. Replace that just-terminated queue before this turn
             # starts consuming events from the new socket.
             self._event_queue = asyncio.Queue()
         await self._connect_new_websocket()
@@ -347,7 +314,7 @@ class OpenAIRealtimeSTT(WebSocketSTTBase):
         session_update: dict[str, Any] = {
             "type": "session.update",
             "session": {
-                "type": "realtime" if self._config.connection_model else "transcription",
+                "type": "transcription",
                 "audio": {
                     "input": {
                         "format": {
@@ -408,7 +375,7 @@ class OpenAIRealtimeSTT(WebSocketSTTBase):
 
         self._final_received = None
         self._session_ready = None
-        if self._persistent_enabled() and not self._final_wait_timed_out:
+        if not self._final_wait_timed_out:
             self._partial_text = ""
             return
         try:
@@ -527,7 +494,7 @@ class OpenAIRealtimeSTT(WebSocketSTTBase):
             await asyncio.wait_for(final_received.wait(), timeout=timeout_s)
         except TimeoutError:
             # Give up on OpenAI's final and promote whatever streamed through
-            # deltas. Persistent mode drops this socket afterward: even if a
+            # deltas. ``_on_end`` drops this socket afterward: even if a
             # fallback was available, a late completion must never race into
             # the next turn's replacement event queue.
             self._final_wait_timed_out = True

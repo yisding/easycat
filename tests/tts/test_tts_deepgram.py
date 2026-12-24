@@ -13,7 +13,7 @@ import pytest
 from easycat.audio_format import PCM16_MONO_24K
 from easycat.events import Error, ErrorStage, EventBus, TTSEventType
 from easycat.tts.deepgram_tts import DeepgramTTS, DeepgramTTSConfig
-from perf._deepgram_socket import QueueDeepgramSocket
+from tests.tts._deepgram_socket import QueueDeepgramSocket
 from tests.tts._harness import extract_audio_chunks, verify_pcm16_audio
 
 
@@ -349,7 +349,6 @@ class TestDeepgramTTSConfig:
         assert config.encoding == "linear16"
         assert config.sample_rate == 24000
         assert config.output_format == PCM16_MONO_24K
-        assert config.persistent_ws is True
         assert config.clear_timeout_s == 1.0
         assert config.warmup_timeout_s == 5.0
 
@@ -390,7 +389,7 @@ class TestDeepgramTTSConfig:
 
 class TestDeepgramTTS:
     def _make_provider(self, api_key: str = "test-key") -> DeepgramTTS:
-        return DeepgramTTS(DeepgramTTSConfig(api_key=api_key, persistent_ws=False))
+        return DeepgramTTS(DeepgramTTSConfig(api_key=api_key))
 
     def test_build_url(self):
         provider = self._make_provider()
@@ -404,7 +403,6 @@ class TestDeepgramTTS:
             DeepgramTTSConfig(
                 api_key="test-key",
                 encoding=" LINEAR16 ",
-                persistent_ws=False,
             )
         )
 
@@ -429,31 +427,6 @@ class TestDeepgramTTS:
 
         chunks = extract_audio_chunks(events)
         assert verify_pcm16_audio(chunks)
-
-    async def test_synthesize_does_not_overwrite_retained_failed_socket(self):
-        class _RetainedWS:
-            def __init__(self) -> None:
-                self.close_calls = 0
-
-            async def close(self) -> None:
-                self.close_calls += 1
-                raise RuntimeError("retained socket close failed")
-
-        provider = self._make_provider()
-        retained = _RetainedWS()
-        factory = MagicMock()
-        provider._ws = retained  # type: ignore[assignment]
-
-        with (
-            patch.object(provider, "_create_ws", factory),
-            pytest.raises(RuntimeError, match="retained socket close failed"),
-        ):
-            await anext(provider.synthesize("Hello"))
-
-        factory.assert_not_called()
-        assert provider._ws is retained
-        assert retained.close_calls == 1
-        assert not provider.is_active
 
     async def test_synthesize_sends_text_and_flush(self):
         provider = self._make_provider()
@@ -530,17 +503,6 @@ class TestDeepgramTTS:
             async for _ in provider.synthesize("hi"):
                 assert provider.is_active
             assert not provider.is_active
-
-    async def test_websocket_closed_after_synthesis(self):
-        provider = self._make_provider()
-        flushed = json.dumps({"type": "Flushed"})
-        fake_ws = FakeReconnectingWS(messages=[flushed])
-
-        with patch.object(provider, "_create_ws", return_value=fake_ws):
-            async for _ in provider.synthesize("test"):
-                pass
-
-        assert fake_ws._closed
 
     async def test_replay_disarmed_during_initial_connect(self):
         """on_reconnect fires for retries during the *initial* connect too.
@@ -641,17 +603,6 @@ class TestDeepgramTTS:
 
         assert provider._sample_carry == b""
         assert len(fake_ws._sent) == 2
-
-    async def test_stop_closes_one_shot_ws_without_redundant_flush(self):
-        provider = self._make_provider()
-        fake_ws = FakeReconnectingWS()
-        provider._ws = fake_ws
-
-        await provider.stop()
-        assert not provider.is_active
-        assert fake_ws._sent == []
-        assert fake_ws._closed
-        assert provider._ws is None
 
     async def test_error_frame_posted_to_event_bus(self):
         bus = EventBus()

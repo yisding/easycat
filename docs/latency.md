@@ -140,17 +140,14 @@ effects for an unconfirmed transcript.
 ## Provider-specific tuning
 
 - **OpenAI Realtime STT connection setup** — the provider keeps its
-  transcription WebSocket warm across turns by default, using each
-  `input_audio_buffer.commit` to delimit and clear a logical turn. Set
-  `OpenAIRealtimeSTTConfig.persistent_ws=False` to restore one socket per
-  turn. A final-transcript timeout discards the reusable socket before the
-  next turn so a late final cannot leak into the replacement transcript queue.
+  transcription WebSocket warm across turns, using each
+  `input_audio_buffer.commit` to delimit and clear a logical turn. A
+  final-transcript timeout discards the reusable socket before the next turn so
+  a late final cannot leak into the replacement transcript queue.
 - **Deepgram Nova STT connection setup** — EasyCat keeps Deepgram Nova's STT
-  WebSocket warm across turns by default, sends a provider `KeepAlive` while
-  idle, and uses `Finalize` to delimit each turn; set
-  `DeepgramSTTConfig.persistent_ws=False` to restore one socket per turn.
-  Flux keeps the one-socket-per-turn lifecycle because its v2 endpoint does
-  not support explicit `Finalize`.
+  WebSocket warm across turns, sends a provider `KeepAlive` while idle, and
+  uses `Finalize` to delimit each turn. Flux opens one socket per turn because
+  its v2 endpoint does not support explicit `Finalize`.
 
 ## What is *not* a knob
 
