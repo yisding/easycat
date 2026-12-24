@@ -82,7 +82,7 @@ def _serve(
     *,
     token: str | None,
     allow_query_token: bool,
-    **limits: Any,
+    **settings: Any,
 ) -> Coroutine[Any, Any, None]:
     if kind == "browser":
         return serve_webrtc_config_sessions(
@@ -92,17 +92,19 @@ def _serve(
                 port=port,
                 auth_token=token,
                 allow_query_token=allow_query_token,
-                max_sessions=limits.pop("max_sessions"),
+                max_sessions=settings.pop("max_sessions"),
             ),
             stop_event=stop_event,
             runtime_feedback=False,
             announce=False,
-            **limits,
+            **settings,
         )
     if kind == "websocket":
         return serve_websocket_sessions(
             factory,
-            WebSocketSessionServerConfig(host="127.0.0.1", port=port, auth_token=token, **limits),
+            WebSocketSessionServerConfig(
+                host="127.0.0.1", port=port, auth_token=token, **settings
+            ),
             stop_event=stop_event,
             runtime_feedback=False,
             announce=False,
@@ -115,7 +117,7 @@ def _serve(
         "http_port": port,
         "stream_url": STREAM_URL,
         "unsafe_allow_unsigned_webhooks": True,
-        **limits,
+        **settings,
     }
     if kind == "twilio":
         return serve_twilio_voice_app(factory, TwilioVoiceServerConfig(**listeners))
@@ -134,7 +136,7 @@ async def running_server(
     session_factory: Callable[[], Any] = FakeSession,
     stop_on_signal: bool = False,
     max_sessions: int = 4,
-    **timeouts: float,
+    **settings: Any,
 ) -> AsyncIterator[RunningServer]:
     """Serve ``kind`` until the block ends.
 
@@ -176,7 +178,7 @@ async def running_server(
             token=token,
             allow_query_token=allow_query_token,
             max_sessions=max_sessions,
-            **timeouts,
+            **settings,
         )
     )
     try:

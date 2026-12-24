@@ -21,7 +21,7 @@ from easycat.server.transports import CapacityGate
 from easycat.server.webrtc_routes import WebRTCRoutes
 from easycat.session_manager import SessionManager
 from easycat.transports.webrtc import ICEServer, WebRTCTransportConfig
-from tests.server._running_server import running_server, wait_until
+from tests.server._running_server import FakeSession, running_server, wait_until
 from tests.transports._webrtc_fakes import _install_fake_webrtc_modules
 
 _HAS_AIOHTTP = importlib.util.find_spec("aiohttp") is not None
@@ -428,6 +428,24 @@ async def test_draining_rejects_new_offers(
         async with client.post(f"{server.http_url}/offer", json=_OFFER_BODY) as resp:
             assert resp.status == 503
             assert "shutting down" in (await resp.json())["error"]
+
+
+@pytest.mark.integration_socket
+async def test_an_offer_that_is_still_starting_at_shutdown_is_refused(
+    fake_webrtc: None, client: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class SlowSession(FakeSession):
+        async def start(self) -> None:
+            server.gate.start_draining()
+            await super().start()
+
+    async with running_server("browser", monkeypatch, session_factory=SlowSession) as server:
+        async with client.post(f"{server.http_url}/offer", json=_OFFER_BODY) as resp:
+            assert resp.status == 503
+            assert "shutting down" in (await resp.json())["error"]
+        assert server.sessions[0].stopped.is_set()
+        assert server.gate.reserved_count == 0
+        assert server.gate.rejected_total == 1
 
 
 @pytest.mark.integration_socket

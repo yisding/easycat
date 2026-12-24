@@ -553,6 +553,28 @@ def test_webtransport_run_builds_the_server_config(
     assert session_config.agent == "wt-agent"
 
 
+async def test_webtransport_serve_passes_the_auth_options_on(
+    monkeypatch: pytest.MonkeyPatch, captured_webtransport: dict[str, Any]
+) -> None:
+    async def _fake_serve(factory: Any, config: Any) -> None:
+        captured_webtransport["config"] = config
+
+    monkeypatch.setattr(webtransport_module, "serve_webtransport_config_sessions", _fake_serve)
+    app = VoiceApp(agent="a")
+    files = {"certfile": "cert.pem", "keyfile": "key.pem"}
+
+    await app.serve("webtransport", **files)
+    config = captured_webtransport["config"]
+    assert (config.host, config.auth_token) == ("127.0.0.1", None)
+    assert (config.allow_query_token, config.unsafe_allow_no_auth) == (False, False)
+
+    await app.serve("webtransport", serve_token="secret", allow_query_token=True, **files)
+    assert captured_webtransport["config"].allow_query_token is True
+
+    await app.serve("webtransport", host="0.0.0.0", unsafe_allow_no_auth=True, **files)
+    assert captured_webtransport["config"].unsafe_allow_no_auth is True
+
+
 def test_webtransport_requires_a_certificate(captured_webtransport: dict[str, Any]) -> None:
     with pytest.raises(ValueError, match="EASYCAT_WEBTRANSPORT_CERT.*openssl"):
         VoiceApp(agent="a").run("webtransport")

@@ -87,6 +87,15 @@ async def test_health_needs_no_token_and_metrics_does(
         assert TOKEN not in str(body)
 
 
+@pytest.mark.parametrize("kind", ["twilio", "telnyx"])
+async def test_metrics_next_to_a_public_webhook_need_a_token(
+    kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with running_server(kind, monkeypatch, http_host="0.0.0.0") as server:
+        assert (await _get(server, "/health/ready"))[0] == 200
+        assert (await _get(server, "/metrics"))[0] == 401
+
+
 @every_server
 async def test_metrics_report_the_live_counts(kind: str, monkeypatch: pytest.MonkeyPatch) -> None:
     async with running_server(kind, monkeypatch, max_sessions=1) as server:

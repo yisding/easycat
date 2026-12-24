@@ -8,11 +8,13 @@ own tests in ``tests/transports`` and ``tests/telephony``.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 
 import pytest
 import websockets
 
-from easycat.server import serve_websocket_sessions
+from easycat.server import serve_webrtc_config_sessions, serve_websocket_sessions
+from easycat.transports import WebRTCTransportConfig
 from easycat.transports.websocket import WebSocketSessionServerConfig
 from tests.server._running_server import FakeSession, running_server, wait_until
 
@@ -258,9 +260,17 @@ async def test_a_caller_without_a_valid_token_is_refused_and_counted(
             await wait_until(lambda: server.gate.active_count == 1)
 
 
-async def test_a_public_bind_without_a_token_is_refused() -> None:
+@pytest.mark.parametrize(
+    ("serve", "config"),
+    [
+        (serve_websocket_sessions, WebSocketSessionServerConfig(host="0.0.0.0", port=0)),
+        (serve_webrtc_config_sessions, WebRTCTransportConfig(host="0.0.0.0", port=0)),
+    ],
+    ids=["websocket", "browser"],
+)
+async def test_a_public_bind_without_a_token_is_refused(
+    serve: Callable[..., Awaitable[None]], config: object
+) -> None:
     with pytest.raises(ValueError, match="unsafe_allow_no_auth") as refused:
-        await serve_websocket_sessions(
-            lambda _ws: FakeSession(), WebSocketSessionServerConfig(host="0.0.0.0", port=0)
-        )
+        await asyncio.wait_for(serve(lambda _connection: FakeSession(), config), timeout=5)
     assert "0.0.0.0" in str(refused.value)
