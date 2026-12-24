@@ -1345,24 +1345,25 @@ async def test_vad_barge_in_starts_successor_while_old_notifications_drain():
         await session.stop(force=True)
 
 
+class StuckClearTransport(FakeTransport):
+    def __init__(self) -> None:
+        super().__init__()
+        self.clear_started = asyncio.Event()
+        self.clear_cancelled = asyncio.Event()
+
+    async def clear_audio(self) -> None:
+        self.clear_started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            self.clear_cancelled.set()
+            raise
+
+
 @pytest.mark.asyncio
 async def test_runtime_barge_in_bounds_a_stuck_transport_clear(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    class StuckClearTransport(FakeTransport):
-        def __init__(self) -> None:
-            super().__init__()
-            self.clear_started = asyncio.Event()
-            self.clear_cancelled = asyncio.Event()
-
-        async def clear_audio(self) -> None:
-            self.clear_started.set()
-            try:
-                await asyncio.Event().wait()
-            except asyncio.CancelledError:
-                self.clear_cancelled.set()
-                raise
-
     monkeypatch.setattr("easycat.session._session._BARGE_IN_CUTOFF_TIMEOUT_S", 0.01)
     transport = StuckClearTransport()
     session = Session(_full_config(transport=transport))
@@ -1374,6 +1375,23 @@ async def test_runtime_barge_in_bounds_a_stuck_transport_clear(
     assert transport.clear_started.is_set()
     assert transport.clear_cancelled.is_set()
     await session._runtime_scope.drain("barge_in_cleanup")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["cancel_turn", "cancel_tts_playback", "reset_state"])
+async def test_every_way_to_silence_the_bot_bounds_a_stuck_transport_clear(
+    command: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("easycat.session._session._BARGE_IN_CUTOFF_TIMEOUT_S", 0.01)
+    transport = StuckClearTransport()
+    session = Session(_full_config(transport=transport))
+    session._turn_manager._state = TurnManagerState.BOT_SPEAKING
+    session._turn = TurnContext("stuck-clear-turn", CancelToken())
+
+    await asyncio.wait_for(getattr(session, command)(), timeout=1)
+
+    assert transport.clear_cancelled.is_set()
+    assert session.turn_state == TurnState.IDLE
 
 
 @pytest.mark.asyncio

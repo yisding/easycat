@@ -1937,11 +1937,8 @@ class Session:
             self._greeting.request_interrupt()
             if turn:
                 turn.record_barge_in()
-        self._tts_scheduler.set_playback_suppressed(True)
         tts_task = self._tts_scheduler.request_turn_cancel()
-        self._outbound_queue.flush_for_new_turn()
-        self._audio_router.reset_replay_chunks()
-        await self._clear_transport_playback(barge_in=barge_in)
+        await self._stop_bot_audio()
 
         if cutoff_started is not None:
             observability.record_histogram(
@@ -1951,9 +1948,22 @@ class Session:
             )
         return manager_token, tts_task, prompt_cleanup
 
-    async def _clear_transport_playback(self, *, barge_in: bool) -> None:
-        """Clear transport playback under a bounded wait."""
-        context = " during barge-in" if barge_in else ""
+    async def _stop_bot_audio(self, *, mute_turn: bool = True, stop_tts: bool = False) -> None:
+        """Silence the bot now: drop queued audio, then what the transport holds.
+
+        This stops sound only. Cancelling the turn is up to the caller.
+        """
+        if mute_turn:
+            # Not for a greeting: the caller's new turn is open by then, and
+            # its reply has to play.
+            self._tts_scheduler.set_playback_suppressed(True)
+        self._outbound_queue.flush_for_new_turn()
+        self._audio_router.reset_replay_chunks()
+        if stop_tts:
+            # For a turn that goes on. The transport clear below can let in the
+            # next turn, which speaks through the same TTS provider, so the
+            # provider has to be cancelled first.
+            await self._tts_scheduler.synthesizer.cancel()
         try:
             async with asyncio.timeout(_BARGE_IN_CUTOFF_TIMEOUT_S):
                 cleared = await clear_audio_if_supported(self.transport)
@@ -1961,12 +1971,11 @@ class Session:
                 self._audio_router.forget_unplayed_audio()
         except TimeoutError:
             logger.warning(
-                "Transport playback clear exceeded %.0f ms%s",
+                "Transport playback clear exceeded %.0f ms",
                 _BARGE_IN_CUTOFF_TIMEOUT_S * 1000,
-                context,
             )
         except Exception:
-            logger.exception("Transport playback clear failed%s", context)
+            logger.exception("Transport playback clear failed")
 
     async def _cut_off_greeting(self, _event: TurnStarted | VADStartSpeaking) -> None:
         """Stop the greeting when the caller starts talking over it.
@@ -1990,8 +1999,7 @@ class Session:
         # Let the greeting task observe its cancellation, so it cannot queue
         # another chunk behind the flush.
         await asyncio.sleep(0)
-        self._outbound_queue.flush_for_new_turn()
-        await self._clear_transport_playback(barge_in=True)
+        await self._stop_bot_audio(mute_turn=False)
         # Not through ``_emit``: that would count it against the caller's new turn.
         await self.event_bus.emit(Interruption(session_id=self.session_id, turn_id=None))
 
@@ -2136,21 +2144,11 @@ class Session:
         would abort the agent stream.
         """
         turn = self._turn
-        self._tts_scheduler.set_playback_suppressed(True)
-        self._outbound_queue.flush_for_new_turn()
-        self._audio_router.reset_replay_chunks()
-        # Start provider cancellation before the transport clear yields to a
-        # successor admission. Calling the shared provider afterwards could
-        # cancel synthesis that belongs to the newly installed turn.
-        await self._tts_scheduler.synthesizer.cancel()
-        if await clear_audio_if_supported(self.transport):
-            self._audio_router.forget_unplayed_audio()
+        await self._stop_bot_audio(stop_tts=True)
         # A VAD barge-in can install a successor while a delayed transport
         # clear is in flight. Its shared TTS provider and BOT_SPEAKING state
         # belong to that successor, so this stale playback-only cancellation
         # must not touch either one.
-        if self._turn is not turn:
-            return
         if self._turn is turn and self._turn_manager.state == TurnManagerState.BOT_SPEAKING:
             self._reset_turn_state()
 
@@ -2163,12 +2161,7 @@ class Session:
         consumer invokes this cutoff and suppresses further TTS while the
         agent continues to produce the corrected final transcript.
         """
-        self._tts_scheduler.set_playback_suppressed(True)
-        self._outbound_queue.flush_for_new_turn()
-        self._audio_router.reset_replay_chunks()
-        await self._tts_scheduler.synthesizer.cancel()
-        if await clear_audio_if_supported(self.transport):
-            self._audio_router.forget_unplayed_audio()
+        await self._stop_bot_audio(stop_tts=True)
 
     async def reset_state(self) -> None:
         """Cancel everything and return to idle/listening state.
@@ -2180,12 +2173,8 @@ class Session:
             turn.cancel_token.cancel()
         await self._turn_runner.cancel_application_prompt()
 
-        self._tts_scheduler.set_playback_suppressed(True)
         tts_task = self._tts_scheduler.request_turn_cancel()
-        self._outbound_queue.flush_for_new_turn()
-        self._audio_router.reset_replay_chunks()
-        if await clear_audio_if_supported(self.transport):
-            self._audio_router.forget_unplayed_audio()
+        await self._stop_bot_audio()
         await self._turn_runner.cancel_preemptive_generation()
         stt_cleanup_complete = await self._stt_committer.cancel(turn)
         await self._tts_scheduler.finish_turn_cancel(tts_task)
