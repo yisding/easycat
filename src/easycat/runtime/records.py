@@ -31,6 +31,10 @@ INTERRUPTION_RECORD_NAME = "interruption"
 CONTROL_SIGNAL_RECORD_NAME = "control_signal"
 CALL_ENDED_RECORD_NAME = "call_ended"
 
+# ``turn_id`` of records written while no turn is open, such as idle VAD frames
+# and the greeting. It is a bucket that spans the session, not a turn.
+NO_TURN_ID = "no-turn"
+
 # The AEC far-end reference frame is the bot playback fed into the echo
 # canceller. Capturing it lets the debugger align mic-in / reference /
 # post-AEC into one view and compute ERLE.

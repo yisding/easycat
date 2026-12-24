@@ -32,6 +32,7 @@ from easycat.runtime.records import (
     BOT_STOPPED_SPEAKING_RECORD_NAME,
     CONTROL_SIGNAL_RECORD_NAME,
     INTERRUPTION_RECORD_NAME,
+    NO_TURN_ID,
     PLAYBACK_MARK_ACK_RECORD_NAME,
     STAGE_COMPLETE_RECORD_NAME,
     STAGE_START_RECORD_NAME,
@@ -494,7 +495,8 @@ def turn_waterfall(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     --json`` / ``easycat inspect --json``.  Each entry carries the
     turn's wall-clock duration, its per-stage spans (offset + duration
     relative to the turn start), and the milestone deltas answering
-    "where did the time go?" without opening the debugger UI.
+    "where did the time go?" without opening the debugger UI.  Records written
+    outside any turn are left out.
     """
     milestones = turn_milestones(records)
     empty: dict[str, float | None] = {
@@ -511,7 +513,7 @@ def turn_waterfall(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     interruptions = {
         turn["turn_id"]: turn.get("interruption_count", 0) for turn in summarise_turns(records)
     }
-    turns = build_timeline(records)
+    turns = [turn for turn in build_timeline(records) if turn["turn_id"] != NO_TURN_ID]
     for turn in turns:
         turn["milestones"] = milestones.get(turn["turn_id"], dict(empty))
         turn["interruption_count"] = interruptions.get(turn["turn_id"], 0)

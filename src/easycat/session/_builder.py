@@ -34,6 +34,7 @@ from easycat.events import (
     VADStopSpeaking,
 )
 from easycat.runtime.context import RunContext
+from easycat.runtime.records import NO_TURN_ID
 from easycat.session._audio_router import AudioRouter
 from easycat.session._cancel_orchestrator import CancelOrchestrator
 from easycat.session._greeting import GreetingController
@@ -116,7 +117,7 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
         audio_capture_enabled=session._is_audio_capture_enabled,
         audio_capture_epoch=session._audio_capture_epoch_value,
     )
-    no_turn = TurnContext(turn_id="no-turn", cancel_token=CancelToken())
+    no_turn = TurnContext(turn_id=NO_TURN_ID, cancel_token=CancelToken())
 
     journal_sink = SessionJournalSink(
         event_bus=event_bus,

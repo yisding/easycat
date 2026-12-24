@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from easycat.debug._bundle_summary import summarise_bundle_records
 from easycat.debug._issues import IssueThresholds, _issue, build_issues
 
 
@@ -150,6 +151,16 @@ def test_long_reply_is_not_a_slow_turn():
         _rec(3, "bot_stopped_speaking", wall_ms=15_000),
     ]
     assert not [i for i in build_issues(records)["issues"] if i["code"] == "slow_turn"]
+
+
+def test_records_outside_any_turn_are_not_a_slow_turn():
+    """Idle listening is recorded under ``no-turn`` for as long as the call lasts."""
+    records = [
+        _rec(1, "stage_start", turn_id="no-turn", wall_ms=0, stage="vad"),
+        _rec(2, "stage_complete", turn_id="no-turn", wall_ms=60_000, stage="vad"),
+    ]
+    assert build_issues(records)["issues"] == []
+    assert summarise_bundle_records(records).turn_count == 0
 
 
 def test_build_issues_sorts_errors_before_warnings():

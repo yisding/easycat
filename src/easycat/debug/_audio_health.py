@@ -31,6 +31,7 @@ from typing import Any
 from easycat.debug._pcm import decode_pcm_mono
 from easycat.debug._turn_timeline import record_wall_ns, safe_turn_id
 from easycat.runtime._record_fields import record_name
+from easycat.runtime.records import NO_TURN_ID
 
 # Per-blob byte cap for analysis.  We scan at most the first and last
 # ``_BYTE_CAP`` bytes of any artifact so a multi-megabyte concatenated blob
@@ -340,7 +341,7 @@ def detect_dead_air(
         if name == "stage_start" and _record_data(record).get("stage") != "stt":
             continue
         turn_id = safe_turn_id(record.get("turn_id"))
-        if turn_id is None:
+        if turn_id is None or turn_id == NO_TURN_ID:
             continue
         wall = record_wall_ns(record)
         if wall is None:

@@ -112,8 +112,9 @@ versioning contract that begins at 1.0.0 is documented in
 - Bundle diagnostics report interruptions and long replies correctly. The
   barge-in cutoff (`user_speech_start_to_bot_stopped_ms`) was blank for real
   barge-ins, `slow_turn` flagged turns whose reply was merely long, `dead_air`
-  could only fire on `debug="full"` recordings, and `empty_stt_final` claimed the
-  agent had run. [docs/latency.md](docs/latency.md) now says where the
+  could only fire on `debug="full"` recordings, `empty_stt_final` claimed the
+  agent had run, and records written outside any turn counted as a turn (a slow
+  one, after ten seconds). [docs/latency.md](docs/latency.md) now says where the
   end-of-turn wait shows up.
 - Long replies are no longer cut short on microphone and WebRTC sessions. A TTS
   service that ran more than about 10 seconds ahead of playback (2 seconds on
