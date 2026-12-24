@@ -285,7 +285,7 @@ def test_debugger_source_session_adapts_live_journal():
     artifact bytes from the session's artifact store."""
     artifact_store = InMemoryArtifactStore()
     journal = InMemoryRingBuffer(capacity=8, artifact_store=artifact_store)
-    ref = artifact_store.put(b"hello-world", artifact_class="replay_critical")
+    ref = artifact_store.put(b"hello-world")
 
     class _StubSession:
         session_id = "stub-1"

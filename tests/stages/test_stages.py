@@ -78,10 +78,7 @@ async def test_stage_capture_skips_artifact_puts_when_journal_is_degraded(
 
     def unexpected_put(
         payload: bytes,
-        *,
-        artifact_class: str = "debug_verbose",
     ) -> str:
-        del artifact_class
         put_calls.append(payload)
         return "unexpected"
 

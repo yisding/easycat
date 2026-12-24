@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
-from typing import Any, Literal, TypeVar
+from typing import Any, TypeVar
 
 from easycat.runtime.artifacts import ArtifactWriteReceipt, FilesystemArtifactStore
 from easycat.runtime.context import RunContext
@@ -14,7 +14,6 @@ logger = logging.getLogger(__name__)
 
 
 _T = TypeVar("_T")
-_ArtifactClass = Literal["replay_critical", "debug_verbose"]
 
 
 def captures_verbose_stage_io(ctx: RunContext) -> bool:
@@ -58,7 +57,6 @@ async def put_artifact_async(
     ctx: RunContext,
     payload: bytes | None,
     *,
-    artifact_class: _ArtifactClass = "replay_critical",
     capture_allowed: bool | None = None,
 ) -> str | None:
     """Store ``payload`` in ``ctx.artifact_store`` and return its ref.
@@ -95,9 +93,9 @@ async def put_artifact_async(
         return None
     capture_epoch = _capture_epoch(ctx)
     if _writes_block(store):
-        return await _put_blocking_artifact(ctx, store, payload, artifact_class, capture_epoch)
-    receipt = _put_with_cleanup_receipt(store, payload, artifact_class)
-    ref = receipt.ref if receipt is not None else store.put(payload, artifact_class=artifact_class)
+        return await _put_blocking_artifact(ctx, store, payload, capture_epoch)
+    receipt = _put_with_cleanup_receipt(store, payload)
+    ref = receipt.ref if receipt is not None else store.put(payload)
     if ref and not _capture_write_is_current(ctx, capture_epoch):
         cleanup = _receipt_cleanup(receipt)
         if cleanup is not None:
@@ -110,15 +108,12 @@ async def _put_blocking_artifact(
     ctx: RunContext,
     store: Any,
     payload: bytes,
-    artifact_class: _ArtifactClass,
     capture_epoch: int | None,
 ) -> str | None:
     put_with_token = _cleanup_token_put(store)
     owns_cleanup = put_with_token is not None
     put = put_with_token or store.put
-    put_operation = asyncio.create_task(
-        asyncio.to_thread(put, payload, artifact_class=artifact_class)
-    )
+    put_operation = asyncio.create_task(asyncio.to_thread(put, payload))
     result, cancellation = await _await_artifact_put(
         put_operation,
         token_aware=owns_cleanup,
@@ -231,12 +226,11 @@ def _cleanup_token_put(store: Any) -> Callable[..., Any] | None:
 def _put_with_cleanup_receipt(
     store: Any,
     payload: bytes,
-    artifact_class: _ArtifactClass,
 ) -> ArtifactWriteReceipt | None:
     put_with_token = _cleanup_token_put(store)
     if put_with_token is None:
         return None
-    receipt = put_with_token(payload, artifact_class=artifact_class)
+    receipt = put_with_token(payload)
     if not isinstance(receipt, ArtifactWriteReceipt):
         raise TypeError("put_with_cleanup_token() must return ArtifactWriteReceipt")
     return receipt

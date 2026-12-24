@@ -69,8 +69,6 @@ __all__ = [
     "SnapshotArtifactStore",
 ]
 
-ArtifactClass = Literal["replay_critical", "debug_verbose"]
-
 
 _FILESYSTEM_ARTIFACT_STORES: weakref.WeakSet[FilesystemArtifactStore] = weakref.WeakSet()
 
@@ -101,12 +99,7 @@ class ArtifactStore(Protocol):
     possible orphan instead of risking deletion of a concurrently claimed ref.
     """
 
-    def put(
-        self,
-        payload: bytes,
-        *,
-        artifact_class: ArtifactClass = "debug_verbose",
-    ) -> str:
+    def put(self, payload: bytes) -> str:
         """Store *payload* and return its SHA-256 hex ref.
 
         Duplicate writes of the same content return the same ref without
@@ -191,22 +184,11 @@ class InMemoryArtifactStore:
         self._cap_warned = False
         self._lock = threading.Lock()
 
-    def put(
-        self,
-        payload: bytes,
-        *,
-        artifact_class: ArtifactClass = "debug_verbose",
-    ) -> str:
-        return self.put_with_cleanup_token(payload, artifact_class=artifact_class).ref
+    def put(self, payload: bytes) -> str:
+        return self.put_with_cleanup_token(payload).ref
 
-    def put_with_cleanup_token(
-        self,
-        payload: bytes,
-        *,
-        artifact_class: ArtifactClass = "debug_verbose",
-    ) -> ArtifactWriteReceipt:
+    def put_with_cleanup_token(self, payload: bytes) -> ArtifactWriteReceipt:
         """Put *payload*, issuing cleanup ownership only when it creates the ref."""
-        del artifact_class
         ref = _sha256(payload)
         with self._lock:
             if ref in self._store:
@@ -289,12 +271,7 @@ class SnapshotArtifactStore:
     def __init__(self, store: dict[str, bytes]) -> None:
         self._store = dict(store)
 
-    def put(
-        self,
-        payload: bytes,
-        *,
-        artifact_class: ArtifactClass = "debug_verbose",
-    ) -> str:
+    def put(self, payload: bytes) -> str:
         ref = _sha256(payload)
         return ref if ref in self._store else ""
 
@@ -411,22 +388,11 @@ class FilesystemArtifactStore:
             pending.append(entry.name)
         return tuple(sorted(pending))
 
-    def put(
-        self,
-        payload: bytes,
-        *,
-        artifact_class: ArtifactClass = "debug_verbose",
-    ) -> str:
-        return self.put_with_cleanup_token(payload, artifact_class=artifact_class).ref
+    def put(self, payload: bytes) -> str:
+        return self.put_with_cleanup_token(payload).ref
 
-    def put_with_cleanup_token(
-        self,
-        payload: bytes,
-        *,
-        artifact_class: ArtifactClass = "debug_verbose",
-    ) -> ArtifactWriteReceipt:
+    def put_with_cleanup_token(self, payload: bytes) -> ArtifactWriteReceipt:
         """Put *payload*, issuing cleanup ownership only when it creates the ref."""
-        del artifact_class
         ref = _sha256(payload)
         try:
             with self._write_claim(), self._reuse_session_fd_locked(create=True):

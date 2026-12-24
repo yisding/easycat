@@ -86,16 +86,11 @@ class _BlockingArtifactStore:
         self._cleanup_token: str | None = None
         self._lock = threading.Lock()
 
-    def put(self, payload: bytes, *, artifact_class: str = "debug_verbose") -> str:
-        return self.put_with_cleanup_token(payload, artifact_class=artifact_class).ref
+    def put(self, payload: bytes) -> str:
+        return self.put_with_cleanup_token(payload).ref
 
-    def put_with_cleanup_token(
-        self,
-        payload: bytes,
-        *,
-        artifact_class: str = "debug_verbose",
-    ) -> ArtifactWriteReceipt:
-        del payload, artifact_class
+    def put_with_cleanup_token(self, payload: bytes) -> ArtifactWriteReceipt:
+        del payload
         self.started.set()
         if not self.release.wait(timeout=5):
             raise AssertionError("timed out waiting to release artifact put")
