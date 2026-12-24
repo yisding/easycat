@@ -23,6 +23,7 @@ import asyncio
 import logging
 import math
 import os
+import time
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, Final
 
@@ -96,6 +97,9 @@ logger = logging.getLogger(__name__)
 # rate is approximate because real frames vary in size.
 _AEC_REFERENCE_CAPTURE_EVERY_N_FRAMES = 50
 
+# How often ``await_playout`` looks again: one audio frame.
+_PLAYOUT_POLL_S = 0.02
+
 DTMF_TONE_CHUNK_ATTR = "_easycat_dtmf_tone"
 """Chunk attribute marking an in-band DTMF tone frame (set by ``Session``).
 
@@ -157,6 +161,28 @@ class _PipelineTornDown(Exception):
     """
 
 
+class _PlayoutClock:
+    """Estimates when the listener finishes hearing the audio sent so far.
+
+    Assumes each chunk plays right after the previous one. Kept per connection
+    rather than per turn, because a reply sent behind a greeting plays after it.
+    """
+
+    __slots__ = ("_ends_at",)
+
+    def __init__(self) -> None:
+        self._ends_at = 0.0
+
+    def add(self, seconds: float) -> None:
+        self._ends_at = max(self._ends_at, time.monotonic()) + seconds
+
+    def clear(self) -> None:
+        self._ends_at = 0.0
+
+    def remaining_s(self) -> float:
+        return max(0.0, self._ends_at - time.monotonic())
+
+
 class AudioRouter:
     """Routes audio between the transport and the pipeline stages.
 
@@ -195,6 +221,7 @@ class AudioRouter:
     _INLINE_SEND_TASK_NAME = "audio_inline_send"
     _AEC_DEGRADED_EMIT_TASK_NAME = "aec_reference_degraded_emit"
     _DTMF_SEND_TASK_NAME = "dtmf_tone_playback"
+    _REPLAY_PLAYOUT_TASK_NAME = "gated_replay_playout"
     # The first-frame fast path preserves an in-progress transport write across
     # caller cancellation so a frame is never half-submitted. Keep that shield
     # bounded: a half-open transport must not make barge-in or force-stop
@@ -345,6 +372,7 @@ class AudioRouter:
         # wait on a real event instead of busy-polling, and never returns
         # while the final chunk is still inside the transport.
         self._outbound_in_flight: int = 0
+        self._playout_clock = _PlayoutClock()
         self._outbound_idle: asyncio.Event = asyncio.Event()
         self._outbound_idle.set()
         self._outbound_send_lock = asyncio.Lock()
@@ -478,6 +506,7 @@ class AudioRouter:
             await self._runtime_scope.cancel_and_drain(self._OUTBOUND_TASK_NAME)
         self._settle_pending_dtmf("disconnected")
         await self._runtime_scope.cancel_and_drain(self._AEC_DEGRADED_EMIT_TASK_NAME)
+        await self._runtime_scope.cancel_and_drain(self._REPLAY_PLAYOUT_TASK_NAME)
         # Graceful shutdown joins the transport write before reporting idle.
         # Force shutdown uses the owned task's hard deadline and leaves a
         # cancellation-resistant write parked; never re-await that survivor
@@ -580,6 +609,85 @@ class AudioRouter:
                 logger.warning("Transport playout drain timed out")
                 return
             await asyncio.sleep(0.01)
+
+    async def await_playout(
+        self,
+        turn: TurnContext | None,
+        *,
+        still_wanted: Callable[[], bool],
+        confirm: bool = False,
+    ) -> None:
+        """Wait until the listener has heard the audio queued for ``turn``.
+
+        Synthesis usually finishes long before playback does: TTS services
+        produce speech faster than it is spoken, and the transport, the browser
+        or the phone provider buffers the difference. The bot is still talking
+        until that buffer runs out.
+
+        A transport with a ``pending_playout_ms`` hook reports its own buffer.
+        For the rest the end is estimated from when each chunk was sent and how
+        long it lasts, and playback acknowledgements end the wait early.
+        ``confirm=True`` additionally gives a transport that acknowledges
+        playback a short margin to acknowledge the last byte, for callers about
+        to do something that would discard unheard audio.
+
+        Returns early once ``still_wanted()`` is false. Unlike
+        :meth:`await_drain`, the wait has no fixed limit, because a long reply
+        takes long to play; it gives up only when the transport stops accepting
+        audio.
+        """
+        if not await self._await_outbound_idle_while_moving(still_wanted):
+            return
+        await self.flush_trailing_playback_mark(turn)
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self._remaining_playout_s(turn) + _AUDIO_PLAYOUT_MARGIN_S
+        while still_wanted():
+            remaining = self._remaining_playout_s(turn)
+            if remaining <= 0 and not (confirm and self._playback_ack_outstanding(turn)):
+                return
+            if loop.time() >= deadline:
+                if remaining > 0:
+                    logger.warning("Transport playout drain timed out")
+                return
+            await asyncio.sleep(min(remaining, _PLAYOUT_POLL_S) or _PLAYOUT_POLL_S)
+
+    def _playback_ack_outstanding(self, turn: TurnContext | None) -> bool:
+        """Whether an acknowledging transport has yet to confirm all of ``turn``."""
+        return (
+            turn is not None
+            and self._playback_ack_transport is not None
+            and turn.audio_bytes_sent > 0
+            and not turn.all_sent_audio_acknowledged
+        )
+
+    async def _await_outbound_idle_while_moving(self, still_wanted: Callable[[], bool]) -> bool:
+        """Wait for the outbound queue to empty; return ``False`` if it stalls.
+
+        Synthesis is over by now, so a queue that still moves only gets shorter.
+        """
+        while still_wanted():
+            if self._outbound_task is None or self._outbound_task.done():
+                return True
+            self._update_outbound_idle()
+            if self._outbound_idle.is_set():
+                return True
+            waiting_before = self._outbound_queue.qsize()
+            try:
+                await asyncio.wait_for(self._outbound_idle.wait(), timeout=_AUDIO_DRAIN_TIMEOUT_S)
+            except TimeoutError:
+                if self._outbound_queue.qsize() >= waiting_before:
+                    logger.warning("Outbound queue stalled for %.1fs", _AUDIO_DRAIN_TIMEOUT_S)
+                    return False
+        return False
+
+    def _remaining_playout_s(self, turn: TurnContext | None) -> float:
+        """Seconds of sent audio the listener has yet to hear."""
+        reported_ms = pending_playout_ms(self._transport)
+        if reported_ms is not None:
+            return max(0.0, reported_ms / 1000.0)
+        if turn is not None and turn.all_sent_audio_acknowledged:
+            return 0.0
+        return self._playout_clock.remaining_s()
 
     async def queue_outbound(self, chunk: AudioChunk) -> None:
         """Enqueue a TTS chunk for the outbound drain loop."""
@@ -1013,7 +1121,7 @@ class AudioRouter:
         stopped with ``RuntimeError`` instead of submitting more frames: a
         stall does not prove the queued frames were discarded, so their
         bookings are kept (only a transport clear, through
-        :meth:`forget_unplayed_tones`, releases them).  A stalled transport
+        :meth:`forget_unplayed_audio`, releases them).  A stalled transport
         therefore surfaces as an error rather than a hang or an overrun.
         """
         if not self._transport_reports_audio_delivery:
@@ -1027,12 +1135,14 @@ class AudioRouter:
                     "transport playout stalled; in-band DTMF burst stopped"
                 ) from None
 
-    def forget_unplayed_tones(self) -> None:
-        """Drop tone pacing bookings after the transport discarded queued audio.
+    def forget_unplayed_audio(self) -> None:
+        """Drop playout bookkeeping after the transport discarded queued audio.
 
-        Cleared tone frames are never reported played, so their bookings
-        would otherwise shrink every later burst's pacing window.
+        Nothing is left to wait for, and cleared tone frames are never reported
+        played, so their bookings would otherwise shrink every later burst's
+        pacing window.
         """
+        self._playout_clock.clear()
         self._tone_ms_in_flight = 0.0
         self._tone_progress.set()
 
@@ -1774,7 +1884,33 @@ class AudioRouter:
             self._replay_chunks_pending = 0
             replay_pending_finished = True
         if replay_pending_finished and self._turn_manager.state == TurnManagerState.BOT_SPEAKING:
-            await self._turn_manager.bot_stopped_speaking()
+            self._finish_replay_after_playout()
+
+    def _finish_replay_after_playout(self) -> None:
+        """Leave BOT_SPEAKING once the replayed audio has been heard.
+
+        Runs as its own task because the caller is the outbound drain loop,
+        which has to keep sending while the far end plays what it buffered.
+        """
+        activity = self._turn_manager.capture_activity()
+        turn = self._current_turn()
+
+        def _still_replaying() -> bool:
+            return (
+                activity.guard()
+                and self._turn_manager.state == TurnManagerState.BOT_SPEAKING
+                and self._replay_chunks_pending == 0
+            )
+
+        async def _finish() -> None:
+            await self.await_playout(turn, still_wanted=_still_replaying)
+            if _still_replaying():
+                await self._turn_manager.bot_stopped_speaking()
+
+        task: asyncio.Task[None] = self._runtime_scope.create_task(
+            self._REPLAY_PLAYOUT_TASK_NAME, _finish()
+        )
+        task.add_done_callback(self._runtime_scope.log_task_exception)
 
     async def flush_trailing_playback_mark(self, turn: TurnContext | None = None) -> None:
         """Emit a playback mark for queued tail bytes that missed the throttle interval."""
@@ -1821,6 +1957,7 @@ class AudioRouter:
             await self._feed_reference_or_disable(chunk, turn)
 
         sent_size = len(chunk.data)
+        self._playout_clock.add(chunk.duration_ms / 1000.0)
         # Never accrue byte counters on the long-lived _no_turn singleton
         # (it is created once and never replaced).  Real callers always
         # pass current_turn() (real-or-None); this keeps _no_turn inert

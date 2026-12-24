@@ -706,6 +706,7 @@ async def test_session_barge_in_drain_records_timeline_strings(monkeypatch: pyte
     def _assert_string_chunks(
         chunks: list[tuple[str, int, bool]],
         audio_bytes_sent: int,
+        **_kwargs: object,
     ) -> str:
         captured["called"] = True
         assert audio_bytes_sent == 1

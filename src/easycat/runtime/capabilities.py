@@ -183,12 +183,12 @@ def transport_reports_audio_delivery(provider: Any) -> bool:
 
 
 def pending_playout_ms(provider: Any) -> float | None:
-    """Return queued speaker-playout milliseconds when the transport reports it.
+    """Return how many milliseconds of accepted audio are still unheard.
 
-    Transports with a local playout buffer (e.g. ``LocalTransport``) can expose
-    ``pending_playout_ms()`` so ``await_drain`` does not report the bot drained
-    while the speaker buffer is still non-empty. Returns ``None`` for transports
-    that lack the hook, keeping the check a strict no-op for them.
+    Transports that own their playout buffer (``LocalTransport``, WebRTC)
+    expose ``pending_playout_ms()`` so the bot counts as speaking until that
+    buffer is empty. Returns ``None`` for transports that lack the hook; callers
+    then ignore playout or estimate it from the audio sent.
     """
     hook = getattr(provider, "pending_playout_ms", None)
     if callable(hook):

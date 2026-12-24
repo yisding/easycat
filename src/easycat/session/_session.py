@@ -118,8 +118,11 @@ from easycat.session._types import (
 )
 from easycat.session.actions import (
     CoreSessionActionExecutor,
+    EndCallAction,
+    SendDTMFAction,
     SessionAction,
     SessionActionExecutor,
+    TransferCallAction,
 )
 from easycat.stages.base import (
     InterruptSignal as _InterruptSignal,
@@ -137,6 +140,7 @@ from easycat.teardown_budgets import (
 from easycat.teardown_budgets import (
     SESSION_FORCE_START_LOCK_TIMEOUT_S,
     SESSION_GRACEFUL_PROMPT_TIMEOUT_S,
+    SESSION_GRACEFUL_SPOKEN_TURN_TIMEOUT_S,
     SESSION_SUPERSEDED_STOP_TIMEOUT_S,
 )
 from easycat.turn_manager import TurnManager, TurnManagerState
@@ -145,6 +149,9 @@ logger = logging.getLogger(__name__)
 _BARGE_IN_CLEANUP_TASK = "barge_in_cleanup"
 _SUPERVISOR_STREAM_COHORT = "supervisor-streams"
 _EventT = TypeVar("_EventT", bound=Event)
+
+# Actions that can discard audio the caller has not heard yet.
+_PLAYOUT_BOUND_ACTIONS = (EndCallAction, TransferCallAction, SendDTMFAction)
 
 _APPLICATION_TURN_ID_OMITTED = object()
 
@@ -1598,9 +1605,12 @@ class Session:
         """Stop the session and release live backend resources.
 
         The single public teardown verb.  ``force=False`` (the default)
-        drains in-flight work gracefully; ``force=True`` aggressively
-        cancels the pipeline / TTS / outbound tasks first, for when a
-        graceful stop is hung on a misbehaving provider.
+        lets the reply in progress finish, for up to
+        ``SESSION_GRACEFUL_SPOKEN_TURN_TIMEOUT_S`` (an application prompt for
+        up to ``SESSION_GRACEFUL_PROMPT_TIMEOUT_S``), then tears down.
+        Speech the caller has not finished is discarded.  ``force=True``
+        cancels the pipeline / TTS / outbound tasks first, for when the reply
+        does not matter or a graceful stop is hung on a misbehaving provider.
 
         Prefer the ``async with session:`` context manager, which calls
         this for you on exit.
@@ -1677,7 +1687,8 @@ class Session:
                 continue
             return
 
-        self._is_running = False
+        if force:
+            self._is_running = False
 
         stop_error: Exception | None = None
         try:
@@ -1711,6 +1722,11 @@ class Session:
             # from here is a circular cancel/await, so treat the whole
             # adopted chain like ``current_task``.
             enclosing_tasks = self._tts_scheduler.enclosing_turn_tasks()
+            if not force:
+                try:
+                    await self._finish_spoken_turn(enclosing_tasks)
+                finally:
+                    self._is_running = False
             prompt_task = self._turn_runner.active_application_prompt
             prompt_is_current = prompt_task is not None and prompt_task in enclosing_tasks
             if (
@@ -1971,6 +1987,42 @@ class Session:
                 self._reset_session_log_context()
                 self._record_debug_bundle()
 
+    async def _finish_spoken_turn(self, enclosing_tasks: set[asyncio.Task[Any]]) -> None:
+        """Let the reply in progress reach the caller before a graceful stop.
+
+        Covers a voice turn from the moment the caller finished talking until
+        they have heard the reply. The wait is bounded, and skipped once the
+        connection has ended, since there is then nobody to hear it. The
+        session keeps running meanwhile: the outbound loop would otherwise
+        exit the first time its queue ran dry, mid-sentence. New turns are
+        already refused, so the caller cannot interrupt this last reply:
+        nothing would answer them.
+        """
+        turn_task = self._tts_scheduler.active_turn_task
+        pipeline_task = self._audio_router.pipeline_task
+        if (
+            turn_task is None
+            or turn_task.done()
+            or turn_task in enclosing_tasks
+            or not self._is_running
+            or pipeline_task is None
+            or pipeline_task.done()
+            or self._turn_manager.state
+            not in (TurnManagerState.PROCESSING, TurnManagerState.BOT_SPEAKING)
+        ):
+            return
+        # Also wake when the caller disconnects part-way through the reply.
+        await asyncio.wait(
+            {turn_task, pipeline_task},
+            timeout=SESSION_GRACEFUL_SPOKEN_TURN_TIMEOUT_S,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if not turn_task.done() and not pipeline_task.done():
+            logger.warning(
+                "Graceful Session.stop() waited %.1fs for the reply in progress; cancelling it",
+                SESSION_GRACEFUL_SPOKEN_TURN_TIMEOUT_S,
+            )
+
     def _reset_session_log_context(self) -> None:
         """Restore this task's pre-session logging correlation binding."""
         token = self._session_log_token
@@ -2054,7 +2106,7 @@ class Session:
         try:
             async with asyncio.timeout(_BARGE_IN_CUTOFF_TIMEOUT_S):
                 await clear_audio_if_supported(self.transport)
-            self._audio_router.forget_unplayed_tones()
+            self._audio_router.forget_unplayed_audio()
         except TimeoutError:
             logger.warning(
                 "Transport playback clear exceeded %.0f ms%s",
@@ -2063,6 +2115,25 @@ class Session:
             )
         except Exception:
             logger.exception("Transport playback clear failed%s", context)
+
+    async def _cut_off_greeting(self, event: TurnStarted) -> None:
+        """Stop the greeting when the caller starts talking over it.
+
+        The greeting plays outside any turn, so the turn manager does not see
+        it as bot speech to interrupt. While the outbound classification gate
+        is closed the greeting keeps playing: "Hello?" from whoever picked up
+        is what the classifier is listening to, not a barge-in.
+        """
+        if self._turn_runner.is_application_turn(event.turn_id) or self._is_gated:
+            return
+        if not self._greeting.request_interrupt():
+            return
+        # Let the greeting task observe its cancellation, so it cannot queue
+        # another chunk behind the flush.
+        await asyncio.sleep(0)
+        self._outbound_queue.flush_for_new_turn()
+        await self._clear_transport_playback(barge_in=True)
+        await self._emit(Interruption(turn_id=None))
 
     async def _notify_barge_in(self, turn: TurnContext | None) -> None:
         turn_id = turn.id if turn is not None else None
@@ -2212,7 +2283,7 @@ class Session:
         # cancel synthesis that belongs to the newly installed turn.
         await self._tts_scheduler.synthesizer.cancel()
         await clear_audio_if_supported(self.transport)
-        self._audio_router.forget_unplayed_tones()
+        self._audio_router.forget_unplayed_audio()
         # A VAD barge-in can install a successor while a delayed transport
         # clear is in flight. Its shared TTS provider and BOT_SPEAKING state
         # belong to that successor, so this stale playback-only cancellation
@@ -2236,7 +2307,7 @@ class Session:
         self._audio_router.reset_replay_chunks()
         await self._tts_scheduler.synthesizer.cancel()
         await clear_audio_if_supported(self.transport)
-        self._audio_router.forget_unplayed_tones()
+        self._audio_router.forget_unplayed_audio()
 
     async def reset_state(self) -> None:
         """Cancel everything and return to idle/listening state.
@@ -2253,7 +2324,7 @@ class Session:
         self._outbound_queue.flush_for_new_turn()
         self._audio_router.reset_replay_chunks()
         await clear_audio_if_supported(self.transport)
-        self._audio_router.forget_unplayed_tones()
+        self._audio_router.forget_unplayed_audio()
         await self._turn_runner.cancel_preemptive_generation()
         stt_cleanup_complete = await self._stt_committer.cancel(turn)
         await self._tts_scheduler.finish_turn_cancel(tts_task)
@@ -2296,12 +2367,23 @@ class Session:
         ``SessionActionFailed`` and no journal record.  Whatever is left when a
         turn is cancelled is now fenced by :meth:`_fence_session_actions`
         (gh 1099).
+
+        Ending or transferring a call, or sending DTMF through the phone
+        provider's API, discards whatever the provider still has to play. Those
+        actions wait until the caller has heard the reply, so a goodbye is not
+        cut off by the hang-up it announces. They stay queued while waiting: a
+        barge-in during the goodbye fences them like any other.
         """
         should_stop = False
         if self._session_actions is None or not self._session_actions.has_pending:
             return should_stop
 
+        turn = self._turn
         while True:
+            if isinstance(self._session_actions.peek_next(), _PLAYOUT_BOUND_ACTIONS):
+                await self._audio_router.await_playout(
+                    turn, still_wanted=lambda: self._turn is turn, confirm=True
+                )
             action = self._session_actions.pop_next()
             if action is None:
                 break

@@ -724,7 +724,7 @@ async def test_external_outbound_queue_survives_session_teardown(force: bool):
 
 
 @pytest.mark.asyncio
-async def test_replay_gated_audio_stays_bot_speaking_until_outbound_drain():
+async def test_replay_gated_audio_stays_bot_speaking_until_heard():
     transport = FakeTransport()
     session = Session(_full_config(transport=transport))
     events = [
@@ -739,8 +739,12 @@ async def test_replay_gated_audio_stays_bot_speaking_until_outbound_drain():
 
     await session._audio_router._drain_outbound_audio()
 
-    assert session._turn_manager.state == TurnManagerState.IDLE
+    # Everything was sent at once, so the far end still has it to play.
     assert len(transport.sent) == 2
+    assert session._turn_manager.state == TurnManagerState.BOT_SPEAKING
+
+    await session._runtime_scope.drain("gated_replay_playout")
+    assert session._turn_manager.state == TurnManagerState.IDLE
 
 
 @pytest.mark.asyncio

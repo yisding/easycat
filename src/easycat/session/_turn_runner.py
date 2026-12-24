@@ -300,9 +300,13 @@ class TurnRunner:
 
     # ── Subscription handlers ─────────────────────────────────────
 
+    def is_application_turn(self, turn_id: str | None) -> bool:
+        """Whether ``turn_id`` was started by the application, not the caller."""
+        return turn_id in self._application_turn_ids
+
     async def on_turn_started(self, event: TurnStarted) -> None:
         """Route unmarked hand-built events through private lifecycle publication."""
-        if _is_turn_started_observation(event) or event.turn_id in self._application_turn_ids:
+        if _is_turn_started_observation(event) or self.is_application_turn(event.turn_id):
             return
         turn_id = event.turn_id or f"turn-{uuid4().hex[:8]}"
         await self.on_turn_publication(
@@ -643,7 +647,7 @@ class TurnRunner:
         cancel guards against the commit race that surfaced as OpenAI
         Realtime "buffer too small" errors on plan-7.
         """
-        if event.turn_id in self._application_turn_ids:
+        if self.is_application_turn(event.turn_id):
             return
         self._stt.cancel_scheduled()
         self._stt.cancel_inflight()
@@ -1269,8 +1273,14 @@ class TurnRunner:
         )
         try:
             payload = self._tts.prepare(text, is_streaming=False, is_final=True)
+            progress = TTSSynthResult()
             try:
-                result = await self._synthesize_first_payload(st, payload)
+                result = await self._synthesize_first_payload(st, payload, progress=progress)
+            except BaseException:
+                st.chunks.append(
+                    TtsChunk(_text_for_estimation_timeline(payload), progress.audio_bytes, False)
+                )
+                raise
             finally:
                 st.synth_started = True
             assert result is not None
@@ -1379,41 +1389,20 @@ class TurnRunner:
                 st.chunks.append(TtsChunk(_text_for_estimation_timeline(payload), 0, False))
                 continue
 
-            if not st.synth_started:
-                # Snapshot the gate state at first-payload time and reuse it in
-                # ``_settle_turn_after_tts``.  ``_is_gated`` is time-varying
-                # (the classification gate can flush mid-synthesis); re-reading
-                # it live later would tear down the turn pointer the gated
-                # replay still needs for mark accounting.
-                try:
-                    result = await self._synthesize_first_payload(
-                        st,
-                        payload,
-                        lifecycle_ready=st.first_tts_payload_ready,
-                        lifecycle_started=st.first_tts_lifecycle_ready,
-                    )
-                finally:
-                    st.synth_started = True
-                    st.first_tts_lifecycle_ready.set()
-                if result is None:
-                    st.chunks.append(TtsChunk(_text_for_estimation_timeline(payload), 0, False))
-                    break
-            else:
-                result = await self._tts.synthesizer.synthesize(
-                    payload,
-                    st.token,
-                    is_active=(
-                        None
-                        if self._is_gated()
-                        else lambda: (
-                            not self._tts.is_playback_suppressed
-                            and self._identity_owns_turn(st.identity, st.turn)
-                            and self._activity_is_current(
-                                st.activity, TurnManagerState.BOT_SPEAKING
-                            )
-                        )
-                    ),
+            progress = TTSSynthResult()
+            try:
+                result = await self._synthesize_payload(st, payload, progress)
+            except BaseException:
+                # A barge-in usually lands here, part-way through a sentence.
+                # Record the part that was made, or the caller would seem to
+                # have heard none of it.
+                st.chunks.append(
+                    TtsChunk(_text_for_estimation_timeline(payload), progress.audio_bytes, False)
                 )
+                raise
+            if result is None:
+                st.chunks.append(TtsChunk(_text_for_estimation_timeline(payload), 0, False))
+                break
             st.chunks.append(
                 TtsChunk(
                     _text_for_estimation_timeline(payload),
@@ -1428,6 +1417,45 @@ class TurnRunner:
             ):
                 st.turn.first_tts_audio_time = result.first_audio_time
 
+    async def _synthesize_payload(
+        self,
+        st: _StreamingTtsState,
+        payload: TTSInput,
+        progress: TTSSynthResult,
+    ) -> TTSSynthResult | None:
+        """Synthesize one payload; ``None`` means the turn no longer owns playback."""
+        if not st.synth_started:
+            # Snapshot the gate state at first-payload time and reuse it in
+            # ``_settle_turn_after_tts``.  ``_is_gated`` is time-varying
+            # (the classification gate can flush mid-synthesis); re-reading
+            # it live later would tear down the turn pointer the gated
+            # replay still needs for mark accounting.
+            try:
+                return await self._synthesize_first_payload(
+                    st,
+                    payload,
+                    lifecycle_ready=st.first_tts_payload_ready,
+                    lifecycle_started=st.first_tts_lifecycle_ready,
+                    progress=progress,
+                )
+            finally:
+                st.synth_started = True
+                st.first_tts_lifecycle_ready.set()
+        return await self._tts.synthesizer.synthesize(
+            payload,
+            st.token,
+            is_active=(
+                None
+                if self._is_gated()
+                else lambda: (
+                    not self._tts.is_playback_suppressed
+                    and self._identity_owns_turn(st.identity, st.turn)
+                    and self._activity_is_current(st.activity, TurnManagerState.BOT_SPEAKING)
+                )
+            ),
+            progress=progress,
+        )
+
     async def _synthesize_first_payload(
         self,
         st: _StreamingTtsState,
@@ -1435,6 +1463,7 @@ class TurnRunner:
         *,
         lifecycle_ready: asyncio.Future[bool] | None = None,
         lifecycle_started: asyncio.Event | None = None,
+        progress: TTSSynthResult | None = None,
     ) -> TTSSynthResult | None:
         """Admit the first payload through the shared classification gate."""
         st.gated = self._is_gated()
@@ -1449,6 +1478,7 @@ class TurnRunner:
                 payload,
                 st.token,
                 is_active=None,
+                progress=progress,
             )
 
         task = await self._tts.begin_synthesis_with_bot_start(
@@ -1459,6 +1489,7 @@ class TurnRunner:
             ),
             lifecycle_ready=lifecycle_ready,
             activity_started=lambda activity: setattr(st, "activity", activity),
+            progress=progress,
         )
         if lifecycle_started is not None:
             lifecycle_started.set()

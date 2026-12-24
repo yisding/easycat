@@ -322,8 +322,9 @@ class Transport(VersionedProvider, Protocol):
     #
     # - ``clear_audio() -> None`` — discard queued outbound audio during
     #   barge-in; transports without outbound buffering omit it entirely.
-    # - ``pending_playout_ms() -> float`` — milliseconds of audio still queued
-    #   for local speaker playout, so ``await_drain`` waits for real playout.
+    # - ``pending_playout_ms() -> float`` — milliseconds of accepted audio the
+    #   listener has yet to hear. The bot counts as speaking until it reaches 0;
+    #   without the hook that point is estimated from the audio sent.
     # - ``drain_aec_reference_frames() -> list[AudioChunk]`` — typed far-end
     #   (speaker) reference frames captured at playback time and fed to the echo
     #   canceller before the matching near-end mic frame (LocalTransport +

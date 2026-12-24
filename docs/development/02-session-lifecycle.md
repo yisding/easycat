@@ -292,8 +292,12 @@ concurrency.
 
 `stop()` is the only public teardown verb:
 
-- `stop(force=False)` lets confirmed application prompt work finish, then
-  drains and closes the pipeline.
+- `stop(force=False)` lets the reply in progress and confirmed application
+  prompt work finish, each within a bound from
+  [`teardown_budgets.py`](../../src/easycat/teardown_budgets.py), then drains
+  and closes the pipeline. The session counts as running until the reply has
+  finished, because the outbound drain exits on the first empty queue after
+  that.
 - `stop(force=True)` cancels turn, text, pipeline, TTS, outbound, and scoped
   work before closing providers.
 - `async with session:` calls `stop(force=True)` on exit.
@@ -306,7 +310,7 @@ finish while the resources it needs are still open:
 flowchart TD
     REQUEST["stop(force=...)"]
     OWNER["join or become teardown owner"]
-    GATE["mark not running"]
+    GATE["refuse new turns\n(graceful: finish the reply)\nmark not running"]
     TURN["finish/cancel prompt, text, preemptive, and turn work"]
     PIPE["stop ingress and STT/TTS work"]
     HELP["stop health checks and helpers"]

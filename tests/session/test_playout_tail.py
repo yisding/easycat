@@ -1,0 +1,448 @@
+"""The bot is speaking until the caller has *heard* the reply.
+
+TTS makes speech faster than it is spoken, so most of a reply sits buffered at
+the phone provider or in the browser after synthesis has finished. These tests
+use a far end that accepts audio at once and plays it in real time, which is
+what those buffers do.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import AsyncIterator, Callable
+from typing import Any, Self
+
+import pytest
+
+from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.events import (
+    BotStoppedSpeaking,
+    CallAnswered,
+    Event,
+    Interruption,
+    PlaybackMarkAck,
+    STTEvent,
+    STTEventType,
+    TTSEvent,
+    TTSEventType,
+    VADStartSpeaking,
+    VADStopSpeaking,
+)
+from easycat.runtime import InMemoryRingBuffer
+from easycat.session._session import Session
+from easycat.session._types import SessionConfig
+from easycat.session.actions import (
+    CustomAction,
+    EndCallAction,
+    SessionAction,
+    SessionActionResult,
+    SessionActions,
+    TransferCallAction,
+)
+from easycat.session.interruption import TtsChunk, _estimate_text_spoken
+from easycat.transports._webrtc_audio import OutboundAudioSource
+from easycat.tts.input import TTSInput
+from easycat.turn_manager import TurnManagerConfig, TurnManagerState
+
+_FRAME_MS = 20
+_FRAME = bytes(640)
+_REPLY_FRAMES = 30
+_REPLY = "One two three four five six seven eight nine ten."
+_SPEECH_STARTS = b"\x01" * 320
+_SPEECH_STOPS = b"\x02" * 320
+
+
+def _frame(data: bytes = _FRAME) -> AudioChunk:
+    return AudioChunk(data=data, format=PCM16_MONO_16K)
+
+
+class _BufferingFarEnd:
+    """Accepts audio at once and plays it back to back, like a phone provider."""
+
+    def __init__(self) -> None:
+        self.sent: list[AudioChunk] = []
+        self.cleared_with_unheard_ms: list[float] = []
+        self._plays_until = 0.0
+        self._incoming: asyncio.Queue[AudioChunk | None] = asyncio.Queue()
+
+    @property
+    def unheard_ms(self) -> float:
+        return max(0.0, self._plays_until - time.monotonic()) * 1000
+
+    async def connect(self) -> None: ...
+
+    async def disconnect(self) -> None: ...
+
+    async def receive_audio(self) -> AsyncIterator[AudioChunk]:
+        while (chunk := await self._incoming.get()) is not None:
+            yield chunk
+
+    async def send_audio(self, chunk: AudioChunk) -> bool:
+        self.sent.append(chunk)
+        self._plays_until = max(self._plays_until, time.monotonic()) + chunk.duration_ms / 1000
+        return True
+
+    async def clear_audio(self) -> None:
+        self.cleared_with_unheard_ms.append(self.unheard_ms)
+        self._plays_until = 0.0
+
+    def caller_starts(self) -> None:
+        self._incoming.put_nowait(_frame(_SPEECH_STARTS))
+
+    def caller_speaks(self) -> None:
+        self.caller_starts()
+        self._incoming.put_nowait(_frame(_SPEECH_STOPS))
+
+    def caller_hangs_up(self) -> None:
+        self._incoming.put_nowait(None)
+
+
+class _MarkedVAD:
+    async def process(self, chunk: AudioChunk) -> AsyncIterator[Event]:
+        if chunk.data == _SPEECH_STARTS:
+            yield VADStartSpeaking()
+        elif chunk.data == _SPEECH_STOPS:
+            yield VADStopSpeaking()
+
+    def configure(self, **_kwargs: object) -> None: ...
+
+
+class _STT:
+    def __init__(self) -> None:
+        self._events: asyncio.Queue[STTEvent | None] = asyncio.Queue()
+
+    async def start_stream(self) -> None:
+        self._events = asyncio.Queue()
+
+    async def send_audio(self, chunk: AudioChunk) -> None: ...
+
+    async def end_stream(self) -> None:
+        self._events.put_nowait(STTEvent(type=STTEventType.FINAL, text="hello"))
+        self._events.put_nowait(None)
+
+    async def events(self) -> AsyncIterator[STTEvent]:
+        events = self._events
+        while (event := await events.get()) is not None:
+            yield event
+
+
+class _TTS:
+    """Makes ``frames`` frames per payload, at once unless ``pace_s`` is set."""
+
+    def __init__(self, frames: int, *, pace_s: float = 0.0) -> None:
+        self._frames = frames
+        self._pace_s = pace_s
+
+    async def synthesize(self, _payload: TTSInput) -> AsyncIterator[TTSEvent]:
+        for _ in range(self._frames):
+            if self._pace_s:
+                await asyncio.sleep(self._pace_s)
+            yield TTSEvent(type=TTSEventType.AUDIO, audio=_frame())
+
+    async def stop(self) -> None: ...
+
+    async def cancel(self) -> None: ...
+
+
+class _Agent:
+    def __init__(self, on_run: Callable[[], None] = lambda: None) -> None:
+        self._on_run = on_run
+
+    async def run(self, _text: str) -> str:
+        self._on_run()
+        return _REPLY
+
+
+class _Call:
+    """A running session plus the moments its events fired."""
+
+    def __init__(self, **overrides: Any) -> None:
+        self.far_end = overrides.setdefault("transport", _BufferingFarEnd())
+        config: dict[str, Any] = {
+            "agent": _Agent(),
+            "journal": InMemoryRingBuffer(capacity=2000),
+            "vad": _MarkedVAD(),
+            "stt": _STT(),
+            "tts": _TTS(_REPLY_FRAMES),
+            "enable_noise_reduction": False,
+            "turn_manager_config": TurnManagerConfig(end_of_turn_silence_ms=1),
+        }
+        self.session = Session(SessionConfig(**{**config, **overrides}))
+        self.unheard_at: dict[type[Event], list[float]] = {}
+        for event_type in (BotStoppedSpeaking, Interruption):
+            self.unheard_at[event_type] = []
+            self.session.subscribe_event(event_type, self._record)
+
+    def _record(self, event: Event) -> None:
+        self.unheard_at[type(event)].append(self.far_end.unheard_ms)
+
+    @property
+    def text_heard(self) -> list[str]:
+        """What the agent was told the caller had heard, per interruption."""
+        return [
+            record.data["text_spoken"]
+            for record in self.session.journal.read()
+            if record.name == "assistant_interruption_notified"
+        ]
+
+    async def __aenter__(self) -> Self:
+        await self.session.start()
+        return self
+
+    async def __aexit__(self, *_exc: object) -> None:
+        await self.session.stop(force=True)
+
+    async def reply_sent(self, frames: int = _REPLY_FRAMES) -> None:
+        await _until(lambda: len(self.far_end.sent) >= frames)
+
+
+async def _until(condition: Callable[[], object], timeout: float = 3.0) -> None:
+    async with asyncio.timeout(timeout):
+        while not condition():  # noqa: ASYNC110 polls plain test state
+            await asyncio.sleep(0.002)
+
+
+# ── Barge-in over the tail ─────────────────────────────────────────
+
+
+async def test_bot_keeps_speaking_until_the_reply_has_been_heard() -> None:
+    async with _Call() as call:
+        call.far_end.caller_speaks()
+        await call.reply_sent()
+        await asyncio.sleep(0.05)
+
+        # All 600 ms were sent at once; the caller has heard about 50 ms.
+        assert call.session._turn_manager.state is TurnManagerState.BOT_SPEAKING
+
+        await _until(lambda: call.unheard_at[BotStoppedSpeaking])
+        assert call.unheard_at[BotStoppedSpeaking] == [pytest.approx(0, abs=25)]
+
+
+async def test_speech_over_the_tail_interrupts_the_bot() -> None:
+    async with _Call() as call:
+        call.far_end.caller_speaks()
+        await call.reply_sent()
+        await asyncio.sleep(0.1)
+        call.far_end.caller_starts()
+        await _until(lambda: call.unheard_at[Interruption] and call.text_heard)
+
+        [discarded_ms] = call.far_end.cleared_with_unheard_ms
+        assert discarded_ms > 200
+        # The agent's memory keeps only what was heard: a start of the reply.
+        [heard] = call.text_heard
+        assert heard and _REPLY.startswith(heard) and heard != _REPLY
+        assert call.unheard_at[BotStoppedSpeaking] == []
+
+
+async def test_playback_acknowledgement_ends_the_wait_early() -> None:
+    class _FastAcknowledgingFarEnd(_BufferingFarEnd):
+        """Reports the audio played before the send times suggest it could be."""
+
+        session: Session
+
+        async def send_playback_mark(self, name: str | None = None) -> str:
+            assert name is not None
+            asyncio.get_running_loop().call_soon(
+                self.session._audio_router.on_playback_ack, PlaybackMarkAck(mark_name=name)
+            )
+            return name
+
+    far_end = _FastAcknowledgingFarEnd()
+    async with _Call(transport=far_end) as call:
+        far_end.session = call.session
+        far_end.caller_speaks()
+        await _until(lambda: call.unheard_at[BotStoppedSpeaking])
+
+        assert call.unheard_at[BotStoppedSpeaking][0] > 200
+
+
+async def test_transport_that_stops_accepting_audio_does_not_hold_the_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("easycat.session._audio_router._AUDIO_DRAIN_TIMEOUT_S", 0.05)
+
+    class _StalledFarEnd(_BufferingFarEnd):
+        async def send_audio(self, chunk: AudioChunk) -> bool:
+            if len(self.sent) == 3:
+                await asyncio.Event().wait()
+            return await super().send_audio(chunk)
+
+    async with _Call(transport=_StalledFarEnd()) as call:
+        call.far_end.caller_speaks()
+        await _until(lambda: call.unheard_at[BotStoppedSpeaking])
+
+        assert len(call.far_end.sent) == 3
+
+
+# ── What the caller heard ──────────────────────────────────────────
+
+
+async def test_barge_in_during_the_first_sentence_reports_what_was_heard() -> None:
+    # Synthesis keeps pace with speech, so the barge-in stops it half-way.
+    async with _Call(tts=_TTS(200, pace_s=_FRAME_MS / 1000)) as call:
+        call.far_end.caller_speaks()
+        await call.reply_sent(frames=25)
+        call.far_end.caller_starts()
+        await _until(lambda: call.text_heard)
+
+        [heard] = call.text_heard
+        assert heard and _REPLY.startswith(heard) and heard != _REPLY
+
+
+def test_estimate_for_an_interrupted_sentence_uses_the_replys_own_pace() -> None:
+    first = TtsChunk("0123456789", 1000, True)  # 100 bytes per character
+    cut_off = TtsChunk("abcde fghij", 300, False)
+
+    # 300 bytes is three characters of the second sentence, not all of it.
+    assert _estimate_text_spoken([first, cut_off], 1300, bytes_per_second=1500) == "0123456789abc"
+
+
+def test_estimate_for_an_interrupted_first_sentence_uses_a_typical_pace() -> None:
+    cut_off = TtsChunk("abcde fghij klmno pqrst", 32000, False)
+
+    # One second of 32 kB/s audio is about 15 characters, cut at a word.
+    assert _estimate_text_spoken([cut_off], 32000, bytes_per_second=32000) == "abcde fghij "
+
+
+# ── Actions that end the audio ─────────────────────────────────────
+
+
+class _RecordingExecutor:
+    def __init__(self, far_end: _BufferingFarEnd) -> None:
+        self._far_end = far_end
+        self.unheard_ms: dict[type[SessionAction], float] = {}
+
+    def supports(self, _action: SessionAction) -> bool:
+        return True
+
+    async def execute(self, _session: Session, action: SessionAction) -> SessionActionResult:
+        self.unheard_ms[type(action)] = self._far_end.unheard_ms
+        return SessionActionResult()
+
+
+@pytest.mark.parametrize("action", [EndCallAction(), TransferCallAction(target="+15550100")])
+async def test_action_that_drops_audio_waits_for_the_goodbye(action: SessionAction) -> None:
+    actions = SessionActions()
+    far_end = _BufferingFarEnd()
+    executor = _RecordingExecutor(far_end)
+
+    def _queue_actions() -> None:
+        actions.enqueue(CustomAction(name="log"))
+        actions.enqueue(action)
+
+    async with _Call(
+        transport=far_end,
+        agent=_Agent(_queue_actions),
+        session_actions=actions,
+        action_executors=[executor],
+    ) as call:
+        far_end.caller_speaks()
+        await _until(lambda: type(action) in executor.unheard_ms)
+
+        assert executor.unheard_ms[type(action)] == pytest.approx(0, abs=25)
+        # An action that leaves the audio alone does not wait.
+        assert executor.unheard_ms[CustomAction] > 200
+        assert len(call.far_end.sent) == _REPLY_FRAMES
+
+
+# ── Graceful stop ──────────────────────────────────────────────────
+
+
+async def test_graceful_stop_lets_the_caller_hear_the_reply() -> None:
+    call = _Call(tts=_TTS(_REPLY_FRAMES, pace_s=0.005))
+    await call.session.start()
+    call.far_end.caller_speaks()
+    await call.reply_sent(frames=2)
+
+    await call.session.stop()
+
+    assert len(call.far_end.sent) == _REPLY_FRAMES
+    assert call.far_end.unheard_ms == pytest.approx(0, abs=25)
+
+
+async def test_graceful_stop_does_not_wait_after_the_caller_hung_up() -> None:
+    call = _Call(tts=_TTS(200, pace_s=0.02))
+    await call.session.start()
+    call.far_end.caller_speaks()
+    await call.reply_sent(frames=2)
+    started = time.monotonic()
+    call.far_end.caller_hangs_up()
+
+    await call.session.stop()
+
+    assert time.monotonic() - started < 1
+
+
+async def test_graceful_stop_wait_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("easycat.session._session.SESSION_GRACEFUL_SPOKEN_TURN_TIMEOUT_S", 0.05)
+    call = _Call(tts=_TTS(200, pace_s=0.02))
+    await call.session.start()
+    call.far_end.caller_speaks()
+    await call.reply_sent(frames=2)
+    started = time.monotonic()
+
+    await call.session.stop()
+
+    assert time.monotonic() - started < 1
+    assert len(call.far_end.sent) < 200
+
+
+# ── Greeting ───────────────────────────────────────────────────────
+
+
+async def test_caller_can_interrupt_the_greeting() -> None:
+    async with _Call(greeting="Welcome to the clinic.") as call:
+        await call.session.event_bus.emit(CallAnswered(call_sid="CA1"))
+        await call.reply_sent()
+        call.far_end.caller_starts()
+        await _until(lambda: call.unheard_at[Interruption])
+
+        [discarded_ms] = call.far_end.cleared_with_unheard_ms
+        assert discarded_ms > 200
+
+        # A warm transfer answers again; the greeting is not repeated.
+        await call.session.event_bus.emit(CallAnswered(call_sid="CA1"))
+        await asyncio.sleep(0.03)
+        assert len(call.far_end.sent) == _REPLY_FRAMES
+
+
+async def test_greeting_keeps_playing_while_the_call_is_being_classified() -> None:
+    async with _Call(greeting="Welcome to the clinic.", audio_gate=lambda: True) as call:
+        await call.session.event_bus.emit(CallAnswered(call_sid="CA1"))
+        await call.reply_sent()
+        call.far_end.caller_starts()
+        await _until(lambda: call.session._turn_manager.state is TurnManagerState.USER_SPEAKING)
+        await asyncio.sleep(0.03)
+
+        assert call.far_end.cleared_with_unheard_ms == []
+        assert call.unheard_at[Interruption] == []
+
+
+async def test_speech_after_the_greeting_is_an_ordinary_turn() -> None:
+    async with _Call(greeting="Hi.", tts=_TTS(3)) as call:
+        await call.session.event_bus.emit(CallAnswered(call_sid="CA1"))
+        await _until(lambda: call.session._greeting.spoken)
+        await _until(lambda: call.session._greeting.task is None)
+        call.far_end.caller_speaks()
+        await call.reply_sent(frames=6)
+
+        assert call.unheard_at[Interruption] == []
+
+
+# ── WebRTC ─────────────────────────────────────────────────────────
+
+
+def test_webrtc_reports_the_audio_it_has_yet_to_play() -> None:
+    source = OutboundAudioSource()
+    assert source.pending_playout_ms() == 0
+
+    one_second = bytes(48000 * 2)
+    source.enqueue(one_second, original_chunk=_frame())
+    assert source.pending_playout_ms() == pytest.approx(1000)
+
+    source._build_pcm_frame(960 * 2)  # one 20 ms frame goes out
+    assert source.pending_playout_ms() == pytest.approx(980)
+
+    source.clear()
+    assert source.pending_playout_ms() == 0

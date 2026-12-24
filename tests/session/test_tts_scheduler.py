@@ -824,7 +824,7 @@ async def test_cancel_from_superseded_turn_child_still_cancels_successor() -> No
 
 
 @pytest.mark.asyncio
-async def test_finalize_speaking_turn_keeps_no_interrupt_until_outbound_drain() -> None:
+async def test_finalize_speaking_turn_keeps_no_interrupt_until_playout() -> None:
     actions = SessionActions()
     actions.end_call(reason="done")
     observations: list[tuple[str, bool]] = []
@@ -845,24 +845,25 @@ async def test_finalize_speaking_turn_keeps_no_interrupt_until_outbound_drain() 
     turn_manager = ctx["turn_manager"]
     await turn_manager.bot_started_speaking()
 
-    async def _await_drain() -> None:
-        observations.append(("during_outbound_drain", actions.no_interrupt))
+    async def _await_playout(*_args: object, **_kwargs: object) -> None:
+        observations.append(("during_playout", actions.no_interrupt))
+        assert turn_manager.state.value == "bot_speaking"
 
-    ctx["router"].await_drain = _await_drain
+    ctx["router"].await_playout = _await_playout
 
     should_stop = await scheduler.finalize_speaking_turn(turn)
 
     assert should_stop is True
     assert observations == [
         ("after_action_drain", True),
-        ("during_outbound_drain", True),
+        ("during_playout", True),
     ]
     assert actions.no_interrupt is False
     assert turn_manager.state.value == "idle"
 
 
 @pytest.mark.asyncio
-async def test_finalize_speaking_turn_does_not_clear_turn_started_during_mark_flush() -> None:
+async def test_finalize_speaking_turn_does_not_touch_turn_started_during_playout() -> None:
     tts = _RecordingTTS()
     scheduler, ctx = _build_scheduler(tts=tts)
     old_turn = TurnContext("old-turn", CancelToken())
@@ -890,7 +891,8 @@ async def test_finalize_speaking_turn_does_not_clear_turn_started_during_mark_fl
 
     assert should_stop is False
     assert ctx["current_turn"]() is new_turn
-    assert turn_manager.state.value == "idle"
+    # The manager's state belongs to the new turn as well.
+    assert turn_manager.state.value == "bot_speaking"
 
 
 @pytest.mark.asyncio

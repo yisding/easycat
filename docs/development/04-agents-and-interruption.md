@@ -311,6 +311,10 @@ actions such as end call, transfer, DTMF, SMS, DNC changes, and custom
 requests. Executors declare `supports(action)` and perform the operation.
 Session appends a core executor after configured executors.
 
+Actions run when the reply has been synthesized. `EndCallAction`,
+`TransferCallAction` and `SendDTMFAction` discard audio the caller has not heard,
+so they first wait for playback to finish.
+
 Action cancellation and audible interruption are separate policies. An action
 may set `no_interrupt` while it reaches a safe point, but code must not use a
 long-running tool as justification for continuing stale bot audio. Review
@@ -358,7 +362,10 @@ providers and journal.
 
 [`session/interruption.py`](../../src/easycat/session/interruption.py) combines
 TTS chunk timelines with playback evidence from `TurnContext`. The result is
-the best estimate of assistant text actually delivered before cutoff.
+the best estimate of assistant text actually delivered before cutoff. A barge-in
+often lands while a sentence is still being synthesized. Its total length is then
+unknown, so the estimate uses the pace of the reply's finished sentences, or a
+typical speaking speed for the first one.
 
 Two interruption history modes are supported:
 

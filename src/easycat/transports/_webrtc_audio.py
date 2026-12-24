@@ -142,6 +142,7 @@ class OutboundAudioSource:
     def __init__(self) -> None:
         self._queue: asyncio.Queue[_QueuedOutboundChunk] = asyncio.Queue(maxsize=100)
         self._pending: deque[_QueuedOutboundChunk] = deque()
+        self._queued_bytes = 0
         self._pts = 0
         self._start: float | None = None
         self._event_bus: EventBus | None = None
@@ -209,7 +210,12 @@ class OutboundAudioSource:
         except asyncio.QueueFull:
             logger.debug("Outbound WebRTC audio queue full — dropping frame")
             return False
+        self._queued_bytes += len(pcm_s16_48k)
         return True
+
+    def pending_playout_ms(self) -> float:
+        """Milliseconds of audio still waiting to be sent to the peer in real time."""
+        return self._queued_bytes / 2 / WEBRTC_SAMPLE_RATE * 1000.0
 
     async def _recv(self) -> Any:
         """Produce the next paced 20 ms audio frame for aiortc."""
@@ -261,6 +267,7 @@ class OutboundAudioSource:
         take = min(max_bytes, len(remaining))
         audio_slice = remaining[:take]
         queued.transport_offset += take
+        self._queued_bytes -= take
         delivered_chunk = self._advance_original_delivery(queued)
 
         if queued.transport_offset >= len(queued.transport_data):
@@ -392,6 +399,7 @@ class OutboundAudioSource:
             except asyncio.QueueEmpty:
                 break
         self._pending.clear()
+        self._queued_bytes = 0
 
     def stop(self) -> None:
         """No-op; peer teardown owns the outbound track lifecycle."""

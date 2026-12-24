@@ -261,7 +261,7 @@ the identity that requested it and re-check that identity at the effect.
 
 ## 3.7 STT Commitment
 
-On turn start, [`TurnRunner.on_turn_started`](../../src/easycat/session/_turn_runner.py)
+On turn start, [`TurnRunner.on_turn_publication`](../../src/easycat/session/_turn_runner.py)
 begins the provider stream, primes pre-roll/turn audio through the STT stage,
 and then hands the open stream to the committer's event consumer.
 [`STTCommitter`](../../src/easycat/session/_stt_committer.py) owns the STT
@@ -323,6 +323,17 @@ The router counts a chunk as in flight before awaiting the send lock, so a
 dequeued-but-contended chunk cannot disappear from both queue depth and drain
 accounting. See
 [`tests/session/test_audio_router.py`](../../tests/session/test_audio_router.py).
+
+The turn is not over when the queue is empty. TTS makes speech faster than it is
+spoken, so a transport, browser or phone provider usually still holds seconds of
+the reply. `AudioRouter.await_playout()` waits for that too, and
+`TTSScheduler.finalize_speaking_turn()` keeps the manager in `BOT_SPEAKING`
+until it returns, so that speech over the tail takes the barge-in path and
+clears the buffer. A transport that knows its own buffer reports it through
+`pending_playout_ms()`; for the rest the end is estimated from the audio sent,
+and playback acknowledgements end the wait early. Session actions that discard
+audio, such as ending the call, wait the same way. See
+[`tests/session/test_playout_tail.py`](../../tests/session/test_playout_tail.py).
 
 ## 3.9 Accepted, Delivered, and Heard
 

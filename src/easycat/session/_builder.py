@@ -311,11 +311,13 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
     greeting = GreetingController(
         greeting=cfg.greeting,
         synthesize=lambda text: session.synthesize_bypass(text),
+        await_playout=lambda: audio_router.await_playout(None, still_wanted=lambda: True),
         event_bus=event_bus,
         runtime_scope=session._runtime_scope,
         journal_sink=journal_sink,
         subscribe_event=session._subscribe_owned,
     )
+    session._subscribe_owned(TurnStarted, session._cut_off_greeting)
 
     return SessionComponents(
         run_ctx=run_ctx,

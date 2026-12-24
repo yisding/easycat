@@ -21,9 +21,9 @@ Transport (audio in) → EchoCanceller → NoiseReducer → VAD → STT →
 AEC runs on the raw mic signal *before* NoiseReducer because NR's nonlinear
 processing breaks AEC convergence.
 
-The `EchoCanceller` also consumes TTS output as reference audio (fed in by
-`session/_audio_router.py`) so it can subtract the bot's own playback from the
-captured mic signal.
+The `EchoCanceller` also consumes bot playback accepted by the transport as
+reference audio (fed in by `session/_audio_router.py`) so it can subtract the
+bot's own voice from the captured mic signal.
 
 ## The Session Package
 

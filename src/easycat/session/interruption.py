@@ -21,6 +21,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# Typical speaking speed, about 150 words a minute. Used only to judge how much
+# of a sentence was spoken when a barge-in stops it before its full audio
+# length is known and no finished sentence in the reply gives a better figure.
+_DEFAULT_SPEECH_CHARS_PER_SECOND = 15.0
+
 
 def notify_bridge_interruption(
     agent: Any,
@@ -84,17 +89,42 @@ class TtsChunk(NamedTuple):
     completed: bool
 
 
+def _full_audio_bytes(
+    chunk: TtsChunk,
+    tts_chunks: list[TtsChunk],
+    bytes_per_second: float,
+) -> int:
+    """Audio bytes the whole of ``chunk`` would have taken to say.
+
+    Known when synthesis completed. When a barge-in stopped it, the audio made
+    so far covers only the start of the text, so the length is estimated from
+    this reply's own finished sentences, or a typical speaking speed.
+    """
+    text, audio_bytes, completed = chunk
+    if completed or bytes_per_second <= 0:
+        return audio_bytes
+    finished = [(len(t), b) for t, b, done in tts_chunks if done and t and b > 0]
+    if finished:
+        bytes_per_char = sum(b for _, b in finished) / sum(chars for chars, _ in finished)
+    else:
+        bytes_per_char = bytes_per_second / _DEFAULT_SPEECH_CHARS_PER_SECOND
+    return max(audio_bytes, int(len(text) * bytes_per_char))
+
+
 def _estimate_text_spoken(
     tts_chunks: list[TtsChunk],
     audio_bytes_sent: int,
+    *,
+    bytes_per_second: float = 0.0,
 ) -> str:
     """Estimate what text the user heard based on TTS audio delivered.
 
     Each entry in *tts_chunks* is a :class:`TtsChunk` (or the equivalent
-    ``(text, audio_bytes, completed)`` tuple) for a sentence-level TTS call;
-    the ``completed`` flag is ignored here.  *audio_bytes_sent* is the total
-    audio bytes that were actually sent to the transport before the barge-in
-    flush.
+    ``(text, audio_bytes, completed)`` tuple) for a sentence-level TTS call.
+    *audio_bytes_sent* is the total audio bytes that were actually sent to the
+    transport before the barge-in flush.  *bytes_per_second* is the playout
+    rate of that audio; with it, a sentence whose synthesis was cut off counts
+    only the part that had been made (see :func:`_full_audio_bytes`).
 
     Walks through the chunks in order, subtracting each chunk's audio from
     the bytes-sent budget.  When the budget runs out mid-chunk, the text is
@@ -106,18 +136,20 @@ def _estimate_text_spoken(
 
     remaining = audio_bytes_sent
     spoken = ""
-    for chunk_text, chunk_audio, _ in tts_chunks:
+    for chunk in tts_chunks:
+        chunk_text, chunk_audio = chunk[0], chunk[1]
         if chunk_audio <= 0:
             # No audio produced for this chunk (e.g. cancelled before any
             # data) — skip.
             continue
-        if remaining >= chunk_audio:
+        full_audio = _full_audio_bytes(TtsChunk(*chunk), tts_chunks, bytes_per_second)
+        if remaining >= full_audio:
             # This entire chunk was delivered.
             spoken += chunk_text
-            remaining -= chunk_audio
+            remaining -= full_audio
         else:
             # Partial chunk — estimate by fraction of audio delivered.
-            fraction = remaining / chunk_audio
+            fraction = min(remaining, chunk_audio) / full_audio
             chars = int(len(chunk_text) * fraction)
             spoken += _truncate_partial_text_to_boundary(chunk_text, chars)
             break
@@ -375,7 +407,13 @@ def estimate_and_notify_interruption(
     )
 
     if not _all_tts_audio_delivered(tts_chunks, heard_bytes):
-        text_spoken = _cleanup_estimation_text(_estimate_text_spoken(tts_chunks, heard_bytes))
+        text_spoken = _cleanup_estimation_text(
+            _estimate_text_spoken(
+                tts_chunks,
+                heard_bytes,
+                bytes_per_second=_audio_bytes_per_second_from_send_log(list(turn.audio_send_log)),
+            )
+        )
         notified = notify_bridge_interruption(
             agent,
             text_spoken,

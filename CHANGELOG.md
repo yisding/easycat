@@ -65,6 +65,18 @@ versioning contract that begins at 1.0.0 is documented in
 
 ### Changed
 
+- `BotStoppedSpeaking` now fires when the listener should have heard the whole
+  reply, as documented. It used to fire when synthesis finished, which with a
+  fast TTS service could be seconds earlier. Until then `session.turn_state`
+  stays `bot_speaking`, a spoken `prompt_agent()` returns only once it has been
+  heard, and a new one replaces the reply in progress instead of
+  queueing behind it. A custom transport can report its exact remaining playout
+  with `pending_playout_ms()`; `WebRTCTransport` now does.
+- `await session.stop()` lets the reply in progress finish, for up to 10
+  seconds, as documented. It used to cancel the reply and drop its queued audio.
+  `stop(force=True)`, which `async with session:` uses, still cuts it off.
+- A caller who talks over the configured `greeting` interrupts it. The greeting
+  keeps playing while outbound answering-machine detection is still deciding.
 - Python 3.15 is supported and tested: PR CI runs the quick slice on 3.11 and
   3.15, and the nightly full-local matrix covers 3.11 through 3.15. The
   onnxruntime-backed extras (`quickstart`, `silero-vad`, `smart-turn`,
@@ -97,6 +109,15 @@ versioning contract that begins at 1.0.0 is documented in
 
 ### Fixed
 
+- Barge-in works for the whole reply. When synthesis had finished but the phone
+  provider or browser was still playing the reply, caller speech started a new
+  turn without clearing that audio, so the bot kept talking over the caller and
+  the agent remembered the whole reply as heard.
+- Ending or transferring a call, or sending DTMF through the phone provider's
+  API, now waits until the caller has heard the reply, so the hang-up no longer
+  cuts off the goodbye.
+- A barge-in while a sentence is still being synthesized counts the part the
+  caller heard. The agent used to be told that none of that sentence was heard.
 - `TwilioSessionActionExecutor` now requests session stop after a
   `SendDTMFAction`. Twilio plays outbound DTMF by replacing the call's TwiML,
   which ends the session's `<Connect><Stream>` media stream and then the call,
