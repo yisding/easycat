@@ -329,6 +329,11 @@ class SessionActions:
                 self._no_interrupt = False
             return actions
 
+    def peek_next(self) -> SessionAction | None:
+        """Return the oldest queued action without removing it."""
+        with self._lock:
+            return self._queue[0] if self._queue else None
+
     def pop_next(self) -> SessionAction | None:
         """Remove and return the oldest queued action, or ``None`` if empty.
 

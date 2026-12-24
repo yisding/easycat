@@ -267,6 +267,7 @@ def _build_text_session(config_or_agent: Any) -> Any:
             remote_agent_api_key=source.remote_agent_api_key,
             agent_runner=source.agent_runner,
             wrap_agent=source.wrap_agent,
+            timeouts=source.timeouts,
             mcp_servers=list(source.mcp_servers) if source.mcp_servers else None,
             debug=source.debug if source.debug != "off" else "light",
         )
@@ -488,7 +489,7 @@ def assert_latency(
     Accepts one :class:`TurnResult`, one raw millisecond value, or any
     iterable mixing the two.  Percentiles are computed with the same
     :class:`~easycat.validation.latency.LatencyPercentileStats`
-    nearest-rank code that backs ``easycat validate latency``, so a
+    interpolating code that backs ``easycat validate latency``, so a
     budget asserted here means the same thing in CI and release lanes.
     """
     from easycat.validation.latency import LatencyPercentileStats
@@ -577,8 +578,7 @@ async def assert_llm_judge(
     Every numeric dimension in the verdict must be ``>= min_score``.
     Returns the full verdict dict (including ``reasoning``) so tests
     can log or further inspect it.  Not a replacement for human evals:
-    LLM-as-judge is a fast triage layer (~95% human agreement on most
-    rubrics), nothing more.
+    LLM-as-judge is a fast triage layer, nothing more.
     """
     transcript = extract_transcript(source)
     if judge is None:

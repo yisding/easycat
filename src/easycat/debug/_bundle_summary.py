@@ -14,7 +14,7 @@ from types import MappingProxyType
 from typing import Any
 
 from easycat.debug._turn_timeline import record_wall_ns, safe_turn_id
-from easycat.runtime.records import CALL_ENDED_RECORD_NAME
+from easycat.runtime.records import CALL_ENDED_RECORD_NAME, NO_TURN_ID
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,7 +84,7 @@ class _BundleRecordAccumulator:
         self.records += 1
         self._observe_session(record)
         turn_id = safe_turn_id(record.get("turn_id"))
-        if turn_id is not None:
+        if turn_id is not None and turn_id != NO_TURN_ID:
             self.turn_ids.add(turn_id)
         self._observe_timing(record)
         self._observe_call_duration(record)

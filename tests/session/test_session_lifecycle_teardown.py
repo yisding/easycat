@@ -724,7 +724,7 @@ async def test_external_outbound_queue_survives_session_teardown(force: bool):
 
 
 @pytest.mark.asyncio
-async def test_replay_gated_audio_stays_bot_speaking_until_outbound_drain():
+async def test_replay_gated_audio_stays_bot_speaking_until_heard():
     transport = FakeTransport()
     session = Session(_full_config(transport=transport))
     events = [
@@ -739,8 +739,12 @@ async def test_replay_gated_audio_stays_bot_speaking_until_outbound_drain():
 
     await session._audio_router._drain_outbound_audio()
 
-    assert session._turn_manager.state == TurnManagerState.IDLE
+    # Everything was sent at once, so the far end still has it to play.
     assert len(transport.sent) == 2
+    assert session._turn_manager.state == TurnManagerState.BOT_SPEAKING
+
+    await session._runtime_scope.drain("gated_replay_playout")
+    assert session._turn_manager.state == TurnManagerState.IDLE
 
 
 @pytest.mark.asyncio
@@ -962,6 +966,35 @@ async def test_session_start_failure_rolls_back_agent_warmup_and_allows_retry() 
 
     await session.stop()
     assert agent.close_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_stop_releases_agents_replaced_during_the_session() -> None:
+    calls: list[str] = []
+
+    class TrackedAgent:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        async def rollback_warmup(self) -> None:
+            calls.append(f"{self.name} released")
+            raise RuntimeError("release failed")
+
+        async def aclose(self) -> None:
+            calls.append(f"{self.name} closed")
+
+        async def run(self, text: str) -> str:
+            return text
+
+    session = Session(_full_config(agent=TrackedAgent("first")))
+    session.agent = TrackedAgent("second")
+    session.agent = TrackedAgent("third")
+    assert calls == []
+
+    await session.stop()
+
+    assert sorted(calls[:2]) == ["first released", "second released"]
+    assert calls[2:] == ["third closed"]
 
 
 @pytest.mark.asyncio

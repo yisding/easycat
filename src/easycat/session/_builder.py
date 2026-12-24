@@ -25,6 +25,8 @@ from easycat._bounded_queue import BoundedAudioQueue, DropPolicy
 from easycat._turn_context import TurnContext
 from easycat.cancel import CancelToken
 from easycat.events import (
+    CallAnswered,
+    CallEnded,
     PlaybackMarkAck,
     STTFinal,
     TransportAudioDelivered,
@@ -34,6 +36,7 @@ from easycat.events import (
     VADStopSpeaking,
 )
 from easycat.runtime.context import RunContext
+from easycat.runtime.records import NO_TURN_ID
 from easycat.session._audio_router import AudioRouter
 from easycat.session._cancel_orchestrator import CancelOrchestrator
 from easycat.session._greeting import GreetingController
@@ -55,7 +58,9 @@ if TYPE_CHECKING:
     from easycat.session._session import Session
     from easycat.session._types import SessionConfig
 
-_OUTBOUND_QUEUE_MAX_SIZE = 500
+# Holds a long reply that TTS finished well ahead of playback: two minutes of
+# 20 ms chunks. The transport itself is only sent a few seconds at a time.
+_OUTBOUND_QUEUE_MAX_SIZE = 6000
 _OUTBOUND_QUEUE_POLICY = DropPolicy.DROP_NEWEST
 _OUTBOUND_QUEUE_NAME = "outbound_audio"
 
@@ -114,7 +119,7 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
         audio_capture_enabled=session._is_audio_capture_enabled,
         audio_capture_epoch=session._audio_capture_epoch_value,
     )
-    no_turn = TurnContext(turn_id="no-turn", cancel_token=CancelToken())
+    no_turn = TurnContext(turn_id=NO_TURN_ID, cancel_token=CancelToken())
 
     journal_sink = SessionJournalSink(
         event_bus=event_bus,
@@ -139,6 +144,12 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
             ("transport", session.transport),
             ("agent", session.agent),
             ("turn_detector", session._turn_manager.endpoint_detector),
+        ),
+        # A VAD that only notices barge-in is best effort: the call works without.
+        optional=(
+            {"vad": lambda error: session._audio_router.disable_barge_in_vad(error)}
+            if session._auto_turn_from_stt_final
+            else {}
         ),
     )
 
@@ -210,6 +221,8 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
         capture_aec_reference=cfg.capture_aec_reference,
     )
     session._subscribe_owned(PlaybackMarkAck, audio_router.on_playback_ack)
+    session._subscribe_owned(CallAnswered, audio_router.on_call_boundary)
+    session._subscribe_owned(CallEnded, audio_router.on_call_boundary)
     session._subscribe_owned(TransportAudioDelivered, audio_router.on_audio_delivered)
 
     # ── STTCommitter ─────────────────────────────────────────────
@@ -311,10 +324,15 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
     greeting = GreetingController(
         greeting=cfg.greeting,
         synthesize=lambda text: session.synthesize_bypass(text),
+        await_playout=lambda: audio_router.await_playout(None, still_wanted=lambda: True),
         event_bus=event_bus,
         runtime_scope=session._runtime_scope,
         journal_sink=journal_sink,
         subscribe_event=session._subscribe_owned,
+    )
+    session._subscribe_owned(
+        VADStartSpeaking if session._auto_turn_from_stt_final else TurnStarted,
+        session._cut_off_greeting,
     )
 
     return SessionComponents(

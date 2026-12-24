@@ -11,11 +11,13 @@ from __future__ import annotations
 import contextlib
 import inspect
 import logging
+import shlex
 from collections.abc import Sequence
 from typing import Any
+from urllib.parse import unquote
 
 from easycat._provider_helpers import get_package_version
-from easycat.integrations.agents.base import AgentRecorder
+from easycat.integrations.agents.base import AgentRecorder, BridgeConfigurationError
 
 logger = logging.getLogger(__name__)
 
@@ -36,6 +38,26 @@ def resolve_model_name(candidate: Any) -> str | None:
         if isinstance(value, str) and value.strip():
             return value.strip()
     return None
+
+
+def split_stdio_mcp_uri(uri: str, index: int) -> list[str]:
+    """Return the command and arguments of a ``stdio://`` MCP server URI.
+
+    *index* is the URI's place in the user's list. The error names that and not
+    the URI, whose arguments can hold secrets.
+    """
+    command_line = unquote(uri.removeprefix("stdio://")).strip()
+    try:
+        parts = shlex.split(command_line)
+    except ValueError as exc:
+        raise BridgeConfigurationError(
+            f"Invalid stdio MCP server URI at index {index}: {exc}"
+        ) from None
+    if not parts:
+        raise BridgeConfigurationError(
+            f"Invalid stdio MCP server URI at index {index}: missing command"
+        )
+    return parts
 
 
 def bridge_version_info(

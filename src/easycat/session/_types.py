@@ -174,7 +174,7 @@ class SessionConfig:
     record_to: str | Path | None = None
     session_id: str | None = None
     # Override the played-back (TTS -> transport) audio queue. The default
-    # Session queue uses ``DropPolicy.DROP_NEWEST`` (max_size 200): it never
+    # Session queue uses ``DropPolicy.DROP_NEWEST`` (max_size 6000): it never
     # evicts audio already queued, but rejects chunks offered while full, so
     # sustained backpressure can leave gaps wherever chunks were rejected.
     # Inject a ``BoundedAudioQueue`` with ``DropPolicy.BLOCK`` here when you
@@ -190,6 +190,7 @@ class SessionConfig:
     enable_noise_reduction: bool = False
     enable_echo_cancellation: bool = False
     enable_vad: bool = True
+    # STT finals end the turns; an enabled VAD then only detects barge-in.
     auto_turn_from_stt_final: bool = False
     # Strictly opt-in: journal the bot's far-end AEC reference frame (one
     # artifact + journal row per captured frame) when AEC is enabled, so the

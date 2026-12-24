@@ -192,7 +192,7 @@ def capture_construction(
     Roles named in ``passthrough`` run their real factory instead (used by the
     degrade-vs-raise rows that need the real provider construction to actually
     raise or degrade). A role whose leaf never fires (a live injected
-    instance, or the VAD/noise-reducer stage being skipped entirely) falls
+    instance, or the noise-reducer stage being skipped entirely) falls
     back to the value ``_make_session_config`` actually received, which
     preserves identity for injected instances and is ``None`` for a skipped
     stage.
@@ -267,7 +267,11 @@ def assert_preview_matches_construction(
         model_field = getattr(type(spec), "MODEL_FIELD", "model")
         assert selection.model == getattr(spec, model_field, None)
 
-    assert (plan.selected["vad"].provider == "off") == (built.vad is None)
+    # Every leaf VAD constructor "succeeds" here, so both paths must select a VAD
+    # and agree on whether it ends turns or only detects barge-in.
+    vad_selection = plan.selected["vad"]
+    assert vad_selection.provider != "off" and built.vad is not None
+    assert ("barge_in_only" in vad_selection.capabilities) == built.auto_turn_from_stt_final
     assert (plan.selected["noise_reducer"].provider == "off") == (
         built.session_config.noise_reducer is None
     )

@@ -37,9 +37,8 @@ from easycat._pipeline_decisions import (
     is_stt_provider_instance,
     is_tts_provider_instance,
     noise_reduction_enabled,
-    vad_stage_enabled,
 )
-from easycat.planning.provider_plan import _ROLE_ORDER, disabled_role_required_env
+from easycat.planning.provider_plan import _ROLE_ORDER
 from easycat.planning.transport_registry import (
     AGENT_BACKENDS,
     DEFAULT_AGENT,
@@ -188,7 +187,6 @@ class ResolvedConfiguration:
     profile: str
     roles: Mapping[Role, RoleDecision]
     auto_turn_from_stt_final: bool
-    enable_vad: bool
     enable_noise_reduction: bool
     echo_canceller_selected: bool
     """Whether the planner selected an *active* canceller (not the passthrough).
@@ -210,6 +208,7 @@ class ResolvedConfiguration:
     no PyPI package, so ``extra`` is ``None`` and no missing-extra check can fire
     — yet ``create_vad`` / ``create_noise_reducer`` raise on every machine without
     the SDK. Blocking, exactly like a missing extra, because construction refuses.
+    A role that degrades instead (a barge-in-only VAD) is in ``warnings``.
     """
     warnings: tuple[str, ...]
 
@@ -500,22 +499,31 @@ def _decide_vad(vad: Any, *, catalog: Any, probe: ProbeEnvironment) -> RoleDecis
 def _decide_vad_role(
     vad: Any, *, catalog: Any, probe: ProbeEnvironment, auto_turn: bool
 ) -> RoleDecision:
-    """Resolve the VAD role, THEN report it disabled when the stage is skipped.
+    """Resolve the VAD role, marking it barge-in only when the STT ends the turns.
 
-    ``create_session`` builds NO VAD when the STT owns endpointing
-    (``config/_factory.py``'s ``enable_vad`` decision), so a planner that kept
-    selecting one would block ``/health/ready`` on a VAD extra for a deployment
-    that starts fine. Both sides now read the same
-    :func:`easycat._pipeline_decisions.vad_stage_enabled` rule.
+    ``create_session`` then builds the VAD best effort: a backend it cannot build
+    costs the caller the ability to interrupt the bot, not the call
+    (``config/_factory.py::_create_barge_in_vad``). The decision carries
+    ``degrades_to_passthrough`` for that reason, so a missing extra or SDK is a
+    warning and ``/health/ready`` stays ready. ``barge_in_only`` replaces
+    ``endpointing``, which the STT owns here.
 
-    Resolution runs FIRST even when the stage is skipped, so an unknown backend
-    still RAISES (``_decide_vad``'s parity rule): an unresolvable profile must
-    stay unresolvable regardless of who owns endpointing.
+    An unknown backend still RAISES (``_decide_vad``'s parity rule), and a
+    registered backend selected by a shortcut STRING still requires its
+    credential: ``ProjectManifest._coerce_vad`` and
+    ``EasyConfig._resolve_provider_shortcuts`` parse the string before any stage
+    is decided, and ``parse_string`` raises ``EASYCAT_E203`` without one. A typed
+    config is never re-parsed, so it drops ``required_env``.
     """
     decision = _decide_vad(vad, catalog=catalog, probe=probe)
-    if vad_stage_enabled(auto_turn_from_stt_final=auto_turn):
+    if not auto_turn:
         return decision
-    return replace(decision, enabled=False)
+    return replace(
+        decision,
+        required_env=decision.required_env if isinstance(decision.spec, str) else None,
+        capabilities=(decision.capabilities - {"endpointing"})
+        | {"barge_in_only", "degrades_to_passthrough"},
+    )
 
 
 def _decide_noise_reducer(config: EasyConfig, *, catalog: Any) -> RoleDecision:
@@ -683,8 +691,8 @@ def _resolved_smart_turn_enabled(config: Any) -> bool:
     the value the session runs with: ``_validate_for_session`` calls
     ``EasyConfig._renormalize_smart_turn`` before anything is built. A bare
     ``getattr(config.smart_turn, "enabled", False)`` therefore missed two
-    supported spellings and reported the VAD role ``off`` for a config
-    ``create_session`` then refuses to build without a VAD backend:
+    supported spellings and treated the VAD as optional for a config
+    ``create_session`` refuses to build without a VAD backend:
 
     * ``cfg.smart_turn = True`` — ``getattr(True, "enabled", False)`` is
       ``False``, while ``_normalize_smart_turn_config`` reads the bool.
@@ -705,8 +713,8 @@ def _resolved_smart_turn_enabled(config: Any) -> bool:
         # ``_renormalize_smart_turn`` re-derives from the CURRENT stt and
         # transport at ``create_session`` time (gh-1027). Reading the stale
         # materialized default is what made a late ``cfg.stt`` switch to a
-        # native-endpointing provider keep a VAD in the plan that the session no
-        # longer builds. The re-derivation only turns smart-turn ON for a
+        # native-endpointing provider keep the VAD a requirement in the plan when
+        # the session no longer needs it. The re-derivation only turns smart-turn ON for a
         # local-microphone transport whose STT does NOT own endpointing — the
         # case where :func:`auto_turn_from_stt_final` already answers ``False``
         # — so treating an untouched default as "no override" is exactly what
@@ -719,7 +727,7 @@ def _resolved_smart_turn_enabled(config: Any) -> bool:
 
 
 def _decide_auto_turn(config: Any, *, stt: RoleDecision) -> bool:
-    """Whether turn boundaries come from STT finals, so the VAD stage is skipped.
+    """Whether STT finals end the turns, which leaves the VAD only barge-in.
 
     The overrides are read with ``getattr`` so ONE function serves both entry
     points: a manifest ``VoiceProfile`` carries no push-to-talk / smart-turn /
@@ -767,24 +775,10 @@ def _backend_gap(decision: RoleDecision, probe: ProbeEnvironment) -> bool:
     backend would.
 
     Mutually exclusive with :func:`_role_gap`: a backend that DOES declare an
-    extra keeps its existing missing-extra behaviour and never lands here. A
-    decision tagged ``degrades_to_passthrough`` is never a backend gap either —
-    the auto chains genuinely fall back to a no-op provider instead of raising.
+    extra keeps its existing missing-extra behaviour and never lands here.
+    :func:`_finalize` decides whether the gap blocks or only warns.
     """
     if decision.extra is not None or decision.probe_module is None:
-        return False
-    if "degrades_to_passthrough" in decision.capabilities:
-        # Deliberately SILENT, unlike the missing-extra path, which downgrades the
-        # same situation to a ``*_missing_degraded`` warning in :func:`_finalize`.
-        # No backend carries both a ``probe_module`` and this tag today (the only
-        # extra-less probes are the two Krisp entries, and the tag is only added
-        # to the auto chains, which declare extras), so a warning string here
-        # would name a state nothing can reach and no test could pin end to end.
-        # Pinned directly instead, by
-        # ``tests/planning/test_resolution.py::
-        # test_backend_gap_skips_a_degrading_backend_whose_probe_is_absent``. If a
-        # degrading extra-less backend is ever added, mirror the extra path here
-        # rather than leaving the operator with no signal at all.
         return False
     return not probe.module_available(decision.probe_module)
 
@@ -877,8 +871,8 @@ def resolve_from_profile(
     # Noise reduction / echo cancellation: the manifest has no knob for these, so
     # the transport's create_session default drives them. ``create_session``
     # auto-enables AEC for EVERY transport whose ``default_echo_cancellation_enabled``
-    # capability is True (browser/websocket/local/webtransport — NOT just the
-    # browser preset; only twilio is off) via
+    # capability is True (local and webrtc; the others leave it to the caller's
+    # device or carrier) via
     # ``EasyConfig._default_echo_cancellation_for_transport``, so the planner must
     # read the SAME per-transport default or it would mis-report AEC for the
     # websocket/local profiles. The manifest has no echo-cancellation fallback
@@ -909,37 +903,29 @@ def _finalize(
     missing_env: set[str] = set()
     missing_extras: set[str] = set()
     missing_backends: set[str] = set()
-    degraded_extras: list[str] = []
+    degraded: list[str] = []
     for role in _ROLE_ORDER:
         decision = roles[role]
         if not decision.enabled:
-            # ``create_session`` builds nothing for a disabled role, so neither
-            # its install EXTRA nor its SDK is a requirement of this deployment:
-            # the stage is skipped, so nothing is ever imported for it.
-            #
-            # Its CREDENTIAL can still be one — ``disabled_role_required_env``
-            # owns that rule, and ``_project_selection`` reads the SAME helper so
-            # the gap stays attributable to its role. Dropping it would report a
-            # CLEAN plan — a GREEN ``/health/ready`` — for a manifest whose every
-            # connection raises ``EASYCAT_E203`` out of ``_coerce_vad``, which is
-            # exactly the planner-vs-``create_session`` parity contract this
-            # module exists to keep.
-            disabled_env = disabled_role_required_env(decision)
-            if disabled_env and not probe.env.get(disabled_env):
-                missing_env.add(disabled_env)
+            # ``create_session`` builds nothing for a disabled role, so nothing
+            # about it is a requirement of this deployment.
             continue
         if decision.required_env and not probe.env.get(decision.required_env):
             missing_env.add(decision.required_env)
+        # A role that degrades gracefully without its extra or SDK (the AEC
+        # passthrough, a barge-in-only VAD) is a WARNING, not a blocking gap:
+        # ``create_session`` still runs, so ``/health/ready`` must stay ready.
+        # Anything ``create_session`` would refuse stays blocking.
+        degrades = "degrades_to_passthrough" in decision.capabilities
         if _backend_gap(decision, probe):
-            missing_backends.add(f"{decision.role}:{decision.provider}")
+            if degrades:
+                degraded.append(f"{decision.role}_backend_{decision.provider}_missing_degraded")
+            else:
+                missing_backends.add(f"{decision.role}:{decision.provider}")
         if _role_gap(decision, probe):
             assert decision.extra is not None
-            # A role that degrades gracefully when its extra is absent (the AEC
-            # passthrough fallback) is a WARNING, not a blocking gap:
-            # ``create_session`` still runs, so ``/health/ready`` must stay
-            # ready. Anything ``create_session`` would refuse stays blocking.
-            if "degrades_to_passthrough" in decision.capabilities:
-                degraded_extras.append(f"{decision.role}_extra_{decision.extra}_missing_degraded")
+            if degrades:
+                degraded.append(f"{decision.role}_extra_{decision.extra}_missing_degraded")
             else:
                 missing_extras.add(decision.extra)
 
@@ -947,11 +933,10 @@ def _finalize(
         profile=profile,
         roles=roles,
         auto_turn_from_stt_final=auto_turn,
-        enable_vad=roles["vad"].enabled,
         enable_noise_reduction=roles["noise_reducer"].enabled,
         echo_canceller_selected=roles["echo_canceller"].provider != DEFAULT_ECHO_CANCELLER,
         missing_env=tuple(sorted(missing_env)),
         missing_extras=tuple(sorted(missing_extras)),
         missing_backends=tuple(sorted(missing_backends)),
-        warnings=_incompatibility_warnings(roles) + tuple(sorted(degraded_extras)),
+        warnings=_incompatibility_warnings(roles) + tuple(sorted(degraded)),
     )

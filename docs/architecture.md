@@ -21,9 +21,9 @@ Transport (audio in) → EchoCanceller → NoiseReducer → VAD → STT →
 AEC runs on the raw mic signal *before* NoiseReducer because NR's nonlinear
 processing breaks AEC convergence.
 
-The `EchoCanceller` also consumes TTS output as reference audio (fed in by
-`session/_audio_router.py`) so it can subtract the bot's own playback from the
-captured mic signal.
+The `EchoCanceller` also consumes bot playback accepted by the transport as
+reference audio (fed in by `session/_audio_router.py`) so it can subtract the
+bot's own voice from the captured mic signal.
 
 ## The Session Package
 
@@ -234,6 +234,15 @@ that need timeout/cancellation/history. `auto_adapt_agent()` in
 the right bridge. `integrations/agents/_langchain_messages.py` holds the
 message handling common to the LangChain and LangGraph bridges.
 
+`integrations/agents/_openai_agents_mcp.py` turns the MCP server URIs in
+`EasyConfig.mcp_servers` into OpenAI Agents SDK servers and owns their
+connections. An MCP client has to be closed by the task that connected it, and
+every turn runs in its own task, so each server has one background task that
+connects it, waits, and closes it. The bridge connects during warmup or on the
+first turn and closes in `aclose()`. Servers the user built belong to the user.
+Sessions can share one SDK `Agent`, so the bridge runs a copy of it carrying
+the extra servers and never changes the original.
+
 Bridge text is either a flat sequence of unindexed `text_delta` events or an
 indexed sequence whose `text_replace` snapshots replace complete response
 parts and whose deltas append within those parts. Session repairs replacements
@@ -244,7 +253,9 @@ final transcript.
 ## Dual-Backend Fallback
 
 - VAD: `create_vad` auto-resolves Silero → FunASR → TEN → Krisp and raises if
-  none resolve.
+  none resolve. When the STT provider ends the turns (`native_endpointing`), the
+  VAD only detects barge-in, so `create_session` logs a warning and runs without
+  it instead of failing.
 - Noise reduction: `create_noise_reducer` auto-resolves Krisp → RNNoise →
   passthrough.
 - Echo cancellation: `create_echo_canceller` builds from
@@ -510,7 +521,7 @@ stdlib-only leaf `easycat._pipeline_decisions`, below both, and an Import Linter
 independence contract keeps the two layers from reaching for each other. Inside
 `config/_factory.py` the same split runs again in the small:
 `_decide_audio_pipeline` resolves every audio-pipeline decision — which specs
-each role uses, whether the VAD stage runs, whether noise reduction is on —
+each role uses, who ends the turns, whether noise reduction is on —
 without constructing any provider, and `_construct_audio_pipeline` builds only what
 those decisions selected, inside the rollback boundary.
 

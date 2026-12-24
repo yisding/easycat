@@ -497,9 +497,10 @@ def test_easycat_does_not_warn_about_vad_preroll_in_push_to_talk_mode(
     assert "pre_roll_ms" not in caplog.text
 
 
-def test_easycat_does_not_warn_when_native_stt_disables_vad(
+def test_easycat_warns_about_vad_preroll_when_native_stt_ends_turns(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
+    """The VAD still confirms barge-in there, so a short pre-roll clips its onset."""
     caplog.set_level(logging.WARNING, logger="easycat.config")
 
     EasyConfig(
@@ -510,7 +511,7 @@ def test_easycat_does_not_warn_when_native_stt_disables_vad(
         turn_taking=TurnManagerConfig(pre_roll_ms=0),
     )
 
-    assert "pre_roll_ms" not in caplog.text
+    assert "pre_roll_ms=0 is shorter than vad.min_speech_duration_ms=400" in caplog.text
 
 
 def test_easycat_warns_when_voicemail_enables_vad_with_native_stt(

@@ -4,7 +4,8 @@ Responsibilities:
 
 - **Ingress.** The transport -> audio-stage -> vad-stage -> stt-stage
   receive loop. Handles auto-turn speech-energy detection (the
-  "start a turn from raw audio" path used when VAD is off).
+  "start a turn from raw audio" path used when STT finals end the
+  turns) and limits VAD to barge-in for those sessions.
 - **Outbound.** Drains the outbound queue to ``transport.send_audio``,
   stamps each chunk with the current turn's byte counters, emits
   playback marks at fixed byte intervals, and observes playback acks
@@ -23,6 +24,7 @@ import asyncio
 import logging
 import math
 import os
+import time
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, Final
 
@@ -33,16 +35,20 @@ from easycat._concurrency import SurvivorCapacityError
 from easycat._dtmf_tones import DTMFPlaybackCancelled, DTMFPlaybackOutcome, DTMFTonePlayback
 from easycat._env import is_truthy
 from easycat._log_context import bind_turn
+from easycat._transport_pacing import StallWatch, TransportPacer
 from easycat.audio_format import AudioChunk
 from easycat.events import (
     AudioIn,
     AudioOut,
+    CallAnswered,
+    CallEnded,
     Error,
     ErrorStage,
     EventBus,
     PlaybackMarkAck,
     TransportAudioDelivered,
     TransportDegraded,
+    VADStartSpeaking,
     VADStopSpeaking,
 )
 from easycat.providers import Transport
@@ -95,6 +101,11 @@ logger = logging.getLogger(__name__)
 # pipeline produces ~50 frames/sec, so 1-in-50 lands close to 1 Hz; the exact
 # rate is approximate because real frames vary in size.
 _AEC_REFERENCE_CAPTURE_EVERY_N_FRAMES = 50
+
+# How often the playout waits look again: one audio frame.
+_PLAYOUT_POLL_S = 0.02
+# Playback that has not moved for this long is not going to finish.
+_PLAYOUT_STALL_S = 2.0
 
 DTMF_TONE_CHUNK_ATTR = "_easycat_dtmf_tone"
 """Chunk attribute marking an in-band DTMF tone frame (set by ``Session``).
@@ -157,6 +168,28 @@ class _PipelineTornDown(Exception):
     """
 
 
+class _PlayoutClock:
+    """Estimates when the listener finishes hearing the audio sent so far.
+
+    Assumes each chunk plays right after the previous one. Kept per connection
+    rather than per turn, because a reply sent behind a greeting plays after it.
+    """
+
+    __slots__ = ("_ends_at",)
+
+    def __init__(self) -> None:
+        self._ends_at = 0.0
+
+    def add(self, seconds: float) -> None:
+        self._ends_at = max(self._ends_at, time.monotonic()) + seconds
+
+    def clear(self) -> None:
+        self._ends_at = 0.0
+
+    def remaining_s(self) -> float:
+        return max(0.0, self._ends_at - time.monotonic())
+
+
 class AudioRouter:
     """Routes audio between the transport and the pipeline stages.
 
@@ -195,6 +228,7 @@ class AudioRouter:
     _INLINE_SEND_TASK_NAME = "audio_inline_send"
     _AEC_DEGRADED_EMIT_TASK_NAME = "aec_reference_degraded_emit"
     _DTMF_SEND_TASK_NAME = "dtmf_tone_playback"
+    _REPLAY_PLAYOUT_TASK_NAME = "gated_replay_playout"
     # The first-frame fast path preserves an in-progress transport write across
     # caller cancellation so a frame is never half-submitted. Keep that shield
     # bounded: a half-open transport must not make barge-in or force-stop
@@ -307,6 +341,8 @@ class AudioRouter:
 
         # Auto-turn speech-energy detector state
         self._auto_turn_speech_frames: int = 0
+        # Consecutive failures of a VAD that only serves barge-in.
+        self._barge_in_vad_failures: int = 0
 
         # Gated replay
         self._replay_chunks_pending: int = 0
@@ -338,13 +374,25 @@ class AudioRouter:
         self._outbound_task: asyncio.Task[None] | None = None
         self._pipeline_task: asyncio.Task[None] | None = None
 
-        # Outbound drain progress tracking.  ``_outbound_in_flight`` counts
-        # chunks that have been dequeued but whose ``transport.send_audio``
-        # has not yet returned.  ``_outbound_idle`` is set whenever the
-        # queue is empty *and* no send is in flight, so ``await_drain`` can
-        # wait on a real event instead of busy-polling, and never returns
-        # while the final chunk is still inside the transport.
+        self._init_outbound_progress()
+        self._init_dtmf_state()
+
+    def _init_outbound_progress(self) -> None:
+        """Initialise what tells the drain waits how far playback has got."""
+        # ``_outbound_in_flight`` counts chunks that have been dequeued but
+        # whose ``transport.send_audio`` has not yet returned.
+        # ``_outbound_idle`` is set whenever the queue is empty *and* no send
+        # is in flight, so ``await_drain`` can wait on a real event instead of
+        # busy-polling, and never returns while the final chunk is still inside
+        # the transport.
         self._outbound_in_flight: int = 0
+        self._playout_clock = _PlayoutClock()
+        # Tones belong to no turn, so no turn's acknowledgement covers them.
+        self._tones_sent_last = False
+        self._pacer = TransportPacer()
+        # Set between a call's end and the start of the next one.
+        self._call_has_ended = False
+        self._input_ignored = False
         self._outbound_idle: asyncio.Event = asyncio.Event()
         self._outbound_idle.set()
         self._outbound_send_lock = asyncio.Lock()
@@ -352,7 +400,6 @@ class AudioRouter:
         # lock there).  ``stop_outbound`` uses it to avoid joining a DTMF burst
         # that waits for the lock its own caller holds.
         self._outbound_send_owner: asyncio.Task[Any] | None = None
-        self._init_dtmf_state()
 
     def _init_dtmf_state(self) -> None:
         """Initialise in-band DTMF (``send_protected_sequence``) state.
@@ -421,6 +468,8 @@ class AudioRouter:
 
     def start_ingress(self) -> asyncio.Task[None]:
         """Start the transport receive loop."""
+        self._call_has_ended = False
+        self._input_ignored = False
         self._pipeline_task = self._runtime_scope.create_journaled_task(
             self._run_pipeline(),
             name=self._INGRESS_TASK_NAME,
@@ -428,6 +477,15 @@ class AudioRouter:
         )
         self._pipeline_task.add_done_callback(self._runtime_scope.log_task_exception)
         return self._pipeline_task
+
+    def ignore_input(self) -> None:
+        """Discard received audio unprocessed until the next ``start_ingress``.
+
+        For a graceful stop that lets the last reply finish: nothing would answer
+        the caller any more, and a session that lags behind its microphone would
+        notice a hang-up only after working through the backlog.
+        """
+        self._input_ignored = True
 
     def start_outbound(self) -> asyncio.Task[None]:
         """Start the outbound audio drain task."""
@@ -478,6 +536,7 @@ class AudioRouter:
             await self._runtime_scope.cancel_and_drain(self._OUTBOUND_TASK_NAME)
         self._settle_pending_dtmf("disconnected")
         await self._runtime_scope.cancel_and_drain(self._AEC_DEGRADED_EMIT_TASK_NAME)
+        await self._runtime_scope.cancel_and_drain(self._REPLAY_PLAYOUT_TASK_NAME)
         # Graceful shutdown joins the transport write before reporting idle.
         # Force shutdown uses the owned task's hard deadline and leaves a
         # cancellation-resistant write parked; never re-await that survivor
@@ -528,9 +587,9 @@ class AudioRouter:
         The wait is event-driven (``_outbound_idle``) rather than a
         busy-poll on ``sleep(0)``, so a backpressured/slow transport does
         not spin the event loop and compete with the drain task for loop
-        time.  If the transport's ``send_audio`` stays blocked (network
-        backpressure, stalled connection) the bounded ``timeout`` prevents
-        turn cleanup from hanging indefinitely.
+        time.  A queue that has not moved for ``timeout`` seconds (network
+        backpressure, stalled connection) ends the wait, so cleanup never
+        hangs indefinitely; a long reply that is still playing does not.
 
         Transports with a local speaker buffer (duck-typed
         ``pending_playout_ms``) are additionally waited on so the queue
@@ -545,14 +604,8 @@ class AudioRouter:
         """
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout
-        if self._outbound_task and not self._outbound_task.done():  # noqa: SIM102 nested branches preserve decision context
-            if self._outbound_in_flight != 0 or not self._outbound_queue.empty():
-                self._update_outbound_idle()
-                try:
-                    await asyncio.wait_for(self._outbound_idle.wait(), timeout=timeout)
-                except TimeoutError:
-                    logger.warning("Outbound queue drain timed out after %.1fs", timeout)
-                    return
+        if not await self._await_outbound_idle_while_moving(lambda: True, stall_timeout=timeout):
+            return
         # The queue is drained, but a local speaker buffer may still hold
         # seconds of audio.  Extend the playout deadline to cover the
         # transport's reported queued playout (with a ~0.5s margin) so the
@@ -580,6 +633,130 @@ class AudioRouter:
                 logger.warning("Transport playout drain timed out")
                 return
             await asyncio.sleep(0.01)
+
+    async def await_playout(
+        self,
+        turn: TurnContext | None,
+        *,
+        still_wanted: Callable[[], bool],
+        confirm: bool = False,
+    ) -> None:
+        """Wait until the listener has heard the audio queued for ``turn``.
+
+        Synthesis usually finishes long before playback does: TTS services
+        produce speech faster than it is spoken, and the transport, the browser
+        or the phone provider buffers the difference. The bot is still talking
+        until that buffer runs out.
+
+        A transport with a ``pending_playout_ms`` hook reports its own buffer.
+        For the rest the end is estimated from when each chunk was sent and how
+        long it lasts, and playback acknowledgements end the wait early.
+        ``confirm=True`` additionally gives a transport that acknowledges
+        playback a short margin to acknowledge the last byte, for callers about
+        to do something that would discard unheard audio.
+
+        Returns early once ``still_wanted()`` is false or nobody is listening any
+        more. Unlike :meth:`await_drain`, the wait has no fixed limit, because a
+        long reply takes long to play; it gives up only when playback stops.
+        """
+        if not await self._await_outbound_idle_while_moving(
+            lambda: still_wanted() and not self._call_has_ended,
+            stall_timeout=_AUDIO_DRAIN_TIMEOUT_S,
+        ):
+            return
+        await self.flush_trailing_playback_mark(turn)
+        ack_deadline = time.monotonic() + self._remaining_playout_s(turn) + _AUDIO_PLAYOUT_MARGIN_S
+        playback = StallWatch(_PLAYOUT_STALL_S)
+        while still_wanted() and not self.listener_has_left:
+            remaining = self._remaining_playout_s(turn)
+            if remaining <= 0:
+                acknowledged = not (confirm and self._playback_ack_outstanding(turn))
+                if acknowledged or time.monotonic() >= ack_deadline:
+                    return
+            elif playback.stalled(remaining):
+                logger.warning("Transport playback stopped with %.1fs unheard", remaining)
+                return
+            await asyncio.sleep(min(remaining, _PLAYOUT_POLL_S) or _PLAYOUT_POLL_S)
+
+    @property
+    def listener_has_left(self) -> bool:
+        """Whether the connection or the call has ended, so nobody hears the bot."""
+        ingress_ended = self._pipeline_task is not None and self._pipeline_task.done()
+        return ingress_ended or self._call_has_ended
+
+    def on_call_boundary(self, event: CallAnswered | CallEnded) -> None:
+        """Track whether a phone call is up.
+
+        A transport reports the end of a call before its audio stream ends, and
+        waits for the application's ``CallEnded`` handlers in between.
+        """
+        self._call_has_ended = isinstance(event, CallEnded)
+
+    @property
+    def hears_caller_during_playback(self) -> bool:
+        """Whether speech over the bot is noticed while a reply plays out.
+
+        Only a VAD can tell it from noise and echo. A session whose STT ends the
+        turns may run without one, and then starts its next turn from idle.
+        """
+        return not self._auto_turn_from_stt_final() or (
+            self._enable_vad() and self._barge_in_vad_failures < self._MAX_CONSECUTIVE_CHUNK_ERRORS
+        )
+
+    def disable_barge_in_vad(self, error: Exception) -> None:
+        """Run the session without the VAD that only notices barge-in."""
+        self._barge_in_vad_failures = self._MAX_CONSECUTIVE_CHUNK_ERRORS
+        logger.warning(
+            "The VAD did not start, so the caller cannot interrupt the bot while it "
+            "thinks or speaks. The STT provider still ends the caller's turns. Cause: %s",
+            error,
+        )
+
+    def _playback_ack_outstanding(self, turn: TurnContext | None) -> bool:
+        """Whether an acknowledging transport has yet to confirm all of ``turn``."""
+        return (
+            turn is not None
+            and self._playback_ack_transport is not None
+            and turn.audio_bytes_sent > 0
+            and not turn.all_sent_audio_acknowledged
+        )
+
+    async def _await_outbound_idle_while_moving(
+        self,
+        still_wanted: Callable[[], bool],
+        *,
+        stall_timeout: float,
+    ) -> bool:
+        """Wait for the outbound queue to empty; return ``False`` if it stalls.
+
+        Synthesis is over by now, so the queue only gets shorter, and while the
+        next chunk waits for room in the transport, the transport's buffer does.
+        """
+        unsent = StallWatch(stall_timeout)
+        while still_wanted():
+            if self._outbound_task is None or self._outbound_task.done():
+                return True
+            self._update_outbound_idle()
+            if self._outbound_idle.is_set():
+                return True
+            transport_ms = pending_playout_ms(self._transport) or 0.0
+            if unsent.stalled((self._outbound_queue.qsize(), transport_ms)):
+                logger.warning("Outbound queue drain timed out after %.1fs", stall_timeout)
+                return False
+            try:
+                await asyncio.wait_for(self._outbound_idle.wait(), timeout=_PLAYOUT_POLL_S)
+            except TimeoutError:
+                pass
+        return False
+
+    def _remaining_playout_s(self, turn: TurnContext | None) -> float:
+        """Seconds of sent audio the listener has yet to hear."""
+        reported_ms = pending_playout_ms(self._transport)
+        if reported_ms is not None:
+            return max(0.0, reported_ms / 1000.0)
+        if turn is not None and turn.all_sent_audio_acknowledged and not self._tones_sent_last:
+            return 0.0
+        return self._playout_clock.remaining_s()
 
     async def queue_outbound(self, chunk: AudioChunk) -> None:
         """Enqueue a TTS chunk for the outbound drain loop."""
@@ -1013,7 +1190,7 @@ class AudioRouter:
         stopped with ``RuntimeError`` instead of submitting more frames: a
         stall does not prove the queued frames were discarded, so their
         bookings are kept (only a transport clear, through
-        :meth:`forget_unplayed_tones`, releases them).  A stalled transport
+        :meth:`forget_unplayed_audio`, releases them).  A stalled transport
         therefore surfaces as an error rather than a hang or an overrun.
         """
         if not self._transport_reports_audio_delivery:
@@ -1027,12 +1204,14 @@ class AudioRouter:
                     "transport playout stalled; in-band DTMF burst stopped"
                 ) from None
 
-    def forget_unplayed_tones(self) -> None:
-        """Drop tone pacing bookings after the transport discarded queued audio.
+    def forget_unplayed_audio(self) -> None:
+        """Drop playout bookkeeping after the transport discarded queued audio.
 
-        Cleared tone frames are never reported played, so their bookings
-        would otherwise shrink every later burst's pacing window.
+        Nothing is left to wait for, and cleared tone frames are never reported
+        played, so their bookings would otherwise shrink every later burst's
+        pacing window.
         """
+        self._playout_clock.clear()
         self._tone_ms_in_flight = 0.0
         self._tone_progress.set()
 
@@ -1045,6 +1224,8 @@ class AudioRouter:
             or self._journal_sink.redaction == "pii"
         )
         masked = AudioChunk(data=bytes(len(chunk.data)), format=chunk.format) if mask else None
+        self._playout_clock.add(chunk.duration_ms / 1000.0)
+        self._tones_sent_last = True
         self._extend_tone_capture_mask(chunk.duration_ms / 1000)
         if self._transport_reports_audio_delivery:
             self._tone_ms_in_flight = max(0.0, self._tone_ms_in_flight - chunk.duration_ms)
@@ -1409,6 +1590,8 @@ class AudioRouter:
             async for chunk in self._transport.receive_audio():
                 if not self._is_running():
                     break
+                if self._input_ignored:
+                    continue
 
                 # A failure inside a single frame's stage pipeline (noise
                 # reduction, VAD, or STT) must not kill the whole live
@@ -1614,7 +1797,7 @@ class AudioRouter:
         # Stage 3: VAD (optional) via VADStage.
         deferred_vad_events: list[Any] = []
         if self._enable_vad():
-            vad_events = await self._vad_stage.execute(chunk, self._run_ctx, turn)
+            vad_events = await self._detect_vad_events(chunk, turn)
             deferred_vad_events = await self._route_vad_events_before_stt(vad_events)
 
         # TurnManager always sees raw audio frames for pre-roll buffering
@@ -1633,10 +1816,51 @@ class AudioRouter:
                 # STTCommitter subscribes to that event and must capture the
                 # exact new pause lease when it creates the delayed commit.
                 if isinstance(vad_event, VADStopSpeaking):
-                    await self._turn_manager.on_vad_event(vad_event)
+                    await self._apply_vad_event(vad_event)
                 await self._emit(vad_event)
                 if not isinstance(vad_event, VADStopSpeaking):
-                    await self._turn_manager.on_vad_event(vad_event)
+                    await self._apply_vad_event(vad_event)
+
+    async def _detect_vad_events(self, chunk: AudioChunk, turn: TurnContext) -> list[Any]:
+        """Run the VAD stage, containing its failures when it only serves barge-in.
+
+        STT needs no VAD when its finals end the turns, so a failing VAD must
+        not cost it the frame or, after a run of failures, the call.
+        """
+        if not self._auto_turn_from_stt_final():
+            return await self._vad_stage.execute(chunk, self._run_ctx, turn)
+        if self._barge_in_vad_failures >= self._MAX_CONSECUTIVE_CHUNK_ERRORS:
+            return []
+        try:
+            vad_events = await self._vad_stage.execute(chunk, self._run_ctx, turn)
+        except Exception as exc:
+            self._barge_in_vad_failures += 1
+            if self._barge_in_vad_failures >= self._MAX_CONSECUTIVE_CHUNK_ERRORS:
+                logger.warning(
+                    "VAD failed on %d frames in a row and is off for the rest of this "
+                    "session; the caller can no longer interrupt the bot",
+                    self._barge_in_vad_failures,
+                    exc_info=True,
+                )
+            await self._emit(Error(exception=exc, stage=ErrorStage.PIPELINE))
+            return []
+        self._barge_in_vad_failures = 0
+        return vad_events
+
+    async def _apply_vad_event(self, vad_event: Any) -> None:
+        """Let a VAD event drive the turn, or only barge-in when STT ends turns.
+
+        Two endpointers would end the same turn twice, so when STT finals own
+        that decision the VAD may only report speech over a busy bot. Every
+        other event still reaches the bus, but changes no turn state.
+        """
+        if self._auto_turn_from_stt_final() and not (
+            isinstance(vad_event, VADStartSpeaking)
+            and self._turn_manager.state
+            in (TurnManagerState.PROCESSING, TurnManagerState.BOT_SPEAKING)
+        ):
+            return
+        await self._turn_manager.on_vad_event(vad_event)
 
     async def _send_chunk_to_stt(self, chunk: AudioChunk) -> None:
         """Start auto-turn STT when needed and send one active-turn frame."""
@@ -1680,7 +1904,7 @@ class AudioRouter:
                 deferred_events.append(vad_event)
                 continue
             await self._emit(vad_event)
-            await self._turn_manager.on_vad_event(vad_event)
+            await self._apply_vad_event(vad_event)
         return deferred_events
 
     # ── Internal: outbound drain ───────────────────────────────
@@ -1690,6 +1914,8 @@ class AudioRouter:
         while True:
             if not self._is_running() and self._outbound_queue.empty():
                 break
+            # Before the chunk leaves the queue, so a barge-in can flush it.
+            await self._pacer.wait_for_room(self._transport, still_wanted=self._is_running)
             try:
                 chunk = await self._outbound_queue.get()
             except asyncio.QueueEmpty:
@@ -1774,7 +2000,33 @@ class AudioRouter:
             self._replay_chunks_pending = 0
             replay_pending_finished = True
         if replay_pending_finished and self._turn_manager.state == TurnManagerState.BOT_SPEAKING:
-            await self._turn_manager.bot_stopped_speaking()
+            self._finish_replay_after_playout()
+
+    def _finish_replay_after_playout(self) -> None:
+        """Leave BOT_SPEAKING once the replayed audio has been heard.
+
+        Runs as its own task because the caller is the outbound drain loop,
+        which has to keep sending while the far end plays what it buffered.
+        """
+        activity = self._turn_manager.capture_activity()
+        turn = self._current_turn()
+
+        def _still_replaying() -> bool:
+            return (
+                activity.guard()
+                and self._turn_manager.state == TurnManagerState.BOT_SPEAKING
+                and self._replay_chunks_pending == 0
+            )
+
+        async def _finish() -> None:
+            await self.await_playout(turn, still_wanted=_still_replaying)
+            if _still_replaying():
+                await self._turn_manager.bot_stopped_speaking()
+
+        task: asyncio.Task[None] = self._runtime_scope.create_task(
+            self._REPLAY_PLAYOUT_TASK_NAME, _finish()
+        )
+        task.add_done_callback(self._runtime_scope.log_task_exception)
 
     async def flush_trailing_playback_mark(self, turn: TurnContext | None = None) -> None:
         """Emit a playback mark for queued tail bytes that missed the throttle interval."""
@@ -1821,6 +2073,8 @@ class AudioRouter:
             await self._feed_reference_or_disable(chunk, turn)
 
         sent_size = len(chunk.data)
+        self._playout_clock.add(chunk.duration_ms / 1000.0)
+        self._tones_sent_last = False
         # Never accrue byte counters on the long-lived _no_turn singleton
         # (it is created once and never replaced).  Real callers always
         # pass current_turn() (real-or-None); this keeps _no_turn inert

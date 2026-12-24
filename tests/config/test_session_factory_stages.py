@@ -377,19 +377,18 @@ def test_decide_audio_pipeline_allocates_nothing(monkeypatch: pytest.MonkeyPatch
     decisions = _factory._decide_audio_pipeline(_decision_config())
 
     assert isinstance(decisions, _factory._AudioDecisions)
-    assert decisions.enable_vad is True
     assert decisions.enable_noise_reduction is True
     assert isinstance(decisions.noise_spec, NoiseReducerConfig)
 
 
 @pytest.mark.parametrize(
     "case",
-    ["vad_enabled", "vad_skipped", "defaulted_noise_reducer"],
-    ids=["vad_enabled", "vad_skipped", "defaulted_noise_reducer"],
+    ["vad_ends_turns", "stt_ends_turns", "defaulted_noise_reducer"],
+    ids=["vad_ends_turns", "stt_ends_turns", "defaulted_noise_reducer"],
 )
 def test_decide_audio_pipeline_does_not_mutate_the_config(case: str) -> None:
     """The decision step reads the config; it never writes to it."""
-    if case == "vad_skipped":
+    if case == "stt_ends_turns":
         config = EasyConfig(
             stt=DeepgramSTTConfig(api_key="test-key", model="flux-general-en"),
             tts=OpenAITTSConfig(api_key="test-key"),
@@ -410,9 +409,8 @@ def test_decide_audio_pipeline_does_not_mutate_the_config(case: str) -> None:
     after = _field_snapshot(config)
 
     assert after == before
-    assert decisions.enable_vad is (case != "vad_skipped")
-    if case == "vad_skipped":
-        assert decisions.vad_spec is None
+    assert decisions.auto_turn_from_stt_final is (case == "stt_ends_turns")
+    assert decisions.vad_spec is config.vad
 
 
 def test_decide_audio_pipeline_keeps_caller_object_identity() -> None:
@@ -454,8 +452,6 @@ def test_decide_audio_pipeline_reads_the_monkeypatched_auto_turn_policy(
     decisions = _factory._decide_audio_pipeline(_decision_config())
 
     assert decisions.auto_turn_from_stt_final is True
-    assert decisions.enable_vad is False
-    assert decisions.vad_spec is None
 
 
 def test_defaulted_noise_reducer_spec_survives_bus_injection_unchanged() -> None:
@@ -475,11 +471,10 @@ def test_defaulted_noise_reducer_spec_survives_bus_injection_unchanged() -> None
 def test_construct_audio_pipeline_builds_a_vad_when_the_spec_is_none(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """``enable_vad`` alone gates the stage; a None spec still builds a VAD.
+    """A caller may leave ``vad`` unset; the default VAD is built for them.
 
-    A caller may leave ``vad`` unset while the stage runs, and the interleaved
-    code built a default VAD for it. Gating construction on ``vad_spec is not
-    None`` would silently drop the stage for those callers.
+    Gating construction on ``vad_spec is not None`` would silently drop the
+    stage for those callers.
     """
     built: list[object] = []
     vad = _ClosableVAD()
@@ -499,7 +494,6 @@ def test_construct_audio_pipeline_builds_a_vad_when_the_spec_is_none(
             agent=_DummyAgent(),
         )
     )
-    assert decisions.enable_vad is True
     assert decisions.vad_spec is None
 
     pipeline = _factory._construct_audio_pipeline(decisions, _factory.EventBus())

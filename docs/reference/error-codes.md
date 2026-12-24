@@ -197,7 +197,7 @@ Session execution: providers, transports, turns.
 **Agent timed out after {timeout:.1f}s.**
 
 - **Cause:** The agent did not return a response within the configured `agent_timeout`. A tool call, model call, or downstream service is likely hanging.
-- **Fix:** Increase `TimeoutConfig.agent_timeout` for long-running agents, or add per-tool timeouts inside the agent. Inspect the session journal Error record (tagged with this code) for the turn that stalled.
+- **Fix:** Increase `TimeoutConfig.agent_timeout` for long-running agents (and `AgentRunnerConfig.timeout`, if you set one), or add per-tool timeouts inside the agent. Inspect the session journal Error record (tagged with this code) for the turn that stalled.
 - **Example:** `TimeoutConfig(agent_timeout=60.0)`
 - **Related:** [EASYCAT_E301](#easycat_e301), [EASYCAT_E303](#easycat_e303)
 

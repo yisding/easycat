@@ -804,6 +804,11 @@ class WebRTCTransport(AudioQueueMixin):
         """Discard queued outbound audio (useful during barge-in)."""
         self._outbound.clear()
 
+    def pending_playout_ms(self) -> float:
+        """Milliseconds of accepted audio the peer has not been sent yet."""
+        outbound = self._outbound
+        return outbound.pending_playout_ms() if outbound is not None else 0.0
+
     def drain_aec_reference_frames(self) -> list[AudioChunk]:
         """Return and clear pending AEC far-end reference frames, oldest first.
 

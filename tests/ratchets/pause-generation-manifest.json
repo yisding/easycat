@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "update_rationale": "Reviewed bug-audit lifecycle ownership, cancellation, and bounded teardown changes",
+  "update_rationale": "Playback-aware end of a turn, transport pacing, bridge-owned MCP connections, replaced-agent release, and VAD that only detects barge-in when the STT ends turns.",
   "counts": {
     "categories": {
       "api_capture": 1,

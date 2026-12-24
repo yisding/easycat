@@ -3023,8 +3023,9 @@ async def test_tts_result_does_not_stamp_republished_turn(
         _token: CancelToken | None,
         *,
         is_active: object,
+        progress: TTSSynthResult,
     ) -> TTSSynthResult:
-        _ = is_active
+        _ = is_active, progress
         synthesis_started.set()
         await release_synthesis.wait()
         return TTSSynthResult(first_audio_time=123.0)
@@ -4111,8 +4112,9 @@ async def test_first_synthesis_is_cancelled_and_drained_with_consumer(
         is_active: object,
         lifecycle_ready: asyncio.Future[bool] | None = None,
         activity_started: object = None,
+        progress: TTSSynthResult | None = None,
     ) -> asyncio.Task[TTSSynthResult]:
-        _ = is_active, lifecycle_ready, activity_started
+        _ = is_active, lifecycle_ready, activity_started, progress
 
         async def _blocked_provider() -> TTSSynthResult:
             provider_started.set()

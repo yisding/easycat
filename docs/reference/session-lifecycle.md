@@ -35,8 +35,11 @@ for tests and scripts — it calls `stop(force=True)` on exit.
 
 `await session.stop()` is the preferred public teardown verb:
 
-- `stop()` / `stop(force=False)` — graceful: drains in-flight work (the
-  current agent turn, queued TTS, transport playback) before tearing down.
+- `stop()` / `stop(force=False)` — graceful: lets the reply in progress finish
+  (agent, TTS and playback, up to 10 seconds) and a running `prompt_agent()`
+  turn (up to 10 seconds) before tearing down. It does not wait for a caller who
+  is still talking, or once the caller has disconnected. A `greeting` that is
+  still playing is cut off.
 - `stop(force=True)` — aggressive: cancels in-flight work first via the
   cooperative `CancelToken` machinery, then tears down. This is what
   `async with session:` uses on exit.
@@ -71,7 +74,8 @@ knobs and [observability](../observability.md) for the inspection tooling.
 Between start and stop, the session exposes turn-level controls:
 
 - `await session.cancel_turn()` — cancel the in-flight turn (agent + TTS) without
-  stopping the session.
+  stopping the session. An agent that was speaking keeps only the part that was
+  heard, as after an interruption by the caller.
 - `await session.prompt_agent(text, role="system", speak=True)` — run a
   journaled application-initiated agent turn. Spoken prompts use the normal
   cancellable TTS/playback path and require a started, non-text session; set

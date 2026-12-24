@@ -27,6 +27,7 @@ from easycat.integrations.agents.base import AgentBridgeEvent, AgentRecorder, Ag
 from easycat.runtime import InMemoryRingBuffer
 from easycat.session._session import Session
 from easycat.session._types import SessionConfig
+from easycat.session.interruption import TtsChunk
 from easycat.tts.input import TTSInput
 from tests._bridge_helpers import _TestBridgeBase
 from tests.session._session_streaming_helpers import (
@@ -704,12 +705,13 @@ async def test_session_barge_in_drain_records_timeline_strings(monkeypatch: pyte
         return 1
 
     def _assert_string_chunks(
-        chunks: list[tuple[str, int, bool]],
+        chunks: list[TtsChunk],
         audio_bytes_sent: int,
+        **_kwargs: object,
     ) -> str:
         captured["called"] = True
         assert audio_bytes_sent == 1
-        assert all(isinstance(text, str) for text, _, _ in chunks)
+        assert all(isinstance(chunk.text, str) for chunk in chunks)
         return ""
 
     monkeypatch.setattr(

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "rationale": "application record snapshotting split below the threshold",
+  "rationale": "Playback-aware end of a turn, transport pacing, bridge-owned MCP connections, replaced-agent release, and VAD that only detects barge-in when the STT ends turns.",
   "counts": {
     "C901": 46,
     "PLR0912": 28,

@@ -91,7 +91,9 @@ async def wait_for_shutdown_signal(session: Session) -> None:
             return
 
         await stop_event.wait()
-        await session.stop()
+    # Outside the scope, so a second Ctrl-C ends a graceful stop that is still
+    # letting the bot finish its sentence.
+    await session.stop()
 
 
 def attach_runtime_feedback(session: Session) -> None:

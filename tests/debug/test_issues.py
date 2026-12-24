@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import pytest
+
+from easycat.debug._bundle_summary import summarise_bundle_records
 from easycat.debug._issues import IssueThresholds, _issue, build_issues
 
 
@@ -140,6 +143,43 @@ def test_build_issues_flags_slow_turn():
     assert slow
     assert slow[0]["value"] == 15_000.0
     assert slow[0]["threshold"] == IssueThresholds().slow_turn_wall_ms
+
+
+def test_long_reply_is_not_a_slow_turn():
+    """The turn lasts until the reply has been heard; the caller waited one second."""
+    records = [
+        _rec(1, "turn_started", wall_ms=0),
+        _rec(2, "tts_audio", wall_ms=1_000, duration_ms=14_000.0),
+        _rec(3, "bot_stopped_speaking", wall_ms=15_000),
+    ]
+    assert not [i for i in build_issues(records)["issues"] if i["code"] == "slow_turn"]
+
+
+def test_slow_turn_is_flagged_although_its_long_reply_was_interrupted():
+    """The caller waited 15 seconds, then heard one of the 20 seconds made."""
+    records = [
+        _rec(1, "turn_started", wall_ms=0),
+        _rec(2, "tts_audio", wall_ms=15_000, duration_ms=20_000.0),
+        _rec(3, "interruption", wall_ms=16_000),
+    ]
+    [slow] = [i for i in build_issues(records)["issues"] if i["code"] == "slow_turn"]
+    assert slow["value"] == 15_000.0
+
+
+@pytest.mark.parametrize("duration_ms", [float("inf"), float("nan"), 1e306])
+def test_unusable_audio_duration_does_not_stop_the_report(duration_ms: float):
+    records = [_rec(1, "tts_audio", duration_ms=duration_ms), _rec(2, "stt_final", text="")]
+    assert [i["code"] for i in build_issues(records)["issues"]] == ["empty_stt_final"]
+
+
+def test_records_outside_any_turn_are_not_a_slow_turn():
+    """Idle listening is recorded under ``no-turn`` for as long as the call lasts."""
+    records = [
+        _rec(1, "stage_start", turn_id="no-turn", wall_ms=0, stage="vad"),
+        _rec(2, "stage_complete", turn_id="no-turn", wall_ms=60_000, stage="vad"),
+    ]
+    assert build_issues(records)["issues"] == []
+    assert summarise_bundle_records(records).turn_count == 0
 
 
 def test_build_issues_sorts_errors_before_warnings():

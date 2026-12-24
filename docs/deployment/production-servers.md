@@ -172,6 +172,10 @@ capacity/draining collaborator, not `SessionManager`:
 4. Force-escalate (`session.stop(force=True)`) anything still active after the
    window; `force_shutdown_timeout_s` bounds the forced phase.
 
+A caller who is listening to a reply hears it to its end, for up to 10 seconds:
+a graceful `session.stop()` waits for it, and open `/ws` and WebRTC connections
+stay up meanwhile.
+
 `stop(force=True)` collapses the drain window to zero and force-stops
 immediately.
 

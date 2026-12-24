@@ -885,6 +885,7 @@ async def test_gated_replay_overflow_reconciles_pending_count_after_drain():
     assert router._replay_chunks_pending == 5
 
     await router._drain_outbound_audio()
+    await router._runtime_scope.drain("gated_replay_playout")
 
     assert len(transport.sent) == 3
     assert queue.empty()
@@ -931,6 +932,7 @@ async def test_gated_replay_tally_survives_a_send_completing_mid_enqueue():
     # The replay still completes normally once the chunks drain.
     state["running"] = False
     await router._drain_outbound_audio()
+    await router._runtime_scope.drain("gated_replay_playout")
 
     assert router._replay_chunks_pending == 0
     assert state["tm"].state == TurnManagerState.IDLE
@@ -1018,6 +1020,7 @@ async def test_gated_replay_overflow_reconciles_when_non_replay_chunk_drains_las
     assert router._replay_chunks_pending == 5
 
     await router._drain_outbound_audio()
+    await router._runtime_scope.drain("gated_replay_playout")
 
     assert transport.sent[-1] is live_chunk
     assert queue.empty()

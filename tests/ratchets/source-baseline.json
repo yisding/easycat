@@ -1,13 +1,13 @@
 {
   "version": 1,
-  "rationale": "debugger routes split into groups; the live-feed cursor remembers the last selection epoch it reported",
+  "rationale": "Playback-aware end of a turn, transport pacing, bridge-owned MCP connections, replaced-agent release, and VAD that only detects barge-in when the STT ends turns.",
   "counts": {
-    "cancelled_error_handler": 118,
+    "cancelled_error_handler": 119,
     "epoch_field": 13,
     "gather_return_exceptions": 21,
     "raw_task_spawn": 17,
     "shield_loop": 5,
-    "task_cancelling": 53
+    "task_cancelling": 54
   },
   "entries": [
     "cancelled_error_handler\tconfig/_telephony_wiring.py\t_OutboundPipelineWiring._on_screening_response\texcept asyncio.CancelledError\t5cd2397f33959d65\t0",
@@ -16,6 +16,7 @@
     "cancelled_error_handler\tintegrations/agents/llama_agents.py\tLlamaAgentsBridge._best_effort_cancel\texcept asyncio.CancelledError\t531dafdd8d833e12\t0",
     "cancelled_error_handler\tintegrations/agents/llama_agents.py\tLlamaAgentsBridge._invoke_local\texcept asyncio.CancelledError\t4f26b5d15cdc1aa4\t0",
     "cancelled_error_handler\tintegrations/agents/llama_agents.py\tLlamaAgentsBridge._invoke_remote\texcept asyncio.CancelledError\ted12c10820222b8e\t0",
+    "cancelled_error_handler\tintegrations/agents/openai_agents.py\tOpenAIAgentsBridge.invoke\texcept asyncio.CancelledError\tada38f25c345d3bc\t0",
     "cancelled_error_handler\tintegrations/agents/openai_agents.py\tOpenAIAgentsBridge.invoke\texcept asyncio.CancelledError\tb0cd6ed5f0979211\t0",
     "cancelled_error_handler\tintegrations/agents/pydantic_ai.py\tPydanticAIBridge._commit_interrupted_agent_run\texcept asyncio.CancelledError\t99c51236777c04b3\t0",
     "cancelled_error_handler\tintegrations/agents/pydantic_ai.py\tPydanticAIBridge._enter_warmup_agent_context\texcept asyncio.CancelledError\tfc45bfd80ad57813\t0",
@@ -167,12 +168,12 @@
     "raw_task_spawn\tsession/_session.py\tSession._cut_off_turn_playback\tasyncio.create_task\t002fb7c8f4960eaf\t0",
     "raw_task_spawn\tsession/_session.py\tSession._finish_interrupted_start\tasyncio.create_task\tc3c0859252009636\t0",
     "raw_task_spawn\tsession/_session.py\tSession._finish_turn_cancel\tasyncio.create_task\t1117c407567b25dc\t0",
-    "raw_task_spawn\tsession/_tts_scheduler.py\tTTSScheduler.begin_synthesis_with_bot_start\tasyncio.create_task\te4bad11047822fb7\t0",
+    "raw_task_spawn\tsession/_tts_scheduler.py\tTTSScheduler.begin_synthesis_with_bot_start\tasyncio.create_task\t8ffacc78eb5ac7ab\t0",
     "raw_task_spawn\tsession/_turn_runner.py\tTurnRunner._await_first_tts_lifecycle_ready\tasyncio.create_task\tb17094ca1220c0ea\t0",
     "raw_task_spawn\tsession/_turn_runner.py\tTurnRunner._cleanup_rejected_stt_start\tasyncio.create_task\ted136aca7ed47894\t0",
     "raw_task_spawn\tsession/_turn_runner.py\tTurnRunner.run_streaming_agent\tasyncio.create_task\t3c9486fb4a3d0296\t0",
     "raw_task_spawn\tsession/_turn_runner.py\tTurnRunner.run_streaming_agent\tasyncio.create_task\t65a734d4300baa01\t0",
-    "raw_task_spawn\tsession/_warmup.py\tWarmupRunner.run\tasyncio.create_task\t15fcf01d077c6d19\t0",
+    "raw_task_spawn\tsession/_warmup.py\tWarmupRunner.run\tasyncio.create_task\t4f094e9fa7bf2b00\t0",
     "raw_task_spawn\tstages/_capture.py\t_delete_blocking_artifact\tasyncio.create_task\tb7e1c417c6a0d071\t0",
     "raw_task_spawn\tstages/_capture.py\t_put_blocking_artifact\tasyncio.create_task\t7e868a22b5488d4e\t0",
     "raw_task_spawn\ttesting/contracts.py\tSTTProviderContractSuite.test_events_iterator_is_fresh_across_turns._cycle\tasyncio.create_task\tb4f397ab24f33ed2\t0",
@@ -195,6 +196,7 @@
     "task_cancelling\tserver/voice_server.py\tVoiceServer._finish_listener_cleanup_task\tTask.cancelling\t4c4fd1cba5cfda47\t0",
     "task_cancelling\tserver/voice_server.py\tVoiceServer._finish_listener_cleanup_task\tTask.cancelling\t97b0e2d243884e98\t0",
     "task_cancelling\tsession/_audio_router.py\tAudioRouter._await_non_cancellable_send\tTask.cancelling\ted8c5abdab511cda\t0",
+    "task_cancelling\tsession/_greeting.py\tGreetingController.request_interrupt\tTask.cancelling\t9c3f7545bde1e4c1\t0",
     "task_cancelling\tsession/_session.py\tSession._drain_force_runtime_signals\tTask.cancelling\t9a8e082bfd593441\t0",
     "task_cancelling\tsession/_session.py\tSession.stop\tTask.cancelling\tca4bad2549874da3\t0",
     "task_cancelling\tsession/_session.py\tSession.stop\tTask.cancelling\td2e70716c464ec8d\t0",

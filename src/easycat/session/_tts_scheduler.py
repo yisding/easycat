@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from easycat._bounded_queue import BoundedAudioQueue
@@ -37,6 +38,7 @@ from easycat.llm_output_processing import (
 )
 from easycat.runtime.context import RunContext
 from easycat.session._journal_sink import SessionJournalSink
+from easycat.session.interruption import RewrittenTTSInput
 from easycat.stages.tts import TTSStage
 from easycat.timeouts import TimeoutConfig
 from easycat.tts.input import TTSInput, resolve_tts_input_policy, strip_ssml_tags
@@ -184,6 +186,8 @@ class TTSScheduler:
             is_streaming=is_streaming,
             is_final=is_final,
         )
+        if payload.text != text:
+            return RewrittenTTSInput(payload.text, payload.format, agent_text=text)
         return payload
 
     # ── Synthesis ──────────────────────────────────────────────
@@ -195,20 +199,24 @@ class TTSScheduler:
         identity: Lease[TurnContext | None] | None = None,
         activity: Lease[TurnManagerState] | None = None,
     ) -> bool:
-        """Run the end-of-turn drain → stop → drain → clear sequence.
+        """Run the end-of-turn actions → playout → stop → clear sequence.
 
         The single owner of the bot-speaking stop / turn-clear decision:
         the streaming agent path (``TurnRunner._process_tts``) calls this
         so the barge-in / clear semantics live in exactly one place.
 
-        Drains pending session actions (end_call, transfer) *before*
-        transitioning the turn manager to IDLE. Since that drain can yield
-        to cancellation-resistant application cleanup, every later manager
-        transition is guarded against a barge-in successor. When
-        ``should_stop`` is signalled the outbound audio is drained before
-        stopping; otherwise the manager stops first and the queued tail
-        audio is drained afterwards so the router can still record sent
-        bytes and emit playback marks.
+        The manager stays in BOT_SPEAKING until the listener has heard the
+        reply, not merely until it has been synthesized. Speech during that
+        tail is therefore a barge-in: it flushes the queue, clears the
+        transport and corrects the agent's memory, like any other barge-in. A
+        session that cannot notice such speech waits only until everything has
+        been sent, because it hears the caller again once the manager is idle.
+
+        Pending session actions (end_call, transfer) are drained first; the
+        Session makes the ones that would cut the audio off wait for playout.
+        Since both waits can yield to cancellation-resistant application
+        cleanup or a barge-in, every later manager transition is guarded
+        against a successor.
 
         The turn pointer is only cleared while the captured identity remains
         current and the exact bot-speaking transition still owns the manager
@@ -223,42 +231,39 @@ class TTSScheduler:
         should_stop = await self._drain_session_actions()
         settled_activity: Lease[TurnManagerState] | None = None
         try:
-            if not self._turn_is_current(turn, identity) or not self._activity_is_current(
-                activity, TurnManagerState.BOT_SPEAKING
-            ):
+            still_speaking = partial(self._still_speaking, turn, identity, activity)
+            if not still_speaking():
                 return should_stop
-            if should_stop:
-                await self._audio_router.await_drain()
-                if self._turn_is_current(turn, identity) and self._activity_is_current(
-                    activity, TurnManagerState.BOT_SPEAKING
-                ):
-                    settled_activity = await self._turn_manager.bot_stopped_speaking()
+            if self._audio_router.hears_caller_during_playback:
+                await self._audio_router.await_playout(turn, still_wanted=still_speaking)
             else:
+                await self._audio_router.await_drain()
+                if still_speaking():
+                    await self._audio_router.flush_trailing_playback_mark(turn)
+            if still_speaking():
                 settled_activity = await self._turn_manager.bot_stopped_speaking()
-                if (
-                    self._turn_is_current(turn, identity)
-                    and settled_activity is not None
-                    and self._activity_is_current(settled_activity, TurnManagerState.IDLE)
-                ):
-                    await self._audio_router.await_drain()
         finally:
             actions = self._session_actions()
             if actions is not None:
                 actions.clear_no_interrupt()
-        turn_still_current = (
+        if (
             self._turn_is_current(turn, identity)
             and settled_activity is not None
             and self._activity_is_current(settled_activity, TurnManagerState.IDLE)
-        )
-        if turn_still_current:
-            assert settled_activity is not None
-            await self._audio_router.flush_trailing_playback_mark(turn)
-            turn_still_current = self._turn_is_current(
-                turn, identity
-            ) and self._activity_is_current(settled_activity, TurnManagerState.IDLE)
-            if turn_still_current:
-                self._clear_turn()
+        ):
+            self._clear_turn()
         return should_stop
+
+    def _still_speaking(
+        self,
+        turn: TurnContext | None,
+        identity: Lease[TurnContext | None],
+        activity: Lease[TurnManagerState],
+    ) -> bool:
+        """Whether ``turn`` is still the one the bot is speaking for."""
+        return self._turn_is_current(turn, identity) and self._activity_is_current(
+            activity, TurnManagerState.BOT_SPEAKING
+        )
 
     def _turn_is_current(
         self,
@@ -292,6 +297,7 @@ class TTSScheduler:
         is_active: Callable[[], bool] | None,
         lifecycle_ready: asyncio.Future[bool] | None = None,
         activity_started: Callable[[Lease[TurnManagerState]], None] | None = None,
+        progress: TTSSynthResult | None = None,
     ) -> asyncio.Task[TTSSynthResult]:
         """Start provider work while dispatching ``BotStartedSpeaking``.
 
@@ -308,6 +314,7 @@ class TTSScheduler:
                 token,
                 is_active=is_active,
                 start_barrier=barrier,
+                progress=progress,
             )
         )
         self.adopt_turn_child_task(task)

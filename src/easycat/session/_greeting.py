@@ -5,7 +5,8 @@ start or outbound callee pick-up), the controller synthesizes the
 configured greeting once via the bypass path so it plays even while a
 classification gate is still buffering (the outbound answering-machine
 window).  Only the first occurrence is honoured, so a warm-transfer
-re-answer (a second ``CallAnswered``) does not re-greet.
+re-answer (a second ``CallAnswered``) does not re-greet.  A caller who
+starts talking over the greeting interrupts it, as with any bot speech.
 
 The controller subscribes itself to the event bus and owns the greeting
 task; Session's ``stop()`` delegates the task cancel to :meth:`cancel`.
@@ -33,6 +34,7 @@ class GreetingController:
         *,
         greeting: str | None,
         synthesize: Callable[[str], Awaitable[None]],
+        await_playout: Callable[[], Awaitable[None]],
         event_bus: EventBus,
         runtime_scope: RuntimeScope,
         journal_sink: SessionJournalSink,
@@ -40,6 +42,7 @@ class GreetingController:
     ) -> None:
         self._greeting = greeting
         self._synthesize = synthesize
+        self._await_playout = await_playout
         self._event_bus = event_bus
         self._runtime_scope = runtime_scope
         self._journal_sink = journal_sink
@@ -92,12 +95,29 @@ class GreetingController:
         try:
             await self._synthesize(greeting)
             self._spoken = True
+            # Stay "in progress" until the caller has heard it, not just until
+            # it was synthesized, so speech over the tail still interrupts it.
+            await self._await_playout()
         except asyncio.CancelledError:
             raise
         except Exception:
             logger.debug("Failed to synthesize greeting", exc_info=True)
 
     # ── Cancellation ─────────────────────────────────────────────
+
+    def request_interrupt(self) -> bool:
+        """Cancel a greeting the caller is talking over.
+
+        Returns whether one was still playing; a second call for the same
+        greeting returns ``False``. An interrupted greeting counts as spoken: a
+        later ``CallAnswered`` does not repeat it.
+        """
+        task = self._task
+        if task is None or task.done() or task.cancelling():
+            return False
+        self._spoken = True
+        task.cancel()
+        return True
 
     async def cancel(self) -> None:
         """Drain the in-flight greeting task (graceful stop path)."""

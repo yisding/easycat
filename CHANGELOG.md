@@ -65,6 +65,25 @@ versioning contract that begins at 1.0.0 is documented in
 
 ### Changed
 
+- `BotStoppedSpeaking` now fires when the listener should have heard the whole
+  reply, as documented. It used to fire when synthesis finished, which with a
+  fast TTS service could be seconds earlier. Until then `session.turn_state`
+  stays `bot_speaking`, a spoken `prompt_agent()` returns only once it has been
+  heard (an interruption until then raises `CancelledError`, as it did during
+  synthesis), and a new one replaces the reply in progress instead of
+  queueing behind it. Where the STT ends the turns and there is no VAD to notice
+  an interruption, the event still fires once everything has been sent, so that
+  the caller's next words start a turn. A custom transport can report its exact remaining playout
+  with `pending_playout_ms()`; `WebRTCTransport` now does.
+- `await session.stop()` lets the reply in progress finish, for up to 10
+  seconds, as documented. It used to cancel the reply and drop its queued audio.
+  The same bound now holds for a running `prompt_agent()`, whose speech was cut
+  off too. Playback is not waited for once the caller has hung up. `VoiceServer`
+  keeps `/ws` connections open while it drains, so those callers hear the end of
+  the reply as well.
+  `stop(force=True)`, which `async with session:` uses, still cuts it off.
+- A caller who talks over the configured `greeting` interrupts it. The greeting
+  keeps playing while outbound answering-machine detection is still deciding.
 - Python 3.15 is supported and tested: PR CI runs the quick slice on 3.11 and
   3.15, and the nightly full-local matrix covers 3.11 through 3.15. The
   onnxruntime-backed extras (`quickstart`, `silero-vad`, `smart-turn`,
@@ -97,6 +116,46 @@ versioning contract that begins at 1.0.0 is documented in
 
 ### Fixed
 
+- Bundle diagnostics report interruptions and long replies correctly. The
+  barge-in cutoff (`user_speech_start_to_bot_stopped_ms`) was blank for real
+  barge-ins, `slow_turn` flagged turns whose reply was merely long, `dead_air`
+  could only fire on `debug="full"` recordings, `empty_stt_final` claimed the
+  agent had run, and records written outside any turn counted as a turn (a slow
+  one, after ten seconds). [docs/latency.md](docs/latency.md) now says where the
+  end-of-turn wait shows up.
+- Long replies are no longer cut short on microphone and WebRTC sessions. A TTS
+  service that ran more than about 10 seconds ahead of playback (2 seconds on
+  WebRTC with 20 ms chunks) overran the transport's queue, and the rest of the
+  reply was dropped. Audio is now sent about 5 seconds ahead and waits in the
+  session's own queue, which holds two minutes of 20 ms chunks.
+  `easycat.recipes.speak()` had the same fault.
+- Barge-in works for the whole reply. When synthesis had finished but the phone
+  provider or browser was still playing the reply, caller speech started a new
+  turn without clearing that audio, so the bot kept talking over the caller and
+  the agent remembered the whole reply as heard.
+- Ending or transferring a call, or sending DTMF through the phone provider's
+  API, now waits until the caller has heard the reply, so the hang-up no longer
+  cuts off the goodbye.
+- A barge-in while a sentence is still being synthesized counts the part the
+  caller heard. The agent used to be told that none of that sentence was heard.
+- An interrupted agent remembers its own words. With an output processor that
+  respells names or digits for the voice, it used to remember the respelled text
+  ("shi-vawn" for "Siobhan"). `session.cancel_turn()` now shortens the agent's
+  memory to what was heard at any point of the reply, not only while it is still
+  being synthesized.
+- `EasyConfig(mcp_servers=[...])` works with OpenAI Agents SDK agents. The URIs
+  reached the SDK as plain strings, so every turn failed with an
+  `AttributeError`. EasyCat now opens each server once per session and closes
+  it when the session stops. A server that cannot connect fails the turn with
+  a `BridgeConfigurationError` that names it.
+- MCP servers set on an OpenAI Agents SDK `Agent`, or passed to
+  `OpenAIAgentsBridge` or `PydanticAIBridge`, are no longer dropped when the
+  session has no `mcp_servers`. The session's servers are added to them.
+- Raising `TimeoutConfig.agent_timeout` above 30 seconds takes effect.
+  `AgentRunnerConfig.timeout` follows it unless you set one. `TextSessionConfig`
+  now accepts `timeouts`, of which a text session uses `agent_timeout`.
+- `session.stop()` releases what an agent replaced through `session.agent = ...`
+  still holds open.
 - `TwilioSessionActionExecutor` now requests session stop after a
   `SendDTMFAction`. Twilio plays outbound DTMF by replacing the call's TwiML,
   which ends the session's `<Connect><Stream>` media stream and then the call,
@@ -190,6 +249,12 @@ versioning contract that begins at 1.0.0 is documented in
   its last samples at `finish()`. TTS: default phone pauses cover `+`
   international numbers with 5+ digit groups, and chained SSML
   `PauseProcessor` / `PhoneticReplacementProcessor` keep earlier markup.
+- The caller can interrupt the bot when the STT provider ends the turns itself
+  (Deepgram Flux, Cartesia ink-2, ElevenLabs realtime). EasyCat built no VAD for
+  these providers, so nothing noticed the caller speaking and the bot talked over
+  them. It now runs the configured VAD to detect barge-in only; the provider
+  still ends every turn. Without a VAD backend the session logs a warning and
+  runs as before, and `easycat plan` reports the missing extra as a warning.
 
 ## 0.1.0 - Unreleased
 

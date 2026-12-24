@@ -143,6 +143,13 @@ class TurnContext:
         self.audio_send_log.append((send_time, size, duration_ms))
         self.bytes_since_last_mark += size
 
+    @property
+    def all_sent_audio_acknowledged(self) -> bool:
+        """Whether the far end has confirmed playing every byte sent so far."""
+        return bool(self.playback_ack_log) and (
+            self.playback_ack_log[-1][1] >= self.audio_bytes_sent
+        )
+
     def _record_audio_send_log_eviction(self, entry: tuple[float, int, float]) -> None:
         """Fold an evicted send-log entry into cumulative playback accounting."""
         send_time, size, duration_ms = entry

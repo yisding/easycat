@@ -282,20 +282,20 @@ async def test_ready_503_when_plan_has_blocking_errors(
 def test_ready_is_ready_for_a_native_endpointing_profile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """DX1-D1: readiness must not block on a VAD the session never builds.
+    """Readiness must not block on a VAD the session can start without.
 
     ``deepgram/flux-general-en`` declares ``native_endpointing``, so
-    ``create_session`` drives turns from STT FINAL events and constructs no VAD
-    at all. Before the fix ``/health/ready`` reported ``plan_has_blocking_errors``
-    on the absent ``silero-vad`` extra for a deployment that starts fine.
+    ``create_session`` drives turns from STT FINAL events and uses the VAD only
+    to notice barge-in. An absent ``silero-vad`` extra is a warning there, not a
+    reason to report ``/health/ready`` red for a deployment that starts fine.
 
     Uses a ``websocket`` transport so the profile itself pulls no install
     extra, and forces the VAD probe modules absent rather than depending on the
     checkout: a maintainer who ran ``uv sync --extra silero-vad`` has
     ``onnxruntime`` importable, and an ambient probe would make the
     ``deepgram/nova-2`` control's "extra is still missing" assertion fail there.
-    The control proves the ``off`` verdict is not vacuous — the same extra IS
-    blocking for a profile that does build a VAD.
+    The control proves the verdict is not vacuous — the same extra IS blocking
+    for a profile whose VAD ends turns.
     """
     monkeypatch.setenv("EASYCAT_SERVE_TOKEN", _RESOLVED_TOKEN)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-stub")
@@ -321,8 +321,9 @@ def test_ready_is_ready_for_a_native_endpointing_profile(
         _write_manifest(native_dir, stt="deepgram/flux-general-en", transport="websocket")
     )
     payload = native.plan_payload()
-    assert payload["selected"]["vad"]["provider"] == "off"
-    assert payload["selected"]["vad"]["capabilities"] == ["disabled"]
+    assert payload["selected"]["vad"]["provider"] == "silero"
+    assert "barge_in_only" in payload["selected"]["vad"]["capabilities"]
+    assert "vad_extra_silero-vad_missing_degraded" in payload["warnings"]
     assert payload["missing_extras"] == []
     assert payload["has_blocking_errors"] is False
     # The tuple ``VoiceServerHealth`` turns into the 200/503 verdict

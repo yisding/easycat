@@ -1,17 +1,17 @@
 {
   "version": 1,
-  "update_rationale": "gh-1167: text turns fence queued SessionActions when their cancel token fired",
+  "update_rationale": "Playback-aware end of a turn, transport pacing, bridge-owned MCP connections, replaced-agent release, and VAD that only detects barge-in when the STT ends turns.",
   "counts": {
     "categories": {
       "activity_state_predicate": 4,
       "null_object_predicate": 29,
       "phase_latch_predicate": 1,
-      "token_cancellation_predicate": 15,
+      "token_cancellation_predicate": 16,
       "token_ownership_predicate": 3
     },
     "roles": {
       "activity": 4,
-      "cancellation": 15,
+      "cancellation": 16,
       "null_object": 29,
       "phase_latch": 1,
       "token_ownership": 3
@@ -55,6 +55,7 @@
     "token_cancellation_predicate\tsession/_stt_committer.py\tSTTCommitter._start_segment_commit\tturn.cancel_token.is_cancelled\tddee11ccfa462093\t0\tcancellation\tCooperative cancellation participates in effect admission.",
     "token_cancellation_predicate\tsession/_stt_committer.py\tSTTCommitter.commit_now\tturn.cancel_token.is_cancelled\tddee11ccfa462093\t0\tcancellation\tCooperative cancellation participates in effect admission.",
     "token_cancellation_predicate\tsession/_stt_committer.py\tSTTCommitter.start_event_loop._consume\tturn.cancel_token.is_cancelled\tddee11ccfa462093\t0\tcancellation\tCooperative cancellation participates in effect admission.",
+    "token_cancellation_predicate\tsession/_turn_runner.py\tTurnRunner._cancel_tts_for_streaming_turn\tst.token.is_cancelled\t7d151c5925822f85\t0\tcancellation\tCooperative cancellation participates in effect admission.",
     "token_cancellation_predicate\tsession/_turn_runner.py\tTurnRunner._consume_tts_payloads\tst.token.is_cancelled\t7d151c5925822f85\t0\tcancellation\tCooperative cancellation participates in effect admission.",
     "token_cancellation_predicate\tsession/_turn_runner.py\tTurnRunner._execute_text_turn\tcancel_token.is_cancelled\tf9722bc08564741c\t0\tcancellation\tCooperative cancellation participates in effect admission.",
     "token_cancellation_predicate\tsession/_turn_runner.py\tTurnRunner._is_active_voice_turn\ttoken.is_cancelled\tfd37cdf50d365535\t0\tcancellation\tCooperative cancellation participates in effect admission.",

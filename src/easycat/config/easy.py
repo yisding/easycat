@@ -37,6 +37,7 @@ from easycat.config._telephony_config import TelephonyConfig
 from easycat.config._validation import (
     _validate_common,
     _validate_on_agent_failure,
+    _validate_timeouts,
 )
 from easycat.echo_cancellation import (
     EchoCancellationConfig,
@@ -256,10 +257,12 @@ class EasyConfig(_AgentSessionConfig):
             diagnostics and failure handling.
         greeting / dnc_list / caller_id_exposure: Conversation and telephony
             policies.
-        mcp_servers: Optional list of MCP server URIs to pass through to
-            agent bridges.  Accepted schemes: ``stdio://``, ``sse://``,
-            ``http://``, ``https://``.  Frozen per session — mid-session
-            changes are not supported.
+        mcp_servers: Optional list of MCP server URIs whose tools the agent
+            can call, on top of any servers it was built with.  Accepted
+            schemes: ``stdio://``, ``sse://``, ``http://``, ``https://``.
+            Read by OpenAI Agents SDK agents, PydanticAI agents, and custom
+            workflows.  Frozen per session — mid-session changes are not
+            supported.
     """
 
     openai_api_key: str | None = field(default=None, repr=False)
@@ -336,8 +339,8 @@ class EasyConfig(_AgentSessionConfig):
         # (Deepgram Flux, Cartesia ink-2, ElevenLabs realtime VAD), which can
         # arrive either typed or as a ``"provider/model"`` string spec — only
         # recognizable once ``parse_stt_string`` has run above.  Computing it
-        # before string resolution left the string form with smart-turn (and a
-        # Silero VAD) on, diverging from the typed form.
+        # before string resolution left the string form with smart-turn on,
+        # diverging from the typed form.
         self._smart_turn_default: SmartTurnConfig | None = None
         self._smart_turn_default_snapshot: SmartTurnConfig | None = None
         self._renormalize_smart_turn()
@@ -381,9 +384,7 @@ class EasyConfig(_AgentSessionConfig):
         """Validate mutable config immediately before allocating session resources."""
         self._validate_common_fields()
         _validate_on_agent_failure(self.on_agent_failure)
-        if not isinstance(self.timeouts, TimeoutConfig):
-            raise EasyConfigError("timeouts must be a TimeoutConfig instance.")
-        self.timeouts.validate()
+        _validate_timeouts(self.timeouts)
         if self.agent is None:
             raise EasyConfigError(
                 "agent is required for an audio session. Pass agent=... to EasyConfig."
@@ -430,7 +431,7 @@ class EasyConfig(_AgentSessionConfig):
         but smart-turn was not, so switching ``cfg.stt`` to a
         provider-side-endpointing provider (``"deepgram/flux"``) left the mic
         preset's smart-turn on.  ``_should_auto_turn_from_stt_final`` then
-        returns False, EasyCat's own VAD keeps running alongside the
+        returns False, EasyCat's own VAD keeps ending turns alongside the
         provider's, and the turn double-endpoints (duplicate ``STTFinal``,
         stalled classification gate).  gh 1027.
 
@@ -459,26 +460,13 @@ class EasyConfig(_AgentSessionConfig):
         """Surface VAD/pre-roll combinations that can clip utterance onset."""
         if not isinstance(self.vad, VADConfig) or self.turn_taking.mode != TurnMode.VAD:
             return
-        smart_turn_enabled = (
-            isinstance(self.smart_turn, SmartTurnConfig) and self.smart_turn.enabled
-        )
-        voicemail_vad_enabled = bool(self.telephony and self.telephony.enable_voicemail_detector)
-        if (
-            _stt_uses_native_endpointing(self.stt)
-            and not smart_turn_enabled
-            and not voicemail_vad_enabled
-        ):
-            # This is the same native-endpointing path that
-            # _should_auto_turn_from_stt_final() uses to disable EasyCat's VAD
-            # stage. Neither pre-roll nor min_speech_duration participates.
-            return
         required_ms = self.vad.min_speech_duration_ms + _MIN_VAD_PRE_ROLL_MARGIN_MS
         if self.turn_taking.pre_roll_ms >= required_ms:
             return
         logger.warning(
             "turn_taking.pre_roll_ms=%d is shorter than "
             "vad.min_speech_duration_ms=%d plus the %d ms onset margin; "
-            "the start of each utterance may be clipped. Increase pre_roll_ms "
+            "the start of the speech may be clipped. Increase pre_roll_ms "
             "to at least %d or lower min_speech_duration_ms.",
             self.turn_taking.pre_roll_ms,
             self.vad.min_speech_duration_ms,
@@ -681,6 +669,8 @@ class TextSessionConfig(_AgentSessionConfig):
     Validated by the same :func:`_validate_common` as :class:`EasyConfig`.
     """
 
+    # Only ``agent_timeout`` applies: a text session has no STT or TTS stage.
+    timeouts: TimeoutConfig = field(default_factory=TimeoutConfig)
     session_id: str | None = None
     data_dir: str | Path | None = None
     # Match EasyConfig(record_to=...): text sessions can auto-export a
@@ -693,6 +683,7 @@ class TextSessionConfig(_AgentSessionConfig):
     def _validate_for_session(self) -> None:
         """Revalidate a possibly mutated config before allocating resources."""
         self._validate_common_fields()
+        _validate_timeouts(self.timeouts)
 
     @classmethod
     def from_kwargs(

@@ -193,11 +193,29 @@ async def _next_bridge_event(
 # ── Configuration ───────────────────────────────────────────────────
 
 
+class _DefaultTimeout(float):
+    """A runner timeout the user did not choose.
+
+    It reads as its plain number, and being a type rather than a flag it
+    survives ``dataclasses.replace`` and ``copy.deepcopy``. Any value the user
+    assigns is an ordinary float, so ``timeout=30.0`` still counts as chosen.
+    """
+
+    __slots__ = ()
+
+
 @dataclass
 class AgentRunnerConfig:
-    """Configuration for AgentRunner."""
+    """Configuration for AgentRunner.
 
-    timeout: float | None = 30.0
+    Leave ``timeout`` unset to have a session's runner follow
+    ``TimeoutConfig.agent_timeout``; a runner used without a session then
+    allows 30 seconds. A number is a separate limit on the wrapped agent, and
+    the shorter of it and ``agent_timeout`` ends a voice turn. ``None`` removes
+    the runner's limit.
+    """
+
+    timeout: float | None = _DefaultTimeout(30.0)
     # Start simple ``run(text) -> str`` agents as soon as STT produces a
     # final segment, overlapping model latency with endpoint confirmation.
     # Stateful ExternalAgentBridge implementations are excluded because the
@@ -210,7 +228,7 @@ class AgentRunnerConfig:
     def __post_init__(self) -> None:
         if self.timeout is not None and not is_finite_number(self.timeout):
             raise ValueError("AgentRunnerConfig.timeout must be a finite number or None")
-        if self.timeout is not None:
+        if self.timeout is not None and not isinstance(self.timeout, _DefaultTimeout):
             self.timeout = float(self.timeout)
         if not isinstance(self.preemptive_generation, bool):
             raise ValueError(  # noqa: TRY004 domain-specific validation error
@@ -266,6 +284,7 @@ class AgentRunner:
     ) -> None:
         self._agent = agent
         self._config = config or AgentRunnerConfig()
+        self._session_timeout: float | None = None
         self._history: list[dict[str, str]] = []
         self._is_bridge = isinstance(agent, ExternalAgentBridge)
         # Whether the turn currently in flight has been mirrored into
@@ -286,6 +305,18 @@ class AgentRunner:
     def is_bridge(self) -> bool:
         """Whether the wrapped agent is itself an ``ExternalAgentBridge``."""
         return self._is_bridge
+
+    @property
+    def _timeout(self) -> float | None:
+        """Seconds one run may take, or ``None`` for no limit."""
+        timeout = self._config.timeout
+        if self._session_timeout is not None and isinstance(timeout, _DefaultTimeout):
+            return self._session_timeout
+        return timeout
+
+    def follow_session_timeout(self, timeout: float) -> None:
+        """Use the session's ``agent_timeout`` unless the config chose its own."""
+        self._session_timeout = timeout
 
     @property
     def is_passthrough_provider(self) -> bool:
@@ -338,16 +369,17 @@ class AgentRunner:
         self._validate_plain_turn_input(turn_input)
 
         started_at_ns = time.monotonic_ns()
+        timeout = self._timeout
         try:
-            if self._config.timeout is not None:
+            if timeout is not None:
                 response = await asyncio.wait_for(
                     self._agent.run(turn_input.text),
-                    timeout=self._config.timeout,
+                    timeout=timeout,
                 )
             else:
                 response = await self._agent.run(turn_input.text)
         except TimeoutError:
-            raise AgentTimeoutError(self._config.timeout or 0) from None
+            raise AgentTimeoutError(timeout or 0) from None
         response = _require_agent_text(response, source="plain agent response")
 
         return PreparedAgentResponse(
@@ -457,7 +489,7 @@ class AgentRunner:
                 role=turn_input.role,
             )
         accumulated = AgentTextStream()
-        timeout = self._config.timeout
+        timeout = self._timeout
         deadline = time.monotonic() + timeout if timeout is not None else None
         inner_iter = self._agent.invoke(bridge_input, recorder, cancel_token)
         tool_drain = _BridgeToolDrain()
@@ -539,15 +571,14 @@ class AgentRunner:
 
         self._history.append({"role": "user", "content": turn_input.text})
 
+        timeout = self._timeout
         try:
-            response = await _await_with_timeout(
-                self._agent.run(turn_input.text), self._config.timeout
-            )
+            response = await _await_with_timeout(self._agent.run(turn_input.text), timeout)
             response = _require_agent_text(response, source="plain agent response")
         except TimeoutError:
             self._history.pop()
             self._close_simple_cursor(recorder, cursor, reason="timeout")
-            raise AgentTimeoutError(self._config.timeout or 0)
+            raise AgentTimeoutError(timeout or 0)
         except Exception:
             self._history.pop()
             self._close_simple_cursor(recorder, cursor, reason="error")

@@ -108,8 +108,7 @@ class CartesiaSTT(WebSocketSTTBase):
     ``turn.resume`` / ``turn.end``) from its built-in semantic turn
     detection. These are acknowledged but not required by EasyCat: the
     transcript ``is_final`` flag still drives FINAL emission, so the model's
-    built-in endpointing flows through the normal partial/final path without
-    a separate VAD stage.
+    built-in endpointing ends turns through the normal partial/final path.
     """
 
     def __init__(self, config: CartesiaSTTConfig) -> None:

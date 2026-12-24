@@ -82,8 +82,9 @@ uv run pytest
 - **Swap STT providers:** add `stt="deepgram/flux"` to the `VoiceApp(...)` call
   in `make_app()`, add
   `deepgram` to the `easycat[...]` dependency in `pyproject.toml`,
-  run `uv sync`, and put `DEEPGRAM_API_KEY` in `.env`. Flux STT collapses
-  VAD + STT + endpointing into one streaming connection for lower latency.
+  run `uv sync`, and put `DEEPGRAM_API_KEY` in `.env`. Flux decides
+  when the caller's turn is over on the same connection that transcribes it.
+  EasyCat's VAD stays on, only to notice the caller interrupting the bot.
 - **Try a different TTS voice:** pass `tts="openai"` with a specific voice via
   a typed `OpenAITTSConfig(voice="shimmer")`.
 - **Debug a session:** `debug="full"` enriches the SQLite journal under

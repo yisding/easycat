@@ -166,7 +166,7 @@ TRANSPORT_BACKENDS_BY_CONFIG_TYPE["WebTransportTransportConfig"] = RoleBackend(
     config_type="WebTransportTransportConfig",
     extra="webtransport",
     capabilities=frozenset({"browser", "duplex_audio"}),
-    default_echo_cancellation_enabled=True,
+    default_echo_cancellation_enabled=False,
 )
 
 

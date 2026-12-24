@@ -199,6 +199,9 @@ Two of the wrappers are more than `asyncio.wait_for`:
   `agent_stream_aborted` and cancels only the agent task on expiry — the TTS
   consumer stays alive so a configured failure fallback can still be spoken
   (`on_agent_failure`; see the [EasyConfig reference](../reference/easyconfig.md)).
+  `AgentRunner` applies a deadline of its own inside that one. `Session` points
+  it at `agent_timeout` unless the user set `AgentRunnerConfig.timeout`, so
+  raising `agent_timeout` raises both. Text turns have only the runner's.
 - `with_tts_timeout` is a **first-byte** deadline over an async iterator, not a
   whole-synthesis budget. It arms until the first *non-empty audio* event;
   marker and empty-audio events are still yielded but neither disarm nor reset
@@ -311,6 +314,10 @@ actions such as end call, transfer, DTMF, SMS, DNC changes, and custom
 requests. Executors declare `supports(action)` and perform the operation.
 Session appends a core executor after configured executors.
 
+Actions run when the reply has been synthesized. `EndCallAction`,
+`TransferCallAction` and `SendDTMFAction` discard audio the caller has not heard,
+so they first wait for playback to finish.
+
 Action cancellation and audible interruption are separate policies. An action
 may set `no_interrupt` while it reaches a safe point, but code must not use a
 long-running tool as justification for continuing stale bot audio. Review
@@ -319,8 +326,9 @@ long-running tool as justification for continuing stale bot audio. Review
 ## 4.8 Barge-In Is a Multi-Phase Protocol
 
 When VAD reports speech during `PROCESSING` or `BOT_SPEAKING`,
-`TurnManager` invokes the session's barge-in callback. The critical sequence
-is:
+`TurnManager` invokes the session's barge-in callback. That holds even when the
+STT provider ends the turns: barge-in is then the only thing VAD does. The
+critical sequence is:
 
 ```mermaid
 sequenceDiagram
@@ -358,7 +366,10 @@ providers and journal.
 
 [`session/interruption.py`](../../src/easycat/session/interruption.py) combines
 TTS chunk timelines with playback evidence from `TurnContext`. The result is
-the best estimate of assistant text actually delivered before cutoff.
+the best estimate of assistant text actually delivered before cutoff. A barge-in
+often lands while a sentence is still being synthesized. Its total length is then
+unknown, so the estimate uses the pace of the reply's finished sentences, or a
+typical speaking speed for the first one.
 
 Two interruption history modes are supported:
 

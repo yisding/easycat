@@ -383,25 +383,20 @@ def _native_endpointing_stt(monkeypatch: pytest.MonkeyPatch) -> EasyConfig:
     )
 
 
-def _native_endpointing_checks_vad_skipped(
+def _native_endpointing_checks_vad_barge_in_only(
     plan: ProviderPlan, built: ConstructedInputs, config: EasyConfig
 ) -> None:
     del config
-    assert built.vad is None
-    assert built.enable_vad is False
+    # The session builds the configured VAD, but only to notice barge-in.
+    assert built.vad is not None
+    assert built.enable_vad is True
     assert built.auto_turn_from_stt_final is True
-    # DX1-D1: the planner used to select ``silero`` here and block readiness on
-    # ``silero-vad`` for a session that builds no VAD at all. It now mirrors the
-    # skipped stage, so the extra is not a gap. (This row carried an
-    # ``xfail(strict=True)`` until the fix landed.)
-    assert plan.selected["vad"].provider == "off"
-    assert plan.selected["vad"].capabilities == frozenset({"disabled"})
-    assert plan.selected["vad"].extra is None
+    assert plan.selected["vad"].provider == "silero"
+    assert "endpointing" not in plan.selected["vad"].capabilities
+    # The session starts without a VAD, so its extra never blocks readiness. The
+    # row's websocket + deepgram + openai config pulls no other extra, so this
+    # holds whatever is installed.
     assert "silero-vad" not in plan.missing_extras
-    # The headline symptom of D1, on the ``EasyConfig`` path the design states
-    # the repro as: readiness flipped from blocked to ready for a session that
-    # already started fine. The row's websocket + deepgram + openai config pulls
-    # no other extra, so this holds whatever is installed.
     assert plan.has_blocking_errors is False
 
 
@@ -450,9 +445,9 @@ def _native_endpointing_overridden_by_late_smart_turn_bool(
 
     ``EasyConfig.smart_turn`` is typed ``SmartTurnConfig | bool | None`` and
     ``create_session`` re-normalizes it in ``_validate_for_session``, so this is
-    a supported spelling that builds a VAD. A planner reading the raw attribute
-    saw ``getattr(True, "enabled", False)`` -> ``False`` and reported the role
-    ``off``. The construction-time ``smart_turn=True`` row above cannot catch
+    a supported spelling that gives endpointing back to the VAD. A planner
+    reading the raw attribute saw ``getattr(True, "enabled", False)`` ->
+    ``False`` and missed that. The construction-time ``smart_turn=True`` row above cannot catch
     that: ``__post_init__`` has already turned it into a ``SmartTurnConfig``.
     """
     config = _native_endpointing_overridden_by_smart_turn(monkeypatch)
@@ -466,7 +461,7 @@ def _native_endpointing_overridden_by_late_sensitivity(
     """``smart_turn_sensitivity`` assigned AFTER construction.
 
     ``_normalize_smart_turn_config`` forces ``enabled=True`` whenever a
-    sensitivity is set, so the VAD comes back even though ``smart_turn`` still
+    sensitivity is set, so the VAD ends turns again even though ``smart_turn`` still
     holds the ``enabled=False`` default this transport/STT pair resolved.
     """
     monkeypatch.setenv("DEEPGRAM_API_KEY", "dg-test")
@@ -482,22 +477,22 @@ def _native_endpointing_overridden_by_late_sensitivity(
     return config
 
 
-def _native_endpointing_checks_vad_built(
+def _native_endpointing_checks_vad_ends_turns(
     plan: ProviderPlan, built: ConstructedInputs, config: EasyConfig
 ) -> None:
     del config
     assert built.vad is not None
     assert built.enable_vad is True
     assert built.auto_turn_from_stt_final is False
-    # A skipped VAD must never hide a live one: the override takes endpointing
-    # back from the STT, so the plan has to describe the stage the session
-    # builds. Neither ``extra`` nor ``missing_extras`` is asserted here — both
-    # depend on whether the checkout installed ``silero-vad``; the fake-probe
+    # The barge-in-only downgrade must not outlive the override: it takes
+    # endpointing back from the STT, so the VAD is required again. Neither
+    # ``extra`` nor ``missing_extras`` is asserted here — both depend on whether
+    # the checkout installed ``silero-vad``; the fake-probe
     # peer ``test_resolution.py::
     # test_late_smart_turn_override_keeps_the_vad_role_and_its_extra`` pins the
     # blocking gap deterministically.
     assert plan.selected["vad"].provider == "auto"
-    assert "disabled" not in plan.selected["vad"].capabilities
+    assert "endpointing" in plan.selected["vad"].capabilities
 
 
 def _custom_instances(monkeypatch: pytest.MonkeyPatch) -> EasyConfig:
@@ -680,25 +675,27 @@ _ROWS: dict[str, _Row] = {
     "noise_reduction_off": _Row(_noise_reduction_off, checks=_noise_reduction_off_checks),
     "noise_reduction_on": _Row(_noise_reduction_on, checks=_noise_reduction_on_checks),
     "native_endpointing_stt": _Row(
-        _native_endpointing_stt, checks=_native_endpointing_checks_vad_skipped
+        _native_endpointing_stt, checks=_native_endpointing_checks_vad_barge_in_only
     ),
     "native_endpointing_overridden_by_smart_turn": _Row(
-        _native_endpointing_overridden_by_smart_turn, checks=_native_endpointing_checks_vad_built
+        _native_endpointing_overridden_by_smart_turn,
+        checks=_native_endpointing_checks_vad_ends_turns,
     ),
     "native_endpointing_overridden_by_push_to_talk": _Row(
         _native_endpointing_overridden_by_push_to_talk,
-        checks=_native_endpointing_checks_vad_built,
+        checks=_native_endpointing_checks_vad_ends_turns,
     ),
     "native_endpointing_overridden_by_voicemail": _Row(
-        _native_endpointing_overridden_by_voicemail, checks=_native_endpointing_checks_vad_built
+        _native_endpointing_overridden_by_voicemail,
+        checks=_native_endpointing_checks_vad_ends_turns,
     ),
     "native_endpointing_overridden_by_late_smart_turn_bool": _Row(
         _native_endpointing_overridden_by_late_smart_turn_bool,
-        checks=_native_endpointing_checks_vad_built,
+        checks=_native_endpointing_checks_vad_ends_turns,
     ),
     "native_endpointing_overridden_by_late_sensitivity": _Row(
         _native_endpointing_overridden_by_late_sensitivity,
-        checks=_native_endpointing_checks_vad_built,
+        checks=_native_endpointing_checks_vad_ends_turns,
     ),
     "custom_instances": _Row(_custom_instances, checks=_custom_instances_checks),
     "custom_stt_reports_unknown_capabilities": _Row(
@@ -784,15 +781,16 @@ def test_preview_matches_constructed_values(case_id: str, monkeypatch: pytest.Mo
         asyncio.run(built.session.stop(force=True))
 
 
-def test_native_endpointing_profile_reports_vad_off() -> None:
-    """DX1-D1, the operator-visible half: readiness for a manifest profile.
+def test_native_endpointing_profile_warns_instead_of_blocking_on_the_vad_extra() -> None:
+    """The operator-visible half: readiness for a manifest profile.
 
-    A manifest whose STT owns endpointing needs no VAD, so ``/health/ready``
-    must not block on a VAD extra. ``transport="websocket"`` on purpose: a
-    ``local`` profile blocks on the unrelated ``local`` extra in a
+    A manifest whose STT owns endpointing runs without a VAD, so
+    ``/health/ready`` must not block on a VAD extra — but the caller then cannot
+    interrupt the bot, so the plan must say so. ``transport="websocket"`` on
+    purpose: a ``local`` profile blocks on the unrelated ``local`` extra in a
     dev-group-only environment and would mask the assertion. The
-    ``deepgram/nova-2`` control proves the extra IS blocking for a profile that
-    does build a VAD, so the ``off`` verdict is not vacuous.
+    ``deepgram/nova-2`` control proves the extra IS blocking for a profile whose
+    VAD ends turns, so the verdict is not vacuous.
     """
     from easycat.planning._resolution import ProbeEnvironment
     from easycat.planning.provider_plan import _plan_with_probe
@@ -815,8 +813,9 @@ def test_native_endpointing_profile_reports_vad_off() -> None:
     assert control.has_blocking_errors is True
 
     plan = _plan("deepgram/flux-general-en")
-    assert plan.selected["vad"].provider == "off"
-    assert plan.selected["vad"].capabilities == frozenset({"disabled"})
+    assert plan.selected["vad"].provider == "auto"
+    assert "barge_in_only" in plan.selected["vad"].capabilities
+    assert "vad_extra_silero-vad_missing_degraded" in plan.warnings
     assert "silero-vad" not in plan.missing_extras
     assert plan.has_blocking_errors is False
 
@@ -971,7 +970,6 @@ def test_late_mutation_back_to_openai_restores_the_preset_default(
     config.stt = "deepgram/flux-general-en"
     built_flux = capture_construction(monkeypatch, config)
     try:
-        assert built_flux.enable_vad is False
         assert built_flux.auto_turn_from_stt_final is True
     finally:
         import asyncio
@@ -982,7 +980,6 @@ def test_late_mutation_back_to_openai_restores_the_preset_default(
     built_openai = capture_construction(monkeypatch, config)
     try:
         assert config.smart_turn.enabled is True
-        assert built_openai.enable_vad is True
         assert built_openai.auto_turn_from_stt_final is False
     finally:
         import asyncio

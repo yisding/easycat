@@ -241,8 +241,6 @@ def test_auto_turn_from_stt_final_table(
         stt_native_endpointing=stt_native_endpointing,
     )
     assert result is expected
-    # The VAD stage runs exactly when the STT is NOT driving turn boundaries.
-    assert decisions.vad_stage_enabled(auto_turn_from_stt_final=result) is not expected
 
 
 def _import_violations(source: str) -> list[str]:

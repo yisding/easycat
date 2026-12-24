@@ -88,6 +88,16 @@ ordering is firm:
    if the send raises, the stop is still replayed and the frame is not
    delivered.
 
+When STT finals end the turns (`auto_turn_from_stt_final`, set for providers
+that declare `native_endpointing`), VAD events in steps 6 and 9 are still
+published, but only one reaches `TurnManager`: `VADStartSpeaking` during
+`PROCESSING` or `BOT_SPEAKING`, which is a barge-in. From `IDLE`, two
+consecutive frames above an energy threshold start the turn instead. That
+threshold is not used for barge-in, because room noise would pass it and cut the
+bot off. The VAD is optional in this mode, so ten failed frames in a row switch
+it off for the session instead of ending the call
+([`tests/session/test_native_endpointing_barge_in.py`](../../tests/session/test_native_endpointing_barge_in.py)).
+
 [`AudioStage`](../../src/easycat/stages/audio.py) groups AEC and noise
 reduction as one replay stage but preserves the internal AEC-before-NR order.
 Noise reduction is nonlinear and can destroy the relationship the adaptive
@@ -261,7 +271,7 @@ the identity that requested it and re-check that identity at the effect.
 
 ## 3.7 STT Commitment
 
-On turn start, [`TurnRunner.on_turn_started`](../../src/easycat/session/_turn_runner.py)
+On turn start, [`TurnRunner.on_turn_publication`](../../src/easycat/session/_turn_runner.py)
 begins the provider stream, primes pre-roll/turn audio through the STT stage,
 and then hands the open stream to the committer's event consumer.
 [`STTCommitter`](../../src/easycat/session/_stt_committer.py) owns the STT
@@ -319,10 +329,29 @@ rejects the arriving frame and emits an `inbound_queue_full`
 for current size and policy; do not duplicate those numbers in downstream
 docs or code.
 
+A transport that plays in real time can hold only so much. While it reports more
+than a few seconds of unplayed audio through `pending_playout_ms()`, the drain
+loop leaves the next chunk in the session's queue
+([`_transport_pacing.py`](../../src/easycat/_transport_pacing.py)), where a
+barge-in can still flush it.
+
 The router counts a chunk as in flight before awaiting the send lock, so a
 dequeued-but-contended chunk cannot disappear from both queue depth and drain
 accounting. See
 [`tests/session/test_audio_router.py`](../../tests/session/test_audio_router.py).
+
+The turn is not over when the queue is empty. TTS makes speech faster than it is
+spoken, so a transport, browser or phone provider usually still holds seconds of
+the reply. `AudioRouter.await_playout()` waits for that too, and
+`TTSScheduler.finalize_speaking_turn()` keeps the manager in `BOT_SPEAKING`
+until it returns, so that speech over the tail takes the barge-in path and
+clears the buffer. Where the STT ends the turns and no VAD works, nothing can
+notice that speech; the turn then ends once everything has been sent, because
+the session hears the caller again only from idle. A transport that knows its own buffer reports it through
+`pending_playout_ms()`; for the rest the end is estimated from the audio sent,
+and playback acknowledgements end the wait early. Session actions that discard
+audio, such as ending the call, wait the same way. See
+[`tests/session/test_playout_tail.py`](../../tests/session/test_playout_tail.py).
 
 ## 3.9 Accepted, Delivered, and Heard
 

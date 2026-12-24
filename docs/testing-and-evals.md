@@ -86,7 +86,7 @@ used as given, so the turn is key-free exactly when that agent is (the
 templates pass a keyless stand-in; a real framework agent still calls
 its model).
 
-`assert_latency` reuses the nearest-rank percentile code behind
+`assert_latency` reuses the interpolating percentile code behind
 `easycat validate latency`, so a budget asserted in a unit test means
 the same thing as one enforced in a validation lane. Every scaffolded
 template ships this pattern as `tests/test_agent.py` — offline and

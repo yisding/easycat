@@ -7,6 +7,7 @@ and records execution state to the journal via :class:`AgentRecorder`.
 from __future__ import annotations
 
 import asyncio
+import copy
 import logging
 import time
 from collections.abc import AsyncIterator, Mapping
@@ -26,6 +27,7 @@ from easycat.integrations.agents._openai_agents_events import (
     extract_tool_delta,
     map_run_item,
 )
+from easycat.integrations.agents._openai_agents_mcp import MCPConnections, parse_mcp_servers
 from easycat.integrations.agents._state_serialization import serialize_framework_state
 from easycat.integrations.agents.base import (
     AgentBridgeEvent,
@@ -48,6 +50,9 @@ from easycat.runtime.records import ErrorInfo
 # the imported type).
 if TYPE_CHECKING:
     from agents import Runner
+    from agents.mcp import MCPServer
+
+    from easycat.integrations.agents._openai_agents_mcp import MCPServerSpec
 else:
     try:
         from agents import Runner
@@ -102,6 +107,10 @@ def _resolve_model_id(candidate: Any) -> str | None:
     return None
 
 
+def _user_text(turn_input: AgentTurnInput | str) -> str:
+    return turn_input.text if isinstance(turn_input, AgentTurnInput) else str(turn_input)
+
+
 def _history_role(item: Any) -> Any:
     if isinstance(item, dict):
         return item.get("role")
@@ -140,6 +149,12 @@ class OpenAIAgentsBridge:
 
     Implements ``ExternalAgentBridge`` while capturing agent transitions,
     tool calls, and handoffs to the journal via the ``AgentRecorder``.
+
+    A turn can use the MCP servers on the agent itself, those in
+    ``mcp_servers``, and the session's. A server given as a URI is opened by
+    the bridge and stays connected until :meth:`aclose`, which the session
+    calls when it stops. A server given as an SDK object is only used: connect
+    it before the first turn and clean it up yourself, as without EasyCat.
     """
 
     COMMITTABLE_BOUNDARIES: ClassVar[Mapping[UnitKind | str, CommitRule]] = {
@@ -167,12 +182,43 @@ class OpenAIAgentsBridge:
         self._max_turns = max_turns
         self._hooks = hooks
         self._mcp_servers = mcp_servers
+        self._user_mcp_servers, self._mcp_specs = parse_mcp_servers(mcp_servers or ())
+        self._session_mcp_servers: list[Any] = []
+        self._session_mcp_specs: list[MCPServerSpec] = []
+        self._mcp_connections = MCPConnections()
         self._previous_response_id: str | None = None
         self._pending_interruption: str | None = None
+        # What the user said in turns that ended before the provider saw them.
+        self._unsent_messages: list[dict[str, str]] = []
         self._message_history: list[Any] = []
         self._last_output: Any = None
 
     async def warmup(self) -> None:
+        """Open the model and MCP connections the first turn would wait for.
+
+        Neither failing stops the session from starting. An MCP server that is
+        not ready is reported by the first turn, which needs its tools.
+        """
+        await asyncio.gather(self._warm_up_model_client(), self._warm_up_mcp_servers())
+
+    async def rollback_warmup(self) -> None:
+        """Close what :meth:`warmup` opened when the session does not start."""
+        await self._mcp_connections.aclose()
+
+    async def aclose(self) -> None:
+        """Close the MCP servers this bridge opened. A later turn reopens them."""
+        await self._mcp_connections.aclose()
+
+    async def _warm_up_mcp_servers(self) -> None:
+        try:
+            async with asyncio.timeout(_OPENAI_AGENTS_WARMUP_TIMEOUT_SECONDS):
+                await self._connect_mcp_servers()
+        except TimeoutError:
+            logger.info("MCP servers are still connecting; the first turn waits for them")
+        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+            logger.warning("%s", exc)
+
+    async def _warm_up_model_client(self) -> None:
         """Prime DNS/TLS/connection-pool via the SDK's shared OpenAI client.
 
         Issues a cheap, unbilled single-model metadata request through the
@@ -265,7 +311,7 @@ class OpenAIAgentsBridge:
         # exit → committed exit(reason=None).
         recorder.record_unit_entered(agent_cursor)
 
-        saved_mcp_servers = getattr(self._agent, "mcp_servers", None)
+        input_data: Any = []
         try:
             pending_interruption = (
                 self._pending_interruption
@@ -274,9 +320,12 @@ class OpenAIAgentsBridge:
             )
             input_data = self._build_input(turn_input)
             kwargs = self._build_kwargs()
-            if self._mcp_servers is not None and hasattr(self._agent, "mcp_servers"):
-                self._agent.mcp_servers = list(self._mcp_servers)
-            result = Runner.run_streamed(self._agent, input_data, **kwargs)
+            run_agent = await self._agent_with_mcp_servers()
+            if cancel_token and cancel_token.is_cancelled:
+                self._end_unstarted_turn(recorder, agent_cursor, turn_input, input_data)
+                yield AgentBridgeEvent(kind="done")
+                return
+            result = Runner.run_streamed(run_agent, input_data, **kwargs)
             # ``run_streamed`` has accepted the input at this point.  Do not
             # consume a pending interruption while constructing it: a
             # synchronous SDK startup failure means the server never saw the
@@ -286,9 +335,11 @@ class OpenAIAgentsBridge:
                 and self._pending_interruption == pending_interruption
             ):
                 self._pending_interruption = None
+            self._unsent_messages.clear()
+        except asyncio.CancelledError:
+            self._end_unstarted_turn(recorder, agent_cursor, turn_input, input_data)
+            raise
         except Exception as exc:
-            if hasattr(self._agent, "mcp_servers"):
-                self._agent.mcp_servers = saved_mcp_servers
             recorder.record_framework_error(ErrorInfo.from_exception(exc))
             recorder.record_unit_exited(agent_cursor, reason="error")
             raise
@@ -396,8 +447,6 @@ class OpenAIAgentsBridge:
             # the agent cursor below is *always* closed, otherwise it is
             # left without a ``unit_exited`` record and breaks the
             # recorder's strict stack invariant for the postmortem journal.
-            if hasattr(self._agent, "mcp_servers"):
-                self._agent.mcp_servers = saved_mcp_servers
             try:
                 history = result.to_input_list()
             except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
@@ -412,7 +461,11 @@ class OpenAIAgentsBridge:
             if self._use_previous_response_id:
                 self._previous_response_id = getattr(result, "last_response_id", None)
             last_agent = getattr(result, "last_agent", None)
-            handed_off = last_agent is not None and last_agent is not self._agent
+            handed_off = (
+                last_agent is not None
+                and last_agent is not run_agent
+                and last_agent is not self._agent
+            )
             await record_usage_from_result(
                 recorder,
                 result,
@@ -512,6 +565,7 @@ class OpenAIAgentsBridge:
         self._message_history.clear()
         self._previous_response_id = None
         self._pending_interruption = None
+        self._unsent_messages.clear()
         self._last_output = None
 
     def configure_runtime(
@@ -521,9 +575,13 @@ class OpenAIAgentsBridge:
         model: str | None = None,
         api_key: str | None = None,
     ) -> None:
-        """Apply session-level MCP servers (model/api_key are unused here)."""
+        """Add the session's MCP servers (model/api_key are unused here).
+
+        They join the agent's and the constructor's servers, and replace the
+        ones an earlier session set.
+        """
         if mcp_servers is not None:
-            self._mcp_servers = list(mcp_servers)
+            self._session_mcp_servers, self._session_mcp_specs = parse_mcp_servers(mcp_servers)
 
     # ── History post-processing ───────────────────────────────────
 
@@ -576,13 +634,48 @@ class OpenAIAgentsBridge:
 
     # ── Internal helpers ─────────────────────────────────────────
 
+    def _end_unstarted_turn(
+        self,
+        recorder: AgentRecorder,
+        cursor: ExecutionCursor,
+        turn_input: AgentTurnInput | str,
+        input_data: Any,
+    ) -> None:
+        """Close a turn the user interrupted before the SDK run started.
+
+        ``to_input_list()`` would have kept this input, so keep it here too. The
+        next turn replays it, also when it continues a stored response.
+        """
+        user_message = {"role": "user", "content": _user_text(turn_input)}
+        if self._use_previous_response_id and self._previous_response_id is not None:
+            self._unsent_messages.append(user_message)
+        self._message_history = [user_message] if isinstance(input_data, str) else input_data
+        recorder.safe_exit_cursor(cursor.with_committable(True), reason=None)
+
+    async def _connect_mcp_servers(self) -> list[MCPServer]:
+        return await self._mcp_connections.connect([*self._mcp_specs, *self._session_mcp_specs])
+
+    async def _agent_with_mcp_servers(self) -> Any:
+        """Return the agent to run, with every MCP server this turn can use.
+
+        Sessions can share one ``Agent``, so servers are added to a copy: on
+        the original, one caller's session could reach another's connections.
+        """
+        connected = await self._connect_mcp_servers()
+        added = [*self._user_mcp_servers, *self._session_mcp_servers, *connected]
+        if not added:
+            return self._agent
+        servers = list(getattr(self._agent, "mcp_servers", None) or [])
+        for server in added:
+            if server not in servers:
+                servers.append(server)
+        agent = copy.copy(self._agent)
+        agent.mcp_servers = servers
+        return agent
+
     def _build_input(self, turn_input: AgentTurnInput | str) -> Any:
-        if isinstance(turn_input, AgentTurnInput):
-            text = turn_input.text
-            raw_context = turn_input.context
-        else:
-            text = str(turn_input)
-            raw_context = []
+        text = _user_text(turn_input)
+        raw_context = turn_input.context if isinstance(turn_input, AgentTurnInput) else []
         own_history = bool(self._message_history) or (
             self._use_previous_response_id and self._previous_response_id is not None
         )
@@ -593,6 +686,7 @@ class OpenAIAgentsBridge:
             parts.extend(context)
             if self._pending_interruption is not None:
                 parts.append({"role": "developer", "content": self._pending_interruption})
+            parts.extend(self._unsent_messages)
             parts.append(user_message)
             return parts
         if context or self._message_history:

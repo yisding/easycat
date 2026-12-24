@@ -32,6 +32,7 @@ from easycat.runtime.records import (
     BOT_STOPPED_SPEAKING_RECORD_NAME,
     CONTROL_SIGNAL_RECORD_NAME,
     INTERRUPTION_RECORD_NAME,
+    NO_TURN_ID,
     PLAYBACK_MARK_ACK_RECORD_NAME,
     STAGE_COMPLETE_RECORD_NAME,
     STAGE_START_RECORD_NAME,
@@ -47,7 +48,7 @@ STAGE_ORDER = ("transport", "audio", "vad", "stt", "agent", "tts", "turn", "tele
 # the moment the agent run is dispatched (request queueing/setup), ``agent_delta``
 # (or ``agent_final`` for non-streaming agents) the first agent token, and
 # ``tts_frame`` / ``tts_audio`` the first synthesized audio bytes.  Splitting at
-# the agent request lets us separate dispatch overhead from raw LLM TTFT.
+# the agent request lets us separate EasyCat's own waiting from raw LLM TTFT.
 _VAD_ENDPOINT = "vad_stop_speaking"
 _STT_FINAL = STT_FINAL_RECORD_NAME
 _AGENT_REQUEST = AGENT_REQUEST_STARTED_RECORD_NAME
@@ -66,10 +67,15 @@ _TTS_FIRST = (TTS_FRAME_RECORD_NAME, "tts_audio")
 # (that would drop every barge-in after the first ack), and only the drain ack —
 # the last of its playback run, see :func:`drain_ack_indices` — is evidence the
 # bot went quiet.  Only ``bot_stopped_speaking`` closes the window.
+#
+# An interrupted reply writes no ``bot_stopped_speaking``.  The session records
+# ``interruption`` once it has flushed the queued audio and cleared the
+# transport, so without a later marker that record is when the bot went quiet.
 _BOT_STARTED = BOT_STARTED_SPEAKING_RECORD_NAME
 _USER_SPEECH_START = VAD_START_SPEAKING_RECORD_NAME
 _BOT_STOPPED = (BOT_STOPPED_SPEAKING_RECORD_NAME, PLAYBACK_MARK_ACK_RECORD_NAME)
 _BOT_WINDOW_CLOSED = BOT_STOPPED_SPEAKING_RECORD_NAME
+_INTERRUPTION = INTERRUPTION_RECORD_NAME
 _PLAYBACK_MARK_ACK = PLAYBACK_MARK_ACK_RECORD_NAME
 
 
@@ -365,7 +371,9 @@ def turn_milestones(records: list[dict[str, Any]]) -> dict[str, dict[str, float 
 
     The chain is VAD endpoint → STT final → agent request → agent first
     token → TTS first byte.  The ``stt_final`` → ``agent_request_started``
-    delta is dispatch/queueing overhead; ``agent_request_started`` → first
+    delta is the rest of the end-of-turn wait plus dispatch: with VAD
+    endpointing the transcript is usually ready while the turn is still held
+    open for more speech.  ``agent_request_started`` → first
     agent token is the raw LLM time-to-first-token (TTFT).  Each delta is
     ``None`` when either endpoint is missing (text-only turns have no VAD
     endpoint; failed turns may never reach TTS).  The VAD endpoint is the
@@ -408,7 +416,7 @@ def turn_milestones(records: list[dict[str, Any]]) -> dict[str, dict[str, float 
             slot["agent_first"] = wall
         elif name in _TTS_FIRST and slot["tts_first"] is None:
             slot["tts_first"] = wall
-        if name == _BOT_STARTED or name == _USER_SPEECH_START or name in _BOT_STOPPED:
+        if name in (_BOT_STARTED, _USER_SPEECH_START, _INTERRUPTION, *_BOT_STOPPED):
             barge_records.setdefault(turn_id, []).append((wall, name if name else ""))
 
     for turn_id, pairs in barge_records.items():
@@ -456,24 +464,28 @@ def _barge_in_walls(pairs: list[tuple[int, str]]) -> tuple[int | None, int | Non
     on transports that acknowledge playback marks, and closing on it would drop
     every barge-in that happens after the first ack.  For the same reason a
     mid-playback ack is not the cutoff either: the bot is still streaming, so
-    only a drain ack (:func:`drain_ack_indices`) stops the clock.
+    only a drain ack (:func:`drain_ack_indices`) stops the clock.  Without
+    either, the turn's own ``interruption`` does.
     """
     ordered = sorted(pairs, key=lambda pair: pair[0])
     drain_acks = drain_ack_indices([name for _wall, name in ordered])
     bot_speaking = False
     user_speech_start: int | None = None
+    interrupted: int | None = None
     for index, (wall, name) in enumerate(ordered):
         if name == _BOT_STARTED:
             bot_speaking = True
         elif name == _USER_SPEECH_START and bot_speaking and user_speech_start is None:
             user_speech_start = wall
+        elif name == _INTERRUPTION and user_speech_start is not None and interrupted is None:
+            interrupted = wall
         elif name in _BOT_STOPPED:
             quiet = name == _BOT_WINDOW_CLOSED or index in drain_acks
             if user_speech_start is not None and quiet:
                 return user_speech_start, wall
             if name == _BOT_WINDOW_CLOSED:
                 bot_speaking = False
-    return user_speech_start, None
+    return user_speech_start, interrupted
 
 
 def turn_waterfall(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -483,7 +495,8 @@ def turn_waterfall(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     --json`` / ``easycat inspect --json``.  Each entry carries the
     turn's wall-clock duration, its per-stage spans (offset + duration
     relative to the turn start), and the milestone deltas answering
-    "where did the time go?" without opening the debugger UI.
+    "where did the time go?" without opening the debugger UI.  Records written
+    outside any turn are left out.
     """
     milestones = turn_milestones(records)
     empty: dict[str, float | None] = {
@@ -500,7 +513,7 @@ def turn_waterfall(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     interruptions = {
         turn["turn_id"]: turn.get("interruption_count", 0) for turn in summarise_turns(records)
     }
-    turns = build_timeline(records)
+    turns = [turn for turn in build_timeline(records) if turn["turn_id"] != NO_TURN_ID]
     for turn in turns:
         turn["milestones"] = milestones.get(turn["turn_id"], dict(empty))
         turn["interruption_count"] = interruptions.get(turn["turn_id"], 0)

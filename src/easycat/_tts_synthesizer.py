@@ -134,6 +134,7 @@ class TTSSynthesizer:
         is_active: Callable[[], bool] | None = None,
         bypass_gate: bool = False,
         start_barrier: asyncio.Event | None = None,
+        progress: TTSSynthResult | None = None,
     ) -> TTSSynthResult:
         """Synthesize text and stream audio to the outbound queue.
 
@@ -149,6 +150,9 @@ class TTSSynthesizer:
                 provider event is processed. The provider request and first
                 receive can run while the barrier is closed, but no EasyCat
                 event or outbound audio is released until it opens.
+            progress: Optional result object to fill in as audio arrives, so
+                a caller whose synthesis is cancelled can still see how much
+                was produced. The same object is returned on success.
 
         Returns:
             TTSSynthResult indicating whether audio was produced.
@@ -157,7 +161,7 @@ class TTSSynthesizer:
             TTSTimeoutError: If first-byte timeout is exceeded.
             Exception: Any other TTS provider error (propagated to caller).
         """
-        result = TTSSynthResult()
+        result = progress if progress is not None else TTSSynthResult()
         # Snapshot the gate state at the start of synthesis.
         gated_at_start = not bypass_gate and bool(self._audio_gate and self._audio_gate())
 

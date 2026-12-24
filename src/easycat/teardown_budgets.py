@@ -17,6 +17,10 @@ AGENT_POST_DONE_STREAM_DRAIN_TIMEOUT_S: Final = 0.01
 # this is the final safety net for a non-cooperative workflow step.
 LLAMA_POST_CANCEL_AWAIT_TIMEOUT_S: Final = 2.0
 
+# Close one MCP server that EasyCat connected for the OpenAI Agents SDK. The MCP
+# client first gives a stdio server two seconds to exit after closing its stdin.
+OPENAI_AGENTS_MCP_CLEANUP_TIMEOUT_S: Final = 5.0
+
 # Give a terminal Remote Responses SSE stream a brief opportunity to reach EOF
 # and close its nested line reader.
 REMOTE_RESPONSES_COMPLETED_STREAM_DRAIN_TIMEOUT_S: Final = 0.05
@@ -54,8 +58,14 @@ SESSION_BARGE_IN_CUTOFF_TIMEOUT_S: Final = 0.4
 # cancellation-resistant predecessor cannot overlap the next turn's ``run()``.
 SESSION_TURN_ENDED_PREDECESSOR_DRAIN_TIMEOUT_S: Final = 2.0
 
-# Bound graceful prompt wait during session stop.
-SESSION_GRACEFUL_PROMPT_TIMEOUT_S: Final = 5.0
+# Bound graceful prompt wait during session stop. A spoken prompt has finished
+# once it has been heard, like any other reply.
+SESSION_GRACEFUL_PROMPT_TIMEOUT_S: Final = 10.0
+
+# Let the caller hear the reply in progress during a graceful session stop.
+# Together with the prompt budget it stays inside ``SERVER_DRAIN_TIMEOUT_S``, so a
+# draining server still closes the session cleanly instead of forcing it.
+SESSION_GRACEFUL_SPOKEN_TURN_TIMEOUT_S: Final = 10.0
 
 # Briefly drain a superseded application prompt before abandoning its cleanup.
 SESSION_APPLICATION_PROMPT_CANCEL_DRAIN_TIMEOUT_S: Final = 0.1

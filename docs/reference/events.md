@@ -64,8 +64,10 @@ unrelated event type. Keep the returned subscription and call its idempotent
 
 - `STTPartial` — a partial (still-changing) transcript from the STT
   provider.
-- `STTFinal` — the final transcript for a completed utterance; this is what
-  commits a turn to the agent.
+- `STTFinal` — a settled piece of transcript. One turn can contain several,
+  and EasyCat joins them; `TurnEnded` is what sends the turn to the agent.
+  (With an STT provider that does its own endpointing, a final also ends the
+  turn.)
 
 ### Agent
 
@@ -94,7 +96,12 @@ unrelated event type. Keep the returned subscription and call its idempotent
 - `TurnEnded` — the user turn ended; speech capture for the turn is
   complete.
 - `BotStartedSpeaking` — the bot began playing TTS audio.
-- `BotStoppedSpeaking` — the bot finished playing TTS audio.
+- `BotStoppedSpeaking` — the bot finished playing TTS audio. Fires when the
+  listener should have heard the whole reply, not when synthesis finished:
+  until then, speech is an interruption. Without a working VAD in a session
+  whose STT ends the turns, nothing can notice an interruption, so it fires
+  once all audio has been sent. Not emitted for a reply that was interrupted;
+  that is `Interruption`.
 
 ### Playback And Interruptions
 
