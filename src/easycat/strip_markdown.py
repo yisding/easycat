@@ -1,13 +1,12 @@
-"""Markdown detection and stripping for voice output.
+"""Markdown stripping for voice output.
 
 LLMs sometimes produce Markdown-formatted text even when the output is
 destined for TTS. Markdown artefacts (``**``, ``#``, backticks, etc.)
 cause TTS engines to literally speak the formatting characters, degrading
 voice quality.
 
-This module provides lightweight, regex-based utilities to detect and
-strip common Markdown formatting while preserving the readable text
-content.
+This module strips common Markdown formatting with lightweight regular
+expressions and keeps the readable text.
 """
 
 from __future__ import annotations
@@ -19,8 +18,6 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import partial
 
-# ── Detection patterns ─────────────────────────────────────────────
-
 # A setext level-1 heading underline: a line of ``=`` (up to three spaces of
 # indent, trailing spaces allowed) straight after a non-blank line.  The level-2
 # ``---`` form is already a horizontal rule.  Requiring text on the line before
@@ -28,33 +25,6 @@ from functools import partial
 # match starts at the last non-space character of that line, so the scan stays
 # linear without a variable-length lookbehind.
 _SETEXT_H1_UNDERLINE_RE = re.compile(r"(\S[ \t]*\r?\n) {0,3}=+[ \t]*(?=\r?$)", re.MULTILINE)
-
-_MD_DETECT_PATTERNS: list[re.Pattern[str]] = [
-    re.compile(r"\*\*(?=\S).+?(?<=\S)\*\*"),  # bold **text**
-    re.compile(r"(?<!\w)__(?=\S).+?(?<=\S)__(?!\w)"),  # bold __text__ (not intraword)
-    re.compile(r"(?<![\w*])\*(?![\s*])(.+?)(?<![\s*])\*(?![\w*])"),  # italic *text*
-    re.compile(r"(?<!\w)_(?=\S)(.+?)(?<=\S)_(?!\w)"),  # italic _text_
-    re.compile(r"~~.+?~~"),  # strikethrough
-    re.compile(r"`.+?`"),  # inline code
-    re.compile(r"^(?:>[ \t]*)*#{1,6}\s+", re.MULTILINE),  # headings, also quoted
-    re.compile(r"^\s*[-*+]\s+", re.MULTILINE),  # unordered lists
-    # Ordered lists: intentionally cap to 1–3 digits to avoid stripping
-    # leading year-like numeric sentences (e.g. "2026. We launched").
-    re.compile(r"^\s*\d{1,3}\.[ \t]+", re.MULTILINE),
-    re.compile(r"^>\s+", re.MULTILINE),  # blockquotes
-    # Horizontal rules: the same shape ``_HR_RE`` strips (---, ***, ___, * * *).
-    re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}\s*$", re.MULTILINE),
-    re.compile(r"^(?:```| {0,3}~~~)", re.MULTILINE),  # fenced code blocks
-    _SETEXT_H1_UNDERLINE_RE,  # setext level-1 heading underline
-]
-
-
-def has_markdown(text: str) -> bool:
-    """Return ``True`` if *text* contains recognisable Markdown formatting."""
-    return _has_markdown_link_or_image(text) or any(p.search(text) for p in _MD_DETECT_PATTERNS)
-
-
-# ── Stripping ──────────────────────────────────────────────────────
 
 
 def _extract_fenced_code(match: re.Match[str]) -> str:
@@ -828,17 +798,6 @@ def _stash_link_destination(code_spans: list[str]) -> Callable[[str], str]:
         return f"{_CODE_TOKEN_OPEN}{len(code_spans) - 1}{_CODE_TOKEN_CLOSE}"
 
     return _replace
-
-
-def _has_markdown_link_or_image(text: str) -> bool:
-    """Return True when *text* contains a balanced markdown link or image.
-
-    This avoids the formerly regex-based ``[label](destination)`` detection,
-    which could repeatedly rescan malformed fragments such as ``[x](``. Label
-    matching is resolved once in linear time via :class:`_DelimiterScanner`,
-    keeping detection O(n) on adversarial inputs such as ``"[" * n + ")"``.
-    """
-    return "[" in text and next(iter(_MarkdownReferenceScanner(text)), None) is not None
 
 
 def strip_markdown(text: str, *, trim: bool = True, normalize_code_spans: bool = False) -> str:

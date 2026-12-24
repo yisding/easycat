@@ -1522,10 +1522,6 @@ class RuntimeScope:
             if outcome.status is HardTimeoutStatus.TIMED_OUT_PARKED:
                 self._retain_parked_member(member)
                 continue
-            if outcome.status is HardTimeoutStatus.PARK_REJECTED_LOCK_HELD:
-                if outcome.error is not None:
-                    errors.append(outcome.error)
-                continue
             error = self._settle_cohort_member(member, force=force, escalated=True)
             if error is None:
                 error = outcome.error

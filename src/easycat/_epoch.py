@@ -34,24 +34,11 @@ from __future__ import annotations
 import asyncio
 import threading
 from dataclasses import dataclass
-from typing import Generic, Literal, TypeVar, overload
+from typing import Generic, TypeVar
 
-__all__ = ["Epoch", "Lease", "Stale"]
+__all__ = ["Epoch", "Lease"]
 
 _T = TypeVar("_T")
-_StalePolicy = Literal["skip", "raise"]
-
-
-class Stale(RuntimeError):
-    """Raised when a lease guard requires freshness but observes staleness."""
-
-    def __init__(self, lease_generation: int, current_generation: int) -> None:
-        self.lease_generation = lease_generation
-        self.current_generation = current_generation
-        super().__init__(
-            "Lease generation "
-            f"{lease_generation} is stale; current generation is {current_generation}"
-        )
 
 
 class Epoch(Generic[_T]):
@@ -103,24 +90,10 @@ class Lease(Generic[_T]):
         """Check freshness at this instant; cross-thread callers must treat it as advisory."""
         return self.generation == self._epoch._current_generation()
 
-    @overload
-    def guard(self, *, on_stale: Literal["raise"]) -> Literal[True]: ...
-
-    @overload
-    def guard(self, *, on_stale: Literal["skip"] = "skip") -> bool: ...
-
-    def guard(self, *, on_stale: _StalePolicy = "skip") -> bool:
-        """Check freshness on an event loop, returning false or raising on staleness."""
-        if on_stale not in ("skip", "raise"):
-            raise ValueError("on_stale must be 'skip' or 'raise'")
+    def guard(self) -> bool:
+        """Check freshness on the event loop, right before an effect commits."""
         try:
             asyncio.get_running_loop()
         except RuntimeError as exc:
             raise RuntimeError("Lease.guard() requires a running event loop") from exc
-
-        current_generation = self._epoch._current_generation()
-        if self.generation == current_generation:
-            return True
-        if on_stale == "raise":
-            raise Stale(self.generation, current_generation)
-        return False
+        return self.is_current()

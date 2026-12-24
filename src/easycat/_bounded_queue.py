@@ -232,9 +232,3 @@ class BoundedAudioQueue:
         self._observe_depth(0)
         self._not_empty.set()
         self._not_full.set()
-
-    def reset_drops(self) -> int:
-        """Reset the drop counter. Returns the count before reset."""
-        count = self._drops
-        self._drops = 0
-        return count

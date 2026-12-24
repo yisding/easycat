@@ -15,16 +15,13 @@ import logging
 from collections.abc import AsyncIterator, Callable, Coroutine, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
-from types import TracebackType
-from typing import Any, Generic, Self, TypeVar, cast
+from typing import Any, Generic, TypeVar, cast
 
 __all__ = [
     "CleanupSettlement",
     "HardTimeoutOutcome",
     "HardTimeoutStatus",
     "LifecycleGate",
-    "LifecycleLock",
-    "LifecycleLockHeldError",
     "OwnedTask",
     "OwnedTaskMetadata",
     "OwnerState",
@@ -37,7 +34,6 @@ __all__ = [
     "reap",
     "shielded_cleanup",
     "start_owned",
-    "swallow_cancel",
 ]
 
 logger = logging.getLogger(__name__)
@@ -68,7 +64,6 @@ class HardTimeoutStatus(StrEnum):
 
     COMPLETED = "completed"
     TIMED_OUT_PARKED = "timed_out_parked"
-    PARK_REJECTED_LOCK_HELD = "park_rejected_lock_held"
 
 
 class SurvivorCapacityError(RuntimeError):
@@ -78,18 +73,6 @@ class SurvivorCapacityError(RuntimeError):
         self.quota = quota
         self.capacity = capacity
         super().__init__(f"{quota} survivor capacity {capacity} is exhausted")
-
-
-class LifecycleLockHeldError(RuntimeError):
-    """Raised when parking would strand a lifecycle lock forever."""
-
-    def __init__(self, owner_id: str, task_name: str) -> None:
-        self.owner_id = owner_id
-        self.task_name = task_name
-        super().__init__(
-            f"Cannot park task {task_name!r} for owner {owner_id!r} while it holds "
-            "a lifecycle lock"
-        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,7 +159,6 @@ class RuntimeSupervisor:
         self._reservations: dict[int, _Reservation] = {}
         self._next_reservation_id = 1
         self._loop: asyncio.AbstractEventLoop | None = None
-        self._lifecycle_lock_counts: dict[asyncio.Task[Any], int] = {}
 
     @property
     def active_count(self) -> int:
@@ -248,19 +230,6 @@ class RuntimeSupervisor:
         reservation.state = ReservationState.RELEASED
         self._reservations.pop(reservation.reservation_id, None)
         self._emit_transition(reservation, reason=reason)
-
-    def _task_holds_lifecycle_lock(self, task: asyncio.Task[Any]) -> bool:
-        return self._lifecycle_lock_counts.get(task, 0) > 0
-
-    def _lifecycle_lock_acquired(self, task: asyncio.Task[Any]) -> None:
-        self._lifecycle_lock_counts[task] = self._lifecycle_lock_counts.get(task, 0) + 1
-
-    def _lifecycle_lock_released(self, task: asyncio.Task[Any]) -> None:
-        count = self._lifecycle_lock_counts.get(task, 0)
-        if count <= 1:
-            self._lifecycle_lock_counts.pop(task, None)
-        else:
-            self._lifecycle_lock_counts[task] = count - 1
 
     def _bind_running_loop(self) -> None:
         loop = asyncio.get_running_loop()
@@ -479,8 +448,6 @@ class OwnedTask(Generic[_T]):
             return False
         if self.state is not ReservationState.ACTIVE:
             raise RuntimeError(f"Cannot park reservation in state {self.state}")
-        if self.registry.supervisor._task_holds_lifecycle_lock(self.task):
-            raise LifecycleLockHeldError(self.owner_id, self.task_name)
         self.registry._park(self._reservation)
         return True
 
@@ -493,50 +460,6 @@ class OwnedTask(Generic[_T]):
         _task_exception(self.task)
         prior_state = self.state
         self.registry._release(self._reservation, reason=f"{prior_state.value}_settled")
-
-
-class LifecycleLock:
-    """An asyncio lock that records its owning task with a runtime supervisor."""
-
-    def __init__(self, supervisor: RuntimeSupervisor) -> None:
-        self._supervisor = supervisor
-        self._lock = asyncio.Lock()
-        self._owner: asyncio.Task[Any] | None = None
-
-    async def acquire(self) -> bool:
-        self._supervisor._bind_running_loop()
-        await self._lock.acquire()
-        task = asyncio.current_task()
-        if task is None:  # pragma: no cover - acquire() always runs in a task
-            self._lock.release()
-            raise RuntimeError("LifecycleLock requires a running task")
-        self._owner = task
-        self._supervisor._lifecycle_lock_acquired(task)
-        return True
-
-    def release(self) -> None:
-        task = asyncio.current_task()
-        if self._owner is not task:
-            raise RuntimeError("LifecycleLock can only be released by its owning task")
-        assert task is not None
-        self._owner = None
-        self._supervisor._lifecycle_lock_released(task)
-        self._lock.release()
-
-    def locked(self) -> bool:
-        return self._lock.locked()
-
-    async def __aenter__(self) -> Self:
-        await self.acquire()
-        return self
-
-    async def __aexit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc: BaseException | None,
-        traceback: TracebackType | None,
-    ) -> None:
-        self.release()
 
 
 class LifecycleGate:
@@ -621,7 +544,7 @@ async def start_owned(
         await checkpoint_pending_cancellation(current)
     except asyncio.CancelledError:
         task.cancel()
-        _park_or_close(owned)
+        owned.park()
         raise
     return owned
 
@@ -640,13 +563,11 @@ async def reap(owned: OwnedTask[Any], *, timeout: float | None = None) -> BaseEx
         else:
             done, _pending = await asyncio.wait({owned.task}, timeout=max(timeout, 0.0))
             if owned.task not in done:
-                park_error = _park_or_close(owned)
-                child_error = park_error or TimeoutError(
-                    f"Timed out reaping task {owned.task_name!r}"
-                )
+                owned.park()
+                child_error = TimeoutError(f"Timed out reaping task {owned.task_name!r}")
     except asyncio.CancelledError as exc:
         if current is not None and current.cancelling() > cancellation_requests:
-            _park_or_close(owned)
+            owned.park()
             raise
         child_error = exc
     except BaseException as exc:  # noqa: BLE001 - caller chooses child-exception policy
@@ -673,18 +594,13 @@ async def hard_timeout(owned: OwnedTask[Any], deadline: float) -> HardTimeoutOut
             done, _pending = await asyncio.wait({owned.task}, timeout=remaining)
             if owned.task not in done:
                 owned.task.cancel()
-                park_error = _park_or_close(owned)
-                if park_error is not None:
-                    return HardTimeoutOutcome(
-                        HardTimeoutStatus.PARK_REJECTED_LOCK_HELD,
-                        park_error,
-                    )
+                owned.park()
                 return HardTimeoutOutcome(HardTimeoutStatus.TIMED_OUT_PARKED)
     except asyncio.CancelledError:
         if current is not None and current.cancelling() > cancellation_requests:
             if not owned.task.done():
                 owned.task.cancel()
-            _park_or_close(owned)
+            owned.park()
         raise
 
     owned._settle()
@@ -763,46 +679,6 @@ async def shielded_cleanup(  # noqa: C901 - cancellation loop is intentionally e
     )
 
 
-class _SwallowCancel:
-    def __init__(self, journal: JournalCallback | None) -> None:
-        self._journal = journal
-        self._task: asyncio.Task[Any] | None = None
-        self._baseline = 0
-
-    async def __aenter__(self) -> None:
-        self._task = asyncio.current_task()
-        await checkpoint_pending_cancellation(self._task)
-        self._baseline = self._task.cancelling() if self._task is not None else 0
-
-    async def __aexit__(
-        self,
-        exc_type: type[BaseException] | None,
-        exc: BaseException | None,
-        traceback: TracebackType | None,
-    ) -> bool:
-        if not isinstance(exc, asyncio.CancelledError):
-            return False
-        current_count = self._task.cancelling() if self._task is not None else 0
-        if self._task is not None and current_count > self._baseline:
-            return False
-        if self._journal is not None:
-            try:
-                self._journal(
-                    "child_cancellation_swallowed",
-                    {"cancellation_requests": current_count},
-                )
-            except asyncio.CancelledError:
-                logger.exception("Concurrency journal callback raised cancellation")
-            except Exception:
-                logger.exception("Concurrency journal callback failed while swallowing cancel")
-        return True
-
-
-def swallow_cancel(*, journal: JournalCallback | None = None) -> _SwallowCancel:
-    """Return the sanctioned async context manager for child-cancel suppression."""
-    return _SwallowCancel(journal)
-
-
 async def _checkpoint_or_park_on_cancel(
     owned: OwnedTask[Any],
     *,
@@ -815,28 +691,9 @@ async def _checkpoint_or_park_on_cancel(
     except asyncio.CancelledError:
         if not owned.task.done():
             owned.task.cancel()
-        _park_or_close(owned)
+        owned.park()
         raise
     return current
-
-
-def _park_or_close(owned: OwnedTask[Any]) -> LifecycleLockHeldError | None:
-    if owned.task.done():
-        owned._settle()
-        return None
-    try:
-        owned.park()
-    except LifecycleLockHeldError as exc:
-        owned.registry.close_owner(owned.owner_id)
-        owned.registry.supervisor._emit(
-            "owned_task_park_rejected",
-            root_id=owned.registry.root_id,
-            owner_id=owned.owner_id,
-            task_name=owned.task_name,
-            reason="lifecycle_lock_held",
-        )
-        return exc
-    return None
 
 
 def _task_exception(task: asyncio.Task[Any]) -> BaseException | None:
