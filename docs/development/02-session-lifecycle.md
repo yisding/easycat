@@ -195,7 +195,6 @@ sequenceDiagram
     S->>T: connect()
     S->>W: warm transport
     S->>S: create fresh outbound queue
-    S->>S: start health checkers
     S->>R: start outbound drain
     S->>R: start ingress
     S->>X: start heartbeat
@@ -210,7 +209,7 @@ connection-created resources.
 
 If any step raises or startup is cancelled, `_finish_interrupted_start()`
 shields an independently owned rollback task until it releases ingress,
-outbound, health checks, helpers, and the transport. Startup cancellation is
+outbound, helpers, and the transport. Startup cancellation is
 not permission to leak partially opened resources.
 
 Read the ordering tests in
@@ -310,7 +309,7 @@ flowchart TD
     GATE["refuse new turns\n(graceful: finish the reply)\nmark not running"]
     TURN["finish/cancel prompt, text, preemptive, and turn work"]
     PIPE["stop ingress and STT/TTS work"]
-    HELP["stop health checks and helpers"]
+    HELP["stop helpers"]
     OUT["close outbound queue,\nstop outbound drain and heartbeat"]
     TRANS["disconnect transport"]
     TM["shutdown TurnManager"]
@@ -380,7 +379,7 @@ should share it.
   construction, then start/use/stop on the owning loop.
 - **Sharing live instances:** a provider or stateful bridge usually belongs to
   one session.
-- **Closing only the transport:** the agent, provider clients, health checkers,
+- **Closing only the transport:** the agent, provider clients, helpers,
   journal, artifact store, and scoped tasks still need teardown.
 - **Cancelling the waiter, not the work:** shielding or retaining an owned task
   is necessary when caller cancellation must not interrupt cleanup.

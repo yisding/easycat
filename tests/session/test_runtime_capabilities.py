@@ -10,7 +10,6 @@ from easycat.runtime.capabilities import (
     aclose_if_supported,
     bind_identity_sink_if_supported,
     clear_audio_if_supported,
-    health_checkable,
     playback_acknowledgements,
     rollback_warmup_if_supported,
     transport_reports_audio_delivery,
@@ -139,9 +138,6 @@ class _DelegatedCapabilities(_CapabilityTransport):
 
     def bind_identity_sink(self, sink: object) -> None:
         self.identity_sink = sink
-
-    async def health_check(self) -> bool:
-        return True
 
     async def aclose(self) -> None:
         self.closed = True
@@ -274,10 +270,6 @@ async def test_capability_helpers_support_getattr_delegation() -> None:
 
     assert bind_identity_sink_if_supported(proxy, sink) is True
     assert target.identity_sink is sink
-
-    health = health_checkable(proxy)
-    assert health is not None
-    assert await health.health_check() is True
 
     await aclose_if_supported(proxy)
     assert target.closed is True

@@ -31,7 +31,6 @@ from easycat._dtmf_tones import (
     dtmf_sequence_duration_ms,
     render_dtmf_pcm16_async,
 )
-from easycat._health_check import PeriodicHealthChecker
 from easycat._log_context import bind_session, bind_turn, reset_session
 from easycat._numeric import is_finite_number
 from easycat._provider_helpers import ProviderErrorEmitter
@@ -79,7 +78,6 @@ from easycat.runtime.capabilities import (
     aclose_if_supported,
     clear_audio_if_supported,
     close_if_supported,
-    health_checkable,
     is_active_provider,
     is_passthrough_provider,
     rollback_warmup_if_supported,
@@ -293,7 +291,6 @@ class Session:
         self._outbound_queue_name = _OUTBOUND_QUEUE_NAME
 
         # ── Session-owned services ───────────────────────────────
-        self._health_checkers: list[PeriodicHealthChecker] = []
         self._session_actions = cfg.session_actions
         self._action_executors: list[SessionActionExecutor] = [
             *cfg.action_executors,
@@ -1387,26 +1384,6 @@ class Session:
         observability.session_ended()
         self._observability_active = False
 
-    def _on_provider_unhealthy(self, provider_name: str) -> None:
-        """React to a provider crossing the consecutive-failure threshold.
-
-        Health checks fire this once on the healthy->unhealthy transition.
-        WebSocket-backed providers reconnect internally on the next send/recv,
-        so the actionable step here is escalation: the threshold-gated ``Error``
-        event (emitted by the checker) lets owners drive teardown/failover, and
-        we surface a session-level warning so a persistently stale provider is
-        visible without spamming a warning every check interval.
-        """
-        logger.warning(
-            "Provider %r is unhealthy after repeated health checks; "
-            "recovery is delegated to provider reconnect / Error subscribers",
-            provider_name,
-        )
-
-    def _on_provider_recovered(self, provider_name: str) -> None:
-        """React to a previously-unhealthy provider passing a health check."""
-        logger.info("Provider %r recovered from unhealthy state", provider_name)
-
     # ── Lifecycle ──────────────────────────────────────────────
 
     async def start(self) -> None:
@@ -1444,7 +1421,6 @@ class Session:
         # inherit it, but EasyCat avoids that boundary.
         self._session_log_token = bind_session(self.session_id)
         transport_connected = False
-        self._health_checkers = []
 
         try:
             # Prime providers/models BEFORE attaching the audio device/stream.
@@ -1485,28 +1461,6 @@ class Session:
                 )
                 self._tts_scheduler.replace_outbound_queue(self._outbound_queue)
                 self._audio_router.replace_outbound_queue(self._outbound_queue)
-
-            for name, provider in (
-                ("stt", self.stt),
-                ("tts", self.tts),
-                ("transport", self.transport),
-            ):
-                health_provider = health_checkable(provider)
-                if health_provider is not None:
-                    checker = PeriodicHealthChecker(
-                        health_provider,
-                        provider_name=name,
-                        event_bus=self.event_bus,
-                        failure_threshold=3,
-                        on_unhealthy=self._on_provider_unhealthy,
-                        on_recovered=self._on_provider_recovered,
-                    )
-                    checker.set_runtime_scope(
-                        self._runtime_scope,
-                        name=f"{name}-health-check",
-                    )
-                    checker.start()
-                    self._health_checkers.append(checker)
 
             self._is_running = True
             self._mark_observability_active()
@@ -1597,10 +1551,6 @@ class Session:
         await self._audio_router.stop_outbound()
         await self._runtime_scope.cancel_and_drain("pipeline_heartbeat")
         self._heartbeat_task = None
-
-        for checker in self._health_checkers:
-            await checker.stop()
-        self._health_checkers = []
 
         self._stop_helpers()
         self._reset_turn_state()
@@ -1889,9 +1839,6 @@ class Session:
                 await self._tts_scheduler.cancel()
 
             await self._audio_router.stop_ingress()
-            for checker in self._health_checkers:
-                await checker.stop()
-            self._health_checkers = []
             if not force:
                 await self._runtime_scope.drain_cohort(
                     _SUPERVISOR_STREAM_COHORT,

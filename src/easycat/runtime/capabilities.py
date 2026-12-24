@@ -120,15 +120,6 @@ class ProtectedPlayback(Protocol):
 
 
 @runtime_checkable
-class HealthCheckable(Protocol):
-    """Provider capability for active health checks."""
-
-    async def health_check(self) -> bool:
-        """Return True when the provider is healthy."""
-        ...
-
-
-@runtime_checkable
 class Warmupable(Protocol):
     """Provider capability for startup warmup work."""
 
@@ -249,13 +240,6 @@ def bind_identity_sink_if_supported(provider: Any, sink: Any) -> bool:
         bind_identity_sink(sink)
         return True
     return False
-
-
-def health_checkable(provider: Any) -> HealthCheckable | None:
-    """Return the health-check capability when supported."""
-    if callable(getattr(provider, "health_check", None)):
-        return cast(HealthCheckable, provider)
-    return None
 
 
 def warmupable(provider: Any) -> Warmupable | None:

@@ -55,7 +55,7 @@ tools, not sufficient conformance tests.
 
 Only universally required behavior belongs on a runtime-checkable protocol.
 Transport playback marks, buffered-audio clearing, pending playout, AEC
-reference drains, provider warmup, health checks, and close hooks are
+reference drains, provider warmup, and close hooks are
 discovered structurally in
 [`runtime/capabilities.py`](../../src/easycat/runtime/capabilities.py).
 
@@ -64,7 +64,7 @@ flowchart TD
     OBJ["provider or transport"]
     CORE{"satisfies core protocol?"}
     CAP1{"supports aclose/close?"}
-    CAP2{"supports health_check?"}
+    CAP2{"supports warmup?"}
     CAP3{"supports playback marks?"}
     CAP4{"supports clear_audio?"}
     USE["use capability when present\nstrict no-op/fallback when absent"]

@@ -11,7 +11,6 @@ from fractions import Fraction
 
 import pytest
 
-from easycat._health_check import PeriodicHealthChecker
 from easycat._numeric import (
     is_finite_number,
     is_finite_real,
@@ -49,7 +48,6 @@ HUGE = 10**400
         lambda: TwilioTransportConfig(stream_token_validation_timeout_s=HUGE),
         lambda: TelnyxTransportConfig(stream_token_validation_timeout_s=HUGE),
         lambda: validate_server_timeouts(TwilioVoiceServerConfig(start_timeout_s=HUGE)),
-        lambda: PeriodicHealthChecker(object(), probe_timeout=HUGE),
         lambda: require_probability("x", HUGE),
         lambda: _validate_non_negative_finite_number("x", HUGE),
         lambda: _validate_non_negative_ms("x", HUGE),
