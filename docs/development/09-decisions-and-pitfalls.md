@@ -228,41 +228,25 @@ Dependency majors have tested compatibility ranges.
 
 **Evidence.** [`pyproject.toml`](../../pyproject.toml),
 [`tests/test_dependency_policy.py`](../../tests/test_dependency_policy.py),
-install tests, and the release validation lane.
+and CI's `minimum-dependencies` and `package` jobs.
 
-## 9.8 Decision: Generated Navigation Has One Source
+## 9.8 Decision: Test the Docs by Running Them
 
-**Problem force.** Human docs, CLI route output, generated machine maps, and
-agent hints otherwise drift.
+**Problem force.** Docs drift from the code they describe.
 
-**Decision.** Explanations are authored prose. Route tables and generated
-blocks have one generator and checked-in outputs. Guards check behavior,
-links, anchors, schemas, and drift rather than freezing incidental sentences.
-
-```mermaid
-flowchart LR
-    PROSE["authored explanations"]
-    ROUTE["docs route table"]
-    GEN["generator"]
-    OUTPUT["generated maps/blocks"]
-    GUARD["drift + link + command guards"]
-
-    PROSE --> GUARD
-    ROUTE --> GEN --> OUTPUT --> GUARD
-```
+**Decision.** Explanations are authored prose. Generated blocks have one
+generator and checked-in outputs. Tests run the examples and chapter programs,
+and check links, anchors and reference tables against the code. They do not
+freeze sentences.
 
 **Watch out for:**
 
 - copying command tables into another hand-maintained file;
-- editing `llms.txt` directly;
-- exact-prose tests that make writing changes impossible;
-- classifying runtime tests as docs guards to speed up quick validation; and
+- exact-prose tests that make writing changes impossible; and
 - in-process tests that leave imported modules/globals replaced.
 
-**Evidence.** [`cli/docs.py`](../../src/easycat/cli/docs.py),
-[`scripts/regen_llms_txt.py`](../../scripts/regen_llms_txt.py),
-[`tests/docs/`](../../tests/docs), and
-[`tests/test_regen_guard_commands.py`](../../tests/test_regen_guard_commands.py).
+**Evidence.** [`tests/docs/`](../../tests/docs) and
+[`tests/test_markdown_links.py`](../../tests/test_markdown_links.py).
 
 ## 9.9 Decision: Public Ingress Is a Process Concern
 

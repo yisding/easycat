@@ -449,7 +449,7 @@ In one combined "quality score", a faster agent can hide more mishearings.
 | word error rate | nothing built in. It needs your labels |
 | `llm_judge.py` | `assert_llm_judge` in `easycat.debug.testing`, with the same rubric. Pass your own `judge=` to use another model |
 | a tool was called | `assert_tool_called` |
-| measuring live | `easycat validate latency --smoke` calls real providers, so it needs keys and costs a little |
+| measuring live | record a real conversation and run `easycat latency` on it. It calls real providers, so it needs keys and costs a little |
 
 `easycat latency` splits the wait slightly differently. For `turn_05_medium` it prints
 
@@ -463,9 +463,6 @@ columns together are our 501. If `stt->req` looks large, look at the wait and no
 some recognisers the whole wait is in `vad->stt` instead: those that send their text only when the turn is
 over, and those that decide for themselves when it is over, such as Deepgram Flux. EasyCat's 500 ms do not
 apply to that second kind.
-
-The limits built into `easycat validate latency` are loose on purpose: 8,000 ms for a turn at P95, 2,500 for
-the first word. They catch a provider that is broken. Your own budget catches a bot that is getting slower.
 
 [Latency](../../latency.md) lists every setting that moves these numbers, and
 [Testing and evals](../../testing-and-evals.md) describes the helpers.

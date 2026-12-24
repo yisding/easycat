@@ -1,11 +1,6 @@
 # Repository Guidelines
 
-For coding work, this file is the primary repository guide. Use
-[llms.txt](llms.txt) only when you need the generated machine-readable docs
-route map, and [llms-full.txt](llms-full.txt) when automation needs every docs
-route command hint. Both are generated from the `easycat docs --json` route
-table; regenerate with `uv run python scripts/regen_llms_txt.py` after editing
-the docs route map.
+For coding work, this file is the primary repository guide.
 
 New to the codebase? Read the
 [developer textbook](docs/development/) for the guided architecture, runtime,
@@ -13,58 +8,31 @@ testing, decision, and change-recipe tour before making a cross-cutting change.
 
 ## Project Structure & Module Organization
 - `src/easycat/`: core library code.
-- Key subpackages: `session/`, `stages/`, `stt/`, `tts/`, `vad/`, `transports/`, `telephony/`, `integrations/agents/`, `runtime/`, `validation/`, `server/`, `debug/`, `debugger/`, `cli/`.
+- Key subpackages: `session/`, `stages/`, `stt/`, `tts/`, `vad/`, `transports/`, `telephony/`, `integrations/agents/`, `runtime/`, `server/`, `debug/`, `debugger/`, `cli/`.
 - Core orchestrators/utilities live alongside: `config/`, `events.py`, `turn_manager.py`, `smart_turn/`, `timeouts.py`.
 - Provider interfaces are centralized in `providers.py`; STT/TTS factory registries live in `stt/factory.py` and `tts/factory.py`.
 - Agent framework bridges live in `src/easycat/integrations/agents/` (`OpenAIAgentsBridge`, `PydanticAIBridge`, `GenericWorkflowBridge`, `RemoteResponsesAPIBridge`, `LlamaAgentsBridge`, `LangChainBridge`, `LangGraphBridge`, plus `AgentRunner`).
 - `src/easycat/models/`: runtime model assets (for example ONNX smart-turn model).
-- `tests/`: pytest suite mirroring domains (`tests/stt/`, `tests/tts/`, `tests/vad/`, `tests/session/`, `tests/stages/`, `tests/transports/`, `tests/websocket/`, `tests/integrations/agents/`, `tests/telephony/`, `tests/runtime/`, `tests/validation/`, `tests/cli/`, `tests/debug/`, `tests/debugger/`).
+- `tests/`: pytest suite mirroring domains (`tests/stt/`, `tests/tts/`, `tests/vad/`, `tests/session/`, `tests/stages/`, `tests/transports/`, `tests/websocket/`, `tests/integrations/agents/`, `tests/telephony/`, `tests/runtime/`, `tests/cli/`, `tests/debug/`, `tests/debugger/`).
 - `examples/`: runnable reference apps covering local microphone, WebSocket, WebRTC, Twilio, and Cartesia/Deepgram/ElevenLabs provider swaps.
 
 ## Build, Test, and Development Commands
-Prefer the `just` recipes when available; they shell out through `uv` and mirror
-the raw commands below. For raw docs/onboarding guard commands, use the
-[`CONTRIBUTING.md`](CONTRIBUTING.md#the-development-loop) command table.
+Prefer the `just` recipes when available; they shell out through `uv`.
+[`CONTRIBUTING.md`](CONTRIBUTING.md#the-development-loop) explains them.
 
 - `uv sync --group dev`: install project + dev tools.
 - `uv sync --extra <name> --group dev`: install optional provider/transport extras while keeping dev tools (for example `openai`, `openai-agents`, `webrtc`, `telephony`, `local`, `rnnoise`).
 - `just`: list every developer task.
-- `just check`: run the core local pre-PR gauntlet (pre-commit, mypy,
-  credential-free local tests); CI additionally runs matrices, dependency
-  floors, validation artifacts, and build smoke.
+- `just check`: run pre-commit, mypy, and every credential-free test; CI
+  additionally runs more Python versions, dependency floors, and build smoke.
 - `just test-live`: explicitly run live-provider tests serially; credentials
   may make these tests billable.
-- `just validate-quick`: run the deterministic local validation slice.
-<!-- BEGIN auto:guard-commands format=bullets -->
-- `just guard-docs`: guard root onboarding docs, install guidance, docs routes, public API docs, CLI JSON envelopes, and maintained Markdown links and anchors.
-- `just guard-teaching`: guard teaching ladder chapters, generated README blocks, and learner route hints.
-- `just guard-examples`: guard examples README, support files, script smoke checks, docs-route hints, and scaffold templates, init flows, catalog output, generated project smoke, and secret/artifact hygiene.
-- `just guard-contributing`: guard contributor guidance, agent guide contracts, validation state, and route hints.
-- `just guard-validation`: guard validation workflow docs, validation reference docs, and validate CLI behavior.
-- `just guard-contracts`: guard provider contract docs, offline contract suite, contract kit, and provider wiring matrix.
-- `just guard-ops`: guard operator docs, deployment guide, observability docs, journal CLI, and durability.
-- Raw fallback for `just guard-docs`: `uv run pytest tests/test_quickstart_e2e.py tests/install/test_install_guidance.py tests/docs tests/test_public_api.py tests/test_llms_txt.py tests/test_regen_guard_commands.py tests/cli/test_app.py tests/cli/test_json_schema.py tests/test_markdown_links.py`.
-- Raw fallback for `just guard-teaching`: `uv run pytest tests/teaching tests/docs/test_route_contracts.py::test_teaching_ladder_docs_route_matches_learner_start_commands tests/install/test_teaching_prerequisites.py`.
-- Raw fallback for `just guard-examples`: `uv run pytest tests/examples tests/docs/test_route_contracts.py::test_examples_docs_route_matches_examples_fast_path tests/cli/test_scaffold_schema.py tests/cli/test_templates.py tests/cli/test_init.py tests/cli/e2e/test_scaffold_smoke.py -m 'not integration_external'`.
-- Raw fallback for `just guard-contributing`: `uv run pytest tests/test_contributing.py tests/docs/test_route_contracts.py::test_contributing_docs_route_matches_validation_lane_commands tests/test_regen_guard_commands.py tests/install/test_agent_guides.py`.
-- Raw fallback for `just guard-validation`: `uv run pytest tests/docs/test_route_contracts.py::test_validation_docs_route_matches_validation_workflow_commands tests/docs/test_command_hints.py::test_validation_workflow_command_hints_are_locally_valid tests/docs/test_route_contracts.py::test_validation_reference_docs_route_matches_json_commands tests/cli/test_validate_report_model.py tests/cli/test_validate_live.py tests/cli/test_validate_runner.py tests/cli/test_validate_cli.py tests/cli/test_validate_report_cli.py tests/cli/test_latency_selectors_artifacts.py tests/cli/test_latency_reliability_failures.py tests/cli/test_latency_runner.py tests/cli/test_latency_cli.py tests/cli/test_latency_baseline_budgets.py`.
-- Raw fallback for `just guard-contracts`: `uv run pytest tests/docs/test_route_contracts.py::test_provider_contract_docs_route_matches_contract_commands tests/test_contributing.py::test_contributing_provider_section_points_to_contract_map tests/contracts tests/testing`.
-- Raw fallback for `just guard-ops`: `uv run pytest tests/docs/test_route_contracts.py::test_deployment_docs_route_matches_docker_commands tests/docs/test_route_contracts.py::test_observability_docs_route_matches_journal_cli_entry_points tests/docs/test_route_contracts.py::test_journal_durability_docs_route_matches_inspection_commands tests/examples/test_deploy_and_browser_docs.py tests/observability tests/cli/test_bundles.py tests/runtime/test_sqlite_journal.py`.
-<!-- END auto:guard-commands -->
+- `just test-fast`: run the quick tests.
 - `uv run pytest`: run the credential-free local suite; `integration_live`,
   `integration_external`, and `serial` tests are excluded by the default
   `addopts` and require explicit `-m` selection.
 - `uv run pytest tests/tts/test_tts_openai.py`: run a focused test file.
 - `uv run pytest tests/transports/test_webrtc_config.py tests/transports/test_webrtc_lifecycle_server.py tests/transports/test_webrtc_stats_artifacts.py tests/transports/test_webrtc_outbound_audio.py tests/transports/test_webrtc_auth_browser_playground.py`: run focused WebRTC transport tests.
-- `uv run easycat docs`: show the compact route-label and audience index.
-- `uv run easycat docs --verbose`: expand every maintained docs route with
-  descriptions and command hints.
-- `uv run easycat docs --audience coding-agents`: show the coding-agent
-  route slice without scanning the full map.
-- `uv run easycat docs --audience coding-agents --json`: emit the
-  coding-agent route slice with command hints for automation.
-- `uv run easycat docs --json`: emit the same route map with audience labels
-  and command hints for automation.
 - `uv run easycat doctor --json`: emit parseable first-run environment checks.
 - `uv run easycat doctor --env-file .env --json`: emit the same checks after
   loading project `.env` keys.
@@ -76,14 +44,6 @@ the raw commands below. For raw docs/onboarding guard commands, use the
   coding-agent context pack and emit export metadata.
 - `uv run easycat replay PATH --json`: replay a bundle or journal and emit a
   parseable replay summary.
-- `uv run easycat validate quick`: run the same deterministic validation lane without `just`.
-- `uv run easycat validate quick --json`: emit the quick lane in the standard CLI JSON envelope.
-- `uv run easycat validate contracts --json`: emit contract validation in the standard CLI JSON envelope.
-- `uv run easycat validate release --json`: emit release validation in the standard CLI JSON envelope.
-- `uv run easycat validate report .easycat/validation/latest.json`: inspect the
-  latest saved validation report.
-- `uv run easycat validate report .easycat/validation/latest.json --json`: emit
-  that saved report inside the standard CLI JSON envelope.
 - `uv run ruff check .`: lint (imports, style, correctness rules).
 - `uv run ruff format .`: apply formatting.
 - `uv run easycat doctor`: check API keys, optional extras, and provider
@@ -111,7 +71,7 @@ the raw commands below. For raw docs/onboarding guard commands, use the
   with the prescribed isolated `uv run` command outside the sandbox
   (escalated) before treating it as a product failure.
 - Test files use `test_*.py`; test functions use `test_*`.
-- Put tests near related domain folders (audio, session, turns, transports, providers, agents, websocket, telephony, VAD, validation, CLI, debugger).
+- Put tests near related domain folders (audio, session, turns, transports, providers, agents, websocket, telephony, VAD, CLI, debugger).
 - For live API tests, use `@pytest.mark.integration_live`, pair it with provider
   and surface markers, and skip when credentials are missing. Run them
   explicitly with `just test-live` or `uv run pytest -m integration_live`;

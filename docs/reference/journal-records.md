@@ -13,12 +13,7 @@ while preserving its key.
 Applications can append namespaced records with `Session.record(...)`. Those
 application-defined names are outside this built-in vocabulary.
 
-For the maintained app-builder route list and terminal journal summary, run:
-
-```bash
-uv run easycat docs --audience app-builders
-uv run easycat explain journal
-```
+Run `uv run easycat explain journal` for a terminal summary.
 
 ## Record Envelope
 

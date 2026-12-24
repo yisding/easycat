@@ -163,16 +163,8 @@ by accident, and a full run leaves the checkout unchanged.
 The chapters are part of the test suite. After editing one:
 
 ```bash
-uv run easycat validate quick
-uv run easycat validate quick --json
-uv run easycat validate report .easycat/validation/latest.json
-uv run easycat validate report .easycat/validation/latest.json --json
+uv run pytest tests/teaching
 ```
 
-`uv run easycat docs` lists every documentation page. `uv run easycat docs --audience learners` keeps
-only the learning ones, and `uv run easycat docs --audience learners --json` prints that list for
-scripts.
-
-Coding agent? Use the root [AGENTS.md](../../AGENTS.md) for repository coding rules,
-[llms.txt](../../llms.txt) for machine-readable docs route discovery, and
+Coding agent? Use the root [AGENTS.md](../../AGENTS.md) for repository coding rules and
 `uv run easycat explain json-schema` for the JSON output format.

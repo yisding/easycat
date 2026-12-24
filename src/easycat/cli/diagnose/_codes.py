@@ -115,7 +115,7 @@ context. Each `catalog` row includes:
 Successful `easycat init NAME --json` also includes
 `easycat_source`, `easycat_git`, and `easycat_git_rev` so automation can
 verify the rendered dependency source, plus `next_step_commands`, an ordered
-copy/sync/doctor/check/fix/docs/audience-docs/docs-json/json-schema/run
+copy/sync/doctor/check/fix/json-schema/run
 normal-path sequence from the human success footer, plus `fix_command` for
 Ruff-fixable lint findings.
 Bump `schema_version` when the accepted `--config` input shape changes;
@@ -140,28 +140,6 @@ EASYCAT_Exxx code.
 Successful commands may add command-specific fields. Common automation
 entry points include:
 
-  `entries`, `source_url`, `command_note`, `audience_filter`,
-                            `available_audiences`,
-                            `available_audience_filters`,
-                            `audience_alias_note` - `easycat docs --json`
-                            and `easycat docs --audience learners --json`;
-                            each docs entry has `label`, `path`, `audience`,
-                            `description`, `url`, and optional `commands`
-                            in onboarding order, plus a `diataxis` label
-                            (tutorial, how-to, reference, or explanation);
-                            `audience`
-                            labels the intended reader, and `command_note`
-                            explains bare installed CLI hints, repo-local
-                            `uv run` hints, and uppercase placeholders such
-                            as PATH; `audience_alias_note` explains that
-                            multi-word audience filters accept hyphens or
-                            underscores and that the maintainers/operators
-                            filters include compound labels such as provider
-                            maintainers, release maintainers, and operators
-                            and maintainers; `available_audience_filters`
-                            lists the copyable filter tokens; `diataxis`
-                            labels each entry as tutorial, how-to,
-                            reference, or explanation
   `templates`, `catalog`, `command_note` -
                          `easycat init --list-templates --json`;
                          catalog entries include `name`, `mode`, `transport`,
@@ -289,8 +267,7 @@ directly.
 The EventBus drives behavior — it is not an observability sink. Use the
 journal (`easycat explain journal`) for durable records.
 
-Docs route: docs/reference/events.md (`easycat docs --audience
-app-builders`, label "Events reference").
+Docs route: docs/reference/events.md.
 """
 
 _TURN_TAKING_BODY = """\
@@ -310,9 +287,9 @@ the user actually heard.
 Tune it with `EasyConfig(turn_taking=TurnManagerConfig(...))` and the direct
 `smart_turn` / `smart_turn_sensitivity` fields.
 
-Docs route: docs/architecture.md (`easycat docs --audience maintainers`,
-label "Architecture"); hands-on chapters: docs/teaching/04-vad-preroll/,
-docs/teaching/08-smart-turn/, docs/teaching/09-interruption/.
+Docs route: docs/architecture.md; hands-on chapters:
+docs/teaching/04-vad-preroll/, docs/teaching/08-smart-turn/,
+docs/teaching/09-interruption/.
 """
 
 _JOURNAL_BODY = """\
@@ -330,8 +307,8 @@ PATH`, `easycat inspect PATH`, `easycat replay PATH`, or the debugger
 UI.
 
 Record catalog: docs/reference/journal-records.md; lifecycle and postmortem
-access: docs/reference/session-lifecycle.md (`easycat docs --audience
-app-builders`); operator tooling: docs/observability.md.
+access: docs/reference/session-lifecycle.md; operator tooling:
+docs/observability.md.
 """
 
 _TROUBLESHOOTING_BODY = """\

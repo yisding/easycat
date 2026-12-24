@@ -15,9 +15,8 @@ pattern that keeps [public-api.md](../public-api.md) in sync with
 `EasyConfig` is keyword-only. The zero-config path is
 `EasyConfig(agent=my_agent)` with `OPENAI_API_KEY` set; everything else below
 is opt-in. Build the session with `create_session(config)`.
-Run `uv run easycat docs --audience app-builders` for the surrounding route
-map, and see the [session lifecycle reference](session-lifecycle.md) for what
-happens after construction.
+See the [session lifecycle reference](session-lifecycle.md) for what happens
+after construction.
 
 For the app-first path, `VoiceApp` wraps this surface: it resolves the matching
 `EasyConfig` preset (`EasyConfig.mic()` / `.browser()` / `.phone()`) per

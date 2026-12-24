@@ -80,10 +80,7 @@ the primary check again.
 - Debug with `EasyConfig.mic(debug="light", record_to=".easycat/runs")`.
   Journals stay in `.easycat/journals/`; inspect one with
   `uv run easycat inspect .easycat/journals/<session_id>.sqlite`.
-- Explore maintained routes with `uv run easycat docs`,
-  `uv run easycat docs --audience provider-maintainers`,
-  `uv run easycat docs --audience provider-maintainers --json`, and
-  `uv run easycat docs --json`.
+- Read the provider guide at <https://yisding.github.io/easycat/extending/>.
 - Compare starters with `uv run easycat init --list-templates` or
   `uv run easycat init --list-templates --json`. Inspect machine envelopes
   with `uv run easycat explain json-schema`.

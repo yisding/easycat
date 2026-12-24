@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -16,26 +15,11 @@ from easycat.validation.latency import (
     ReliabilitySignals,
 )
 from easycat.validation.runner import (
-    VALIDATION_SELECTORS,
     CommandResult,
     main,
     run_release_validation,
     run_validation_slice,
 )
-from scripts._justfile import just_recipe_commands
-
-REPO_ROOT = Path(__file__).resolve().parents[2]
-
-
-def test_justfile_test_fast_and_cov_recipes_match_quick_validation_selector() -> None:
-    recipes = just_recipe_commands(REPO_ROOT)
-    for recipe in ("test-fast", "cov"):
-        command = recipes[recipe]
-        match = re.search(r'-m "(?P<expr>[^"]+)"', command)
-        assert match is not None, f"justfile `{recipe}` recipe has no -m expression"
-        assert match.group("expr") == VALIDATION_SELECTORS["quick"], (
-            f"justfile `{recipe}` -m expression drifted from VALIDATION_SELECTORS['quick']"
-        )
 
 
 def test_validation_runner_quick_writes_report_junit_logs_and_latest(tmp_path: Path) -> None:

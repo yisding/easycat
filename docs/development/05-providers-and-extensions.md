@@ -426,9 +426,8 @@ A provider change may need four evidence levels:
 3. session wiring tests proving event bus, formats, and teardown; and
 4. explicitly marked live canaries.
 
-Use `just guard-contracts` or `uv run easycat validate contracts`, then run a
-live lane only when credentials and external provider behavior are genuinely
-in scope.
+Use `just test-contracts`, then run live tests only when credentials and
+external provider behavior are genuinely in scope.
 
 ## 5.11 Provider Extension Checklist
 

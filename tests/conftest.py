@@ -38,8 +38,6 @@ GUARD_DIRS = {"tests/docs", "tests/examples"}
 GUARD_FILES = {
     "tests/observability/test_docs.py",
     "tests/test_markdown_links.py",
-    "tests/test_llms_txt.py",
-    "tests/test_regen_guard_commands.py",
     # Teaching prose/generated-block scanners; the rest of tests/teaching is
     # behavioral (executes chapter scripts) and stays in the fast loop.
     "tests/teaching/test_regen_teaching_chapters.py",

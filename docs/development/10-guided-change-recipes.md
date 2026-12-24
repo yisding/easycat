@@ -16,7 +16,7 @@ flowchart LR
     TEST["write/select failing evidence"]
     CHANGE["implement coherent change"]
     FOCUSED["focused tests + lint"]
-    LANE["validation/guard lane"]
+    LANE["wider suite"]
     AUDIT["docs + compatibility audit"]
 
     REPORT --> TRACE --> CONTRACT --> TEST --> CHANGE --> FOCUSED --> LANE --> AUDIT
@@ -78,7 +78,7 @@ interaction.
 
 ```bash
 uv run pytest tests/turns/test_turn_manager.py tests/session/test_stt_committer.py
-uv run easycat validate quick
+just test-fast
 ```
 
 Do not begin by increasing `end_of_turn_silence_ms`; timing may only hide a
@@ -139,7 +139,7 @@ Tests:
 - `tests/docs/test_reference_sync.py::test_events_reference_tracks_public_event_types`
 - one behavior test at the actual emitter.
 
-Finish with `just guard-docs`.
+Finish with `uv run pytest tests/docs tests/test_public_api.py`.
 
 Preserve defaults on added dataclass fields when compatibility permits.
 Provider normal streams should add `STTEvent`/`TTSEvent` metadata rather than
@@ -208,8 +208,7 @@ Follow the in-tree checklist in
 (pip-installed) providers. Then run:
 
 ```bash
-just guard-contracts
-uv run easycat validate contracts
+just test-contracts
 ```
 
 Do not add parallel provider tables to doctor, scaffolding, or redaction.
@@ -319,8 +318,7 @@ Update:
 - [`docs/reference/journal-records.md`](../reference/journal-records.md); and
 - schema, old-bundle, and projection tests.
 
-Run focused runtime/debug tests and `just guard-ops` when operator
-interpretation changes.
+Run `uv run pytest tests/runtime tests/debug tests/debugger tests/observability`.
 
 ## 10.9 Recipe: Change Playback or Interruption Accounting
 
@@ -381,7 +379,7 @@ copying an example loop. Add socket, auth, capacity, startup-failure, normal
 disconnect, and shutdown tests, then run:
 
 ```bash
-uv run easycat validate socket
+just test-socket
 ```
 
 ## 10.11 Recipe: Promote a Production Failure
@@ -427,7 +425,7 @@ For a top-level addition:
 5. update [`docs/public-api.md`](../public-api.md);
 6. update the snapshot/lazy import assertions in
    [`tests/test_public_api.py`](../../tests/test_public_api.py); and
-7. run `just guard-docs`.
+7. run `uv run pytest tests/test_public_api.py tests/docs`.
 
 For removal, design a deprecation and migration. Moving a name to a submodule
 without that path is still a breaking removal.
@@ -435,34 +433,17 @@ without that path is still a breaking removal.
 For a new extension surface that is too specialized for top-level import,
 document and test the submodule contract instead.
 
-## 10.13 Recipe: Add a Documentation Route
+## 10.13 Recipe: Add a Documentation Page
 
-1. Write the maintained page and link it from
-   [`docs/README.md`](../README.md).
-2. Register the page in the intended order and nesting under `nav` in
+1. Write the page and link it from [`docs/README.md`](../README.md).
+2. Register it in the intended order and nesting under `nav` in
    [`mkdocs.yml`](../../mkdocs.yml).
-3. Add one route entry in
-   [`cli/docs.py`](../../src/easycat/cli/docs.py) with unique label/path,
-   audience, Diátaxis category, useful description, and valid commands.
-4. Add focused route-contract assertions when commands must track another
-   source.
-5. Regenerate:
+3. Verify:
 
    ```bash
-   uv run python scripts/regen_llms_txt.py
+   uv run pytest tests/docs tests/test_markdown_links.py
+   just docs
    ```
-
-6. Verify:
-
-   ```bash
-   uv run easycat docs --audience maintainers
-   uv run python scripts/regen_llms_txt.py --check
-   uv run --group docs mkdocs build --strict
-   just guard-docs
-   ```
-
-Do not insert the route where it breaks the intentionally tested primary
-reader prefix/suffix order.
 
 ## 10.14 Recipe: Prepare a Pull Request
 
@@ -471,7 +452,7 @@ Before declaring completion:
 1. inspect the diff and unrelated worktree changes;
 2. run formatting and lint;
 3. run focused tests that demonstrate the changed contract;
-4. run the appropriate guard and validation lane;
+4. run `just check`;
 5. regenerate checked-in outputs;
 6. review local Markdown links and public/persisted compatibility;
 7. state problem, solution, and test evidence in the PR; and
@@ -483,9 +464,8 @@ uv run ruff check .
 just check
 ```
 
-`just check` is the broad pre-PR gauntlet, not a substitute for the
-change-specific lane when contracts, sockets, stress, live providers, or
-release packaging are in scope.
+`just check` runs everything that needs no credentials. Live providers and
+release packaging need their own runs.
 
 ## 10.15 Final Maintainer Exercise
 
@@ -496,7 +476,7 @@ Choose one recent bug fix and produce a one-page change brief:
 - the data, control, and evidence-plane path;
 - the first stale-state boundary;
 - the focused test that would fail before the fix;
-- the validation lane;
+- the tests to run;
 - the public/persisted/documentation compatibility surfaces; and
 - the journal records that would prove correct behavior in production.
 

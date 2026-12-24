@@ -18,7 +18,6 @@ uv run pytest
 uv run pytest -m "integration_live and provider_custom and surface_stt"
 uv run ruff check agent.py custom_stt.py test_custom_stt.py
 uv run ruff check --fix agent.py custom_stt.py test_custom_stt.py
-uv run easycat docs
 ```
 
 ## Testing and evals

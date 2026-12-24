@@ -34,7 +34,7 @@ After working through the chapters, you should be able to:
    without introducing a parallel source of truth;
 5. diagnose interruption, latency, audio-format, and shutdown bugs from code
    and journal evidence; and
-6. choose the smallest test and validation lanes that prove a change.
+6. choose the smallest set of tests that proves a change.
 
 ## The Central Mental Model
 
@@ -105,7 +105,6 @@ Useful read-only commands include:
 
 ```bash
 rg "class Session|def create_session" src/easycat tests
-uv run easycat docs --audience maintainers
 uv run pytest tests/session/test_session_lifecycle_teardown.py
 ```
 
@@ -133,12 +132,6 @@ the relevant contract tests, this textbook, and the compact
 [architecture reference](../architecture.md) in the same change. Then run:
 
 ```bash
-uv run python scripts/regen_llms_txt.py
-just guard-docs
-just guard-contributing
+uv run pytest tests/docs tests/test_markdown_links.py
+just docs
 ```
-
-The generated [`llms.txt`](../../llms.txt) and
-[`llms-full.txt`](../../llms-full.txt) files are route indexes, not substitute
-architecture prose. Edit the docs route map, regenerate them, and never patch
-their generated entries by hand.

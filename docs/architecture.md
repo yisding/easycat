@@ -8,11 +8,6 @@ here. Pair this explanation with the reference pages for
 [events](reference/events.md), [EasyConfig fields](reference/easyconfig.md),
 and the [session lifecycle](reference/session-lifecycle.md).
 
-Discover the maintainer route map with
-`uv run easycat docs --audience maintainers`, or
-`uv run easycat docs --audience maintainers --json` when a script or coding
-agent needs route entries and command hints.
-
 ## Pipeline Flow
 
 Transport (audio in) → EchoCanceller → NoiseReducer → VAD → STT →
@@ -159,11 +154,11 @@ bot's own voice from the captured mic signal.
   `debugger/_records.py` filters and searches records,
   `debugger/_aec_diagnostics.py` shapes the `debugger/_aec.py` signal math,
   and `debugger/_audio.py` coerces PCM.
-- `cli/` — Typer command surface for `init`, `doctor`, `docs`, `bundles`,
+- `cli/` — Typer command surface for `init`, `doctor`, `bundles`,
   `inspect`, `replay`, and `validate`. The `bundles`/`journal` command
   implementations live one-per-file under `cli/debug/` (follow, grep,
   diff, export, promote, latency, replay), with `cli/debug/bundles.py`
-  as the Typer app assembly. `cli/docs.py` owns the docs route map, and
+  as the Typer app assembly.
   `cli/diagnose/` splits `doctor` into the command, environment checks, and
   host checks.
 - `server/` — `VoiceServer` plus the shared signaling surface:
@@ -585,7 +580,6 @@ chained pipeline, and that is what it optimizes for end to end.
 - [Session lifecycle](reference/session-lifecycle.md) — start, stop/force,
   and postmortem journal reads.
 - [Public API contract](public-api.md) — the stable top-level import surface.
-- [Maintainer guide](../CLAUDE.md) — commands, guard recipes, and the short
-  orientation map.
+- [Maintainer guide](../CLAUDE.md) — commands and the short orientation map.
 - [Observability](observability.md) — journals, bundles, the debugger UI,
   metrics, and traces.

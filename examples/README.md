@@ -4,16 +4,14 @@ Use this directory as a runnable map after reading the top-level
 [README](../README.md) or the [teaching ladder](../docs/teaching/). Each row
 below names what the example teaches, the command to run, the extras or
 third-party packages it expects, and the environment variables that must be set.
-Run `uv run easycat docs` for the maintained docs map and
-`uv run easycat doctor` for first-run environment checks.
-Coding agent? Use the root [AGENTS.md](../AGENTS.md) for repository coding
-rules; use [llms.txt](../llms.txt) for machine-readable docs route discovery or
-run `uv run easycat explain json-schema` (`uv run easycat doctor --json` and
+Run `uv run easycat doctor` for first-run environment checks
+(`uv run easycat doctor --json` and
 `uv run easycat doctor --env-file .env --json` emit the same checks as
-parseable rows).
+parseable rows). Coding agent? Use the root [AGENTS.md](../AGENTS.md) for
+repository coding rules.
 To scaffold a fresh app instead of running an example in-place, compare
 templates with `uv run easycat init --list-templates`; the list includes
-copyable create/preflight/check/fix/docs/json-schema/run commands for local mic, browser
+copyable create/preflight/check/fix/json-schema/run commands for local mic, browser
 WebRTC, Twilio, Telnyx, and text-chat starting points. Then create the default local
 voice starter with `uv run easycat init my-agent`. Use
 `uv run easycat init --list-templates --json` when automation needs the same
@@ -35,12 +33,7 @@ uv run easycat doctor --env-file .env
 uv run --env-file .env python examples/openai_agents_voice.py
 ```
 
-After changing an example or using one as a starting point, run
-`uv run easycat validate quick` and inspect
-`uv run easycat validate report .easycat/validation/latest.json`. Each also
-takes `--json` (`uv run easycat validate quick --json`,
-`uv run easycat validate report .easycat/validation/latest.json --json`) to
-emit the run or saved report inside the standard CLI envelope.
+After changing an example, run `uv run pytest tests/examples`.
 
 `quickstart` includes local audio, OpenAI providers, the OpenAI Agents SDK,
 NumPy, ONNX Runtime, and LiveKit AEC3 echo cancellation. RNNoise is opt-in

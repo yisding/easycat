@@ -205,7 +205,3 @@ from here — `SessionConfig` only changes who constructs the providers.
   examples.
 - The [public API contract](public-api.md) lists the stable imports used
   on every rung.
-- For the app-builder route map, run
-  `uv run easycat docs --audience app-builders`, or
-  `uv run easycat docs --audience app-builders --json` when automation
-  needs the same routes.

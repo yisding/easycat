@@ -17,7 +17,6 @@ uv run --env-file .env uvicorn server:create_app --factory --host 0.0.0.0 --port
 uv run pytest                                 # Offline tests (no API keys needed)
 uv run ruff check agent.py server.py tools.py       # Lint
 uv run ruff check --fix agent.py server.py tools.py # Auto-fix lint findings
-uv run easycat docs                           # Maintained docs routes
 ```
 
 ## Testing and evals

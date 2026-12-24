@@ -13,7 +13,7 @@ easycat console --voice-demo       # scripted, keyless audio-pipeline proof
 easycat console --live             # explicit provider-backed console
 easycat init my-agent              # scaffold a project
 easycat init my-agent --easycat-git URL --easycat-git-rev REV # portable dependency
-easycat init --list-templates # compare templates, base package requirements, env vars, files, preflight/check/fix/docs/json-schema/run commands
+easycat init --list-templates # compare templates, base package requirements, env vars, files, preflight/check/fix/json-schema/run commands
 easycat init --list-templates --json # emit the machine-readable template catalog
 easycat doctor           # check API keys, optional extras, provider reachability
 easycat doctor --json    # emit machine-readable environment checks
@@ -26,7 +26,7 @@ easycat doctor --fix               # explicitly create repairable local state
 `init --list-templates` reports each scaffold's base `easycat[...]` package
 requirement and extras, required environment variables, optional environment
 knobs, generated files, and copyable
-create/preflight/check/fix/docs/json-schema/run commands. Use its JSON form for
+create/preflight/check/fix/json-schema/run commands. Use its JSON form for
 automation.
 
 By default, a CLI running from an editable EasyCat checkout records that local
@@ -142,31 +142,16 @@ key reads identically whether you plan it, diagnose it, or ask a running server.
 The human `plan` output prints the same coded line and its fix under the plan
 table.
 
-## Documentation and error lookup
+## Error lookup
 
 ```bash
-easycat docs             # list route labels and available audience filters
-easycat docs --verbose   # expand every route with descriptions and command hints
-easycat docs --audience learners # expand routes for one reader audience or broad role
-easycat docs --audience learners --json # emit a filtered docs route map for learners
-easycat docs --audience app-builders # filter docs to scaffold and app-building routes
-easycat docs --audience app-builders --json # emit a filtered docs route map for app builders
-easycat docs --audience operators # filter docs to deployment and observability routes
-easycat docs --audience operators --json # emit a filtered docs route map for operators
-easycat docs --audience maintainers # filter docs to architecture and maintenance routes
-easycat docs --audience maintainers --json # emit a filtered docs route map for maintainers
-easycat docs --audience coding-agents # filter docs to repository coding-agent routes
-easycat docs --audience coding-agents --json # emit a filtered docs route map for coding agents
-easycat docs --json      # emit docs routes, audiences, and command hints for automation
 easycat explain E102     # look up errors and CLI schema topics
 easycat explain json-schema # document the --json envelope and command metadata
 easycat explain --list
 ```
 
-`docs --json` returns route paths, audience labels, Diátaxis categories, command
-hints, `available_audiences`, `available_audience_filters`, and the
-`audience_alias_note`. `explain json-schema` defines the shared JSON envelope
-and command-specific fields.
+`explain json-schema` defines the shared JSON envelope and command-specific
+fields. The documentation site is <https://yisding.github.io/easycat/>.
 
 ## Bundles, journals, replay, and debugging
 
@@ -232,12 +217,10 @@ Commands that support `--json` return the standard envelope described by:
 easycat explain json-schema
 ```
 
-The command families include docs routes, template catalogs, scaffold output,
+The command families include template catalogs, scaffold output,
 doctor environment/check rows, plans, validation runs/reports, bundle
 list/show/export, inspection, and replay. Command-specific success fields
-include `entries`, `commands`, `catalog`, `audience`, `audience_filter`,
-`available_audiences`, `available_audience_filters`, `audience_alias_note`,
-`command_note`, `base_requirement`, `create_command`, `repo_create_command`,
+include `catalog`, `command_note`, `base_requirement`, `create_command`, `repo_create_command`,
 `next_step_commands`, `pyproject_name`, `run_command`, `check_command`,
 `fix_command`, `easycat_source`, `easycat_git`, `easycat_git_rev`, `environment`,
 `checks`, `validation`, `source_path`, and

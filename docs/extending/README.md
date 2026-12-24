@@ -109,8 +109,6 @@ catalog.
 ## Commands
 
 ```bash
-uv run easycat docs --audience provider-maintainers        # provider-author route map
-uv run easycat docs --audience provider-maintainers --json # same map for automation
 uv run easycat init my-stt --template provider-stt         # external STT package
 uv run easycat init my-tts --template provider-tts         # external TTS package
 uv run easycat init my-vad --template provider             # external VAD package

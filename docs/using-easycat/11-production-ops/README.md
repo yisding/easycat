@@ -206,18 +206,8 @@ Test cheaply first, and pay for realism only when the cheap steps pass:
 |---|---|---|
 | Your own conversations | the tests from [chapter 8](../08-testing-evals/) | seconds |
 | Your machine and keys | `uv run easycat doctor` | seconds |
-| EasyCat itself, from this repository | `uv run easycat validate quick --json` | minutes |
-| Real providers | `uv run easycat validate live` | keys, money |
-| The complete package | `uv run easycat validate release --json` | build tools, more time |
+| Real providers | a recorded conversation and `easycat latency` | keys, money |
 | A real call to the staging server | your ears | five minutes, never skip it |
-
-```bash
-uv run easycat validate quick
-uv run easycat validate report .easycat/validation/latest.json
-uv run easycat validate report .easycat/validation/latest.json --json
-```
-
-[Validation](../../validation.md) explains every lane.
 
 ### Build once and run the installed artifact
 

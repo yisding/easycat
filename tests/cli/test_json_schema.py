@@ -24,11 +24,6 @@ import pytest
 from typer.testing import CliRunner
 
 from easycat.cli._app import app
-from easycat.cli.docs import (
-    _DOCS_AUDIENCE_ALIAS_NOTE,
-    _DOCS_COMMAND_NOTE,
-    _available_docs_audience_filters,
-)
 from easycat.cli.scaffold import init as init_module
 from easycat.debug.bundle import FORMAT_VERSION
 from easycat.validation.runner import ValidationRunResult
@@ -147,10 +142,6 @@ def test_init_envelope(cli: CliRunner, tmp_path: Path, monkeypatch: pytest.Monke
         "uv run easycat doctor --env-file .env --json",
         "uv run ruff check agent.py",
         "uv run ruff check --fix agent.py",
-        "uv run easycat docs",
-        "uv run easycat docs --audience app-builders",
-        "uv run easycat docs --audience app-builders --json",
-        "uv run easycat docs --json",
         "uv run easycat explain json-schema",
         "uv run --env-file .env python agent.py",
     ]
@@ -188,9 +179,6 @@ def test_init_list_templates_envelope(cli: CliRunner) -> None:
         "fix_command",
     }
     for entry in payload["catalog"]:
-        audience_docs, audience_docs_json = init_module._next_step_audience_docs_commands(
-            entry["name"]
-        )
         assert required_keys <= set(entry)
         assert entry["create_command"] == f"easycat init my-agent --template {entry['name']}"
         assert entry["repo_create_command"] == (
@@ -204,10 +192,6 @@ def test_init_list_templates_envelope(cli: CliRunner) -> None:
             "uv run easycat doctor --env-file .env --json",
             entry["check_command"],
             entry["fix_command"],
-            "uv run easycat docs",
-            audience_docs,
-            audience_docs_json,
-            "uv run easycat docs --json",
             "uv run easycat explain json-schema",
             entry["run_command"],
         ]
@@ -346,21 +330,6 @@ def test_doctor_usage_error_envelope(cli: CliRunner, tmp_path: Path) -> None:
     assert "code" not in payload
     assert "fix" not in payload
     assert "context" not in payload
-
-
-def test_docs_envelope(cli: CliRunner) -> None:
-    """JSON-envelope shape for ``docs --json``."""
-    result = cli.invoke(app, ["docs", "--json"])
-    assert result.exit_code == 0
-    payload = json.loads(result.stdout)
-    _assert_envelope(payload, "docs")
-    assert isinstance(payload["entries"], list)
-    assert payload["command_note"] == _DOCS_COMMAND_NOTE
-    assert payload["audience_alias_note"] == _DOCS_AUDIENCE_ALIAS_NOTE
-    assert payload["available_audience_filters"] == list(_available_docs_audience_filters())
-    assert "app-builders" in payload["available_audience_filters"]
-    assert "coding-agents" in payload["available_audience_filters"]
-    assert all(entry["url"].startswith(payload["source_url"]) for entry in payload["entries"])
 
 
 def test_validate_quick_envelope(

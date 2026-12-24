@@ -86,9 +86,8 @@ used as given, so the turn is key-free exactly when that agent is (the
 templates pass a keyless stand-in; a real framework agent still calls
 its model).
 
-`assert_latency` reuses the interpolating percentile code behind
-`easycat validate latency`, so a budget asserted in a unit test means
-the same thing as one enforced in a validation lane. Every scaffolded
+`assert_latency` reuses the percentile code behind `easycat latency`, so
+both report the same numbers for the same turns. Every scaffolded
 template ships this pattern as `tests/test_agent.py` — offline and
 key-free: the project's own SDK-free logic (in `tools.py`, where the
 template has one) runs for real, `agent.py`'s wiring is asserted as
@@ -132,29 +131,21 @@ uv run python docs/teaching/12-evals-and-latency/llm_judge.py docs/teaching/12-e
 ## Rung 4 — live audio
 
 Once text-level behavior is pinned down, validate the full audio
-pipeline against real providers with the validation lanes:
+pipeline against real providers. Check the keys first (add
+`--env-file .env` when they live in a file):
 
 ```bash
-uv run easycat validate latency --smoke
-uv run easycat validate live --provider openai
-```
-
-If credentials live in `.env`, preflight and run through that file:
-
-```bash
-uv run easycat doctor --env-file .env
+uv run easycat doctor
 uv run easycat doctor --env-file .env --json
-uv run --env-file .env easycat validate latency --smoke
-uv run --env-file .env easycat validate live --provider openai --strict
 ```
 
-Use `--strict` when an explicitly requested provider should fail fast if its
-secrets are missing; omit it when you want a capability report that skips
-unavailable live providers. Reports land in `.easycat/validation/latest.json`:
+Record a real conversation with `EasyConfig.mic(agent=agent,
+record_to=".easycat/runs")`, then read its latency:
 
 ```bash
-uv run easycat validate report .easycat/validation/latest.json
+uv run easycat bundles list
+uv run easycat latency PATH
 ```
 
-See the [validation workflow](validation.md) for lane selection and report
-inspection.
+To test EasyCat itself against the real providers, set their keys in this
+repository and run `just test-live`. It can cost money.

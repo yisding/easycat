@@ -13,15 +13,6 @@ Maintenance check: after changing journal persistence, recovery, storage
 layout, or teardown semantics, run
 `uv run pytest tests/runtime/test_sqlite_journal.py`.
 
-Route discovery: use
-`uv run easycat docs --audience operators-and-maintainers` for the focused
-operator/maintainer route set
-(`uv run easycat docs --audience operators-and-maintainers --json` emits the
-same route entries and command hints). Coding agent? Use the root
-[AGENTS.md](../../../AGENTS.md) for repository coding rules; use
-[llms.txt](../../../llms.txt) for machine-readable docs route discovery or run
-`uv run easycat explain json-schema`.
-
 Operator inspection: after a run, inspect a live SQLite journal with
 `uv run easycat inspect .easycat/journals/<session_id>.sqlite`; add `--json`
 (`uv run easycat inspect .easycat/journals/<session_id>.sqlite --json`) for a

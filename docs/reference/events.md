@@ -5,8 +5,7 @@ semantics. The catalog below is kept honest by
 `tests/docs/test_reference_sync.py::test_events_reference_tracks_public_event_types`,
 which compares it against the event classes exported from `easycat`.
 
-Run `uv run easycat explain events` for a terminal summary of this page, and
-`uv run easycat docs --audience app-builders` for the surrounding route map.
+Run `uv run easycat explain events` for a terminal summary of this page.
 
 The `EventBus` drives application behavior — it is NOT an observability sink.
 For durable, replayable records use `session.journal` or

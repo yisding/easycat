@@ -110,48 +110,6 @@ render.
 
 ---
 
-## Plan 4 — `docs` route map
-
-**Concern.** `easycat docs` is the maintained navigation surface for
-new users, maintainers, contributors, operators, and coding agents. It
-must point to current docs, expose useful command hints, and keep the
-human output and JSON route map in sync.
-
-**Risks.** A docs route points at a removed file or stale anchor; the
-JSON payload drops route fields, audience filter metadata, `command_note`,
-or online URLs; command hints drift away from target pages; placeholders
-such as `PATH` are emitted without explaining how to replace them; the
-route order stops putting onboarding paths first.
-
-**Checks.**
-- Human `easycat docs` output includes every maintained route, audience
-  label, description, command hint, online URL, and the machine-readable
-  command note.
-- `easycat docs --json` emits a standard envelope with every route entry,
-  including `label`, `path`, `audience`, `description`, `commands`, and
-  `url`, plus top-level `source_url`, `command_note`, `audience_filter`,
-  `available_audiences`, `available_audience_filters`, and
-  `audience_alias_note`; maintainer and coding-agent routes include
-  docs-map, parseable doctor/schema/validation-report commands, and
-  onboarding guard commands.
-- Audience filters accept exact labels with hyphen/underscore aliases,
-  include broad `operators` / `maintainers` role filters for compound
-  labels, and reject partial fragments such as `maint` or `agent`.
-- Provider contract routes include the focused contract validation and
-  factory/session wiring commands that appear in `tests/contracts/README.md`.
-- Routes are unique, resolve to local sources, and match GitHub
-  heading anchors for fragments.
-- Command hints are valid local commands, appear on their target pages,
-  and use repo-local `uv run` form where appropriate.
-- The route order keeps quickstart, CLI/scaffolds, docs map, teaching,
-  first lesson, examples, architecture, and coding-agent routes on the first
-  screen.
-
-**Backed by.** `tests/cli/test_app.py`, `tests/docs`, and
-`tests/cli/test_json_schema.py`.
-
----
-
 ## Plan 5 — `init` template rendering
 
 **Concern.** The scaffolded project must be runnable — `agent.py`
@@ -188,7 +146,7 @@ projects.
   (mode, transport, framework, best-fit guidance, base package requirement,
   base extras, required environment variables, optional environment knobs,
   generated files, description, and copyable create commands plus
-  post-scaffold doctor/check/fix/docs/json-schema/run commands), and `--json`
+  post-scaffold doctor/check/fix/json-schema/run commands), and `--json`
   exposes the same catalog for tooling.
 - `pyproject.toml` pins `easycat[<extra>]`.
 - `pyproject.toml` includes a `dev` dependency group with Ruff so

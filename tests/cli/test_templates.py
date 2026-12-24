@@ -23,7 +23,6 @@ from pathlib import Path
 import pytest
 
 from easycat.cli.diagnose._env_checks import _parse_env_file
-from easycat.cli.docs import _available_docs_audience_filters
 from easycat.cli.scaffold._schema import (
     TEMPLATE_ARTIFACT_DIRECTORY_NAMES,
     InitConfig,
@@ -39,7 +38,6 @@ from easycat.cli.scaffold.init import (
     _available_template_catalog,
     _base_requirement,
     _easycat_version_floor,
-    _next_step_audience_docs_commands,
     _next_step_commands,
     _render_text,
     _substitutions,
@@ -150,7 +148,6 @@ def test_template_catalog_metadata_covers_available_templates(templates: list[st
     assert not missing, "Template catalog missing metadata for: " + ", ".join(missing)
     assert not stale, "Template catalog references missing templates: " + ", ".join(stale)
 
-    available_docs_audiences = set(_available_docs_audience_filters())
     for name in templates:
         spec = _TEMPLATE_SPECS[name]
         assert spec.mode, f"{name} catalog entry missing mode"
@@ -160,9 +157,6 @@ def test_template_catalog_metadata_covers_available_templates(templates: list[st
         assert spec.required_env, f"{name} catalog entry missing required_env"
         assert spec.description, f"{name} catalog entry missing description"
         assert spec.base_extras, f"{name} catalog entry missing base_extras"
-        assert spec.docs_audience in available_docs_audiences, (
-            f"{name} catalog docs audience is not a live docs filter: {spec.docs_audience}"
-        )
         env_example = (_template_dir(name) / ".env.example").read_text(encoding="utf-8")
         for env_var in spec.required_env:
             assert env_var.isupper(), f"{name} catalog env var is not uppercase: {env_var}"
@@ -329,14 +323,9 @@ def _catalog_command_problems(entry: dict[str, object]) -> list[str]:
         "uv run easycat doctor --env-file .env",
         "uv run easycat doctor --env-file .env --json",
     ]
-    audience_docs, audience_docs_json = _next_step_audience_docs_commands(name)
     expected_middle = [
         str(entry["check_command"]),
         str(entry["fix_command"]),
-        "uv run easycat docs",
-        audience_docs,
-        audience_docs_json,
-        "uv run easycat docs --json",
         "uv run easycat explain json-schema",
     ]
     expected_sequence = expected_prefix + expected_middle + [str(entry["run_command"])]

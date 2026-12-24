@@ -102,20 +102,11 @@ re-run the check.
   Debug bundles can contain raw transcripts, tool arguments, provider payloads,
   and artifacts; keep them in the gitignored `.easycat/` tree unless you
   redact them first.
-- **Explore docs and routes:** run `uv run easycat docs` to find learning,
-  maintenance, validation, and operations routes. Use
-  `uv run easycat docs --audience provider-maintainers` to narrow the map to
-  provider contracts and extension guides; add `--json`
-  (`uv run easycat docs --audience provider-maintainers --json`,
-  `uv run easycat docs --json`) when automation needs the route map with
-  command hints and audience labels.
+- **Read the docs:** <https://yisding.github.io/easycat/>.
   If this is not the right starter, run `uv run easycat init --list-templates`; use
   `uv run easycat init --list-templates --json` when automation needs the
   template catalog. Replace uppercase or angle-bracket placeholders such as
   `PATH` or `<session_id>` before running those hints.
   Coding agent? Use this generated project's `AGENTS.md` for local coding
-  rules; use EasyCat's
-  [llms.txt](https://github.com/yisding/easycat/blob/main/llms.txt) for
-  machine-readable docs route discovery or run
-  `uv run easycat explain json-schema` for the JSON envelope and field
-  contract.
+  rules, and `uv run easycat explain json-schema` for the JSON envelope and
+  field contract.

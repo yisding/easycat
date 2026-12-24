@@ -18,7 +18,6 @@ uv run --env-file .env python agent.py  # Run
 uv run pytest                                 # Offline tests (no API keys needed)
 uv run ruff check agent.py custom_vad.py test_custom_vad.py           # Lint
 uv run ruff check --fix agent.py custom_vad.py test_custom_vad.py     # Auto-fix lint findings
-uv run easycat docs                           # Maintained docs routes
 ```
 
 ## Testing and evals

@@ -6,10 +6,6 @@ guarantees. Reach for the wrong one and you will either lose data, leak PII, or
 accidentally couple your application logic to a diagnostic sink.
 
 This guide is the "which layer do I use when" map.
-From this repository, run `uv run easycat docs --audience operators` to see
-the full operator-facing route slice, including deployment, observability, and
-journal durability. Use `uv run easycat docs --audience operators --json` when
-automation needs that same operator map with command hints.
 
 ## The four layers
 
@@ -400,9 +396,9 @@ ids, but EasyCat avoids that boundary.
   `elapsed_ms` to the journal, and each turn emits a `turn_total_latency_ms`
   (voice, once first TTS audio is available) or `text_turn_latency_ms` (text)
   metric record. EasyCat does not reject or alert on slow turns at runtime; use
-  the OTel latency histograms (D), the `easycat latency` bundle summary, and the
-  `easycat validate latency` regression lane to observe real numbers and catch
-  regressions in CI.
+  the OTel latency histograms (D) and the `easycat latency` bundle summary to
+  observe real numbers, and `assert_latency` from `easycat.debug.testing` to
+  catch regressions in CI.
 - **`gen_ai.*` attributes are development status.** The committed
   `gen_ai.operation.name`, `gen_ai.request.model`, and `gen_ai.system` span keys
   track the OpenTelemetry GenAI semantic conventions, which are themselves still

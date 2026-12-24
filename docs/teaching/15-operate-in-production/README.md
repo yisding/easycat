@@ -410,17 +410,10 @@ EasyCat — voice bot framework
     tail        Live-tail a SQLite journal as it grows
     explain     Route a call problem by symptom, or look up an error code
 
-  Validation
-    validate    Run validation checks and inspect validation reports
-
-  Docs and guidance
-    docs        Show docs for learning, maintenance, validation, and operations
-
 Run easycat <command> --help for command-specific options.
-Run easycat docs for learning, maintenance, validation, and operations routes.
-Run easycat docs --json for machine-readable docs routes, audiences, and command hints.
 Run easycat explain <code> for errors.
 Run easycat explain json-schema for CLI JSON.
+Docs: https://yisding.github.io/easycat/
 ```
 
 - **`uv run easycat console`** — tries EasyCat in your terminal with no API
@@ -437,7 +430,7 @@ Run easycat explain json-schema for CLI JSON.
   you need to compare transports and agent frameworks; the list includes
   base `easycat[...]` package requirements and extras, required environment
   variables, optional environment knobs, generated files, and copyable
-  create/preflight/check/fix/docs/json-schema/run commands for each template
+  create/preflight/check/fix/json-schema/run commands for each template
   (`uv run easycat init --list-templates --json` emits the
   same template catalog and post-scaffold command previews).
 - **`uv run easycat doctor`** — reports Python/EasyCat versions, provider
@@ -471,20 +464,6 @@ Run easycat explain json-schema for CLI JSON.
   not counted as gaps. If the profile's STT ends turns itself, the `vad` role
   is marked `barge_in_only`: without a VAD the session still runs, so a missing
   extra is a warning there.
-- **`uv run easycat docs`** — prints the maintained docs map and route
-  descriptions so installed users can jump to quickstart, examples, teaching
-  chapters, architecture and maintenance guides, deployment, observability,
-  and validation reference material.
-  Use `uv run easycat docs --audience operators` for the production and
-  observability route set, or
-  `uv run easycat docs --audience operators --json` when automation needs
-  parseable operator-facing routes; `uv run easycat docs --json` emits the
-  same route map with command hints and audience labels. Replace uppercase or
-  angle-bracket placeholders such as `PATH` or `<session_id>` before running
-  those hints. Coding agent? Use the root
-  [AGENTS.md](../../../AGENTS.md) for repository coding rules; use
-  [llms.txt](../../../llms.txt) for machine-readable docs route discovery or
-  run `uv run easycat explain json-schema`.
 - **`uv run easycat explain <code>`** — looks up an error code in the
   registry (`src/easycat/cli/diagnose/explain.py`). When
   `EasyCatError` raises with `code="EASYCAT_E203"`, this is where
@@ -518,31 +497,6 @@ Run easycat explain json-schema for CLI JSON.
   regression bundle. Every emitted line is redacted.
 - **`uv run easycat tail <path>`** — live-tail a SQLite journal as it grows; a
   short alias for `uv run easycat journal follow <path>`.
-- **`uv run easycat validate quick`** — deterministic local validation
-  for normal PR work. `uv run easycat validate quick --json` emits the
-  current quick validation run inside the
-  standard CLI envelope.
-- **`uv run easycat validate socket`** — localhost socket integration
-  validation.
-- **`uv run easycat validate stress`** — local stress validation and
-  saturation-signal capture.
-- **`uv run easycat validate contracts`** — offline provider,
-  protocol, and bridge contract validation. Use
-  `uv run easycat validate contracts --json` for a parseable contract run.
-- **`uv run easycat validate latency --smoke`** — low-cost live latency
-  probe; use `--sweep` for the broader condition matrix.
-- **`uv run easycat validate live`** — live provider canaries and
-  capability reports.
-- **`uv run easycat validate release`** — build the package, install the
-  wheel into a clean temporary venv, verify it outside the source tree, and
-  run the release validation gates through the installed package.
-  `uv run easycat validate release --json` emits the
-  installed-wheel validation result inside the standard CLI envelope.
-- **`uv run easycat validate report .easycat/validation/latest.json`** —
-  render a concise summary of the latest saved validation report;
-  `uv run easycat validate report .easycat/validation/latest.json --json`
-  re-emits the saved report inside that same envelope. Use
-  `.easycat/validation/runs/<run_id>/report.json` for a specific older run.
 
 `easycat debugger serve` is the offline operator surface for captured
 bundles and SQLite journals. Use `serve_session(...)` from Python when

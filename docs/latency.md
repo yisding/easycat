@@ -7,9 +7,8 @@ read, measure per turn, and tune. This page is the map: first how to see
 where a specific turn spent its time, then the table of latency-adding
 defaults and how to change them.
 
-From this repository, run `uv run easycat docs --audience operators` for the
-full operator route slice; [observability](observability.md) explains the
-journal layers these tools read from.
+[Observability](observability.md) explains the journal layers these tools read
+from.
 
 ## Read the per-turn waterfall
 
@@ -25,16 +24,13 @@ events below. Three surfaces render them:
 - **CLI percentiles** — `easycat latency PATH` rolls the milestone deltas
   up across all turns and reports `count`/`p50`/`p90`/`p95`/`p99` for the
   five critical-path segments (`vad->stt`, `stt->req`, `req->token`,
-  `token->tts`, `vad->tts`). It reuses the same percentile math as
-  `easycat validate latency`, so use it when one bundle has enough turns to
-  ask "what is my p95 time-to-first-token?" without a full validation run.
+  `token->tts`, `vad->tts`). Use it when one bundle has enough turns to ask
+  "what is my p95 time-to-first-token?".
   `easycat latency PATH --json` emits `{turns, percentiles}`.
 - **Debugger UI** — `serve_bundle(...)` / `serve_session(...)` render the
   interactive waterfall (`uv sync --extra debugger --group dev` from this
   repo). The CLI and the UI share one implementation
   (`easycat.debug._turn_timeline`), so the numbers always agree.
-- **Validation** — `easycat validate latency --smoke` aggregates P50/P95
-  percentiles across turns when you need a distribution, not one turn.
 
 The milestone chain is the response-latency skeleton of a turn:
 
@@ -199,7 +195,8 @@ effects for an unconfirmed transcript.
   the journal and each turn emits a `turn_total_latency_ms` (voice) /
   `text_turn_latency_ms` (text) metric record, so slow turns are findable; see
   [observability](observability.md). EasyCat does not slow down or reject turns
-  to hit a target. For regression gating in CI, use `easycat validate latency`.
+  to hit a target. For regression gating in CI, use
+  `assert_latency` from `easycat.debug.testing`.
 
 ## A worked triage
 

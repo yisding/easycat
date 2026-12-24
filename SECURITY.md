@@ -58,13 +58,7 @@ fix.
 
 These pages carry the security-relevant configuration. They are the fastest
 way to check whether a deployment is exposed, and the right place for a
-reporter to confirm intended behaviour before filing. To list every
-operator-facing route from a checkout:
-
-```bash
-uv run easycat docs --audience operators
-uv run easycat docs --audience operators --json
-```
+reporter to confirm intended behaviour before filing.
 
 - **Network exposure, auth, and capacity** —
   [`docs/deployment/production-servers.md`](docs/deployment/production-servers.md):

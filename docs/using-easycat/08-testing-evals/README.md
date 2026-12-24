@@ -157,11 +157,7 @@ EasyCat never fails a call for being slow. You decide where a slow result should
 - `assert_latency` fails a test. The script's budget of 5 seconds is far above the millisecond this
   agent needs, so it catches a hang and ignores a busy build machine.
 - `easycat latency BUNDLE --json` prints percentiles for a recording and fails nothing.
-- `easycat validate latency --smoke --json` is a low-sample live integration check. It confirms that
-  the services answer and does not judge the tail.
-- `easycat validate latency --sweep --require-samples --json` collects enough live samples to hold
-  against a budget, and fails if it is exceeded. Add `--baseline PATH` to compare with an earlier run
-  made under the same conditions.
+- `easycat diff BEFORE AFTER` compares two recordings turn by turn, and fails nothing either.
 
 P95 is the time that 95% of turns stay under. With fewer than 20 samples it is simply the slowest one,
 which is what the script's three turns give you. To see the gate fail:
@@ -208,22 +204,23 @@ builds the measurements.
 
 ## Go live last
 
-Check the environment first, then run one cheap live pass:
+Check the environment first:
 
 ```bash
 uv run easycat doctor --json
-uv run easycat validate latency --smoke --json
 ```
 
 If the keys are in `.env`:
 
 ```bash
 uv run easycat doctor --env-file .env --json
-uv run --env-file .env easycat validate latency --smoke --json
 ```
 
-Run the text and scripted turns on every commit, the smoke check nightly or before a release, and the
-sweep when you change a model, a region or a provider.
+Then record a real conversation, as in [chapter 7](../07-observability/), and read its percentiles with
+`easycat latency`.
+
+Run the text and scripted turns on every commit, and a live conversation before a release or when you
+change a model, a region or a provider.
 
 ## What you should be able to answer now
 

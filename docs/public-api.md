@@ -3,14 +3,6 @@
 This page defines what `from easycat import ...` means for application code.
 The exact top-level allowlist is also pinned in `tests/test_public_api.py`, so
 changes to this page and the snapshot should be reviewed together.
-This page is also listed in the maintained docs map; run `uv run easycat docs`
-to confirm it remains discoverable. Maintainers can use
-`uv run easycat docs --audience maintainers` for the focused route set
-(`uv run easycat docs --json` and
-`uv run easycat docs --audience maintainers --json` emit route entries and
-command hints). Coding agent? Use the root [AGENTS.md](../AGENTS.md) for
-repository coding rules; use [llms.txt](../llms.txt) for machine-readable docs
-route discovery or run `uv run easycat explain json-schema`.
 
 ## Rules
 
@@ -44,11 +36,7 @@ route discovery or run `uv run easycat explain json-schema`.
   detection. As conventional package metadata, it is deliberately outside the
   app-facing `__all__` allowlist and loads lazily with the rest of this module.
 - After changing top-level exports, run
-  `just guard-docs` before opening the PR. It includes
-  `uv run pytest tests/test_public_api.py`. If `just` is not installed, use the
-  raw command table in
-  [`CONTRIBUTING.md`](../CONTRIBUTING.md#the-development-loop), or run
-  `uv run pytest tests/test_quickstart_e2e.py tests/install/test_install_guidance.py tests/docs tests/test_public_api.py tests/test_llms_txt.py tests/test_regen_guard_commands.py tests/cli/test_app.py tests/cli/test_json_schema.py tests/test_markdown_links.py`.
+  `uv run pytest tests/test_public_api.py`.
 
 ## Preferred Imports
 

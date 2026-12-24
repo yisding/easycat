@@ -16,7 +16,7 @@ kit (`src/easycat/testing/`): each per-surface contract file here subclasses
 the corresponding `easycat.testing` suite with its offline fake as
 `provider_factory`, so the kit external provider authors run and the in-tree
 contract tests cannot drift. The kit's own machinery tests live in
-`tests/testing/` and run in the same `just guard-contracts` lane.
+`tests/testing/`.
 
 When adding or changing provider behavior:
 
@@ -34,17 +34,7 @@ When adding or changing provider behavior:
    shape changes; keep the factory/session wiring assertions in the session
    matrix separate from protocol contract assertions.
 
-From the repository root, run `uv run easycat validate contracts` for the
-offline provider, protocol, and bridge contract lane (add `--json` for the
-same run inside the standard CLI envelope:
-`uv run easycat validate contracts --json`). Use
-`uv run easycat docs --audience provider-maintainers` to narrow the maintained
-docs map to provider-facing routes, or
-`uv run easycat docs --audience provider-maintainers --json` when automation
-needs that smaller route map. Coding agent? Use the root
-[AGENTS.md](../../AGENTS.md) for repository coding rules; use
-[llms.txt](../../llms.txt) for machine-readable docs route discovery or run
-`uv run easycat explain json-schema`. Use
-`uv run pytest tests/contracts` for the focused contract suite, and
-`uv run pytest tests/contracts/test_provider_session_matrix.py` when you
-need to verify the separate factory/session wiring matrix.
+From the repository root, run `just test-contracts` for every test marked
+`contract`, `uv run pytest tests/contracts` for this directory, and
+`uv run pytest tests/contracts/test_provider_session_matrix.py` for the
+factory/session wiring matrix.

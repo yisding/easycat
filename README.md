@@ -132,8 +132,8 @@ provider, agent-framework, and local-model installs.
 | Understand how voice agents work | [One-page overview](docs/teaching/how-voice-agents-work.md), then the [teaching ladder](docs/teaching/) | `uv run python docs/teaching/one_turn.py` shows a real session, with an interruption, and needs no mic or key |
 | Choose a runnable example | [Examples matrix](examples/README.md) | Use its chooser for no-key, browser, provider, or debugging examples |
 | Scaffold a new app | [CLI and scaffolds](#cli) | `uv run easycat init --list-templates` before `uv run easycat init my-agent` |
-| Contribute or validate a change | [Developer textbook](docs/development/) and [Contributing](CONTRIBUTING.md) | Read the system map, then use the [validation workflow](docs/validation.md) and run `uv run easycat validate quick` |
-| Maintain architecture, package boundaries, or coding-agent context | [Architecture map](CLAUDE.md) and [agent guide](AGENTS.md) | Review provider registries, session lifecycle, `uv run easycat docs --audience maintainers`, and `uv run easycat docs --audience coding-agents` |
+| Contribute or validate a change | [Developer textbook](docs/development/) and [Contributing](CONTRIBUTING.md) | Read the system map, then run `just check` |
+| Maintain architecture, package boundaries, or coding-agent context | [Architecture map](CLAUDE.md) and [agent guide](AGENTS.md) | Review provider registries and session lifecycle |
 | Operate or debug sessions | [Observability](docs/observability.md) and [Docker deployment](docs/deployment/docker.md) | Run `easycat bundles list`; add `uv sync --extra debugger --group dev` for the UI |
 
 ## Learn the pipeline from scratch
@@ -163,22 +163,19 @@ easycat init --list-templates       # compare application/provider scaffolds
 easycat doctor                      # inspect local readiness without changing it
 easycat doctor --env-file .env --json
 easycat serve                       # bundled browser playground on loopback
-easycat docs --audience app-builders
-easycat validate quick              # deterministic local validation
 easycat bundles list                # discover captured runs and journals
 ```
 
 `easycat init --list-templates` reports each scaffold's base `easycat[...]`
 package requirement and extras, required environment variables, optional
 environment knobs, generated files, and copyable
-create/preflight/check/fix/docs/json-schema/run commands. Add `--json` for the
+create/preflight/check/fix/json-schema/run commands. Add `--json` for the
 machine-readable catalog. A generated default app builds the
 same `VoiceApp(...).run("local")` shape as the quickstart, behind an importable
 `make_app()` and an `if __name__ == "__main__":` guard.
 
-Use the [CLI reference](docs/cli.md) for every command family, `easycat docs`
-for audience-specific routes, and `easycat explain json-schema` for the stable
-JSON envelope. Coding agents should start with [AGENTS.md](AGENTS.md) and
+Use the [CLI reference](docs/cli.md) for every command family and
+`easycat explain json-schema` for the stable JSON envelope. Coding agents should start with [AGENTS.md](AGENTS.md) and
 [llms.txt](llms.txt).
 
 ## Current capabilities
@@ -221,12 +218,12 @@ Detailed routes:
   [agent bridges](docs/using-easycat/05-agent-bridges/).
 - [Telephony](docs/using-easycat/10-telephony/) and
   [production servers](docs/deployment/production-servers.md).
-- [Observability](docs/observability.md), [testing and evals](docs/testing-and-evals.md),
-  and the [validation workflow](docs/validation.md).
+- [Observability](docs/observability.md) and
+  [testing and evals](docs/testing-and-evals.md).
 - [Runnable examples](examples/README.md) with exact extras, environment
   variables, and commands.
 
-For the complete maintained map, run `uv run easycat docs` or open
-[docs/README.md](docs/README.md). Repository architecture lives in
+For every page, open [docs/README.md](docs/README.md) or the
+[documentation site](https://yisding.github.io/easycat/). Repository architecture lives in
 [CLAUDE.md](CLAUDE.md); contribution commands live in
 [CONTRIBUTING.md](CONTRIBUTING.md).

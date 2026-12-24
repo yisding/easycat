@@ -29,6 +29,7 @@ def _maintained_markdown_files() -> list[Path]:
     files.update(
         {
             REPO_ROOT / "examples" / "README.md",
+            REPO_ROOT / "src" / "easycat" / "runtime" / "DURABILITY.md",
             REPO_ROOT / "tests" / "cli" / "TEST_PLANS.md",
             REPO_ROOT / "tests" / "contracts" / "README.md",
         }
@@ -39,28 +40,17 @@ def _maintained_markdown_files() -> list[Path]:
 def _current_user_markdown_files() -> list[Path]:
     files: set[Path] = set(REPO_ROOT.glob("*.md"))
     files.update((REPO_ROOT / "docs").rglob("*.md"))
-    files.update(_docs_route_markdown_files())
     files.update(
         (REPO_ROOT / "src" / "easycat" / "cli" / "scaffold" / "templates").rglob("README.md")
     )
-    files.add(REPO_ROOT / "examples" / "README.md")
+    files.update(
+        {
+            REPO_ROOT / "examples" / "README.md",
+            REPO_ROOT / "src" / "easycat" / "runtime" / "DURABILITY.md",
+            REPO_ROOT / "tests" / "contracts" / "README.md",
+        }
+    )
     return sorted(path for path in files if path.exists())
-
-
-def _docs_route_markdown_files() -> set[Path]:
-    from easycat.cli.docs import _DOCS_LINKS
-
-    files: set[Path] = set()
-    for entry in _DOCS_LINKS:
-        route = entry["path"].split("#", 1)[0]
-        if not route:
-            continue
-        path = REPO_ROOT / route
-        if path.is_dir():
-            files.update(path.rglob("*.md"))
-        elif path.suffix == ".md":
-            files.add(path)
-    return files
 
 
 def _links_in(path: Path) -> Iterable[tuple[int, str]]:
@@ -152,6 +142,19 @@ def test_maintained_markdown_local_links_resolve() -> None:
                     broken.append(f"{rel_source}:{line_number}: {error} in {rel_destination}")
 
     assert not broken, "Broken local Markdown links:\n" + "\n".join(broken)
+
+
+def test_llms_txt_links_point_at_files_in_this_repository() -> None:
+    base = "https://raw.githubusercontent.com/yisding/easycat/main/"
+    targets = [target for _, target in _links_in(REPO_ROOT / "llms.txt")]
+
+    assert targets
+    missing = [
+        target
+        for target in targets
+        if not target.startswith(base) or not (REPO_ROOT / target.removeprefix(base)).is_file()
+    ]
+    assert not missing, f"Broken links in llms.txt: {missing}"
 
 
 def test_markdown_heading_anchors_match_github_duplicate_suffixes(tmp_path: Path) -> None:

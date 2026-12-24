@@ -45,7 +45,7 @@ def test_init_help_describes_template_catalog_commands(cli: CliRunner) -> None:
     assert "extras" in help_text
     assert "env vars" in help_text
     assert "files" in help_text
-    assert "preflight check fix docs json schema run commands" in help_words
+    assert "preflight check fix json schema run commands" in help_words
     assert "explain" in help_text
     assert "init-schema" in help_text
     assert "--easycat-source" in result.stdout
@@ -126,8 +126,6 @@ def test_template_catalog_renders_bracketed_text_literally() -> None:
     assert "easycat init demo --template demo[beta]" in rendered
     assert "uv run easycat doctor --env-file .env" in rendered
     assert "uv run ruff check --fix agent[beta].py" in rendered
-    assert "uv run easycat docs" in rendered
-    assert "uv run easycat docs --audience app-builders" in rendered
     assert "uv add 'easycat[openai-agents]'" in rendered
 
 
@@ -926,7 +924,6 @@ def test_init_next_steps_human_output_is_trimmed(
     assert "uv run easycat doctor --env-file .env --json" not in result.stderr
     assert "uv run ruff check agent.py" not in result.stderr
     assert "uv run ruff check --fix agent.py" not in result.stderr
-    assert "uv run easycat docs --audience app-builders" not in result.stderr
     assert "uv run easycat explain json-schema" not in result.stderr
     assert "easycat init --list-templates --json" in normalized_stderr
     assert "next_step_commands" in normalized_stderr
@@ -1014,7 +1011,6 @@ def test_init_json_next_step_commands_match_template_readme(
     assert result.exit_code == 0, result.stdout
     payload = json.loads(result.stdout)
     assert payload["pyproject_name"] == init_module._pyproject_name(name)
-    audience_docs, audience_docs_json = init_module._next_step_audience_docs_commands(template)
     expected_commands = [
         f"cd {shlex.quote(str(tmp_path / name))}",
         "cp .env.example .env",
@@ -1023,10 +1019,6 @@ def test_init_json_next_step_commands_match_template_readme(
         "uv run easycat doctor --env-file .env --json",
         _template_readme_check_command(template),
         _template_readme_fix_command(template),
-        "uv run easycat docs",
-        audience_docs,
-        audience_docs_json,
-        "uv run easycat docs --json",
         "uv run easycat explain json-schema",
         _template_readme_run_command(template),
     ]

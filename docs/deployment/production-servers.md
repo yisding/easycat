@@ -515,8 +515,6 @@ Streams/TwiML docs, and aioquic WebTransport examples.
 ## Copyable commands
 
 ```bash
-uv run easycat docs --audience operators
-uv run easycat docs --audience operators --json
 uv run python examples/ws_server.py
 uv run python examples/webrtc_server.py
 uv run python examples/webtransport_server.py

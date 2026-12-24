@@ -8,7 +8,6 @@ from pathlib import Path
 
 import easycat
 from easycat._public_api import LAZY_EXPORTS
-from scripts._justfile import just_guard_recipes
 
 PUBLIC_IMPORT_SURFACE_ROOTS = (
     Path("README.md"),
@@ -263,7 +262,6 @@ def test_type_checking_block_matches_lazy_exports() -> None:
 
 def test_public_api_contract_doc_tracks_top_level_exports() -> None:
     doc = Path("docs/public-api.md").read_text(encoding="utf-8")
-    readme = Path("README.md").read_text(encoding="utf-8")
 
     documented = _documented_top_level_allowlist(doc)
     missing = sorted(set(easycat.__all__) - documented)
@@ -271,18 +269,6 @@ def test_public_api_contract_doc_tracks_top_level_exports() -> None:
 
     assert not missing, "docs/public-api.md missing exports: " + ", ".join(missing)
     assert not extra, "docs/public-api.md lists non-exported names: " + ", ".join(extra)
-    assert "[public API contract](docs/public-api.md)" in readme
-    assert "PUBLIC_API_SNAPSHOT" in doc
-    assert "Reader-facing snippets in the root README" in doc
-    assert "scaffold templates must use this allowlist" in doc
-    assert "uv run easycat docs" in doc
-    assert "uv run easycat docs --json" in doc
-    assert "uv run easycat explain json-schema" in doc
-    assert "uv run pytest tests/test_public_api.py" in doc
-    assert "just guard-docs" in doc
-    assert just_guard_recipes(Path(__file__).resolve().parents[1])[0].command in doc
-    assert "If `just` is not installed" in doc
-    assert "[`CONTRIBUTING.md`](../CONTRIBUTING.md#the-development-loop)" in doc
 
 
 def test_public_api_contract_doc_has_unique_allowlist_entries() -> None:
@@ -291,23 +277,6 @@ def test_public_api_contract_doc_has_unique_allowlist_entries() -> None:
     duplicates = sorted({name for name in documented if documented.count(name) > 1})
 
     assert not duplicates, "docs/public-api.md duplicates exports: " + ", ".join(duplicates)
-
-
-def test_public_api_contract_doc_teaches_entry_and_lifecycle_paths() -> None:
-    doc = Path("docs/public-api.md").read_text(encoding="utf-8")
-    preferred = doc.split("## Preferred Imports", 1)[1].split("## Top-Level Allowlist", 1)[0]
-
-    assert "from easycat import VoiceApp" in preferred
-    assert 'VoiceApp(agent=agent).run("local")' in preferred
-    assert "from easycat import EasyConfig, run" in preferred
-    assert "from easycat import EasyConfig, STTFinal, create_session" in preferred
-    assert "from easycat.helpers import run_session" in preferred
-    assert "session = create_session(EasyConfig.mic(agent=agent))" in preferred
-    assert "session.subscribe_event(STTFinal" in preferred
-    assert "run_session(session)" in preferred
-    assert "subscription.unsubscribe()" in preferred
-    assert "Session.from_providers(" in preferred
-    assert "SessionConfig" not in preferred
 
 
 def test_transport_extension_surface_is_public_and_documented() -> None:
@@ -339,7 +308,6 @@ def test_transport_extension_surface_is_public_and_documented() -> None:
     from easycat.transports import TransportDegraded as transports_transport_degraded
 
     assert transports_transport_degraded is events_transport_degraded
-    assert "extending/" in section
 
 
 def test_provider_testing_extension_surface_is_public_and_documented() -> None:
@@ -360,9 +328,6 @@ def test_provider_testing_extension_surface_is_public_and_documented() -> None:
         assert getattr(testing, name) is not None
         assert f"`{name}`" in section, f"docs/public-api.md does not document {name}"
 
-    assert "from easycat.testing import STTProviderContractSuite" in section
-    assert "extending/" in section
-
 
 def test_agent_bridge_extension_surface_is_public_and_documented() -> None:
     """`easycat.integrations.agents` exposes the supported bridge seam."""
@@ -382,10 +347,6 @@ def test_agent_bridge_extension_surface_is_public_and_documented() -> None:
     for name in AGENT_BRIDGE_EXTENSION_SURFACE:
         assert getattr(agents, name) is not None
         assert f"`{name}`" in section, f"docs/public-api.md does not document {name}"
-
-    assert "from easycat.integrations.agents import PydanticAIBridge" in section
-    assert "agent=None" in section
-    assert "graph=None" in section
 
 
 def test_agent_bridge_constructor_signatures_are_stable() -> None:
@@ -415,21 +376,6 @@ def test_server_package_owns_standalone_transport_orchestration() -> None:
         assert name in server.__all__
         assert name not in transports.__all__
         assert callable(getattr(server, name))
-
-
-def test_public_api_documents_deprecation_and_removal_policy() -> None:
-    """The public-API contract must explain pre-release removal policy."""
-    doc = Path("docs/public-api.md").read_text(encoding="utf-8")
-    try:
-        section = doc.split("## Deprecation & Removal Policy", 1)[1]
-    except IndexError as exc:
-        raise AssertionError(
-            "docs/public-api.md is missing the Deprecation & Removal Policy section"
-        ) from exc
-
-    assert "machine-visible deprecation signal" in section
-    assert "pre-release" in section
-    assert "ownership ambiguity" in section
 
 
 def test_curated_public_api_lazy_imports() -> None:

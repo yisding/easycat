@@ -6,12 +6,10 @@ that short-circuits before importing Typer/Rich.
 
 from __future__ import annotations
 
-import json
 import re
 import subprocess
 import sys
 from io import StringIO
-from pathlib import Path
 
 from rich.console import Console
 from typer.main import get_command
@@ -19,19 +17,7 @@ from typer.testing import CliRunner
 
 import easycat.cli._app as cli_app
 from easycat.cli._app import _COMMAND_TEXT, _JOURNEY_SECTIONS, _register_commands, app
-from easycat.cli.docs import (
-    _DOCS_AUDIENCE_ALIAS_NOTE,
-    _DOCS_COMMAND_NOTE,
-    _DOCS_LINKS,
-    _DOCS_SOURCE_URL,
-    _available_docs_audience_filters,
-    _available_docs_audiences,
-    _docs_entries,
-    _format_docs_entry,
-)
-from tests._markdown import github_markdown_heading_anchors
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
 ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
 
@@ -69,7 +55,7 @@ def test_journey_menu_command_names_parse_rendered_rich_markup() -> None:
     rendered = _render_rich_markup(
         "    [green]init[/]        Scaffold a new project from a template\n"
         "    [green]demo-command[/]  Example command not registered in the app\n"
-        "Run [cyan]easycat docs[/] for learning routes\n"
+        "Run [cyan]easycat explain CODE[/] for errors\n"
     )
 
     assert "[green]" not in rendered
@@ -93,15 +79,10 @@ def test_help_renders(cli: CliRunner) -> None:
 
     assert result.exit_code == 0
     assert "EasyCat" in result.stdout
-    assert "Run easycat docs for learning, maintenance, validation, and operations routes" in (
-        normalized
-    )
-    assert "Run easycat docs --json for machine-readable docs routes" in normalized
     assert "Run easycat explain json-schema for CLI JSON" in normalized
     assert "configured credentials" in normalized
     assert "network liveness" in normalized
     assert "Run validation checks and inspect validation reports" in result.stdout
-    assert "Show docs for learning, maintenance, validation, and operations" in result.stdout
     assert "Look up errors and CLI schema topics" in result.stdout
     missing = sorted(
         command_name
@@ -194,22 +175,16 @@ def test_journey_menu(cli: CliRunner) -> None:
     assert result.exit_code == 0
     assert "Scaffold" in result.stdout
     assert "Debug with the journal" in result.stdout
-    assert "Docs and guidance" in result.stdout
     assert "configured credentials, and provider network liveness" in normalized
     assert "keyless offline console" in normalized
     assert "--live explicitly enables a provider" in normalized
-    assert "Show docs for learning, maintenance, validation, and operations" in result.stdout
-    assert "Show documentation entry points" not in result.stdout
     assert "Route a call problem by symptom, or look up an error code" in result.stdout
     assert "cargo --explain" not in result.stdout
     assert "List captured debug bundles and crash dumps" in result.stdout
     assert "Summarise a debug bundle or SQLite journal" in result.stdout
     assert "Run validation checks and inspect validation reports" in result.stdout
     assert "Run validation checks and inspect reports" not in result.stdout
-    assert "easycat docs" in result.stdout
-    assert "easycat docs --json" in result.stdout
-    assert "learning, maintenance, validation, and operations routes" in result.stdout
-    assert "machine-readable docs routes, audiences, and command hints" in normalized
+    assert "Docs: https://yisding.github.io/easycat/" in result.stdout
     assert "easycat explain json-schema" in result.stdout
     missing = sorted(
         command_name
@@ -221,297 +196,6 @@ def test_journey_menu(cli: CliRunner) -> None:
         _journey_menu_command_names(result.stdout) - _registered_top_level_command_names()
     )
     assert not stale, "Journey menu advertises unregistered commands: " + ", ".join(stale)
-
-
-def test_docs_command(cli: CliRunner) -> None:
-    """Bare ``docs`` is a compact route-label and audience index."""
-    result = cli.invoke(app, ["docs"])
-    normalized = re.sub(r"\s+", " ", result.stdout)
-    assert result.exit_code == 0
-    assert "EasyCat documentation" in result.stdout
-    assert "Route labels" in result.stdout
-    assert "Commands:" not in result.stdout
-    assert "easycat docs --verbose" in result.stdout
-    assert "Machine-readable routes and command hints: easycat docs --json" in result.stdout
-    assert "Available audiences:" in normalized
-    assert "Available filters:" in normalized
-    assert _DOCS_AUDIENCE_ALIAS_NOTE in normalized
-    assert _DOCS_COMMAND_NOTE not in result.stdout
-    assert len(result.stdout.splitlines()) < 80
-    for entry in _docs_entries():
-        assert entry["label"] in result.stdout
-        assert entry["path"] not in result.stdout
-    assert "uv run " not in result.stdout
-    assert "just guard-" not in result.stdout
-
-
-def test_docs_command_renders_every_route_entry(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["docs", "--verbose"])
-    normalized_stdout = re.sub(r"\s+", " ", result.stdout)
-    missing: list[str] = []
-
-    assert result.exit_code == 0
-
-    for entry in _docs_entries():
-        for field, expected in (
-            ("label", entry["label"]),
-            ("path", entry["path"]),
-            ("audience", f"For: {entry['audience']}"),
-            ("url", entry["url"]),
-        ):
-            if expected not in result.stdout:
-                missing.append(f"{entry['label']}: {field} {expected!r}")
-
-        normalized_description = re.sub(r"\s+", " ", entry["description"])
-        if normalized_description not in normalized_stdout:
-            missing.append(f"{entry['label']}: description {entry['description']!r}")
-
-        for command in entry.get("commands", ()):
-            if command not in result.stdout:
-                missing.append(f"{entry['label']}: command {command!r}")
-
-    assert not missing, "easycat docs output missing route fields:\n" + "\n".join(missing)
-
-
-def test_docs_entry_renders_bracketed_text_literally() -> None:
-    entry = {
-        "label": "SDK[beta]",
-        "path": "docs/[beta].md",
-        "audience": "Builders[dev]",
-        "description": "Install optional extra easycat[openai-agents].",
-        "commands": ("uv add 'easycat[openai-agents]'",),
-        "url": "https://example.test/docs/[beta].md",
-    }
-
-    rendered = _render_rich_markup(_format_docs_entry(entry, label_width=len(entry["label"])))
-
-    assert "SDK[beta]" in rendered
-    assert "docs/[beta].md" in rendered
-    assert "Builders[dev]" in rendered
-    assert "easycat[openai-agents]" in rendered
-    assert "uv add 'easycat[openai-agents]'" in rendered
-    assert "https://example.test/docs/[beta].md" in rendered
-
-
-def test_docs_help_names_primary_routes(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["docs", "--help"])
-    help_text = re.sub(r"\W+", " ", result.stdout)
-
-    assert result.exit_code == 0
-    assert "Show docs for learning, maintenance, validation, and operations" in result.stdout
-    assert "--json" in result.stdout
-    assert "--audience" in result.stdout
-    assert "--verbose" in result.stdout
-    assert "learners app builders coding agents contributors operators or maintainers" in (
-        help_text
-    )
-    assert "exact audience label or broad operators maintainers role" in help_text
-    assert "Multi word labels also accept hyphens or underscores" in help_text
-    assert "operators and maintainers include compound labels" in help_text
-    assert "machine-readable docs route map" in result.stdout
-    assert "audiences and command hints" in help_text
-    assert "command hints" in help_text
-
-
-def test_docs_command_json(cli: CliRunner) -> None:
-    """JSON-envelope shape + drift guard for the ``docs --json`` route map.
-
-    Per-entry content (labels, paths, descriptions, commands, urls) is
-    verified structurally against ``_docs_entries()`` — the same source the
-    command itself reads from — rather than as hand-typed literal copies.
-    This still catches serialization bugs (fields dropped/renamed/reordered)
-    without hard-locking the docs route content itself, which other
-    executors' route-registry tests already guard.
-    """
-    result = cli.invoke(app, ["docs", "--json"])
-    assert result.exit_code == 0
-    payload = json.loads(result.stdout)
-    assert payload["schema_version"] == 1
-    assert payload["command"] == "docs"
-    assert payload["status"] == "ok"
-    assert payload["command_note"] == _DOCS_COMMAND_NOTE
-    assert payload["audience_alias_note"] == _DOCS_AUDIENCE_ALIAS_NOTE
-    assert payload["audience_filter"] is None
-    assert payload["available_audience_filters"] == list(_available_docs_audience_filters())
-    assert payload["available_audiences"] == list(_available_docs_audiences())
-    assert payload["source_url"] == _DOCS_SOURCE_URL
-    assert payload["entries"] == [
-        {**entry, "commands": list(entry.get("commands", ()))} for entry in _docs_entries()
-    ]
-
-
-def test_docs_command_filters_human_routes_by_audience(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["docs", "--audience", "operators"])
-    normalized = re.sub(r"\s+", " ", result.stdout)
-
-    assert result.exit_code == 0
-    assert "Audience filter: operators" in result.stdout
-    assert (
-        "Filtered machine-readable routes: easycat docs --audience operators --json"
-        in result.stdout
-    )
-    assert (
-        "Filtered machine-readable routes: easycat docs --audience maintainers --json"
-        not in result.stdout
-    )
-    assert "Available audiences: all readers, app builders, coding agents, contributors" in (
-        normalized
-    )
-    assert "Available filters: all-readers, app-builders, coding-agents, contributors" in (
-        normalized
-    )
-    assert _DOCS_AUDIENCE_ALIAS_NOTE in normalized
-    assert "Deployment" in result.stdout
-    assert "Observability" in result.stdout
-    assert "Journal durability" in result.stdout
-    assert "Teaching ladder" not in result.stdout
-    assert "First lesson" not in result.stdout
-
-
-def test_docs_command_accepts_hyphenated_audience_filter(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["docs", "--audience", "app-builders"])
-
-    assert result.exit_code == 0
-    assert "Audience filter: app-builders" in result.stdout
-    assert (
-        "Filtered machine-readable routes: easycat docs --audience app-builders --json"
-        in result.stdout
-    )
-    assert "CLI and scaffolds" in result.stdout
-    assert "Examples" in result.stdout
-    assert "Teaching ladder" not in result.stdout
-
-
-def test_docs_command_filters_json_routes_by_audience(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["docs", "--audience", "maintainers", "--json"])
-
-    assert result.exit_code == 0
-    payload = json.loads(result.stdout)
-    labels = {entry["label"] for entry in payload["entries"]}
-    audiences = {entry["audience"] for entry in payload["entries"]}
-
-    assert payload["status"] == "ok"
-    assert payload["audience_alias_note"] == _DOCS_AUDIENCE_ALIAS_NOTE
-    assert "compound labels" in payload["audience_alias_note"]
-    assert "operators and maintainers" in payload["audience_alias_note"]
-    assert "maintainers" in payload["available_audience_filters"]
-    assert payload["audience_filter"] == "maintainers"
-    assert "maintainers" in payload["available_audiences"]
-    assert "Architecture" in labels
-    assert "Provider contracts" in labels
-    assert "Journal durability" in labels
-    assert "Validation reference" in labels
-    assert "Teaching ladder" not in labels
-    assert all("maintainers" in audience for audience in audiences)
-
-
-def test_docs_command_filters_json_operator_routes_by_broad_role(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["docs", "--audience", "operators", "--json"])
-
-    assert result.exit_code == 0
-    payload = json.loads(result.stdout)
-    labels = {entry["label"] for entry in payload["entries"]}
-    audiences = {entry["audience"] for entry in payload["entries"]}
-
-    assert payload["status"] == "ok"
-    assert payload["audience_filter"] == "operators"
-    assert "operators" in payload["available_audience_filters"]
-    assert "operators-and-maintainers" in payload["available_audience_filters"]
-    assert "Deployment" in labels
-    assert "Observability" in labels
-    assert "Journal durability" in labels
-    assert "Validation reference" not in labels
-    assert audiences == {"operators", "operators and maintainers"}
-
-
-def test_docs_command_accepts_underscored_json_audience_filter(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["docs", "--audience", "provider_maintainers", "--json"])
-
-    assert result.exit_code == 0
-    payload = json.loads(result.stdout)
-    assert payload["audience_filter"] == "provider_maintainers"
-    assert [entry["label"] for entry in payload["entries"]] == [
-        "Provider contracts",
-        "Extending providers",
-    ]
-    assert all(entry["audience"] == "provider maintainers" for entry in payload["entries"])
-
-
-def test_docs_command_accepts_release_maintainers_json_filter(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["docs", "--audience", "release-maintainers", "--json"])
-
-    assert result.exit_code == 0
-    payload = json.loads(result.stdout)
-    assert payload["audience_filter"] == "release-maintainers"
-    assert "release-maintainers" in payload["available_audience_filters"]
-    assert [entry["label"] for entry in payload["entries"]] == ["Validation reference"]
-    assert payload["entries"][0]["audience"] == "release maintainers"
-
-
-def test_docs_command_rejects_partial_audience_filters(cli: CliRunner) -> None:
-    for audience in ("maint", "agent"):
-        result = cli.invoke(app, ["docs", "--audience", audience, "--json"])
-
-        assert result.exit_code == 2
-        payload = json.loads(result.stdout)
-        assert payload["status"] == "error"
-        assert payload["audience_filter"] == audience
-        assert "Unknown docs audience" in payload["message"]
-        assert "Available filters:" in payload["message"]
-
-
-def test_docs_command_unknown_audience_reports_available_labels(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["docs", "--audience", "time-travelers", "--json"])
-
-    assert result.exit_code == 2
-    payload = json.loads(result.stdout)
-    assert payload["status"] == "error"
-    assert payload["command"] == "docs"
-    assert payload["audience_filter"] == "time-travelers"
-    assert payload["audience_alias_note"] == _DOCS_AUDIENCE_ALIAS_NOTE
-    assert "provider maintainers" in payload["audience_alias_note"]
-    assert payload["available_audience_filters"] == list(_available_docs_audience_filters())
-    assert "Unknown docs audience 'time-travelers'" in payload["message"]
-    assert "Available filters:" in payload["message"]
-    assert _DOCS_AUDIENCE_ALIAS_NOTE in payload["message"]
-    assert "learners" in payload["available_audiences"]
-    assert "operators" in payload["available_audiences"]
-
-
-def test_docs_command_unknown_human_audience_reports_alias_hint(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["docs", "--audience", "time-travelers"])
-    normalized = re.sub(r"\s+", " ", result.stdout + result.stderr)
-
-    assert result.exit_code == 2
-    assert "Unknown docs audience 'time-travelers'" in normalized
-    assert "Available audiences:" in normalized
-    assert "Available filters:" in normalized
-    assert _DOCS_AUDIENCE_ALIAS_NOTE in normalized
-
-
-def test_docs_route_paths_resolve_to_local_sources() -> None:
-    problems: list[str] = []
-
-    for entry in _DOCS_LINKS:
-        route, _, fragment = entry["path"].partition("#")
-        destination = REPO_ROOT / route.rstrip("/")
-        label = entry["label"]
-
-        if not destination.exists():
-            problems.append(f"{label}: missing route {entry['path']!r}")
-            continue
-        if destination.is_dir() and not (destination / "README.md").exists():
-            problems.append(f"{label}: directory route {route!r} has no README.md")
-        if fragment:
-            if destination.suffix != ".md":
-                problems.append(
-                    f"{label}: anchor #{fragment} targets non-Markdown route {route!r}"
-                )
-                continue
-            if fragment not in github_markdown_heading_anchors(destination):
-                problems.append(f"{label}: missing anchor #{fragment} in {route!r}")
-
-    assert not problems, "Broken docs routes:\n" + "\n".join(problems)
 
 
 # ── Fast-path guard ──────────────────────────────────────────────
