@@ -28,7 +28,7 @@ The source inspection found strong foundations worth preserving:
 | Shipped foundation | Remaining friction observed in source | Implication |
 | --- | --- | --- |
 | [`VoiceApp`](../../src/easycat/voice_app.py), `EasyConfig`, and `Session.from_providers` already provide a progressive API. The [README](../../README.md) also offers an offline audio demo. | Application modes, config normalization, factory construction, and static planning have separate decision paths. | Improve agreement and explainability across these paths; preserve the entry-point ladder. |
-| [`build_provider_plan`](../../src/easycat/planning/provider_plan.py) resolves seven roles without constructing providers. | It independently resolves defaults and shortcuts; [`test_parity.py`](../../tests/planning/test_parity.py) documents the need to keep it aligned with construction, and its success case can skip when extras are absent. | Share pure resolution decisions and add always-running parity cases. |
+| `build_provider_plan` resolves seven roles without constructing providers. | It independently resolves defaults and shortcuts; `test_parity.py` documents the need to keep it aligned with construction, and its success case can skip when extras are absent. | Share pure resolution decisions and add always-running parity cases. |
 | [`doctor`](../../src/easycat/cli/diagnose/doctor.py) understands scaffold requirements, and [`errors.py`](../../src/easycat/errors.py) owns stable codes and fixes. | Doctor's requirements come from scaffold metadata and environment checks, while `plan` consumes manifest profiles. | Make diagnosis of a selected app use the same requirements as its plan. |
 | Session already has collaborators, epochs, scopes, and a typed wiring object. | [`SessionWiringContext`](../../src/easycat/session/_wiring.py) exposes turn state, flags, providers, telephony, and lifecycle verbs to every collaborator. [`_session.py`](../../src/easycat/session/_session.py) is 2,511 lines at this revision. | Narrow collaborator capabilities and finish the existing ownership migrations. File size is a navigation signal, not a success target. |
 | [`run_text_turn`](../../src/easycat/debug/testing.py), portable provider contracts, and generated offline tests already exist. | The default scaffold's [`test_agent.py`](../../src/easycat/cli/scaffold/templates/openai-agents/tests/test_agent.py) tests a separate `StubAgent`; its [`agent.py`](../../src/easycat/cli/scaffold/templates/openai-agents/agent.py) starts local mode at module scope. | Make generated tests exercise an importable application factory with injected boundaries. |
@@ -106,7 +106,7 @@ documents and tests the change.
 
 **Targets:** [`config/easy.py`](../../src/easycat/config/easy.py),
 [`config/_factory.py`](../../src/easycat/config/_factory.py),
-[`planning/`](../../src/easycat/planning), [`project/`](../../src/easycat/project),
+`planning/`, `project/`,
 and [`voice_app.py`](../../src/easycat/voice_app.py).
 
 **Acceptance:** table-driven cases compare the resolved values actually passed
@@ -135,7 +135,7 @@ is unpublished. Existing codes, exception subclasses, and JSON keys remain
 compatible; add optional fields or version a breaking schema deliberately.
 
 **Targets:** [`cli/diagnose/`](../../src/easycat/cli/diagnose),
-[`cli/plan.py`](../../src/easycat/cli/plan.py),
+`cli/plan.py`,
 [`errors.py`](../../src/easycat/errors.py), and [`server/`](../../src/easycat/server).
 
 **Acceptance:** missing credential, missing selected extra, invalid provider,

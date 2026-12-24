@@ -16,12 +16,12 @@ from easycat.runtime.artifacts import InMemoryArtifactStore
 from easycat.stt.deepgram_provider import DeepgramSTTConfig
 from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTTConfig
 from easycat.tts.openai_tts import OpenAITTSConfig
+from tests.config._construction_recorder import LEAF_CONSTRUCTOR_NAMES
 from tests.config._helpers import (
     _DummyAgent,
     _IdentitySinkTransport,
     _stub_audio_backends,
 )
-from tests.planning._recording import LEAF_CONSTRUCTOR_NAMES
 
 
 class _RollbackSTT:
@@ -312,10 +312,10 @@ def test_text_build_failure_rolls_back_acquired_journal(
 
 # ── decide-then-construct split ────────────────────────────────────────────
 
-# The eight leaf constructors of DX1 §5.3: the seven the planner's parity
-# recorder patches, read from its single list so a newly added leaf cannot be
-# forbidden here and left unrecorded there, plus the transport role wrapper the
-# recorder deliberately patches below instead of replacing.
+# The seven leaf constructors the construction recorder patches, read from its
+# single list so a newly added leaf cannot be forbidden here and left unrecorded
+# there, plus the transport role wrapper the recorder patches below instead of
+# replacing.
 _LEAF_CONSTRUCTORS = (*LEAF_CONSTRUCTOR_NAMES, "_create_transport")
 
 

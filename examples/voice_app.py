@@ -13,6 +13,7 @@ Setup: export OPENAI_API_KEY=...; uv sync --extra quickstart --extra webrtc --gr
        uv run easycat doctor --env-file .env --json  # for parseable checks
 Run:   uv run python examples/voice_app.py
        uv run --env-file .env python examples/voice_app.py  # if keys live in .env
+       uv run easycat serve examples/voice_app.py websocket # pick the place from the CLI
 
 Then open the printed URL (`Open http://localhost:8080`) and click Start.
 """
@@ -28,18 +29,12 @@ except ImportError as exc:
 
 from easycat import VoiceApp, require_env
 
-
-def main() -> None:
-    require_env("OPENAI_API_KEY")
-    app = VoiceApp(
-        agent=Agent(name="assistant", instructions="You are a helpful voice assistant.")
-    )
-    # Switch one word to change deployment: "local", "websocket", or "browser".
-    app.run("browser")
-
+app = VoiceApp(agent=Agent(name="assistant", instructions="You are a helpful voice assistant."))
 
 if __name__ == "__main__":
-    main()
+    require_env("OPENAI_API_KEY")
+    # Switch one word to change deployment: "local", "websocket", or "browser".
+    app.run("browser")
 
 # Next, try (change one token):
 #   app.run("local")              talk over your mic/speakers, no browser
@@ -48,4 +43,4 @@ if __name__ == "__main__":
 #                                 extra + TWILIO_STREAM_URL + TWILIO_AUTH_TOKEN;
 #                                 see examples/voice_app_twilio.py)
 #   VoiceApp(agent=..., stt="deepgram/nova-2", tts="elevenlabs")  swap providers
-#   uv run easycat serve --mode browser   the same path, from the CLI
+#   uv run easycat serve examples/voice_app.py   the same app, started from the CLI

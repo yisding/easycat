@@ -493,7 +493,7 @@ def test_replay_error_envelope(cli: CliRunner, tmp_path: Path) -> None:
 def _json_command_paths() -> list[tuple[str, ...]]:
     """Walk the registered CLI tree, returning every command exposing ``--json``.
 
-    Each entry is the command path as a tuple of names (e.g. ``("plan",)`` or
+    Each entry is the command path as a tuple of names (e.g. ``("doctor",)`` or
     ``("bundles", "list")``). A command is included when any of its params
     declares the ``--json`` flag.
     """
@@ -544,7 +544,7 @@ def _asserted_envelope_command_tokens() -> set[str]:
     """Command tokens with a real ``_assert_envelope(payload, "<cmd>")`` call.
 
     Parsed via AST (the ``command`` is the 2nd positional arg) so an incidental
-    substring — a docstring word, an unrelated dict key like ``"plan"`` — cannot
+    substring — a docstring word, an unrelated dict key like ``"replay"`` — cannot
     satisfy the coverage guard vacuously the way a raw ``in source`` check could.
     """
     tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
@@ -587,147 +587,6 @@ def test_every_json_command_has_an_envelope_assertion() -> None:
         "These --json commands have no envelope assertion in test_json_schema.py: "
         + ", ".join(sorted(missing))
     )
-
-
-def _write_plan_manifest(
-    tmp_path: Path, *, vad: str = "silero", transport: str = "webrtc"
-) -> Path:
-    manifest = tmp_path / "easycat.toml"
-    manifest.write_text(
-        "\n".join(
-            [
-                "[project]",
-                'name = "plan-test"',
-                "",
-                "[server]",
-                'auth = "bearer-env:EASYCAT_SERVE_TOKEN"',
-                "",
-                "[voice.default]",
-                f'transport = "{transport}"',
-                'stt = "openai/realtime"',
-                'tts = "openai"',
-                f'vad = "{vad}"',
-                "",
-            ]
-        ),
-        encoding="utf-8",
-    )
-    return manifest
-
-
-def test_plan_envelope(cli: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # The manifest selects openai (stt/tts), silero (vad), and webrtc (transport);
-    # asserting no blocking errors requires those extras installed. Project CI's
-    # quick lane runs without extras, so skip there rather than fail.
-    pytest.importorskip("openai")
-    pytest.importorskip("onnxruntime")
-    pytest.importorskip("aiortc")
-    manifest = _write_plan_manifest(tmp_path)
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-stub")
-
-    result = cli.invoke(app, ["plan", "--manifest", str(manifest), "--json"])
-
-    assert result.exit_code == 0, result.stdout
-    payload = json.loads(result.stdout)
-    _assert_envelope(payload, "plan")
-    assert payload["profile"] == "default"
-    # selected is keyed by role, each carrying the ProviderSelection fields.
-    selected = payload["selected"]
-    assert set(selected) == {
-        "stt",
-        "tts",
-        "vad",
-        "transport",
-        "agent",
-        "noise_reducer",
-        "echo_canceller",
-    }
-    for role, selection in selected.items():
-        assert selection["role"] == role
-        for key in ("provider", "config_type", "extra", "required_env", "capabilities"):
-            assert key in selection
-        assert isinstance(selection["capabilities"], list)
-    assert isinstance(payload["missing_env"], list)
-    assert isinstance(payload["missing_extras"], list)
-    assert isinstance(payload["missing_backends"], list)
-    assert isinstance(payload["warnings"], list)
-    assert isinstance(payload["blocking_errors"], list)
-    assert payload["has_blocking_errors"] is False
-
-
-def test_plan_envelope_reports_missing_backends_without_extras(
-    cli: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The extras-free peer of ``test_plan_envelope``.
-
-    ``test_plan_envelope`` is gated on three ``importorskip`` calls and SKIPS in
-    a dev-group-only environment (``just check``, ``just test-fast``), so
-    it gates nothing about the plan envelope there. ``websocket`` + ``krisp``
-    need no installed extra at all, so this row runs everywhere — and it is the
-    one that pins the ``missing_backends`` key, whose whole point is a selection
-    that has no extra to be missing.
-
-    The probe seam is forced rather than trusted: a machine that HAS the Krisp
-    SDK would otherwise report a ready plan.
-    """
-    manifest = _write_plan_manifest(tmp_path, vad="krisp", transport="websocket")
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-stub")
-    monkeypatch.setattr(
-        "easycat.planning._resolution._default_module_available",
-        lambda name: name != "krisp_audio",
-    )
-
-    result = cli.invoke(app, ["plan", "--manifest", str(manifest), "--json"])
-
-    assert result.exit_code == 0, result.stdout
-    payload = json.loads(result.stdout)
-    _assert_envelope(payload, "plan")
-    assert payload["missing_backends"] == ["vad:krisp"]
-    assert payload["missing_extras"] == []
-    assert "missing_backend:vad:krisp" in payload["blocking_errors"]
-    assert payload["has_blocking_errors"] is True
-
-
-def test_plan_missing_manifest_error_envelope(cli: CliRunner, tmp_path: Path) -> None:
-    missing = tmp_path / "nope.toml"
-
-    result = cli.invoke(app, ["plan", "--manifest", str(missing), "--json"])
-
-    assert result.exit_code != 0
-    payload = json.loads(result.stdout)
-    _assert_envelope(payload, "plan", status="error")
-    assert payload["code"] == "EASYCAT_E601"
-    assert payload["exit_code"] != 0
-
-
-def test_plan_unknown_profile_error_envelope(
-    cli: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    manifest = _write_plan_manifest(tmp_path)
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-stub")
-
-    result = cli.invoke(app, ["plan", "--manifest", str(manifest), "--profile", "nope", "--json"])
-
-    assert result.exit_code != 0
-    payload = json.loads(result.stdout)
-    _assert_envelope(payload, "plan", status="error")
-    assert payload["code"] == "EASYCAT_E602"
-
-
-def test_plan_unresolvable_backend_error_envelope(
-    cli: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # An unknown vad backend makes the planner RAISE a bare ValueError; the CLI
-    # must surface a clean coded E602 envelope, not a raw traceback.
-    manifest = _write_plan_manifest(tmp_path, vad="silro")
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-stub")
-
-    result = cli.invoke(app, ["plan", "--manifest", str(manifest), "--json"])
-
-    assert result.exit_code != 0
-    payload = json.loads(result.stdout)
-    _assert_envelope(payload, "plan", status="error")
-    assert payload["code"] == "EASYCAT_E602"
 
 
 def test_stdout_is_parseable_json_even_with_stderr_noise(

@@ -52,94 +52,6 @@ def _doctor_keys_from_cli(
     return set(payload) - {"schema_version", "command", "status"}
 
 
-#: Every ``reason`` token the ``json-schema`` catalog documents for a
-#: ``easycat plan --json`` issue. The anchor below proves each one is a real
-#: ``SetupIssue.reason`` a code path emits, not catalog prose.
-_DOCUMENTED_PLAN_REASONS = frozenset(
-    {
-        "missing_env",
-        "missing_extra",
-        "missing_backend",
-        "unset_reference",
-        "incomplete_selection",
-        "unresolvable_profile",
-    }
-)
-
-
-def _plan_json(
-    cli: CliRunner,
-    manifest: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    absent: str = "twilio",
-) -> dict:
-    """``easycat plan --json`` with extras pinned so the lane is deterministic."""
-    from easycat.planning import _resolution
-
-    with monkeypatch.context() as patched:
-        patched.setattr(_resolution, "_default_module_available", lambda module: module != absent)
-        patched.setenv("OPENAI_API_KEY", "sk-stub")
-        for var in ("DEEPGRAM_API_KEY", "PLAN_TOK"):
-            patched.delenv(var, raising=False)
-        result = cli.invoke(app, ["plan", "--manifest", str(manifest), "--json"])
-
-    assert result.exit_code == 0, result.stdout
-    payload: dict = json.loads(result.stdout)
-    assert payload["command"] == "plan"
-    return payload
-
-
-def _plan_keys_and_reasons_from_cli(
-    cli: CliRunner,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> tuple[set[str], set[str]]:
-    """Real ``plan --json`` top-level keys, and every reason a code path emits.
-
-    The drift anchor for the catalog's ``plan`` entry, mirroring
-    :func:`_doctor_keys_from_cli`: without it the whole nine-key/six-reason
-    block can be deleted with this lane still green. Three manifests plus the
-    unresolvable-profile constructor cover all six documented reasons, so a
-    token that stops being emitted — or one invented in prose — fails here.
-    """
-    from easycat.planning.selection import selection_issue
-
-    root = tmp_path / "plan-json-schema"
-    root.mkdir(parents=True, exist_ok=True)
-    referenced = root / "referenced.toml"
-    referenced.write_text(
-        '[project]\nname = "schema"\n\n[voice.default]\n'
-        'transport = "twilio"\nstt = "deepgram"\ntoken = "bearer-env:PLAN_TOK"\n',
-        encoding="utf-8",
-    )
-    defective = root / "defective.toml"
-    defective.write_text(
-        '[project]\nname = "schema"\n\n[voice.default]\ntransport = "twilio"\n',
-        encoding="utf-8",
-    )
-    # ``missing_backend`` needs a backend with NO extra whose SDK is absent —
-    # the one reason a missing-extra probe cannot produce.
-    backend = root / "backend.toml"
-    backend.write_text(
-        '[project]\nname = "schema"\n\n[voice.default]\n'
-        'transport = "websocket"\nstt = "openai"\ntts = "openai"\nvad = "krisp"\n',
-        encoding="utf-8",
-    )
-
-    payload = _plan_json(cli, referenced, monkeypatch)
-    reasons = {issue["reason"] for issue in payload["issues"]}
-    reasons |= {issue["reason"] for issue in _plan_json(cli, defective, monkeypatch)["issues"]}
-    reasons |= {
-        issue["reason"]
-        for issue in _plan_json(cli, backend, monkeypatch, absent="krisp_audio")["issues"]
-    }
-    reasons.add(selection_issue(ValueError("Unknown VAD backend"), profile="default").reason)
-
-    assert reasons == set(_DOCUMENTED_PLAN_REASONS)
-    return set(payload) - {"schema_version", "command", "status"}, reasons
-
-
 def _make_bundle(path: Path) -> None:
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(
@@ -518,14 +430,6 @@ def test_explain_meta_json_schema_documents_error_fix(
     for key in _doctor_keys_from_cli(cli, tmp_path, monkeypatch):
         assert f"`{key}`" in result.stdout
     assert "easycat doctor --json" in result.stdout
-    plan_keys, plan_reasons = _plan_keys_and_reasons_from_cli(cli, tmp_path, monkeypatch)
-    for key in plan_keys:
-        assert f"`{key}`" in result.stdout
-    for reason in plan_reasons:
-        assert f"`{reason}`" in result.stdout
-    assert "easycat plan --json" in result.stdout
-    assert "`blocking` or `warning`" in stdout
-    assert "`GET /plan` returns the same keys plus" in stdout
     assert "`name`, `status`, and `detail`" in stdout
     assert "`code` and `fix` when the check fails" in stdout
     for key in _debug_command_success_keys_from_cli(cli, tmp_path):

@@ -343,21 +343,22 @@ together with whoever is responsible for privacy where you work:
 
 ## How EasyCat does it
 
-You do not have to build the server parts of this chapter yourself. `VoiceServer` puts them around
-your agent for calls from a browser or over a WebSocket:
+You do not have to build the server parts of this chapter yourself. `VoiceApp` puts them around your
+agent, for calls from a browser (`app.run("browser")`), over a WebSocket (`"websocket"`) or from a phone
+(`"twilio"` or `"telnyx"`):
 
-| You need | In `VoiceServer` |
+| You need | In EasyCat |
 |---|---|
-| one session per call | a factory you provide, and a `SessionManager` inside |
-| to refuse callers early | `max_sessions`. The default of 64 is far too many for a small server, so set what you measured, for example 10 on one vCPU. Above it, a WebSocket is closed with code 1013 and a WebRTC offer gets a 503 |
+| one session per call | a `config_factory` you provide, and a `SessionManager` inside |
+| to refuse callers early | `max_sessions`. Set what you measured, for example 10 on one vCPU. Above it, a WebSocket is closed with code 1013 and a WebRTC offer gets a 503 |
 | two health checks | `/health/live` and `/health/ready`; the second says `at_capacity` or `draining` |
-| to drain | `drain_mode="await_natural_end"` and a `drain_timeout_s` that fits your calls |
+| to drain | on `SIGTERM`, the server refuses new callers, lets each session finish the reply it is speaking, and stops what is left after `drain_timeout_s` |
 | metrics | `/metrics` counts sessions, requests and refusals as JSON; latencies and the loop lag go out through OpenTelemetry |
-| no open door | it does not listen beyond this machine without a login |
+| no open door | it does not listen beyond this machine without a token |
 
-Mind the default for draining. `drain_mode="stop_sessions"` does not wait for callers to finish: every
-call ends after the reply that is being spoken, or at once if there is none. And `drain_timeout_s` is 30
-seconds, less than most calls.
+Mind what draining means here. The server does not wait for callers to finish: every call ends after the
+reply that is being spoken, or at once if there is none. To let whole calls finish, take the server out of the
+load balancer, wait until `/metrics` counts no `active_sessions`, and send the signal then.
 
 The [multi-caller chapter](../../using-easycat/09-multi-caller/) shows the code, and
 [production operations](../../using-easycat/11-production-ops/) and
@@ -396,8 +397,7 @@ EasyCat — voice bot framework
     console     Try the keyless offline console (--live explicitly enables a provider)
     init        Scaffold a new project from a template
     doctor      Check local readiness, configured credentials, and provider network liveness
-    serve       Serve the browser playground or a manifest-backed VoiceServer
-    plan        Show the provider/capability plan for a manifest profile
+    serve       Run the VoiceApp in a Python file or module
 
   Debug with the journal
     bundles     List captured debug bundles and crash dumps
@@ -443,27 +443,14 @@ Docs: https://yisding.github.io/easycat/
   (`uv run easycat doctor --json`,
   `uv run easycat doctor --env-file .env --json`) for parseable first-run
   environment checks.
-- **`uv run easycat serve`** — serves the browser voice playground on
-  localhost (`src/easycat/cli/serve.py`): one command that wires
-  `EasyConfig.browser()` to the bundled WebRTC client and prints an
+- **`uv run easycat serve examples/voice_app.py`** — runs the `VoiceApp` in a
+  file or module on localhost (`src/easycat/cli/serve.py`): one command that
+  serves it with the bundled WebRTC client and prints an
   `Open http://localhost:8080` URL, with live transcript, interruption
-  indicator, and per-turn latency readout in the page. Needs an OpenAI
-  key; a non-loopback `--host` requires `--token` (or
-  `EASYCAT_SERVE_TOKEN`). Put a remote browser serve behind TLS and pass its
-  HTTPS origin with `--public-url` (or `EASYCAT_SERVE_PUBLIC_URL`); EasyCat
-  will not print a token-bearing direct-HTTP link.
-- **`uv run easycat plan`** — resolves an `easycat.toml` profile into its
-  provider/capability plan across all seven pipeline roles
-  (`src/easycat/cli/plan.py`), reporting the selected provider per role plus
-  any missing API keys or optional extras — without instantiating providers.
-  It is the side-effect-free, ahead-of-deploy counterpart to a server's
-  `/health/ready` check; add `--json` (`uv run easycat plan --json`) for the
-  standard machine-readable envelope, and `--profile` to plan a non-default
-  `[voice.<profile>]`. Roles the session does not build, such as a
-  `noise_reducer` nobody enabled, are reported as `off`, and their extras are
-  not counted as gaps. If the profile's STT ends turns itself, the `vad` role
-  is marked `barge_in_only`: without a VAD the session still runs, so a missing
-  extra is a warning there.
+  indicator, and per-turn latency readout in the page. Add `local`,
+  `websocket`, `webtransport`, `twilio` or `telnyx` to run the same app
+  somewhere else. A non-loopback `--host` requires `EASYCAT_SERVE_TOKEN`;
+  put a remote browser server behind TLS.
 - **`uv run easycat explain <code>`** — looks up an error code in the
   registry (`src/easycat/cli/diagnose/explain.py`). When
   `EasyCatError` raises with `code="EASYCAT_E203"`, this is where

@@ -283,40 +283,53 @@ async def test_docker_healthcheck_http_requires_2xx(
     assert await healthcheck["_check_http"]("http://127.0.0.1/health") is expected
 
 
-async def test_docker_healthcheck_tcp_uses_async_loopback_probe(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("environ", "url"),
+    [
+        ({}, "http://127.0.0.1:8765/health/live"),
+        # A wildcard bind address is no probe destination.
+        (
+            {"EASYCAT_WS_HOST": "0.0.0.0", "EASYCAT_WS_PORT": "9000"},
+            "http://127.0.0.1:9000/health/live",
+        ),
+        ({"EASYCAT_WS_HOST": "::"}, "http://[::1]:8765/health/live"),
+        (
+            {"EASYCAT_WS_HOST": "0.0.0.0", "EASYCAT_HEALTH_URL": "http://127.0.0.1:8080/x"},
+            "http://127.0.0.1:8080/x",
+        ),
+    ],
+)
+def test_docker_healthcheck_probes_the_running_server(
+    monkeypatch: pytest.MonkeyPatch, environ: dict[str, str], url: str
 ) -> None:
+    for name in ("EASYCAT_WS_HOST", "EASYCAT_WS_PORT", "EASYCAT_HEALTH_URL"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in environ.items():
+        monkeypatch.setenv(name, value)
+    healthcheck = runpy.run_path(str(REPO_ROOT / "docker" / "healthcheck.py"))
+
+    assert healthcheck["_health_url"]() == url
+
+
+@pytest.mark.integration_socket
+async def test_docker_healthcheck_does_not_use_the_containers_proxy(
+    monkeypatch: pytest.MonkeyPatch, unused_tcp_port: int
+) -> None:
+    async def answer(_reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        writer.close()
+
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    for name in ("http_proxy", "HTTP_PROXY"):
+        monkeypatch.setenv(name, f"http://127.0.0.1:{unused_tcp_port}")
     healthcheck = await asyncio.to_thread(
-        runpy.run_path,
-        str(REPO_ROOT / "docker" / "healthcheck.py"),
+        runpy.run_path, str(REPO_ROOT / "docker" / "healthcheck.py")
     )
-    calls: list[tuple[str, int]] = []
 
-    class _Writer:
-        closed = False
-        waited_closed = False
-
-        def close(self) -> None:
-            self.closed = True
-
-        async def wait_closed(self) -> None:
-            self.waited_closed = True
-
-    writer = _Writer()
-
-    async def _open_connection(host: str, port: int) -> tuple[object, _Writer]:
-        calls.append((host, port))
-        return object(), writer
-
-    monkeypatch.setattr(healthcheck["asyncio"], "open_connection", _open_connection)
-
-    assert await healthcheck["_check_tcp"]("0.0.0.0", 8765)
-    assert calls == [("127.0.0.1", 8765)]
-    assert writer.closed
-    assert writer.waited_closed
-
-    assert await healthcheck["_check_tcp"]("::", 8765)
-    assert calls[-1] == ("::1", 8765)
+    async with await asyncio.start_server(answer, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        assert await healthcheck["_check_http"](f"http://127.0.0.1:{port}/health/live")
 
 
 async def test_docker_entrypoint_warns_when_missing_data_dir_parent_is_unwritable(

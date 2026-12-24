@@ -46,8 +46,9 @@ attribute name. Registered config dataclasses can instead declare an optional
 `event_bus` field, which session construction fills when unset.
 
 Reusable STT, TTS, VAD, noise-reducer, and echo-canceller packages can register
-a provider/config pair. Registration adds shortcut parsing, planner metadata,
-readiness probes, and lazy package discovery while preserving direct injection:
+a provider/config pair. Registration adds shortcut parsing, credential
+checks in `easycat doctor`, and lazy package discovery while preserving direct
+injection:
 
 - `register_stt_provider` / entry-point group `easycat.stt_providers`
 - `register_tts_provider` / entry-point group `easycat.tts_providers`

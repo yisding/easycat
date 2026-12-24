@@ -1236,7 +1236,7 @@ class WebRTCTransport(AudioQueueMixin):
     # ``/config``, ``/stats``, ``/health``, ``/`` (root), and the CORS preflight
     # are the byte-identical stateless surface lifted into
     # ``WebRTCSignalingHandlers``; the singleton transport serves the FLAT
-    # ``status: ok`` health payload and the flat root (``client_base=""``).
+    # ``status: ok`` health payload.
 
     async def _handle_config(self, request: Any) -> Any:
         return await self._signaling().handle_config(request)

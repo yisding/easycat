@@ -176,19 +176,14 @@ def test_passthrough_vad_is_accepted_when_the_stt_ends_turns(caplog):
     assert "interrupt the bot" not in caplog.text
 
 
-def test_real_factory_and_planner_agree_on_a_missing_barge_in_backend(monkeypatch):
-    """Krisp has no PyPI package, so its real constructor fails everywhere."""
-    from easycat.planning import build_provider_plan
-
-    monkeypatch.setitem(sys.modules, "krisp_audio", None)
+def test_a_missing_barge_in_backend_does_not_stop_the_session(monkeypatch):
+    """The STT ends the turns, so a VAD that cannot be built costs only barge-in."""
+    monkeypatch.setitem(sys.modules, "ten_vad", None)
     config = _build(
         CartesiaSTTConfig(api_key="k"),
-        vad=VADConfig(backend="krisp"),
+        vad=VADConfig(backend="ten"),
         openai_api_key="k",
         debug="off",
     )
 
     assert create_session(config)._enable_vad is False
-    plan = build_provider_plan(config, environ={"OPENAI_API_KEY": "k", "CARTESIA_API_KEY": "k"})
-    assert plan.missing_backends == ()
-    assert "vad_backend_krisp_missing_degraded" in plan.warnings

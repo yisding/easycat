@@ -88,9 +88,10 @@ Use this page as the map for the maintained docs. Planning notes live under
   `uv run easycat explain events`, `uv run easycat explain turn-taking`, or
   `uv run easycat explain journal` for terminal summaries that print the
   matching docs route.
-- Talking to a bot in the browser: run `uv run easycat serve` and follow the
-  [browser playground guide](browser-playground.md) for the one-command
-  playground page (live transcript, interruption indicator, per-turn latency)
+- Talking to a bot in the browser: run
+  `uv run easycat serve examples/voice_app.py` and follow the
+  [browser playground guide](browser-playground.md) for the bundled
+  page (live transcript, interruption indicator, per-turn latency)
   and the WebSocket/WebRTC wire protocol behind it.
 - Maintaining architecture or package boundaries: use the
   [architecture map](../CLAUDE.md) for the pipeline, key packages, provider

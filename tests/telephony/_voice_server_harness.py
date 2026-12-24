@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Coroutine
 from types import ModuleType
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -13,7 +14,7 @@ from easycat.telephony import _voice_server as voice_server_module
 
 
 class FakeAiohttpWeb:
-    """Minimal aiohttp.web stand-in capturing routes and teardown calls."""
+    """Minimal aiohttp.web stand-in capturing POST routes and teardown calls."""
 
     def __init__(self) -> None:
         self.routes: dict[str, Any] = {}
@@ -34,12 +35,15 @@ class FakeAiohttpWeb:
                 self.status = status
 
         class _Router:
+            add_get = Mock()
+
             def add_post(self, path: str, handler: Any) -> None:
                 web.routes[path] = handler
 
         class Application:
             def __init__(self) -> None:
                 self.router = _Router()
+                self.middlewares: list[Any] = []
 
         class AppRunner:
             def __init__(self, app: Any) -> None:
@@ -65,6 +69,7 @@ class FakeAiohttpWeb:
         self.Application = Application
         self.AppRunner = AppRunner
         self.TCPSite = TCPSite
+        self.middleware = lambda handler: handler
 
 
 class FakeMediaServer:

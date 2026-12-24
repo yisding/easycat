@@ -119,7 +119,7 @@ EasyCat keeps state at four lifetimes:
 
 | Lifetime | Examples | Owner |
 | --- | --- | --- |
-| Process | admission capacity, dev session registry, server metrics | `VoiceServer`, debugger registry |
+| Process | admission capacity, dev session registry, server metrics | the server module and its `CapacityGate`, debugger registry |
 | Session | providers, agent bridge, journal, event bus, helpers | `Session` |
 | Turn | cancellation token, transcript segments, playback accounting | `TurnContext` |
 | Frame/event | `AudioChunk`, `STTEvent`, `TTSEvent`, public `Event` | immutable or short-lived values |

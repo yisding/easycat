@@ -1,12 +1,7 @@
-"""Shared harness for the DX1-1 resolution-parity characterization tests.
+"""Record what ``create_session`` hands to each provider constructor.
 
-Captures what ``create_session`` actually resolves at the seven pipeline-role
-factory seams, so a test can compare it against the static
-:func:`easycat.planning.build_provider_plan` preview without executing any
-real provider constructor.
-
-Imports no production module beyond ``easycat.config`` / ``easycat.config._factory``
-(plus ``easycat.planning`` for the ``ProviderPlan`` type hint).
+Every leaf constructor is replaced by a recorder, so a test can check which spec
+each pipeline role gets without an extra, a key, or a device.
 """
 
 from __future__ import annotations
@@ -19,7 +14,6 @@ import pytest
 from easycat.config import EasyConfig, _factory
 
 if TYPE_CHECKING:
-    from easycat.planning import ProviderPlan
     from easycat.session._session import Session
 
 # Sentinel distinguishing "the leaf constructor never fired" from "it fired
@@ -103,7 +97,7 @@ class _FakeTransport:
 # role name -> (patched attribute name on easycat.config._factory, fake factory)
 #
 # The ``transport`` role is deliberately ABSENT here: ``_create_transport``
-# (``_factory.py:147``) is a role wrapper, not a leaf — it owns the
+# is a role wrapper, not a leaf — it owns the
 # ``isinstance(config, TransportLike)`` injected-instance branch and the
 # ``config._event_bus`` injection, unlike ``_create_stt``/``_create_vad``/… whose
 # predicates sit above the leaf they call. Patching it out would delete both from
@@ -123,8 +117,8 @@ _LEAF_TARGETS: tuple[tuple[str, str, type], ...] = (
 #: The leaf constructor names in ``_LEAF_TARGETS``, in declaration order. Shared
 #: with ``tests/config/test_session_factory_stages.py`` so its "must not run
 #: while deciding the pipeline" list cannot drift from the recorded list when a
-#: new leaf constructor is added (DX1 §5.3 names one list, not two). The
-#: ``transport`` role is not here for the reason ``_LEAF_TARGETS`` states.
+#: new leaf constructor is added. The ``transport`` role is not here for the
+#: reason ``_LEAF_TARGETS`` states.
 LEAF_CONSTRUCTOR_NAMES: tuple[str, ...] = tuple(
     dict.fromkeys(name for _role, name, _fake in _LEAF_TARGETS)
 )
@@ -133,7 +127,7 @@ LEAF_CONSTRUCTOR_NAMES: tuple[str, ...] = tuple(
 def _patch_transport_leaves(monkeypatch: pytest.MonkeyPatch, record: Any) -> None:
     """Record the transport role BELOW ``_create_transport``, not instead of it.
 
-    ``_transport_factories()`` (``_factory.py:116``) is the real leaf: it is
+    ``_transport_factories()`` is the real leaf: it is
     called only after ``_create_transport`` has already handled an injected
     ``TransportLike`` instance and the ``_event_bus`` injection, so replacing its
     per-config-type entries leaves both of those branches executing for real
@@ -252,51 +246,3 @@ def capture_construction(
         session_config=session_config,
         session=session,
     )
-
-
-def assert_preview_matches_construction(
-    plan: ProviderPlan, built: ConstructedInputs, config: EasyConfig
-) -> None:
-    """The role-by-role invariants both paths must agree on."""
-    stt_selection = plan.selected["stt"]
-    assert stt_selection.config_type == type(built.stt_spec).__name__
-    tts_selection = plan.selected["tts"]
-    assert tts_selection.config_type == type(built.tts_spec).__name__
-
-    for selection, spec in ((stt_selection, built.stt_spec), (tts_selection, built.tts_spec)):
-        model_field = getattr(type(spec), "MODEL_FIELD", "model")
-        assert selection.model == getattr(spec, model_field, None)
-
-    # Every leaf VAD constructor "succeeds" here, so both paths must select a VAD
-    # and agree on whether it ends turns or only detects barge-in.
-    vad_selection = plan.selected["vad"]
-    assert vad_selection.provider != "off" and built.vad is not None
-    assert ("barge_in_only" in vad_selection.capabilities) == built.auto_turn_from_stt_final
-    assert (plan.selected["noise_reducer"].provider == "off") == (
-        built.session_config.noise_reducer is None
-    )
-    assert (plan.selected["echo_canceller"].provider == "livekit") == (
-        built.enable_echo_cancellation
-    )
-    assert plan.selected["transport"].config_type == type(built.transport_spec).__name__
-    assert plan.selected["agent"].provider == ("python" if config.agent is not None else "none")
-
-    # Invariant 8, narrowed to what this FAKE-constructor harness can actually
-    # prove, and written as an EXCLUSION so a blocking category added later (for
-    # example DX1-5's ``missing_backend:``) is covered here by default instead of
-    # slipping past an allow-list. Only ``missing_extra:`` is exempt: every leaf
-    # provider constructor is patched to a stub that always "succeeds", so a
-    # missing-EXTRA blocking gap is untestable here by construction — real
-    # extra-vs-raise parity is covered separately by
-    # ``test_construction_contracts.py``, which runs the REAL factories. A
-    # missing-ENV credential gap is different: ``EasyConfig`` raises
-    # ``EASYCAT_E203`` at *construction* (before any factory patch takes
-    # effect), so a successful ``capture_construction`` call already proves no
-    # required credential was missing — if the plan disagreed here, that would
-    # be a genuine divergence worth catching (and
-    # ``test_inline_credential_constructs_while_the_plan_blocks_on_missing_env``
-    # characterizes the one shape where it does).
-    unexplained = [
-        error for error in plan.blocking_errors() if not error.startswith("missing_extra:")
-    ]
-    assert not unexplained, unexplained

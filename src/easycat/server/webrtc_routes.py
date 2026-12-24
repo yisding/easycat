@@ -1,53 +1,14 @@
-"""Transport-instance-free WebRTC route unit — the M7 decoupling seam.
+"""Browser (WebRTC) server: one EasyCat session per accepted offer.
 
-Before M7 the multi-session WebRTC signaling server reused the WebRTC route
-handlers by binding them to a throwaway ``shim = WebRTCTransport(settings)``
-inside the standalone WebRTC serve helper. That shim existed ONLY to lend its
-bound methods (``_handle_config`` / ``_handle_stats`` / ``_handle_root`` /
-``_handle_cors_preflight`` / ``_cors_headers``) and its per-process stats
-rate-limit deque to the serve helper's nested route closures. It was never a
-real peer connection.
+:class:`WebRTCRoutes` holds the signaling routes and the sessions they start.
+:func:`serve_webrtc_config_sessions` runs them on their own HTTP listener, next to
+the operational endpoints, and drains the sessions at shutdown. The config, stats,
+health, root and CORS handlers are shared with the single-peer
+:class:`~easycat.transports.webrtc.WebRTCTransport` through
+:class:`~easycat.server._webrtc_handlers.WebRTCSignalingHandlers`.
 
-This module lifts that stateless route logic OFF :class:`WebRTCTransport` into
-:class:`WebRTCRoutes`, a small stateful collaborator that needs NO transport
-instance for the config/stats/root/cors/health routes. The shared
-:class:`~easycat.server.voice_server.VoiceServer` mounts it as aiohttp routes
-(namespaced under ``/webrtc/*``) and the standalone serve helper delegates to it
-(flat ``/offer`` / ``/config`` / ``/stats``), so both surfaces share one
-implementation.
-
-Decoupling seam (which :class:`WebRTCTransport` methods were stateless vs.
-genuinely per-peer):
-
-* Stateless / shim-only (need no transport instance). As of QS6 these no longer
-  live on either class as byte-identical copies: the config / stats / health /
-  root / cors handlers and their CORS / auth / stats helpers are LIFTED ONCE into
-  :class:`~easycat.server._webrtc_handlers.WebRTCSignalingHandlers`, and both
-  :class:`WebRTCRoutes` (via :meth:`_signaling`) and :class:`WebRTCTransport`
-  delegate to it. Auth is routed through the UNIFIED
-  :class:`~easycat.server.auth.AuthPolicy` (``from_aiohttp_request`` +
-  ``AuthPolicy.authorize``), so WebSocket and WebRTC share one auth layer and the
-  ``allow_query_token`` default-off posture applies here. The stats rate-limit /
-  record window stays PER-SERVER: :class:`WebRTCRoutes` owns a
-  :class:`~easycat.transports._webrtc_stats.WebRTCStatsState` (``_stats_state``) passed
-  into the shared handlers, so the quota semantics are per-server (identical to
-  the pre-M7 shim's per-process deque, one instance per routes unit).
-
-* Genuinely per-peer (KEPT on :class:`WebRTCTransport`, constructed per offer):
-
-  - ``_handle_offer`` / ``_handle_offer_locked`` (negotiates the
-    ``RTCPeerConnection``), ``_prepare_external_signaling``, and all
-    peer/track/consume/events state. :meth:`WebRTCRoutes.handle_offer` reserves
-    through the shared :class:`CapacityGate`, builds a real per-offer
-    ``WebRTCTransport`` (with ``auth_token=None`` because auth already ran at
-    this unified layer), drives the negotiation, then builds the session via the
-    injected ``config_factory`` and tracks it on the gate + manager.
-
-Import weight: aiohttp/aiortc are gated lazily inside :meth:`register` and the
-handlers (via the per-offer transport's own ``require_module``), and
-:class:`WebRTCTransport` is imported lazily inside the offer handler, so
-``import easycat.server`` stays light and pulls no planner/aiohttp at module
-load.
+aiohttp and aiortc are imported only when a server starts, so
+``import easycat.server`` stays light.
 """
 
 from __future__ import annotations
@@ -135,21 +96,13 @@ def _retain_standalone_sweep_scope(
 
 
 class WebRTCRoutes:
-    """Mount the WebRTC signaling routes without a throwaway transport shim.
+    """The WebRTC signaling routes and the sessions they start.
 
-    Construct from a :class:`WebRTCTransportConfig`, an optional unified
-    :class:`AuthPolicy`, a per-connection ``config_factory``, the shared
-    :class:`CapacityGate`, and the :class:`SessionManager`. The config / stats /
-    root / cors / health handlers are pure functions of the config + this
-    object's per-server state and require NO :class:`WebRTCTransport` instance.
-    Only :meth:`handle_offer` constructs a real per-offer transport (the
-    legitimate peer connection).
-
-    Capacity + draining are owned by the injected :class:`CapacityGate` so they
-    behave identically across WebRTC offers and ``/ws`` connections when the gate
-    is shared (the :class:`VoiceServer` case). The created session is registered
-    into ``active_session_objs`` keyed by the gate key so the server's drain step
-    force-stops it on shutdown.
+    Only :meth:`handle_offer` builds a :class:`WebRTCTransport`, one per accepted
+    offer; every other handler works from the config and this object's per-server
+    state. The injected :class:`CapacityGate` owns capacity and draining. Each
+    started session is also put into ``active_session_objs``, keyed by its gate
+    key, so that the shutdown sequence can stop it.
     """
 
     def __init__(
@@ -162,8 +115,6 @@ class WebRTCRoutes:
         manager: SessionManager[int],
         runtime_feedback: bool = True,
         active_session_objs: dict[int, Any] | None = None,
-        on_session_rejected: Callable[..., None] | None = None,
-        on_connections_changed: Callable[[], None] | None = None,
     ) -> None:
         self._config = config
         self._auth = auth
@@ -171,24 +122,6 @@ class WebRTCRoutes:
         self._gate = gate
         self._manager = manager
         self._runtime_feedback = runtime_feedback
-        # Optional rejection-metric sink, injected by ``VoiceServer`` so an offer
-        # rejected at this unified layer (auth / draining / capacity) feeds the
-        # SAME ``/metrics`` snapshot + ``easycat.server.sessions.rejected.total``
-        # counter as a ``/ws`` rejection — both transports share one gate, so the
-        # rejection counts must span both. The standalone serve helper passes
-        # ``None`` (it owns no server-level rejection metric).
-        self._on_session_rejected = on_session_rejected
-        # Optional active-connection gauge sink, injected by ``VoiceServer`` so an
-        # ACCEPTED offer (and its later teardown) updates the SAME
-        # ``easycat.server.connections.active`` OTel gauge as a ``/ws`` session.
-        # Both transports reserve on the one shared gate, so the gauge must span
-        # both — otherwise OTel alerts / autoscaling miss WebRTC-only traffic even
-        # though the JSON ``/metrics`` snapshot (which reads the gate directly)
-        # stays correct. The standalone serve helper passes ``None``.
-        self._on_connections_changed = on_connections_changed
-        # When the server shares an active-session map across transports (the
-        # ``VoiceServer`` case), the offer handler registers the created session
-        # here keyed by the gate key so the shared drain step force-stops it.
         self._active_session_objs = active_session_objs
         # Per-server stats rate-limit / record state, shared with each lazily
         # built signaling-handlers instance (see ``_signaling``). Per-server (not
@@ -197,10 +130,6 @@ class WebRTCRoutes:
         # Set by ``register`` when a bundled client is served so ``handle_root``
         # redirects to it (mirrors ``WebRTCTransport._has_bundled_client``).
         self._has_bundled_client = False
-        # The route prefix the bundled client must target (``""`` for the flat
-        # helper, ``/webrtc`` for the mounted server). Threaded into the root
-        # redirect so the served client points at the right routes.
-        self._client_base = ""
         # Owns per-offer transport cleanup tasks so ``stop`` can cancel them.
         self._cleanup_task_scope = RuntimeTaskScope(
             owner_label="webrtc-routes",
@@ -227,83 +156,38 @@ class WebRTCRoutes:
 
     # ── Registration ─────────────────────────────────────────────────
 
-    def register(self, app: Any, *, prefix: str = "/webrtc", web: Any = None) -> None:
-        """Wire the WebRTC routes onto ``app`` under ``prefix``.
-
-        ``prefix=""`` keeps the FLAT ``/offer`` / ``/config`` / ``/stats`` paths
-        that the standalone serve helper and the bundled client (flat mode) rely
-        on. ``prefix="/webrtc"`` (the :class:`VoiceServer` default) mounts the
-        namespaced routes from the Endpoint Set.
-
-        The root (``GET /``) + static mount registration differs by surface:
-
-        * Flat helper (``prefix=""``): root is always registered (it serves the
-          bundled-client redirect when present, else the JSON endpoint hint), and
-          the static dir is mounted when configured — byte-identical to the old
-          serve helper.
-        * Namespaced server (``prefix="/webrtc"``): root + static are registered
-          ONLY when a static dir is configured, so a health-only server does not
-          claim ``/`` (the :class:`VoiceServer` mounts its own ``/health`` family
-          on the same app).
-
-        ``web`` may be passed when the caller already resolved ``aiohttp.web``
-        (the serve helper does); otherwise it is resolved lazily here.
-        """
-        if web is None:
-            from easycat._extras import require_module
-
-            web = require_module("aiohttp.web", extra="webrtc", purpose="WebRTC signaling")
+    def register(self, app: Any, *, web: Any) -> None:
+        """Add the signaling routes, the root and the static client to ``app``."""
         self._web = web
-        self._client_base = prefix
+        app.router.add_post("/offer", self.handle_offer)
+        app.router.add_post("/stats", self.handle_stats)
+        app.router.add_get("/config", self.handle_config)
+        app.router.add_get("/health", self.handle_health)
+        app.router.add_options("/offer", self.handle_cors_preflight)
+        app.router.add_options("/stats", self.handle_cors_preflight)
+        app.router.add_options("/config", self.handle_cors_preflight)
+        # The root redirect comes before the catch-all static mount.
+        app.router.add_get("/", self.handle_root)
+        self._add_static_client(app)
 
-        app.router.add_post(f"{prefix}/offer", self.handle_offer)
-        app.router.add_post(f"{prefix}/stats", self.handle_stats)
-        app.router.add_get(f"{prefix}/config", self.handle_config)
-        app.router.add_get(f"{prefix}/health", self.handle_health)
-        app.router.add_options(f"{prefix}/offer", self.handle_cors_preflight)
-        app.router.add_options(f"{prefix}/stats", self.handle_cors_preflight)
-        app.router.add_options(f"{prefix}/config", self.handle_cors_preflight)
-
-        self._register_root_and_static(app, flat=prefix == "")
-
-    def _register_root_and_static(self, app: Any, *, flat: bool) -> None:
-        """Mount the root redirect + static client dir.
-
-        Resolves the bundled-client sentinel, sets ``_has_bundled_client`` so
-        :meth:`handle_root` redirects, and serves the static files from ``/``.
-        For the flat helper, root is registered even with no static dir (it
-        serves the JSON endpoint hint), preserving the old serve-helper behavior.
-        For the namespaced server, root + static register only when a static dir
-        is configured so the server's own ``/`` ownership is not double-claimed.
-        """
+    def _add_static_client(self, app: Any) -> None:
+        """Serve ``static_dir``, or the bundled browser client, from ``/``."""
         static_dir = self._config.static_dir
         if static_dir == WebRTCTransportConfig._USE_BUNDLED:
             static_dir = WebRTCTransportConfig._BUNDLED_STATIC_DIR
-
-        static_path: Path | None = None
-        if static_dir is not None:
-            candidate = Path(static_dir)
-            if candidate.is_dir():
-                static_path = candidate
-                if (candidate / "webrtc_client.html").is_file():
-                    self._has_bundled_client = True
-            else:
-                logger.warning(
-                    "Configured static_dir '%s' does not exist or is not a directory; "
-                    "static file serving is disabled",
-                    candidate,
-                )
-
-        if not flat and static_path is None:
-            # Namespaced server with no static dir: do not claim ``/``.
+        if static_dir is None:
             return
-
-        # Register the root redirect before the catch-all static mount so the
-        # bundled-client redirect (with the right ``?webrtc=`` base) takes effect.
-        app.router.add_get("/", self.handle_root)
-        if static_path is not None:
-            app.router.add_static("/", static_path)
-            logger.info("Serving static files from %s", static_path)
+        static_path = Path(static_dir)
+        if not static_path.is_dir():
+            logger.warning(
+                "Configured static_dir '%s' does not exist or is not a directory; "
+                "static file serving is disabled",
+                static_path,
+            )
+            return
+        self._has_bundled_client = (static_path / "webrtc_client.html").is_file()
+        app.router.add_static("/", static_path)
+        logger.info("Serving static files from %s", static_path)
 
     # ── Shared stateless signaling surface ───────────────────────────
 
@@ -313,9 +197,9 @@ class WebRTCRoutes:
         The config / stats / health / root / cors handlers and their CORS / auth
         / stats helpers live ONCE in
         :class:`~easycat.server._webrtc_handlers.WebRTCSignalingHandlers`; this
-        builds it fresh from the live ``_web`` / ``_has_bundled_client`` /
-        ``_client_base`` (set in :meth:`register`). The per-server rate-limit /
-        record state persists across calls via the shared ``self._stats_state``.
+        builds it fresh from the live ``_web`` / ``_has_bundled_client`` (set in
+        :meth:`register`). The per-server rate-limit / record state persists
+        across calls via the shared ``self._stats_state``.
         """
         return WebRTCSignalingHandlers(
             self._config,
@@ -323,7 +207,6 @@ class WebRTCRoutes:
             auth=self._auth,
             stats=self._stats_state,
             has_bundled_client=self._has_bundled_client,
-            client_base=self._client_base,
             health_payload=self._build_health_payload,
         )
 
@@ -341,46 +224,6 @@ class WebRTCRoutes:
         """Authorize ``request`` through the UNIFIED :class:`AuthPolicy` (bool shim)."""
         return self._signaling().authorized(request)
 
-    def _auth_reason(self, request: Any) -> str:
-        """Return the ``AuthReason`` for ``request`` through the UNIFIED policy.
-
-        Delegates to the shared :class:`WebRTCSignalingHandlers`, which routes
-        through ``server.auth.from_aiohttp_request`` + ``AuthPolicy.authorize`` so
-        the WebSocket and WebRTC paths share one auth layer and the
-        ``allow_query_token`` default-off posture applies to mounted WebRTC. No
-        policy configured means open access (``"allowed"``). Returns the
-        ``AuthReason`` Literal so a rejection metric carries the right
-        ``easycat.auth_result`` label.
-        """
-        return self._signaling().auth_reason(request)
-
-    def _server_state(self) -> str:
-        """Return the ``ServerState`` Literal for the shared gate's draining flag."""
-        return "draining" if self._gate.is_draining else "serving"
-
-    def _record_rejection(self, *, server_state: str, auth_result: str | None = None) -> None:
-        """Forward an offer rejection to the owning server's rejection metric.
-
-        A no-op for the standalone serve helper (no callback injected). When
-        ``VoiceServer`` mounts these routes it injects ``_emit_session_rejected``,
-        so a WebRTC offer rejected here counts toward the same ``/metrics``
-        snapshot + ``easycat.server.sessions.rejected.total`` counter as a ``/ws``
-        rejection.
-        """
-        if self._on_session_rejected is not None:
-            self._on_session_rejected(server_state=server_state, auth_result=auth_result)
-
-    def _emit_connections_changed(self) -> None:
-        """Forward an active-connection count change to the owning server's gauge.
-
-        A no-op for the standalone serve helper (no callback injected). When
-        ``VoiceServer`` mounts these routes it injects ``_emit_connections_active``
-        so an accepted/torn-down WebRTC offer updates the same
-        ``easycat.server.connections.active`` gauge as a ``/ws`` session.
-        """
-        if self._on_connections_changed is not None:
-            self._on_connections_changed()
-
     def _cors_headers(self, request: Any) -> dict[str, str]:
         """Build CORS headers for ``request`` via the shared signaling surface."""
         return self._signaling().cors_headers(request)
@@ -393,28 +236,21 @@ class WebRTCRoutes:
     async def handle_offer(self, request: Any) -> Any:
         """Reserve capacity, negotiate a real per-offer peer, build a session.
 
-        Rejects with 503 while draining (checked BEFORE capacity, matching the
-        serve helper's ordering) or at capacity. Authorizes through the unified
-        :class:`AuthPolicy` so a tokenless offer on a token-guarded server is
-        rejected with 401. Each accepted offer gets an ISOLATED
-        :class:`WebRTCTransport` (the genuine peer connection); the session is
-        tracked on the gate + manager (and the shared active-session map, if
-        provided) so the drain step can force-stop it.
+        Rejects with 401 without a valid token and with 503 while draining or at
+        capacity. Each accepted offer gets an ISOLATED :class:`WebRTCTransport`
+        (the genuine peer connection); the session is tracked on the gate, the
+        manager and the active-session map so the drain step can force-stop it.
         """
         from easycat.transports.webrtc import WebRTCTransport
 
         web = self._web
-        auth_reason = self._auth_reason(request)
+        auth_reason = self._signaling().auth_reason(request)
         if auth_reason != "allowed":
-            # Auth is checked before draining here, so report the live gate state.
-            self._record_rejection(server_state=self._server_state(), auth_result=auth_reason)
+            self._gate.reject(auth_reason)
             return self._unauthorized_response(request)
-        if self._gate.is_draining:
-            self._record_rejection(server_state="draining")
-            return self._draining_response(request)
         if not self._gate.try_acquire():
-            # ``try_acquire`` only fails for capacity here (draining handled above).
-            self._record_rejection(server_state="serving")
+            if self._gate.is_draining:
+                return self._draining_response(request)
             return web.Response(
                 status=503,
                 text=json.dumps({"error": "Server is at the configured session limit"}),
@@ -511,9 +347,6 @@ class WebRTCRoutes:
             self._gate.track(key)
             if self._active_session_objs is not None:
                 self._active_session_objs[key] = session
-            # The accepted offer now holds a gate reservation — refresh the shared
-            # active-connection gauge so WebRTC traffic is visible to OTel.
-            self._emit_connections_changed()
             transport._ensure_browser_event_forwarder()
             self._released_cleanup_keys.discard(key)
             self._start_cleanup_task(key, transport)
@@ -536,7 +369,7 @@ class WebRTCRoutes:
 
     async def _reject_draining_offer(self, request: Any, transport: WebRTCTransport) -> Any:
         """Release a negotiated peer that crossed the server drain boundary."""
-        self._record_rejection(server_state="draining")
+        self._gate.reject()
         await transport.disconnect()
         self._gate.release()
         return self._draining_response(request)
@@ -547,7 +380,6 @@ class WebRTCRoutes:
         self._gate.untrack(key)
         if self._active_session_objs is not None:
             self._active_session_objs.pop(key, None)
-        self._emit_connections_changed()
 
     async def _cleanup_session(self, key: int, transport: WebRTCTransport) -> None:
         """Untrack + release once the peer connection closes."""
@@ -580,7 +412,6 @@ class WebRTCRoutes:
         if key not in self._released_cleanup_keys:
             self._released_cleanup_keys.add(key)
             self._gate.release()
-            self._emit_connections_changed()
 
     def _cleanup_task_done(self, task: asyncio.Task[Any]) -> None:
         self._cleanup_task_keys.pop(task, None)
@@ -693,14 +524,7 @@ class WebRTCRoutes:
         return await self._signaling().handle_health(request)
 
     async def handle_root(self, request: Any) -> Any:
-        """``GET /`` — redirect to the bundled client, else a JSON endpoint hint.
-
-        When a bundled client is served, redirect to it, appending the
-        ``?webrtc=<prefix>`` base (the ``_client_base``) so the served client
-        targets the mounted (``/webrtc/*``) or flat (``""``) routes, while
-        dropping any legacy ``?token=`` to avoid copying a secret into the
-        redirect response and a second HTTP request.
-        """
+        """``GET /`` — redirect to the bundled client, else a JSON endpoint hint."""
         return await self._signaling().handle_root(request)
 
     async def handle_cors_preflight(self, request: Any) -> Any:
@@ -813,6 +637,7 @@ async def serve_webrtc_config_sessions(
     from easycat._signals import create_shutdown_event
     from easycat.server._capacity import CapacityGate
     from easycat.server.auth import BearerTokenAuth, authorized_bind, enforce_bind_guard
+    from easycat.server.health import OperationalEndpoints
     from easycat.session_manager import SessionManager
 
     settings = config or WebRTCTransportConfig()
@@ -842,7 +667,8 @@ async def serve_webrtc_config_sessions(
     )
 
     app = web.Application()
-    routes.register(app, prefix="", web=web)
+    OperationalEndpoints(gate, auth=bind_auth).add_to(app, web=web)
+    routes.register(app, web=web)
     runner = web.AppRunner(app)
 
     async def start_site(bind_host: str) -> Any:

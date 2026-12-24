@@ -28,7 +28,6 @@ RANGES: tuple[tuple[str, str, str], ...] = (
     ("E3xx", "Runtime", "Session execution: providers, transports, turns."),
     ("E4xx", "Bundle and replay", "Debug bundles, journals, and replay inputs."),
     ("E5xx", "CLI usage", "Command invocation and argument problems."),
-    ("E6xx", "Project manifest", "`easycat.toml` loading and validation."),
 )
 
 _HEADER = """\

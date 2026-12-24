@@ -25,11 +25,8 @@ def _extra_install_hint(extra: str | None) -> str:
 def _coded_extra_error(exc: ImportError, extra: str | None) -> ImportError:
     """Tag a missing-extra ``ImportError`` with ``EASYCAT_E202`` (type unchanged).
 
-    The message and the exception TYPE are untouched — every ``except
-    ImportError`` in the tree and in user code keeps working — so the only
-    change is that startup now names the same code ``easycat plan --json``'s
-    ``issues`` and ``easycat doctor``'s ``extra_<name>`` row report for a
-    missing selected extra. Unlike ``SystemExit``, ``ImportError`` has no
+    The message and the exception TYPE are untouched, so every ``except
+    ImportError`` keeps working. Unlike ``SystemExit``, ``ImportError`` has no
     load-bearing ``.code``, so :func:`~easycat.errors._attach_error_code` is the
     right mechanism here. ``easycat.errors`` is a stdlib-only leaf and the
     import lives in the failure branch, so ``import easycat._extras`` gains no

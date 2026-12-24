@@ -1,10 +1,10 @@
 """Shared capacity and draining state for the multi-session servers.
 
 :class:`CapacityGate` keeps the session cap and drain sequence identical across
-the WebRTC, WebSocket, and WebTransport servers and
-:class:`~easycat.server.voice_server.VoiceServer`. It imports no transport
-library and holds nothing else: ``SessionManager`` remains the registry that
-owns sessions, and each transport keeps its own per-connection factory.
+the browser, WebSocket, and phone servers. It is also the one place that sees
+every accepted and rejected conversation, so it publishes those metrics. It
+imports no transport library: ``SessionManager`` remains the registry that owns
+sessions, and each transport keeps its own per-connection factory.
 """
 
 from __future__ import annotations
@@ -13,10 +13,20 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Coroutine, Hashable, Iterable
 from functools import partial
-from typing import Any, Generic, TypeVar, cast, overload
+from typing import TYPE_CHECKING, Any, Generic, TypeVar, cast, overload
 
 from easycat._numeric import is_finite_number
 from easycat.runtime._event_tasks import RuntimeTaskScope, wait_for_owned_future
+from easycat.server.metrics import (
+    SERVER_STATES,
+    ServerState,
+    observe_connections_active,
+    observe_draining,
+    record_session_rejected,
+)
+
+if TYPE_CHECKING:
+    from easycat.server.auth import AuthReason
 
 KeyT = TypeVar("KeyT", bound=Hashable)
 logger = logging.getLogger(__name__)
@@ -32,11 +42,6 @@ def _validate_timeout(name: str, value: object, *, allow_none: bool = False) -> 
         raise ValueError(f"{name} must be a finite number >= 0")
 
 
-def _validate_poll_interval(name: str, value: object) -> None:
-    if not is_finite_number(value) or value <= 0:
-        raise ValueError(f"{name} must be a finite number > 0")
-
-
 def _validate_max_sessions(value: object) -> None:
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError("max_sessions must be an integer >= 1")  # noqa: TRY004 domain-specific validation error
@@ -50,9 +55,9 @@ class CapacityGate(Generic[KeyT]):
     Owns the count of reserved slots (at most ``max_sessions``), the set of
     active connection keys, and the ``draining`` flag:
 
-    * :meth:`try_acquire` — reserve a slot (``False`` when draining OR full),
-      mirroring the existing ``session_slots.locked()`` rejection.
+    * :meth:`try_acquire` — reserve a slot (``False`` when draining OR full).
     * :meth:`release` — return a reserved slot.
+    * :meth:`reject` — count a conversation turned away for another reason.
     * :meth:`track` / :meth:`untrack` — add/remove a connection key from the
       active set (drives ``active_count`` and the drain wait).
     * :meth:`start_draining` / :attr:`is_draining` — the draining flag.
@@ -63,12 +68,11 @@ class CapacityGate(Generic[KeyT]):
     def __init__(self, max_sessions: int) -> None:
         _validate_max_sessions(max_sessions)
         self._max_sessions = max_sessions
-        # A reservation counter rather than an ``asyncio.Semaphore``: the serve
-        # helpers want a non-blocking reject-when-full check (the existing
-        # ``session_slots.locked()`` rejection), never a coroutine that blocks
-        # until a slot frees. A plain counter expresses that intent directly and
-        # keeps the gate usable from sync handler guards.
+        # A reservation counter rather than an ``asyncio.Semaphore``: the servers
+        # want a non-blocking reject-when-full check, never a coroutine that
+        # blocks until a slot frees.
         self._reserved = 0
+        self._rejected_total = 0
         self._active: set[KeyT] = set()
         self._draining = False
         self._drain_task_scope = RuntimeTaskScope(
@@ -81,6 +85,7 @@ class CapacityGate(Generic[KeyT]):
             release_standalone_when_idle=True,
         )
         self._drain_task_serial = 0
+        self._publish_gauges()
 
     # ── Capacity ─────────────────────────────────────────────────────
 
@@ -99,24 +104,42 @@ class CapacityGate(Generic[KeyT]):
         """The number of currently-reserved capacity slots."""
         return self._reserved
 
-    def try_acquire(self) -> bool:
-        """Reserve a capacity slot, or return ``False``.
+    @property
+    def rejected_total(self) -> int:
+        """How many conversations this server has turned away."""
+        return self._rejected_total
 
-        Returns ``False`` when the gate is draining OR all slots are reserved —
-        mirroring the existing ``session_slots.locked()`` rejection in both
-        serve helpers (so an over-capacity connection is rejected rather than
-        blocking). On success the reservation counter is incremented; the caller
-        must pair it with exactly one :meth:`release`.
+    def try_acquire(self) -> bool:
+        """Reserve a capacity slot, or count a rejection and return ``False``.
+
+        Returns ``False`` when the gate is draining OR all slots are reserved, so
+        an over-capacity connection is rejected rather than kept waiting. On
+        success the caller must pair it with exactly one :meth:`release`.
         """
         if self._draining or self._reserved >= self._max_sessions:
+            self.reject()
             return False
         self._reserved += 1
+        self._publish_gauges()
         return True
 
     def release(self) -> None:
         """Return a previously-reserved capacity slot (never below zero)."""
         if self._reserved > 0:
             self._reserved -= 1
+            self._publish_gauges()
+
+    def reject(self, auth_result: AuthReason | None = None) -> None:
+        """Count one conversation turned away; ``auth_result`` when auth refused it."""
+        self._rejected_total += 1
+        record_session_rejected(server_state=self.state, auth_result=auth_result)
+
+    def _publish_gauges(self) -> None:
+        """Publish the live counts, zeroing the series of the state we are not in."""
+        for state in SERVER_STATES:
+            count = self._reserved if state == self.state else 0
+            observe_connections_active(count, server_state=state)
+        observe_draining(self._draining)
 
     # ── Active-set tracking ──────────────────────────────────────────
 
@@ -139,32 +162,15 @@ class CapacityGate(Generic[KeyT]):
         """Whether the gate is draining (rejecting new connections)."""
         return self._draining
 
+    @property
+    def state(self) -> ServerState:
+        """``"serving"``, or ``"draining"`` once shutdown started."""
+        return "draining" if self._draining else "serving"
+
     def start_draining(self) -> None:
         """Flip the draining flag so :meth:`try_acquire` rejects new connections."""
         self._draining = True
-
-    def stop_draining(self) -> None:
-        """Clear the draining flag so :meth:`try_acquire` accepts again.
-
-        Used when a stopped server is reset for reuse: a drained gate must NOT
-        stay in draining mode, or a restarted server would bind its listeners
-        but reject every new connection as "draining" (readiness never recovers).
-        """
-        self._draining = False
-
-    async def wait_drained(self, *, timeout_s: float, poll_interval_s: float = 0.05) -> bool:
-        """Wait for active connections to disappear without stopping sessions."""
-        _validate_timeout("timeout_s", timeout_s)
-        _validate_poll_interval("poll_interval_s", poll_interval_s)
-        if self.active_count == 0:
-            return True
-        deadline = asyncio.get_running_loop().time() + timeout_s
-        while self.active_count > 0:
-            remaining = deadline - asyncio.get_running_loop().time()
-            if remaining <= 0:
-                return False
-            await asyncio.sleep(min(poll_interval_s, remaining))
-        return True
+        self._publish_gauges()
 
     async def drain(
         self,
@@ -178,10 +184,9 @@ class CapacityGate(Generic[KeyT]):
         """Drive each active session GRACEFULLY, then force-escalate the stragglers.
 
         ``sessions_for_keys`` returns the ``(key, session)`` pairs that are
-        active when called. The collaborator OWNS the per-session stop here —
-        the ``VoiceServer`` ``/ws`` handler defers its teardown to this method
-        while draining (see ``VoiceServer._teardown_ws_session``), so this is the
-        single, effective stop. It does NOT route draining through
+        active when called. The gate OWNS the per-session stop here: connection
+        handlers defer their teardown to this method while draining, so this is
+        the single, effective stop. It does NOT route draining through
         ``SessionManager`` (which has no draining state).
 
         The drain owns the stop so there is one lifecycle authority per session
@@ -391,11 +396,10 @@ async def _safe_await(awaitable: Awaitable[object], *, timeout_s: float | None =
     :func:`_escalate_graceful_stop` just cancelled, whose ``CancelledError``
     surfaces here when awaited. The drain's OWN cancellation must NOT be
     swallowed: if an outer caller cancels the task running
-    :meth:`CapacityGate.drain` / :meth:`VoiceServer.stop`,
-    ``current_task().cancelling()`` increases while this await is in progress
-    and the cancellation is re-raised so cooperative cancellation is honored
-    (the same idiom as
-    :mod:`easycat.runtime.scope` and :mod:`easycat.config._telephony_wiring`).
+    :meth:`CapacityGate.drain`, ``current_task().cancelling()`` increases while
+    this await is in progress and the cancellation is re-raised so cooperative
+    cancellation is honored (the same idiom as :mod:`easycat.runtime.scope` and
+    :mod:`easycat.config._telephony_wiring`).
     """
     current_task = asyncio.current_task()
     # Deliver a cancellation already pending at helper entry before recording

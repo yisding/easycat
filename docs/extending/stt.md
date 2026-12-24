@@ -143,7 +143,7 @@ register_stt_provider(
     YourSTTConfig,
     env_var="YOURS_API_KEY",
     extra="yours",  # optional: install extra shipping your deps
-    probe_module="easycat_yours",  # import checked by /health/ready
+    probe_module="easycat_yours",  # optional: module that extra installs
     capabilities=frozenset({"native_endpointing"}),  # if the provider owns turns
     api_domains=("yours.example.com",),  # optional: for URL redaction
 )
@@ -197,8 +197,8 @@ What each metadata field feeds:
 | --- | --- |
 | `env_var` | Optional `easycat doctor` credential check and auto-filled API key for `"yours/model"` shortcuts; omit for local/self-hosted providers |
 | `extra` | `easycat init` scaffold, to add the right install extra to a generated `pyproject.toml` |
-| `probe_module` | `/health/ready` import check; set this when the extra and Python module names differ, or when your provider ships no pip extra at all — `easycat plan` then reports it under `missing_backends` instead of reporting it ready |
-| `capabilities` | planner and session behavior; declare `native_endpointing` when STT finals own turn boundaries — `easycat plan` then marks the `vad` role `barge_in_only` |
+| `probe_module` | the Python module that must be importable for the provider to work; set it when that name differs from `extra`, or when there is no pip extra |
+| `capabilities` | session behavior; declare `native_endpointing` when STT finals own turn boundaries |
 | `capability_resolver` | model/config-dependent capabilities; returns a `frozenset[str]` that is combined with static capabilities |
 | `api_domains` | validation's redaction, to scrub your API host from exported debug bundles |
 
@@ -214,16 +214,14 @@ segment, so your provider stays the only endpointer.
 
 The VAD is best effort there. If its backend is not installed or does not start,
 the session logs a warning and runs, but the caller cannot interrupt the bot.
-`easycat plan` and `/health/ready` report the same decision: the `vad` role
-carries the `barge_in_only` capability, and a missing VAD extra is a warning,
-**not** a blocking gap. Set `smart_turn` or the voicemail detector to take
-endpointing back: the VAD then ends turns.
+Set `smart_turn` or the voicemail detector to take endpointing back: the VAD
+then ends turns.
 `turn_taking=TurnManagerConfig(mode=TurnMode.PUSH_TO_TALK)` takes it back too,
 but there your application ends them. In all three cases the VAD extra is
 required.
 
-For a credential-free local provider, omit `env_var`; shortcut parsing and the
-planner then construct the config without reading an API key:
+For a credential-free local provider, omit `env_var`; shortcut parsing then
+constructs the config without reading an API key:
 
 ```python
 register_stt_provider(

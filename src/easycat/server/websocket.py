@@ -17,6 +17,7 @@ from easycat._net import normalize_auth_token
 from easycat._signals import create_shutdown_event
 from easycat.server._websocket_runtime import WebSocketSessionRuntime
 from easycat.server.auth import BearerTokenAuth, authorized_bind, from_websocket
+from easycat.server.health import OperationalEndpoints
 from easycat.session import Session
 from easycat.session_manager import SessionManager
 from easycat.transports._limits import MAX_WEBSOCKET_MESSAGE_BYTES
@@ -71,10 +72,15 @@ async def serve_websocket_sessions(
         runtime_feedback=runtime_feedback,
     )
 
+    endpoints = OperationalEndpoints(runtime.gate, auth=auth_policy)
+
     def process_request(_ws: ServerConnection, request: Request) -> Response | None:
+        if (answer := endpoints.answer_handshake(request)) is not None:
+            return answer
         if auth_policy is not None:
             result = auth_policy.authorize(from_websocket(request.headers, request.path))
             if not result.allowed:
+                runtime.gate.reject(result.reason)
                 return _plain_response(
                     HTTPStatus.UNAUTHORIZED, "Missing or invalid bearer token.\n"
                 )

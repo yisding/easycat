@@ -23,9 +23,9 @@ app.run("local")
 
 `local` uses your microphone and speakers. The same app can run in `browser`,
 `websocket`, `twilio`, or `telnyx` mode when you install that mode's extras and
-server requirements. See [examples/voice_app.py](examples/voice_app.py). The separate
-`easycat serve` command runs EasyCat's bundled playground (or an explicit
-server manifest); it does not import the `VoiceApp` in your Python file.
+server requirements. See [examples/voice_app.py](examples/voice_app.py). Put
+`app.run(...)` under `if __name__ == "__main__":` and `easycat serve bot.py`
+starts the same app in the browser, or in any place you name after the file.
 
 Graduate to `EasyConfig` when you need explicit providers, turn taking,
 journaling, or a caller-owned session:
@@ -162,7 +162,7 @@ easycat console --voice-demo        # deterministic, keyless proof of life
 easycat init --list-templates       # compare application/provider scaffolds
 easycat doctor                      # inspect local readiness without changing it
 easycat doctor --env-file .env --json
-easycat serve                       # bundled browser playground on loopback
+easycat serve bot.py                # run the VoiceApp in bot.py in the browser
 easycat bundles list                # discover captured runs and journals
 ```
 

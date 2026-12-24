@@ -1,6 +1,6 @@
 """Dev debugger mode — the always-available local timeline.
 
-Activated by ``EASYCAT_DEV=1 easycat serve`` or programmatically with
+Activated by ``EASYCAT_DEV=1 easycat serve bot.py`` or programmatically with
 ``VoiceApp(agent=..., dev=True)``. Dev mode is a developer convenience that
 makes the journal/timeline debugger the default local feedback loop:
 

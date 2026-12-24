@@ -349,9 +349,6 @@ and bundle model:
 - `easycat diff`
 - `easycat debugger serve`
 
-`easycat plan` is the odd one out: it projects nothing from a journal, because
-it runs *before* a session exists. See §5.5.
-
 The debugger server is in [`debugger/`](../../src/easycat/debugger). Its leaf
 modules separate source adapters, record filtering, audio coercion, and AEC
 diagnostics. It is loopback-only by default; remote exposure is a security

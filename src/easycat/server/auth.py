@@ -1,35 +1,16 @@
-"""Unified auth layer shared by the WebSocket, WebRTC, and WebTransport servers.
+"""Token checks and the safe-bind guard shared by every network server.
 
-This module is the single owner of the auth policy shared by the three server
-request shapes:
+* :class:`AuthPolicy` decides whether one request is allowed.
+  :class:`BearerTokenAuth` is the implementation the servers use; a server
+  without a policy is open.
+* :func:`enforce_bind_guard` refuses to bind a non-loopback host without a token.
+  ``unsafe_allow_no_auth=True`` is the only way around it.
 
-* :class:`AuthPolicy` (Protocol) / :class:`AuthResult` / :class:`NoAuth` /
-  :class:`BearerTokenAuth` — the policy types.
-* :func:`enforce_bind_guard` — the structured non-loopback-requires-token guard.
-  Binding a non-loopback host with no token RAISES :class:`ValueError` unless
-  ``unsafe_allow_no_auth=True`` (the ONLY escape hatch). This is the property
-  that closes unauthenticated public binds across the general-purpose
-  WebSocket, WebRTC, and WebTransport server surfaces.
+:meth:`AuthPolicy.authorize` is synchronous because it runs inside synchronous
+handshake hooks. The ``from_*`` adapters copy only the two credential fields out
+of a request, so a token cannot leak through a logged or echoed request object.
 
-Design notes (deliberate divergences from the plan sketch):
-
-* :meth:`AuthPolicy.authorize` is **synchronous**, NOT ``async``. The auth
-  checks it unifies — the WebSocket handshake guard, WebRTC signaling guard,
-  and WebTransport CONNECT guard — are sync and run in sync contexts
-  (``process_request`` hooks / sync handler guards). Making
-  ``authorize`` async would force an ``await`` into those paths for no benefit
-  and would require an event loop where none exists today. The adapters
-  (:func:`from_aiohttp_request` / :func:`from_websocket`) likewise do NOT
-  require a running loop.
-* Tokens are compared with :func:`hmac.compare_digest` (the constant-time
-  standard already used across every existing auth surface). Tokens are never
-  logged or echoed: the adapters copy ONLY the two credential-bearing fields
-  into a small frozen value object and never carry the raw request through.
-
-Import weight: this module imports only ``hmac`` / ``dataclasses`` / ``typing``
-/ ``os`` and the leaf ``is_loopback_host`` from :mod:`easycat._net`. It pulls no
-aiohttp/websockets/heavy SDK at import time, so ``import easycat.server`` stays
-light.
+This module imports no server library, so ``import easycat.server`` stays light.
 """
 
 from __future__ import annotations
@@ -42,8 +23,6 @@ from typing import Any, Literal, Protocol, TypeVar, runtime_checkable
 from easycat._credentials import has_usable_credential
 from easycat._net import constant_time_strings_equal, is_loopback_host
 
-# The shipped CLI auth env var. Standardize on ``EASYCAT_SERVE_TOKEN`` (NOT
-# ``EASYCAT_SERVER_TOKEN`` — one letter apart, a silent-rename hazard).
 EASYCAT_SERVE_TOKEN_ENV = "EASYCAT_SERVE_TOKEN"
 
 AuthReason = Literal["allowed", "missing", "invalid"]
@@ -183,8 +162,8 @@ class AuthResult:
     """The outcome of :meth:`AuthPolicy.authorize`.
 
     ``reason`` distinguishes a missing credential (``"missing"``) from a
-    present-but-wrong one (``"invalid"``) so callers can map to the right HTTP
-    status, and maps to the future ``easycat.auth_result`` metric label (M8).
+    present-but-wrong one (``"invalid"``). It is the ``easycat.auth_result``
+    metric label.
     """
 
     allowed: bool
@@ -206,40 +185,24 @@ class AuthPolicy(Protocol):
 
 
 @dataclass
-class NoAuth:
-    """An open policy that always allows.
-
-    ``unsafe_allow_no_auth`` is the ONLY escape hatch for binding a non-loopback
-    host with no token; it defaults ``False`` so the bind guard stays armed even
-    with ``NoAuth`` selected.
-    """
-
-    unsafe_allow_no_auth: bool = False
-
-    def authorize(self, request: RequestLike) -> AuthResult:
-        return _ALLOWED
-
-
-@dataclass
 class BearerTokenAuth:
     """A constant-time bearer-token policy.
 
     Accepts ``Authorization: Bearer <token>`` always, and a ``?token=`` query
-    value ONLY when ``allow_query_token=True`` (default OFF — a deliberate
-    breaking change for browser WebSocket and WebTransport clients, which
-    cannot set handshake headers; document the loopback/dev opt-in). Comparison
-    is constant-time via :func:`hmac.compare_digest`.
+    value ONLY when ``allow_query_token=True``. That is off by default because
+    URLs end up in logs; browser WebSocket and WebTransport clients, which
+    cannot set handshake headers, need it. Comparison is constant-time via
+    :func:`hmac.compare_digest`.
     """
 
     token: str = field(repr=False)
     allow_query_token: bool = False
-    unsafe_allow_no_auth: bool = False
 
     def authorize(self, request: RequestLike) -> AuthResult:
         # A blank/whitespace token is not a usable secret: never authorize
         # against it. Otherwise ``compare_digest("", "")`` would accept an empty
-        # ``Authorization: Bearer `` credential. No-auth is expressed via
-        # ``NoAuth`` / ``unsafe_allow_no_auth``, never a blank-token policy.
+        # ``Authorization: Bearer `` credential. An open server has no policy at
+        # all, so a blank-token policy denies every request.
         if not has_usable_credential(self.token):
             return _MISSING
         header = request.authorization_header
@@ -279,21 +242,15 @@ def bearer_auth_from_env(
     env_var: str = EASYCAT_SERVE_TOKEN_ENV,
     *,
     allow_query_token: bool = False,
-    unsafe_allow_no_auth: bool = False,
 ) -> BearerTokenAuth | None:
     """Build a :class:`BearerTokenAuth` from ``EASYCAT_SERVE_TOKEN`` (or another env var).
 
-    Returns ``None`` when the env var is unset/empty so callers can fall back to
-    :class:`NoAuth` (subject to the non-loopback bind guard).
+    Returns ``None``, meaning no policy, when the variable is unset or blank.
     """
     token = os.getenv(env_var)
     if not has_usable_credential(token):
         return None
-    return BearerTokenAuth(
-        token=token,
-        allow_query_token=allow_query_token,
-        unsafe_allow_no_auth=unsafe_allow_no_auth,
-    )
+    return BearerTokenAuth(token=token, allow_query_token=allow_query_token)
 
 
 def _policy_has_token(auth: AuthPolicy | None) -> bool:
@@ -312,26 +269,10 @@ def enforce_bind_guard(
     Binding a NON-loopback host with NO token RAISES :class:`ValueError` unless
     ``unsafe_allow_no_auth=True`` (the only escape hatch). A loopback bind, a
     bind with a token-bearing policy, or an explicit ``unsafe_allow_no_auth``
-    all pass. The WebSocket, WebRTC, and WebTransport server helpers call this
-    so the behavior — and the ``0.0.0.0`` gap it closes — is identical across
-    those general-purpose transport servers.
-
-    The escape hatch is honored from BOTH the ``unsafe_allow_no_auth``
-    PARAMETER and the same-named field on the policy object (so an
-    ``unsafe_allow_no_auth=True`` carried on a :class:`NoAuth` /
-    :class:`BearerTokenAuth` is not silently ignored when only the policy is
-    passed). The guard stays fail-safe: with neither set it still raises.
-
-    The error wording mirrors the existing WebSocket guard so callers/tests that
-    assert on the host + ``unsafe_allow_no_auth`` substrings stay green.
+    all pass. The WebSocket, WebRTC, and WebTransport servers share this guard,
+    so no general-purpose server can be public by accident.
     """
-    if is_loopback_host(host):
-        return
-    if _policy_has_token(auth):
-        return
-    # Honor the escape hatch from either the parameter OR the policy field; the
-    # policy field was previously dead (declared but never consulted).
-    if unsafe_allow_no_auth or getattr(auth, "unsafe_allow_no_auth", False):
+    if is_loopback_host(host) or _policy_has_token(auth) or unsafe_allow_no_auth:
         return
     raise ValueError(
         f"Refusing to bind {host!r} without a token. Configure an AuthPolicy "

@@ -64,7 +64,7 @@ test, decision, and pitfall tour.
 - `turn_manager.py` — 5-state turn FSM with pre-roll buffering and interruption detection; `smart_turn/` — optional ONNX endpoint detection.
 - `runtime/` — journal-based debug-first runtime; the journal is the single source of truth for all observability.
 - `stages/` — pipeline stages wrapping providers; `debug/` — `RunBundle` serialization; `debugger/` — aiohttp debugger UI; `cli/` — Typer command surface.
-- `server/` — the process layer behind `run_webrtc_config_server()` and `VoiceServer.from_app(...)`: route stack, auth, health/readiness, metrics, and the WebSocket/WebRTC/WebTransport server helpers.
+- `server/` — the WebSocket/WebRTC/WebTransport servers and what they share with the phone servers: capacity and draining, auth, health/readiness, and metrics.
 - Provider subpackages `stt/`, `tts/`, `vad/`, `transports/`, `telephony/` — one provider per file; `AudioQueueMixin`, `ServerTransportBase`, and `TransportDegraded` are re-exported from `easycat.transports` for out-of-tree transports (see `docs/extending/`); agent bridges in `integrations/agents/` behind the `ExternalAgentBridge` protocol.
 - `_turn_context.py` (package root) — `TurnContext` per-turn state and the `TurnHandle` protocol; a leaf depending only on `cancel.py` so `session/` and `stages/` both import downward.
 

@@ -1,133 +1,122 @@
-"""Health/readiness models for :class:`VoiceServer`.
+"""The operational endpoints every HTTP-capable EasyCat server answers.
 
-``/health/ready`` is split across milestones. M4 owns the
-serving/draining/capacity/route-ready half. This MODULE never imports the
-planner (``easycat.planning``); :class:`VoiceServerHealth` is a pure value
-object built FROM live state by :meth:`VoiceServer.health`, which imports the
-planner LAZILY (so ``import easycat.server`` still pulls no planner — the M4
-boundary).
+* ``GET /health/live``: 200 as long as the process can answer.
+* ``GET /health/ready``: 200, or 503 with the reasons while the server is
+  draining or at capacity.
+* ``GET /metrics``: the server's counters as JSON.
 
-The M6b manifest-loaded + plan-has-no-blocking-errors checks are GATED behind
-the planner-vs-``create_session`` parity test passing. They are wired in as
-OPTIONAL fields here: a factory-only server (no manifest) leaves them ``None``,
-so the ``manifest`` / ``providers`` sub-checks keep the M4 ``"skipped"``
-placeholder; a ``from_manifest`` server fills them and they gate readiness.
-
-This module also defines no metric and no metric label: ``state`` maps to the
-future ``easycat.server_state`` label, but registration/emission is M8 (same
-PR as the ``_observability.py`` allow-list change). M4 ships zero metric
-references.
+The health answers are open, because a probe carries no token, and they name
+nothing but the check that failed. ``/metrics`` needs the server's bearer token
+whenever the server has one.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Literal
+import json
+import time
+from collections.abc import Awaitable, Callable
+from http import HTTPStatus
+from typing import TYPE_CHECKING, Any
 
-ServerState = Literal["serving", "draining"]
+from websockets.datastructures import Headers
+from websockets.http11 import Request, Response
 
-# Sub-check status placeholder for checks the planner owns (M6b). For a
-# factory-only server (no manifest) the ``manifest`` and ``providers`` sub-checks
-# are not evaluated, so they report ``"skipped"`` rather than a fabricated
-# ``"ok"`` — only ``sessions`` is live there.
-_DEFERRED_CHECK_STATUS = "skipped"
+from easycat.server.auth import from_aiohttp_request, from_websocket
+from easycat.server.metrics import ROUTE_TEMPLATES, record_request
+
+if TYPE_CHECKING:
+    from easycat.server._capacity import CapacityGate
+    from easycat.server.auth import AuthPolicy, RequestLike
 
 
-@dataclass(frozen=True)
-class VoiceServerHealth:
-    """Immutable snapshot of server health for the ``/health`` family.
+class OperationalEndpoints:
+    """Answer ``/health/live``, ``/health/ready`` and ``/metrics`` for one server.
 
-    Build it from live :class:`VoiceServer` state via
-    :meth:`VoiceServer.health`. ``is_ready`` evaluates ONLY the M4 readiness
-    checks; the manifest/plan checks are layered on in M6b behind the parity
-    gate.
+    An aiohttp server calls :meth:`add_to`. A ``websockets`` server calls
+    :meth:`answer_handshake` first thing in its ``process_request`` hook.
     """
 
-    state: ServerState
-    active_sessions: int
-    max_sessions: int
-    draining: bool
-    route_stack_ready: bool
-    # M6b readiness sub-checks (parity-gated). ``None`` means "not evaluated"
-    # (a factory-only server with no manifest), which keeps the M4 ``"skipped"``
-    # placeholder and does NOT gate readiness. ``manifest_loaded=False`` means a
-    # configured manifest failed to load; ``plan_blocking_errors`` carries the
-    # plan's blocking-error reasons (empty tuple when clean).
-    manifest_loaded: bool | None = None
-    plan_blocking_errors: tuple[str, ...] | None = None
+    PATHS = ("/health/live", "/health/ready", "/metrics")
 
-    @property
-    def status(self) -> str:
-        """Human-facing top-level status string for the ``/health`` payload."""
-        return "ok" if self.is_ready() else "degraded"
+    def __init__(self, gate: CapacityGate[Any], *, auth: AuthPolicy | None) -> None:
+        self._gate = gate
+        self._auth = auth
+        self._requests_total = 0
 
-    def readiness_failures(self) -> tuple[str, ...]:
-        """Return the readiness checks that are currently failing.
+    def add_to(self, app: Any, *, web: Any) -> None:
+        """Add the endpoints to an aiohttp ``app`` and count all its requests."""
 
-        M4 checks (draining / capacity / route-ready) plus the M6b
-        manifest-loaded + plan-no-blocking-errors checks WHEN evaluated (a
-        ``from_manifest`` server). The reasons are deliberately content-free (no
-        session IDs, IPs, or tokens) so they are safe to echo in the
-        ``/health/ready`` body.
+        def handler_for(path: str) -> Callable[[Any], Awaitable[Any]]:
+            async def handle(request: Any) -> Any:
+                status, body = self._answer(path, from_aiohttp_request(request))
+                return web.json_response(body, status=status)
+
+            return handle
+
+        for path in self.PATHS:
+            app.router.add_get(path, handler_for(path))
+
+        @web.middleware
+        async def count_requests(request: Any, handler: Any) -> Any:
+            started = time.perf_counter()
+            # ``finally`` so that a handler that raises is counted too.
+            try:
+                return await handler(request)
+            finally:
+                resource = request.match_info.route.resource
+                route = resource.canonical if resource is not None else "other"
+                self._count_request(route, started)
+
+        app.middlewares.append(count_requests)
+
+    def answer_handshake(self, request: Request) -> Response | None:
+        """Answer a plain HTTP request that reached a ``websockets`` listener.
+
+        Returns ``None`` for any other path, so that the handshake goes on.
         """
-        failures: list[str] = []
-        if self.draining:
-            failures.append("draining")
-        if self.active_sessions >= self.max_sessions:
-            failures.append("at_capacity")
-        if not self.route_stack_ready:
-            failures.append("route_stack_not_ready")
-        # M6b checks, only when evaluated (manifest-backed server).
-        if self.manifest_loaded is False:
-            failures.append("manifest_not_loaded")
-        if self.plan_blocking_errors:
-            failures.append("plan_has_blocking_errors")
-        return tuple(failures)
+        path = request.path.partition("?")[0]
+        if path not in self.PATHS:
+            return None
+        started = time.perf_counter()
+        status, body = self._answer(path, from_websocket(request.headers, request.path))
+        self._count_request(path, started)
+        payload = json.dumps(body).encode()
+        headers = Headers(
+            {
+                "Content-Type": "application/json; charset=utf-8",
+                "Content-Length": str(len(payload)),
+                "Connection": "close",
+            }
+        )
+        return Response(status.value, status.phrase, headers, payload)
 
-    def is_ready(self) -> bool:
-        """Return ``True`` when the readiness contract is satisfied.
-
-        M4 checks: (1) not draining, (2) ``active_sessions`` below
-        ``max_sessions``, and (3) the route stack (aiohttp runner/site + raw-ws
-        listener) is up. M6b adds, for a ``from_manifest`` server only, (4) the
-        manifest loaded and (5) the provider plan has no blocking errors.
-        """
-        return not self.readiness_failures()
-
-    def checks(self) -> dict[str, dict[str, str]]:
-        """Return the ``checks`` sub-object of the ``/health`` payload.
-
-        ``manifest`` / ``providers`` report ``"skipped"`` for a factory-only
-        server (M4 placeholder) and a live status for a ``from_manifest`` server
-        (M6b). ``sessions`` is always live.
-        """
-        sessions_status = "ok"
-        if self.draining or self.active_sessions >= self.max_sessions:
-            sessions_status = "degraded"
-
-        if self.manifest_loaded is None:
-            manifest_status = _DEFERRED_CHECK_STATUS
-        else:
-            manifest_status = "ok" if self.manifest_loaded else "degraded"
-
-        if self.plan_blocking_errors is None:
-            providers_status = _DEFERRED_CHECK_STATUS
-        else:
-            providers_status = "degraded" if self.plan_blocking_errors else "ok"
-
-        return {
-            "manifest": {"status": manifest_status},
-            "providers": {"status": providers_status},
-            "sessions": {"status": sessions_status},
+    def _answer(self, path: str, request: RequestLike) -> tuple[HTTPStatus, dict[str, object]]:
+        if path == "/health/ready" and (reasons := self._not_ready_reasons()):
+            return HTTPStatus.SERVICE_UNAVAILABLE, {"status": "not_ready", "reasons": reasons}
+        if path != "/metrics":
+            return HTTPStatus.OK, {"status": "ok"}
+        if self._auth is not None and not self._auth.authorize(request).allowed:
+            return HTTPStatus.UNAUTHORIZED, {"error": "Missing or invalid bearer token"}
+        return HTTPStatus.OK, {
+            "active_sessions": self._gate.reserved_count,
+            "max_sessions": self._gate.max_sessions,
+            "draining": self._gate.is_draining,
+            "requests_total": self._requests_total,
+            "sessions_rejected_total": self._gate.rejected_total,
         }
 
-    def to_payload(self) -> dict[str, object]:
-        """Return the exact ``/health`` JSON dict (stable key set)."""
-        return {
-            "status": self.status,
-            "state": self.state,
-            "active_sessions": self.active_sessions,
-            "max_sessions": self.max_sessions,
-            "draining": self.draining,
-            "checks": self.checks(),
-        }
+    def _not_ready_reasons(self) -> list[str]:
+        reasons = []
+        if self._gate.is_draining:
+            reasons.append("draining")
+        if self._gate.reserved_count >= self._gate.max_sessions:
+            reasons.append("at_capacity")
+        return reasons
+
+    def _count_request(self, route: str, started: float) -> None:
+        self._requests_total += 1
+        record_request(
+            route if route in ROUTE_TEMPLATES else "other",
+            duration_s=time.perf_counter() - started,
+            server_state=self._gate.state,
+        )

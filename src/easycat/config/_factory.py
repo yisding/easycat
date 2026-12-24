@@ -27,12 +27,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
-from easycat._pipeline_decisions import auto_turn_from_stt_final as _auto_turn_from_stt_final
 from easycat._pipeline_decisions import (
-    echo_cancellation_enabled,
     is_echo_canceller_instance,
     is_noise_reducer_instance,
-    is_push_to_talk,
     is_stt_provider_instance,
     is_tts_provider_instance,
     is_vad_provider_instance,
@@ -79,7 +76,7 @@ from easycat.tts.factory import (
     create_tts_provider,
     create_tts_provider_from_config,
 )
-from easycat.turn_manager import TurnManagerConfig
+from easycat.turn_manager import TurnManagerConfig, TurnMode
 from easycat.vad import create_vad
 
 from ._telephony_config import OutboundCallConfig, TelephonyConfig
@@ -290,14 +287,13 @@ def _should_auto_turn_from_stt_final(config: EasyConfig) -> bool:
     """
     from ._provider_configs import _stt_uses_native_endpointing
 
-    return _auto_turn_from_stt_final(
-        push_to_talk=is_push_to_talk(config.turn_taking.mode),
-        smart_turn_enabled=_normalized_smart_turn(config).enabled,
-        voicemail_detector_enabled=bool(
-            config.telephony and config.telephony.enable_voicemail_detector
-        ),
-        stt_native_endpointing=_stt_uses_native_endpointing(config.stt),
-    )
+    if (
+        config.turn_taking.mode is TurnMode.PUSH_TO_TALK
+        or _normalized_smart_turn(config).enabled
+        or (config.telephony and config.telephony.enable_voicemail_detector)
+    ):
+        return False
+    return _stt_uses_native_endpointing(config.stt)
 
 
 def _validate_agent_shape(adapted: Any, *, wrap_agent: bool) -> None:
@@ -622,9 +618,9 @@ def _decide_audio_pipeline(config: EasyConfig) -> _AudioDecisions:
         transport_spec=config.transport,
         auto_turn_from_stt_final=auto_turn,
         enable_noise_reduction=noise_on,
-        enable_echo_cancellation=echo_cancellation_enabled(
-            echo_spec, config_cls=EchoCancellationConfig
-        ),
+        # A live canceller, or a registered third-party config, decides for itself.
+        enable_echo_cancellation=isinstance(echo_spec, EchoCancellationConfig)
+        and echo_spec.enabled,
     )
 
 

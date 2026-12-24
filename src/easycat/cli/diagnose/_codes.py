@@ -163,35 +163,13 @@ entry points include:
                          `filesystem` = touches local disk; `hardware` =
                          touches audio hardware; `network` = one bounded
                          unauthenticated probe), and may include `code`
-                         and `fix` when the check fails, `field` naming the
-                         env var, install extra, `role:provider` backend, or
-                         manifest path the row is
-                         about, and `role` when the row belongs to a selected
-                         pipeline role; a row's `code`, `field`, and `role`
-                         match the `easycat plan --json` issue for the same
-                         cause;
-                         `selection` appears when a scaffold table or
-                         `--manifest`/`--profile` scopes the run to one app;
+                         and `fix` when the check fails, and `field` naming
+                         the env var the row is about;
+                         `selection` appears in a generated project, with the
+                         `template`, `required_env`, and `optional_env` that
+                         scope the run;
                          `probes` reports which probe classes ran; `fixes`
                          appears with `--fix`
-  `profile`, `selected`, `missing_env`, `missing_extras`, `missing_backends`,
-  `warnings`, `blocking_errors`, `has_blocking_errors`, `issues` -
-                         `easycat plan --json`; `missing_backends` names a
-                         selected backend whose SDK is absent even though it
-                         declares no pip extra, as `role:provider`; each issue
-                         has `code`,
-                         `reason` (`missing_env`, `missing_extra`,
-                         `missing_backend`, `unset_reference`,
-                         `incomplete_selection`, or
-                         `unresolvable_profile`), `severity`
-                         (`blocking` or `warning`), and any of `field`,
-                         `role`, `detail`, `fix`; a `missing_backend` issue is
-                         coded `EASYCAT_E211` and its `field` is the same
-                         `role:provider` entry, so it joins to the
-                         `missing_backend:<role>:<provider>` blocking reason;
-                         the server's authenticated
-                         `GET /plan` returns the same keys plus
-                         `manifest_loaded`
   `bundles`, `scanned` - `easycat bundles list --json`
   `path`, `session_id`, `turn_count`, `turns`, `issues`, `errors`,
   `error_type`, `failing_turn_id`, `tool_calls`, `records`, `duration_ms`,
@@ -334,10 +312,10 @@ said-wrong — the bot answered, but the answer was wrong.
 
 green-doctor-wont-start — `easycat doctor` is green but the app will
 not start.
-  Run:   easycat doctor --manifest easycat.toml --profile <name>
-         easycat plan --manifest easycat.toml
+  Run:   easycat doctor --env-file .env
+         easycat explain <Exxx>      (decode the code the app printed)
   Read:  docs/cli.md
-  Topic: easycat explain E602
+  Topic: easycat explain E202
 
 crashed — the session errored or the agent raised.
   Run:   easycat inspect PATH --issues

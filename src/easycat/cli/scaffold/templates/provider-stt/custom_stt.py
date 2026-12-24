@@ -68,7 +68,7 @@ class ScriptedSTT:
 
 
 def register() -> None:
-    """Make ``stt="scripted"`` available to configs, manifests, and plans."""
+    """Make ``stt="scripted"`` available to ``EasyConfig``."""
     register_stt_provider(
         "scripted",
         ScriptedSTT,

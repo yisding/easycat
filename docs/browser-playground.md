@@ -1,11 +1,10 @@
 # Browser Playground
 
-Talk to EasyCat's bundled playground agent in the browser. Without a manifest,
-`easycat serve` wires the playground to the bundled WebRTC client and prints the
-URL to open; it does not import a `VoiceApp` from the current directory. The page
-shows a live transcript (user and bot), an interruption indicator that lights up
-when you barge in, and a per-turn latency readout (final user transcript → first
-bot audio).
+Talk to your bot in the browser. `easycat serve bot.py` imports the `VoiceApp` in
+your file, serves it together with EasyCat's bundled WebRTC page, and prints the
+URL to open. The page shows a live transcript (user and bot), an interruption
+indicator that lights up when you barge in, and a per-turn latency readout (final
+user transcript → first bot audio).
 
 ## Quickstart
 
@@ -14,7 +13,7 @@ uv sync --extra quickstart --extra webrtc --group dev
 test -e .env || cp .env.example .env
 uv run easycat doctor --env-file .env
 uv run easycat doctor --env-file .env --json
-uv run --env-file .env easycat serve
+uv run --env-file .env easycat serve examples/voice_app.py
 ```
 
 If the key is exported instead, use `uv run easycat doctor`; add `--json`
@@ -22,32 +21,21 @@ If the key is exported instead, use `uv run easycat doctor`; add `--json`
 
 Then open the printed URL (`Open http://localhost:8080`) and click **Start**.
 
-Useful options:
+- `--host` / `--port` choose where the server listens. The default is loopback
+  (`127.0.0.1:8080`).
+- `EASYCAT_SERVE_TOKEN` is the shared secret the signaling endpoints require.
+  EasyCat refuses to listen beyond loopback without it. The page reads the token
+  from the `#token=...` fragment of its own URL, which a browser never sends in the
+  HTTP request, removes it from the visible URL, and forwards it as an
+  `Authorization: Bearer` header. Put a remote server behind HTTPS: browsers only
+  allow microphone access there, and a bearer token must not cross an unencrypted
+  network.
+- Add another place after the file to run the same `VoiceApp` there, for example
+  `easycat serve bot.py websocket`.
 
-- `--mode` — playground mode to serve. Defaults to `browser` (WebRTC + bundled
-  client); pass `--mode websocket` for per-client WebSocket sessions or
-  `--mode local` for a local mic/speaker run. The same `VoiceApp` backs every
-  mode.
-- `--port` / `--host` — where the playground server listens. The default
-  bind is loopback (`127.0.0.1`), matching the WebSocket/docker security
-  defaults.
-- `--token` (or `EASYCAT_SERVE_TOKEN`) — shared secret required by the
-  signaling endpoints. `easycat serve` refuses a non-loopback `--host`
-  without a token. For loopback, the printed Open URL embeds it in a
-  `#token=...` fragment, which is not sent in the HTTP request; the bundled
-  client removes it from the visible URL and forwards it as an
-  `Authorization: Bearer` header.
-- `--public-url` (or `EASYCAT_SERVE_PUBLIC_URL`) — external HTTPS origin used
-  for the printed browser link when a non-loopback server sits behind a
-  TLS-terminating proxy. Without this option, EasyCat does not print a
-  token-bearing direct-HTTP URL; bearer credentials must not cross an
-  unencrypted network.
-- `--agent-model` / `--instructions` — swap the playground agent's OpenAI
-  Responses API model or its guidance.
-- `--manifest` / `--profile` — build a manifest-backed `VoiceServer` instead
-  of the bundled playground.
+`app.run("browser")` in your own script does the same thing.
 
-For a script-shaped equivalent (and EC2/TURN deployment notes), see
+For EC2/TURN deployment notes, see
 `uv run python examples/webrtc_server.py`. To inspect the session afterwards,
 open the journal in the debugger UI (`uv sync --extra debugger --group dev`,
 then `serve_session(session)` — see [observability](observability.md)); the

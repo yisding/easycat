@@ -132,7 +132,7 @@ register_tts_provider(
     YourTTSConfig,
     env_var="YOURS_API_KEY",
     extra="yours",  # optional: install extra shipping your deps
-    probe_module="easycat_yours",  # import checked by /health/ready
+    probe_module="easycat_yours",  # optional: module that extra installs
     api_domains=("yours.example.com",),  # optional: for URL redaction
 )
 ```
@@ -158,12 +158,12 @@ What each metadata field feeds:
 | --- | --- |
 | `env_var` | Optional `easycat doctor` credential check and auto-filled API key for `"yours/voice"` shortcuts; omit for local/self-hosted providers |
 | `extra` | `easycat init` scaffold, to add the right install extra to a generated `pyproject.toml` |
-| `probe_module` | `/health/ready` import check; set this when the extra and Python module names differ, or when your provider ships no pip extra at all — `easycat plan` then reports it under `missing_backends` instead of reporting it ready |
-| `capabilities` | static provider capabilities exposed by `easycat plan` and `/capabilities` |
+| `probe_module` | the Python module that must be importable for the provider to work; set it when that name differs from `extra`, or when there is no pip extra |
+| `capabilities` | free-form tokens that describe the provider; EasyCat reads none of them for TTS |
 | `api_domains` | validation's redaction, to scrub your API host from exported debug bundles |
 
-For a credential-free local provider, omit `env_var`; shortcut parsing and the
-planner then construct the config without reading an API key:
+For a credential-free local provider, omit `env_var`; shortcut parsing then
+constructs the config without reading an API key:
 
 ```python
 register_tts_provider(

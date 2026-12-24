@@ -65,6 +65,12 @@ versioning contract that begins at 1.0.0 is documented in
 
 ### Changed
 
+- `easycat serve TARGET [WHERE]` runs the `VoiceApp` in a Python file or module.
+  `WHERE` is `browser` (default), `local`, `websocket`, `webtransport`, `twilio`,
+  or `telnyx`.
+- The browser, WebSocket, Twilio, and Telnyx servers answer `GET /health/live`,
+  `GET /health/ready` (503 while draining or at capacity), and `GET /metrics`.
+  Run one process per kind of client.
 - Both teaching ladders are rewritten: [`docs/teaching/`](docs/teaching/) builds a
   voice agent by hand, and [`docs/using-easycat/`](docs/using-easycat/) builds one with
   EasyCat. Each chapter now starts from something you can hear, explains it, and says how
@@ -87,9 +93,9 @@ versioning contract that begins at 1.0.0 is documented in
 - `await session.stop()` lets the reply in progress finish, for up to 10
   seconds, as documented. It used to cancel the reply and drop its queued audio.
   The same bound now holds for a running `prompt_agent()`, whose speech was cut
-  off too. Playback is not waited for once the caller has hung up. `VoiceServer`
-  keeps `/ws` connections open while it drains, so those callers hear the end of
-  the reply as well.
+  off too. Playback is not waited for once the caller has hung up. The
+  WebSocket server keeps connections open while it drains, so those callers hear
+  the end of the reply as well.
   `stop(force=True)`, which `async with session:` uses, still cuts it off.
 - A caller who talks over the configured `greeting` interrupts it. The greeting
   keeps playing while outbound answering-machine detection is still deciding.
@@ -192,9 +198,6 @@ versioning contract that begins at 1.0.0 is documented in
   now reject patterns that chain variable-width repeats with nothing mandatory
   between them (such as `a+a+a+!`), which could backtrack for minutes. Repeats
   separated by a required token, such as `\d+\.\d+`, are still accepted.
-- `VoiceServerConfig` rejects non-integer and out-of-range ports, and port
-  65535 while the raw WebSocket listener (which binds `port + 1`) is enabled,
-  instead of failing at startup with an `OverflowError`.
 - The debugger's waveform PNG route reduces mono PCM peaks at C speed instead
   of a per-sample Python loop that could block the debugger for seconds.
 - Plain-mode agent streaming no longer re-runs the sentence segmenter over the
@@ -263,7 +266,7 @@ versioning contract that begins at 1.0.0 is documented in
   these providers, so nothing noticed the caller speaking and the bot talked over
   them. It now runs the configured VAD to detect barge-in only; the provider
   still ends every turn. Without a VAD backend the session logs a warning and
-  runs as before, and `easycat plan` reports the missing extra as a warning.
+  runs as before.
 
 ## 0.1.0 - Unreleased
 

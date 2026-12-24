@@ -221,7 +221,7 @@ copies it no longer owns.
   opt in to dev mode instead of launching the debugger by hand:
 
   ```bash
-  EASYCAT_DEV=1 easycat serve
+  EASYCAT_DEV=1 easycat serve bot.py
   ```
 
   ```python
@@ -282,14 +282,14 @@ EasyCat records these metrics besides the `easycat.server.*` ones below:
 | Counter | `easycat.turns.total`, `easycat.audio.bytes.total`, `easycat.audio.frames.total`, `easycat.provider.errors.total`, `easycat.session.errors.total`, `easycat.transport.disconnects.total`, `easycat.queue.dropped.total`, `easycat.interruption.total` |
 | Gauge | `easycat.sessions.active`, `easycat.queue.depth`, `easycat.journal.degraded` |
 
-> **`easycat.server.*` server metrics are registered and emitted (M8).** The
-> `easycat.server` process layer registers its five metric names
+> **The browser, WebSocket, and phone servers emit `easycat.server.*` metrics.**
+> There are five metric names
 > (`easycat.server.requests.total`, `easycat.server.request.duration`,
 > `easycat.server.sessions.rejected.total`, `easycat.server.connections.active`,
-> `easycat.server.draining`) in `METRIC_DEFINITIONS` and its three new labels
+> `easycat.server.draining`) in `METRIC_DEFINITIONS` and three labels
 > (`easycat.route`, `easycat.server_state`, `easycat.auth_result`) in
-> `LOW_CARDINALITY_ATTRIBUTE_KEYS` — in the SAME change that first emits them,
-> because emitting an unregistered name/key raises `ValueError`. Emission lives
+> `LOW_CARDINALITY_ATTRIBUTE_KEYS`; emitting an unregistered name or key raises
+> `ValueError`. Emission lives
 > in `easycat.server.metrics` and routes through the same `sanitize_attributes`
 > path (no bypass); it is a no-op without an SDK but still validates the
 > names/labels. `easycat.route` is constrained to an **enumerated set of route

@@ -15,9 +15,12 @@ from typing import TYPE_CHECKING, Any, Protocol
 import websockets
 
 from easycat._concurrency import RuntimeSupervisor
+from easycat._net import is_loopback_host
 from easycat._numeric import is_finite_number
 from easycat._signals import create_shutdown_event
 from easycat.server._websocket_runtime import WebSocketSessionRuntime
+from easycat.server.auth import BearerTokenAuth, bearer_auth_from_env
+from easycat.server.health import OperationalEndpoints
 from easycat.transports._limits import MAX_WEBSOCKET_MESSAGE_BYTES
 
 if TYPE_CHECKING:
@@ -126,16 +129,14 @@ async def serve_voice_app(
         webhook_path=webhook_path,
         handle_webhook=handle_webhook,
         media_server=media_server,
+        endpoints=OperationalEndpoints(runtime.gate, auth=_metrics_auth(config.http_host)),
     )
-    logger.info(
-        "%s voice server ready: media ws://%s:%s, webhook http://%s:%s%s",
-        carrier,
-        config.host,
-        config.media_port,
-        config.http_host,
-        config.http_port,
-        webhook_path,
+    print(
+        f"\nServer ready. {carrier} webhook: "
+        f"http://{config.http_host}:{config.http_port}{webhook_path}, "
+        f"call audio: ws://{config.host}:{config.media_port}"
     )
+    print("Press Ctrl+C to stop.\n")
 
     event = create_shutdown_event()
     try:
@@ -151,6 +152,20 @@ async def serve_voice_app(
         )
 
 
+def _metrics_auth(http_host: str) -> BearerTokenAuth | None:
+    """Return who may read ``GET /metrics`` next to the carrier's webhook.
+
+    The webhook listener has to be public and the carrier signs its requests, so
+    it needs no bearer token to start. The call counts are not public: without
+    ``EASYCAT_SERVE_TOKEN`` they are readable on a loopback bind only (a blank
+    token denies every request).
+    """
+    auth = bearer_auth_from_env()
+    if auth is None and not is_loopback_host(http_host):
+        return BearerTokenAuth(token="")
+    return auth
+
+
 async def start_webhook_listener(
     *,
     carrier: str,
@@ -159,8 +174,11 @@ async def start_webhook_listener(
     webhook_path: str,
     handle_webhook: Callable[[Any], Awaitable[Any]],
     media_server: Any,
+    endpoints: OperationalEndpoints,
 ) -> tuple[Any, Any]:
-    """Start the aiohttp ``POST`` webhook listener, returning ``(runner, site)``.
+    """Start the aiohttp listener for the webhook and the operational endpoints.
+
+    Returns ``(runner, site)``.
 
     The media WebSocket listener is already bound by the time this runs. If HTTP
     listener setup fails (for example because ``http_port`` is already in use),
@@ -169,6 +187,7 @@ async def start_webhook_listener(
     """
     app = web.Application()
     app.router.add_post(webhook_path, handle_webhook)
+    endpoints.add_to(app, web=web)
     runner = web.AppRunner(app)
     started = False
     try:

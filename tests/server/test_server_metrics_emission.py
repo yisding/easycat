@@ -1,10 +1,8 @@
-"""M8 emission tests for ``easycat.server.metrics`` (no socket needed).
+"""Emission tests for ``easycat.server.metrics`` (no socket needed).
 
-These prove the SAME-PR registration is correct: every helper records through
-``sanitize_attributes`` without raising ``ValueError`` on the registered
-``easycat.server.*`` names and the three new labels, the ``easycat.route``
-firewall rejects an off-template value BEFORE recording, and the enumerated
-route-template set is internally consistent.
+Every helper records registered names and labels only, a :class:`CapacityGate`
+publishes its own counts, and the ``easycat.route`` firewall refuses a value
+outside the route templates BEFORE it is recorded.
 """
 
 from __future__ import annotations
@@ -12,8 +10,9 @@ from __future__ import annotations
 import pytest
 
 from easycat import _observability as observability
+from easycat.server import CapacityGate
 from easycat.server import metrics as server_metrics
-from easycat.server.routes import ROUTE_TEMPLATES
+from easycat.server.metrics import ROUTE_TEMPLATES
 from tests.observability._observability_helpers import _FakeMeter
 
 
@@ -41,7 +40,7 @@ def fake_meter(monkeypatch: pytest.MonkeyPatch) -> _FakeMeter:
     return meter
 
 
-# ── Same-PR registration: emission never raises on registered names/labels ──
+# ── Emission never raises on the registered names and labels ─────────
 
 
 def test_record_request_emits_count_and_duration(fake_meter: _FakeMeter) -> None:
@@ -78,23 +77,42 @@ def test_observe_connections_active_emits_gauge(fake_meter: _FakeMeter) -> None:
     assert gauge.collect() == [(3, {"easycat.server_state": "serving"})]
 
 
-def test_connections_active_cleared_resets_both_states(fake_meter: _FakeMeter) -> None:
-    # The drain path never re-emits the gauge, so without an explicit clear the
-    # ``serving`` series would stay pinned at its last non-zero value after stop.
-    # ``_emit_connections_active_cleared`` must zero BOTH label series.
-    from easycat.server.config import VoiceServerConfig
-    from easycat.server.voice_server import VoiceServer
+def _active_by_state(fake_meter: _FakeMeter) -> dict[str, int]:
+    observations = fake_meter.gauges["easycat.server.connections.active"].collect()
+    return {attrs["easycat.server_state"]: value for value, attrs in observations}
 
-    server = VoiceServer(
-        VoiceServerConfig(host="127.0.0.1", port=0), session_factory=lambda _t: None
-    )
-    server_metrics.observe_connections_active(2, server_state="serving")
 
-    server._emit_connections_active_cleared()
+def test_a_gate_publishes_its_live_count_and_draining_flag(fake_meter: _FakeMeter) -> None:
+    gate: CapacityGate[int] = CapacityGate(2)
+    draining = fake_meter.gauges["easycat.server.draining"]
+    assert _active_by_state(fake_meter) == {"serving": 0, "draining": 0}
+    assert draining.collect() == [(0, {})]
 
-    gauge = fake_meter.gauges["easycat.server.connections.active"]
-    by_state = {attrs["easycat.server_state"]: value for value, attrs in gauge.collect()}
-    assert by_state == {"serving": 0, "draining": 0}
+    gate.try_acquire()
+    assert _active_by_state(fake_meter) == {"serving": 1, "draining": 0}
+
+    # The count moves to the other series, so neither stays at a stale value.
+    gate.start_draining()
+    assert _active_by_state(fake_meter) == {"serving": 0, "draining": 1}
+    assert draining.collect() == [(1, {})]
+
+    gate.release()
+    assert _active_by_state(fake_meter) == {"serving": 0, "draining": 0}
+
+
+def test_a_gate_records_every_rejection(fake_meter: _FakeMeter) -> None:
+    gate: CapacityGate[int] = CapacityGate(1)
+    gate.try_acquire()
+    gate.try_acquire()
+    gate.reject("missing")
+    gate.start_draining()
+    gate.try_acquire()
+
+    assert fake_meter.counters["easycat.server.sessions.rejected.total"].adds == [
+        (1, {"easycat.server_state": "serving"}),
+        (1, {"easycat.server_state": "serving", "easycat.auth_result": "missing"}),
+        (1, {"easycat.server_state": "draining"}),
+    ]
 
 
 def test_observe_draining_emits_zero_one_gauge(fake_meter: _FakeMeter) -> None:
@@ -150,18 +168,3 @@ def test_record_request_rejects_off_template_route(monkeypatch: pytest.MonkeyPat
 def test_every_enumerated_template_is_accepted() -> None:
     for template in ROUTE_TEMPLATES:
         assert server_metrics._route_attrs(template) == {"easycat.route": template}
-
-
-def test_server_route_templates_mirror_routes_module() -> None:
-    # The metric layer and the route layer share a single source of truth.
-    assert server_metrics.SERVER_ROUTE_TEMPLATES is ROUTE_TEMPLATES
-
-
-def test_server_metric_names_are_all_registered() -> None:
-    for name in server_metrics.SERVER_METRIC_NAMES:
-        assert name in observability.METRIC_DEFINITIONS
-
-
-def test_new_server_label_keys_are_all_registered() -> None:
-    for key in server_metrics.NEW_SERVER_LABEL_KEYS:
-        assert key in observability.LOW_CARDINALITY_ATTRIBUTE_KEYS

@@ -64,7 +64,7 @@ class ToneTTS:
 
 
 def register() -> None:
-    """Make ``tts="tone"`` available to configs, manifests, and plans."""
+    """Make ``tts="tone"`` available to ``EasyConfig``."""
     register_tts_provider(
         "tone",
         ToneTTS,

@@ -481,7 +481,7 @@ def test_redact_text_parameter_list_authorization_edge_cases(
     "text",
     [
         '{"tokenizer": "cl100k", "secretary": "bob", "token_count": 5, "api_key": ""}',
-        # Doctor/manifest guidance names a secret reference, not a secret.
+        # Guidance that names a secret reference, not a secret.
         "set token = 'bearer-env:TWILIO_STREAM_TOKEN_SECRET'",
     ],
 )

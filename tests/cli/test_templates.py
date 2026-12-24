@@ -1343,12 +1343,12 @@ def test_rendered_app_kwargs_resolve_to_real_providers(
 
     ``VoiceApp(...)``/``EasyConfig(...)`` validate field *names* only, so this
     is the value-level half: it parses (never imports) the rendered app and
-    feeds the literal kwargs to the template's own ``EasyConfig`` preset plus
-    the provider planner.
+    feeds the literal kwargs to the template's own ``EasyConfig`` preset.
     """
     from easycat.config import EasyConfig
-    from easycat.planning.provider_plan import build_provider_plan
+    from easycat.stt.factory import parse_stt_string
     from easycat.stubs import NoopAgent
+    from easycat.tts.factory import parse_tts_string
 
     for env_name in (
         "OPENAI_API_KEY",
@@ -1385,10 +1385,9 @@ def test_rendered_app_kwargs_resolve_to_real_providers(
         f"{name}/{filename} calls an unknown preset EasyConfig.{preset}(...)"
     )
     config = getattr(EasyConfig, preset)(agent=NoopAgent(), **kwargs)
-    plan = build_provider_plan(config)
     if "stt" in kwargs:
-        assert plan.selected["stt"].provider == str(kwargs["stt"]).split("/")[0]
+        assert type(config.stt) is type(parse_stt_string(kwargs["stt"]))
     if "tts" in kwargs:
-        assert plan.selected["tts"].provider == str(kwargs["tts"]).split("/")[0]
+        assert type(config.tts) is type(parse_tts_string(kwargs["tts"]))
     if "mcp_servers" in kwargs:
         assert list(config.mcp_servers or []) == list(kwargs["mcp_servers"])  # type: ignore[arg-type]

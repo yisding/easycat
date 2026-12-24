@@ -30,12 +30,10 @@ def test_is_truthy_matches_across_flag_readers(
 ) -> None:
     assert is_truthy(value) is expected
 
-    from easycat.cli import serve
     from easycat.config import _emergency_export
     from easycat.debugger import _autolaunch, dev
 
     monkeypatch.setenv("EASYCAT_DEV", value)
-    assert serve._dev_mode_enabled() is expected
     assert dev.dev_mode_opted_in() is expected
 
     monkeypatch.setenv("EASYCAT_DEBUGGER_AUTOLAUNCH", value)

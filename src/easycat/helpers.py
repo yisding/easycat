@@ -29,8 +29,8 @@ def require_env(name: str) -> str:
     """Load a required environment variable or exit with a clear message.
 
     The raised ``SystemExit`` carries the same ``EASYCAT_Exxx`` ``easycat
-    doctor`` and ``easycat plan`` report for this cause — ``EASYCAT_E203`` for a
-    known provider credential, ``EASYCAT_E210`` for any other project variable —
+    doctor`` reports for this cause — ``EASYCAT_E203`` for a known provider
+    credential, ``EASYCAT_E210`` for any other project variable —
     under ``easycat_code`` / ``easycat_context`` and as an exception note.
     An unset, empty, or whitespace-only value counts as missing.
     """

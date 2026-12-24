@@ -4,7 +4,6 @@ from inspect import signature
 
 import pytest
 
-from easycat.server.config import VoiceServerConfig
 from easycat.server.webrtc_routes import (
     run_webrtc_config_server,
     serve_webrtc_config_sessions,
@@ -76,7 +75,6 @@ def test_server_configurations_draw_unchanged_lifecycle_defaults_from_policy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     configurations = (
-        VoiceServerConfig(),
         TwilioVoiceServerConfig(),
         TwilioAppSettings(stream_url="wss://example.invalid/media"),
         twilio_app_settings_from_env(environ={"TWILIO_STREAM_URL": "wss://example.invalid/media"}),
