@@ -13,8 +13,8 @@ Two kinds of finding are produced:
   offending ``turn_id`` + ``sequence``.
 - **Milestone-level** — a per-turn latency delta (computed by
   :func:`easycat.debug._turn_timeline.turn_waterfall`) exceeds its threshold,
-  or the turn is slow even without the time its reply takes to play.  These reference the ``turn_id`` and
-  the metric/value/threshold that tripped.
+  or the turn is slow even without the time its reply takes to play.  These
+  reference the ``turn_id`` and the metric/value/threshold that tripped.
 
 All numeric thresholds live in the frozen :class:`IssueThresholds` dataclass
 so they are tunable from one place and never scatter as magic numbers.  The
