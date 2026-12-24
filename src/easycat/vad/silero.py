@@ -192,7 +192,7 @@ class SileroVAD(_VADBase):
     Configurable parameters:
       - min_speech_duration_ms: minimum duration of speech to trigger start
       - min_silence_duration_ms: minimum silence to trigger stop
-      - sensitivity: detection threshold (0.0-1.0, lower = more sensitive)
+      - sensitivity: 0.0-1.0, higher = more sensitive (threshold = 1 - sensitivity)
     """
 
     def __init__(self) -> None:
