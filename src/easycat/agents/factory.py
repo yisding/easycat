@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -410,40 +411,26 @@ def is_reusable_agent_spec(agent: Any) -> bool:
     Session MCP servers do not need one: the OpenAI bridge adds them to a copy
     of the agent, and the PydanticAI bridge passes them to each run.
     """
-    # OpenAI Agents SDK ``Agent`` -> fresh ``OpenAIAgentsBridge`` per session.
-    try:
-        from agents import Agent as OpenAIAgent
-
-        if isinstance(agent, OpenAIAgent):
-            return True
-    except ImportError:
-        pass
-    # PydanticAI ``Agent`` -> fresh ``PydanticAIBridge`` per session. A
-    # ``pydantic_graph.Graph`` is intentionally excluded: it is not
-    # auto-adaptable and requires explicit ``PydanticAIBridge`` construction.
-    try:
-        from pydantic_ai import Agent as PydanticAgent
-
-        if isinstance(agent, PydanticAgent):
-            return True
-    except ImportError:
-        pass
-    # LangChain ``Runnable`` -> fresh ``LangChainBridge`` / ``LangGraphBridge``
-    # per session (a compiled LangGraph graph is itself a ``Runnable``) — unless
-    # it pins a conversation via ``with_config(configurable={...})``, which every
-    # per-session bridge would resolve to the same shared thread/history.
-    try:
-        from langchain_core.runnables import Runnable
-
-        if isinstance(agent, Runnable):
-            return not _runnable_pins_conversation(agent)
-    except ImportError:
-        pass
-    # LlamaIndex / LlamaAgents workflow -> fresh ``LlamaAgentsBridge`` per
-    # session (workflow runs allocate their own per-run context).
+    if _is_loaded_instance(agent, "agents", "Agent"):
+        return True
+    # A ``pydantic_graph.Graph`` is left out: it has no automatic bridge.
+    if _is_loaded_instance(agent, "pydantic_ai", "Agent"):
+        return True
+    # A compiled LangGraph graph is a ``Runnable`` too.
+    if _is_loaded_instance(agent, "langchain_core.runnables", "Runnable"):
+        return not _runnable_pins_conversation(agent)
     from easycat.agents.llama_agents import is_llama_workflow_instance
 
     return is_llama_workflow_instance(agent)
+
+
+def _is_loaded_instance(agent: Any, module_name: str, class_name: str) -> bool:
+    """Check for a framework's class without importing the framework.
+
+    Its module is loaded already when ``agent`` is an instance of one of its classes.
+    """
+    framework_class = getattr(sys.modules.get(module_name), class_name, None)
+    return isinstance(framework_class, type) and isinstance(agent, framework_class)
 
 
 def _unwrap_compiled_state_graph(agent: Any) -> Any | None:

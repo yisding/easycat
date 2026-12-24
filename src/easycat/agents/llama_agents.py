@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import inspect
 import logging
+import sys
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
 from typing import Any, Literal
@@ -1504,20 +1505,13 @@ def _jsonable_context(ctx: Any) -> Any:
 
 
 def is_llama_workflow_instance(agent: Any) -> bool:
-    """Return True when ``agent`` is an in-process Llama Workflow instance."""
-    if isinstance(agent, type):
-        return False
-    for module_name in (
-        "workflows",
-        "llama_agents.workflows",
-        "llama_index.core.workflow",
-    ):
-        try:
-            module = __import__(module_name, fromlist=["Workflow"])
-            workflow_cls = module.Workflow
-        except (ImportError, AttributeError):
-            continue
-        if isinstance(agent, workflow_cls):
+    """Return True when ``agent`` is an in-process Llama Workflow instance.
+
+    It looks only at loaded modules, since the module of an instance's class is one.
+    """
+    for module_name in ("workflows", "llama_agents.workflows", "llama_index.core.workflow"):
+        workflow_class = getattr(sys.modules.get(module_name), "Workflow", None)
+        if isinstance(workflow_class, type) and isinstance(agent, workflow_class):
             return True
     return False
 
