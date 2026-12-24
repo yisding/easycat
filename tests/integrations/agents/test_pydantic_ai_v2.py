@@ -7,6 +7,7 @@ from typing import Any, Self
 
 import pytest
 
+from easycat.integrations.agents._agent_runner import inject_agent_runtime
 from easycat.integrations.agents._pydantic_ai_events import translate_event
 from easycat.integrations.agents._recorder import JournalAgentRecorder
 from easycat.integrations.agents._text_stream import AgentTextStream
@@ -864,6 +865,42 @@ def test_graph_iter_prefers_inputs_keyword_when_state_is_positional_capable() ->
     assert graph.seen_state is state
     assert graph.seen_deps is deps
     assert graph.seen_inputs is initial_input
+
+
+@pytest.mark.asyncio
+async def test_session_mcp_servers_join_the_constructors() -> None:
+    agent = _LegacyMCPAgent()
+    bridge = PydanticAIBridge(agent=agent, mcp_servers=["stdio://mine"])
+    seen: list[list[Any] | None] = []
+
+    for session_servers in ([], ["stdio://session", "stdio://mine"], []):
+        inject_agent_runtime(bridge, mcp_servers=session_servers)
+        async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
+            pass
+        seen.append(agent.seen_mcp_servers)
+
+    assert seen == [["stdio://mine"], ["stdio://mine", "stdio://session"], ["stdio://mine"]]
+
+
+@pytest.mark.asyncio
+async def test_session_without_mcp_servers_leaves_graph_agents_their_toolsets() -> None:
+    class _GraphAgent:
+        def override(self, *, toolsets: list[Any]) -> None:
+            raise AssertionError(f"toolsets were replaced with {toolsets}")
+
+    bridge = PydanticAIBridge(
+        graph=_AmbiguousKeywordGraph(),
+        state_factory=_GraphStateForSignature,
+        initial_node_factory=lambda text, state: text,
+        agents=[_GraphAgent()],
+    )
+    inject_agent_runtime(bridge, mcp_servers=[])
+
+    events = [
+        event async for event in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder())
+    ]
+
+    assert events[-1].kind == "done"
 
 
 def test_bridge_rejects_mcp_servers_and_toolsets_together() -> None:

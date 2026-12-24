@@ -10,13 +10,11 @@ import asyncio
 import inspect
 import json
 import logging
-import shlex
 import time
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import replace
 from typing import Any, ClassVar
-from urllib.parse import unquote
 from uuid import uuid4
 
 from easycat.cancel import CancelToken
@@ -27,6 +25,7 @@ from easycat.integrations.agents._helpers import (
     record_usage_from_result,
     resolve_model_name,
     split_replacement_by_original_parts,
+    split_stdio_mcp_uri,
 )
 from easycat.integrations.agents._pydantic_ai_events import translate_event
 from easycat.integrations.agents._state_serialization import serialize_framework_state
@@ -200,6 +199,7 @@ class PydanticAIBridge:
         self._deps = deps
         self._model_settings = model_settings
         self._mcp_servers = mcp_servers
+        self._session_mcp_servers: list[Any] = []
         self._toolsets = toolsets
         self._message_histories: dict[str, list[Any]] = {_DEFAULT_HISTORY_KEY: []}
         self._graph_states: dict[str, Any] = {}
@@ -556,9 +556,13 @@ class PydanticAIBridge:
         model: str | None = None,
         api_key: str | None = None,
     ) -> None:
-        """Apply session-level MCP servers (model/api_key are unused here)."""
+        """Add the session's MCP servers (model/api_key are unused here).
+
+        They join the constructor's ``mcp_servers`` and replace the ones an
+        earlier session set. ``toolsets=`` takes the place of both.
+        """
         if mcp_servers is not None:
-            self._mcp_servers = list(mcp_servers)
+            self._session_mcp_servers = list(mcp_servers)
 
     # ── History post-processing ───────────────────────────────────
 
@@ -649,9 +653,10 @@ class PydanticAIBridge:
             saved_mcp_servers = _UNSET
             inner = None
             try:
-                if self._mcp_servers is not None and hasattr(agent, "mcp_servers"):
+                mcp_servers = self._runtime_mcp_servers()
+                if mcp_servers and hasattr(agent, "mcp_servers"):
                     saved_mcp_servers = getattr(agent, "mcp_servers", None)
-                    agent.mcp_servers = list(self._mcp_servers)
+                    agent.mcp_servers = mcp_servers
                 if hasattr(agent, "iter"):
                     inner = self._stream_via_iter(turn_input, recorder, cancel_token, history_key)
                     async for ev in inner:
@@ -824,12 +829,21 @@ class PydanticAIBridge:
         self._set_history_for_key(history_key, [*history, *new_messages])
         self._last_output = await _run_output(run)
 
+    def _runtime_mcp_servers(self) -> list[Any]:
+        """The constructor's and the session's MCP servers, without repeats."""
+        servers: list[Any] = []
+        for server in [*(self._mcp_servers or []), *self._session_mcp_servers]:
+            if server not in servers:
+                servers.append(server)
+        return servers
+
     def _runtime_toolsets(self) -> list[Any] | None:
         if self._toolsets is not None:
             return list(self._toolsets)
-        if self._mcp_servers is not None:
-            return _mcp_servers_to_toolsets(self._mcp_servers)
-        return None
+        # ``None`` rather than ``[]``: an empty override would drop the
+        # toolsets the agent itself was built with.
+        servers = self._runtime_mcp_servers()
+        return _mcp_servers_to_toolsets(servers) if servers else None
 
     def _agent_run_kwargs(
         self, call: Callable[..., Any], turn_input: AgentTurnInput, history_key: str | None = None
@@ -914,11 +928,12 @@ class PydanticAIBridge:
 
         try:
             if self._agents:
+                mcp_servers = self._runtime_mcp_servers()
                 runtime_toolsets: list[Any] | None = None
                 for ag in self._agents:
-                    if self._mcp_servers is not None and hasattr(ag, "mcp_servers"):
+                    if mcp_servers and hasattr(ag, "mcp_servers"):
                         saved_mcp.append((ag, getattr(ag, "mcp_servers", None)))
-                        ag.mcp_servers = list(self._mcp_servers)
+                        ag.mcp_servers = list(mcp_servers)
                     elif hasattr(ag, "override") and _supports_kwarg(ag.override, "toolsets"):
                         if runtime_toolsets is None:
                             runtime_toolsets = self._runtime_toolsets()
@@ -1205,18 +1220,8 @@ def _mcp_servers_to_toolsets(mcp_servers: list[Any]) -> list[Any]:
             )
 
         if server.startswith("stdio://"):
-            command_line = unquote(server[len("stdio://") :]).strip()
-            try:
-                parts = shlex.split(command_line)
-            except ValueError as exc:
-                raise BridgeConfigurationError(
-                    f"Invalid stdio MCP server URI at index {index}: {server!r}"
-                ) from exc
-            if not parts:
-                raise BridgeConfigurationError(
-                    f"Invalid stdio MCP server URI at index {index}: missing command"
-                )
-            toolsets.append(MCPToolset(StdioTransport(command=parts[0], args=parts[1:])))
+            command, *args = split_stdio_mcp_uri(server, index)
+            toolsets.append(MCPToolset(StdioTransport(command=command, args=args)))
             continue
 
         if server.startswith(("http://", "https://")):
