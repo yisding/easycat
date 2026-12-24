@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from easycat._turn_context import TurnContext
 from easycat.cancel import CancelToken
 from easycat.session._session import Session
@@ -12,7 +10,7 @@ from easycat.turn_manager import TurnManagerState
 from tests.session._session_core_helpers import _full_config
 
 
-def test_publish_replaces_identity_and_dual_writes_legacy_generation() -> None:
+def test_publish_replaces_identity_and_stamps_the_turns_generation() -> None:
     lifecycle = TurnLifecycle()
     empty = lifecycle.capture_identity()
     first = TurnContext("turn-1", CancelToken())
@@ -48,7 +46,7 @@ def test_clear_invalidates_identity_even_when_already_empty() -> None:
     assert second_clear.generation == lifecycle.generation == 2
 
 
-def test_session_private_compatibility_properties_route_through_identity_owner() -> None:
+def test_session_turn_assignment_routes_through_identity_owner() -> None:
     session = Session(_full_config())
     initial = session._turn_lifecycle.capture_identity()
     turn = TurnContext("compat-turn", CancelToken())
@@ -59,10 +57,7 @@ def test_session_private_compatibility_properties_route_through_identity_owner()
     assert not initial.is_current()
     assert published.value is turn
     assert session.current_turn is turn
-    assert session._turn_generation == turn.generation == published.generation
-    session._turn_generation = turn.generation
-    with pytest.raises(AssertionError):
-        session._turn_generation = turn.generation + 1
+    assert turn.generation == published.generation
 
     session._turn = None
 
@@ -79,7 +74,7 @@ def test_session_begin_turn_publishes_through_identity_owner() -> None:
     lease = session._turn_lifecycle.capture_identity()
     assert not before.is_current()
     assert lease.value is turn
-    assert lease.generation == turn.generation == session._turn_generation
+    assert lease.generation == turn.generation
 
 
 def test_manager_activity_reset_does_not_stale_retained_session_identity() -> None:

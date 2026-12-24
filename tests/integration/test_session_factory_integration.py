@@ -7,6 +7,7 @@ from easycat.config import OutboundCallConfig
 from easycat.events import AgentFinal, BotStartedSpeaking, TTSAudio
 from easycat.telephony.call_state import OutboundCallStateMachine
 from easycat.telephony.number_health import CallDispositionTracker, NumberHealthMonitor
+from easycat.telephony.outbound import OutboundCallManager
 
 from .harness import (
     EventCollector,
@@ -44,14 +45,11 @@ def test_create_session_exposes_outbound_helpers(monkeypatch: pytest.MonkeyPatch
         )
     )
 
-    assert isinstance(session.telephony.outbound_call_state_machine, OutboundCallStateMachine)
-    assert (
-        session.get_helper(OutboundCallStateMachine)
-        is session.telephony.outbound_call_state_machine
-    )
-    assert isinstance(session.telephony.number_health_monitor, NumberHealthMonitor)
-    assert isinstance(session.telephony.call_disposition_tracker, CallDispositionTracker)
-    assert session.telephony.outbound_call_manager is None
+    telephony = session.telephony
+    assert isinstance(telephony.get(OutboundCallStateMachine), OutboundCallStateMachine)
+    assert isinstance(telephony.get(NumberHealthMonitor), NumberHealthMonitor)
+    assert isinstance(telephony.get(CallDispositionTracker), CallDispositionTracker)
+    assert telephony.get(OutboundCallManager) is None
 
 
 @pytest.mark.asyncio
@@ -84,7 +82,7 @@ async def test_create_session_replays_gated_audio_after_human_classification(
 
     await session.start()
     try:
-        outbound_sm = session.telephony.outbound_call_state_machine
+        outbound_sm = session.telephony.get(OutboundCallStateMachine)
         assert isinstance(outbound_sm, OutboundCallStateMachine)
 
         outbound_sm.gate.close()

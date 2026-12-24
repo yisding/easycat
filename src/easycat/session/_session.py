@@ -143,9 +143,6 @@ _PLAYOUT_BOUND_ACTIONS = (EndCallAction, TransferCallAction, SendDTMFAction)
 _APPLICATION_TURN_ID_OMITTED = object()
 
 
-_HelperT = TypeVar("_HelperT")
-
-
 def _ensure_bridge(agent: Any) -> ExternalAgentBridge:
     """Guarantee ``agent`` implements :class:`ExternalAgentBridge`.
 
@@ -489,7 +486,7 @@ class Session:
 
     @property
     def _turn(self) -> TurnContext | None:
-        """Compatibility view over the canonical Session identity owner."""
+        """The turn in progress, or ``None`` between turns."""
         return self._turn_lifecycle.current
 
     @_turn.setter
@@ -498,15 +495,6 @@ class Session:
             self._turn_lifecycle.clear_identity()
         else:
             self._turn_lifecycle.publish_identity(turn)
-
-    @property
-    def _turn_generation(self) -> int:
-        """Legacy generation view, dual-written from the identity epoch."""
-        return self._turn_lifecycle.generation
-
-    @_turn_generation.setter
-    def _turn_generation(self, generation: int) -> None:
-        self._turn_lifecycle.assert_legacy_generation(generation)
 
     @property
     def current_turn(self) -> TurnContext | None:
@@ -763,16 +751,6 @@ class Session:
         for subscription in subscriptions:
             subscription.unsubscribe()
 
-    def get_helper(self, helper_type: type[_HelperT]) -> _HelperT | None:
-        """Return the first attached telephony helper matching *helper_type*.
-
-        Thin delegate to :attr:`telephony`; equivalent to
-        ``session.telephony.get(helper_type)``.  The named accessors
-        (``session.telephony.outbound_call_manager`` etc.) are usually
-        more convenient.
-        """
-        return self.telephony.get(helper_type)
-
     def export_debug_bundle(
         self,
         path: str,
@@ -888,35 +866,6 @@ class Session:
         )
 
     @property
-    def transport_kind(self) -> str:
-        """Coarse transport class for tool-side branching.
-
-        Returns one of ``"telephony"``, ``"webrtc"``, ``"websocket"``,
-        ``"local"``, ``"noop"``, or ``"custom"``.  Tools that need to
-        behave differently on a phone call vs a browser session
-        (don't reference the screen, avoid long URLs, skip emoji, …)
-        read this rather than poking at transport internals.
-        """
-        transport = self.transport
-        explicit = getattr(transport, "transport_kind", None)
-        if isinstance(explicit, str) and explicit:
-            return explicit
-
-        # Fallback for third-party transports that have not adopted the
-        # explicit property yet.
-        module = type(transport).__module__
-        name = type(transport).__name__.lower()
-        if "webrtc" in module or "webrtc" in name:
-            return "webrtc"
-        if "websocket" in module or "websocket" in name:
-            return "websocket"
-        if "local" in module or name == "localtransport":
-            return "local"
-        if "noop" in name or "stubs" in module:
-            return "noop"
-        return "custom"
-
-    @property
     def dnc_list(self) -> Any | None:
         """Do-Not-Call list consulted by outbound telephony pre-dial checks.
 
@@ -969,17 +918,6 @@ class Session:
     @property
     def is_running(self) -> bool:
         return self._is_running
-
-    @property
-    def is_speaking(self) -> bool:
-        return self._turn_manager.state in (
-            TurnManagerState.USER_SPEAKING,
-            TurnManagerState.USER_PAUSED,
-        )
-
-    @property
-    def is_bot_speaking(self) -> bool:
-        return self._turn_manager.state == TurnManagerState.BOT_SPEAKING
 
     @property
     def journal(self) -> JournalView | None:
@@ -2213,18 +2151,6 @@ class Session:
         self._reset_turn_state()
 
     # ── Session actions ───────────────────────────────────────
-
-    def register_action_executor(self, executor: SessionActionExecutor) -> None:
-        """Register a session action executor.
-
-        Executors are tried in the order they were registered. The first
-        executor whose ``supports(...)`` method returns true handles the action.
-        Executors supplied through ``SessionConfig.action_executors`` come first,
-        then runtime registrations, and the built-in core executor is always the
-        final fallback.
-        """
-        # The core executor appended in ``__init__`` stays last as the fallback.
-        self._action_executors.insert(len(self._action_executors) - 1, executor)
 
     async def _drain_session_actions(self) -> bool:
         """Execute any session actions queued by agent tools during this turn.

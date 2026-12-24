@@ -1102,7 +1102,6 @@ async def test_cancel_turn_reclaims_late_context_for_captured_manager_turn():
         await asyncio.wait_for(transport.clear_entered.wait(), timeout=1)
         late_turn = TurnContext("late-turn", manager_token)
         session._turn = late_turn
-        session._turn_generation = late_turn.generation
 
         transport.release_clear.set()
         await cancel_task
@@ -1134,7 +1133,6 @@ async def test_stale_cancel_turn_cleanup_preserves_barge_in_successor():
     session._is_running = True
     old_turn = TurnContext("old-turn", CancelToken())
     session._turn = old_turn
-    session._turn_generation = old_turn.generation
     session._turn_manager.begin_application_turn(old_turn.id, old_turn.cancel_token)
     await session._turn_manager.bot_started_speaking()
     cancel_task = asyncio.create_task(session.cancel_turn())
@@ -1193,7 +1191,6 @@ async def test_stale_cancel_tts_playback_preserves_barge_in_successor():
     session._is_running = True
     old_turn = TurnContext("old-turn", CancelToken())
     session._turn = old_turn
-    session._turn_generation = old_turn.generation
     session._turn_manager.begin_application_turn(old_turn.id, old_turn.cancel_token)
     await session._turn_manager.bot_started_speaking()
     cancel_task = asyncio.create_task(session.cancel_tts_playback())
@@ -1209,7 +1206,9 @@ async def test_stale_cancel_tts_playback_preserves_barge_in_successor():
 
         # The successor can finish its agent work and begin playback while
         # the old transport clear remains blocked.
-        session._turn_manager._state = TurnManagerState.BOT_SPEAKING
+        session._turn_manager._transition(
+            TurnManagerState.BOT_SPEAKING, reason="test", observe=False
+        )
 
         transport.release_first_clear.set()
         await cancel_task
@@ -1316,7 +1315,7 @@ async def test_vad_barge_in_starts_successor_while_old_notifications_drain():
     session._is_running = True
     old_turn = TurnContext("old-turn", CancelToken())
     session._turn = old_turn
-    session._turn_manager._state = TurnManagerState.BOT_SPEAKING
+    session._turn_manager._transition(TurnManagerState.BOT_SPEAKING, reason="test", observe=False)
     handler_started = asyncio.Event()
     handler_release = asyncio.Event()
 
@@ -1381,7 +1380,7 @@ async def test_every_way_to_silence_the_bot_bounds_a_stuck_transport_clear(
     monkeypatch.setattr("easycat.session._session._BARGE_IN_CUTOFF_TIMEOUT_S", 0.01)
     transport = StuckClearTransport()
     session = Session(_full_config(transport=transport))
-    session._turn_manager._state = TurnManagerState.BOT_SPEAKING
+    session._turn_manager._transition(TurnManagerState.BOT_SPEAKING, reason="test", observe=False)
     session._turn = TurnContext("stuck-clear-turn", CancelToken())
 
     await asyncio.wait_for(getattr(session, command)(), timeout=1)
@@ -1406,7 +1405,7 @@ async def test_cancel_tts_playback_resets_state():
 @pytest.mark.asyncio
 async def test_text_replacement_cutoff_preserves_agent_turn_state():
     session = Session(_full_config())
-    session._turn_manager._state = TurnManagerState.BOT_SPEAKING
+    session._turn_manager._transition(TurnManagerState.BOT_SPEAKING, reason="test", observe=False)
     turn = TurnContext("replacement-turn", CancelToken())
     session._turn = turn
     await session._outbound_queue.put(_make_chunk())

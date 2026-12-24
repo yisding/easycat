@@ -329,8 +329,8 @@ async def test_outbound_drain_sends_queued_chunks_to_transport():
     router, state = _make_router(transport=transport)
     state["running"] = False  # exit drain after queue empty
 
-    await router.queue_outbound(_make_chunk(byte_value=7))
-    await router.queue_outbound(_make_chunk(byte_value=8))
+    await router._outbound_queue.put(_make_chunk(byte_value=7))
+    await router._outbound_queue.put(_make_chunk(byte_value=8))
 
     await router._drain_outbound_audio()
 
@@ -355,7 +355,7 @@ async def test_first_audio_sends_inline_only_when_outbound_path_is_idle():
         assert await router.try_send_first_audio_inline(first) is True
         assert transport.sent == [first]
 
-        await router.queue_outbound(queued)
+        await router._outbound_queue.put(queued)
         assert await router.try_send_first_audio_inline(_make_chunk(byte_value=7)) is False
         assert transport.sent == [first]
         assert state["queue"].qsize() == 1
@@ -723,7 +723,7 @@ async def test_dequeued_chunk_is_claimed_before_waiting_for_send_lock():
 
     inline = asyncio.create_task(router.try_send_first_audio_inline(_make_chunk(byte_value=1)))
     await asyncio.wait_for(first_started.wait(), timeout=1)
-    await router.queue_outbound(_make_chunk(byte_value=2))
+    await router._outbound_queue.put(_make_chunk(byte_value=2))
     for _ in range(20):
         if state["queue"].empty() and router._outbound_in_flight == 2:
             break
@@ -773,7 +773,7 @@ async def test_dequeued_chunk_keeps_turn_while_waiting_for_send_lock() -> None:
     inline = asyncio.create_task(router.try_send_first_audio_inline(first))
     try:
         await asyncio.wait_for(first_started.wait(), timeout=1)
-        await router.queue_outbound(second)
+        await router._outbound_queue.put(second)
         for _ in range(20):
             if state["queue"].empty() and router._outbound_in_flight == 2:
                 break
@@ -809,7 +809,7 @@ async def test_playback_mark_emitted_after_byte_interval():
     turn.bytes_since_last_mark = 0
 
     # Drain manually exercises the delivery path.
-    await router.queue_outbound(big_chunk)
+    await router._outbound_queue.put(big_chunk)
     await router._drain_outbound_audio()
 
     # bytes_since_last_mark grows in record_audio_sent inside the turn
@@ -1072,8 +1072,8 @@ async def test_aec_reference_failure_does_not_abort_delivery():
     router._echo_canceller = aec
     state["running"] = False  # exit drain once the queue empties
 
-    await router.queue_outbound(_make_chunk(byte_value=3))
-    await router.queue_outbound(_make_chunk(byte_value=4))
+    await router._outbound_queue.put(_make_chunk(byte_value=3))
+    await router._outbound_queue.put(_make_chunk(byte_value=4))
     await router._drain_outbound_audio()
 
     # Both chunks reach the transport; neither send is treated as a failure.
@@ -1153,7 +1153,7 @@ async def test_start_outbound_tracks_and_drains_task():
     router, state = _make_router(transport=transport, journal=journal)
     state["running"] = False
 
-    await router.queue_outbound(_make_chunk(byte_value=5))
+    await router._outbound_queue.put(_make_chunk(byte_value=5))
     task = router.start_outbound()
     assert router.outbound_task is task
     assert task in state["runtime_scope"].tasks(AudioRouter._OUTBOUND_TASK_NAME)
@@ -1337,7 +1337,7 @@ async def test_await_drain_waits_for_in_flight_send():
     transport = _SlowTransport()
     router, state = _make_router(transport=transport)
 
-    await router.queue_outbound(_make_chunk(byte_value=9))
+    await router._outbound_queue.put(_make_chunk(byte_value=9))
     router.start_outbound()
     # Let the drain task dequeue the chunk and block inside send_audio.
     await asyncio.sleep(0)

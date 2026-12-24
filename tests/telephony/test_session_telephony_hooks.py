@@ -5,7 +5,7 @@ Covers the feature wires added alongside the caller-ID support:
 - ``EasyConfig.greeting`` / ``SessionConfig.greeting`` auto-
   synthesizes on the first ``CallAnswered`` event, without a second
   ``CallAnswered`` re-greeting.
-- ``session.transport_kind`` labels the transport for tool-side
+- ``session.transport.transport_kind`` labels the transport for tool-side
   branching.
 """
 
@@ -94,7 +94,7 @@ def test_transport_kind_telephony() -> None:
     session = _text_session(
         transport=TwilioTransport(TwilioTransportConfig(), event_bus=EventBus()),
     )
-    assert session.transport_kind == "telephony"
+    assert session.transport.transport_kind == "telephony"
 
 
 @pytest.mark.asyncio
@@ -168,13 +168,13 @@ async def test_session_stop_cancels_outbound_hold_audio_helper() -> None:
 
 def test_transport_kind_local() -> None:
     session = _text_session(transport=LocalTransport(LocalTransportConfig()))
-    assert session.transport_kind == "local"
+    assert session.transport.transport_kind == "local"
 
 
 def test_transport_kind_noop_default() -> None:
     # text-session uses NoopTransport under the hood.
     session = _text_session()
-    assert session.transport_kind == "noop"
+    assert session.transport.transport_kind == "noop"
 
 
 # ── Greeting on CallAnswered ───────────────────────────────────────

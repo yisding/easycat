@@ -463,7 +463,8 @@ async def test_silent_prompt_finalizer_preserves_republished_activity():
         await asyncio.wait_for(bridge.started.wait(), timeout=1)
         turn = session._turn
         assert turn is not None
-        session._turn_manager._state = TurnManagerState.PROCESSING
+        manager = session._turn_manager
+        manager._transition(TurnManagerState.PROCESSING, reason="test", observe=False)
         bridge.release.set()
 
         assert await asyncio.wait_for(prompt, timeout=1) == ""

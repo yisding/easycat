@@ -567,18 +567,13 @@ def _executor_names(session: Session) -> list[str]:
 
 
 @pytest.mark.asyncio
-async def test_registered_action_executors_dispatch_in_registration_order() -> None:
-    """The first-registered executor wins, as ``register_action_executor`` documents.
-
-    Registration used to insert each executor at index 0, so the most recently
-    registered executor handled the action instead of the first one.
-    """
+async def test_action_executors_dispatch_in_the_order_given() -> None:
+    """The first executor that supports an action handles it."""
     actions = SessionActions()
     handled_by: list[str] = []
-    session = Session(_config(session_actions=actions))
     first = _NamedExecutor("first", handled_by)
-    session.register_action_executor(first)
-    session.register_action_executor(_NamedExecutor("second", handled_by))
+    second = _NamedExecutor("second", handled_by)
+    session = Session(_config(session_actions=actions, action_executors=[first, second]))
 
     assert _executor_names(session) == ["first", "second", "CoreSessionActionExecutor"]
     actions.request("ping")
@@ -590,39 +585,15 @@ async def test_registered_action_executors_dispatch_in_registration_order() -> N
 
 
 @pytest.mark.asyncio
-async def test_config_action_executors_take_precedence_over_registered_ones() -> None:
-    """Config-supplied executors come first, then runtime registrations, then core."""
-    actions = SessionActions()
-    handled_by: list[str] = []
-    config_executor = _NamedExecutor("config", handled_by)
-    session = Session(_config(session_actions=actions, action_executors=[config_executor]))
-    session.register_action_executor(_NamedExecutor("first", handled_by))
-    session.register_action_executor(_NamedExecutor("second", handled_by))
-
-    assert _executor_names(session) == [
-        "config",
-        "first",
-        "second",
-        "CoreSessionActionExecutor",
-    ]
-    actions.request("ping")
-    assert session._find_action_executor(CustomAction(name="ping")) is config_executor
-
-    await session._drain_session_actions()
-
-    assert handled_by == ["config"]
-
-
-@pytest.mark.asyncio
 async def test_core_action_executor_only_handles_unclaimed_actions() -> None:
-    """A registered executor that claims a core action wins over the built-in fallback."""
+    """An executor that claims a core action wins over the built-in fallback."""
     handled_by: list[str] = []
     session = Session(_config())
     core_executor = session._find_action_executor(AddToDNCAction(number="+15551234567"))
     assert type(core_executor).__name__ == "CoreSessionActionExecutor"
 
     override = _NamedExecutor("override", handled_by)
-    session.register_action_executor(override)
+    session = Session(_config(action_executors=[override]))
 
     assert session._find_action_executor(AddToDNCAction(number="+15551234567")) is override
     assert type(session._action_executors[-1]).__name__ == "CoreSessionActionExecutor"

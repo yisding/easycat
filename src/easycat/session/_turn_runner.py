@@ -239,7 +239,6 @@ class TurnRunner:
         self._stt_provider = wiring.stt
         self._is_running = wiring.is_running
         self._is_gated = wiring.is_gated
-        self._agent = wiring.agent
         self._session_actions = wiring.session_actions
         self._drain_session_actions = wiring.drain_session_actions
         self._fence_session_actions = wiring.fence_session_actions

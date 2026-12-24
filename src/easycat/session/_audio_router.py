@@ -758,10 +758,6 @@ class AudioRouter:
             return 0.0
         return self._playout_clock.remaining_s()
 
-    async def queue_outbound(self, chunk: AudioChunk) -> None:
-        """Enqueue a TTS chunk for the outbound drain loop."""
-        await self._outbound_queue.put(chunk)
-
     async def try_send_first_audio_inline(self, chunk: AudioChunk) -> bool:
         """Send an uncontended first TTS frame without a queue/task handoff."""
         outbound_task = self._outbound_task

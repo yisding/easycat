@@ -68,9 +68,7 @@ _OUTBOUND_QUEUE_NAME = "outbound_audio"
 class SessionComponents:
     """The assembled collaborator bundle handed back to ``Session.__init__``.
 
-    Session unpacks these onto its private fields (keeping the historical
-    names ``_audio_router``, ``_stt_committer``, … so the test fauna that
-    pokes those attributes keeps working).
+    Session unpacks these onto its private fields of the same names.
     """
 
     run_ctx: RunContext
@@ -209,7 +207,6 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
     # ── STTCommitter ─────────────────────────────────────────────
     stt_committer = STTCommitter(
         wiring=wiring,
-        event_bus=event_bus,
         journal_sink=journal_sink,
         runtime_scope=session._runtime_scope,
         timeout_config=session._timeout_config,
@@ -283,10 +280,9 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
         greeting=cfg.greeting,
         synthesize=lambda text: session.synthesize_bypass(text),
         await_playout=lambda: audio_router.await_playout(None, still_wanted=lambda: True),
-        event_bus=event_bus,
         runtime_scope=session._runtime_scope,
         journal_sink=journal_sink,
-        subscribe_event=session._subscribe_owned,
+        subscribe=session._subscribe_owned,
     )
     session._subscribe_owned(
         VADStartSpeaking if session._auto_turn_from_stt_final else TurnStarted,

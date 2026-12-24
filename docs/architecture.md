@@ -38,7 +38,7 @@ bot's own voice from the captured mic signal.
   `SessionComponents` bundle the constructor unpacks onto private fields.
 - `session/_wiring.py` — `SessionWiringContext`, a typed frozen dataclass of
   late-binding getters/setters (current_turn, is_running, enable_* flags,
-  provider/agent getters, emit, drain_session_actions,
+  provider getters, emit, drain_session_actions,
   caller_id_system_message, stop, …) built once from the live Session and
   passed to every collaborator constructor in place of ~40 inline lambdas.
   Also holds `_SessionTurnHandle` (the `TurnHandle` adapter). Imports
@@ -51,10 +51,7 @@ bot's own voice from the captured mic signal.
   `Session.call_identity` / `caller_id_exposure` delegate here;
   `private_identity` is the raw value used by `config/` wiring.
 - `session/_telephony_facade.py` — `TelephonyFacade` exposed as
-  `session.telephony`. Wraps the helper list with `.get(type)` plus typed
-  accessors (`outbound_call_manager`, `outbound_call_state_machine`,
-  `number_health_monitor`, `call_disposition_tracker`). `session.get_helper`
-  delegates to it.
+  `session.telephony`. Wraps the helper list with `.get(type)`.
 - `session/_streaming.py` — `consume_agent_stream()` translates agent stream
   events into TTS payloads on sentence boundaries.
 - `session/_turn_runner.py` — Drives a single turn end-to-end (agent run →

@@ -288,7 +288,7 @@ async def test_pause_commit_journals_segment_commit_and_final():
     session._turn = TurnContext("turn-segment-journal", CancelToken())
     session._turn.stt_has_uncommitted_audio = True
     session._stt_committer.mark_active()
-    session._turn_manager._state = TurnManagerState.USER_PAUSED
+    session._turn_manager._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
     session._stt_committer.start_event_loop(session._turn)
 
     try:
@@ -339,7 +339,7 @@ async def test_force_stop_cancels_runtime_scoped_stt_pause_commit() -> None:
     session._turn = TurnContext("turn-runtime-scope", CancelToken())
     session._turn.stt_has_uncommitted_audio = True
     session._stt_committer.mark_active()
-    session._turn_manager._state = TurnManagerState.USER_PAUSED
+    session._turn_manager._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
 
     session._stt_committer.schedule(VADStopSpeaking(), turn=session._turn)
     task = session._stt_committer._pause_commit_task
@@ -373,7 +373,7 @@ async def test_stop_cancels_runtime_scoped_stt_pause_commit() -> None:
     session._turn = TurnContext("turn-runtime-scope", CancelToken())
     session._turn.stt_has_uncommitted_audio = True
     session._stt_committer.mark_active()
-    session._turn_manager._state = TurnManagerState.USER_PAUSED
+    session._turn_manager._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
 
     session._stt_committer.schedule(VADStopSpeaking(), turn=session._turn)
     task = session._stt_committer._pause_commit_task

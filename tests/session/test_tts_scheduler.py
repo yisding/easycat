@@ -941,7 +941,7 @@ async def test_finalize_speaking_turn_rejects_same_state_activity_republication(
 
     finalizer = asyncio.create_task(scheduler.finalize_speaking_turn(turn))
     await drain_entered.wait()
-    turn_manager._state = TurnManagerState.BOT_SPEAKING
+    turn_manager._transition(TurnManagerState.BOT_SPEAKING, reason="test", observe=False)
     release_drain.set()
 
     assert await finalizer is False
@@ -983,16 +983,3 @@ async def test_finalize_speaking_turn_does_not_stop_successor_during_action_drai
     release_drain.set()
     assert await finalizer is False
     assert turn_manager.state.value == "bot_speaking"
-
-
-# ── Tests: synthesize_sentences stub ─────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_synthesize_sentences_raises_not_implemented() -> None:
-    tts = _RecordingTTS()
-    scheduler, _ = _build_scheduler(tts=tts)
-    turn = TurnContext("turn-1", CancelToken())
-
-    with pytest.raises(NotImplementedError):
-        await scheduler._synthesize_sentences(payloads=None, cancel_token=None, turn=turn)

@@ -34,7 +34,6 @@ from easycat._concurrency import RuntimeSupervisor, SurvivorCapacityError
 from easycat.events import (
     Error,
     ErrorStage,
-    EventBus,
     STTEventType,
     STTFinal,
     STTPartial,
@@ -92,7 +91,6 @@ class STTCommitter:
         self,
         *,
         wiring: SessionWiringContext,
-        event_bus: EventBus,
         journal_sink: SessionJournalSink,
         runtime_scope: RuntimeScope,
         timeout_config: TimeoutConfig,
@@ -102,7 +100,6 @@ class STTCommitter:
         on_speech_detection_reset: Callable[[], None] = lambda: None,
     ) -> None:
         self._stt_getter = wiring.stt
-        self._event_bus = event_bus
         self._journal_sink = journal_sink
         self._runtime_scope = runtime_scope
         self._timeout_config = timeout_config
@@ -166,7 +163,6 @@ class STTCommitter:
         self._provider_end_scope_retired = False
         self._provider_end_scope_generation = 0
         self._provider_end_lock = asyncio.Lock()
-        self._provider_close_transferred = False
         self._provider_close_pending = False
         self._provider_close_error: Exception | None = None
         self._provider_close_scope: RuntimeScope | None = None
@@ -956,11 +952,6 @@ class STTCommitter:
             return None
         return self._pause_by_future.pop(turn.pending_stt_segment_futures[0], None)
 
-    @property
-    def provider_close_transferred(self) -> bool:
-        """Whether owned STT work has accepted the provider-close obligation."""
-        return self._provider_close_transferred
-
     def transfer_provider_close_to_owned_work(self) -> bool:
         """Move force-stop provider close behind a still-running owned operation."""
         owned = (
@@ -970,7 +961,6 @@ class STTCommitter:
         )
         if not any(not task.done() for task in owned):
             return False
-        self._provider_close_transferred = True
         self._provider_close_pending = True
         return True
 

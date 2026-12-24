@@ -2,8 +2,8 @@
 
 The Session collaborators (AudioRouter, STTCommitter, TTSScheduler,
 TurnRunner) need to read live Session state —
-the active turn, the running flag, the enable_* knobs, the agent /
-provider getters, ``emit`` and so on.  Rather than passing each
+the active turn, the running flag, the enable_* knobs, the provider
+getters, ``emit`` and so on.  Rather than passing each
 collaborator its own pile of bare ``Callable[[], Any]`` lambdas
 (re-derived inline in the constructor, in an order that was enforced
 only by comments), Session builds a single :class:`SessionWiringContext`
@@ -20,8 +20,8 @@ Two wins:
 
 This module also holds :class:`_SessionTurnHandle`, the tiny
 :class:`~easycat._turn_context.TurnHandle` adapter that forwards the
-turn pointer / generation reads-and-writes onto Session — it is wiring
-glue, not Session core.
+turn pointer reads-and-writes onto Session — it is wiring glue, not
+Session core.
 """
 
 from __future__ import annotations
@@ -35,7 +35,6 @@ from easycat._turn_context import TurnContext
 from easycat.cancel import CancelToken
 
 if TYPE_CHECKING:
-    from easycat.integrations.agents.base import ExternalAgentBridge
     from easycat.providers import STTProvider, TTSProvider
     from easycat.session._session import Session
     from easycat.session.actions import SessionActions
@@ -44,10 +43,9 @@ if TYPE_CHECKING:
 class _SessionTurnHandle:
     """Tiny adapter exposing :class:`TurnHandle` on a Session.
 
-    Session is the single authority on the active turn pointer and turn
-    generation; this adapter forwards :class:`TurnHandle` reads/writes
-    onto the Session attributes so TurnRunner can use the protocol
-    without holding a Session reference directly.
+    Session is the single authority on the active turn; this adapter forwards
+    :class:`TurnHandle` reads/writes onto the Session attributes so TurnRunner
+    can use the protocol without holding a Session reference directly.
     """
 
     __slots__ = ("_session",)
@@ -58,10 +56,6 @@ class _SessionTurnHandle:
     @property
     def current(self) -> TurnContext | None:
         return self._session._turn
-
-    @property
-    def generation(self) -> int:
-        return self._session._turn_generation
 
     @property
     def no_turn(self) -> TurnContext:
@@ -113,10 +107,9 @@ class SessionWiringContext:
     enable_vad: Callable[[], bool]
     auto_turn_from_stt_final: Callable[[], bool]
 
-    # ── Provider / agent getters ─────────────────────────────────
+    # ── Provider getters ─────────────────────────────────
     stt: Callable[[], STTProvider]
     tts: Callable[[], TTSProvider]
-    agent: Callable[[], ExternalAgentBridge]
 
     # Inbound STT track label declared by the transport (e.g. Twilio's
     # ``"inbound"``), or ``None`` for transports that do not guarantee
@@ -186,7 +179,6 @@ def build_wiring(session: Session) -> SessionWiringContext:
         auto_turn_from_stt_final=lambda: session._auto_turn_from_stt_final,
         stt=lambda: session.stt,
         tts=lambda: session.tts,
-        agent=lambda: session.agent,
         stt_track_label=lambda: _coerce_track_label(
             getattr(session.transport, "inbound_stt_track", None)
         ),

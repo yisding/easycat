@@ -9,8 +9,6 @@ Responsibilities:
 - Provide the single-shot :meth:`synthesize_bypass` path used by
   greeting announcements.
 - Track the in-flight synthesis task so cancellation can target it.
-- Reserve the future :meth:`_synthesize_sentences` private hook for
-  sentence-level pipelining.
 
 Outbound queue ownership note: the :class:`BoundedAudioQueue` that
 carries TTS audio out to the transport lives on :class:`Session`
@@ -75,9 +73,7 @@ class TTSScheduler:
         strip_markdown_enabled: bool,
     ) -> None:
         self._tts_getter = wiring.tts
-        self._tts_stage = tts_stage
         self._turn_manager = turn_manager
-        self._event_bus = event_bus
         self._journal_sink = journal_sink
         self._run_ctx = run_ctx
         self._no_turn = no_turn
@@ -88,7 +84,6 @@ class TTSScheduler:
 
         self._current_turn = wiring.current_turn
         self._capture_identity = wiring.capture_identity
-        self._is_gated = wiring.is_gated
         self._session_actions = wiring.session_actions
         self._drain_session_actions = wiring.drain_session_actions
         self._clear_turn = wiring.clear_turn
@@ -352,22 +347,6 @@ class TTSScheduler:
 
         barrier.set()
         return task
-
-    async def _synthesize_sentences(
-        self,
-        payloads: object,
-        cancel_token: CancelToken | None,
-        turn: TurnContext,
-    ) -> object:
-        """Reserved private placeholder for sentence-level pipelining.
-
-        Not yet implemented — current behaviour is one-at-a-time synthesis
-        driven by ``TurnRunner._process_tts`` via ``synthesizer.synthesize``.
-        Kept private so the scheduler's public surface only advertises
-        implemented methods; the hook exists so the pipelining change is a
-        local one when it lands.
-        """
-        raise NotImplementedError("sentence-level TTS pipelining is not implemented yet")
 
     # ── Cancellation ───────────────────────────────────────────
 

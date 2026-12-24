@@ -37,16 +37,12 @@ TURN_AUDIO_LOG_MAXLEN = 10_000
 class TurnHandle(Protocol):
     """The contract between Session and turn-running collaborators.
 
-    Session is the single authority on the active turn pointer and
-    turn generation.  Collaborators read and write through this handle
-    rather than holding ``Session`` refs.
+    Session is the single authority on the active turn.  Collaborators read
+    and write through this handle rather than holding ``Session`` refs.
     """
 
     @property
     def current(self) -> TurnContext | None: ...
-
-    @property
-    def generation(self) -> int: ...
 
     @property
     def no_turn(self) -> TurnContext: ...

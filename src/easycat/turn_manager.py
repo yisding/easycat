@@ -287,19 +287,6 @@ class TurnManager:
     def state(self) -> TurnManagerState:
         return self._activity.capture().value
 
-    @property
-    def _state(self) -> TurnManagerState:
-        """Compatibility view for focused harnesses that predate activity leases."""
-        return self.state
-
-    @_state.setter
-    def _state(self, state: TurnManagerState) -> None:
-        self._transition(
-            state,
-            reason="compatibility_state_set",
-            observe=False,
-        )
-
     def capture_activity(self) -> Lease[TurnManagerState]:
         """Capture the manager activity generation and state atomically."""
         return self._activity.capture()
@@ -383,9 +370,9 @@ class TurnManager:
         This is the sole activity Epoch writer. Every call bumps the activity
         generation, including same-state IDLE resets. Ordinary lifecycle
         transitions emit a ``turn_state_changed`` record so bundles can answer
-        "why did the turn end when it did" from the journal alone. Reset and
-        compatibility setup preserve their historical silent behavior with
-        ``observe=False`` while still invalidating outstanding activity leases.
+        "why did the turn end when it did" from the journal alone. ``reset()``
+        passes ``observe=False``: it stays silent, and still invalidates
+        outstanding activity leases.
 
         The debug log line is derived from the real ``from_state`` /
         ``to_state`` / ``reason`` so it can never disagree with the journal
@@ -434,7 +421,7 @@ class TurnManager:
         self._trim_pre_roll_buffer()
 
         # If user is speaking, capture the audio
-        if self._state in (TurnManagerState.USER_SPEAKING, TurnManagerState.USER_PAUSED):
+        if self.state in (TurnManagerState.USER_SPEAKING, TurnManagerState.USER_PAUSED):
             self._append_turn_audio(chunk, duration_ms)
 
     def _trim_pre_roll_buffer(self) -> None:
@@ -490,7 +477,7 @@ class TurnManager:
         "…", "….", "．．", "。。"). The lease guard prevents a delayed segment
         final from an earlier pause from leaking into a later pause.
         """
-        if self._state != TurnManagerState.USER_PAUSED or not pause.guard():
+        if self.state != TurnManagerState.USER_PAUSED or not pause.guard():
             return
         normalized = text.rstrip().rstrip("\"'”’)]}")
         # Count the trailing full-stop run instead of matching a fixed literal:
@@ -506,18 +493,18 @@ class TurnManager:
 
     async def _handle_speech_start(self) -> None:
         """Handle VAD speech start."""
-        if self._state == TurnManagerState.BOT_SPEAKING:
+        if self.state == TurnManagerState.BOT_SPEAKING:
             # Barge-in: user interrupted the bot
             await self._handle_barge_in()
             return
 
-        if self._state == TurnManagerState.PROCESSING:
+        if self.state == TurnManagerState.PROCESSING:
             # User spoke again while agent is processing — treat as barge-in
             # to cancel the stale response and start a fresh turn.
             await self._handle_barge_in()
             return
 
-        if self._state == TurnManagerState.USER_PAUSED:
+        if self.state == TurnManagerState.USER_PAUSED:
             # Speech resumed before timeout — cancel silence timer
             self._cancel_silence_timer()
             self._transition(
@@ -526,7 +513,7 @@ class TurnManager:
             )
             return
 
-        if self._state == TurnManagerState.IDLE:
+        if self.state == TurnManagerState.IDLE:
             # New turn starting
             await self._begin_turn("vad_speech_start")
 
@@ -621,7 +608,7 @@ class TurnManager:
 
     async def _handle_speech_stop(self) -> None:
         """Handle VAD speech stop — transition to UserPaused and start timer."""
-        if self._state != TurnManagerState.USER_SPEAKING:
+        if self.state != TurnManagerState.USER_SPEAKING:
             return
 
         self._cancel_silence_timer()
@@ -698,7 +685,7 @@ class TurnManager:
                     else:
                         is_complete = result.prediction == 1
                     if is_complete:
-                        if self._state == TurnManagerState.USER_PAUSED and pause.guard():
+                        if self.state == TurnManagerState.USER_PAUSED and pause.guard():
                             await self._complete_user_turn("smart_turn_complete")
                         return
                     logger.debug(
@@ -718,7 +705,7 @@ class TurnManager:
             else:
                 punctuated_endpoint = await self._wait_for_fixed_endpoint()
 
-            if self._state == TurnManagerState.USER_PAUSED and pause.guard():
+            if self.state == TurnManagerState.USER_PAUSED and pause.guard():
                 await self._complete_user_turn(
                     "punctuated_silence_timeout" if punctuated_endpoint else "silence_timeout"
                 )
@@ -789,7 +776,7 @@ class TurnManager:
         if self._barge_in_claim is not None:
             return
 
-        expected_state = self._state
+        expected_state = self.state
         expected_turn_id = self._current_turn_id
         expected_token = self._cancel_token
         claim = object()
@@ -808,13 +795,13 @@ class TurnManager:
             # expected state change: cancelling a silent application prompt
             # releases its old turn before this callback returns, after which
             # this already-claimed barge-in must install the voice successor.
-            if self._state is expected_state:
+            if self.state is expected_state:
                 if (
                     self._current_turn_id != expected_turn_id
                     or self._cancel_token is not expected_token
                 ):
                     return
-            elif self._state is not TurnManagerState.IDLE:
+            elif self.state is not TurnManagerState.IDLE:
                 return
 
             # Start new turn, cancelling the prior token (see ``_begin_turn``).
@@ -832,17 +819,17 @@ class TurnManager:
         """
         if self._shutting_down:
             return
-        if self._state == TurnManagerState.PROCESSING:
+        if self.state == TurnManagerState.PROCESSING:
             # PTT press while the agent is processing — treat as a barge-in
             # to cancel the stale response and start a fresh turn (mirrors the
             # VAD path in _handle_speech_start).
             await self._handle_barge_in()
             return
 
-        if self._state not in (TurnManagerState.IDLE, TurnManagerState.BOT_SPEAKING):
+        if self.state not in (TurnManagerState.IDLE, TurnManagerState.BOT_SPEAKING):
             return
 
-        if self._state == TurnManagerState.BOT_SPEAKING:
+        if self.state == TurnManagerState.BOT_SPEAKING:
             await self._handle_barge_in()
             return
 
@@ -855,7 +842,7 @@ class TurnManager:
         """
         if self._shutting_down:
             return
-        if self._state not in (
+        if self.state not in (
             TurnManagerState.USER_SPEAKING,
             TurnManagerState.USER_PAUSED,
         ):
@@ -868,9 +855,9 @@ class TurnManager:
         """Bind an application-initiated turn directly in the processing state."""
         if self._shutting_down:
             raise RuntimeError("Turn manager is shutting down")
-        if self._state != TurnManagerState.IDLE:
+        if self.state != TurnManagerState.IDLE:
             raise RuntimeError(
-                f"Cannot start an application turn while turn manager is {self._state.value}"
+                f"Cannot start an application turn while turn manager is {self.state.value}"
             )
         self._cancel_token = cancel_token
         self._current_turn_id = turn_id
@@ -883,10 +870,10 @@ class TurnManager:
 
     async def bot_started_speaking(self) -> Lease[TurnManagerState] | None:
         """Enter bot playback and return the exact published activity lease."""
-        if self._state in (TurnManagerState.USER_SPEAKING, TurnManagerState.USER_PAUSED):
+        if self.state in (TurnManagerState.USER_SPEAKING, TurnManagerState.USER_PAUSED):
             logger.warning(
                 "bot_started_speaking called in unexpected state %s, ignoring",
-                self._state.value,
+                self.state.value,
             )
             return None
         # Defensive cleanup: there should be no pending silence timer once a
@@ -904,7 +891,7 @@ class TurnManager:
 
     async def bot_stopped_speaking(self) -> Lease[TurnManagerState] | None:
         """Leave bot playback and return the exact published activity lease."""
-        if self._state == TurnManagerState.BOT_SPEAKING:
+        if self.state == TurnManagerState.BOT_SPEAKING:
             activity = self._transition(
                 TurnManagerState.IDLE,
                 reason="bot_done",
@@ -916,13 +903,6 @@ class TurnManager:
         return None
 
     # ── State management ────────────────────────────────────────
-
-    def set_mode(self, mode: TurnMode) -> None:
-        """Switch between VAD and push-to-talk mode."""
-        normalized = _normalize_turn_mode(mode)
-        self._mode = normalized
-        self._config.mode = normalized
-        logger.debug("Turn mode set to %s", normalized.value)
 
     def reset(self, *, preserve_token: bool = False) -> None:
         """Reset turn manager to idle state.

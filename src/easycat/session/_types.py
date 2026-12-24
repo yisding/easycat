@@ -6,7 +6,7 @@ import enum
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, Protocol, cast, runtime_checkable
+from typing import TYPE_CHECKING, Literal, Protocol, cast, runtime_checkable
 
 from easycat._bounded_queue import BoundedAudioQueue
 from easycat.errors import EasyConfigError
@@ -227,8 +227,6 @@ class SessionConfig:
 
     # Runtime mode for the session.
     runtime_mode: Literal["chained_pipeline", "text_session"] = "chained_pipeline"
-    # Text-mode context to pass through to stages (optional, set by create_text_session).
-    text_mode_context: dict[str, Any] | None = None
 
     # MCP servers surfaced to the agent stage recorder so bridges can
     # read them from ``RecorderContext.mcp_servers``.

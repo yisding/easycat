@@ -38,22 +38,10 @@ def test_reset_invalidates_activity_even_when_manager_is_already_idle() -> None:
     assert second_reset.generation == 2
 
 
-def test_private_state_compatibility_setter_routes_through_activity_owner() -> None:
-    manager = TurnManager(EventBus())
-    before = manager.capture_activity()
-
-    manager._state = TurnManagerState.USER_PAUSED
-
-    current = manager.capture_activity()
-    assert not before.is_current()
-    assert current.is_current()
-    assert current.value is manager._state is manager.state is TurnManagerState.USER_PAUSED
-
-
 @pytest.mark.asyncio
 async def test_bot_stopped_idle_transition_invalidates_bot_activity() -> None:
     manager = TurnManager(EventBus())
-    manager._state = TurnManagerState.BOT_SPEAKING
+    manager._transition(TurnManagerState.BOT_SPEAKING, reason="test", observe=False)
     speaking = manager.capture_activity()
 
     published_idle = await manager.bot_stopped_speaking()
