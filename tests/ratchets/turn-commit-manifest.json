@@ -1,9 +1,9 @@
 {
   "version": 1,
-  "update_rationale": "gh-1167: text turns stop the session after a drained end_call, mirroring run_streaming_agent",
+  "update_rationale": "Playback-aware end of a turn, transport pacing, bridge-owned MCP connections, replaced-agent release, and VAD that only detects barge-in when the STT ends turns.",
   "counts": {
     "categories": {
-      "activity_commit": 5,
+      "activity_commit": 4,
       "identity_commit": 8,
       "phase_latch_commit": 1,
       "provider_commit": 11,
@@ -15,7 +15,7 @@
       "admission": 3,
       "correlated_observation": 7,
       "identity": 3,
-      "identity_activity": 32,
+      "identity_activity": 31,
       "identity_activity_pause": 1,
       "identity_phase": 1,
       "phase_latch": 1,
@@ -24,7 +24,7 @@
       "text_task": 5
     },
     "roles": {
-      "manager_activity": 5,
+      "manager_activity": 4,
       "phase_latch": 1,
       "provider_dispatch": 11,
       "public_observation": 26,
@@ -33,7 +33,7 @@
       "turn_identity": 8
     },
     "suspensions": {
-      "awaited": 41,
+      "awaited": 40,
       "post_await": 17,
       "synchronous": 4
     }
@@ -41,7 +41,6 @@
   "entries": [
     "activity_commit\tsession/_tts_scheduler.py\tTTSScheduler.begin_synthesis_with_bot_start\tawaited call self._turn_manager.bot_started_speaking\t506a5295ca8e94b6\t0\tmanager_activity\tPublishes or closes one manager activity phase.\tidentity_activity",
     "activity_commit\tsession/_tts_scheduler.py\tTTSScheduler.finalize_speaking_turn\tawaited call self._turn_manager.bot_stopped_speaking\t506dcfe111bf3d13\t0\tmanager_activity\tPublishes or closes one manager activity phase.\tidentity_activity",
-    "activity_commit\tsession/_tts_scheduler.py\tTTSScheduler.finalize_speaking_turn\tawaited call self._turn_manager.bot_stopped_speaking\t506dcfe111bf3d13\t1\tmanager_activity\tPublishes or closes one manager activity phase.\tidentity_activity",
     "activity_commit\tsession/_turn_runner.py\tTurnRunner._settle_turn_after_tts\tpost_await call self._reset_turn_manager_preserving_token\t6765ffe0e583e6c7\t0\tmanager_activity\tPublishes or closes one manager activity phase.\tidentity_activity",
     "activity_commit\tsession/_turn_runner.py\tTurnRunner.prompt_agent\tpost_await call self._turn_manager.begin_application_turn\t41ddb62f01c680f3\t0\tmanager_activity\tPublishes or closes one manager activity phase.\tadmission",
     "identity_commit\tsession/_tts_scheduler.py\tTTSScheduler.finalize_speaking_turn\tpost_await call self._clear_turn\t6751acb4b1e5f391\t0\tturn_identity\tPublishes, resets, or clears Session turn identity.\tidentity_activity",
@@ -55,14 +54,14 @@
     "phase_latch_commit\tsession/_turn_runner.py\tTurnRunner.handle_end_of_speech\tsynchronous assign self._preemptive_finalized_generation\tf4fd4370a6efb2a3\t0\tphase_latch\tCloses the one-way preemptive take phase for a turn.\tphase_latch",
     "provider_commit\tsession/_stt_committer.py\tSTTCommitter._commit_segment_after\tawaited call self._start_segment_commit\t19096d18a7667276\t0\tprovider_dispatch\tDispatches work across an agent, STT, or TTS provider boundary.\tidentity_activity_pause",
     "provider_commit\tsession/_stt_committer.py\tSTTCommitter.commit_now\tawaited call commit_segment\t5f142347156b93bf\t0\tprovider_dispatch\tDispatches work across an agent, STT, or TTS provider boundary.\tidentity_activity",
-    "provider_commit\tsession/_tts_scheduler.py\tTTSScheduler.begin_synthesis_with_bot_start\tsynchronous call self._synth.synthesize\te626179473bb88e6\t0\tprovider_dispatch\tDispatches work across an agent, STT, or TTS provider boundary.\tidentity_activity",
+    "provider_commit\tsession/_tts_scheduler.py\tTTSScheduler.begin_synthesis_with_bot_start\tsynchronous call self._synth.synthesize\teb9ca548ae93647b\t0\tprovider_dispatch\tDispatches work across an agent, STT, or TTS provider boundary.\tidentity_activity",
     "provider_commit\tsession/_tts_scheduler.py\tTTSScheduler.synthesize_bypass\tawaited call self._synth.synthesize\td09712c8ab86e85b\t0\tprovider_dispatch\tDispatches work across an agent, STT, or TTS provider boundary.\tsession_scope",
     "provider_commit\tsession/_turn_runner.py\tTurnRunner._execute_spoken_application_prompt\tawaited call self.run_streaming_agent\t3c06c933a14068ba\t0\tprovider_dispatch\tDispatches work across an agent, STT, or TTS provider boundary.\tidentity_activity",
     "provider_commit\tsession/_turn_runner.py\tTurnRunner._prepare_preemptive_response\tawaited call self._agent_stage.prepare_preemptive\te4c73f04adb47772\t0\tprovider_dispatch\tDispatches work across an agent, STT, or TTS provider boundary.\tidentity_phase",
     "provider_commit\tsession/_turn_runner.py\tTurnRunner._settle_turn_after_tts\tawaited call self._tts.finalize_speaking_turn\tf300118b067771b6\t0\tprovider_dispatch\tDispatches work across an agent, STT, or TTS provider boundary.\tidentity_activity",
-    "provider_commit\tsession/_turn_runner.py\tTurnRunner._synthesize_first_payload\tawaited call self._tts.begin_synthesis_with_bot_start\tb150ecf68452f82d\t0\tprovider_dispatch\tDispatches work across an agent, STT, or TTS provider boundary.\tidentity_activity",
-    "provider_commit\tsession/_turn_runner.py\tTurnRunner._synthesize_first_payload\tawaited call self._tts.synthesizer.synthesize\tddb9d562a8f1e5d7\t0\tprovider_dispatch\tDispatches work across an agent, STT, or TTS provider boundary.\tidentity_activity",
-    "provider_commit\tsession/_turn_runner.py\tTurnRunner._synthesize_queued_payloads\tawaited call self._tts.synthesizer.synthesize\tc0074795db14867f\t0\tprovider_dispatch\tDispatches work across an agent, STT, or TTS provider boundary.\tidentity_activity",
+    "provider_commit\tsession/_turn_runner.py\tTurnRunner._synthesize_first_payload\tawaited call self._tts.begin_synthesis_with_bot_start\t89f00a968aac81bd\t0\tprovider_dispatch\tDispatches work across an agent, STT, or TTS provider boundary.\tidentity_activity",
+    "provider_commit\tsession/_turn_runner.py\tTurnRunner._synthesize_first_payload\tawaited call self._tts.synthesizer.synthesize\t20f568eb3bb77c70\t0\tprovider_dispatch\tDispatches work across an agent, STT, or TTS provider boundary.\tidentity_activity",
+    "provider_commit\tsession/_turn_runner.py\tTurnRunner._synthesize_payload\tawaited call self._tts.synthesizer.synthesize\t772f9a4fe38f121b\t0\tprovider_dispatch\tDispatches work across an agent, STT, or TTS provider boundary.\tidentity_activity",
     "provider_commit\tsession/_turn_runner.py\tTurnRunner.handle_end_of_speech\tawaited call self.run_streaming_agent\t461dd9eda8bdd63f\t0\tprovider_dispatch\tDispatches work across an agent, STT, or TTS provider boundary.\tidentity_activity",
     "public_observation_commit\tsession/_stt_committer.py\tSTTCommitter._schedule_provider_operation_error._notify\tawaited call self._emit<event>\t3d1d121c48261157\t0\tpublic_observation\tPublishes an externally observable lifecycle or output event.\tcorrelated_observation",
     "public_observation_commit\tsession/_stt_committer.py\tSTTCommitter.start_event_loop._consume\tawaited call self._emit<STTFinal>\td7957424f141ad4d\t0\tpublic_observation\tPublishes an externally observable lifecycle or output event.\tidentity",

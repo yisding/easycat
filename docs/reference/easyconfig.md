@@ -219,8 +219,9 @@ Every keyword `EasyConfig(...)` accepts as a real (stored) field:
 
 Three agent types read `mcp_servers`: OpenAI Agents SDK agents, PydanticAI
 agents, and custom workflows whose `on_user_turn()` takes a `recorder`, which
-find the URIs in `recorder.context.mcp_servers`. LangChain, LangGraph, LlamaAgents, and Remote
-Responses agents ignore it. Give those their MCP tools in the framework.
+find the URIs in `recorder.context.mcp_servers`. LangChain, LangGraph,
+LlamaAgents, and Remote Responses agents ignore it. Give those their MCP tools
+in the framework.
 
 | URI | Connection |
 |---|---|

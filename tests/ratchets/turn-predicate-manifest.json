@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "update_rationale": "gh-1167: text turns fence queued SessionActions when their cancel token fired",
+  "update_rationale": "Playback-aware end of a turn, transport pacing, bridge-owned MCP connections, replaced-agent release, and VAD that only detects barge-in when the STT ends turns.",
   "counts": {
     "categories": {
       "activity_state_predicate": 4,

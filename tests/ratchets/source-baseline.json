@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "rationale": "OpenAI Agents bridge: close the cursor of a turn cancelled while an MCP server connects",
+  "rationale": "Playback-aware end of a turn, transport pacing, bridge-owned MCP connections, replaced-agent release, and VAD that only detects barge-in when the STT ends turns.",
   "counts": {
     "cancelled_error_handler": 119,
     "epoch_field": 13,
@@ -168,7 +168,7 @@
     "raw_task_spawn\tsession/_session.py\tSession._cut_off_turn_playback\tasyncio.create_task\t002fb7c8f4960eaf\t0",
     "raw_task_spawn\tsession/_session.py\tSession._finish_interrupted_start\tasyncio.create_task\tc3c0859252009636\t0",
     "raw_task_spawn\tsession/_session.py\tSession._finish_turn_cancel\tasyncio.create_task\t1117c407567b25dc\t0",
-    "raw_task_spawn\tsession/_tts_scheduler.py\tTTSScheduler.begin_synthesis_with_bot_start\tasyncio.create_task\te4bad11047822fb7\t0",
+    "raw_task_spawn\tsession/_tts_scheduler.py\tTTSScheduler.begin_synthesis_with_bot_start\tasyncio.create_task\t8ffacc78eb5ac7ab\t0",
     "raw_task_spawn\tsession/_turn_runner.py\tTurnRunner._await_first_tts_lifecycle_ready\tasyncio.create_task\tb17094ca1220c0ea\t0",
     "raw_task_spawn\tsession/_turn_runner.py\tTurnRunner._cleanup_rejected_stt_start\tasyncio.create_task\ted136aca7ed47894\t0",
     "raw_task_spawn\tsession/_turn_runner.py\tTurnRunner.run_streaming_agent\tasyncio.create_task\t3c9486fb4a3d0296\t0",

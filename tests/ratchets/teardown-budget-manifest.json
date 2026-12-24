@@ -1,10 +1,10 @@
 {
   "version": 1,
-  "update_rationale": "OpenAI Agents bridge: bound closing the MCP servers it opened",
+  "update_rationale": "Playback-aware end of a turn, transport pacing, bridge-owned MCP connections, replaced-agent release, and VAD that only detects barge-in when the STT ends turns.",
   "counts": {
     "configurable": 29,
-    "lifecycle_budget": 103,
-    "not_teardown": 37,
+    "lifecycle_budget": 104,
+    "not_teardown": 38,
     "protocol_local": 53
   },
   "entries": [
@@ -106,7 +106,7 @@
     "lifecycle_call\tsession/_audio_router.py\tAudioRouter._await_non_cancellable_send\tcall asyncio.wait\tb9e55f8a4006f0e9\t1\tlifecycle_budget\tBounds the cancellation-grace send wait.",
     "lifecycle_call\tsession/_audio_router.py\tAudioRouter._await_non_cancellable_send\tcall asyncio.wait_for\t9acc6d48f0bf95b1\t0\tlifecycle_budget\tBounds final send-task reaping after cancellation.",
     "lifecycle_call\tsession/_audio_router.py\tAudioRouter._drain_dtmf_sends\tcall asyncio.wait\ted7e7e3598f739e1\t0\tlifecycle_budget\tBounds a graceful stop's join of pending in-band DTMF bursts before cancelling them.",
-    "lifecycle_call\tsession/_audio_router.py\tAudioRouter.await_drain\tcall asyncio.wait_for\tcd53f09cb67768eb\t0\tlifecycle_budget\tBounds queued audio drain.",
+    "lifecycle_call\tsession/_audio_router.py\tAudioRouter.await_drain\tcall self._await_outbound_idle_while_moving\t570fa8fa645f2899\t0\tlifecycle_budget\tBounds how long a queued audio drain may go without progress.",
     "lifecycle_call\tsession/_session.py\tSession.stop\tcall asyncio.wait\t4b72b0ca7a3ec27e\t0\tlifecycle_budget\tBounds graceful session stop work.",
     "lifecycle_call\tsession/_session.py\tSession.stop\tcall asyncio.wait_for\t011f8565363cea1f\t0\tlifecycle_budget\tBounds forced session stop cleanup.",
     "lifecycle_call\tsession/_session.py\tSession.stop\tcall asyncio.wait_for\t63db13f05bb894fb\t0\tlifecycle_budget\tBounds graceful prompt wait during session stop.",
@@ -129,6 +129,7 @@
     "lifecycle_call\ttts/_multi_context_ws.py\tMultiContextWSManager.cancel_context\tcall asyncio.wait_for\t4516fe3ad5324ca4\t0\tprotocol_local\tBounds the provider context-cancel send.",
     "lifecycle_call\ttts/deepgram_tts.py\tDeepgramTTS.cancel\tcall asyncio.wait_for\t1fd6bcf5a28924d1\t0\tprotocol_local\tBounds the provider clear acknowledgement.",
     "lifecycle_call\tturn_manager.py\tTurnManager.shutdown\tcall asyncio.wait_for\t4108c5f7fded04d4\t0\tlifecycle_budget\tBounds TurnManager shutdown wait for silence timers.",
+    "named_constant\t_transport_pacing.py\t<module>\tconstant _STALL_TIMEOUT_S\t3f3a5f208952be99\t0\tnot_teardown\tStops pacing sends when a transport reports no playback progress.",
     "named_constant\tcli/console.py\t<module>\tconstant _VOICE_DEMO_TIMEOUT_S\t1482cce1fcfa3bd7\t0\tnot_teardown\tBounds the interactive voice demo runtime.",
     "named_constant\tconfig/_telephony_config.py\tOutboundCallConfig\tconstant classification_gate_timeout_s\t9426e9e37ed8f13b\t0\tprotocol_local\tConfigures outbound classification gating.",
     "named_constant\tconfig/_telephony_config.py\tVoicemailDetectionConfig\tconstant detection_timeout_s\tcf9db373124ce423\t0\tprotocol_local\tConfigures voicemail detection latency.",
@@ -173,6 +174,7 @@
     "named_constant\tteardown_budgets.py\t<module>\tconstant SESSION_BARGE_IN_CUTOFF_TIMEOUT_S\t441ee13bee22acdc\t0\tlifecycle_budget\tCaps transport audio cutoff during barge-in.",
     "named_constant\tteardown_budgets.py\t<module>\tconstant SESSION_FORCE_START_LOCK_TIMEOUT_S\t9015965e38736f0f\t0\tlifecycle_budget\tCaps forced stop waiting for the startup lock.",
     "named_constant\tteardown_budgets.py\t<module>\tconstant SESSION_GRACEFUL_PROMPT_TIMEOUT_S\t4679194629b7d560\t0\tlifecycle_budget\tCaps graceful prompt wait during session stop.",
+    "named_constant\tteardown_budgets.py\t<module>\tconstant SESSION_GRACEFUL_SPOKEN_TURN_TIMEOUT_S\t21bbda1b91c5325c\t0\tlifecycle_budget\tBounds how long a graceful stop waits for the spoken reply to finish.",
     "named_constant\tteardown_budgets.py\t<module>\tconstant SESSION_INLINE_SEND_CANCEL_GRACE_TIMEOUT_S\t95a043fb726dca67\t0\tlifecycle_budget\tCaps each inline-send cancellation grace stage.",
     "named_constant\tteardown_budgets.py\t<module>\tconstant SESSION_INLINE_SEND_TIMEOUT_S\t517fdac1d5e5234c\t0\tlifecycle_budget\tCaps protected inline send completion after caller cancellation.",
     "named_constant\tteardown_budgets.py\t<module>\tconstant SESSION_STT_REJECTION_CLEANUP_CANCEL_GRACE_TIMEOUT_S\t5d3fbbaae98f3f03\t0\tlifecycle_budget\tCaps reaping a cancelled rejected-start STT cleanup task.",

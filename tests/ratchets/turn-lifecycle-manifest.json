@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "update_rationale": "Reviewed bug-audit lifecycle ownership, cancellation, and bounded teardown changes",
+  "update_rationale": "Playback-aware end of a turn, transport pacing, bridge-owned MCP connections, replaced-agent release, and VAD that only detects barge-in when the STT ends turns.",
   "counts": {
     "categories": {
       "activity_epoch_bump": 1,
@@ -15,7 +15,7 @@
       "turn_publication_construct": 4,
       "turn_started_observation_marker": 2,
       "turn_started_producer": 2,
-      "turn_started_subscription": 2
+      "turn_started_subscription": 3
     },
     "roles": {
       "activity_initialize": 1,
@@ -26,7 +26,7 @@
       "identity_command": 1,
       "identity_initialize": 1,
       "identity_publish": 6,
-      "observation": 5,
+      "observation": 6,
       "private_handoff": 5
     }
   },
@@ -82,6 +82,7 @@
     "turn_started_observation_marker\tturn_manager.py\tTurnManager._begin_turn\tcall _mark_turn_started_observation\t0a27033d84f82b8f\t0\tobservation\tMarks the voice TurnStarted event only after the private lifecycle callback completes.",
     "turn_started_producer\tsession/_turn_runner.py\tTurnRunner._emit_turn_started_observation\tconstruct TurnStarted\t5765e50281b09f52\t0\tobservation\tShared application and text producer exposes no private leases on the public event.",
     "turn_started_producer\tturn_manager.py\tTurnManager._begin_turn\tconstruct TurnStarted\tb8c61a53c2de84cf\t0\tobservation\tVoice producer emits only after private identity installation and STT startup.",
+    "turn_started_subscription\tsession/_builder.py\tbuild_session\tcall session._subscribe_owned\t5cca4b8010d2d9f2\t0\tobservation\tCuts off the greeting when a caller turn starts without mutating Session identity.",
     "turn_started_subscription\tsession/_builder.py\tbuild_session\tcall session._subscribe_owned_reserved\t35e50eae6e91fe21\t0\tidentity_command\tReserved pre-handler no-ops marked observations and routes unmarked hand-built commands before public observers.",
     "turn_started_subscription\ttransports/_browser_events.py\tBrowserEventForwarder.__init__\tcall bus.subscribe\t85b12ee0831c3055\t0\tobservation\tBrowser forwarding observes TurnStarted without mutating Session identity."
   ]

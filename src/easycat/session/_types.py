@@ -174,7 +174,7 @@ class SessionConfig:
     record_to: str | Path | None = None
     session_id: str | None = None
     # Override the played-back (TTS -> transport) audio queue. The default
-    # Session queue uses ``DropPolicy.DROP_NEWEST`` (max_size 500): it never
+    # Session queue uses ``DropPolicy.DROP_NEWEST`` (max_size 6000): it never
     # evicts audio already queued, but rejects chunks offered while full, so
     # sustained backpressure can leave gaps wherever chunks were rejected.
     # Inject a ``BoundedAudioQueue`` with ``DropPolicy.BLOCK`` here when you

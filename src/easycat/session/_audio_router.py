@@ -370,12 +370,17 @@ class AudioRouter:
         self._outbound_task: asyncio.Task[None] | None = None
         self._pipeline_task: asyncio.Task[None] | None = None
 
-        # Outbound drain progress tracking.  ``_outbound_in_flight`` counts
-        # chunks that have been dequeued but whose ``transport.send_audio``
-        # has not yet returned.  ``_outbound_idle`` is set whenever the
-        # queue is empty *and* no send is in flight, so ``await_drain`` can
-        # wait on a real event instead of busy-polling, and never returns
-        # while the final chunk is still inside the transport.
+        self._init_outbound_progress()
+        self._init_dtmf_state()
+
+    def _init_outbound_progress(self) -> None:
+        """Initialise what tells the drain waits how far playback has got."""
+        # ``_outbound_in_flight`` counts chunks that have been dequeued but
+        # whose ``transport.send_audio`` has not yet returned.
+        # ``_outbound_idle`` is set whenever the queue is empty *and* no send
+        # is in flight, so ``await_drain`` can wait on a real event instead of
+        # busy-polling, and never returns while the final chunk is still inside
+        # the transport.
         self._outbound_in_flight: int = 0
         self._playout_clock = _PlayoutClock()
         self._outbound_idle: asyncio.Event = asyncio.Event()
@@ -385,7 +390,6 @@ class AudioRouter:
         # lock there).  ``stop_outbound`` uses it to avoid joining a DTMF burst
         # that waits for the lock its own caller holds.
         self._outbound_send_owner: asyncio.Task[Any] | None = None
-        self._init_dtmf_state()
 
     def _init_dtmf_state(self) -> None:
         """Initialise in-band DTMF (``send_protected_sequence``) state.
