@@ -188,15 +188,13 @@ function readBootstrapToken() {
 }
 var authToken = readBootstrapToken();
 
-// Signaling route base. The standalone WebRTC serve helper serves flat routes
-// (/offer, /config, /stats), while VoiceServer mounts them under /webrtc/*. The
-// SAME bundled page is served by both, so the base is read from ?webrtc=<prefix>
-// (the server's root redirect appends it); it defaults to "" (flat). Treat this
-// attacker-controllable query value as a same-origin path prefix only.
+// Signaling route base. A reverse proxy can serve this app under a path; then
+// ?webrtc=<path> says where /offer, /config and /stats are. It defaults to "".
+// Treat this attacker-controllable query value as a same-origin path prefix only.
 // Allowlist: accept ONLY a clean same-origin absolute-path prefix. It must
 // start with "/" and carry no scheme/host, backslash, query/fragment marker,
 // protocol-relative or empty "//" segment, or ".." traversal segment. This
-// Mirrors the server-side sanitize_webrtc_base so both agree on what survives.
+// mirrors the server-side sanitize_webrtc_base so both agree on what survives.
 function safeWebRTCBase(rawBase) {
   if (!rawBase) return "";
   if (rawBase.charAt(0) !== "/") return "";

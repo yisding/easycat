@@ -46,7 +46,8 @@ first:
 waiting since their last word, around 0.6 seconds longer with the default settings. The scratch
 chapter on [latency](../../teaching/12-evals-and-latency/) shows how to measure what they feel.
 
-`VoiceServer` offers its counters as JSON at `/metrics`, with the same token as your callers use. For
+Every server that speaks HTTP offers its counters as JSON at `/metrics`, with the same token as your callers
+use. (Phone calls carry no token of yours, so a phone server asks for `EASYCAT_SERVE_TOKEN` there.) For
 histograms such as the latencies, connect OpenTelemetry. Until you install an exporter, those numbers go
 nowhere, without a warning. [Observability](../../observability.md) has the full list.
 
@@ -72,7 +73,7 @@ many. One failed call is a line in a journal, and no reason to wake somebody.
 
 ## Liveness and readiness answer different questions
 
-`VoiceServer` answers both on port 8080, without a token:
+The browser, WebSocket and phone servers answer both on their HTTP port, without a token:
 
 - `/health/live`: **is this process stuck?** If it fails, restart the process, which ends all its calls.
 - `/health/ready`: **should the next caller come here?** If it fails, send new callers elsewhere. Calls in
@@ -81,10 +82,8 @@ many. One failed call is a line in a journal, and no reason to wake somebody.
 Mix them up and a busy server gets restarted for being busy. Do not restart because of a provider outage
 either. A new process of yours does not repair somebody else's service.
 
-Readiness fails while the server is `draining`, `at_capacity`, or not yet listening
-(`route_stack_not_ready`). Started from a manifest with `VoiceServer.from_manifest(...)`, it also checks
-that the manifest loaded and that keys and packages are there. With `from_app` those two checks
-show as `skipped`, so run `uv run easycat doctor` before you start.
+Readiness fails while the server is `draining` or `at_capacity`. It does not know whether your keys and
+packages are there, so run `uv run easycat doctor` before you start.
 
 **The first caller.** Models take time to load and connections take time to open. With `warmup=True`, the
 default, that happens when a session starts, before the caller has said anything. Turn it off only if
@@ -92,37 +91,36 @@ you have measured that it costs you more than it saves.
 
 ## Shutdown order is part of correctness
 
-What went wrong on Monday? The deploy stopped the process, and by default that ends every call. Callers
-on a WebSocket are cut off in mid-sentence ([chapter 9](../09-multi-caller/)). This recipe lets the
-calls finish:
+What went wrong on Monday? The deploy stopped the process, and that ends every call. The bot finishes the
+reply it is speaking, and a caller in mid-sentence is cut off ([chapter 9](../09-multi-caller/)). This recipe
+lets the calls finish:
 
 1. **Tell the load balancer first.** Take the server out of rotation, then wait for as long as the balancer
-   needs to notice. EasyCat cannot do this for you: when `VoiceServer.stop()` runs, its health address
-   closes too, and probes get "connection refused". In Kubernetes, use a `preStop` hook that sleeps.
-2. **Stop with patience.** Set `drain_mode="await_natural_end"`. No new callers get in, and the current ones
-   talk on until they hang up.
-3. **Limit the patience.** `drain_timeout_s` should be near your longest acceptable call, for example 600
-   seconds. The default is 30.
-4. **Let the outer limit be the longest.** The process manager must wait for the `preStop` sleep, plus
-   `drain_timeout_s`, plus `force_shutdown_timeout_s` (10 seconds), and a little more. Kubernetes calls this
-   `terminationGracePeriodSeconds`. If it is shorter, the process is killed during step 3.
+   needs to notice. EasyCat cannot do this for you: when it shuts down, its health address closes too, and
+   probes get "connection refused".
+2. **Wait for the callers.** Ask `/metrics` every few seconds until `active_sessions` is 0. The server is still
+   running normally, so the current callers talk on until they hang up.
+3. **Limit the patience.** Stop waiting after your longest acceptable call, for example 600 seconds.
+4. **Then stop the process** with `SIGTERM`. The replies in progress get their last few seconds.
+5. **Let the outer limit be the longest.** The process manager must wait for steps 1 to 3, plus
+   `drain_timeout_s` (30 seconds), plus `force_shutdown_timeout_s` (10 seconds), and a little more. If its
+   limit is shorter, the process is killed during step 2.
 
-```python
-VoiceServerConfig(
-    host="0.0.0.0",
-    auth=bearer_auth_from_env("EASYCAT_SERVE_TOKEN"),
-    max_sessions=20,
-    drain_mode="await_natural_end",
-    drain_timeout_s=600,
-)
+In Kubernetes, steps 1 to 3 are a `preStop` hook, and the outer limit is called
+`terminationGracePeriodSeconds`. A pod that is being stopped gets no new callers, and it keeps running until
+its `preStop` hook returns. This script does the waiting:
+
+```bash
+sleep 15  # until the load balancer has noticed
+for _ in $(seq 120); do
+  curl -s -H "Authorization: Bearer $EASYCAT_SERVE_TOKEN" http://127.0.0.1:8080/metrics |
+    grep -q '"active_sessions": 0,' && break
+  sleep 5
+done
 ```
 
 A deploy now takes ten minutes per process in the worst case. Start the new processes before you drain
 the old ones, or you will be short of room meanwhile.
-
-The phone servers and WebSocket helpers from the last two chapters have no `drain_mode`. When they shut
-down, they finish the replies in progress and then end every call. For them, wait in step 1 until the
-calls have ended.
 
 ## Add servers by counting calls
 
@@ -253,9 +251,9 @@ Before the first real caller, you should be able to answer yes to each:
 
 No. A restart ends every call. New callers should go to another process.
 
-> We use `await_natural_end`, and calls are still cut off after 30 seconds. Why?
+> Our `preStop` hook waits for the calls, and they are still cut off after 30 seconds. Why?
 
-`drain_timeout_s` is still 30, or the process manager's own limit is.
+The process manager's own limit is still 30 seconds. In Kubernetes that is the default.
 
 > The process was killed. Is the journal complete?
 

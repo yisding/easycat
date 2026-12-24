@@ -254,14 +254,14 @@ freeze sentences.
 and graceful shutdown must span every transport type.
 
 **Decision.** Authenticate and bound requests before allocation.
-`VoiceServer` and shared helpers own admission, startup rollback, draining,
-and shutdown. Queues are bounded, and hard shutdown deadlines terminate the
+The server modules and their shared helpers own admission, startup rollback,
+draining, and shutdown. Queues are bounded, and hard shutdown deadlines terminate the
 resource boundary when cooperative cancellation is insufficient.
 
 **Watch out for:**
 
 - authenticating after creating providers;
-- separate capacity counters for WebSocket and WebRTC;
+- a capacity counter next to `CapacityGate`, which the endpoints would not see;
 - publishing sessions during startup;
 - unbounded frame/event queues;
 - example-specific production server loops; and

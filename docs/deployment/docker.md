@@ -110,40 +110,30 @@ Final image size is roughly 450 MB on amd64.
 
 ## Container health checks
 
-`docker compose ps` and orchestrator readiness probes should reflect real
-server state, not just "the process is still running". The image ships
-`docker/healthcheck.py` as its `HEALTHCHECK`, copied to
-`/usr/local/bin/healthcheck.py`:
+`docker compose ps` and an orchestrator should see real server state, not just
+"the process is still running". The image runs `docker/healthcheck.py` as its
+`HEALTHCHECK`. It asks the server's own `GET /health/live` on `EASYCAT_WS_HOST`
+(`0.0.0.0` is treated as loopback for the probe itself) and `EASYCAT_WS_PORT`,
+and requires a 2xx answer.
 
-- **Default CMD (`examples/ws_server.py`).** This is a raw `websockets`
-  server — it speaks the WebSocket handshake only and does not serve an HTTP
-  endpoint, so `examples/ws_server.py` cannot be probed with the framework's
-  real `/health/ready` readiness endpoint
-  (`src/easycat/server/health.py`, wired by `src/easycat/server/routes.py`).
-  The healthcheck falls back to a TCP connect against `EASYCAT_WS_HOST`
-  (`0.0.0.0` is treated as loopback for the probe itself) /
-  `EASYCAT_WS_PORT`. This confirms the listener accepts connections; it does
-  **not** confirm draining state, capacity, or (for a manifest-backed
-  server) that the provider plan loaded cleanly.
-- **A `VoiceServer`-based CMD.** If you swap the image's `CMD` for a script
-  built on `easycat.server.VoiceServer` (`run_webrtc_config_server()`, a
-  custom `VoiceServer.from_app(...)`, or the `easycat serve` CLI), that
-  process serves the real three-tier health family: `GET /health/live`
-  (loop responsiveness), `GET /health/ready` (draining / capacity /
-  route-stack / manifest+plan checks — 200 only when all pass), and
-  `GET /health` (the full JSON snapshot). Point the same healthcheck script
-  at it instead of rebuilding the image:
+If you swap the image's `CMD` for a server on another port, point the same
+script at it; no image rebuild is needed:
 
-  ```bash
-  docker run ... -e EASYCAT_HEALTH_URL=http://127.0.0.1:8080/health/ready easycat:ws
-  ```
+```bash
+docker run ... -e EASYCAT_HEALTH_URL=http://127.0.0.1:8080/health/live easycat:ws
+```
 
-  `EASYCAT_HEALTH_URL` set to anything makes `docker/healthcheck.py` do a
-  plain HTTP GET and require a 2xx response instead of the TCP fallback —
-  no image rebuild needed to switch modes. Compose's `healthcheck:` block
-  in `docker/compose.yaml` only overrides the timing (`interval`/`timeout`/
-  `retries`/`start_period`), so it inherits whichever probe the running
-  container's environment selects.
+The browser, WebSocket, Twilio, and Telnyx servers all answer it. A WebTransport
+server has no plain HTTP listener, so it needs a probe of your own.
+
+The container probe asks for liveness on purpose. Some orchestrators replace an
+unhealthy container, and a server that is only full or draining still has
+callers. Point your load balancer at `GET /health/ready` instead: it answers 503
+while the server is draining or at capacity, so new callers go elsewhere (see
+[Health and metrics](production-servers.md#health-and-metrics)).
+
+Compose's `healthcheck:` block in `docker/compose.yaml` only overrides the timing
+(`interval`/`timeout`/`retries`/`start_period`).
 
 ## Persisting the journal across restarts
 
@@ -289,17 +279,12 @@ that gap.
 
 ## Scraping metrics
 
-The Dockerfile's default `examples/ws_server.py` CMD does not expose HTTP
-metrics — it is a raw WebSocket-only process. Metrics scraping applies to a
-`VoiceServer`-based CMD (see [Container health checks](#container-health-checks)
-above for the same swap):
-
-- **`GET /metrics`** — a read-only, PII-safe JSON snapshot of the in-process
-  server counters/gauges (`VoiceServer.metrics_payload()`); it does not
-  require an OTel SDK and is stable to poll directly (e.g. with a sidecar
-  `curl` + your own metrics pipeline, or a Prometheus `json_exporter`).
-  Requires the same bearer token as `/webrtc/*` when the server has an auth
-  policy configured.
+- **`GET /metrics`** — the server's own counters as JSON, on the same port as
+  `/health/live`: calls in progress, the limit, whether it is draining, requests
+  answered, and callers turned away. It needs no OTel SDK and is stable to poll
+  directly (e.g. with a sidecar `curl` + your own metrics pipeline, or a
+  Prometheus `json_exporter`). Send the server's bearer token
+  (`EASYCAT_WS_TOKEN` for this image).
 - **OpenTelemetry (`easycat._observability`)** — for histograms and traces
   beyond the `/metrics` snapshot, install an OTel SDK and exporter
   (`opentelemetry-sdk`, `opentelemetry-exporter-otlp`; EasyCat treats OTel as

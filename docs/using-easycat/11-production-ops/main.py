@@ -14,10 +14,13 @@ Run:
 from __future__ import annotations
 
 import argparse
+import json
 from contextlib import nullcontext
-from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+from websockets.datastructures import Headers
+from websockets.http11 import Request
 
 from easycat.runtime import (
     JournalRecordKind,
@@ -25,8 +28,10 @@ from easycat.runtime import (
     SqliteJournal,
     sweep_crashed_journals,
 )
-from easycat.server import BearerTokenAuth, VoiceServerConfig, VoiceServerHealth
+from easycat.server import BearerTokenAuth, CapacityGate, enforce_bind_guard
 from easycat.server import metrics as server_metrics
+from easycat.server.health import OperationalEndpoints
+from easycat.transports import WebSocketSessionServerConfig
 
 SESSION_ID = "chapter-11-ops-checkpoint"
 
@@ -41,43 +46,48 @@ def parse_data_dir() -> Path | None:
     return parser.parse_args().data_dir
 
 
-def check_process_policy() -> VoiceServerConfig:
-    config = VoiceServerConfig(
+def check_process_policy() -> WebSocketSessionServerConfig:
+    config = WebSocketSessionServerConfig(
         host="0.0.0.0",
         port=8080,
-        max_sessions=4,
-        drain_mode="await_natural_end",
-        drain_timeout_s=600.0,
+        auth_token="offline-checkpoint-token",
+        max_sessions=2,
+        drain_timeout_s=20.0,
         force_shutdown_timeout_s=5.0,
-        auth=BearerTokenAuth(token="offline-checkpoint-token"),
     )
-    assert config.auth is not None
-    print("PASS policy: public bind has auth, capacity, and bounded drain windows")
+    # The server makes this check before it opens the port.
+    enforce_bind_guard(host=config.host, auth=BearerTokenAuth(token=config.auth_token))
+    try:
+        enforce_bind_guard(host=config.host, auth=BearerTokenAuth(token=None))
+    except ValueError:
+        print("PASS policy: public bind has auth, capacity, and bounded drain windows")
+    else:
+        raise AssertionError("a public bind without a token was accepted")
     return config
 
 
-def check_health_and_metrics(config: VoiceServerConfig) -> None:
-    serving = VoiceServerHealth(
-        state="serving",
-        active_sessions=2,
-        max_sessions=config.max_sessions,
-        draining=False,
-        route_stack_ready=True,
-        manifest_loaded=True,
-        plan_blocking_errors=(),
-    )
-    draining = replace(serving, state="draining", draining=True)
-    assert serving.is_ready() is True
-    assert draining.is_ready() is False
-    assert draining.readiness_failures() == ("draining",)
+def check_health_and_metrics(config: WebSocketSessionServerConfig) -> None:
+    gate: CapacityGate[int] = CapacityGate(config.max_sessions)
+    endpoints = OperationalEndpoints(gate, auth=BearerTokenAuth(token=config.auth_token))
 
-    server_metrics.record_request(
-        "/health/ready",
-        duration_s=0.01,
-        server_state="serving",
-    )
-    server_metrics.observe_connections_active(2, server_state="serving")
-    server_metrics.observe_draining(False)
+    def ask(path: str, headers: Headers | None = None) -> tuple[int, dict[str, object]]:
+        """Ask what a running WebSocket server would answer to this GET request."""
+        response = endpoints.answer_handshake(Request(path, headers or Headers()))
+        assert response is not None
+        return response.status_code, json.loads(response.body)
+
+    assert ask("/health/ready") == (200, {"status": "ok"})
+    assert gate.try_acquire() and gate.try_acquire()
+    assert ask("/health/ready") == (503, {"status": "not_ready", "reasons": ["at_capacity"]})
+    gate.release()
+    gate.start_draining()
+    assert ask("/health/ready") == (503, {"status": "not_ready", "reasons": ["draining"]})
+    # A server that is only full or draining must not be restarted.
+    assert ask("/health/live") == (200, {"status": "ok"})
+
+    assert ask("/metrics")[0] == 401
+    status, counts = ask("/metrics", Headers(Authorization=f"Bearer {config.auth_token}"))
+    assert (status, counts["active_sessions"]) == (200, 1)
     try:
         server_metrics.record_request(
             "/health/ready?token=secret",

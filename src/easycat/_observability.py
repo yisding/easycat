@@ -49,10 +49,7 @@ METRIC_DEFINITIONS: Mapping[str, MetricKind] = {
     "easycat.journal.degraded": "observable_gauge",
     "easycat.interruption.total": "counter",
     "easycat.interruption.cutoff_latency": "histogram",
-    # ── easycat.server.* (M8) — the VoiceServer process layer ─────────
-    # Registered here in the SAME change that first emits them
-    # (``easycat.server.metrics``); ``_record_metric`` raises ``ValueError`` on
-    # any unregistered name, so registration and emission must land together.
+    # ── easycat.server.*, emitted by ``easycat.server.metrics`` ───────
     # ``*.total`` are monotonic counts; ``request.duration`` is a latency
     # distribution (seconds, matching the ``easycat.*.latency`` convention);
     # ``connections.active`` and ``draining`` are point-in-time states read at
@@ -76,7 +73,7 @@ LOW_CARDINALITY_ATTRIBUTE_KEYS = frozenset(
         "easycat.feature_set",
         "easycat.result",
         "easycat.error_type",
-        # ── easycat.server.* labels (M8) ──────────────────────────────
+        # ── easycat.server.* labels ───────────────────────────────────
         # ``easycat.route`` is a ROUTE TEMPLATE (never a raw path):
         # ``easycat.server.metrics`` asserts the value is in the enumerated
         # template set before recording. ``easycat.server_state`` is the

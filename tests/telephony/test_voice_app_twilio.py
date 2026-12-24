@@ -16,6 +16,8 @@ import pytest
 import easycat.telephony._voice_server as voice_server_module
 import easycat.telephony.server as server_module
 from easycat.config import EasyConfig, TelephonyConfig
+from easycat.server import CapacityGate
+from easycat.server.health import OperationalEndpoints
 from easycat.telephony import twilio_stream_parameters_from_form
 from easycat.telephony.server import (
     TwilioVoiceServerConfig,
@@ -490,6 +492,7 @@ async def test_cancelled_http_cleanup_still_waits_for_media_listener() -> None:
             webhook_path="/twiml",
             handle_webhook=lambda _request: None,
             media_server=media_server,
+            endpoints=OperationalEndpoints(CapacityGate(1), auth=None),
         )
     )
     await cleanup_started.wait()

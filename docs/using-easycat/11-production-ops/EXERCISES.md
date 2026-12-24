@@ -39,16 +39,28 @@ Decide for each situation what the platform should do with the process, and what
 Then look at what EasyCat reports. Run this in `uv run python`:
 
 ```python
-from dataclasses import replace
+from websockets.datastructures import Headers
+from websockets.http11 import Request
 
-from easycat.server import VoiceServerHealth
+from easycat.server import CapacityGate
+from easycat.server.health import OperationalEndpoints
 
-fine = VoiceServerHealth(
-    state="serving", active_sessions=2, max_sessions=20, draining=False, route_stack_ready=True
-)
-for change in ({}, {"active_sessions": 20}, {"state": "draining", "draining": True}):
-    health = replace(fine, **change)
-    print(health.is_ready(), health.readiness_failures(), health.checks())
+gate = CapacityGate(max_sessions=2)  # every server has one
+endpoints = OperationalEndpoints(gate, auth=None)
+
+
+def ask(path):
+    answer = endpoints.answer_handshake(Request(path, Headers()))
+    print(answer.status_code, answer.body.decode())
+
+
+ask("/health/ready")
+gate.try_acquire(), gate.try_acquire()  # two callers
+ask("/health/ready")
+ask("/health/live")
+gate.start_draining()
+ask("/health/ready")
+ask("/metrics")
 ```
 
 Which of your four situations does readiness not notice at all? What would tell you?
@@ -61,7 +73,8 @@ Which of your four situations does readiness not notice at all? What would tell 
    timeout as a failure.
 3. Neither helps, and readiness does not notice: it knows nothing about a provider that breaks while you are
    serving. The provider error metric tells you (`easycat.provider.errors.total`).
-4. Redirect. Ready fails with `draining`, and the process stays up until the calls are over.
+4. Redirect, before the process gets its signal. Once it drains, ready fails with `draining`, but the
+   listener closes right after that, so do not rely on a probe to see it.
 
 </details>
 
@@ -81,7 +94,7 @@ if not from a metric label?
 Your longest acceptable call is 8 minutes. The load balancer needs 15 seconds to stop sending callers.
 You have 5 processes with 20 sessions each, and replace one at a time.
 
-1. What do you set for the `preStop` wait, `drain_mode` and `drain_timeout_s`?
+1. What does the `preStop` hook wait for, and for how long at most?
 2. What is the smallest termination period for the process manager?
 3. How long can the whole deploy take?
 4. How many callers can you accept during it, if you stop old processes before starting new ones?
@@ -89,8 +102,9 @@ You have 5 processes with 20 sessions each, and replace one at a time.
 <details markdown="1">
 <summary>Answer</summary>
 
-1. 15 seconds or a little more, `await_natural_end`, 480 seconds. 2. 15 + 480 + 10 (`force_shutdown_timeout_s`)
-= 505 seconds, so set about 530. 3. About 42 minutes for five in a row. 4. 80.
+1. 15 seconds or a little more for the load balancer, then until `active_sessions` is 0, at most 480 seconds.
+2. 15 + 480 + 30 (`drain_timeout_s`) + 10 (`force_shutdown_timeout_s`) = 535 seconds, so set about 560. 3. About
+45 minutes for five in a row. 4. 80.
 
 </details>
 
@@ -113,8 +127,8 @@ the time of each:
 2. your call ends, by itself or not;
 3. the old process ends.
 
-Did the call survive? If not, which of the four steps in the chapter was missing? Repeat it with the
-default settings, to hear what your callers would hear.
+Did the call survive? If not, which of the five steps in the chapter was missing? Repeat it without the
+`preStop` hook, to hear what your callers would hear.
 
 ## 7. A bad afternoon
 

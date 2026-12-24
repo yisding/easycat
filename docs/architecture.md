@@ -158,8 +158,10 @@ bot's own voice from the captured mic signal.
   as the Typer app assembly.
   `cli/diagnose/` splits `doctor` into the command, environment checks, and
   host checks.
-- `server/` — `VoiceServer` plus the shared signaling surface:
-  `server/_capacity.py` holds `CapacityGate` (session cap and draining),
+- `server/` — the browser, WebSocket, and WebTransport servers plus what every
+  server shares: `server/_capacity.py` holds `CapacityGate` (session cap and
+  draining), `server/health.py` answers `/health/live`, `/health/ready`, and
+  `/metrics` for these servers and the phone servers,
   `server/_websocket_runtime.py` holds `WebSocketSessionRuntime`, and
   `server/transports.py` is the import path for both in application code.
   `server/auth.py` owns the unified `AuthPolicy` / `BearerTokenAuth` layer,
@@ -458,7 +460,7 @@ with `just test` and `just docs`.
 
 - Public ingress authenticates and validates resource bounds before minting a
   stream token, constructing providers, or starting a session.
-- `VoiceServer` and its shared transport/auth helpers own multi-session
+- The server modules and their shared capacity/auth helpers own multi-session
   admission, startup rollback, draining, and shutdown. Runnable examples and
   scaffolds delegate to those helpers instead of maintaining alternate
   production lifecycle implementations.

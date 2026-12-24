@@ -323,6 +323,35 @@ async def test_cancel_handler_tasks_reports_cleanup_failure(
     assert "handler cleanup failed" in caplog.text
 
 
+async def test_cancel_handler_tasks_reports_failure_after_hard_timeout(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def handler() -> None:
+        started.set()
+        while not release.is_set():
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                continue
+        raise RuntimeError("late handler cleanup failed")
+
+    task = asyncio.create_task(handler(), name="easycat-test-websocket-handler")
+    await started.wait()
+
+    with caplog.at_level(logging.ERROR, logger="easycat.server._websocket_runtime"):
+        await cancel_handler_tasks([task], timeout_s=0.01)
+        assert not task.done()
+        release.set()
+        with pytest.raises(RuntimeError, match="late handler cleanup failed"):
+            await task
+        await asyncio.sleep(0)
+
+    assert "WebSocket handler task easycat-test-websocket-handler failed" in caplog.text
+
+
 async def test_cancelled_drain_preserves_connection_bookkeeping_for_retry() -> None:
     events: list[str] = []
     manager = _Manager(events)

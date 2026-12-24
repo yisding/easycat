@@ -1812,7 +1812,7 @@ def _fake_serve_web(
         add_options=Mock(),
         add_static=Mock(),
     )
-    app = SimpleNamespace(router=router)
+    app = SimpleNamespace(router=router, middlewares=[])
     runner = SimpleNamespace(setup=AsyncMock(), cleanup=AsyncMock())
     site = SimpleNamespace(
         start=AsyncMock(side_effect=start_error),
@@ -1822,6 +1822,7 @@ def _fake_serve_web(
         Application=Mock(return_value=app),
         AppRunner=Mock(return_value=runner),
         TCPSite=Mock(return_value=site),
+        middleware=lambda handler: handler,
     )
     return web, runner, site
 

@@ -53,69 +53,42 @@ should authenticate with `Authorization: Bearer <token>`.
 window, while `EASYCAT_WS_FORCE_SHUTDOWN_TIMEOUT_S` (default `10`) bounds
 forced cleanup.
 
-> **Breaking change — `?token=` query auth is now off by default.** The
-> WebSocket and WebRTC serve helpers used to accept a `?token=` query parameter
-> unconditionally whenever a token was set. Query-token auth is now gated behind
-> `allow_query_token` (default **`False`**). Bearer-header clients are
-> unaffected. The bundled WebSocket browser client relies on `?token=` (browsers
-> cannot set headers on the WebSocket handshake), so pass `allow_query_token=True`
-> as a loopback/dev opt-in to keep it working locally:
->
-> ```python
-> run_websocket_config_server(config, allow_query_token=True)  # dev only
-> ```
->
-> The bundled WebRTC client sends `Authorization: Bearer` and is **not** affected.
+`?token=` query authentication is off by default, because URLs end up in logs.
+The bundled WebSocket browser client relies on it (browsers cannot set headers on
+the WebSocket handshake), so pass `allow_query_token=True` as a loopback/dev
+opt-in to use that client with a token:
+
+```python
+run_websocket_config_server(config, allow_query_token=True)  # dev only
+```
+
+The bundled WebRTC client sends `Authorization: Bearer` and does not need it.
 
 ## Unified auth model
 
-The `easycat.server.auth` policy layer is shared by `VoiceServer`'s WebSocket
-and WebRTC paths and by the standalone WebTransport server:
+The WebSocket, browser, and WebTransport servers share one token check
+(`easycat.server.auth`): `Authorization: Bearer <token>`, compared in constant
+time, with `?token=` as an opt-in. A blank token counts as no token.
 
-- `NoAuth` — open access (loopback/dev).
-- `BearerTokenAuth(token=..., allow_query_token=False)` — constant-time
-  (`hmac.compare_digest`) bearer-header auth; `?token=` query auth is opt-in.
-- `bearer_auth_from_env("EASYCAT_SERVE_TOKEN")` — build a `BearerTokenAuth` from
-  the shipped `EASYCAT_SERVE_TOKEN` env var (returns `None` when unset).
-
-```python
-from easycat.server import BearerTokenAuth, VoiceServer, VoiceServerConfig
-
-server = VoiceServer.from_app(
-    app,
-    VoiceServerConfig(host="0.0.0.0", auth=BearerTokenAuth(token="...")),
-)
-server.run()
-```
-
-**`VoiceServer` listens on two ports.** HTTP, `/health/*`, `/metrics`, and
-`/webrtc/*` are served on `port` (default `8080`). WebSocket callers connect to
-`/ws` on `port + 1` (`8081`); on the HTTP port that path is a 404. Open both
-ports, and route `/ws` to the second one at your proxy. `enable_websocket=False`
-leaves only the first.
-
-**Non-loopback binds require a token.** `VoiceServer`, the standalone
-WebSocket/WebRTC helpers, and `WebTransportServer` all raise `ValueError` at
-`start()` when binding a non-loopback host (for example `0.0.0.0`) without a
-token. The **only** escape hatch is the structured
-`unsafe_allow_no_auth=True` field. Twilio uses its own required webhook and
-media-handshake signature validation because provider callbacks must be
-public; local microphone transports do not bind a network listener.
+**A public bind needs a token.** Each of these servers raises `ValueError` at
+startup when it would bind a non-loopback host (for example `0.0.0.0`) without
+one. The **only** escape hatch is `unsafe_allow_no_auth=True`. The Twilio and
+Telnyx servers check the provider's signature on every webhook and a one-time
+token on the media socket instead, because provider callbacks must be public;
+local microphone transports do not bind a network listener.
 
 ### Binding a typed principal
 
-`AuthResult` is deliberately only a verdict. Keep tenant and caller identity in
-an application-owned type, and use one verifier in both places that need it:
-the `AuthPolicy` rejects invalid credentials before session construction, then
-the session factory reads the accepted handshake from the transport and
-re-verifies it to recover the typed principal.
+The server's token says that a caller may connect. Who the caller is belongs to
+your application: send it as its own signed value and verify that in the config
+factory, which runs once per caller and can read the accepted handshake from the
+transport.
 
 ```python
 from dataclasses import dataclass
 
 from easycat import EasyConfig
-from easycat.server import VoiceServer, VoiceServerConfig
-from easycat.server.auth import AuthResult, RequestLike, from_websocket
+from easycat.server import run_websocket_config_server
 from easycat.transports import WebSocketConnectionTransport
 
 
@@ -126,27 +99,10 @@ class CallPrincipal:
     call_id: str
 
 
-class CallContextAuth:
-    def authenticate(self, request: RequestLike) -> CallPrincipal | None:
-        # Application code verifies the signature, expiry, audience, and claims.
-        return verify_call_context(request.authorization_header)
-
-    def authorize(self, request: RequestLike) -> AuthResult:
-        principal = self.authenticate(request)
-        reason = "allowed" if principal is not None else "invalid"
-        return AuthResult(allowed=principal is not None, reason=reason)
-
-
-auth = CallContextAuth()
-
-
-def session_factory(transport: WebSocketConnectionTransport) -> EasyConfig:
-    request = transport.request
-    if request is None:
-        raise RuntimeError("accepted WebSocket request is unavailable")
-    principal = auth.authenticate(from_websocket(request.headers, request.path))
-    if principal is None:
-        raise RuntimeError("accepted credentials no longer validate")
+def config(transport: WebSocketConnectionTransport) -> EasyConfig:
+    # Application code verifies the signature, expiry, audience, and claims, and
+    # raises when one of them is wrong. That closes the connection.
+    principal: CallPrincipal = verify_call_context(transport.request.headers.get("X-Call-Context"))
     return EasyConfig(
         transport=transport,
         agent=build_agent(principal.tenant_id, principal.agent_version_id),
@@ -154,56 +110,33 @@ def session_factory(transport: WebSocketConnectionTransport) -> EasyConfig:
     )
 
 
-server = VoiceServer(
-    VoiceServerConfig(host="0.0.0.0", auth=auth),
-    session_factory=session_factory,
-)
+run_websocket_config_server(config)
 ```
 
-Do not parse a token without verifying it in the factory. Re-verification keeps
-the factory correct even when credentials can expire or be revoked between the
-accept check and session construction. For WebRTC, use the same pattern with
-`transport.offer_request` and `from_aiohttp_request(...)`.
+Do not read a claim without verifying it. For WebRTC, use the same pattern with
+`transport.offer_request`.
 
 ## Graceful shutdown
 
-`VoiceServer.stop()` (and `stop(force=True)`) drain through the shared
-capacity/draining collaborator, not `SessionManager`:
+On `SIGINT` or `SIGTERM` every built-in server drains the same way:
 
-1. Set the draining flag — a connection that is just arriving is rejected (WS
-   close code `1013`, reason `Server is draining`).
-2. Close the aiohttp listeners and the raw-`websockets` `/ws` listener. From here
-   on new clients, and health probes, get "connection refused".
-3. Wait for active sessions up to `drain_timeout_s` (default
-   `drain_mode="stop_sessions"` starts graceful `session.stop()` immediately).
-4. Force-escalate (`session.stop(force=True)`) anything still active after the
-   window; `force_shutdown_timeout_s` bounds the forced phase.
+1. It turns new callers away: a WebSocket closes with code `1013` and the reason
+   `Server is draining`, and a WebRTC offer gets `503`.
+2. It closes its listeners. From here on new clients, and health probes, get
+   "connection refused".
+3. It stops every session gracefully and waits up to `drain_timeout_s` for them.
+   A reply in progress finishes, for up to 10 seconds, and the caller's
+   connection stays up meanwhile. A caller who is talking or silent is
+   disconnected at once.
+4. It stops whatever is still active by force; `force_shutdown_timeout_s` bounds
+   that phase.
 
-A caller who is listening to a reply hears it to its end, for up to 10 seconds:
-a graceful `session.stop()` waits for it, and open `/ws` and WebRTC connections
-stay up meanwhile.
+The process manager must allow `drain_timeout_s` plus `force_shutdown_timeout_s`
+before it kills the process.
 
-`stop(force=True)` collapses the drain window to zero and force-stops
-immediately.
-
-What a caller hears depends on the mode and the moment:
-
-| The caller is | `stop_sessions` (default) | `await_natural_end` |
-|---|---|---|
-| waiting for a reply, or hearing one | the reply finishes (at most 10 s), then the call ends | the call goes on |
-| talking, or silent | the call ends at once | the call goes on |
-| still connected after `drain_timeout_s` (default 30 s) | cut off | cut off, also in mid-reply |
-
-For rolling restarts, use `VoiceServerConfig(drain_mode="await_natural_end")` and
-set `drain_timeout_s` near the longest call you accept. New connections are
-rejected and open media connections stay up until the caller hangs up or the
-window expires. The process manager must allow `drain_timeout_s` plus
-`force_shutdown_timeout_s` before it kills the process.
-
-The standalone WebSocket and WebRTC helpers and the Twilio and Telnyx servers
-have no `drain_mode`. At shutdown they stop every session gracefully: a reply in
-progress finishes (at most 10 s, or `drain_timeout_s` if that is shorter), and
-every other call ends at once.
+There is no mode that waits for callers to hang up. For a rolling restart, take
+the server out of the load balancer first, wait until `/metrics` reports no
+`active_sessions` (or as long as you accept to wait), and send `SIGTERM` then.
 
 ## WebRTC browser servers
 
@@ -233,7 +166,7 @@ run_webrtc_config_server(config, webrtc_transport_config_from_env())
 Each `POST /offer` creates an isolated EasyCat session. `GET /config` serves
 ICE server configuration for the bundled browser client, `POST /stats` accepts
 sanitized WebRTC stats snapshots, and `/health` reports `status`,
-`active_sessions`, and `max_sessions` for readiness checks.
+`active_sessions`, and `max_sessions`.
 For public deployments, put the signaling server behind HTTPS so
 `getUserMedia()` works, configure TURN, set `WEBRTC_SIGNALING_TOKEN` so
 `/config`, `/offer`, and `/stats` require a bearer token, and tune
@@ -249,31 +182,12 @@ still gather a relay candidate. Browser-side relay requires
 `WEBRTC_EXPOSE_ICE_CREDENTIALS=1`; expose only short-lived TURN credentials (or
 use this with a trusted demo), because every authorized client can read them.
 
-### Flat routes vs. the `VoiceServer` `/webrtc/*` namespace
+Set `EASYCAT_WEBRTC_STATS_PATH` to append sanitized browser connection stats to a
+JSONL file.
 
-The route paths differ by surface, but the handlers are one shared
-implementation (`easycat.server.webrtc_routes.WebRTCRoutes`):
-
-- **Standalone `run_webrtc_config_server()`** keeps the **flat** routes
-  `/offer`, `/config`, `/stats` (and root + bundled client at `/`). Set
-  `EASYCAT_WEBRTC_STATS_PATH` to append sanitized browser connection stats to
-  a JSONL file.
-- **`VoiceServer`** mounts the **namespaced** routes `/webrtc/offer`,
-  `/webrtc/config`, `/webrtc/stats` on the same aiohttp listener as
-  `/health/*`. WebRTC offers reserve through the SAME capacity gate as `/ws`,
-  so capacity, draining, and `stop()` drain span both transports. Enable it via
-  `VoiceServerConfig(enable_webrtc=True)` (the default) with a configured
-  `session_factory`; the unified `AuthPolicy` guards the mounted routes, and the
-  `allow_query_token` default-off posture applies (the WebRTC client uses the
-  `Authorization` header, so it is unaffected).
-
-The SAME bundled client HTML serves both. It resolves its route base from a
-`?webrtc=<prefix>` query parameter (defaulting to `""` for the flat helper);
-`VoiceServer`'s root redirect appends `?webrtc=/webrtc` so the served client
-targets the namespaced routes. It drops any legacy `?token=` rather than copy a
-secret into another HTTP request; bootstrap the bundled client with the
-`#token=` fragment instead. A custom client can target either surface by
-setting `?webrtc=` (or its own base) accordingly.
+When a reverse proxy serves the app under a path, name that path in `?webrtc=`,
+for example `/voice/webrtc_client.html?webrtc=/voice`: the bundled client then
+sends its requests to `/voice/offer`, `/voice/config`, and `/voice/stats`.
 
 ## WebTransport servers
 
@@ -387,101 +301,51 @@ The `journal_backend="libsql"` alternative uses `EASYCAT_LIBSQL_URL` and
 [docker.md's "Litestream and libSQL replicas in a container"](docker.md#litestream-and-libsql-replicas-in-a-container)
 for container wiring and the crash-recovery gap on the libSQL backend.
 
-**Readiness probes.** `VoiceServer` (the process layer behind
-`run_webrtc_config_server()` and `VoiceServer.from_app(...)`) serves
-`GET /health/live` (loop responsiveness), `GET /health/ready` (draining /
-capacity / route-stack / manifest+plan checks — 200 only when every check
-passes), and `GET /health` (the full JSON snapshot, also summarized above).
-Point a Kubernetes readiness probe, an ALB target-group health check, or a
-Docker `HEALTHCHECK` at `/health/ready` rather than a bare TCP connect —
-plain WebSocket-only servers such as `run_websocket_config_server()` do not
-serve an HTTP endpoint at all, so they can only be probed at the TCP level
-(see docker.md's ["Container health checks"](docker.md#container-health-checks)
-for the concrete `HEALTHCHECK` wiring and its `EASYCAT_HEALTH_URL` switch).
-
-The pre-deploy preflight for the same selection `/health/ready` evaluates is
-`easycat doctor --manifest easycat.toml --profile <name>`: it diagnoses the
-credential, install extra, and manifest reference every selected role needs
-against the target machine, statically — the profile's application module is
-never imported or run and no provider is called. See
-[the CLI reference](../cli.md#first-run-and-scaffolding).
-
-**Metrics scraping.** `VoiceServer`'s `GET /metrics` is a read-only, PII-safe
-JSON snapshot of in-process counters/gauges — poll it directly without an
-OTel SDK. For histograms and traces, install an OTel SDK/exporter and
-initialize `MeterProvider`/`TracerProvider` yourself before creating
-sessions (EasyCat's `easycat._observability` facade is a no-op without one);
-point the standard `OTEL_EXPORTER_OTLP_ENDPOINT` /
-`OTEL_EXPORTER_OTLP_PROTOCOL` / `OTEL_SERVICE_NAME` environment variables at
-your collector, which then bridges to a Prometheus scrape target or your
-backend of choice. See
+**Metrics scraping.** For counts, poll `GET /metrics` (see
+[Health and metrics](#health-and-metrics)); it needs no OTel SDK. For histograms
+and traces, install an OTel SDK/exporter and initialize
+`MeterProvider`/`TracerProvider` yourself before creating sessions (EasyCat's
+`easycat._observability` facade is a no-op without one); point the standard
+`OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_PROTOCOL` /
+`OTEL_SERVICE_NAME` environment variables at your collector, which then bridges to
+a Prometheus scrape target or your backend of choice. See
 [observability.md](../observability.md#d-opentelemetry-facade) for the full
 metric/attribute catalog and the PII-safety allow-list, and docker.md's
 ["Scraping metrics"](docker.md#scraping-metrics) for the container-specific
 walkthrough.
 
-### Readiness and plan endpoints
+## Health and metrics
 
-`/health` and `/health/ready` are **unauthenticated** so a probe can reach them,
-and they stay deliberately content-free: they report *that* a selection is
-blocked, never which secret is missing. `/health/ready`'s `reasons` carry only
-check names (`plan_has_blocking_errors`, `manifest_not_loaded`, `draining`,
-`at_capacity`, `route_stack_not_ready`), and `/health` reflects the same verdict
-as `checks.providers.status = "degraded"`. Neither body names a variable, an
-extra, or a manifest path.
+The browser, WebSocket, Twilio, and Telnyx servers answer three more paths on
+their HTTP port. For the phone servers that is the webhook's port, not the media
+port.
 
-The blocking reasons behind that verdict use one `key:value` grammar —
-`missing_env:<VAR>`, `missing_extra:<extra>`,
-`missing_backend:<role>:<provider>` for a selected backend whose SDK is absent
-even though it declares no pip extra (`vad:krisp`, say), `unset_reference:<VAR>`
-for a configured `bearer-env:` reference whose variable is unset, and the
-sibling `incomplete_selection:[voice.<name>]` token, which names a manifest path
-and never a value. A defect keeps its own `reason`, so an absent reference
-value and a structurally incomplete profile stay distinguishable. They are what
-`ProviderPlan.blocking_errors()` returns, and they reach an operator through the
-authenticated `/plan` body's `blocking_errors` (and through
-`easycat plan --json`), not through the probe endpoints.
+| Path | Answer | Token |
+|---|---|---|
+| `GET /health/live` | `200 {"status": "ok"}` while the process can answer | none |
+| `GET /health/ready` | the same, or `503 {"status": "not_ready", "reasons": [...]}` | none |
+| `GET /metrics` | the server's counts as JSON | the server's bearer token |
 
-`/plan` sits next to them behind the same bearer auth as `/metrics`,
-`/manifest`, and `/capabilities`, and reports *which* issue. It returns the
-eight keys `easycat plan --json` emits — `profile`, `selected`, `missing_env`,
-`missing_extras`, `missing_backends`, `warnings`, `blocking_errors`,
-`has_blocking_errors` — plus `manifest_loaded` and an additive `issues` array.
-Each issue carries `code` (`EASYCAT_E203`, `EASYCAT_E202`, `EASYCAT_E211`,
-`EASYCAT_E604`, `EASYCAT_E602`, `EASYCAT_E104`), a content-free `reason`
-(`missing_env`, `missing_extra`, `missing_backend`, `unset_reference`,
-`incomplete_selection`, `unresolvable_profile`), a `severity` of `blocking` or
-`warning`, and any of `field`, `role`, `detail`, and `fix`. Every blocking
-reason above has a coded issue: `missing_backend:<role>:<provider>` is reported
-as `EASYCAT_E211`, carrying that same `role:provider` pair in `field`, and its
-fix names the vendor SDK rather than an `easycat[...]` extra the backend does
-not declare. No secret-shaped manifest value can reach
-the body. The only issue whose text interpolates the manifest —
-`incomplete_selection` — is passed through the redactor; every other
-`detail`/`fix` is verbatim error-registry text over planner catalog metadata
-(env-var names, install extras, role names) and is left byte-identical to what
-`easycat doctor` prints for the same code, so a copy-pasteable fix stays
-copy-pasteable. An `unset_reference`'s variable name is safe to echo because
-`bearer-env:` parsing rejects a reference that is not a well-formed env-var
-name or that matches the shared secret detector.
-When the profile cannot be resolved at all, `blocking_errors[0]` keeps its
-`plan_unresolvable: ` prefix and the coded message follows it;
-`/capabilities` keeps its `profile`/`roles`/`all_capabilities` shape and adds
-the same `issues` entry instead of dropping the reason. On `/plan` the `issues`
-key is always present (an empty array when nothing is wrong); on
-`/capabilities` it appears **only** when the profile cannot be resolved, so read
-it there with a default (`body.get("issues", [])`).
+The `reasons` are `draining` and `at_capacity`; they never name a caller or a
+setting. Point a load balancer or a Kubernetes readiness probe at `/health/ready`
+and a liveness probe at `/health/live`. A full server is healthy, so do not
+restart it for a failed readiness probe.
 
-`/health/ready` is **red when the selected profile is statically incomplete**,
-not only when a credential or extra is missing: a phone (`twilio`/`telnyx`)
-profile with no `token`, or a profile whose own `[voice.<name>] token`
-reference points at an unset variable, cannot serve a single call — both raise
-per connection — so readiness reports that up front rather than accepting
-traffic and failing on the first call. An unset `[server] auth` variable is
-**not** in that set: `VoiceServer.from_manifest` already refuses to construct
-the server, so such a process never reaches `/health/ready` at all. It is
-reported as a `warning`-severity issue on `/plan` and by `easycat doctor`
-instead.
+`/metrics` answers with `active_sessions`, `max_sessions`, `draining`,
+`requests_total`, and `sessions_rejected_total` (callers turned away because the
+server was full or draining, or because their token was wrong). It is open when
+the server has no token, which a public bind does not allow by accident. The phone
+servers have no caller token, so there it is `EASYCAT_SERVE_TOKEN`; without that
+variable, `/metrics` answers `401` unless `http_host` is a loopback address.
+
+On a WebSocket server these three paths are reserved: a client that opens a
+WebSocket on one of them gets the HTTP answer.
+
+The browser server also keeps `GET /health`, with `status`, `active_sessions`, and
+`max_sessions`, without a token.
+
+A WebTransport server speaks HTTP/3 over UDP and has no plain HTTP listener, so it
+answers none of these. Probe it with a WebTransport client.
 
 ## Operations checklist
 
@@ -493,16 +357,16 @@ instead.
 - **Limits:** set per-process session caps (`EASYCAT_WS_MAX_SESSIONS`,
   `WEBRTC_MAX_SESSIONS` / `WebRTCTransportConfig.max_sessions`, or
   WebTransport's `max_concurrent_sessions`) and load test before raising them.
-- **Shutdown:** fail readiness first, stop accepting new connections, give live
-  calls a bounded drain window, then force-stop remaining sessions before the
-  process manager's graceful-shutdown timeout expires.
+- **Shutdown:** take the server out of the load balancer first, stop accepting new
+  connections, give live calls a bounded drain window, then force-stop remaining
+  sessions before the process manager's graceful-shutdown timeout expires.
 - **Persistence:** mount the resolved data root before running with
   `debug="full"` in production. `EasyConfig.data_dir` takes precedence over
   `EASYCAT_DATA_DIR`; when neither is set, the root is `.easycat`. See
   "Journal persistence, replication, and metrics scraping" above.
 - **Health probes:** point liveness/readiness checks at `/health/live` /
-  `/health/ready` for `VoiceServer`-based servers; fall back to a TCP connect
-  for WebSocket-only servers with no HTTP surface.
+  `/health/ready`; a WebTransport server has no plain HTTP listener and needs its
+  own probe.
 - **Observability:** export journals/debug bundles, track connect/disconnect
   counts, close codes, queue drops, WebRTC ICE states, Twilio `stop` events,
   and first-audio latency per transport.

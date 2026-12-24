@@ -27,9 +27,8 @@ services:
       - easycat-journal:/app/.easycat
     restart: unless-stopped
     # Delegates to the image's own HEALTHCHECK (docker/healthcheck.py), which
-    # TCP-probes EASYCAT_WS_HOST/EASYCAT_WS_PORT for this raw-websockets
-    # example; set EASYCAT_HEALTH_URL instead if you swap the CMD for a
-    # VoiceServer-based script that serves /health/ready.
+    # asks GET /health/live on EASYCAT_WS_HOST/EASYCAT_WS_PORT. Set
+    # EASYCAT_HEALTH_URL if you swap the CMD for a server on another port.
     healthcheck:
       interval: 30s
       timeout: 3s

@@ -1,9 +1,8 @@
 """Unit tests for the unified ``easycat.server.auth`` layer.
 
 These exercise behavior (not call-spy assertions) for the bearer/query token
-policies, the ``NoAuth`` open policy, the structured non-loopback bind guard
-(the property that closes the ``0.0.0.0`` WebSocket gap), the env helper, and
-the ``RequestLike`` adapters for all three server request shapes.
+policies, the structured non-loopback bind guard, the env helper, and the
+``RequestLike`` adapters for all three server request shapes.
 """
 
 from __future__ import annotations
@@ -13,7 +12,6 @@ import pytest
 from easycat.server.auth import (
     EASYCAT_SERVE_TOKEN_ENV,
     BearerTokenAuth,
-    NoAuth,
     authorized_bind,
     bearer_auth_from_env,
     enforce_bind_guard,
@@ -167,14 +165,6 @@ def test_whitespace_token_does_not_authorize() -> None:
     assert result.allowed is False
 
 
-# ── NoAuth ───────────────────────────────────────────────────────────
-
-
-def test_noauth_always_allows() -> None:
-    auth = NoAuth()
-    assert auth.authorize(from_aiohttp_request(_AiohttpReq({}, {}))).allowed is True
-
-
 # ── enforce_bind_guard ───────────────────────────────────────────────
 
 
@@ -206,40 +196,6 @@ def test_bind_guard_allows_non_loopback_with_unsafe_escape_hatch() -> None:
     enforce_bind_guard("0.0.0.0", auth=None, unsafe_allow_no_auth=True)
 
 
-def test_bind_guard_raises_for_noauth_without_escape_hatch() -> None:
-    # ``NoAuth`` carries no token, so a non-loopback bind still raises unless the
-    # escape hatch is explicit.
-    with pytest.raises(ValueError):
-        enforce_bind_guard("0.0.0.0", auth=NoAuth())
-
-
-# ── F1: the escape hatch is honored from the POLICY field, not just the
-# ``unsafe_allow_no_auth`` parameter (previously the policy field was dead code).
-
-
-def test_bind_guard_default_raises_for_non_loopback_no_token() -> None:
-    # Fail-safe default: neither the parameter nor a policy escape hatch set.
-    with pytest.raises(ValueError):
-        enforce_bind_guard("0.0.0.0", auth=NoAuth(unsafe_allow_no_auth=False))
-
-
-def test_bind_guard_honors_noauth_policy_escape_hatch() -> None:
-    # ``NoAuth(unsafe_allow_no_auth=True)`` must be honored even though the
-    # ``unsafe_allow_no_auth`` PARAMETER is left at its default (False).
-    enforce_bind_guard("0.0.0.0", auth=NoAuth(unsafe_allow_no_auth=True))
-
-
-def test_bind_guard_honors_bearer_token_policy_escape_hatch() -> None:
-    # A tokenless ``BearerTokenAuth`` is unusual, but its policy-carried
-    # ``unsafe_allow_no_auth=True`` must still open the bind (the field was
-    # silently ignored before the fix).
-    enforce_bind_guard(
-        "0.0.0.0",
-        auth=BearerTokenAuth(token="", unsafe_allow_no_auth=True),
-    )
-
-
-@pytest.mark.asyncio
 async def test_authorized_bind_rejects_before_constructing_binder() -> None:
     called = False
 

@@ -283,40 +283,32 @@ async def test_docker_healthcheck_http_requires_2xx(
     assert await healthcheck["_check_http"]("http://127.0.0.1/health") is expected
 
 
-async def test_docker_healthcheck_tcp_uses_async_loopback_probe(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("environ", "url"),
+    [
+        ({}, "http://127.0.0.1:8765/health/live"),
+        # A wildcard bind address is no probe destination.
+        (
+            {"EASYCAT_WS_HOST": "0.0.0.0", "EASYCAT_WS_PORT": "9000"},
+            "http://127.0.0.1:9000/health/live",
+        ),
+        ({"EASYCAT_WS_HOST": "::"}, "http://[::1]:8765/health/live"),
+        (
+            {"EASYCAT_WS_HOST": "0.0.0.0", "EASYCAT_HEALTH_URL": "http://127.0.0.1:8080/x"},
+            "http://127.0.0.1:8080/x",
+        ),
+    ],
+)
+def test_docker_healthcheck_probes_the_running_server(
+    monkeypatch: pytest.MonkeyPatch, environ: dict[str, str], url: str
 ) -> None:
-    healthcheck = await asyncio.to_thread(
-        runpy.run_path,
-        str(REPO_ROOT / "docker" / "healthcheck.py"),
-    )
-    calls: list[tuple[str, int]] = []
+    for name in ("EASYCAT_WS_HOST", "EASYCAT_WS_PORT", "EASYCAT_HEALTH_URL"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in environ.items():
+        monkeypatch.setenv(name, value)
+    healthcheck = runpy.run_path(str(REPO_ROOT / "docker" / "healthcheck.py"))
 
-    class _Writer:
-        closed = False
-        waited_closed = False
-
-        def close(self) -> None:
-            self.closed = True
-
-        async def wait_closed(self) -> None:
-            self.waited_closed = True
-
-    writer = _Writer()
-
-    async def _open_connection(host: str, port: int) -> tuple[object, _Writer]:
-        calls.append((host, port))
-        return object(), writer
-
-    monkeypatch.setattr(healthcheck["asyncio"], "open_connection", _open_connection)
-
-    assert await healthcheck["_check_tcp"]("0.0.0.0", 8765)
-    assert calls == [("127.0.0.1", 8765)]
-    assert writer.closed
-    assert writer.waited_closed
-
-    assert await healthcheck["_check_tcp"]("::", 8765)
-    assert calls[-1] == ("::1", 8765)
+    assert healthcheck["_health_url"]() == url
 
 
 async def test_docker_entrypoint_warns_when_missing_data_dir_parent_is_unwritable(

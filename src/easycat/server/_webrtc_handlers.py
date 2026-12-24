@@ -1,31 +1,13 @@
-"""Shared stateless WebRTC signaling surface (QS6 M7 convergence).
+"""The WebRTC signaling handlers that need no peer connection.
 
-Both the singleton :class:`~easycat.transports.webrtc.WebRTCTransport` and the
-multi-session :class:`~easycat.server.webrtc_routes.WebRTCRoutes` expose the SAME
-config / stats / health / root / cors signaling surface. Before QS6 that surface
-was copy-pasted into both classes and kept "byte-identical" by docstring promise
-only, with no test enforcing it (and the transport's auth had a latent non-ASCII
-DoS). It now lives here ONCE, in :class:`WebRTCSignalingHandlers`, parameterized
-by ``(config, AuthPolicy | None, stats, ...)`` — there is a single implementation
-to audit, and both owners delegate to it.
+:class:`WebRTCSignalingHandlers` answers config, stats, health, root and CORS
+requests for both the single-peer :class:`~easycat.transports.webrtc.WebRTCTransport`
+and the multi-session :class:`~easycat.server.webrtc_routes.WebRTCRoutes`. The
+``/offer`` negotiation stays with each owner, because it differs between them.
 
-Only genuinely per-peer negotiation (``_handle_offer``) stays on each owner: it
-is semantically different between the singleton transport (one peer connection)
-and the multi-session routes (one isolated peer + session per accepted offer).
-
-Auth is unified on :class:`~easycat.server.auth.AuthPolicy`: pass a
-:class:`~easycat.server.auth.BearerTokenAuth` when a token is configured, or
-``None`` for open access (the loopback / dev default). ``allow_query_token``
-lives on the policy. This is also the CANONICAL reconciliation of the previously
-diverged ``_stats_write_permitted`` (transport read ``config.auth_token``; routes
-read the policy): both now derive it from the injected policy.
-
-Import weight: this module imports only stdlib, the leaf ``is_loopback_host``,
-and the focused WebRTC config/stats modules. aiohttp is NEVER imported here —
-the ``web`` module is passed in by the caller (the transport resolves it in
-``connect``; the routes resolve it in ``register``), so ``import easycat.server``
-stays light and the ``webrtc`` extra stays optional. The transport imports this
-module LAZILY so importing the transport pulls no server package at load.
+aiohttp is never imported here: the owner passes its ``web`` module in, so the
+``webrtc`` extra stays optional. The transport imports this module lazily, so
+importing the transport pulls in no server package.
 """
 
 from __future__ import annotations
@@ -52,7 +34,7 @@ from easycat.transports._webrtc_stats import (
 )
 
 if TYPE_CHECKING:
-    from easycat.server.auth import AuthPolicy
+    from easycat.server.auth import AuthPolicy, AuthReason
 
 
 def _origin_matches_request(origin: str, request: Any) -> bool:
@@ -70,7 +52,7 @@ class WebRTCSignalingHandlers:
     Parameterized by the shared :class:`WebRTCTransportConfig`, an optional
     unified :class:`AuthPolicy` (``None`` == open access), a per-server
     :class:`WebRTCStatsState`, and the small per-surface knobs that legitimately
-    differ (``has_bundled_client`` / ``client_base`` for the root redirect, and a
+    differ (``has_bundled_client`` for the root redirect, and a
     ``health_payload`` builder). Holds NO peer-connection state.
     """
 
@@ -82,7 +64,6 @@ class WebRTCSignalingHandlers:
         auth: AuthPolicy | None,
         stats: WebRTCStatsState,
         has_bundled_client: bool = False,
-        client_base: str = "",
         health_payload: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         self._config = config
@@ -90,7 +71,6 @@ class WebRTCSignalingHandlers:
         self._auth = auth
         self._stats = stats
         self.has_bundled_client = has_bundled_client
-        self._client_base = client_base
         self._health_payload = health_payload
 
     # ── CORS ──────────────────────────────────────────────────────────
@@ -130,11 +110,9 @@ class WebRTCSignalingHandlers:
         """Authorize ``request`` through the unified :class:`AuthPolicy` (bool shim)."""
         return self.auth_reason(request) == "allowed"
 
-    def auth_reason(self, request: Any) -> str:
+    def auth_reason(self, request: Any) -> AuthReason:
         """Return the ``AuthReason`` for ``request`` (``None`` policy == open access).
 
-        Returns the ``AuthReason`` Literal (``allowed`` / ``missing`` / ``invalid``)
-        so a rejection metric can carry the right ``easycat.auth_result`` label.
         Routing through :class:`BearerTokenAuth` guards the attacker-controlled
         credential against a non-ASCII value (``hmac.compare_digest`` raises
         ``TypeError`` on non-ASCII), so a non-ASCII credential is a clean deny,
@@ -333,12 +311,10 @@ class WebRTCSignalingHandlers:
     async def handle_root(self, request: Any) -> Any:
         """``GET /`` — redirect to the bundled client, else a JSON endpoint hint.
 
-        A trusted mount base (``client_base``, e.g. ``/webrtc``) always replaces
-        whatever the client supplied. In flat mode (``client_base == ""``) there
-        is no trusted base, so a sanitized same-origin ``?webrtc=`` prefix
-        (reverse-proxy path prefixes) is preserved and any untrusted / cross-origin
-        value dropped. A legacy ``?token=`` is also dropped so the redirect does
-        not copy a secret into another request or browser-history entry.
+        A sanitized same-origin ``?webrtc=`` prefix (for a reverse proxy that
+        serves this app under a path) is preserved and a cross-origin value
+        dropped. ``?token=`` is dropped too, so the redirect does not copy a
+        secret into another request or browser-history entry.
         """
         web = self._web
         if self.has_bundled_client:
@@ -354,7 +330,7 @@ class WebRTCSignalingHandlers:
                 if key == "token":
                     continue
                 params.append((key, value))
-            base = self._client_base or sanitize_webrtc_base(user_base)
+            base = sanitize_webrtc_base(user_base)
             if base:
                 params.append(("webrtc", base))
             if params:

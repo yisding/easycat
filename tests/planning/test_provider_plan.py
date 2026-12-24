@@ -419,18 +419,3 @@ def test_plan_to_dict_is_the_plan_projection_both_json_surfaces_use() -> None:
     assert payload["selected"] == {
         role: selection_to_dict(selection) for role, selection in plan.selected.items()
     }
-
-
-def test_plan_to_dict_key_set_matches_the_server_empty_plan_branches() -> None:
-    """``/plan``'s top-level key set must not depend on which branch answered.
-
-    ``VoiceServer.plan_payload`` has two branches with no resolved plan (a
-    factory-only server, an unresolvable profile) that build their payload by
-    hand from ``_empty_plan_gaps()``. A client reading ``missing_backends`` on the
-    unresolvable-profile path — the diagnostic case — must not get a ``KeyError``.
-    """
-    from easycat.server.voice_server import _empty_plan_gaps
-
-    hand_built = {"profile", "selected", *_empty_plan_gaps(), "blocking_errors"}
-    hand_built.add("has_blocking_errors")
-    assert hand_built == _PLAN_PAYLOAD_KEYS
