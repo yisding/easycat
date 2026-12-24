@@ -133,6 +133,11 @@ sequenceDiagram
     end
 ```
 
+`run(session)` is the whole diagram in one call: it registers the session under its
+`session_id`, starts it, waits for `Session.wait_ended()`, and removes it. The
+servers in this repository call `add` and `remove` themselves, because each of
+them has a drain rule of its own.
+
 The manager relies on idempotent `Session.stop()`. It retains a key until stop
 completes successfully and owns one stop task per key, so a cancelled waiter
 does not lose the actual teardown. Those keyed operations also share a named

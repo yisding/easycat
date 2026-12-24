@@ -9,6 +9,11 @@ versioning contract that begins at 1.0.0 is documented in
 
 ### Added
 
+- `Session.run()` runs one conversation from start to stop in your own event
+  loop, and `SessionManager.run(session)` does the same for one of many.
+  `Session.wait_ended()` returns when the caller leaves, when the bot ends the
+  call, or when `stop()` has finished. It replaces `wait_closed()`, which did
+  not notice a caller hanging up.
 - Release-readiness checks, including installed version metadata and strict
   release-tag validation.
 - In-band DTMF output. `Session.play_dtmf_tones(digits, ...)` renders ITU-T

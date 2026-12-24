@@ -13,10 +13,11 @@ Use this shape for every network transport:
 1. Accept a client connection or signaling offer.
 2. Create a fresh per-client transport.
 3. Build an `EasyConfig` with that transport.
-4. Create and start one `Session` with `SessionManager`.
-5. Wait for the protocol connection to close.
-6. Stop that session and release the concurrency slot.
-7. During process shutdown, stop the listener first, then stop active sessions.
+4. Create one `Session` and `await manager.run(session)`. `SessionManager` starts
+   it, waits until the caller leaves or the bot ends the call, and stops it.
+5. Release the concurrency slot.
+6. During process shutdown, stop the listener first, then stop active sessions
+   with `await manager.stop_all()`.
 
 The built-in server helpers already implement that lifecycle for browser and
 WebTransport clients. Twilio's app factory follows the same pattern for phone

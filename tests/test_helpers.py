@@ -46,7 +46,7 @@ class _ImmediateSession:
     async def __aexit__(self, *exc: object) -> None:
         self.events.append("stop(force=True)")
 
-    async def wait_closed(self) -> None:
+    async def wait_ended(self) -> None:
         await asyncio.Event().wait()
 
 

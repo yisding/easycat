@@ -63,7 +63,7 @@ async def probe() -> dict[str, object]:
     session = create_session(config)
     async with session:
         # Nobody calls stop() here. The action ends the session.
-        await asyncio.wait_for(session.wait_closed(), timeout=20)
+        await asyncio.wait_for(session.wait_ended(), timeout=20)
 
     steps = []
     records = [record for record in session.journal.read() if record.name in STEPS]

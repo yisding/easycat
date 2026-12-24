@@ -239,7 +239,7 @@ def test_session_teardown_surface_has_no_legacy_aliases() -> None:
 
     assert inspect.iscoroutinefunction(Session.__aenter__)
     assert inspect.iscoroutinefunction(Session.__aexit__)
-    assert inspect.iscoroutinefunction(Session.wait_closed)
+    assert inspect.iscoroutinefunction(Session.wait_ended)
     assert inspect.iscoroutinefunction(Session.stop)
     assert stop_signature.parameters["force"].kind is inspect.Parameter.KEYWORD_ONLY
     assert stop_signature.parameters["force"].default is False

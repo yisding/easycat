@@ -103,7 +103,7 @@ class SessionWiringContext:
 
     # ── Lifecycle flags ──────────────────────────────────────────
     is_running: Callable[[], bool]
-    set_running: Callable[[bool], None]
+    input_ended: Callable[[], None]
     is_gated: Callable[[], bool]
     is_stt_active: Callable[[], bool]
 
@@ -164,9 +164,6 @@ def build_wiring(session: Session) -> SessionWiringContext:
     ``session.stop = AsyncMock(...)`` stay observable to the runner.
     """
 
-    def _set_running(value: bool) -> None:
-        session._is_running = value
-
     def _clear_turn() -> None:
         session._turn_lifecycle.clear_identity()
 
@@ -180,7 +177,7 @@ def build_wiring(session: Session) -> SessionWiringContext:
         with_correlation=session._with_correlation,
         emit=session._emit,
         is_running=lambda: session._is_running,
-        set_running=_set_running,
+        input_ended=session._on_input_ended,
         is_gated=lambda: session._is_gated,
         is_stt_active=lambda: session._stt_committer.is_active,
         enable_noise_reduction=lambda: session._enable_noise_reduction,

@@ -333,7 +333,7 @@ class AudioRouter:
 
         self._emit = wiring.emit
         self._is_running = wiring.is_running
-        self._set_running = wiring.set_running
+        self._report_input_ended = wiring.input_ended
         self._current_turn = wiring.current_turn
         self._correlation_ids = wiring.correlation_ids
         self._is_stt_active = wiring.is_stt_active
@@ -1582,15 +1582,15 @@ class AudioRouter:
             await self._emit(Error(exception=exc, stage=ErrorStage.PIPELINE))
         finally:
             # When the pipeline exits (transport disconnect, cancellation, or
-            # error), the Session needs to know so callers polling
-            # ``is_running`` can detect the transport is gone.
+            # error), the Session needs to know: ``is_running`` turns false and
+            # ``wait_ended()`` returns.
             #
             # We do NOT close the outbound queue here — an in-flight turn
             # (agent + TTS) may still be producing audio that needs to drain.
             # Session.stop() handles full cleanup.
             if self._is_running():
                 logger.debug("Pipeline exited while session was running; marking session stopped")
-                self._set_running(False)
+                self._report_input_ended()
 
     async def _feed_reference_or_disable(
         self,

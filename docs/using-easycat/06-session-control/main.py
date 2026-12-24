@@ -145,7 +145,6 @@ async def run_text_demo() -> None:
         await session.reset_state()
         after_reset = await session.send_text("after reset")
 
-    await session.wait_closed()
     print("Reply 1:", first)
     print("Reply 2:", second)
     print("Reply after reset:", after_reset)
@@ -212,7 +211,7 @@ async def end_while_speaking(label: str) -> None:
 
     if label == "end_call()":
         with contextlib.suppress(TimeoutError):  # the agent asked for this one
-            await asyncio.wait_for(session.wait_closed(), timeout=PATIENCE_S)
+            await asyncio.wait_for(session.wait_ended(), timeout=PATIENCE_S)
     await session.stop(force=label == "stop(force=True)")  # no effect if already closed
     print(f"{label:<18}played {len(line.sent):>2} of {REPLY_FRAMES} frames")
 

@@ -215,7 +215,7 @@ def _make_router(
         auto_turn_from_stt_final=lambda: auto_turn_from_stt_final,
         emit=_emit,
         is_running=lambda: state["running"],
-        set_running=lambda v: state.update(running=v),
+        input_ended=lambda: state.update(running=False),
         current_turn=lambda: state["current_turn"],
         is_stt_active=lambda: state["stt_active"],
     )

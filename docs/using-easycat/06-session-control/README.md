@@ -189,20 +189,30 @@ played. EasyCat includes that wait when it decides that a reply has been heard.
 
 ### Who calls stop?
 
-In a script, `run_session(session)` starts the session, waits for Ctrl+C and then ends it at once. In
-your own async code, use the context manager:
+In a script, `run_session(session)` starts the session, waits until the conversation is over or you
+press Ctrl+C, and then ends it at once. In your own async code, one line does it all:
 
 ```python
 session = create_session(config)
+await session.run()
+```
+
+`run()` starts the session and returns when the conversation is over: the caller left, the agent called
+`end_call()`, or another part of your program called `stop()`. Then it stops the session, and does so
+gently. If you cancel the task that runs it, the last sentence is still finished.
+
+When you want to do something yourself during the call, use the context manager:
+
+```python
 async with session:
-    await session.wait_closed()
+    await session.prompt_agent("Greet the caller.")
+    await session.wait_ended()
 ```
 
 Entering starts a voice session. Leaving calls `stop(force=True)`, so an exception cannot leave a
 microphone or a provider connection open. If you leave the block while the bot is talking, it is cut
-off: call `await session.stop()` inside the block first when the last reply matters. `wait_closed()`
-returns when anything ends the session: your `stop()`, the agent's `end_call()`, or a dropped
-connection.
+off: call `await session.stop()` inside the block first when the last reply matters. `wait_ended()`
+returns when the conversation is over, as `run()` does.
 
 Try it live, with headphones on:
 

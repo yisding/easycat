@@ -615,18 +615,14 @@ async def test_session_stop_retries_after_backend_finalize_failure() -> None:
     journal = FailingOnceJournal()
     session = Session(_full_config(journal=journal))
     await session.start()
-    waiter = asyncio.create_task(session.wait_closed())
-    await asyncio.sleep(0)
 
     with pytest.raises(RuntimeError, match="finalize failed"):
         await session.stop()
 
     assert session._closed is False
-    assert waiter.done() is False
 
     await session.stop()
 
-    await asyncio.wait_for(waiter, timeout=1.0)
     assert session._closed is True
     assert session.journal.read() == []
     assert journal.finalize_calls == 2

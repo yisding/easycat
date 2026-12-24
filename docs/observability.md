@@ -111,7 +111,7 @@ async def run_and_tail(config: EasyConfig) -> None:
         stop_tailing = asyncio.Event()
         tail_task = asyncio.create_task(tail(session, stop_tailing))
         try:
-            await session.wait_closed()
+            await session.wait_ended()
         finally:
             stop_tailing.set()
             await tail_task

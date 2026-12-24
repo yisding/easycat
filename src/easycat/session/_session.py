@@ -315,7 +315,7 @@ class Session:
         self._reply_waits_for_stop = False
         self._lifecycle_cleanup_error: Exception | None = None
         self._observability_active = False
-        self._closed_event: asyncio.Event | None = None
+        self._ended = asyncio.Event()
         self._heartbeat_task: asyncio.Task[None] | None = None
         self._session_log_token: Token[str | None] | None = None
         self._event_subscriptions: list[EventSubscription] = []
@@ -1140,9 +1140,9 @@ class Session:
     async def __aenter__(self) -> Self:
         """Enter an ``async with session:`` block.
 
-        Starts the session when it has not been started already so that
-        ``async with create_session(cfg):`` is a one-liner equivalent to
-        ``easycat.run()`` for callers who already own an event loop.
+        Starts the session when it has not been started already. Use it to do
+        something of your own while the call lasts; :meth:`run` is enough when
+        there is nothing else to do.
         """
         if self._runtime_mode != "text_session" and not self._is_running and not self._closed:
             await self.start()
@@ -1152,28 +1152,52 @@ class Session:
         """Exit the context manager, tearing the session down cleanly."""
         await self.stop(force=True)
 
-    async def wait_closed(self) -> None:
-        """Block until the session has been stopped or shut down.
+    async def run(self) -> None:
+        """Start the session, wait until the conversation is over, then stop.
 
-        Mirrors ``asyncio.Server.wait_closed()`` / ``Queue.join()`` and
-        is the idiomatic pair for ``async with session: await
-        session.wait_closed()``.  Returns immediately when the session
-        is already closed.
+        The whole life of one conversation inside your own event loop::
+
+            session = create_session(config)
+            await session.run()
+
+        Returns when the caller leaves, when the bot ends the call, or when
+        another task calls :meth:`stop`. The stop is the graceful one, also when
+        the task running this is cancelled: a reply in progress is finished
+        first. The session is released if it fails to start, too.
         """
-        if self._closed:
-            return
-        event = self._closed_event
-        if event is None:
-            event = asyncio.Event()
-            self._closed_event = event
-        await event.wait()
+        try:
+            await self.start()
+            await self.wait_ended()
+        finally:
+            await self.stop()
+
+    async def wait_ended(self) -> None:
+        """Wait until the conversation is over.
+
+        Returns when the caller leaves (the transport delivers no more audio),
+        when the bot ends the call, or when :meth:`stop` has finished. While a
+        :meth:`stop` is letting the bot finish its sentence, the conversation is
+        not over yet. A text session has no caller to leave; it ends by
+        :meth:`stop`.
+
+        When only the caller has left, the session still has to be stopped.
+        Leaving ``async with session:`` does that, and :meth:`run` is the two
+        together.
+        """
+        await self._ended.wait()
+
+    def _on_input_ended(self) -> None:
+        """React to the end of the caller's audio: they have left.
+
+        A :meth:`stop` in progress announces the end itself, when it is done.
+        """
+        self._is_running = False
+        if self._stop_task is None:
+            self._ended.set()
 
     def _mark_closed(self) -> None:
-        """Flip the closed flag and wake any `wait_closed()` waiters."""
+        """Note that teardown is complete."""
         self._closed = True
-        event = self._closed_event
-        if event is not None:
-            event.set()
 
     def _mark_observability_active(self) -> None:
         if self._observability_active:
@@ -1309,6 +1333,7 @@ class Session:
                     self._health_checkers.append(checker)
 
             self._is_running = True
+            self._ended.clear()
             self._mark_observability_active()
             self._audio_router.start_outbound()
             self._audio_router.start_ingress()
@@ -1769,6 +1794,9 @@ class Session:
                 self._unsubscribe_session_event_handlers()
                 self._stop_task = None
                 self._stop_force = False
+                # Also after a failed stop, so that whoever waits for the end
+                # can retry it instead of waiting for ever.
+                self._ended.set()
                 if self._closed:
                     self._lifecycle_cleanup_error = None
                     self._stopping = False

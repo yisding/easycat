@@ -85,8 +85,8 @@ STOP_COVERAGE = {
     },
     "test_async_context_manager.py": {
         "test_aexit_calls_stop_force_true": "`async with` leaves through a forced stop",
-        "test_wait_closed_wakes_when_session_shuts_down": (
-            "wait_closed() returns only once the session is closed"
+        "test_wait_ended_wakes_when_session_shuts_down": (
+            "wait_ended() returns once stop() has finished"
         ),
     },
     "test_turn_runner.py": {

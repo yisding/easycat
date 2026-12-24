@@ -152,7 +152,7 @@ def _enable_console_logging_from_env() -> None:
 
 
 async def _await_session_until_shutdown(session: Session) -> None:
-    """Run a prebuilt session in the current loop until signal or self-stop."""
+    """Run a prebuilt session in the current loop until it ends or a signal arrives."""
     # ``async with`` is the one public teardown idiom: __aenter__ starts the
     # session and __aexit__ tears it down with ``stop(force=True)``.
     async with session:
@@ -173,8 +173,8 @@ async def _await_session_until_shutdown(session: Session) -> None:
                     task_name="run-session-signal-waiter",
                 )
                 session_waiter = waiters.create_task(
-                    session.wait_closed(),
-                    task_name="run-session-close-waiter",
+                    session.wait_ended(),
+                    task_name="run-session-end-waiter",
                 )
                 assert signal_waiter is not None
                 assert session_waiter is not None
@@ -190,13 +190,13 @@ async def _await_session_until_shutdown(session: Session) -> None:
                     await waiters.cancel_and_drain()
             else:
                 # No signal-handler support (e.g. Windows ProactorEventLoop).
-                # Session-driven shutdown still completes normally; Ctrl+C is
+                # The end of the conversation is still noticed; Ctrl+C is
                 # propagated by the synchronous wrapper when it owns the loop.
-                await session.wait_closed()
+                await session.wait_ended()
 
 
 def _run_session_until_shutdown(session: Session) -> None:
-    """Run a prebuilt session until it closes or receives SIGINT/SIGTERM."""
+    """Run a prebuilt session until the conversation ends or on SIGINT/SIGTERM."""
 
     try:
         asyncio.run(_await_session_until_shutdown(session))
@@ -266,7 +266,7 @@ async def arun(config: EasyConfig, *, feedback: FeedbackMode = "auto") -> None:
 
     This is the behavioral peer of :func:`run`: it creates the same session,
     applies the same logging and runtime-feedback policy, waits for an OS
-    shutdown signal or session-driven close, and tears down through
+    shutdown signal or the end of the conversation, and tears down through
     ``async with session:`` (which calls ``stop(force=True)`` on exit).
 
     Use ``await arun(config)`` in notebooks, ASGI lifespan hooks, async test

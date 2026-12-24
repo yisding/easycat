@@ -306,7 +306,7 @@ async def test_arm_dev_session_unregisters_on_close(monkeypatch: pytest.MonkeyPa
             self._evt = asyncio.Event()
             self._runtime_scope = RuntimeScope(name="debugger-test-session")
 
-        async def wait_closed(self) -> None:
+        async def wait_ended(self) -> None:
             await self._evt.wait()
 
         def close(self) -> None:

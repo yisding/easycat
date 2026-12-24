@@ -90,11 +90,19 @@ def log_session_stop_failures(
 class SessionManager(Generic[TKey]):
     """Track and lifecycle-manage many EasyCat sessions in one process.
 
+    A server needs two calls::
+
+        await manager.run(session)    # in each connection's handler
+        await manager.stop_all()      # when the server shuts down
+
+    :meth:`connection`, :meth:`add` and :meth:`remove` are for servers that have
+    something of their own to do between start and stop.
+
     Concurrency contract:
 
     - This manager relies on :meth:`Session.stop` being idempotent. A session
       may be stopped by :meth:`remove`, :meth:`stop_all`, the ``finally`` block
-      of :meth:`connection`, or an external caller; any combination of these
+      of :meth:`run` or :meth:`connection`, or an external caller; any combination of these
       must be safe. ``Session.stop`` satisfies this with a ``_stop_task``
       ownership protocol rather than an early-return: the first caller becomes
       the owner, and a later caller *joins* that in-flight teardown (through a
@@ -148,12 +156,31 @@ class SessionManager(Generic[TKey]):
         """
         return tuple(self._sessions)
 
-    async def add(self, key: TKey, session: Session) -> Session:
+    async def run(self: SessionManager[str], session: Session) -> None:
+        """Run one conversation from start to stop, tracked by its ``session_id``.
+
+        Like :meth:`Session.run`, and :meth:`stop_all` can reach the session
+        meanwhile; this then returns once the session has stopped. The session
+        leaves the registry when its stop succeeds, also after a failed start.
+        """
+        key = session.session_id
+        await self._track(key, session)
+        try:
+            await session.start()
+            await session.wait_ended()
+        finally:
+            await self.remove(key)
+
+    async def _track(self, key: TKey, session: Session) -> None:
         async with self._lock:
             if key in self._sessions:
                 raise ValueError(f"Session key already exists: {key}")
             self._force_requested.discard(key)
             self._sessions[key] = session
+
+    async def add(self, key: TKey, session: Session) -> Session:
+        """Start one session and keep it under *key* until :meth:`remove`."""
+        await self._track(key, session)
         try:
             await session.start()
         except BaseException:

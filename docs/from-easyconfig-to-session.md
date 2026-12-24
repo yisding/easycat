@@ -56,22 +56,24 @@ def main() -> None:
 main()
 ```
 
-If you already own an event loop, use the one public teardown idiom
-directly — `async with session:` starts the session on entry and calls
-`stop(force=True)` on exit:
+If you already own an event loop, `run()` is one conversation from start to
+stop. It returns when the caller leaves, when the bot ends the call, or when
+another task calls `stop()`:
 
 ```python
 async def serve() -> None:
     session = create_session(EasyConfig.mic(agent=agent))
-    async with session:
-        await session.wait_closed()
+    await session.run()
 ```
 
-Outside the context manager, `await session.stop()` is the single public
-teardown verb: the default drains in-flight work gracefully, and
-`stop(force=True)` cancels it first. After a clean stop, the journal and
-debug-bundle export below still work through the preserved read-only
-postmortem view.
+To do something of your own while the session runs, use `async with session:`,
+which starts it on entry and calls `stop(force=True)` on exit. Inside the block,
+`await session.wait_ended()` waits for the end of the conversation.
+
+`await session.stop()` is the single public teardown verb: the default drains
+in-flight work gracefully, and `stop(force=True)` cancels it first. After a
+clean stop, the journal and debug-bundle export below still work through the
+preserved read-only postmortem view.
 
 ## 3. Subscribe to events
 

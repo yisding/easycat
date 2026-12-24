@@ -164,13 +164,13 @@ def arm_dev_session(session: Session) -> str | None:
 
 
 async def _unregister_on_close(session: Session) -> None:
-    """Await *session* closing, then drop it from the dev registry."""
-    waiter = getattr(session, "wait_closed", None)
+    """Await the end of *session*, then drop it from the dev registry."""
+    waiter = getattr(session, "wait_ended", None)
     try:
         if callable(waiter):
             await waiter()
     except Exception:
-        logger.debug("dev session wait_closed failed; unregistering anyway", exc_info=True)
+        logger.debug("dev session wait_ended failed; unregistering anyway", exc_info=True)
     finally:
         unregister_session_obj(session)
 
