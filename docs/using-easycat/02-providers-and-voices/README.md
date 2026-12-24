@@ -169,8 +169,8 @@ tts = OpenAITTSConfig(api_key=require_env("OPENAI_API_KEY"), voice="nova")
 app = VoiceApp(agent=agent, stt="deepgram/nova-2", tts=tts)
 ```
 
-Typed configs take precedence: EasyCat uses the object as it is and does not look up a
-key for you, so pass one. The common fields have the same name in every config: `api_key`,
+Typed configs take precedence over environment variables. EasyCat reads the variable only
+if you leave `api_key` out. The common fields have the same name in every config: `api_key`,
 `model`, `language`, `voice`. Only the value differs. ElevenLabs and Cartesia expect a voice
 ID where OpenAI expects a name:
 
@@ -232,7 +232,8 @@ fast one proves nothing.
 Strings and config objects are descriptions. EasyCat builds a new connection from them
 for each session, so one `VoiceApp` can hold them for every caller. The objects that
 `create_stt(...)` and `create_tts(...)` return are the live connections themselves,
-each carrying one caller's audio. Build those inside a `config_factory`, as in [chapter 1](../01-runtime-modes/).
+each carrying one caller's audio. Build those inside a `config_factory`, as in
+[chapter 1](../01-runtime-modes/).
 
 ## Audio alignment stays automatic
 

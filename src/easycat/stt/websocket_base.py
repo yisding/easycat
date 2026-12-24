@@ -278,7 +278,7 @@ class WebSocketSTTBase(ProviderErrorEmitter, STTBase):
             # Persistent STT providers keep this receive loop alive while
             # ``start_stream`` replaces the logical per-turn event queue. They
             # opt into terminating the current queue if the shared socket dies;
-            # one-shot providers retain the socket-bound queue so a late old
+            # providers with a socket per turn keep that turn's queue so a late old
             # receive loop cannot terminate a newly opened stream.
             terminal_queue = self._event_queue if self._dynamic_event_queue else queue
             if not self._suppress_terminal_sentinel:

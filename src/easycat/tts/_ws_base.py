@@ -1,11 +1,10 @@
-"""Shared WebSocket lifecycle helpers for streaming TTS providers.
+"""Shared WebSocket lifecycle for the streaming TTS providers.
 
-The Cartesia, Deepgram, and ElevenLabs WebSocket TTS providers all repeat the
-same mechanism: a ``ReconnectingWebSocket`` held in ``self._ws`` and an
-idempotent ``_close_ws``. This base holds *only* that WebSocket mechanism; the
-fire-and-forget ``Error``-emit path (shared with the STT WebSocket base and the
-OpenAI HTTP TTS provider) lives on
-:class:`~easycat._provider_helpers.ProviderErrorEmitter`.
+Each provider keeps one socket open for the whole voice session. Deepgram plays
+one utterance at a time and holds its socket in ``self._ws``. Cartesia and
+ElevenLabs share a socket between utterances through ``self._mgr`` (see
+:mod:`easycat.tts._multi_context_base`). This base closes whichever one is in
+use and ties its background work to the session.
 """
 
 from __future__ import annotations
@@ -32,7 +31,7 @@ class _WSTTSBase(ProviderErrorEmitter, TTSBase):
     attached to emitted :class:`~easycat.events.Error` events) and
     :attr:`_provider_log_label` (the human-readable name used in log lines),
     expose their config on ``self._config`` (with an ``event_bus`` attribute),
-    and assign the active socket to ``self._ws``.
+    and open their socket in either ``self._ws`` or ``self._mgr``.
 
     The fire-and-forget ``Error``-emit path (with strong task references so the
     loop does not GC them mid-emit) and ``_drain_emit_tasks`` are inherited from
@@ -51,9 +50,8 @@ class _WSTTSBase(ProviderErrorEmitter, TTSBase):
 
     def __init__(self, output_format: AudioFormat = PCM16_MONO_24K) -> None:
         super().__init__(output_format=output_format)
+        # At most one of these is set, on first use.
         self._ws: ReconnectingWebSocket | None = None
-        # Multi-context socket manager, built lazily by the Cartesia and
-        # ElevenLabs providers. Deepgram owns its socket directly in ``_ws``.
         self._mgr: MultiContextWSManager | None = None
         self._runtime_scope: RuntimeScope | None = None
         self._owns_runtime_scope = False

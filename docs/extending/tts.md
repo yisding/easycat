@@ -116,7 +116,7 @@ add live-backend cases for provider-specific cancellation and teardown.
 ## Register a shortcut name
 
 Injecting an instance (above) works for one session. To make your provider
-selectable everywhere built-ins are — `tts="yours/voice"` string shortcuts,
+selectable everywhere built-ins are — `tts="yours/model"` string shortcuts,
 `easycat doctor` credential checks, `easycat init` scaffold extras, and URL
 redaction — register it with the catalog instead.
 
@@ -152,8 +152,8 @@ transport, for example 8 kHz audio on a phone call. Without it, your config
 goes to the provider unchanged.
 
 Once registered, `"yours"` works like `"openai"` or `"elevenlabs"` in
-`create_tts("yours/some-voice", ...)`, `available_tts_providers()`, and
-`tts="yours/some-voice"`.
+`create_tts("yours/some-model", ...)`, `available_tts_providers()`, and
+`tts="yours/some-model"`.
 
 What each metadata field feeds:
 
