@@ -124,7 +124,6 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
     journal_sink = SessionJournalSink(
         event_bus=event_bus,
         journal=journal,
-        artifact_store=session._artifact_store,
         session_id=session.session_id,
         current_turn_id=session._journal_turn_id,
         redaction=cfg.journal_redaction,

@@ -46,7 +46,6 @@ def _make_journal_sink() -> tuple[SessionJournalSink, InMemoryRingBuffer]:
     sink = SessionJournalSink(
         event_bus=EventBus(),
         journal=journal,
-        artifact_store=None,
         session_id="sess-test",
         current_turn_id=lambda explicit: explicit,
     )

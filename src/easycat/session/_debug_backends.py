@@ -79,10 +79,7 @@ class SessionDebugBackends:
             live_store.close()
             self._artifact_store = replacement_store
 
-        self._journal_sink.replace_backends(
-            journal=self._journal,
-            artifact_store=self._artifact_store,
-        )
+        self._journal_sink.journal = self._journal
         self._destroyed = True
         return self.state
 

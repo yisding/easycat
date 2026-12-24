@@ -8,7 +8,6 @@ and event-bus subscription handlers.
 
 from __future__ import annotations
 
-import asyncio
 import dataclasses
 import json
 import logging
@@ -57,12 +56,6 @@ from easycat.events import (
     VADStopSpeaking,
 )
 from easycat.redaction import RedactionPolicy, redact_value
-from easycat.runtime.artifacts import (
-    ArtifactClass,
-    ArtifactStore,
-    ArtifactWriteReceipt,
-    FilesystemArtifactStore,
-)
 from easycat.runtime.journal import ExecutionJournal, append_journal_record_async
 from easycat.runtime.record_contracts import validate_builtin_record
 from easycat.runtime.records import ErrorInfo, JournalRecordKind
@@ -337,100 +330,12 @@ class TurnIdResolver(Protocol):
     def __call__(self, turn_id: str | None = None) -> str | None: ...
 
 
-def _artifact_store_writes_block(store: ArtifactStore | None) -> bool:
-    if store is None:
-        return False
-    declared = getattr(store, "writes_block", None)
-    return bool(declared) or (declared is None and isinstance(store, FilesystemArtifactStore))
-
-
-@dataclass(frozen=True, slots=True)
-class _StoredArtifact:
-    ref: str | None
-    cleanup_token: str | None = None
-
-
-def _store_artifact_for_record(
-    store: ArtifactStore,
-    payload: bytes,
-    artifact_class: ArtifactClass,
-) -> _StoredArtifact:
-    put_with_token = getattr(store, "put_with_cleanup_token", None)
-    delete_with_token = getattr(store, "delete_if_cleanup_token", None)
-    if callable(put_with_token) and callable(delete_with_token):
-        receipt = put_with_token(payload, artifact_class=artifact_class)
-        if not isinstance(receipt, ArtifactWriteReceipt):
-            raise TypeError("put_with_cleanup_token() must return ArtifactWriteReceipt")
-        cleanup_token = receipt.cleanup_token if receipt.ref and receipt.created else None
-        return _StoredArtifact(receipt.ref or None, cleanup_token)
-    ref = store.put(payload, artifact_class=artifact_class)
-    return _StoredArtifact(ref or None)
-
-
-def _cleanup_rejected_artifacts(
-    store: ArtifactStore,
-    writes: tuple[_StoredArtifact, ...],
-) -> None:
-    delete_with_token = getattr(store, "delete_if_cleanup_token", None)
-    if not callable(delete_with_token):
-        return
-    seen: set[tuple[str, str]] = set()
-    for write in writes:
-        if write.ref is None or write.cleanup_token is None:
-            continue
-        cleanup = (write.ref, write.cleanup_token)
-        if cleanup in seen:
-            continue
-        seen.add(cleanup)
-        try:
-            delete_with_token(*cleanup)
-        except Exception:
-            logger.warning(
-                "Artifact cleanup failed after journal append rejection for ref=%s",
-                write.ref,
-                exc_info=True,
-            )
-
-
-def _shared_artifact_class(
-    input_class: ArtifactClass,
-    output_class: ArtifactClass,
-) -> ArtifactClass:
-    """Keep the stronger retention class when one payload serves both refs."""
-    if "replay_critical" in (input_class, output_class):
-        return "replay_critical"
-    return "debug_verbose"
-
-
-async def _await_owned_write(operation: asyncio.Task[None]) -> None:
-    try:
-        await asyncio.shield(operation)
-    except asyncio.CancelledError:
-        # A synchronous artifact write cannot be stopped once its worker
-        # starts. Keep ownership of the entire write-and-reference unit
-        # until its journal row commits, so cancellation cannot leave a
-        # detached write behind or expose an unreferenced artifact.
-        while not operation.done():
-            try:
-                await asyncio.shield(operation)
-            except asyncio.CancelledError:
-                continue
-        try:
-            operation.result()
-        except BaseException:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
-            # Cancellation remains caller-visible, but retrieving the result
-            # prevents a detached operation exception warning.
-            pass
-        raise
-
-
 @dataclass(slots=True)
 class SessionJournalSink:
     """Write session activity to an execution journal."""
 
     event_bus: EventBus
     journal: ExecutionJournal | None
-    artifact_store: ArtifactStore | None
     session_id: str
     current_turn_id: TurnIdResolver
     redaction: RedactionPolicy = "secrets"
@@ -454,31 +359,6 @@ class SessionJournalSink:
         )
         self._subscribe(TransportDegraded, self._handle_transport_degraded)
 
-    def replace_backends(
-        self,
-        *,
-        journal: ExecutionJournal | None,
-        artifact_store: ArtifactStore | None,
-    ) -> None:
-        """Retarget writes after Session swaps live backends for snapshots."""
-        self.journal = journal
-        self.artifact_store = artifact_store
-
-    def store_artifact(
-        self,
-        payload: bytes,
-        *,
-        artifact_class: ArtifactClass = "debug_verbose",
-    ) -> str | None:
-        if (
-            self.artifact_store is None
-            or not payload
-            or (self.journal is not None and self.journal.degraded)
-        ):
-            return None
-        ref = self.artifact_store.put(payload, artifact_class=artifact_class)
-        return ref or None
-
     def append_record(
         self,
         *,
@@ -486,169 +366,43 @@ class SessionJournalSink:
         kind: JournalRecordKind = JournalRecordKind.EVENT,
         turn_id: str | None = None,
         data: dict[str, Any] | None = None,
-        input_bytes: bytes | None = None,
-        output_bytes: bytes | None = None,
-        input_artifact_class: ArtifactClass = "debug_verbose",
-        output_artifact_class: ArtifactClass = "debug_verbose",
         tags: frozenset[str] = frozenset(),
         inherit_turn_id: bool = True,
     ) -> int | None:
         if self.journal is None:
             return None
         validate_builtin_record(name=name, kind=kind, data=data)
-        journal = self.journal
-        artifact_store = self.artifact_store
-        writes: list[_StoredArtifact] = []
-        try:
-            shared_payload = input_bytes is not None and output_bytes == input_bytes
-            effective_input_class = (
-                _shared_artifact_class(input_artifact_class, output_artifact_class)
-                if shared_payload
-                else input_artifact_class
-            )
-            input_write = (
-                _store_artifact_for_record(
-                    artifact_store,
-                    input_bytes,
-                    effective_input_class,
-                )
-                if artifact_store is not None and input_bytes and not journal.degraded
-                else _StoredArtifact(None)
-            )
-            writes.append(input_write)
-            output_write = (
-                input_write
-                if shared_payload
-                else (
-                    _store_artifact_for_record(
-                        artifact_store,
-                        output_bytes,
-                        output_artifact_class,
-                    )
-                    if artifact_store is not None and output_bytes and not journal.degraded
-                    else _StoredArtifact(None)
-                )
-            )
-            writes.append(output_write)
-            resolved_turn_id = self.current_turn_id(turn_id) if inherit_turn_id else turn_id
-            sequence = journal.append(
-                kind=kind,
-                name=name,
-                session_id=self.session_id,
-                turn_id=resolved_turn_id,
-                data=data,
-                tags=tags,
-                input_ref=input_write.ref,
-                output_ref=output_write.ref,
-            )
-        except BaseException:
-            if artifact_store is not None:
-                _cleanup_rejected_artifacts(artifact_store, tuple(writes))
-            raise
-        if sequence < 0 and artifact_store is not None:
-            _cleanup_rejected_artifacts(artifact_store, tuple(writes))
-        return sequence
+        return self.journal.append(
+            kind=kind,
+            name=name,
+            session_id=self.session_id,
+            turn_id=self.current_turn_id(turn_id) if inherit_turn_id else turn_id,
+            data=data,
+            tags=tags,
+        )
 
-    async def append_record_async(  # noqa: C901 - explicit artifact/journal cleanup stages
+    async def append_record_async(
         self,
         *,
         name: str,
         kind: JournalRecordKind = JournalRecordKind.EVENT,
         turn_id: str | None = None,
         data: dict[str, Any] | None = None,
-        input_bytes: bytes | None = None,
-        output_bytes: bytes | None = None,
-        input_artifact_class: ArtifactClass = "debug_verbose",
-        output_artifact_class: ArtifactClass = "debug_verbose",
         tags: frozenset[str] = frozenset(),
-        inherit_turn_id: bool = True,
     ) -> None:
-        """Async event-bus write path for persistent journal/store backends."""
-        journal = self.journal
-        if journal is None:
+        """Async event-bus write path for persistent journal backends."""
+        if self.journal is None:
             return
         validate_builtin_record(name=name, kind=kind, data=data)
-        artifact_store = self.artifact_store
-        owns_artifact_write = (
-            artifact_store is not None
-            and not journal.degraded
-            and (input_bytes is not None or output_bytes is not None)
+        await append_journal_record_async(
+            self.journal,
+            kind=kind,
+            name=name,
+            session_id=self.session_id,
+            turn_id=self.current_turn_id(turn_id),
+            data=data,
+            tags=tags,
         )
-        blocking_artifact_write = owns_artifact_write and _artifact_store_writes_block(
-            artifact_store
-        )
-
-        async def _write_artifacts_and_record() -> None:
-            async def _store(
-                payload: bytes | None,
-                artifact_class: ArtifactClass,
-            ) -> _StoredArtifact:
-                if not payload or artifact_store is None or journal.degraded:
-                    return _StoredArtifact(None)
-                if blocking_artifact_write:
-                    return await asyncio.to_thread(
-                        _store_artifact_for_record,
-                        artifact_store,
-                        payload,
-                        artifact_class,
-                    )
-                return _store_artifact_for_record(artifact_store, payload, artifact_class)
-
-            writes: list[_StoredArtifact] = []
-            try:
-                shared_payload = input_bytes is not None and output_bytes == input_bytes
-                effective_input_class = (
-                    _shared_artifact_class(input_artifact_class, output_artifact_class)
-                    if shared_payload
-                    else input_artifact_class
-                )
-                input_write = await _store(input_bytes, effective_input_class)
-                writes.append(input_write)
-                output_write = (
-                    input_write
-                    if shared_payload
-                    else await _store(output_bytes, output_artifact_class)
-                )
-                writes.append(output_write)
-                resolved_turn_id = self.current_turn_id(turn_id) if inherit_turn_id else turn_id
-                sequence = await append_journal_record_async(
-                    journal,
-                    kind=kind,
-                    name=name,
-                    session_id=self.session_id,
-                    turn_id=resolved_turn_id,
-                    data=data,
-                    tags=tags,
-                    input_ref=input_write.ref,
-                    output_ref=output_write.ref,
-                )
-            except BaseException:
-                if artifact_store is not None:
-                    if blocking_artifact_write:
-                        await asyncio.to_thread(
-                            _cleanup_rejected_artifacts,
-                            artifact_store,
-                            tuple(writes),
-                        )
-                    else:
-                        _cleanup_rejected_artifacts(artifact_store, tuple(writes))
-                raise
-            if sequence < 0 and artifact_store is not None:
-                if blocking_artifact_write:
-                    await asyncio.to_thread(
-                        _cleanup_rejected_artifacts,
-                        artifact_store,
-                        tuple(writes),
-                    )
-                else:
-                    _cleanup_rejected_artifacts(artifact_store, tuple(writes))
-
-        if not owns_artifact_write:
-            await _write_artifacts_and_record()
-            return
-
-        operation = asyncio.create_task(_write_artifacts_and_record())
-        await _await_owned_write(operation)
 
     def _subscribe(self, event_type: type[Event], handler: EventHandler) -> None:
         subscribe = self.subscribe_event or self.event_bus.subscribe
@@ -700,9 +454,8 @@ class SessionJournalSink:
         return _handler
 
     async def _handle_tts_audio(self, event: TTSAudio) -> None:
-        # TTSStage captures replay-critical audio bytes via ``tts_frame``.
-        # The session-level ``tts_audio`` record stays metadata-only for
-        # legacy observers.
+        # TTSStage captures the audio bytes via ``tts_frame``; the session-level
+        # ``tts_audio`` record is metadata only.
         await self.append_record_async(
             name="tts_audio",
             turn_id=event.turn_id,
