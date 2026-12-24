@@ -116,7 +116,7 @@ place, substitutions must not leak raw `$VAR` tokens into user code.
 (`.env.example`, `.gitignore` not copied); `agent.py` line budget
 regression; README sections dropped during rendering.
 OpenAI-key templates missing the `easycat doctor` preflight before the
-first run; copied local cache, build, coverage, docs, mutation, package
+first run; copied local cache, build, coverage, docs, package
 metadata, bytecode, or secret-key artifacts leaking into generated
 projects.
 
@@ -149,8 +149,8 @@ projects.
   `uv run ruff check ...` works after the documented `uv sync`.
 - `.gitignore` contains no placeholders.
 - `.gitignore` covers local env variants, caches, local agent/tool state,
-  build and wheel outputs, coverage reports, docs builds, mutation-test
-  output, package metadata, bytecode, and local `.pem` / `.key` files.
+  build and wheel outputs, coverage reports, docs builds, package metadata,
+  bytecode, and local `.pem` / `.key` files.
 - The scaffold copier skips the same local artifact directories plus
   coverage files, `.egg-info` package metadata, bytecode suffixes, and
   local secret suffixes.
@@ -406,7 +406,7 @@ secret-key artifacts that happen to exist under `src/`.
 **Risks.** `uv_build` / hatchling excluding dotfiles; a templates
 subdir missing from the wheel; files copied under a different tree
 structure than the source; missing author/project/classifier metadata
-on PyPI; ignored cache, coverage, docs, mutation, package metadata,
+on PyPI; ignored cache, coverage, docs, package metadata,
 bytecode, or local secret-key artifacts leaking into release artifacts.
 
 **Checks.**
@@ -418,7 +418,7 @@ bytecode, or local secret-key artifacts leaking into release artifacts.
 - Wheel metadata includes the package name, Python requirement, author,
   project URLs, keywords, and core classifiers.
 - Wheel and sdist contents reject cache, local-tool, test, build, coverage,
-  docs, mutation, VCS, virtualenv, and package metadata artifacts, including
+  docs, VCS, virtualenv, and package metadata artifacts, including
   ignored `.ruff_cache`, `.uv-cache`, `.agents`, `.codex`,
   `.coverage`, `.egg-info`, bytecode, or local `.pem` / `.key` files
   under `src/`.

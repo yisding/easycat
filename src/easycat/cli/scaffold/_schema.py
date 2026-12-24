@@ -33,7 +33,6 @@ TEMPLATE_ARTIFACT_DIRECTORY_NAMES: frozenset[str] = frozenset(
         ".github",
         ".hypothesis",
         ".mypy_cache",
-        ".mutmut-cache",
         ".pipecat-bench",
         ".pytest_cache",
         ".ruff_cache",
@@ -42,7 +41,6 @@ TEMPLATE_ARTIFACT_DIRECTORY_NAMES: frozenset[str] = frozenset(
         "build",
         "dist",
         "htmlcov",
-        "mutants",
         "runs",
         "site",
     }

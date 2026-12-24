@@ -128,7 +128,6 @@ if [ -d "$REPO_ROOT/src/easycat" ]; then
         --exclude='./.git' \
         --exclude='./.hypothesis' \
         --exclude='./.mypy_cache' \
-        --exclude='./.mutmut-cache' \
         --exclude='./.pipecat-bench' \
         --exclude='./.pytest_cache' \
         --exclude='./.ruff_cache' \
@@ -136,7 +135,6 @@ if [ -d "$REPO_ROOT/src/easycat" ]; then
         --exclude='./.venv' \
         --exclude='./coverage.xml' \
         --exclude='./htmlcov' \
-        --exclude='./mutants' \
         --exclude='./site' \
         --exclude='__pycache__' \
         --exclude='*.key' \

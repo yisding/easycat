@@ -930,8 +930,6 @@ def test_template_sources_skip_generated_artifacts(
         "dist/package.whl",
         "htmlcov/index.html",
         "site/index.html",
-        "mutants/state.json",
-        ".mutmut-cache/cache",
         ".coverage",
         ".coverage.worker",
         "coverage.xml",

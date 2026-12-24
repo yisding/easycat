@@ -131,7 +131,6 @@ def test_ec2_webrtc_deploy_does_not_copy_local_secret_or_cache_dirs() -> None:
         "./.git",
         "./.hypothesis",
         "./.mypy_cache",
-        "./.mutmut-cache",
         "./.pipecat-bench",
         "./.pytest_cache",
         "./.ruff_cache",
@@ -139,7 +138,6 @@ def test_ec2_webrtc_deploy_does_not_copy_local_secret_or_cache_dirs() -> None:
         "./.venv",
         "./coverage.xml",
         "./htmlcov",
-        "./mutants",
         "./site",
         "__pycache__",
         "*.key",
@@ -399,8 +397,6 @@ def test_dockerignore_excludes_local_cache_and_agent_state() -> None:
         "coverage.xml",
         "htmlcov/",
         "site/",
-        "mutants/",
-        ".mutmut-cache",
     ):
         assert pattern in dockerignore
 

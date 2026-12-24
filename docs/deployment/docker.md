@@ -87,8 +87,7 @@ It also excludes common local tool caches and coding-agent state such as
 `.pipecat-bench/` so local generated state is not uploaded as part of
 `docker compose ... up --build`.
 Generated reports and docs sites such as `.coverage`, `.coverage.*`,
-`coverage.xml`, `htmlcov/`, `site/`, `mutants/`, and `.mutmut-cache` are
-excluded for the same reason.
+`coverage.xml`, `htmlcov/`, and `site/` are excluded for the same reason.
 
 Never use `ARG OPENAI_API_KEY=...` in the Dockerfile: build args are
 recoverable from image history.

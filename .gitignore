@@ -34,7 +34,3 @@ site/
 .coverage.*
 coverage.xml
 htmlcov/
-
-# Mutation testing (mutmut)
-mutants/
-.mutmut-cache
