@@ -258,8 +258,7 @@ EasyCat uses **registries**, not inheritance. To add a provider:
 - New code is typed (Python `>=3.11`, typing-first). `mypy` is the
   authoritative type checker: `just typecheck` gates the whole package at
   zero errors (vendored `vad/_funasr_runtime` excluded), with stricter
-  checks layered on the core packages (`easycat.bundles`, `easycat.journal`,
-  `easycat.session._stages`, `easycat.session`, and `easycat.integrations`).
+  checks for some packages, which `pyproject.toml` lists.
 - **Patch coverage**: cover the lines your PR changes (`just coverage` locally).
   There is no hard global coverage gate; reviewers look at the diff.
 - Tests added/updated for every behavior change.

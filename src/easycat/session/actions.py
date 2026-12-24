@@ -25,8 +25,8 @@ MAX_DTMF_DIGITS = 128
 MAX_DTMF_INTER_DIGIT_DELAY_MS = 10_000
 
 
-# Mirrors ``easycat.telephony.dtmf.VALID_DTMF_OUTPUT_CHARS``; kept local so the
-# session layer does not import telephony.  A test guards against drift.
+# A copy of ``easycat.telephony.dtmf.VALID_DTMF_OUTPUT_CHARS``, so that this module
+# does not load telephony.  A test compares the two.
 _VALID_DTMF_OUTPUT_CHARS = frozenset("0123456789*#ABCDwW")
 
 

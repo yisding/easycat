@@ -17,9 +17,8 @@ class RunContext:
       (transport -> NR -> VAD -> STT -> agent -> TTS -> transport).
     * ``"text_session"`` — text-only mode (no audio stages, agent only).
 
-    ``journal`` and ``artifact_store`` are typed as ``Any`` to avoid
-    circular imports with the runtime package; at runtime they are
-    ``ExecutionJournal | None`` and ``ArtifactStore | None``.
+    ``journal`` and ``artifact_store`` hold an ``ExecutionJournal`` and an
+    ``ArtifactStore``, or ``None``.
     ``journal_detail`` controls whether frame-oriented stages retain verbose
     replay spans/artifacts (``"full"``) or only higher-level events and errors
     (``"light"``).

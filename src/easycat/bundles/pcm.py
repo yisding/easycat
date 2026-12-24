@@ -1,4 +1,4 @@
-"""Shared stdlib-only PCM decode helpers for the debug/debugger audio paths.
+"""Shared stdlib-only PCM decode helpers for bundles and the debugger.
 
 Turns a little-endian PCM blob into mono signed-integer samples.
 :mod:`easycat.bundles.audio_health`, :mod:`easycat.debugger._aec`, and

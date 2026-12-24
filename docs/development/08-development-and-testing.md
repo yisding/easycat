@@ -76,15 +76,15 @@ flowchart TD
     SESSION["session/"]
     PROVIDERS["stt/ tts/ vad/"]
     TRANSPORTS["transports/ server/ telephony/"]
-    RUNTIME["runtime/ debug/ debugger/"]
-    AGENTS["integrations/agents/"]
+    RUNTIME["journal/ bundles/ debugger/"]
+    AGENTS["agents/"]
 
     TESTS["tests"]
-    TS["session/ turns/ integration/"]
+    TS["session/ integration/"]
     TP["stt/ tts/ vad/ providers/ contracts/"]
-    TT["transports/ server/ telephony/ websocket/"]
-    TR["runtime/ debug/ debugger/ observability/ cli/"]
-    TA["integrations/agents/ contracts/"]
+    TT["transports/ server/ telephony/"]
+    TR["journal/ bundles/ debugger/ observability/ cli/"]
+    TA["agents/ contracts/"]
 
     SRC --> SESSION --> TS
     SRC --> PROVIDERS --> TP
@@ -310,7 +310,7 @@ simple import smoke test will not prove.
 | provider adapter | unit + cassette + contract | `just test-contracts`; explicit live canary |
 | session lifecycle | lifecycle teardown + integration lifecycle | `just test-fast`; `just test-socket` if server-connected |
 | server auth/admission | `tests/server/`, transport tests | `just test-socket` |
-| journal schema/replay | runtime/debug tests | `just test-fast` |
+| journal schema/replay | `tests/journal/`, `tests/bundles/` | `just test-fast` |
 | public export | public API test + docs | `just test-fast` |
 | docs page | `tests/docs/`, link tests | `just docs` |
 | package/extras | dependency policy tests | CI's package and minimum-dependency jobs |

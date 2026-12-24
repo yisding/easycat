@@ -22,7 +22,7 @@ _LAZY_ATTR: dict[str, str] = {
     "DTMFAggregator": "easycat.telephony.dtmf",
     "DTMFAggregatorConfig": "easycat.telephony.dtmf",
     "parse_twilio_dtmf_message": "easycat.telephony.dtmf",
-    # In-band DTMF tone synthesis (shared leaf so the session layer can render)
+    # In-band DTMF tone synthesis
     "DTMFToneConfig": "easycat.audio.dtmf_tones",
     "DTMFTonePlayback": "easycat.audio.dtmf_tones",
     "render_dtmf_mulaw": "easycat.audio.dtmf_tones",

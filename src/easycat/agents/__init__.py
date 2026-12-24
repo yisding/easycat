@@ -1,15 +1,13 @@
-"""Agent framework bridge integrations.
+"""The part that thinks: running an agent from any framework in a conversation.
 
-Public surface for application authors: the bridge classes, the runner
-wrapper, the ``AgentTurnInput`` / ``AgentBridgeEvent`` protocol types,
-and the ``auto_adapt_agent`` factory.
+A *bridge* turns one framework's way of running an agent into the events a
+session reads. There is one module per framework, and :func:`auto_adapt_agent`
+picks the bridge for the object you pass as ``agent=``. An object with only
+``async def run(text) -> str`` gets :class:`AgentRunner`.
 
-Bridge *authors* start from
-:class:`~easycat.agents.template.BridgeTemplate` (the
-starter base class that owns the boilerplate) and register detection
-via :func:`register_agent_detector`.  The types required to implement
-that contract are re-exported here; additional low-level primitives live
-in :mod:`easycat.agents.base`.
+To support another framework, start from
+:class:`~easycat.agents.template.BridgeTemplate` and register it with
+:func:`register_agent_detector`. :mod:`easycat.agents.base` holds the contract.
 """
 
 from easycat.agents._interruption import journal_interruption

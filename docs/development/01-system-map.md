@@ -51,15 +51,15 @@ The table below is an ownership map, not a marketing list.
 
 | Capability | Primary implementation | Neighboring contracts |
 | --- | --- | --- |
-| Product modes and dev mode | [`voice_app.py`](../../src/easycat/app.py) | [`tests/test_app.py`](../../tests/test_app.py) |
+| Product modes and dev mode | [`app.py`](../../src/easycat/app.py) | [`tests/test_app.py`](../../tests/test_app.py) |
 | Friendly configuration and presets | [`config/easy.py`](../../src/easycat/config/easy.py) | [EasyConfig reference](../reference/easyconfig.md) |
 | Session construction | [`config/_factory.py`](../../src/easycat/config/_factory.py) | [`session/_types.py`](../../src/easycat/session/_types.py) |
 | Audio ingress/egress | [`session/_audio_router.py`](../../src/easycat/session/_audio_router.py) | [`audio/format.py`](../../src/easycat/audio/format.py) |
 | Turn detection and smart endpointing | [`session/turn_manager.py`](../../src/easycat/session/turn_manager.py), [`smart_turn/`](../../src/easycat/smart_turn/) | [`tests/session/test_turn_manager.py`](../../tests/session/test_turn_manager.py) |
-| Agent and workflow support | [`integrations/agents/`](../../src/easycat/agents) | [`tests/agents/`](../../tests/agents) |
+| Agent and workflow support | [`agents/`](../../src/easycat/agents) | [`tests/agents/`](../../tests/agents) |
 | Streaming speech output | [`session/_streaming.py`](../../src/easycat/session/_streaming.py), [`session/_tts_scheduler.py`](../../src/easycat/session/_tts_scheduler.py) | [`tts/input.py`](../../src/easycat/tts/input.py) |
 | Tools and session actions | [`session/actions.py`](../../src/easycat/session/actions.py) | [`events.py`](../../src/easycat/events.py) |
-| Debug journals and replay | [`runtime/`](../../src/easycat/journal), [`debug/`](../../src/easycat/bundles) | [journal record reference](../reference/journal-records.md) |
+| Debug journals and replay | [`journal/`](../../src/easycat/journal), [`bundles/`](../../src/easycat/bundles) | [journal record reference](../reference/journal-records.md) |
 | Browser debugger | [`debugger/`](../../src/easycat/debugger) | [observability guide](../observability.md) |
 | Provider discovery | [`_internal/provider_catalog.py`](../../src/easycat/_internal/provider_catalog.py) | [`stt/factory.py`](../../src/easycat/stt/factory.py), [`tts/factory.py`](../../src/easycat/tts/factory.py) |
 | WebSocket/WebRTC production process | [`server/`](../../src/easycat/server) | [`server/session_manager.py`](../../src/easycat/server/session_manager.py) |
@@ -72,39 +72,37 @@ server.
 
 ## 1.3 Package Dependency Direction
 
-The desired direction is downward:
+Imports point down. A package may import from the rows below its own, and never
+from a row above it:
 
 ```mermaid
 flowchart TD
-    PRODUCT["VoiceApp / server / helpers"]
-    CONFIG["config factories"]
-    SESSION["session orchestration"]
-    STAGES["stages"]
-    LEAVES["root leaf types\nAudioChunk / CancelToken / TurnContext"]
-    CONTRACTS["providers protocols"]
-    IMPLEMENTATIONS["provider + transport implementations"]
-    RUNTIME["runtime journal primitives"]
+    CLI["cli · testing"]
+    SERVER["server"]
+    SESSION["session · debugger"]
+    BUNDLES["bundles"]
+    PARTS["agents · smart_turn · stt · text · transports · tts · vad"]
+    JOURNAL["journal"]
+    AUDIO["audio"]
+    INTERNAL["_internal"]
 
-    PRODUCT --> CONFIG
-    CONFIG --> SESSION
-    SESSION --> STAGES
-    SESSION --> CONTRACTS
-    STAGES --> CONTRACTS
-    SESSION --> LEAVES
-    STAGES --> LEAVES
-    IMPLEMENTATIONS --> CONTRACTS
-    STAGES --> RUNTIME
-    SESSION --> RUNTIME
+    CLI --> SERVER --> SESSION --> BUNDLES --> PARTS --> JOURNAL --> AUDIO --> INTERNAL
 ```
 
-[`session/_turn_context.py`](../../src/easycat/session/_turn_context.py) is at the package root
-for a reason: both `session/` and the lower `stages/` layer need the type.
-Putting it under `session/` would make stages import upward and create a cycle.
-The same “small leaf shared downward” pattern appears in
-[`cancel.py`](../../src/easycat/cancel.py),
-[`audio/format.py`](../../src/easycat/audio/format.py),
-[`_internal/net.py`](../../src/easycat/_internal/net.py), and
-[`_internal/env.py`](../../src/easycat/_internal/env.py).
+`uv run lint-imports` checks this order. It also checks that `stt/`, `tts/` and
+`vad/` do not import each other. The contracts are in
+[`pyproject.toml`](../../pyproject.toml).
+
+Two packages are in no row. `config/` names every other package, because
+`EasyConfig` can describe any of them. `telephony/` is on both sides of
+`transports/`: its voice servers use the transports, and the Twilio and Telnyx
+transports use its call identity, stream tokens and DTMF parser.
+
+A type that two rows share belongs in the lower one, or in a small module at the
+package root. [`cancel.py`](../../src/easycat/cancel.py),
+[`events.py`](../../src/easycat/events.py) and
+[`providers.py`](../../src/easycat/providers.py) are such modules. When an import
+would point up, move the shared thing down instead of importing it lazily.
 
 Import weight is also architecture. [`easycat/__init__.py`](../../src/easycat/__init__.py)
 uses PEP 562 lazy exports backed by
@@ -208,7 +206,7 @@ Before continuing, answer:
 1. Which layer should construct a provider from the string
    `"deepgram/nova-2"`?
 2. Which object owns a single turn's playback acknowledgements?
-3. Why does `TurnContext` not live under `session/`?
+3. A provider in `stt/` needs a helper from `session/`. What do you change?
 4. Where would you add a stable top-level import, and which test would change?
 5. Which plane should record that an interrupt signal passed through the TTS
    stage, and which plane actually stops TTS?

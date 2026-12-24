@@ -24,8 +24,7 @@ provider work must capture what it needs and arrange a final guard on the
 event-loop thread. ``is_current()`` is thread-safe, but an off-loop result is
 necessarily advisory because the epoch may bump before the caller acts.
 
-This package-root module is intentionally a leaf with no intra-package
-imports. It supplies mechanism only; domain owners define publication and
+This module supplies the mechanism only; domain owners define publication and
 clear semantics, including bumping when a payload is cleared.
 """
 

@@ -135,7 +135,7 @@ flowchart LR
 - hiding light-ring-buffer eviction; and
 - exporting a racing partial snapshot as complete.
 
-**Evidence.** [`runtime/`](../../src/easycat/journal),
+**Evidence.** [`journal/`](../../src/easycat/journal),
 [`redaction.py`](../../src/easycat/redaction.py),
 [`tests/journal/`](../../tests/journal), and
 [`tests/cli/test_bundles.py`](../../tests/cli/test_bundles.py).

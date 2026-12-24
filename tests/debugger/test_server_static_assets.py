@@ -151,7 +151,7 @@ def test_static_index_has_annotation_controls_in_parity_with_python():
     POST them to ``/api/annotate`` with safe DOM helpers only.
 
     The hard-coded JS failure-type list must match
-    ``debug/annotations.FAILURE_TYPES`` exactly (single-source parity), and
+    ``easycat.bundles.annotations.FAILURE_TYPES`` exactly (single-source parity), and
     the controls must be gated on ``supports_annotate`` so live sessions
     never render them.
     """

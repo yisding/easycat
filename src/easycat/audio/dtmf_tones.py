@@ -1,9 +1,7 @@
 """In-band DTMF tone synthesis (ITU-T Q.23) for telephony media streams.
 
-This is a root leaf module: it depends only on the standard library, the
-shared numeric predicates in :mod:`easycat._internal.numeric` and the G.711 codec in
-:mod:`easycat.audio.g711`, so the session layer can render key presses
-without importing :mod:`easycat.telephony`.
+A session renders key presses with it, and :mod:`easycat.telephony` exports its
+public names.
 
 The renderer produces 8 kHz little-endian PCM16 (or G.711 mu-law) with a
 lead-in, raised-cosine ramped dual tones, inter-key gaps, optional ``w``/``W``
@@ -72,7 +70,7 @@ DTMF_PAUSES_MS: Mapping[str, int] = MappingProxyType({"w": 500, "W": 1000})
 """Pause markers (Twilio ``<Play digits>`` semantics): ``w`` = 0.5 s, ``W`` = 1 s."""
 
 # Mirrors ``easycat.session.actions`` (which mirrors the telephony limits) so
-# this leaf does not import either package. A test guards against drift.
+# this module does not import either package. A test guards against drift.
 MAX_DTMF_DIGITS = 128
 MAX_DTMF_INTER_DIGIT_DELAY_MS = 10_000
 

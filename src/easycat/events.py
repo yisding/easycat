@@ -295,7 +295,7 @@ class TransportDegraded(Event):
     Emitted on the session :class:`EventBus` so :class:`SessionJournalSink`
     can record drop / poison / abort conditions that would otherwise only
     reach the debug log — keeping the journal the single source of truth for
-    observability (see ``runtime/``).
+    observability (see ``journal/``).
 
     ``reason`` is a stable machine code owned by the emitting transport (see
     that transport's ``_DEGRADED_*`` constants for the vocabulary).

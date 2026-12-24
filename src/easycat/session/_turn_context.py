@@ -1,4 +1,4 @@
-"""Per-turn state for a voice session — a shared core type.
+"""Per-turn state for a voice session.
 
 Each turn (user speaks → agent responds → bot speaks) gets its own
 ``TurnContext``.  Session creates one at turn start and discards it at
@@ -9,13 +9,8 @@ that a stale callback from the previous turn cannot resolve a future on
 the next turn — the futures naturally die when the ``TurnContext`` is
 replaced.
 
-This lives at the package root (a leaf, depending only on the package-root
-Epoch and cancellation primitives) rather than under ``session/`` so both the
-``session`` layer *and* the lower ``stages`` layer can import it
-*downward*.  Stages receive a ``TurnContext`` per ``execute`` call but
-must not depend on the ``session`` package; keeping the type here
-keeps the documented ``Session → Stages → Providers`` direction free of
-import cycles.
+Each stage in ``session/_stages/`` receives one with every call, so this module
+imports nothing from the rest of ``session/``.
 """
 
 from __future__ import annotations

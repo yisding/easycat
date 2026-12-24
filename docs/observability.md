@@ -13,7 +13,7 @@ This guide is the "which layer do I use when" map.
 | --- | --- | --- | --- |
 | **A — stdlib logging** | `logging.getLogger("easycat")`, controlled by `EASYCAT_LOG_LEVEL` | Human, ad-hoc diagnostics while developing or tailing a process | Lossy. Off by default in library mode. |
 | **B — EventBus** | `easycat.events`, `session.on(...)` | Driving application behavior in reaction to session events | Live, in-process. Not a durable record. |
-| **C — ExecutionJournal** | `runtime/`, `session.journal.read()`, `export_debug_bundle()`, the `easycat` CLI | Structured record of a session | Full mode is durable and replay-complete. Light mode is bounded, omits per-frame spans, and reports any eviction. PII-bearing by design. |
+| **C — ExecutionJournal** | `journal/`, `session.journal.read()`, `export_debug_bundle()`, the `easycat` CLI | Structured record of a session | Full mode is durable and replay-complete. Light mode is bounded, omits per-frame spans, and reports any eviction. PII-bearing by design. |
 | **D — OpenTelemetry facade** | `easycat._internal.telemetry` | Production metrics and traces | PII-scrubbed, low-cardinality. No-op without an SDK. |
 
 ### A — stdlib logging
@@ -65,7 +65,7 @@ learns that the user started speaking, a turn ended, the bot produced audio, etc
 
 ### C — ExecutionJournal
 
-The journal (`runtime/`) is the durable, structured, replayable record of a
+The journal (`journal/`) is the durable, structured, replayable record of a
 session. Read it live with `session.journal.read()`, export a self-contained
 bundle with `export_debug_bundle()`, or inspect a bundle with the `easycat` CLI.
 

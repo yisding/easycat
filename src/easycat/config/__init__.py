@@ -1,14 +1,10 @@
-"""Top-level configuration and session factories for EasyCat.
+"""How to describe a bot, and how a description becomes a session.
 
-The "super easy" surface lives in :mod:`easycat.config.easy` (the
-:class:`EasyConfig` / :class:`TextSessionConfig` dataclasses),
-:mod:`easycat.telephony.config` (the telephony settings nested in
-them), and :mod:`easycat.config._factory` (the
-:func:`create_session` / :func:`create_text_session` factories). This package
-``__init__`` is a thin re-export hub so ``easycat.config.X`` keeps working —
-it deliberately does NOT import :mod:`easycat.telephony.wiring` at
-module scope so touching :class:`EasyConfig` never pulls in the outbound
-telephony stack.
+:class:`EasyConfig` and :class:`TextSessionConfig` (in :mod:`easycat.config.easy`)
+name the parts, and :func:`create_session` and :func:`create_text_session` build
+them. The telephony settings come from :mod:`easycat.telephony.config`. Importing
+this package does not load the outbound-calling code, which is imported when a
+session needs it.
 """
 
 from __future__ import annotations

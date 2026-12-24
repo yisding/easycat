@@ -14,7 +14,7 @@ The layers have different guarantees:
 | --- | --- | --- | --- |
 | stdlib logs | [`_internal/logging.py`](../../src/easycat/_internal/logging.py) and module loggers | “What should a human notice now?” | lossy; app-controlled |
 | EventBus | [`events.py`](../../src/easycat/events.py) | “What should application code react to?” | live, in-process |
-| execution journal | [`runtime/`](../../src/easycat/journal) | “What exactly happened in this session?” | structured; light or durable; PII-bearing |
+| execution journal | [`journal/`](../../src/easycat/journal) | “What exactly happened in this session?” | structured; light or durable; PII-bearing |
 | OpenTelemetry facade | [`_internal/telemetry.py`](../../src/easycat/_internal/telemetry.py) | “How is the fleet behaving?” | low-cardinality, PII-scrubbed |
 
 ```mermaid

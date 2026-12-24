@@ -2,7 +2,7 @@
 
 This guide packages the WebSocket example (`examples/ws_server.py`) as a
 container.  Silero VAD and Smart-Turn ONNX models ship inside
-`src/easycat/models/`, so they are embedded in the image — nothing is
+the `easycat` package, so they are embedded in the image — nothing is
 fetched at first-request time besides the calls to OpenAI.
 
 ## Quickstart

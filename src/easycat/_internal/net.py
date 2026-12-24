@@ -1,10 +1,7 @@
-"""Leaf networking helpers with zero intra-package imports.
+"""Which hosts are loopback, and how access tokens are cleaned and compared.
 
-These helpers are shared by the transports, the CLI serve pre-flight, the
-server auth guard, and the debugger origin guard. Keeping them here —
-depending only on the stdlib — lets every one of those callers import downward
-without the import cycles that previously forced lazy imports out of
-:mod:`easycat.transports.webrtc`.
+The transports, the servers, the token checks in :mod:`easycat._internal.auth`
+and the debugger's origin guard use these.
 """
 
 from __future__ import annotations

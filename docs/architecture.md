@@ -1,7 +1,7 @@
 # EasyCat Architecture
 
 This page explains how EasyCat fits together: the audio pipeline, the
-`session/` orchestrator package, the stage and provider layers, the agent
+`session/` orchestrator package, the packages around it, the agent
 bridges, and the fallback chains. It is the maintained home for architecture
 prose; [CLAUDE.md](../CLAUDE.md) keeps only a short orientation map that links
 here. Pair this explanation with the reference pages for
@@ -112,19 +112,19 @@ bot's own voice from the captured mic signal.
 - `session/turn_manager.py` — 5-state FSM (IDLE → USER_SPEAKING → USER_PAUSED →
   PROCESSING → BOT_SPEAKING) with pre-roll buffering and interruption
   detection. Supports VAD (automatic) and PUSH_TO_TALK turn modes.
-- `runtime/` — Journal-based debug-first runtime. `ExecutionJournal` records
+- `journal/` — the record of what a session did. `ExecutionJournal` records
   events, spans, and metrics. `JournalView` provides query access. The
   journal is the single source of truth for all observability.
   `journal/memory.py` holds the in-memory journal (`debug="light"`)
   and `journal/sqlite.py` the on-disk one (`debug="full"`).
 - `redaction.py` — the rules that strip secrets and personal data from
   journals, bundles, and CLI output.
-- `stages/` — one small class per provider call. Each stage says how its
+- `session/_stages/` — one small class per provider call. Each stage says how its
   provider is called and what to record; `ProviderStage` in
   `session/_stages/provider_stage.py` does the recording, failure, and latency work for
   all of them. `session/_stages/records.py` writes the journal records and
   `session/_stages/capture.py` stores the audio, with consent.
-- `debug/` — `RunBundle` for serializing/loading complete session
+- `bundles/` — `RunBundle` for serializing/loading complete session
   recordings. `load_bundle()` for test fixtures. `bundles/serialize.py` is
   the canonical record/config → JSON-safe-dict walk shared by the bundle
   exporter and the debugger (one serializer, so live views and exported
@@ -152,31 +152,32 @@ bot's own voice from the captured mic signal.
   server shares: `server/capacity.py` holds `CapacityGate` (session cap and
   draining), `server/health.py` answers `/health/live`, `/health/ready`, and
   `/metrics` for these servers and the phone servers,
-  `server/websocket_runtime.py` holds `WebSocketSessionRuntime`, and
-  Application code imports both from `easycat.server`.
+  and `server/websocket_runtime.py` holds `WebSocketSessionRuntime`.
+  Application code imports these names from `easycat.server`.
   `_internal/auth.py` owns the unified `AuthPolicy` / `BearerTokenAuth` layer,
   and `transports/webrtc_signaling.py` holds `WebRTCSignalingHandlers`, the
   single copy of the stateless WebRTC config/stats/health/root/CORS
   handlers that both the singleton `transports/webrtc.py` transport and the
   multi-session `server/browser.py` delegate to.
-- `_internal/net.py` / `_internal/env.py` (package root) — leaf helpers with zero
-  intra-package imports: loopback-host + auth-token normalization shared by
-  transports, CLI serve, server auth, and the debugger origin guard
-  (`_internal/net.py`), and env-var flag parsing (`_internal/env.py`).
+- `_internal/` — plumbing that several packages use and no application should
+  import: task ownership (`_internal/task_scope.py`), locks and counters
+  (`_internal/concurrency.py`), logging, metrics, the provider tables, and
+  small helpers such as loopback-host and auth-token normalization
+  (`_internal/net.py`) and env-var flag parsing (`_internal/env.py`).
+- `_provider_registry.py` — every provider family's table in one place, for the
+  CLI and error messages. It imports all the provider packages, so it sits
+  above them at the package root.
 - `smart_turn/` — Optional ONNX-based endpoint detection that classifies
   whether a user has finished speaking, enabling faster turn transitions
   without waiting for silence timeout.
-- `audio/dtmf_tones.py` (package root) — ITU-T Q.23 DTMF tone rendering
+- `audio/dtmf_tones.py` — ITU-T Q.23 DTMF tone rendering
   (`DTMFToneConfig`, `render_dtmf_pcm16`, `render_dtmf_mulaw`) and the
   `DTMFTonePlayback` handle. A leaf with no numpy dependency that imports only
   the stdlib and `audio/g711.py`, so `session/` can render tones without
   importing `telephony/`. `easycat.telephony` re-exports its public names.
-- `session/_turn_context.py` (package root) — `TurnContext` per-turn state (timing,
+- `session/_turn_context.py` — `TurnContext` per-turn state (timing,
   playback tracking, cancel token; created fresh each turn) and the
-  `TurnHandle` protocol. Lives at the root as a leaf (depends only on
-  `cancel.py`) so both `session/` and the lower `stages/` layer import it
-  downward — preserving the `Session → Stages → Providers` direction without
-  an import cycle.
+  `TurnHandle` protocol. The stages receive one with every call.
 
 ## Provider Subpackages
 
@@ -208,7 +209,7 @@ already built provider.
 
 ## Agent Bridges
 
-`integrations/agents/` defines `ExternalAgentBridge` (the single contract
+`agents/` defines `ExternalAgentBridge` (the single contract
 between Session and agents) with implementations `OpenAIAgentsBridge`,
 `PydanticAIBridge`, `GenericWorkflowBridge`, `RemoteResponsesAPIBridge`,
 `LlamaAgentsBridge`, `LangChainBridge`, and `LangGraphBridge`. `AgentRunner`

@@ -328,7 +328,7 @@ message needs a phone provider connected to it.
 
 | This chapter | EasyCat | What that prevents |
 |---|---|---|
-| our own loop: model, tools, model | your agent framework runs that loop. EasyCat only listens to it, through an adapter called a *bridge* (`integrations/agents/`) | writing your tools a second time for voice |
+| our own loop: model, tools, model | your agent framework runs that loop. EasyCat only listens to it, through an adapter called a *bridge* (`agents/`) | writing your tools a second time for voice |
 | text and tool pieces kept apart by hand | the bridge labels every event, and only text goes to the voice (`session/_streaming.py`) | JSON read out loud |
 | `tool.call.started` and `tool.call.result` in the journal | `tool_call_started` and `tool_call_result` in the journal, and `session.on(ToolCallStarted, ...)` and `session.on(ToolCallResult, ...)` for your own code | a slow turn that nobody can explain |
 | 8 seconds for each tool | 30 seconds for the whole agent run, by default (`TimeoutConfig.agent_timeout`). A limit for a single tool is up to you | a caller waiting on a stuck service |

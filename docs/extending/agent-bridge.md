@@ -95,7 +95,7 @@ Override `append_note(note)` as well to support `interruption_mode="message"`.
 is a shipped bridge that is built this way.
 
 The session talks to these members of `ExternalAgentBridge` (see
-`easycat/integrations/agents/base.py` for the authoritative docstrings). You can
+`easycat/agents/base.py` for the authoritative docstrings). You can
 also implement them directly, without the template:
 
 | Member | Purpose |

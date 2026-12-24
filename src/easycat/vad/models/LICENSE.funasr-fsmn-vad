@@ -1,4 +1,4 @@
-Applies to: models/funasr_fsmn_vad/model.onnx, models/funasr_fsmn_vad/config.yaml, models/funasr_fsmn_vad/am.mvn
+Applies to: funasr_fsmn_vad/model.onnx, funasr_fsmn_vad/config.yaml, funasr_fsmn_vad/am.mvn
 
 Upstream: https://huggingface.co/funasr/fsmn-vad-onnx
 

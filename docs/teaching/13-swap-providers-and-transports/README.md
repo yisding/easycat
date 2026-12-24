@@ -353,7 +353,7 @@ look.
 | `route_barge_in` | 9, 10 | `TurnManager._handle_barge_in`, then `Session._begin_barge_in` in `session/_session.py` | first checks whether a queued hang-up forbids the interruption, then stops agent, TTS and playback together |
 | `TurnLedger` | 9, 10 | `session/interruption.py` | uses confirmations from the far end when there are any |
 | `clean_audio_pipeline` | 10 | `AudioStage` in `session/_stages/audio.py`, `AudioRouter` in `session/_audio_router.py` | feeds the canceller what was really played |
-| the journal | 11 | `SessionJournalSink` in `session/_journal_sink.py`, `runtime/` | redaction, storage on disk |
+| the journal | 11 | `SessionJournalSink` in `session/_journal_sink.py`, `journal/` | redaction, storage on disk |
 
 Between them runs an event bus. A provider reports "final text", the turn manager reports "turn
 ended", and the next part reacts without knowing who sent it. That is why you can replace one part
