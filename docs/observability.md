@@ -186,7 +186,8 @@ copies it no longer owns.
   over a journal or bundle, `easycat journal follow <path>` live-tails a SQLite
   journal as it grows (redacting every line), and
   `easycat journal promote <path> TURN_ID --out FILE` saves one turn as a
-  self-contained regression bundle and prints a test that checks the recording.
+  self-contained bundle and prints a test that checks the recording. It does
+  not run your agent.
   `easycat tail <path>` is the short alias for `easycat journal follow <path>`.
 - Optional debugger UI:
   install the extra with `uv sync --extra debugger --group dev` from this repo,

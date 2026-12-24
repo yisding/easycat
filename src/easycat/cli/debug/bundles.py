@@ -514,7 +514,10 @@ journal_app.command(
 
 journal_app.command(
     name="promote",
-    help="Copy one turn into a self-contained bundle and print a pytest stub.",
+    help=(
+        "Copy one turn into its own bundle and print a test that checks that recording. "
+        "Does not run your agent."
+    ),
 )(promote_turn)
 
 

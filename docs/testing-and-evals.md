@@ -10,7 +10,7 @@ shares one vocabulary: journal records, read through the helpers in
 
 | Rung | What runs | Needs keys? | Catches |
 | --- | --- | --- | --- |
-| 1. Bundle fixtures | Assertions over a checked-in `RunBundle` | No | Regressions in recorded behavior |
+| 1. Bundle fixtures | Assertions over a checked-in `RunBundle` | No | Wrong claims about one recorded call |
 | 2. Text turns | One or more real agent-bridge turns via `send_text` (Noop audio) | No (stub agent) / yes (real agent) | Turn pipeline, tool calls, latency budgets |
 | 3. Metrics and judges | Percentiles, WER, barge-in F1, LLM-as-judge | Judge needs `OPENAI_API_KEY` | Conversational quality drift |
 | 4. Live audio | Full pipeline against real providers | Yes | Provider and audio-path integration |
@@ -31,6 +31,10 @@ def test_refund_flow_regression(easycat_bundle):
     assert_no_error(bundle)
     assert_tool_called(bundle, tool_name="lookup_order")
 ```
+
+This reads the recording and runs none of your code, so it stays green when
+your agent changes. To catch a change, put the same question to the agent on
+rung 2.
 
 The helper suite — `assert_exact_match`, `assert_regex`,
 `assert_turn_completed`, `assert_no_error`, `assert_tool_called` —

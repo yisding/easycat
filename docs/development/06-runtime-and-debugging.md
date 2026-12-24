@@ -361,7 +361,7 @@ When a report says “the bot cut me off and then spoke over me”:
 5. Compare audio positions and playback evidence, not just timestamps.
 6. Filter stage records to determine whether the fault entered at transport,
    audio processing, VAD, STT, agent, TTS, or playback.
-7. Promote the turn into a regression bundle:
+7. Cut the turn out into its own bundle:
 
    ```bash
    uv run easycat journal promote PATH TURN_ID --out regression.bundle

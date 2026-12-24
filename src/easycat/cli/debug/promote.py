@@ -1,4 +1,4 @@
-"""``easycat journal promote`` — promote one turn into a regression bundle."""
+"""``easycat journal promote`` — copy one turn into its own bundle."""
 
 from __future__ import annotations
 
@@ -158,13 +158,13 @@ def promote_turn(
     ),
     turn_id: str = typer.Argument(
         ...,
-        help="Turn id to copy into a self-contained regression bundle.",
+        help="Turn id to copy.",
     ),
     out: Path = typer.Option(
         ...,
         "--out",
         "-o",
-        help="Destination ``.zip`` for the single-turn regression bundle.",
+        help="Destination ``.zip`` for the single-turn bundle.",
     ),
     force: bool = typer.Option(
         False,
