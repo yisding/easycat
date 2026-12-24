@@ -12,7 +12,7 @@ from tests.teaching import _script_runner as script_runner
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "11-journal"
 INVESTIGATE = CHAPTER / "investigate.py"
-BUNDLE = CHAPTER / "bundles" / "bug_03_ghost_interruption.bundle"
+BUNDLE = CHAPTER / "bundles" / "bug_02_tts_stutter.bundle"
 
 
 def load_investigator():
@@ -24,7 +24,7 @@ def load_investigator():
     return module
 
 
-def test_session_context_probe_recovers_ghost_interruption_configuration() -> None:
+def test_session_context_probe_finds_the_cause_outside_the_turn() -> None:
     completed = script_runner.run(
         [sys.executable, str(CHAPTER / "session_context_probe.py")],
         cwd=ROOT,
@@ -34,17 +34,19 @@ def test_session_context_probe_recovers_ghost_interruption_configuration() -> No
     )
 
     assert json.loads(completed.stdout) == {
-        "audio_context": [
-            {
-                "aec": "off",
-                "name": "audio.config",
-                "sequence": 1,
-                "session_id": "ch11-bug03",
-                "turn_id": None,
-            }
+        "longest_wait_for_audio_ms": 3540,
+        "records_with_the_turn_id": [
+            "4330 ms agent_delta",
+            "4331 ms tts_payload_prepared",
+            "4335 ms stage_complete",
+            "4335 ms agent_final",
         ],
-        "strict_turn_sequences": [8, 9, 10, 11, 12, 13],
-        "with_context_sequences": [1, 8, 9, 10, 11, 12, 13],
+        "records_without_a_turn_id": [
+            "4310 ms ws_reconnect_attempt",
+            "5420 ms ws_reconnect_attempt",
+            "7480 ms ws_reconnect_attempt",
+            "7640 ms ws_reconnect_success",
+        ],
     }
 
 
@@ -92,9 +94,9 @@ def test_cli_requires_turn_and_reports_context_coverage() -> None:
             str(INVESTIGATE),
             str(BUNDLE),
             "--turn",
-            "ch11-bug03-turn-2",
-            "--stage",
-            "audio",
+            "ch11-bug02-turn-1",
+            "--name",
+            "ws_reconnect_success",
             "--include-session-context",
         ],
         cwd=ROOT,
@@ -102,6 +104,6 @@ def test_cli_requires_turn_and_reports_context_coverage() -> None:
         capture_output=True,
         text=True,
     )
-    assert "matched: 1 of 13 records" in completed.stdout
-    assert "session context: 1 unscoped records included from target session" in completed.stdout
-    assert "audio.config" in completed.stdout
+    assert "matched: 1 of 60 records" in completed.stdout
+    assert "session context: 1 records without a turn id, same session" in completed.stdout
+    assert "cartesia_tts" in completed.stdout

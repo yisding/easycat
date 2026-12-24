@@ -1,45 +1,45 @@
-"""Keep Chapter 2's partial/final policy precise and executable."""
+"""Keep Chapter 2's lesson about when to trust a transcript precise and executable."""
 
 from __future__ import annotations
 
-import importlib.util
+import json
 import sys
 from pathlib import Path
 
+from tests.teaching import _script_runner as script_runner
+
 ROOT = Path(__file__).resolve().parents[2]
-CHAPTER = ROOT / "docs" / "teaching" / "02-transcribe"
+PROBE = ROOT / "docs" / "teaching" / "02-transcribe" / "partial_policy_probe.py"
 
 
-def _load_probe():
-    path = CHAPTER / "partial_policy_probe.py"
-    spec = importlib.util.spec_from_file_location("teaching_ch02_partial_policy", path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-def test_revision_aware_policy_commits_only_the_final_hypothesis() -> None:
-    probe = _load_probe()
-
-    result = probe.compare_policies(probe.SCRIPTED_EVENTS)
+def test_only_the_end_of_the_turn_yields_one_whole_request() -> None:
+    completed = script_runner.run(
+        [sys.executable, str(PROBE)],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    result = json.loads(completed.stdout)
 
     assert result == {
-        "unsafe_irreversible_actions": [
-            "set a timer for fifteen minutes",
-            "set a timer for fifty minutes",
-            "set a timer for fifty minutes",
+        "caption_on_screen": [
+            "1000 ms: [set a timer for fifteen]",
+            "2000 ms: [set a timer for fifty minutes]",
+            "2500 ms: Set a timer for fifty minutes",
+            "3600 ms: Set a timer for fifty minutes [and call it past her]",
+            "4200 ms: Set a timer for fifty minutes and call it pasta.",
         ],
-        "ui_updates": [
-            "set a timer for fifteen minutes",
-            "set a timer for fifty minutes",
-            "set a timer for fifty minutes",
+        "agent_requests_if_you_act_on_every_partial": [
+            "1000 ms: set a timer for fifteen",
+            "2000 ms: set a timer for fifty minutes",
+            "3600 ms: and call it past her",
         ],
-        "speculations_started": [
-            "set a timer for fifteen minutes",
-            "set a timer for fifty minutes",
+        "agent_requests_if_you_act_on_every_final": [
+            "2500 ms: Set a timer for fifty minutes",
+            "4200 ms: and call it pasta.",
         ],
-        "speculations_cancelled": ["set a timer for fifteen minutes"],
-        "safe_commits": ["set a timer for fifty minutes"],
+        "agent_requests_if_you_act_at_end_of_turn": [
+            "4800 ms: Set a timer for fifty minutes and call it pasta.",
+        ],
     }

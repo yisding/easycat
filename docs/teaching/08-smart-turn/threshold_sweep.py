@@ -1,4 +1,14 @@
-"""Re-score Chapter 8 smart-turn records at two decision thresholds."""
+"""Ask what a different smart-turn threshold would have decided.
+
+The model's probabilities stay as they are. Only the line between "done" and "not done"
+moves, so you can compare two thresholds on exactly the same pauses.
+
+    uv run python docs/teaching/08-smart-turn/threshold_sweep.py --sample --candidate 0.3
+    uv run python docs/teaching/08-smart-turn/threshold_sweep.py PATH --candidate 0.3
+
+``--sample`` uses the made-up pauses in ``sample_pauses.json``, which come with labels.
+PATH is a bundle saved by ``main.py --backend smart``.
+"""
 
 from __future__ import annotations
 
@@ -31,6 +41,16 @@ def load_labels(path: Path | None) -> dict[int, bool] | None:
         return {int(sequence): value for sequence, value in payload.items()}
     except (TypeError, ValueError) as exc:
         raise SystemExit("label keys must be integer record sequences") from exc
+
+
+def load_sample() -> tuple[list[dict[str, Any]], dict[int, bool]]:
+    """The pauses that ship with the chapter, as journal-style records and labels."""
+    pauses = json.loads(Path(__file__).with_name("sample_pauses.json").read_text(encoding="utf-8"))
+    records = [
+        {"sequence": number, "name": "smart_turn.classify", "data": pause}
+        for number, pause in enumerate(pauses, start=1)
+    ]
+    return records, {number: p["user_was_done"] for number, p in enumerate(pauses, start=1)}
 
 
 def _confusion(rows: list[dict[str, Any]], decision_field: str) -> dict[str, int]:
@@ -78,6 +98,7 @@ def sweep_records(
                 "candidate_accepts": candidate_accepts,
                 "newly_accepted": candidate_accepts and not baseline_accepts,
                 "user_was_done": labels.get(sequence) if labels is not None else None,
+                **({"said": data["said"]} if "said" in data else {}),
             }
         )
 
@@ -114,8 +135,10 @@ def sweep_records(
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("bundle", type=Path)
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("bundle", type=Path, nargs="?")
+    source.add_argument("--sample", action="store_true", help="use sample_pauses.json")
     parser.add_argument("--baseline", type=_threshold, default=0.5)
     parser.add_argument("--candidate", type=_threshold, default=0.3)
     parser.add_argument(
@@ -125,13 +148,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    bundle = load_bundle(args.bundle)
+    if args.sample:
+        records, labels = load_sample()
+    else:
+        records, labels = load_bundle(args.bundle).records(), load_labels(args.labels)
     try:
         report = sweep_records(
-            bundle.records(),
-            baseline=args.baseline,
-            candidate=args.candidate,
-            labels=load_labels(args.labels),
+            records, baseline=args.baseline, candidate=args.candidate, labels=labels
         )
     except ValueError as exc:
         parser.error(str(exc))

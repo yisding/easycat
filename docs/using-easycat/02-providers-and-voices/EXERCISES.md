@@ -1,23 +1,55 @@
 # Chapter 2 Exercises
 
-## Change one speech axis at a time
+Exercise 1 needs no key. For the others, write three sentences on paper and say exactly
+the same ones each time, or you will compare your own performance instead of the
+providers.
 
-1. Run `openai --voice alloy`, then `openai --voice nova`. Keep your spoken
-   prompt identical and describe only the audible TTS difference.
-2. Run `deepgram-stt --voice nova` with the same prompt. The output voice is
-   held constant; compare partial/final transcription timing and words instead.
-3. Run `elevenlabs-voice`, then pass another ElevenLabs voice ID with
-   `--voice`. Keep the model fixed so the voice ID is the only changed field.
+## 1. Break a name on purpose
 
-Self-check:
+```bash
+OPENAI_API_KEY=x DEEPGRAM_API_KEY=x uv run python - <<'PY'
+from easycat import EasyConfig
 
-- A voice change belongs to the typed TTS config, not the agent instructions.
-- The Deepgram profile changes STT while preserving OpenAI TTS, proving that
-  the roles are independent.
-- ElevenLabs calls its field `voice_id`; OpenAI calls its field `voice`.
-- The `list` profile reports registered names, while `doctor --provider ...`
-  checks credentials/reachability. Neither predicts subjective quality.
+EasyConfig.mic(agent=None, stt="deepgram/nova-99")
+print("accepted a model that does not exist")
+EasyConfig.mic(agent=None, stt="deepgrm/nova-2")
+PY
+```
 
-For a failure-mode stretch, misspell `deepgram` in a local copy of the script
-and read EasyCat's provider suggestion. Restore the valid name before moving
-on; do not turn a spelling exercise into a permanent profile.
+Nothing connects to a provider here, so `x` is enough of a key. Why does EasyCat accept
+the first `stt` and refuse the second?
+
+## 2. Give STT something hard
+
+Run `openai --partials` and `deepgram-stt --partials`. Say each of these twice to both:
+
+- your surname, spelled and unspelled;
+- "fifteen, not fifty";
+- a postcode or an order number;
+- one name from your own product.
+
+Count the finals that would have sent your agent the wrong way. Did any partial say
+something the final took back?
+
+## 3. Change only the voice
+
+Run `openai --voice alloy`, then `openai --voice nova`, then `elevenlabs-voice`. Have
+each one read out a date, a price, and a phone number. Which voice would you choose for
+a two-minute call, and which reads numbers best? They may not be the same one.
+
+## 4. Settle an argument with numbers
+
+Record ten turns with `openai --record runs` and ten with `deepgram-stt --record runs`.
+Run `uv run easycat latency` on both files. Before you look, predict which columns can
+differ, given that the agent and the voice are the same.
+
+## Self-check
+
+- Exercise 1: provider names are EasyCat's own list. Model names belong to the provider,
+  so only the provider can reject one, once a call has started.
+- Exercise 2: one wrong word matters if it is the word the agent acts on. A transcript
+  can be 95 percent right and still useless.
+- Exercise 4: `vad->stt` measures the STT and may differ. `stt->req` may move too,
+  because the time EasyCat waits is counted from the pause and not from the transcript.
+  `req->token` and `token->tts` should differ only by chance, unless the two transcripts
+  said different things.

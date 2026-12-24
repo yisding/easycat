@@ -1,62 +1,45 @@
 # Chapter 9: Serve Many Callers
 
-A local microphone app owns one transport and one session. A server must turn
-every accepted connection into an isolated EasyCat session, reject work it
-cannot safely serve, and close the whole process in the right order.
+On your laptop there is one microphone, one session and one patient person. Put the same app on a
+server and new things go wrong. A caller hears an answer meant for somebody else. Everyone's audio
+stutters whenever one customer's order is looked up. The eleventh caller slows down the other ten. You
+deploy a fix, and every conversation in progress is over.
 
-This chapter runs a credential-free checkpoint around EasyCat's public auth,
-capacity, and drain collaborators. The sessions are tiny lifecycle probes so
-the lesson can isolate admission behavior from sockets, audio, and providers.
+This chapter runs a small server and shows the rule behind each of those.
 
 ## Prerequisites
 
-- Complete [chapter 6](../06-session-control/) for the single-session lifecycle
-  and [chapter 8](../08-testing-evals/) for offline checkpoints.
-- Run `uv sync --group dev` from the repository root.
-- No API key, microphone, provider, or public network is needed.
-- The checkpoint opens no socket, so it also runs in locked-down CI.
+- Complete [chapter 6](../06-session-control/) for the life of one session.
+- If you followed the earlier chapters, you have everything you need. Otherwise run `uv sync --group dev`
+  from the repository root.
+- You need no key and no microphone. The scripts use the network only inside your own machine.
 
-## Run the server checkpoint
+## Three callers, two slots
 
 ```bash
-uv run python docs/using-easycat/09-multi-caller/main.py
+uv run python docs/using-easycat/09-multi-caller/three_callers.py
 ```
 
-Expected output:
+This starts a real EasyCat WebSocket server with room for two calls. One stranger without a password
+tries to connect, then three callers dial at the same moment, then one more dials after the others
+have hung up:
 
 ```text
-PASS auth: missing bearer token rejected before session creation
-PASS capacity: extra caller rejected instead of queued
-PASS isolation: released slot created fresh session 2
-PASS shutdown: draining rejected new work and stopped session 2
-PASS bind guard: public unauthenticated endpoint failed closed
+Two slots
+  no token  refused: HTTP 401
+  caller A  This is conversation 1.
+  caller B  This is conversation 2.
+  caller C  refused: 1013 Server is at the configured session limit
+  later     This is conversation 3.
 ```
 
-The script exercises `BearerTokenAuth`, `CapacityGate`, and
-`enforce_bind_guard`, the transport-independent collaborators used by the
-server paths. It admits simulated connection keys through the same order as a
-real server: authenticate, reserve, create, track, drain, and release.
+The next sections explain each line, and then the second half of the output.
 
 ## One connection, one fresh session
 
-The server boundary is a factory, not a shared `Session`:
-
-```python
-def session_factory(connection):
-    return build_session_for(connection)
-```
-
-EasyCat calls it only after authentication and capacity reservation succeed.
-Each accepted connection must get fresh session-owned collaborators:
-
-- the concrete connection transport and its ingress/playback queues;
-- the `Session`, turn state, event subscriptions, and journal context;
-- stateful provider clients or agent runners that are not explicitly safe to
-  share.
-
-The checkpoint's second successful connection receives `DemoSession(2)`, not a
-restarted `DemoSession(1)`. In an application, use a config factory so EasyCat
-builds the real session around the per-connection transport:
+A session holds one person's audio queues, turn state and conversation. Share it and two people are
+talking into one conversation. So you give the server a function that builds a new config for each
+caller:
 
 ```python
 from easycat import EasyConfig
@@ -70,92 +53,139 @@ def config_for(transport):
 run_websocket_config_server(config_for)
 ```
 
-Do not create one `EasyConfig` at import time and hand its live transport or
-stateful providers to every caller.
+EasyCat calls `config_for` once for every caller it accepts, and hands it that caller's own transport.
+That is why A and B are in conversations 1 and 2, and why the later caller gets a new conversation 3
+and not a used one.
+
+Build everything that remembers something inside the function: the agent, its history, an open order. A
+thing that never changes, or a client documented as safe to share, such as a database pool, can live
+outside. If callers ever hear each other's answers, look for an object created at import time.
+
+## Every caller shares one event loop
+
+All the calls in a process take turns on a single thread. That works well, because a voice session
+spends nearly all its time waiting. It also means that code which refuses to wait its turn stops
+everybody. In the second half of the run, caller A's agent looks something up while caller B is
+listening to a reply:
+
+```text
+Longest silence inside caller B's reply
+  A's agent does not wait      21 ms
+  A's agent awaits for 1 s     24 ms
+  A's agent blocks for 1 s   1007 ms
+```
+
+Audio arrives in 20 ms pieces, so 21 is a perfect score. `await asyncio.sleep(1)` costs B nothing.
+`time.sleep(1)` in A's agent put a one-second hole in B's sentence, and B had no part in it.
+
+In real code the culprit is a plain `requests.get(...)`, a synchronous database driver, or a long
+calculation. Use an async client, or push the call to a thread with
+`await asyncio.to_thread(slow_function)`. EasyCat's slow-handler warning
+([chapter 6](../06-session-control/)) catches some of these. A load test with two callers catches the
+rest.
 
 ## Authentication happens before allocation
 
-`WebSocketSessionServerConfig(auth_token=...)` enables the same bearer-token
-gate on the standalone WebSocket helper.
-Non-browser clients authenticate the handshake with:
+The stranger was refused before EasyCat created a session, opened a provider connection or used a
+slot. If checks came later, anybody could fill your server without a password.
+
+Set a token on the server and send it with each connection:
+
+```python
+WebSocketSessionServerConfig(auth_token=token)  # from easycat.transports
+```
 
 ```text
 Authorization: Bearer <token>
 ```
 
-A missing or invalid token returns HTTP 401 before the session factory runs.
-The checkpoint verifies this by asserting that its session list is still
-empty. This ordering prevents unauthenticated requests from consuming provider
-clients, journals, capacity slots, or background tasks.
+`run_websocket_config_server(config_for)`, called without a config object, reads the token from
+`EASYCAT_WS_TOKEN`. As soon as you pass a config object, that variable is ignored and `auth_token=` is what
+counts. `serve_websocket_config_sessions` never reads it. (`VoiceApp` uses another name,
+`EASYCAT_SERVE_TOKEN`, and so does the `VoiceServer` example below.)
 
-Query-string tokens are off by default. They leak more easily through URLs,
-history, proxy logs, and analytics. Browsers cannot add an `Authorization`
-header to a native WebSocket handshake, so the standalone browser demo can opt
-in for loopback development by passing `allow_query_token=True` to
-`serve_websocket_sessions()` or `serve_websocket_config_sessions()` — it is a
-keyword argument on those helpers (and on `BearerTokenAuth`), not a field on
-`WebSocketSessionServerConfig`. Prefer bearer headers and edge-issued
-credentials in production.
+Browsers cannot add that header to a WebSocket. `run_websocket_config_server(..., allow_query_token=True)`
+accepts the token in the address instead, but addresses end up in logs and histories, so keep that for
+development.
 
-The simple helper reads `EASYCAT_WS_TOKEN` through its `EASYCAT_WS_*`
-environment defaults.
-The unified process layer standardizes on `EASYCAT_SERVE_TOKEN` through
-`bearer_auth_from_env()`.
+A token answers "may you come in?" It does not say who is calling. When different customers need
+different agents or data, use a signed token per caller and read it again inside `config_for`. The
+production guide shows [the full pattern](../../deployment/production-servers.md#binding-a-typed-principal).
 
-## Non-loopback binds fail closed
+### Non-loopback binds fail closed
 
-Both WebSocket and WebRTC serve paths apply the same bind guard. An
-unauthenticated `127.0.0.1` listener is acceptable for local development, but
-binding `0.0.0.0` without a token raises `ValueError` before a socket opens.
-
-`unsafe_allow_no_auth=True` is the only structured escape hatch. Its name is
-deliberately uncomfortable: do not use it merely to silence a deployment
-error. Configure TLS at the ingress and authentication/authorization at the
-edge or server.
+`127.0.0.1` can only be reached from your own machine, so no token is required there. Listen on
+`0.0.0.0` without one and EasyCat raises `ValueError` before it opens the port. If you meet that
+error in a deployment, add the token. `unsafe_allow_no_auth=True` turns the check off, and leaves
+your model bill open to whoever finds the address.
 
 ## Capacity rejects instead of queueing callers
 
-`max_sessions` is a per-process concurrent-session cap. When every slot is
-reserved, `CapacityGate.try_acquire()` returns `False` instead of waiting. The
-WebSocket helper maps that result to RFC 6455 close code `1013` (`Try Again
-Later`) and the reason `Server is at the configured session limit`.
+Caller C got an immediate "no", with close code 1013, which means "try again later". C did not wait in
+a queue, for two reasons. A caller who hears nothing hangs up within seconds. And accepting one call
+too many would harm the calls already running.
 
-The extra caller does not wait for a provider slot while holding unbounded
-memory. It does not invoke the factory. When the first caller disconnects, its
-session stops and the slot is released; the next caller gets a fresh session.
+Your client should treat 1013 as "busy": say so, wait a little, try again, or send the call elsewhere.
 
-Choose a limit from measured CPU, memory, provider quotas, file descriptors,
-and worst-case teardown time. A configured cap is overload protection, not a
-throughput target. Load test before raising it.
+To choose `max_sessions`:
+
+1. Run one session and measure its CPU. Voice detection, smart turn and noise reduction run on your
+   machine. The model and the speech services usually do not.
+2. Look up how many simultaneous streams each provider allows on your plan. This is often the lower
+   number.
+3. Take the smaller of the two, leave some headroom, and run a load test at that level while
+   listening to one of the calls.
+
+The limit applies to one process. Four worker processes with `max_sessions=20` accept 80 calls in
+total, and each process knows only its own.
 
 ## The helper owns connection teardown
 
-In the real socket path, `serve_websocket_sessions` wraps each accepted session in
-`SessionManager.connection(...)`:
+A caller can disappear at any time: a tunnel, a flat battery, a crash while the session is starting.
+In every case the server helper stops the session and gives the slot back, which is how the later
+caller got in. If you build your own server around `Session`, that becomes your job.
 
-1. reserve a capacity slot;
-2. create and start the session;
-3. wait for the WebSocket to close;
-4. stop and remove the session in `finally`;
-5. release the slot in an outer `finally`.
+`main.py` takes the parts out of the server so you can see them work, including when a session fails
+while starting or stopping:
 
-If a session fails to start or the handler is cancelled, those `finally`
-blocks still release ownership. On process shutdown, the helper closes the
-listener, waits for connection handlers, and calls `stop_all()` for anything
-still registered.
+```bash
+uv run python docs/using-easycat/09-multi-caller/main.py
+```
 
-The offline supervisor mirrors that guarantee: startup rollback restores its
-bookkeeping before best-effort forced teardown, and disconnect accounting runs
-in `finally` even when session shutdown raises or is cancelled.
+```text
+PASS auth: missing bearer token rejected before session creation
+PASS capacity: extra caller rejected instead of queued
+PASS isolation: released slot created fresh session 2
+PASS shutdown: draining rejected new work and stopped session 2
+PASS bind guard: public unauthenticated endpoint failed closed
+```
+
+## Which server should you choose?
+
+| You want | Use |
+|---|---|
+| One conversation on this computer | `VoiceApp.run("local")` |
+| A WebSocket server and nothing else | `run_websocket_config_server(...)` |
+| The same, inside your own asyncio program | `serve_websocket_config_sessions(...)` |
+| Browsers and WebSocket clients, health checks and metrics, one shared limit | `VoiceServer.from_app(...)` |
+| Phone calls | [chapter 10](../10-telephony/) |
+| HTTP/3 clients | `run_webtransport_config_server(...)`, see the [production guide](../../deployment/production-servers.md#webtransport-servers) |
+
+**WebRTC or WebSocket?** For people in browsers, choose WebRTC. It was made for unreliable networks: a
+late packet is skipped, and the call moves on. A WebSocket delivers everything in order, so one lost
+packet holds up all the sound behind it. The price of WebRTC is setup. The page has to be served over
+HTTPS before a browser allows the microphone, and callers behind strict firewalls need a relay (a TURN
+server). WebSocket is the easier choice between two servers on a good network.
 
 ## Use `VoiceServer` for one production process policy
 
-The standalone helper is a focused WebSocket entry point. `VoiceServer`
-co-hosts health endpoints and applies one process policy across WebSocket and
-WebRTC:
+`VoiceServer` serves WebRTC and WebSocket from one process, with one limit and one token for both, and
+adds health and metrics addresses. It needs the `webrtc` extra even if you only use WebSocket. Keep
+`quickstart` as well, because your app's agent and VAD come from it
+(`uv sync --extra quickstart --extra webrtc --group dev`):
 
 ```python
-from easycat.server import BearerTokenAuth, VoiceServer, VoiceServerConfig
+from easycat.server import VoiceServer, VoiceServerConfig, bearer_auth_from_env
 
 server = VoiceServer.from_app(
     app,  # the VoiceApp you have been building since chapter 0
@@ -163,119 +193,61 @@ server = VoiceServer.from_app(
         host="0.0.0.0",
         port=8080,
         max_sessions=64,
-        auth=BearerTokenAuth(token=token),
-        drain_timeout_s=30.0,
-        force_shutdown_timeout_s=10.0,
+        auth=bearer_auth_from_env("EASYCAT_SERVE_TOKEN"),
     ),
 )
 server.run()
 ```
 
-The shared capacity gate spans `/ws` and `/webrtc/offer`; 64 means 64 active
-sessions across both paths, not 64 of each. `/health/live` answers whether the
-process is alive, while `/health/ready` becomes unavailable when draining or at
-capacity. Readiness is the signal an ingress should use to stop sending new
-callers.
+Two details are easy to miss:
 
-Use an environment-backed token instead of a source literal:
+- **It listens on two ports.** HTTP, health and WebRTC are on 8080. WebSocket callers connect to
+  `/ws` on the next port up, 8081. On 8080 that path answers 404, so open and route both.
+- **A bad token looks different.** The WebSocket helper refuses the handshake with HTTP 401.
+  `VoiceServer` accepts the connection and closes it at once with code 1008.
 
-```python
-from easycat.server import bearer_auth_from_env
-
-auth = bearer_auth_from_env("EASYCAT_SERVE_TOKEN")
-```
-
-Never print the resolved policy, request headers, or token in diagnostics.
+`/health/ready` answers 503 while the server is full. Load balancers use it to choose where to send
+the next caller. [Chapter 11](../11-production-ops/) covers what to do with it.
 
 ## Graceful shutdown is admission control plus a deadline
 
-`await server.stop()` performs a bounded supervised shutdown:
+You deploy a new version while forty people are talking. The old process gets a shutdown signal, and
+`server.run()` stops accepting callers at once. What happens to the forty depends on one setting:
 
-1. mark the shared gate draining so new calls are rejected;
-2. close the WebSocket and HTTP/WebRTC listeners;
-3. ask active sessions to stop gracefully for `drain_timeout_s`
-   (`drain_mode="stop_sessions"`, the default);
-4. force-stop stragglers and bound that phase with
-   `force_shutdown_timeout_s`.
+| | `drain_mode="stop_sessions"` (default) | `drain_mode="await_natural_end"` |
+|---|---|---|
+| A caller who is waiting for a reply, or hearing one | hears it to the end, then the call is over | carries on until they hang up |
+| Every other caller | the call is over at once | carries on until they hang up |
+| `drain_timeout_s` (default 30) | the longest that last reply and the cleanup may take | how long callers get before they are cut off |
+| Good for | development, scripts, an emergency | rolling deploys |
 
-`await server.stop(force=True)` skips the graceful window. Use it for process
-failure or an outer deadline, not as the normal deployment path. The process
-manager's termination grace period must be longer than EasyCat's drain and
-forced-shutdown windows combined.
+The default sounds more patient than it is. It stops every session straight away, and all that a stopped
+session still does is finish its current reply, for up to ten seconds
+([chapter 6](../06-session-control/)).
 
-For rolling deploys where callers should finish naturally, configure
-`VoiceServerConfig(drain_mode="await_natural_end")`; the server rejects new
-connections, leaves existing media sockets open until caller hangup, and only
-force-stops sessions still active after `drain_timeout_s`.
+For deploys, choose `await_natural_end` and set `drain_timeout_s` near your longest acceptable call.
+Thirty seconds is shorter than most phone calls. Then give the process manager more time than
+`drain_timeout_s` and `force_shutdown_timeout_s` together, or it will kill the process during the wait.
+`stop(force=True)` skips the wait.
 
-Sticky routing or an external control plane is needed when multiple worker
-processes must address a specific live session: each process owns its own
-in-memory registry and capacity gate.
-
-## WebTransport for HTTP/3 clients
-
-Everything above serves WebSocket and WebRTC. There is a third listener for
-clients that want HTTP/3 + QUIC streaming semantics:
-
-```bash
-uv sync --extra webtransport --group dev
-uv run python examples/webtransport_server.py --cert cert.pem --key key.pem
-```
-
-`run_webtransport_config_server()` is the same shape as
-`run_websocket_config_server()` — one fresh session per accepted connection,
-built by your config factory — so the per-connection factory rule and the
-capacity/auth ordering you just learned carry over unchanged. Two differences
-matter in practice:
-
-- **It needs a certificate.** WebTransport is TLS-only over UDP/443, so there
-  is no `http://localhost` shortcut; the example generates a self-signed pair
-  and the browser needs to be told to trust it.
-- **Browsers cannot set the CONNECT header.** `WebTransportTransportConfig`
-  binds `127.0.0.1` by default and rejects a public bind without
-  `auth_token`; because a browser cannot send `Authorization: Bearer` on an
-  HTTP/3 CONNECT, browser deployments must opt into `allow_query_token=True`
-  and connect to `https://host/easycat?token=<token>`. Treat those URLs as
-  secrets.
-
-Reach for it only where certificate, HTTP/3, QUIC, and load-balancer support
-are explicit end to end. The operator-facing detail — ingress requirements,
-the aioquic version preflight, and the query-token tradeoff — is in
-[the production server guide's WebTransport section](../../deployment/production-servers.md#webtransport-servers).
-
-## Which server surface should you choose?
-
-| Need | Surface |
-|---|---|
-| One local voice interaction | `VoiceApp.run(...)` |
-| Focused WebSocket multi-session server | `run_websocket_config_server(...)` |
-| Async WebSocket server inside your supervisor | `serve_websocket_config_sessions(...)` |
-| Unified WebSocket + WebRTC process policy | `VoiceServer.from_app(...)` |
-| HTTP/3 + QUIC clients | `run_webtransport_config_server(...)` ([above](#webtransport-for-http3-clients)) |
-| Phone calls and webhooks | Twilio app factory in chapter 10 |
-
-The per-connection factory rule is the same for every row that serves multiple
-callers.
-
-Continue with [the exercises](./EXERCISES.md) to inspect factory allocation,
-capacity recovery, the bind guard, and drain behavior.
+The stand-alone helpers, such as `run_websocket_config_server`, and the phone servers of the next chapter
+have no `drain_mode`. They let a reply in progress finish and then end every call.
 
 ## What you should be able to answer now
 
-> Why not share one `Session` across connections?
+> A caller heard somebody else's order number. What do I look for?
 
-It owns mutable turn, transport, task, and journal state for one interaction.
+Something that remembers a conversation and was created outside `config_for`.
 
-> Does `max_sessions=64` queue caller 65?
+> Does `max_sessions=64` make caller 65 wait?
 
-No. The capacity gate rejects it so overload remains bounded.
+No. Caller 65 is told that the server is full.
 
-> What should happen before draining existing sessions?
+> Everybody's audio stutters at the same moment. Where do I look?
 
-Readiness must fail and listeners must stop admitting new sessions.
+For code in one session that blocks the event loop, or a machine that has run out of CPU.
 
 ## What's next
 
-Chapter 10 applies the same one-connection/one-session rule to phone calls,
-where Twilio webhooks, Media Streams, call control, screening, and IVR add a
-second control plane.
+Do [the exercises](./EXERCISES.md). [Chapter 10](../10-telephony/) applies the same rules to phone
+calls, where the audio is worse and another company holds the line.

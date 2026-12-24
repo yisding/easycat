@@ -4,289 +4,224 @@
 [← Back to chapter](./README.md) · [Ladder index](../) · [Progress worksheet](../PROGRESS.md) · [Chapter 11 — The Journal as Mental Model →](../11-journal/)
 <!-- END auto:navigation -->
 
+Tasks 1, 2, 3 and 5 need no microphone and no keys.
+
 <!-- BEGIN auto:exercise-protocol -->
-> **Completion evidence for every task**
->
-> 1. **Before hints:** keep your initial prediction or plan.
-> 2. **After the attempt:** keep the exact command or change and one observed field,
->    measurement, or behavior.
-> 3. **Before moving on:** explain in one sentence why the evidence supports or changes
->    your model.
->
-> A task is complete when all three are present. Keep a wrong first answer visible;
-> it is evidence to explain after revealing hints, not an answer to rewrite.
+> **How to use these.** Write down what you expect before you run anything, then
+> compare it with what happened. A wrong prediction is the useful kind: work out why
+> before you move on. Hints are ordered from nudge to answer, so open one at a time.
 <!-- END auto:exercise-protocol -->
 
-## 1. Type while you talk
+## 1. Give the canceller a longer memory
 
-**Task.** Type loudly on your keyboard while saying "hello." Run
-each of the four `--nr/--aec` combinations. Where does VAD fire
-in each? Use the bundle's `vad.start` / `vad.stop` records.
+**Task.** With a 64 ms memory, the small canceller could do nothing about a reference that came
+500 ms early. In `echo_canceller_probe.py`, change `FILTER_MS` to 16, and then to 600. Before each
+run, predict two things for all three references: which delay it learns, and whether it removes the
+echo well, badly or not at all.
 
-<!-- BEGIN auto:exercise-hints -->
-**Hints**
+```bash
+uv run python docs/teaching/10-cleaning-signal/echo_canceller_probe.py
+```
 
-After your first attempt, open Hint 1 only. Close it and try again before opening
-the next hint; keep each attempt in your evidence record.
-
-<details markdown="1">
-<summary>Hint 1 of 5</summary>
-
-The default VAD is neural Silero with a 250 ms minimum speech
-   window, not an energy meter. An isolated click may not trigger it,
-   but sustained typing, or typing over your voice, can — and NR
-   changes the input it classifies.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 2 of 5</summary>
-
-With NR off, look for `vad.start` records (`t_ms`) during bursts
-   of typing, before or after your "hello" rather than with it.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 3 of 5</summary>
-
-With NR on (RNNoise or Krisp), keystrokes should drop below
-   the speech threshold. NR is good at "stationary or
-   short-burst non-speech."
-
-</details>
-
-<details markdown="1">
-<summary>Hint 4 of 5</summary>
-
-AEC doesn't help here — it cancels *the bot's voice*, not
-   keystrokes. If your bundle shows AEC on + NR off with
-   `vad.start` records still landing during typing, that's the
-   experiment landing.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 5 of 5</summary>
-
-The point: NR and AEC attack different problems. The chapter
-   names them clearly because production teams routinely treat
-   them as one thing.
-
-</details>
-<!-- END auto:exercise-hints -->
-
-## 2. Run the chapter-9-style barge-in problem with AEC
-
-**Task.** Run `--aec off` on speakerphone (no headphones). The bot
-interrupts itself on chapter 9's `cancel.py` style coordinator
-(this chapter's `main.py` is built on that shape). Then enable
-AEC. Compare bundles.
+What does the longer memory cost? Set `FILTER_MS` back to 64 when you are done.
 
 <!-- BEGIN auto:exercise-hints -->
 **Hints**
 
-After your first attempt, open Hint 1 only. Close it and try again before opening
-the next hint; keep each attempt in your evidence record.
+Try it first, then open one hint at a time.
 
 <details markdown="1">
 <summary>Hint 1 of 3</summary>
 
-With AEC off: every TTS sentence triggers a VAD-on, then an
-   interruption event. The bundle shows `interruption.start`
-   records timed with `stage.tts.execute` records — perfect
-   correlation = bot hearing itself.
+The echo comes 30 ms after its reference when the reference is on time, 50 ms after it when it is
+20 ms early, and 530 ms after it when it is 500 ms early. Compare each number with the memory.
 
 </details>
 
 <details markdown="1">
 <summary>Hint 2 of 3</summary>
 
-With AEC on (LiveKit APM): the reference path subtracts the
-   echo, VAD sees clean mic, no false interrupts.
+With 16 ms no case fits. The filter still removes a few dB, because speech repeats itself: a
+vowel a few milliseconds ago looks a lot like the same vowel now.
 
 </details>
 
 <details markdown="1">
 <summary>Hint 3 of 3</summary>
 
-If you have an aggressive filter setting, you may *also* clip
-   the user's actual barge-in (the "double-talk" failure mode
-   described in the README). Tune carefully.
+With 600 ms it learns 30, 50 and 530, and even the reference that came half a second early works.
+The price is in the first row: after the first second it removes 10 to 19 dB, where the short memory
+removed 17 to 25 dB. It also does nine times the work for every sample. A two-second queue would
+need more than three times that memory.
 
 </details>
 <!-- END auto:exercise-hints -->
 
-## 3. NR on but AEC off — what changes?
+## 2. How fast should it learn?
 
-**Task.** Run the two single-component configurations separately:
+**Task.** `STEP` says how much of each mistake is corrected. Predict what happens in the first
+second, and while the user talks too, with `STEP = 1.0` and with `STEP = 0.02`. Then run the probe
+with both values and fill in the table:
+
+| `STEP` | Removed in second 1 | User talks too, keeps learning | User talks too, stops learning |
+|---|---|---|---|
+| 0.02 | | | |
+| 0.2 | 9 dB | -10 dB | 13 dB |
+| 1.0 | | | |
+
+If you were allowed to change `STEP` during the call, when would you make it large and when small?
+
+<!-- BEGIN auto:exercise-hints -->
+**Hints**
+
+Try it first, then open one hint at a time.
+
+<details markdown="1">
+<summary>Hint 1 of 3</summary>
+
+A large step learns the room quickly. It learns nonsense just as quickly.
+
+</details>
+
+<details markdown="1">
+<summary>Hint 2 of 3</summary>
+
+0.02 gives 4, -3 and 10. 1.0 gives 14, -12 and 6.
+
+</details>
+
+<details markdown="1">
+<summary>Hint 3 of 3</summary>
+
+Large at the start and after the room has changed, small once the rest is quiet, close to zero
+while the user is speaking. That is in short what real cancellers do, and the hard part is
+telling these situations apart.
+
+</details>
+<!-- END auto:exercise-hints -->
+
+## 3. Ask noise reduction to do the wrong job
+
+**Task.** Install noise reduction with
+`uv sync --extra quickstart --extra deepgram --extra rnnoise --group dev`. (Deepgram is in the list
+because task 4 needs it, and `uv sync` removes what you do not name.) Predict when
+the VAD first hears someone if you clean the recording with noise reduction only, then with both.
 
 ```bash
-uv run python docs/teaching/10-cleaning-signal/main.py --nr on --aec off
-uv run python docs/teaching/10-cleaning-signal/main.py --nr off --aec on
+uv run python docs/teaching/10-cleaning-signal/replay.py \
+  --mic docs/teaching/10-cleaning-signal/recordings/speakerphone_loop.mic.wav \
+  --ref docs/teaching/10-cleaning-signal/recordings/speakerphone_loop.ref.wav \
+  --aec off --nr on
 ```
 
-Compare audio quality and each bundle's `audio.config` record. In the
-first run, which noises remain? In the second, which noises remain?
+Run it again with `--aec on --nr on`. Then swap the two `process` lines in `replay.py`, so that
+noise reduction comes first, and run it a third time. In which run is the user loudest in seconds 6
+and 7? Undo the swap.
 
 <!-- BEGIN auto:exercise-hints -->
 **Hints**
 
-After your first attempt, open Hint 1 only. Close it and try again before opening
-the next hint; keep each attempt in your evidence record.
+Try it first, then open one hint at a time.
 
 <details markdown="1">
-<summary>Hint 1 of 4</summary>
+<summary>Hint 1 of 3</summary>
 
-NR cleans the *mic side* — fan, keyboard, fridge hum drop out.
-   But the bot's own voice is still in the mic, looped through
-   the speaker.
+The user starts at 4.5 s. A VAD start before that is the bot.
 
 </details>
 
 <details markdown="1">
-<summary>Hint 2 of 4</summary>
+<summary>Hint 2 of 3</summary>
 
-AEC alone (without NR): subtracts the bot's voice but leaves
-   the fan in. Useful if your environment is quiet and the
-   speaker is the only problem.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 3 of 4</summary>
-
-`--aec off` installs `_Passthrough`; no AEC filter runs, even
-   though the TTS drain safely calls its no-op `feed_reference()`.
-   To study a real AEC filter with a dead reference path, use
-   `wrong_order.py --mode aec-no-reference` in exercise 4.
+With noise reduction only, the VAD fires at about 1.0 s, almost as if nothing had been done. The
+bot's echo is speech, so it stays.
 
 </details>
 
 <details markdown="1">
-<summary>Hint 4 of 4</summary>
+<summary>Hint 3 of 3</summary>
 
-The order also matters: AEC needs a mic signal that is still a
-   linear function of the reference, so it runs on the raw mic.
-   NR's per-frame nonlinear gains would break that. NR then cleans
-   the residual. This is why the pipeline is AEC → NR, not the
-   other way.
+With both in the right order the VAD fires at about 5.0 s, and seconds 6 and 7 come out at -32 and
+-27 dBFS. That is the loudest of the three runs. Noise reduction alone gives -34 and -29. With the
+order swapped the VAD fires at about the same time as in the right order, but the two seconds are
+at -39 and -30. The bot is gone in both, so a test that checks only for false starts would not
+notice the difference.
 
 </details>
 <!-- END auto:exercise-hints -->
 
-## 4. Run `wrong_order.py` and confirm the journal
+## 4. Find your loudest safe volume
 
-**Task.** Run `wrong_order.py --mode nr-after-vad` and read the
-journal. Confirm that NR ran *after* VAD had already made its
-decision (so NR's output never affected what VAD saw).
+**Task.** Run `main.py` on your loudspeaker. Ask for a long answer at 20, 40, 60, 80 and 100%
+volume, and stay quiet while the bot talks. For each volume, write down whether it interrupted
+itself. Then, at the loudest volume that worked, interrupt it, and compare the `user:` line with
+what you said.
 
 <!-- BEGIN auto:exercise-hints -->
 **Hints**
 
-After your first attempt, open Hint 1 only. Close it and try again before opening
-the next hint; keep each attempt in your evidence record.
+Try it first, then open one hint at a time.
 
 <details markdown="1">
-<summary>Hint 1 of 4</summary>
+<summary>Hint 1 of 3</summary>
 
-The journal records `vad.processed_before_nr` followed by
-   `nr.applied_after_vad` with the same `frame_index`. NR is still
-   running, but only after VAD consumed the pre-NR frame, so its output
-   cannot influence that verdict.
+Every false start shows up as an extra `user:` line with the bot's own words, or as a
+`history, bot (interrupted)` line that you did not cause.
 
 </details>
 
 <details markdown="1">
-<summary>Hint 2 of 4</summary>
+<summary>Hint 2 of 3</summary>
 
-The `audio.config` record names the live backend, so you can
-   confirm RNNoise is loaded. `vad.processed_before_nr.data.events` names
-   any VAD transitions produced before NR runs on that frame. The paired record
-   order proves NR cannot affect those transitions; a matched baseline
-   run is still required before claiming the false-fire rate is
-   unchanged.
+Small loudspeakers distort when they are loud. The distortion is not in the reference, so no
+filter can predict it.
 
 </details>
 
 <details markdown="1">
-<summary>Hint 3 of 4</summary>
+<summary>Hint 3 of 3</summary>
 
-Try `--mode aec-no-reference`: AEC's `feed_reference()` counter
-   stays at zero, and the bundle records `aec.no_reference`. The
-   subtraction has nothing to subtract from, so it's a pure
-   passthrough.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 4 of 4</summary>
-
-This is the "wrong-version-first" for pipeline ordering —
-   right components, wrong wiring, indistinguishable from "no
-   feature" except in the journal.
+Look for missing or wrong words at the beginning of what you said. That is where your voice and
+the echo overlapped, and where suppression costs you most.
 
 </details>
 <!-- END auto:exercise-hints -->
 
-## 5. Make replay evidence fail closed
+## 5. Decide where the echo goes away
 
-**Task.** Run the provider-free replay metrics probe:
+**Task.** For each product, say where the echo should be cancelled, whether you would switch
+EasyCat's canceller on, and what you would test first.
 
-```bash
-uv run python docs/teaching/10-cleaning-signal/replay_metrics_probe.py
-```
-
-Explain why both rejected cases must fail before constructing the AEC
-backend. Then change one scripted scale filter from `0.5` to `1.0` and
-predict the per-frame and aggregate RMS values.
+- A help button on a website.
+- A telephone line for a dentist.
+- A kiosk in a noisy station, with its own microphone and loudspeaker, running `LocalTransport`.
+- A battery-powered speaker that streams raw microphone audio to your server over a WebSocket.
 
 <!-- BEGIN auto:exercise-hints -->
 **Hints**
 
-After your first attempt, open Hint 1 only. Close it and try again before opening
-the next hint; keep each attempt in your evidence record.
+Try it first, then open one hint at a time.
 
 <details markdown="1">
-<summary>Hint 1 of 5</summary>
+<summary>Hint 1 of 3</summary>
 
-`--aec on` without `--ref` is not a weaker AEC experiment; it is a
-   dead reference path and belongs in the explicit wrong version.
+Ask who knows exactly when each sound was played.
 
 </details>
 
 <details markdown="1">
-<summary>Hint 2 of 5</summary>
+<summary>Hint 2 of 3</summary>
 
-A short reference silently stops feeding partway through the mic
-   stream unless frame counts are checked up front. The corrected replay
-   rejects that alignment error.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 3 of 5</summary>
-
-Two `0.5` scale stages turn RMS 1000 into 250, a change of about
-   -12.041 dB. Replacing one with `1.0` should leave RMS 500 and about
-   -6.021 dB.
+The browser and the phone handle the first two before the audio reaches you. On the kiosk your
+program is the only one that can. Test it at full volume, with a crowd around it.
 
 </details>
 
 <details markdown="1">
-<summary>Hint 4 of 5</summary>
+<summary>Hint 3 of 3</summary>
 
-Verify the per-frame `replay.frame` records and aggregate
-   `reference_frames_fed`; a loaded backend name alone does not prove
-   correct dataflow.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 5 of 5</summary>
-
-RMS is not a quality score. A filter that deletes the user can show a
-   dramatic energy reduction while making the voice path unusable.
+The battery speaker has to do it itself. Your server knows when it sent the audio, and not when
+it was played, and that is `wrong_order.py` with a network in between.
 
 </details>
 <!-- END auto:exercise-hints -->
@@ -294,34 +229,23 @@ RMS is not a quality score. A filter that deletes the user can show a
 ## Self-check
 
 <!-- BEGIN auto:self-check-protocol -->
-> **Closed-book retrieval gate**
->
-> 1. Close the chapter narrative and every hint disclosure.
-> 2. Answer every numbered question below from memory, aloud or in writing.
-> 3. Support each answer with at least one observed field, measurement, or behavior
->    from your attempt record.
-> 4. Mark each answer **pass** or **retry** in your progress record.
->
-> If an answer needs notes, reopen only the section that owns the weak concept,
-> correct your explanation, close it, and retry. Continue only when every answer
-> passes without looking.
+> Close the chapter and answer from memory, out loud or in writing. If one question
+> stops you, reread only the section that covers it, then try again.
 <!-- END auto:self-check-protocol -->
 
-1. Can you draw AEC → NR → VAD → STT from memory and justify each boundary with
-   one observed failure that a different order would cause?
-2. Which `--nr/--aec` combination would you test first for a quiet Bluetooth
-   headset, a noisy speakerphone kiosk, and a Twilio call, and why?
-3. Which evidence separately establishes backend availability, AEC reference
-   alignment, and signal-energy change?
-4. What additional measurement is required before claiming that speech quality
-   improved?
+1. A bot stops after four words, and nobody spoke. What happened, step by step?
+2. Why can you not simply subtract what was sent to the speaker?
+3. What does an adaptive filter store, and what does it do when something is left after subtracting?
+4. Why is `send_audio` the wrong place to collect the reference?
+5. What goes wrong in the filter when you and the bot talk at the same time?
+6. Why does noise reduction leave the bot's echo alone, and why does it come after the canceller?
 
 <!-- BEGIN auto:exercise-completion -->
 ---
-Self-check complete? Prepare the cumulative spine, then replay it through this chapter:
+
+Replay every no-hardware checkpoint up to this chapter:
 
 ```bash
-uv sync --extra quickstart --group dev
 uv run python docs/teaching/offline_spine.py --run --through 10 --jobs 4 --show-evidence
 ```
 

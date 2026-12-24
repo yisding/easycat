@@ -1,30 +1,132 @@
 # Chapter 10: Answer the Phone
 
-Telephony is not merely another audio transport. A Twilio application has an
-HTTP control plane, a Media Streams WebSocket, provider status callbacks, and
-possibly REST call-control requests. EasyCat connects those surfaces while
-keeping one `Session` per call.
+The bot that worked in your browser now answers a phone number, and it seems to have become worse. It
+writes down "Fam" when the caller says "Sam". Some calls never reach it, because your server refuses
+them. The calls that it places leave half a sentence on answering machines.
 
-This chapter starts offline. It validates the trust handoff and runs callback,
-classification, IVR, and call-control helpers without Twilio credentials or a
-network connection.
+The agent has not changed. A phone line carries less sound, another company sits between you and the
+caller, and you often do not know who picked up. This chapter takes those three in turn. The examples
+use Twilio. EasyCat supports Telnyx in the same way, and the differences are near the end.
 
 ## Prerequisites
 
-- Complete [chapter 9](../09-multi-caller/) for per-connection factories,
-  admission control, and lifecycle ownership.
-- Run `uv sync --group dev` from the repository root.
-- No API keys, phone number, optional Twilio SDK, or network are needed for the
-  chapter checkpoint; it injects a fake REST client.
-- The live application later needs the `telephony`, provider, and agent extras.
+- Complete [chapter 9](../09-multi-caller/). A phone server is a server for many callers.
+- If you followed the earlier chapters, you have everything you need. Otherwise run `uv sync --group dev`
+  from the repository root.
+- You need no account, key or phone number until the last section.
 
-## Run the offline checkpoint
+## What is different about phone sound
+
+A phone line carries roughly 300 to 3,400 Hz
+([Wikipedia](https://en.wikipedia.org/wiki/Voice_frequency)). The hiss that tells an "s" from an "f"
+is strongest near 7,000 Hz, so most of it never arrives. People fill the gap from context. That is why they
+say "S as in Sam", and why a spelled name or the order number `F6S` is among the hardest things for
+a speech recogniser on a call.
+
+Converting the audio to a higher sample rate does not bring the sound back. These things help:
+
+- read important values back: "I have F, six, S. Is that right?"
+- ask for digits on the keypad when a mistake would be expensive;
+- choose a speech model that handles phone audio, and test it with real calls. A laptop microphone
+  sounds far better than any caller will.
+
+## A call you can watch
+
+`one_call.py` connects EasyCat's real Twilio transport to a small stand-in for Twilio on your own
+machine. The stand-in plays audio at normal speed, as a phone must.
+
+```bash
+uv run python docs/using-easycat/10-telephony/one_call.py
+```
+
+It first shows one message with 20 ms of the caller's voice:
+
+```text
+20 ms of the caller's voice
+  from Twilio     {"event": "media", "streamSid": "MZ1", "media": {"payload": "/////...
+                  160 bytes once decoded: 8000 samples a second, 8 bits each
+  inside EasyCat  640 bytes: 16000 samples a second, 16 bits each
+```
+
+Audio crosses a WebSocket as text messages like this one. At 20 ms each, that is fifty a second.
+Twilio's format is called mu-law: 8,000 small numbers a second. EasyCat converts it to the format its
+other stages use, and converts the bot's voice back.
+
+## Interruptions must clear provider playback
+
+Sending audio to Twilio is quick. Playing it takes as long as the sentence is. The rest waits in
+Twilio's buffer. In the next part of the run, the caller interrupts about half a second into a
+five-second answer:
+
+```text
+The caller interrupts about half a second into a five-second answer
+  voice made as fast as it plays  sent 0.5 s, clear threw away 0.0 s
+  voice made 4 times faster       sent 2.0 s, clear threw away 1.4 s
+  voice made all at once          sent 5.0 s, clear threw away 4.4 s
+```
+
+Speech services make sound faster than it plays, so real calls look like the last two rows. This is
+the middle one:
+
+```text
+the answer   0 s     0.5 s               2.0 s                               5.0 s
+             |heard  |waiting at Twilio  |never made                         |
+                     ^ caller speaks
+```
+
+Stopping the speech service only saves the last part. EasyCat also sends Twilio a `clear` message,
+which means "throw away what you have not played". Without it, the caller would talk against 1.4
+more seconds of bot.
+
+In the last row, the whole answer had left EasyCat before the caller said a word, and it was still an
+interruption. EasyCat knows how much audio it sent, when it sent it and how long it takes to play. Until
+that time is over, it treats the bot as speaking. Twilio helps to keep the count right: EasyCat sends
+`mark` messages between the pieces of audio, which ask "tell me when you have played up to here".
+Twilio also answers them when the audio was cleared
+([Twilio](https://www.twilio.com/docs/voice/media-streams/websocket-messages)), so EasyCat ignores the
+answers that arrive after an interruption. The scratch chapter on [interruption](../../teaching/09-interruption/)
+explains what the count is good for afterwards: telling the agent how much of its answer the caller heard.
+
+### A hang-up must wait for the same buffer
+
+When you tell Twilio to hang up, it does so at once and drops what it has not played. The last part of the
+run is a goodbye:
+
+```text
+The bot says a three-second goodbye and hangs up
+  voice made as fast as it plays  sent after 3.1 s, hung up after 3.2 s, cut off 0.0 s
+  voice made 4 times faster       sent after 0.8 s, hung up after 3.0 s, cut off 0.0 s
+  voice made all at once          sent after 0.0 s, hung up after 3.0 s, cut off 0.0 s
+```
+
+A bot that hung up as soon as it had sent its goodbye would lose more than two seconds of it in the middle
+row, and all of it in the last. `end_call()` waits until the goodbye has been played. A transfer
+waits in the same way. So your agent asks for the hang-up while it still has something to say, and
+returns the farewell as its reply, as `Desk.run` does in the script. The caller cannot interrupt that
+farewell unless you pass `no_interrupt=False`.
+
+## A Twilio call crosses two planes
+
+Requests about the call travel over HTTP. The sound travels over a WebSocket. For an incoming call:
+
+1. Twilio sends `POST /twiml` to your server: "somebody is calling, what should I do?"
+2. Your server checks Twilio's signature on that request.
+3. It answers with TwiML, a short XML reply, that says "connect the sound to this `wss://` address" and
+   contains a token that works once.
+4. Twilio opens the WebSocket. That request is signed too, and your server checks it before accepting.
+5. The first message, `start`, carries the token, the call's identity and the audio format. EasyCat uses
+   up the token and starts one session.
+6. Sound flows until either side hangs up. Then the session stops.
+
+Each check stops something different. The signatures prove that Twilio is talking to you. The token
+proves that this stream belongs to a call you accepted a moment ago, and using it up stops someone from
+replaying it.
+
+`main.py` checks this handoff, and the callbacks and call control described below:
 
 ```bash
 uv run python docs/using-easycat/10-telephony/main.py
 ```
-
-Expected output:
 
 ```text
 PASS handoff: signed webhook minted one-use media authorization
@@ -32,115 +134,73 @@ PASS callbacks: DTMF, status, screening, and IVR inputs classified
 PASS actions: DTMF, transfer, and hangup mapped to Twilio updates
 ```
 
-The checkpoint is intentionally a boundary test. It does not pretend to place
-a phone call: live Twilio delivery, credentials, provider AMD, and real audio
-belong in a separate integration lane.
-
-## A Twilio call crosses two planes
-
-The inbound sequence is:
-
-1. Twilio sends `POST /twiml` with call metadata and
-   `X-Twilio-Signature`.
-2. The app reconstructs the exact public URL, validates that signature, and
-   only then returns TwiML.
-3. The TwiML contains `<Connect><Stream>` pointing to a public `wss://` media
-   endpoint plus a signed, one-use stream token.
-4. Twilio opens the Media Streams WebSocket and sends a `start` message with
-   `CallSid`, `StreamSid`, audio format, and custom parameters.
-5. EasyCat consumes the one-use token, creates one
-   `TwilioConnectionTransport`, and starts one session for that socket.
-6. Twilio sends inbound μ-law 8 kHz media and lifecycle/DTMF messages; EasyCat
-   converts them to the session's normal audio and event vocabulary.
-7. On Twilio `stop`, socket closure, or process shutdown, the session stops and
-   its call mapping is removed.
-
-Webhook signature validation and the stream token solve different problems.
-The signature authenticates Twilio's HTTP request. The one-time token prevents
-an arbitrary WebSocket client from bypassing the webhook and attaching to the
-media listener. The checkpoint proves a token succeeds once and replay fails.
-For multi-tenant or shared-worker media listeners, `stream_token_validator` can
-accept a `StreamTokenContext` parameter instead of a raw token string; EasyCat
-passes the token, `CallSid`, `StreamSid`, and stream custom parameters, and any
-mapping returned by the validator is merged into `session.call_identity.custom_fields`.
-An explicit `StreamTokenContext` annotation opts in regardless of the parameter
-name (including aliases of that type). Every other case — other explicit
-annotations and unannotated parameters — retains the raw-token contract,
-whatever the parameter is named. The reserved stream-token parameter is
-stripped from returned claims and never lands in `custom_fields`.
-
-## Validate the public URL Twilio signed
-
-Twilio signs the public URL and form values, not the internal URL visible after
-a TLS-terminating proxy rewrites scheme or host. `twilio_form_items_from_request`
-uses `twilio_public_url_from_request` and raises
-`TwilioWebhookSignatureError` when validation fails.
-
-Trust `X-Forwarded-Proto` and `X-Forwarded-Host` only when requests arrive
-through a proxy that overwrites client-supplied values. Otherwise those headers
-let an attacker influence signature reconstruction.
-
-Validate every Twilio webhook, including `/twiml`, `/status`, and Gather
-callbacks. Keep your own bearer auth on application-owned control routes such
-as `POST /calls`; a valid Twilio webhook signature is not authorization for a
-user to place an outbound call.
-
-## Preserve call identity across callbacks and media
-
-`CallSid` identifies the Twilio call. `StreamSid` identifies one Media Stream
-attached to it. Preserve both in structured correlation fields, but never use
-these high-cardinality identifiers as metric labels. Use `CallSid` for call
-lifecycle and status routing.
-
-`twilio_stream_parameters_from_form` copies reviewed caller fields such as
-`From`, `To`, and locale metadata into `<Parameter>` children. Twilio forwards
-literal parameter values; it does not substitute Python-generated
-`{{From}}` placeholders.
-
-Caller data is untrusted personal data. Choose `caller_id_exposure="off"`,
-`"system_message"`, or `"tools_only"` deliberately, and redact it from bundles
-and application logs according to your policy.
+*DTMF* is the name for the tones of a phone's keys. *Screening* means that a phone or a service asks who is
+calling before the person picks up. An *IVR* is a company's phone menu, "press 1 for sales". All three are
+explained below.
 
 ## Inbound media is one session per call
 
-The app-first live path uses `VoiceApp.run("twilio")` with a config factory:
+`VoiceApp` runs both listeners for you, HTTP on port 8000 and the media WebSocket on 8766:
 
 ```python
-from easycat import EasyConfig, TelephonyConfig, VoiceApp
+from easycat import EasyConfig, VoiceApp
 
 
 def config_for(transport):
     return EasyConfig.phone(
         transport=transport,
         agent=build_agent(),
-        telephony=TelephonyConfig(
-            enable_dtmf_aggregator=True,
-            enable_voicemail_detector=True,
-        ),
+        greeting="Hello, this is the support desk. How can I help?",
     )
 
 
-app = VoiceApp(config_factory=config_for)
-app.run(
+VoiceApp(config_factory=config_for).run(
     "twilio",
-    stream_url=stream_url,
+    stream_url="wss://voice.example.com/media",
     twilio_auth_token=twilio_auth_token,
+    trust_proxy_headers=True,  # see the next section
 )
 ```
 
-The reusable helper runs two listeners: HTTP `/twiml` and the raw media
-WebSocket. For outbound routes, status callbacks, SMS, and explicit
-`CallSid -> Session` routing, start from `examples/twilio_app.py`.
+**Speak first.** A caller who hears nothing says "hello?" and then hangs up. `greeting=` is spoken once
+when the call is answered. It exists for phone calls: a browser or a microphone never reports an
+answered call, so there it stays silent. Callers can talk over it, and many will, so put nothing in it
+that they must hear.
 
-Do not expose a `ws://` URL to Twilio; use `wss://`. Put listener shutdown and
-`SessionManager.stop_all()` in the framework lifespan, as chapter 9 did for
-browser callers.
+The server takes 64 calls by default (`max_sessions`). An extra call is refused only when its audio
+connects. By then Twilio has already picked up, so the caller hears the line drop. For a proper busy signal,
+write your own `/twiml` route, starting from `examples/twilio_app.py`, and return `twiml_reject("busy")`.
+
+### Validate the public URL Twilio signed
+
+Twilio signs the address it called, such as `https://voice.example.com/twiml`. Your server usually sits
+behind a proxy that handles HTTPS, and sees `http://10.0.0.7:8000/twiml`. The signatures then do not
+match, and **every genuine call is refused with 403**. If your first deployment never answers, look here
+first. Fix it in one of two ways:
+
+- `trust_proxy_headers=True` (or `TRUST_PROXY_HEADERS=true`), if your proxy always overwrites
+  `X-Forwarded-Proto` and `X-Forwarded-Host`. Otherwise a stranger could set them.
+- `public_twiml_url="https://voice.example.com/twiml"` (or `TWILIO_PUBLIC_TWIML_URL`), which ignores
+  the headers. This is the safer one.
+
+If you write your own routes, validate every Twilio request and pass `public_url=` to
+`twilio_form_items_from_request(...)`. Without it, that helper believes the forwarded headers.
+
+### Preserve call identity across callbacks and media
+
+Twilio's `CallSid` names the phone call. `StreamSid` names one audio connection inside it. Use `CallSid`
+to connect status messages, sessions and logs.
+
+The caller's number is personal data, and callers can fake it, so it identifies nobody by itself. With
+the default `caller_id_exposure="tools_only"`, your tools can read it and the model does not see it.
+The other choices are `"system_message"` and `"off"`.
 
 ## Status callbacks drive call lifecycle
 
-`parse_call_status_callback` turns Twilio form fields into EasyCat events:
+Twilio reports the progress of a call to an address you choose. `parse_call_status_callback` turns each
+report into an event:
 
-| Twilio status | EasyCat event |
+| Twilio says | EasyCat event |
 |---|---|
 | `initiated` | `CallInitiated` |
 | `ringing` | `CallRinging` |
@@ -148,85 +208,180 @@ browser callers.
 | `completed` | `CallEnded` |
 | `busy`, `no-answer`, `failed`, `canceled` | `CallFailed` |
 
-`emit_call_status` also maps supported async `AnsweredBy` values into
-`VoicemailDetected`. Status callbacks can be retried or arrive out of order;
-make handlers idempotent and correlate them with `CallSid`. Removing a call
-from an active registry is not the same as deleting its durable audit record.
+These requests can arrive twice or out of order. Write handlers that can run twice without harm, such
+as "set the status of this `CallSid`", and never "add one to the counter".
 
-## DTMF has input and output paths
+## Call control stays provider-neutral at the session boundary
 
-Incoming Media Stream DTMF messages and `<Gather>` webhooks become `DTMF`
-events. `DTMFAggregator` can combine individual digits until a terminator,
-length, or idle timeout emits `DTMFAggregated`.
+A tool asks for an action, and the configured provider carries it out:
 
-Outgoing DTMF on Twilio has two delivery paths. A bidirectional Media Stream
-has no outbound DTMF message, so EasyCat either updates the call over REST or
-plays the key tones as audio on the stream itself.
+| Action | What the caller experiences | Does the session go on? |
+|---|---|---|
+| `EndCallAction` | the line drops | no |
+| `TransferCallAction` | ringing, then another person | no |
+| `SendDTMFAction` | key tones | depends, see below |
+| `SendSMSAction` | a text message | yes |
 
-**REST `<Play digits>` (the `SendDTMFAction` default).** The executor updates
-the call with TwiML `<Play digits="...">`. `SendDTMFAction` applies a bounded
-inter-digit delay and rejects any digits outside `0-9`, `*`, `#`, `A-D`, and
-the `w`/`W` pause characters at construction, before XML rendering. On Twilio
-that update is terminal for the conversation. New TwiML replaces the call's
-executing `<Connect><Stream>`, so the media stream ends, and once the tones
-finish the call has no TwiML left and Twilio hangs up. Treat REST DTMF as a
-final hand-off, like transfer.
+```python
+from easycat import TelephonyConfig
+from easycat.telephony import TwilioSessionActionConfig
 
-**In-band tones (opt-in for `SendDTMFAction`, the IVR default for a stock
-Twilio `DTMFDelivery`).**
-`Session.play_dtmf_tones()` renders ITU-T Q.23 dual tones and sends them
-through the normal outbound audio path after any queued bot speech. The call
-keeps its TwiML and the session keeps talking, so an agent can press a key and
-then speak, or navigate several menu levels. `DTMFToneConfig` sets the shape:
-100 ms tones and 100 ms gaps, a 60 ms lead-in, a 100 ms tail, -7/-5 dBm0
-levels (+2 dB twist), and `w`/`W` pauses of 0.5 s and 1 s. On Twilio the
-transport protects the burst:
+telephony = TelephonyConfig(
+    twilio_actions=TwilioSessionActionConfig(
+        account_sid=account_sid, auth_token=auth_token, sms_from_number=sms_from_number
+    )
+)
+```
 
-- A playout fence mark waits until earlier speech has left Twilio's buffer,
-  so a barge-in before the tones still clears that speech. `fence_timeout_s`
-  (10 s) bounds only the wait for Twilio's acknowledgement: the timer starts
-  once the mark is written, so a stalled WebSocket write can make the fence
-  take longer. The fence acknowledgement means the speech was played or
-  discarded by such a `clear`, not that the far end heard it.
-- While the tones play, a barge-in `clear` is deferred until Twilio
-  acknowledges the completion mark. Then the clear removes only audio queued
-  after the tones. The deferral lasts at most the tone length plus 5 s: if the
-  acknowledgement has not arrived by then, the deferred clear is sent anyway
-  and also discards any tones Twilio has not played yet.
-- Inbound `dtmf` messages during the tones and for 500 ms afterwards are
-  dropped as echo of the bot's own key presses
-  (`TwilioTransportConfig.suppress_inbound_dtmf_during_tones`,
-  `dtmf_echo_suppress_tail_ms`). A real caller key press in that window is
-  dropped too.
+An action that succeeds means that Twilio accepted the request. Whether the other person picked up
+arrives later, in a status callback. Never build TwiML from the model's own text. The actions check
+and escape their values.
 
-Choose the path for agent tools with `TwilioSessionActionConfig.dtmf_mode`,
-or the `TWILIO_DTMF_MODE` environment variable for `TwilioAppSettings`:
+### DTMF has input and output paths
 
-| `dtmf_mode` | Behavior |
-| --- | --- |
-| `"rest"` (default) | REST `<Play digits>`; the result has `stop_session=True`, `delivery: "rest"`, and `media_stream_replaced: true`. |
-| `"in_band"` | Tones on the stream; the result has `stop_session=False`, `delivery: "in_band"`, and the playback outcome. Fails if the session cannot play tones. |
-| `"auto"` | In-band, except that it falls back to REST (which ends the stream) with a warning when the session has no callable `play_dtmf_tones` or the sequence is longer than the tone config's `max_total_ms` (60 s by default). |
+DTMF is the name for key tones. When a caller presses a key, a `DTMF` event arrives. With
+`TelephonyConfig(enable_dtmf_aggregator=True)`, single digits are collected into one `DTMFAggregated`
+event, for example an account number ended with `#`.
 
-`"auto"` falls back only in cases where it knows no tone was sent. An error
-from in-band playback itself, such as a session that is not running or a
-transport that rejected a tone frame, fails the action without a REST retry,
-because earlier tone frames may already have been sent.
+The bot can press keys too, in two ways. The default (`dtmf_mode="rest"`) asks Twilio to play them,
+which **ends the conversation**, so use it only as a last step. `dtmf_mode="in_band"` plays the tones
+as sound, and the bot can go on talking. It has not been tested on real phone networks yet. The
+[details](#key-tones-in-detail) are at the end of this page.
 
-In-band delivery needs no Twilio REST client or credentials, so
-`TWILIO_DTMF_MODE=in_band` configures the executor even without
-`TWILIO_ACCOUNT_SID`/`TWILIO_AUTH_TOKEN`; hangup, transfer, and SMS still need
-them. A playback `"timeout"` still counts as success, so a retry never presses
-the keys twice.
-Telnyx sends DTMF with a native Call Control command, which leaves the media
-stream running whichever mode you choose.
+## Screening, voicemail, and IVR are different states
 
-In-band tones depend on the far end detecting audio. A route that transcodes
-to a low-bitrate codec, or an endpoint that accepts only RFC 2833 telephone
-events, may miss them. In-band DTMF has not yet been verified on live carrier
-routes. Before relying on it, run the billable loopback test, which calls one
-of your Twilio numbers from another and checks that its `<Gather>` hears the
-digits:
+When your bot places the call, it does not know who will answer. It may be a person, voicemail, a phone
+that screens calls ("please say your name"), or a company menu (an IVR: "press 1 for sales").
+
+There is no perfect moment to speak. Speak at once and you talk over a voicemail greeting. Wait to find
+out and a real person hears nothing, and hangs up. EasyCat waits, but not for long:
+
+```text
+dial -> ringing -> answered. Who is it?  (the bot's voice is held back)
+                     a person                  speak
+                     a screening service       give a name and a reason
+                     voicemail                 leave a message, or hang up
+                     a menu                    press a key
+                     still unknown after 5 s   speak anyway
+```
+
+The 5 seconds are `classification_gate_timeout_s`. The clues come from Twilio's answering machine detection
+(AMD), from the words that are heard, and from timing. All of them make mistakes, so plan for both:
+an opening line that also makes sense as a voicemail message is the cheapest protection. `greeting=`
+does not wait for the answer to this question, so leave it out for outbound calls.
+
+`IVRNavigator` recognises menus and asks your code what to press. It decides only: give it a sender, or
+set `ivr_dtmf_mode="in_band"`, before it presses anything.
+
+## Outbound calling is a policy boundary
+
+One line of code places a call. Before that line, your product has to know that it may:
+
+- Did this person agree to be called, and are they on a do-not-call list?
+- What time is it where they are?
+- May this user of your product place this call, and how many today?
+- Do the rules where they live require you to say that this is a bot, or that you are recording?
+
+`SQLiteDNCList`, `check_calling_hours`, `NumberHealthMonitor` and `RetryStrategy` in
+`easycat.telephony` help with the checks. The decisions, and legal advice, are yours. Protect the
+route that places calls with your own login. A failed call is not always worth repeating: "busy" is,
+"blocked" is not. And limit the cost of a stuck call: outbound calls end after `max_call_duration_s`, 300
+seconds by default.
+
+## Telnyx on the same ladder
+
+`app.run("telnyx", ...)` works the same way. Three things differ:
+
+1. Telnyx signs its webhooks with a public key (Ed25519), so you configure `TELNYX_PUBLIC_KEY`.
+2. It does not sign the WebSocket. The one-time token is the only check there, so treat it as a password.
+3. It sends 16,000 samples a second by default. That does not add back what the phone network removed.
+
+[Telnyx setup](../../reference/telnyx-setup.md) lists the settings.
+
+## Graduate to a live phone last
+
+You need an account, a phone number, and a public HTTPS and WSS address. This part costs money.
+Install one of these. `uv sync` removes what you do not name, so the second replaces the first:
+
+```bash
+# both providers
+uv sync --extra openai --extra telephony --extra telnyx --extra telephony-fastapi --extra openai-agents --group dev
+# or Telnyx alone
+uv sync --extra openai --extra telnyx --extra telephony-fastapi --extra openai-agents --group dev
+```
+
+```bash
+uv run easycat doctor --env-file .env
+uv run easycat doctor --env-file .env --json
+uv run --env-file .env uvicorn examples.twilio_app:create_app --factory --host 0.0.0.0
+```
+
+For Telnyx, start the other example:
+
+```bash
+uv run --env-file .env uvicorn examples.telnyx_app:create_app --factory --host 0.0.0.0
+```
+
+Call it yourself and check in this order: it answers, both voices are clear, an interruption stops the
+bot, the goodbye is complete, the session ends when you hang up. Fix each before you go on.
+
+## What you should be able to answer now
+
+> Calls reach my server and get 403. Why?
+
+The address that Twilio signed is not the one that your server sees. Set `public_twiml_url`.
+
+> The bot stopped generating, and the caller still hears it. How?
+
+The audio was already at Twilio. Only `clear` removes it.
+
+> The goodbye has been sent. Why does EasyCat not hang up yet?
+
+Twilio is still playing it, and a hang-up would drop the rest.
+
+> A transfer action succeeded. Did the caller reach a person?
+
+Unknown. The status callback tells you.
+
+## What's next
+
+Do [the exercises](./EXERCISES.md). [Chapter 11](../11-production-ops/) keeps the service running
+while people depend on it.
+
+## Key tones in detail
+
+<details markdown="1">
+<summary>Key tones, a live test for them, number health, and your own token check</summary>
+
+`TwilioSessionActionConfig.dtmf_mode` (or `TWILIO_DTMF_MODE`) decides how `SendDTMFAction` works:
+
+| Mode | Behavior |
+|---|---|
+| `"rest"` (default) | Twilio plays the digits. This replaces the call's instructions, so the stream and the session end. |
+| `"in_band"` | EasyCat plays the tones on the stream. The session continues. Fails if the session cannot play tones. Needs no Twilio REST credentials. |
+| `"auto"` | In-band. Falls back to REST, with a warning, when the session cannot play tones or the sequence is longer than 60 s (`max_total_ms`). An error during playback is not retried, because some keys may already have been pressed. |
+
+`DTMFToneConfig` sets the sound: 100 ms tones, 100 ms gaps, and pauses of 0.5 s (`w`) and 1 s (`W`). What to
+expect on Twilio while the bot sends tones:
+
+- **Earlier speech finishes first.** The tones wait for it, for up to 10 s (`fence_timeout_s`).
+- **The caller speaks.** The interruption takes effect after the last tone. It waits for the length of the
+  tones plus 5 s at most.
+- **The caller presses a key.** It is lost until 500 ms after the last tone, because EasyCat cannot tell it
+  from an echo of its own tones (`suppress_inbound_dtmf_during_tones` and `dtmf_echo_suppress_tail_ms` in
+  `TwilioTransportConfig`).
+- **Twilio does not confirm the tones in time.** EasyCat reports `"timeout"` and counts it as success, so that
+  nothing presses the keys twice.
+
+Telnyx sends keys with its own command, and its stream always continues.
+
+For menus, `OutboundCallConfig.ivr_dtmf_mode` makes the same choice. The
+[configuration reference](../../reference/easyconfig.md) describes it, with the rules for a custom
+sender.
+
+In-band tones need a route that carries them as sound. Some phone routes compress the audio too much, or
+accept keys only as separate signals. This billable test calls one of your Twilio numbers from another
+and checks that the digits arrive:
 
 ```bash
 TWILIO_ACCOUNT_SID=... TWILIO_AUTH_TOKEN=... \
@@ -235,262 +390,20 @@ EASYCAT_DTMF_LOOPBACK_PUBLIC_URL=https://your-tunnel.example \
 uv run pytest tests/telephony/test_twilio_inband_dtmf_live.py -m integration_live -v
 ```
 
-The public URL must forward to local port 8766 (`EASYCAT_DTMF_LOOPBACK_PORT`).
-The test points the `TO` number's voice URL at itself for the run and restores
-it afterwards, so use a dedicated non-production number that routes voice
-through its webhook URL; the test refuses a number attached to a TwiML App or
-SIP trunk, where Twilio ignores the voice URL. Before the run, save the
-number's voice URL and voice method from the Twilio Console or API. The test
-restores both even when the override request itself fails, and adds a note to
-the test error when the restore fails too. After a failed or interrupted run
-(for example a second Ctrl-C or a lost network), check that the number no
-longer points at the tunnel's `/loopback/answer` URL with method `GET`, and
-set the saved URL and method back if it does. If tones are not detected on
-your route, keep `dtmf_mode="rest"` (or `ivr_dtmf_mode="rest"`) or move the
-call to Elastic SIP Trunking, which can carry RFC 2833 events.
+The public URL must reach local port 8766 (`EASYCAT_DTMF_LOOPBACK_PORT`). Use a number that is not in
+production. The test points its voice URL at itself and restores it afterwards. Write down the URL
+and method first. If a run fails or is interrupted, check that the number no longer points at
+`/loopback/answer`, and restore it by hand if it does. If the digits are not heard, stay with
+`"rest"`, or use Elastic SIP Trunking, which can carry keys as signals.
 
-Never concatenate model output into TwiML. Use the typed action and TwiML
-helpers, which validate or escape values.
+**Number health.** `NumberHealthMonitor.can_place_call(from_number)` answers no when your number makes too
+many calls at once or too quickly, when carriers have blocked it `block_count_threshold` times (SIP 607
+and 608), or when too few people answer: a rate below `answer_rate_threshold` over at least
+`answer_rate_min_calls` calls. It looks only at calls within `record_ttl_s`.
 
-## Screening, voicemail, and IVR are different states
+**Your own token check.** For several customers on one media server, `stream_token_validator` can accept a
+`StreamTokenContext` (from `easycat.transports`). Annotate the parameter with that type, and it receives
+the token, `CallSid`, `StreamSid` and custom parameters. Without the annotation it receives only the
+token text. A mapping that it returns is added to `session.call_identity.custom_fields`.
 
-- Provider AMD (`AnsweredBy`) is one signal for human versus machine.
-- `VoicemailDetector` observes audio timing/transcripts as another signal.
-- `CallScreeningDetector` is for outbound calls: it recognizes iOS, Android,
-  carrier, and third-party screening prompts that intercept a call EasyCat
-  placed, then can provide a bounded response.
-- `IVRNavigator` recognizes menu prompts and asks an injected agent callback
-  for a validated `dtmf`, `speak`, `wait`, or `hangup` decision.
-
-These classifiers are fallible and may resolve late. The outbound call state
-machine gates the opener while classification is unresolved so a greeting is
-not played to voicemail, a screening bot, or an IVR menu. Bound the gate with
-`classification_gate_timeout_s`; an unavailable classifier must not hold a
-call forever.
-
-`IVRNavigator` enforces maximum menu depth, prompt/agent timeouts, retry bounds,
-and a DTMF whitelist. The callback result is untrusted even when produced by
-your model. EasyCat parses it into a constrained decision before acting.
-
-On Twilio, the navigator presses keys only when it has a sender. With the
-default `OutboundCallConfig.ivr_dtmf_delivery=None`, `"auto"` mode leaves it
-emit-only: it publishes `IVRAction` decisions and presses no keys. Set
-`ivr_dtmf_mode="in_band"` to press keys in-band without configuring a sender.
-`ivr_dtmf_mode="auto"` (the default) replaces a stock `DTMFDelivery` in
-`ivr_dtmf_delivery` with a per-session `InBandDTMFDelivery`. It plays each
-`dtmf` decision as tones and each `speak` fallback as TTS on the same stream,
-so a call can descend several menu levels and still reach a human. It returns
-once the tones are accepted, without waiting for playback, so transcription is
-not stalled. `ivr_dtmf_mode="in_band"` always builds one, and `"rest"` keeps
-the given `DTMFDelivery`, whose first key press ends the stream. A custom
-sender that implements `IVRDTMFSender`, including a `DTMFDelivery` subclass,
-is used as given in `"auto"` mode, and Telnyx IVR delivery is unchanged. Its
-`send_dtmf_with_retry` must accept the `should_continue` keyword (or
-`**kwargs`); configuration rejects one that does not. Both sender methods must
-be async (return an awaitable). `ivr_dtmf_tones` takes a `DTMFToneConfig`; to
-customize an `InBandDTMFDelivery` you pass yourself, set its `tone_config`
-instead, because setting both is rejected. Such an instance is a template:
-each session gets its own unbound copy, which keeps a subclass's overrides. Unlike
-`DTMFDelivery`, `InBandDTMFDelivery` does not retry a failed key press: some
-tones may already have played, so the navigator falls back to a `speak`
-action instead of pressing the keys again.
-
-Inbound spam or routing policy belongs in your `/twiml` webhook, before a media
-stream token is minted. Use `twiml_reject()` to decline an inbound call or
-`twiml_redirect()` to hand it to another TwiML URL without opening an EasyCat
-session.
-
-## Call control stays provider-neutral at the session boundary
-
-Agent tools enqueue provider-neutral session actions. Two configured adapters
-execute those actions:
-
-- `SendDTMFAction` plays tones through the active provider call;
-- `TransferCallAction` uses a `TransferPlan` for preamble, caller ID, and
-  post-dial digits;
-- `EndCallAction` completes the active call and stops its session;
-- `SendSMSAction` sends from the configured provider SMS number.
-
-`TwilioSessionActionExecutor` requires an active
-`session.transport.call_sid`. It updates the Twilio call with sanitized TwiML
-for transfer and REST-mode DTMF and with a `status=completed` update for
-hangup; in-band DTMF plays on the media stream instead. SMS uses
-the Twilio REST client. `TelnyxSessionActionExecutor` resolves the active call
-from the transport's `call_control_id`, with `call_sid` as a fallback. It uses
-native Telnyx Call Control commands: `transfer`, `send_dtmf`, and `hangup`;
-SMS uses Telnyx's messaging endpoint.
-
-For both providers, transfer and hangup results request session stop and SMS
-results leave the session active. DTMF differs by provider and mode: Telnyx
-leaves the session active. Twilio's default `dtmf_mode="rest"` requests
-session stop (with `media_stream_replaced: true` in the result metadata)
-because its call update ends the media stream, while `dtmf_mode="in_band"`
-leaves the session active. Treat tool success as the
-provider request being accepted, not proof that a human received the transfer;
-observe later status callbacks for the final disposition.
-
-Configure one provider-specific executor through `TelephonyConfig`. Credentials
-and source numbers come from secrets/configuration, never model arguments:
-
-```python
-from easycat.config import TelephonyConfig
-from easycat.telephony.session_actions import TwilioSessionActionConfig
-
-telephony = TelephonyConfig(
-    twilio_actions=TwilioSessionActionConfig(
-        account_sid=account_sid,
-        auth_token=auth_token,
-        sms_from_number=sms_from_number,
-    )
-)
-```
-
-```python
-from easycat.config import TelephonyConfig
-from easycat.telephony.session_actions import TelnyxSessionActionConfig
-
-telephony = TelephonyConfig(
-    telnyx_actions=TelnyxSessionActionConfig(
-        api_key=api_key,
-        sms_from_number=sms_from_number,
-        connection_id=connection_id,
-    )
-)
-```
-
-`account_sid`, `auth_token`, and `sms_from_number` are required for Twilio
-SMS; `api_key` is required for Telnyx, while `sms_from_number` is required only
-when Telnyx sends SMS. `connection_id` is optional and scopes Telnyx SMS.
-The checkpoint injects fake clients and proves the exact update payloads
-without installing provider SDKs or contacting either provider.
-
-## Outbound calling is a policy boundary
-
-`OutboundCallManager.place_call()` is only one step in a safe outbound product.
-Before it, enforce consent, do-not-call state, calling hours/timezone, tenant
-authorization, rate and concurrency limits, and number-health policy. Protect
-the HTTP call-creation route with application auth; never expose it because the
-Twilio credentials themselves are secret.
-
-Useful EasyCat helpers include `SQLiteDNCList`, `check_calling_hours`,
-`NumberHealthMonitor`, `CallDispositionTracker`, and `RetryStrategy`. Keep retry
-decisions disposition-aware: blocked/DNC/invalid destinations are not transient
-failures. `NumberHealthMonitor.can_place_call(from_number)` combines pacing and
-concurrency limits with reputation: it refuses a caller ID once its SIP 607/608
-block count reaches `block_count_threshold`, or once its answer rate drops below
-`answer_rate_threshold` over at least `answer_rate_min_calls` recorded calls.
-Both checks cover only calls within `record_ttl_s`.
-
-Configure outbound behavior per session with `TelephonyConfig(outbound=...)`.
-The account SID, auth token, source number, TwiML URL, and status callback URL
-come from secrets/configuration, never model arguments.
-
-## Interruptions must clear provider playback
-
-Twilio can already have outbound audio buffered after EasyCat decides to
-interrupt. `TwilioConnectionTransport` sends a `clear` message when the
-interruption policy requires it, then uses `mark` acknowledgements to track
-playback progress. Stopping only local TTS generation is insufficient: the
-caller would still hear provider-buffered audio.
-
-## Telnyx on the same ladder
-
-Telnyx Call Control v2 support mirrors the Twilio structure with three
-provider differences:
-
-1. **Webhook auth is Ed25519, not an HMAC over form values.** Telnyx signs
-   `{timestamp}|{raw_body}`; verify `telnyx-signature-ed25519` against your
-   portal public key with a five-minute replay window.
-2. **The media WebSocket handshake is not signed at all.** The one-time
-   stream token embedded in the answer/dial `stream_url` is the entire
-   transport-auth boundary — treat token TTL and one-time consumption as
-   load-bearing.
-3. **Media defaults to L16 @ 16 kHz**, which matches EasyCat's internal bus
-   exactly (no μ-law companding); PCMU @ 8 kHz negotiates from the
-   authoritative `start.media_format`.
-
-The app-first path is identical in shape:
-
-```python
-app.run(
-    "telnyx",
-    stream_url=stream_url,
-    telnyx_api_key=api_key,
-    telnyx_public_key=public_key,
-)
-```
-
-Session actions use native Call Control commands (`transfer`, `send_dtmf`,
-`hangup`) instead of TwiML redirects, outbound calls flow through
-`OutboundCallConfig(provider="telnyx")`, and status callbacks map
-`call.initiated` / `call.answered` / `call.hangup` onto the same neutral
-`CallInitiated` / `CallAnswered` / `CallEnded` / `CallFailed` events. Start
-from `examples/telnyx_app.py`; required environment variables are
-`TELNYX_API_KEY`, `TELNYX_PUBLIC_KEY`, and `TELNYX_STREAM_URL` (which must be
-`wss://`).
-
-## Graduate to a live phone last
-
-Install and preflight the live example deliberately:
-
-```bash
-uv sync --extra openai --extra telephony --extra telnyx --extra telephony-fastapi --extra openai-agents --group dev
-uv sync --extra telnyx --group dev
-uv run easycat doctor
-uv run easycat doctor --json
-uv run easycat doctor --env-file .env
-uv run easycat doctor --env-file .env --json
-```
-
-Then run the reference app behind a public TLS/WSS ingress:
-
-```bash
-uv run --env-file .env uvicorn examples.twilio_app:create_app --factory --host 0.0.0.0
-```
-
-For Telnyx, run the Telnyx reference app instead:
-
-```bash
-uv run --env-file .env uvicorn examples.telnyx_app:create_app --factory --host 0.0.0.0
-```
-
-Use a Twilio test project or tightly controlled destination first. Verify
-signature validation through the real proxy URL and media WebSocket handshake,
-stream-token consumption, the `TWILIO_MAX_SESSIONS` cap, status callbacks,
-teardown, recording/consent policy, and cost limits before enabling general
-outbound calls. Tune `TWILIO_DRAIN_TIMEOUT_S` and
-`TWILIO_FORCE_SHUTDOWN_TIMEOUT_S` so rolling deploys leave enough time for live
-sessions to flush before surviving media sockets are closed.
-
-Continue with [the exercises](./EXERCISES.md) to break each boundary safely and
-design a production call policy.
-
-## What you should be able to answer now
-
-> Why are both webhook signatures and stream tokens needed?
-
-They protect different steps. Twilio signs both its webhook **HTTP**
-requests and the media WebSocket handshake with `X-Twilio-Signature`.
-Validating the handshake signature against the exact public `wss://` URL
-(`twilio_websocket_signature_process_request`) proves Twilio opened the
-socket and rejects the upgrade before a session is built. The one-time stream
-token is checked later, when the `start` frame arrives: it proves the stream
-came from TwiML this app issued, and consuming it blocks replay of that
-stream.
-
-> Can outbound DTMF be written into the Media Stream?
-
-Not as a DTMF message: Media Streams have none. EasyCat can play the key tones
-as in-band audio on the stream, which keeps the session running (opt-in for
-`SendDTMFAction`; for IVR navigation, the `"auto"` default for a stock
-`DTMFDelivery`, or `ivr_dtmf_mode="in_band"`), or update the call over REST with
-sanitized `<Play digits>` TwiML, which ends the stream.
-
-> Is a successful transfer action the final call disposition?
-
-No. Status callbacks report what happened after the provider accepted it.
-
-## What's next
-
-Chapter 11 closes the ladder by combining validation, deployment, durable
-journals, metrics, health, and bounded teardown into an operating contract.
+</details>

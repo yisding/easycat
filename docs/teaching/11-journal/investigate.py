@@ -1,21 +1,14 @@
-"""Chapter 11 — inspect a planted-bug bundle.
+"""Chapter 11 — read the records of a debug bundle, one line per record.
 
-Use this script to query the three bundles in ``bundles/``. It's a
-tiny harness; the *investigation* happens in your head.
+    uv run python docs/teaching/11-journal/investigate.py BUNDLE
+    uv run python docs/teaching/11-journal/investigate.py BUNDLE --turn ch11-bug03-turn-2
+    uv run python docs/teaching/11-journal/investigate.py BUNDLE --name stt_final
+    uv run python docs/teaching/11-journal/investigate.py BUNDLE --name 'ws_*'
+    uv run python docs/teaching/11-journal/investigate.py BUNDLE --sequence 9
 
-    uv run python docs/teaching/11-journal/investigate.py \\
-        bundles/bug_01_empty_final.bundle
-    uv run python docs/teaching/11-journal/investigate.py \\
-        bundles/bug_02_tts_stutter.bundle --stage tts
-    uv run python docs/teaching/11-journal/investigate.py \\
-        bundles/bug_03_ghost_interruption.bundle --name interruption.start
-    uv run python docs/teaching/11-journal/investigate.py \\
-        bundles/bug_03_ghost_interruption.bundle --turn ch11-bug03-turn-2
-    uv run python docs/teaching/11-journal/investigate.py \\
-        bundles/bug_03_ghost_interruption.bundle --sequence 9
-    uv run python docs/teaching/11-journal/investigate.py \\
-        bundles/bug_03_ghost_interruption.bundle --turn ch11-bug03-turn-2 \\
-        --include-session-context
+Filters combine. ``--turn`` drops every record that has no turn id. Add
+``--include-session-context`` to keep those. BUNDLE can be any file that
+``session.export_debug_bundle(...)`` wrote, not only this chapter's fixtures.
 
 Dependencies:
     uv sync --group dev
@@ -24,12 +17,25 @@ Dependencies:
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import sys
 from pathlib import Path
 from typing import Any
 
 from easycat.debug.bundle import RunBundle
 from easycat.debug.testing import load_bundle
+
+# Some records carry many fields. Show the one that tells the story, or all with --raw.
+HEADLINE_FIELDS = {"tts_payload_prepared": "prepared_text", "tts_audio": "duration_ms"}
+
+
+def _headline(name: str, data: dict[str, Any]) -> dict[str, Any]:
+    if name in HEADLINE_FIELDS:
+        field = HEADLINE_FIELDS[name]
+        return {field: data.get(field)}
+    if name == "provider_versions":
+        return {role: info.get("provider") for role, info in data.items()}
+    return data
 
 
 def _record_matches(
@@ -51,7 +57,7 @@ def _record_matches(
         (stage is None or data.get("stage") == stage or data.get("observed_stage") == stage)
         and turn_matches
         and (sequence is None or record.get("sequence") == sequence)
-        and (name is None or record.get("name") == name)
+        and (name is None or fnmatch.fnmatchcase(str(record.get("name")), name))
     )
 
 
@@ -194,8 +200,17 @@ def positive_int(value: str) -> int:
     return parsed
 
 
+def _wall_ns(record: dict[str, Any]) -> int:
+    return (record.get("timing") or {}).get("wall_ns") or 0
+
+
 def print_query_result(
-    records: list[dict[str, Any]], diagnostics: dict[str, Any], *, limit: int
+    records: list[dict[str, Any]],
+    diagnostics: dict[str, Any],
+    *,
+    limit: int,
+    zero_ns: int = 0,
+    raw: bool = False,
 ) -> None:
     """Render matches plus enough coverage to interpret an empty result."""
     active = diagnostics["filters"]
@@ -204,16 +219,17 @@ def print_query_result(
     print(f"  matched: {len(records)} of {diagnostics['total_records']} records")
     if diagnostics["include_session_context"]:
         included_context = sum(record.get("turn_id") is None for record in records)
-        print(
-            f"  session context: {included_context} unscoped records included from target session"
-        )
+        print(f"  session context: {included_context} records without a turn id, same session")
 
     for record in records[:limit]:
         data = record.get("data") or {}
-        seq = record.get("sequence")
         name = record.get("name")
+        if not raw:
+            data = _headline(str(name), data)
+        ms = (_wall_ns(record) - zero_ns) / 1e6
         turn = record.get("turn_id") or "-"
-        print(f"  #{seq:>3}  turn={turn:22}  {name:30}  {data}")
+        line = f"  #{record.get('sequence'):>3} {ms:7.0f} ms  {turn:18} {name:30} {data or ''}"
+        print(line.rstrip())
     if len(records) > limit:
         print(f"  ... (showing {limit} of {len(records)} matches)")
     if records:
@@ -239,13 +255,14 @@ def main() -> None:
     ap.add_argument("--stage", help="Filter to records where data.stage == STAGE.")
     ap.add_argument("--turn", help="Filter to records with turn_id == TURN.")
     ap.add_argument("--sequence", type=int, help="Look up one exact journal sequence.")
-    ap.add_argument("--name", help="Filter to records with name == NAME.")
+    ap.add_argument("--name", help="Filter by record name. Wildcards work: 'ws_*'.")
     ap.add_argument(
         "--include-session-context",
         action="store_true",
         help="With --turn, also include turn-less records from that turn's session.",
     )
     ap.add_argument("--limit", type=positive_int, default=80)
+    ap.add_argument("--raw", action="store_true", help="Print every field of every record.")
     ap.add_argument(
         "--require-match",
         action="store_true",
@@ -264,11 +281,6 @@ def main() -> None:
     print(f"=== {args.bundle.name} ===")
     all_records = list(bundle.records())
 
-    # ``RunBundle`` ships ``filter_by_stage``, ``filter_by_turn``, and
-    # ``lookup_by_sequence``
-    # mirroring ``JournalView``'s API. When you get to a live session,
-    # ``session.journal`` is a ``JournalView`` with the same surface —
-    # the query vocabulary transfers, while the record representation differs.
     records = query_records(
         bundle,
         stage=args.stage,
@@ -285,7 +297,8 @@ def main() -> None:
         name=args.name,
         include_session_context=args.include_session_context,
     )
-    print_query_result(records, diagnostics, limit=args.limit)
+    zero_ns = _wall_ns(all_records[0]) if all_records else 0
+    print_query_result(records, diagnostics, limit=args.limit, zero_ns=zero_ns, raw=args.raw)
     if not records and args.require_match:
         raise SystemExit(1)
 

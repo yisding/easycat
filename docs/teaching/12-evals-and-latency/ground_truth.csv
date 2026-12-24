@@ -1,7 +1,9 @@
-bundle,reference_transcript,had_real_barge_in,had_tool_call
-turn_01_fast.bundle,what time is it,0,0
-turn_02_slow_agent.bundle,tell me a joke,0,0
-turn_03_ghost_interrupt.bundle,whats the weather,0,0
-turn_04_real_interrupt.bundle,stop,1,0
-turn_05_medium.bundle,remind me to buy milk,0,0
-tools_01_weather.bundle,whats the weather in paris and set a timer for five minutes,0,1
+bundle,reference_transcript,had_real_barge_in,user_had_finished,had_tool_call
+turn_01_fast.bundle,what time is it,0,1,0
+turn_02_slow_agent.bundle,tell me a joke,0,1,0
+turn_03_ghost_interrupt.bundle,what's the weather,0,1,0
+turn_04_real_interrupt.bundle,what is on my calendar today,1,1,0
+turn_05_medium.bundle,remind me to buy milk,0,1,0
+turn_06_missed_interrupt.bundle,read me the news,1,1,0
+turn_07_cut_off.bundle,my number is five five five,1,0,0
+tools_01_weather.bundle,what's the weather in paris and set a timer for five minutes,0,1,1

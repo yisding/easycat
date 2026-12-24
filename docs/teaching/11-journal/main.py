@@ -1,13 +1,15 @@
-"""Chapter 11 entry point — delegates to investigate.py.
+"""Chapter 11 — open the first recording. Delegates to investigate.py.
 
-This chapter has two scripts:
-  generate_bundles.py — run once to create the planted-bug bundles
-  investigate.py      — query those bundles interactively (start here
-                        if the bundles/ directory already exists)
+    uv run python docs/teaching/11-journal/main.py
 
-Run with no arguments to inspect the first planted-bug bundle. Pass a
-bundle path (and optional stage/name/turn/sequence/context filters) to point
-investigate.py at a different fixture.
+The other scripts:
+
+  real_turn.py              one turn through a real EasyCat session, read back
+  investigate.py            print and filter the records of any bundle
+  session_context_probe.py  what a search for one turn leaves out
+  generate_bundles.py       rebuild the three recordings in bundles/
+
+Any arguments (a bundle path and filters) are passed on to investigate.py.
 """
 
 import runpy
@@ -16,9 +18,7 @@ from pathlib import Path
 
 if __name__ == "__main__":
     here = Path(__file__).parent
-    # investigate.py needs a positional bundle path. Default to the first
-    # planted-bug fixture so the shared `.../main.py` entry point runs
-    # without surprises; forward any explicit args through untouched.
+    # Without arguments, open the first recording.
     if len(sys.argv) == 1:
         sys.argv.append(str(here / "bundles" / "bug_01_empty_final.bundle"))
     runpy.run_path(str(here / "investigate.py"), run_name="__main__")

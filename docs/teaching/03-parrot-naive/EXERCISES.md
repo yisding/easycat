@@ -4,249 +4,200 @@
 [← Back to chapter](./README.md) · [Ladder index](../) · [Progress worksheet](../PROGRESS.md) · [Chapter 4 — VAD + Pre-roll →](../04-vad-preroll/)
 <!-- END auto:navigation -->
 
-The whole chapter is one big exercise: feel a bad pipeline
-viscerally so the next chapter's fix lands. The README walks you
-through four sentences that break it; this file deepens that into
-two tractable follow-ups.
+Tasks 2, 3 and 4 need no microphone and no keys.
 
 <!-- BEGIN auto:exercise-protocol -->
-> **Completion evidence for every task**
->
-> 1. **Before hints:** keep your initial prediction or plan.
-> 2. **After the attempt:** keep the exact command or change and one observed field,
->    measurement, or behavior.
-> 3. **Before moving on:** explain in one sentence why the evidence supports or changes
->    your model.
->
-> A task is complete when all three are present. Keep a wrong first answer visible;
-> it is evidence to explain after revealing hints, not an answer to rewrite.
+> **How to use these.** Write down what you expect before you run anything, then
+> compare it with what happened. A wrong prediction is the useful kind: work out why
+> before you move on. Hints are ordered from nudge to answer, so open one at a time.
 <!-- END auto:exercise-protocol -->
 
-## 1. There is no good timeout value
+## 1. Look for your own number
 
-**Task.** Change `SILENCE_TIMEOUT_S` at the top of `main.py` to
-each of: `0.2`, `0.5` (default), `1.0`, `2.0`. For each value,
-record yourself saying:
+**Task.** Set `SILENCE_TIMEOUT_S` near the top of `main.py` to `0.2`, `0.5`, `1.0` and `2.0` in
+turn. At each setting, say these three things:
 
-- *"The capital of France is... uh... Paris."*
-- *"Apples, bananas, pears."*
-- *"What time is it?"*
+- "What time is it?"
+- "Apples, bananas, pears."
+- "The capital of France is... uh... Paris."
 
-For each value × sentence pair, write down: **false fire?**
-(parrot commits mid-sentence) or **sluggish?** (parrot waits >1s
-after you finish).
+Predict the twelve results first. Then fill in a small table: for every combination, did the parrot
+cut you off, say something twice, lose words, or keep you waiting?
 
 <!-- BEGIN auto:exercise-hints -->
 **Hints**
 
-After your first attempt, open Hint 1 only. Close it and try again before opening
-the next hint; keep each attempt in your evidence record.
+Try it first, then open one hint at a time.
 
 <details markdown="1">
 <summary>Hint 1 of 3</summary>
 
-There is no value at which all six combinations succeed. That's
-   the chapter.
+"What time is it?" is so short that it usually goes wrong in only two ways: said twice, or late. Which
+settings make it which? (With 0.2 seconds it may also be cut in half, if a partial happens to arrive in
+the middle.)
 
 </details>
 
 <details markdown="1">
 <summary>Hint 2 of 3</summary>
 
-The closest sweet spot for *your* voice and *your* environment
-   is your personal compromise. A real VAD improves the signal the
-   compromise rests on: noise and STT event cadence stop driving the
-   decision, but a silence-length threshold still remains.
+A list has a small pause after every item. That is long enough for 0.2 seconds, and often for 0.5.
 
 </details>
 
 <details markdown="1">
 <summary>Hint 3 of 3</summary>
 
-The asymmetric pain: false fires interrupt the user (very bad
-   UX); sluggish bots just feel slow (bad UX). Voice-product
-   teams skew toward sluggish for that reason. Chapter 4 swaps the
-   *signal* (acoustic speech probability instead of STT event
-   cadence) but still ends the turn after a short silence, so the
-   tradeoff moves rather than disappears; chapter 8's smart-turn is
-   what attacks it.
+You will probably not find a row where all three sentences are good. If you do, ask somebody else to
+say them. Your number fits your way of pausing.
 
 </details>
 <!-- END auto:exercise-hints -->
 
-## 2. Find the broken moment in the journal
+## 2. Find the broken moment in the recording
 
-**Task.** Pick a recording where the parrot fired during an "um."
-Inspect the bundle with:
+**Task.** Make a recording of the four failures and inspect the first one:
 
 ```bash
-uv run python docs/teaching/03-parrot-naive/inspect_timeout.py PATH
+uv run python docs/teaching/03-parrot-naive/parrot_failures_probe.py --save
+uv run python docs/teaching/03-parrot-naive/inspect_timeout.py \
+  docs/teaching/03-parrot-naive/runs/ch03-case-1.bundle
 ```
 
-Replace `PATH` with the emitted bundle path. For the relevant fire,
-find:
+If you have a bundle from a live run in which the parrot interrupted you, use its path instead.
+Answer two questions from the output:
 
-- The `trigger_record`: the last `stt.partial` **or** `stt.final`
-  before the parrot fired.
-- The `parrot.fire` record itself.
-- The following `parrot.delivery` record and its accepted/rejected counts.
-- The first `stt.partial` *consumed* after the parrot fired and its correlated
-  `next_partial_ingress` record (the "Paris" queued while the bot spoke).
-
-Compare `observed_silence_ms` with `configured_timeout_ms`. Why is
-the former at least the latter rather than exactly equal? Compare
-`post_fire_ingress_gap_ms` with `post_fire_consumer_gap_ms`. How much of the
-latter is `consumer_backlog_ms`, and what work was the parrot loop doing then?
+1. Which text started the timer, and how long after the parrot decided you were done did your next
+   words arrive?
+2. In a live run, `post_fire_consumer_gap_ms` is often larger than `post_fire_ingress_gap_ms`. What
+   was the parrot doing in the time between them?
 
 <!-- BEGIN auto:exercise-hints -->
 **Hints**
 
-After your first attempt, open Hint 1 only. Close it and try again before opening
-the next hint; keep each attempt in your evidence record.
+Try it first, then open one hint at a time.
 
 <details markdown="1">
-<summary>Hint 1 of 5</summary>
+<summary>Hint 1 of 3</summary>
 
-Every STT event resets `asyncio.wait_for`, including a final. The
-   trigger is therefore the latest `stt.partial` or `stt.final`, not
-   necessarily the latest partial.
+The record that started the timer is the latest `stt.partial` or `stt.final` before the
+`parrot.fire` record. A final restarts the timer just as a partial does.
 
 </details>
 
 <details markdown="1">
-<summary>Hint 2 of 5</summary>
+<summary>Hint 2 of 3</summary>
 
-`asyncio.wait_for(..., timeout=SILENCE_TIMEOUT_S)` resumes no
-   earlier than the deadline. Event-loop scheduling adds the reported
-   `scheduler_overshoot_ms`, so an exact equality is not a valid
-   invariant.
+`post_fire_ingress_gap_ms` is measured when the text *arrived* from STT. `post_fire_consumer_gap_ms`
+is measured when the parrot's loop *read* it from the queue.
 
 </details>
 
 <details markdown="1">
-<summary>Hint 3 of 5</summary>
+<summary>Hint 3 of 3</summary>
 
-`stt.received` marks provider ingress; the correlated `stt.partial` marks
-   consumer dequeue. Their shared `event_id` prevents repeated text from being
-   matched by guesswork.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 4 of 5</summary>
-
-The parrot awaits `speak()` before it consumes another queued STT event.
-   `post_fire_consumer_gap_ms` therefore includes blocked consumer time;
-   `post_fire_ingress_gap_ms` does not.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 5 of 5</summary>
-
-The "Paris" partial is delayed, not dropped. After TTS returns, the parrot
-   consumes it and may fire again on that fragment. Production interruption
-   handling in chapter 9 instead cancels or ignores current bot audio and
-   routes the continuing user turn deliberately.
+The difference is `consumer_backlog_ms`. The loop waits for `speak()` to return before it reads the
+queue again, so your words sat there while the parrot was fetching its speech. In the replay
+`speak()` takes no time, which is why the value is 0.
 
 </details>
 <!-- END auto:exercise-hints -->
 
-## 3. Reject one synthesized chunk
+## 3. Defeat a timeout with one pause
 
-**Task.** Run the provider-free output probe:
+**Task.** Open `timeout_policy_probe.py` and find `TURNS`. A string is something a person says and a
+number is a pause in milliseconds. Time yourself, or a friend, reading out a phone number and
+answering "what would you like to eat?". Add those two turns with their real pauses. Predict the new
+counts, then run it.
 
-```bash
-uv run python docs/teaching/03-parrot-naive/speak_acceptance_probe.py
-```
-
-Change the acceptance sequence to reject all three chunks, then accept all
-three. Predict the counts each time. Which result proves that a speaker played
-the audio?
+After that, add one turn that makes even the 1,500 ms row fail.
 
 <!-- BEGIN auto:exercise-hints -->
 **Hints**
 
-After your first attempt, open Hint 1 only. Close it and try again before opening
-the next hint; keep each attempt in your evidence record.
+Try it first, then open one hint at a time.
 
 <details markdown="1">
-<summary>Hint 1 of 2</summary>
+<summary>Hint 1 of 3</summary>
 
-`recipes.speak()` preserves every `send_audio()` acceptance result instead
-   of treating a completed coroutine as delivery.
+Your phone's voice recorder shows the pauses. You need only a rough length.
 
 </details>
 
 <details markdown="1">
-<summary>Hint 2 of 2</summary>
+<summary>Hint 2 of 3</summary>
 
-Rejection is actionable drop evidence. Acceptance means scheduled for
-   delivery, not rendered by a device or heard by a person.
+A turn counts as cut short when the parrot speaks more than once during it.
+
+</details>
+
+<details markdown="1">
+<summary>Hint 3 of 3</summary>
+
+One pause longer than 1.5 seconds is enough. Think of "my order number is..." from somebody who
+still has to find the letter.
 
 </details>
 <!-- END auto:exercise-hints -->
 
-## 4. Preserve the scaffold while breaking the policy
+## 4. Repair what can be repaired
 
-**Task.** Run the provider-free lifecycle probe:
+**Task.** Change `parrot_events` in `main.py` so that it ignores the text of partials and joins the
+finals of a turn instead of keeping the newest. Before you run `parrot_failures_probe.py`, predict
+for each of the four cases whether it is now fixed.
 
-```bash
-uv run python docs/teaching/03-parrot-naive/parrot_lifecycle_probe.py
+Then add a fifth case to `CASES` in the probe and predict that one too:
+
+```python
+"One long sentence, with a final in the middle.": [
+    (1.0, PARTIAL, "I would like to"),
+    (2.0, FINAL, "I would like to order a"),
+    (3.0, PARTIAL, "large pizza with"),
+    (4.0, FINAL, "large pizza with mushrooms"),
+],
 ```
 
-Predict each event list first. Why does `normal_event_end` cancel the
-microphone feeder without reporting an error, why does `failed_event_end`
-propagate, and which two cases correctly omit `stt.end`?
+Put `main.py` back afterwards. Chapter 4 replaces this loop altogether.
 
 <!-- BEGIN auto:exercise-hints -->
 **Hints**
 
-After your first attempt, open Hint 1 only. Close it and try again before opening
-the next hint; keep each attempt in your evidence record.
+Try it first, then open one hint at a time.
 
 <details markdown="1">
-<summary>Hint 1 of 5</summary>
+<summary>Hint 1 of 4</summary>
 
-The transport and STT objects exist before `connect()`, so their final
-   cleanup is registered first. A logical STT stream exists only after
-   `start_stream()` returns.
+Replace the line `last_text = event.text`. A final should be added to what is already there, and a
+partial should leave it alone.
 
 </details>
 
 <details markdown="1">
-<summary>Hint 2 of 5</summary>
+<summary>Hint 2 of 4</summary>
 
-`TaskGroup` cancels siblings when a child raises; it does not cancel them
-   merely because one child returns normally.
+This is enough:
 
-</details>
-
-<details markdown="1">
-<summary>Hint 3 of 5</summary>
-
-The parrot consumer returns only after it drains the STT listener's `None`
-   sentinel. Its wrapper then raises `ParrotEventStreamEndedError`, causing the
-   infinite feeder to be cancelled and joined.
+   ```python
+   if event.type == STTEventType.FINAL:
+       last_text = f"{last_text} {event.text}".strip()
+   ```
 
 </details>
 
 <details markdown="1">
-<summary>Hint 4 of 5</summary>
+<summary>Hint 3 of 4</summary>
 
-`except* ParrotEventStreamEndedError` handles that private terminal signal.
-   A provider `Error` observed before stream exhaustion makes the listener
-   raise the underlying failure instead of queueing the normal sentinel. A real
-   feed, listener, or parrot failure remains in the exception group and still
-   propagates after cleanup.
+Cases 2, 3 and 4 now come out right. Case 1 is unchanged, because the pause is still longer than the
+timer.
 
 </details>
 
 <details markdown="1">
-<summary>Hint 5 of 5</summary>
+<summary>Hint 4 of 4</summary>
 
-Removing the timeout would fix the intended Chapter 3 lesson. Removing
-   `AsyncExitStack` or `TaskGroup` would instead reintroduce unrelated bugs.
+The fifth case splits again. The speaker never stopped, but the final gave the timer something to
+say and the next message was a second away. The text handling is correct now, and the timer is still
+timing messages.
 
 </details>
 <!-- END auto:exercise-hints -->
@@ -254,35 +205,26 @@ Removing the timeout would fix the intended Chapter 3 lesson. Removing
 ## Self-check
 
 <!-- BEGIN auto:self-check-protocol -->
-> **Closed-book retrieval gate**
->
-> 1. Close the chapter narrative and every hint disclosure.
-> 2. Answer every numbered question below from memory, aloud or in writing.
-> 3. Support each answer with at least one observed field, measurement, or behavior
->    from your attempt record.
-> 4. Mark each answer **pass** or **retry** in your progress record.
->
-> If an answer needs notes, reopen only the section that owns the weak concept,
-> correct your explanation, close it, and retry. Continue only when every answer
-> passes without looking.
+> Close the chapter and answer from memory, out loud or in writing. If one question
+> stops you, reread only the section that covers it, then try again.
 <!-- END auto:self-check-protocol -->
 
-1. Which observed false split and added wait make a fixed silence timeout
-   indefensible as the sole endpoint policy?
-2. What direct signal answers “is the microphone currently carrying speech?”,
-   and why is it stronger than elapsed silence alone?
-3. Which timestamps distinguish provider ingress from consumer dequeue?
-4. Which records distinguish synthesized, accepted, and played audio, and what
-   claim remains unsupported after transport acceptance?
-5. Why is the silence-timeout policy—rather than cleanup, cancellation, or
-   normal stream exhaustion—this chapter's deliberate defect?
+1. What is endpointing, and why does a chat window not need it?
+2. A TTS reply has a moment when the first sound arrives, a moment when the last sound arrives, and
+   a moment when playback ends. Which one does the listener wait for, and why is the last one so
+   much later than the second?
+3. The parrot spoke in the middle of a sentence without any pause. How is that possible?
+4. Why did saying "uh" not keep the parrot quiet?
+5. What do you gain and what do you lose when you raise the timeout from 500 to 1,500 ms?
+6. People often answer about 200 ms after a question ends. What does that say about how they know it
+   is over?
 
 <!-- BEGIN auto:exercise-completion -->
 ---
-Self-check complete? Prepare the cumulative spine, then replay it through this chapter:
+
+Replay every no-hardware checkpoint up to this chapter:
 
 ```bash
-uv sync --extra quickstart --group dev
 uv run python docs/teaching/offline_spine.py --run --through 3 --jobs 4 --show-evidence
 ```
 

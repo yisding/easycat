@@ -1,0 +1,14 @@
+[
+  {"said": "My number is oh seven nine", "user_was_done": false, "pause_ms": 340, "probability": 0.04},
+  {"said": "Can you tell me whether", "user_was_done": false, "pause_ms": 440, "probability": 0.06},
+  {"said": "It is at twelve High Street", "user_was_done": false, "pause_ms": 540, "probability": 0.81},
+  {"said": "I would like to book", "user_was_done": false, "pause_ms": 600, "probability": 0.08},
+  {"said": "I need milk, eggs", "user_was_done": false, "pause_ms": 700, "probability": 0.44},
+  {"said": "So what I was thinking was", "user_was_done": false, "pause_ms": 1100, "probability": 0.15},
+  {"said": "What time do you open?", "user_was_done": true, "pause_ms": null, "probability": 0.97},
+  {"said": "Book it for Friday, please.", "user_was_done": true, "pause_ms": null, "probability": 0.95},
+  {"said": "That is everything, thanks.", "user_was_done": true, "pause_ms": null, "probability": 0.98},
+  {"said": "No, the other one.", "user_was_done": true, "pause_ms": null, "probability": 0.88},
+  {"said": "Yes.", "user_was_done": true, "pause_ms": null, "probability": 0.72},
+  {"said": "I think so", "user_was_done": true, "pause_ms": null, "probability": 0.38}
+]

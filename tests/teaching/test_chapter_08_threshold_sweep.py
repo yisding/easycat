@@ -158,3 +158,21 @@ def test_incomplete_or_unknown_labels_are_rejected(
     assert result.returncode == 2
     assert message in result.stderr
     assert result.stdout == ""
+
+
+def test_sample_shows_what_a_lower_threshold_buys_and_costs() -> None:
+    result = script_runner.run(
+        [sys.executable, str(SWEEP), "--sample", "--candidate", "0.3"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    report = json.loads(result.stdout)
+    changed = {
+        row["said"]: row["user_was_done"]
+        for row in report["classifications"]
+        if row["newly_accepted"]
+    }
+    assert changed == {"I need milk, eggs": False, "I think so": True}

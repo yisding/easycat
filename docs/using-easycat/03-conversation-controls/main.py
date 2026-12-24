@@ -2,7 +2,7 @@
 
 Dependencies:
     uv sync --extra quickstart --group dev
-    OPENAI_API_KEY
+    OPENAI_API_KEY (not needed for timeline)
 
 Preflight:
     uv run easycat doctor
@@ -11,6 +11,7 @@ Preflight:
     uv run easycat doctor --env-file .env --json
 
 Run:
+    uv run python docs/using-easycat/03-conversation-controls/main.py timeline
     uv run python docs/using-easycat/03-conversation-controls/main.py balanced
     uv run python docs/using-easycat/03-conversation-controls/main.py vad-only
     uv run python docs/using-easycat/03-conversation-controls/main.py fast
@@ -22,26 +23,37 @@ Run:
 from __future__ import annotations
 
 import argparse
-from typing import Literal, cast
+import asyncio
+import os
+import time
+from dataclasses import replace
+from typing import Any, Literal, cast
 
 from easycat import (
     EasyConfig,
+    EventBus,
+    TurnEnded,
     TurnManagerConfig,
+    VADStartSpeaking,
+    VADStopSpeaking,
     VoiceApp,
     require_env,
 )
+from easycat.smart_turn import SmartTurnResult
+from easycat.stubs import silent_pcm16_chunk
+from easycat.turn_manager import TurnManager
 
 Profile = Literal["balanced", "vad-only", "fast", "clean", "raw"]
 PROFILES: tuple[Profile, ...] = ("balanced", "vad-only", "fast", "clean", "raw")
 
 
-def parse_profile() -> Profile:
+def parse_command() -> Profile | Literal["timeline"]:
     parser = argparse.ArgumentParser(description="Compare conversation-control profiles.")
-    parser.add_argument("profile", choices=PROFILES)
-    return cast(Profile, parser.parse_args().profile)
+    parser.add_argument("profile", choices=("timeline", *PROFILES))
+    return cast('Profile | Literal["timeline"]', parser.parse_args().profile)
 
 
-def profile_config(profile: Profile) -> tuple[dict[str, object], TurnManagerConfig]:
+def profile_config(profile: Profile) -> tuple[dict[str, Any], TurnManagerConfig]:
     if profile == "balanced":
         return {}, TurnManagerConfig()
     if profile == "vad-only":
@@ -50,7 +62,6 @@ def profile_config(profile: Profile) -> tuple[dict[str, object], TurnManagerConf
             TurnManagerConfig(
                 end_of_turn_silence_ms=700,
                 punctuated_end_of_turn_silence_ms=250,
-                pre_roll_ms=450,
             ),
         )
     if profile == "fast":
@@ -60,11 +71,9 @@ def profile_config(profile: Profile) -> tuple[dict[str, object], TurnManagerConf
                 "smart_turn_sensitivity": 0.7,
                 "enable_echo_cancellation": True,
             },
-            TurnManagerConfig(
-                end_of_turn_silence_ms=400,
-                punctuated_end_of_turn_silence_ms=180,
-                pre_roll_ms=450,
-            ),
+            # No punctuated_end_of_turn_silence_ms here: once smart turn has judged
+            # a pause, punctuation in the transcript no longer shortens the wait.
+            TurnManagerConfig(end_of_turn_silence_ms=400),
         )
     if profile == "clean":
         return (
@@ -107,8 +116,73 @@ def build_config(profile: Profile) -> EasyConfig:
     )
 
 
+class FixedSmartTurn:
+    """Stand-in for the smart-turn model: always the same score, after 30 ms."""
+
+    def __init__(self, score: float) -> None:
+        self.score = score
+
+    async def detect(self, audio_chunks: list[Any]) -> SmartTurnResult:
+        await asyncio.sleep(0.03)
+        return SmartTurnResult(prediction=int(self.score > 0.5), probability=self.score)
+
+
+async def time_one_pause(profile: Profile, score: float, final_text: str) -> int:
+    """Return milliseconds from VAD's "speech stopped" to the end of the turn."""
+    audio_options, turn_taking = profile_config(profile)
+    config: Any = EasyConfig.mic(agent=None, **audio_options)
+    if config.smart_turn.enabled:
+        turn_taking = replace(
+            turn_taking,
+            endpoint_detector=FixedSmartTurn(score),
+            endpoint_threshold=config.smart_turn.threshold,
+        )
+
+    turn_ended = asyncio.Event()
+    bus = EventBus()
+    bus.subscribe(TurnEnded, lambda _event: turn_ended.set())
+    turns = TurnManager(bus, turn_taking)
+
+    await turns.on_vad_event(VADStartSpeaking())
+    turns.on_audio_frame(silent_pcm16_chunk())
+    await turns.on_vad_event(VADStopSpeaking())
+    stopped = time.monotonic()
+    if final_text:
+        pause = turns.capture_pause()
+        await asyncio.sleep(0.1)  # the transcript arrives 100 ms into the pause
+        turns.on_stt_final(final_text, pause=pause)
+    await turn_ended.wait()
+    elapsed_ms = (time.monotonic() - stopped) * 1000
+    await turns.shutdown()
+    return round(elapsed_ms / 10) * 10
+
+
+async def print_timeline() -> None:
+    """Put the same four pauses through every profile's real TurnManager."""
+    # Building a config makes no network call, so a placeholder key is enough.
+    os.environ.setdefault("OPENAI_API_KEY", "not-used-by-timeline")
+    cases = {
+        "finished (0.9)": (0.9, ""),
+        "unsure (0.45)": (0.45, ""),
+        "unfinished (0.1)": (0.1, ""),
+        'ends in "." (0.1)': (0.1, "When are you open."),
+    }
+    print('Milliseconds from VAD\'s "speech stopped" to the end of the turn.')
+    print("(0.9) and so on: how finished a stand-in smart-turn model says you sound.\n")
+    print(f"{'profile':<9}" + "".join(f"{name:>19}" for name in cases))
+    for profile in PROFILES:
+        waits = await asyncio.gather(
+            *(time_one_pause(profile, score, text) for score, text in cases.values())
+        )
+        print(f"{profile:<9}" + "".join(f"{wait:>19}" for wait in waits))
+
+
 def main() -> None:
-    config = build_config(parse_profile())
+    command = parse_command()
+    if command == "timeline":
+        asyncio.run(print_timeline())
+        return
+    config = build_config(command)
     VoiceApp(config=config).run("local")
 
 

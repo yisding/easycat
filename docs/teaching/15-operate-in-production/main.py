@@ -1,8 +1,9 @@
 """Chapter 15 — operate in production.
 
-Start a real session, walk it through the full lifecycle, prove
-the journal survives ``stop()``, export a bundle you could hand
-to a teammate, and print the one-liner that opens the debugger UI.
+Run one live call the way a server runs many: a ``SessionManager`` starts the session,
+holds it under a key while the call lasts, and stops it when the call ends. Afterwards the
+journal can still be read, so the script counts what happened, saves a bundle, and prints
+the commands that open it.
 
 Dependencies:
     uv sync --extra quickstart --group dev
@@ -43,7 +44,7 @@ def _display_path(path: Path) -> Path:
 
 
 def measurement_commands(path: Path) -> tuple[str, str]:
-    """Commands that read this production-shaped bundle directly."""
+    """The two `easycat latency` commands that read this recording."""
     base = ["uv", "run", "easycat", "latency", str(_display_path(path))]
     return (
         shlex.join(base),
@@ -52,7 +53,7 @@ def measurement_commands(path: Path) -> tuple[str, str]:
 
 
 def debugger_command(path: Path, *, port: int = 8765) -> str:
-    """Open the maintained debugger CLI on this captured bundle."""
+    """The command that opens this recording in the browser debugger."""
     return shlex.join(
         [
             "uv",
@@ -68,13 +69,7 @@ def debugger_command(path: Path, *, port: int = 8765) -> str:
 
 
 def build_session():
-    """Same shape as ch 13's Local cell. For a real deployment you
-    would typically bump ``debug`` to ``"full"`` and swap
-    ``journal_backend`` to ``"sqlite+litestream"`` so journals
-    survive a process crash; we leave both at teaching defaults
-    here so the run stays fast.
-    """
-
+    """Build a fresh session. A server calls this once per call and never reuses one."""
     from agents import Agent  # type: ignore[import-untyped]
 
     config = EasyConfig(
@@ -83,9 +78,9 @@ def build_session():
             instructions="You are a helpful voice assistant. Keep replies brief.",
         ),
         transport=LocalTransportConfig(),
-        stt="openai",
+        stt="openai-realtime",
         tts="openai",
-        debug="light",
+        debug="light",  # "full" writes the journal to disk, so it survives a crash
     )
     return create_session(config)
 
@@ -94,11 +89,8 @@ async def main() -> None:
     if not os.getenv("OPENAI_API_KEY"):
         raise SystemExit("Set OPENAI_API_KEY.")
 
-    # ── 1. SessionManager for multi-session servers ───────────────
-    # In a real server (WebSocket handler, Twilio websocket,
-    # whatever) you'd scope a session to a connection key and let
-    # the manager tear it down on disconnect. We only run one here,
-    # but the shape is the same.
+    # A server has one manager and many connections. Here there is one microphone, so
+    # there is one key.
     manager: SessionManager[str] = SessionManager()
     session = build_session()
     attach_runtime_feedback(session)
@@ -111,13 +103,10 @@ async def main() -> None:
             await wait_for_shutdown_signal(session)
         except (KeyboardInterrupt, asyncio.CancelledError):
             pass
-    # manager.connection exited -> session.stop() -> private teardown.
+    # Leaving the block stopped the session and freed its key.
     print("Session stopped; manager released the slot.")
 
-    # ── 2. Post-stop: journal still works, bundle still exports ───
-    # The lifecycle invariant: Session.journal is always a read-only
-    # JournalView. After stop(), that same view reads a preserved
-    # postmortem backend, and export_debug_bundle() still works.
+    # The live resources are closed, but the journal stays readable.
     assert session.journal is not None
     records = session.journal.read()
     counts: dict[str, int] = {}
@@ -134,11 +123,10 @@ async def main() -> None:
     export_debug_bundle(session, bundle_path, overwrite=True)
     print(f"\nWrote bundle → {_display_path(bundle_path)}")
     human_command, json_command = measurement_commands(bundle_path)
-    print("Measure this production-shaped bundle directly:")
+    print("Measure it with:")
     print(f"  {human_command}")
     print(f"  {json_command}")
 
-    # ── 3. The debugger CLI ────────────────────────────────────────
     print("\nOpen the debugger UI on this bundle:")
     print(f"  {debugger_command(bundle_path)}")
 

@@ -1,27 +1,54 @@
 # Chapter 1 Exercises
 
-## Compare ownership, not just syntax
+Exercises 1 and 4 need no key.
 
-1. Run `local`, stop it, then run `browser` and have one short conversation in
-   each mode.
-2. Without changing `build_app()`, run `websocket`. Note what is missing for a
-   human user and identify which side now owns the client UI and wire protocol.
-3. Read the Twilio prerequisites without starting the server. Write down why a
-   local microphone needs no public URL while an inbound phone call does.
+## 1. Predict the table
 
-Self-check:
+Before you run it, write down for each mode who removes the bot's echo and whether smart
+turn is on. Then check:
 
-- The agent behavior is identical in local and browser mode because the same
-  specification is adapted for both.
-- WebSocket mode deliberately supplies no human UI; the connecting application
-  owns that client.
-- A Twilio media stream originates outside your network, so its `wss://` URL
-  must be publicly reachable and its webhook must be authenticated.
-- `browser`, `websocket`, and `twilio` create a fresh session per connection;
-  they do not share one live agent bridge or provider stream.
+```bash
+uv run python docs/using-easycat/01-runtime-modes/main.py inspect
+```
 
-For a security stretch, try constructing
-`VoiceApp(agent="openai", host="0.0.0.0")`, then run browser mode without a
-serve token (and with no `EASYCAT_SERVE_TOKEN` in the environment). Read the
-non-loopback bind error, then stop—do not use the unsafe override merely to
-silence the guard. In a real deployment, load the token from a secret store.
+For each row you got wrong, say what a caller would notice.
+
+## 2. Same agent, two places
+
+Run `local`, then `browser`. In each, ask "What time is it in Tokyo?" and then say "I
+was wondering if…" and trail off. For which of the two sentences do you expect the modes
+to differ?
+
+## 3. Sound like a phone
+
+Say these to the bot in `local` mode and read the `You:` line each time: "fifteen, not
+fifty", a surname, and "F six S". Now think of the same words with everything above
+3,400 Hz removed. Which one would you never accept without reading it back?
+
+## 4. Meet the guard
+
+```bash
+uv run python - <<'PY'
+from agents import Agent
+from easycat import VoiceApp
+
+app = VoiceApp(agent=Agent(name="guide", instructions="Be brief."), host="0.0.0.0")
+app.run("browser")
+PY
+```
+
+Read the error. It names an unsafe option that would silence it. Leave that alone: what
+could a stranger do with an open voice server?
+
+## Self-check
+
+- Exercise 2: the complete question. `local` should usually answer it sooner, because
+  smart turn can hear that it is finished. Browser mode waits 0.5 seconds, or 0.2 if the
+  transcript arrives with a question mark. When you trail off, both modes wait about
+  half a second.
+- Exercise 3: anything where one letter or digit changes the meaning. "Fifteen" and
+  "fifty" differ mostly in stress and one consonant.
+- Exercise 4: they could hold conversations at your expense, and use every tool your
+  agent has.
+- `browser`, `websocket`, `twilio`, and `telnyx` each start a fresh session per
+  connection. Only `local` has a single one.

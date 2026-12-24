@@ -1,20 +1,18 @@
-"""Chapter 12 — LLM-as-judge for conversational quality.
-
-Sends a bundle's transcript to an LLM with a 1-5 rubric and prints
-the structured score. Requires OPENAI_API_KEY; after setting it, run
-``uv run easycat doctor`` from the repo root. If the key lives in
-``.env``, run ``uv run easycat doctor --env-file .env``. Use
-``uv run easycat doctor --env-file .env --json`` for parseable checks.
-Add ``--env-file .env`` after ``uv run`` on script commands if keys live in
-``.env``.
+"""Chapter 12: ask a language model to grade one reply.
 
     uv run python docs/teaching/12-evals-and-latency/llm_judge.py \\
         docs/teaching/12-evals-and-latency/bundles/turn_01_fast.bundle
 
-This is *not* a replacement for human evaluation. Judge agreement
-depends on the rubric, model, prompt, and dataset; calibrate it against
-human labels before using scores as a gate. A score of 5 only means the
-judge found no text-level problem under this prompt.
+Sends the transcript of the bundle to a model together with a rubric and prints a score
+from 1 to 5 for each question in it. The model sees text only, so a 5 says nothing about
+how the reply sounded. Compare its scores with your own before you rely on them.
+
+Dependencies:
+    export OPENAI_API_KEY=...
+    uv run easycat doctor
+    uv run easycat doctor --env-file .env         # if the key lives in .env
+    uv run easycat doctor --env-file .env --json  # for parseable checks
+    Add `--env-file .env` after `uv run` on script commands if the key lives in `.env`.
 """
 
 from __future__ import annotations
@@ -28,7 +26,7 @@ from pathlib import Path
 
 from openai import AsyncOpenAI
 
-from easycat.debug.testing import load_bundle
+from easycat.debug import testing
 
 JUDGE_MODEL = "gpt-5.6-luna"
 SCORE_KEYS = ("relevance", "fluency", "appropriate_length")
@@ -46,15 +44,8 @@ Return JSON with keys {relevance, fluency, appropriate_length, reasoning}.
 
 
 def extract_transcript(bundle_path: Path) -> str:
-    bundle = load_bundle(bundle_path)
-    user_lines = []
-    bot_lines = []
-    for r in bundle.records():
-        if r["name"] == "stt.final":
-            user_lines.append(r["data"].get("text", ""))
-        elif r["name"] == "stage.tts.execute":
-            bot_lines.append(r["data"].get("text", ""))
-    return "User: " + " ".join(user_lines) + "\nBot: " + " ".join(bot_lines)
+    """What the STT wrote down and what the agent answered. The sound is not in here."""
+    return testing.extract_transcript(testing.load_bundle(bundle_path))
 
 
 def parse_judgment(raw: str) -> dict:

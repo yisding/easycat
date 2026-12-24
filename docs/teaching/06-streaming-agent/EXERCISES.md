@@ -4,254 +4,232 @@
 [← Back to chapter](./README.md) · [Ladder index](../) · [Progress worksheet](../PROGRESS.md) · [Chapter 7 — Tools, Mid-stream →](../07-tools/)
 <!-- END auto:navigation -->
 
+Tasks 1 to 3 need no microphone and no keys. They all use `overlap_probe.py`.
+
 <!-- BEGIN auto:exercise-protocol -->
-> **Completion evidence for every task**
->
-> 1. **Before hints:** keep your initial prediction or plan.
-> 2. **After the attempt:** keep the exact command or change and one observed field,
->    measurement, or behavior.
-> 3. **Before moving on:** explain in one sentence why the evidence supports or changes
->    your model.
->
-> A task is complete when all three are present. Keep a wrong first answer visible;
-> it is evidence to explain after revealing hints, not an answer to rewrite.
+> **How to use these.** Write down what you expect before you run anything, then
+> compare it with what happened. A wrong prediction is the useful kind: work out why
+> before you move on. Hints are ordered from nudge to answer, so open one at a time.
 <!-- END auto:exercise-protocol -->
 
-## 1. Isolate which knob buys you what
+## 1. Which replies gain anything?
 
-**Task.** Change `MODEL = "gpt-5.6-luna"` to `"gpt-5.6-sol"`. Re-run.
-For each bundle, run:
+**Task.** Here are four replies. For each one, decide whether speaking it sentence by sentence starts
+sooner than speaking it whole, and by roughly how much. The fake model needs 400 ms to start and 20
+ms per token. A token is a word or a punctuation mark.
 
-```bash
-uv run python docs/teaching/06-streaming-agent/measure_start.py PATH
+```text
+a.  No.
+b.  It opens at nine and closes at six. On Sundays it is closed.
+c.  Let me see. The museum is on the corner of the old market square, right behind the
+    cathedral, and it opens at nine.
+d.  You can take the number four tram from the station and get off at the third stop, which
+    is right in front of the museum
 ```
 
-Compare `stt_final_to_first_token_ms`,
-`first_token_to_first_audio_ms`, the total
-`stt_final_to_first_audio_ms`, and `sentence_tts_ms`.
+Which of them, if any, has a hole after its first sentence? Write your answers down, then put the
+four replies into `REPLIES` near the top of `overlap_probe.py` and run it.
 
 <!-- BEGIN auto:exercise-hints -->
 **Hints**
 
-After your first attempt, open Hint 1 only. Close it and try again before opening
-the next hint; keep each attempt in your evidence record.
+Try it first, then open one hint at a time.
+
+<details markdown="1">
+<summary>Hint 1 of 3</summary>
+
+The time saved is the number of tokens that come after the first sentence, times 20 ms.
+
+</details>
+
+<details markdown="1">
+<summary>Hint 2 of 3</summary>
+
+For the hole, compare two times: how long the first sentence takes to say, at 15 characters a
+second, and how long the next piece takes to arrive.
+
+</details>
+
+<details markdown="1">
+<summary>Hint 3 of 3</summary>
+
+The savings are 0, 120, 460 and 0 ms. "Let me see." lasts 730 ms, and the next piece is there
+after 490, so there is no hole. Reply d has no full stop at all. The splitter never finds a
+sentence, and the text goes out when the model stops.
+
+</details>
+<!-- END auto:exercise-hints -->
+
+## 2. Buy one faster thing
+
+**Task.** You have money for one improvement: a model that writes four times as fast, a voice that
+starts in 100 ms instead of 250, or a model that starts in 200 ms instead of 400. Which one helps
+chapter 5's bot most on the five-sentence reply, and which one helps this chapter's bot most?
+
+Predict first. Then change `TOKEN_MS`, `TTS_FIRST_AUDIO_MS` and `FIRST_TOKEN_MS` in the probe, one
+at a time.
+
+<!-- BEGIN auto:exercise-hints -->
+**Hints**
+
+Try it first, then open one hint at a time.
+
+<details markdown="1">
+<summary>Hint 1 of 3</summary>
+
+Write down the formula from the chapter twice, once with 49 tokens and once with 11, and see
+which term is biggest in each.
+
+</details>
+
+<details markdown="1">
+<summary>Hint 2 of 3</summary>
+
+For the whole reply, writing speed wins by a wide margin: 1,630 ms becomes 895.
+
+</details>
+
+<details markdown="1">
+<summary>Hint 3 of 3</summary>
+
+By sentence, the order turns around. Writing speed takes 870 ms to 705, the faster voice takes it
+to 720, and the faster start takes it to 670. When you compare models for a streaming bot, look
+at the time to first token before you look at tokens per second.
+
+</details>
+<!-- END auto:exercise-hints -->
+
+## 3. Repair "Sure!", then repair the long sentence
+
+**Task.** Both changes go into the loop of `stream_sentences_to_tts` in `main.py`. The probe calls
+that function, so you can try them without a key.
+
+First, get rid of the hole after "Sure!". Only hand over a piece when it has at least 12 characters,
+and otherwise keep it in the buffer until more has arrived. What does the first-audio time of the
+tiny opener become? Would a user prefer it?
+
+Then undo that and try the other direction: allow the *first* piece to end at a comma. EasyCat has a
+function for this:
+
+```python
+from easycat.session.text import split_first_clause
+```
+
+It takes and returns the same things as `split_at_sentence_boundaries`. Predict the four first-audio
+times before you run the probe.
+
+<!-- BEGIN auto:exercise-hints -->
+**Hints**
+
+Try it first, then open one hint at a time.
 
 <details markdown="1">
 <summary>Hint 1 of 4</summary>
 
-A different model tier primarily changes
-   `stt_final_to_first_token_ms`: that is provider/model startup
-   before the first non-empty delta. Record the direction and size
-   instead of assuming either is universal.
+For the first change, don't overwrite `buffer` until you know that you will use `ready`.
 
 </details>
 
 <details markdown="1">
 <summary>Hint 2 of 4</summary>
 
-`first_token_to_first_audio_ms` begins **after** model startup. It
-   covers accumulating a complete speakable sentence plus synthesising
-   and accepting its first audio. Response wording may move it, but the
-   model's time-to-first-token is not inside this interval.
+The hole is gone and the first sound comes at 1,170 ms instead of 690. "Sure! The capital of
+France is Paris, which sits..." goes to the voice as one long piece.
 
 </details>
 
 <details markdown="1">
 <summary>Hint 3 of 4</summary>
 
-The total `stt_final_to_first_audio_ms` is the actual software
-   start-of-reply metric and should equal the first two intervals when
-   all three milestones exist.
+For the second change, remember whether a piece has been queued yet, and use
+`split_first_clause` only until then.
 
 </details>
 
 <details markdown="1">
 <summary>Hint 4 of 4</summary>
 
-`sentence_tts_ms` shows downstream synthesis cost per sentence.
-   The source's concurrent producer/consumer structure creates overlap;
-   these closed composite durations alone do not prove the overlap.
+The long sentence now starts at 790 ms instead of 1,130. The tiny opener starts at 830,
+without a hole. `split_first_clause` skips a clause of fewer than 12 characters, so its first
+piece is "Sure! The capital of France is Paris,". The other two replies are unchanged, because
+they have no comma in the first sentence.
 
 </details>
 <!-- END auto:exercise-hints -->
 
-## 2. Break markdown stripping deliberately
+## 4. Get the asterisks spoken
 
-**Task.** Remove the `strip_markdown(ready)` call so the raw
-markdown reaches TTS. Ask the bot for a *bulleted list of three
-things*. Listen.
+**Task.** In `main.py`, change the system prompt to "Answer in bold, with a bulleted list." and ask
+for three things to pack for a rainy day. What does `strip_markdown` catch, and what gets through?
+Try to find a question that makes the voice say an asterisk. Then take the call to `strip_markdown`
+out and listen again.
+
+Finally, write a prompt that makes the function unnecessary.
 
 <!-- BEGIN auto:exercise-hints -->
 **Hints**
 
-After your first attempt, open Hint 1 only. Close it and try again before opening
-the next hint; keep each attempt in your evidence record.
+Try it first, then open one hint at a time.
 
 <details markdown="1">
 <summary>Hint 1 of 3</summary>
 
-You will hear *"asterisk asterisk bold asterisk asterisk"* or
-   *"hyphen item one"*. This is the single most common voice-bot
-   shipping bug.
+The `agent.sentence` records in the bundle hold the exact text that went to the voice.
+`load_bundle(PATH).records()` from `easycat.debug.testing` gives you all records as dictionaries.
 
 </details>
 
 <details markdown="1">
 <summary>Hint 2 of 3</summary>
 
-This chapter keeps no conversation history: each turn sends only
-   the system prompt and the current user text. If you add multi-turn
-   history, store the unstripped reply there and strip only the copy
-   bound for TTS. Why? (Because the LLM next turn benefits from the
-   structured prior; the user does not.)
+Look for bold text that contains a full stop. The two halves are cleaned separately, and neither
+half has a pair of asterisks to remove.
 
 </details>
 
 <details markdown="1">
 <summary>Hint 3 of 3</summary>
 
-Production wires this through
-   `easycat.llm_output_processing.MarkdownStripProcessor` (chapter
-   14) — exact same logic, plumbed through `output_processors`.
+Clean text can still be bad speech. A list of seven items without its bullets is still seven
+items that nobody will remember. Ask for "one or two spoken sentences" rather than "no markdown".
 
 </details>
 <!-- END auto:exercise-hints -->
 
-## 3. Find where the audio backlog bites
+## 5. Measure the real thing
 
-**Task.** The `asyncio.Queue` between the agent and the drain holds
-only text sentences, but audio has to wait somewhere too. Predict what
-happens when the bot answers a long question ("explain the entire
-history of Rome in detail") whose audio runs well past 10 seconds.
-Then run it and check `rejected_chunks` on each `stage.tts.execute`
-record and `tts_rejected_chunks` on `turn.gap`.
+**Task.** Ask `main.py` the rainbow question three times and the capital of France three times. Stop
+it, and run `measure_start.py` on the bundle, once with `--draw`.
+
+Before you look, write down which question will have a positive
+`first_audio_before_model_done_ms`. Then find your slowest first audio and say which of the three
+parts of the formula caused it.
 
 <!-- BEGIN auto:exercise-hints -->
 **Hints**
 
-After your first attempt, open Hint 1 only. Close it and try again before opening
-the next hint; keep each attempt in your evidence record.
+Try it first, then open one hint at a time.
 
 <details markdown="1">
 <summary>Hint 1 of 3</summary>
 
-`transport.send_audio` returns as soon as the chunk is
-   *queued*, not when it plays. Sentence N+1 finishes synth long
-   before sentence N finishes playing.
+Compare the middle one of the three runs, since any single request can be unusually slow.
 
 </details>
 
 <details markdown="1">
 <summary>Hint 2 of 3</summary>
 
-TTS synthesizes faster than real time, so the backlog lands in
-   `LocalTransport`'s playback queue, which is capped at
-   `max_pending_out_chunks` (about 10 s of 20 ms frames). Once it is
-   full, `send_audio` drops the frames and returns `False`: memory
-   plateaus, and the overflow shows up as rejected chunks and clipped
-   audio. Production's outbound `BoundedAudioQueue` uses `DROP_NEWEST`:
-   it never evicts audio already queued, but rejects each incoming chunk
-   while the queue is full and accepts again once the consumer frees a
-   slot, so sustained backpressure leaves gaps wherever chunks were
-   rejected (anywhere in the utterance, even its start if the queue is
-   already full).
+`stt_final_to_first_token_ms` is the first part. `first_token_to_first_audio_ms` is the other two
+together. A long first sentence and a slow voice look the same there, so check the text.
 
 </details>
 
 <details markdown="1">
 <summary>Hint 3 of 3</summary>
 
-This is exactly the failure mode chapter 9c's interruption
-   estimator runs into: "what's in the queue" ≠ "what the user
-   heard" because the queue holds future audio.
-
-</details>
-<!-- END auto:exercise-hints -->
-
-## 4. Cancel between ownership scopes
-
-**Task.** Run the provider-free lifecycle probe:
-
-```bash
-uv run python docs/teaching/06-streaming-agent/voice_stack_cleanup_probe.py
-```
-
-Before looking at the JSON, predict the event order for a normal turn,
-a cancellation after `stt.start`, and a failure in `tts.close`.
-
-<!-- BEGIN auto:exercise-hints -->
-**Hints**
-
-After your first attempt, open Hint 1 only. Close it and try again before opening
-the next hint; keep each attempt in your evidence record.
-
-<details markdown="1">
-<summary>Hint 1 of 3</summary>
-
-The per-turn STT must record `stt.end` before `stt.close` in both
-   the normal and cancelled paths. Ending a protocol stream is not the
-   same operation as releasing its provider.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 2 of 3</summary>
-
-The process-wide resources unwind in reverse registration order:
-   TTS, client, VAD, then transport.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 3 of 3</summary>
-
-`cleanup_failure.events` should still include all four process-wide
-   callbacks. Replace `AsyncExitStack` in the probe with four plain
-   sequential `await` calls and observe which events disappear when
-   `tts.close` raises.
-
-</details>
-<!-- END auto:exercise-hints -->
-
-## 5. Follow delivery across sentence boundaries
-
-**Task.** Run the streamed delivery probe:
-
-```bash
-uv run python docs/teaching/06-streaming-agent/tts_delivery_probe.py
-```
-
-Then change the mixed case from `[False, True]` to `[True, False]` and
-predict which fields change before re-running it.
-
-<!-- BEGIN auto:exercise-hints -->
-**Hints**
-
-After your first attempt, open Hint 1 only. Close it and try again before opening
-the next hint; keep each attempt in your evidence record.
-
-<details markdown="1">
-<summary>Hint 1 of 3</summary>
-
-Both mixed cases keep the same reply-wide accepted and rejected
-   totals, but the per-sentence counts move.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 2 of 3</summary>
-
-With `[False, True]`, the first accepted chunk may arrive in a later
-   sentence. The turn gap must still end at that acceptance, not at the
-   first rejected offer.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 3 of 3</summary>
-
-Compare `all_chunks_rejected` with `no_chunks_produced`. Both lack a
-   first-audio gap, but only one proves that TTS produced audio.
+A negative overlap is normal for the short answer: the model had finished before the voice
+started.
 
 </details>
 <!-- END auto:exercise-hints -->
@@ -259,36 +237,24 @@ Compare `all_chunks_rejected` with `no_chunks_produced`. Both lack a
 ## Self-check
 
 <!-- BEGIN auto:self-check-protocol -->
-> **Closed-book retrieval gate**
->
-> 1. Close the chapter narrative and every hint disclosure.
-> 2. Answer every numbered question below from memory, aloud or in writing.
-> 3. Support each answer with at least one observed field, measurement, or behavior
->    from your attempt record.
-> 4. Mark each answer **pass** or **retry** in your progress record.
->
-> If an answer needs notes, reopen only the section that owns the weak concept,
-> correct your explanation, close it, and retry. Continue only when every answer
-> passes without looking.
+> Close the chapter and answer from memory, out loud or in writing. If one question
+> stops you, reread only the section that covers it, then try again.
 <!-- END auto:self-check-protocol -->
 
-1. Can you draw the streaming architecture from memory and label the evidence
-   boundary between each stage?
-2. Why are sentences—not tokens or whole paragraphs—the TTS handoff unit, and
-   which latency or prosody observation supports that choice?
-3. Which resources belong to one STT turn and which belong to the process-wide
-   voice stack, and in what order do they close?
-4. Which outcome fields distinguish an empty streamed TTS response from
-   transport rejection?
-5. Can you name one `consume_agent_stream` parameter and the failure scenario
-   the toy ignores that it defends against?
+1. Which part of the wait does streaming shorten, and which parts does it leave alone?
+2. Why does "The capital of France is Paris." not start any sooner in this chapter?
+3. What has to happen for the listener to hear a hole between two sentences?
+4. Why not send every word to the voice as soon as it is written?
+5. Why can the splitter not decide about `It costs $3.` until the next token arrives?
+6. The model's connection breaks after two sentences. What would the drain do without the
+   `TaskGroup`?
 
 <!-- BEGIN auto:exercise-completion -->
 ---
-Self-check complete? Prepare the cumulative spine, then replay it through this chapter:
+
+Replay every no-hardware checkpoint up to this chapter:
 
 ```bash
-uv sync --extra quickstart --group dev
 uv run python docs/teaching/offline_spine.py --run --through 6 --jobs 4 --show-evidence
 ```
 

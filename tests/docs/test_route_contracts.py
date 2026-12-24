@@ -238,7 +238,7 @@ def test_teaching_ladder_docs_route_matches_learner_start_commands() -> None:
         assert command in route_commands
 
     for command in (
-        "uv run python docs/teaching/00-hello-audio/format_boundaries.py",
+        "uv run python docs/teaching/00-hello-audio/pcm_lab.py",
         "uv run python docs/teaching/offline_spine.py --run --jobs 4 --show-evidence",
     ):
         assert command in progress

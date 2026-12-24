@@ -1,11 +1,14 @@
 """Chapter 4 — VAD + pre-roll.
 
-Replace chapter 3's fixed silence timeout with a real voice-activity
-detector plus a pre-roll ring buffer. The same parrot loop, now gated
-on VAD turn boundaries instead of "500 ms since the last STT event."
+The same parrot as chapter 3, but it listens to the microphone instead of
+watching for text. A voice activity detector (VAD) says when speech starts
+and stops, and a small buffer keeps the sound from just before it noticed.
 
-Run with ``--no-preroll`` to compare a stream that omits cached audio
-received before VAD-on.
+    uv run python docs/teaching/04-vad-preroll/main.py
+    uv run python docs/teaching/04-vad-preroll/main.py --no-preroll
+    uv run python docs/teaching/04-vad-preroll/main.py --end-silence-ms 200
+
+``vad_trace.py`` shows the same ideas without a microphone or any key.
 
 Dependencies:
     uv sync --extra quickstart --extra deepgram --group dev
@@ -40,51 +43,47 @@ from easycat.transports.local import LocalTransport
 from easycat.vad import VADConfig
 from easycat.vad.factory import create_vad
 
-PREROLL_FRAMES = 15  # 15 × 20 ms = 300 ms of audio *before* VAD fires
+END_SILENCE_MS = 500  # quiet the VAD needs before it says "stopped"
+PREROLL_FRAMES = 23  # 23 x 20 ms = 460 ms of audio kept from *before* VAD fires
 RUNS_DIR = Path(__file__).parent / "runs"
 
 
 class MiniTurnDetector:
-    """Tiny turn detector: VAD + pre-roll buffer.
+    """Turn a stream of microphone chunks into turns.
 
-    Consumes raw audio chunks, yields tagged events:
+    Yields one tagged event at a time:
 
-        ("speech_started", None)   - once per turn, at VAD-on.
-        ("frame",          chunk)  - cached pre-roll first, then live speech.
-        ("speech_ended",   None)   - once per turn, at VAD-off.
-
-    About 40 lines of real logic. EasyCat's production ``TurnManager``
-    (``src/easycat/turn_manager.py``) is a 5-state FSM with far more
-    responsibilities (bot-speech overlap, cancellation, actions); read
-    it once you understand why each extra state is there.
+        ("speech_started", None)   once per turn, when the VAD is sure
+        ("frame",          chunk)  the pre-roll first, then live audio
+        ("speech_ended",   time)   once per turn; ``time`` is our estimate of
+                                   when the user's last sound happened
     """
 
-    def __init__(self, vad, preroll_frames: int = PREROLL_FRAMES) -> None:
+    def __init__(
+        self,
+        vad,
+        preroll_frames: int = PREROLL_FRAMES,
+        silence_wait_ms: int = END_SILENCE_MS,
+    ) -> None:
         self._vad = vad
         self._preroll: collections.deque[AudioChunk] = collections.deque(maxlen=preroll_frames)
+        self._silence_wait_ms = silence_wait_ms
         self._speaking = False
 
     async def frames(self, audio_iter):
         async for chunk in audio_iter:
             vad_events = [ev async for ev in self._vad.process(chunk)]
-
             for ev in vad_events:
                 if isinstance(ev, VADStartSpeaking):
                     self._speaking = True
-                    # Starting the turn is a state event, independent of
-                    # whether any pre-roll frames exist. This matters when
-                    # ``preroll_frames=0``: STT must still start before the
-                    # current live frame is emitted below.
                     yield "speech_started", None
-
-                    # Flush cached frames in their original order so STT
-                    # sees the sounds that arrived before VAD fired.
                     while self._preroll:
                         yield "frame", self._preroll.popleft()
                 elif isinstance(ev, VADStopSpeaking):
                     self._speaking = False
-                    yield "speech_ended", None
-
+                    # VAD speaks up only after the wait, so the user's last
+                    # sound was that long ago.
+                    yield "speech_ended", time.monotonic() - self._silence_wait_ms / 1000
             if self._speaking:
                 yield "frame", chunk
             else:
@@ -99,7 +98,7 @@ def record_delivery(
     accepted_chunks: int,
     rejected_chunks: int,
 ) -> None:
-    """Preserve transport acceptance without claiming speaker playback."""
+    """Record how much of the reply the transport took. Chapter 9 uses this."""
     journal.append(
         kind=JournalRecordKind.EVENT,
         name="parrot.delivery",
@@ -126,7 +125,7 @@ async def parrot(
     journal: InMemoryRingBuffer,
     session_id: str,
 ) -> None:
-    """On each VAD turn, stream audio into STT, wait for final, speak it."""
+    """For each turn: stream its audio to STT, join the finals, say them back."""
     stt = None
     collected_final = ""
 
@@ -148,11 +147,10 @@ async def parrot(
                 await stt.send_audio(chunk)
 
             elif tag == "speech_ended" and stt is not None:
-                # Drain the event queue until the sentinel from end_stream().
-                # A VADStop before STT saw any speech is harmless — we just
-                # close an empty stream and get no FINAL back.
-                # One VAD turn can yield several FINAL segments; each carries
-                # only its own words, so join them like production does.
+                # Ending the stream makes STT send whatever it still owes us.
+                # One turn can yield several FINAL segments, each with only its
+                # own words, so join them. If the VAD was fooled by a noise, no
+                # FINAL arrives and the parrot stays quiet.
                 active_stt = stt
                 finals: list[str] = []
                 try:
@@ -194,12 +192,26 @@ async def parrot(
                 await close_if_supported(stt)
 
 
+def write_bundle(journal: InMemoryRingBuffer, session_id: str) -> None:
+    """Save the journal. Called from ``finally``: a failed run is the one to read."""
+    RUNS_DIR.mkdir(exist_ok=True)
+    path = RUNS_DIR / f"{session_id}.bundle"
+    export_debug_bundle(types.SimpleNamespace(journal=journal), path, overwrite=True)
+    print(f"\nWrote bundle → {path}")
+
+
 async def main() -> None:
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description="A parrot that waits for you to stop talking.")
     parser.add_argument(
         "--no-preroll",
         action="store_true",
-        help="Disable pre-roll; omit cached frames received before VAD-on.",
+        help="Throw away the sound from before the VAD noticed you.",
+    )
+    parser.add_argument(
+        "--end-silence-ms",
+        type=int,
+        default=END_SILENCE_MS,
+        help="Quiet needed before a turn is over (default: %(default)s).",
     )
     args = parser.parse_args()
 
@@ -210,7 +222,8 @@ async def main() -> None:
 
     preroll = 0 if args.no_preroll else PREROLL_FRAMES
     session_id = f"ch04-vad-{'nopreroll' if args.no_preroll else 'preroll'}-{int(time.time())}"
-    print(f"Pre-roll: {preroll * 20} ms" if preroll else "Pre-roll: OFF")
+    print("Wear headphones. Nothing here cancels echo yet, so on speakers the bot hears itself.")
+    print(f"Pre-roll: {preroll * 20} ms. End silence: {args.end_silence_ms} ms.")
 
     journal = InMemoryRingBuffer(capacity=10_000)
     transport = LocalTransport(LocalTransportConfig(audio_format=PCM16_MONO_24K))
@@ -224,25 +237,24 @@ async def main() -> None:
             )
         )
 
-    async with AsyncExitStack() as resources:
-        resources.push_async_callback(transport.disconnect)
-        await transport.connect()
+    try:
+        async with AsyncExitStack() as resources:
+            resources.push_async_callback(transport.disconnect)
+            await transport.connect()
 
-        vad = create_vad(VADConfig())
-        resources.push_async_callback(close_if_supported, vad)
-        detector = MiniTurnDetector(vad, preroll_frames=preroll)
+            vad = create_vad(VADConfig(min_silence_duration_ms=args.end_silence_ms))
+            resources.push_async_callback(close_if_supported, vad)
+            detector = MiniTurnDetector(
+                vad, preroll_frames=preroll, silence_wait_ms=args.end_silence_ms
+            )
 
-        print("Speak. The bot parrots back after each VAD turn. Ctrl-C to stop.")
-        try:
-            await parrot(transport, stt_factory, detector, journal, session_id)
-        except (KeyboardInterrupt, asyncio.CancelledError):
-            pass
-
-    RUNS_DIR.mkdir(exist_ok=True)
-    bundle_path = RUNS_DIR / f"{session_id}.bundle"
-    session_stub = types.SimpleNamespace(journal=journal)
-    export_debug_bundle(session_stub, bundle_path, overwrite=True)
-    print(f"\nWrote bundle → {bundle_path.relative_to(Path.cwd())}")
+            print("Speak. The parrot answers when you stop. Ctrl-C to quit.")
+            try:
+                await parrot(transport, stt_factory, detector, journal, session_id)
+            except (KeyboardInterrupt, asyncio.CancelledError):
+                pass
+    finally:
+        write_bundle(journal, session_id)
 
 
 if __name__ == "__main__":

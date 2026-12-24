@@ -1,28 +1,29 @@
-"""Chapter 13 — swap providers AND transports.
+"""Chapter 13 — swap providers and transports.
 
-One driver. Two orthogonal axes. Six combinations:
+One bot, two choices on the command line:
 
-                Local     WebRTC     Twilio
-  openai         ✓          ✓         ✓
-  deepgram-eleven ✓         ✓         ✓
+    --provider-mix openai            OpenAI Realtime STT + OpenAI TTS
+    --provider-mix deepgram-eleven   Deepgram STT + ElevenLabs TTS
 
-Only the **two Local cells** run out of the box — WebRTC and
-Twilio need a connected client (browser or phone call) and are
-covered by the respective examples. The *code shape* is the
-same: `EasyConfig(transport=...)` is the only line that
-changes.
+    --transport local                your microphone and speaker
+    --transport webrtc               a browser tab
+    --transport twilio               a phone call
 
-    # Axis 1 — swap providers (same transport)
+Start with the local transport and change only the providers:
+
     uv run python docs/teaching/13-swap-providers-and-transports/main.py \\
         --provider-mix openai --transport local
     uv run python docs/teaching/13-swap-providers-and-transports/main.py \\
         --provider-mix deepgram-eleven --transport local
 
-    # Axis 2 — swap transport (same providers)
+Then keep the providers and change the transport. Open
+http://localhost:8080/webrtc_client.html once this is running:
+
     uv run python docs/teaching/13-swap-providers-and-transports/main.py \\
         --provider-mix openai --transport webrtc
-    uv run python docs/teaching/13-swap-providers-and-transports/main.py \\
-        --provider-mix openai --transport twilio
+
+A phone call also needs a public address and a webhook that points Twilio at this
+process. `examples/twilio_app.py` has both; read it before you try `--transport twilio`.
 
 Dependencies:
     uv sync --extra quickstart --group dev
@@ -30,8 +31,8 @@ Dependencies:
     For WebRTC: --extra webrtc
     For Twilio: --extra telephony
     OPENAI_API_KEY (always)
-    DEEPGRAM_API_KEY, ELEVENLABS_API_KEY (for deepgram-eleven mix)
-    TWIML/Twilio credentials (for twilio transport)
+    DEEPGRAM_API_KEY, ELEVENLABS_API_KEY (for the deepgram-eleven mix)
+    TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN (for the twilio transport)
     uv run easycat doctor
     uv run easycat doctor --env-file .env         # if keys live in .env
     uv run easycat doctor --env-file .env --json  # for parseable checks
@@ -67,7 +68,7 @@ def _display_path(path: Path) -> Path:
 
 
 def measurement_commands(path: Path) -> tuple[str, str]:
-    """Commands that read this production-shaped bundle directly."""
+    """The two `easycat latency` commands that read this recording."""
     base = ["uv", "run", "easycat", "latency", str(_display_path(path))]
     return (
         shlex.join(base),
@@ -76,8 +77,7 @@ def measurement_commands(path: Path) -> tuple[str, str]:
 
 
 def build_agent() -> object:
-    """Simple OpenAI-Agents-SDK agent. Provider-agnostic — the agent
-    doesn't know or care which STT/TTS/transport is wired."""
+    """The same agent in every combination. It only ever sees text."""
     from agents import Agent  # type: ignore[import-untyped]
 
     return Agent(
@@ -90,16 +90,16 @@ def transport_config(name: str):
     if name == "local":
         return LocalTransportConfig()
     if name == "webrtc":
-        # Requires `uv sync --extra webrtc --group dev`. The browser client connects via
-        # SDP offer/answer; see `examples/webrtc_server.py` for the HTTP
-        # signalling endpoint that pairs with WebRTCTransport.
+        # Needs `uv sync --extra webrtc --group dev`. The transport starts a small web
+        # server on 127.0.0.1:8080. It serves the demo page, and the page and this
+        # process use it to agree on how to exchange audio.
         from easycat import WebRTCTransportConfig
 
         return WebRTCTransportConfig()
     if name == "twilio":
-        # Requires `uv sync --extra telephony --group dev`. A live phone call connects
-        # via Twilio Media Streams over WebSocket; see
-        # `examples/twilio_app.py` for the FastAPI app that wires this up.
+        # Needs `uv sync --extra telephony --group dev`. Twilio opens a WebSocket to this
+        # process for each call. `examples/twilio_app.py` shows the webhook that tells
+        # Twilio where to connect.
         from easycat.transports.twilio_media import TwilioTransportConfig
 
         return TwilioTransportConfig()
@@ -107,7 +107,7 @@ def transport_config(name: str):
 
 
 def telephony_config(name: str):
-    """Wire Twilio-backed session actions for the phone transport."""
+    """Let the bot hang up or transfer a real call. Only a phone line needs this."""
     if name != "twilio":
         return None
     account_sid = os.getenv("TWILIO_ACCOUNT_SID", "")
@@ -126,13 +126,10 @@ def telephony_config(name: str):
 
 
 def provider_mix(name: str) -> dict:
-    """Return the STT/TTS strings for the named mix.
-
-    All values are string shortcuts — ``EasyConfig.__post_init__``
-    parses them into concrete config objects via the factory.
-    """
+    """Name the STT and TTS. `EasyConfig` turns each string into a provider config."""
     if name == "openai":
-        return {"stt": "openai", "tts": "openai"}
+        # "openai" alone would pick the batch STT, which starts work after you stop talking.
+        return {"stt": "openai-realtime", "tts": "openai"}
     if name == "deepgram-eleven":
         if not os.getenv("DEEPGRAM_API_KEY") or not os.getenv("ELEVENLABS_API_KEY"):
             raise SystemExit("deepgram-eleven mix needs DEEPGRAM_API_KEY + ELEVENLABS_API_KEY.")
@@ -157,7 +154,7 @@ async def main() -> None:
         agent=build_agent(),
         transport=transport_config(args.transport),
         telephony=telephony_config(args.transport),
-        debug="light",  # journal must be on so export_debug_bundle works
+        debug="light",  # keep a journal in memory so there is something to export
         **mix,
     )
     session = create_session(config)
@@ -168,17 +165,14 @@ async def main() -> None:
             print("Session started. Talk (or connect a client).  Ctrl-C to stop.\n")
             await wait_for_shutdown_signal(session)
     finally:
-        # Context exit force-stops cancellation paths. The normal signal helper
-        # already stopped gracefully, so that second stop is an idempotent no-op.
-        # Export from the preserved read-only postmortem view even when shutdown
-        # reached this scope through cancellation.
+        # The session has stopped by now, but its journal can still be read.
         RUNS_DIR.mkdir(exist_ok=True)
         path = RUNS_DIR / f"ch13-{tag}-{int(time.time())}.bundle"
         try:
             export_debug_bundle(session, path, overwrite=True)
             print(f"Wrote bundle → {_display_path(path)}")
             human_command, json_command = measurement_commands(path)
-            print("Measure this production-shaped bundle directly:")
+            print("Measure it with:")
             print(f"  {human_command}")
             print(f"  {json_command}")
         except Exception as exc:  # noqa: BLE001 — teaching script

@@ -173,20 +173,18 @@ def test_lesson_distinguishes_pipeline_from_delivery_latency() -> None:
     normalized_readme = " ".join(readme.split())
 
     assert "uv run easycat latency PATH" in readme
-    assert "no translator is required" in readme
-    assert "does **not** include browser/PSTN delivery" in normalized_readme
+    assert "They do not include delivery to the browser or the phone" in normalized_readme
     assert "uv run easycat latency PATH --json" in exercises
-    assert "client `getStats()` artifacts" in exercises
+    assert "`getStats()`" in exercises
     assert "you will need a small translator" not in readme
     assert "`evals.py` translator" not in exercises
-    assert "Custom local providers on Local" in readme
-    assert "future: local models" not in readme
+    assert "your own STT and TTS on Local" in readme
     assert LocalTransportConfig().audio_format.sample_rate == 24_000
     assert WebRTCTransportConfig().audio_format.sample_rate == 16_000
     assert WEBRTC_SAMPLE_RATE == 48_000
     assert (MULAW_8K.sample_rate, MULAW_8K.encoding) == (8_000, "mulaw")
-    for claim in ("Local uses 24 kHz PCM", "48 kHz media frames", "μ-law at 8 kHz"):
-        assert claim in readme
+    assert "| Rate on the wire | 24 kHz | 48 kHz | 8 kHz |" in readme
+    assert "| Rate inside the session | 24 kHz | 16 kHz | 16 kHz in, 8 kHz out |" in readme
 
 
 def test_exercises_name_current_provider_and_session_action_contracts() -> None:
@@ -196,9 +194,6 @@ def test_exercises_name_current_provider_and_session_action_contracts() -> None:
     assert "CARTESIA_API_KEY" in exercises
     assert "--extra cartesia" in exercises
     assert "Cartesia is already registered on both sides" in exercises
-    readme = (CHAPTER / "README.md").read_text(encoding="utf-8")
-    assert "expanded nine-cell matrix" in readme
-
     for name in (
         "session_action_requested",
         "session_action_started",

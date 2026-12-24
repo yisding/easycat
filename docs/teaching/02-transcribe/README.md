@@ -4,109 +4,367 @@
 **Progress: 3 of 16** · [← Chapter 1 — Echo](../01-echo/) · [Ladder index](../) · [Progress worksheet](../PROGRESS.md) · [Exercises](./EXERCISES.md) · [Chapter 3 — Parrot, the Naive Way →](../03-parrot-naive/)
 <!-- END auto:navigation -->
 
-> Speak, see text. Twice — once batch, once streaming. Feel the
-> latency difference. And meet the journal.
+> Turn speech into text while someone is still speaking, and measure how long after their last
+> sound the text is ready. By the end you can explain why a transcript changes its mind and when
+> you can trust it.
 
 <!-- BEGIN auto:spaced-retrieval -->
-## Recall before reading
+<details markdown="1">
+<summary>Warm-up from Chapter 0 — Hello, Audio (optional, one minute)</summary>
 
-> **Following the ladder? Spaced retrieval — Chapter 0 — Hello, Audio**
->
-> Close earlier chapters and answer from memory before reading further. If this
-> chapter is your starting point, skip this block.
->
-> **Answer from memory:**
->
-> Which rates belong to the wire, pipeline/provider input, provider defaults, and WebRTC media
-> boundaries?
->
-> After recording your answer, explain one way `audio format boundaries` changes how you reason
-> about `partial vs final commitment`. Keep the first answer visible.
->
-> **Check only after answering:**
->
-> ```bash
-> uv run python docs/teaching/00-hello-audio/format_boundaries.py
-> ```
->
-> Cite one observed field, measurement, or behavior; repair only the part your
-> evidence disproved.
+Answer from memory, then run the check:
+
+You halve the rate of a 6,000 Hz tone, from 16,000 to 8,000 samples a second, by throwing away
+every second sample. What do you hear? And how long does one second of 24,000 Hz audio last if
+you play it as 16,000 Hz?
+
+```bash
+uv run python docs/teaching/00-hello-audio/pcm_lab.py
+```
+
+</details>
 <!-- END auto:spaced-retrieval -->
 
+## A transcript that changes its mind
+
+Turn on live captions in a video call and watch one line closely. "Book a table for" becomes "book
+a table for two", then "for twelve". A second later it settles, gains a capital letter and a full
+stop, and stops moving.
+
+That flicker looks like a flaw. It comes from the only way to be quick: the recognizer shows you
+its best guess now, and corrects it when more sound arrives. To write software on top of it, you
+need to know where the guesses come from and when they stop changing.
+
+## How sound becomes words
+
+**Speech to text** (STT, also called speech recognition) happens in three steps.
+
+**First, the samples become a picture.** A single sample says almost nothing. What separates "s"
+from "ah" is how the energy is spread between low and high pitches, and how that changes. So the
+recognizer takes the
+[last 25 ms of sound, every 10 ms](https://web.stanford.edu/~jurafsky/slp3/15.pdf), and measures
+how much energy lies in each band of pitches. The result is a **spectrogram**. This script draws
+one with text characters, for an artificial "s", "ah", a pause, and another "s":
+
+```bash
+uv run python docs/teaching/02-transcribe/sound_picture.py
+```
+
+```text
+ 5600-8000 Hz |++++++++++++++=                        .         ++++++++++++++|
+ 4300-5600 Hz |++++++++++++=+=                        .         =++++++++++++=|
+ 3300-4300 Hz |             .-........................:                       |
+ 2500-3300 Hz |             .-.......................:-                       |
+ 1900-2500 Hz |             :=.......................:=                       |
+ 1400-1900 Hz |             =**************************                       |
+ 1100-1400 Hz |             *@@@@@@@@@@@@@@@@@@@@@@@@@%                       |
+  800-1100 Hz |             +%@@@@@@@@@@@@@@@@@@@@@@@@#                       |
+  600-800  Hz |             *@@@@@@@@@@@@@@@@@@@@@@@@@%                       |
+  400-600  Hz |             *@%%%%%%%%%%%%%%%%%%%%%%%%%                       |
+  250-400  Hz |             +#=======================*#                       |
+  100-250  Hz |             +#.......................+#                       |
+              |      s                   ah             pause         s       |
+```
+
+Time runs to the right, one column per 10 ms. The hiss sits at the top and the vowel in the middle,
+and you could tell them apart from across the room. With a phone line's 8,000 samples a second, the
+top two rows would be empty.
+
+**Second, a neural network reads the picture.** It has seen a great many hours of recorded speech
+together with the matching text. For each stretch of the picture it gives a score to every possible
+piece of a word.
+
+**Third, the words have to make sense together.** Sound alone is often not enough. "Fifteen" and
+"fifty" differ by a quiet "n" and the length of a vowel, and "two", "too" and "to" do not differ at
+all. The model has also learned which words tend to follow which, and it picks the sentence that
+fits both the sound and the language.
+
+That third step explains most of what you will see:
+
+- **Mistakes look plausible.** You will not get random letters. You will get a sensible sentence
+  that nobody said.
+- **Names, codes and phone numbers go wrong first.** No neighbouring word helps to guess them.
+- **Later sounds change earlier words.** "Set a timer for fif" can still go either way, so the best
+  guess for a word may flip when the rest of it arrives.
+- **Noise can turn into words.** Some recognizers would rather write something than nothing. In one
+  study, researchers played sounds without any speech to OpenAI's Whisper, and it
+  [wrote text in 40 % of the trials](https://arxiv.org/pdf/2501.11378). This is one reason for
+  sending the recognizer only audio with a voice in it, which [chapter 4](../04-vad-preroll/) does.
+
+## Partials, finals, and the end of the turn
+
+A streaming recognizer sends you two kinds of events:
+
+- A **partial** is the best guess so far for the piece it is working on. The next partial for that
+  piece *replaces* it.
+- A **final** settles that piece. It will not change any more, so you *add* it to what you have.
+
+The piece is called a **segment**, and here is what surprises most people: **a final ends a
+segment, and the speaker may well go on**. The recognizer closes a segment when it is sure enough
+of the words, or when it hears a short silence. In
+[Deepgram's own example](https://developers.deepgram.com/docs/understand-endpointing-interim-results)
+someone reads out a credit card number, and the first final arrives in the middle of the digits.
+
+Whether the person has *finished* is a different question. One side speaking and then giving up the
+floor is a **turn**, and deciding that a turn is over is called **endpointing**. The recognizer's
+finals are one clue for it. The real decision takes the next chapter, and later chapter 8, to get
+right.
+
+From chapter 5 on, the text goes to an **agent**, the part of the program that works out an answer.
+There are three moments at which you could send it. Take a caller who says "Set a timer for fifty
+minutes", takes a breath, and adds "and call it pasta". The recognizer reports:
+
+```text
+1000 ms  partial   set a timer for fifteen
+2000 ms  partial   set a timer for fifty minutes
+2500 ms  FINAL     Set a timer for fifty minutes
+3600 ms  partial   and call it past her
+4200 ms  FINAL     and call it pasta.
+4800 ms            end of turn
+```
+
+What should the agent get, and when?
+
 <!-- BEGIN auto:offline-checkpoint -->
-> **Hardware-free checkpoint:** prove `partial vs final commitment` without a microphone,
-> speakers, or provider credentials:
+> **Try it now, no microphone or API key needed.**
 >
-> **Predict first:** When a partial revises `fifteen` to `fifty`, which effects may happen before
-> `FINAL`, and which must wait?
+> **Predict:** A caller says "Set a timer for fifty minutes", takes a breath, and adds "and call
+> it pasta". What is the agent asked to do if you act on every partial? On every final?
 >
 > ```bash
 > uv run python docs/teaching/02-transcribe/partial_policy_probe.py
 > ```
 >
-> **Evidence to find:** revised partials cancel speculation; only the final `fifty` commits the
-> safe action.
+> **Look for:** acting on partials starts a fifteen-minute timer, acting on finals sends two half
+> requests, and only the end of the turn gives one whole request.
 >
-> **Explain the result:** Identify the irreversible side effect that would be wrong if it fired
-> on a revised partial.
->
-> [See all 16 checkpoints](../#hardware-free-checkpoint-spine).
+> **Then explain:** Name one thing you can safely do with a partial, and one that has to wait
+> until the caller has finished.
 <!-- END auto:offline-checkpoint -->
+
+If you act on partials, you start a fifteen-minute timer. If you act on each final, the agent gets
+two requests, and the second makes no sense by itself. Only the end of the turn gives you the whole
+sentence, which is all the finals joined together. It is also the latest of the three moments, and
+that is the trade-off behind half of this course.
+
+| Event | Safe to do | Wait with |
+|---|---|---|
+| Partial | show it on a screen; notice that someone is speaking; prepare something you can throw away | anything you cannot undo |
+| Final | add it to the transcript | answering |
+| End of turn | send the joined text to the agent | |
 
 ## Prerequisites
 
-- [Chapter 1](../01-echo/)
-- `uv sync --extra quickstart --group dev` for the default OpenAI path.
-- To run the mid-speech comparison, add Deepgram with
-  `uv sync --extra quickstart --extra deepgram --group dev`.
-- Export the selected provider's key: `OPENAI_API_KEY` for the default or
-  `DEEPGRAM_API_KEY` for `--provider deepgram`.
-- Running this chapter makes live provider calls that may incur charges.
-  Review your provider billing and usage limits first.
-- Provider-backed scripts may send audio, transcripts, or prompts to configured
-  services. Use non-sensitive test content and review provider data-handling
-  policies first.
-- After setting provider keys, run `uv run easycat doctor` from the repo root; if keys live in `.env`, run `uv run easycat doctor --env-file .env`. Use `uv run easycat doctor --env-file .env --json` for parseable checks.
-- If keys live in `.env`, also add `--env-file .env` after `uv run`
-  in the chapter command you run.
+- [Chapter 0](../00-hello-audio/) for dBFS, [chapter 1](../01-echo/) for the transport.
+- `uv sync --extra quickstart --group dev`, or
+  `uv sync --extra quickstart --extra deepgram --group dev` if you want to try Deepgram too.
+- `OPENAI_API_KEY`, and `DEEPGRAM_API_KEY` for `--provider deepgram`. Check them with
+  `uv run easycat doctor`, or `uv run easycat doctor --env-file .env` if they live in `.env`; in
+  that case also add `--env-file .env` after `uv run` in the commands below.
+- Live runs may incur charges and send your audio and transcripts to those providers: review your
+  billing and usage limits and their provider data-handling policies, and use non-sensitive test
+  content.
 
-> **Minimum to skip the ladder:** chapter 1 for the `Transport`
-> protocol. You can read this chapter without chapter 0's PCM math.
+The checkpoint, `sound_picture.py` and exercises 1 and 4 need no key, and only exercise 1 of those
+needs a microphone.
 
-## Diff from chapter 1
+## Run it
 
-- **Added:** STT provider via `create_stt_provider`; the first
-  `RunBundle` written to `runs/`; the partial-vs-final event shape
-  (`stt.partial`, `stt.final`); `partial_policy_probe.py` for the
-  reversible-speculation boundary; `transcribe_ownership_probe.py` for
-  logical-stream versus provider-resource ownership; an executable
-  `--provider` switch for comparing response-stream and realtime STT;
-  `stream_lifecycle_probe.py` for acquisition rollback and sibling-task
-  cancellation.
-- **Modified:** the pipeline forks — audio still flows out of the
-  transport, but it now goes to STT instead of back to the speaker.
-- **Removed:** the speaker output (no echo in this chapter; this is
-  one-way mic → STT).
+Say the same sentence each time, for example "Book a table for two, at seven", with a short pause
+at the comma. Then stay quiet until the script is done.
+
+```bash
+uv run python docs/teaching/02-transcribe/batch.py
+uv run python docs/teaching/02-transcribe/streaming.py
+uv run python docs/teaching/02-transcribe/streaming.py --provider openai
+uv run python docs/teaching/02-transcribe/streaming.py --provider deepgram
+```
+
+`batch.py` records five seconds and uploads the recording. `streaming.py` sends the audio while you
+speak. (`uv run python docs/teaching/02-transcribe/main.py` starts the same script.) What you see
+depends on the **provider**, the service that does the recognizing:
+
+| `--provider` | Text appears | Partials | Finals |
+|---|---|---|---|
+| `openai-realtime` (default) | while you speak | grow by a few letters at a time | one, after the script ends the stream |
+| `openai` | after you have finished | all at once with the final | one |
+| `deepgram` | while you speak, about [once a second](https://developers.deepgram.com/docs/utterance-end) | are replaced, so words can change | several, also while you speak |
+
+The middle one has a streaming interface, but behind it EasyCat collects the audio and uploads it
+at the end. Compare its "Text ready" line with the default's.
+
+Here is an example of a Deepgram run. The words and times are made up to show the layout:
+
+```text
+Speak for 5 seconds...
+  t+  1151ms  [part ] look a
+  t+  2200ms  [FINAL] Book a table for two
+  t+  3251ms  [part ] at
+  t+  3951ms  [FINAL] at seven.
+
+2 segments: Book a table for two at seven.
+Text ready 350 ms after you stopped speaking.
+```
+
+## How long until you can use the text
+
+The last line is the number to compare. It starts at your **last sound**, because that is when a
+caller starts waiting. A caller cannot know when your script closed the microphone or when a
+request was sent.
+
+The script finds the last sound with chapter 0's tool: it takes the loudness of every chunk and
+remembers the time of the latest one above -40 dBFS. If your microphone is very quiet, lower
+`QUIET_DBFS`; chapter 0's script shows you your own levels.
+
+With the default provider the output has one more line (made-up times again):
+
+```text
+Text ready 1781 ms after you stopped speaking.
+  1400 ms of that passed before the script closed the microphone.
+```
+
+Those are two different kinds of waiting:
+
+```text
+                      last sound
+                          |
+batch      you speak      | quiet | upload and recognize all five seconds | text ready
+streaming  you speak      | quiet | finish the last piece | text ready
+           (recognition is already running)
+```
+
+- **The quiet part** is the script waiting because it does not know that you are done. It simply
+  records for five seconds. Every voice agent has this wait in some form, and shortening it is the
+  job of endpointing.
+- **The part after it** is the recognizer's own. For a recording it grows with the length of the
+  recording. For a stream it stays short however long you spoke, because nearly all the work was
+  done while you were speaking. That is the main reason voice agents stream.
+
+A user waits for more than text. The time from their last sound to the bot's first sound is the
+**voice-to-voice gap**, and it is what people mean when they call a bot slow. "Text ready" is its
+first part. The next chapters add the agent and the voice, and every time you will measure from the
+same starting point.
+
+## How the code does it
+
+Two things have to happen at the same time. One task sends microphone chunks out, and another waits
+for text to come back:
+
+```python
+async with asyncio.TaskGroup() as streams:
+    streams.create_task(feed_audio())  # microphone -> stt.send_audio(chunk)
+    streams.create_task(consume_events())  # stt.events() -> print, collect the finals
+```
+
+A single loop that sends a chunk and then waits for text would get stuck: the next text depends on
+audio that the loop is not sending while it waits. The `TaskGroup` also ties the two together. If
+the connection to the provider is lost for good, the microphone task is stopped too, instead of
+recording you for nobody.
+
+`feed_audio()` ends with `await stt.end_stream()`. That tells the provider that no more audio is
+coming, so it should finish the last segment now instead of waiting to hear more. With the default
+provider this is what produces the final.
+
+`consume_events()` treats the two kinds of events the way the table above says. It prints partials
+and forgets them, and it appends finals to `segments`. The transcript is `" ".join(segments)`.
+
+Only `build_stt_config()` differs between providers. Everything after it is the same code, because
+all of EasyCat's speech-to-text classes offer the same few methods.
+
+## Your first journal
+
+Both scripts write down what happened while they run, in order and with times. EasyCat calls this
+record a **journal**, and the file it is saved in a **bundle**. Each script prints the path at the
+end. Open one:
+
+```python
+from easycat.debug.testing import load_bundle
+
+b = load_bundle("docs/teaching/02-transcribe/runs/<file>.bundle")
+for rec in b.records():
+    print(rec["sequence"], rec["name"], rec["data"])
+```
+
+From a streaming run you get one `stt.partial` or `stt.final` record for each line you saw, and one
+`stt.text_ready` with the wait. On screen you can watch only one run at a time. With journals you
+can compare today's run with yesterday's, or find the exact partial where "fifteen" turned into
+"fifty". Every chapter from here on writes one, and [chapter 11](../11-journal/) is about reading
+them.
+
+## How EasyCat does it
+
+| This chapter | EasyCat | What it prevents |
+|---|---|---|
+| `segments.append(event.text)`, joined at the end | Finals collect in the turn: `TurnContext.append_stt_segment()` and `transcript_text` in `_turn_context.py` | an agent that answers the first half of a sentence |
+| The microphone stays open for five seconds | The turn manager decides when the turn is over, from voice detection and the text | a caller waiting for a fixed timer, or being cut off by one |
+| `end_stream()` once, when the time is up | `STTCommitter` in `session/` asks for a final whenever the caller falls silent, and waits only a limited time for it | a turn that hangs because the provider never sends its last final |
+| Every chunk is sent, room noise included | Chunks go to the recognizer while a turn is open, starting with a little audio from before it | words invented from background noise |
+
+A few recognizers, such as Deepgram's Flux, also judge when the speaker has finished, and their final
+means just that. EasyCat then ends the turn on it. [Chapter 13](../13-swap-providers-and-transports/)
+shows how to tell which kind you have.
+
+The lesson scripts name their records `stt.partial` and `stt.final`. EasyCat's own journal writes
+`stt_partial` and `stt_final` with an underscore, plus an `stt_segment_final` for each segment that
+also holds the text of the turn so far.
+
+## Try breaking it
+
+1. Pause for two seconds in the middle of your sentence, with `--provider deepgram` and then with
+   the default. How many finals does each give you, and where?
+2. Say nothing at all and only rustle some paper. Does any text appear?
+3. In `streaming.py`, set `QUIET_DBFS` to `-70.0`. What happens to "text ready", and what is the
+   script now counting as your voice?
+
+<!-- BEGIN auto:practice-handoff -->
+## Practice
+
+Work through [the exercises](./EXERCISES.md), then answer the self-check at the end
+of that page without looking back here.
+<!-- END auto:practice-handoff -->
+
+## What's next
+
+You can turn speech into text, but only because you agreed to speak for exactly five seconds. A
+real caller makes no such promise. [Chapter 3](../03-parrot-naive/) removes the fixed time, waits
+for a silence instead, and gives the program a voice to answer with. You will quickly find out how
+hard "they have finished" is to decide.
+
+## What changed in the code
+
+- Chunks from the microphone go to `stt.send_audio()` instead of `transport.send_audio()`.
+- A second task reads events from the recognizer while the first is still sending.
+- `loudness_dbfs()` and `Clock` measure the wait from your last sound.
+- An `AsyncExitStack` closes whatever has been opened, in reverse order, even if a later step
+  fails.
+- A journal records every event, and `write_bundle()` saves it even when the run fails.
 
 <!-- BEGIN auto:diff prev=01-echo prev_src=main.py src=streaming.py trim_blank_context=true -->
-<details>
-<summary>Full unified diff vs <code>01-echo/main.py</code> (auto-generated)</summary>
+<details markdown="1">
+<summary>Every line that changed since <code>01-echo/main.py</code></summary>
 
 ```diff
 --- docs/teaching/01-echo/main.py
 +++ docs/teaching/02-transcribe/streaming.py
-@@ -1,57 +1,194 @@
+@@ -1,85 +1,261 @@
 -"""Chapter 1 — Echo.
-+"""Chapter 2 — streaming transcription.
-
+-
 -Mic → speaker, continuously, through EasyCat's ``Transport`` protocol.
 -Runs until Ctrl-C.
-+Open a mic transport, stream audio into an STT provider, and print
-+partial + final transcripts with timestamps as they arrive. Writes a
-+debug bundle to ``runs/``.
-
+-
 -Dependency:
 -    uv sync --extra local --group dev
+-
+-Run, with headphones on:
+-    uv run python docs/teaching/01-echo/main.py
+-    uv run python docs/teaching/01-echo/main.py --delay-ms 500
++"""Chapter 2 — streaming transcription.
++
++Send microphone audio to a speech-to-text (STT) provider while you talk,
++and print partial and final transcripts as they arrive. Then print how
++long after your last sound the text was ready. Writes a debug bundle to
++``runs/``.
++
 +Dependencies:
 +    uv sync --extra quickstart --group dev
 +    uv sync --extra quickstart --extra deepgram --group dev  # for --provider deepgram
@@ -116,19 +374,32 @@
 +    uv run easycat doctor --env-file .env         # if keys live in .env
 +    uv run easycat doctor --env-file .env --json  # for parseable checks
 +    Add `--env-file .env` after `uv run` on script commands if keys live in `.env`.
++
++Run:
++    uv run python docs/teaching/02-transcribe/streaming.py
++    uv run python docs/teaching/02-transcribe/streaming.py --provider openai
++    uv run python docs/teaching/02-transcribe/streaming.py --provider deepgram
  """
 
  from __future__ import annotations
 
-+import argparse
+ import argparse
  import asyncio
+-import collections
+-import logging
+-from collections.abc import AsyncIterator
++import math
 +import os
 +import time
 +import types
 +from contextlib import AsyncExitStack
++from dataclasses import dataclass
 +from pathlib import Path
++
++import numpy as np
 
  from easycat import LocalTransportConfig
+-from easycat.audio_format import AudioChunk
 +from easycat.audio_format import PCM16_MONO_24K
 +from easycat.debug.export import export_debug_bundle
 +from easycat.events import EventBus, STTEventType
@@ -138,58 +409,82 @@
  from easycat.transports.local import LocalTransport
 
 -
--async def echo(transport) -> tuple[int, int]:
--    """Pipe every inbound audio chunk straight to the outbound side.
+-async def echo(transport, delay_ms: float = 0) -> tuple[int, int]:
+-    """Send every chunk that comes from the microphone to the speaker.
 -
--    ``transport`` is deliberately untyped. Any object that matches
--    the inbound/outbound audio shape of ``easycat.providers.Transport``
--    will work — that is the whole point of duck-typed protocols.
--    Chapter 13 swaps in a different transport without changing this
--    function.
--
--    ``transport.receive_audio()`` is an *async generator* of audio
--    chunks. ``await transport.send_audio(chunk)`` returns whether the
--    transport accepted each chunk for delivery; it does not prove speaker
--    playback. No turn detection or STT — the point of this chapter is the
--    shape of the loop itself.
+-    ``receive_audio()`` hands over a chunk as soon as the microphone has
+-    filled one, and lets everything else run while it waits.
+-    ``send_audio()`` puts a chunk in line for the speaker and returns at
+-    once. It answers ``False`` if the line was full and audio was dropped.
 -    """
--    accepted = rejected = 0
--    async for chunk in transport.receive_audio():
+-    audio = transport.receive_audio()
+-    if delay_ms:
+-        audio = delayed(audio, delay_ms)
+-
+-    accepted = dropped = 0
+-    async for chunk in audio:
 -        if await transport.send_audio(chunk):
 -            accepted += 1
 -        else:
--            rejected += 1
--    return accepted, rejected
+-            dropped += 1
+-    return accepted, dropped
+-
+-
+-async def delayed(audio: AsyncIterator[AudioChunk], delay_ms: float) -> AsyncIterator[AudioChunk]:
+-    """Hold each chunk back until ``delay_ms`` of newer audio has arrived."""
+-    held: collections.deque[AudioChunk] = collections.deque()
+-    async for chunk in audio:
+-        held.append(chunk)
+-        if sum(waiting.duration_ms for waiting in held) > delay_ms:
+-            yield held.popleft()
+-
+-
+-async def watch_queue(transport: LocalTransport) -> None:
+-    """Once a second, print how much audio is in line for the speaker."""
+-    while True:
+-        await asyncio.sleep(1)
+-        print(f"  {transport.pending_playout_ms():4.0f} ms of audio is waiting for the speaker")
+-
+-
+-async def main(delay_ms: float) -> None:
+-    print("Wear headphones. On speakers, the echo feeds itself and howls.")
+-    transport = LocalTransport(LocalTransportConfig())
+-    await transport.connect()
+-    print("Echoing mic to speakers. Ctrl-C to stop.")
+-    watcher = asyncio.create_task(watch_queue(transport))
 +DURATION_S = 5
++QUIET_DBFS = -40.0  # anything louder counts as your voice (chapter 0 explains dBFS)
 +RUNS_DIR = Path(__file__).parent / "runs"
-+PROVIDERS = ("openai", "deepgram")
++PROVIDERS = ("openai-realtime", "openai", "deepgram")
 +PROVIDER_ENV_VARS = {
++    "openai-realtime": "OPENAI_API_KEY",
 +    "openai": "OPENAI_API_KEY",
 +    "deepgram": "DEEPGRAM_API_KEY",
 +}
 +PROVIDER_TIMING = {
++    "openai-realtime": "during_audio",
 +    "openai": "after_stream_end",
 +    "deepgram": "during_audio",
 +}
-
-
--async def main() -> None:
--    transport = LocalTransport(LocalTransportConfig())
--    await transport.connect()
--    print("Echoing mic to speakers. Ctrl-C to stop.")
-+def _display_path(path: Path) -> Path:
-     try:
--        accepted, rejected = await echo(transport)
--        print(f"Echo stream ended: accepted={accepted}, rejected={rejected}")
--    finally:
--        await transport.disconnect()
-+        return path.relative_to(Path.cwd())
-+    except ValueError:
-+        return path
++
++
++@dataclass
++class Clock:
++    """The moments that decide how long the user waits, in monotonic seconds."""
++
++    started: float
++    last_sound: float | None = None
++    mic_closed: float | None = None
++    text_ready: float | None = None
++
++    def ms_after_last_sound(self, moment: float | None) -> float | None:
++        if moment is None or self.last_sound is None:
++            return None
++        return (moment - self.last_sound) * 1000
 +
 +
 +def build_stt_config(provider: str) -> STTProviderConfig:
-+    """Resolve one documented provider without leaking its credential."""
++    """Look up the provider's API key and settings."""
 +    if provider not in PROVIDER_ENV_VARS:
 +        choices = ", ".join(PROVIDERS)
 +        raise ValueError(f"Unknown STT provider {provider!r}; choose one of: {choices}")
@@ -201,15 +496,21 @@
 +
 +    params = None
 +    if provider == "deepgram":
-+        # This is Deepgram's wire target, not a restriction on upstream PCM.
-+        # Matching the transport avoids a resample in this comparison; the
-+        # provider also accepts other PCM rates and resamples them internally.
++        # Ask Deepgram for the rate the microphone already uses, so nothing
++        # has to be resampled on the way.
 +        params = {
 +            "sample_rate": PCM16_MONO_24K.sample_rate,
 +            "event_bus": EventBus(),
 +        }
 +
 +    return STTProviderConfig(provider=provider, api_key=api_key, params=params)
++
++
++def loudness_dbfs(pcm: bytes) -> float:
++    """Chapter 0's measurement: 0 is full scale, silence is about -90."""
++    samples = np.frombuffer(pcm, dtype="<i2").astype(np.float64)
++    rms = math.sqrt(float(np.mean(samples**2))) if samples.size else 0.0
++    return 20 * math.log10(max(rms, 1.0) / 32_768)
 +
 +
 +async def run_streaming(
@@ -219,11 +520,10 @@
 +    session_id: str,
 +    *,
 +    duration_s: float = DURATION_S,
-+) -> None:
-+    """Run one stream with acquisition rollback and joined sibling tasks."""
-+    # Register each cleanup as soon as ownership begins. If connect() or
-+    # start_stream() raises after partial acquisition, the earlier callbacks
-+    # still run. Successful acquisition unwinds as end → close → disconnect.
++) -> str:
++    """Transcribe ``duration_s`` of microphone audio and return the whole text."""
++    # Each cleanup is registered the moment there is something to clean up, and
++    # runs in reverse order: end the stream, close the provider, close the mic.
 +    async with AsyncExitStack() as resources:
 +        resources.push_async_callback(transport.disconnect)
 +        resources.push_async_callback(close_if_supported, stt)
@@ -232,27 +532,35 @@
 +        await stt.start_stream()
 +        resources.push_async_callback(stt.end_stream)
 +
-+        start = time.monotonic()
++        clock = Clock(started=time.monotonic())
++        segments: list[str] = []
 +        print(f"Speak for {duration_s:g} seconds...")
 +
 +        async def feed_audio() -> None:
-+            """Push mic chunks into STT until the capture window elapses."""
++            """Send microphone chunks to STT until the time is up."""
 +            async for chunk in transport.receive_audio():
 +                await stt.send_audio(chunk)
-+                if time.monotonic() - start >= duration_s:
++                now = time.monotonic()
++                if loudness_dbfs(chunk.data) > QUIET_DBFS:
++                    clock.last_sound = now
++                if now - clock.started >= duration_s:
 +                    break
-+            # Closing the STT stream is what triggers the upload (for
-+            # OpenAI's batch provider) or the final commit (for Deepgram).
-+            # For OpenAI this call blocks for the full round-trip: the
-+            # partials you see start arriving *after* we get here.
++            clock.mic_closed = time.monotonic()
++            # "No more audio is coming." The provider now finishes its last
++            # segment. OpenAI's upload API only starts working at this point.
 +            await stt.end_stream()
 +
 +        async def consume_events() -> None:
-+            """Print every partial / final as soon as it arrives."""
++            """Print each partial and final as it arrives, and keep the finals."""
 +            async for event in stt.events():
-+                offset_ms = (time.monotonic() - start) * 1000
++                now = time.monotonic()
++                offset_ms = (now - clock.started) * 1000
 +                kind = "FINAL" if event.type == STTEventType.FINAL else "part "
 +                print(f"  t+{offset_ms:6.0f}ms  [{kind}] {event.text}")
++                if event.type == STTEventType.FINAL:
++                    # One final is one finished segment. Several can arrive.
++                    segments.append(event.text)
++                    clock.text_ready = now
 +                journal.append(
 +                    kind=JournalRecordKind.EVENT,
 +                    name=f"stt.{event.type.value}",
@@ -261,32 +569,72 @@
 +                        "stage": "stt",
 +                        "event_type": event.type.value,
 +                        "text": event.text,
-+                        "offset_ms": offset_ms,
-+                        # t_ms is an absolute monotonic timestamp using the
-+                        # same field name later chapters use; offset_ms is
-+                        # relative to capture start.
-+                        "t_ms": time.monotonic() * 1000,
++                        "offset_ms": offset_ms,  # since the microphone opened
++                        "t_ms": now * 1000,  # the clock later chapters use
 +                    },
 +                )
 +
-+        # TaskGroup cancels and joins one sibling before it lets the failure
-+        # escape. Resource cleanup therefore never races a live feeder or
-+        # event consumer.
++        # Both run at once: text comes back while audio is still going out.
++        # If one fails, the group stops the other before cleanup begins.
 +        async with asyncio.TaskGroup() as streams:
 +            streams.create_task(feed_audio())
 +            streams.create_task(consume_events())
 +
++        text = " ".join(segments)
++        report_wait(clock, text, len(segments), journal, session_id)
++        return text
 +
-+async def main(provider: str = "openai") -> None:
++
++def report_wait(
++    clock: Clock,
++    text: str,
++    segment_count: int,
++    journal: InMemoryRingBuffer,
++    session_id: str,
++) -> None:
++    """Print and journal how long the text took, counted from the last sound."""
++    wait_ms = clock.ms_after_last_sound(clock.text_ready)
++    open_ms = clock.ms_after_last_sound(clock.mic_closed)
++    plural = "" if segment_count == 1 else "s"
++    print(f"\n{segment_count} segment{plural}: {text or '<nothing recognized>'}")
++    if wait_ms is None or open_ms is None:
++        print(f"No text, or no sound above {QUIET_DBFS:g} dBFS. Is the right microphone selected?")
++    elif wait_ms < 0:
++        print("The text was ready before the last loud sound. Something was still making noise.")
++    else:
++        print(f"Text ready {wait_ms:.0f} ms after you stopped speaking.")
++        if wait_ms > open_ms:
++            print(f"  {open_ms:.0f} ms of that passed before the script closed the microphone.")
++    journal.append(
++        kind=JournalRecordKind.EVENT,
++        name="stt.text_ready",
++        session_id=session_id,
++        data={
++            "stage": "stt",
++            "text": text,
++            "segments": segment_count,
++            "last_sound_to_text_ms": wait_ms,
++            "last_sound_to_mic_closed_ms": open_ms,
++        },
++    )
++
++
++def write_bundle(journal: InMemoryRingBuffer, session_id: str) -> None:
++    """Save the journal. Called from ``finally``: a failed run is the one to read."""
++    RUNS_DIR.mkdir(exist_ok=True)
++    path = RUNS_DIR / f"{session_id}.bundle"
++    export_debug_bundle(types.SimpleNamespace(journal=journal), path, overwrite=True)
++    print(f"\nWrote bundle → {path}")
++
++
++async def main(provider: str = PROVIDERS[0]) -> None:
 +    config = build_stt_config(provider)
 +    session_id = f"ch02-streaming-{provider}-{int(time.time())}"
 +
 +    journal = InMemoryRingBuffer(capacity=10_000)
-+    # The same STT factory from batch.py — the CLI changes only its config.
-+    # The start/send/events consumer below is provider-independent.
++    # Only the config differs between providers. The code that sends audio and
++    # reads events is the same for all of them.
 +    stt = create_stt_provider(config)
-+
-+    # LocalTransport's 24 kHz pipeline rate matches chapters 3+.
 +    transport = LocalTransport(LocalTransportConfig(audio_format=PCM16_MONO_24K))
 +
 +    journal.append(
@@ -297,20 +645,17 @@
 +            "provider": provider,
 +            "credential_env": PROVIDER_ENV_VARS[provider],
 +            "event_timing": PROVIDER_TIMING[provider],
-+            "input_sample_rate_hz": PCM16_MONO_24K.sample_rate,
-+            "provider_target_sample_rate_hz": (
-+                PCM16_MONO_24K.sample_rate if provider == "deepgram" else None
-+            ),
 +        },
 +    )
 +
-+    await run_streaming(stt, transport, journal, session_id)
-+
-+    RUNS_DIR.mkdir(exist_ok=True)
-+    bundle_path = RUNS_DIR / f"{session_id}.bundle"
-+    session_stub = types.SimpleNamespace(journal=journal)
-+    export_debug_bundle(session_stub, bundle_path, overwrite=True)
-+    print(f"\nWrote bundle → {_display_path(bundle_path)}")
+     try:
+-        accepted, dropped = await echo(transport, delay_ms)
+-        print(f"Echo stream ended: accepted={accepted}, dropped={dropped}")
++        await run_streaming(stt, transport, journal, session_id)
+     finally:
+-        watcher.cancel()
+-        await transport.disconnect()
++        write_bundle(journal, session_id)
 +
 +
 +def parse_args() -> argparse.Namespace:
@@ -318,15 +663,18 @@
 +    parser.add_argument(
 +        "--provider",
 +        choices=PROVIDERS,
-+        default="openai",
-+        help="STT provider: OpenAI batches locally; Deepgram emits during speech.",
++        default=PROVIDERS[0],
++        help="openai-realtime and deepgram answer while you speak; openai answers afterwards.",
 +    )
 +    return parser.parse_args()
 
 
  if __name__ == "__main__":
+-    logging.basicConfig()  # EasyCat keeps its warnings to itself unless logging is set up
+-    parser = argparse.ArgumentParser(description="Echo the microphone to the speaker.")
+-    parser.add_argument("--delay-ms", type=float, default=0, help="extra delay before playback")
 -    try:
--        asyncio.run(main())
+-        asyncio.run(main(parser.parse_args().delay_ms))
 -    except KeyboardInterrupt:
 -        pass
 +    asyncio.run(main(parse_args().provider))
@@ -334,304 +682,3 @@
 
 </details>
 <!-- END auto:diff -->
-
-## The two scripts
-
-Start with the chapter's canonical entry point. It delegates to the
-streaming version:
-
-```bash
-uv run python docs/teaching/02-transcribe/main.py
-```
-
-Then run the two named scripts directly to compare batch and streaming
-STT side by side:
-
-```bash
-uv run python docs/teaching/02-transcribe/batch.py
-uv run python docs/teaching/02-transcribe/streaming.py --provider openai
-uv run python docs/teaching/02-transcribe/streaming.py --provider deepgram
-```
-
-Each command records 5 seconds, sends it to STT, prints what came back,
-and writes a debug bundle to `docs/teaching/02-transcribe/runs/`. The streaming
-bundle name includes the selected provider so back-to-back comparisons do not
-hide which timing contract produced them.
-
-### What survives the run?
-
-The two scripts deliberately retain **text evidence, not raw microphone
-audio**:
-
-- `batch.py` records into a scoped `TemporaryDirectory`. The WAV exists
-  while `transcribe_file()` reads it and is deleted before bundle export,
-  including when transcription raises. Its `recording.complete` record keeps
-  only the filename, duration, and `retention="temporary"`—not an absolute
-  host path. A successful run also records `recording.cleaned` with
-  `deleted=true`.
-- `streaming.py` sends live chunks directly to STT and never creates a WAV.
-- Both debug bundles contain transcript hypotheses, timings, and other
-  journal data. Transcripts can contain names, account details, or other PII,
-  so the bundle is still sensitive even though these chapter scripts do not
-  attach raw audio.
-
-If an experiment needs retained audio, choose an explicit project path or
-artifact store, document consent and retention, and delete it deliberately.
-Do not rely on an abandoned system-temp file as an accidental recording
-archive.
-
-## Architecture
-
-```
- ┌─────┐    send_audio()    ┌────────────┐    events()    ┌──────────┐
- │ Mic │ ──────────────────►│     STT    │ ─────────────► │ Consumer │
- └─────┘   AudioChunks      └────────────┘  STTEvent      └──────────┘
-                                          (PARTIAL | FINAL)
-```
-
-With the default OpenAI selection, the same STT provider appears in two usage
-patterns:
-
-- **batch** — record first, transcribe in one call. The helper
-  `easycat.recipes.transcribe_file(path)` wraps everything in ~30 lines.
-- **streaming** — start the STT stream, push audio as it arrives,
-  consume events concurrently. When the stream ends, partials and a
-  final flow back.
-
-### One stream, two concurrent tasks
-
-The streaming path owns two lifetimes at once:
-
-1. **Resources:** the transport and STT provider are acquired in order and
-   must unwind even if `connect()` or `start_stream()` raises. An
-   `AsyncExitStack` registers each cleanup when the script takes ownership.
-   A completed stream unwinds as `end_stream()` → provider `close()` →
-   transport `disconnect()`. If startup never completes, only the resources
-   that exist are closed; there is no logical stream to end.
-2. **Sibling tasks:** one task feeds microphone chunks while another consumes
-   STT events. `asyncio.TaskGroup` treats them as one scope. If either fails,
-   it cancels and joins the other before the exception reaches resource
-   cleanup. Cleanup therefore cannot race a still-running producer or
-   consumer.
-
-`asyncio.gather()` is not an equivalent failure boundary here: by default it
-propagates the first exception without cancelling and joining every other
-awaitable. The old shape could begin closing STT while its event consumer was
-still blocked inside `events()`.
-
-Run the actual helper through deterministic failure paths without credentials,
-a microphone, or a provider SDK:
-
-```bash
-uv run python docs/teaching/02-transcribe/stream_lifecycle_probe.py
-```
-
-In `partial_connect_failure.events`, `transport.input.stop` proves that a
-speaker-startup failure releases the microphone that started first. In
-`feed_failure.events`, `stt.events.cancelled` appears before `stt.end`,
-`stt.close`, and `transport.disconnect`. In `start_failure`, the provider and
-transport still close, but `stt.end` is correctly absent because
-`start_stream()` never succeeded. The main script exports a success bundle
-only after this whole scope exits cleanly.
-
-### Ending a stream is not the same as closing a provider
-
-`start_stream()` / `end_stream()` delimit one logical utterance. A provider may
-still own a persistent WebSocket, HTTP client, or background task after that
-utterance. `transcribe_file()` therefore follows the same ownership rule as
-the Chapter 3 `speak()` recipe:
-
-| Provider came from | Logical stream | Final resource cleanup |
-|---|---|---|
-| `transcribe_file(path, provider=...)` | Helper starts and ends it | Helper closes the helper-created STT |
-| `transcribe_file(path, stt=my_stt)` | Helper starts and ends it | Caller closes the caller-supplied STT |
-
-Run both paths without credentials:
-
-```bash
-uv run python docs/teaching/02-transcribe/transcribe_ownership_probe.py
-```
-
-The helper-created provider reports `owned_provider_closed: true`; the
-caller-supplied provider reports `caller_provider_closed: false`. The logical
-stream ends in both cases. This distinction matters for persistent providers
-such as OpenAI Realtime: ending a turn intentionally keeps its warmed socket
-available, while final provider cleanup closes it. The manual `streaming.py`
-path follows the same rule through its `AsyncExitStack`, which unwinds
-`end_stream()` → `close()` → `disconnect()`: end the logical stream, close the
-provider it created, then disconnect the transport.
-
-## A note on which provider you run
-
-`streaming.py` defaults to `"openai"`. The OpenAI STT provider
-**buffers the audio locally and uploads it on `end_stream()`**.
-The HTTP response streams back, but the provider holds every parsed
-event until that response completes, then emits them all at once.
-That means you will see every partial and the final arrive in one
-instant *after* the 5-second recording ends, not during it. The
-partials are real text deltas — each one is a growing prefix of the
-final transcript, not a revised guess — and their timing marks when
-the queue drained, not when you spoke.
-
-For truly mid-speech partials — the ones that arrive while you are still
-talking — set `DEEPGRAM_API_KEY` and run:
-
-```bash
-uv run python docs/teaching/02-transcribe/streaming.py --provider deepgram
-```
-
-The selector changes only the factory configuration. Deepgram's
-`sample_rate` is its provider-side wire target, not a required upstream
-pipeline rate:
-
-```python
-stt = create_stt_provider(
-    STTProviderConfig(
-        provider="deepgram",
-        api_key=dg_key,
-        params={"sample_rate": 24000, "event_bus": EventBus()},
-    )
-)
-```
-
-Chapters 3+ use exactly this configuration. The consumer code
-(start_stream / send_audio / events) is identical to the OpenAI
-path — that's the factory pattern's payoff. This chapter chooses a 24 kHz
-Deepgram target to match `LocalTransport` and avoid resampling during the
-comparison. If upstream PCM uses another rate, the bundled Deepgram provider
-resamples it to the configured target rather than rejecting it.
-
-Every streaming bundle starts with `stt.provider.selected`. It records the
-provider, credential environment-variable *name* (never its value), input and
-provider target rates, and one of these timing contracts:
-
-| `event_timing` | What the offsets mean |
-|---|---|
-| `after_stream_end` | OpenAI buffered the microphone audio, uploaded it on `end_stream()`, and emitted all events together after the response completed. |
-| `during_audio` | Deepgram emitted hypotheses while microphone audio was still arriving. |
-
-That record makes a bundle self-describing: a dense cluster of OpenAI offsets
-cannot be mistaken for mid-speech latency later. OpenAI's
-`provider_target_sample_rate_hz` is `null` because this provider wraps the
-incoming PCM using its actual format instead of imposing a separate wire
-target.
-
-Both providers teach the same concept, below.
-
-## Partial vs final
-
-Every streaming STT is a guesser under time pressure. As more
-audio arrives, it revises its guess — producing a sequence of
-**partials** that settle, then commit:
-
-```
-  (speaking: "go into town")
-  t+900ms   [part ] going to
-  t+1500ms  [part ] going to town
-  t+2200ms  [part ] go into town
-  t+2600ms  [FINAL] go into town
-```
-
-That revision is what Deepgram's interim results show (`--provider
-deepgram`): the sequence spreads across the utterance, and an earlier
-hypothesis can be replaced. The default OpenAI path shows a narrower
-shape: its partials are growing prefixes of the final text (`go`,
-`go into`, `go into town`), all emitted in the same instant after the
-response completes, so the final equals the last prefix and no
-revision is visible. Either way the contract is the same: partials
-can change until the provider commits.
-
-The **final** is the provider's commitment. The safe rule is narrower than
-"ignore partials": **never commit irreversible work from a partial.** A partial
-may update captions, inform endpointing, or start cancellable speculation, but
-each newer hypothesis supersedes the previous one.
-
-| Consumer | Partial is useful? | Safe policy |
-|---|:---:|---|
-| Live transcript UI | Yes | Replace the tentative text. |
-| Endpoint/smart-turn signal | Yes | Treat it as evidence, not a committed user turn. |
-| Cache lookup or prefetch | Yes | Key it to the hypothesis; cancel or discard stale work. |
-| Agent turn, tool side effect, database write, TTS | No commitment | Wait for `FINAL`. |
-
-A naive consumer that starts a timer, writes state, or speaks for every partial
-commits to guesses that may evaporate moments later. Cancellable prefetch is
-different: it may spend some work early, but it must never leak a stale result
-into user-visible state.
-
-Run the provider-free probe:
-
-```bash
-uv run python docs/teaching/02-transcribe/partial_policy_probe.py
-```
-
-It revises "fifteen minutes" to "fifty minutes." The unsafe policy produces
-three irreversible actions. The revision-aware policy cancels the stale
-fifteen-minute speculation and commits exactly one fifty-minute action on the
-final. Chapter 6 applies the same boundary to the most visible side effect:
-spoken bot audio.
-
-## Why streaming exists
-
-If batch works, why bother? Two reasons:
-
-1. **Lower perceived latency.** Batch waits for the user to stop
-   speaking *and then* starts transcribing. Streaming begins the
-   moment audio arrives. With a real-time provider, partials
-   appear within ~150-300ms of their audio.
-2. **Earlier signal for downstream stages.** Turn-end detection,
-   smart-turn priming, and barge-in all want a running guess of
-   what the user is saying before they stop.
-
-## Your first journal
-
-Both scripts write a `RunBundle` to `runs/`. Open one:
-
-```python
-from easycat.debug.testing import load_bundle
-
-b = load_bundle("docs/teaching/02-transcribe/runs/<file>.bundle")
-for rec in b.records():
-    print(rec["sequence"], rec["name"], rec["data"])
-```
-
-You will see one record per partial and per final. Every record
-has a sequence number, a monotonic-clock timestamp, and a name
-(`stt.partial`, `stt.final`). This is the substrate that
-[chapter 11](../11-journal/) teaches in full.
-
-> **One honesty note up front.** This chapter's `stt.partial` and
-> `stt.final` are plain event records. Chapters 5-10 emit *composite*
-> journal events of the form `stage.<name>.execute` with a single
-> `elapsed_ms` field. The production journal in
-> `src/easycat/runtime/` instead emits **paired** records
-> (`stage_start` + `stage_complete`) that you match on a span
-> correlation id in the record `data`.
-> The teaching shape keeps the query layer at the surface; the
-> paired shape buys you partial-span visibility on crashes.
-> Chapter 11 surfaces this difference explicitly — don't be
-> surprised when you meet it there.
-
-For now: the journal is the single source of truth for "what just
-happened," and every runnable chapter from here on will dump one.
-
-## Try breaking it
-
-Say a word the STT consistently mishears ("bass" vs "base",
-"pear" vs "pair"). Re-run `streaming.py`, then read the bundle
-and find the first partial where the wrong word appeared. Compare
-that to the final. Only `--provider deepgram` can show a revision:
-did it save the word, or did the provider commit to the wrong one?
-
-<!-- BEGIN auto:practice-handoff -->
-## Practice and self-check
-
-Work through [the chapter exercises](./EXERCISES.md), then try their closing
-self-check from memory. If an answer is weak, rerun the hardware-free
-checkpoint or revisit the section that owns the gap.
-<!-- END auto:practice-handoff -->
-
-## What's next
-
-[Chapter 3 — Parrot, the naive way](../03-parrot-naive/) glues STT
-to TTS with the most obvious possible turn detector — a fixed
-silence timeout — and watches it break.

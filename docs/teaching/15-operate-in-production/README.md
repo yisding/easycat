@@ -4,610 +4,385 @@
 **Progress: 16 of 16** · [← Chapter 14 — Bring your own agent](../14-bring-your-own-agent/) · [Ladder index](../) · [Progress worksheet](../PROGRESS.md) · [Exercises](./EXERCISES.md)
 <!-- END auto:navigation -->
 
-> Chapters 0-14 built and generalised a single session. Production
-> means running N of them at once, tearing them down cleanly, and
-> being able to debug the one that misbehaved yesterday. This
-> chapter is about the operational surface: `SessionManager`, the
-> public lifecycle, the debugger UI, and the CLI.
+> One call works. Now forty people call at once, one of your customers says the bot went quiet, and
+> you want to install a new version without hanging up on anybody.
 
 <!-- BEGIN auto:spaced-retrieval -->
-## Recall before reading
+<details markdown="1">
+<summary>Warm-up from Chapter 13 — Swap Providers AND Transports (optional, one minute)</summary>
 
-> **Following the ladder? Spaced retrieval — Chapter 13 — Swap Providers AND Transports**
->
-> Close earlier chapters and answer from memory before reading further. If this
-> chapter is your starting point, skip this block.
->
-> **Answer from memory:**
->
-> How many cells result from two provider mixes × three transports, and which values stay fixed
-> along each axis?
->
-> After recording your answer, explain one way `provider × transport matrix` changes how you
-> reason about `multi-session manager rollback`. Keep the first answer visible.
->
-> **Check only after answering:**
->
-> ```bash
-> uv run python docs/teaching/13-swap-providers-and-transports/matrix_probe.py
-> ```
->
-> Cite one observed field, measurement, or behavior; repair only the part your
-> evidence disproved.
-<!-- END auto:spaced-retrieval -->
+Answer from memory, then run the check:
 
-<!-- BEGIN auto:offline-checkpoint -->
-> **Hardware-free checkpoint:** prove `multi-session manager rollback` without a microphone,
-> speakers, or provider credentials:
->
-> **Predict first:** Which failures release manager slots, and does one stop failure prevent the
-> peer stop?
->
-> ```bash
-> uv run python docs/teaching/15-operate-in-production/manager_probe.py
-> ```
->
-> **Evidence to find:** failed starts release slots; stop-all records one error and still
-> attempts both sessions.
->
-> **Explain the result:** Explain which rollback invariant prevents one failed session from
-> blocking another.
->
-> [See all 16 checkpoints](../#hardware-free-checkpoint-spine).
-<!-- END auto:offline-checkpoint -->
+A bot waits 500 ms to be sure the caller has finished. Its STT delivers the final text after
+300 ms. If you buy an STT that needs only 30 ms, how much sooner does the bot answer?
 
-## Prerequisites
-
-- [Chapter 14.](../14-bring-your-own-agent/)
-- `uv sync --extra quickstart --group dev`.
-- `OPENAI_API_KEY`.
-- Running this chapter makes live provider calls that may incur charges.
-  Review your provider billing and usage limits first.
-- Provider-backed scripts may send audio, transcripts, or prompts to configured
-  services. Use non-sensitive test content and review provider data-handling
-  policies first.
-- After setting provider keys, run `uv run easycat doctor` from the repo root; if keys live in `.env`, run `uv run easycat doctor --env-file .env`. Use `uv run easycat doctor --env-file .env --json` for parseable checks.
-- If keys live in `.env`, also add `--env-file .env` after `uv run`
-  in the chapter command you run.
-
-> **Minimum to skip the ladder:** chapter 13 (you need a
-> `create_session` user) and chapter 11 (the debugger UI consumes
-> journals). Chapter 14's bridge layer is helpful background but
-> not required to use `SessionManager`.
-
-## Diff from chapter 14
-
-- **Added:** `SessionManager` and its `add` / `remove` /
-  `stop_all` / `connection(...)` surface; the public lifecycle
-  surface (`async with session:`, `stop`, and `stop(force=True)`)
-  named and bounded — `start` is
-  unchanged from earlier chapters; the
-  debugger entry points (`serve_bundle`,
-  `serve_session`); the `easycat` CLI (`init`, `doctor`,
-  `explain`, `bundles`, `inspect`, `validate`); `latency_gate.py` —
-  a captured production-bundle percentile and sample-count gate.
-- **Modified:** the demo runs through `SessionManager.connection`
-  instead of a bare `async with session:` block.
-
-<!-- BEGIN auto:diff prev=14-bring-your-own-agent src=main.py trim_blank_context=true -->
-<details>
-<summary>Full unified diff vs <code>14-bring-your-own-agent/main.py</code> (auto-generated)</summary>
-
-```diff
---- docs/teaching/14-bring-your-own-agent/main.py
-+++ docs/teaching/15-operate-in-production/main.py
-@@ -1,22 +1,8 @@
--"""Chapter 14 — bring your own agent via GenericWorkflowBridge.
-+"""Chapter 15 — operate in production.
-
--Chapter 13 handed ``agents.Agent(...)`` to ``EasyConfig(agent=...)``.
--Under the hood, ``create_session`` wrapped it in an
--``OpenAIAgentsBridge`` so the runtime could drive it. This chapter
--drops the OpenAI Agents SDK and plugs in a plain async class — the
--same Session code, a different brain.
--
--Three things this script demonstrates:
--
--1. A ``GenericWorkflowBridge`` in *deep mode* — our workflow gets a
--   ``cancel_token`` alongside the user text, so we can stop the LLM
--   stream the instant the user barges in.
--2. Session actions: the workflow enqueues an ``EndCallAction`` when
--   the user says goodbye. ``CoreSessionActionExecutor`` dispatches
--   it and the session stops after the current turn.
--3. Output processors: a three-item pronunciation chain (strip
--   markdown, fix one name, pause on phone numbers) that runs on
--   every committed assistant utterance before it reaches TTS.
-+Start a real session, walk it through the full lifecycle, prove
-+the journal survives ``stop()``, export a bundle you could hand
-+to a teammate, and print the one-liner that opens the debugger UI.
-
- Dependencies:
-     uv sync --extra quickstart --group dev
-@@ -33,30 +19,19 @@
- import os
- import shlex
- import time
--from collections.abc import AsyncIterator
- from pathlib import Path
--from typing import TYPE_CHECKING
-
- from easycat import (
-     EasyConfig,
-+    JournalRecordKind,
-     LocalTransportConfig,
--    MarkdownStripProcessor,
-+    SessionManager,
-     attach_runtime_feedback,
-     create_session,
--    default_pronunciation_processors,
-     export_debug_bundle,
-     wait_for_shutdown_signal,
- )
--from easycat.cancel import CancelToken
--from easycat.integrations.agents import GenericWorkflowBridge
--from easycat.integrations.agents.base import AgentRecorder, CancellationMode
--from easycat.llm_output_processing import LLMOutputProcessor
--from easycat.session.actions import CoreSessionActionExecutor, EndCallAction, SessionActions
-
--if TYPE_CHECKING:
--    from openai import AsyncOpenAI
--
--MODEL = "gpt-5.6-luna"
- RUNS_DIR = Path(__file__).parent / "runs"
-
-
-@@ -76,191 +51,96 @@
-     )
-
-
--def pronunciation_command(path: Path) -> str:
--    """Inspect the scheduler's provider-ready pronunciation payloads."""
-+def debugger_command(path: Path, *, port: int = 8765) -> str:
-+    """Open the maintained debugger CLI on this captured bundle."""
-     return shlex.join(
-         [
-             "uv",
-             "run",
-             "easycat",
--            "journal",
--            "grep",
-+            "debugger",
-+            "serve",
-             str(_display_path(path)),
--            "--query",
--            "tts_payload_prepared",
--            "--json",
-+            "--port",
-+            str(port),
-         ]
-     )
-
-
--def build_output_processors() -> list[LLMOutputProcessor]:
--    """Build the chapter's pronunciation stack from the public factory."""
--    return [
--        MarkdownStripProcessor(),
--        *default_pronunciation_processors(
--            name_pronunciations={"easycat": "ee zee cat"},
--            phone_ellipsis_count=1,
--        ),
--    ]
--
--
--class MyWorkflow:
--    """Our brain. No framework — just async + OpenAI chat completions.
--
--    Deep mode is opted into by the signature: as long as
--    ``on_user_turn`` names a ``recorder`` parameter, the bridge runs
--    us in deep mode and wires ``cancel_token`` through. We don't
--    actually need the recorder here (we aren't journalling tool
--    calls), but naming it is the switch. The history hooks below
--    keep our private message list aligned with what the caller heard.
-+def build_session():
-+    """Same shape as ch 13's Local cell. For a real deployment you
-+    would typically bump ``debug`` to ``"full"`` and swap
-+    ``journal_backend`` to ``"sqlite+litestream"`` so journals
-+    survive a process crash; we leave both at teaching defaults
-+    here so the run stays fast.
-     """
-
--    def __init__(self, client: AsyncOpenAI, actions: SessionActions) -> None:
--        self._client = client
--        self._actions = actions
--        self._history: list[dict] = [
--            {
--                "role": "system",
--                "content": (
--                    "You are a helpful voice assistant. Keep replies under two sentences. "
--                    "If the user says goodbye or asks to hang up, reply with a brief "
--                    "farewell — the transport layer will hang up for you."
--                ),
--            }
--        ]
-+    from agents import Agent  # type: ignore[import-untyped]
-
--    async def on_user_turn(
--        self,
--        text: str,
--        *,
--        recorder: AgentRecorder,  # unused here, but names the deep mode switch
--        cancel_token: CancelToken | None,
--    ) -> AsyncIterator[str]:
--        self._history.append({"role": "user", "content": text})
--
--        # Toy intent check; a real app would route via tool calls.
--        if any(w in text.lower() for w in ("bye", "hang up", "goodbye")):
--            # Ask the session to stop after this turn finishes speaking.
--            # no_interrupt=True holds barge-in until the hang-up runs.
--            self._actions.enqueue(
--                EndCallAction(reason="user requested hang-up", no_interrupt=True)
--            )
--            reply = "Sure, ending the call. Goodbye."
--            self._history.append({"role": "assistant", "content": reply})
--            yield reply
--            return
--
--        stream = await self._client.chat.completions.create(
--            model=MODEL,
--            reasoning_effort="none",
--            messages=self._history,
--            stream=True,
--        )
--        full = ""
--        try:
--            async with stream as response_stream:
--                async for chunk in response_stream:
--                    if cancel_token is not None and cancel_token.is_cancelled:
--                        break
--                    delta = chunk.choices[0].delta.content or ""
--                    if not delta:
--                        continue
--                    full += delta
--                    yield delta  # the bridge wraps each chunk as a text_delta event
--        finally:
--            # BridgeTemplate closes this generator on barge-in. Commit the
--            # delivered prefix before apply_interruption rewrites it to what
--            # the caller actually heard.
--            if full:
--                self._history.append({"role": "assistant", "content": full})
--
--    def apply_interruption(self, delivered_text: str, mode: CancellationMode) -> None:
--        """Rewrite private history to the portion the caller actually heard."""
--        suffix = "..." if delivered_text and mode is CancellationMode.IMMEDIATE_STOP else ""
--        self.replace_last_assistant_text(f"{delivered_text}{suffix}")
--
--    def replace_last_assistant_text(self, text: str) -> None:
--        """Let interruption (and EasyConfig strip_markdown cleanup) update private history."""
--        for message in reversed(self._history):
--            if message["role"] == "assistant":
--                message["content"] = text
--                return
--            if message["role"] == "user":
--                # No assistant output was generated for this turn. Do not
--                # rewrite the previous turn's already-committed response.
--                return
--
--    def snapshot_state(self) -> dict[str, object]:
--        """Allowlist privacy-safe workflow metadata for debug artifacts."""
--        last_assistant = next(
--            (
--                str(message["content"])
--                for message in reversed(self._history)
--                if message["role"] == "assistant"
--            ),
--            "",
--        )
--        return {
--            "message_count": len(self._history),
--            "history_roles": [str(message["role"]) for message in self._history],
--            "last_assistant_chars": len(last_assistant),
--            "session_action_pending": self._actions.has_pending,
--        }
-+    config = EasyConfig(
-+        agent=Agent(
-+            name="assistant",
-+            instructions="You are a helpful voice assistant. Keep replies brief.",
-+        ),
-+        transport=LocalTransportConfig(),
-+        stt="openai",
-+        tts="openai",
-+        debug="light",
-+    )
-+    return create_session(config)
-
-
- async def main() -> None:
--    from openai import AsyncOpenAI
--
-     if not os.getenv("OPENAI_API_KEY"):
-         raise SystemExit("Set OPENAI_API_KEY.")
-
--    # The custom workflow owns this client; EasyCat only owns providers and
--    # transports it creates from EasyConfig. Keep the caller-owned scope outer.
--    async with AsyncOpenAI() as client:
--        actions = SessionActions()  # shared: workflow enqueues, session drains
--        workflow = MyWorkflow(client, actions)
--        bridge = GenericWorkflowBridge(workflow)
--        assert bridge.deep_mode, "deep mode required for mid-turn interruption"
-+    # ── 1. SessionManager for multi-session servers ───────────────
-+    # In a real server (WebSocket handler, Twilio websocket,
-+    # whatever) you'd scope a session to a connection key and let
-+    # the manager tear it down on disconnect. We only run one here,
-+    # but the shape is the same.
-+    manager: SessionManager[str] = SessionManager()
-+    session = build_session()
-+    attach_runtime_feedback(session)
-
--        # A tiny pronunciation pipeline. Processors run serially on every
--        # committed assistant utterance before the text reaches TTS; a
--        # raise in one is logged and the next runs (fail-open).
--        processors = build_output_processors()
-+    session_key = f"local-{int(time.time())}"
-+    async with manager.connection(session_key, session):
-+        print(f"Session {session_key!r} started via SessionManager.")
-+        print("Talk. Ctrl-C to stop.\n")
-+        try:
-+            await wait_for_shutdown_signal(session)
-+        except (KeyboardInterrupt, asyncio.CancelledError):
-+            pass
-+    # manager.connection exited -> session.stop() -> private teardown.
-+    print("Session stopped; manager released the slot.")
-
--        config = EasyConfig(
--            agent=bridge,  # ← the whole point of this chapter
--            transport=LocalTransportConfig(),
--            stt="openai",
--            tts="openai",
--            output_processors=processors,
--            session_actions=actions,
--            action_executors=(CoreSessionActionExecutor(),),
--            debug="light",
--        )
--        session = create_session(config)
--        attach_runtime_feedback(session)
-+    # ── 2. Post-stop: journal still works, bundle still exports ───
-+    # The lifecycle invariant: Session.journal is always a read-only
-+    # JournalView. After stop(), that same view reads a preserved
-+    # postmortem backend, and export_debug_bundle() still works.
-+    assert session.journal is not None
-+    records = session.journal.read()
-+    counts: dict[str, int] = {}
-+    for rec in records:
-+        if rec.kind is not JournalRecordKind.EVENT:
-+            continue
-+        counts[rec.name] = counts.get(rec.name, 0) + 1
-+    print("\nPost-stop event counts (top 5):")
-+    for name, n in sorted(counts.items(), key=lambda kv: -kv[1])[:5]:
-+        print(f"  {n:>4}  {name}")
-
--        try:
--            async with session:
--                print("Talk to your custom agent. Say 'goodbye' to have it hang up.\n")
--                await wait_for_shutdown_signal(session)
--        finally:
--            # Session exit preserves the read-only journal view. Export while
--            # the custom workflow's client is still in its separately owned
--            # scope, including when shutdown arrives through cancellation.
--            RUNS_DIR.mkdir(exist_ok=True)
--            path = RUNS_DIR / f"ch14-bridge-{int(time.time())}.bundle"
--            try:
--                export_debug_bundle(session, path, overwrite=True)
--                print(f"Wrote bundle → {_display_path(path)}")
--                human_command, json_command = measurement_commands(path)
--                print("Measure this production-shaped bundle directly:")
--                print(f"  {human_command}")
--                print(f"  {json_command}")
--                print("Inspect its provider-ready pronunciation payloads:")
--                print(f"  {pronunciation_command(path)}")
--            except Exception as exc:  # noqa: BLE001 — teaching script
--                print(f"(no bundle written: {exc})")
-+    RUNS_DIR.mkdir(exist_ok=True)
-+    bundle_path = RUNS_DIR / f"ch15-{session_key}.bundle"
-+    export_debug_bundle(session, bundle_path, overwrite=True)
-+    print(f"\nWrote bundle → {_display_path(bundle_path)}")
-+    human_command, json_command = measurement_commands(bundle_path)
-+    print("Measure this production-shaped bundle directly:")
-+    print(f"  {human_command}")
-+    print(f"  {json_command}")
-+
-+    # ── 3. The debugger CLI ────────────────────────────────────────
-+    print("\nOpen the debugger UI on this bundle:")
-+    print(f"  {debugger_command(bundle_path)}")
-
-
- if __name__ == "__main__":
+```bash
+uv run python docs/teaching/13-swap-providers-and-transports/critical_path_probe.py
 ```
 
 </details>
-<!-- END auto:diff -->
+<!-- END auto:spaced-retrieval -->
 
-## Run
+## A phone call is not a web request
+
+A web server answers a request in a tenth of a second and forgets it. If something goes wrong, the
+browser asks again. Any server can answer, because nothing is remembered between two requests.
+
+A call is different in every one of these points:
+
+- **It lasts.** Five minutes is normal, and during all of it a new piece of sound arrives 50 times a
+  second.
+- **It has a memory.** The conversation, the half-finished sentence in the STT and the reply waiting
+  to be played live in one process. You cannot move them to another server.
+- **It cannot be repeated.** If the process dies, the caller hears the line go dead.
+- **It cannot wait.** A page that takes two seconds is slow. A bot that says nothing for two seconds
+  is broken.
+
+The rest of this chapter follows from that list.
+
+## Prerequisites
+
+- [Chapter 11](../11-journal/) for reading journals and [chapter 12](../12-evals-and-latency/) for
+  percentiles.
+- `uv sync --extra quickstart --extra debugger --group dev`. The `debugger` extra is for the browser
+  view of a recorded call.
+- `OPENAI_API_KEY`. Check it with `uv run easycat doctor`, or
+  `uv run easycat doctor --env-file .env` if it lives in `.env`; in that case also
+  add `--env-file .env` after `uv run` in the commands below.
+- Live runs may incur charges and send your audio and transcripts to OpenAI: review your billing and
+  usage limits and the provider data-handling policies, and use non-sensitive test content.
+
+Only `main.py` needs the key. The probes and the incident below run with `uv sync --group dev`
+alone.
+
+## Run it
 
 ```bash
 uv run python docs/teaching/15-operate-in-production/main.py
 ```
 
-Talk for a few seconds, Ctrl-C. You should see:
+Say a few sentences and press Ctrl-C. The script holds your one call the way a server holds many.
+When the call is over it reads the journal, saves a bundle, and prints the commands that measure it
+and open it in the browser.
 
-1. `Session 'local-…' started via SessionManager.`
-2. Your turn(s) happen.
-3. `Session stopped; manager released the slot.`
-4. A post-stop event-count summary (journal is still readable).
-5. A bundle path.
-6. Human and JSON `easycat latency` commands for that bundle.
-7. The one-liner to open the debugger on that bundle.
+## One session per call
 
-## The public lifecycle
+A `Session` belongs to one caller. It has its own connection to the STT, its own history and its own
+journal. You build a new one for each call and never use one twice, because the second caller would
+inherit the first one's conversation.
 
-```
-  ┌─────────────────┐   cfg.agent, providers wired
-  │ create_session  │
-  └────────┬────────┘
-           │ await session.start()
-           ▼
-  ┌─────────────────┐
-  │   Session live  │ ──► runtime backend appends records
-  └────────┬────────┘ ──► session.journal reads through JournalView
-           │ await session.stop()           (graceful drain)
-           │ await session.stop(force=True) (force-cancel)
-           ▼
-  ┌─────────────────┐   public stop paths run private backend teardown
-  │ Session stopped │ ──► journal.read() still works
-  └────────┬────────┘ ──► export_debug_bundle() still works
-           │ (implicit) journal finalized; read-only view preserved
-           ▼
-  ┌─────────────────┐
-  │   Postmortem    │ ──► SQLite backend closed; JournalView is read-only
-  └─────────────────┘
+What belongs to a session has to be closed with it: sockets, tasks, the journal file. The safest way
+to write that is a block:
+
+```python
+async with session:
+    await wait_for_shutdown_signal(session)
 ```
 
-| Method | What it does | When to use |
+Whatever happens inside, an exception included, leaving the block stops the session, and it does so
+at once. That is the safety net. On Ctrl-C you will not notice it, because `wait_for_shutdown_signal`
+first calls the gentler `session.stop()` itself. The ways to end a call differ in what the caller still
+hears:
+
+| You write | A reply that is being spoken |
+|---|---|
+| `async with session:` or `await session.stop(force=True)` | is cut off |
+| `await session.stop()` | is finished, for up to ten seconds; the caller cannot interrupt it any more |
+| `end_call()` in the agent ([chapter 14](../14-bring-your-own-agent/)) | is finished, however long it is |
+
+`stop()` has nothing to wait for if the bot has nothing to say, if the caller is speaking, or if the
+caller has hung up. Then it ends the session right away.
+
+A server has many of these blocks open at once and needs a list of them. That is `SessionManager`:
+
+```python
+manager = SessionManager()
+
+
+async def handle_call(call_id, connection):
+    session = build_session(connection)
+    async with manager.connection(call_id, session):
+        await connection.wait_closed()
+```
+
+The manager starts the session, keeps it under its key while the call lasts, and calls
+`session.stop()` at the end. If the start fails, the key is free again. If a *stop* fails, the key
+stays taken, so that you can see the session and try again. At shutdown, `stop_all()` stops everyone
+and reports which ones failed.
+
+## Everyone shares one loop
+
+Forty calls do not need forty threads. Python's event loop runs one small piece of work at a time: a
+frame for caller A, a frame for caller B, a word from the model for caller C. Each piece takes a
+fraction of a millisecond and then gives way at the next `await`. Most of a call is waiting, so this
+works well.
+
+It works as long as everybody gives way. Suppose caller B asks about an order, and your tool uses an
+ordinary blocking database driver that takes 1.2 seconds:
+
+```python
+async def look_up_order(order_id):
+    return database.query(order_id)  # no await: the loop stands still
+```
+
+The word `async` in front does not help. For 1.2 seconds Python does nothing else, and that includes
+caller A, who has never heard of your database.
+
+<!-- BEGIN auto:offline-checkpoint -->
+> **Try it now, no microphone or API key needed.**
+>
+> **Predict:** Caller B's agent waits 1.2 seconds for a database. Under which of the three ways
+> of writing that wait does caller A's call freeze too?
+>
+> ```bash
+> uv run python docs/teaching/15-operate-in-production/neighbour_stall_probe.py
+> ```
+>
+> **Look for:** only `blocking call` leaves caller A without service for more than 1,200 ms, and
+> caller A's own journal shows the loop lag.
+>
+> **Then explain:** Explain why caller A suffers although nothing in caller A's code is slow.
+<!-- END auto:offline-checkpoint -->
+
+One run gave these numbers:
+
+| Caller B's lookup | Longest time caller A was ignored | Loop lag in A's journal |
+|---|---:|---:|
+| `await` on an async client | 22 ms | 2 ms |
+| a blocking call | 1,219 ms | 653 ms |
+| the same call in a thread | 23 ms | 2 ms |
+
+Caller A should be served every 20 ms, and in the second row nobody listened or spoke to A for over
+a second. Every other caller in the process had the same second.
+
+The repair is short. Use an async client if there is one. Otherwise hand the call to a thread and
+wait for that:
+
+```python
+async def look_up_order(order_id):
+    return await asyncio.to_thread(database.query, order_id)
+```
+
+This is for calls that *wait*. A long calculation in Python keeps the interpreter busy even from a
+thread, so put that into another process.
+
+The last column is how you find out. Once a second EasyCat sets an alarm for itself and notes how
+late it went off, as `loop_lag_ms` in a `pipeline_heartbeat` record. Normal is a few milliseconds.
+The number is smaller than the stall, because the loop froze in the middle of a second. A stall of
+half a second can fall between two alarms and leave no trace, so a clean heartbeat is a good sign
+and no proof.
+
+## Turning callers away, and turning the server off
+
+Each call costs some processor time, memory and an open connection to every provider. Above some
+number, all calls get worse together. Where that is depends on your providers and your tools. The
+[Docker guide](../../deployment/docker.md) starts with about ten sessions per vCPU and tells you to
+measure.
+
+What do you do with caller number eleven? A web server would let the request wait. A caller who
+waits hears silence, and cannot tell a queue from a dead line. So **refuse at once**: a "busy"
+answer lets the phone system try another server or play an announcement. Decide it before you build
+a session, since building one already uses the resources you are short of. To serve more people you
+start more processes, and each call stays in the process that answered it.
+
+The other hard moment is a new version. Kill the process, and forty people are cut off in
+mid-sentence. Instead you **drain** it:
+
+1. Tell the load balancer "no new calls here, please". The process is still healthy, it is only not
+   *ready*. That is why servers have two health checks, one for "am I alive" and one for "may I have
+   more work".
+2. Let the current calls end by themselves, up to a limit.
+3. Stop what is left, with the `stop()` that lets a reply finish. Then close what the calls were
+   using: database pools, shared clients. In the other order, the last callers lose their database
+   while they are still talking.
+
+Calls that last five minutes need a limit of more than five minutes, so rolling out a new version
+takes longer than you are used to from web servers.
+
+## Metrics say that, journals say why
+
+You need two kinds of information, and one cannot replace the other.
+
+**Metrics** are numbers about everybody: running calls, refused calls, errors per minute, the P95 of
+the first sound, the loop lag. They are small, you keep them for months, and an alarm can watch
+them. They cannot tell you what happened in one particular call at 14:02.
+
+**Journals** are everything about one call: each transcript, each decision, each wait. They answer
+exactly that question, and they are far too big and too private to put on a dashboard.
+
+The connection between them is the session ID. Write it into your call log next to the phone
+system's own ID, so that "the call at 14:02" leads you to one journal. Do not make it a label on a
+metric: each call would become a new time series, and the metrics system would choke on them.
+
+How much a journal keeps is up to `debug`, and you have to choose before the incident:
+
+| `debug=` | Kept | After a crash |
 |---|---|---|
-| `async with session:` | Starts the session on entry and calls `stop(force=True)` on exit. | Preferred scoped idiom for examples and servers that tie one session to one block. |
-| `await session.stop()` | Public graceful halt. Drains in-flight work, disconnects transport, finalizes private backends, and preserves postmortem journal/bundle access. | The normal shutdown path. |
-| `await session.stop(force=True)` | Public force-cancel path. Cancels pipeline/provider work before the same teardown. | When graceful stop is stuck or the caller is exiting a scope. |
+| `"off"` | nothing | nothing |
+| `"light"` | the latest 10,000 records, in memory | lost |
+| `"full"` | everything, with audio, on disk | still there |
 
-The invariant worth memorising: **after `stop()`,
-`session.journal.read()` and `session.export_debug_bundle()` must
-still work.** `session.journal` is a stable, read-only `JournalView`
-for the entire session lifetime; application code never appends through
-it. During private teardown, EasyCat replaces the live backend behind
-that same view with a read-only SQLite wrapper or frozen in-memory
-snapshot. A caller that cached the view before stop can keep using it.
+When a session stops normally, its journal stays readable in both cases, although the sockets and
+providers are gone. That is how `main.py` can export its bundle after the call. Exercise 4 looks at
+the difference after a crash.
 
-Run the provider-free full-SQLite proof:
+## One incident, from complaint to cause
 
-```bash
-uv run python docs/teaching/15-operate-in-production/postmortem_probe.py
-```
-
-It executes a real text turn with the built-in echo agent, then shows
-the same public `JournalView` observing a `SqliteJournal` before stop and
-a `ReadonlySqliteJournal` afterward. It also exports and reloads a bundle
-after stop and verifies that its record sequence matches the postmortem
-view. The temporary data directory is removed when the probe exits.
-
-## `SessionManager`
-
-For a multi-connection server — WebSocket, Twilio Media Streams,
-whatever — you want something tracking which session belongs to
-which connection, with a guaranteed stop on disconnect.
-`SessionManager` is that thing.
-
-```python
-manager: SessionManager[str] = SessionManager()
-
-
-async def handle_connection(ws):
-    # See examples/twilio_app.py for the full per-connection wiring:
-    # an EasyConfig(..., transport=TwilioConnectionTransport(ws))
-    # is built per socket and handed to `create_session`, then the
-    # manager.
-    session = build_session_for(ws)
-    async with manager.connection(connection_id, session):
-        await ws.wait_closed()
-    # connection context exited → session.stop() ran
-```
-
-Key properties:
-
-- `add(key, session)` reserves a unique key, then awaits
-  `session.start()`. If start fails or the add task is cancelled, the
-  manager's reservation is released before the exception or cancellation
-  is re-raised. If another session has already claimed the key, it is
-  preserved. The session's own start path owns rollback of resources it
-  opened before that interrupted start.
-- `stop_all()` gathers all sessions' `stop()` calls concurrently and returns a
-  `SessionStopReport`; one failure never prevents the remaining attempts.
-  Inspect `report.failures` (or `report.ok`) instead of relying on logs alone.
-  Successfully stopped sessions are removed; failed or cancelled teardowns
-  stay registered for a later retry. Pass `force=True` for that final forced
-  sweep.
-- `connection(key, session)` is the context-manager sugar for
-  `add` + `remove`.
-- Do not call `remove()` / `stop_all()` on a key while application code
-  is still active inside its `connection(...)` block. Coordinate
-  cancellation of those handler tasks first, then perform the final
-  sweep.
-
-Run the provider-free [manager probe](manager_probe.py) to see two
-active slots, duplicate-key rejection, ordinary and cancelled-start
-rollback, key reuse, and context-managed removal without opening a
-microphone. Its final `stop_all()` sweep also proves that every captured
-session is asked to stop, one stop failure does not abort the rest of
-the sweep, and the failed entry remains available for retry. The structured
-result appears under `stop_all.report`; the intentional matching log is
-captured under `stop_all.expected_error` instead of leaking to stderr and
-making the probe itself look failed.
-
-A real Twilio server using exactly this shape lives in
-`examples/twilio_app.py`. Crack it open after this chapter.
-
-The session each connection gets is built by a small factory.
-Note the teaching defaults — `debug="full"` and
-`journal_backend="sqlite+litestream"` would be production
-choices; the file keeps them at the chapter defaults so the run
-stays fast:
-
-<!-- BEGIN auto:snippet src=main.py symbol=build_session -->
-```python
-def build_session():
-    """Same shape as ch 13's Local cell. For a real deployment you
-    would typically bump ``debug`` to ``"full"`` and swap
-    ``journal_backend`` to ``"sqlite+litestream"`` so journals
-    survive a process crash; we leave both at teaching defaults
-    here so the run stays fast.
-    """
-
-    from agents import Agent  # type: ignore[import-untyped]
-
-    config = EasyConfig(
-        agent=Agent(
-            name="assistant",
-            instructions="You are a helpful voice assistant. Keep replies brief.",
-        ),
-        transport=LocalTransportConfig(),
-        stt="openai",
-        tts="openai",
-        debug="light",
-    )
-    return create_session(config)
-```
-<!-- END auto:snippet -->
-
-## The debugger
-
-`src/easycat/debugger/` ships an `aiohttp` single-process web UI
-that serves a timeline + per-turn waterfall + record inspector
-over a bundle or a live session. For a captured bundle or SQLite
-journal, use the maintained operator CLI; it binds to loopback and
-opens the browser by default:
+A customer writes: "I asked your bot when you close, and it said nothing for ages." This script
+produces that call. It runs two callers in one process and saves a bundle for each:
 
 ```bash
-uv run easycat debugger serve runs/ch15-local-123.bundle --port 8765
+uv run python docs/teaching/15-operate-in-production/incident.py
 ```
 
-The Python entry points remain available when you need to embed the
-debugger in application code; `serve_session` is the live-session
-attachment:
+**First, is it true?** Look at the waits in caller A's call.
 
-```python
-from easycat.debugger import serve_bundle, serve_session
-
-# Offline: bundle on disk.
-serve_bundle("runs/ch15-local-123.bundle", port=8765)
-
-# Online: live session, non-blocking.
-thread = serve_session(session, port=8765, in_thread=True)
+```bash
+uv run easycat latency docs/teaching/15-operate-in-production/runs/incident/caller-a.bundle
 ```
 
-On the browser side you get per-stage spans per turn, the journal
-record list filterable by kind and stage, and the text transcript
-reconstructed from `stt_final` / assistant deltas. For chapter 11's
-bug-hunting, `serve_bundle` on one of the
-planted bundles is an instructive follow-up.
+```text
+ turn         vad->stt  stt->req  req->token  token->tts  vad->tts
+ turn-0001        62.6     140.0       251.2       117.9     571.6
+ turn-0002        61.0     140.4      1550.0       102.6    1854.0
+ turn-0003        61.2     139.8       250.8       102.3     554.2
+```
+
+It is true. The second answer took 1.9 seconds instead of 0.6, and all the extra time is in
+`req->token`, the wait for the agent's first word. So the model was slow that time. Many
+investigations end there.
+
+**Was it the model?** If the whole process had stood still, the wait would look the same. The
+heartbeat can tell the two apart. This command searches for a lag of 100 ms or more:
+
+```bash
+uv run easycat journal grep docs/teaching/15-operate-in-production/runs/incident/caller-a.bundle \
+  --regex --query 'loop_lag_ms\D+\d{3}' --json
+```
+
+```text
+"turn_id": "turn-0002-972be49d",
+"name": "pipeline_heartbeat",
+"data": {"loop_lag_ms": 554.104, ...}
+```
+
+One match, in just that turn. The model is innocent. Even if its answer had arrived, nobody was free
+to read it.
+
+**Who stopped the loop?** Nothing in caller A's journal can say, because caller A did nothing wrong.
+So look at who else was in the process at the time. The output above shows no clock, but every record
+carries one, `timing.wall_ns` ([chapter 11](../11-journal/)). On a busy server you would compare it across
+all the calls, with `load_bundle(path).records()` in Python. Here only one other call was running, so the
+search is short:
+
+```bash
+uv run easycat journal grep docs/teaching/15-operate-in-production/runs/incident/caller-b.bundle \
+  --query look_up_order
+```
+
+```text
+ seq  turn       name                detail
+  73  turn-0002  tool_phase_changed  tool_name=look_up_order; call_id=lookup-1; phase=start
+  74  turn-0002  tool_phase_changed  tool_name=look_up_order; call_id=lookup-1; phase=result
+```
+
+Caller B asked about an order. The lookup is a blocking call, which you find by reading `ShopAgent`
+in [`incident.py`](./incident.py).
+
+**Did the fix work?** Replace the call with `await asyncio.to_thread(time.sleep, 1.4)`, record again
+under another name, and compare:
+
+```bash
+uv run python docs/teaching/15-operate-in-production/incident.py --name fixed
+uv run easycat diff docs/teaching/15-operate-in-production/runs/incident/caller-a.bundle \
+  docs/teaching/15-operate-in-production/runs/fixed/caller-a.bundle
+```
+
+Caller A's second turn is about 1,300 ms faster, and the other two are the same. Caller B still
+waits for the lookup. That is B's own question, and what B should hear in the meantime is a matter
+for [chapter 7](../07-tools/).
+
+Notice what made this possible. Both calls had a journal, the journals of *other* calls were still
+there, and you could tell which calls had been in the same process.
+
+## Keep it from coming back
+
+The next blocking call will be written by somebody who has not read this page. Let a machine look at
+the number. `latency_gate.py` reads the output of `easycat latency PATH --json` and fails if a
+percentile is over your limit:
+
+```bash
+uv run easycat latency docs/teaching/15-operate-in-production/runs/incident/caller-a.bundle --json \
+  | uv run python docs/teaching/15-operate-in-production/latency_gate.py \
+      --metric 'vad->tts' --percentile p95 --max-ms 1000 --min-samples 3
+```
+
+```text
+{"max_ms": 1000.0, "metric": "vad->tts", ..., "observed_ms": 1854.0, "reason": "over_budget", "status": "fail"}
+```
+
+Look at the P95 and not at the middle value: P50 here is 572 ms, and by that number nothing
+happened. The gate also fails if there are too few turns to judge, because a missing measurement
+should not look like a good one. Use at least twenty turns in earnest.
+
+## Recordings of people
+
+A bundle contains what somebody said to you, and with `debug="full"` also how it sounded. Names,
+addresses and card numbers get spoken in calls. Decide these things before the first customer calls,
+together with whoever is responsible for privacy where you work:
+
+- **Do callers know?** Many places require you to tell them that they are recorded, or that they
+  talk to a machine.
+- **What do you store?** `journal_redaction="secrets"`, the default, removes API keys and keeps the
+  transcripts. `"pii"` also removes transcripts, prompts, phone numbers and links, and they cannot
+  be brought back. `capture_audio=False` never stores sound.
+- **For how long?** By default old journals are packed into an archive folder.
+  `journal_retention="delete"` removes them.
+- **Who can open it?** The debugger has no login and belongs on `127.0.0.1`. For a colleague or a
+  coding agent, make a redacted copy with `uv run easycat bundles export PATH`.
+
+## How EasyCat does it
+
+You do not have to build the server parts of this chapter yourself. `VoiceServer` puts them around
+your agent for calls from a browser or over a WebSocket:
+
+| You need | In `VoiceServer` |
+|---|---|
+| one session per call | a factory you provide, and a `SessionManager` inside |
+| to refuse callers early | `max_sessions`. The default of 64 is far too many for a small server, so set what you measured, for example 10 on one vCPU. Above it, a WebSocket is closed with code 1013 and a WebRTC offer gets a 503 |
+| two health checks | `/health/live` and `/health/ready`; the second says `at_capacity` or `draining` |
+| to drain | `drain_mode="await_natural_end"` and a `drain_timeout_s` that fits your calls |
+| metrics | `/metrics` counts sessions, requests and refusals as JSON; latencies and the loop lag go out through OpenTelemetry |
+| no open door | it does not listen beyond this machine without a login |
+
+Mind the default for draining. `drain_mode="stop_sessions"` does not wait for callers to finish: every
+call ends after the reply that is being spoken, or at once if there is none. And `drain_timeout_s` is 30
+seconds, less than most calls.
+
+The [multi-caller chapter](../../using-easycat/09-multi-caller/) shows the code, and
+[production operations](../../using-easycat/11-production-ops/) and
+[running production servers](../../deployment/production-servers.md) cover the deployment. For phone
+calls, start from [`examples/twilio_app.py`](../../../examples/twilio_app.py). If you build your own
+server, [`examples/ws_supervisor_server.py`](../../../examples/ws_supervisor_server.py) uses
+`manager.connection(...)` as shown above.
 
 ## The `easycat` CLI
+
+You have used several commands so far. These are the questions you will ask most often:
+
+| Question | Command |
+|---|---|
+| Is this computer set up? | `uv run easycat doctor` |
+| Which turn was slow, and where? | `uv run easycat latency PATH` |
+| What happened in this call? | `uv run easycat inspect PATH` |
+| Where is this word, tool or error? | `uv run easycat journal grep PATH --query TEXT` |
+| Is the new version better? | `uv run easycat diff OLD NEW` |
+| Can I listen to it? | `uv run easycat debugger serve PATH` |
+| What does this error code mean? | `uv run easycat explain CODE` |
+| Something is wrong. Where do I start? | `uv run easycat explain troubleshooting` |
+
+<details markdown="1">
+<summary>Every command, with a sentence on each</summary>
 
 From this repo, run CLI commands through `uv run` so they use the
 checked-out EasyCat package and virtualenv. In an installed app
@@ -691,10 +466,11 @@ Run easycat explain json-schema for CLI JSON.
   It is the side-effect-free, ahead-of-deploy counterpart to a server's
   `/health/ready` check; add `--json` (`uv run easycat plan --json`) for the
   standard machine-readable envelope, and `--profile` to plan a non-default
-  `[voice.<profile>]`. Roles the session does not build are reported as `off`
-  — the `vad` role, for instance, when the profile's STT declares
-  `native_endpointing` and owns turn boundaries — so their extras are not
-  counted as blocking gaps.
+  `[voice.<profile>]`. Roles the session does not build, such as a
+  `noise_reducer` nobody enabled, are reported as `off`, and their extras are
+  not counted as gaps. If the profile's STT ends turns itself, the `vad` role
+  is marked `barge_in_only`: without a VAD the session still runs, so a missing
+  extra is a warning there.
 - **`uv run easycat docs`** — prints the maintained docs map and route
   descriptions so installed users can jump to quickstart, examples, teaching
   chapters, architecture and maintenance guides, deployment, observability,
@@ -772,73 +548,343 @@ Run easycat explain json-schema for CLI JSON.
 bundles and SQLite journals. Use `serve_session(...)` from Python when
 the debugger must stay attached to a live in-process `Session`.
 
-## Gate captured production latency directly
-
-Chapters 2–12 use compact synthetic records to teach one concept at a
-time. Chapters 13–15 emit the real runtime's **production shape**:
-paired `stage_start` / `stage_complete` spans plus explicit critical-path
-milestones. Do not translate production records back into the synthetic
-fixture shape for evaluation. The maintained `easycat latency` command
-already reconstructs the waterfall and percentile distribution directly.
-
-```bash
-uv run easycat latency PATH --json \
-  | uv run python docs/teaching/15-operate-in-production/latency_gate.py \
-      --metric 'vad->tts' --percentile p95 --max-ms 2000 --min-samples 5
-```
-
-The gate fails separately for an exceeded budget and an insufficient
-sample count; both produce JSON that CI can archive. The 2000 ms value is
-only an example—set it from your deployment's SLO and baseline. When CI
-should collect fresh live samples across provider conditions instead,
-use `uv run easycat validate latency --sweep --baseline PATH`.
-
-## Telephony deep-cuts, briefly
-
-`src/easycat/telephony/` has a dozen more modules you haven't
-seen: `DTMFAggregator`, `VoicemailDetector`, the `ivr.py`,
-`screening.py`, and `compliance.py` modules, plus
-`TwilioSessionActionExecutor` from ch 14. They're plug-ins to
-the same `Session` you've run since chapter 13.
+</details>
 
 ## Try breaking it
 
-1. Run `manager_probe.py`. Why are both interrupted-start slots reusable
-   even though the manager never calls `stop()` on either interrupted
-   object? Why does the failing `stop_all()` session not prevent its peer
-   from stopping?
-2. Compare scoped production JSON reports from
-   `uv run easycat doctor --provider openai --environment production --json`
-   with `OPENAI_API_KEY` unset and set. Which rows appear or change?
-3. Pipe a production bundle's `easycat latency --json` report into
-   `latency_gate.py`. Trigger both `over_budget` and
-   `insufficient_samples`; why should CI distinguish them?
-4. Run `postmortem_probe.py`. Why is `append` absent both before and
-   after stop even though the backend type changes? Which object keeps
-   its identity, and which object is replaced?
+1. In `neighbour_stall_probe.py`, set `LOOKUP_S` to `0.3`. Caller A is still ignored for a third of
+   a second. What does the loop lag say now?
+2. In the same probe, give both calls the key `"caller-a"`. What does the manager do with the second
+   one, and what would happen to the first caller if it replaced the session instead?
+3. With a key and a microphone: run `main.py`, ask for a story and press Ctrl-C while the bot is
+   telling it. Which row of the table under "One session per call" did you get? Look up
+   `wait_for_shutdown_signal` in `src/easycat/helpers.py` to see why.
 
 <!-- BEGIN auto:practice-handoff -->
-## Practice and self-check
+## Practice
 
-Work through [the chapter exercises](./EXERCISES.md), then try their closing
-self-check from memory. If an answer is weak, rerun the hardware-free
-checkpoint or revisit the section that owns the gap.
+Work through [the exercises](./EXERCISES.md), then answer the self-check at the end
+of that page without looking back here.
 <!-- END auto:practice-handoff -->
 
 ## The ladder, complete (really)
 
-You have:
+You started with a list of numbers from a microphone. Since then you have turned sound into text
+while somebody was talking, decided when they had finished, spoken a sentence before the next one
+was written, stopped when they interrupted, and removed the bot's own voice from its ears. You
+measured all of it, exchanged every part, and kept one caller from silencing another.
 
-- Built each pipeline stage from scratch (chapters 0-9).
-- Operated the pipeline with real signal hygiene, observability,
-  and evaluation (chapters 10-12).
-- Swapped providers and transports, then swapped the agent
-  framework itself (chapters 13-14).
-- Stood up the operational surface: multi-session management,
-  lifecycle discipline, the debugger, the CLI (this chapter).
+When something goes wrong with a bot you have never seen, these questions will get you far:
 
-Every remaining EasyCat surface is either a new provider plugged
-into the same factories, a new transport plugged into the same
-config, a new bridge plugged into the same shim, or a new telephony
-deep-cut plugged into the same executors. The ladder stops here
-because the pattern doesn't change.
+- Which of the waits is it: the end of the turn, the STT, the agent, the voice, or the line?
+- What did the caller hear, as opposed to what the agent wrote?
+- What does the journal say happened, and which record would show that you are wrong?
+
+From here, the [feature ladder](../../using-easycat/) builds applications with the parts you now
+understand, [extending EasyCat](../../extending/) is for writing your own provider, transport or
+bridge, and the [architecture page](../../architecture.md) maps the code.
+
+## What changed in the code
+
+Compared with chapter 14's `main.py`:
+
+- The custom agent, the actions and the output processors are gone. This chapter is about what
+  surrounds the agent.
+- `build_session()` makes a fresh session, so that a server could call it once for each caller.
+- `SessionManager.connection(key, session)` replaces `async with session:`.
+- After the call, the script reads the stopped session's journal and counts the events.
+- It prints one more command, which opens the bundle in the browser debugger.
+
+<!-- BEGIN auto:diff prev=14-bring-your-own-agent src=main.py trim_blank_context=true -->
+<details markdown="1">
+<summary>Every line that changed since <code>14-bring-your-own-agent/main.py</code></summary>
+
+```diff
+--- docs/teaching/14-bring-your-own-agent/main.py
++++ docs/teaching/15-operate-in-production/main.py
+@@ -1,15 +1,9 @@
+-"""Chapter 14 — bring your own agent.
++"""Chapter 15 — operate in production.
+
+-Chapter 13 handed EasyCat an agent built with the OpenAI Agents SDK. This script uses
+-the same audio pipeline with a plain Python class as the agent. The class:
+-
+-1. streams its reply, so the first sentence can be spoken while the rest is written;
+-2. stops writing when the caller interrupts, and corrects its own history afterwards;
+-3. hangs up when the caller says goodbye, after the farewell has been spoken.
+-
+-Three output processors also adjust each piece of text just before the TTS reads it.
+-
+-    uv run python docs/teaching/14-bring-your-own-agent/main.py
++Run one live call the way a server runs many: a ``SessionManager`` starts the session,
++holds it under a key while the call lasts, and stops it when the call ends. Afterwards the
++journal can still be read, so the script counts what happened, saves a bundle, and prints
++the commands that open it.
+
+ Dependencies:
+     uv sync --extra quickstart --group dev
+@@ -26,29 +20,19 @@
+ import os
+ import shlex
+ import time
+-from collections.abc import AsyncIterator
+ from pathlib import Path
+-from typing import TYPE_CHECKING
+
+ from easycat import (
+     EasyConfig,
++    JournalRecordKind,
+     LocalTransportConfig,
+-    MarkdownStripProcessor,
++    SessionManager,
+     attach_runtime_feedback,
+     create_session,
+-    default_pronunciation_processors,
+     export_debug_bundle,
+     wait_for_shutdown_signal,
+ )
+-from easycat.cancel import CancelToken
+-from easycat.integrations.agents.base import AgentRecorder, CancellationMode
+-from easycat.llm_output_processing import LLMOutputProcessor
+-from easycat.session.actions import EndCallAction, SessionActions
+
+-if TYPE_CHECKING:
+-    from openai import AsyncOpenAI
+-
+-MODEL = "gpt-5.6-luna"
+ RUNS_DIR = Path(__file__).parent / "runs"
+
+
+@@ -68,170 +52,83 @@
+     )
+
+
+-def pronunciation_command(path: Path) -> str:
+-    """List the exact text that was handed to the TTS."""
++def debugger_command(path: Path, *, port: int = 8765) -> str:
++    """The command that opens this recording in the browser debugger."""
+     return shlex.join(
+         [
+             "uv",
+             "run",
+             "easycat",
+-            "journal",
+-            "grep",
++            "debugger",
++            "serve",
+             str(_display_path(path)),
+-            "--query",
+-            "tts_payload_prepared",
+-            "--json",
++            "--port",
++            str(port),
+         ]
+     )
+
+
+-def build_output_processors() -> list[LLMOutputProcessor]:
+-    """Turn text written for a screen into text written for a voice."""
+-    return [
+-        MarkdownStripProcessor(),
+-        *default_pronunciation_processors(
+-            name_pronunciations={"easycat": "ee zee cat"},
+-            phone_ellipsis_count=1,
++def build_session():
++    """Build a fresh session. A server calls this once per call and never reuses one."""
++    from agents import Agent  # type: ignore[import-untyped]
++
++    config = EasyConfig(
++        agent=Agent(
++            name="assistant",
++            instructions="You are a helpful voice assistant. Keep replies brief.",
+         ),
+-    ]
+-
+-
+-class MyWorkflow:
+-    """An agent with no framework: a message list and the OpenAI chat API."""
+-
+-    def __init__(self, client: AsyncOpenAI, actions: SessionActions) -> None:
+-        self._client = client
+-        self._actions = actions
+-        self._history: list[dict] = [
+-            {
+-                "role": "system",
+-                "content": (
+-                    "You are a helpful voice assistant. Your words are read aloud, so write "
+-                    "plain sentences without lists or links. Keep replies under two sentences."
+-                ),
+-            }
+-        ]
+-
+-    async def on_user_turn(
+-        self,
+-        text: str,
+-        *,
+-        recorder: AgentRecorder,  # naming this parameter selects deep mode
+-        cancel_token: CancelToken | None,
+-    ) -> AsyncIterator[str]:
+-        self._history.append({"role": "user", "content": text})
+-
+-        # A keyword check keeps the example short. A real agent would use a tool call.
+-        if any(w in text.lower() for w in ("bye", "hang up", "goodbye")):
+-            # This only queues the request. EasyCat hangs up after the farewell has been
+-            # spoken. no_interrupt=True: talking over the farewell does not cancel it.
+-            self._actions.enqueue(
+-                EndCallAction(reason="user requested hang-up", no_interrupt=True)
+-            )
+-            reply = "Sure, ending the call. Goodbye."
+-            self._history.append({"role": "assistant", "content": reply})
+-            yield reply
+-            return
+-
+-        stream = await self._client.chat.completions.create(
+-            model=MODEL,
+-            reasoning_effort="none",
+-            messages=self._history,
+-            stream=True,
+-        )
+-        full = ""
+-        try:
+-            async with stream as response_stream:
+-                async for chunk in response_stream:
+-                    if cancel_token is not None and cancel_token.is_cancelled:
+-                        break
+-                    delta = chunk.choices[0].delta.content or ""
+-                    if not delta:
+-                        continue
+-                    full += delta
+-                    yield delta
+-        finally:
+-            # This also runs when EasyCat closes the generator after a barge-in. Store what
+-            # was written; apply_interruption then cuts it back to what was heard.
+-            if full:
+-                self._history.append({"role": "assistant", "content": full})
+-
+-    def apply_interruption(self, delivered_text: str, mode: CancellationMode) -> None:
+-        """EasyCat calls this after a barge-in with the text the caller heard."""
+-        suffix = "..." if delivered_text and mode is CancellationMode.IMMEDIATE_STOP else ""
+-        self.replace_last_assistant_text(f"{delivered_text}{suffix}")
+-
+-    def replace_last_assistant_text(self, text: str) -> None:
+-        """Change the last reply, unless the caller has spoken since."""
+-        for message in reversed(self._history):
+-            if message["role"] == "assistant":
+-                message["content"] = text
+-                return
+-            if message["role"] == "user":
+-                # Nothing was written for this turn. Leave the previous reply alone.
+-                return
+-
+-    def snapshot_state(self) -> dict[str, object]:
+-        """Choose what a debug bundle may contain about this agent: counts, no words."""
+-        last_assistant = next(
+-            (
+-                str(message["content"])
+-                for message in reversed(self._history)
+-                if message["role"] == "assistant"
+-            ),
+-            "",
+-        )
+-        return {
+-            "message_count": len(self._history),
+-            "history_roles": [str(message["role"]) for message in self._history],
+-            "last_assistant_chars": len(last_assistant),
+-            "session_action_pending": self._actions.has_pending,
+-        }
++        transport=LocalTransportConfig(),
++        stt="openai-realtime",
++        tts="openai",
++        debug="light",  # "full" writes the journal to disk, so it survives a crash
++    )
++    return create_session(config)
+
+
+ async def main() -> None:
+-    from openai import AsyncOpenAI
+-
+     if not os.getenv("OPENAI_API_KEY"):
+         raise SystemExit("Set OPENAI_API_KEY.")
+
+-    # This script created the client, so this script closes it, after the session.
+-    async with AsyncOpenAI() as client:
+-        actions = SessionActions()  # the workflow adds requests, the session runs them
+-        workflow = MyWorkflow(client, actions)
++    # A server has one manager and many connections. Here there is one microphone, so
++    # there is one key.
++    manager: SessionManager[str] = SessionManager()
++    session = build_session()
++    attach_runtime_feedback(session)
+
+-        config = EasyConfig(
+-            agent=workflow,  # EasyCat finds on_user_turn and wraps it in a bridge
+-            transport=LocalTransportConfig(),
+-            stt="openai-realtime",
+-            tts="openai",
+-            on_agent_failure="Sorry, I lost my train of thought. Could you say that again?",
+-            output_processors=build_output_processors(),
+-            session_actions=actions,
+-            debug="light",
+-        )
+-        session = create_session(config)
+-        attach_runtime_feedback(session)
++    session_key = f"local-{int(time.time())}"
++    async with manager.connection(session_key, session):
++        print(f"Session {session_key!r} started via SessionManager.")
++        print("Talk. Ctrl-C to stop.\n")
++        try:
++            await wait_for_shutdown_signal(session)
++        except (KeyboardInterrupt, asyncio.CancelledError):
++            pass
++    # Leaving the block stopped the session and freed its key.
++    print("Session stopped; manager released the slot.")
+
+-        try:
+-            async with session:
+-                print("Talk to your custom agent. Say 'goodbye' to have it hang up.\n")
+-                await wait_for_shutdown_signal(session)
+-        finally:
+-            # The session has stopped by now, but its journal can still be read.
+-            RUNS_DIR.mkdir(exist_ok=True)
+-            path = RUNS_DIR / f"ch14-bridge-{int(time.time())}.bundle"
+-            try:
+-                export_debug_bundle(session, path, overwrite=True)
+-                print(f"Wrote bundle → {_display_path(path)}")
+-                human_command, json_command = measurement_commands(path)
+-                print("Measure it with:")
+-                print(f"  {human_command}")
+-                print(f"  {json_command}")
+-                print("See the exact text the TTS was given with:")
+-                print(f"  {pronunciation_command(path)}")
+-            except Exception as exc:  # noqa: BLE001 — teaching script
+-                print(f"(no bundle written: {exc})")
++    # The live resources are closed, but the journal stays readable.
++    assert session.journal is not None
++    records = session.journal.read()
++    counts: dict[str, int] = {}
++    for rec in records:
++        if rec.kind is not JournalRecordKind.EVENT:
++            continue
++        counts[rec.name] = counts.get(rec.name, 0) + 1
++    print("\nPost-stop event counts (top 5):")
++    for name, n in sorted(counts.items(), key=lambda kv: -kv[1])[:5]:
++        print(f"  {n:>4}  {name}")
++
++    RUNS_DIR.mkdir(exist_ok=True)
++    bundle_path = RUNS_DIR / f"ch15-{session_key}.bundle"
++    export_debug_bundle(session, bundle_path, overwrite=True)
++    print(f"\nWrote bundle → {_display_path(bundle_path)}")
++    human_command, json_command = measurement_commands(bundle_path)
++    print("Measure it with:")
++    print(f"  {human_command}")
++    print(f"  {json_command}")
++
++    print("\nOpen the debugger UI on this bundle:")
++    print(f"  {debugger_command(bundle_path)}")
+
+
+ if __name__ == "__main__":
+```
+
+</details>
+<!-- END auto:diff -->

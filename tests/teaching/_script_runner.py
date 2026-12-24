@@ -17,9 +17,10 @@ import runpy
 import subprocess as _subprocess
 import sys
 import traceback
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
+from importlib.machinery import ExtensionFileLoader
 from pathlib import Path
 from typing import Any, TypeAlias, cast
 
@@ -54,6 +55,23 @@ def _system_exit_code(exc: SystemExit, stderr: io.StringIO) -> int:
         return exc.code
     print(exc.code, file=stderr)
     return 1
+
+
+def _native_packages(names: Iterable[str]) -> set[str]:
+    """Return the top-level packages among ``names`` that loaded compiled code.
+
+    Compiled modules register state with the whole process, so importing one a
+    second time is not a fresh start: NumPy refuses, and soxr aborts Python if the
+    garbage collector has not yet freed the first copy.
+    """
+    return {
+        name.partition(".")[0]
+        for name in names
+        if isinstance(
+            getattr(getattr(sys.modules.get(name), "__spec__", None), "loader", None),
+            ExtensionFileLoader,
+        )
+    }
 
 
 def _execute_script(
@@ -101,9 +119,13 @@ def _execute_script(
         sys.path[:] = old_path
         # Probe scripts deliberately install fake optional dependencies such as
         # ``openai``. Restore every added or replaced module so one in-process
-        # probe cannot change import/skip decisions in a later test.
-        for name in sys.modules.keys() - old_modules.keys():
-            sys.modules.pop(name, None)
+        # probe cannot change import/skip decisions in a later test. Packages
+        # with compiled code are real, not fakes, and must stay loaded.
+        added = sys.modules.keys() - old_modules.keys()
+        keep = _native_packages(added)
+        for name in added:
+            if name.partition(".")[0] not in keep:
+                sys.modules.pop(name, None)
         for name, module in old_modules.items():
             if sys.modules.get(name) is not module:
                 sys.modules[name] = module

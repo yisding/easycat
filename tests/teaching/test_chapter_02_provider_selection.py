@@ -10,12 +10,18 @@ from pathlib import Path
 
 import pytest
 
+from easycat.audio_format import PCM16_MONO_24K, AudioChunk
 from easycat.debug.testing import load_bundle
 from easycat.events import STTEvent, STTEventType
+from easycat.runtime import InMemoryRingBuffer
 from tests.teaching import _script_runner as script_runner
+
+pytest.importorskip("numpy")
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "02-transcribe"
+LOUD = AudioChunk(data=b"\x00\x10" * 480, format=PCM16_MONO_24K)
+QUIET = AudioChunk(data=b"\x01\x00" * 480, format=PCM16_MONO_24K)
 
 
 def _load_streaming():
@@ -23,6 +29,7 @@ def _load_streaming():
     spec = importlib.util.spec_from_file_location("teaching_ch02_streaming", path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -35,7 +42,7 @@ class FakeTransport:
         self.events.append("connect")
 
     async def receive_audio(self):
-        yield object()
+        yield LOUD
 
     async def disconnect(self) -> None:
         self.events.append("disconnect")
@@ -68,10 +75,11 @@ class FakeSTT:
 
 
 @pytest.mark.parametrize(
-    ("provider", "env_var", "timing", "target_rate"),
+    ("provider", "env_var", "timing"),
     [
-        ("openai", "OPENAI_API_KEY", "after_stream_end", None),
-        ("deepgram", "DEEPGRAM_API_KEY", "during_audio", 24_000),
+        ("openai-realtime", "OPENAI_API_KEY", "during_audio"),
+        ("openai", "OPENAI_API_KEY", "after_stream_end"),
+        ("deepgram", "DEEPGRAM_API_KEY", "during_audio"),
     ],
 )
 @pytest.mark.asyncio
@@ -79,7 +87,6 @@ async def test_streaming_selector_drives_factory_and_bundle(
     provider: str,
     env_var: str,
     timing: str,
-    target_rate: int | None,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -111,7 +118,7 @@ async def test_streaming_selector_drives_factory_and_bundle(
     config = configs[0]
     assert config.provider == provider
     assert config.api_key == secret
-    if provider == "openai":
+    if provider != "deepgram":
         assert config.params is None
     else:
         assert config.params["sample_rate"] == 24_000
@@ -128,9 +135,7 @@ async def test_streaming_selector_drives_factory_and_bundle(
     assert selected["data"] == {
         "credential_env": env_var,
         "event_timing": timing,
-        "input_sample_rate_hz": 24_000,
         "provider": provider,
-        "provider_target_sample_rate_hz": target_rate,
     }
     assert any(record["name"] == "stt.final" for record in records)
     assert secret not in json.dumps(records)
@@ -138,7 +143,11 @@ async def test_streaming_selector_drives_factory_and_bundle(
 
 @pytest.mark.parametrize(
     ("provider", "env_var"),
-    [("openai", "OPENAI_API_KEY"), ("deepgram", "DEEPGRAM_API_KEY")],
+    [
+        ("openai-realtime", "OPENAI_API_KEY"),
+        ("openai", "OPENAI_API_KEY"),
+        ("deepgram", "DEEPGRAM_API_KEY"),
+    ],
 )
 def test_selector_names_the_missing_provider_credential(
     provider: str,
@@ -152,7 +161,72 @@ def test_selector_names_the_missing_provider_credential(
         chapter.build_stt_config(provider)
 
 
-def test_streaming_cli_exposes_both_providers() -> None:
+def test_streaming_defaults_to_easycats_own_default_provider() -> None:
+    from easycat.stt.factory import DEFAULT_STT_PROVIDER
+
+    assert _load_streaming().PROVIDERS[0] == DEFAULT_STT_PROVIDER
+
+
+@pytest.mark.asyncio
+async def test_finals_are_joined_and_the_wait_starts_at_the_last_sound(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    chapter = _load_streaming()
+
+    class TwoSegmentSTT(FakeSTT):
+        async def events(self):
+            yield STTEvent(type=STTEventType.PARTIAL, text="Look a table")
+            yield STTEvent(type=STTEventType.FINAL, text="Book a table")
+            await self.end_event.wait()
+            yield STTEvent(type=STTEventType.FINAL, text="for two.")
+
+    class QuietEndingTransport(FakeTransport):
+        async def receive_audio(self):
+            yield LOUD
+            for _ in range(20):
+                await asyncio.sleep(0.005)
+                yield QUIET
+
+    journal = InMemoryRingBuffer(capacity=20)
+    text = await chapter.run_streaming(
+        TwoSegmentSTT(), QuietEndingTransport(None), journal, "ch02-joined", duration_s=0.05
+    )
+
+    assert text == "Book a table for two."
+    output = capsys.readouterr().out
+    assert "2 segments: Book a table for two." in output
+    assert "ms after you stopped speaking." in output
+    [ready] = [record for record in journal.read() if record.name == "stt.text_ready"]
+    assert ready.data["segments"] == 2
+    # The microphone stayed open for about 50 ms of quiet, and that counts.
+    assert 40 <= ready.data["last_sound_to_mic_closed_ms"] <= ready.data["last_sound_to_text_ms"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_run_still_writes_its_bundle(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    chapter = _load_streaming()
+    monkeypatch.setenv("OPENAI_API_KEY", "placeholder")
+    chapter.RUNS_DIR = tmp_path / "runs"
+
+    class BrokenSTT(FakeSTT):
+        async def start_stream(self) -> None:
+            raise RuntimeError("provider refused the connection")
+
+    monkeypatch.setattr(chapter, "create_stt_provider", lambda _config: BrokenSTT())
+    monkeypatch.setattr(chapter, "LocalTransport", FakeTransport)
+
+    with pytest.raises(RuntimeError, match="refused"):
+        await chapter.main("openai-realtime")
+
+    [bundle] = chapter.RUNS_DIR.glob("*.bundle")
+    assert [record["name"] for record in load_bundle(bundle).records()] == [
+        "stt.provider.selected"
+    ]
+
+
+def test_streaming_cli_exposes_every_provider() -> None:
     completed = script_runner.run(
         [sys.executable, str(CHAPTER / "streaming.py"), "--help"],
         cwd=ROOT,
@@ -161,4 +235,4 @@ def test_streaming_cli_exposes_both_providers() -> None:
         text=True,
     )
 
-    assert "--provider {openai,deepgram}" in completed.stdout
+    assert "--provider {openai-realtime,openai,deepgram}" in completed.stdout

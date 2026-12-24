@@ -4,242 +4,256 @@
 [← Back to chapter](./README.md) · [Ladder index](../) · [Progress worksheet](../PROGRESS.md) · [Chapter 9 — Interruption / Barge-in →](../09-interruption/)
 <!-- END auto:navigation -->
 
+Tasks 1, 2 and 5 need no microphone and no keys. Task 3 needs only a microphone.
+
 <!-- BEGIN auto:exercise-protocol -->
-> **Completion evidence for every task**
->
-> 1. **Before hints:** keep your initial prediction or plan.
-> 2. **After the attempt:** keep the exact command or change and one observed field,
->    measurement, or behavior.
-> 3. **Before moving on:** explain in one sentence why the evidence supports or changes
->    your model.
->
-> A task is complete when all three are present. Keep a wrong first answer visible;
-> it is evidence to explain after revealing hints, not an answer to rewrite.
+> **How to use these.** Write down what you expect before you run anything, then
+> compare it with what happened. A wrong prediction is the useful kind: work out why
+> before you move on. Hints are ordered from nudge to answer, so open one at a time.
 <!-- END auto:exercise-protocol -->
 
-## 1. Separate threshold changes from classification errors
+## 1. Turn the threshold
 
-**Task.** Record several ambiguous pauses once with `--backend smart`,
-then re-score the same classifier outputs without another provider run:
+**Task.** In the chapter, "done" means a probability above 0.5. Look at the twelve utterances and
+their probabilities in `sample_pauses.json`. For a threshold of 0.3 and one of 0.85, write down
+which verdicts change, and which of the two mistakes becomes more frequent.
+
+Then let the script work it out:
 
 ```bash
-uv run python docs/teaching/08-smart-turn/threshold_sweep.py PATH \
-  --baseline 0.5 --candidate 0.3
+uv run python docs/teaching/08-smart-turn/threshold_sweep.py --sample --candidate 0.3
+uv run python docs/teaching/08-smart-turn/threshold_sweep.py --sample --candidate 0.85
 ```
 
-Replace `PATH` with the emitted bundle. The report identifies
-`newly_accepted` records. Create a JSON label file mapping each
-`smart_turn.classify` sequence to `true` when you were actually done at
-that pause and `false` when you intended to continue, then rerun with
-`--labels labels.json`. How do the baseline and candidate confusion
-counts differ? The file must label every classification sequence exactly;
-the sweep rejects missing and unknown keys instead of emitting partial metrics.
+A `false_positive` is a "done" that was wrong. A `false_negative` is a "not done" that was wrong.
+Which threshold would you choose for a line where people read out addresses?
 
 <!-- BEGIN auto:exercise-hints -->
 **Hints**
 
-After your first attempt, open Hint 1 only. Close it and try again before opening
-the next hint; keep each attempt in your evidence record.
+Try it first, then open one hint at a time.
 
 <details markdown="1">
 <summary>Hint 1 of 4</summary>
 
-The classifier outputs `P(end-of-turn)`. Scores above 0.3 up to
-   and including 0.5 are newly accepted by the candidate threshold, but
-   that fact alone says nothing about whether each decision is correct.
+A lower threshold accepts more pauses as endings. It can only add false positives and remove
+false negatives.
 
 </details>
 
 <details markdown="1">
 <summary>Hint 2 of 4</summary>
 
-A newly accepted decision is a false positive only when its
-   `user_was_done` label is `false`. Without labels the report leaves
-   `metrics` as `null` rather than inventing an error rate.
+At 0.3 two verdicts change. "I think so" (0.38) is now answered quickly, which is right. "I need
+milk, eggs" (0.44) is now cut off, which is wrong.
 
 </details>
 
 <details markdown="1">
 <summary>Hint 3 of 4</summary>
 
-Re-scoring one bundle holds the audio and model probabilities fixed,
-   isolating the threshold policy. Re-recording after editing
-   `SMART_THRESHOLD` is still useful for experiencing the UX, but it is
-   not a controlled metric comparison.
+At 0.85 the address is no longer cut off, and "Yes." (0.72) has to wait a full second.
 
 </details>
 
 <details markdown="1">
 <summary>Hint 4 of 4</summary>
 
-Lower thresholds usually trade fewer false negatives and earlier
-   commits for more false positives and user interruption. Tune on a
-   representative labeled set, not on probability counts alone.
+For addresses, prefer the higher one. Cutting someone off costs them the whole address again, and
+a late "yes" costs one second. Twelve invented examples are enough to see the trade, and far too few
+to choose a number for a real product.
 
 </details>
 <!-- END auto:exercise-hints -->
 
-## 2. Find a real misfire and keep it
+## 2. When does it pay?
 
-**Task.** Record an utterance where the `vad` backend gets it
-right and `smart` gets it wrong. Save both bundles. (You will
-need this in chapter 12 when you build an eval set.)
+**Task.** Now with EasyCat's numbers. The voice detector reports a pause after about 190 ms
+([chapter 4](../04-vad-preroll/)) and the model needs 40. "Done" ends the turn at once, and "not
+done" waits for `end_of_turn_silence_ms` more. Without smart-turn, a turn ends 190 ms plus
+`end_of_turn_silence_ms` after the last sound.
+
+Which share of the endings must the model recognise for smart-turn to be faster on average, if
+`end_of_turn_silence_ms` is 500 in both cases? And if you raise it to 1,500 only for the bot with
+smart-turn?
 
 <!-- BEGIN auto:exercise-hints -->
 **Hints**
 
-After your first attempt, open Hint 1 only. Close it and try again before opening
-the next hint; keep each attempt in your evidence record.
+Try it first, then open one hint at a time.
 
 <details markdown="1">
 <summary>Hint 1 of 4</summary>
 
-The easiest misfire to provoke: a list with level intonation
-   ("apples, bananas, pears"). Smart-turn may say "done" after
-   "bananas" because pitch was flat at that word.
+Call the share `a`. With smart-turn the average wait is `a` x 230 + (1 - `a`) x (230 + the silence
+setting).
 
 </details>
 
 <details markdown="1">
 <summary>Hint 2 of 4</summary>
 
-Another one: trailing "and?" with rising intonation. Smart-turn
-   should *not* fire (pitch up = continuation), but may
-   misclassify on noisy mics.
+The silence rule alone takes 690 ms. With 500 ms, the model's misses take 730.
 
 </details>
 
 <details markdown="1">
 <summary>Hint 3 of 4</summary>
 
-Save the bundle by copying it out of `runs/` before you re-run
-   (the `runs/` directory is gitignored but the file persists
-   until you re-run with the same session id).
+In the first case, recognising 8% of the endings is enough. A miss costs only the 40 ms that the
+model needed.
 
 </details>
 
 <details markdown="1">
 <summary>Hint 4 of 4</summary>
 
-A single real misfire is a tiny eval set of 1. Chapter 12
-   teaches you to grow this into dozens.
+In the second case a miss takes 1,730 ms, and the point is at about 69%. If the model recognises
+90%, the average is 380 ms, a little more than half of the 690 you started with, and people get more
+than a second to think.
 
 </details>
 <!-- END auto:exercise-hints -->
 
-## 3. Predict the cost of the "I was thinking..." case
+## 3. Catch it being wrong
 
-**Task.** Before running, predict whether smart-turn will hit or
-miss on the utterance *"I was thinking… we should order pizza."*
-Then run `--backend smart` and check.
-
-<!-- BEGIN auto:exercise-hints -->
-**Hints**
-
-After your first attempt, open Hint 1 only. Close it and try again before opening
-the next hint; keep each attempt in your evidence record.
-
-<details markdown="1">
-<summary>Hint 1 of 5</summary>
-
-The "…" pause is ~500 ms of soft silence. VAD will fire
-   `VADStopSpeaking` during it.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 2 of 5</summary>
-
-Smart-turn then sees the audio up to "thinking" and is asked
-   "is this end-of-turn?" Pitch at "thinking" is mid-falling but
-   not definitively final. Probability is likely in the 0.4-0.6
-   range — coin-flippy.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 3 of 5</summary>
-
-If the model says "not done" → pending state, no commit until
-   either the user resumes (chapter 8's "we should order pizza"
-   continues the same turn) or the fallback silence fires.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 4 of 5</summary>
-
-If the model says "done" → bot interrupts the user. Bad.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 5 of 5</summary>
-
-This is exactly why the *fallback* silence timeout exists.
-   Smart-turn is a speedup over the worst case, not a replacement
-   for the safety net.
-
-</details>
-<!-- END auto:exercise-hints -->
-
-## 4. Account for the whole fallback wait
-
-**Task.** Run the provider-free endpoint path probe:
+**Task.** Run `listen.py` and find three things that it judges wrongly, at least one in each
+direction. Try short answers, lists, addresses, spelling your name, trailing off, and a language
+other than English if you speak one.
 
 ```bash
-uv run python docs/teaching/08-smart-turn/endpoint_wait_probe.py
+uv run python docs/teaching/08-smart-turn/listen.py
 ```
 
-Before reading its JSON, calculate the total for each path. Then change
-the scripted classifier cost from 40 ms to 120 ms and predict which
-fields and totals move.
+Say each one three times. Does the probability stay the same? Then add your findings to
+`sample_pauses.json`, with the pause you made and the probability you saw, and print the table from
+the chapter again.
 
 <!-- BEGIN auto:exercise-hints -->
 **Hints**
 
-After your first attempt, open Hint 1 only. Close it and try again before opening
-the next hint; keep each attempt in your evidence record.
+Try it first, then open one hint at a time.
 
 <details markdown="1">
-<summary>Hint 1 of 5</summary>
+<summary>Hint 1 of 4</summary>
 
-Baseline VAD has no classifier or pending phase: its configured
-   800 ms silence wait is its whole endpoint wait.
+For a wrong "done", say something that could stand alone and is not over: "I'd like a pizza...
+with mushrooms."
 
 </details>
 
 <details markdown="1">
-<summary>Hint 2 of 5</summary>
+<summary>Hint 2 of 4</summary>
 
-Smart accept is early silence plus classifier inference:
-   `200 + 40 = 240 ms` in the original probe.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 3 of 5</summary>
-
-Smart fallback adds all three components:
-   `200 + 40 + 800 = 1,040 ms`. `SMART_FALLBACK_MS` starts after
-   classification; it is not a cap on the total endpoint wait.
+For a wrong "not done", answer with less than a sentence, or trail off: "well, I suppose..."
 
 </details>
 
 <details markdown="1">
-<summary>Hint 4 of 5</summary>
+<summary>Hint 3 of 4</summary>
 
-Raising only inference cost should move
-   `classification_inference_ms` and `endpoint_wait_ms`. It must not
-   change `silence_wait_ms` or `pending_wait_ms`.
+`pause_ms` is `null` for an utterance that was finished. Measure your pause by counting "one
+Mississippi", which is close enough here.
 
 </details>
 
 <details markdown="1">
-<summary>Hint 5 of 5</summary>
+<summary>Hint 4 of 4</summary>
 
-In a live run, compare the recorded components. Do not infer the
-   user-visible delay from a configured timeout alone.
+If the probability is about the same each time, another threshold can fix this case, and may break
+others. If it jumps from one side to the other, no threshold will get it right every time.
+
+</details>
+<!-- END auto:exercise-hints -->
+
+## 4. Hear the difference, then measure it
+
+**Task.** Run `main.py --backend vad` and ask five short questions. Do the same with
+`--backend smart`. Before you look at the printed numbers, write down which of the two gaps will
+differ, the turn gap or the voice-to-voice gap, and by how much.
+
+Now ask one question with a pause of about a second in the middle, on both backends.
+
+<!-- BEGIN auto:exercise-hints -->
+**Hints**
+
+Try it first, then open one hint at a time.
+
+<details markdown="1">
+<summary>Hint 1 of 4</summary>
+
+Where does each gap start? The choice of backend decides when the turn ends, and the final
+transcript comes after that.
+
+</details>
+
+<details markdown="1">
+<summary>Hint 2 of 4</summary>
+
+The voice-to-voice gap should shrink by about 560 ms on turns that the model gets right. The turn
+gap should stay about the same, apart from the usual variation of the services.
+
+</details>
+
+<details markdown="1">
+<summary>Hint 3 of 4</summary>
+
+The `turn.endpoint_commit` records in the bundle split each wait into the silence, the model and
+the safety net.
+
+</details>
+
+<details markdown="1">
+<summary>Hint 4 of 4</summary>
+
+At one second, both backends may cut you off. The silence rule gives up after 800 ms, and
+smart-turn's safety net after about the same time, because the voice detector needs 250 ms to notice
+that you are back.
+
+</details>
+<!-- END auto:exercise-hints -->
+
+## 5. Be patient at the right moment
+
+**Task.** Your bot asks "What's your card number?" and the caller reads sixteen digits from a card,
+in groups of four, with a second between them. Work out what happens with this chapter's settings.
+
+Then plan a change that is patient here and quick everywhere else. Which value in
+`MiniTurnDetector` would you change, who changes it, and when does it go back?
+
+<!-- BEGIN auto:exercise-hints -->
+**Hints**
+
+Try it first, then open one hint at a time.
+
+<details markdown="1">
+<summary>Hint 1 of 4</summary>
+
+A pause of one second is longer than the 790 ms that the detector forgives, even when the model
+says "not done" every time. The caller gets interrupted after every group.
+
+</details>
+
+<details markdown="1">
+<summary>Hint 2 of 4</summary>
+
+`fallback_ms` is the safety net. Three seconds would be enough here.
+
+</details>
+
+<details markdown="1">
+<summary>Hint 3 of 4</summary>
+
+The detector cannot know what the bot has just asked. The part that produces the reply knows, so
+it has to tell the detector, and set the value back after the next turn.
+
+</details>
+
+<details markdown="1">
+<summary>Hint 4 of 4</summary>
+
+There is a second way: ask for less. "What are the first four digits?" makes every turn short. It
+works on the phone too, where you can't see that somebody is still reading.
 
 </details>
 <!-- END auto:exercise-hints -->
@@ -247,36 +261,25 @@ In a live run, compare the recorded components. Do not infer the
 ## Self-check
 
 <!-- BEGIN auto:self-check-protocol -->
-> **Closed-book retrieval gate**
->
-> 1. Close the chapter narrative and every hint disclosure.
-> 2. Answer every numbered question below from memory, aloud or in writing.
-> 3. Support each answer with at least one observed field, measurement, or behavior
->    from your attempt record.
-> 4. Mark each answer **pass** or **retry** in your progress record.
->
-> If an answer needs notes, reopen only the section that owns the weak concept,
-> correct your explanation, close it, and retry. Continue only when every answer
-> passes without looking.
+> Close the chapter and answer from memory, out loud or in writing. If one question
+> stops you, reread only the section that covers it, then try again.
 <!-- END auto:self-check-protocol -->
 
-1. What input does smart-turn take, what does it output, and which record shows
-   the decision?
-2. Why must a fallback silence threshold remain when smart-turn is enabled,
-   and which fallback result demonstrates the need?
-3. Which two utterance patterns challenge the classifier, and what outcome
-   would reveal each failure?
-4. Why can STT-final-to-first-audio not measure an endpoint detector's latency
-   win, and which earlier timestamp is required?
-5. How do early silence, inference, and pending time add up to smart fallback
-   wait in your probe evidence?
+1. What are the two mistakes of endpointing, and why does a longer silence wait only trade one for
+   the other?
+2. What does smart-turn receive, and what does it return?
+3. Why is the voice detector still needed?
+4. In which case is this bot slower than the plain 800 ms rule, and by how much?
+5. Which gap shows the gain from this chapter, and why does the other one not?
+6. The model says "not done", and you go on 900 ms after your last sound. The safety net would have
+   waited until 1,040. Why does it still become two turns?
 
 <!-- BEGIN auto:exercise-completion -->
 ---
-Self-check complete? Prepare the cumulative spine, then replay it through this chapter:
+
+Replay every no-hardware checkpoint up to this chapter:
 
 ```bash
-uv sync --extra quickstart --group dev
 uv run python docs/teaching/offline_spine.py --run --through 8 --jobs 4 --show-evidence
 ```
 

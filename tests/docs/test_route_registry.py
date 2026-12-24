@@ -131,6 +131,7 @@ def test_cli_docs_routes_keep_primary_reader_order() -> None:
         "CLI and scaffolds",
         "Docs map",
         "Teaching ladder",
+        "How a voice agent works",
         "Progress worksheet",
         "First lesson",
         "EasyCat feature ladder",

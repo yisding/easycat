@@ -12,7 +12,6 @@ CHAPTER = ROOT / "docs" / "teaching" / "06-streaming-agent"
 TURN_GAP_SCRIPTS = [
     CHAPTER / "main.py",
     ROOT / "docs" / "teaching" / "07-tools" / "main.py",
-    ROOT / "docs" / "teaching" / "07-tools" / "blocking_tool.py",
     ROOT / "docs" / "teaching" / "08-smart-turn" / "main.py",
 ]
 

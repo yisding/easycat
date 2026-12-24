@@ -1,109 +1,132 @@
 # Chapter 11 Exercises
 
-The first six exercises are offline. Apply the last two only in a controlled
-staging environment.
+Exercises 1 to 5 run on your own machine without keys. Predict first, change one thing, then restore it.
+Exercises 6 and 7 need a staging server. Never practise failures on real callers.
 
-## 1. Keep and inspect the journal
+## 1. Choose what a crash can cost
 
-```bash
-uv run python docs/using-easycat/11-production-ops/main.py --data-dir .easycat/tutorial/ch11
-uv run easycat inspect .easycat/tutorial/ch11/journals/chapter-11-ops-checkpoint.sqlite
-uv run easycat inspect .easycat/tutorial/ch11/journals/chapter-11-ops-checkpoint.sqlite --json
-```
-
-Find the event and metric records, session ID, sequence order, and data fields.
-Explain why the journal accepts no late append through its postmortem view.
-
-## 2. Make readiness fail for each reason
-
-Construct `VoiceServerHealth` values for:
-
-- draining;
-- `active_sessions == max_sessions`;
-- route stack unavailable;
-- manifest not loaded;
-- a provider plan with blocking errors.
-
-For each, inspect `readiness_failures()`, `checks()`, and `to_payload()`. Verify
-the output contains no configured token or connection identifier.
-
-## 3. Test the metric cardinality firewall
-
-Try route templates from the server's enumerated set, then try a raw path with
-a query token and a path containing a user ID. The latter values must raise
-before emission.
-
-Design bounded labels for provider, transport, result, server state, and auth
-result. Decide where session-level correlation belongs instead.
-
-## 4. Run and inspect quick validation
+Run this twice:
 
 ```bash
-uv run easycat validate quick --json
-uv run easycat validate report .easycat/validation/latest.json --json
+uv run python docs/using-easycat/11-production-ops/crash.py
 ```
 
-Locate the run ID, lane, status, checks, failures, artifact paths, and timing.
-Write a CI condition using structured fields rather than matching console text.
+Then predict and test each change in `crash.py`:
 
-## 5. Define release evidence
+1. `RECORD_EVERY_S = 0.0002`, so that records come very fast. How many of the 157 survive, and why that
+   number?
+2. Restore it, and set `RECORD_NAME = "turn_ended"`.
 
-Create a release-record template with:
+<details markdown="1">
+<summary>Answer</summary>
 
-- source revision and wheel/image digest;
-- dependency lock and selected extras;
-- configuration/manifest revision without secret values;
-- quick/socket/contracts/stress/live/latency report links as applicable;
-- deployment region/provider identity;
-- approver, rollout time, rollback target, and retention period.
+1. 100. A batch is saved after 100 ms or 100 records. Here the 100 records come first, and the process
+   dies before the next batch is saved. 2. All 157. The end of a turn is always saved at once, so a crash
+   between two turns loses nothing.
 
-State which missing fields block promotion.
+</details>
 
-## 6. Design journal durability
+## 2. Restart, redirect, or neither?
 
-Choose `sqlite`, `sqlite+litestream`, or `libsql` for a hypothetical service.
-Specify RPO, RTO, retention, encryption, tenancy boundaries, access audit,
-redaction, quota, and deletion behavior.
+Decide for each situation what the platform should do with the process, and what `/health/live` and
+`/health/ready` should answer:
 
-Describe a crash drill and a restore drill. Include how you prove the restored
-journal is complete enough to inspect/replay and how you prevent a bundle with
-PII from leaving the approved boundary.
+1. All 20 sessions are in use.
+2. The event loop has been blocked for a minute.
+3. The speech service has an outage.
+4. A deploy has begun, and 12 people are still talking.
 
-## 7. Rehearse a rolling shutdown in staging
+Then look at what EasyCat reports. Run this in `uv run python`:
 
-With at least one long-lived test session:
+```python
+from dataclasses import replace
 
-1. observe ready/active/draining metrics;
-2. initiate shutdown;
-3. verify readiness fails before new connection attempts;
-4. let one session stop gracefully;
-5. make one session exceed the drain window and observe force escalation;
-6. verify both journals and process exit before the orchestrator deadline.
+from easycat.server import VoiceServerHealth
 
-Record timestamps so the configured time budget can be compared with reality.
+fine = VoiceServerHealth(
+    state="serving", active_sessions=2, max_sessions=20, draining=False, route_stack_ready=True
+)
+for change in ({}, {"active_sessions": 20}, {"state": "draining", "draining": True}):
+    health = replace(fine, **change)
+    print(health.is_ready(), health.readiness_failures(), health.checks())
+```
 
-## 8. Run a safe failure game day
+Which of your four situations does readiness not notice at all? What would tell you?
 
-Pick one provider failure, one ingress failure, and one storage/observability
-failure. For each, predict and then verify:
+<details markdown="1">
+<summary>Answer</summary>
 
-- caller-visible behavior;
-- readiness/liveness state;
-- bounded metric changes;
-- journal/debug evidence;
-- alert delivery and runbook usefulness;
-- cleanup, retry, rollback, and data-retention outcome.
+1. Leave it alone. Live answers 200. Ready answers 503 with `at_capacity`, so new callers go elsewhere.
+2. Restart it. A blocked loop answers nothing at all, so both addresses time out, and the platform counts a
+   timeout as a failure.
+3. Neither helps, and readiness does not notice: it knows nothing about a provider that breaks while you are
+   serving. The provider error metric tells you (`easycat.provider.errors.total`).
+4. Redirect. Ready fails with `draining`, and the process stays up until the calls are over.
 
-Do not inject failure into unapproved production traffic.
+</details>
+
+## 3. Try to leak a phone number
+
+```python
+from easycat.server import metrics
+
+metrics.record_request("/calls/+15551234567", duration_s=0.01, server_state="serving")
+```
+
+What happens? A colleague wants to know how often each customer calls. Where should that number come from,
+if not from a metric label?
+
+## 4. Do the arithmetic for a deploy
+
+Your longest acceptable call is 8 minutes. The load balancer needs 15 seconds to stop sending callers.
+You have 5 processes with 20 sessions each, and replace one at a time.
+
+1. What do you set for the `preStop` wait, `drain_mode` and `drain_timeout_s`?
+2. What is the smallest termination period for the process manager?
+3. How long can the whole deploy take?
+4. How many callers can you accept during it, if you stop old processes before starting new ones?
+
+<details markdown="1">
+<summary>Answer</summary>
+
+1. 15 seconds or a little more, `await_natural_end`, 480 seconds. 2. 15 + 480 + 10 (`force_shutdown_timeout_s`)
+= 505 seconds, so set about 530. 3. About 42 minutes for five in a row. 4. 80.
+
+</details>
+
+## 5. Decide what to keep
+
+Write down for your own service:
+
+- which `debug` mode you run in production, and what you give up with it;
+- how much of a call you may lose when the process, the machine or the disk fails;
+- how long you keep journals, and who may open them;
+- the exact steps to delete everything about one caller. Remember `archive/`, `crash-dumps/`, exported
+  bundles, and copies elsewhere.
+
+## 6. Deploy while you are talking
+
+On staging, start a call and ask for something long. Deploy a new version during the answer, and note
+the time of each:
+
+1. new callers are sent to another process;
+2. your call ends, by itself or not;
+3. the old process ends.
+
+Did the call survive? If not, which of the four steps in the chapter was missing? Repeat it with the
+default settings, to hear what your callers would hear.
+
+## 7. A bad afternoon
+
+Pick one failure from the list in the chapter. Before you cause it, write down what the caller hears, which
+metric moves, and what you will find in the journal. Cause it, and compare. If no signal told you about
+it, add one.
 
 ## Done when
 
-You can produce a release record and answer:
+You can say:
 
-- what was validated and which exact artifact was promoted;
-- why the process is or is not ready;
-- which signals are safe metrics versus sensitive forensic records;
-- what storage failure the journal survives;
-- how admission, graceful drain, force escalation, and the outer process
-  deadline compose;
-- how an operator detects, diagnoses, mitigates, and later reviews a failure.
+- which numbers show that callers suffer, and which only show that a machine is busy;
+- why a full server must fail readiness and pass liveness;
+- the order of a deploy that cuts nobody off;
+- what is left of a call after the process, the machine or the disk is gone.

@@ -39,8 +39,9 @@ async def test_batch_deletes_raw_wav_before_export(
     monkeypatch.setenv("OPENAI_API_KEY", "provider-free-probe")
     observed_paths: list[Path] = []
 
-    def fake_record(path: Path) -> None:
+    def fake_record(path: Path) -> float:
         path.write_bytes(b"raw microphone bytes")
+        return 1_500.0
 
     def fake_transcribe(path: Path):
         assert path.exists()
@@ -73,6 +74,8 @@ async def test_batch_deletes_raw_wav_before_export(
         "filename": "ch02-batch.wav",
     }
     assert by_name["stt.final"]["data"]["text"] == "sensitive transcript"
+    # The wait is counted from the last sound, so the quiet end of the recording is in it.
+    assert by_name["stt.final"]["data"]["last_sound_to_text_ms"] >= 1_500
     assert str(wav_path.parent) not in json.dumps(records)
 
 
@@ -86,8 +89,9 @@ async def test_batch_deletes_raw_wav_when_transcription_fails(
     monkeypatch.setenv("OPENAI_API_KEY", "provider-free-probe")
     observed_paths: list[Path] = []
 
-    def fake_record(path: Path) -> None:
+    def fake_record(path: Path) -> float:
         path.write_bytes(b"raw microphone bytes")
+        return 1_500.0
 
     def failing_transcribe(path: Path):
         assert path.exists()
@@ -108,3 +112,14 @@ async def test_batch_deletes_raw_wav_when_transcription_fails(
     assert not wav_path.exists()
     assert not wav_path.parent.exists()
     assert not chapter.RUNS_DIR.exists()
+
+
+def test_batch_finds_where_the_speaker_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
+    np = pytest.importorskip("numpy")
+    chapter = _load_batch(monkeypatch)
+    recording = np.zeros(5 * chapter.SAMPLE_RATE, dtype=np.int16)
+
+    assert chapter.quiet_tail_ms(recording) == 0.0  # nothing loud at all
+
+    recording[16_000:48_000] = 3_000  # sound from 1 s to 3 s, then 2 s of quiet
+    assert chapter.quiet_tail_ms(recording) == 2_000.0

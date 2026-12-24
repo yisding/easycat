@@ -129,7 +129,7 @@ provider, agent-framework, and local-model installs.
 | Run a local mic/speaker voice bot | [Install](#install) | `uv sync --extra quickstart --group dev`, then `uv run easycat doctor`; for `.env` keys, use `uv run easycat doctor --env-file .env` and `uv run --env-file .env python examples/openai_agents_voice.py` |
 | No mic or API key yet | [Journal demo](examples/journal_demo.py) and [hardware-free teaching spine](docs/teaching/#hardware-free-checkpoint-spine) | Run `uv run easycat console --voice-demo` or `uv run python examples/journal_demo.py`; use `uv run python docs/teaching/offline_spine.py --run --jobs 4` for one credential-free checkpoint from every chapter |
 | Learn EasyCat feature by feature | [EasyCat feature ladder](docs/using-easycat/) | Start with [`VoiceApp`](docs/using-easycat/00-first-voice-app/), then add one product capability per chapter |
-| Learn the pipeline step by step | [Teaching ladder](docs/teaching/) | Pick a chapter from its starting-point table |
+| Understand how voice agents work | [One-page overview](docs/teaching/how-voice-agents-work.md), then the [teaching ladder](docs/teaching/) | `uv run python docs/teaching/one_turn.py` shows a real session, with an interruption, and needs no mic or key |
 | Choose a runnable example | [Examples matrix](examples/README.md) | Use its chooser for no-key, browser, provider, or debugging examples |
 | Scaffold a new app | [CLI and scaffolds](#cli) | `uv run easycat init --list-templates` before `uv run easycat init my-agent` |
 | Contribute or validate a change | [Developer textbook](docs/development/) and [Contributing](CONTRIBUTING.md) | Read the system map, then use the [validation workflow](docs/validation.md) and run `uv run easycat validate quick` |
@@ -138,8 +138,10 @@ provider, agent-framework, and local-model installs.
 
 ## Learn the pipeline from scratch
 
-The 16-chapter [teaching ladder](docs/teaching/) walks the entire voice pipeline
-ground-up, from audio chunks through production operations. Each chapter is a
+Start with [How a voice agent works](docs/teaching/how-voice-agents-work.md), one
+page that follows a single question from the caller's mouth to the bot's reply.
+The 16-chapter [teaching ladder](docs/teaching/) then builds each part from
+scratch, from audio chunks to running many calls at once. Each chapter is a
 self-contained folder with a runnable program and exercises. Use this route when
 you want to understand the machinery rather than only assemble an application.
 

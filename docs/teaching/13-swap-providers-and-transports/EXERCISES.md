@@ -4,258 +4,208 @@
 [← Back to chapter](./README.md) · [Ladder index](../) · [Progress worksheet](../PROGRESS.md) · [Chapter 14 — Bring your own agent →](../14-bring-your-own-agent/)
 <!-- END auto:navigation -->
 
+Exercises 1 and 2 need no API key, microphone or speaker.
+
 <!-- BEGIN auto:exercise-protocol -->
-> **Completion evidence for every task**
->
-> 1. **Before hints:** keep your initial prediction or plan.
-> 2. **After the attempt:** keep the exact command or change and one observed field,
->    measurement, or behavior.
-> 3. **Before moving on:** explain in one sentence why the evidence supports or changes
->    your model.
->
-> A task is complete when all three are present. Keep a wrong first answer visible;
-> it is evidence to explain after revealing hints, not an answer to rewrite.
+> **How to use these.** Write down what you expect before you run anything, then
+> compare it with what happened. A wrong prediction is the useful kind: work out why
+> before you move on. Hints are ordered from nudge to answer, so open one at a time.
 <!-- END auto:exercise-protocol -->
 
-## 1. Add a Cartesia provider preset
+## 1. Which upgrade would you buy?
 
-**Task.** Add a `--provider-mix cartesia` preset (both STT and TTS
-via Cartesia's WebSocket API). What's the minimum diff from
-`deepgram-eleven`?
+Your bot has an STT that needs 900 ms for its final text and writes no punctuation, an agent that
+needs 400 ms, and a TTS that needs 150 ms. You can afford one of these:
 
-<!-- BEGIN auto:exercise-hints -->
-**Hints**
+- **A:** an STT that needs 300 ms, still without punctuation
+- **B:** an agent that needs 250 ms
+- **C:** the same slow STT, but it now writes "What time is it?" with the question mark
 
-After your first attempt, open Hint 1 only. Close it and try again before opening
-the next hint; keep each attempt in your evidence record.
-
-<details markdown="1">
-<summary>Hint 1 of 3</summary>
-
-Add `cartesia` to the `--provider-mix` choices and return
-   `{"stt": "cartesia", "tts": "cartesia"}` from
-   `provider_mix()`. Require `CARTESIA_API_KEY`, and install the
-   provider extra with `uv sync --extra cartesia --group dev`.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 2 of 3</summary>
-
-Check `src/easycat/stt/factory.py` and `src/easycat/tts/factory.py`:
-   Cartesia is already registered on both sides. The exercise
-   changes only this teaching script; the `Agent`, `Session`,
-   event bus, journal, and smart-turn configuration stay put.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 3 of 3</summary>
-
-First verify the preset without making a provider request:
-   import `main.py`, set a placeholder `CARTESIA_API_KEY`, and
-   assert that `provider_mix("cartesia")` returns those two string
-   shortcuts. A credentialed run writes the same production-shaped
-   bundle as the other chapter 13 cells, so inspect it directly with
-   `uv run easycat latency PATH --json`; no translator is needed.
-
-</details>
-<!-- END auto:exercise-hints -->
-
-## 2. Tightest P95/P50 ratio
-
-**Task.** Record about 20 matched turns per cell with the same short
-prompt ("What time is it?"). For each resulting production bundle,
-run `uv run easycat latency PATH --json`. Which provider mix has the
-tightest server-side p95/p50 ratio? What extra evidence would you
-need before making the same claim about transports end to end?
+Work out the time to first audio for today's bot, for A, B and C, and for A and C together. Then add
+the five rows to `SWAPS` in `critical_path_probe.py` and run it. Which upgrade is worth nothing on
+its own, and why is it worth something together with another one?
 
 <!-- BEGIN auto:exercise-hints -->
 **Hints**
 
-After your first attempt, open Hint 1 only. Close it and try again before opening
-the next hint; keep each attempt in your evidence record.
+Try it first, then open one hint at a time.
 
 <details markdown="1">
 <summary>Hint 1 of 4</summary>
 
-P95/P50 ratio measures *consistency*, not absolute speed. A
-   slow-but-consistent pipeline beats a fast-but-jittery one for
-   user experience.
+For each row, first decide which of the two parallel waits is longer. Only then add the agent and the
+   TTS.
 
 </details>
 
 <details markdown="1">
 <summary>Hint 2 of 4</summary>
 
-`easycat latency` reports production journal milestones through
-   the first server-side TTS byte. It can support a provider-pipeline
-   comparison without translating the bundle.
+A row looks like this:
+   `"today": replace(BASELINE, stt_final_ms=900),`
+   and `transcript="What time is it?"` is how you give it punctuation.
 
 </details>
 
 <details markdown="1">
 <summary>Hint 3 of 4</summary>
 
-It cannot prove browser or phone delivery latency. Pair WebRTC
-   runs with client `getStats()` artifacts and phone runs with
-   provider/PSTN timing before ranking transports.
+Today is 900 + 400 + 150 = 1,450. A saves 600 ms on the STT but only 400 ms for the caller, because the
+   500 ms endpoint wait takes over: 1,050. B gives 1,300.
 
 </details>
 
 <details markdown="1">
 <summary>Hint 4 of 4</summary>
 
-With only a few turns per cell, P95 is a single turn's
-   slowest run — noisy. Re-run each cell ~20 times for a
-   meaningful number.
+C still gives 1,450: the wait drops from 500 to 200 ms, but everyone is waiting for the STT anyway. With
+   A and C together the longer wait is the STT's 300 ms, which makes 850.
 
 </details>
 <!-- END auto:exercise-hints -->
 
-## 3. SendDTMFAction on a real call
+## 2. A third provider mix
 
-**Task.** Wire `SendDTMFAction` from chapter 7 into the agent (the
-user asks for "press 1 to continue"). What does the journal show
-on the Twilio preset? What does a user on the phone hear?
+Add `--provider-mix cartesia` to `main.py`, with Cartesia for both STT and TTS. Before you run
+anything, write down how many lines you expect to change, who will decide on your laptop that you
+have finished speaking, and whether you will still be able to interrupt the bot.
+
+Then add `"cartesia"` to `PROVIDER_MIXES` and a placeholder `CARTESIA_API_KEY` to `PLACEHOLDER_KEYS`
+in `matrix_probe.py`, run it, and compare `cartesia-local` with `openai-local`. Then find two ways
+to keep Cartesia's STT and let EasyCat decide when you have finished.
 
 <!-- BEGIN auto:exercise-hints -->
 **Hints**
 
-After your first attempt, open Hint 1 only. Close it and try again before opening
-the next hint; keep each attempt in your evidence record.
+Try it first, then open one hint at a time.
 
 <details markdown="1">
-<summary>Hint 1 of 5</summary>
+<summary>Hint 1 of 4</summary>
 
-This chapter's `main.py` has no action queue yet. Create
-   `actions = SessionActions()`, pass `session_actions=actions` to
-   `EasyConfig`, and give the agent a `@function_tool` that reaches the
-   queue — for example `RunContextWrapper[SessionActions]` with
-   `agent=OpenAIAgentsBridge(agent, context=actions)` (`EasyConfig`
-   accepts a pre-built bridge), or a closure. Without the queue the
-   session has nothing to drain and the journal stays silent; chapter 14
-   shows the same queue pattern.
+Cartesia is already registered on both sides, so `provider_mix()` only has to return
+   `{"stt": "cartesia", "tts": "cartesia"}`. Add the name to the `--provider-mix` choices and refuse to
+   start without `CARTESIA_API_KEY`, as the other mix does.
 
 </details>
 
 <details markdown="1">
-<summary>Hint 2 of 5</summary>
+<summary>Hint 2 of 4</summary>
 
-`SendDTMFAction(digits="1")` is dispatched to
-   `TwilioSessionActionExecutor`, which calls Twilio's REST API
-   to update the active call with `<Play digits="1">`. A successful
-   journal path is `session_action_requested`,
-   `session_action_started`, then `session_action_completed`; the
-   started record names `TwilioSessionActionExecutor`. The Twilio
-   preset wires it through `TelephonyConfig.twilio_actions` using
-   `TWILIO_ACCOUNT_SID` and `TWILIO_AUTH_TOKEN`.
+The three new rows say `"vad_used_for": "barge-in only"`, and Smart Turn is off even on Local. Plain
+   `cartesia` selects a model that decides by itself when the caller has finished. You can still interrupt
+   the bot.
 
 </details>
 
 <details markdown="1">
-<summary>Hint 3 of 5</summary>
+<summary>Hint 3 of 4</summary>
 
-The caller hears the tone, but the bot does not resume. The REST
-   update replaces the call's TwiML, so the `<Connect><Stream>` media
-   stream ends; with no further verbs after `<Play>`, Twilio completes
-   the call once the digits play. The executor knows this, so its
-   `SessionActionResult` requests `stop_session=True` and records
-   `media_stream_replaced: true`: look for both in the
-   `session_action_completed` record, followed by the session stopping.
-   That is the default `TwilioSessionActionConfig(dtmf_mode="rest")`.
-   With `dtmf_mode="in_band"` the session plays the key tones as audio
-   on the same stream instead: the result has `stop_session=False` and
-   `delivery: "in_band"`, the journal adds `dtmf_tones_sent` and
-   `dtmf_tones_completed`, and the bot keeps talking. Telnyx sends DTMF
-   as a native Call Control command and keeps the stream running.
+One way is `"cartesia/ink-whisper"`, a model that leaves the decision to EasyCat. The other is to keep
+   plain `cartesia` and pass `smart_turn=True`. Both rows then say `"turns and barge-in"`.
 
 </details>
 
 <details markdown="1">
-<summary>Hint 4 of 5</summary>
+<summary>Hint 4 of 4</summary>
 
-On the `local` transport, `CoreSessionActionExecutor` does not
-   claim DTMF. The journal records `session_action_requested`
-   followed by `session_action_failed` with `No session action
-   executor for send_dtmf`; there is no started or completed record.
-   The failure is observable rather than a silent no-op.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 5 of 5</summary>
-
-Exercise the executor with a fake Twilio client first, as
-   `tests/telephony/test_session_actions.py` does. If you try the
-   end-to-end path, use an isolated development account and number,
-   not production traffic.
+To hear the mix you need a key and `uv sync --extra quickstart --extra cartesia --group dev`. With plain
+   `cartesia`, `uv run easycat latency PATH` shows next to nothing under `stt->req`: there is no endpoint
+   wait left to sit out. The time Cartesia takes to decide is in `vad->stt`.
 
 </details>
 <!-- END auto:exercise-hints -->
 
-## 4. Trace scoped session teardown
+## 3. Fast or steady
 
-**Task.** Run the provider-free lifecycle probe:
+Needs keys and a microphone. Ask "What time is it in Lisbon?" about twenty times with each provider
+mix, on the same transport, and read each bundle with `uv run easycat latency PATH --json`.
 
-```bash
-uv run python \
-  docs/teaching/13-swap-providers-and-transports/session_scope_probe.py
-```
-
-Compare the `graceful` and `cancelled` traces. Explain why the graceful
-trace contains `stop(force=False)` followed by a force-stop no-op, while
-the cancelled trace has only an effective `stop(force=True)`. Then
-explain why postmortem export belongs after session scope exit but before
-the caller-owned client closes.
+Which mix has the lower P50 for `vad->tts`? Which one has the smaller P95 divided by P50? If they
+are not the same mix, which one would you put on a phone line? And what would you have to add before
+you could say which *transport* is faster?
 
 <!-- BEGIN auto:exercise-hints -->
 **Hints**
 
-After your first attempt, open Hint 1 only. Close it and try again before opening
-the next hint; keep each attempt in your evidence record.
+Try it first, then open one hint at a time.
 
 <details markdown="1">
-<summary>Hint 1 of 5</summary>
+<summary>Hint 1 of 4</summary>
 
-`wait_for_shutdown_signal()` calls default `stop(force=False)` after
-   SIGINT/SIGTERM so in-flight work can drain. An outer task cancellation
-   can bypass that call.
+P95 divided by P50 says how steady a bot is. 1.2 means a bad turn is hardly longer than a normal one; 4
+   means that every now and then the caller wonders whether the line is dead.
 
 </details>
 
 <details markdown="1">
-<summary>Hint 2 of 5</summary>
+<summary>Hint 2 of 4</summary>
 
-`async with session:` starts on entry and always calls
-   `stop(force=True)` on exit. If graceful stop already closed the
-   session, the second call is deliberately idempotent.
+With five turns the P95 is nearly the worst single turn. That is why you need about twenty.
 
 </details>
 
 <details markdown="1">
-<summary>Hint 3 of 5</summary>
+<summary>Hint 3 of 4</summary>
 
-Clean stop preserves a read-only journal view while releasing live
-   providers, transport, and writable storage.
-
-</details>
-
-<details markdown="1">
-<summary>Hint 4 of 5</summary>
-
-The outer client is not one of the providers constructed from
-   `EasyConfig`. A custom workflow captured it, so caller code retains
-   ownership and chooses its scope.
+Look at the column that varies most. If it is `req->token`, the difference between the mixes may be chance,
+   because both use the same agent.
 
 </details>
 
 <details markdown="1">
-<summary>Hint 5 of 5</summary>
+<summary>Hint 4 of 4</summary>
 
-Move `session.export_postmortem()` inside the session block in the
-   probe. The assertion no longer describes a postmortem export, even
-   though the fake object can still append an event.
+`easycat latency` stops when the first speech reaches EasyCat. To compare transports, add the
+   browser's own `getStats()` numbers, or a recording of the phone call.
+
+</details>
+<!-- END auto:exercise-hints -->
+
+## Bonus. Press a key on a real call
+
+Needs a Twilio development account and number. Do not try this on a line that customers use.
+
+Some calls end up at a menu: "for opening hours, press 1". Give the agent a tool that presses a key
+with `SendDTMFAction` from [chapter 7](../07-tools/). Predict what happens to your bot after the
+tone, then look it up in the journal. Run the same agent on `--transport local` and compare.
+
+<!-- BEGIN auto:exercise-hints -->
+**Hints**
+
+Try it first, then open one hint at a time.
+
+<details markdown="1">
+<summary>Hint 1 of 4</summary>
+
+Create `actions = SessionActions()`, pass `session_actions=actions` to `EasyConfig`, and let the tool call
+   `actions.send_dtmf("1")`, which queues a `SendDTMFAction`. [Chapter 14](../14-bring-your-own-agent/) shows the same
+   queue at work.
+
+</details>
+
+<details markdown="1">
+<summary>Hint 2 of 4</summary>
+
+In the journal, look for `session_action_requested`, `session_action_started` and
+   `session_action_completed`.
+
+</details>
+
+<details markdown="1">
+<summary>Hint 3 of 4</summary>
+
+By default EasyCat asks Twilio's REST API to play the tone. That replaces the instructions for the call,
+   so the audio stream ends and the bot is gone. The completed record says so with
+   `media_stream_replaced: true`. With `TwilioSessionActionConfig(..., dtmf_mode="in_band")` the tone is
+   played as sound on the same stream, and the bot stays on the line.
+
+</details>
+
+<details markdown="1">
+<summary>Hint 4 of 4</summary>
+
+On your laptop there is no phone line to press a key on. The journal shows `session_action_failed` with
+   `No session action executor for send_dtmf`, so you find out, instead of a silent no-op.
 
 </details>
 <!-- END auto:exercise-hints -->
@@ -263,34 +213,27 @@ Move `session.export_postmortem()` inside the session block in the
 ## Self-check
 
 <!-- BEGIN auto:self-check-protocol -->
-> **Closed-book retrieval gate**
->
-> 1. Close the chapter narrative and every hint disclosure.
-> 2. Answer every numbered question below from memory, aloud or in writing.
-> 3. Support each answer with at least one observed field, measurement, or behavior
->    from your attempt record.
-> 4. Mark each answer **pass** or **retry** in your progress record.
->
-> If an answer needs notes, reopen only the section that owns the weak concept,
-> correct your explanation, close it, and retry. Continue only when every answer
-> passes without looking.
+> Close the chapter and answer from memory, out loud or in writing. If one question
+> stops you, reread only the section that covers it, then try again.
 <!-- END auto:self-check-protocol -->
 
-1. Which two independent axes does the provider × transport matrix vary, and
-   which values remain fixed along each axis?
-2. Can you draw the one-code-change-per-axis diagram and cite the six-cell
-   matrix evidence that validates it?
-3. How does structural `event_bus` opt-in work, and which records distinguish
-   reconnect telemetry from HTTP provider-error telemetry?
-4. Why must session scope exit precede postmortem bundle export, and which
-   lifecycle evidence proves the preserved view remains readable?
+1. Your STT needs 100 ms, your endpoint wait is 500 ms, and somebody offers you an STT that needs 20
+   ms. What does the caller gain?
+2. Why can an STT that writes punctuation make the bot faster without being faster itself?
+3. You switch to an STT that decides on its own when the caller has finished. Which settings stop
+   having an effect, and what does EasyCat still use its VAD for?
+4. One 20 ms packet gets lost. What does the listener hear over a WebSocket, and what over WebRTC?
+5. A bot that felt quick on your laptop is slower on the phone, with the same providers. Which
+   default do you check first?
+6. Why does EasyCat ask Deepgram for 8,000 Hz speech on a phone call, and what does it do about
+   OpenAI, which only delivers 24,000 Hz?
 
 <!-- BEGIN auto:exercise-completion -->
 ---
-Self-check complete? Prepare the cumulative spine, then replay it through this chapter:
+
+Replay every no-hardware checkpoint up to this chapter:
 
 ```bash
-uv sync --extra quickstart --group dev
 uv run python docs/teaching/offline_spine.py --run --through 13 --jobs 4 --show-evidence
 ```
 

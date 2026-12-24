@@ -1,42 +1,79 @@
 # Chapter 1 — Run It Anywhere
 
-> Keep one voice product and choose whether it runs on your machine, in a
-> browser, behind a WebSocket, or on a phone call (Twilio here; Telnyx later).
+> Move the same app from your laptop to a browser, a WebSocket, or a phone line, and
+> learn what the caller hears differently in each place.
 
-Chapter 0 ended with one explicit deployment choice:
+Chapter 0 ended with `app.run("local")`. Change that one word and the same agent answers
+in a browser or on the phone:
 
 ```python
-app.run("local")
+app.run("browser")
 ```
 
-This chapter turns that string into a command-line argument. The agent and
-voice configuration stay the same while `VoiceApp` selects the matching
-transport, server, and session ownership model.
+The agent does not change. The conversation does. A phone line removes part of the
+sound, so the same caller gets misheard more often. A speaker in a room brings echo. And
+only `local` mode has smart turn switched on, so the same bot can feel quicker on your
+laptop than in the browser. This chapter helps you choose a mode and know those
+differences before your users find them.
 
 ## Prerequisites
 
-- Python 3.11+.
-- `uv sync --extra quickstart --extra webrtc --extra telephony --group dev`
-  from the repository root. `quickstart` covers local mode and the example
-  agent, `webrtc` adds browser mode, and `telephony` adds Twilio mode.
-  Telnyx mode needs the separate `telnyx` extra; chapter 10 covers its setup,
-  so this chapter's runnable commands do not include it.
-- `OPENAI_API_KEY` for the default OpenAI STT, TTS, and example agent.
-- Run `uv run easycat doctor` after exporting the key. If keys live in `.env`,
-  run `uv run easycat doctor --env-file .env`. Use
-  `uv run easycat doctor --json` or
-  `uv run easycat doctor --env-file .env --json` for parseable checks. When
-  running the chapter with that file, add `--env-file .env` after `uv run`.
-- Twilio mode also needs `TWILIO_STREAM_URL` and `TWILIO_AUTH_TOKEN`. The
-  stream URL must be a public `wss://` endpoint that reaches the media listener;
-  the auth token validates Twilio's signed `/twiml` webhook.
+- Python 3.11+ and the app from [chapter 0](../00-first-voice-app/).
+- `uv sync --extra quickstart --extra webrtc --extra telephony --group dev` from the
+  repository root. `webrtc` adds browser mode and `telephony` adds Twilio.
+- `OPENAI_API_KEY`. Check it with `uv run easycat doctor`, or
+  `uv run easycat doctor --env-file .env` if it lives in `.env`; in that case also
+  add `--env-file .env` after `uv run` in the commands below.
+- For Twilio only: `TWILIO_STREAM_URL` and `TWILIO_AUTH_TOKEN`, explained
+  [below](#twilio).
+- In a script, `uv run easycat doctor --json` or
+  `uv run easycat doctor --env-file .env --json` prints the same checks as JSON.
+- Live runs send audio and transcripts to your providers and may cost money.
 
-You can run the local, browser, and WebSocket modes without configuring
-Twilio.
+## What changes from place to place
+
+This command needs no key and opens no device. It asks EasyCat which settings each mode
+would use:
+
+```bash
+uv run python docs/using-easycat/01-runtime-modes/main.py inspect
+```
+
+```text
+mode       speech made at   EasyCat echo cancellation   smart turn
+local      24 kHz           on                          on
+browser    16 kHz           on                          off
+websocket  16 kHz           off                         off
+twilio     8 kHz            off                         off
+telnyx     16 kHz           off                         off
+```
+
+- **Speech made at** is the sample rate EasyCat asks the TTS provider for, so that the
+  voice fits the place it will be played. More samples per second keep more of the high
+  frequencies, and the voice sounds clearer.
+- **Echo cancellation** removes the bot's own voice from the microphone. It is off for a
+  WebSocket because the client has to do it, and off for phones because EasyCat leaves
+  it to the caller's phone.
+- **Smart turn** is the small model from chapter 0 that hears whether a sentence sounds
+  finished. Without it, EasyCat uses a fixed wait: 0.5 seconds of silence, or 0.2 when
+  the transcript ends in a full stop, question mark, or exclamation mark.
+  [Chapter 3](../03-conversation-controls/) explains the difference and how to change
+  it.
+
+The settings come from `app.resolve_config("browser")`, which returns the `EasyConfig`
+that mode would use. Call it in your own app when you want to know what you are about to
+run.
+
+### Which mode should I use?
+
+| You want | Mode | Who builds what the caller sees |
+|---|---|---|
+| To develop at your own desk | `local` | nobody |
+| Someone to try it from a web page | `browser` | EasyCat's bundled page |
+| To connect your own app or device | `websocket` | you |
+| To answer a phone number | `twilio`, or `telnyx` ([chapter 10](../10-telephony/)) | nobody; they dial |
 
 ## Run it
-
-Choose one mode:
 
 ```bash
 uv run python docs/using-easycat/01-runtime-modes/main.py local
@@ -45,171 +82,141 @@ uv run python docs/using-easycat/01-runtime-modes/main.py websocket
 uv run python docs/using-easycat/01-runtime-modes/main.py twilio
 ```
 
-With keys in a project `.env`, place the loader immediately after `uv run`:
+With the key in a project `.env`:
 
 ```bash
 uv run --env-file .env python docs/using-easycat/01-runtime-modes/main.py browser
 ```
 
-The source change from chapter 0 is the final line: instead of fixing
-`"local"`, the script passes the selected mode to the same `VoiceApp`.
-
-## Modes and boundaries
-
-These are the defaults all wrappers resolve. An explicit `agent=`, `stt=`,
-`tts=`, or `vad=` has the same meaning in `VoiceApp`, an `EasyConfig` preset,
-and `create_session`; `run` only adds lifecycle ownership and terminal
-feedback. Network listeners and live provider calls never begin during config
-resolution.
-
-| Entry / mode | Agent | STT / TTS | VAD | Transport and session ownership | Credentials | Feedback and live effects |
-|---|---|---|---|---|---|---|
-| `VoiceApp(...).run("local")` / `EasyConfig.mic()` | Explicit `agent=` is required before session creation | Explicit specs win; otherwise OpenAI Realtime STT + OpenAI TTS | `VADConfig(backend="auto")`; Smart Turn defaults on unless STT has native endpointing | Local mic/speaker; one EasyCat-owned session | Default chain uses `OPENAI_API_KEY`; selected providers use their catalogued keys | TTY feedback is automatic; opens audio devices and live provider calls can be billable |
-| `VoiceApp(...).run("browser")` / `EasyConfig.browser()` | Same resolution | Same resolution | Same resolution | WebRTC listener and one fresh session per peer; echo cancellation defaults on | Provider keys plus a serve token for non-loopback binds | Prints the browser URL; live provider calls can be billable |
-| `VoiceApp(...).run("websocket")` / `EasyConfig(transport=WebSocketTransportConfig())` | Same resolution | Same resolution | Same resolution | PCM/JSON WebSocket listener and one fresh session per client | Provider keys plus a serve token for non-loopback binds | Headless server; live provider calls can be billable |
-| `VoiceApp(...).run("twilio")` / `EasyConfig.phone()` | Same resolution | Same resolution | Same resolution | TwiML + media listeners and one fresh session per call | Provider keys, `TWILIO_STREAM_URL`, and `TWILIO_AUTH_TOKEN` | Receives real calls; telephony and provider usage can be billable |
-| `VoiceApp(...).run("telnyx")` / `EasyConfig.phone(provider="telnyx")` | Same resolution | Same resolution | Same resolution | Telnyx Call Control webhook plus media listeners and one fresh session per call | Provider keys plus Telnyx setup variables; requires the separate `telnyx` extra | Receives real calls; telephony and provider usage can be billable. See chapter 10 before running it |
-| `create_session(config)` | Uses exactly the config's resolved agent | Uses exactly the config's resolved provider descriptors | Uses exactly the config's resolved VAD/turn policy | Returns one unstarted caller-owned session | Validates configuration; creates clients but does not start streaming | No automatic terminal feedback and no media flow until `start()` |
-| `easycat console` | Built-in offline echo unless `--live` is explicit | Not applicable in offline mode | Not applicable | Text REPL, or scripted audio pipeline for `--voice-demo`; real mic/speaker for `--live` voice mode | No key offline; live mode requires its selected provider key | Offline by default; `--voice-demo` runs one scripted audio turn and writes a replayable bundle, while `--live` is the explicit network/billable boundary |
-
-The VAD column names concepts this chapter does not teach: `VADConfig`
-backends, Smart Turn, and "native endpointing" are
-[chapter 3](../03-conversation-controls/)'s subject. Read those cells as "the
-turn-taking defaults differ per mode" for now; chapter 3 explains each knob and
-when to change it.
-
-Inspect the common path before startup:
-
-```python
-preview = app.resolve_config("browser")
-print(type(preview.stt).__name__, type(preview.tts).__name__)
-print(type(preview.vad).__name__, type(preview.transport).__name__)
-```
-
-`resolve_config()` performs descriptor/default/credential validation but creates
-no session, provider client, audio device, or listener. A custom
-`config_factory` needs a real `transport=` argument because EasyCat will not
-invoke application code with a fake transport merely to inspect it.
-
 ### Local
 
-```bash
-uv run python docs/using-easycat/01-runtime-modes/main.py local
-```
-
-This is the only single-session mode. It records from your microphone, plays
-through your speakers, and stops on <kbd>Ctrl</kbd>+<kbd>C</kbd>. Later, when you
-need direct lifecycle control, `app.session("local")` can return that one
-unstarted session to you.
+One microphone, one pair of speakers, one conversation. It ends when you press
+<kbd>Ctrl</kbd>+<kbd>C</kbd>.
 
 ### Browser
 
-```bash
-uv run python docs/using-easycat/01-runtime-modes/main.py browser
-```
+Open the printed address and press **Start**. The page shows the transcript and a
+latency number for each turn.
 
-Open the printed URL and click **Start**. The browser negotiates a WebRTC peer
-connection, sends microphone audio as Opus, receives synthesized speech, and
-uses a data channel for transcript, turn, interruption, and latency events.
-The bundled page makes this the best server mode for human development.
+Browser mode uses *WebRTC*, the technology behind video calls. On an ordinary web
+connection, one lost packet holds back everything behind it, and the listener hears a
+silence followed by a rush of late sound. WebRTC normally carries audio in a way that
+lets it skip the lost piece and carry on. On hotel wifi, that is the difference between
+a click and a stall. [Transports](../../teaching/13-swap-providers-and-transports/) in
+the scratch ladder explains why.
+
+Browsers allow microphone access only on `localhost` or over HTTPS. If the page works on
+your laptop and finds no microphone from another machine, that is why.
 
 ### WebSocket
 
-```bash
-uv run python docs/using-easycat/01-runtime-modes/main.py websocket
-```
+This starts a server with no page. Your own client connects, sends microphone audio, and
+plays what comes back. The format is 16-bit PCM: one signed 16-bit number per sample, one
+channel, no compression, 16,000 samples a second unless the client announces another rate in
+its first message. This mode suits a mobile app, a kiosk, or another server on a good network.
 
-This starts a headless server for application clients. Each connection gets a
-fresh transport and a fresh session. Binary messages carry PCM16 audio; JSON
-messages negotiate format and carry control/events. The
-[browser playground guide](../../browser-playground.md) documents that wire
-vocabulary. If you just want to talk from a browser, choose `browser` mode
-instead.
+Whoever writes the client takes on three jobs that the bundled browser page does for
+you:
+
+1. **Play the chunks without gaps.** They arrive in bursts, faster than they play.
+2. **Cancel the echo.** In a browser, ask for it:
+   `getUserMedia({audio: {echoCancellation: true}})`. Otherwise the bot hears itself and
+   interrupts itself.
+3. **Throw away unplayed audio when a `{"type": "clear"}` message arrives.** EasyCat
+   sends it when the caller interrupts. If the client ignores it, the bot talks on for
+   as long as its buffer lasts.
+
+The [browser playground guide](../../browser-playground.md) documents every message.
 
 ### Twilio
 
-```bash
-uv run python docs/using-easycat/01-runtime-modes/main.py twilio
-```
+Expect the bot to mishear more on a phone, and expect it to be nobody's bug. A phone
+line carries sound
+[up to about 3,400 Hz](https://en.wikipedia.org/wiki/Voice_frequency). The hiss that
+makes an "s" an "s" and an "f" an "f" is strongest
+[near 7,000 Hz](https://typeset.io/pdf/acoustic-characteristics-of-english-fricatives-4u4b0mbjvw.pdf),
+so most of it never arrives. People solve this with "S as in Sam". For names and codes
+your agent needs the same habit: read them back and ask. Telnyx hands EasyCat audio at
+16 kHz, but sound that an ordinary line removed on the way does not come back.
 
-Twilio needs more than a one-word local switch because its media WebSocket must
-be reachable from the public internet. The script reads:
+Twilio runs on other people's computers, so it needs a public address for yours:
 
-- `TWILIO_STREAM_URL` — the public `wss://` URL Twilio should stream audio to.
-- `TWILIO_AUTH_TOKEN` — the account secret used to validate the signed TwiML
-  webhook before EasyCat mints a per-call media token.
+- `TWILIO_STREAM_URL` is the public `wss://` address where Twilio sends the call's
+  audio.
+- `TWILIO_AUTH_TOKEN` is your account secret. EasyCat uses it to check that a webhook
+  request really came from Twilio.
 
-Point the number's voice webhook at the public `/twiml` route. Chapter 10 will
-add outbound calls, screening, DTMF, voicemail detection, and call control;
-this rung only establishes the deployment boundary.
+Point the phone number's voice webhook at the public `/twiml` route.
+[Chapter 10](../10-telephony/) covers the rest of telephony.
 
 ## One app does not mean one shared session
 
-`local` mode builds one session. The three server modes can host concurrent
-callers, so EasyCat builds a new transport, pipeline, agent bridge, and session
-for every connection.
+`local` holds one conversation. Every other mode serves many callers at once, so EasyCat
+starts a fresh session per connection: its own transport, STT stream, agent bridge, and
+memory of the conversation.
 
-The `Agent(...)` passed in this lesson is a declarative framework
-specification. EasyCat knows it can safely adapt that specification into a
-fresh bridge per session. A built provider or bridge instance can hold mutable
-stream or conversation state and must not be shared across callers. For those
-advanced cases, construct the app with a per-connection factory:
+That works because what you passed to `VoiceApp` is a *description*. An `Agent(...)` or
+`stt="deepgram/nova-2"` can be used to build something new for each caller. An object
+that is already running, such as an open STT connection or an agent that remembers the
+last caller, cannot be shared. Two callers would end up in one conversation, so
+`VoiceApp` refuses such objects in the server modes.
+
+When you do need a new object per caller, or a setting that `VoiceApp` does not take
+directly, give it a function that builds the configuration for one connection:
 
 ```python
 def config_factory(transport):
-    return EasyConfig.browser(transport=transport, agent=make_agent())
+    return EasyConfig.browser(
+        transport=transport,
+        agent=make_agent(),  # a new agent for this caller
+        smart_turn=True,  # off by default in browser mode
+    )
 
 
 app = VoiceApp(config_factory=config_factory)
 ```
 
-Chapter 6 will build that factory and take ownership of the resulting
-`Session`. For now, remember the rule: reusable *specifications* may live on
-`VoiceApp`; mutable, already-built collaborators belong inside a
-`config_factory`.
-
 ## `run()` versus `serve()`
 
-`app.run(mode)` is the synchronous application entry point and owns the event
-loop. Use it for a script like this chapter.
-
-`await app.serve(mode)` performs the same job without calling `asyncio.run`.
-Use it when EasyCat is one service inside an async application that already
-owns the loop. Do not call `run()` from inside that loop.
+`app.run(mode)` starts the event loop and blocks until you stop it. Use it in a script.
+If your program already runs inside asyncio, for example next to a web server, use
+`await app.serve(mode)`. Calling `run()` there would try to start a second event loop
+and fail.
 
 ## Bind safely
 
-Browser and WebSocket modes bind to loopback by default. To listen on a public
-interface, provide a serve token:
+Browser and WebSocket servers listen only on your own machine by default. Anyone who can
+reach a voice server can spend your provider budget, so EasyCat rejects a non-loopback
+browser or WebSocket bind without authentication:
 
 ```python
 app.run("browser", host="0.0.0.0", serve_token="read-from-your-secret-store")
 ```
 
-EasyCat rejects a non-loopback browser or WebSocket bind without authentication
-unless you explicitly opt into the unsafe override. Do not hard-code the token
-in source control. Twilio uses its own signed-webhook and per-stream token
-boundary rather than this browser/WebSocket bearer token.
+Keep the token out of source control, or set it as `EASYCAT_SERVE_TOKEN`. Twilio does
+not use this token; its signed webhook does that job.
 
-Continue with [the exercises](./EXERCISES.md) to compare the modes and their
-ownership boundaries.
+Continue with [the exercises](./EXERCISES.md).
 
 ## What you should be able to answer now
 
-> Which mode gives a human a bundled client?
+> The bot answers quickly on your laptop and more slowly in the browser, on the same
+> machine and with the same agent. What is the first thing to check?
 
-`browser`.
+Smart turn. It is on in `local` and off in `browser`, so the browser version sits out a
+fixed silence after every sentence.
 
-> Which modes create a fresh session per connection?
+> Your WebSocket client keeps talking for three seconds after the caller interrupts.
+> Which side has the bug?
 
-`browser`, `websocket`, and `twilio`.
+The client. It has three seconds of audio in its buffer and ignored the `clear` message.
 
-> When should an async server call `serve()` instead of `run()`?
+> Why can callers share one `Agent(...)` description but not one open STT connection?
 
-When the surrounding application already owns the event loop.
+A description builds a fresh object for each caller. An open connection carries one
+caller's audio.
 
 ## What's next
 
-Chapter 2 keeps the runtime mode fixed and makes the automatic provider choices
-explicit: STT model, TTS provider, voice, credentials, and the preflight that
-proves the requested combination is installed.
+[Chapter 2](../02-providers-and-voices/) stays in one place and changes the speech
+providers: who listens, who speaks, and how to tell which is better for you.

@@ -65,16 +65,25 @@ versioning contract that begins at 1.0.0 is documented in
 
 ### Changed
 
+- Both teaching ladders are rewritten: [`docs/teaching/`](docs/teaching/) builds a
+  voice agent by hand, and [`docs/using-easycat/`](docs/using-easycat/) builds one with
+  EasyCat. Each chapter now starts from something you can hear, explains it, and says how
+  EasyCat handles it. Both open with
+  [How a voice agent works](docs/teaching/how-voice-agents-work.md), and
+  `docs/teaching/one_turn.py` shows one real turn, and one interruption, without a key or
+  a microphone. Several probe scripts were merged, moved or removed, so links to
+  individual files in the old chapters may break.
 - `BotStoppedSpeaking` now fires when the listener should have heard the whole
   reply, as documented. It used to fire when synthesis finished, which with a
   fast TTS service could be seconds earlier. Until then `session.turn_state`
   stays `bot_speaking`, a spoken `prompt_agent()` returns only once it has been
   heard (an interruption until then raises `CancelledError`, as it did during
   synthesis), and a new one replaces the reply in progress instead of
-  queueing behind it. Where the STT ends the turns and there is no VAD to notice
-  an interruption, the event still fires once everything has been sent, so that
-  the caller's next words start a turn. A custom transport can report its exact remaining playout
-  with `pending_playout_ms()`; `WebRTCTransport` now does.
+  queueing behind it. A custom transport can report its exact remaining playout
+  with `pending_playout_ms()`; `WebRTCTransport` now does. Where the STT ends the
+  turns and there is no VAD to notice an interruption, the event does not wait
+  for playback that is only estimated, so that the caller's next words start a
+  turn.
 - `await session.stop()` lets the reply in progress finish, for up to 10
   seconds, as documented. It used to cancel the reply and drop its queued audio.
   The same bound now holds for a running `prompt_agent()`, whose speech was cut

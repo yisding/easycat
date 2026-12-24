@@ -1,19 +1,14 @@
-"""Chapter 4 — wrong-version-first warm-up.
+"""Chapter 4, first attempt: "if it is loud, it is speech."
 
-Before reaching for Silero, here's what a naïve "is this chunk
-loud?" classifier does. It measures RMS energy on every chunk and
-calls anything above a fixed threshold "speech." Spoiler: it
-classifies keyboard clicks as speech, drops out mid-vowel for soft
-talkers, and never fires at all next to a fan.
+Measures the loudness (RMS, chapter 0) of every 20 ms microphone chunk and calls
+anything above a fixed threshold speech. It never calls STT or TTS, so it costs
+nothing to run. Try to fool it: it is easy.
 
-Each chunk gets a `naive_vad.classify` journal record with the
-RMS, threshold, and decision. Open the bundle afterwards to see
-exactly where it goes wrong. The script does not call STT or TTS
-— it just classifies live mic audio and prints / journals each
-frame.
+    uv run python docs/teaching/04-vad-preroll/naive_threshold.py
+    uv run python docs/teaching/04-vad-preroll/naive_threshold.py --threshold 0.01
 
-This is the predecessor `main.py` improves on. The contrast is
-the chapter's whole pedagogical hook.
+Every decision goes into the journal as a ``naive_vad.classify`` record with the
+loudness, the threshold and the verdict.
 
 Dependencies:
     uv sync --extra quickstart --group dev
@@ -49,8 +44,7 @@ def rms_energy(pcm16_bytes: bytes) -> float:
 
 async def classify_loop(transport, journal, session_id: str, threshold: float) -> None:
     """Classify each chunk as speech / not-speech, journal every decision."""
-    state = "idle"
-    last_state = state
+    last_state = "idle"
     fire_count = 0
 
     async for chunk in transport.receive_audio():
@@ -74,24 +68,27 @@ async def classify_loop(transport, journal, session_id: str, threshold: float) -
         if new_state != last_state:
             if new_state == "speech":
                 fire_count += 1
-                print(f"  speech-on  (rms={energy:.3f})  ← fire #{fire_count}")
+                print(f"  speech-on  (rms={energy:.3f})  ← start #{fire_count}")
             else:
                 print(f"  speech-off (rms={energy:.3f})")
             last_state = new_state
-        state = new_state
-    _ = state
+
+
+def write_bundle(journal: InMemoryRingBuffer, session_id: str) -> None:
+    """Save the journal. Called from ``finally``: a failed run is the one to read."""
+    RUNS_DIR.mkdir(exist_ok=True)
+    path = RUNS_DIR / f"{session_id}.bundle"
+    export_debug_bundle(types.SimpleNamespace(journal=journal), path, overwrite=True)
+    print(f"\nWrote bundle → {path}")
 
 
 async def main() -> None:
-    ap = argparse.ArgumentParser()
+    ap = argparse.ArgumentParser(description="Call every loud chunk speech.")
     ap.add_argument(
         "--threshold",
         type=float,
         default=0.05,
-        help=(
-            "RMS threshold for 'speech'. 0.05 is loud; 0.01 catches whispers"
-            " but everything else too."
-        ),
+        help="RMS above this counts as speech, on a 0 to 1 scale (default: %(default)s).",
     )
     args = ap.parse_args()
 
@@ -99,30 +96,21 @@ async def main() -> None:
     journal = InMemoryRingBuffer(capacity=20_000)
     transport = LocalTransport(LocalTransportConfig(audio_format=PCM16_MONO_24K))
 
-    await transport.connect()
-    print(f"Naïve RMS-threshold VAD running. threshold={args.threshold}")
-    print("Try each of these and watch what happens:")
-    print("  - Say 'hello' normally — should fire once.")
-    print("  - Whisper 'hello'        — may not fire at all (below threshold).")
-    print("  - Type loudly            — fires on every keystroke.")
-    print("  - Sit quietly near a fan — depends on fan loudness.")
-    print("  - Say 'apples, bananas, pears' — drops out during the commas.")
-    print("Ctrl-C to stop.\n")
+    print(f"Anything louder than rms={args.threshold} is speech. Try each of these:")
+    print("  - Say 'hello' once.        How many starts do you get?")
+    print("  - Whisper it.              Does it start at all?")
+    print("  - Type, or tap the desk.   How many starts?")
+    print("  - Turn on a fan.           Does it ever stop?")
+    print("Ctrl-C to quit.\n")
 
     try:
+        await transport.connect()
         await classify_loop(transport, journal, session_id, args.threshold)
     except (KeyboardInterrupt, asyncio.CancelledError):
         pass
     finally:
         await transport.disconnect()
-
-    RUNS_DIR.mkdir(exist_ok=True)
-    bundle_path = RUNS_DIR / f"{session_id}.bundle"
-    session_stub = types.SimpleNamespace(journal=journal)
-    export_debug_bundle(session_stub, bundle_path, overwrite=True)
-    print(f"\nWrote bundle → {bundle_path.relative_to(Path.cwd())}")
-    print("Open it and count: how many `decision='speech'` records line up with")
-    print("real speech vs keystrokes / fans / coughs? Compare to main.py's bundle.")
+        write_bundle(journal, session_id)
 
 
 if __name__ == "__main__":

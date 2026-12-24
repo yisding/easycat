@@ -1,8 +1,9 @@
 """Chapter 2 — streaming transcription.
 
-Open a mic transport, stream audio into an STT provider, and print
-partial + final transcripts with timestamps as they arrive. Writes a
-debug bundle to ``runs/``.
+Send microphone audio to a speech-to-text (STT) provider while you talk,
+and print partial and final transcripts as they arrive. Then print how
+long after your last sound the text was ready. Writes a debug bundle to
+``runs/``.
 
 Dependencies:
     uv sync --extra quickstart --group dev
@@ -13,17 +14,26 @@ Dependencies:
     uv run easycat doctor --env-file .env         # if keys live in .env
     uv run easycat doctor --env-file .env --json  # for parseable checks
     Add `--env-file .env` after `uv run` on script commands if keys live in `.env`.
+
+Run:
+    uv run python docs/teaching/02-transcribe/streaming.py
+    uv run python docs/teaching/02-transcribe/streaming.py --provider openai
+    uv run python docs/teaching/02-transcribe/streaming.py --provider deepgram
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import math
 import os
 import time
 import types
 from contextlib import AsyncExitStack
+from dataclasses import dataclass
 from pathlib import Path
+
+import numpy as np
 
 from easycat import LocalTransportConfig
 from easycat.audio_format import PCM16_MONO_24K
@@ -35,27 +45,38 @@ from easycat.stt.factory import STTProviderConfig, create_stt_provider
 from easycat.transports.local import LocalTransport
 
 DURATION_S = 5
+QUIET_DBFS = -40.0  # anything louder counts as your voice (chapter 0 explains dBFS)
 RUNS_DIR = Path(__file__).parent / "runs"
-PROVIDERS = ("openai", "deepgram")
+PROVIDERS = ("openai-realtime", "openai", "deepgram")
 PROVIDER_ENV_VARS = {
+    "openai-realtime": "OPENAI_API_KEY",
     "openai": "OPENAI_API_KEY",
     "deepgram": "DEEPGRAM_API_KEY",
 }
 PROVIDER_TIMING = {
+    "openai-realtime": "during_audio",
     "openai": "after_stream_end",
     "deepgram": "during_audio",
 }
 
 
-def _display_path(path: Path) -> Path:
-    try:
-        return path.relative_to(Path.cwd())
-    except ValueError:
-        return path
+@dataclass
+class Clock:
+    """The moments that decide how long the user waits, in monotonic seconds."""
+
+    started: float
+    last_sound: float | None = None
+    mic_closed: float | None = None
+    text_ready: float | None = None
+
+    def ms_after_last_sound(self, moment: float | None) -> float | None:
+        if moment is None or self.last_sound is None:
+            return None
+        return (moment - self.last_sound) * 1000
 
 
 def build_stt_config(provider: str) -> STTProviderConfig:
-    """Resolve one documented provider without leaking its credential."""
+    """Look up the provider's API key and settings."""
     if provider not in PROVIDER_ENV_VARS:
         choices = ", ".join(PROVIDERS)
         raise ValueError(f"Unknown STT provider {provider!r}; choose one of: {choices}")
@@ -67,15 +88,21 @@ def build_stt_config(provider: str) -> STTProviderConfig:
 
     params = None
     if provider == "deepgram":
-        # This is Deepgram's wire target, not a restriction on upstream PCM.
-        # Matching the transport avoids a resample in this comparison; the
-        # provider also accepts other PCM rates and resamples them internally.
+        # Ask Deepgram for the rate the microphone already uses, so nothing
+        # has to be resampled on the way.
         params = {
             "sample_rate": PCM16_MONO_24K.sample_rate,
             "event_bus": EventBus(),
         }
 
     return STTProviderConfig(provider=provider, api_key=api_key, params=params)
+
+
+def loudness_dbfs(pcm: bytes) -> float:
+    """Chapter 0's measurement: 0 is full scale, silence is about -90."""
+    samples = np.frombuffer(pcm, dtype="<i2").astype(np.float64)
+    rms = math.sqrt(float(np.mean(samples**2))) if samples.size else 0.0
+    return 20 * math.log10(max(rms, 1.0) / 32_768)
 
 
 async def run_streaming(
@@ -85,11 +112,10 @@ async def run_streaming(
     session_id: str,
     *,
     duration_s: float = DURATION_S,
-) -> None:
-    """Run one stream with acquisition rollback and joined sibling tasks."""
-    # Register each cleanup as soon as ownership begins. If connect() or
-    # start_stream() raises after partial acquisition, the earlier callbacks
-    # still run. Successful acquisition unwinds as end → close → disconnect.
+) -> str:
+    """Transcribe ``duration_s`` of microphone audio and return the whole text."""
+    # Each cleanup is registered the moment there is something to clean up, and
+    # runs in reverse order: end the stream, close the provider, close the mic.
     async with AsyncExitStack() as resources:
         resources.push_async_callback(transport.disconnect)
         resources.push_async_callback(close_if_supported, stt)
@@ -98,27 +124,35 @@ async def run_streaming(
         await stt.start_stream()
         resources.push_async_callback(stt.end_stream)
 
-        start = time.monotonic()
+        clock = Clock(started=time.monotonic())
+        segments: list[str] = []
         print(f"Speak for {duration_s:g} seconds...")
 
         async def feed_audio() -> None:
-            """Push mic chunks into STT until the capture window elapses."""
+            """Send microphone chunks to STT until the time is up."""
             async for chunk in transport.receive_audio():
                 await stt.send_audio(chunk)
-                if time.monotonic() - start >= duration_s:
+                now = time.monotonic()
+                if loudness_dbfs(chunk.data) > QUIET_DBFS:
+                    clock.last_sound = now
+                if now - clock.started >= duration_s:
                     break
-            # Closing the STT stream is what triggers the upload (for
-            # OpenAI's batch provider) or the final commit (for Deepgram).
-            # For OpenAI this call blocks for the full round-trip: the
-            # partials you see start arriving *after* we get here.
+            clock.mic_closed = time.monotonic()
+            # "No more audio is coming." The provider now finishes its last
+            # segment. OpenAI's upload API only starts working at this point.
             await stt.end_stream()
 
         async def consume_events() -> None:
-            """Print every partial / final as soon as it arrives."""
+            """Print each partial and final as it arrives, and keep the finals."""
             async for event in stt.events():
-                offset_ms = (time.monotonic() - start) * 1000
+                now = time.monotonic()
+                offset_ms = (now - clock.started) * 1000
                 kind = "FINAL" if event.type == STTEventType.FINAL else "part "
                 print(f"  t+{offset_ms:6.0f}ms  [{kind}] {event.text}")
+                if event.type == STTEventType.FINAL:
+                    # One final is one finished segment. Several can arrive.
+                    segments.append(event.text)
+                    clock.text_ready = now
                 journal.append(
                     kind=JournalRecordKind.EVENT,
                     name=f"stt.{event.type.value}",
@@ -127,32 +161,72 @@ async def run_streaming(
                         "stage": "stt",
                         "event_type": event.type.value,
                         "text": event.text,
-                        "offset_ms": offset_ms,
-                        # t_ms is an absolute monotonic timestamp using the
-                        # same field name later chapters use; offset_ms is
-                        # relative to capture start.
-                        "t_ms": time.monotonic() * 1000,
+                        "offset_ms": offset_ms,  # since the microphone opened
+                        "t_ms": now * 1000,  # the clock later chapters use
                     },
                 )
 
-        # TaskGroup cancels and joins one sibling before it lets the failure
-        # escape. Resource cleanup therefore never races a live feeder or
-        # event consumer.
+        # Both run at once: text comes back while audio is still going out.
+        # If one fails, the group stops the other before cleanup begins.
         async with asyncio.TaskGroup() as streams:
             streams.create_task(feed_audio())
             streams.create_task(consume_events())
 
+        text = " ".join(segments)
+        report_wait(clock, text, len(segments), journal, session_id)
+        return text
 
-async def main(provider: str = "openai") -> None:
+
+def report_wait(
+    clock: Clock,
+    text: str,
+    segment_count: int,
+    journal: InMemoryRingBuffer,
+    session_id: str,
+) -> None:
+    """Print and journal how long the text took, counted from the last sound."""
+    wait_ms = clock.ms_after_last_sound(clock.text_ready)
+    open_ms = clock.ms_after_last_sound(clock.mic_closed)
+    plural = "" if segment_count == 1 else "s"
+    print(f"\n{segment_count} segment{plural}: {text or '<nothing recognized>'}")
+    if wait_ms is None or open_ms is None:
+        print(f"No text, or no sound above {QUIET_DBFS:g} dBFS. Is the right microphone selected?")
+    elif wait_ms < 0:
+        print("The text was ready before the last loud sound. Something was still making noise.")
+    else:
+        print(f"Text ready {wait_ms:.0f} ms after you stopped speaking.")
+        if wait_ms > open_ms:
+            print(f"  {open_ms:.0f} ms of that passed before the script closed the microphone.")
+    journal.append(
+        kind=JournalRecordKind.EVENT,
+        name="stt.text_ready",
+        session_id=session_id,
+        data={
+            "stage": "stt",
+            "text": text,
+            "segments": segment_count,
+            "last_sound_to_text_ms": wait_ms,
+            "last_sound_to_mic_closed_ms": open_ms,
+        },
+    )
+
+
+def write_bundle(journal: InMemoryRingBuffer, session_id: str) -> None:
+    """Save the journal. Called from ``finally``: a failed run is the one to read."""
+    RUNS_DIR.mkdir(exist_ok=True)
+    path = RUNS_DIR / f"{session_id}.bundle"
+    export_debug_bundle(types.SimpleNamespace(journal=journal), path, overwrite=True)
+    print(f"\nWrote bundle → {path}")
+
+
+async def main(provider: str = PROVIDERS[0]) -> None:
     config = build_stt_config(provider)
     session_id = f"ch02-streaming-{provider}-{int(time.time())}"
 
     journal = InMemoryRingBuffer(capacity=10_000)
-    # The same STT factory from batch.py — the CLI changes only its config.
-    # The start/send/events consumer below is provider-independent.
+    # Only the config differs between providers. The code that sends audio and
+    # reads events is the same for all of them.
     stt = create_stt_provider(config)
-
-    # LocalTransport's 24 kHz pipeline rate matches chapters 3+.
     transport = LocalTransport(LocalTransportConfig(audio_format=PCM16_MONO_24K))
 
     journal.append(
@@ -163,20 +237,13 @@ async def main(provider: str = "openai") -> None:
             "provider": provider,
             "credential_env": PROVIDER_ENV_VARS[provider],
             "event_timing": PROVIDER_TIMING[provider],
-            "input_sample_rate_hz": PCM16_MONO_24K.sample_rate,
-            "provider_target_sample_rate_hz": (
-                PCM16_MONO_24K.sample_rate if provider == "deepgram" else None
-            ),
         },
     )
 
-    await run_streaming(stt, transport, journal, session_id)
-
-    RUNS_DIR.mkdir(exist_ok=True)
-    bundle_path = RUNS_DIR / f"{session_id}.bundle"
-    session_stub = types.SimpleNamespace(journal=journal)
-    export_debug_bundle(session_stub, bundle_path, overwrite=True)
-    print(f"\nWrote bundle → {_display_path(bundle_path)}")
+    try:
+        await run_streaming(stt, transport, journal, session_id)
+    finally:
+        write_bundle(journal, session_id)
 
 
 def parse_args() -> argparse.Namespace:
@@ -184,8 +251,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--provider",
         choices=PROVIDERS,
-        default="openai",
-        help="STT provider: OpenAI batches locally; Deepgram emits during speech.",
+        default=PROVIDERS[0],
+        help="openai-realtime and deepgram answer while you speak; openai answers afterwards.",
     )
     return parser.parse_args()
 

@@ -213,7 +213,7 @@ def test_teaching_ladder_starting_point_table_tracks_chapter_prerequisites() -> 
         assert phrase in normalized_table
 
     assert "No API keys needed" in chapters["11-journal"]
-    assert "without API keys, without a mic" in normalized_chapters["11-journal"]
+    assert "and no microphone" in normalized_chapters["11-journal"]
     assert "uv sync --extra local --group dev" in chapters["00-hello-audio"]
     assert "sounddevice" in chapters["00-hello-audio"]
     assert "numpy" in chapters["00-hello-audio"]

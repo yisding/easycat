@@ -1,25 +1,17 @@
-"""Chapter 10 — generate synthetic audio fixtures for the NR / AEC demo.
-
-Real field recordings would be better, but we can reproduce the
-shape of each test condition with pure NumPy:
-
-- ``noisy_alone.wav`` — a sine-wave "voice" at 440 Hz plus wideband
-  white noise. Exercises the NR dataflow.
-- ``speakerphone_loop.mic.wav`` + ``speakerphone_loop.ref.wav`` — a
-  sine-wave "bot" leaking back into a silent mic with ~30 ms echo
-  delay and -18 dB attenuation. Exercises AEC. The mic and ref
-  WAVs are sample-aligned; the replay harness feeds them in lockstep.
-- ``hard_mode.mic.wav`` + ``hard_mode.ref.wav`` — both problems
-  simultaneously (noise + bot bleed).
-
-The sine fixtures exercise dataflow and AEC subtraction, not VAD or
-speech-preserving NR: Silero VAD does not classify a pure sine as
-speech, and a sine cannot show whether NR keeps a real voice intact.
-Use real speech recordings for those claims.
-
-Run once; fixtures are checked in.
+"""Chapter 10: build the recordings that ``replay.py`` cleans.
 
     uv run python docs/teaching/10-cleaning-signal/generate_fixtures.py
+
+Two clean voices are checked in, both made with the open-source Flite synthesiser:
+the bot (``speakerphone_loop.ref.wav``) and the user (``user_alone.wav``). This
+script puts them into a pretend room and writes what a microphone there would pick
+up. Because the room is made here, we know exactly what the right answer is.
+
+- ``speakerphone_loop.mic.wav``: the bot's voice as it comes back to the microphone, 30 ms
+  late and about 17 dB quieter, plus a user who starts talking over it at 4.5 s.
+- ``noisy_alone.wav``: a fan, and the same user talking next to it from 1.0 s.
+
+The script needs only numpy. It is deterministic, so running it again changes nothing.
 """
 
 from __future__ import annotations
@@ -29,58 +21,61 @@ from pathlib import Path
 
 import numpy as np
 
-SAMPLE_RATE = 24_000
-DURATION_S = 4
-HERE = Path(__file__).parent
-RECORDINGS = HERE / "recordings"
+SAMPLE_RATE = 16_000
+RECORDINGS = Path(__file__).parent / "recordings"
+USER_STARTS_S = 4.5
 
 
-def _save_wav(path: Path, samples: np.ndarray) -> None:
-    RECORDINGS.mkdir(exist_ok=True)
-    with wave.open(str(path), "wb") as wf:
-        wf.setnchannels(1)
-        wf.setsampwidth(2)
-        wf.setframerate(SAMPLE_RATE)
-        wf.writeframes(samples.astype(np.int16).tobytes())
+def read_wav(name: str) -> np.ndarray:
+    with wave.open(str(RECORDINGS / name), "rb") as wav:
+        assert wav.getframerate() == SAMPLE_RATE
+        samples = np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2")
+    return samples / 32768
 
 
-def _voice(duration_s: int, freq_hz: int = 500, amp: float = 0.2) -> np.ndarray:
-    t = np.arange(0, duration_s * SAMPLE_RATE) / SAMPLE_RATE
-    return (amp * np.sin(2 * np.pi * freq_hz * t) * 32767).astype(np.int16)
+def write_wav(name: str, samples: np.ndarray) -> None:
+    with wave.open(str(RECORDINGS / name), "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(SAMPLE_RATE)
+        wav.writeframes((np.clip(samples, -1, 1) * 32767).astype("<i2").tobytes())
 
 
-def _noise(duration_s: int, amp: float = 0.05) -> np.ndarray:
-    rng = np.random.default_rng(42)  # deterministic fixtures
-    return (rng.normal(0, amp, duration_s * SAMPLE_RATE) * 32767).astype(np.int16)
+def room(rng: np.random.Generator) -> np.ndarray:
+    """What the room does to a single click: one entry per sample of delay.
 
-
-def _echoed(ref: np.ndarray, delay_ms: int = 30, atten_db: float = -18) -> np.ndarray:
-    delay_samples = SAMPLE_RATE * delay_ms // 1000
-    atten = 10 ** (atten_db / 20)
-    out = np.zeros_like(ref)
-    out[delay_samples:] = (ref[:-delay_samples] * atten).astype(np.int16)
-    return out
+    Nothing for 30 ms (most of it stands for buffers in the sound hardware, sound itself
+    needs 3 ms for a metre), then the direct sound, then a fading tail of reflections.
+    """
+    response = np.zeros(SAMPLE_RATE // 10)
+    direct = SAMPLE_RATE * 30 // 1000
+    tail = np.arange(len(response) - direct)
+    response[direct:] = rng.normal(0, 0.015, len(tail)) * np.exp(-tail / (0.012 * SAMPLE_RATE))
+    response[direct] = 0.12
+    return response
 
 
 def main() -> None:
-    print("Generating synthetic fixtures...")
-    # User voice mixed with background hiss — NR target.
-    user = _voice(DURATION_S, freq_hz=440, amp=0.35)
-    hiss = _noise(DURATION_S, amp=0.15)
-    _save_wav(RECORDINGS / "noisy_alone.wav", user + hiss)
+    rng = np.random.default_rng(5)
+    bot = read_wav("speakerphone_loop.ref.wav")
+    user = read_wav("user_alone.wav")
 
-    # Bot voice (distinct freq so you can tell the two apart on a
-    # spectrogram) playing over a silent mic — AEC target.
-    bot_ref = _voice(DURATION_S, freq_hz=800, amp=0.4)
-    bot_echo = _echoed(bot_ref)
-    _save_wav(RECORDINGS / "speakerphone_loop.mic.wav", bot_echo)
-    _save_wav(RECORDINGS / "speakerphone_loop.ref.wav", bot_ref)
+    # Every sample the speaker plays starts its own copy of the room response, and
+    # the microphone hears the sum. That sum is called a convolution.
+    echo = np.convolve(bot, room(rng))[: len(bot)]
+    user_track = np.zeros(len(bot))
+    start = int(USER_STARTS_S * SAMPLE_RATE)
+    user_track[start : start + len(user)] = user[: len(bot) - start]
+    hiss = rng.normal(0, 0.0005, len(bot))
+    write_wav("speakerphone_loop.mic.wav", echo + user_track + hiss)
 
-    # Hard mode: user voice + bot echo + hiss. Both stages needed.
-    _save_wav(RECORDINGS / "hard_mode.mic.wav", user + bot_echo + hiss)
-    _save_wav(RECORDINGS / "hard_mode.ref.wav", bot_ref)
-
-    print(f"  wrote five files into {RECORDINGS.relative_to(Path.cwd())}/")
+    # A fan: noise with most of its energy at low frequencies. One second of it on its
+    # own, then the user, then a little more of it.
+    rumble = np.convolve(rng.normal(0, 1, 5 * SAMPLE_RATE), np.ones(24) / 24, "same")
+    noisy = 0.02 * rumble / np.sqrt(np.mean(rumble**2))
+    noisy[SAMPLE_RATE : SAMPLE_RATE + len(user)] += user
+    write_wav("noisy_alone.wav", noisy)
+    print(f"Wrote speakerphone_loop.mic.wav and noisy_alone.wav to {RECORDINGS}")
 
 
 if __name__ == "__main__":

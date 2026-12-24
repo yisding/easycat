@@ -1,4 +1,6 @@
-"""Chapter 9 — Check EasyCat's multi-caller admission lifecycle offline.
+"""Chapter 9: The admission rules of a voice server, taken apart.
+
+No socket is opened. ``three_callers.py`` shows the same rules in a real server.
 
 Dependencies:
     uv sync --group dev
@@ -24,7 +26,7 @@ class Request:
 
 
 class DemoSession:
-    """Small lifecycle probe created once per accepted connection."""
+    """Stands in for a Session. It only writes down when it starts and stops."""
 
     def __init__(self, number: int, events: list[str]) -> None:
         self.number = number
@@ -43,7 +45,7 @@ class DemoSession:
 
 
 class LocalSupervisor:
-    """Transport-free model of the admission collaborators used by VoiceServer."""
+    """Applies auth, capacity and draining in the order a real server does."""
 
     def __init__(self, *, max_sessions: int, events: list[str]) -> None:
         self.auth = BearerTokenAuth(token=TOKEN)

@@ -98,10 +98,11 @@ unrelated event type. Keep the returned subscription and call its idempotent
 - `BotStartedSpeaking` — the bot began playing TTS audio.
 - `BotStoppedSpeaking` — the bot finished playing TTS audio. Fires when the
   listener should have heard the whole reply, not when synthesis finished:
-  until then, speech is an interruption. Without a working VAD in a session
-  whose STT ends the turns, nothing can notice an interruption, so it fires
-  once all audio has been sent. Not emitted for a reply that was interrupted;
-  that is `Interruption`.
+  until then, speech is an interruption. In a session whose STT ends the turns
+  and that has no working VAD, nothing can notice an interruption. The event
+  then does not wait for playback that is only estimated: it fires once all
+  audio has been sent and the buffer a transport reports is empty. Not emitted
+  for a reply that was interrupted; that is `Interruption`.
 
 ### Playback And Interruptions
 

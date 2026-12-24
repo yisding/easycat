@@ -45,6 +45,7 @@ _DOCS_LINKS: list[_DocsLink] = [
             "uv run --env-file .env python examples/openai_agents_voice.py",
             "uv run easycat console --voice-demo",
             "uv run python examples/journal_demo.py",
+            "uv run python docs/teaching/one_turn.py",
             "uv run python docs/teaching/offline_spine.py --run --jobs 4",
             "uv run easycat init --list-templates",
             "uv run easycat init my-agent",
@@ -174,13 +175,24 @@ _DOCS_LINKS: list[_DocsLink] = [
         ),
     },
     {
+        "label": "How a voice agent works",
+        "path": "docs/teaching/how-voice-agents-work.md",
+        "audience": "learners",
+        "diataxis": "explanation",
+        "description": "Follow one turn, its latency, and an interruption on one page.",
+        "commands": (
+            "uv sync --group dev",
+            "uv run python docs/teaching/one_turn.py",
+        ),
+    },
+    {
         "label": "Progress worksheet",
         "path": "docs/teaching/PROGRESS.md",
         "audience": "learners",
         "diataxis": "tutorial",
-        "description": "Track evidence-backed completion across all 16 teaching chapters.",
+        "description": "Track predictions, exercises, and self-checks for all 16 chapters.",
         "commands": (
-            "uv run python docs/teaching/00-hello-audio/format_boundaries.py",
+            "uv run python docs/teaching/00-hello-audio/pcm_lab.py",
             "uv run python docs/teaching/offline_spine.py --run --jobs 4 --show-evidence",
         ),
     },
@@ -241,6 +253,7 @@ _DOCS_LINKS: list[_DocsLink] = [
             "uv run easycat doctor --json",
             "uv run easycat doctor --env-file .env",
             "uv run easycat doctor --env-file .env --json",
+            "uv run python docs/using-easycat/01-runtime-modes/main.py inspect",
             "uv run python docs/using-easycat/01-runtime-modes/main.py local",
             "uv run python docs/using-easycat/01-runtime-modes/main.py browser",
             "uv run python docs/using-easycat/01-runtime-modes/main.py websocket",
@@ -290,6 +303,7 @@ _DOCS_LINKS: list[_DocsLink] = [
             "uv run easycat doctor --json",
             "uv run easycat doctor --env-file .env",
             "uv run easycat doctor --env-file .env --json",
+            "uv run python docs/using-easycat/03-conversation-controls/main.py timeline",
             "uv run python docs/using-easycat/03-conversation-controls/main.py balanced",
             "uv run python docs/using-easycat/03-conversation-controls/main.py vad-only",
             "uv run python docs/using-easycat/03-conversation-controls/main.py fast",
@@ -332,6 +346,7 @@ _DOCS_LINKS: list[_DocsLink] = [
             "uv run easycat doctor --env-file .env",
             "uv run easycat doctor --env-file .env --json",
             "uv run python docs/using-easycat/05-agent-bridges/main.py matrix",
+            "uv run python docs/using-easycat/05-agent-bridges/main.py latency",
             "uv run python docs/using-easycat/05-agent-bridges/main.py run",
             "uv run --env-file .env python docs/using-easycat/05-agent-bridges/main.py run",
         ),
@@ -349,6 +364,7 @@ _DOCS_LINKS: list[_DocsLink] = [
             "uv run easycat doctor --env-file .env",
             "uv run easycat doctor --env-file .env --json",
             "uv run python docs/using-easycat/06-session-control/main.py text",
+            "uv run python docs/using-easycat/06-session-control/main.py turn",
             "uv run python docs/using-easycat/06-session-control/main.py voice",
             "uv run --env-file .env python docs/using-easycat/06-session-control/main.py voice",
         ),
@@ -362,6 +378,7 @@ _DOCS_LINKS: list[_DocsLink] = [
         "commands": (
             "uv sync --group dev",
             "uv sync --extra debugger --group dev",
+            "uv run python docs/using-easycat/07-observability/main.py incidents",
             (
                 "uv run python docs/using-easycat/07-observability/main.py pair "
                 ".easycat/tutorial/ch07"
@@ -400,6 +417,7 @@ _DOCS_LINKS: list[_DocsLink] = [
         "commands": (
             "uv sync --group dev",
             "uv run python docs/using-easycat/09-multi-caller/main.py",
+            "uv run python docs/using-easycat/09-multi-caller/three_callers.py",
         ),
     },
     {
@@ -413,6 +431,7 @@ _DOCS_LINKS: list[_DocsLink] = [
         "commands": (
             "uv sync --group dev",
             "uv run python docs/using-easycat/10-telephony/main.py",
+            "uv run python docs/using-easycat/10-telephony/one_call.py",
             (
                 "uv sync "
                 "--extra openai --extra telephony --extra telnyx "
@@ -452,6 +471,7 @@ _DOCS_LINKS: list[_DocsLink] = [
         "commands": (
             "uv sync --group dev",
             "uv run python docs/using-easycat/11-production-ops/main.py",
+            "uv run python docs/using-easycat/11-production-ops/crash.py",
             (
                 "uv run python docs/using-easycat/11-production-ops/main.py "
                 "--data-dir .easycat/tutorial/ch11"

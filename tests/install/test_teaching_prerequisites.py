@@ -10,10 +10,15 @@ from tests.install._install_guidance_helpers import (
 )
 
 
+def _overview_prerequisites(readme: str) -> str:
+    """The ladder index's Prerequisites section, up to the next level-two heading."""
+    return readme.split("## Prerequisites", 1)[1].split("\n## ", 1)[0]
+
+
 def test_teaching_ladder_prerequisites_run_doctor_after_setup() -> None:
     """The teaching overview should send readers through the first-run preflight."""
     readme = (REPO_ROOT / "docs" / "teaching" / "README.md").read_text(encoding="utf-8")
-    prerequisites = readme.split("## Prerequisites", 1)[1].split("## Conventions", 1)[0]
+    prerequisites = _overview_prerequisites(readme)
 
     local_index = prerequisites.index("uv sync --extra local --group dev")
     sync_index = prerequisites.index("uv sync --extra quickstart --group dev")
@@ -73,9 +78,7 @@ def test_teaching_provider_prerequisites_warn_learners(
     """Provider-backed lessons should disclose cost/privacy policy before learners run them."""
     teaching_root = REPO_ROOT / "docs" / "teaching"
     overview = (teaching_root / "README.md").read_text(encoding="utf-8")
-    overview_prerequisites = " ".join(
-        overview.split("## Prerequisites", 1)[1].split("## Conventions", 1)[0].split()
-    )
+    overview_prerequisites = " ".join(_overview_prerequisites(overview).split())
     missing: list[str] = []
 
     if overview_phrase_a not in overview_prerequisites:

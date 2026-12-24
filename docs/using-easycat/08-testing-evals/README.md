@@ -1,219 +1,245 @@
 # Chapter 8: Test the Experience
 
-A voice app can be functionally correct and still feel wrong: it may choose the
-wrong tool, ramble, fail to finish a turn, or become too slow. EasyCat's testing
-surface lets one captured record vocabulary support fast unit tests, reviewed
-bundle fixtures, quality judges, and live validation.
+You reworded the prompt on Monday to make the bot friendlier. On Thursday you learn that it has also
+started reading web addresses aloud, asking two questions at once, and taking an extra second to
+begin. No exception was raised. Every request returned 200. The only failing part was the
+conversation, and nothing was checking it.
 
-This chapter starts with the cheapest useful rung: deterministic text turns
-through the real agent bridge and journal, with no audio or credentials.
+This chapter builds checks for that, starting with the ones that run in a second on every commit.
 
 ## Prerequisites
 
-- Complete [chapter 7](../07-observability/), or understand that assertion
-  helpers read journal-backed records.
-- Run `uv sync --group dev` from the repository root.
-- No API keys, microphone, audio providers, or network are needed for the
-  chapter checkpoint.
-- Live latency validation and the default LLM judge are optional later rungs
-  and need the corresponding provider credentials.
+- Complete [chapter 7](../07-observability/), or know that EasyCat keeps a record of each turn. The
+  checks here read that record.
+- If you followed the earlier chapters, you have everything you need. Otherwise run `uv sync --group dev`
+  from the repository root.
+- The chapter's script needs no key, microphone or network. The live checks near the end call real
+  services and cost a little money.
 
-## Run the offline eval suite
+## Run the suite
 
 ```bash
 uv run python docs/using-easycat/08-testing-evals/main.py
 ```
 
-The script evaluates two cases and prints output like:
-
 ```text
-PASS hours: Support is open from nine to five Pacific time. (... ms, relevance=5)
-PASS refund: I can help with a refund. What is your order number? (... ms, relevance=5)
-PASS latency: p95 <= 5000.0 ms across 2 turns
+PASS hours: Support is open from nine to five Pacific time.
+PASS refund: I can help with a refund. What is your order number?
+PASS misheard: I can help with support hours or refunds. Which one do you need?
+PASS voice turn: first sound 30 ms after the turn ended
+PASS judge wiring: a stand-in returned fixed scores
+PASS latency: p95 <= 5000.0 ms across 3 turns
 ```
 
-The exact timings vary. The behavior and pass/fail conditions do not.
-
-Prove that the latency assertion is a gate rather than a log line:
-
-```bash
-uv run python docs/using-easycat/08-testing-evals/main.py --max-ms 0
-```
-
-That command exits nonzero with an `AssertionError` explaining the observed
-P95 and the zero-millisecond budget.
+(A log line about the journal, EasyCat's record of the turn, may appear among them.) The agent is a few
+`if` statements, so it gives the same answers every time. Swap in your own agent and the structure stays.
 
 ## The testing ladder
 
-Each rung catches a different failure class and costs more:
+A voice app can go wrong in the words, in the machinery that moves audio, or at a provider. Each kind
+of test covers a different part:
 
-| Rung | Input | Runs | Best at |
+| Test | What is real | What is faked | Catches |
 |---|---|---|---|
-| Bundle regression | Reviewed `RunBundle` fixture | No providers | Reproducing a captured failure |
-| Text turn | Agent or text session | Agent bridge + journal, Noop audio | Logic, tools, turn completion, fast budgets |
-| Metrics/judge | Many results or transcripts | Statistical metric or judge | Quality and distribution drift |
-| Live validation | Real providers/audio path | Full integration | Credentials, provider behavior, end-to-end latency |
+| Text turn | your agent, its adapter, tools, timeouts | no audio at all | wrong answers, wrong tools, errors |
+| Scripted audio turn | the above, plus turn-taking, sentence splitting and queueing | the microphone, STT, VAD and voice | turns that never finish, replies that are never spoken |
+| Saved recording | what one real call contained | nothing runs | whether a past failure is described correctly |
+| Live check | everything, over the network | nothing | bad credentials, provider changes, true delay |
 
-Do not replace the lower rungs with one live end-to-end test. Fast deterministic
-checks should explain most regressions before a slower provider lane runs.
-
-## `run_text_turn` uses the real turn machinery
-
-`run_text_turn(agent, prompt)` builds a journaled text session, calls
-`Session.send_text`, stops the session, and returns a `TurnResult` containing:
-
-- `turn_id`, input, response, and measured `latency_ms`;
-- the journal records created during that turn;
-- the same `records()` protocol implemented by a loaded bundle.
-
-STT, TTS, VAD, and the transport are Noop stages, but agent adaptation,
-runner timeouts, tool-event translation, turn correlation, and latency metrics
-are real. A passing text test does not validate speech providers; it isolates
-the agent-facing contract from them.
-
-For several stateful turns, create one `create_text_session(...)`, pass the
-live session to `run_text_turn`, and own it with `async with`. Passing a bare
-agent creates a fresh throwaway text session for each case, as this lesson does.
-
-## Assertions work on turns and bundles
-
-The core helpers raise plain `AssertionError`, so they work in pytest, another
-test runner, or this standalone script:
-
-- `assert_exact_match` pins deterministic response text.
-- `assert_regex` allows intentional variation while requiring a contract.
-- `assert_turn_completed` catches a started turn that never ended.
-- `assert_no_error` rejects journaled failures, optionally per turn.
-- `assert_tool_called` requires a named tool lifecycle event.
-- `assert_latency` enforces a percentile budget.
-
-The first case uses exact match; the second uses a regex. Both also verify turn
-completion and absence of errors.
-
-The same helpers accept a reviewed bundle fixture:
-
-```python
-from easycat.debug.testing import assert_no_error, load_bundle
-
-bundle = load_bundle("tests/fixtures/refund.bundle")
-assert_no_error(bundle)
-```
-
-Replace that placeholder path with a reviewed `.bundle` fixture from your own
-project.
-
-Promote a production failure into a fixture only after reviewing and reducing
-its sensitive contents. Normal debug bundles may contain PII.
+Write most of your tests as text turns. They run in milliseconds and point at the cause. A live test
+that fails tells you something is wrong somewhere between the microphone and the model.
 
 ## Eval cases separate input from oracle
 
-`EvalCase` keeps the prompt and expected behavior outside `SupportAgent`. The
-agent cannot inspect its own test oracle, and adding a case does not add a
-branch whose only purpose is to make that case pass.
+An *eval case* is something a caller might say, plus a way to recognise a good reply. That second half
+is called the *oracle*. Keep both outside the agent:
 
-In a project test suite, turn the same data into parametrized pytest cases:
+```python
+EvalCase(name="refund", prompt="I need a refund.", pattern=r"refund.*order number\?")
+```
+
+`run_text_turn(agent, prompt)` puts the prompt through a real text session and returns a
+`TurnResult` with the reply, the time it took and the records it left. Then the assertions check it.
+
+Use an exact match when there is one right answer, such as opening hours. For everything a model
+phrases itself, pin the part that matters and leave the rest free.
+
+Three oracles are specific to speech, and a chatbot's test suite will not have them:
+
+- **It has to survive being misheard.** The prompt is what the recognizer produced, so give your cases
+  its mistakes. The `misheard` case says "I need a refined", and the agent has to offer a choice
+  instead of guessing. The best source for these is the recordings of your own bad calls.
+- **It has to be short.** Nobody can skim a voice. `assert_speakable` in the script allows 25 words,
+  which is roughly ten seconds. Pick your own limit.
+- **It has to sound right.** A link, a bullet or `**bold**` looks fine in a log. The script rejects
+  them, and rejects a reply that asks two questions, because callers answer one of them.
+
+In your project, make each case a normal pytest test. There is no separate `easycat eval` CLI command:
 
 ```python
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.name)
 def test_support_case(case):
     result = asyncio.run(run_text_turn(SupportAgent(), case.prompt))
     assert_no_error(result, turn_id=result.turn_id)
-    # Apply the case's exact/regex/tool oracle here.
+    if case.exact is not None:
+        assert_exact_match(result, expected=case.exact)
+    if case.pattern is not None:
+        assert_regex(result, pattern=case.pattern)
 ```
 
-An eval suite is a collection of cases, record-backed assertions, and metrics.
-There is no separate `easycat eval` CLI command; keep deterministic cases in
-normal tests so they use the project's ordinary collection and reporting.
+### One pass proves little with a real model
 
-## Judges are one oracle, not ground truth
+A model can answer the same question differently each time. If a case goes wrong in one run out of
+ten, a single run passes nine times out of ten. Run it 20 times and the chance of missing the problem
+falls to about 12%. So for a real agent, repeat each important case:
 
-`assert_llm_judge` renders a user/bot transcript, applies a rubric for
-relevance, spoken fluency, and appropriate length, and requires every numeric
-score to meet `min_score`.
+```python
+passed = 0
+for _ in range(20):
+    result = await run_text_turn(agent, case.prompt)
+    passed += bool(re.search(case.pattern, result.response))
+assert passed == 20, f"{case.name}: only {passed} of 20"
+```
 
-By default it calls an OpenAI judge. Passing `judge=` injects any async
-`(transcript, rubric) -> mapping` function. The lesson's
-`deterministic_judge` only verifies that injection, transcript, rubric, and
-threshold plumbing work offline. It always returns known scores and therefore
-does not measure semantic quality.
+The 12% belong to this strict version. If you let one failure through (`passed >= 19`), an agent that
+fails one time in ten passes 39% of the time. To allow some failures and still notice such an agent, run
+the case more often.
 
-Use a real judge to triage a larger dataset, then calibrate it against human
-review. Pin the judge model/rubric, retain reasoning for failures, and never
-treat one model's score as unquestionable truth.
+## Assertions work on turns and bundles
+
+| If you are afraid that | Use |
+|---|---|
+| a fixed answer will change | `assert_exact_match(result, expected=...)` |
+| a required part will go missing | `assert_regex(result, pattern=...)` |
+| the turn will hang half-way | `assert_turn_completed(result, turn_id)` |
+| something fails and the reply hides it | `assert_no_error(result)` |
+| the agent talks about a refund and never issues it | `assert_tool_called(result, tool_name="issue_refund")` |
+| it gets slower | `assert_latency(results, max_ms=..., percentile="p95")` |
+
+Each raises an ordinary `AssertionError` that says what it found. They also read the bundles from
+chapter 7:
+
+```python
+bundle = load_bundle("tests/fixtures/refund.bundle")  # replace with one of yours
+assert_no_error(bundle)
+```
+
+A saved bundle never changes, so this tests the recording. It is useful for working out an assertion
+against a real failure. To test the agent, take what the caller said and add it as a case. Before you
+commit a bundle, remove anything a caller would not want in your repository.
+
+## Test a voice turn without audio
+
+`run_scripted_audio_turn(agent, transcript="I need a refund.")` runs one turn through the real voice
+pipeline. A scripted caller "speaks", a scripted recognizer returns your transcript, your agent
+answers and a scripted voice makes silence. The script checks that the steps came in order: caller
+stopped, turn ended, reply complete, last sound made.
+
+A pass means the parts are connected. It says nothing about how well anything is recognised or
+pronounced, because no speech was involved.
 
 ## Report latency or gate latency deliberately
 
-EasyCat records latency; it does not fail a running user session because a
-turn was slow. Choose a testing/validation layer to enforce a budget:
+The suite measured two different waits, and neither is quite the one a caller sits through:
 
-- `TurnResult.latency_ms` is one observed text-turn value.
-- `assert_latency(results, max_ms=..., percentile="p95")` fails a local test.
-- `easycat latency BUNDLE --json` summarizes captured milestone percentiles but
-  does not enforce a budget.
-- `easycat validate latency --smoke --json` is a low-sample live integration
-  probe. It intentionally omits tail-budget evaluation.
-- `easycat validate latency --sweep --require-samples --json` collects the
-  broader live sample set and enforces configured/default budgets.
-- Add `--baseline PATH` to compare eligible current samples with a stored
-  latency artifact and detect regression/drift.
+| Number | Starts | Ends |
+|---|---|---|
+| `run_text_turn` latency | your text is sent | the full reply has been written |
+| `run_scripted_audio_turn` latency | EasyCat decides the turn is over | the first sound has been made |
+| What the caller feels | the caller's last sound | the bot's first sound reaches them |
 
-`assert_latency` and validation use the same percentile vocabulary and
-implementation (`p50`, `p90`, `p95`, `p99`). This lesson uses a generous
-5-second P95 budget for a deterministic stub: it catches a pipeline hang
-without turning scheduler noise on a shared CI worker into a flaky benchmark.
+The last one also contains the end-of-turn wait (about 600 ms with EasyCat's plain defaults), your
+speech services and the network. Only a live run shows it.
+[Scratch chapter 12](../../teaching/12-evals-and-latency/) works through the whole budget.
 
-For a chapter-7 bundle, report its captured percentiles with:
+EasyCat never fails a call for being slow. You decide where a slow result should stop something:
+
+- `assert_latency` fails a test. The script's budget of 5 seconds is far above the millisecond this
+  agent needs, so it catches a hang and ignores a busy build machine.
+- `easycat latency BUNDLE --json` prints percentiles for a recording and fails nothing.
+- `easycat validate latency --smoke --json` is a low-sample live integration check. It confirms that
+  the services answer and does not judge the tail.
+- `easycat validate latency --sweep --require-samples --json` collects enough live samples to hold
+  against a budget, and fails if it is exceeded. Add `--baseline PATH` to compare with an earlier run
+  made under the same conditions.
+
+P95 is the time that 95% of turns stay under. With fewer than 20 samples it is simply the slowest one,
+which is what the script's three turns give you. To see the gate fail:
+
+```bash
+uv run python docs/using-easycat/08-testing-evals/main.py --max-ms 0
+```
+
+```text
+AssertionError: latency p95 1.0 ms exceeds budget 0.0 ms (samples=3, p50=0.835..., p95=1.008...)
+```
+
+And to read percentiles from a chapter 7 recording:
 
 ```bash
 uv run easycat latency .easycat/tutorial/ch07/baseline.bundle --json
 ```
 
-That text-only bundle has no audio milestones, so many speech-specific cells
-are null. Use live validation when the question is STT endpointing, LLM TTFT,
-TTS first byte, or full speech-to-speech delay.
+That one was typed, so its audio columns are empty. Use `good.bundle` for a spoken turn.
 
-## Graduate to live validation last
+## Judges are one oracle, not ground truth
 
-Preflight the environment before provider lanes:
+Some qualities resist a pattern: was that polite, was it relevant? `assert_llm_judge(result)` sends the
+exchange to a model with a scoring guide and fails if any score is under `min_score` (4 of 5 by
+default). It calls OpenAI unless you pass your own `judge=`.
+
+The script passes a stand-in that always returns 5. It shows that the plumbing works, and it would
+give a rude reply full marks.
+
+A judge is good at sorting hundreds of replies so that you read the right twenty. Before you let one
+block a release, score some replies yourself and see how often it agrees with you. Fix the model and
+the scoring guide, or your scores will move when nothing else has.
+
+## Measure what a text test cannot
+
+| Measure | Question it answers |
+|---|---|
+| Word error rate | how much of the speech was transcribed wrongly? |
+| False cutoffs | how often did the bot start while the caller was still talking? |
+| Barge-in accuracy | did it stop when interrupted, and only then? |
+
+All three need recordings of real people. [Scratch chapter 12](../../teaching/12-evals-and-latency/)
+builds the measurements.
+
+## Go live last
+
+Check the environment first, then run one cheap live pass:
 
 ```bash
-uv run easycat doctor
 uv run easycat doctor --json
 uv run easycat validate latency --smoke --json
 ```
 
-If keys live in `.env`:
+If the keys are in `.env`:
 
 ```bash
-uv run easycat doctor --env-file .env
 uv run easycat doctor --env-file .env --json
 uv run --env-file .env easycat validate latency --smoke --json
 ```
 
-Use the sweep in a scheduled/release lane where credentials, sample cost, and
-runtime variance are expected. Save its structured artifact and compare only
-compatible conditions; a different provider, region, or pipeline signature is
-not a valid like-for-like baseline.
-
-Continue with [the exercises](./EXERCISES.md) to add a case, make an assertion
-fail usefully, and promote a bundle into a regression fixture.
+Run the text and scripted turns on every commit, the smoke check nightly or before a release, and the
+sweep when you change a model, a region or a provider.
 
 ## What you should be able to answer now
 
-> Does `run_text_turn` test STT and TTS?
+> Our text tests pass. Can a caller still have a bad call?
 
-No. It tests the real agent-turn path with Noop audio stages.
+Yes. They cover what the agent says, and nothing about hearing, timing or audio.
 
-> Why does latency smoke not fail the default tail budget?
+> Why is P95 useless with three samples?
 
-Its sample count is intentionally too small for meaningful tail enforcement;
-the sweep is the budgeted live lane.
+It is the slowest of the three. You need at least 20 samples before one slow turn can be left out.
 
-> Is an injected always-five judge a quality eval?
+> A stand-in judge gave everything 5 out of 5. Is the bot good?
 
-No. It is a deterministic contract test for judge plumbing.
+You know the check is connected. You know nothing about the bot.
 
 ## What's next
 
-Chapter 9 moves from one caller to many: per-connection factories,
-authentication, limits, and supervised shutdown.
+Do [the exercises](./EXERCISES.md). So far one person has been talking at a time.
+[Chapter 9](../09-multi-caller/) lets several call at once.
