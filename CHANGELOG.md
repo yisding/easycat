@@ -76,7 +76,9 @@ versioning contract that begins at 1.0.0 is documented in
 - `await session.stop()` lets the reply in progress finish, for up to 10
   seconds, as documented. It used to cancel the reply and drop its queued audio.
   The same bound now holds for a running `prompt_agent()`, whose speech was cut
-  off too. Nothing is waited for once the caller has hung up.
+  off too. Nothing is waited for once the caller has hung up. `VoiceServer`
+  keeps `/ws` connections open while it drains, so those callers hear the end of
+  the reply as well.
   `stop(force=True)`, which `async with session:` uses, still cuts it off.
 - A caller who talks over the configured `greeting` interrupts it. The greeting
   keeps playing while outbound answering-machine detection is still deciding.

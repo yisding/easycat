@@ -196,6 +196,41 @@ async def test_graceful_stop_drains_active_session_without_force() -> None:
 
 
 @pytest.mark.integration_socket
+async def test_websocket_stays_open_until_the_graceful_stop_is_done() -> None:
+    """The caller hears the reply that a graceful ``session.stop()`` lets finish."""
+
+    class _FinishesItsReply(_FakeSession):
+        def __init__(self) -> None:
+            super().__init__()
+            self.stopping = asyncio.Event()
+            self.reply_heard = asyncio.Event()
+
+        async def stop(self, *, force: bool = False) -> None:
+            self.stopping.set()
+            await self.reply_heard.wait()
+            await super().stop(force=force)
+
+    session = _FinishesItsReply()
+    server = VoiceServer(
+        VoiceServerConfig(host="127.0.0.1", port=0, enable_webrtc=False),
+        session_factory=lambda _transport: session,
+    )
+    await server.start()
+    async with websockets.connect(_ws_url(server)) as client:
+        await asyncio.wait_for(session.started.wait(), timeout=2)
+        stop_task = asyncio.create_task(server.stop())
+        await asyncio.wait_for(session.stopping.wait(), timeout=2)
+        # A round trip proves that the connection still works.
+        await asyncio.wait_for(await client.ping(), timeout=2)
+
+        session.reply_heard.set()
+        await asyncio.wait_for(client.wait_closed(), timeout=2)
+        await asyncio.wait_for(stop_task, timeout=3)
+        assert client.close_code == 1001
+    assert not session.force_stopped.is_set()
+
+
+@pytest.mark.integration_socket
 async def test_await_natural_end_drain_leaves_live_websocket_until_client_closes() -> None:
     server, sessions = await _running_server(
         VoiceServerConfig(
@@ -379,7 +414,7 @@ class _HangingWsServer:
     def __init__(self) -> None:
         self.closed = False
 
-    def close(self) -> None:
+    def close(self, close_connections: bool = True) -> None:
         self.closed = True
 
     async def wait_closed(self) -> None:

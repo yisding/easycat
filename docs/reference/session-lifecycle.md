@@ -38,7 +38,8 @@ for tests and scripts — it calls `stop(force=True)` on exit.
 - `stop()` / `stop(force=False)` — graceful: lets the reply in progress finish
   (agent, TTS and playback, up to 10 seconds) and a running `prompt_agent()`
   turn (up to 10 seconds) before tearing down. It does not wait for a caller who
-  is still talking, or once the caller has disconnected.
+  is still talking, or once the caller has disconnected. A `greeting` that is
+  still playing is cut off.
 - `stop(force=True)` — aggressive: cancels in-flight work first via the
   cooperative `CancelToken` machinery, then tears down. This is what
   `async with session:` uses on exit.

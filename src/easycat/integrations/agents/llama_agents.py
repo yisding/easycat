@@ -78,8 +78,8 @@ class LlamaAgentsBridge:
     Local workflow ``Context`` survives normal turns and interrupted turns
     whose handler reports that it reached a terminal state. If cancellation
     leaves the handler non-terminal, reusing its still-active ``Context`` is
-    unsafe, so the bridge drops it and sends an
-    ``easycat_interruption_note`` field with the next start event. When
+    unsafe, so the bridge drops it. After any interruption the next start event
+    carries an ``easycat_interruption_note`` field. When
     ``preserve_context=True``, the unexpected loss is also recorded as a
     ``LlamaWorkflowContextDropped`` framework error. The session conversation
     supplied through ``context_key`` remains available independently of

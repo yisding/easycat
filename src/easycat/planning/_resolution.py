@@ -871,8 +871,8 @@ def resolve_from_profile(
     # Noise reduction / echo cancellation: the manifest has no knob for these, so
     # the transport's create_session default drives them. ``create_session``
     # auto-enables AEC for EVERY transport whose ``default_echo_cancellation_enabled``
-    # capability is True (browser/websocket/local/webtransport — NOT just the
-    # browser preset; only twilio is off) via
+    # capability is True (local and webrtc; the others leave it to the caller's
+    # device or carrier) via
     # ``EasyConfig._default_echo_cancellation_for_transport``, so the planner must
     # read the SAME per-transport default or it would mis-report AEC for the
     # websocket/local profiles. The manifest has no echo-cancellation fallback

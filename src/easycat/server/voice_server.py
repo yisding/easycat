@@ -499,9 +499,10 @@ class VoiceServer:
         2. Stop accepting — ``gate.try_acquire()`` already rejects while
            draining and ``_handle_websocket_connection`` checks draining.
         3. Stop accepting on the raw-ws listener and close the aiohttp
-           site/runner. The default ``drain_mode="stop_sessions"`` also closes
-           existing raw-ws connections immediately; ``"await_natural_end"``
-           leaves them open until caller hangup or ``drain_timeout_s`` expires.
+           site/runner. Existing raw-ws connections stay open while their
+           sessions stop, so callers hear the end of the reply in progress;
+           ``force=True`` closes them at once. ``"await_natural_end"`` leaves
+           them open until caller hangup or ``drain_timeout_s`` expires.
         4. Hand the active sessions to :meth:`CapacityGate.drain`. During drain
            each handler leaves its session in the active set (the drain OWNS the
            stop — see :meth:`_teardown_ws_session`); the drain starts the single
@@ -549,15 +550,14 @@ class VoiceServer:
         await_natural_end = self.config.drain_mode == "await_natural_end" and not force
         self._await_natural_end_drain = await_natural_end
 
-        # (3) stop accepting so no new handler task can start. In the default
-        # mode, in-flight ``/ws`` connections are also closed so each handler's
-        # ``ws.wait_closed()`` returns. In natural-end mode, existing sockets are
-        # left open until caller hangup or drain timeout. Do NOT ``await
+        # (3) stop accepting so no new handler task can start. Existing ``/ws``
+        # sockets stay open unless the stop is forced, so callers hear the reply
+        # that a graceful ``session.stop()`` lets finish. Do NOT ``await
         # ws_server.wait_closed()`` yet: a hung handler would deadlock it before
         # the drain can force-escalate. The aiohttp site/runner are torn down
         # now; the raw-ws server is awaited AFTER the drain and handler cancel.
         ws_server = await self._close_listeners_for_drain(
-            await_natural_end=await_natural_end,
+            close_connections=force,
             cleanup_errors=cleanup_errors,
         )
 
@@ -947,21 +947,21 @@ class VoiceServer:
             force_timeout_s=self.config.force_shutdown_timeout_s,
             stop_for_key=self._stop_managed_session,
         )
+        # A stopped session has closed its own socket; close what is left, so
+        # that every handler's ``ws.wait_closed()`` returns.
+        await self._close_active_ws_connections()
 
     async def _close_listeners_for_drain(
         self,
         *,
-        await_natural_end: bool,
+        close_connections: bool,
         cleanup_errors: list[Exception],
     ) -> Any:
         """Stop accepting new work and return the raw-ws server to await later."""
         ws_server = self._ws_server
         if ws_server is not None:
             try:
-                if await_natural_end:
-                    ws_server.close(close_connections=False)
-                else:
-                    ws_server.close()
+                ws_server.close(close_connections=close_connections)
             except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
                 self._record_cleanup_error(
                     "raw-WebSocket listener close",
@@ -1002,7 +1002,7 @@ class VoiceServer:
         return 0.0
 
     async def _close_active_ws_connections(self) -> None:
-        """Close still-active raw WebSocket connections after natural drain expires."""
+        """Close raw WebSocket connections that are still open after a drain."""
         connections = list(self._ws_connections.items())
         if not connections:
             return
