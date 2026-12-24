@@ -142,6 +142,16 @@ def test_build_issues_flags_slow_turn():
     assert slow[0]["threshold"] == IssueThresholds().slow_turn_wall_ms
 
 
+def test_long_reply_is_not_a_slow_turn():
+    """The turn lasts until the reply has been heard; the caller waited one second."""
+    records = [
+        _rec(1, "turn_started", wall_ms=0),
+        _rec(2, "tts_audio", wall_ms=1_000, duration_ms=14_000.0),
+        _rec(3, "bot_stopped_speaking", wall_ms=15_000),
+    ]
+    assert not [i for i in build_issues(records)["issues"] if i["code"] == "slow_turn"]
+
+
 def test_build_issues_sorts_errors_before_warnings():
     records = [
         _rec(1, "stt_final", text=""),  # warning

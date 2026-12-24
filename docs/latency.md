@@ -47,11 +47,11 @@ VAD endpoint ──► STT final ──► agent request ──► agent first t
 | Milestone delta | Journal records it is computed from |
 | --- | --- |
 | `vad_endpoint_to_stt_final_ms` | last `vad_stop_speaking` before the turn's first `stt_final` |
-| `stt_final_to_agent_request_ms` | first `stt_final` → first `agent_request_started` (dispatch/queueing overhead) |
+| `stt_final_to_agent_request_ms` | first `stt_final` → first `agent_request_started`. Mostly the rest of the end-of-turn wait, when the STT returns its transcript while the turn is still open for more speech; dispatch itself takes a few milliseconds |
 | `agent_request_to_first_token_ms` | first `agent_request_started` → first `agent_delta` (or `agent_final`); the raw LLM time-to-first-token |
 | `agent_first_token_to_tts_first_byte_ms` | first `agent_delta` → first `tts_frame` / `tts_audio` |
-| `vad_endpoint_to_tts_first_byte_ms` | the full voice-to-voice response gap |
-| `user_speech_start_to_bot_stopped_ms` | first `vad_start_speaking` inside a playback window (opened by `bot_started_speaking`, closed by `bot_stopped_speaking`) → the next `bot_stopped_speaking`, or the drain `playback_mark_ack` that ends the playback run; the barge-in cutoff (how long the bot kept talking after the user spoke over it). Mid-playback progress acks (one every ~125ms on transports that acknowledge playback marks) are skipped — the bot is still streaming through them |
+| `vad_endpoint_to_tts_first_byte_ms` | last `vad_stop_speaking` → first `tts_frame` / `tts_audio`: the response gap as EasyCat sees it. The caller waits a little longer, for the VAD to notice the silence (`min_silence_duration_ms`) and for the audio to travel and start playing |
+| `user_speech_start_to_bot_stopped_ms` | first `vad_start_speaking` inside a playback window (opened by `bot_started_speaking`, closed by `bot_stopped_speaking`) → the next `bot_stopped_speaking`, or the drain `playback_mark_ack` that ends the playback run, or else the turn's `interruption` record, which is written once queued and buffered audio has been dropped; the barge-in cutoff (how long the bot kept talking after the user spoke over it). Mid-playback progress acks (one every ~125ms on transports that acknowledge playback marks) are skipped — the bot is still streaming through them |
 
 A delta is `null` when a turn never reached that milestone — text turns have
 no VAD endpoint, and a turn that errored before synthesis has no TTS byte. The
@@ -112,7 +112,7 @@ against the code by a guard test
 
 | Default | Value | Where it waits | Tuning guidance |
 | --- | --- | --- | --- |
-| `TurnManagerConfig.end_of_turn_silence_ms` | `500` | After VAD reports silence, the turn stays open this long before the agent is invoked. Usually the single largest fixed cost in `vad_endpoint_to_stt_final_ms`. | Set via `EasyConfig(turn_taking=TurnManagerConfig(...))`. 500–800 ms feels noticeably snappier; below ~400 ms expect mid-sentence cutoffs unless smart-turn is enabled — on the plain-VAD path, resumed speech can only cancel a pending endpoint after the `VADConfig.min_speech_duration_ms` confirmation gate (plus frame quantization), so keep this timer comfortably above that gate. With `smart_turn=True` this becomes the *fallback* timer: a confident endpoint ends the turn at the VAD boundary, while an incomplete prediction retains this full grace. |
+| `TurnManagerConfig.end_of_turn_silence_ms` | `500` | After VAD reports silence, the turn stays open this long before the agent is invoked. Usually the single largest fixed cost. It lands in `stt_final_to_agent_request_ms`, less the time the STT took, or in `vad_endpoint_to_stt_final_ms` when the STT returns text only after the turn has closed. | Set via `EasyConfig(turn_taking=TurnManagerConfig(...))`. 500–800 ms feels noticeably snappier; below ~400 ms expect mid-sentence cutoffs unless smart-turn is enabled — on the plain-VAD path, resumed speech can only cancel a pending endpoint after the `VADConfig.min_speech_duration_ms` confirmation gate (plus frame quantization), so keep this timer comfortably above that gate. With `smart_turn=True` this becomes the *fallback* timer: a confident endpoint ends the turn at the VAD boundary, while an incomplete prediction retains this full grace. |
 | `TurnManagerConfig.punctuated_end_of_turn_silence_ms` | `200` | Shortens the fixed timer only after STT finalizes text ending in terminal punctuation. A trailing run of two or more full stops, or a Unicode ellipsis, reads as trailing off rather than finishing, so it keeps the full timer. | Set to `None` to disable. Smart-turn incomplete/error decisions retain the full fallback timer, so punctuation never overrides a semantic incomplete verdict. |
 | `TurnManagerConfig.stt_segment_silence_ms` | `0` | Extra silence budget, after VAD stop, before the current STT segment is finalized. | Already zero — the segment commits as soon as VAD pauses. Raise it only if your STT provider splits sentences too eagerly; every millisecond lands directly on the response path. |
 | `LocalTransportConfig.output_preroll_frames` | `3` | At local-speaker session start and after barge-in, waits for this many output frames to queue. Ordinary queue underruns stay primed so a streaming utterance does not repeatedly pay this delay. At the default 20 ms frame size, normal multi-frame TTS chunks usually reduce the initial cost to one callback period; very small chunks can pay up to about 60 ms. | Set to `0` to disable when the TTS stream is already well paced, or lower it to trade underrun protection for faster first sound. Tune together with `frame_duration_ms`; for a bounded output queue this value cannot exceed `max_pending_out_chunks`. |
@@ -201,16 +201,19 @@ effects for an unconfirmed transcript.
 ## A worked triage
 
 1. `easycat bundles show .easycat/recordings/<bundle>.zip --json | jq '.turns'`
-2. A turn shows `vad_endpoint_to_stt_final_ms: 530` — roughly the 500 ms
-   end-of-turn timer plus STT finalization. The 50 ms VAD silence gate has
-   already elapsed before `vad_stop_speaking`, so the ~550 ms figure is the
-   silence-to-fixed-endpoint budget, not this delta. That is the configured
-   floor, not a regression.
+2. A turn shows `vad_endpoint_to_stt_final_ms: 100` and
+   `stt_final_to_agent_request_ms: 400`. Together that is the 500 ms
+   end-of-turn timer: the STT had its transcript after 100 ms, and the turn
+   stayed open for the rest. An STT that returns text only after the turn has
+   closed shows the same wait as `vad_endpoint_to_stt_final_ms: 600`, the timer
+   plus its own time. The 50 ms VAD silence gate has already elapsed before
+   `vad_stop_speaking` and is in neither. That is the configured floor, not a
+   regression.
 3. Enable `smart_turn=True` (on by default for the local-mic transport), or
    lower `end_of_turn_silence_ms` — keeping it comfortably above the
    `min_speech_duration_ms` restart-confirmation gate — then re-run; the
-   same delta should drop toward the STT finalization cost.
+   sum of the two should drop toward the STT finalization cost.
 4. If `agent_request_to_first_token_ms` dominates instead, the time is in
    your agent/LLM — no EasyCat default is involved; check the `agent` span
-   and your model choice. (A large `stt_final_to_agent_request_ms` instead
-   points at dispatch/queueing overhead before the LLM was even called.)
+   and your model choice. (A `stt_final_to_agent_request_ms` larger than the
+   end-of-turn timer points at dispatch/queueing before the LLM was called.)

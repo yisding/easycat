@@ -24,7 +24,6 @@ them as int16 would be meaningless.
 
 from __future__ import annotations
 
-import itertools
 from array import array
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -310,7 +309,15 @@ def collect_caller_silence(
 # Records that count as "the turn is producing/consuming audio" for dead-air
 # gap detection.  A gap between two such records inside one turn means neither
 # the bot nor the caller emitted audio for that span.
-_ACTIVE_AUDIO_NAMES = frozenset({"tts_frame", "stage_start"})
+_ACTIVE_AUDIO_NAMES = frozenset({"tts_audio", "tts_frame", "stage_start"})
+
+
+def reply_audio_ns(record: Mapping[str, Any]) -> int:
+    """How long the bot audio in a ``tts_audio`` record takes to play, else 0."""
+    duration_ms = _record_data(record).get("duration_ms")
+    if record_name(record) != "tts_audio" or not isinstance(duration_ms, int | float):
+        return 0
+    return max(0, int(duration_ms * 1_000_000))
 
 
 def detect_dead_air(
@@ -318,13 +325,14 @@ def detect_dead_air(
     *,
     dead_air_ms: float,
 ) -> dict[str, float]:
-    """Find the largest intra-turn wall gap between active-audio records.
+    """Find the longest intra-turn stretch without active audio.
 
-    Returns ``{turn_id: gap_ms}`` for turns whose maximum gap between
-    consecutive ``tts_frame``/``stt`` ``stage_start`` records exceeds
-    *dead_air_ms* (the bot went silent mid-turn).
+    Returns ``{turn_id: gap_ms}`` for turns whose longest gap between
+    bot-audio and ``stt`` ``stage_start`` records exceeds *dead_air_ms* (the
+    bot went silent mid-turn).  Bot audio counts for as long as it takes to
+    play, because TTS delivers it much faster than that.
     """
-    by_turn: dict[str, list[int]] = {}
+    by_turn: dict[str, list[tuple[int, int]]] = {}
     for record in records:
         name = record_name(record)
         if name not in _ACTIVE_AUDIO_NAMES:
@@ -337,15 +345,16 @@ def detect_dead_air(
         wall = record_wall_ns(record)
         if wall is None:
             continue
-        by_turn.setdefault(turn_id, []).append(wall)
+        by_turn.setdefault(turn_id, []).append((wall, reply_audio_ns(record)))
 
     flagged: dict[str, float] = {}
-    for turn_id, walls in by_turn.items():
-        walls.sort()
+    for turn_id, moments in by_turn.items():
+        moments.sort()
         max_gap_ns = 0
-        for prev, nxt in itertools.pairwise(walls):
-            gap = nxt - prev
-            max_gap_ns = max(max_gap_ns, gap)
+        audible_until = moments[0][0]
+        for wall, audio_ns in moments:
+            max_gap_ns = max(max_gap_ns, wall - audible_until)
+            audible_until = max(audible_until, wall) + audio_ns
         gap_ms = max_gap_ns / 1_000_000
         if gap_ms > dead_air_ms:
             flagged[turn_id] = gap_ms
@@ -360,4 +369,5 @@ __all__ = [
     "compute_rms",
     "detect_clipping",
     "detect_dead_air",
+    "reply_audio_ns",
 ]

@@ -500,3 +500,23 @@ def test_barge_in_milestone_skips_mid_playback_acks_after_the_barge_in() -> None
     ]
     milestones = turn_milestones(records)
     assert milestones["t1"]["user_speech_start_to_bot_stopped_ms"] == 1000.0
+
+
+def test_interruption_is_the_cutoff_when_nothing_later_marks_the_bot_quiet() -> None:
+    """An interrupted reply never writes ``bot_stopped_speaking``."""
+    records = [
+        _rec(1, "bot_started_speaking", wall_ms=0),
+        _rec(2, "vad_start_speaking", wall_ms=1000),
+        _rec(3, "interruption", wall_ms=1040),
+    ]
+    assert turn_milestones(records)["t1"]["user_speech_start_to_bot_stopped_ms"] == 40.0
+
+
+def test_drain_ack_after_an_interruption_is_the_later_cutoff() -> None:
+    records = [
+        _rec(1, "bot_started_speaking", wall_ms=0),
+        _rec(2, "vad_start_speaking", wall_ms=1000),
+        _rec(3, "interruption", wall_ms=1040),
+        _rec(4, "playback_mark_ack", wall_ms=1090),
+    ]
+    assert turn_milestones(records)["t1"]["user_speech_start_to_bot_stopped_ms"] == 90.0

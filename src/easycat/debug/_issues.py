@@ -13,7 +13,7 @@ Two kinds of finding are produced:
   offending ``turn_id`` + ``sequence``.
 - **Milestone-level** — a per-turn latency delta (computed by
   :func:`easycat.debug._turn_timeline.turn_waterfall`) exceeds its threshold,
-  or the turn's total wall time is slow.  These reference the ``turn_id`` and
+  or the turn is slow even without the time its reply takes to play.  These reference the ``turn_id`` and
   the metric/value/threshold that tripped.
 
 All numeric thresholds live in the frozen :class:`IssueThresholds` dataclass
@@ -33,6 +33,7 @@ from easycat.debug._audio_health import (
     collect_caller_silence,
     collect_clipping,
     detect_dead_air,
+    reply_audio_ns,
 )
 from easycat.debug._turn_timeline import (
     drain_ack_indices,
@@ -61,7 +62,7 @@ class IssueThresholds:
 
     ``latency_checks`` pairs each milestone key with its warn threshold (ms)
     and the stage to blame; the milestone keys mirror the WP3 split chain
-    (``stt_final_to_agent_request_ms`` is dispatch overhead and
+    (``stt_final_to_agent_request_ms`` is end-of-turn wait plus dispatch and
     ``agent_request_to_first_token_ms`` is raw LLM TTFT).  ``tool_failure_names``
     and ``timeout_names`` are the record ``name`` sets that flag a failed tool
     call or a timeout even when the record carries no structured ``error``.
@@ -213,8 +214,8 @@ def _record_issues(
                         severity="warning",
                         title="Empty transcript committed",
                         detail=(
-                            "An stt_final committed with no text. The agent ran on "
-                            "an empty utterance — check VAD endpointing or STT input."
+                            "An stt_final committed with no text, so there was nothing "
+                            "to answer. Check VAD endpointing or STT input."
                         ),
                         turn_id=turn_id,
                         sequence=seq,
@@ -229,23 +230,31 @@ def _milestone_issues(
 ) -> list[dict[str, Any]]:
     """Flag slow turns and milestone deltas that exceed their thresholds."""
     issues: list[dict[str, Any]] = []
+    reply_ms: dict[str | None, float] = {}
+    for record in records:
+        record_turn_id = safe_turn_id(record.get("turn_id"))
+        audio_ms = reply_audio_ns(record) / 1_000_000
+        reply_ms[record_turn_id] = reply_ms.get(record_turn_id, 0.0) + audio_ms
     for turn in turn_waterfall(records):
         turn_id = turn.get("turn_id")
         turn_id = turn_id if isinstance(turn_id, str) and turn_id else None
-        wall_ms = turn.get("wall_ms")
-        if isinstance(wall_ms, int | float) and wall_ms > thresholds.slow_turn_wall_ms:
+        # A turn lasts until its reply has been heard, and a long answer is not
+        # a slow one.
+        wall_ms = float(turn.get("wall_ms") or 0.0) - reply_ms.get(turn_id, 0.0)
+        if wall_ms > thresholds.slow_turn_wall_ms:
             issues.append(
                 _issue(
                     code="slow_turn",
                     severity="warning",
                     title="Slow turn",
                     detail=(
-                        "This turn's total wall time exceeded the slow-turn budget. "
-                        "Check the latency waterfall to see which stage dominated."
+                        "This turn took longer than the slow-turn budget, not counting "
+                        "the time the reply takes to play. Check the latency waterfall "
+                        "to see which stage dominated."
                     ),
                     turn_id=turn_id,
-                    metric="wall_ms",
-                    value=float(wall_ms),
+                    metric="wall_without_reply_ms",
+                    value=wall_ms,
                     threshold=thresholds.slow_turn_wall_ms,
                 )
             )

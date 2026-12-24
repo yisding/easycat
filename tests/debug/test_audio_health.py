@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 from array import array
+from typing import Any
 
 from easycat.debug._audio_health import (
     collect_caller_silence,
@@ -160,6 +161,22 @@ def test_detect_dead_air_ignores_small_gap() -> None:
     records[1]["timing"]["wall_ns"] = 1_000 * 1_000_000  # 1s gap
     flagged = detect_dead_air(records, dead_air_ms=3_000.0)
     assert flagged == {}
+
+
+def test_detect_dead_air_counts_reply_audio_for_as_long_as_it_plays() -> None:
+    """TTS hands over eight seconds of speech in an instant; that is not a gap."""
+
+    def _audio(wall_ms: int, duration_ms: float) -> dict[str, Any]:
+        return {
+            "name": "tts_audio",
+            "turn_id": "t1",
+            "timing": {"wall_ns": wall_ms * 1_000_000},
+            "data": {"duration_ms": duration_ms},
+        }
+
+    reply = [_audio(0, 4_000.0), _audio(100, 4_000.0)]
+    assert detect_dead_air([*reply, _audio(8_500, 20.0)], dead_air_ms=3_000.0) == {}
+    assert detect_dead_air([*reply, _audio(12_000, 20.0)], dead_air_ms=3_000.0) == {"t1": 4_000.0}
 
 
 # ── build_issues integration ─────────────────────────────────────
