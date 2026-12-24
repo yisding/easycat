@@ -10,7 +10,6 @@ import pytest
 
 from easycat.debug.bundle import (
     FORMAT_VERSION,
-    CommittableCheckpoint,
     RunBundle,
     checkpoint_id,
     parse_checkpoint_id,
@@ -31,11 +30,6 @@ def test_checkpoint_id_rejects_negative() -> None:
 def test_parse_checkpoint_id_rejects_garbage(bad: str) -> None:
     with pytest.raises(ValueError):
         parse_checkpoint_id(bad)
-
-
-def test_committable_checkpoint_exposes_id() -> None:
-    cp = CommittableCheckpoint(sequence=3, stage="stt", unit_id="u-1")
-    assert cp.checkpoint_id == "cp_3"
 
 
 def _make_bundle(path: Path, records: list[dict]) -> None:

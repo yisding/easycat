@@ -7,8 +7,6 @@ decompression budgets, manifest parsing, and journal checks in one boundary.
 
 from __future__ import annotations
 
-import base64
-import binascii
 import hashlib
 import json
 import zipfile
@@ -19,28 +17,17 @@ from typing import Any
 
 from easycat.debug._bundle_models import (
     _ARTIFACT_SIZE_CAP,
-    _INLINE_ARTIFACT_COUNT_CAP,
-    _INLINE_ARTIFACT_ENTRY_OVERHEAD,
     _SHA256_REF,
     FORMAT_VERSION,
     ArtifactEntry,
     BundleValidationError,
     BundleVersionError,
-    CommittableCheckpoint,
     Manifest,
 )
 from easycat.errors import EASYCAT_E402, _attach_error_code
 
-# Inline artifacts expand by 4/3 when base64 encoded into ``manifest.json``.
-# Keep the manifest bounded independently from decoded artifact bytes while
-# leaving room for the full 500 MB inline budget plus normal JSON metadata and
-# per-artifact refs. The decoded artifacts still pass through the stricter
-# aggregate ``_ARTIFACT_SIZE_CAP`` below.
-_BASE64_ARTIFACT_SIZE_CAP = 4 * ((_ARTIFACT_SIZE_CAP + 2) // 3)
-_MANIFEST_METADATA_ALLOWANCE = (
-    2_000_000 + _INLINE_ARTIFACT_COUNT_CAP * _INLINE_ARTIFACT_ENTRY_OVERHEAD
-)
-_MANIFEST_SIZE_CAP = _BASE64_ARTIFACT_SIZE_CAP + _MANIFEST_METADATA_ALLOWANCE
+# Room for a large config snapshot, far below what would strain memory.
+_MANIFEST_SIZE_CAP = 10_000_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,7 +36,6 @@ class LoadedBundle:
     journal_ndjson: bytes
     artifact_index: dict[str, ArtifactEntry]
     artifact_blobs: dict[str, bytes]
-    replay_entry_points: list[CommittableCheckpoint]
 
 
 @dataclass(slots=True)
@@ -139,7 +125,7 @@ def _manifest_object(raw: dict[str, Any], field_name: str) -> dict[str, Any]:
     return value
 
 
-def _read_manifest(archive: zipfile.ZipFile) -> tuple[Manifest, dict[str, Any]]:
+def _read_manifest(archive: zipfile.ZipFile) -> Manifest:
     encoded = _read_zip_member(
         archive,
         "manifest.json",
@@ -175,8 +161,13 @@ def _read_manifest(archive: zipfile.ZipFile) -> tuple[Manifest, dict[str, Any]]:
         )
     if format_version > FORMAT_VERSION:
         raise BundleVersionError(
-            f"Bundle format_version {format_version} is newer than "
-            f"supported version {FORMAT_VERSION}"
+            f"Bundle format_version {format_version} is newer than supported version "
+            f"{FORMAT_VERSION}. A newer easycat wrote it; upgrade easycat to inspect it."
+        )
+    if format_version < FORMAT_VERSION:
+        raise BundleVersionError(
+            f"Bundle format_version {format_version} is older than supported version "
+            f"{FORMAT_VERSION}. Open it with the easycat that wrote it."
         )
 
     provider_versions = _manifest_object(raw, "provider_versions")
@@ -204,16 +195,13 @@ def _read_manifest(archive: zipfile.ZipFile) -> tuple[Manifest, dict[str, Any]]:
             reason_code="INVALID_MANIFEST",
         )
 
-    return (
-        Manifest(
-            format_version=format_version,
-            provider_versions=provider_versions,
-            config_snapshot=config_snapshot,
-            env_metadata=env_metadata,
-            journal_dropped_records=journal_dropped_records,
-            sharing_banner=sharing_banner,
-        ),
-        raw,
+    return Manifest(
+        format_version=format_version,
+        provider_versions=provider_versions,
+        config_snapshot=config_snapshot,
+        env_metadata=env_metadata,
+        journal_dropped_records=journal_dropped_records,
+        sharing_banner=sharing_banner,
     )
 
 
@@ -259,46 +247,6 @@ def _read_file_artifacts(
                 "Total artifact size exceeds 500MB cap",
                 reason_code="SIZE_EXCEEDED",
             )
-        artifacts.add(ref, data)
-
-
-def _read_inline_artifacts(
-    raw_manifest: dict[str, Any],
-    artifacts: _ArtifactAccumulator,
-) -> None:
-    raw_inline = raw_manifest.get("inline_artifacts", {})
-    if not isinstance(raw_inline, dict):
-        raise BundleValidationError(
-            "Bundle inline_artifacts must be a JSON object",
-            reason_code="INVALID_MANIFEST",
-        )
-    if len(raw_inline) > _INLINE_ARTIFACT_COUNT_CAP:
-        raise BundleValidationError(
-            f"Bundle has more than {_INLINE_ARTIFACT_COUNT_CAP} inline artifacts",
-            reason_code="SIZE_EXCEEDED",
-        )
-
-    for ref, encoded in raw_inline.items():
-        if ref in artifacts.index:
-            continue
-        if not _SHA256_REF.fullmatch(ref):
-            raise BundleValidationError(
-                f"Invalid inline artifact ref: {ref!r}",
-                reason_code="INVALID_REF",
-            )
-        if not isinstance(encoded, str):
-            raise BundleValidationError(
-                f"Inline artifact {ref!r} must be a base64 string",
-                reason_code="INVALID_MANIFEST",
-            )
-        artifacts.ensure_capacity((len(encoded) * 3) // 4)
-        try:
-            data = base64.b64decode(encoded, validate=True)
-        except (binascii.Error, ValueError) as exc:
-            raise BundleValidationError(
-                f"Invalid base64 for inline artifact {ref!r}: {exc}",
-                reason_code="INVALID_BASE64",
-            ) from exc
         artifacts.add(ref, data)
 
 
@@ -391,40 +339,6 @@ def _validate_journal_metadata(
                 )
 
 
-def _parse_replay_entry_points(
-    raw_manifest: dict[str, Any],
-) -> list[CommittableCheckpoint]:
-    raw_entry_points = raw_manifest.get("replay_entry_points", [])
-    if not isinstance(raw_entry_points, list):
-        raise BundleValidationError(
-            "Bundle replay_entry_points must be a list",
-            reason_code="INVALID_REPLAY_ENTRY_POINT",
-        )
-
-    entry_points: list[CommittableCheckpoint] = []
-    for raw_entry_point in raw_entry_points:
-        if not isinstance(raw_entry_point, dict):
-            raise BundleValidationError(
-                "Bundle replay_entry_points entries must be objects",
-                reason_code="INVALID_REPLAY_ENTRY_POINT",
-            )
-        sequence = raw_entry_point.get("sequence", 0)
-        if not isinstance(sequence, int) or isinstance(sequence, bool) or sequence < 0:
-            raise BundleValidationError(
-                "Bundle replay_entry_points sequence must be a non-negative integer",
-                reason_code="INVALID_REPLAY_ENTRY_POINT",
-            )
-        stage = raw_entry_point.get("stage", "")
-        unit_id = raw_entry_point.get("unit_id", "")
-        if not isinstance(stage, str) or not isinstance(unit_id, str):
-            raise BundleValidationError(
-                "Bundle replay_entry_points stage and unit_id must be strings",
-                reason_code="INVALID_REPLAY_ENTRY_POINT",
-            )
-        entry_points.append(CommittableCheckpoint(sequence=sequence, stage=stage, unit_id=unit_id))
-    return entry_points
-
-
 def load_bundle(path: str | Path) -> LoadedBundle:
     """Read and validate a bundle archive without constructing its facade."""
     bundle_path = Path(path)
@@ -452,7 +366,7 @@ def _load_bundle(bundle_path: Path) -> LoadedBundle:
 
     with archive:
         _validate_member_names(archive)
-        manifest, raw_manifest = _read_manifest(archive)
+        manifest = _read_manifest(archive)
         journal_ndjson = _read_zip_member(
             archive,
             "journal.ndjson",
@@ -461,17 +375,14 @@ def _load_bundle(bundle_path: Path) -> LoadedBundle:
         )
         artifacts = _ArtifactAccumulator()
         _read_file_artifacts(archive, artifacts)
-        _read_inline_artifacts(raw_manifest, artifacts)
         _validate_journal_metadata(
             journal_ndjson,
             artifact_refs=set(artifacts.index),
         )
-        replay_entry_points = _parse_replay_entry_points(raw_manifest)
 
     return LoadedBundle(
         manifest=manifest,
         journal_ndjson=journal_ndjson,
         artifact_index=artifacts.index,
         artifact_blobs=artifacts.blobs,
-        replay_entry_points=replay_entry_points,
     )

@@ -74,7 +74,7 @@ bundle with `export_debug_bundle()`, or inspect a bundle with the `easycat` CLI.
   and control history while omitting per-frame Audio/VAD/STT spans and their
   artifacts.
 - It is **PII-bearing by design**: it records transcripts, agent output, and tool
-  arguments so a session can be faithfully replayed and debugged.
+  arguments so a session can be read back and debugged.
 - `journal_redaction="secrets"` (the default) preserves that replay content
   while removing credentials. Set `journal_redaction="pii"` to irreversibly
   redact phone numbers, URLs, request IDs, home paths, prompts, transcripts,
@@ -186,7 +186,8 @@ copies it no longer owns.
   over a journal or bundle, `easycat journal follow <path>` live-tails a SQLite
   journal as it grows (redacting every line), and
   `easycat journal promote <path> TURN_ID --out FILE` saves one turn as a
-  replayable, self-contained regression bundle.
+  self-contained bundle and prints a test that checks the recording. It does
+  not run your agent.
   `easycat tail <path>` is the short alias for `easycat journal follow <path>`.
 - Optional debugger UI:
   install the extra with `uv sync --extra debugger --group dev` from this repo,
@@ -249,11 +250,11 @@ copies it no longer owns.
   second dev process — the UI scans the next few loopback ports automatically
   (override with `EASYCAT_DEV_DEBUGGER_PORT`).
 
-  Dev mode is **purely additive** over the autolaunch guard: it is a separate,
-  explicit opt-in. `debug="full"` on its own still keeps a durable journal and
-  never opens a browser tab — durable journaling and UI autolaunch remain
-  distinct concepts. Dev mode also never opens a tab in CI / non-interactive
-  shells (same loopback + interactive-terminal guards as the autolaunch path).
+  Dev mode is an explicit opt-in. `debug="full"` on its own keeps a durable
+  journal and never binds a port or opens a browser tab. Dev mode never opens a
+  tab in CI or in a non-interactive shell. Set `EASYCAT_DEBUGGER_DISABLE=1` to
+  keep the UI off, or `EASYCAT_DEBUGGER_OPEN_BROWSER=0` to start it without
+  opening a tab.
 
 ### D: OpenTelemetry facade
 
@@ -264,8 +265,7 @@ production **metrics and traces**.
   configured, every span/metric call does nothing. OTel is an *optional*
   dependency; EasyCat never pulls it in as a hard dependency.
 - It is **PII-safe and low-cardinality**: span and metric attributes are
-  validated against an explicit allow-list (`easycat.*` and a small set of
-  `gen_ai.*` keys). Any attribute that is on the forbidden list, or whose name
+  validated against an explicit allow-list of `easycat.*` keys. Any attribute that is on the forbidden list, or whose name
   *contains* a high-risk substring (`transcript`, `prompt`, `content`, `text`,
   `body`, `secret`, `token`), is rejected with a `ValueError`. This is
   defense-in-depth so a new PII-bearing attribute cannot silently leak into
@@ -357,8 +357,8 @@ There are three independent knobs, and they control different things:
   Audio/VAD/STT spans and artifacts. Opt into `"full"` for replay-complete,
   crash-survivable on-disk stage detail; set `debug="off"` to skip recording
   entirely.
-  Debugger UI launch is an independent opt-in controlled by
-  `debugger_autolaunch=True`. `debug=` is **orthogonal to log level**:
+  It never opens the debugger UI; use `easycat debugger serve` or dev mode for
+  that. `debug=` is **orthogonal to log level**:
   `EASYCAT_LOG_LEVEL` decides how verbose the human console log is. Turning
   one up does not turn the other up.
 
@@ -407,8 +407,3 @@ ids, but EasyCat avoids that boundary.
   the OTel latency histograms (D) and the `easycat latency` bundle summary to
   observe real numbers, and `assert_latency` from `easycat.debug.testing` to
   catch regressions in CI.
-- **`gen_ai.*` attributes are development status.** The committed
-  `gen_ai.operation.name`, `gen_ai.request.model`, and `gen_ai.system` span keys
-  track the OpenTelemetry GenAI semantic conventions, which are themselves still
-  evolving. Treat them as subject to change; do not build durable dashboards that
-  assume their stability.

@@ -356,7 +356,7 @@ Pause when a patch includes:
 - an event handler doing disk/network I/O inline;
 - an unbounded `asyncio.Queue`;
 - a new `close` method on session-like public objects;
-- a replay path that can invoke tools without an explicit policy;
+- a debug command that can invoke tools or providers;
 - a direct edit to generated docs;
 - a public config field inserted before existing fields; or
 - a test that proves only that no exception was raised.

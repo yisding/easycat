@@ -1,7 +1,3 @@
-import asyncio
-import hashlib
-import threading
-
 import pytest
 
 from easycat._turn_context import TurnContext
@@ -24,7 +20,6 @@ from easycat.events import (
     TransportDegraded,
 )
 from easycat.runtime import InMemoryRingBuffer
-from easycat.runtime.artifacts import InMemoryArtifactStore
 from easycat.runtime.records import JournalRecordKind
 from easycat.session._journal_sink import _SIMPLE_EVENT_RECORDS, SessionJournalSink
 from easycat.session._session import Session
@@ -79,7 +74,6 @@ async def test_journal_sink_subscribes_session_events() -> None:
     sink = SessionJournalSink(
         event_bus=bus,
         journal=journal,
-        artifact_store=None,
         session_id="session-a",
         current_turn_id=lambda turn_id=None: turn_id,
     )
@@ -104,7 +98,6 @@ async def test_journal_sink_preserves_agent_text_replacement_metadata() -> None:
     sink = SessionJournalSink(
         event_bus=bus,
         journal=journal,
-        artifact_store=None,
         session_id="session-a",
         current_turn_id=lambda turn_id=None: turn_id,
     )
@@ -123,7 +116,6 @@ async def test_journal_sink_preserves_reconnect_and_playback_identifiers() -> No
     sink = SessionJournalSink(
         event_bus=bus,
         journal=journal,
-        artifact_store=None,
         session_id="session-a",
         current_turn_id=lambda turn_id=None: turn_id,
     )
@@ -144,7 +136,6 @@ async def test_journal_sink_uses_selected_redaction_for_tool_results() -> None:
     sink = SessionJournalSink(
         event_bus=bus,
         journal=journal,
-        artifact_store=None,
         session_id="session-a",
         current_turn_id=lambda turn_id=None: turn_id,
         redaction="secrets",
@@ -176,7 +167,6 @@ async def test_journal_sink_records_telephony_lifecycle_events() -> None:
     sink = SessionJournalSink(
         event_bus=bus,
         journal=journal,
-        artifact_store=None,
         session_id="session-a",
         current_turn_id=lambda turn_id=None: turn_id,
         redaction="pii",
@@ -225,7 +215,6 @@ async def test_journal_sink_records_transport_degraded() -> None:
     sink = SessionJournalSink(
         event_bus=bus,
         journal=journal,
-        artifact_store=None,
         session_id="session-a",
         current_turn_id=lambda turn_id=None: turn_id,
     )
@@ -270,7 +259,6 @@ async def test_journal_sink_records_supervisor_audit_events() -> None:
     sink = SessionJournalSink(
         event_bus=bus,
         journal=journal,
-        artifact_store=None,
         session_id="session-a",
         current_turn_id=lambda turn_id=None: turn_id,
     )
@@ -313,7 +301,6 @@ async def test_journal_sink_truncates_transport_degraded_detail() -> None:
     sink = SessionJournalSink(
         event_bus=bus,
         journal=journal,
-        artifact_store=None,
         session_id="session-a",
         current_turn_id=lambda turn_id=None: turn_id,
     )
@@ -339,7 +326,6 @@ async def test_journal_sink_records_error_code() -> None:
     sink = SessionJournalSink(
         event_bus=bus,
         journal=journal,
-        artifact_store=None,
         session_id="session-a",
         current_turn_id=lambda turn_id=None: turn_id,
     )
@@ -366,7 +352,6 @@ async def test_journal_sink_records_error_runtime_context() -> None:
     sink = SessionJournalSink(
         event_bus=bus,
         journal=journal,
-        artifact_store=None,
         session_id="session-a",
         current_turn_id=lambda turn_id=None: turn_id,
     )
@@ -401,7 +386,6 @@ async def test_journal_sink_preserves_zero_error_context_and_omits_empty_ids() -
     sink = SessionJournalSink(
         event_bus=bus,
         journal=journal,
-        artifact_store=None,
         session_id="session-a",
         current_turn_id=lambda turn_id=None: turn_id,
     )
@@ -452,7 +436,6 @@ async def test_journal_sink_normalizes_structured_output() -> None:
     sink = SessionJournalSink(
         event_bus=bus,
         journal=journal,
-        artifact_store=None,
         session_id="session-a",
         current_turn_id=lambda turn_id=None: turn_id,
     )
@@ -485,7 +468,6 @@ async def test_journal_sink_records_session_action_failure_reason() -> None:
     sink = SessionJournalSink(
         event_bus=bus,
         journal=journal,
-        artifact_store=None,
         session_id="session-a",
         current_turn_id=lambda turn_id=None: turn_id,
     )
@@ -526,7 +508,6 @@ async def test_journal_sink_coerces_non_json_native_action_payload() -> None:
     sink = SessionJournalSink(
         event_bus=bus,
         journal=journal,
-        artifact_store=None,
         session_id="session-a",
         current_turn_id=lambda turn_id=None: turn_id,
     )
@@ -562,7 +543,6 @@ async def test_journal_sink_redacts_sensitive_session_action_fields() -> None:
     sink = SessionJournalSink(
         event_bus=bus,
         journal=journal,
-        artifact_store=None,
         session_id="session-a",
         current_turn_id=lambda turn_id=None: turn_id,
     )
@@ -598,220 +578,6 @@ async def test_journal_sink_redacts_sensitive_session_action_fields() -> None:
     assert sms.data["action"]["to"] == "[REDACTED_SESSION_ACTION_VALUE]"
     assert sms.data["result"]["metadata"]["message_sid"] == "SM123"
     assert sms.data["result"]["metadata"]["to"] == "[REDACTED_SESSION_ACTION_VALUE]"
-
-
-def test_journal_sink_stores_artifact_refs_before_record() -> None:
-    artifact_store = InMemoryArtifactStore()
-    journal = InMemoryRingBuffer(artifact_store=artifact_store)
-    sink = SessionJournalSink(
-        event_bus=EventBus(),
-        journal=journal,
-        artifact_store=artifact_store,
-        session_id="session-a",
-        current_turn_id=lambda turn_id=None: turn_id,
-    )
-
-    sink.append_record(
-        name="artifact_record",
-        input_bytes=b"input",
-        output_bytes=b"output",
-        input_artifact_class="replay_critical",
-    )
-
-    record = journal.read()[0]
-    assert record.name == "artifact_record"
-    assert record.input_ref is not None
-    assert record.output_ref is not None
-    assert artifact_store.has(record.input_ref)
-    assert artifact_store.has(record.output_ref)
-
-
-@pytest.mark.asyncio
-async def test_async_artifact_write_finishes_referencing_record_before_cancellation() -> None:
-    class BlockingArtifactStore(InMemoryArtifactStore):
-        writes_block = True
-
-        def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
-            super().__init__()
-            self._loop = loop
-            self.started = asyncio.Event()
-            self.release = threading.Event()
-            self.finished = asyncio.Event()
-
-        def put_with_cleanup_token(
-            self,
-            payload: bytes,
-            *,
-            artifact_class: str = "debug_verbose",
-        ):
-            self._loop.call_soon_threadsafe(self.started.set)
-            try:
-                if not self.release.wait(timeout=5):
-                    raise AssertionError("timed out waiting to release artifact write")
-                return super().put_with_cleanup_token(
-                    payload,
-                    artifact_class=artifact_class,
-                )
-            finally:
-                self._loop.call_soon_threadsafe(self.finished.set)
-
-    artifact_store = BlockingArtifactStore(asyncio.get_running_loop())
-    journal = InMemoryRingBuffer(artifact_store=artifact_store)
-    sink = SessionJournalSink(
-        event_bus=EventBus(),
-        journal=journal,
-        artifact_store=artifact_store,
-        session_id="session-a",
-        current_turn_id=lambda turn_id=None: turn_id,
-    )
-    payload = b"cancelled artifact write"
-    task = asyncio.create_task(
-        sink.append_record_async(name="artifact_record", input_bytes=payload)
-    )
-
-    await asyncio.wait_for(artifact_store.started.wait(), timeout=5)
-    task.cancel()
-    await asyncio.sleep(0)
-    operation_still_owned = not task.done()
-    journal_was_empty_while_blocked = journal.read() == []
-    artifact_store.release.set()
-    await asyncio.wait_for(artifact_store.finished.wait(), timeout=5)
-
-    with pytest.raises(asyncio.CancelledError):
-        await task
-
-    assert operation_still_owned
-    assert journal_was_empty_while_blocked
-    [record] = journal.read()
-    expected_ref = hashlib.sha256(payload).hexdigest()
-    assert record.input_ref == expected_ref
-    assert artifact_store.has(expected_ref)
-
-
-@pytest.mark.asyncio
-async def test_rejected_journal_append_reclaims_new_artifacts() -> None:
-    class RejectingJournal(InMemoryRingBuffer):
-        def append(self, *args, **kwargs) -> int:
-            del args, kwargs
-            return -1
-
-    artifact_store = InMemoryArtifactStore()
-    journal = RejectingJournal(artifact_store=artifact_store)
-    sink = SessionJournalSink(
-        event_bus=EventBus(),
-        journal=journal,
-        artifact_store=artifact_store,
-        session_id="session-a",
-        current_turn_id=lambda turn_id=None: turn_id,
-    )
-    payloads = (
-        b"sync-input",
-        b"sync-output",
-        b"async-input",
-        b"async-output",
-        b"sync-shared",
-        b"async-shared",
-    )
-
-    assert (
-        sink.append_record(
-            name="artifact_record",
-            input_bytes=payloads[0],
-            output_bytes=payloads[1],
-        )
-        == -1
-    )
-    await sink.append_record_async(
-        name="artifact_record",
-        input_bytes=payloads[2],
-        output_bytes=payloads[3],
-    )
-    assert (
-        sink.append_record(
-            name="artifact_record",
-            input_bytes=payloads[4],
-            output_bytes=payloads[4],
-            input_artifact_class="debug_verbose",
-            output_artifact_class="replay_critical",
-        )
-        == -1
-    )
-    await sink.append_record_async(
-        name="artifact_record",
-        input_bytes=payloads[5],
-        output_bytes=payloads[5],
-        input_artifact_class="debug_verbose",
-        output_artifact_class="replay_critical",
-    )
-
-    assert all(not artifact_store.has(hashlib.sha256(payload).hexdigest()) for payload in payloads)
-    assert artifact_store._current_bytes == 0
-
-
-def test_rejected_journal_append_preserves_preexisting_artifact() -> None:
-    class RejectingJournal(InMemoryRingBuffer):
-        def append(self, *args, **kwargs) -> int:
-            del args, kwargs
-            return -1
-
-    artifact_store = InMemoryArtifactStore()
-    payload = b"shared"
-    ref = artifact_store.put(payload)
-    journal = RejectingJournal(artifact_store=artifact_store)
-    sink = SessionJournalSink(
-        event_bus=EventBus(),
-        journal=journal,
-        artifact_store=artifact_store,
-        session_id="session-a",
-        current_turn_id=lambda turn_id=None: turn_id,
-    )
-
-    assert sink.append_record(name="artifact_record", input_bytes=payload) == -1
-    assert artifact_store.has(ref)
-
-
-@pytest.mark.asyncio
-async def test_journal_sink_skips_artifact_puts_when_journal_is_degraded(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    artifact_store = InMemoryArtifactStore()
-    journal = InMemoryRingBuffer(artifact_store=artifact_store)
-    journal._degraded = True
-    sink = SessionJournalSink(
-        event_bus=EventBus(),
-        journal=journal,
-        artifact_store=artifact_store,
-        session_id="session-a",
-        current_turn_id=lambda turn_id=None: turn_id,
-    )
-    put_calls: list[bytes] = []
-
-    def unexpected_put(
-        payload: bytes,
-        *,
-        artifact_class: str = "debug_verbose",
-    ) -> str:
-        del artifact_class
-        put_calls.append(payload)
-        return "unexpected"
-
-    monkeypatch.setattr(artifact_store, "put", unexpected_put)
-
-    payloads = (b"sync-input", b"sync-output", b"async-input", b"async-output")
-    sequence = sink.append_record(
-        name="artifact_record",
-        input_bytes=payloads[0],
-        output_bytes=payloads[1],
-    )
-    await sink.append_record_async(
-        name="artifact_record",
-        input_bytes=payloads[2],
-        output_bytes=payloads[3],
-    )
-
-    assert sequence == -1
-    assert put_calls == []
-    assert all(not artifact_store.has(hashlib.sha256(payload).hexdigest()) for payload in payloads)
 
 
 def test_session_markdown_strip_delegates_to_journal_sink() -> None:

@@ -13,7 +13,6 @@ def _debug_backends(journal: TrackingJournal) -> SessionDebugBackends:
     sink = SessionJournalSink(
         event_bus=EventBus(),
         journal=journal,
-        artifact_store=None,
         session_id="session-a",
         current_turn_id=lambda turn_id=None: turn_id,
     )
@@ -85,7 +84,6 @@ def test_debug_backends_destroy_preserves_read_only_memory_backends() -> None:
     sink = SessionJournalSink(
         event_bus=EventBus(),
         journal=journal,
-        artifact_store=artifact_store,
         session_id="session-a",
         current_turn_id=lambda turn_id=None: turn_id,
     )
@@ -114,4 +112,3 @@ def test_debug_backends_destroy_preserves_read_only_memory_backends() -> None:
     )
     assert [record.name for record in view.read()] == ["before_destroy"]
     assert sink.journal is state.journal
-    assert sink.artifact_store is state.artifact_store

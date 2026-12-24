@@ -166,7 +166,6 @@ def _build_scheduler(
     journal_sink = SessionJournalSink(
         event_bus=bus,
         journal=journal,
-        artifact_store=None,
         session_id=session_id,
         current_turn_id=lambda turn_id=None: turn_id,
     )

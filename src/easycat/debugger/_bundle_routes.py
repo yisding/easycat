@@ -18,20 +18,7 @@ from easycat.debugger._sources import _safe_turn_id, _safe_unlink, _validated_re
 
 logger = logging.getLogger(__name__)
 
-_DESTRUCTIVE_FIDELITIES = frozenset({"live"})
-_DESTRUCTIVE_TOOL_POLICIES = frozenset({"allow"})
-_ALLOWED_REPLAY_KEYS = frozenset(
-    {
-        "fidelity",
-        "timing",
-        "force",
-        "tool_policy",
-        "confirm",
-        "from_sequence",
-        "to_sequence",
-        "stage_filter",
-    }
-)
+_REPLAY_KEYS = frozenset({"from_sequence", "to_sequence", "stage_filter"})
 
 
 class BundleRoutes(RouteGroup):
@@ -52,7 +39,7 @@ class BundleRoutes(RouteGroup):
             return self.web.Response(status=400, text="body must be JSON")
         if not isinstance(payload, dict):
             return self.web.Response(status=400, text="body must be a JSON object")
-        unknown = set(payload) - _ALLOWED_REPLAY_KEYS
+        unknown = set(payload) - _REPLAY_KEYS
         if unknown:
             return self.web.json_response(
                 {"error": f"unknown keys: {sorted(unknown)}"}, status=400
@@ -61,88 +48,9 @@ class BundleRoutes(RouteGroup):
             validated = _validated_replay_kwargs(payload)
         except ValueError as exc:
             return self._bad_request(str(exc))
-        fidelity = validated.get("fidelity", "artifact")
-        tool_policy = validated.get("tool_policy", "deny")
-        force = validated.get("force", False)
-        confirm = payload.pop("confirm", False) is True
-        # ARTIFACT/SIMULATED with DENY/STUB are always safe; LIVE
-        # fidelity, ALLOW tool policy, or force=True can re-execute
-        # against live providers and need explicit confirmation so a
-        # CSRF / drive-by from another tab can't fire them silently.
-        destructive = (
-            fidelity in _DESTRUCTIVE_FIDELITIES
-            or tool_policy in _DESTRUCTIVE_TOOL_POLICIES
-            or force
-        )
-        if destructive and not confirm:
-            return self.web.json_response(
-                {
-                    "error": (
-                        "destructive replay requested (live fidelity, allow tool "
-                        "policy, or force) — set 'confirm': true to acknowledge"
-                    ),
-                    "destructive": True,
-                },
-                status=409,
-            )
-        try:
-            # Replay is synchronous and wall-timed mode intentionally sleeps.
-            # Keep all pacing and stage work off aiohttp's event-loop thread.
-            result = await asyncio.to_thread(self.source.replay, **payload)
-        except Exception as exc:
-            response = self._replay_failure(exc)
-            if response is None:
-                raise
-            return response
-        result["destructive"] = destructive
+        # Reading a large bundle takes a while: keep it off the event loop.
+        result = await asyncio.to_thread(self.source.replay, **validated)
         return self.web.json_response(result)
-
-    def _replay_failure(self, exc: Exception) -> Any | None:
-        """Map a replay exception to its response, or ``None`` when unexpected."""
-        from easycat.runtime.replay import (
-            ProviderVersionMismatchError,
-            ReplayDivergenceError,
-            ReplayError,
-            ReplaySideEffectBlocked,
-        )
-
-        if isinstance(exc, ProviderVersionMismatchError):
-            mismatches = [
-                {
-                    "provider": m.provider,
-                    "bundle_version": m.bundle_version,
-                    "installed_version": m.installed_version,
-                    "code": m.code,
-                }
-                for m in exc.mismatches
-            ]
-            return self._error(
-                exc.error_code, str(exc), status=409, details={"mismatches": mismatches}
-            )
-        if isinstance(exc, ReplayDivergenceError):
-            details = {
-                "requested_sequence": exc.requested_sequence,
-                "stage": exc.stage,
-                "turn_id": exc.turn_id,
-                "expected_digest": exc.expected_digest,
-                "actual_digest": exc.actual_digest,
-            }
-            return self._error(exc.code, exc.message, status=409, details=details)
-        if isinstance(exc, ReplayError):
-            details = {
-                "requested_sequence": exc.requested_sequence,
-                "nearest_committable_before": exc.nearest_committable_before,
-                "nearest_committable_after": exc.nearest_committable_after,
-                "stage": exc.stage,
-            }
-            return self._error("REPLAY_NON_COMMITTABLE", str(exc), status=409, details=details)
-        if isinstance(exc, ReplaySideEffectBlocked):
-            return self._error("REPLAY_SIDE_EFFECT_BLOCKED", str(exc), status=409, details={})
-        if isinstance(exc, ValueError | TypeError):
-            return self._bad_request(str(exc))
-        if isinstance(exc, RuntimeError):
-            return self._error("REPLAY_FAILED", str(exc), status=500)
-        return None
 
     async def export(self, request: Any) -> Any:
         if not self.source.manifest().get("supports_export"):

@@ -16,14 +16,14 @@ def test_span_uses_configured_tracer_with_sanitized_attributes(
 
     with observability.span(
         "easycat.agent.invoke",
-        {"easycat.provider_family": "openai", "gen_ai.request.model": "gpt-test"},
+        {"easycat.provider": "openai", "easycat.surface": "agent"},
     ):
         pass
 
     assert tracer.started == [
         (
             "easycat.agent.invoke",
-            {"easycat.provider_family": "openai", "gen_ai.request.model": "gpt-test"},
+            {"easycat.provider": "openai", "easycat.surface": "agent"},
         )
     ]
 
@@ -46,7 +46,7 @@ def test_metrics_use_configured_meter_with_low_cardinality_attributes(
     )
     observability.increment_counter(
         "easycat.turns.total",
-        attributes={"easycat.feature_set": "default"},
+        attributes={"easycat.transport": "local"},
     )
     observability.observe_gauge(
         "easycat.queue.depth",
@@ -57,7 +57,7 @@ def test_metrics_use_configured_meter_with_low_cardinality_attributes(
     assert meter.histograms["easycat.stage.latency"].records == [
         (0.25, {"easycat.stage": "agent", "easycat.result": "pass"})
     ]
-    assert meter.counters["easycat.turns.total"].adds == [(1, {"easycat.feature_set": "default"})]
+    assert meter.counters["easycat.turns.total"].adds == [(1, {"easycat.transport": "local"})]
     assert meter.gauges["easycat.queue.depth"].collect() == [(2, {"easycat.stage": "transport"})]
 
 
@@ -84,38 +84,21 @@ def test_forbidden_observability_attributes_fail(forbidden: str) -> None:
 )
 def test_substring_forbidden_attributes_fail(forbidden: str) -> None:
     with pytest.raises(ValueError, match=f"forbidden observability attribute: {forbidden}"):
-        observability.sanitize_attributes(
-            {forbidden: "secret"},
-            allowed_keys=observability.SPAN_ATTRIBUTE_KEYS,
-        )
+        observability.sanitize_attributes({forbidden: "secret"})
 
 
 def test_allowed_keys_checked_before_substring_guard() -> None:
-    result = observability.sanitize_attributes(
-        {"easycat.surface": "tts", "gen_ai.request.model": "gpt-test"},
-        allowed_keys=observability.SPAN_ATTRIBUTE_KEYS,
-    )
-    assert result == {"easycat.surface": "tts", "gen_ai.request.model": "gpt-test"}
+    result = observability.sanitize_attributes({"easycat.surface": "tts"})
+    assert result == {"easycat.surface": "tts"}
 
 
-def test_forbidden_keys_checked_before_allow_list() -> None:
+def test_forbidden_keys_checked_before_allow_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(observability, "LOW_CARDINALITY_ATTRIBUTE_KEYS", frozenset({"prompt"}))
     with pytest.raises(ValueError, match="forbidden observability attribute: prompt"):
-        observability.sanitize_attributes(
-            {"prompt": "secret"},
-            allowed_keys=frozenset({"prompt"}),
-        )
+        observability.sanitize_attributes({"prompt": "secret"})
 
 
 def test_no_allowed_key_contains_a_forbidden_substring() -> None:
-    for key in observability.SPAN_ATTRIBUTE_KEYS:
+    for key in observability.LOW_CARDINALITY_ATTRIBUTE_KEYS:
         low = key.lower()
         assert not any(substring in low for substring in observability._FORBIDDEN_SUBSTRINGS), key
-
-
-def test_metric_attributes_reject_span_only_genai_keys() -> None:
-    with pytest.raises(ValueError, match="unsupported observability attribute: gen_ai.system"):
-        observability.record_histogram(
-            "easycat.stage.latency",
-            0.1,
-            {"gen_ai.system": "openai"},
-        )

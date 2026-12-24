@@ -22,7 +22,6 @@ from easycat.runtime import InMemoryRingBuffer
 from easycat.runtime.artifacts import InMemoryArtifactStore
 from easycat.runtime.context import RunContext
 from easycat.stages import (
-    NONDETERMINISTIC_FIELDS,
     AgentStage,
     AudioStage,
     BackpressureSignal,
@@ -30,7 +29,6 @@ from easycat.stages import (
     ControlSignal,
     InterruptSignal,
     PauseSignal,
-    ReplaySpec,
     ResumeSignal,
     Stage,
     StageStateSnapshot,
@@ -80,10 +78,7 @@ async def test_stage_capture_skips_artifact_puts_when_journal_is_degraded(
 
     def unexpected_put(
         payload: bytes,
-        *,
-        artifact_class: str = "debug_verbose",
     ) -> str:
-        del artifact_class
         put_calls.append(payload)
         return "unexpected"
 
@@ -301,52 +296,6 @@ class TestStageStateSnapshot:
             snap.stage_name = "other"
 
 
-# ── NONDETERMINISTIC_FIELDS ──────────────────────────────────────
-
-
-class TestNondeterministicFields:
-    def test_is_frozenset(self):
-        assert isinstance(NONDETERMINISTIC_FIELDS, frozenset)
-
-    def test_expected_fields(self):
-        assert "timing.wall_ns" in NONDETERMINISTIC_FIELDS
-        assert "timing.cpu_ns" in NONDETERMINISTIC_FIELDS
-        assert "timing.mono_ns" in NONDETERMINISTIC_FIELDS
-        assert "cursor.entered_at" in NONDETERMINISTIC_FIELDS
-
-    def test_immutable(self):
-        with pytest.raises(AttributeError):
-            NONDETERMINISTIC_FIELDS.add("foo")
-
-
-# ── ReplaySpec ───────────────────────────────────────────────────
-
-
-class TestReplaySpec:
-    def test_fidelity_required(self):
-        from easycat.runtime.replay import ReplayFidelity
-
-        # fidelity has no default; ReplaySpec() must fail.
-        with pytest.raises(TypeError):
-            ReplaySpec()  # type: ignore[call-arg]
-        spec = ReplaySpec(fidelity=ReplayFidelity.ARTIFACT)
-        assert spec.fidelity is ReplayFidelity.ARTIFACT
-        assert spec.from_sequence is None
-        assert spec.to_sequence is None
-
-    def test_with_range(self):
-        from easycat.runtime.replay import ReplayFidelity
-
-        spec = ReplaySpec(
-            fidelity=ReplayFidelity.LIVE,
-            from_sequence=5,
-            to_sequence=10,
-        )
-        assert spec.fidelity is ReplayFidelity.LIVE
-        assert spec.from_sequence == 5
-        assert spec.to_sequence == 10
-
-
 # ── Stage protocol conformance ───────────────────────────────────
 
 
@@ -381,43 +330,6 @@ class TestStageProtocol:
         snap = stage.snapshot_state()
         assert isinstance(snap, StageStateSnapshot)
         assert snap.stage_name == stage.name
-
-    @pytest.mark.parametrize(
-        "stage_cls,provider_cls",
-        _STAGE_CLASSES,
-        ids=[c[0].__name__ for c in _STAGE_CLASSES],
-    )
-    def test_replay_returns_without_error(self, stage_cls, provider_cls):
-        from easycat.runtime.replay import ReplayFidelity
-
-        stage = stage_cls(provider_cls())
-        # WS4: replay() now returns captured data (None when no overrides).
-        result = stage.replay(ReplaySpec(fidelity=ReplayFidelity.ARTIFACT))
-        assert result is None or result == []
-
-    @pytest.mark.parametrize(
-        "stage_cls,provider_cls",
-        _STAGE_CLASSES,
-        ids=[c[0].__name__ for c in _STAGE_CLASSES],
-    )
-    def test_replay_protocol_signature_accepts_cassette(self, stage_cls, provider_cls):
-        """The ``Stage.replay`` protocol contract matches its implementors.
-
-        Every concrete stage accepts a ``cassette`` second argument, so a
-        caller typed against ``Stage`` must be able to pass one.
-        """
-        import inspect
-
-        from easycat.runtime.replay import ReplayFidelity
-
-        proto_params = list(inspect.signature(Stage.replay).parameters)
-        assert "cassette" in proto_params
-
-        stage = stage_cls(provider_cls())
-        impl_params = list(inspect.signature(stage.replay).parameters)
-        assert "cassette" in impl_params
-        # Passing the protocol's optional cassette must not raise.
-        assert stage.replay(ReplaySpec(fidelity=ReplayFidelity.ARTIFACT), None) in (None, [])
 
     @pytest.mark.parametrize(
         "stage_cls,provider_cls",
@@ -1166,33 +1078,13 @@ class TestStageExecuteRecording:
         complete = next(r for r in records if r.name == "stage_complete")
         assert complete.data.get("delivered") is True
 
-    def test_transport_live_replay_returns_captured_outbound_bytes(self):
-        """LIVE replay reads the captured outbound bytes from the
-        ``stage_complete`` ``output_ref`` (execute never writes ``input_ref``,
-        so the old ``stage_start``/``input_ref`` lookup always returned None).
-        """
-        from easycat.runtime.replay import ReplayCassette, ReplayFidelity
-
-        records = (
-            {"name": "stage_start", "data": {}, "input_ref": None, "output_ref": None},
-            {"name": "stage_complete", "data": {}, "input_ref": None, "output_ref": "out-1"},
-        )
-        cassette = ReplayCassette(
-            stage_name="transport",
-            records=records,
-            _resolver=lambda ref: b"outbound" if ref == "out-1" else None,
-        )
-        stage = TransportStage(_StubTransport())
-        assert stage.replay(ReplaySpec(fidelity=ReplayFidelity.LIVE), cassette) == b"outbound"
-
     @staticmethod
-    async def _record_tts_cassette(*payloads, journal_detail: str = "full"):
-        """Run a streaming TTSStage over each payload and return one replay cassette.
+    async def _record_tts(*payloads, journal_detail: str = "full"):
+        """Run a streaming TTSStage over each payload; return its records and artifacts.
 
         Several payloads mimic a session synthesizing one turn sentence by
         sentence: each is a separate ``execute`` call into the same journal.
         """
-        from easycat.runtime.replay import ReplayCassette
 
         class _AudioEvent:
             audio = AudioChunk(data=b"\x01\x02", format=PCM16_MONO_16K)
@@ -1214,18 +1106,7 @@ class TestStageExecuteRecording:
         for payload in payloads:
             stream = await stage.execute(payload, ctx, turn)
             assert [event async for event in stream]
-        records = tuple(
-            {
-                "sequence": r.sequence,
-                "name": r.name,
-                "data": r.data,
-                "input_ref": r.input_ref,
-                "output_ref": r.output_ref,
-            }
-            for r in journal.read()
-        )
-        cassette = ReplayCassette(stage_name="tts", records=records, _resolver=artifact_store.get)
-        return stage, records, cassette
+        return journal.read(), artifact_store
 
     @pytest.mark.parametrize(
         ("payload", "expected_format"),
@@ -1235,90 +1116,46 @@ class TestStageExecuteRecording:
             (TTSInput(text="<speak>Hello world</speak>", format="ssml"), "ssml"),
         ],
     )
-    async def test_tts_live_replay_returns_text_recorded_by_execute(
-        self, payload, expected_format
-    ):
-        """LIVE replay returns the text that ``execute`` synthesized.
-
-        ``execute`` used to write ``stage_start`` without ``data["input"]``,
-        so ``live_replay_input(source="data_input")`` always returned None
-        for a real recording and a LIVE ``stage_replayer`` had nothing to
-        re-synthesize.  A ``TTSInput`` records its text (not the dataclass
-        repr) plus its format, and SSML comes back as a ``TTSInput`` so the
-        format survives the replay boundary.
-        """
-        from easycat.runtime.replay import ReplayFidelity
-
-        stage, records, cassette = await self._record_tts_cassette(payload)
+    async def test_tts_stage_records_text_and_audio(self, payload, expected_format):
+        """A ``TTSInput`` records its text (not the dataclass repr) plus its format."""
+        records, artifacts = await self._record_tts(payload)
         expected_text = payload if isinstance(payload, str) else payload.text
-        expected_live = payload if expected_format == "ssml" else expected_text
 
-        start = next(r for r in records if r["name"] == "stage_start")
-        assert start["data"]["input"] == expected_text
-        assert start["data"].get("input_format") == expected_format
-        assert stage.replay(ReplaySpec(fidelity=ReplayFidelity.LIVE), cassette) == expected_live
-        # ARTIFACT replay still concatenates the captured tts_frame bytes.
-        assert stage.replay(ReplaySpec(fidelity=ReplayFidelity.ARTIFACT), cassette) == b"\x01\x02"
+        start = next(r for r in records if r.name == "stage_start")
+        assert start.data["input"] == expected_text
+        assert start.data.get("input_format") == expected_format
+        frames = [artifacts.get(r.output_ref) for r in records if r.name == "tts_frame"]
+        assert b"".join(frames) == b"\x01\x02"
 
-    async def test_tts_live_replay_joins_every_chunk_of_a_turn(self):
-        """LIVE replay returns the whole turn, not just the last chunk.
-
-        A session calls ``execute`` once per sentence, so one turn's
-        cassette holds one ``stage_start`` per chunk.  Reading only the
-        last one dropped every earlier sentence while ARTIFACT replay still
-        returned every chunk's audio.
-        """
-        from easycat.runtime.replay import ReplayFidelity
-
-        stage, records, cassette = await self._record_tts_cassette(
+    async def test_tts_stage_records_every_chunk_of_a_turn(self):
+        """A session calls ``execute`` once per sentence; each call records its own text."""
+        records, artifacts = await self._record_tts(
             "Hello world. ",
             TTSInput(text="This is the second sentence. "),
-            "And a third.",
+            TTSInput(text="<speak>And a third.</speak>", format="ssml"),
         )
 
-        assert [r["name"] for r in records].count("stage_start") == 3
-        assert stage.replay(ReplaySpec(fidelity=ReplayFidelity.LIVE), cassette) == (
-            "Hello world. This is the second sentence. And a third."
-        )
-        assert stage.replay(ReplaySpec(fidelity=ReplayFidelity.ARTIFACT), cassette) == (
-            b"\x01\x02" * 3
-        )
-
-    async def test_tts_live_replay_keeps_ssml_chunks_separate(self):
-        """SSML documents cannot be joined, so each chunk keeps its format."""
-        from easycat.runtime.replay import ReplayFidelity
-
-        first = TTSInput(text="<speak>Hello.</speak>", format="ssml")
-        second = TTSInput(text="Plain tail.")
-        stage, _records, cassette = await self._record_tts_cassette(first, second)
-
-        assert stage.replay(ReplaySpec(fidelity=ReplayFidelity.LIVE), cassette) == (
-            first,
-            second,
-        )
-
-    async def test_tts_live_replay_override_wins_over_recorded_text(self):
-        from easycat.runtime.replay import ReplayFidelity
-
-        stage, _records, cassette = await self._record_tts_cassette("Hello world")
-        spec = ReplaySpec(fidelity=ReplayFidelity.LIVE, overrides={"input": "override"})
-
-        assert stage.replay(spec, cassette) == "override"
+        starts = [r.data for r in records if r.name == "stage_start"]
+        assert [(data["input"], data.get("input_format")) for data in starts] == [
+            ("Hello world. ", None),
+            ("This is the second sentence. ", "plain"),
+            ("<speak>And a third.</speak>", "ssml"),
+        ]
+        frames = [artifacts.get(r.output_ref) for r in records if r.name == "tts_frame"]
+        assert b"".join(frames) == b"\x01\x02" * 3
 
     @pytest.mark.parametrize("journal_detail", ["off", "light"])
     async def test_tts_stage_records_no_input_without_capture(self, journal_detail):
         """Without full capture the TTS text is never journaled."""
-        _stage, records, _cassette = await self._record_tts_cassette(
-            "Hello world", journal_detail=journal_detail
-        )
+        records, _artifacts = await self._record_tts("Hello world", journal_detail=journal_detail)
 
-        assert records == ()
+        assert not records
 
 
 # ── VAD event serialization + Turn dataclass recording ───────────
 
 
-class TestReplayDecision:
+class TestDecisionStages:
     @pytest.mark.parametrize(
         "audio_format",
         [
@@ -1499,13 +1336,10 @@ class TestReplayDecision:
         assert len(result) == VADStage._MAX_EVENTS_PER_CHUNK
         assert provider.closed is True
 
-    def test_vad_replay_decision_none_before_run(self):
-        stage = VADStage(_StubVAD())
-        assert stage.replay_decision(stage.snapshot_state()) is None
+    def test_vad_snapshot_has_no_decision_before_run(self):
+        assert "decision" not in VADStage(_StubVAD()).snapshot_state().fields
 
-    async def test_vad_replay_decision_returns_last_event(self):
-        """After execute, ``snapshot_state`` carries the last event type and
-        ``replay_decision`` returns it (was previously dead code → None)."""
+    async def test_vad_snapshot_carries_last_event_type(self):
         from easycat.events import VADStartSpeaking
 
         class _SpeakingVAD:
@@ -1519,20 +1353,17 @@ class TestReplayDecision:
         turn = _make_turn()
         stage = VADStage(_SpeakingVAD())
         await stage.execute(b"\x00\x00", ctx, turn)
-        assert stage.replay_decision(stage.snapshot_state()) == "VADStartSpeaking"
+        assert stage.snapshot_state().fields["decision"] == "VADStartSpeaking"
 
-    def test_turn_replay_decision_none_before_run(self):
-        stage = TurnStage(_StubSmartTurn())
-        assert stage.replay_decision(stage.snapshot_state()) is None
+    def test_turn_snapshot_has_no_decision_before_run(self):
+        assert "decision" not in TurnStage(_StubSmartTurn()).snapshot_state().fields
 
-    async def test_turn_replay_decision_returns_last_prediction(self):
-        """After execute, ``replay_decision`` returns the recorded prediction
-        (was previously dead code → None)."""
+    async def test_turn_snapshot_carries_last_prediction(self):
         ctx = _make_ctx(journal=None)
         turn = _make_turn()
         stage = TurnStage(_StubSmartTurn())
         await stage.execute([b"\x00\x00"], ctx, turn)
-        assert stage.replay_decision(stage.snapshot_state()) == 1
+        assert stage.snapshot_state().fields["decision"] == 1
 
     async def test_turn_stage_materializes_generator_input_once_for_detection(self):
         chunk = AudioChunk(data=b"\x01\x02", format=PCM16_MONO_16K)
@@ -1604,30 +1435,6 @@ class TestReplayDecision:
         assert complete.data.get("prediction") == 1
         assert complete.data.get("probability") == pytest.approx(0.87)
         assert "unrelated" not in complete.data
-
-    async def test_turn_replay_round_trips_recorded_prediction(self):
-        """ARTIFACT replay reads back the ``prediction`` key the stage records,
-        and an explicit ``prediction`` override wins (no phantom 'decision')."""
-        from easycat.runtime.replay import ReplayCassette, ReplayFidelity
-
-        journal = InMemoryRingBuffer(capacity=100)
-        ctx = _make_ctx(journal=journal)
-        turn = _make_turn()
-        stage = TurnStage(_StubSmartTurn(), journal=journal)
-        await stage.execute([b"\x00\x00"], ctx, turn)
-
-        records = tuple(
-            {"name": r.name, "data": r.data, "input_ref": None, "output_ref": None}
-            for r in journal.read()
-        )
-        cassette = ReplayCassette(stage_name="turn", records=records)
-        assert stage.replay(ReplaySpec(fidelity=ReplayFidelity.ARTIFACT), cassette) == 1
-
-        override = stage.replay(
-            ReplaySpec(fidelity=ReplayFidelity.ARTIFACT, overrides={"prediction": 0}),
-            cassette,
-        )
-        assert override == 0
 
 
 # ── Text mode (create_text_session / send_text) ──────────────────

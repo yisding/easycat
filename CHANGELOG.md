@@ -225,8 +225,8 @@ versioning contract that begins at 1.0.0 is documented in
   of leaving it to garbage collection, which warned on Python 3.13+.
 - `run_text_turn` and `run_text_turns` find each turn's journal records by
   sequence number, so results stay correct after the in-memory journal wraps.
-- `run_retention`, `SqliteJournal` and `create_journal` reject unknown retention
-  modes, debug levels, backends and negative limits with `ValueError`, so a
+- `run_retention` and `SqliteJournal` reject unknown retention
+  modes and negative limits with `ValueError`, so a
   typo such as `mode="Archive"` no longer deletes journals instead of
   archiving them.
 - Redaction removes the password of `scheme://user:password@host` URLs for
@@ -256,7 +256,7 @@ versioning contract that begins at 1.0.0 is documented in
   whitespace-only values as missing; env-var name validators reject a trailing
   newline; `require_module("pkg.sub")` keeps the install hint when `pkg` is
   missing; `EASYCAT_DEBUGGER_DISABLE=0`/`false` no longer disables the
-  debugger auto-launch.
+  dev debugger.
 - Audio: the linear streaming downsampler no longer fades in from zero or drops
   its last samples at `finish()`. TTS: default phone pauses cover `+`
   international numbers with 5+ digit groups, and chained SSML

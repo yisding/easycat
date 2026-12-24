@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import fields
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -109,7 +110,7 @@ class _TrackedArtifactStore(InMemoryArtifactStore):
 
 def _tracked_journal(monkeypatch: pytest.MonkeyPatch) -> Mock:
     journal = Mock()
-    monkeypatch.setattr(_factory, "create_journal", lambda *_args, **_kwargs: journal)
+    monkeypatch.setattr(_factory, "_create_journal", lambda *_args: journal)
     return journal
 
 
@@ -131,11 +132,11 @@ def test_successful_session_build_transfers_journal_ownership(
     journal = Mock()
     captured: dict[str, object] = {}
 
-    def create_tracked_journal(*_args: object, **kwargs: object) -> Mock:
+    def create_tracked_journal(**kwargs: object) -> Mock:
         captured.update(kwargs)
         return journal
 
-    monkeypatch.setattr(_factory, "create_journal", create_tracked_journal)
+    monkeypatch.setattr(_factory, "InMemoryRingBuffer", create_tracked_journal)
 
     session = create_session(
         EasyConfig(openai_api_key="test-key", agent=_DummyAgent(), debug="light")
@@ -154,10 +155,10 @@ def test_journal_creation_failure_closes_artifact_store_before_reraising(
 ) -> None:
     artifact_store = _tracked_artifact_store(monkeypatch)
 
-    def fail_journal(*_args: object, **_kwargs: object) -> object:
+    def fail_journal(*_args: object) -> object:
         raise RuntimeError("journal build failed")
 
-    monkeypatch.setattr(_factory, "create_journal", fail_journal)
+    monkeypatch.setattr(_factory, "_create_journal", fail_journal)
     retained_error: RuntimeError | None = None
 
     try:
@@ -177,10 +178,10 @@ def test_journal_creation_failure_preserves_error_when_artifact_close_fails(
     artifact_store.close_error = RuntimeError("artifact close failed")
     factory_error = RuntimeError("journal build failed")
 
-    def fail_journal(*_args: object, **_kwargs: object) -> object:
+    def fail_journal(*_args: object) -> object:
         raise factory_error
 
-    monkeypatch.setattr(_factory, "create_journal", fail_journal)
+    monkeypatch.setattr(_factory, "_create_journal", fail_journal)
 
     with pytest.raises(RuntimeError, match="journal build failed") as caught:
         create_session(EasyConfig(openai_api_key="test-key", agent=_DummyAgent(), debug="light"))
@@ -189,8 +190,23 @@ def test_journal_creation_failure_preserves_error_when_artifact_close_fails(
     assert artifact_store.close_calls == 1
 
 
-def test_session_build_forwards_journal_configuration(
+@pytest.mark.parametrize(
+    ("debug", "journal_class", "expected"),
+    [
+        ("light", "InMemoryRingBuffer", {"capacity": 42_000, "redaction": "pii"}),
+        (
+            "full",
+            "SqliteJournal",
+            {"data_dir": "DATA_DIR", "retention_mode": "delete", "redaction": "pii"},
+        ),
+    ],
+)
+def test_debug_level_picks_the_journal_and_forwards_its_settings(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    debug: str,
+    journal_class: str,
+    expected: dict[str, object],
 ) -> None:
     _stub_audio_backends(monkeypatch)
     journal = Mock()
@@ -200,22 +216,35 @@ def test_session_build_forwards_journal_configuration(
         captured.update(kwargs)
         return journal
 
-    monkeypatch.setattr(_factory, "create_journal", create_tracked_journal)
+    monkeypatch.setattr(_factory, journal_class, create_tracked_journal)
 
     session = create_session(
         EasyConfig(
             openai_api_key="test-key",
             agent=_DummyAgent(),
-            debug="full",
+            debug=debug,
             journal_capacity=42_000,
             journal_redaction="pii",
+            journal_retention="delete",
+            data_dir=tmp_path,
         )
     )
 
     assert session._journal is journal
-    assert session._run_ctx.journal_detail == "full"
-    assert captured["capacity"] == 42_000
-    assert captured["redaction"] == "pii"
+    assert session._run_ctx.journal_detail == debug
+    for name, value in expected.items():
+        assert captured[name] == (tmp_path if value == "DATA_DIR" else value)
+
+
+def test_debug_off_records_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    _stub_audio_backends(monkeypatch)
+
+    session = create_session(
+        EasyConfig(openai_api_key="test-key", agent=_DummyAgent(), debug="off")
+    )
+
+    assert session._journal is None
+    assert session._artifact_store is None
 
 
 def test_post_build_failure_rolls_back_acquired_journal(

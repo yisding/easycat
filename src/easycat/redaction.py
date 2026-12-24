@@ -76,7 +76,7 @@ _CAMEL_WORD_BOUNDARY_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
 _URL_RE = re.compile(r"(?:https?|wss?|ws)://[^\s\"')\]}]+", re.IGNORECASE)
 # The password half of ``scheme://user:password@host`` for any RFC 3986 scheme
-# (Litestream ``sftp``/``s3``/``abs`` replicas, ``postgres``, ``redis``...), not
+# (``sftp``/``s3``/``abs`` backup targets, ``postgres``, ``redis``...), not
 # only web URLs. The user may be empty (``redis://:password@host``). The scheme
 # must start at a non-scheme character so ``x-sftp://`` is matched whole.
 # Userinfo ends before the first ``/``, ``?`` or ``#`` (RFC 3986), so an ``@``

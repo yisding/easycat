@@ -1,4 +1,4 @@
-"""``easycat journal promote`` — promote one turn into a regression bundle."""
+"""``easycat journal promote`` — copy one turn into its own bundle."""
 
 from __future__ import annotations
 
@@ -21,35 +21,9 @@ from easycat.cli._output import (
 )
 from easycat.cli.debug._common import _load_bundle_or_journal
 from easycat.debug._turn_timeline import safe_turn_id
-from easycat.debug.bundle import BundleError, BundleValidationError, RunBundle
+from easycat.debug.bundle import RunBundle
 from easycat.debug.export import slice_bundle_by_turn
 from easycat.redaction import contains_unredacted_sensitive_text, redact_text
-from easycat.runtime.replay import (
-    ReplayError,
-    ReplayFidelity,
-    ReplaySideEffectBlocked,
-    ReplaySpec,
-    ToolReplayPolicy,
-)
-
-
-def _replay_signature(bundle: RunBundle) -> tuple[tuple[int, str, str | None], ...]:
-    """Replay *bundle* at ARTIFACT/DENY/fast and return a determinism key.
-
-    The key is the ``(sequence, name, output_ref)`` tuple of every frame —
-    stable across runs of a deterministic turn, so two equal keys prove the
-    slice replays the same way twice.  Tool side effects are denied and
-    timing is masked (``fast``) so a barge-in or a non-committable tool call
-    surfaces as a raised exception rather than a silent non-match.
-    """
-    result = bundle.replay(
-        ReplaySpec(
-            fidelity=ReplayFidelity.ARTIFACT,
-            tool_policy=ToolReplayPolicy.DENY,
-            timing="fast",
-        )
-    )
-    return tuple((f.sequence, f.name, f.output_ref) for f in result.frames)
 
 
 def _promote_stub_test_name(turn_id: str) -> str:
@@ -128,34 +102,19 @@ def _promoted_agent_text(records: list[dict[str, Any]]) -> str | None:
     return None
 
 
-def _validate_promoted_slice(
-    sliced: RunBundle, tmp_path: Path, *, turn_id: str
-) -> tuple[int | None, str | None]:
-    """Write *sliced* to *tmp_path*, reload it, and replay twice.
+def _write_and_check_slice(sliced: RunBundle, tmp_path: Path) -> tuple[int, str | None]:
+    """Write *sliced* to *tmp_path* and prove the file loads.
 
-    Returns ``(frame_count, None)`` when the slice replays cleanly and
-    deterministically; ``(None, message)`` otherwise.  On any failure the
-    temp file is removed so no half-written bundle lingers next to ``--out``.
+    Returns ``(frame_count, None)``, or ``(0, message)`` when the bundle cannot
+    be written or read back.  On any failure the temp file is removed so no
+    half-written bundle lingers next to ``--out``.
     """
     try:
         sliced.save(tmp_path)
-        reloaded = RunBundle.load(tmp_path)
-        first = _replay_signature(reloaded)
-        second = _replay_signature(reloaded)
-    except (BundleError, BundleValidationError, ReplayError, ReplaySideEffectBlocked) as exc:
-        tmp_path.unlink(missing_ok=True)
-        return None, f"Promoted turn does not replay cleanly: {exc}"
+        return len(RunBundle.load(tmp_path).replay()), None
     except Exception as exc:  # noqa: BLE001 - never leave a temp behind
         tmp_path.unlink(missing_ok=True)
-        return None, f"Promoted turn failed validation replay: {exc}"
-
-    if first != second:
-        tmp_path.unlink(missing_ok=True)
-        return None, (
-            f"Turn {turn_id!r} replays non-deterministically; "
-            "refusing to promote a flaky regression."
-        )
-    return len(first), None
+        return 0, f"Promoted turn does not load: {exc}"
 
 
 def _publish_promoted_slice(tmp_path: Path, out: Path, *, force: bool) -> bool:
@@ -199,13 +158,13 @@ def promote_turn(
     ),
     turn_id: str = typer.Argument(
         ...,
-        help="Turn id to promote into a self-contained, replayable regression bundle.",
+        help="Turn id to copy.",
     ),
     out: Path = typer.Option(
         ...,
         "--out",
         "-o",
-        help="Destination ``.zip`` for the single-turn regression bundle.",
+        help="Destination ``.zip`` for the single-turn bundle.",
     ),
     force: bool = typer.Option(
         False,
@@ -214,16 +173,12 @@ def promote_turn(
     ),
     json_output: bool = typer.Option(False, "--json", help="Emit machine-readable output."),
 ) -> None:
-    """Promote one turn into a replayable, self-contained regression bundle.
+    """Copy one turn into a self-contained bundle and print a pytest stub for it.
 
-    Slices the turn's journal records and the artifact blobs they reference
-    into a new bundle, then validates it before writing: the slice is
-    replayed twice at ARTIFACT fidelity (tools denied, fast timing) and must
-    both succeed and produce an identical frame signature.  A turn that
-    replays non-deterministically (a live tool call, a barge-in) is rejected
-    so a flaky bundle never lands as a regression test.  On success the
-    bundle is written atomically and a copy-pasteable pytest stub using the
-    ``easycat_bundle`` fixture is printed.
+    The bundle holds the turn's journal records and the audio they refer to. It
+    is loaded back once before it is written to --out. The printed test uses the
+    ``easycat_bundle`` fixture and checks what was recorded. It does not run your
+    agent again, so it cannot catch a later change in the agent's behavior.
     """
     safe_id = safe_turn_id(turn_id)
     if safe_id is None:
@@ -286,15 +241,14 @@ def promote_turn(
         )
         raise typer.Exit(5) from None
 
-    # Validate-before-write: serialise the slice to a temp .zip, reload it,
-    # and replay twice. Only an identical, successful double replay earns a
-    # write to --out; anything else deletes the temp and exits 6.
+    # Write the slice to a temp .zip next to --out and load it back. Only a
+    # bundle that loads is published; anything else deletes the temp and exits 6.
     import tempfile
 
     out.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=out.parent, suffix=".zip", delete=False) as tmp:
         tmp_path = Path(tmp.name)
-    frame_count, error_message = _validate_promoted_slice(sliced, tmp_path, turn_id=safe_id)
+    frame_count, error_message = _write_and_check_slice(sliced, tmp_path)
     if error_message is not None:
         emit_command_error(
             "journal_promote",

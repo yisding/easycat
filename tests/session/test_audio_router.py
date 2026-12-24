@@ -182,7 +182,6 @@ def _make_router(
     journal_sink = SessionJournalSink(
         event_bus=bus,
         journal=journal,
-        artifact_store=None,
         session_id="s",
         current_turn_id=lambda turn_id=None: turn_id,
     )

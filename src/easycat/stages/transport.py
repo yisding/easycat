@@ -8,7 +8,6 @@ from typing import Any
 from easycat import _observability as observability
 from easycat._turn_context import TurnContext
 from easycat.runtime.context import RunContext
-from easycat.runtime.replay import ReplayCassette, ReplayFidelity, ReplaySpec
 from easycat.stages._capture import (
     audio_capture_allowed,
     audio_payload,
@@ -16,15 +15,8 @@ from easycat.stages._capture import (
     captures_verbose_stage_io,
     put_artifact_async,
 )
-from easycat.stages._provider_stage import (
-    ProviderStage,
-    replay_recorded_output,
-)
-from easycat.stages.base import (
-    journal_append_event_async,
-    journal_ctx,
-    live_replay_input,
-)
+from easycat.stages._provider_stage import ProviderStage
+from easycat.stages.base import journal_append_event_async, journal_ctx
 
 REDACT_CAPTURE_CHUNK_ATTR = "_easycat_redact_capture"
 """Chunk attribute asking verbose capture to store silence instead of audio.
@@ -39,9 +31,9 @@ class TransportStage(ProviderStage):
     """Stage wrapper around a :class:`Transport`.
 
     ``execute`` wraps the outbound ``send_audio`` call: the chunk's
-    bytes are stored as a ``replay_critical`` artifact and attached to
-    ``stage_complete`` via ``output_ref``, so a replay can reconstruct
-    exactly what the transport pushed toward the client.
+    bytes are stored as an artifact and attached to ``stage_complete``
+    via ``output_ref``, so a recording holds exactly what the transport
+    pushed toward the client.
     """
 
     name = "transport"
@@ -128,23 +120,3 @@ class TransportStage(ProviderStage):
                 },
             )
         return result
-
-    def replay(
-        self,
-        spec: ReplaySpec,
-        cassette: ReplayCassette | None = None,
-    ) -> Any:
-        """Replay Transport stage.
-
-        Transport replay is a passthrough cassette. The transport stage
-        only ever sends *outbound* frames, which ``execute`` captures
-        under the ``stage_complete`` ``output_ref``. Both ``ARTIFACT``
-        and ``LIVE`` therefore return those captured outbound frames;
-        ``LIVE`` exists so the caller can push them through a fresh
-        transport (for offline analysis, not a real socket).
-        """
-        if spec.fidelity is ReplayFidelity.LIVE:
-            return live_replay_input(
-                spec, cassette, record_name="stage_complete", source="output_ref"
-            )
-        return replay_recorded_output(spec, cassette, "data", "result", blob="first")

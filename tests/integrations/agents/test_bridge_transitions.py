@@ -319,7 +319,7 @@ class _LargeGraphState:
 
 
 class TestOpenAIAgentsBridgeHandoff:
-    """AC2.5 — handoff produces FrameworkHandoff record.
+    """AC2.5 — handoff produces a framework_handoff record.
     AC2.17 — handoff triple: exit → handoff → enter in sequence.
     """
 

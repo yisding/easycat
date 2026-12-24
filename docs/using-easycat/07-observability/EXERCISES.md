@@ -75,7 +75,7 @@ transcripts are marked "changed". Is that a regression? What would you need to k
 ## 6. Replay one part
 
 ```bash
-uv run easycat replay .easycat/tutorial/ch07/baseline.bundle --fidelity artifact --tool-policy deny --json
+uv run easycat replay .easycat/tutorial/ch07/baseline.bundle --json
 ```
 
 Add `--stage agent` and compare the number of frames. Then answer: this command succeeded, so does the

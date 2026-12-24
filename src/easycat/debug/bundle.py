@@ -19,9 +19,8 @@ import os
 import sqlite3
 import tempfile
 import zipfile
-from collections.abc import Callable
+from collections.abc import Collection
 from dataclasses import dataclass, field
-from itertools import chain
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -42,11 +41,15 @@ from easycat.debug._bundle_models import (
     BundleRecoveryError,
     BundleValidationError,
     BundleVersionError,
-    CommittableCheckpoint,
     DebugCaptureDisabledError,
     Manifest,
     checkpoint_id,
     parse_checkpoint_id,
+)
+from easycat.runtime._journal_codec import (
+    _RECORD_COLUMNS,
+    JournalVersionError,
+    has_current_journal,
 )
 from easycat.runtime._private_files import sqlite_readonly_uri
 
@@ -59,7 +62,6 @@ __all__ = [
     "BundleRecoveryError",
     "BundleValidationError",
     "BundleVersionError",
-    "CommittableCheckpoint",
     "DebugCaptureDisabledError",
     "Manifest",
     "RunBundle",
@@ -70,12 +72,7 @@ __all__ = [
 ]
 
 if TYPE_CHECKING:
-    from easycat.runtime.replay import (
-        ReplayAudioChunk,
-        ReplayCassette,
-        ReplayResult,
-        ReplaySpec,
-    )
+    from easycat.runtime.replay import ReplayAudioChunk, ReplayFrame
 
 
 @dataclass
@@ -85,7 +82,6 @@ class RunBundle:
     journal_ndjson: bytes = b""
     artifact_index: dict[str, ArtifactEntry] = field(default_factory=dict)
     artifact_blobs: dict[str, bytes] = field(default_factory=dict)
-    replay_entry_points: list[CommittableCheckpoint] = field(default_factory=list)
     sharing_banner: str = ""
 
     def records(self):
@@ -120,96 +116,43 @@ class RunBundle:
         """
         return self.lookup_by_sequence(parse_checkpoint_id(cid))
 
-    # ── Replay surface ────────────────────────────────────────
-
-    def cassette_for_stage(
-        self,
-        stage_name: str,
-        *,
-        turn_id: str | None = None,
-    ) -> ReplayCassette:
-        """Return a :class:`ReplayCassette` slicing this bundle for one stage.
-
-        The cassette holds every journal record for the named stage
-        (optionally restricted to one turn) and a resolver closure that
-        looks refs up in :attr:`artifact_blobs`.  Stages consume this
-        via :meth:`easycat.stages.base.Stage.replay`.
-        """
-        from easycat.runtime.replay import ReplayCassette
-
-        records = self.filter_by_stage(stage_name)
-        if turn_id is not None:
-            records = [r for r in records if r.get("turn_id") == turn_id]
-        blobs = self.artifact_blobs
-
-        def _resolver(ref: str) -> bytes | None:
-            return blobs.get(ref)
-
-        return ReplayCassette(
-            stage_name=stage_name,
-            records=tuple(records),
-            _resolver=_resolver,
-        )
+    # ── Replay ────────────────────────────────────────────────
 
     def replay(
         self,
-        spec: ReplaySpec,
         *,
-        installed_versions: dict[str, str] | None = None,
-        stage_replayers: dict[str, Callable[[ReplaySpec, ReplayCassette], Any]] | None = None,
-        tool_executor: Callable[[dict[str, Any]], Any] | None = None,
-    ) -> ReplayResult:
-        """Orchestrate a replay of this bundle under *spec*.
+        from_sequence: int | None = None,
+        to_sequence: int | None = None,
+        stages: Collection[str] | None = None,
+    ) -> list[ReplayFrame]:
+        """Return the recorded journal records in order, with their artifacts.
 
-        Thin wrapper around :class:`easycat.runtime.replay.ReplayRunner`.
-        Pass ``installed_versions`` (``{"stt": "openai-1.2.3", ...}``) to
-        enable provider-version match checks; omit it for
-        offline replay where version skew is acceptable. Applications
-        that own live provider or tool clients may supply synchronous
-        ``stage_replayers`` and ``tool_executor`` callbacks; the CLI
-        intentionally uses only the provider-free built-in replay path.
+        This reads the recording and runs nothing: no provider, model, or tool
+        is called.  See :func:`easycat.runtime.replay.replay_frames`.
         """
-        from easycat.runtime.replay import ReplayRunner
+        from easycat.runtime.replay import replay_frames
 
-        runner = ReplayRunner(
-            self,
-            spec,
-            installed_versions=installed_versions,
-            stage_replayers=stage_replayers,
-            tool_executor=tool_executor,
+        return replay_frames(
+            self, from_sequence=from_sequence, to_sequence=to_sequence, stages=stages
         )
-        return runner.run()
 
-    def replay_audio(
-        self,
-        *,
-        turn_id: str | None = None,
-    ) -> list[ReplayAudioChunk]:
-        """Return the TTS audio chunks the user heard during recording.
+    def replay_audio(self, *, turn_id: str | None = None) -> list[ReplayAudioChunk]:
+        """Return the speech the TTS provider produced, byte for byte.
 
-        Byte-identical reconstruction of the outbound audio stream, no
-        live providers involved.  See
-        :func:`easycat.runtime.replay.replay_audio` for the guarantees.
+        See :func:`easycat.runtime.replay.replay_audio`.
         """
-        from easycat.runtime.replay import replay_audio as _replay_audio
+        from easycat.runtime.replay import replay_audio
 
-        return _replay_audio(self, turn_id=turn_id)
+        return replay_audio(self, turn_id=turn_id)
 
-    def replay_stt_audio(
-        self,
-        *,
-        turn_id: str | None = None,
-        include_preroll: bool = True,
-    ) -> list[ReplayAudioChunk]:
-        """Return the audio chunks the session handed to STT during recording.
+    def replay_stt_audio(self, *, turn_id: str | None = None) -> list[ReplayAudioChunk]:
+        """Return the audio the session sent to speech recognition, byte for byte.
 
-        Useful for LIVE-fidelity replay: feed these to a fresh STT
-        provider to re-transcribe offline.  See
-        :func:`easycat.runtime.replay.replay_stt_audio` for filter options.
+        See :func:`easycat.runtime.replay.replay_stt_audio`.
         """
-        from easycat.runtime.replay import replay_stt_audio as _replay_stt
+        from easycat.runtime.replay import replay_stt_audio
 
-        return _replay_stt(self, turn_id=turn_id, include_preroll=include_preroll)
+        return replay_stt_audio(self, turn_id=turn_id)
 
     def save(self, path: str | Path) -> None:
         """Write this bundle to ``path`` as a portable ``.zip`` archive.
@@ -219,8 +162,7 @@ class RunBundle:
         ``artifacts/<sha256>.bin``) so a saved bundle round-trips through
         :meth:`load` with equal records and artifacts.  Unlike the session
         exporter, ``save`` is the in-memory writer: it serialises whatever
-        is already on this :class:`RunBundle`, including
-        :attr:`replay_entry_points` (which the session exporter omits).
+        is already on this :class:`RunBundle`.
 
         Every artifact ref, digest, and aggregate size is validated before a
         single byte is written, and every archive member name is checked by
@@ -238,10 +180,6 @@ class RunBundle:
             "env_metadata": dict(self.manifest.env_metadata),
             "journal_dropped_records": self.manifest.journal_dropped_records,
             "sharing_banner": self.manifest.sharing_banner or self.sharing_banner,
-            "replay_entry_points": [
-                {"sequence": cp.sequence, "stage": cp.stage, "unit_id": cp.unit_id}
-                for cp in self.replay_entry_points
-            ],
         }
 
         # Validate artifact refs and member names before opening the archive
@@ -286,7 +224,6 @@ class RunBundle:
             journal_ndjson=loaded.journal_ndjson,
             artifact_index=loaded.artifact_index,
             artifact_blobs=loaded.artifact_blobs,
-            replay_entry_points=loaded.replay_entry_points,
             sharing_banner=loaded.manifest.sharing_banner,
         )
 
@@ -313,28 +250,14 @@ class RunBundle:
             raise BundleRecoveryError(f"Cannot open journal: {e}") from e
 
         try:
-            journal_ndjson = _read_journal_ndjson(conn)
+            journal_ndjson = _read_journal_ndjson(conn, journal_path)
+        except JournalVersionError as e:
+            raise BundleVersionError(str(e)) from e
         except sqlite3.DatabaseError as e:
             raise BundleRecoveryError(f"Cannot read journal records: {e}") from e
         finally:
             conn.close()
-        # Walk artifact directory.  Read blobs so downstream replay has
-        # the bytes available; respect the same 500MB cap as ``load`` to
-        # avoid OOM on a corrupted artifact tree.
-        artifacts = _ArtifactAccumulator()
-        if artifact_root and Path(artifact_root).exists():
-            root = Path(artifact_root)
-            for f in chain(root.glob("*/*.bin"), root.glob("*.bin")):
-                if f.is_symlink() or not f.is_file():
-                    continue
-                ref = f.stem
-                if f.parent != root and f.parent.name != ref[:2]:
-                    continue
-                if not _SHA256_REF.fullmatch(ref) or ref in artifacts.index:
-                    continue
-                size = f.stat().st_size
-                artifacts.ensure_capacity(size)
-                artifacts.add(ref, f.read_bytes())
+        artifacts = _read_artifact_directory(artifact_root)
         _validate_journal_metadata(
             journal_ndjson,
             artifact_refs=set(artifacts.index) if artifact_root is not None else None,
@@ -349,6 +272,22 @@ class RunBundle:
             artifact_index=artifacts.index,
             artifact_blobs=artifacts.blobs,
         )
+
+
+def _read_artifact_directory(artifact_root: str | Path | None) -> _ArtifactAccumulator:
+    """Read a session's artifact blobs, under the same 500MB cap as ``load``."""
+    artifacts = _ArtifactAccumulator()
+    if not artifact_root or not Path(artifact_root).exists():
+        return artifacts
+    for f in Path(artifact_root).glob("*/*.bin"):
+        if f.is_symlink() or not f.is_file():
+            continue
+        ref = f.stem
+        if f.parent.name != ref[:2] or not _SHA256_REF.fullmatch(ref):
+            continue
+        artifacts.ensure_capacity(f.stat().st_size)
+        artifacts.add(ref, f.read_bytes())
+    return artifacts
 
 
 def _partial_journal_error(
@@ -386,7 +325,7 @@ def _partial_journal_error(
 
 
 def _add_partial_journal_data(record: dict[str, Any], raw_data: Any) -> None:
-    """Recover one current-schema data cell without losing malformed evidence."""
+    """Recover one data cell without losing malformed evidence."""
     if not raw_data or raw_data == "{}":
         return
     try:
@@ -400,7 +339,7 @@ def _add_partial_journal_data(record: dict[str, Any], raw_data: Any) -> None:
 
 
 def _serialize_partial_record(record: dict[str, Any], *, sequence: Any) -> str:
-    """Serialize a recovered current-schema row with contextual validation."""
+    """Serialize a recovered row with contextual validation."""
     try:
         return json.dumps(record, default=str)
     except Exception as exc:
@@ -410,83 +349,41 @@ def _serialize_partial_record(record: dict[str, Any], *, sequence: Any) -> str:
         ) from exc
 
 
-def _serialize_legacy_journal_data(data: Any, *, sequence: Any) -> str:
-    """Serialize one legacy data cell or normalize its failure contract."""
-    if isinstance(data, str):
-        return data
-    try:
-        return json.dumps(data)
-    except Exception as exc:
-        raise BundleValidationError(
-            f"Legacy journal sequence {sequence!r} data cannot be serialized",
-            reason_code="INVALID_JOURNAL",
-        ) from exc
-
-
-def _read_journal_ndjson(conn: sqlite3.Connection) -> bytes:
-    """Read journal records from a SQLite database and return NDJSON bytes.
-
-    Tries the current ``journal`` table schema first, then falls back to
-    the legacy ``records(sequence, data)`` table for backwards compat.
-    """
-    # Check which tables exist.
-    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-
-    lines: list[str] = []
-
-    if "journal" in tables:
-        columns = {str(row[1]) for row in conn.execute("PRAGMA table_info(journal)").fetchall()}
-
-        def select_column(name: str, fallback: str) -> str:
-            return name if name in columns else f"{fallback} AS {name}"
-
-        cursor = conn.execute(
-            "SELECT sequence, session_id, kind, name, wall_ns, mono_ns, "
-            f"{select_column('cpu_ns', '0')}, "
-            "turn_id, data, error_type, error_msg, "
-            f"{select_column('error_tb', 'NULL')}, "
-            f"{select_column('error_notes', 'NULL')}, "
-            "input_ref, output_ref, tags, "
-            f"{select_column('error_children', 'NULL')} "
-            "FROM journal ORDER BY sequence"
-        )
-        for row in cursor:
-            record: dict[str, Any] = {
-                "sequence": row[0],
-                "session_id": row[1],
-                "kind": row[2],
-                "name": row[3],
-                "wall_ns": row[4],
-                "mono_ns": row[5],
-                "cpu_ns": row[6],
-                "turn_id": row[7],
-            }
-            _add_partial_journal_data(record, row[8])
-            error = _partial_journal_error(
-                row[0],
-                row[9],
-                row[10],
-                row[11],
-                row[12],
-                row[16],
-            )
-            if error is not None:
-                record["error"] = error
-            if row[13]:
-                record["input_ref"] = row[13]
-            if row[14]:
-                record["output_ref"] = row[14]
-            if isinstance(row[15], str) and row[15]:
-                record["tags"] = row[15].split(",")
-            lines.append(_serialize_partial_record(record, sequence=row[0]))
-    elif "records" in tables:
-        # Legacy schema: single JSON blob per row.
-        cursor = conn.execute("SELECT sequence, data FROM records ORDER BY sequence")
-        for sequence, data in cursor:
-            lines.append(_serialize_legacy_journal_data(data, sequence=sequence))
-    else:
+def _read_journal_ndjson(conn: sqlite3.Connection, path: Path) -> bytes:
+    """Read journal records from a SQLite database and return NDJSON bytes."""
+    if not has_current_journal(conn, path):
         raise sqlite3.OperationalError("no recognized journal table found")
 
+    lines: list[str] = []
+    for row in conn.execute(f"SELECT {_RECORD_COLUMNS} FROM journal ORDER BY sequence"):
+        record: dict[str, Any] = {
+            "sequence": row[0],
+            "session_id": row[1],
+            "kind": row[2],
+            "name": row[3],
+            "wall_ns": row[4],
+            "mono_ns": row[5],
+            "cpu_ns": row[6],
+            "turn_id": row[7],
+        }
+        _add_partial_journal_data(record, row[8])
+        error = _partial_journal_error(
+            row[0],
+            row[9],
+            row[10],
+            row[11],
+            row[12],
+            row[16],
+        )
+        if error is not None:
+            record["error"] = error
+        if row[13]:
+            record["input_ref"] = row[13]
+        if row[14]:
+            record["output_ref"] = row[14]
+        if isinstance(row[15], str) and row[15]:
+            record["tags"] = row[15].split(",")
+        lines.append(_serialize_partial_record(record, sequence=row[0]))
     return "\n".join(lines).encode("utf-8")
 
 
@@ -494,9 +391,8 @@ def discover_bundles(data_dir: str | None = None) -> list[Path]:
     """Discover bundles in standard directories.
 
     Scans ``recordings/``, ``crash-dumps/``, and ``journals/`` so live and
-    crashed SQLite journals show up alongside exported ZIP bundles.  The
-    list[Path] signature is preserved for back-compat; callers that need a
-    per-path status use :func:`discover_bundles_with_status`.
+    crashed SQLite journals show up alongside exported ZIP bundles. Callers
+    that need a per-path status use :func:`discover_bundles_with_status`.
     """
     if data_dir is None:
         data_dir = os.environ.get("EASYCAT_DATA_DIR", ".easycat")

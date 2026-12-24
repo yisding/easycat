@@ -1,7 +1,6 @@
 """Structured record types for the ExecutionJournal.
 
-All record dataclasses are frozen.  Fields added after the initial release
-must have defaults so older bundles remain loadable.
+All record dataclasses are frozen.
 """
 
 from __future__ import annotations
@@ -10,7 +9,7 @@ import enum
 import os
 import re
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any
 
 # ── Record-name constants ────────────────────────────────────────
 # These names are consumed by replay, debugger, and bundle rollups as well as
@@ -232,128 +231,6 @@ class JournalRecord:
     tags: frozenset[str] = frozenset()
 
 
-@dataclass(frozen=True)
-class FrameworkTransitionRecord(JournalRecord):
-    """Records a boundary crossing between EasyCat and an agent framework.
-
-    Emitted by agent bridges when control enters or leaves the framework
-    (e.g., OpenAI Agents SDK, PydanticAI).
-    """
-
-    kind: JournalRecordKind = JournalRecordKind.FRAMEWORK_TRANSITION
-    framework: str = ""  # e.g. "openai_agents", "pydantic_ai"
-    direction: Literal["enter", "exit"] = "enter"
-    bridge_latency_ms: float | None = None
-
-
-@dataclass(frozen=True)
-class ControlSignalRecord(JournalRecord):
-    """Records a control signal propagating through the pipeline.
-
-    These five ``signal_kind`` values are the complete set emitted by
-    pipeline stages. Additions are journal schema changes and must remain
-    backward-compatible with older bundles.
-    """
-
-    kind: JournalRecordKind = JournalRecordKind.CONTROL
-    signal_kind: Literal["interrupt", "cancel", "pause", "resume", "backpressure"] = "cancel"
-    observed_stage: str = ""  # e.g. "stt", "tts", "agent"
-    direction: Literal["upstream", "downstream"] = "downstream"
-    signal_id: str = ""
-    cause: str | None = None  # e.g. "barge_in", "timeout", "user_cancel"
-
-
-# ── Framework transition record subtypes ────────────────────────
-
-
-@dataclass(frozen=True)
-class FrameworkUnitEntered(FrameworkTransitionRecord):
-    """A bridge execution unit (agent, tool, node) was entered."""
-
-    direction: Literal["enter", "exit"] = "enter"
-    unit_id: str = ""
-    unit_kind: str = ""  # matches UnitKind values
-    display_name: str = ""
-    parent_unit_id: str | None = None
-    committable: bool = False
-
-
-@dataclass(frozen=True)
-class FrameworkUnitExited(FrameworkTransitionRecord):
-    """A bridge execution unit was exited."""
-
-    direction: Literal["enter", "exit"] = "exit"
-    unit_id: str = ""
-    unit_kind: str = ""
-    display_name: str = ""
-    parent_unit_id: str | None = None
-    committable: bool = False
-    exit_reason: str | None = None
-
-
-@dataclass(frozen=True)
-class FrameworkStateCommitted(FrameworkTransitionRecord):
-    """Emitted *before* mutating framework state in ``apply_interruption``.
-
-    Part of the bridge interruption protocol's four-step atomic write ordering.
-    """
-
-    mutation_kind: str = ""  # e.g. "interrupt_truncate", "interrupt_drain"
-    pre_state_ref: str | None = None
-    post_state_ref: str | None = None
-
-
-@dataclass(frozen=True)
-class FrameworkHandoff(FrameworkTransitionRecord):
-    """Records a handoff between two execution units.
-
-    Always part of an atomic triple: ``FrameworkUnitExited`` →
-    ``FrameworkHandoff`` → ``FrameworkUnitEntered``.
-    """
-
-    from_unit: str = ""
-    to_unit: str = ""
-    transition_kind: str = ""  # e.g. "agent_handoff", "graph_transition"
-    handoff_reason: str | None = None
-
-
-@dataclass(frozen=True)
-class FrameworkToolPhaseChanged(FrameworkTransitionRecord):
-    """Records a tool call phase change (start, delta, result, error)."""
-
-    phase: str = ""  # "start", "delta", "result", "error"
-    tool_name: str = ""
-    tool_call_id: str = ""
-    args_ref: str | None = None
-    result_ref: str | None = None
-
-
-@dataclass(frozen=True)
-class FrameworkCancellationBoundaryReached(FrameworkTransitionRecord):
-    """Records that a cancellation boundary was reached.
-
-    ``caused_by_signal_id`` links back to the ``ControlSignalRecord`` that
-    triggered this boundary.
-    """
-
-    cancellation_mode: str = ""
-    boundary_reason: str | None = None
-    caused_by_signal_id: str | None = None
-
-
-@dataclass(frozen=True)
-class InterruptionApplyFailed(FrameworkTransitionRecord):
-    """Emitted when ``apply_interruption`` fails after state was committed.
-
-    Paired with a preceding ``FrameworkStateCommitted`` record.
-    """
-
-    mutation_kind: str = ""
-    pre_state_ref: str | None = None
-    post_state_ref: str | None = None
-    failure_error: ErrorInfo | None = None
-
-
 # ── Recovery and health markers ─────────────────────────────────
 
 
@@ -366,7 +243,7 @@ class RecoveredSessionMarker(JournalRecord):
 
     On SQLite persistence the typed fields below are mirrored into the base
     ``data`` dict (the journal table has no dedicated columns for them) and
-    rehydrated by ``_SqlJournalBase._row_to_record`` on read.
+    rehydrated by ``_journal_codec._row_to_record`` on read.
     """
 
     kind: JournalRecordKind = JournalRecordKind.RECOVERY

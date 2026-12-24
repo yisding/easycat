@@ -143,22 +143,6 @@ def test_easycat_config_rejects_non_finite_event_dispatch_thresholds(threshold):
         EasyConfig(openai_api_key="test-key", slow_handler_threshold_s=threshold)
 
 
-def test_debugger_autolaunch_defaults_off_even_with_debug_full():
-    # ``debug="full"`` keeps a durable journal but must NOT arm debugger
-    # auto-launch on its own — that is strictly opt-in.
-    config = EasyConfig(openai_api_key="test-key", debug="full")
-    assert config.debug == "full"
-    assert config.debugger_autolaunch is False
-
-
-def test_debugger_autolaunch_opt_in():
-    config = EasyConfig(
-        openai_api_key="test-key",
-        debugger_autolaunch=True,
-    )
-    assert config.debugger_autolaunch is True
-
-
 def test_capture_aec_reference_defaults_off_even_with_debug_full():
     # ``debug="full"`` keeps a durable journal but must NOT journal per-frame
     # AEC reference rows on its own — that is strictly opt-in.

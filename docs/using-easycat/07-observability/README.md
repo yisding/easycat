@@ -206,23 +206,22 @@ recording, export a reduced copy, and read it before you send it:
 uv run easycat bundles export .easycat/tutorial/ch07/wrong.bundle --output .easycat/tutorial/ch07/context
 ```
 
-## Replay safely
+## Replay a recording
 
-Replay walks through a recording in order and checks that each stage's saved output can be reproduced
-from the bundle. It does not call your model or your speech services.
+Replay reads the records of a recording back in order and counts them. It runs nothing: it does not
+call your model, your tools or your speech services, and it plays no sound.
 
 ```bash
-uv run easycat replay .easycat/tutorial/ch07/baseline.bundle --fidelity artifact --tool-policy deny --json
+uv run easycat replay .easycat/tutorial/ch07/baseline.bundle --json
 ```
 
 A recorded call may contain tool calls, and repeating "refund the order" would be a real refund.
-Tool policy selects `deny`, `stub`, or `allow`. The default, `deny`, stops the replay at the first
-tool call. `stub` carries on without running it. Even with `allow`, the command cannot run your
-tools. Only Python code that passes its own `tool_executor` to `RunBundle.replay(...)` can.
+Replay only shows you that the call was made. Add `--turn` or `--stage` to look at one part.
 
-`--fidelity` chooses what a stage starts from. `artifact` and `simulated` reuse recorded outputs.
-`live` hands over the recorded inputs, for Python code that wants to feed old audio to a new
-recognizer. Add `--turn` or `--stage` to look at one part.
+From Python, `RunBundle.load(path).replay()` returns the same records, each with the audio it saved.
+`replay_audio()` returns the speech your app made, even the part an interruption cut off, and
+`replay_stt_audio()` returns the sound it sent to the recognizer, so you can feed an old call to a new
+one.
 
 ## Which command do I need?
 

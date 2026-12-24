@@ -10,7 +10,7 @@ Codes are namespaced by range:
 * ``E1xx`` — scaffolding (init, templates, config JSON)
 * ``E2xx`` — environment (doctor checks)
 * ``E3xx`` — runtime (session execution)
-* ``E4xx`` — bundle / replay
+* ``E4xx`` — bundle / journal
 * ``E5xx`` — CLI usage
 
 Adding a code is a one-file change: call :func:`register` at module
@@ -536,7 +536,7 @@ EASYCAT_E305 = register(
 
 
 # ══════════════════════════════════════════════════════════════════
-# E4xx — bundle / replay
+# E4xx — bundle / journal
 # ══════════════════════════════════════════════════════════════════
 
 EASYCAT_E401 = register(
@@ -568,24 +568,7 @@ EASYCAT_E402 = register(
         "if the file is corrupt."
     ),
     example="load_bundle('/tmp/run.zip')",
-    related=["EASYCAT_E401", "EASYCAT_E403"],
-)
-
-EASYCAT_E403 = register(
-    "EASYCAT_E403",
-    "Replay diverged from recorded bundle: {detail}",
-    cause=(
-        "Replaying a recorded bundle produced output that no longer "
-        "matches the recording — pipeline behavior changed, or the "
-        "bundle was recorded with a different configuration."
-    ),
-    fix=(
-        "Inspect the divergence detail and the bundle's recorded config. "
-        "If the change is intentional, re-record the bundle; otherwise "
-        "treat the divergence as a regression."
-    ),
-    example="",
-    related=["EASYCAT_E402"],
+    related=["EASYCAT_E401"],
 )
 
 EASYCAT_E404 = register(
@@ -600,9 +583,9 @@ EASYCAT_E404 = register(
     ),
     fix=(
         "Point at a `.sqlite` journal written by a session with "
-        '`debug="light"` or `debug="full"` (by default under '
-        "`.easycat/journals/`). Use `easycat bundles show <path>` for an "
-        "exported ZIP bundle."
+        '`debug="full"` (by default under `.easycat/journals/`); '
+        '`debug="light"` keeps its journal in memory. '
+        "Use `easycat bundles show <path>` for an exported ZIP bundle."
     ),
     example="easycat tail .easycat/journals/session-abc123.sqlite",
     related=["EASYCAT_E207", "EASYCAT_E402"],
@@ -650,7 +633,6 @@ __all__ = [
     "EASYCAT_E305",
     "EASYCAT_E401",
     "EASYCAT_E402",
-    "EASYCAT_E403",
     "EASYCAT_E404",
     "EASYCAT_E501",
     "REGISTRY",

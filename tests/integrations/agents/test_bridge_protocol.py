@@ -1,4 +1,4 @@
-"""AC2.2, AC2.3: Protocol types, transition records, and construction errors."""
+"""AC2.2: Protocol types and construction errors."""
 
 from __future__ import annotations
 
@@ -16,16 +16,6 @@ from easycat.integrations.agents.base import (
     RecorderContext,
     ShallowModeInterruptionError,
     UnitKind,
-)
-from easycat.runtime.records import (
-    FrameworkCancellationBoundaryReached,
-    FrameworkHandoff,
-    FrameworkStateCommitted,
-    FrameworkToolPhaseChanged,
-    FrameworkTransitionRecord,
-    FrameworkUnitEntered,
-    FrameworkUnitExited,
-    InterruptionApplyFailed,
 )
 
 
@@ -122,92 +112,6 @@ class TestProtocolTypes:
         assert UnitKind.AGENT.value == "agent"
         assert UnitKind.WORKFLOW_NODE.value == "workflow_node"
         assert UnitKind.TOOL_CALL.value == "tool_call"
-
-
-class TestTransitionRecordTypes:
-    """AC2.3 — seven transition record types exist and are instantiable."""
-
-    def test_framework_unit_entered(self):
-        r = FrameworkUnitEntered(
-            sequence=1,
-            session_id="s",
-            unit_id="u1",
-            unit_kind="agent",
-            display_name="TestAgent",
-        )
-        assert r.direction == "enter"
-        assert r.unit_id == "u1"
-
-    def test_framework_unit_exited(self):
-        r = FrameworkUnitExited(
-            sequence=2,
-            session_id="s",
-            unit_id="u1",
-            unit_kind="agent",
-            exit_reason="completed",
-        )
-        assert r.direction == "exit"
-
-    def test_framework_state_committed(self):
-        r = FrameworkStateCommitted(
-            sequence=3,
-            session_id="s",
-            mutation_kind="interrupt_truncate",
-        )
-        assert r.mutation_kind == "interrupt_truncate"
-
-    def test_framework_handoff(self):
-        r = FrameworkHandoff(
-            sequence=4,
-            session_id="s",
-            from_unit="AgentA",
-            to_unit="AgentB",
-            transition_kind="agent_handoff",
-        )
-        assert r.from_unit == "AgentA"
-        assert r.to_unit == "AgentB"
-
-    def test_framework_tool_phase_changed(self):
-        r = FrameworkToolPhaseChanged(
-            sequence=5,
-            session_id="s",
-            phase="start",
-            tool_name="get_weather",
-        )
-        assert r.phase == "start"
-
-    def test_framework_cancellation_boundary_reached(self):
-        r = FrameworkCancellationBoundaryReached(
-            sequence=6,
-            session_id="s",
-            cancellation_mode="immediate_stop",
-            caused_by_signal_id="sig-1",
-        )
-        assert r.caused_by_signal_id == "sig-1"
-
-    def test_interruption_apply_failed(self):
-        from easycat.runtime.records import ErrorInfo
-
-        r = InterruptionApplyFailed(
-            sequence=7,
-            session_id="s",
-            mutation_kind="interrupt_truncate",
-            failure_error=ErrorInfo(type="RuntimeError", message="fail"),
-        )
-        assert r.failure_error is not None
-
-    def test_all_extend_framework_transition(self):
-        for cls in [
-            FrameworkUnitEntered,
-            FrameworkUnitExited,
-            FrameworkStateCommitted,
-            FrameworkHandoff,
-            FrameworkToolPhaseChanged,
-            FrameworkCancellationBoundaryReached,
-            InterruptionApplyFailed,
-        ]:
-            r = cls(sequence=1, session_id="s")
-            assert isinstance(r, FrameworkTransitionRecord)
 
 
 class TestErrorClasses:

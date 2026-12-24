@@ -43,7 +43,6 @@ def _make_bundle(path: Path, records: list[dict]) -> None:
                 {
                     "format_version": FORMAT_VERSION,
                     "provider_versions": {"stt": "openai-realtime-1.0"},
-                    "replay_entry_points": [{"sequence": 7, "stage": "stt", "unit_id": "u1"}],
                 }
             ),
         )
@@ -456,35 +455,22 @@ def test_replay_envelope(cli: CliRunner, tmp_path: Path) -> None:
     assert result.exit_code == 0
     payload = json.loads(result.stdout)
     _assert_envelope(payload, "replay")
-    assert payload["fidelity_requested"] == "artifact"
     assert payload["frames"] == 2
     assert payload["stages"] == ["stt"]
 
 
 def test_replay_error_envelope(cli: CliRunner, tmp_path: Path) -> None:
-    bundle = tmp_path / "tool.zip"
-    _make_bundle(
-        bundle,
-        [
-            {
-                "sequence": 1,
-                "kind": "framework_transition",
-                "name": "tool_call_started",
-                "turn_id": "t1",
-                "session_id": "sess-xyz",
-                "data": {"phase": "tool_call", "tool_name": "get_weather", "call_id": "c1"},
-            }
-        ],
-    )
+    bundle = tmp_path / "demo.zip"
+    _make_bundle(bundle, [{"sequence": 1, "kind": "event", "name": "x", "turn_id": "t1"}])
 
-    result = cli.invoke(app, ["replay", str(bundle), "--json"])
+    result = cli.invoke(app, ["replay", str(bundle), "--turn", "t2", "--json"])
 
-    assert result.exit_code == 6
+    assert result.exit_code == 5
     payload = json.loads(result.stdout)
     _assert_envelope(payload, "replay", status="error")
     assert payload["path"] == str(bundle)
-    assert payload["exit_code"] == 6
-    assert "Replay blocked" in payload["message"]
+    assert payload["exit_code"] == 5
+    assert "No journal records" in payload["message"]
     assert "code" not in payload
     assert "fix" not in payload
     assert "context" not in payload

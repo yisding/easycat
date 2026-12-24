@@ -44,8 +44,8 @@ for tests and scripts — it calls `stop(force=True)` on exit.
   cooperative `CancelToken` machinery, then tears down. This is what
   `async with session:` uses on exit.
 
-Backend teardown (SQLite/Litestream/libSQL journal backends and artifact
-stores) and the journal clean-close marker are handled internally by
+Backend teardown (the journal and the artifact store) and the journal
+clean-close marker are handled internally by
 `stop()`. There are no separate public close/destroy phases: callers choose
 graceful or forceful cancellation through `stop(force=...)`, and both modes
 perform the same complete resource teardown.

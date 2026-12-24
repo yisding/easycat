@@ -123,7 +123,6 @@ def _make_committer(
     sink = SessionJournalSink(
         event_bus=bus,
         journal=journal,
-        artifact_store=None,
         session_id="sess-1",
         current_turn_id=lambda turn_id=None: turn_id,
     )
@@ -383,7 +382,6 @@ async def test_await_pending_returns_false_on_timeout_and_emits_error() -> None:
     sink = SessionJournalSink(
         event_bus=bus,
         journal=journal,
-        artifact_store=None,
         session_id="sess",
         current_turn_id=lambda turn_id=None: turn_id,
     )
@@ -459,7 +457,6 @@ async def test_await_pending_timeout_error_names_real_provider() -> None:
     sink = SessionJournalSink(
         event_bus=bus,
         journal=journal,
-        artifact_store=None,
         session_id="sess",
         current_turn_id=lambda turn_id=None: turn_id,
     )

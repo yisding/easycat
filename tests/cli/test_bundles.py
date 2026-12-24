@@ -27,6 +27,7 @@ from easycat.cli.debug.follow import (
 from easycat.debug.bundle import FORMAT_VERSION
 from easycat.debug.export import export_debug_bundle
 from easycat.errors import EasyCatError
+from easycat.runtime._journal_codec import _SQLITE_SCHEMA
 from easycat.runtime.records import ErrorInfo, JournalRecord, TimingInfo
 
 
@@ -94,7 +95,6 @@ def _make_bundle(
                     "format_version": FORMAT_VERSION,
                     "provider_versions": provider_versions or {"stt": "openai-realtime-1.0"},
                     "journal_dropped_records": journal_dropped_records,
-                    "replay_entry_points": [{"sequence": 7, "stage": "stt", "unit_id": "u1"}],
                 }
             ),
         )
@@ -123,29 +123,24 @@ def test_bundles_show_surfaces_dropped_journal_records(
 def _make_crash_dump(path: Path, records: list[dict]) -> None:
     """Write a minimal crash-dump SQLite journal at *path*.
 
-    Mirrors the ``journal`` table schema that ``_read_journal_ndjson``
-    reads from a crashed session's SQLite file.
+    Writes the rows straight into the file, as a crashed session leaves them.
     """
     conn = sqlite3.connect(path)
     try:
-        conn.execute(
-            "CREATE TABLE journal ("
-            "sequence INTEGER, session_id TEXT, kind TEXT, name TEXT, "
-            "wall_ns INTEGER, mono_ns INTEGER, turn_id TEXT, data TEXT, "
-            "error_type TEXT, error_msg TEXT, input_ref TEXT, output_ref TEXT, tags TEXT)"
-        )
+        conn.executescript(_SQLITE_SCHEMA)
         for r in records:
             conn.execute(
                 "INSERT INTO journal (sequence, session_id, kind, name, wall_ns, "
-                "mono_ns, turn_id, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "mono_ns, turn_id, output_ref, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     r.get("sequence"),
-                    r.get("session_id"),
+                    r.get("session_id", "sess"),
                     r.get("kind", "event"),
                     r.get("name"),
-                    r.get("wall_ns"),
-                    r.get("mono_ns"),
+                    r.get("wall_ns", 0),
+                    r.get("mono_ns", 0),
                     r.get("turn_id"),
+                    r.get("output_ref"),
                     json.dumps(r.get("data", {})),
                 ),
             )
@@ -348,12 +343,7 @@ def test_inspect_crashed_journal_reports_error_type(cli: CliRunner, tmp_path: Pa
     crash = crash_dir / "errored.sqlite"
     conn = sqlite3.connect(crash)
     try:
-        conn.execute(
-            "CREATE TABLE journal ("
-            "sequence INTEGER, session_id TEXT, kind TEXT, name TEXT, "
-            "wall_ns INTEGER, mono_ns INTEGER, turn_id TEXT, data TEXT, "
-            "error_type TEXT, error_msg TEXT, input_ref TEXT, output_ref TEXT, tags TEXT)"
-        )
+        conn.executescript(_SQLITE_SCHEMA)
         conn.execute(
             "INSERT INTO journal (sequence, session_id, kind, name, turn_id, "
             "error_type, error_msg) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -1609,7 +1599,6 @@ def test_bundles_show_json(cli: CliRunner, tmp_path: Path) -> None:
     assert payload["session_id"] == "sess-xyz"
     assert payload["records"] == 1
     assert payload["turn_count"] == 1
-    assert payload["replay_entry_points"][0]["checkpoint_id"] == "cp_7"
     # No errors -> error_type/failing_turn_id are present but null, and the
     # human table omits the error rows.
     assert payload["error_type"] is None
@@ -1974,27 +1963,17 @@ def test_replay_bundle_json_summary(cli: CliRunner, tmp_path: Path) -> None:
     assert result.exit_code == 0, result.stderr
     payload = json.loads(result.stdout)
     assert payload["command"] == "replay"
-    assert payload["fidelity_requested"] == "artifact"
-    assert payload["fidelity_effective"] == "artifact"
     assert payload["frames"] == 2
     assert payload["stages"] == ["stt"]
-    assert payload["side_effecting"] is False
-    assert payload["tool_policy"] == "deny"
 
     human = cli.invoke(app, ["replay", str(bundle)])
     assert human.exit_code == 0, human.stderr
     assert "Replay" in human.stderr
-    assert "artifact" in human.stdout
     assert "frames" in human.stdout
 
 
 def _make_two_turn_bundle(path: Path) -> None:
-    """Bundle with two turns whose sequences interleave by turn id.
-
-    Each turn's first sequence is declared as a committable replay entry
-    point so ``replay --turn`` can start a window there (the replay engine
-    refuses non-committable ``from_sequence`` values).
-    """
+    """Bundle with two turns, one after the other."""
     records = [
         {
             "sequence": 1,
@@ -2036,10 +2015,6 @@ def _make_two_turn_bundle(path: Path) -> None:
                 {
                     "format_version": FORMAT_VERSION,
                     "provider_versions": {"stt": "openai-realtime-1.0"},
-                    "replay_entry_points": [
-                        {"sequence": 1, "stage": "stt", "unit_id": "t1"},
-                        {"sequence": 3, "stage": "stt", "unit_id": "t2"},
-                    ],
                 }
             ),
         )
@@ -2099,7 +2074,7 @@ def test_replay_invalid_turn_id_exits_2(cli: CliRunner, tmp_path: Path) -> None:
     assert result.exit_code == 2
 
 
-def test_replay_summary_renders_bracketed_stage_and_tool_names_literally(
+def test_replay_summary_renders_bracketed_stage_names_literally(
     cli: CliRunner, tmp_path: Path
 ) -> None:
     bundle = tmp_path / "replay[red].zip"
@@ -2114,28 +2089,17 @@ def test_replay_summary_renders_bracketed_stage_and_tool_names_literally(
                 "session_id": "sess-xyz",
                 "data": {"stage": "agent[red]"},
             },
-            {
-                "sequence": 2,
-                "kind": "framework_transition",
-                "name": "tool_call_started",
-                "turn_id": "t1",
-                "session_id": "sess-xyz",
-                "data": {"stage": "agent[red]", "tool_name": "lookup[red]", "call_id": "c1"},
-            },
         ],
     )
 
-    result = cli.invoke(app, ["replay", str(bundle), "--tool-policy", "stub"])
+    result = cli.invoke(app, ["replay", str(bundle)])
 
     assert result.exit_code == 0, result.stderr
     assert "replay[red].zip" in _unwrapped(result.stderr)
-    assert "lookup[red](c1)" in _unwrapped(result.stdout)
+    assert "agent[red]" in _unwrapped(result.stdout)
 
 
-def test_replay_bundle_blocks_tool_side_effects_by_default(
-    cli: CliRunner,
-    tmp_path: Path,
-) -> None:
+def test_replay_reads_a_recording_with_tool_calls(cli: CliRunner, tmp_path: Path) -> None:
     bundle = tmp_path / "tool.zip"
     _make_bundle(
         bundle,
@@ -2151,33 +2115,10 @@ def test_replay_bundle_blocks_tool_side_effects_by_default(
         ],
     )
 
-    blocked = cli.invoke(app, ["replay", str(bundle)])
+    result = cli.invoke(app, ["replay", str(bundle), "--json"])
 
-    assert blocked.exit_code == 6
-    assert "Replay blocked" in blocked.stderr
-    assert "get_weather(c1)" in blocked.stderr
-    assert "--tool-policy stub" in blocked.stderr
-
-    blocked_json = cli.invoke(app, ["replay", str(bundle), "--json"])
-    assert blocked_json.exit_code == 6
-    payload = json.loads(blocked_json.stdout)
-    assert payload["schema_version"] == 1
-    assert payload["command"] == "replay"
-    assert payload["status"] == "error"
-    assert payload["exit_code"] == 6
-    assert payload["path"] == str(bundle)
-    assert "Replay blocked" in payload["message"]
-    assert "get_weather(c1)" in payload["message"]
-    assert "--tool-policy stub" in payload["message"]
-    assert "code" not in payload
-    assert "fix" not in payload
-    assert "context" not in payload
-
-    stubbed = cli.invoke(app, ["replay", str(bundle), "--tool-policy", "stub", "--json"])
-    assert stubbed.exit_code == 0, stubbed.stderr
-    payload = json.loads(stubbed.stdout)
-    assert payload["stubbed_tool_calls"] == ["get_weather(c1)"]
-    assert payload["side_effecting"] is False
+    assert result.exit_code == 0, result.stderr
+    assert json.loads(result.stdout)["frames"] == 1
 
 
 def test_bundles_show_sqlite_crash_dump(cli: CliRunner, tmp_path: Path) -> None:
@@ -2235,6 +2176,43 @@ def test_empty_owned_crash_artifact_snapshot_suppresses_legacy_lookup(tmp_path: 
     (tmp_path / "artifacts" / "sess").mkdir(parents=True)
 
     assert _crash_dump_artifact_root(crash) is None
+
+
+def test_crash_dump_without_its_snapshot_has_no_artifacts(tmp_path: Path) -> None:
+    """The shared directory belongs to a later session that reused the id."""
+    crash = tmp_path / "crash-dumps" / "sess.sqlite"
+    (tmp_path / "artifacts" / "sess").mkdir(parents=True)
+    journal = tmp_path / "journals" / "sess.sqlite"
+
+    assert _crash_dump_artifact_root(crash) is None
+    assert _crash_dump_artifact_root(journal) == tmp_path / "artifacts" / "sess"
+
+
+@pytest.mark.parametrize(
+    ("argv", "command"),
+    [(["inspect"], "bundles_show"), (["tail"], "journal_follow")],
+)
+def test_journal_from_another_format_version_is_refused(
+    cli: CliRunner, tmp_path: Path, argv: list[str], command: str
+) -> None:
+    journal = tmp_path / "old.sqlite"
+    _make_crash_dump(journal, [{"sequence": 1, "name": "ev"}])
+    conn = sqlite3.connect(journal)
+    conn.execute("UPDATE schema_version SET version = 1")
+    conn.commit()
+    conn.close()
+
+    result = cli.invoke(app, [*argv, str(journal), "--json"])
+
+    payload = json.loads(result.stdout)
+    assert result.exit_code == 5
+    assert payload["command"] == command
+    refusal = "has journal format version 1, and this easycat reads only version 2"
+    assert refusal in payload["message"]
+
+    human = cli.invoke(app, [*argv, str(journal)])
+    assert human.exit_code == 5
+    assert refusal in " ".join(human.stderr.split())
 
 
 def test_inspect_locked_sqlite_journal_message(
@@ -2444,12 +2422,10 @@ def test_format_size(num_bytes: int, expected: str) -> None:
 
 
 def _make_promotable_bundle(path: Path) -> None:
-    """Bundle with one clean replayable turn (t1) and one tool-call turn (t2).
+    """Bundle with one complete turn (t1) and one tool-call turn (t2).
 
-    ``t1`` carries turn_started/agent_final/turn_ended so the promoted slice
-    replays deterministically and the generated stub's assertions pass.  ``t2``
-    carries a ``tool_call_started`` record, which the DENY tool policy blocks
-    during the validate-before-write replay → exit 6.
+    ``t1`` carries turn_started/agent_final/turn_ended so the generated stub's
+    assertions pass.
     """
     records = [
         {
@@ -2488,17 +2464,12 @@ def _make_promotable_bundle(path: Path) -> None:
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
         zf.writestr(
             "manifest.json",
-            json.dumps(
-                {
-                    "format_version": FORMAT_VERSION,
-                    "replay_entry_points": [{"sequence": 1, "stage": "agent", "unit_id": "t1"}],
-                }
-            ),
+            json.dumps({"format_version": FORMAT_VERSION}),
         )
         zf.writestr("journal.ndjson", "\n".join(json.dumps(r) for r in records))
 
 
-def test_promote_writes_replayable_single_turn_slice(cli: CliRunner, tmp_path: Path) -> None:
+def test_promote_writes_single_turn_slice(cli: CliRunner, tmp_path: Path) -> None:
     from easycat.debug.bundle import RunBundle
 
     src = tmp_path / "src.zip"
@@ -2599,19 +2570,33 @@ def test_promote_missing_turn_exits_5(cli: CliRunner, tmp_path: Path) -> None:
     assert not out.exists()
 
 
-def test_promote_nondeterministic_turn_exits_6_and_writes_nothing(
-    cli: CliRunner, tmp_path: Path
-) -> None:
-    """A turn with a tool call is blocked under DENY during validation → exit 6."""
+def test_promote_accepts_a_turn_with_a_tool_call(cli: CliRunner, tmp_path: Path) -> None:
+    """Promoting copies records and runs nothing, so a tool call is no obstacle."""
+    from easycat.debug.bundle import RunBundle
+
     src = tmp_path / "src.zip"
     _make_promotable_bundle(src)
     out = tmp_path / "t2.zip"
 
     result = cli.invoke(app, ["journal", "promote", str(src), "t2", "--out", str(out)])
+    assert result.exit_code == 0, result.stderr
+    assert [r["name"] for r in RunBundle.load(out).records()] == ["tool_call_started"]
+
+
+def test_promote_turn_with_missing_audio_exits_6_and_writes_nothing(
+    cli: CliRunner, tmp_path: Path
+) -> None:
+    """A journal can outlive its artifacts; the turn then makes no usable bundle."""
+    src = tmp_path / "s.sqlite"
+    record = {"sequence": 1, "name": "tts_frame", "turn_id": "t1", "output_ref": "a" * 64}
+    _make_crash_dump(src, [record])
+    out = tmp_path / "t1.zip"
+
+    result = cli.invoke(app, ["journal", "promote", str(src), "t1", "--out", str(out)])
     assert result.exit_code == 6
-    assert not out.exists()
+    assert "missing artifact" in _unwrapped(result.stderr)
     # No temp file is left behind in the destination directory.
-    assert list(tmp_path.glob("*.zip")) == [src]
+    assert list(tmp_path.iterdir()) == [src]
 
 
 def test_promote_unmatched_turn_id_exits_5(cli: CliRunner, tmp_path: Path) -> None:
@@ -2644,15 +2629,12 @@ def test_promote_does_not_overwrite_destination_created_during_validation(
     _make_promotable_bundle(src)
     out = tmp_path / "raced.zip"
 
-    def write_competing_output(
-        _sliced: object, _tmp_path: Path, *, turn_id: str
-    ) -> tuple[int | None, str | None]:
-        assert turn_id == "t1"
+    def write_competing_output(_sliced: object, _tmp_path: Path) -> tuple[int, str | None]:
         out.write_text("written by another process")
         return 0, None
 
     monkeypatch.setattr(
-        "easycat.cli.debug.promote._validate_promoted_slice",
+        "easycat.cli.debug.promote._write_and_check_slice",
         write_competing_output,
     )
 

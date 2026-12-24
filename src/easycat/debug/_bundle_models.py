@@ -1,4 +1,4 @@
-"""Value types and errors shared by bundle readers, writers, and replay."""
+"""Value types and errors shared by bundle readers and writers."""
 
 from __future__ import annotations
 
@@ -8,12 +8,6 @@ from typing import Any
 
 FORMAT_VERSION = 1
 _ARTIFACT_SIZE_CAP = 500_000_000
-# Bound the JSON object overhead independently from decoded bytes. At 80 bytes
-# per entry (64-byte SHA ref plus JSON punctuation/indentation), this cap keeps
-# entry metadata within 8 MB while still allowing far more artifacts than a
-# practical debug session produces.
-_INLINE_ARTIFACT_COUNT_CAP = 100_000
-_INLINE_ARTIFACT_ENTRY_OVERHEAD = 80
 _SHA256_REF = re.compile(r"^[a-f0-9]{64}$")
 
 
@@ -53,9 +47,8 @@ _CHECKPOINT_ID_PREFIX = "cp_"
 def checkpoint_id(sequence: int) -> str:
     """Convert a monotonic journal sequence to its public checkpoint id.
 
-    The ``cp_<sequence>`` vocabulary is shared by the debugger UI, replay
-    commands, and coding-agent prompts while the journal retains the integer
-    sequence used for ordering and indexing.
+    ``stage_error`` records and exported context packs use ``cp_<sequence>`` to
+    name another record. The journal itself orders records by the integer.
     """
     if sequence < 0:
         raise ValueError(f"checkpoint sequence must be non-negative, got {sequence}")
@@ -74,18 +67,6 @@ def parse_checkpoint_id(value: str) -> int:
     if sequence < 0:
         raise ValueError(f"Invalid checkpoint id {value!r}: negative sequence")
     return sequence
-
-
-@dataclass(frozen=True)
-class CommittableCheckpoint:
-    sequence: int
-    stage: str
-    unit_id: str = ""
-
-    @property
-    def checkpoint_id(self) -> str:
-        """Return the ``cp_<sequence>`` public id for this checkpoint."""
-        return checkpoint_id(self.sequence)
 
 
 @dataclass(frozen=True)

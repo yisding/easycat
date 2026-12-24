@@ -61,17 +61,12 @@ Every keyword `EasyConfig(...)` accepts as a real (stored) field:
 - `debug` — journal mode: `"off"` (no journal), `"light"` (default), or
   `"full"`. The default keeps the journal and audio artifacts in memory so
   per-frame capture does not touch disk on the live audio loop. Use `"full"`
-  for a crash-survivable on-disk journal and artifacts, or `"off"` to disable
-  recording.
-- `journal_backend` — `"sqlite"` (default), `"sqlite+litestream"`, or
-  `"libsql"`. The in-process `"sqlite+litestream"` backend starts one
-  `litestream replicate` subprocess per session; for multi-call production
-  servers, prefer `"sqlite"` plus the sidecar pattern in
-  [docker.md](../deployment/docker.md#litestream-and-libsql-replicas-in-a-container).
+  for a crash-survivable on-disk journal (a SQLite file) and artifacts, or
+  `"off"` to disable recording.
 - `journal_capacity` — maximum records retained by the bounded in-memory
   `"light"` journal (default `10_000`). Evictions are counted on
   `session.journal.dropped_records` and carried into exported bundle metadata.
-  Persistent `"full"` backends ignore this value.
+  The `"full"` journal keeps every record and ignores this value.
 - `journal_redaction` — `"secrets"` (default) preserves replay-relevant
   transcripts and other customer content while scrubbing credentials;
   `"pii"` also redacts phone numbers, URLs, request IDs, home paths, prompts,
@@ -89,9 +84,6 @@ Every keyword `EasyConfig(...)` accepts as a real (stored) field:
   this root in either mode. Unset falls back to `EASYCAT_DATA_DIR` or
   `.easycat`.
 - `warmup` — run provider warmup hooks at session start (default `True`).
-- `debugger_autolaunch` — opt in to auto-opening the local debugger UI in an
-  interactive terminal (default `False`). The
-  `EASYCAT_DEBUGGER_AUTOLAUNCH` env var also enables it.
 - `capture_audio` — persist live STT, TTS, VAD, transport, and AEC audio
   artifacts when `True` (default). Pass `False` to keep journal events and
   transcripts without audio blobs, or a zero-argument predicate for a dynamic

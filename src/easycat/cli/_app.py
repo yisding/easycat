@@ -123,8 +123,8 @@ _COMMAND_TEXT: dict[str, _CommandText] = {
         journey="Summarise a debug bundle or SQLite journal",
     ),
     "replay": _CommandText(
-        help="Replay a debug bundle or SQLite journal.",
-        journey="Replay a debug bundle or SQLite journal",
+        help="Read a recording back in order and count its records. Runs nothing.",
+        journey="Read a recording back in order; runs no provider, model, or tool",
     ),
     "latency": _CommandText(
         help="Summarise critical-path latency percentiles for a bundle.",

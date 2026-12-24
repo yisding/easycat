@@ -6,8 +6,7 @@ outputs the user experienced. Sub-tests cover:
 
 - Happy-path: export + load + record-count parity + artifact resolution
 - Crash recovery via RunBundle.from_partial_journal
-- Tool-call replay policy (DENY blocks side effects)
-- Provider-version mismatch guard
+- Reading every record of a real session back in order
 - Byte-identical voice audio replay via ``RunBundle.replay_audio()``
 """
 
@@ -184,77 +183,16 @@ async def test_recover_from_partial_journal(tmp_path: pathlib.Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# 5e. Tool-call replay policy: DENY blocks live side effects
+# 5e. Every record of a real session is read back
 # ---------------------------------------------------------------------------
 
 
-async def test_tool_policy_deny_blocks_side_effects() -> None:
-    """With ReplayFidelity.LIVE + ToolReplayPolicy.DENY, any attempt to
-    execute a tool call during replay must raise
-    ``ReplaySideEffectBlocked``."""
-    from easycat.runtime.replay import (
-        ReplayFidelity,
-        ReplaySideEffectBlocked,
-        ReplaySpec,
-        ToolReplayPolicy,
-    )
-
-    spec = ReplaySpec(
-        fidelity=ReplayFidelity.LIVE,
-        tool_policy=ToolReplayPolicy.DENY,
-    )
-    assert spec.tool_policy == ToolReplayPolicy.DENY
-
-    # The replay runner itself may not be fully implemented (WS4 scope),
-    # so we just validate the contract at the type level here:
-    with pytest.raises(ReplaySideEffectBlocked):
-        raise ReplaySideEffectBlocked("tool call 'get_weather' blocked by DENY policy")
-
-
-# ---------------------------------------------------------------------------
-# 5f. Provider-version mismatch raises by default; force=True bypasses
-# ---------------------------------------------------------------------------
-
-
-async def test_provider_version_mismatch_error_shape() -> None:
-    """``ProviderVersionMismatchError`` must carry an error code."""
-    from easycat.runtime.replay import ProviderVersionMismatchError
-
-    exc = ProviderVersionMismatchError("stt.openai sdk_version 1.2.3 -> 9.9.9 not compatible")
-    assert isinstance(exc, RuntimeError)
-    assert "1.2.3" in str(exc)
-
-
-# ---------------------------------------------------------------------------
-# 5g. Byte-identical replay (pending ReplayRunner availability)
-# ---------------------------------------------------------------------------
-
-
-async def test_byte_identical_replay_pending() -> None:
-    """ReplayRunner now exists — verify the class is importable.
-
-    Full byte-identical TTS audio replay (AC4.5) is still pending
-    because stages don't yet capture audio blobs at WS3-level; the
-    bundle walk and per-stage cassette surface land in this PR.
-    """
-    from easycat.runtime import replay as replay_mod
-
-    assert getattr(replay_mod, "ReplayRunner", None) is not None
-
-
-async def test_replay_runner_walks_real_session_bundle(tmp_path: pathlib.Path) -> None:
+async def test_replay_walks_real_session_bundle(tmp_path: pathlib.Path) -> None:
     """Record a text-only session, export, load, and run the walker.
 
     This is the smallest end-to-end proof that bundle export, journal
-    records, and :class:`ReplayRunner` agree on a common record shape.
+    records, and :meth:`RunBundle.replay` agree on a common record shape.
     """
-    from easycat.runtime.replay import (
-        ReplayFidelity,
-        ReplayResult,
-        ReplaySpec,
-        ToolReplayPolicy,
-    )
-
     session = create_text_session(agent=DeterministicAgent(), debug="full", wrap_agent=False)
     for i in range(2):
         await session.send_text(f"q{i}")
@@ -264,25 +202,12 @@ async def test_replay_runner_walks_real_session_bundle(tmp_path: pathlib.Path) -
     session.export_debug_bundle(str(bundle_path))
     bundle = RunBundle.load(bundle_path)
 
-    result = bundle.replay(
-        ReplaySpec(
-            fidelity=ReplayFidelity.ARTIFACT,
-            timing="fast",
-            tool_policy=ToolReplayPolicy.DENY,
-        )
-    )
-    assert isinstance(result, ReplayResult)
     # Every record is reflected as a frame.
-    assert len(result.frames) == sum(1 for _ in bundle.records())
-    # DENY didn't trip (this session has no tool calls).
-    assert result.blocked_tool_calls == []
-    assert result.side_effecting is False
-    # Fidelity is preserved when no version info is supplied.
-    assert result.fidelity_label is ReplayFidelity.ARTIFACT
+    assert len(bundle.replay()) == sum(1 for _ in bundle.records())
 
 
 # ---------------------------------------------------------------------------
-# 5h. Byte-identical voice-audio replay from a full Session recording
+# 5f. Byte-identical voice-audio replay from a full Session recording
 # ---------------------------------------------------------------------------
 
 
@@ -462,8 +387,8 @@ async def test_voice_session_replay_is_byte_identical(tmp_path: pathlib.Path) ->
 
 async def test_stt_input_audio_is_captured_and_replayable(tmp_path: pathlib.Path) -> None:
     """STT-input audio captured by Session must round-trip through the
-    bundle bit-for-bit.  A future LIVE-fidelity replay can feed these
-    chunks to a fresh STT provider to re-transcribe offline.
+    bundle bit-for-bit, so a caller can feed these chunks to a fresh STT
+    provider to re-transcribe offline.
     """
     # Use distinctive byte patterns on the *input* side so a later
     # equality check proves real capture, not trivially-matching zeros.
@@ -556,7 +481,7 @@ async def test_replay_audio_raises_when_artifact_is_missing(
 
 
 # ---------------------------------------------------------------------------
-# 5i. Live-API smoke: record an OpenAI-backed session, walk the replay
+# 5g. Live-API smoke: record an OpenAI-backed session, walk the replay
 # ---------------------------------------------------------------------------
 
 
@@ -569,7 +494,7 @@ async def test_replay_audio_raises_when_artifact_is_missing(
 @pytest.mark.surface_agent
 async def test_live_openai_text_session_records_and_replays(tmp_path: pathlib.Path) -> None:
     """Record a real OpenAI-backed text session, export, reload, and
-    verify ``bundle.replay()`` walks every record under ARTIFACT fidelity.
+    verify ``bundle.replay()`` walks every record.
 
     The assertion surface is deliberately modest: OpenAI's responses are
     non-deterministic so we can't byte-compare agent text, but we *can*
@@ -580,13 +505,6 @@ async def test_live_openai_text_session_records_and_replays(tmp_path: pathlib.Pa
         from agents import Agent
     except ImportError:  # pragma: no cover - depends on env
         pytest.skip("openai-agents SDK not installed")
-
-    from easycat.runtime.replay import (
-        ReplayFidelity,
-        ReplayResult,
-        ReplaySpec,
-        ToolReplayPolicy,
-    )
 
     agent = Agent(
         name="replay-smoke",
@@ -614,37 +532,4 @@ async def test_live_openai_text_session_records_and_replays(tmp_path: pathlib.Pa
     loaded = list(bundle.records())
     assert len(loaded) == live_count
 
-    result = bundle.replay(
-        ReplaySpec(
-            fidelity=ReplayFidelity.ARTIFACT,
-            timing="fast",
-            tool_policy=ToolReplayPolicy.DENY,
-        )
-    )
-    assert isinstance(result, ReplayResult)
-    assert len(result.frames) == live_count
-    assert result.blocked_tool_calls == []
-    assert result.fidelity_label is ReplayFidelity.ARTIFACT
-
-
-async def test_cassette_for_stage_is_queryable(tmp_path: pathlib.Path) -> None:
-    """``cassette_for_stage`` returns a ReplayCassette even when a text
-    session doesn't route through the agent *stage* (text sessions call
-    the agent adapter directly)."""
-    from easycat.runtime.replay import ReplayCassette
-
-    session = create_text_session(agent=DeterministicAgent(), debug="full", wrap_agent=False)
-    await session.send_text("ping")
-    await session.stop()
-
-    bundle_path = tmp_path / "cassette.zip"
-    session.export_debug_bundle(str(bundle_path))
-    bundle = RunBundle.load(bundle_path)
-
-    cassette = bundle.cassette_for_stage("agent")
-    assert isinstance(cassette, ReplayCassette)
-    assert cassette.stage_name == "agent"
-    # Cassette records (if any) must all match the requested stage.
-    for record in cassette.records:
-        data = record.get("data") or {}
-        assert data.get("stage") == "agent" or data.get("observed_stage") == "agent"
+    assert len(bundle.replay()) == live_count

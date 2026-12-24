@@ -8,20 +8,12 @@ from typing import Any
 
 from easycat._turn_context import TurnContext
 from easycat.runtime.context import RunContext
-from easycat.runtime.replay import ReplayCassette, ReplayFidelity, ReplaySpec
 from easycat.stages._capture import (
     audio_input_capture_allowed,
     put_artifact_async,
 )
-from easycat.stages._provider_stage import (
-    DecisionStage,
-    replay_recorded_output,
-)
-from easycat.stages.base import (
-    journal_append_event,
-    journal_ctx,
-    live_replay_input,
-)
+from easycat.stages._provider_stage import DecisionStage
+from easycat.stages.base import journal_append_event, journal_ctx
 
 
 class TurnStage(DecisionStage):
@@ -29,11 +21,8 @@ class TurnStage(DecisionStage):
 
     ``execute`` runs SmartTurn's endpoint classifier on an audio window.
     The raw input audio is captured as ``input_ref`` on ``stage_start``
-    so a LIVE replay can re-run the same classifier against the same
-    window.  The classifier's ``prediction`` + ``probability`` (the two
-    fields of :class:`SmartTurnResult`) are recorded on ``stage_complete``
-    so ARTIFACT replay returns the original verdict without loading the
-    ONNX model.
+    and the classifier's ``prediction`` + ``probability`` (the two
+    fields of :class:`SmartTurnResult`) on ``stage_complete``.
     """
 
     name = "turn"
@@ -77,7 +66,7 @@ class TurnStage(DecisionStage):
         complete_extra: dict[str, Any] = {
             key: fields[key] for key in ("prediction", "probability") if key in fields
         }
-        # The last prediction is what ``replay_decision`` reports.
+        # State snapshots carry the last prediction.
         self._last_decision = fields.get("prediction", self._last_decision)
         complete_extra["elapsed_ms"] = (time.perf_counter() - started) * 1000
         journal_append_event(
@@ -90,21 +79,6 @@ class TurnStage(DecisionStage):
             data_extra=complete_extra,
         )
         return result
-
-    def replay(
-        self,
-        spec: ReplaySpec,
-        cassette: ReplayCassette | None = None,
-    ) -> Any:
-        """Replay Turn (SmartTurn) stage.
-
-        ``ARTIFACT`` returns the captured classification (the recorded
-        ``prediction``).  ``LIVE`` returns the captured audio window so
-        SmartTurn can be re-run against the same snapshot.
-        """
-        if spec.fidelity is ReplayFidelity.LIVE:
-            return live_replay_input(spec, cassette)
-        return replay_recorded_output(spec, cassette, "prediction", "result", blob="never")
 
 
 def _concat_chunks(input_: Any) -> bytes:

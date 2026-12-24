@@ -10,10 +10,6 @@ from easycat.server.webrtc_routes import (
 )
 from easycat.teardown_budgets import (
     AGENT_POST_DONE_STREAM_DRAIN_TIMEOUT_S,
-    JOURNAL_LIBSQL_SYNC_THREAD_JOIN_TIMEOUT_S,
-    JOURNAL_LITESTREAM_KILL_TIMEOUT_S,
-    JOURNAL_LITESTREAM_STDERR_JOIN_TIMEOUT_S,
-    JOURNAL_LITESTREAM_TERMINATE_TIMEOUT_S,
     LLAMA_POST_CANCEL_AWAIT_TIMEOUT_S,
     REMOTE_RESPONSES_COMPLETED_STREAM_DRAIN_TIMEOUT_S,
     SERVER_DRAIN_TIMEOUT_S,
@@ -57,10 +53,6 @@ def test_session_lifecycle_budget_values_are_preserved() -> None:
 
 
 def test_runtime_and_transport_lifecycle_budget_values_are_preserved() -> None:
-    assert JOURNAL_LITESTREAM_TERMINATE_TIMEOUT_S == 5.0
-    assert JOURNAL_LITESTREAM_KILL_TIMEOUT_S == 2.0
-    assert JOURNAL_LITESTREAM_STDERR_JOIN_TIMEOUT_S == 2.0
-    assert JOURNAL_LIBSQL_SYNC_THREAD_JOIN_TIMEOUT_S == 5.0
     assert WEBRTC_AUDIO_ACLOSE_TIMEOUT_S == 5.0
     assert WEBRTC_OFFER_CANCEL_DRAIN_TIMEOUT_S == 0.5
 

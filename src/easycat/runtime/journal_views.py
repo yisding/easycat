@@ -8,7 +8,12 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-from easycat.runtime._journal_codec import _build_slice_where, _row_to_record
+from easycat.runtime._journal_codec import (
+    _RECORD_COLUMNS,
+    _build_slice_where,
+    _row_to_record,
+    has_current_journal,
+)
 from easycat.runtime._private_files import sqlite_readonly_uri
 from easycat.runtime.journal import _read_records, _slice_records, _validate_read_limit
 from easycat.runtime.records import ErrorInfo, JournalRecord, JournalRecordKind
@@ -18,8 +23,7 @@ class ReadonlySqliteJournal:
     """Read-only wrapper over a persisted SQLite journal file.
 
     Used after session teardown so callers can still inspect or export
-    the final journal after the live backend connection, Litestream
-    sidecar, or libSQL sync thread has been closed.
+    the final journal after the live backend connection has been closed.
     """
 
     def __init__(self, db_path: str | Path, *, degraded: bool = False) -> None:
@@ -42,7 +46,7 @@ class ReadonlySqliteJournal:
 
     def read(self, start: int = 0, limit: int | None = None) -> list[JournalRecord]:
         _validate_read_limit(limit)
-        sql = "SELECT * FROM journal WHERE sequence >= ? ORDER BY sequence"
+        sql = f"SELECT {_RECORD_COLUMNS} FROM journal WHERE sequence >= ? ORDER BY sequence"
         params: list[Any] = [start]
         if limit is not None:
             sql += " LIMIT ?"
@@ -61,28 +65,16 @@ class ReadonlySqliteJournal:
         where, params = _build_slice_where(
             kind=kind, session_id=session_id, turn_id=turn_id, name=name, tags=tags
         )
-        return self._query(f"SELECT * FROM journal{where} ORDER BY sequence", params)
+        return self._query(
+            f"SELECT {_RECORD_COLUMNS} FROM journal{where} ORDER BY sequence", params
+        )
 
     def slice_by_stage(self, stage_name: str) -> list[JournalRecord]:
-        # Indexed stage query avoids full scan for read-only postmortem views (gh 1026).
-        # Fall back to scan for legacy journals without stage columns.
-        try:
-            return self._query(
-                "SELECT * FROM journal WHERE stage = ? OR observed_stage = ? ORDER BY sequence",
-                [stage_name, stage_name],
-            )
-        except sqlite3.OperationalError as exc:
-            if "no such column" not in str(exc):
-                # Locked/corrupt files are real failures; only the legacy
-                # schema gap is recoverable by scanning.
-                raise
-            # Legacy file without stage columns — fall back to full scan
-            return [
-                r
-                for r in self._query("SELECT * FROM journal ORDER BY sequence", [])
-                if isinstance(r.data, dict)
-                and stage_name in (r.data.get("stage"), r.data.get("observed_stage"))
-            ]
+        return self._query(
+            f"SELECT {_RECORD_COLUMNS} FROM journal "
+            "WHERE stage = ? OR observed_stage = ? ORDER BY sequence",
+            [stage_name, stage_name],
+        )
 
     def close(self) -> None:
         pass
@@ -122,7 +114,13 @@ class ReadonlySqliteJournal:
         return self._db_path
 
     def _connect(self) -> sqlite3.Connection:
-        return sqlite3.connect(sqlite_readonly_uri(self._db_path), uri=True)
+        conn = sqlite3.connect(sqlite_readonly_uri(self._db_path), uri=True)
+        try:
+            has_current_journal(conn, self._db_path)
+        except BaseException:
+            conn.close()
+            raise
+        return conn
 
     def _query(self, sql: str, params: list[Any]) -> list[JournalRecord]:
         with closing(self._connect()) as conn:

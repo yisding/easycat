@@ -8,7 +8,6 @@ from typing import Any
 from easycat._turn_context import TurnContext
 from easycat.runtime.context import RunContext
 from easycat.runtime.records import AEC_REFERENCE_FRAME_NAME
-from easycat.runtime.replay import ReplayCassette, ReplayFidelity, ReplaySpec
 from easycat.stages._capture import (
     audio_capture_allowed,
     audio_frame_fields,
@@ -18,15 +17,8 @@ from easycat.stages._capture import (
     put_artifact_async,
     set_audio_capture_allowed,
 )
-from easycat.stages._provider_stage import (
-    ProviderStage,
-    replay_recorded_output,
-)
-from easycat.stages.base import (
-    journal_append_event_async,
-    journal_ctx,
-    live_replay_input,
-)
+from easycat.stages._provider_stage import ProviderStage
+from easycat.stages.base import journal_append_event_async, journal_ctx
 
 
 class AudioStage(ProviderStage):
@@ -36,9 +28,8 @@ class AudioStage(ProviderStage):
     cancellation runs on the raw mic signal *before* noise reduction
     because NR's nonlinear processing breaks AEC convergence. It records
     the raw input bytes as ``input_ref`` on ``stage_start`` and the
-    processed output as ``output_ref`` on ``stage_complete`` so LIVE
-    replay can re-drive a fresh NR backend and ARTIFACT replay can skip
-    processing entirely.
+    processed output as ``output_ref`` on ``stage_complete``, so a
+    recording holds the audio from before and after cleaning.
     """
 
     name = "audio"
@@ -163,19 +154,3 @@ class AudioStage(ProviderStage):
         if self._echo_canceller is not None:
             fields["echo_canceller"] = type(self._echo_canceller).__name__
         return fields
-
-    def replay(
-        self,
-        spec: ReplaySpec,
-        cassette: ReplayCassette | None = None,
-    ) -> Any:
-        """Replay Audio (NR/AEC) stage.
-
-        ``ARTIFACT`` returns the captured processed audio from the
-        cassette's output ref.  ``LIVE`` returns the raw input bytes so
-        the caller can re-run the NR/AEC pipeline against a backend at
-        the same version.
-        """
-        if spec.fidelity is ReplayFidelity.LIVE:
-            return live_replay_input(spec, cassette)
-        return replay_recorded_output(spec, cassette, "audio", "result", blob="first")

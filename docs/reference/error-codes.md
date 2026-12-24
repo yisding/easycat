@@ -217,9 +217,9 @@ Session execution: providers, transports, turns.
 - **Fix:** Check sustained network connectivity and the provider's status page, then restart the session. Raise the reconnect attempt limit only if the outage is expected to be transient.
 - **Related:** [EASYCAT_E304](#easycat_e304)
 
-## E4xx — Bundle and replay
+## E4xx — Bundle and journal
 
-Debug bundles, journals, and replay inputs.
+Debug bundles and journals.
 
 ### EASYCAT_E401
 
@@ -237,22 +237,14 @@ Debug bundles, journals, and replay inputs.
 - **Cause:** The bundle could not be read or parsed — the file is missing, truncated, not a valid EasyCat bundle, or was produced by an incompatible schema version.
 - **Fix:** Confirm the path points at a complete bundle produced by a compatible EasyCat version. Re-export from the source session if the file is corrupt.
 - **Example:** `load_bundle('/tmp/run.zip')`
-- **Related:** [EASYCAT_E401](#easycat_e401), [EASYCAT_E403](#easycat_e403)
-
-### EASYCAT_E403
-
-**Replay diverged from recorded bundle: {detail}**
-
-- **Cause:** Replaying a recorded bundle produced output that no longer matches the recording — pipeline behavior changed, or the bundle was recorded with a different configuration.
-- **Fix:** Inspect the divergence detail and the bundle's recorded config. If the change is intentional, re-record the bundle; otherwise treat the divergence as a regression.
-- **Related:** [EASYCAT_E402](#easycat_e402)
+- **Related:** [EASYCAT_E401](#easycat_e401)
 
 ### EASYCAT_E404
 
 **Not an EasyCat journal: {path}**
 
 - **Cause:** The file is not a SQLite database, or it is a SQLite database with no `journal` table. `easycat tail` retries a missing table briefly — a live session creates it moments after the file appears — then reports the target as unusable rather than waiting forever.
-- **Fix:** Point at a `.sqlite` journal written by a session with `debug="light"` or `debug="full"` (by default under `.easycat/journals/`). Use `easycat bundles show <path>` for an exported ZIP bundle.
+- **Fix:** Point at a `.sqlite` journal written by a session with `debug="full"` (by default under `.easycat/journals/`); `debug="light"` keeps its journal in memory. Use `easycat bundles show <path>` for an exported ZIP bundle.
 - **Example:** `easycat tail .easycat/journals/session-abc123.sqlite`
 - **Related:** [EASYCAT_E207](#easycat_e207), [EASYCAT_E402](#easycat_e402)
 

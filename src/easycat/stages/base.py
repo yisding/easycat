@@ -11,25 +11,16 @@ from __future__ import annotations
 import dataclasses
 import logging
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
+from typing import Any, Literal, Protocol, runtime_checkable
 
 from easycat import _observability as observability
 from easycat._turn_context import TurnContext
 from easycat.runtime.context import RunContext
 from easycat.runtime.journal import append_journal_record_async
-from easycat.runtime.nondeterministic import NONDETERMINISTIC_FIELDS  # noqa: F401  (re-export)
 from easycat.runtime.record_contracts import validate_builtin_record
 from easycat.runtime.records import JournalRecordKind
 
 logger = logging.getLogger(__name__)
-
-if TYPE_CHECKING:
-    # Annotation-only imports.  ``ReplaySpec`` and ``ReplayCassette`` appear
-    # only in ``Stage.replay``'s signature, which stays a string thanks to
-    # ``from __future__ import annotations`` and is never evaluated at
-    # runtime.  Importing them under ``TYPE_CHECKING`` keeps module load
-    # order independent of ``runtime.replay`` (which imports from here).
-    from easycat.runtime.replay import ReplayCassette, ReplaySpec
 
 
 # ── Control signals ──────────────────────────────────────────────
@@ -126,25 +117,6 @@ class Stage(Protocol):
         """Return a frozen snapshot of current internal state."""
         ...
 
-    def replay(self, spec: ReplaySpec, cassette: ReplayCassette | None = None) -> Any:
-        """Replay this stage's output from journal/artifacts.
-
-        ``spec`` selects the replay fidelity and carries any caller
-        overrides; ``cassette`` (when supplied) is the per-stage view of
-        the recorded journal/artifacts that the stage reads its captured
-        output from.  Every concrete stage implements this two-argument
-        form; the protocol mirrors it so callers programming to ``Stage``
-        (e.g. the replay runner in ``debugger/server.py``) can pass a
-        cassette.
-
-        Note: endpoint-detector stages (``VADStage``, ``TurnStage``) also
-        expose a ``replay_decision(snapshot)`` method.  That is a
-        detector-specific extension and is intentionally *not* part of the
-        ``Stage`` contract — callers must narrow to the concrete type
-        before using it.
-        """
-        ...
-
     async def handle_upstream(self, signal: ControlSignal, ctx: RunContext | None = None) -> None:
         """Observe (and journal) an upstream control signal.
 
@@ -159,11 +131,6 @@ class Stage(Protocol):
         observability state, not by trying to tear down downstream work.
         """
         ...
-
-
-# ── Non-deterministic fields ─────────────────────────────────────
-# Re-exported from ``runtime.nondeterministic`` (canonical home).
-# Extended in ``runtime.replay`` as ``REPLAY_IGNORE_FIELDS``.
 
 
 # ── Shared journal helpers ───────────────────────────────────────
@@ -246,7 +213,7 @@ def journal_append_event(
     """Append a stage-scoped journal record.
 
     Centralises the boilerplate every stage used to duplicate: stamping
-    ``data["stage"]`` for replay-runner filtering, stringifying state
+    ``data["stage"]`` for filtering by stage, stringifying state
     snapshots for JSON serialization, and passing artifact refs through
     to the journal's first-class ``input_ref`` / ``output_ref`` fields
     instead of burying them in ``data`` as strings.
@@ -385,39 +352,6 @@ def record_stage_failure(
     )
 
 
-def live_replay_input(
-    spec: ReplaySpec,
-    cassette: ReplayCassette | None,
-    *,
-    record_name: str = "stage_start",
-    source: Literal["input_ref", "output_ref", "data_input"] = "input_ref",
-) -> Any:
-    """Resolve a stage's LIVE-fidelity replay input.
-
-    Shared prologue for every stage's ``replay`` LIVE branch: an explicit
-    ``spec.overrides["input"]`` wins, otherwise the cassette's last
-    ``record_name`` record (falling back to its last record) supplies the
-    captured input.  ``source`` selects the extraction — the blob behind
-    the record's ``input_ref`` / ``output_ref`` artifact ref, or the
-    inline ``data["input"]`` string.
-    """
-    overrides = spec.overrides
-    if "input" in overrides:
-        return overrides["input"]
-    if cassette is not None:
-        record = cassette.last_record(record_name) or cassette.last_record()
-        if record is not None:
-            if source == "data_input":
-                data = record.get("data") or {}
-                if isinstance(data, dict) and "input" in data:
-                    return data["input"]
-            else:
-                blob = cassette.blob(record.get(source))
-                if blob is not None:
-                    return blob
-    return None
-
-
 _SIGNAL_KIND_BY_CLASS: dict[str, str] = {
     "InterruptSignal": "interrupt",
     "CancelSignal": "cancel",
@@ -440,8 +374,8 @@ def journal_append_control_signal(
 
     Emits ``kind=JournalRecordKind.CONTROL`` with the signal's class
     mapped into the canonical ``signal_kind`` enum and the observing
-    stage stamped into ``data["observed_stage"]`` so the replay runner's
-    stage filter keeps working.  The ``signal_id`` is preserved so
+    stage stamped into ``data["observed_stage"]`` so filtering by stage
+    finds it.  The ``signal_id`` is preserved so
     upstream fan-out across stages can be correlated.
     """
     if ctx.journal is None:

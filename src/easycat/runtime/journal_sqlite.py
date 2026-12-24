@@ -15,36 +15,52 @@ import weakref
 from pathlib import Path
 from typing import Any, ClassVar, Literal
 
-from easycat._observability import observe_gauge
+from easycat._observability import observe_gauge, record_histogram
 from easycat._session_id import validate_persistent_session_id
 from easycat.redaction import RedactionPolicy, validate_redaction_policy
 from easycat.runtime._crash_sweep_schedule import _sweep_crashed_journals_if_due
 from easycat.runtime._journal_codec import (
+    _JOURNAL_INSERT_SQL,
+    _RECORD_COLUMNS,
     _SQLITE_SCHEMA,
-    _ensure_index_backfill,
-    _ensure_journal_schema,
+    _build_slice_where,
+    _encode_journal_row,
+    _insert_tag_index_rows,
+    _journal_record_for_append,
     _persist_degraded_marker,
+    _row_to_record,
+    has_current_journal,
 )
 from easycat.runtime._journal_lock import journal_file_claim
 from easycat.runtime._private_files import harden_sqlite_files, mkdir_private, touch_private_file
+from easycat.runtime.artifacts import FilesystemArtifactStore
 from easycat.runtime.crash_sweep import (
     _copy_journal_to_crash_dump,
+    _has_live_pid,
     discard_crash_dump,
     reserve_crash_dump_paths,
+    self_birth_identity,
     snapshot_crash_dump_artifacts,
 )
+from easycat.runtime.journal import _validate_read_limit
 from easycat.runtime.journal_retention import run_retention, validate_retention_mode
-from easycat.runtime.journal_sql import (
-    _LIVE_JOURNALS,
-    _LIVE_JOURNALS_LOCK,
-    _PENDING_LIBSQL_CLOSES,
-    _begin_filesystem_artifact_epoch,
-    _current_timing,
-    _SqlJournalBase,
-)
-from easycat.runtime.records import ErrorInfo, JournalRecordKind, TimingInfo
+from easycat.runtime.records import ErrorInfo, JournalRecord, JournalRecordKind, TimingInfo
 
 logger = logging.getLogger(__name__)
+
+# One live writer per journal path in this process.
+_LIVE_JOURNALS_LOCK = threading.Lock()
+_LIVE_JOURNALS: weakref.WeakValueDictionary[tuple[int, Path], SqliteJournal] = (
+    weakref.WeakValueDictionary()
+)
+
+
+def _current_timing() -> TimingInfo:
+    return TimingInfo(
+        wall_ns=time.time_ns(),
+        mono_ns=time.monotonic_ns(),
+        cpu_ns=time.process_time_ns(),
+    )
 
 
 class _SqliteBatchCommitCoordinator:
@@ -102,7 +118,7 @@ class _SqliteBatchCommitCoordinator:
                 cls._executor.submit(journal._commit_scheduled_batch, generation)
 
 
-class SqliteJournal(_SqlJournalBase):
+class SqliteJournal:
     """WAL-mode SQLite journal backend.
 
     - ``PRAGMA synchronous=NORMAL`` — writes go to the kernel page cache,
@@ -173,10 +189,10 @@ class SqliteJournal(_SqlJournalBase):
 
             # Eager warmup — open DB and apply PRAGMAs now.
             self._conn = self._open_connection()
-            self._conn.executescript(_SQLITE_SCHEMA)
-            _ensure_journal_schema(self._conn)
 
             try:
+                if not has_current_journal(self._conn, self._db_path):
+                    self._conn.executescript(_SQLITE_SCHEMA)
                 self._claim_live_journal()
                 self._initialize_live_journal(session_id, existed=existed)
                 _begin_filesystem_artifact_epoch(root, session_id, self._conn)
@@ -191,7 +207,6 @@ class SqliteJournal(_SqlJournalBase):
         """Reject a second live writer for this process/path identity."""
         key = (os.getpid(), self._db_path.absolute())
         with _LIVE_JOURNALS_LOCK:
-            pending_libsql = _PENDING_LIBSQL_CLOSES.get(key)
             current = _LIVE_JOURNALS.get(key)
             # ``close()`` closes admission before it acquires the connection
             # lock. Keep the path claim exclusive until teardown releases the
@@ -199,10 +214,7 @@ class SqliteJournal(_SqlJournalBase):
             # still-live connection and inherit a stale transaction snapshot.
             # ``_closed`` without ``_closing`` represents an abandoned/crashed
             # connection and remains eligible for the existing recovery path.
-            if pending_libsql is not None or (
-                current is not None
-                and (not current._closed or bool(getattr(current, "_closing", False)))
-            ):
+            if current is not None and (not current._closed or current._closing):
                 raise RuntimeError(f"Journal is already active: {self._db_path}")
 
             self._reject_foreign_live_owner()
@@ -214,11 +226,37 @@ class SqliteJournal(_SqlJournalBase):
             if _LIVE_JOURNALS.get(key) is self:
                 _LIVE_JOURNALS.pop(key, None)
 
+    def _reject_foreign_live_owner(self) -> None:
+        """Raise when the ``live_pid`` marker names another running process."""
+        row = self._conn.execute(
+            "SELECT value FROM session_state WHERE key = 'live_pid'"
+        ).fetchone()
+        if row is None or row[0] in (None, ""):
+            return
+        try:
+            live_pid = int(row[0])
+        except (TypeError, ValueError):
+            live_pid = 0
+        if live_pid != os.getpid() and _has_live_pid(self._conn):
+            raise RuntimeError(f"Journal is active in process {live_pid}: {self._db_path}")
+
+    def _restore_live_owner_marker(self) -> None:
+        """Mark this connection's process as the durable journal owner."""
+        self._conn.execute(
+            "INSERT OR REPLACE INTO session_state (key, value) VALUES ('live_pid', ?)",
+            (str(os.getpid()),),
+        )
+        process_birth = self_birth_identity()
+        if process_birth is not None:
+            self._conn.execute(
+                "INSERT OR REPLACE INTO session_state (key, value) VALUES ('live_pid_start', ?)",
+                (process_birth,),
+            )
+        else:
+            self._conn.execute("DELETE FROM session_state WHERE key = 'live_pid_start'")
+
     def _initialize_live_journal(self, session_id: str, *, existed: bool) -> None:
         prior_count = self._reconcile_prior_session(session_id) if existed else 0
-        # After reconcile the live table is empty (prior rows were promoted
-        # or truncated), so the pre-v2 backfill only stamps the version.
-        _ensure_index_backfill(self._conn)
 
         # Clear prior-session state markers (we're starting a new session).
         self._conn.execute("DELETE FROM session_state WHERE key IN ('clean_close', 'degraded')")
@@ -403,9 +441,120 @@ class SqliteJournal(_SqlJournalBase):
         )
 
     # ── ExecutionJournal interface ────────────────────────────────
-    # append(), read(), slice(), latest_sequence, degraded, db_path, and
-    # _row_to_record are inherited from _SqlJournalBase.  Only the
-    # commit/checkpoint-specific overrides live here.
+
+    def append(
+        self,
+        kind: JournalRecordKind,
+        name: str,
+        session_id: str,
+        turn_id: str | None = None,
+        data: dict[str, Any] | None = None,
+        error: ErrorInfo | None = None,
+        tags: frozenset[str] = frozenset(),
+        input_ref: str | None = None,
+        output_ref: str | None = None,
+    ) -> int:
+        started = time.perf_counter()
+        result = "fail"
+        if self._degraded or self._closed:
+            record_histogram(
+                "easycat.journal.append.latency",
+                time.perf_counter() - started,
+                {"easycat.result": result},
+            )
+            return -1
+        try:
+            sequence = self._do_append(
+                kind,
+                name,
+                session_id,
+                turn_id,
+                data,
+                error,
+                tags,
+                input_ref,
+                output_ref,
+            )
+            # ``close()`` can begin after the inexpensive check above but
+            # before a concurrent writer acquires its connection lock.
+            # ``_do_append`` rechecks its state under that lock and returns
+            # this normal drop sentinel rather than attempting a write against
+            # a closed connection (which must not degrade a cleanly shut-down
+            # journal).
+            if sequence < 0:
+                return -1
+            result = "pass"
+            return sequence
+        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+            self._enter_degraded(session_id, exc)
+            return -1
+        finally:
+            record_histogram(
+                "easycat.journal.append.latency",
+                time.perf_counter() - started,
+                {"easycat.result": result},
+            )
+
+    def read(self, start: int = 0, limit: int | None = None) -> list[JournalRecord]:
+        _validate_read_limit(limit)
+        with self._lock:
+            sql = f"SELECT {_RECORD_COLUMNS} FROM journal WHERE sequence >= ? ORDER BY sequence"
+            params: list[Any] = [start]
+            if limit is not None:
+                sql += " LIMIT ?"
+                params.append(limit)
+            rows = self._conn.execute(sql, params).fetchall()
+        return [_row_to_record(r) for r in rows]
+
+    def slice(
+        self,
+        *,
+        kind: JournalRecordKind | None = None,
+        session_id: str | None = None,
+        turn_id: str | None = None,
+        name: str | None = None,
+        tags: frozenset[str] | None = None,
+    ) -> list[JournalRecord]:
+        where, params = _build_slice_where(
+            kind=kind,
+            session_id=session_id,
+            turn_id=turn_id,
+            name=name,
+            tags=tags,
+        )
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT {_RECORD_COLUMNS} FROM journal{where} ORDER BY sequence", params
+            ).fetchall()
+        return [_row_to_record(r) for r in rows]
+
+    def slice_by_stage(self, stage_name: str) -> list[JournalRecord]:
+        """Return records whose indexed stage token equals *stage_name*.
+
+        Backs :meth:`JournalView.filter_by_stage`. The two derived columns
+        preserve the public ``stage OR observed_stage`` contract even when a
+        producer supplies different values; both predicates are indexed.
+        """
+        with self._lock:
+            rows = self._conn.execute(
+                f"SELECT {_RECORD_COLUMNS} FROM journal "
+                "WHERE stage = ? OR observed_stage = ? ORDER BY sequence",
+                [stage_name, stage_name],
+            ).fetchall()
+        return [_row_to_record(r) for r in rows]
+
+    @property
+    def latest_sequence(self) -> int:
+        with self._lock:
+            return self._seq
+
+    @property
+    def degraded(self) -> bool:
+        return self._degraded
+
+    @property
+    def db_path(self) -> Path:
+        return self._db_path
 
     def close(self) -> None:
         if self._closed:
@@ -577,6 +726,60 @@ class SqliteJournal(_SqlJournalBase):
             self._finish_append_locked(name, post_finalize=clear_clean_close)
         return seq
 
+    def _insert_record_locked(
+        self,
+        *,
+        sequence: int,
+        timing: TimingInfo,
+        kind: JournalRecordKind,
+        name: str,
+        session_id: str,
+        turn_id: str | None,
+        data: dict[str, Any] | None,
+        error: ErrorInfo | None,
+        tags: frozenset[str],
+        input_ref: str | None,
+        output_ref: str | None,
+    ) -> None:
+        """Insert one row and its tag index entries without committing.
+
+        The caller holds ``_lock`` and owns the transaction or savepoint, so
+        the row and its tags land or roll back together.
+        """
+        record = _journal_record_for_append(
+            sequence=sequence,
+            session_id=session_id,
+            kind=kind,
+            name=name,
+            timing=timing,
+            turn_id=turn_id,
+            data=data,
+            error=error,
+            tags=tags,
+            input_ref=input_ref,
+            output_ref=output_ref,
+            redaction=self._redaction,
+        )
+        self._conn.execute(
+            _JOURNAL_INSERT_SQL,
+            _encode_journal_row(
+                sequence=record.sequence,
+                session_id=record.session_id,
+                kind=record.kind,
+                name=record.name,
+                wall_ns=record.timing.wall_ns,
+                mono_ns=record.timing.mono_ns,
+                cpu_ns=record.timing.cpu_ns,
+                turn_id=record.turn_id,
+                data=record.data,
+                error=record.error,
+                tags=record.tags,
+                input_ref=record.input_ref,
+                output_ref=record.output_ref,
+            ),
+        )
+        _insert_tag_index_rows(self._conn, record.sequence, record.tags)
+
     def _finish_append_locked(self, name: str, *, post_finalize: bool) -> None:
         if post_finalize:
             self._conn.execute("RELEASE SAVEPOINT post_finalize_append")
@@ -693,3 +896,27 @@ class SqliteJournal(_SqlJournalBase):
             return
         with self._lock:
             _persist_degraded_marker(self._conn, session_id, exc)
+
+
+def _begin_filesystem_artifact_epoch(root: Path, session_id: str, conn: Any) -> None:
+    """Rotate managed artifact ownership after journal recovery completes."""
+    try:
+        rows = conn.execute(
+            "SELECT input_ref AS ref FROM journal WHERE input_ref IS NOT NULL "
+            "UNION SELECT output_ref AS ref FROM journal WHERE output_ref IS NOT NULL"
+        ).fetchall()
+        referenced_refs = {row[0] for row in rows if isinstance(row[0], str)}
+        store = FilesystemArtifactStore(session_id, data_dir=root)
+        try:
+            store.begin_journal_epoch(referenced_refs)
+        finally:
+            store.close()
+    except Exception:
+        # Artifact capture is best-effort and must not prevent the journal from
+        # starting. Managed markers remain conservative on failure, so a later
+        # epoch can retry without blanket deletion.
+        logger.warning(
+            "Artifact journal-epoch startup failed for session %s",
+            session_id,
+            exc_info=True,
+        )

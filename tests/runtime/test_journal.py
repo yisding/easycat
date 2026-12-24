@@ -7,13 +7,12 @@ import collections
 import logging
 import sqlite3
 import threading
-from pathlib import Path
 from typing import Protocol
 
 import pytest
 
 from easycat.redaction import REDACTED_PHONE, REDACTED_SECRET
-from easycat.runtime import ExecutionJournal, InMemoryRingBuffer, JournalView, create_journal
+from easycat.runtime import ExecutionJournal, InMemoryRingBuffer, JournalView
 from easycat.runtime.records import ErrorInfo, JournalRecord, JournalRecordKind
 
 
@@ -596,11 +595,6 @@ class TestJournalView:
         events = view.slice(kind=JournalRecordKind.EVENT)
         assert len(events) == 1
 
-    def test_enabled(self):
-        j = InMemoryRingBuffer(capacity=10)
-        view = JournalView(j)
-        assert view.enabled is True
-
     def test_degraded(self):
         j = InMemoryRingBuffer(capacity=10)
         view = JournalView(j)
@@ -796,27 +790,6 @@ class TestReadonlyStageSlices:
         assert [r.name for r in view.slice_by_stage("tts")] == ["other"]
         assert view.slice_by_stage("missing") == []
 
-    def test_readonly_sqlite_falls_back_to_scan_for_legacy_schema(self, tmp_path):
-        from easycat.runtime.journal_views import ReadonlySqliteJournal
-
-        db_path = self._seed(tmp_path)
-        # Strip the derived stage columns to mimic a journal written before
-        # they existed; the read-only view cannot ALTER the file to add them.
-        conn = sqlite3.connect(str(db_path))
-        try:
-            conn.execute("DROP INDEX IF EXISTS idx_journal_stage")
-            conn.execute("DROP INDEX IF EXISTS idx_journal_observed_stage")
-            conn.execute("ALTER TABLE journal DROP COLUMN stage")
-            conn.execute("ALTER TABLE journal DROP COLUMN observed_stage")
-            conn.commit()
-        finally:
-            conn.close()
-        view = ReadonlySqliteJournal(db_path)
-
-        assert [r.name for r in view.slice_by_stage("stt")] == ["direct", "observed"]
-        assert [r.name for r in view.slice_by_stage("agent")] == ["observed"]
-        assert view.slice_by_stage("missing") == []
-
     def test_readonly_sqlite_propagates_unrelated_operational_errors(self, tmp_path, monkeypatch):
         from easycat.runtime.journal_views import ReadonlySqliteJournal
 
@@ -830,67 +803,6 @@ class TestReadonlyStageSlices:
 
         with pytest.raises(sqlite3.OperationalError, match="locked"):
             view.slice_by_stage("stt")
-
-    def test_litestream_wrapper_delegates_slice_by_stage(self, tmp_path: Path) -> None:
-        # Without the delegator ``JournalView.filter_by_stage`` sees no
-        # ``slice_by_stage`` on the wrapper and deserializes every record
-        # instead of using the inner journal's stage indexes (gh 1026).
-        from easycat.runtime import LitestreamSqliteJournal
-        from easycat.runtime.journal import JournalView
-
-        j = LitestreamSqliteJournal("stage-sess", data_dir=tmp_path)
-        try:
-            j.append(
-                kind=JournalRecordKind.EVENT,
-                name="direct",
-                session_id="stage-sess",
-                data={"stage": "stt"},
-            )
-            j.append(
-                kind=JournalRecordKind.CONTROL,
-                name="observed",
-                session_id="stage-sess",
-                data={"stage": "agent", "observed_stage": "stt"},
-            )
-            j.append(
-                kind=JournalRecordKind.EVENT,
-                name="other",
-                session_id="stage-sess",
-                data={"stage": "tts"},
-            )
-
-            assert [r.name for r in j.slice_by_stage("stt")] == ["direct", "observed"]
-            assert [r.name for r in j.slice_by_stage("tts")] == ["other"]
-            assert j.slice_by_stage("missing") == []
-
-            # ``JournalView`` must reach the indexed path, not a record scan.
-            # Both layers are watched: tracking only the wrapper's ``read``
-            # would still pass for an implementation that scanned through
-            # ``j._inner.read``.
-            reads: list[str] = []
-            indexed: list[str] = []
-            inner_slice_by_stage = j._inner.slice_by_stage
-
-            def _tracked_read(start: int = 0, limit: int | None = None) -> list[JournalRecord]:
-                reads.append("read")
-                raise AssertionError("filter_by_stage must not fall back to a record scan")
-
-            def _tracked_slice_by_stage(stage_name: str) -> list[JournalRecord]:
-                indexed.append(stage_name)
-                return inner_slice_by_stage(stage_name)
-
-            j.read = _tracked_read  # type: ignore[method-assign]
-            j._inner.read = _tracked_read  # type: ignore[method-assign]
-            j._inner.slice_by_stage = _tracked_slice_by_stage  # type: ignore[method-assign]
-
-            assert [r.name for r in JournalView(j).filter_by_stage("stt")] == [
-                "direct",
-                "observed",
-            ]
-            assert reads == []
-            assert indexed == ["stt"]
-        finally:
-            j.close()
 
     def test_frozen_snapshot_matches_stage_and_observed_stage(self):
         from easycat.runtime.journal_views import FrozenJournalSnapshot
@@ -920,68 +832,8 @@ class TestReadonlyStageSlices:
         assert [r.name for r in snapshot.slice_by_stage("stt")] == ["direct", "observed"]
 
 
-class TestCreateJournal:
-    @pytest.mark.parametrize(
-        "session_id",
-        [".", "..", "../escape", r"..\escape", "/absolute", "nested/session"],
-    )
-    def test_rejects_session_ids_that_can_escape_persistent_root(
-        self,
-        tmp_path,
-        session_id: str,
-    ) -> None:
-        with pytest.raises(ValueError, match="session_id must"):
-            create_journal(session_id, debug="full", data_dir=tmp_path)
-
-        assert not (tmp_path.parent / "escape.sqlite").exists()
-
-    def test_returns_ring_buffer(self):
-        j = create_journal("test-session")
-        assert isinstance(j, InMemoryRingBuffer)
-
-    def test_off_returns_ring_buffer(self):
-        assert isinstance(create_journal("test-session", debug="off"), InMemoryRingBuffer)
-
-    @pytest.mark.parametrize(
-        "kwargs",
-        [
-            {"debug": "Full"},
-            {"debug": "full", "backend": "litestream"},
-            {"backend": "litestream"},
-            {"retention_mode": "Archive"},
-        ],
-    )
-    def test_rejects_unknown_option_strings(self, tmp_path, kwargs) -> None:
-        with pytest.raises(ValueError, match="Invalid"):
-            create_journal("test-session", data_dir=tmp_path, **kwargs)
-
-        assert not (tmp_path / "journals").exists()
-
-    def test_in_memory_journal_does_not_apply_filesystem_id_rules(self):
-        j = create_journal("../not-persisted")
-        assert isinstance(j, InMemoryRingBuffer)
-
-    def test_light_returns_ring_buffer(self):
-        j = create_journal("test-session", debug="light")
-        assert isinstance(j, InMemoryRingBuffer)
-
-    def test_custom_capacity(self):
-        j = create_journal("test-session", capacity=50)
-        assert j._capacity == 50
-
-    def test_full_returns_sqlite(self, tmp_path):
-        from easycat.runtime import SqliteJournal
-
-        j = create_journal("test-session", debug="full", data_dir=str(tmp_path))
-        assert isinstance(j, SqliteJournal)
-        j.close()
-
-
 class TestSliceFiltersAcrossBackends:
-    """``slice(turn_id=/name=/tags=)`` must WHERE-match on every backend,
-    including the non-inheriting ``LitestreamSqliteJournal`` wrapper (which
-    must forward the new kwargs to its inner SQLite journal without an
-    arg-mismatch)."""
+    """``slice(turn_id=/name=/tags=)`` must WHERE-match on every backend."""
 
     def _seed(self, j: ExecutionJournal) -> None:
         j.append(
@@ -1034,21 +886,6 @@ class TestSliceFiltersAcrossBackends:
                 "stt_final",
                 "tts_frame",
             }
-            assert [r.name for r in j.slice(tags=frozenset({"slow"}))] == ["stt_final"]
-        finally:
-            j.close()
-
-    def test_litestream_wrapper_slice_forwards_kwargs(self, tmp_path):
-        # No replica URL configured → degrades to plain SQLite, but the
-        # wrapper's slice() signature + forwarding must still accept and pass
-        # the new filters through without an arg mismatch.
-        from easycat.runtime import LitestreamSqliteJournal
-
-        j = LitestreamSqliteJournal("sess", data_dir=tmp_path)
-        try:
-            self._seed(j)
-            assert [r.name for r in j.slice(turn_id="t2")] == ["tts_frame"]
-            assert [r.name for r in j.slice(name="stt_final")] == ["stt_final"]
             assert [r.name for r in j.slice(tags=frozenset({"slow"}))] == ["stt_final"]
         finally:
             j.close()

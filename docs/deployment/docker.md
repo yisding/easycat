@@ -198,84 +198,55 @@ to disable recording entirely (e.g. a stateless demo). The entrypoint's
 writability check is a warning, not a hard failure, so neither mode blocks
 startup when nothing is mounted at `/app/.easycat`.
 
-## Litestream and libSQL replicas in a container
+## Copying journals to object storage with Litestream
 
-The app selects its journal backend through `journal_backend=` on
-`EasyConfig`/`SessionConfig`; the Dockerfile's example CMD does not set one
-today, so wire it into your own `config()` factory (see "Swapping STT / TTS
-providers" above for the same mount-your-own-script pattern). The right value
-depends on whether replication runs outside or inside the app container.
+A volume survives a container restart, not the loss of its disk. To keep a copy
+elsewhere, run [Litestream](https://litestream.io) as a sidecar container next
+to the app. It ships new journal data to object storage about every second, so
+losing the machine costs you about a second of records. EasyCat needs no setting
+for this. [DURABILITY.md](../../src/easycat/runtime/DURABILITY.md) says what a
+crash can lose without a copy.
 
-### Litestream
+EasyCat writes one SQLite file per session, at
+`/app/.easycat/journals/{session_id}.sqlite`, while `debug="full"` is set. Save
+this as `litestream.yml` next to `compose.yaml`. It tells Litestream to watch
+that directory:
 
-Ships WAL segments continuously (about every second) to object storage,
-bounding the kernel-crash loss window to the replication interval instead of
-the OS dirty-page writeback window — see
-[DURABILITY.md](../../src/easycat/runtime/DURABILITY.md) for what the
-application-crash and kernel-crash windows actually are.
-
-The `litestream` binary itself is **not** bundled in this image (keeping the
-runtime stage minimal). `LitestreamSqliteJournal` degrades to plain SQLite
-with a log warning if the binary is missing, and the entrypoint now prints
-the same warning at container start so missing replication is visible.
-Available topologies are:
-
-- **Directory-watcher sidecar**: keep the app on plain
-  `journal_backend="sqlite"` and mount the same `easycat-journal` volume into
-  the Litestream service. EasyCat creates
-  `/app/.easycat/journals/{session_id}.sqlite` as sessions start. Pin a
-  Litestream release that supports the
-  [directory watcher](https://litestream.io/guides/directory-watcher/)
-  (for example `litestream/litestream:0.5.14`) and configure:
-
-  ```yaml
-  dbs:
-    - dir: /app/.easycat/journals
-      pattern: "*.sqlite"
-      watch: true
-      replica:
-        url: s3://your-bucket/easycat-journals
-  ```
-
-  The sidecar discovers databases created after startup and namespaces each
-  remote replica by the database's relative path. Put replica credentials in
-  the sidecar, not `EASYCAT_JOURNAL_LITESTREAM_REPLICA` on the app.
-- **Bundle the binary**: add `litestream` to the runtime stage in a fork of the
-  Dockerfile (download the static binary in the `runtime` stage before `USER
-  easycat`), select `journal_backend="sqlite+litestream"`, and set:
-
-  ```bash
-  EASYCAT_JOURNAL_LITESTREAM_REPLICA=s3://your-bucket/easycat-journals
-  ```
-
-  `LitestreamSqliteJournal` starts the bundled process. If the binary or
-  replica variable is absent, it deliberately falls back to plain SQLite with
-  a warning.
-
-Credentials for the replica target (e.g. `LITESTREAM_ACCESS_KEY_ID` /
-`LITESTREAM_SECRET_ACCESS_KEY` for S3) follow Litestream's own environment
-variable contract — pass them the same way you pass `OPENAI_API_KEY`, via
-`-e` or a `.env` file, never baked into the image.
-
-### libSQL (`journal_backend="libsql"`)
-
-Embedded replica with async remote sync instead of a sidecar process —
-requires the `libsql_experimental` SDK (an optional dependency the factory
-falls back from if it's missing) and:
-
-```bash
-EASYCAT_LIBSQL_URL=libsql://your-db.turso.io
-EASYCAT_LIBSQL_AUTH_TOKEN=...
+```yaml
+dbs:
+  - dir: /app/.easycat/journals
+    pattern: "*.sqlite"
+    watch: true
+    replica:
+      url: s3://your-bucket/easycat-journals
 ```
 
-Sync interval defaults to 10s (`EASYCAT_JOURNAL_LIBSQL_SYNC_INTERVAL_S`).
-Which backends implement crash-recovery / crash-dump promotion, and what
-libSQL does instead, is stated once in
-[DURABILITY.md's "Backend support" section](../../src/easycat/runtime/DURABILITY.md#backend-support)
-— read it before choosing. In short: prefer `sqlite+litestream` (using either
-Litestream topology above) when crash-recovery semantics on reused session ids
-matter, and reach for libSQL when a managed remote-replica target outweighs
-that gap.
+Then add the sidecar to `compose.yaml`, on the same volume as the app:
+
+```yaml
+services:
+  litestream:
+    image: litestream/litestream:0.5.14
+    command: replicate
+    volumes:
+      - easycat-journal:/app/.easycat
+      - ./litestream.yml:/etc/litestream.yml:ro
+    environment:
+      LITESTREAM_ACCESS_KEY_ID: ${LITESTREAM_ACCESS_KEY_ID}
+      LITESTREAM_SECRET_ACCESS_KEY: ${LITESTREAM_SECRET_ACCESS_KEY}
+```
+
+If you pin another release, choose one that has the
+[directory watcher](https://litestream.io/guides/directory-watcher/). The
+sidecar finds databases created after it started, and puts each one under its
+relative path in the bucket. Only the app's user (uid 1000) and root can read
+the journal files, so run the sidecar as one of the two.
+
+Litestream copies the journal files only. The recorded audio in
+`/app/.easycat/artifacts` needs its own backup if you want to keep it.
+
+The credentials above are for S3. Give them to the sidecar, not to the app, and
+keep them in `docker/.env`, never in an image.
 
 ## Scraping metrics
 

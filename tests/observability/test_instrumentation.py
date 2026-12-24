@@ -275,7 +275,6 @@ async def test_interruption_emits_counter_with_surface_attribute(
     sink = SessionJournalSink(
         event_bus=bus,
         journal=InMemoryRingBuffer(),
-        artifact_store=None,
         session_id="session-a",
         current_turn_id=lambda turn_id=None: turn_id,
     )

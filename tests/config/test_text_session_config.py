@@ -34,7 +34,6 @@ def test_create_text_session_preserves_debug_snapshot_shape(tmp_path):
 
     assert vars(session._easycat_config) == {
         "debug": "off",
-        "journal_backend": "sqlite",
         "journal_capacity": 10_000,
         "journal_redaction": "secrets",
         "journal_retention": "delete",

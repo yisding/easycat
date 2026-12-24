@@ -293,10 +293,6 @@ def test_observability_pair_supports_show_replay_and_diff_without_credentials(
             str(easycat),
             "replay",
             str(baseline),
-            "--fidelity",
-            "artifact",
-            "--tool-policy",
-            "deny",
             "--json",
         ],
         cwd=REPO_ROOT,
@@ -319,8 +315,7 @@ def test_observability_pair_supports_show_replay_and_diff_without_credentials(
     diff_payload = json.loads(diff.stdout)
     assert show_payload["status"] == "ok"
     assert show_payload["turn_count"] == 2
-    assert replay_payload["fidelity_effective"] == "artifact"
-    assert replay_payload["side_effecting"] is False
+    assert replay_payload["frames"] == show_payload["records"]
     assert len(diff_payload["turns"]) == 2
     assert all(turn["transcript"]["changed"] for turn in diff_payload["turns"])
 

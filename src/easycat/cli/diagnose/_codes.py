@@ -51,8 +51,8 @@ parsing CLI output.
   2  - Bad usage (unknown flag, missing argument, unknown template)
   3  - Missing credentials
   4  - Missing optional extra, or bad --config JSON
-  5  - Bundle missing, corrupt, or too new for this EasyCat
-  6  - Replay failed or side effects were blocked
+  5  - Bundle or journal missing, corrupt, or in another format version
+  6  - A promoted turn did not load back
   101 - Target directory exists (`init` without `--force`)
   130 - SIGINT hard exit (second Ctrl-C)
 
@@ -174,7 +174,7 @@ entry points include:
   `path`, `session_id`, `turn_count`, `turns`, `issues`, `errors`,
   `error_type`, `failing_turn_id`, `tool_calls`, `records`, `duration_ms`,
   `annotations`, `provider_versions`, `journal_dropped_records`, `artifact_count`,
-  `replay_entry_points`, `format_version` -
+  `format_version` -
                          `easycat bundles show PATH --json` and
                          `easycat inspect PATH --json`; `turns` is the
                          per-turn latency waterfall — each entry has
@@ -191,10 +191,7 @@ entry points include:
   `source_path`, `output_path`, `target`, `files`, `records`, `artifacts`,
   `format_version`, `summary`, `redaction` -
                          `easycat bundles export PATH --output DIR --json`
-  `path`, `fidelity_requested`, `fidelity_effective`, `frames`, `stages`,
-  `stage_replays`, `side_effecting`, `tool_policy`, `allowed_tool_calls`,
-  `executed_tool_calls`, `blocked_tool_calls`, `stubbed_tool_calls`,
-  `from_sequence`, `to_sequence`, `stage_filter`, `force`, `timing` -
+  `path`, `frames`, `stages`, `from_sequence`, `to_sequence`, `stage_filter` -
                          `easycat replay PATH --json`
 
 When an error is about a file or directory, commands include the
@@ -265,9 +262,10 @@ docs/teaching/09-interruption/.
 
 _JOURNAL_BODY = """\
 The execution journal is EasyCat's single source of truth for
-observability. With `EasyConfig(debug="light")` or `debug="full"` every
-session records events, spans, and metrics (and, in full mode, audio
-artifacts) into an SQLite-backed journal under `.easycat/journals/`.
+observability: events, stage records, and metrics, plus the audio they
+point at. `EasyConfig(debug="light")`, the default, keeps the newest
+records in memory. `debug="full"` writes every record to an SQLite file
+under `.easycat/journals/`. `debug="off"` records nothing.
 
 It is debug-first: `session.journal.read()` works during the session and
 keeps working after a clean `session.stop()` through a preserved

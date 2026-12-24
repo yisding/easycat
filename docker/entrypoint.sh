@@ -61,16 +61,4 @@ if [ ! -w "$data_dir_ancestor" ] || [ ! -x "$data_dir_ancestor" ]; then
     echo "         journals will not persist; chown it to uid 1000 (the 'easycat' user) on the host/volume" >&2
 fi
 
-# EASYCAT_JOURNAL_LITESTREAM_REPLICA only takes effect with journal_backend=
-# "sqlite+litestream"; LitestreamSqliteJournal falls back to plain SQLite
-# (with a log warning) when the replica URL or the `litestream` binary is
-# missing, so this is a warning, not a fail-fast — but it is cheap to catch
-# here before a session silently loses replication.
-if [ -n "${EASYCAT_JOURNAL_LITESTREAM_REPLICA:-}" ] && ! command -v litestream >/dev/null 2>&1; then
-    echo "warning: EASYCAT_JOURNAL_LITESTREAM_REPLICA is set but no 'litestream' binary is on PATH" >&2
-    echo "         this image does not bundle litestream; run it as a sidecar container against the" >&2
-    echo "         same journal volume, or rebuild with litestream installed in the runtime stage" >&2
-    echo "         see 'Litestream replication' in docs/deployment/docker.md" >&2
-fi
-
 exec "$@"

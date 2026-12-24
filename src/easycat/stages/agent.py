@@ -26,17 +26,8 @@ from easycat.integrations.agents.base import (
     RecorderContext,
 )
 from easycat.runtime.context import RunContext
-from easycat.runtime.replay import ReplayCassette, ReplayFidelity, ReplaySpec
-from easycat.stages._provider_stage import (
-    ProviderStage,
-    replay_override,
-    replay_recorded_output,
-)
-from easycat.stages.base import (
-    journal_append_event,
-    journal_ctx,
-    live_replay_input,
-)
+from easycat.stages._provider_stage import ProviderStage
+from easycat.stages.base import journal_append_event, journal_ctx
 
 
 class AgentStage(ProviderStage):
@@ -413,7 +404,7 @@ class AgentStage(ProviderStage):
     #
     # These thread the same journal sink the streaming path uses so that
     # interruption / last-assistant rewrites land on the recording
-    # boundary (stages are the documented debug/replay surface) instead of
+    # boundary (stages are the documented debug surface) instead of
     # reaching around the stage straight to the live bridge.  Without this,
     # the journal captured agent streaming but not the mutations applied to
     # the same bridge on the hardest-to-debug path (barge-in).
@@ -482,31 +473,3 @@ class AgentStage(ProviderStage):
                 data_extra={"text": text},
             )
         self._provider.replace_last_assistant_text(text)
-
-    def replay(
-        self,
-        spec: ReplaySpec,
-        cassette: ReplayCassette | None = None,
-    ) -> Any:
-        """Replay Agent stage.
-
-        ``ARTIFACT`` returns the captured final response.  ``SIMULATED``
-        returns the sequence of captured bridge events so downstream
-        stages can be driven without calling the live LLM.  ``LIVE``
-        returns the captured user input so the caller can re-run the
-        bridge on a fresh agent.
-        """
-        if spec.fidelity is ReplayFidelity.LIVE:
-            return live_replay_input(spec, cassette, source="data_input")
-
-        if spec.fidelity is ReplayFidelity.SIMULATED:
-            if spec.overrides.keys() & {"events", "result"}:
-                return replay_override(spec, "events")
-            for name in ("agent_delta", "bridge_event"):
-                records = cassette.records_named(name) if cassette is not None else ()
-                if records:
-                    return [record.get("data") for record in records]
-            return None
-
-        # ARTIFACT
-        return replay_recorded_output(spec, cassette, "response", "text", "result", blob="last")

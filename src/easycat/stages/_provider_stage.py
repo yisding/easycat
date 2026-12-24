@@ -1,7 +1,7 @@
 """Shared behaviour for stages that wrap one provider.
 
-Concrete stages own what is specific to them: how the provider is called,
-which inputs and outputs are captured, and how a recording is replayed.
+Concrete stages own what is specific to them: how the provider is called and
+which inputs and outputs are captured.
 Failure recording, latency samples, state snapshots, and control-signal
 journaling are the same for every stage and live here.
 """
@@ -13,11 +13,10 @@ import time
 from collections.abc import Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any
 
 from easycat import _observability as observability
 from easycat.runtime.context import RunContext
-from easycat.runtime.replay import ReplayCassette, ReplaySpec
 from easycat.stages.base import (
     ControlSignal,
     StageStateSnapshot,
@@ -27,8 +26,6 @@ from easycat.stages.base import (
 )
 
 logger = logging.getLogger(__name__)
-
-_MISSING = object()
 
 
 @dataclass(slots=True)
@@ -44,7 +41,7 @@ class ProviderCall:
 
 
 class ProviderStage:
-    """Base for the pipeline stages, which add ``execute`` and ``replay``.
+    """Base for the pipeline stages, which add ``execute``.
 
     ``surface`` is the observability surface that failures are counted under.
     """
@@ -169,50 +166,6 @@ class DecisionStage(ProviderStage):
             fields["decision"] = self._last_decision
         return fields
 
-    def replay_decision(self, snapshot: StageStateSnapshot) -> Any:
-        """Return the decision recorded in *snapshot*, or ``None`` before the first one."""
-        return snapshot.fields.get("decision")
-
 
 def _elapsed_ms(started: float) -> float:
     return (time.perf_counter() - started) * 1000
-
-
-def replay_override(spec: ReplaySpec, key: str, default: Any = None) -> Any:
-    """Return the caller's ``overrides[key]``, then ``overrides["result"]``, then *default*."""
-    overrides = spec.overrides
-    return overrides.get(key, overrides.get("result", default))
-
-
-def replay_recorded_output(
-    spec: ReplaySpec,
-    cassette: ReplayCassette | None,
-    *data_keys: str,
-    blob: Literal["first", "last", "never"],
-    default: Any = None,
-) -> Any:
-    """Resolve a stage's captured output for ARTIFACT / SIMULATED replay.
-
-    An override named by the first of *data_keys*, or ``"result"``, wins.
-    Otherwise the last ``stage_complete`` record supplies the output, from
-    the first of *data_keys* present in its ``data`` and from the artifact
-    behind its ``output_ref``. *blob* says which of the two is preferred, or
-    that the stage never stores its output as an artifact.
-    """
-    override = replay_override(spec, data_keys[0], _MISSING)
-    if override is not _MISSING:
-        return override
-    record = None
-    if cassette is not None:
-        record = cassette.last_record("stage_complete") or cassette.last_record()
-    if cassette is None or record is None:
-        return default
-    stored = None if blob == "never" else cassette.blob(record.get("output_ref"))
-    if blob == "first" and stored is not None:
-        return stored
-    data = record.get("data") or {}
-    if isinstance(data, dict):
-        for key in data_keys:
-            if key in data:
-                return data[key]
-    return default if stored is None else stored

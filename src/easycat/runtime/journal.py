@@ -4,13 +4,9 @@ Backend implementations live in sibling modules:
 
 - :mod:`easycat.runtime.journal_memory` — ``InMemoryRingBuffer``
 - :mod:`easycat.runtime.journal_sqlite` — ``SqliteJournal``
-- :mod:`easycat.runtime.journal_litestream` — ``LitestreamSqliteJournal``
-- :mod:`easycat.runtime.journal_libsql` — ``LibsqlJournal``
-- :mod:`easycat.runtime.journal_sql` — the base the SQL backends share
 - :mod:`easycat.runtime.journal_views` — ``ReadonlySqliteJournal`` /
   ``FrozenJournalSnapshot``
 - :mod:`easycat.runtime.journal_retention` — ``run_retention``
-- :mod:`easycat.runtime.journal_factory` — ``create_journal``
 """
 
 from __future__ import annotations
@@ -244,12 +240,9 @@ class JournalView:
         """Return records whose ``data['stage']`` or ``data['observed_stage']``
         matches *stage_name*.  Mirrors :meth:`RunBundle.filter_by_stage`.
 
-        The live SQL backends persist derived ``stage`` and ``observed_stage``
-        columns with indexes and expose ``slice_by_stage`` for an index lookup,
-        so this no longer deserializes every record on those backends.
-        Backends without the indexed column (read-only views over older files,
-        frozen in-memory snapshots) fall back to a scan — correct everywhere,
-        fast where the index exists.
+        A SQLite journal answers from its indexed ``stage`` and
+        ``observed_stage`` columns through ``slice_by_stage``. A journal
+        without that method is scanned.
         """
         indexed = getattr(self._journal, "slice_by_stage", None)
         if indexed is not None:
@@ -301,8 +294,8 @@ class JournalView:
         the oldest retained record, ``follow`` yields a synthetic
         :class:`BufferOverflow` notice (``data['dropped_from'] == 'follow_gap'``
         with ``data['gap']`` = number of skipped sequences) so the consumer has
-        an in-band signal that the sequence stream is non-contiguous.  Persistent
-        backends (SQLite/libSQL) retain every record, so no gap occurs there.
+        an in-band signal that the sequence stream is non-contiguous.  A SQLite
+        journal retains every record, so no gap occurs there.
 
         **Stopping:** the loop exits when *stop* (an :class:`asyncio.Event`) is
         set, or when the caller closes the generator (``aclose()`` / breaking
@@ -359,10 +352,6 @@ class JournalView:
                 except TimeoutError:
                     continue
             await asyncio.sleep(poll_interval)
-
-    @property
-    def enabled(self) -> bool:
-        return True
 
     @property
     def latest_sequence(self) -> int:

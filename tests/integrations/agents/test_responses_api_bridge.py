@@ -1480,7 +1480,7 @@ class TestApplyInterruptionFourStep:
 
 
 class TestInterruptionApplyFailed:
-    """Mutation failure emits InterruptionApplyFailed."""
+    """Mutation failure emits interruption_apply_failed."""
 
     def test_mutation_failure_writes_paired_records(self):
         server = MockResponsesServer()

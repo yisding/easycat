@@ -12,7 +12,6 @@ from easycat._audio_utils import AudioFrameAligner, to_mono_chunk
 from easycat._turn_context import TurnContext
 from easycat.audio_format import AudioChunk
 from easycat.runtime.context import RunContext
-from easycat.runtime.replay import ReplayCassette, ReplayFidelity, ReplaySpec
 from easycat.stages._capture import (
     audio_capture_allowed,
     audio_payload,
@@ -21,26 +20,18 @@ from easycat.stages._capture import (
     put_artifact_async,
     set_audio_capture_allowed,
 )
-from easycat.stages._provider_stage import (
-    DecisionStage,
-    replay_recorded_output,
-)
-from easycat.stages.base import (
-    journal_append_event_async,
-    journal_ctx,
-    live_replay_input,
-)
+from easycat.stages._provider_stage import DecisionStage
+from easycat.stages.base import journal_append_event_async, journal_ctx
 
 logger = logging.getLogger(__name__)
 
 
 def _serialize_event(event: Any) -> dict[str, Any]:
-    """Serialize a VAD event into a replay-reconstructable descriptor.
+    """Serialize a VAD event for the journal.
 
     Records the event's class name under ``type`` and, when the event is
     a dataclass, its fields (timestamps, correlation ids, speech/silence
-    boundaries, probabilities) so ARTIFACT replay can rebuild the event
-    rather than recovering only its class name.
+    boundaries, probabilities).
     """
     descriptor: dict[str, Any] = {"type": type(event).__name__}
     if dataclasses.is_dataclass(event) and not isinstance(event, type):
@@ -52,12 +43,11 @@ class VADStage(DecisionStage):
     """Stage wrapper around a :class:`VADProvider`.
 
     ``execute`` runs the provider on a single chunk, captures the raw
-    input bytes as an ``input_ref`` artifact for LIVE-fidelity replay,
-    and returns the list of events emitted.  ``stage_complete`` carries
+    input bytes as an ``input_ref`` artifact, and returns the list of
+    events emitted.  ``stage_complete`` carries
     a serialized descriptor per event in ``data["events"]`` — each a
     dict of the event's ``type`` plus its dataclass fields (timestamps,
-    correlation ids, etc.) — so ARTIFACT replay can reconstruct the VAD
-    output without re-running the model.
+    correlation ids, etc.).
     """
 
     name = "vad"
@@ -116,8 +106,8 @@ class VADStage(DecisionStage):
         # boundaries are computed as samples*2). Align source frames before
         # downmixing so a transport split in the middle of an interleaved
         # frame cannot lose or cross-pair channel samples. We do this after
-        # capturing the input_ref artifact so replay still reflects the true
-        # raw input.
+        # capturing the input_ref artifact so the recording still holds the
+        # true raw input.
         provider_input = self._normalize_audio_input(
             input,
             capture_allowed=capture_allowed,
@@ -163,7 +153,7 @@ class VADStage(DecisionStage):
                     with contextlib.suppress(Exception):
                         await aclose()
         if events:
-            # The last emitted event type is what ``replay_decision`` reports.
+            # State snapshots carry the last emitted event type.
             self._last_decision = type(events[-1]).__name__
         if capture_detail:
             await journal_append_event_async(
@@ -179,19 +169,3 @@ class VADStage(DecisionStage):
                 },
             )
         return events
-
-    def replay(
-        self,
-        spec: ReplaySpec,
-        cassette: ReplayCassette | None = None,
-    ) -> Any:
-        """Replay VAD stage.
-
-        ``ARTIFACT`` returns the captured frame events from the
-        cassette (or ``spec.overrides["events"]``).  ``LIVE`` returns
-        the captured input audio for re-execution against a fresh VAD
-        backend.
-        """
-        if spec.fidelity is ReplayFidelity.LIVE:
-            return live_replay_input(spec, cassette)
-        return replay_recorded_output(spec, cassette, "events", "result", blob="never", default=[])

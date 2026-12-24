@@ -177,8 +177,9 @@ them.
 | The machine, power | everything lost | last seconds lost, if the disk survives | last seconds lost |
 | The disk, or a container without a volume | everything lost | everything lost | last seconds lost |
 
-For the last column, use `journal_backend="sqlite+litestream"` or `"libsql"`. Then restore a journal from
-the copy once, on purpose. The exact guarantees are in
+For the last column, run [Litestream beside your
+app](../../deployment/docker.md#copying-journals-to-object-storage-with-litestream). Then restore a journal
+from the copy once, on purpose. The exact guarantees are in
 [the durability notes](../../../src/easycat/runtime/DURABILITY.md).
 
 You can keep the script's own journal and open it, as you would after an incident:

@@ -90,7 +90,7 @@ def test_printed_latency_command_accepts_production_journal_shape(tmp_path: Path
         )
     ]
     bundle = tmp_path / "ch13.bundle"
-    journal = SimpleNamespace(read=lambda: records)
+    journal = SimpleNamespace(read=lambda start, limit: records)
     export_debug_bundle(SimpleNamespace(journal=journal), bundle)
 
     result = CliRunner().invoke(app, ["latency", str(bundle), "--json"])

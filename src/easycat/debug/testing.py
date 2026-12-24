@@ -1,12 +1,13 @@
 """Text-first eval helpers and bundle-driven pytest assertions.
 
 These helpers live in the library (LiveKit 1.0 pattern — ship the
-testing surface in core, not a sidecar package) so authors can promote
-a production failure into a regression test in the same PR that fixes
+testing surface in core, not a sidecar package) so authors can turn a
+production failure into a regression test in the same PR that fixes
 it.  The ladder of evals, smallest to largest:
 
 1. **Bundle fixtures** — :func:`load_bundle` a checked-in ``RunBundle``
-   and assert on its records (``assert_exact_match`` and friends).
+   and assert on its records (``assert_exact_match`` and friends).  This
+   checks the recording and runs no agent.
 2. **Text turns** — :func:`run_text_turn` drives one real agent-bridge
    turn through ``Session.send_text`` with Noop audio stages and
    returns a journal-backed :class:`TurnResult` that the same

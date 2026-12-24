@@ -83,7 +83,7 @@ test, decision, and pitfall tour.
 Reader-facing reference: [docs/reference/session-lifecycle.md](docs/reference/session-lifecycle.md).
 
 - `await session.stop()` is the single public teardown verb: `force=False` (default) drains in-flight work gracefully, while `force=True` cancels it first. `async with session:` is the preferred scoped idiom and calls `stop(force=True)` on exit
-- Backend teardown (SQLite/Litestream/libSQL/artifact stores), the journal clean-close marker, and the preserved read-only postmortem view are handled internally by `stop()`
+- Backend teardown (SQLite/artifact stores), the journal clean-close marker, and the preserved read-only postmortem view are handled internally by `stop()`
 - After a clean `stop()`, `session.journal.read()` and `session.export_debug_bundle(...)` must still work through the preserved read-only postmortem view
 
 ## Style

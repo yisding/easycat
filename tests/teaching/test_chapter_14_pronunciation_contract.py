@@ -82,7 +82,9 @@ def test_printed_command_finds_the_provider_ready_record(tmp_path: Path) -> None
             "ssml_downgraded": False,
         },
     )
-    export_debug_bundle(SimpleNamespace(journal=SimpleNamespace(read=lambda: [record])), bundle)
+    export_debug_bundle(
+        SimpleNamespace(journal=SimpleNamespace(read=lambda start, limit: [record])), bundle
+    )
     _register_commands()
 
     assert shlex.split(chapter.pronunciation_command(bundle)) == [

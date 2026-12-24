@@ -42,16 +42,11 @@ class _BlockingArtifactStore:
         self._next_put_index = 0
         self._first_put_committed = threading.Event()
 
-    def put(self, payload: bytes, *, artifact_class: str = "replay_critical") -> str:
-        return self.put_with_cleanup_token(payload, artifact_class=artifact_class).ref
+    def put(self, payload: bytes) -> str:
+        return self.put_with_cleanup_token(payload).ref
 
-    def put_with_cleanup_token(
-        self,
-        payload: bytes,
-        *,
-        artifact_class: str = "replay_critical",
-    ) -> ArtifactWriteReceipt:
-        del payload, artifact_class
+    def put_with_cleanup_token(self, payload: bytes) -> ArtifactWriteReceipt:
+        del payload
         put_index: int | None = None
         if self._order_puts:
             with self._put_order_lock:
@@ -108,8 +103,8 @@ class _UntrackedBlockingArtifactStore:
         self.put_release = threading.Event()
         self.delete_calls: list[str] = []
 
-    def put(self, payload: bytes, *, artifact_class: str = "replay_critical") -> str:
-        del payload, artifact_class
+    def put(self, payload: bytes) -> str:
+        del payload
         self._loop.call_soon_threadsafe(self.put_started.set)
         if not self.put_release.wait(timeout=5):
             raise AssertionError("timed out waiting to release artifact put")
@@ -127,16 +122,11 @@ class _UntrackedBlockingArtifactStore:
 class _InvalidReceiptArtifactStore:
     writes_block = True
 
-    def put(self, payload: bytes, *, artifact_class: str = "replay_critical") -> str:
+    def put(self, payload: bytes) -> str:
         raise AssertionError("token-aware path should be used")
 
-    def put_with_cleanup_token(
-        self,
-        payload: bytes,
-        *,
-        artifact_class: str = "replay_critical",
-    ) -> object:
-        del payload, artifact_class
+    def put_with_cleanup_token(self, payload: bytes) -> object:
+        del payload
         return "not-a-receipt"
 
     def delete_if_cleanup_token(self, ref: str, cleanup_token: str) -> bool:
@@ -147,16 +137,11 @@ class _InvalidReceiptArtifactStore:
 class _RaisingBlockingArtifactStore:
     writes_block = True
 
-    def put(self, payload: bytes, *, artifact_class: str = "replay_critical") -> str:
-        return self.put_with_cleanup_token(payload, artifact_class=artifact_class).ref
+    def put(self, payload: bytes) -> str:
+        return self.put_with_cleanup_token(payload).ref
 
-    def put_with_cleanup_token(
-        self,
-        payload: bytes,
-        *,
-        artifact_class: str = "replay_critical",
-    ) -> ArtifactWriteReceipt:
-        del payload, artifact_class
+    def put_with_cleanup_token(self, payload: bytes) -> ArtifactWriteReceipt:
+        del payload
         raise RuntimeError("artifact backend failed")
 
     def delete_if_cleanup_token(self, ref: str, cleanup_token: str) -> bool:

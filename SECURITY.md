@@ -67,8 +67,8 @@ reporter to confirm intended behaviour before filing.
   token, session capacity and draining, and readiness endpoints.
 - **Container and replica targets** —
   [`docs/deployment/docker.md`](docs/deployment/docker.md): passing credentials
-  by environment rather than baking them into an image, and the Litestream /
-  libSQL replica topologies.
+  by environment rather than baking them into an image, and copying journals to
+  object storage with a Litestream sidecar.
 - **Multi-caller isolation** —
   [`docs/using-easycat/09-multi-caller/README.md`](docs/using-easycat/09-multi-caller/README.md):
   per-caller session isolation and bounded rejection under load.

@@ -413,10 +413,10 @@ The shared helper in
 uses four-step ordering:
 
 1. plan a mutation and persist its pre-state;
-2. write `FrameworkStateCommitted`;
+2. write `state_committed`;
 3. apply the planned mutation; and
 4. persist post-state plus a cancellation boundary, or record
-   `InterruptionApplyFailed`.
+   `interruption_apply_failed`.
 
 If the journal is already degraded before the mutation commit record, the
 bridge skips the mutation and falls back rather than creating unrecorded state

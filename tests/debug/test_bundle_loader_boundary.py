@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
 import zipfile
@@ -18,7 +17,6 @@ from easycat.debug._bundle_models import (
     FORMAT_VERSION,
     ArtifactEntry,
     BundleValidationError,
-    CommittableCheckpoint,
     Manifest,
 )
 
@@ -30,7 +28,6 @@ def test_run_bundle_load_is_a_thin_facade(monkeypatch: pytest.MonkeyPatch) -> No
         journal_ndjson=b'{"sequence": 1}\n',
         artifact_index={ref: ArtifactEntry(ref=ref, size_bytes=4)},
         artifact_blobs={ref: b"data"},
-        replay_entry_points=[CommittableCheckpoint(sequence=1, stage="agent")],
     )
     seen_paths: list[object] = []
 
@@ -47,7 +44,6 @@ def test_run_bundle_load_is_a_thin_facade(monkeypatch: pytest.MonkeyPatch) -> No
     assert bundle.journal_ndjson == loaded.journal_ndjson
     assert bundle.artifact_index is loaded.artifact_index
     assert bundle.artifact_blobs is loaded.artifact_blobs
-    assert bundle.replay_entry_points is loaded.replay_entry_points
     assert bundle.sharing_banner == "share safely"
 
 
@@ -119,75 +115,19 @@ def test_loader_caps_manifest_and_journal_members(
     assert observed_limits["journal.ndjson"] == _ARTIFACT_SIZE_CAP
 
 
-def test_loader_accepts_real_inline_payload_at_manifest_member_limit(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    data = b"inline artifact payload" * 64
-    ref = hashlib.sha256(data).hexdigest()
-    raw_manifest = {
-        "format_version": FORMAT_VERSION,
-        "inline_artifacts": {ref: base64.b64encode(data).decode("ascii")},
-    }
-    encoded_manifest = json.dumps(raw_manifest).encode()
-    monkeypatch.setattr(bundle_loader, "_MANIFEST_SIZE_CAP", len(encoded_manifest))
-    path = tmp_path / "inline-at-limit.zip"
-    with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr("manifest.json", encoded_manifest)
-        archive.writestr("journal.ndjson", "")
-
-    loaded = bundle_loader.load_bundle(path)
-
-    assert loaded.artifact_blobs == {ref: data}
-
-
-@pytest.mark.parametrize("representation", ["file", "inline"])
-def test_loader_rejects_artifact_checksum_mismatch(
-    tmp_path: Path,
-    representation: str,
-) -> None:
+def test_loader_rejects_artifact_checksum_mismatch(tmp_path: Path) -> None:
     expected_ref = hashlib.sha256(b"expected payload").hexdigest()
     tampered_data = b"tampered payload"
-    manifest: dict[str, object] = {"format_version": FORMAT_VERSION}
-    if representation == "inline":
-        manifest["inline_artifacts"] = {
-            expected_ref: base64.b64encode(tampered_data).decode("ascii")
-        }
-
-    path = tmp_path / f"tampered-{representation}.zip"
+    path = tmp_path / "tampered.zip"
     with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr("manifest.json", json.dumps(manifest))
+        archive.writestr("manifest.json", json.dumps({"format_version": FORMAT_VERSION}))
         archive.writestr("journal.ndjson", "")
-        if representation == "file":
-            archive.writestr(f"artifacts/{expected_ref}.bin", tampered_data)
+        archive.writestr(f"artifacts/{expected_ref}.bin", tampered_data)
 
     with pytest.raises(BundleValidationError) as exc_info:
         bundle_loader.load_bundle(path)
 
     assert exc_info.value.reason_code == "CHECKSUM_MISMATCH"
-
-
-def test_loader_rejects_inline_artifact_count_overflow(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(bundle_loader, "_INLINE_ARTIFACT_COUNT_CAP", 1)
-    inline = {
-        hashlib.sha256(value).hexdigest(): base64.b64encode(value).decode("ascii")
-        for value in (b"first", b"second")
-    }
-    path = tmp_path / "too-many-inline.zip"
-    with zipfile.ZipFile(path, "w") as archive:
-        archive.writestr(
-            "manifest.json",
-            json.dumps({"format_version": FORMAT_VERSION, "inline_artifacts": inline}),
-        )
-        archive.writestr("journal.ndjson", "")
-
-    with pytest.raises(BundleValidationError) as exc_info:
-        bundle_loader.load_bundle(path)
-
-    assert exc_info.value.reason_code == "SIZE_EXCEEDED"
 
 
 @pytest.mark.parametrize(

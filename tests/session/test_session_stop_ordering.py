@@ -84,14 +84,6 @@ class _OrderingJournal(TrackingJournal):
         super().close()
 
 
-class _OrderingHealthChecker:
-    def __init__(self, record: Callable[[str], None]) -> None:
-        self._record = record
-
-    async def stop(self) -> None:
-        self._record("health.stop")
-
-
 class _OrderingTurnLifecycle:
     def __init__(self, wrapped: Any, record: Callable[[str], None]) -> None:
         self._wrapped = wrapped
@@ -282,20 +274,19 @@ async def test_stop_preserves_reviewed_partial_order(  # noqa: C901, PLR0915
     monkeypatch.setattr(session._outbound_queue, "close", close_queue)
     monkeypatch.setattr(session._turn_manager, "shutdown", shutdown_manager)
     monkeypatch.setattr(session, "_mark_closed", mark_closed)
-    session._health_checkers = [_OrderingHealthChecker(record)]  # type: ignore[list-item]
     session._turn_lifecycle = _OrderingTurnLifecycle(session._turn_lifecycle, record)  # type: ignore[assignment]
 
     await session.stop(force=force)
 
     branch_edges: tuple[tuple[str, str], ...]
-    health_edges: tuple[tuple[str, str], ...]
+    helper_edges: tuple[tuple[str, str], ...]
     if force:
         branch_edges = (
             ("scope.signal", "stt.cancel"),
             ("stt.cancel", "scope.drain.all"),
             ("scope.drain.all", "ingress.stop"),
         )
-        health_edges = (("health.stop", "helpers.stop"),)
+        helper_edges = (("ingress.stop", "helpers.stop"),)
     else:
         branch_edges = (
             ("scope.drain.barge_in_cleanup", "greeting.cancel"),
@@ -303,13 +294,12 @@ async def test_stop_preserves_reviewed_partial_order(  # noqa: C901, PLR0915
             ("stt.cancel", "tts.cancel"),
             ("tts.cancel", "ingress.stop"),
         )
-        health_edges = (
-            ("health.stop", "scope.drain.supervisor-streams"),
+        helper_edges = (
+            ("ingress.stop", "scope.drain.supervisor-streams"),
             ("scope.drain.supervisor-streams", "helpers.stop"),
         )
 
     common_edges = (
-        ("ingress.stop", "health.stop"),
         ("helpers.stop", "queue.close"),
         ("queue.close", "outbound.stop"),
         ("outbound.stop", "scope.drain.pipeline_heartbeat"),
@@ -320,7 +310,7 @@ async def test_stop_preserves_reviewed_partial_order(  # noqa: C901, PLR0915
         ("journal.finalize", "journal.close"),
         ("journal.close", "session.closed"),
     )
-    for first, second in (*branch_edges, *health_edges, *common_edges):
+    for first, second in (*branch_edges, *helper_edges, *common_edges):
         _assert_before(events, first, second)
 
     # Audio-provider siblings share one finalizer node. Their internal order

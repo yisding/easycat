@@ -1,19 +1,15 @@
-"""Tests for safe config and environment defaults."""
+"""Tests for safe config defaults and the journal write filter."""
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
-from unittest.mock import patch
 
 from easycat.redaction import REDACTED_PHONE, REDACTED_SECRET
 from easycat.runtime.records import ErrorInfo, JournalRecord
 from easycat.runtime.safe_defaults import (
     SAFE_CONFIG_FIELDS,
-    SAFE_ENV_VARS,
     apply_write_filter,
     safe_config_snapshot,
-    safe_env_snapshot,
 )
 
 
@@ -326,30 +322,6 @@ class TestBoundedSafeRendering:
         assert snap["debug"] == "<unavailable>"
 
 
-class TestSafeEnvSnapshot:
-    def test_includes_allowlisted_vars(self):
-        with patch.dict(os.environ, {"EASYCAT_DEBUG": "1", "EASYCAT_DATA_DIR": "/tmp/ec"}):
-            snap = safe_env_snapshot()
-            assert snap["EASYCAT_DEBUG"] == "1"
-            assert snap["EASYCAT_DATA_DIR"] == "/tmp/ec"
-
-    def test_excludes_non_allowlisted_vars(self):
-        with patch.dict(
-            os.environ,
-            {"OPENAI_API_KEY": "sk-secret", "AWS_SECRET_ACCESS_KEY": "aws-secret"},
-            clear=False,
-        ):
-            snap = safe_env_snapshot()
-            assert "OPENAI_API_KEY" not in snap
-            assert "AWS_SECRET_ACCESS_KEY" not in snap
-
-    def test_missing_vars_omitted(self):
-        # Ensure vars not in the env are simply absent
-        with patch.dict(os.environ, {}, clear=True):
-            snap = safe_env_snapshot()
-            assert len(snap) == 0
-
-
 class TestApplyWriteFilter:
     def test_noop_returns_record_unchanged(self):
         rec = JournalRecord(sequence=1, session_id="s1")
@@ -422,10 +394,6 @@ class TestAllowlistCompleteness:
     def test_safe_config_fields_is_frozenset(self):
         assert isinstance(SAFE_CONFIG_FIELDS, frozenset)
         assert len(SAFE_CONFIG_FIELDS) > 0
-
-    def test_safe_env_vars_is_frozenset(self):
-        assert isinstance(SAFE_ENV_VARS, frozenset)
-        assert len(SAFE_ENV_VARS) > 0
 
     def test_no_secret_fragments_in_safe_config(self):
         secret_fragments = {"key", "secret", "token", "password", "credential", "auth"}
