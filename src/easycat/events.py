@@ -765,6 +765,13 @@ class EventBus:
         so a handler for ``Event`` receives everything.
         """
         event_types = event_type if isinstance(event_type, tuple) else (event_type,)
+        if not event_types or not all(
+            isinstance(each, type) and issubclass(each, Event) for each in event_types
+        ):
+            raise TypeError(
+                "Pass an event class from easycat.events, such as STTFinal, "
+                f"or a tuple of them, not {event_type!r}"
+            )
         return self._add(handler, [self._handlers[each] for each in event_types])
 
     def _subscribe_reserved(self, event_type: type, handler: EventHandler) -> EventSubscription:

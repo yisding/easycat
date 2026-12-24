@@ -2,6 +2,7 @@ import asyncio
 import functools
 import inspect
 import logging
+from typing import Any
 
 import pytest
 
@@ -605,6 +606,12 @@ async def test_eventbus_handler_error_with_partial_logs_and_continues(
         "Error in handler boom for event STTFinal" in record.getMessage()
         for record in caplog.records
     )
+
+
+@pytest.mark.parametrize("not_an_event", ["stt_final", STTEvent, (), (STTFinal, str), [STTFinal]])
+def test_subscribing_to_something_that_is_no_event_says_what_to_pass(not_an_event: Any):
+    with pytest.raises(TypeError, match="Pass an event class from easycat.events, such as STTF"):
+        EventBus().subscribe(not_an_event, print)
 
 
 @pytest.mark.asyncio
