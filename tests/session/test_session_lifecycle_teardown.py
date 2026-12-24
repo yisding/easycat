@@ -969,6 +969,35 @@ async def test_session_start_failure_rolls_back_agent_warmup_and_allows_retry() 
 
 
 @pytest.mark.asyncio
+async def test_stop_releases_agents_replaced_during_the_session() -> None:
+    calls: list[str] = []
+
+    class TrackedAgent:
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        async def rollback_warmup(self) -> None:
+            calls.append(f"{self.name} released")
+            raise RuntimeError("release failed")
+
+        async def aclose(self) -> None:
+            calls.append(f"{self.name} closed")
+
+        async def run(self, text: str) -> str:
+            return text
+
+    session = Session(_full_config(agent=TrackedAgent("first")))
+    session.agent = TrackedAgent("second")
+    session.agent = TrackedAgent("third")
+    assert calls == []
+
+    await session.stop()
+
+    assert sorted(calls[:2]) == ["first released", "second released"]
+    assert calls[2:] == ["third closed"]
+
+
+@pytest.mark.asyncio
 async def test_session_stop_idempotent():
     session = Session(_full_config())
     await session.stop()

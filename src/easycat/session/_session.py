@@ -214,6 +214,7 @@ class Session:
         self._agent: ExternalAgentBridge = _ensure_bridge(
             auto_adapt_agent(cfg.agent) if cfg.agent else NoopAgent()
         )
+        self._replaced_agents: list[ExternalAgentBridge] = []
         # Stashed by create_session/create_text_session so mid-session
         # agent swaps to a URL-backed agent can forward model/key context.
         self._agent_model: str | None = None
@@ -1042,10 +1043,24 @@ class Session:
             self._agent = adapted
             self._inject_agent_runtime_config(self._agent)
         self._bind_agent_timeout()
+        if previous_agent is not None and previous_agent is not self._agent:
+            self._replaced_agents.append(previous_agent)
 
         stage = getattr(self, "_agent_stage", None)
         if stage is not None:
             stage.set_provider(self._agent)  # keep the wrapper in sync and reset shadow history
+
+    async def _release_replaced_agents(self) -> None:
+        """Close what agents swapped out through ``agent`` still hold open.
+
+        The caller may have moved such an agent to another session, so it is
+        left reusable rather than closed for good.
+        """
+        while self._replaced_agents:
+            try:
+                await rollback_warmup_if_supported(self._replaced_agents.pop())
+            except Exception:
+                logger.warning("Error releasing a replaced agent during stop", exc_info=True)
 
     def _bind_agent_timeout(self) -> None:
         """Let a runner without a timeout of its own follow ``agent_timeout``."""
@@ -1915,6 +1930,7 @@ class Session:
             await self.transport.disconnect()
             await self._turn_manager.shutdown()
             runtime_close_error: Exception | None = None
+            await self._release_replaced_agents()
             try:
                 await aclose_if_supported(self.agent)
             except Exception as exc:
