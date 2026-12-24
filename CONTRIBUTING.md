@@ -68,6 +68,14 @@ blocked. Reproduce that job locally with
 extra, is marked `integration_external`, and is excluded from `just test`
 and `just check`.
 
+The socket tests for the browser and phone servers, and the tests for the FastAPI
+phone examples, skip until you install their extras. Install the ones CI uses
+before `just test-socket` when you change those areas:
+
+```bash
+uv sync --group dev --extra webrtc --extra telephony --extra telnyx --extra telephony-fastapi
+```
+
 If local tests emit dependency warnings right after a lockfile or Dependabot
 merge, refresh the virtualenv against the lock before debugging test behavior:
 
