@@ -349,8 +349,6 @@ def _transport_factories() -> dict[type, Callable[[Any, EventBus], Any]]:
 
 def _transport(where: Any, bus: EventBus) -> Any:
     if isinstance(where, Transport):
-        if getattr(where, "_event_bus", bus) is None:
-            where._event_bus = bus  # type: ignore[attr-defined]
         return where
     factory = _transport_factories().get(type(where))
     if factory is None:

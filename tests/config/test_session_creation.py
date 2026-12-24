@@ -17,6 +17,7 @@ from easycat import (
     create_session,
 )
 from easycat.config import EasyConfigError, OutboundCallConfig, TelephonyConfig
+from easycat.errors import EasyCatError
 from easycat.journal.artifacts import ArtifactWriteReceipt
 from easycat.session import _build
 from easycat.session._stages.capture import put_artifact_async
@@ -137,6 +138,23 @@ async def test_outbound_identity_comes_from_the_initiated_call() -> None:
 
         assert session.call_identity is not None
         assert session.call_identity.call_sid == "CA-outbound"
+    finally:
+        await session.stop(force=True)
+
+
+@pytest.mark.asyncio
+async def test_a_call_the_bot_places_does_not_replace_the_inbound_caller() -> None:
+    session = Session(SessionParts(runtime_mode="text_session"))
+    _build._connect_call(session, session.transport, None, session.event_bus)
+    caller = CallIdentity(caller_number="+15551112222", direction="inbound", call_sid="CA-in")
+    session.call_identity = caller
+
+    try:
+        await session.event_bus.emit(
+            CallInitiated(call_sid="CA-transfer", to="+15553334444", from_="+15559876543")
+        )
+
+        assert session._caller_id.private_identity == caller
     finally:
         await session.stop(force=True)
 
@@ -587,6 +605,29 @@ def test_create_session_requires_agent_before_allocating_resources(
                 agent=None,
             )
         )
+
+
+def test_create_session_reports_a_provider_chosen_later_without_its_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("DEEPGRAM_API_KEY", raising=False)
+    config = EasyConfig(
+        stt=_ProviderShapeSTT(),
+        tts=_ProviderShapeTTS(),
+        vad=_ProviderShapeVAD(),
+        transport=_IdentitySinkTransport(),
+        agent=_DummyAgent(),
+    )
+    config.stt = "deepgram"
+    monkeypatch.setattr(
+        _build,
+        "_artifact_store",
+        lambda *_args, **_kwargs: pytest.fail("resources allocated before the key check"),
+    )
+
+    with pytest.raises(EasyCatError, match="DEEPGRAM_API_KEY") as caught:
+        create_session(config)
+    assert caught.value.code == "EASYCAT_E203"
 
 
 def test_create_session_revalidates_mutated_privacy_policy_before_resources(
