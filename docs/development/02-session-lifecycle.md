@@ -58,7 +58,7 @@ flowchart TD
     BUILD["build_session(session, cfg)"]
     CTX["RunContext + no-turn TurnContext"]
     STAGES["7 stages"]
-    COLLAB["AudioRouter\nSTTCommitter\nTTSScheduler\nCancelOrchestrator\nTurnRunner\nGreetingController"]
+    COLLAB["AudioRouter\nSTTCommitter\nTTSScheduler\nTurnRunner\nGreetingController"]
     SUBS["EventBus subscriptions\nTurnManager bindings"]
     BUNDLE["SessionComponents"]
 

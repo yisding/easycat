@@ -39,7 +39,7 @@ Use a short status line near the top of each planning doc:
 
 When a doc has drift, say what drift is known instead of silently editing old
 history. Example: "The class name in this plan did not land; current behavior
-lives in `CancelOrchestrator` and `TurnRunner`."
+lives in `TTSScheduler` and `TurnRunner`."
 
 ## Promotion Flow
 
