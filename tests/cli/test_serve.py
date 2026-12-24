@@ -108,20 +108,24 @@ def test_serve_passes_host_and_port_to_each_place(
     assert runs == [{"app": sys.modules["ported_bot"].app, "mode": where, **expected}]
 
 
+@pytest.mark.parametrize(("value", "dev"), [(None, False), ("0", False), ("1", True)])
 def test_serve_dev_mode_comes_from_the_environment(
     cli: CliRunner,
     typer_app,
     runs: list[dict[str, Any]],
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    value: str | None,
+    dev: bool,
 ) -> None:
     (tmp_path / "dev_bot.py").write_text(_BOT, encoding="utf-8")
-    monkeypatch.setenv("EASYCAT_DEV", "1")
+    if value is not None:
+        monkeypatch.setenv("EASYCAT_DEV", value)
 
     result = cli.invoke(typer_app, ["serve", "dev_bot.py"])
 
     assert result.exit_code == 0, result.output
-    assert runs[0]["app"].dev is True
+    assert runs[0]["app"].dev is dev
 
 
 @pytest.mark.parametrize(

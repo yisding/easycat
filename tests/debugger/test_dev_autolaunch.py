@@ -233,17 +233,6 @@ def test_voice_app_build_local_session_arms_dev_hook(monkeypatch: pytest.MonkeyP
     assert captured == [True]
 
 
-def test_serve_cli_dev_mode_flag(monkeypatch: pytest.MonkeyPatch):
-    from easycat.cli import serve as serve_mod
-
-    monkeypatch.setenv("EASYCAT_DEV", "1")
-    assert serve_mod._dev_mode_enabled() is True
-    monkeypatch.setenv("EASYCAT_DEV", "0")
-    assert serve_mod._dev_mode_enabled() is False
-    monkeypatch.delenv("EASYCAT_DEV", raising=False)
-    assert serve_mod._dev_mode_enabled() is False
-
-
 # ── Debugger API: dev routes ─────────────────────────────────────
 
 pytest.importorskip("aiohttp")
