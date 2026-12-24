@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import fields
 from typing import Any
+from unittest.mock import AsyncMock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -103,3 +104,35 @@ def test_cartesia_tts_settings_reach_the_socket_and_the_request() -> None:
     assert request["voice"] == {"mode": "id", "id": "sam"}
     assert request["language"] == "de"
     assert request["output_format"]["sample_rate"] == 8000
+
+
+async def test_cartesia_sends_the_api_version_and_the_key_on_both_sockets() -> None:
+    stt_headers: dict[str, str] = {}
+
+    async def connect(_url: str, *, additional_headers: dict[str, str], **_kwargs: Any) -> Any:
+        stt_headers.update(additional_headers)
+        return AsyncMock(close_code=None)
+
+    settings: dict[str, Any] = {"api_key": "k", "cartesia_version": "2031-01-01"}
+    stt: Any = create_stt("cartesia", ws_connect=connect, **settings)
+    tts: Any = create_tts("cartesia", **settings)
+    await stt.start_stream()
+    await stt.close()
+
+    expected = {"X-API-Key": "k", "Cartesia-Version": "2031-01-01"}
+    assert stt_headers == expected
+    assert tts._build_multi_ws(None)._config.extra_headers == expected
+
+
+def test_cartesia_ink_whisper_gets_its_own_endpointing_settings() -> None:
+    stt: Any = create_stt(
+        "cartesia/ink-whisper",
+        api_key="k",
+        base_url=_BASE_URL,
+        min_volume=0.2,
+        max_silence_duration_secs=1.5,
+    )
+
+    query = _query(stt._build_url())
+
+    assert {"min_volume": "0.2", "max_silence_duration_secs": "1.5"}.items() <= query.items()
