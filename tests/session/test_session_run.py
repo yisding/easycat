@@ -8,11 +8,13 @@ three, and to leave nothing behind.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 
 import pytest
 
 from easycat import create_text_session
+from easycat.session import _session as session_module
 from easycat.session.actions import EndCallAction, SessionActions
 from easycat.session_manager import SessionManager
 from tests.session.test_playout_tail import (
@@ -28,6 +30,21 @@ from tests.session.test_playout_tail import (
 class _NoLine(_BufferingFarEnd):
     async def connect(self) -> None:
         raise ConnectionError("no line")
+
+
+class _StuckLine(_BufferingFarEnd):
+    """Ignores being cancelled while it connects, until ``answers`` is set."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.dialled = asyncio.Event()
+        self.answers = asyncio.Event()
+
+    async def connect(self) -> None:
+        self.dialled.set()
+        while not self.answers.is_set():
+            with contextlib.suppress(asyncio.CancelledError):
+                await self.answers.wait()
 
 
 class _SlowAgent:
@@ -308,6 +325,30 @@ async def test_manager_run_untracks_and_releases_a_session_that_does_not_start()
 
     assert manager.active_keys() == ()
     assert call.session._closed
+
+
+async def test_manager_run_leaves_the_next_session_with_the_same_id_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(session_module, "SESSION_FORCE_START_LOCK_TIMEOUT_S", 0.01)
+    manager: SessionManager[str] = SessionManager()
+    stuck, following = (
+        _Call(transport=line, session_id="line-1") for line in (_StuckLine(), _BufferingFarEnd())
+    )
+    stuck_run = asyncio.create_task(manager.run(stuck.session))
+    await asyncio.wait_for(stuck.far_end.dialled.wait(), 1)
+    await manager.stop_all(force=True)
+    following_run = asyncio.create_task(manager.run(following.session))
+    await _until(lambda: following.session.is_running)
+
+    stuck.far_end.answers.set()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(stuck_run, 1)
+
+    assert following.session.is_running
+    assert manager.get("line-1") is following.session
+    await manager.stop_all()
+    await asyncio.wait_for(following_run, 1)
 
 
 async def test_manager_refuses_to_run_a_session_twice() -> None:
