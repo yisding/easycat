@@ -2,34 +2,22 @@
 
 from __future__ import annotations
 
-import contextlib
 import dataclasses
 import logging
-import time
 from typing import Any
 
 from easycat._audio_utils import AudioFrameAligner, to_mono_chunk
 from easycat._turn_context import TurnContext
 from easycat.audio_format import AudioChunk
+from easycat.integrations.agents._helpers import aclose_quietly
 from easycat.runtime.context import RunContext
 from easycat.runtime.replay import ReplayCassette, ReplayFidelity, ReplaySpec
-from easycat.stages._capture import (
-    audio_capture_allowed,
-    audio_payload,
-    audio_payload_fields,
-    captures_verbose_stage_io,
-    put_artifact_async,
-    set_audio_capture_allowed,
-)
+from easycat.stages._capture import audio_capture_allowed, set_audio_capture_allowed
 from easycat.stages._provider_stage import (
     DecisionStage,
     replay_recorded_output,
 )
-from easycat.stages.base import (
-    journal_append_event_async,
-    journal_ctx,
-    live_replay_input,
-)
+from easycat.stages.base import live_replay_input
 
 logger = logging.getLogger(__name__)
 
@@ -65,27 +53,11 @@ class VADStage(DecisionStage):
 
     _MAX_EVENTS_PER_CHUNK: int = 64
 
-    def __init__(self, provider: Any, *, journal: Any = None) -> None:
-        super().__init__(provider, journal=journal)
+    def __init__(self, provider: Any) -> None:
+        super().__init__(provider)
         self._input_frame_aligner = AudioFrameAligner()
 
-    def _normalize_audio_input(
-        self,
-        input: Any,
-        *,
-        capture_allowed: bool,
-    ) -> Any:
-        """Frame-align and downmix provider-facing PCM16 audio."""
-        if not isinstance(input, AudioChunk):
-            return input
-        normalized_input = self._input_frame_aligner.align(input)
-        if normalized_input.format.channels > 1:
-            normalized_input = to_mono_chunk(normalized_input)
-            set_audio_capture_allowed(normalized_input, capture_allowed)
-        return normalized_input
-
-    async def execute(self, input: Any, ctx: RunContext, turn: TurnContext) -> Any:
-        ctx = journal_ctx(ctx, self._journal)
+    async def execute(self, input: Any, ctx: RunContext, turn: TurnContext) -> list[Any]:
         if isinstance(input, AudioChunk) and (
             input.format.encoding != "pcm" or input.format.sample_width != 2
         ):
@@ -94,57 +66,9 @@ class VADStage(DecisionStage):
                 f"(got encoding={input.format.encoding!r}, "
                 f"sample_width={input.format.sample_width!r})"
             )
-        started = time.perf_counter()
-        state_before = self.snapshot_state()
-        capture_detail = captures_verbose_stage_io(ctx)
-        # ``input_ref`` stores the bytes exactly as they arrived. Keep the
-        # matching geometry before the provider-facing mono normalization so
-        # debugger what-if runs decode the artifact with its true channel
-        # layout instead of treating interleaved stereo as mono.
-        captured_fields = audio_payload_fields(input)
-        capture_allowed = audio_capture_allowed(ctx, input)
-        input_ref = (
-            await put_artifact_async(
-                ctx,
-                audio_payload(input),
-                capture_allowed=capture_allowed,
-            )
-            if capture_detail
-            else None
-        )
-        # VAD backends decode the raw byte stream as flat int16 mono (frame
-        # boundaries are computed as samples*2). Align source frames before
-        # downmixing so a transport split in the middle of an interleaved
-        # frame cannot lose or cross-pair channel samples. We do this after
-        # capturing the input_ref artifact so replay still reflects the true
-        # raw input.
-        provider_input = self._normalize_audio_input(
-            input,
-            capture_allowed=capture_allowed,
-        )
-        start_sequence: int | None = None
-        if capture_detail:
-            start_sequence = await journal_append_event_async(
-                ctx,
-                stage=self.name,
-                name="stage_start",
-                turn_id=turn.id,
-                state_before=state_before,
-                input_ref=input_ref,
-                data_extra=captured_fields,
-            )
         events: list[Any] = []
-        with (
-            self._observed_call(
-                ctx,
-                turn.id,
-                started=started,
-                sequence=start_sequence,
-                state_before=state_before,
-            ),
-            self._span("easycat.vad.detect"),
-        ):
-            stream = self._provider.process(provider_input)
+        async with self._recorded_call(ctx, turn, audio=input, span="easycat.vad.detect") as call:
+            stream = self._provider.process(self._mono_frames(input, ctx))
             try:
                 async for event in stream:
                     events.append(event)
@@ -154,31 +78,28 @@ class VADStage(DecisionStage):
                         )
                         break
             finally:
-                # The event cap deliberately leaves an over-producing
-                # provider iterator early.  ``async for`` does not close
-                # a retained async generator on ``break``, so forward the
-                # close explicitly to release its stream/session promptly.
-                aclose = getattr(stream, "aclose", None)
-                if callable(aclose):
-                    with contextlib.suppress(Exception):
-                        await aclose()
-        if events:
-            # The last emitted event type is what ``replay_decision`` reports.
-            self._last_decision = type(events[-1]).__name__
-        if capture_detail:
-            await journal_append_event_async(
-                ctx,
-                stage=self.name,
-                name="stage_complete",
-                turn_id=turn.id,
-                state_before=state_before,
-                state_after=self.snapshot_state(),
-                data_extra={
-                    "events": [_serialize_event(e) for e in events],
-                    "elapsed_ms": (time.perf_counter() - started) * 1000,
-                },
-            )
+                # ``async for`` does not close the provider's generator on ``break``.
+                await aclose_quietly(stream)
+            if events:
+                self._last_decision = type(events[-1]).__name__
+            call.fields = {"events": [_serialize_event(event) for event in events]}
         return events
+
+    def _mono_frames(self, input: Any, ctx: RunContext) -> Any:
+        """Return *input* as the whole mono frames that VAD backends expect.
+
+        Backends read the bytes as flat int16 mono. Whole source frames come
+        first, so a transport chunk that splits an interleaved frame cannot
+        lose or cross-pair channel samples. The recording keeps the bytes and
+        channel layout that arrived.
+        """
+        if not isinstance(input, AudioChunk):
+            return input
+        frames = self._input_frame_aligner.align(input)
+        if frames.format.channels > 1:
+            frames = to_mono_chunk(frames)
+            set_audio_capture_allowed(frames, audio_capture_allowed(ctx, input))
+        return frames
 
     def replay(
         self,

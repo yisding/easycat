@@ -1930,33 +1930,6 @@ class TestStageReplay:
         result = stage.replay(spec)
         assert result is None
 
-    def test_vad_replay_decision(self):
-        from easycat.stages.base import StageStateSnapshot
-        from easycat.stages.vad import VADStage
-
-        class _Stub:
-            async def process(self, chunk):
-                return
-                yield
-
-        stage = VADStage(_Stub())
-        snapshot = StageStateSnapshot(stage_name="vad", fields={"decision": True})
-        result = stage.replay_decision(snapshot)
-        assert result is True
-
-    def test_turn_replay_decision(self):
-        from easycat.stages.base import StageStateSnapshot
-        from easycat.stages.turn import TurnStage
-
-        class _Stub:
-            async def detect(self, audio):
-                return {"prediction": 1}
-
-        stage = TurnStage(_Stub())
-        snapshot = StageStateSnapshot(stage_name="turn", fields={"decision": "end"})
-        result = stage.replay_decision(snapshot)
-        assert result == "end"
-
 
 # ── TestStageReplayWithWS4Spec ──────────────────────────────────
 

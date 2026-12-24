@@ -71,10 +71,10 @@ from easycat.runtime.scope import (
 )
 from easycat.session._journal_sink import SessionJournalSink
 from easycat.session.text import _chunk_has_speech_energy
-from easycat.stages._capture import audio_capture_allowed
+from easycat.stages._capture import REDACT_CAPTURE_CHUNK_ATTR, audio_capture_allowed
 from easycat.stages.audio import AudioStage
 from easycat.stages.stt import STTStage
-from easycat.stages.transport import REDACT_CAPTURE_CHUNK_ATTR, TransportStage
+from easycat.stages.transport import TransportStage
 from easycat.stages.vad import VADStage
 from easycat.teardown_budgets import (
     SESSION_AUDIO_DRAIN_TIMEOUT_S as _AUDIO_DRAIN_TIMEOUT_S,

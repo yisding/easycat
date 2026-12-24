@@ -79,13 +79,7 @@ class SessionComponents:
     warmup: WarmupRunner
     outbound_queue: BoundedAudioQueue
 
-    stt_stage: STTStage
-    tts_stage: TTSStage
-    vad_stage: VADStage
-    audio_stage: AudioStage
-    transport_stage: TransportStage
     agent_stage: AgentStage
-    turn_stage: TurnStage
 
     audio_router: AudioRouter
     stt_committer: STTCommitter
@@ -167,27 +161,16 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
         on_drop=session._on_queue_drop,
     )
 
-    # ── Stages (the debug / replay surface) ──────────────────────
-    stt_stage = STTStage(session.stt, journal=journal)
-    tts_stage = TTSStage(session.tts, journal=journal)
-    vad_stage = VADStage(session.vad, journal=journal)
+    # ── Stages: one provider call plus its journal records ───────
+    stt_stage = STTStage(session.stt)
+    tts_stage = TTSStage(session.tts)
+    vad_stage = VADStage(session.vad)
     audio_stage = AudioStage(
         session.noise_reducer,
         echo_canceller=session.echo_canceller if session._enable_aec else None,
-        journal=journal,
     )
-    transport_stage = TransportStage(session.transport, journal=journal)
-    agent_stage = AgentStage(
-        session.agent,
-        journal=journal,
-        artifact_store=session._artifact_store,
-        session_id=session.session_id,
-        mcp_servers=tuple(cfg.mcp_servers),
-    )
-    turn_stage = TurnStage(
-        session._turn_manager.endpoint_detector,
-        journal=journal,
-    )
+    transport_stage = TransportStage(session.transport)
+    agent_stage = AgentStage(session.agent, mcp_servers=tuple(cfg.mcp_servers))
 
     # ── Typed late-binding wiring (replaces ~40 inline lambdas) ──
     # Built once from the live Session; every collaborator reads its
@@ -283,14 +266,11 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
     session._subscribe_owned(STTFinal, turn_runner.on_stt_final)
     session._subscribe_owned(TurnEnded, turn_runner.schedule_turn_ended)
 
-    # Plug the TurnStage into the TurnManager's endpoint-detector call so
-    # smart-turn decisions go through stage.execute() and produce journal
-    # records.
+    # Journal every smart-turn decision.
     if session._turn_manager.endpoint_detector is not None:
-        session._turn_manager.bind_endpoint_stage(
-            turn_stage,
-            run_ctx_getter=lambda: run_ctx,
-            turn_getter=lambda: session._turn or no_turn,
+        turn_stage = TurnStage(session._turn_manager.endpoint_detector)
+        session._turn_manager.bind_endpoint_detection(
+            lambda window: turn_stage.execute(window, run_ctx, session._turn or no_turn)
         )
 
     # ── Greeting collaborator ────────────────────────────────────
@@ -319,13 +299,7 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
         journal_sink=journal_sink,
         warmup=warmup,
         outbound_queue=outbound_queue,
-        stt_stage=stt_stage,
-        tts_stage=tts_stage,
-        vad_stage=vad_stage,
-        audio_stage=audio_stage,
-        transport_stage=transport_stage,
         agent_stage=agent_stage,
-        turn_stage=turn_stage,
         audio_router=audio_router,
         stt_committer=stt_committer,
         tts_scheduler=tts_scheduler,

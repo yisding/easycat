@@ -422,13 +422,7 @@ class Session:
         self._journal_sink = components.journal_sink
         self._warmup = components.warmup
         self._outbound_queue = components.outbound_queue
-        self._stt_stage = components.stt_stage
-        self._tts_stage = components.tts_stage
-        self._vad_stage = components.vad_stage
-        self._audio_stage = components.audio_stage
-        self._transport_stage = components.transport_stage
         self._agent_stage = components.agent_stage
-        self._turn_stage = components.turn_stage
         self._audio_router = components.audio_router
         self._stt_committer = components.stt_committer
         self._tts_scheduler = components.tts_scheduler

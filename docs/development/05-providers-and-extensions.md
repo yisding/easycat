@@ -21,8 +21,8 @@ flowchart LR
 
 - A **provider** implements the structural behavior in
   [`providers.py`](../../src/easycat/providers.py).
-- A **stage** implements the uniform execution/evidence surface in
-  [`stages/base.py`](../../src/easycat/stages/base.py).
+- A **stage** makes one provider call and records it, on top of
+  [`ProviderStage`](../../src/easycat/stages/_provider_stage.py).
 - A **catalog** maps names and config types to implementations and discovery
   metadata in [`_provider_catalog.py`](../../src/easycat/_provider_catalog.py).
 

@@ -128,7 +128,6 @@ async def test_schedule_turn_ended_cancels_inflight_stt_commit():
             yield
 
     session.stt = _RaceSTT()
-    session._stt_stage = type(session._stt_stage)(session.stt, journal=session._journal)
 
     session._stt_committer.schedule(VADStopSpeaking(), turn=session._turn)
     await asyncio.wait_for(commit_started.wait(), timeout=1.0)

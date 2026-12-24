@@ -2,37 +2,18 @@
 
 from __future__ import annotations
 
-import time
 from typing import Any
 
 from easycat import _observability as observability
 from easycat._turn_context import TurnContext
 from easycat.runtime.context import RunContext
 from easycat.runtime.replay import ReplayCassette, ReplayFidelity, ReplaySpec
-from easycat.stages._capture import (
-    audio_capture_allowed,
-    audio_payload,
-    audio_payload_fields,
-    captures_verbose_stage_io,
-    put_artifact_async,
-)
+from easycat.stages._capture import audio_payload, audio_payload_fields
 from easycat.stages._provider_stage import (
     ProviderStage,
     replay_recorded_output,
 )
-from easycat.stages.base import (
-    journal_append_event_async,
-    journal_ctx,
-    live_replay_input,
-)
-
-REDACT_CAPTURE_CHUNK_ATTR = "_easycat_redact_capture"
-"""Chunk attribute asking verbose capture to store silence instead of audio.
-
-Set by the session router on in-band DTMF tone frames under
-``journal_redaction="pii"``: the tones encode the digits, so the captured
-artifact keeps the frame length but not its content.
-"""
+from easycat.stages.base import live_replay_input
 
 
 class TransportStage(ProviderStage):
@@ -48,86 +29,22 @@ class TransportStage(ProviderStage):
     surface = "tts"
 
     async def execute(self, input: Any, ctx: RunContext, turn: TurnContext) -> bool:
-        """Send audio through the wrapped transport.
+        """Send audio through the wrapped transport and return whether it was accepted.
 
-        Returns ``True`` when the transport accepted the chunk for
-        delivery and ``False`` when it was silently dropped (for
-        example because the peer is disconnected). Legacy transports
-        that return ``None`` after a successful send are treated as
-        delivered for backward compatibility.
+        ``False`` means the transport dropped the chunk, for example because
+        the peer is disconnected. A transport that returns ``None`` accepted it.
         """
-        ctx = journal_ctx(ctx, self._journal)
-        capture_enabled = captures_verbose_stage_io(ctx)
-        started = time.perf_counter()
-        state_before = self.snapshot_state() if capture_enabled else None
-        audio_bytes = audio_payload(input)
-        start_sequence = None
-        output_ref = None
-        extra: dict[str, Any] = {}
-        if capture_enabled:
-            capture_bytes = audio_bytes
-            if getattr(input, REDACT_CAPTURE_CHUNK_ATTR, False) and isinstance(
-                audio_bytes, (bytes, bytearray)
-            ):
-                capture_bytes = bytes(len(audio_bytes))
-            output_ref = await put_artifact_async(
-                ctx,
-                capture_bytes,
-                capture_allowed=audio_capture_allowed(ctx, input),
-            )
-            extra = audio_payload_fields(input)
-            start_sequence = await journal_append_event_async(
-                ctx,
-                stage=self.name,
-                name="stage_start",
-                turn_id=turn.id,
-                state_before=state_before,
-                data_extra=extra,
-            )
-        with (
-            self._observed_call(
-                ctx,
-                turn.id,
-                started=started,
-                sequence=start_sequence,
-                state_before=state_before,
-            ) as call,
-            self._span("easycat.transport.send"),
-        ):
-            if observability.metrics_available() and isinstance(audio_bytes, (bytes, bytearray)):
-                observability.increment_counter(
-                    "easycat.audio.bytes.total",
-                    value=len(audio_bytes),
-                    attributes={"easycat.surface": "tts"},
-                )
-                observability.increment_counter(
-                    "easycat.audio.frames.total",
-                    attributes={"easycat.surface": "tts"},
-                )
-            delivered = await self._provider.send_audio(input)
-            result = True if delivered is None else bool(delivered)
-            if not result:
-                # A falsy return is a silent drop, not a successful send;
-                # tag the latency sample so drops are distinguishable from
-                # deliveries in easycat.stage.latency. Legacy implicit
-                # ``None`` returns still mean delivered.
+        async with self._recorded_call(
+            ctx, turn, fields=audio_payload_fields(input), span="easycat.transport.send"
+        ) as call:
+            _count_sent_audio(audio_payload(input))
+            accepted = await self._provider.send_audio(input)
+            delivered = True if accepted is None else bool(accepted)
+            if not delivered:
                 call.result = "drop"
-        if capture_enabled:
-            await journal_append_event_async(
-                ctx,
-                stage=self.name,
-                name="stage_complete",
-                turn_id=turn.id,
-                state_before=state_before,
-                state_after=self.snapshot_state(),
-                output_ref=output_ref,
-                data_extra={
-                    **extra,
-                    "delivered": result,
-                    "elapsed_ms": (time.perf_counter() - started) * 1000,
-                },
-            )
-        return result
+            call.audio = input
+            call.fields = {"delivered": delivered}
+        return delivered
 
     def replay(
         self,
@@ -148,3 +65,13 @@ class TransportStage(ProviderStage):
                 spec, cassette, record_name="stage_complete", source="output_ref"
             )
         return replay_recorded_output(spec, cassette, "data", "result", blob="first")
+
+
+def _count_sent_audio(payload: Any) -> None:
+    if not observability.metrics_available() or not isinstance(payload, (bytes, bytearray)):
+        return
+    surface = {"easycat.surface": "tts"}
+    observability.increment_counter(
+        "easycat.audio.bytes.total", value=len(payload), attributes=surface
+    )
+    observability.increment_counter("easycat.audio.frames.total", attributes=surface)

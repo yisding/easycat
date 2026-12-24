@@ -1,38 +1,19 @@
-"""Stage protocol and shared types for the EasyCat pipeline.
-
-Every pipeline stage (STT, TTS, VAD, Agent, etc.) implements the
-``Stage`` protocol.  Stages are thin wrappers around existing providers
-that add journal recording and a uniform ``execute`` / ``snapshot_state``
-surface.
-"""
+"""What the pipeline stages write to the journal, and how."""
 
 from __future__ import annotations
 
-import dataclasses
-import logging
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Literal, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Literal
 
-from easycat import _observability as observability
-from easycat._turn_context import TurnContext
 from easycat.runtime.context import RunContext
 from easycat.runtime.journal import append_journal_record_async
 from easycat.runtime.nondeterministic import NONDETERMINISTIC_FIELDS  # noqa: F401  (re-export)
 from easycat.runtime.record_contracts import validate_builtin_record
 from easycat.runtime.records import JournalRecordKind
 
-logger = logging.getLogger(__name__)
-
 if TYPE_CHECKING:
-    # Annotation-only imports.  ``ReplaySpec`` and ``ReplayCassette`` appear
-    # only in ``Stage.replay``'s signature, which stays a string thanks to
-    # ``from __future__ import annotations`` and is never evaluated at
-    # runtime.  Importing them under ``TYPE_CHECKING`` keeps module load
-    # order independent of ``runtime.replay`` (which imports from here).
+    # Annotation-only: ``runtime.replay`` imports the stages, which import this module.
     from easycat.runtime.replay import ReplayCassette, ReplaySpec
-
-
-# ── Stage state ──────────────────────────────────────────────────
 
 
 @dataclass(frozen=True)
@@ -44,152 +25,29 @@ class StageStateSnapshot:
     state_ref: str | None = None
 
 
-# ── Stage protocol ───────────────────────────────────────────────
-
-
-@runtime_checkable
-class Stage(Protocol):
-    """Uniform interface for every pipeline stage."""
-
-    name: str
-
-    async def execute(self, input: Any, ctx: RunContext, turn: TurnContext) -> Any:
-        """Run the stage on *input* and return the result."""
-        ...
-
-    def snapshot_state(self) -> StageStateSnapshot:
-        """Return a frozen snapshot of current internal state."""
-        ...
-
-    def replay(self, spec: ReplaySpec, cassette: ReplayCassette | None = None) -> Any:
-        """Replay this stage's output from journal/artifacts.
-
-        ``spec`` selects the replay fidelity and carries any caller
-        overrides; ``cassette`` (when supplied) is the per-stage view of
-        the recorded journal/artifacts that the stage reads its captured
-        output from.  Every concrete stage implements this two-argument
-        form; the protocol mirrors it so callers programming to ``Stage``
-        (e.g. the replay runner in ``debugger/server.py``) can pass a
-        cassette.
-
-        Note: endpoint-detector stages (``VADStage``, ``TurnStage``) also
-        expose a ``replay_decision(snapshot)`` method.  That is a
-        detector-specific extension and is intentionally *not* part of the
-        ``Stage`` contract — callers must narrow to the concrete type
-        before using it.
-        """
-        ...
-
-
-# ── Non-deterministic fields ─────────────────────────────────────
-# Re-exported from ``runtime.nondeterministic`` (canonical home).
-# Extended in ``runtime.replay`` as ``REPLAY_IGNORE_FIELDS``.
-
-
-# ── Shared journal helpers ───────────────────────────────────────
-
-
-def journal_ctx(ctx: RunContext, fallback_journal: Any) -> RunContext:
-    """Return *ctx*, substituting *fallback_journal* when ctx has no journal.
-
-    Recording normally flows through ``ctx.journal``; when the RunContext
-    was built without one but the stage was handed a journal directly
-    (direct construction), we record into that fallback so recording is
-    never silently dead.
-    """
-    if ctx.journal is None and fallback_journal is not None:
-        return dataclasses.replace(ctx, journal=fallback_journal)
-    return ctx
-
-
-def annotate_stage_exception(
-    exc: BaseException,
-    *,
-    stage: str,
-    provider: str | None = None,
-    elapsed_ms: float | None = None,
-    sequence: int | None = None,
-    record_key: str | None = None,
-) -> None:
-    """Attach common PEP 678 context for stage-raised exceptions."""
-    from easycat.events import _add_exception_notes
-
-    record_key = record_key or _checkpoint_ref(sequence)
-    sequence = sequence if sequence is not None and sequence >= 0 else None
-    _add_exception_notes(
-        exc,
-        stage=stage,
-        provider=provider,
-        elapsed_ms=elapsed_ms,
-        sequence=sequence,
-        record_key=record_key,
-    )
-
-
-def stage_error_context(
-    *,
-    elapsed_ms: float,
-    input_sequence: int | None = None,
-) -> dict[str, Any]:
-    """Build shared ``stage_error`` data for provider failures."""
-    payload: dict[str, Any] = {"elapsed_ms": elapsed_ms}
-    record_ref = _checkpoint_ref(input_sequence)
-    if input_sequence is not None and input_sequence >= 0 and record_ref is not None:
-        payload["input_sequence"] = input_sequence
-        payload["input_record_ref"] = record_ref
-    return payload
-
-
-def _checkpoint_ref(sequence: int | None) -> str | None:
-    if sequence is None or sequence < 0:
-        return None
-    from easycat.debug.bundle import checkpoint_id
-
-    return checkpoint_id(sequence)
-
-
 def journal_append_event(
     ctx: RunContext,
     *,
     stage: str,
     name: str,
     turn_id: str | None = None,
-    kind: JournalRecordKind = JournalRecordKind.EVENT,
     state_before: StageStateSnapshot | None = None,
     state_after: StageStateSnapshot | None = None,
-    error: str | None = None,
     input_ref: str | None = None,
     output_ref: str | None = None,
     data_extra: dict[str, Any] | None = None,
-    tags: frozenset[str] = frozenset(),
 ) -> int | None:
-    """Append a stage-scoped journal record.
-
-    Centralises the boilerplate every stage used to duplicate: stamping
-    ``data["stage"]`` for replay-runner filtering, stringifying state
-    snapshots for JSON serialization, and passing artifact refs through
-    to the journal's first-class ``input_ref`` / ``output_ref`` fields
-    instead of burying them in ``data`` as strings.
-    """
+    """Append one stage record and return its sequence, or ``None`` without a journal."""
     if ctx.journal is None:
         return None
-    payload = _stage_journal_payload(
-        stage=stage,
-        state_before=state_before,
-        state_after=state_after,
-        error=error,
-        data_extra=data_extra,
-    )
-    validate_builtin_record(name=name, kind=kind, data=payload)
     return ctx.journal.append(
-        kind=kind,
+        kind=JournalRecordKind.EVENT,
         name=name,
         session_id=ctx.session_id,
         turn_id=turn_id,
-        data=payload,
+        data=_record_data(name, stage, state_before, state_after, data_extra),
         input_ref=input_ref,
         output_ref=output_ref,
-        tags=tags,
     )
 
 
@@ -199,110 +57,43 @@ async def journal_append_event_async(
     stage: str,
     name: str,
     turn_id: str | None = None,
-    kind: JournalRecordKind = JournalRecordKind.EVENT,
     state_before: StageStateSnapshot | None = None,
     state_after: StageStateSnapshot | None = None,
-    error: str | None = None,
     input_ref: str | None = None,
     output_ref: str | None = None,
     data_extra: dict[str, Any] | None = None,
-    tags: frozenset[str] = frozenset(),
 ) -> int | None:
-    """Async stage append that keeps persistent journal I/O off the live loop."""
+    """:func:`journal_append_event` for the audio loop: a write to disk runs in a thread."""
     if ctx.journal is None:
         return None
-    payload = _stage_journal_payload(
-        stage=stage,
-        state_before=state_before,
-        state_after=state_after,
-        error=error,
-        data_extra=data_extra,
-    )
     return await append_journal_record_async(
         ctx.journal,
-        kind=kind,
+        kind=JournalRecordKind.EVENT,
         name=name,
         session_id=ctx.session_id,
         turn_id=turn_id,
-        data=payload,
+        data=_record_data(name, stage, state_before, state_after, data_extra),
         input_ref=input_ref,
         output_ref=output_ref,
-        tags=tags,
     )
 
 
-def _stage_journal_payload(
-    *,
+def _record_data(
+    name: str,
     stage: str,
     state_before: StageStateSnapshot | None,
     state_after: StageStateSnapshot | None,
-    error: str | None,
     data_extra: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    payload: dict[str, Any] = {"stage": stage}
+    """Build the record's JSON-safe ``data``, checked against its documented contract."""
+    data: dict[str, Any] = {"stage": stage}
     if state_before is not None:
-        payload["state_before"] = str(state_before)
+        data["state_before"] = str(state_before)
     if state_after is not None:
-        payload["state_after"] = str(state_after)
-    if error is not None:
-        payload["error"] = error
-    if data_extra:
-        payload.update(data_extra)
-    return payload
-
-
-def record_stage_failure(
-    exc: BaseException,
-    ctx: RunContext,
-    *,
-    stage: str,
-    provider: str,
-    surface: str,
-    elapsed_ms: float,
-    sequence: int | None,
-    turn_id: str | None = None,
-    state_before: StageStateSnapshot | None = None,
-) -> None:
-    """Record the shared provider-failure trio for a raising stage.
-
-    Runs the three uniform side effects every stage repeats in its
-    ``except Exception`` arm: PEP 678 exception annotation, the
-    ``easycat.provider.errors.total`` counter, and a ``stage_error``
-    journal event.  ``provider`` and ``surface`` are passed explicitly
-    because they vary per stage and are not derivable from each other —
-    ``AudioStage`` in particular threads the in-flight component
-    (echo canceller vs. noise reducer) so a failure is attributed to the
-    provider that actually raised.  The caller keeps its
-    ``result_attr = "fail"`` bookkeeping and the ``raise`` at the call
-    site.
-    """
-    annotate_stage_exception(
-        exc,
-        stage=stage,
-        provider=provider,
-        elapsed_ms=elapsed_ms,
-        sequence=sequence,
-    )
-    observability.increment_counter(
-        "easycat.provider.errors.total",
-        attributes={
-            "easycat.surface": surface,
-            "easycat.provider": provider,
-            "easycat.error_type": type(exc).__name__,
-        },
-    )
-    journal_append_event(
-        ctx,
-        stage=stage,
-        name="stage_error",
-        turn_id=turn_id,
-        state_before=state_before,
-        error=str(exc),
-        data_extra=stage_error_context(
-            elapsed_ms=elapsed_ms,
-            input_sequence=sequence,
-        ),
-    )
+        data["state_after"] = str(state_after)
+    data.update(data_extra or {})
+    validate_builtin_record(name=name, kind=JournalRecordKind.EVENT, data=data)
+    return data
 
 
 def live_replay_input(

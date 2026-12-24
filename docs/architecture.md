@@ -128,10 +128,11 @@ bot's own voice from the captured mic signal.
   `runtime/journal_libsql.py`.
 - `redaction.py` — the rules that strip secrets and personal data from
   journals, bundles, and CLI output.
-- `stages/` — Pipeline stages wrapping providers with a uniform `execute` /
-  `snapshot_state` surface and optional journal recording. `Stage` protocol defined in `stages/base.py`;
-  `stages/_provider_stage.py` and `stages/_capture.py` hold the failure,
-  latency, replay, and capture code the stages share.
+- `stages/` — one small class per provider call. Each stage says how its
+  provider is called and what to record; `ProviderStage` in
+  `stages/_provider_stage.py` does the recording, failure, and latency work for
+  all of them. `stages/base.py` writes the journal records and
+  `stages/_capture.py` stores the audio, with consent.
 - `debug/` — `RunBundle` for serializing/loading complete session
   recordings. `load_bundle()` for test fixtures. `debug/_serialize.py` is
   the canonical record/config → JSON-safe-dict walk shared by the bundle

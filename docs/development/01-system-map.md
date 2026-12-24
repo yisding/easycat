@@ -179,8 +179,8 @@ happened. Nothing is cancelled by writing or reading it.
 5. [`session/_builder.py`](../../src/easycat/session/_builder.py) — see the
    collaborator graph in one place.
 6. [`providers.py`](../../src/easycat/providers.py) and
-   [`stages/base.py`](../../src/easycat/stages/base.py) — distinguish the two
-   extension boundaries.
+   [`stages/_provider_stage.py`](../../src/easycat/stages/_provider_stage.py) —
+   tell what a provider must do from what a stage records about it.
 
 Then read [`tests/test_public_api.py`](../../tests/test_public_api.py) and
 [`tests/docs/test_reference_sync.py`](../../tests/docs/test_reference_sync.py)

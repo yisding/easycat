@@ -45,9 +45,11 @@ from easycat.events import (
     _mark_turn_started_observation,
 )
 from easycat.runtime.scope import RuntimeScope
-from easycat.smart_turn import SmartTurnProvider
+from easycat.smart_turn import SmartTurnProvider, SmartTurnResult
 
 logger = logging.getLogger(__name__)
+
+_DetectEndpoint = Callable[[list[AudioChunk]], Awaitable[SmartTurnResult]]
 
 
 def _validate_non_negative_finite_number(name: str, value: object) -> None:
@@ -260,21 +262,16 @@ class TurnManager:
         # then publish competing successor turns.
         self._barge_in_claim: object | None = None
 
-        # Optional endpoint detector (smart-turn model)
-        self._endpoint_detector: SmartTurnProvider | None = self._config.endpoint_detector
+        # Optional smart-turn model: is the user done, or only pausing?
+        detector = self._config.endpoint_detector
+        self._detect_endpoint: _DetectEndpoint | None = detector.detect if detector else None
 
-        # Optional TurnStage wrapper that journals each detection call.
-        # When bound, ``detect`` goes through ``stage.execute()`` so the
-        # decision + audio window land in the journal automatically.
-        self._endpoint_stage: Any = None
-        self._endpoint_ctx_getter: Any = None
         # Optional journal hook for state-transition records.  Session
         # calls :meth:`bind_journal` during wiring; TurnManager stays
         # self-contained (no hard dep on Session) and the hook is a
         # simple callable so downstream consumers can wire their own
         # recorder without pulling in the Session machinery.
         self._journal_state_change: Any = None
-        self._endpoint_turn_getter: Any = None
         self._turn_publication_callback: (
             Callable[[TurnPublication], Awaitable[TurnPublication]] | None
         ) = None
@@ -339,13 +336,8 @@ class TurnManager:
 
     @property
     def endpoint_detector(self) -> SmartTurnProvider | None:
-        """The smart-turn endpoint detector this manager uses, if any.
-
-        Public accessor so Session can wire the ``TurnStage`` without
-        reaching into ``_config``; returns the same ``_endpoint_detector``
-        the manager consults internally (single source of truth).
-        """
-        return self._endpoint_detector
+        """The smart-turn endpoint detector this manager uses, if any."""
+        return self._config.endpoint_detector
 
     def bind_session(self, session_id: str) -> None:
         """Bind a stable session identifier used for emitted events."""
@@ -419,22 +411,9 @@ class TurnManager:
                 logger.debug("journal state-change hook raised", exc_info=True)
         return lease
 
-    def bind_endpoint_stage(
-        self,
-        stage: Any,
-        *,
-        run_ctx_getter: Any,
-        turn_getter: Any,
-    ) -> None:
-        """Route smart-turn ``detect`` calls through a TurnStage wrapper.
-
-        ``run_ctx_getter`` / ``turn_getter`` are called at detection time
-        so each decision lands in the journal under the right session +
-        turn id without holding stale references.
-        """
-        self._endpoint_stage = stage
-        self._endpoint_ctx_getter = run_ctx_getter
-        self._endpoint_turn_getter = turn_getter
+    def bind_endpoint_detection(self, detect: _DetectEndpoint) -> None:
+        """Ask *detect* instead of the detector itself, so Session can journal each decision."""
+        self._detect_endpoint = detect
 
     # ── Audio frame handling ────────────────────────────────────
 
@@ -701,22 +680,10 @@ class TurnManager:
         """
         try:
             punctuated_endpoint = False
-            detector = self._endpoint_detector
-            detector_attempted = detector is not None and bool(self._turn_audio)
-            if detector_attempted and detector is not None:
+            detect = self._detect_endpoint if self._turn_audio else None
+            if detect is not None:
                 try:
-                    if (
-                        self._endpoint_stage is not None
-                        and self._endpoint_ctx_getter is not None
-                        and self._endpoint_turn_getter is not None
-                    ):
-                        result = await self._endpoint_stage.execute(
-                            self._detector_audio_window(),
-                            self._endpoint_ctx_getter(),
-                            self._endpoint_turn_getter(),
-                        )
-                    else:
-                        result = await detector.detect(self._detector_audio_window())
+                    result = await detect(self._detector_audio_window())
                     logger.debug(
                         "Smart-turn prediction=%d probability=%.3f",
                         result.prediction,
@@ -741,7 +708,7 @@ class TurnManager:
                 except Exception:
                     logger.exception("Endpoint detection failed, falling back to silence timeout")
 
-            if detector_attempted:
+            if detect is not None:
                 # Grant the full grace budget from the moment of the
                 # "incomplete" (or failed) decision — do not penalize the user
                 # for detector latency, which would let a slow model collapse

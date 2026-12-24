@@ -183,11 +183,11 @@ def _build_scheduler(
     turn_manager = TurnManager(bus, config=TurnManagerConfig())
     turn_manager.bind_session(session_id)
 
-    audio_stage = AudioStage(_PassthroughNR(), echo_canceller=None, journal=journal)
-    vad_stage = VADStage(_NoopVAD(), journal=journal)
-    stt_stage = STTStage(_NoopSTT(), journal=journal)
-    transport_stage = TransportStage(transport, journal=journal)
-    tts_stage = TTSStage(tts, journal=journal)
+    audio_stage = AudioStage(_PassthroughNR(), echo_canceller=None)
+    vad_stage = VADStage(_NoopVAD())
+    stt_stage = STTStage(_NoopSTT())
+    transport_stage = TransportStage(transport)
+    tts_stage = TTSStage(tts)
 
     outbound_queue = BoundedAudioQueue(max_size=200, name="outbound")
     turn_identity: Epoch[TurnContext | None] = Epoch(None)

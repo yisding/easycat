@@ -1023,22 +1023,6 @@ class TestArtifactBlobsRoundTrip:
         assert cassette.blob(ref) == blob
 
 
-# ── ReplaySpec re-export: package-level only, not stages.base ─────
-
-
-class TestReplaySpecForward:
-    def test_stages_base_no_longer_forwards_replayspec(self):
-        import easycat.stages.base as stages_base
-
-        with pytest.raises(AttributeError):
-            stages_base.ReplaySpec
-
-    def test_stages_package_forwards(self):
-        from easycat.stages import ReplaySpec as PkgSpec
-
-        assert PkgSpec is ReplaySpec
-
-
 # ── VersionMismatch equality ─────────────────────────────────────
 
 

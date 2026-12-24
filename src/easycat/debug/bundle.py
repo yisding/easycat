@@ -133,7 +133,7 @@ class RunBundle:
         The cassette holds every journal record for the named stage
         (optionally restricted to one turn) and a resolver closure that
         looks refs up in :attr:`artifact_blobs`.  Stages consume this
-        via :meth:`easycat.stages.base.Stage.replay`.
+        in their ``replay`` methods.
         """
         from easycat.runtime.replay import ReplayCassette
 
