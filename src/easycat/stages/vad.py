@@ -7,9 +7,9 @@ import logging
 from typing import Any
 
 from easycat._audio_utils import AudioFrameAligner, to_mono_chunk
+from easycat._concurrency import aclose_quietly
 from easycat._turn_context import TurnContext
 from easycat.audio_format import AudioChunk
-from easycat.integrations.agents._helpers import aclose_quietly
 from easycat.runtime.context import RunContext
 from easycat.stages._provider_stage import DecisionStage
 

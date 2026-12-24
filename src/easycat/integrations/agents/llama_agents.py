@@ -16,14 +16,11 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from easycat.cancel import CancelToken
-from easycat.integrations.agents._helpers import (
-    INTERRUPTION_NOTE,
-    pass_note_to_hook,
-    truncated_reply,
-)
+from easycat.integrations.agents._helpers import pass_note_to_hook, truncated_reply
 from easycat.integrations.agents._interruption import journal_interruption
 from easycat.integrations.agents._state_serialization import serialize_framework_state
 from easycat.integrations.agents.base import (
+    INTERRUPTION_NOTE,
     AgentBridgeEvent,
     AgentRecorder,
     AgentTurnInput,

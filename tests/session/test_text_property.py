@@ -1,7 +1,6 @@
-"""Property-based tests for Session text helpers.
+"""Property-based tests for the pure helpers behind the Session's text path.
 
-Covers the pure text utilities in ``easycat.session.text``: streaming
-sentence-boundary splitting (lossless reconstruction), partial-text
+Covers streaming sentence-boundary splitting (lossless reconstruction), partial-text
 boundary truncation (length bounds + prefix property), markdown
 delimiter balance (never-crash), and the PCM16 speech-energy gate
 (never-crash + threshold monotonicity).
@@ -15,12 +14,10 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from easycat.audio_format import PCM16_MONO_16K, AudioChunk
-from easycat.session.text import (
-    _chunk_has_speech_energy,
-    _truncate_partial_text_to_boundary,
-    has_unclosed_markdown_delimiters,
-    split_at_sentence_boundaries,
-)
+from easycat.session._audio_router import _chunk_has_speech_energy
+from easycat.session.interruption import _truncate_partial_text_to_boundary
+from easycat.text.open_markdown import has_unclosed_markdown_delimiters
+from easycat.text.sentences import split_at_sentence_boundaries
 
 _INT16 = st.integers(min_value=-32768, max_value=32767)
 

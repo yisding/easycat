@@ -65,8 +65,8 @@ from collections.abc import AsyncIterator
 from typing import Any, ClassVar
 from uuid import uuid4
 
+from easycat._concurrency import aclose_quietly
 from easycat.cancel import CancelToken
-from easycat.integrations.agents._helpers import aclose_quietly
 from easycat.integrations.agents._interruption import journal_interruption
 from easycat.integrations.agents._state_serialization import serialize_framework_state
 from easycat.integrations.agents._text_stream import AgentTextStream

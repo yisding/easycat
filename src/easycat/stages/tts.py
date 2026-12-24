@@ -6,8 +6,8 @@ import time
 from collections.abc import AsyncIterator
 from typing import Any
 
+from easycat._concurrency import aclose_quietly
 from easycat._turn_context import TurnContext
-from easycat.integrations.agents._helpers import aclose_quietly
 from easycat.runtime.context import RunContext
 from easycat.stages._capture import (
     audio_frame_fields,

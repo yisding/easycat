@@ -313,7 +313,7 @@ and compare the middle values.
 | This chapter | EasyCat | What that prevents |
 |---|---|---|
 | two tasks with a queue between them | the same two tasks, started by `TurnRunner.run_streaming_agent` in `session/_turn_runner.py`. Its queue holds at most 64 pieces | a model that writes far ahead of the voice and fills up memory |
-| every piece is a full sentence | the first piece may end at a comma, semicolon or colon once it has 12 characters (`split_first_clause` in `session/text.py`) | a long first sentence that delays the first word |
+| every piece is a full sentence | the first piece may end at a comma, semicolon or colon once it has 12 characters (`split_first_clause` in `text/sentences.py`) | a long first sentence that delays the first word |
 | a sentence without any comma is waited for | the first piece is also cut at a space after about 48 characters | the same, when there is no punctuation at all |
 | markdown is stripped piece by piece | with `strip_markdown=True`, a piece is held back until an open `**` has been closed | asterisks that get read out loud |
 | the drain sends sound as fast as it is made | on a microphone or WebRTC session, sound goes out at most about 5 seconds ahead of playback, and the rest waits in the session's own queue (`session/_audio_router.py`) | a long story with pieces missing |

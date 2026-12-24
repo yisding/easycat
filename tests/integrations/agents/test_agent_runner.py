@@ -17,9 +17,9 @@ import pytest
 
 from easycat.cancel import CancelToken
 from easycat.integrations.agents._agent_runner import AgentRunner, AgentRunnerConfig
-from easycat.integrations.agents._helpers import INTERRUPTION_NOTE
 from easycat.integrations.agents._recorder import JournalAgentRecorder
 from easycat.integrations.agents.base import (
+    INTERRUPTION_NOTE,
     AgentBridgeEvent,
     AgentTurnInput,
     ExternalAgentBridge,

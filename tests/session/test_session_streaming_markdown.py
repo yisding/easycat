@@ -19,10 +19,8 @@ from easycat.integrations.agents.base import AgentBridgeEvent, AgentRecorder, Ag
 from easycat.runtime import InMemoryRingBuffer
 from easycat.session._session import Session
 from easycat.session._types import SessionConfig
-from easycat.session.text import (
-    has_unclosed_markdown_delimiters,
-)
 from easycat.strip_markdown import strip_markdown
+from easycat.text.open_markdown import has_unclosed_markdown_delimiters
 from tests._bridge_helpers import _TestBridgeBase
 from tests.session._session_streaming_helpers import (
     _FAST_TURN,

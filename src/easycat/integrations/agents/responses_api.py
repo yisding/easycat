@@ -22,7 +22,7 @@ import httpx
 
 from easycat.cancel import CancelToken
 from easycat.integrations.agents._context import normalize_context_messages
-from easycat.integrations.agents._helpers import INTERRUPTION_NOTE, truncated_reply
+from easycat.integrations.agents._helpers import truncated_reply
 from easycat.integrations.agents._interruption import journal_interruption
 from easycat.integrations.agents._responses_api_events import (
     parse_sse_line,
@@ -30,6 +30,7 @@ from easycat.integrations.agents._responses_api_events import (
 )
 from easycat.integrations.agents._state_serialization import serialize_framework_state
 from easycat.integrations.agents.base import (
+    INTERRUPTION_NOTE,
     AgentBridgeEvent,
     AgentRecorder,
     AgentTurnInput,

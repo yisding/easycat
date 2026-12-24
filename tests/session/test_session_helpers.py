@@ -10,7 +10,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from easycat.session.text import has_unclosed_markdown_delimiters, markdown_open_state
+from easycat.text.open_markdown import has_unclosed_markdown_delimiters, markdown_open_state
 
 
 class TestMarkdownDelimiters:
@@ -249,9 +249,9 @@ def test_unclosed_fence_stops_the_code_scan(monkeypatch: pytest.MonkeyPatch) -> 
     Nothing after it can change the answer, yet every inline span in the code
     after it used to be matched on each recheck of the growing block.
     """
-    from easycat.session import text as session_text
+    from easycat.text import open_markdown
 
-    real = session_text._scan_code
+    real = open_markdown._scan_code
     matches: list[str] = []
 
     def _counting_scan(string: str) -> Iterator[tuple[re.Match[str], tuple[int, int] | None]]:
@@ -259,7 +259,7 @@ def test_unclosed_fence_stops_the_code_scan(monkeypatch: pytest.MonkeyPatch) -> 
             matches.append(match.group(0))
             yield match, tilde_closer
 
-    monkeypatch.setattr(session_text, "_scan_code", _counting_scan)
+    monkeypatch.setattr(open_markdown, "_scan_code", _counting_scan)
     block = "Here.\n```js\n" + "const s = `hello ${a}`;\n" * 500
 
     assert markdown_open_state(block) == (True, False)

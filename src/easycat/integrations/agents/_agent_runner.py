@@ -22,11 +22,13 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, TypeVar
 from uuid import uuid4
 
+from easycat._concurrency import aclose_quietly
 from easycat._numeric import is_finite_number
 from easycat.cancel import CancelToken
-from easycat.integrations.agents._helpers import INTERRUPTION_NOTE, aclose_quietly, truncated_reply
+from easycat.integrations.agents._helpers import truncated_reply
 from easycat.integrations.agents._text_stream import AgentTextStream
 from easycat.integrations.agents.base import (
+    INTERRUPTION_NOTE,
     NULL_RECORDER,
     AgentBridgeEvent,
     AgentRecorder,

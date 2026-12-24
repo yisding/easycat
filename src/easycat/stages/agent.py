@@ -7,6 +7,7 @@ from collections.abc import AsyncGenerator, Callable
 from typing import Any, Literal
 from uuid import uuid4
 
+from easycat._concurrency import aclose_quietly
 from easycat._turn_context import TurnContext
 from easycat.integrations.agents._agent_runner import (
     AgentRunner,
@@ -14,7 +15,6 @@ from easycat.integrations.agents._agent_runner import (
     close_stream_after_done,
 )
 from easycat.integrations.agents._factory import auto_adapt_agent
-from easycat.integrations.agents._helpers import aclose_quietly
 from easycat.integrations.agents._recorder import JournalAgentRecorder
 from easycat.integrations.agents._text_stream import AgentTextStream
 from easycat.integrations.agents.base import (

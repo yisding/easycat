@@ -18,12 +18,10 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import uuid4
 
+from easycat._concurrency import aclose_quietly
 from easycat.cancel import CancelToken
 from easycat.integrations.agents._context import normalize_context_messages
-from easycat.integrations.agents._helpers import (
-    aclose_quietly,
-    truncated_reply,
-)
+from easycat.integrations.agents._helpers import truncated_reply
 from easycat.integrations.agents._interruption import journal_interruption
 from easycat.integrations.agents._langchain_events import (
     _plain_chunk_text,

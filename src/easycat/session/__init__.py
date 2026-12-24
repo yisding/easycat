@@ -22,8 +22,8 @@ from easycat.session.actions import (
     TransferCallAction,
     TransferPlan,
 )
-from easycat.session.text import split_at_sentence_boundaries
 from easycat.telephony.call_identity import CallDirection, CallIdentity
+from easycat.text.sentences import split_at_sentence_boundaries
 
 __all__ = [
     "Agent",

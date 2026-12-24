@@ -12,13 +12,13 @@ from easycat.session.interruption import (
     _audio_bytes_acknowledged,
     _audio_bytes_likely_heard,
     _audio_bytes_likely_heard_hybrid,
+    _cleanup_estimation_text,
     _estimate_text_spoken,
+    _text_for_estimation_timeline,
     estimate_and_notify_interruption,
 )
-from easycat.session.text import (
-    _cleanup_estimation_text,
+from easycat.text.sentences import (
     _split_first_phrase,
-    _text_for_estimation_timeline,
     split_at_sentence_boundaries,
     split_first_clause,
 )
@@ -34,7 +34,7 @@ def test_streaming_trigger_chars_superset_of_segmenter_terminators():
     superset of the segmenter's terminal punctuation (it additionally
     carries ``\\n``/``\\r``)."""
     from easycat.session._streaming import _STREAMING_SENTENCE_TRIGGER_CHARS
-    from easycat.session.text import _SENTENCE_SEGMENTER
+    from easycat.text.sentences import _SENTENCE_SEGMENTER
 
     # The attribute name below is defined by the sentencesplit library.
     terminators = set(_SENTENCE_SEGMENTER.language_module.Punctuations)  # codespell:ignore
@@ -1205,7 +1205,7 @@ async def test_held_host_colon_is_rechecked_on_the_next_delta(
     ],
 )
 def test_markdown_open_state_keeps_code_span_boundaries(text: str, is_open: bool) -> None:
-    from easycat.session.text import markdown_open_state
+    from easycat.text.open_markdown import markdown_open_state
 
     assert markdown_open_state(text)[0] is is_open
 

@@ -17,8 +17,9 @@ import logging
 from collections.abc import AsyncIterator
 from typing import Any
 
+from easycat._concurrency import aclose_quietly
 from easycat.cancel import CancelToken
-from easycat.integrations.agents._helpers import aclose_quietly, pass_note_to_hook
+from easycat.integrations.agents._helpers import pass_note_to_hook
 from easycat.integrations.agents._state_serialization import serialize_framework_state
 from easycat.integrations.agents.base import (
     AgentBridgeEvent,

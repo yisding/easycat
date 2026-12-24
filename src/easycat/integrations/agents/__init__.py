@@ -19,9 +19,9 @@ from easycat.integrations.agents._factory import (
     is_reusable_agent_spec,
     register_agent_detector,
 )
-from easycat.integrations.agents._helpers import INTERRUPTION_NOTE
 from easycat.integrations.agents._interruption import journal_interruption
 from easycat.integrations.agents.base import (
+    INTERRUPTION_NOTE,
     AgentBridgeEvent,
     AgentRecorder,
     AgentTurnInput,

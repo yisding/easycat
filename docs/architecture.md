@@ -77,10 +77,9 @@ bot's own voice from the captured mic signal.
   turn lifecycle.
 - `session/interruption.py` — Audio-byte estimation for barge-in: maps TTS
   output back to what the user heard.
-- `session/text.py` — Sentence splitting, markdown checking, speech energy
-  detection, and spoken-text timeline normalization
-  (`_text_for_estimation_timeline`). The audio-byte→text estimation itself
-  (`_estimate_text_spoken`) lives in `session/interruption.py`.
+- `text/sentences.py` — Cuts a streamed reply into whole sentences.
+- `text/open_markdown.py` — Tells whether the streamed text stops inside a
+  Markdown span, so it has to be held back.
 - `session/_application_records.py` / `session/_dtmf_output.py` — validation
   for `Session.record()` entries, and conversion of rendered DTMF tones to the
   transport's output format.

@@ -14,10 +14,10 @@ from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
+from easycat._concurrency import aclose_quietly
 from easycat.cancel import CancelToken
 from easycat.integrations.agents._context import normalize_context_messages
 from easycat.integrations.agents._helpers import (
-    aclose_quietly,
     bridge_version_info,
     record_usage_from_result,
     split_replacement_by_original_parts,

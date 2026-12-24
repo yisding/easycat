@@ -112,7 +112,7 @@ Then undo that and try the other direction: allow the *first* piece to end at a 
 function for this:
 
 ```python
-from easycat.session.text import split_first_clause
+from easycat.text.sentences import split_first_clause
 ```
 
 It takes and returns the same things as `split_at_sentence_boundaries`. Predict the four first-audio

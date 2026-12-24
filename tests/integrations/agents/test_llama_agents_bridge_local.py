@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from easycat.integrations.agents._helpers import INTERRUPTION_NOTE
+from easycat.integrations.agents.base import INTERRUPTION_NOTE
 from tests.integrations.agents._recorder_support import make_recorder
 
 from ._llama_agents_bridge_support import (

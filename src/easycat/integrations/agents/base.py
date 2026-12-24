@@ -16,6 +16,11 @@ from typing import Any, Literal, Protocol, runtime_checkable
 from easycat.cancel import CancelToken
 from easycat.runtime.records import ErrorInfo
 
+# What a bridge writes into the message history when the user interrupts a reply.
+INTERRUPTION_NOTE = (
+    "[The user interrupted the assistant's response and may not have heard all of it.]"
+)
+
 # ── Enums ────────────────────────────────────────────────────────
 
 

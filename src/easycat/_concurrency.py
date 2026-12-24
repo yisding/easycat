@@ -29,6 +29,7 @@ __all__ = [
     "RuntimeSupervisor",
     "SurvivorCapacityError",
     "SurvivorRegistry",
+    "aclose_quietly",
     "checkpoint_pending_cancellation",
     "hard_timeout",
     "reap",
@@ -705,3 +706,19 @@ def _task_exception(task: asyncio.Task[Any]) -> BaseException | None:
         return task.exception()
     except asyncio.CancelledError as exc:  # pragma: no cover - guarded by cancelled()
         return exc
+
+
+async def aclose_quietly(agen: Any) -> None:
+    """Close an async generator/iterator, swallowing teardown errors.
+
+    ``async for`` does not forward an early consumer ``aclose()``
+    (barge-in ``GeneratorExit``) into a delegated sub-generator, so a
+    bridge that yields from ``self._drive_stream(...)`` must close it
+    explicitly to run its ``BaseException`` cleanup synchronously — before
+    a follow-up ``apply_interruption()``.  A no-op once the generator is
+    already exhausted/closed.
+    """
+    aclose = getattr(agen, "aclose", None)
+    if aclose is not None:
+        with contextlib.suppress(Exception):
+            await aclose()

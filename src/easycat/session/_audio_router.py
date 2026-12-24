@@ -24,6 +24,7 @@ import asyncio
 import logging
 import math
 import os
+import struct
 import time
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, Final
@@ -70,7 +71,6 @@ from easycat.runtime.scope import (
     RuntimeTaskPolicy,
 )
 from easycat.session._journal_sink import SessionJournalSink
-from easycat.session.text import _chunk_has_speech_energy
 from easycat.stages._capture import REDACT_CAPTURE_CHUNK_ATTR, audio_capture_allowed
 from easycat.stages.audio import AudioStage
 from easycat.stages.stt import STTStage
@@ -2143,3 +2143,36 @@ def _consume_dtmf_task_result(task: asyncio.Task[Any]) -> None:
 
 
 __all__ = ["DTMF_BURST_END_CHUNK_ATTR", "DTMF_TONE_CHUNK_ATTR", "AudioRouter"]
+
+
+def _chunk_has_speech_energy(chunk: AudioChunk, *, threshold: int = 500) -> bool:
+    """Heuristic speech gate that starts a turn when STT finals end the turns.
+
+    Computes the peak absolute PCM sample value for mono 16-bit chunks
+    and compares it to ``threshold``.  Filters continuous silent /
+    background frames (e.g. telephony keepalive silence) so they don't
+    spuriously start turns.
+
+    Runs on the audio ingress loop for every received frame while IDLE,
+    so the peak is computed with a single batch decode (numpy when
+    available, else ``struct.unpack``) rather than a per-sample Python
+    loop, matching the rest of the audio pipeline.
+    """
+    if chunk.format.sample_width != 2:
+        return bool(chunk.data)
+
+    # Drop an odd trailing byte that would otherwise split a 16-bit sample.
+    data = chunk.data
+    data = data[: len(data) // 2 * 2]
+    if not data:
+        return False
+
+    try:
+        import numpy as np
+
+        # Widen to int32 before abs so abs(-32768) does not overflow int16.
+        samples = np.frombuffer(data, dtype="<i2").astype(np.int32)
+        return bool(np.abs(samples).max() >= threshold)
+    except ImportError:
+        decoded = struct.unpack(f"<{len(data) // 2}h", data)
+        return max(abs(s) for s in decoded) >= threshold

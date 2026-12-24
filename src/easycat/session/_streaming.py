@@ -29,17 +29,17 @@ from easycat.events import (
     ToolCallStarted,
 )
 from easycat.integrations.agents._text_stream import AgentTextStream, AgentTextUpdate
-from easycat.session.text import (
+from easycat.strip_markdown import strip_markdown
+from easycat.text.open_markdown import markdown_open_state
+from easycat.text.sentences import (
     _FIRST_PHRASE_TARGET_CHARS,
     _SENTENCE_CLOSING_CHARS,
     _ends_with_held_address_separator,
     _ends_with_held_initial_period,
     _split_first_phrase,
-    markdown_open_state,
     split_at_sentence_boundaries,
     split_first_clause,
 )
-from easycat.strip_markdown import strip_markdown
 from easycat.tts.input import TTSInput
 
 logger = logging.getLogger(__name__)
