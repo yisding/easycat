@@ -212,13 +212,14 @@ bot and opens the next turn. Your provider then receives a new stream that
 begins with the buffered pre-roll. VAD events never end a turn or commit a
 segment, so your provider stays the only endpointer.
 
-The VAD is best effort there. If its backend is not installed, the session logs
-a warning and runs, but the caller cannot interrupt the bot. `easycat plan` and
-`/health/ready` report the same decision: the `vad` role carries the
-`barge_in_only` capability, and a missing VAD extra is a warning, **not** a
-blocking gap. Set `smart_turn`,
-`turn_taking=TurnManagerConfig(mode=TurnMode.PUSH_TO_TALK)`, or the voicemail
-detector to take endpointing back; the VAD then ends turns and its extra is
+The VAD is best effort there. If its backend is not installed or does not start,
+the session logs a warning and runs, but the caller cannot interrupt the bot.
+`easycat plan` and `/health/ready` report the same decision: the `vad` role
+carries the `barge_in_only` capability, and a missing VAD extra is a warning,
+**not** a blocking gap. Set `smart_turn` or the voicemail detector to take
+endpointing back: the VAD then ends turns.
+`turn_taking=TurnManagerConfig(mode=TurnMode.PUSH_TO_TALK)` takes it back too,
+but there your application ends them. In all three cases the VAD extra is
 required.
 
 For a credential-free local provider, omit `env_var`; shortcut parsing and the

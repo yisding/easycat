@@ -24,6 +24,7 @@ them as int16 would be meaningless.
 
 from __future__ import annotations
 
+import math
 from array import array
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -318,7 +319,8 @@ def reply_audio_ns(record: Mapping[str, Any]) -> int:
     duration_ms = _record_data(record).get("duration_ms")
     if record_name(record) != "tts_audio" or not isinstance(duration_ms, int | float):
         return 0
-    return max(0, int(duration_ms * 1_000_000))
+    duration_ns = duration_ms * 1_000_000
+    return max(0, int(duration_ns)) if math.isfinite(duration_ns) else 0
 
 
 def detect_dead_air(

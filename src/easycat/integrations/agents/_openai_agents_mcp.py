@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
@@ -29,6 +30,8 @@ if TYPE_CHECKING:
     from agents.mcp import MCPServer
 
 logger = logging.getLogger(__name__)
+
+_URL = re.compile(r"(?P<scheme>https?://)([^\s/?#'\"]*@)?(?P<host>[^\s/?#'\"]*)[^\s'\"]*")
 
 
 @dataclass(frozen=True)
@@ -83,13 +86,13 @@ def _parse_uri(uri: str, index: int) -> MCPServerSpec:
     if uri.startswith("sse://"):
         return _url_spec(uri, index, url=_sse_endpoint(uri, index), sdk_class="MCPServerSse")
     raise BridgeConfigurationError(
-        f"Unsupported MCP server URI at index {index}: {uri!r}. "
-        "Use stdio://, sse://, http://, or https://."
+        f"Unsupported MCP server URI at index {index}. "
+        "It must start with stdio://, sse://, http://, or https://."
     )
 
 
 def _url_spec(uri: str, index: int, *, url: str, sdk_class: str) -> MCPServerSpec:
-    scheme, host, port = _split_url(uri, index, url)
+    scheme, host, port = _split_url(index, url)
     host = f"[{host}]" if ":" in host else host
     return MCPServerSpec(
         uri=uri,
@@ -111,22 +114,22 @@ def _sse_endpoint(uri: str, index: int) -> str:
     if rest.startswith(("http://", "https://")):
         return rest
     url = f"https://{rest}"
-    _, host, _ = _split_url(uri, index, url)
+    _, host, _ = _split_url(index, url)
     return f"http://{rest}" if is_loopback_host(host) else url
 
 
-def _split_url(uri: str, index: int, url: str) -> tuple[str, str, int | None]:
+def _split_url(index: int, url: str) -> tuple[str, str, int | None]:
+    # The errors leave out the URL and Python's own message, which quotes it:
+    # in a mistyped URL, a password can end up where the port belongs.
     try:
         parts = urlsplit(url)
         port = parts.port
-    except ValueError as exc:
+    except ValueError:
         raise BridgeConfigurationError(
-            f"Invalid MCP server URI at index {index}: {uri!r} ({exc})"
-        ) from exc
+            f"Invalid MCP server URI at index {index}: check its host and port"
+        ) from None
     if not parts.hostname:
-        raise BridgeConfigurationError(
-            f"Invalid MCP server URI at index {index}: {uri!r} has no host"
-        )
+        raise BridgeConfigurationError(f"Invalid MCP server URI at index {index}: it has no host")
     return parts.scheme, parts.hostname, port
 
 
@@ -160,10 +163,10 @@ class _Connection:
             async with manager:
                 self._settle(None)
                 await self._close_requested.wait()
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
             if not self._settle(exc):
                 logger.warning(
-                    "MCP server %s did not close cleanly", self._spec.label, exc_info=exc
+                    "MCP server %s did not close cleanly: %s", self._spec.label, _describe(exc)
                 )
 
     def _settle(self, error: Exception | None) -> bool:
@@ -193,7 +196,7 @@ class _Connection:
             raise BridgeConfigurationError(
                 f"MCP server {self._spec.label} did not connect: {_describe(error)}. "
                 f"{self._spec.hint} The next turn tries again."
-            ) from error
+            ) from None  # The journal records causes, and this one can hold a secret.
 
     def request_close(self) -> None:
         if self._task.get_loop() is not asyncio.get_running_loop():
@@ -245,9 +248,13 @@ class MCPConnections:
 
 
 def _describe(error: BaseException) -> str:
-    """Return a one-line reason, looking inside the groups AnyIO wraps errors in."""
+    """Return a one-line reason, looking inside the groups AnyIO wraps errors in.
+
+    HTTP errors quote the URL. Like a label, the reason keeps only its host.
+    """
     while isinstance(error, BaseExceptionGroup):
         error = error.exceptions[0]
     if isinstance(error, TimeoutError) and not str(error):
         return "it did not answer in time"
-    return f"{type(error).__name__}: {error}".rstrip(": .")
+    reason = _URL.sub(r"\g<scheme>\g<host>", str(error))
+    return f"{type(error).__name__}: {reason}".rstrip(": .")

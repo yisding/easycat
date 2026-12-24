@@ -71,12 +71,14 @@ versioning contract that begins at 1.0.0 is documented in
   stays `bot_speaking`, a spoken `prompt_agent()` returns only once it has been
   heard (an interruption until then raises `CancelledError`, as it did during
   synthesis), and a new one replaces the reply in progress instead of
-  queueing behind it. A custom transport can report its exact remaining playout
+  queueing behind it. Where the STT ends the turns and there is no VAD to notice
+  an interruption, the event still fires once everything has been sent, so that
+  the caller's next words start a turn. A custom transport can report its exact remaining playout
   with `pending_playout_ms()`; `WebRTCTransport` now does.
 - `await session.stop()` lets the reply in progress finish, for up to 10
   seconds, as documented. It used to cancel the reply and drop its queued audio.
   The same bound now holds for a running `prompt_agent()`, whose speech was cut
-  off too. Nothing is waited for once the caller has hung up. `VoiceServer`
+  off too. Playback is not waited for once the caller has hung up. `VoiceServer`
   keeps `/ws` connections open while it drains, so those callers hear the end of
   the reply as well.
   `stop(force=True)`, which `async with session:` uses, still cuts it off.

@@ -145,6 +145,12 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
             ("agent", session.agent),
             ("turn_detector", session._turn_manager.endpoint_detector),
         ),
+        # A VAD that only notices barge-in is best effort: the call works without.
+        optional=(
+            {"vad": lambda error: session._audio_router.disable_barge_in_vad(error)}
+            if session._auto_turn_from_stt_final
+            else {}
+        ),
     )
 
     # Outbound (played-back) audio queue.  Shared between the TTS

@@ -345,7 +345,9 @@ spoken, so a transport, browser or phone provider usually still holds seconds of
 the reply. `AudioRouter.await_playout()` waits for that too, and
 `TTSScheduler.finalize_speaking_turn()` keeps the manager in `BOT_SPEAKING`
 until it returns, so that speech over the tail takes the barge-in path and
-clears the buffer. A transport that knows its own buffer reports it through
+clears the buffer. Where the STT ends the turns and no VAD works, nothing can
+notice that speech; the turn then ends once everything has been sent, because
+the session hears the caller again only from idle. A transport that knows its own buffer reports it through
 `pending_playout_ms()`; for the rest the end is estimated from the audio sent,
 and playback acknowledgements end the wait early. Session actions that discard
 audio, such as ending the call, wait the same way. See

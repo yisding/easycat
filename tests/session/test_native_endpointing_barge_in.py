@@ -405,6 +405,39 @@ async def test_a_failing_vad_costs_barge_in_but_not_the_call(start_call, caplog)
         assert caplog.text.count("can no longer interrupt the bot") == 1
 
 
+async def test_a_vad_that_fails_to_warm_up_costs_barge_in_but_not_the_call(
+    start_call, caplog
+) -> None:
+    class _ColdVAD(_VAD):
+        async def warmup(self) -> None:
+            raise RuntimeError("model file is missing")
+
+    vad = _ColdVAD()
+    async with start_call(vad=vad) as call:
+        await call.reach_bot_speaking()
+        await call.mic.say(ONSET, CONFIRMED)
+
+        assert call.state is TurnManagerState.BOT_SPEAKING
+        assert vad.calls == 0
+        assert caplog.text.count("cannot interrupt the bot") == 1
+        assert "model file is missing" in caplog.text
+
+
+async def test_a_vad_that_ends_turns_must_warm_up() -> None:
+    class _ColdVAD(_VAD):
+        async def warmup(self) -> None:
+            raise RuntimeError("model file is missing")
+
+    session = Session(
+        SessionConfig(
+            transport=_Mic(), stt=_NativeSTT(), tts=_LongReplyTTS(), vad=_ColdVAD(), agent=_Agent()
+        )
+    )
+    with pytest.raises(RuntimeError, match="model file is missing"):
+        await session.start()
+    await session.stop(force=True)
+
+
 async def test_a_session_without_a_vad_backend_runs_without_barge_in(
     start_call, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

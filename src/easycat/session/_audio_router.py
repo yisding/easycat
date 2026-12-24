@@ -387,6 +387,8 @@ class AudioRouter:
         # the transport.
         self._outbound_in_flight: int = 0
         self._playout_clock = _PlayoutClock()
+        # Tones belong to no turn, so no turn's acknowledgement covers them.
+        self._tones_sent_last = False
         self._pacer = TransportPacer()
         # Set between a call's end and the start of the next one.
         self._call_has_ended = False
@@ -701,6 +703,15 @@ class AudioRouter:
             self._enable_vad() and self._barge_in_vad_failures < self._MAX_CONSECUTIVE_CHUNK_ERRORS
         )
 
+    def disable_barge_in_vad(self, error: Exception) -> None:
+        """Run the session without the VAD that only notices barge-in."""
+        self._barge_in_vad_failures = self._MAX_CONSECUTIVE_CHUNK_ERRORS
+        logger.warning(
+            "The VAD did not start, so the caller cannot interrupt the bot while it "
+            "thinks or speaks. The STT provider still ends the caller's turns. Cause: %s",
+            error,
+        )
+
     def _playback_ack_outstanding(self, turn: TurnContext | None) -> bool:
         """Whether an acknowledging transport has yet to confirm all of ``turn``."""
         return (
@@ -743,7 +754,7 @@ class AudioRouter:
         reported_ms = pending_playout_ms(self._transport)
         if reported_ms is not None:
             return max(0.0, reported_ms / 1000.0)
-        if turn is not None and turn.all_sent_audio_acknowledged:
+        if turn is not None and turn.all_sent_audio_acknowledged and not self._tones_sent_last:
             return 0.0
         return self._playout_clock.remaining_s()
 
@@ -1214,6 +1225,7 @@ class AudioRouter:
         )
         masked = AudioChunk(data=bytes(len(chunk.data)), format=chunk.format) if mask else None
         self._playout_clock.add(chunk.duration_ms / 1000.0)
+        self._tones_sent_last = True
         self._extend_tone_capture_mask(chunk.duration_ms / 1000)
         if self._transport_reports_audio_delivery:
             self._tone_ms_in_flight = max(0.0, self._tone_ms_in_flight - chunk.duration_ms)
@@ -2062,6 +2074,7 @@ class AudioRouter:
 
         sent_size = len(chunk.data)
         self._playout_clock.add(chunk.duration_ms / 1000.0)
+        self._tones_sent_last = False
         # Never accrue byte counters on the long-lived _no_turn singleton
         # (it is created once and never replaced).  Real callers always
         # pass current_turn() (real-or-None); this keeps _no_turn inert

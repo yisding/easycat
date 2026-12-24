@@ -107,6 +107,10 @@ def _resolve_model_id(candidate: Any) -> str | None:
     return None
 
 
+def _user_text(turn_input: AgentTurnInput | str) -> str:
+    return turn_input.text if isinstance(turn_input, AgentTurnInput) else str(turn_input)
+
+
 def _history_role(item: Any) -> Any:
     if isinstance(item, dict):
         return item.get("role")
@@ -184,6 +188,8 @@ class OpenAIAgentsBridge:
         self._mcp_connections = MCPConnections()
         self._previous_response_id: str | None = None
         self._pending_interruption: str | None = None
+        # What the user said in turns that ended before the provider saw them.
+        self._unsent_messages: list[dict[str, str]] = []
         self._message_history: list[Any] = []
         self._last_output: Any = None
 
@@ -316,7 +322,7 @@ class OpenAIAgentsBridge:
             kwargs = self._build_kwargs()
             run_agent = await self._agent_with_mcp_servers()
             if cancel_token and cancel_token.is_cancelled:
-                self._end_unstarted_turn(recorder, agent_cursor, input_data)
+                self._end_unstarted_turn(recorder, agent_cursor, turn_input, input_data)
                 yield AgentBridgeEvent(kind="done")
                 return
             result = Runner.run_streamed(run_agent, input_data, **kwargs)
@@ -329,8 +335,9 @@ class OpenAIAgentsBridge:
                 and self._pending_interruption == pending_interruption
             ):
                 self._pending_interruption = None
+            self._unsent_messages.clear()
         except asyncio.CancelledError:
-            self._end_unstarted_turn(recorder, agent_cursor, input_data)
+            self._end_unstarted_turn(recorder, agent_cursor, turn_input, input_data)
             raise
         except Exception as exc:
             recorder.record_framework_error(ErrorInfo.from_exception(exc))
@@ -558,6 +565,7 @@ class OpenAIAgentsBridge:
         self._message_history.clear()
         self._previous_response_id = None
         self._pending_interruption = None
+        self._unsent_messages.clear()
         self._last_output = None
 
     def configure_runtime(
@@ -627,16 +635,21 @@ class OpenAIAgentsBridge:
     # ── Internal helpers ─────────────────────────────────────────
 
     def _end_unstarted_turn(
-        self, recorder: AgentRecorder, cursor: ExecutionCursor, input_data: Any
+        self,
+        recorder: AgentRecorder,
+        cursor: ExecutionCursor,
+        turn_input: AgentTurnInput | str,
+        input_data: Any,
     ) -> None:
         """Close a turn the user interrupted before the SDK run started.
 
         ``to_input_list()`` would have kept this input, so keep it here too. The
-        next turn then replays it, unless it continues a stored response.
+        next turn replays it, also when it continues a stored response.
         """
-        if isinstance(input_data, str):
-            input_data = [{"role": "user", "content": input_data}]
-        self._message_history = input_data
+        user_message = {"role": "user", "content": _user_text(turn_input)}
+        if self._use_previous_response_id and self._previous_response_id is not None:
+            self._unsent_messages.append(user_message)
+        self._message_history = [user_message] if isinstance(input_data, str) else input_data
         recorder.safe_exit_cursor(cursor.with_committable(True), reason=None)
 
     async def _connect_mcp_servers(self) -> list[MCPServer]:
@@ -661,12 +674,8 @@ class OpenAIAgentsBridge:
         return agent
 
     def _build_input(self, turn_input: AgentTurnInput | str) -> Any:
-        if isinstance(turn_input, AgentTurnInput):
-            text = turn_input.text
-            raw_context = turn_input.context
-        else:
-            text = str(turn_input)
-            raw_context = []
+        text = _user_text(turn_input)
+        raw_context = turn_input.context if isinstance(turn_input, AgentTurnInput) else []
         own_history = bool(self._message_history) or (
             self._use_previous_response_id and self._previous_response_id is not None
         )
@@ -677,6 +686,7 @@ class OpenAIAgentsBridge:
             parts.extend(context)
             if self._pending_interruption is not None:
                 parts.append({"role": "developer", "content": self._pending_interruption})
+            parts.extend(self._unsent_messages)
             parts.append(user_message)
             return parts
         if context or self._message_history:
