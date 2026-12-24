@@ -298,11 +298,3 @@ class TestClose:
         q.close()
         result = await q.put(_chunk())
         assert result is False
-
-    async def test_reset_drops(self):
-        q = BoundedAudioQueue(max_size=1, policy=DropPolicy.DROP_OLDEST)
-        await q.put(_chunk())
-        await q.put(_chunk())
-        count = q.reset_drops()
-        assert count == 1
-        assert q.drops == 0

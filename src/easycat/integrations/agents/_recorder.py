@@ -247,7 +247,6 @@ class JournalAgentRecorder(TurnCursorMixin):
             data={
                 "cancellation_mode": "immediate_stop",
                 "boundary_reason": reason,
-                "caused_by_signal_id": None,
             },
         )
 

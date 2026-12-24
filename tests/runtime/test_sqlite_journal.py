@@ -1920,12 +1920,10 @@ class TestSqliteHotPathBehavior:
 
 
 class TestIndexedStageTurnTagQueries:
-    def test_filter_by_stage_returns_stage_and_observed_stage_records(
+    def test_filter_by_stage_returns_the_records_of_that_stage(
         self,
         journal: SqliteJournal,
     ) -> None:
-        # stage records stamp ``data['stage']``; control-signal records stamp
-        # ``observed_stage`` (equal to ``stage``).  Both must match.
         journal.append(
             kind=JournalRecordKind.EVENT,
             name="stage_start",
@@ -1933,10 +1931,10 @@ class TestIndexedStageTurnTagQueries:
             data={"stage": "stt"},
         )
         journal.append(
-            kind=JournalRecordKind.CONTROL,
-            name="control_signal",
+            kind=JournalRecordKind.EVENT,
+            name="stage_complete",
             session_id="test-session",
-            data={"stage": "stt", "observed_stage": "stt"},
+            data={"stage": "stt"},
         )
         journal.append(
             kind=JournalRecordKind.EVENT,
@@ -1944,17 +1942,11 @@ class TestIndexedStageTurnTagQueries:
             session_id="test-session",
             data={"stage": "tts"},
         )
-        journal.append(
-            kind=JournalRecordKind.CONTROL,
-            name="mixed",
-            session_id="test-session",
-            data={"stage": "stt", "observed_stage": "agent"},
-        )
+        journal.append(kind=JournalRecordKind.CONTROL, name="no_stage", session_id="test-session")
         view = JournalView(journal)
-        names = {r.name for r in view.filter_by_stage("stt")}
-        assert names == {"stage_start", "control_signal", "mixed"}
+        assert [r.name for r in view.filter_by_stage("stt")] == ["stage_start", "stage_complete"]
         assert [r.name for r in view.filter_by_stage("tts")] == ["other"]
-        assert [r.name for r in view.filter_by_stage("agent")] == ["mixed"]
+        assert view.filter_by_stage("agent") == []
 
     def test_filter_by_stage_uses_indexed_column_not_full_scan(
         self,
@@ -1969,14 +1961,13 @@ class TestIndexedStageTurnTagQueries:
         # The dedicated index exists and the query path is an index lookup.
         assert hasattr(journal, "slice_by_stage")
         names = {row[1] for row in journal._conn.execute("PRAGMA index_list(journal)").fetchall()}
-        assert {"idx_journal_stage", "idx_journal_observed_stage"} <= names
+        assert "idx_journal_stage" in names
         plan = journal._conn.execute(
-            "EXPLAIN QUERY PLAN SELECT * FROM journal WHERE stage = ? OR observed_stage = ?",
-            ["vad", "vad"],
+            "EXPLAIN QUERY PLAN SELECT * FROM journal WHERE stage = ?",
+            ["vad"],
         ).fetchall()
         plan_text = " ".join(str(column) for step in plan for column in step)
         assert "idx_journal_stage" in plan_text
-        assert "idx_journal_observed_stage" in plan_text
 
     def test_filter_by_turn_uses_indexed_turn_column(self, journal: SqliteJournal) -> None:
         journal.append(
@@ -2087,7 +2078,7 @@ class TestJournalFormatVersion:
         conn = sqlite3.connect(tmp_path / "journals" / "sess.sqlite")
         versions = conn.execute("SELECT version FROM schema_version").fetchall()
         conn.close()
-        assert versions == [(2,)]
+        assert versions == [(3,)]
 
     def test_a_reader_never_sees_part_of_a_new_schema(self, tmp_path: Path) -> None:
         """A tail may open the file while a session is still creating its tables."""
@@ -2127,7 +2118,7 @@ class TestJournalFormatVersion:
         conn.close()
         return db_path
 
-    @pytest.mark.parametrize("version", [1, 3])
+    @pytest.mark.parametrize("version", [2, 4])
     def test_writer_refuses_another_version_and_keeps_the_file(
         self, tmp_path: Path, version: int
     ) -> None:
@@ -2143,7 +2134,7 @@ class TestJournalFormatVersion:
         conn.close()
         assert not (tmp_path / "crash-dumps").exists()
 
-    @pytest.mark.parametrize("version", [1, 3])
+    @pytest.mark.parametrize("version", [2, 4])
     def test_readonly_view_refuses_another_version(self, tmp_path: Path, version: int) -> None:
         view = ReadonlySqliteJournal(self._write_other_version(tmp_path, version))
 

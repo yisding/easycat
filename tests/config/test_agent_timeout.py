@@ -59,8 +59,8 @@ async def _voice_turn(config: EasyConfig) -> AgentFinal | Error:
         if not outcome.done():
             outcome.set_result(event)
 
-    session.subscribe_event(AgentFinal, settle)
-    session.subscribe_event(Error, settle)
+    session.on(AgentFinal, settle)
+    session.on(Error, settle)
     async with session:
         return await asyncio.wait_for(outcome, timeout=10)
 

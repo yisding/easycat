@@ -412,9 +412,8 @@ async def test_cancelled_silent_prompt_suppresses_late_raw_bridge_output():
 
     try:
         await asyncio.wait_for(bridge.started.wait(), timeout=1)
-        token = session.cancel_token
-        assert token is not None
-        token.cancel()
+        assert session._turn is not None
+        session._turn.cancel_token.cancel()
         bridge.release.set()
 
         assert await asyncio.wait_for(prompt, timeout=1) == ""
@@ -463,7 +462,8 @@ async def test_silent_prompt_finalizer_preserves_republished_activity():
         await asyncio.wait_for(bridge.started.wait(), timeout=1)
         turn = session._turn
         assert turn is not None
-        session._turn_manager._state = TurnManagerState.PROCESSING
+        manager = session._turn_manager
+        manager._transition(TurnManagerState.PROCESSING, reason="test", observe=False)
         bridge.release.set()
 
         assert await asyncio.wait_for(prompt, timeout=1) == ""
@@ -495,9 +495,8 @@ async def test_cancelled_silent_prompt_drains_inflight_tool_without_stale_journa
     )
     try:
         await asyncio.wait_for(tool_started.wait(), timeout=1)
-        token = session.cancel_token
-        assert token is not None
-        token.cancel()
+        assert session._turn is not None
+        session._turn.cancel_token.cancel()
         bridge.release.set()
 
         assert await asyncio.wait_for(prompt, timeout=1) == ""

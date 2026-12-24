@@ -3,17 +3,12 @@
 from __future__ import annotations
 
 import dataclasses
-import time
 from typing import Any
 
 from easycat._turn_context import TurnContext
 from easycat.runtime.context import RunContext
-from easycat.stages._capture import (
-    audio_input_capture_allowed,
-    put_artifact_async,
-)
+from easycat.stages._capture import audio_input_capture_allowed
 from easycat.stages._provider_stage import DecisionStage
-from easycat.stages.base import journal_append_event, journal_ctx
 
 
 class TurnStage(DecisionStage):
@@ -29,55 +24,24 @@ class TurnStage(DecisionStage):
     surface = "stt"
 
     async def execute(self, input: Any, ctx: RunContext, turn: TurnContext) -> Any:
-        ctx = journal_ctx(ctx, self._journal)
-        started = time.perf_counter()
-        state_before = self.snapshot_state()
-        provider_input = _materialize_one_shot_iterable(input)
-        audio_bytes = _concat_chunks(provider_input)
-        input_ref = await put_artifact_async(
+        window = _materialize_one_shot_iterable(input)
+        async with self._recorded_call(
             ctx,
-            audio_bytes,
-            capture_allowed=audio_input_capture_allowed(ctx, provider_input),
-        )
-        start_sequence = journal_append_event(
-            ctx,
-            stage=self.name,
-            name="stage_start",
-            turn_id=turn.id,
-            state_before=state_before,
-            input_ref=input_ref,
-            data_extra={
-                "audio_bytes": len(audio_bytes),
-            },
-        )
-        with self._observed_call(
-            ctx,
-            turn.id,
-            started=started,
-            sequence=start_sequence,
-            state_before=state_before,
-        ):
-            result = await self._provider.detect(provider_input)
-        fields: dict[str, Any] = {}
-        if isinstance(result, dict):
-            fields = result
-        elif dataclasses.is_dataclass(result) and not isinstance(result, type):
-            fields = dataclasses.asdict(result)
-        complete_extra: dict[str, Any] = {
-            key: fields[key] for key in ("prediction", "probability") if key in fields
-        }
-        # State snapshots carry the last prediction.
-        self._last_decision = fields.get("prediction", self._last_decision)
-        complete_extra["elapsed_ms"] = (time.perf_counter() - started) * 1000
-        journal_append_event(
-            ctx,
-            stage=self.name,
-            name="stage_complete",
-            turn_id=turn.id,
-            state_before=state_before,
-            state_after=self.snapshot_state(),
-            data_extra=complete_extra,
-        )
+            turn,
+            audio=_concat_chunks(window),
+            audio_allowed=audio_input_capture_allowed(ctx, window),
+            always=True,
+        ) as call:
+            result = await self._provider.detect(window)
+            verdict: dict[str, Any] = {}
+            if isinstance(result, dict):
+                verdict = result
+            elif dataclasses.is_dataclass(result) and not isinstance(result, type):
+                verdict = dataclasses.asdict(result)
+            self._last_decision = verdict.get("prediction", self._last_decision)
+            call.fields = {
+                key: verdict[key] for key in ("prediction", "probability") if key in verdict
+            }
         return result
 
 

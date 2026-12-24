@@ -71,9 +71,8 @@ class ReadonlySqliteJournal:
 
     def slice_by_stage(self, stage_name: str) -> list[JournalRecord]:
         return self._query(
-            f"SELECT {_RECORD_COLUMNS} FROM journal "
-            "WHERE stage = ? OR observed_stage = ? ORDER BY sequence",
-            [stage_name, stage_name],
+            f"SELECT {_RECORD_COLUMNS} FROM journal WHERE stage = ? ORDER BY sequence",
+            [stage_name],
         )
 
     def close(self) -> None:
@@ -190,10 +189,7 @@ class FrozenJournalSnapshot:
 
     def slice_by_stage(self, stage_name: str) -> list[JournalRecord]:
         def _matches(record: JournalRecord) -> bool:
-            data = record.data
-            if not isinstance(data, dict):
-                return False
-            return stage_name in (data.get("stage"), data.get("observed_stage"))
+            return isinstance(record.data, dict) and record.data.get("stage") == stage_name
 
         return copy.deepcopy([r for r in self._records if _matches(r)])
 

@@ -135,7 +135,7 @@ def main() -> None:
 
     session = build_app(options).session("local")
     if options.partials:
-        session.subscribe_event(STTPartial, lambda event: print(f"   ... {event.text}"))
+        session.on(STTPartial, lambda event: print(f"   ... {event.text}"))
     run_session(session)
 
 

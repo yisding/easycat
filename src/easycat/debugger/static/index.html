@@ -1701,7 +1701,6 @@ function populateStageFilter() {
   for (const r of state.records) {
     const data = r.data || {};
     if (data.stage) stages.add(data.stage);
-    if (data.observed_stage) stages.add(data.observed_stage);
   }
   for (const s of [...stages].sort()) {
     if (have.has(s)) continue;
@@ -2391,7 +2390,7 @@ function renderPipelineView() {
   clear(edges);
   const counts = {};
   for (const r of state.records) {
-    const stage = (r.data || {}).stage || (r.data || {}).observed_stage;
+    const stage = (r.data || {}).stage;
     if (stage) counts[stage] = (counts[stage] || 0) + 1;
   }
   // edges connecting stage chain in order
@@ -2489,7 +2488,7 @@ function renderRecordRows(records) {
   clear(body);
   for (const r of records) {
     const data = r.data || {};
-    const stage = data.stage || data.observed_stage || "";
+    const stage = data.stage || "";
     const refs = [];
     if (r.input_ref) refs.push({ label: `in:${r.input_ref.slice(0, 8)}`, ref: r.input_ref });
     if (r.output_ref) refs.push({ label: `out:${r.output_ref.slice(0, 8)}`, ref: r.output_ref });

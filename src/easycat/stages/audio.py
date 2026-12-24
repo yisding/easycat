@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 from typing import Any
 
 from easycat._turn_context import TurnContext
@@ -11,14 +10,12 @@ from easycat.runtime.records import AEC_REFERENCE_FRAME_NAME
 from easycat.stages._capture import (
     audio_capture_allowed,
     audio_frame_fields,
-    audio_payload,
-    audio_payload_fields,
     captures_verbose_stage_io,
-    put_artifact_async,
     set_audio_capture_allowed,
+    store_audio,
 )
 from easycat.stages._provider_stage import ProviderStage
-from easycat.stages.base import journal_append_event_async, journal_ctx
+from easycat.stages.base import journal_append_event_async
 
 
 class AudioStage(ProviderStage):
@@ -35,48 +32,13 @@ class AudioStage(ProviderStage):
     name = "audio"
     surface = "stt"
 
-    def __init__(
-        self,
-        provider: Any,
-        *,
-        echo_canceller: Any = None,
-        journal: Any = None,
-    ) -> None:
-        super().__init__(provider, journal=journal)
+    def __init__(self, provider: Any, *, echo_canceller: Any = None) -> None:
+        super().__init__(provider)
         self._echo_canceller = echo_canceller
 
     async def execute(self, input: Any, ctx: RunContext, turn: TurnContext) -> Any:
-        ctx = journal_ctx(ctx, self._journal)
-        started = time.perf_counter()
-        state_before = self.snapshot_state()
-        capture_detail = captures_verbose_stage_io(ctx)
-        capture_allowed = audio_capture_allowed(ctx, input)
-        start_sequence: int | None = None
-        if capture_detail:
-            input_ref = await put_artifact_async(
-                ctx,
-                audio_payload(input),
-                capture_allowed=capture_allowed,
-            )
-            start_sequence = await journal_append_event_async(
-                ctx,
-                stage=self.name,
-                name="stage_start",
-                turn_id=turn.id,
-                state_before=state_before,
-                input_ref=input_ref,
-                data_extra=audio_payload_fields(input),
-            )
-        with self._observed_call(
-            ctx,
-            turn.id,
-            started=started,
-            sequence=start_sequence,
-            state_before=state_before,
-        ) as call:
+        async with self._recorded_call(ctx, turn, audio=input) as call:
             chunk = input
-            # Echo cancellation runs first, on the raw mic signal, because the
-            # noise reducer's nonlinear processing would break AEC convergence.
             # Naming the component in flight attributes a raised exception to
             # the one that failed, not always to the noise reducer.
             if self._echo_canceller is not None:
@@ -84,26 +46,8 @@ class AudioStage(ProviderStage):
                 chunk = await self._echo_canceller.process(chunk)
             call.provider = self._provider_name()
             result = await self._provider.process(chunk)
-            set_audio_capture_allowed(result, capture_allowed)
-        if capture_detail:
-            output_ref = await put_artifact_async(
-                ctx,
-                audio_payload(result),
-                capture_allowed=capture_allowed,
-            )
-            await journal_append_event_async(
-                ctx,
-                stage=self.name,
-                name="stage_complete",
-                turn_id=turn.id,
-                state_before=state_before,
-                state_after=self.snapshot_state(),
-                output_ref=output_ref,
-                data_extra={
-                    **audio_payload_fields(result),
-                    "elapsed_ms": (time.perf_counter() - started) * 1000,
-                },
-            )
+            set_audio_capture_allowed(result, audio_capture_allowed(ctx, input))
+            call.audio = result
         return result
 
     async def record_reference(
@@ -130,14 +74,9 @@ class AudioStage(ProviderStage):
         simply skipped — no record, no raise.  A capture failure must never
         disturb the live audio delivery path.
         """
-        ctx = journal_ctx(ctx, self._journal)
         if not captures_verbose_stage_io(ctx):
             return
-        ref = await put_artifact_async(
-            ctx,
-            audio_payload(chunk),
-            capture_allowed=audio_capture_allowed(ctx, chunk),
-        )
+        ref = await store_audio(ctx, chunk)
         if ref is None:
             return
         await journal_append_event_async(

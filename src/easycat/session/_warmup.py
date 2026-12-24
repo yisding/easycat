@@ -87,8 +87,8 @@ class WarmupRunner:
             await _cancel_tasks(tasks)
             raise
         # Fail fast: once one warmup raises, cancel siblings still running so a
-        # slow or hung provider can no longer hold ``Session.start()`` behind an
-        # already-known failure (the previous serial path aborted immediately).
+        # slow or hung provider cannot hold ``Session.start()`` behind an
+        # already-known failure.
         if pending:
             await _cancel_tasks(pending)
 

@@ -16,6 +16,7 @@ from easycat.events import (
     BotStoppedSpeaking,
     Error,
     ErrorStage,
+    Event,
     Interruption,
     STTEvent,
     STTEventType,
@@ -524,14 +525,14 @@ async def test_cancel_token_set_on_barge_in(
         await collector.wait_for(BotStartedSpeaking, timeout=3.0)
 
         # Capture the token before barge-in
-        old_token = session.cancel_token
+        assert session._turn is not None
+        old_token = session._turn.cancel_token
 
         # Barge-in
         await transport.push_audio(make_chunk())
         await collector.wait_for(Interruption, timeout=3.0)
 
         # Old token should be cancelled
-        assert old_token is not None
         assert old_token.is_cancelled
     finally:
         await transport.finish_input()
@@ -1310,7 +1311,7 @@ async def test_session_events_have_correlation_ids(
     session = create_session(config)
 
     all_events: list = []
-    session.event_bus.subscribe_all(lambda e: all_events.append(e))
+    session.on(Event, all_events.append)
 
     collector = EventCollector(session.event_bus)
     collector.subscribe(BotStoppedSpeaking)

@@ -11,7 +11,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
-from easycat.events import CallInitiated, CallStateChanged, EventBus
+from easycat.events import CallInitiated, CallStateChanged, EventBus, EventSubscription
 from easycat.telephony.call_state import OutboundCallState, OutboundCallStateMachine
 from easycat.telephony.compliance import DNCStore
 from easycat.telephony.ivr import (
@@ -70,22 +70,24 @@ class _IVRCallbackCoordinator:
         self._navigator = navigator
         self._delivery = delivery
         self._started = False
+        self._subscriptions: list[EventSubscription] = []
         self._accepted_call_sid = ""
 
     def start(self) -> None:
         if self._started:
             return
-        self._event_bus.subscribe(CallInitiated, self._on_call_initiated)
-        self._event_bus.subscribe(CallStateChanged, self._on_state_changed)
-        self._event_bus.subscribe(IVRAction, self._on_action)
+        self._subscriptions = [
+            self._event_bus.subscribe(CallInitiated, self._on_call_initiated),
+            self._event_bus.subscribe(CallStateChanged, self._on_state_changed),
+            self._event_bus.subscribe(IVRAction, self._on_action),
+        ]
         self._started = True
 
     def stop(self) -> None:
         if not self._started:
             return
-        self._event_bus.unsubscribe(CallInitiated, self._on_call_initiated)
-        self._event_bus.unsubscribe(CallStateChanged, self._on_state_changed)
-        self._event_bus.unsubscribe(IVRAction, self._on_action)
+        for subscription in self._subscriptions:
+            subscription.unsubscribe()
         self._started = False
 
     async def _on_call_initiated(self, event: CallInitiated) -> None:

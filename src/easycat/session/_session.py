@@ -15,7 +15,6 @@ import time
 from collections.abc import Awaitable, Callable
 from contextvars import Token
 from dataclasses import replace
-from functools import wraps
 from pathlib import Path
 from typing import Any, Literal, Self, TypeVar, cast
 from uuid import uuid4
@@ -38,11 +37,6 @@ from easycat._turn_context import TurnContext
 from easycat.cancel import CancelToken
 from easycat.echo_cancellation import PassthroughAEC
 from easycat.events import (
-    AgentDelta,
-    AgentFinal,
-    BotStartedSpeaking,
-    BotStoppedSpeaking,
-    Error,
     Event,
     EventBus,
     EventHandler,
@@ -52,14 +46,8 @@ from easycat.events import (
     SessionActionFailed,
     SessionActionRequested,
     SessionActionStarted,
-    STTFinal,
-    ToolCallDelta,
-    ToolCallResult,
-    ToolCallStarted,
-    TurnEnded,
     TurnStarted,
     VADStartSpeaking,
-    VADStopSpeaking,
 )
 from easycat.integrations.agents._agent_runner import AgentRunner
 from easycat.integrations.agents._factory import auto_adapt_agent
@@ -122,9 +110,6 @@ from easycat.session.actions import (
     SessionActionExecutor,
     TransferCallAction,
 )
-from easycat.stages.base import (
-    InterruptSignal as _InterruptSignal,
-)
 from easycat.stubs import (
     NoopAgent,
     NoopSTT,
@@ -154,9 +139,6 @@ _EventT = TypeVar("_EventT", bound=Event)
 _PLAYOUT_BOUND_ACTIONS = (EndCallAction, TransferCallAction, SendDTMFAction)
 
 _APPLICATION_TURN_ID_OMITTED = object()
-
-
-_HelperT = TypeVar("_HelperT")
 
 
 def _ensure_bridge(agent: Any) -> ExternalAgentBridge:
@@ -226,6 +208,11 @@ class Session:
 
         # ── Event bus + provider event-bus attach ────────────────
         self.event_bus = cfg.event_bus or EventBus()
+        if self.event_bus._session_id is not None:
+            raise ValueError(
+                f"This EventBus already belongs to session {self.event_bus._session_id!r}. "
+                "Give each session its own EventBus."
+            )
         for provider in (
             self.stt,
             self.tts,
@@ -322,13 +309,11 @@ class Session:
         self._reply_waits_for_stop = False
         self._lifecycle_cleanup_error: Exception | None = None
         self._observability_active = False
-        self._closed_event: asyncio.Event | None = None
+        self._ended = asyncio.Event()
         self._heartbeat_task: asyncio.Task[None] | None = None
         self._session_log_token: Token[str | None] | None = None
-        self._event_subscription_owner = object()
         self._event_subscriptions: list[EventSubscription] = []
-        # Canonical turn-identity owner. Private compatibility properties below
-        # keep existing focused harnesses on the same publication seam.
+        # Owns which turn is the current one; ``_turn`` below reads it.
         self._turn_lifecycle = TurnLifecycle()
 
         self.session_id = cfg.session_id or f"session-{uuid4().hex[:12]}"
@@ -363,8 +348,8 @@ class Session:
         # ── Assemble collaborators ───────────────────────────────
         # The builder constructs the 7 stages, the shared RunContext, the
         # journal sink, the outbound queue, and every collaborator
-        # (AudioRouter, STTCommitter, TTSScheduler, CancelOrchestrator,
-        # TurnRunner, GreetingController), wires their event-bus
+        # (AudioRouter, STTCommitter, TTSScheduler, TurnRunner,
+        # GreetingController), wires their event-bus
         # subscriptions and TurnManager bindings, and returns the
         # assembled bundle for us to unpack onto private fields.
         try:
@@ -381,7 +366,7 @@ class Session:
             artifact_store=self._artifact_store,
             journal_sink=self._journal_sink,
         )
-        self._commit_event_bus_ownership()
+        self.event_bus._session_id = self.session_id
 
     @classmethod
     def from_providers(
@@ -419,28 +404,16 @@ class Session:
         )
 
     def _unpack(self, components: SessionComponents) -> None:
-        """Assign the assembled collaborator bundle onto private fields.
-
-        Field names are preserved (``_audio_router``, ``_stt_committer``,
-        …) so the orchestration in this class — and the tests that poke
-        these internals — keep working.
-        """
+        """Assign the assembled collaborators to private fields of the same names."""
         self._run_ctx = components.run_ctx
         self._no_turn = components.no_turn
         self._journal_sink = components.journal_sink
         self._warmup = components.warmup
         self._outbound_queue = components.outbound_queue
-        self._stt_stage = components.stt_stage
-        self._tts_stage = components.tts_stage
-        self._vad_stage = components.vad_stage
-        self._audio_stage = components.audio_stage
-        self._transport_stage = components.transport_stage
         self._agent_stage = components.agent_stage
-        self._turn_stage = components.turn_stage
         self._audio_router = components.audio_router
         self._stt_committer = components.stt_committer
         self._tts_scheduler = components.tts_scheduler
-        self._cancel = components.cancel_orchestrator
         self._turn_runner = components.turn_runner
         self._greeting = components.greeting
 
@@ -504,7 +477,7 @@ class Session:
 
     @property
     def _turn(self) -> TurnContext | None:
-        """Compatibility view over the canonical Session identity owner."""
+        """The turn in progress, or ``None`` between turns."""
         return self._turn_lifecycle.current
 
     @_turn.setter
@@ -514,37 +487,12 @@ class Session:
         else:
             self._turn_lifecycle.publish_identity(turn)
 
-    @property
-    def _turn_generation(self) -> int:
-        """Legacy generation view, dual-written from the identity epoch."""
-        return self._turn_lifecycle.generation
-
-    @_turn_generation.setter
-    def _turn_generation(self, generation: int) -> None:
-        self._turn_lifecycle.assert_legacy_generation(generation)
-
-    @property
-    def current_turn(self) -> TurnContext | None:
-        """Return the live turn context, including post-playback bookkeeping.
-
-        Most applications should use :attr:`turn_state` for lifecycle decisions.
-        This lower-level accessor exists for diagnostics, replay, and focused
-        test harnesses that need to inspect per-turn accounting without reaching
-        into Session's collaborator graph.
-        """
-        return self._turn
-
-    def begin_turn(
+    def _begin_turn(
         self,
         turn_id: str,
         cancel_token: CancelToken | None = None,
     ) -> TurnContext:
-        """Create and install a turn context without advancing the turn manager.
-
-        This is a low-level seam for diagnostics, replay, and focused test
-        harnesses. Applications that initiate user speech should call
-        :meth:`start_turn`, which performs the full lifecycle transition.
-        """
+        """Create and install a turn context without advancing the turn manager."""
         if not turn_id.strip():
             raise ValueError("turn_id must be a non-empty string")
         turn = TurnContext(turn_id=turn_id, cancel_token=cancel_token or CancelToken())
@@ -745,232 +693,38 @@ class Session:
 
     # ── Properties ─────────────────────────────────────────────
 
-    def subscribe_event(
+    def on(
         self,
-        event_type: type[_EventT],
+        event_type: type[_EventT] | tuple[type[_EventT], ...],
         handler: Callable[[_EventT], None | Awaitable[None]],
     ) -> EventSubscription:
-        """Subscribe a typed handler and return its idempotent unsubscribe token."""
+        """Call ``handler`` with each event of a type, or of any type in a tuple.
+
+        ``session.on(Event, handler)`` receives every event. The handler may be
+        sync or async, and it runs on the loop that moves the audio, so keep it
+        short. Stop listening with ``unsubscribe()`` on the returned object.
+        """
         return self.event_bus.subscribe(event_type, cast(EventHandler, handler))
 
-    def _subscribe_owned(
-        self,
-        event_type: type,
-        handler: EventHandler,
-    ) -> EventSubscription:
-        """Subscribe one Session-owned handler with correlation isolation."""
-
-        scoped_handler = self._scope_event_handler(handler)
-        subscription = self.event_bus.subscribe(event_type, scoped_handler)
+    def _subscribe_owned(self, event_type: type, handler: EventHandler) -> EventSubscription:
+        """Subscribe a handler of the session's own. ``stop()`` removes it."""
+        subscription = self.event_bus.subscribe(event_type, handler)
         self._event_subscriptions.append(subscription)
         return subscription
 
     def _subscribe_owned_reserved(
-        self,
-        event_type: type,
-        handler: EventHandler,
+        self, event_type: type, handler: EventHandler
     ) -> EventSubscription:
-        """Reserve a Session-owned lifecycle handler ahead of public observers."""
-
-        scoped_handler = self._scope_event_handler(handler)
-        subscription = self.event_bus._subscribe_reserved(event_type, scoped_handler)
+        """Like ``_subscribe_owned``, but ahead of every other handler."""
+        subscription = self.event_bus._subscribe_reserved(event_type, handler)
         self._event_subscriptions.append(subscription)
         return subscription
-
-    def _scope_event_handler(self, handler: EventHandler) -> EventHandler:
-        """Wrap a session-level handler with this Session's correlation gate."""
-
-        @wraps(handler)
-        def _scoped_handler(event: Any) -> Any:
-            if not self._accept_owned_event(event):
-                return None
-            return handler(event)
-
-        # The marker lets sibling Session wrappers distinguish a genuinely
-        # shared bus from app-level observers without retaining another strong
-        # reference beyond the wrapper's existing closure over this Session.
-        cast(Any, _scoped_handler)._easycat_event_owner = self._event_subscription_owner
-        return cast(EventHandler, _scoped_handler)
-
-    def _subscribe_scoped_handler(
-        self,
-        event_type: type,
-        handler: EventHandler,
-    ) -> EventHandler:
-        """Subscribe a public convenience handler and return its bus wrapper."""
-        return self._subscribe_owned(event_type, handler).handler
-
-    def _commit_event_bus_ownership(self) -> None:
-        """Mark a bus shared only after this Session constructed successfully."""
-        if getattr(self.event_bus, "_easycat_was_shared_by_sessions", False):
-            return
-        for subscription in self._event_subscriptions:
-            event_type = subscription.event_type
-            if event_type is None:
-                continue
-            for candidate in self.event_bus.subscribers(event_type):
-                owner = getattr(candidate, "_easycat_event_owner", None)
-                if owner is not None and owner is not self._event_subscription_owner:
-                    # Once two live Sessions have shared this bus, a later bare
-                    # event is never safe to attribute by process of
-                    # elimination. A stopped peer can still have a delayed
-                    # transport/provider callback in flight, so this marker is
-                    # deliberately monotonic.
-                    cast(Any, self.event_bus)._easycat_was_shared_by_sessions = True
-                    return
-
-    def _accept_owned_event(self, event: Any) -> bool:
-        """Return whether an event can safely drive this Session's internals."""
-        event_session_id = getattr(event, "session_id", None)
-        if event_session_id is not None:
-            return event_session_id == self.session_id
-
-        # Buffered delivery callbacks can carry the actual TurnContext even
-        # when an older custom transport omits session correlation. Identity
-        # with this Session's live turn is sufficient ownership proof.
-        turn_ref = getattr(event, "turn_ref", None)
-        if turn_ref is not None:
-            return turn_ref is self._turn
-
-        # Preserve the historical convenience of emitting bare events on a
-        # bus that has only ever been owned by this Session. Once the bus has
-        # been shared concurrently, explicit correlation remains mandatory
-        # even after a peer unsubscribes because late callbacks can still be
-        # in flight from that peer's transport or providers.
-        return not getattr(self.event_bus, "_easycat_was_shared_by_sessions", False)
 
     def _unsubscribe_session_event_handlers(self) -> None:
         """Release every handler installed and owned by this Session."""
         subscriptions, self._event_subscriptions = self._event_subscriptions, []
         for subscription in subscriptions:
             subscription.unsubscribe()
-
-    def unsubscribe_event(
-        self,
-        event_type: type[_EventT],
-        handler: Callable[[_EventT], None | Awaitable[None]],
-    ) -> None:
-        """Unsubscribe a handler previously attached with ``subscribe_event``."""
-        self.event_bus.unsubscribe(event_type, cast(EventHandler, handler))
-
-    def subscribe_agent_events(
-        self,
-        *,
-        on_delta: EventHandler | None = None,
-        on_final: EventHandler | None = None,
-        on_tool_started: EventHandler | None = None,
-        on_tool_delta: EventHandler | None = None,
-        on_tool_result: EventHandler | None = None,
-    ) -> list[tuple[type, EventHandler]]:
-        """Subscribe handlers for agent and tool-call events in one call.
-
-        Returns a list of ``(event_type, handler)`` registrations that can be
-        passed to :meth:`unsubscribe_handlers`.
-        """
-        registrations: list[tuple[type, EventHandler]] = []
-
-        for event_type, handler in (
-            (AgentDelta, on_delta),
-            (AgentFinal, on_final),
-            (ToolCallStarted, on_tool_started),
-            (ToolCallDelta, on_tool_delta),
-            (ToolCallResult, on_tool_result),
-        ):
-            if handler is None:
-                continue
-            scoped_handler = self._subscribe_scoped_handler(event_type, handler)
-            registrations.append((event_type, scoped_handler))
-
-        return registrations
-
-    def on(
-        self,
-        *,
-        user_started_speaking: Callable[[], Any] | None = None,
-        user_stopped_speaking: Callable[[], Any] | None = None,
-        user_transcript: Callable[[str], Any] | None = None,
-        agent_delta: Callable[[str], Any] | None = None,
-        agent_response: Callable[[str], Any] | None = None,
-        tool_started: Callable[[str, str], Any] | None = None,
-        tool_result: Callable[[str, str], Any] | None = None,
-        turn_started: Callable[[], Any] | None = None,
-        turn_ended: Callable[[], Any] | None = None,
-        bot_started_speaking: Callable[[], Any] | None = None,
-        bot_stopped_speaking: Callable[[], Any] | None = None,
-        interruption: Callable[[], Any] | None = None,
-        error: Callable[[BaseException, str], Any] | None = None,
-    ) -> list[tuple[type, EventHandler]]:
-        """Subscribe to common session events with simple callbacks.
-
-        Each callback receives only the most useful fields — no event type
-        imports needed.  Pass only the callbacks you care about::
-
-            session.on(
-                user_transcript=lambda text: print(f"User: {text}"),
-                agent_response=lambda text: print(f"Bot: {text}"),
-                interruption=lambda: print("Interrupted!"),
-            )
-
-        Returns registrations that can be passed to :meth:`unsubscribe_handlers`.
-        """
-        _mappings: list[tuple[type, Any, Callable[..., EventHandler]]] = [
-            (VADStartSpeaking, user_started_speaking, lambda cb: lambda _e: cb()),
-            (VADStopSpeaking, user_stopped_speaking, lambda cb: lambda _e: cb()),
-            (STTFinal, user_transcript, lambda cb: lambda e: cb(e.text)),
-            (AgentDelta, agent_delta, lambda cb: lambda e: cb(e.text)),
-            (AgentFinal, agent_response, lambda cb: lambda e: cb(e.text)),
-            (
-                ToolCallStarted,
-                tool_started,
-                lambda cb: lambda e: cb(e.tool_name, e.call_id),
-            ),
-            (ToolCallResult, tool_result, lambda cb: lambda e: cb(e.call_id, e.result)),
-            (TurnStarted, turn_started, lambda cb: lambda _e: cb()),
-            (TurnEnded, turn_ended, lambda cb: lambda _e: cb()),
-            (BotStartedSpeaking, bot_started_speaking, lambda cb: lambda _e: cb()),
-            (BotStoppedSpeaking, bot_stopped_speaking, lambda cb: lambda _e: cb()),
-            (Interruption, interruption, lambda cb: lambda _e: cb()),
-            (
-                Error,
-                error,
-                lambda cb: (
-                    lambda e: cb(
-                        e.exception,
-                        f"{e.stage.value}:{e.provider}" if e.provider else e.stage.value,
-                    )
-                ),
-            ),
-        ]
-
-        registrations: list[tuple[type, EventHandler]] = []
-        for event_type, cb, wrap in _mappings:
-            if cb is None:
-                continue
-            handler = wrap(cb)
-            scoped_handler = self._subscribe_scoped_handler(event_type, handler)
-            registrations.append((event_type, scoped_handler))
-        return registrations
-
-    def unsubscribe_handlers(self, registrations: list[tuple[type, EventHandler]]) -> None:
-        """Unsubscribe a batch of event handlers from prior registrations."""
-        for event_type, handler in registrations:
-            for index, subscription in enumerate(self._event_subscriptions):
-                if subscription.event_type is event_type and subscription.handler is handler:
-                    subscription.unsubscribe()
-                    del self._event_subscriptions[index]
-                    break
-            else:
-                self.event_bus.unsubscribe(event_type, handler)
-
-    def get_helper(self, helper_type: type[_HelperT]) -> _HelperT | None:
-        """Return the first attached telephony helper matching *helper_type*.
-
-        Thin delegate to :attr:`telephony`; equivalent to
-        ``session.telephony.get(helper_type)``.  The named accessors
-        (``session.telephony.outbound_call_manager`` etc.) are usually
-        more convenient.
-        """
-        return self.telephony.get(helper_type)
 
     def export_debug_bundle(
         self,
@@ -1085,35 +839,6 @@ class Session:
         )
 
     @property
-    def transport_kind(self) -> str:
-        """Coarse transport class for tool-side branching.
-
-        Returns one of ``"telephony"``, ``"webrtc"``, ``"websocket"``,
-        ``"local"``, ``"noop"``, or ``"custom"``.  Tools that need to
-        behave differently on a phone call vs a browser session
-        (don't reference the screen, avoid long URLs, skip emoji, …)
-        read this rather than poking at transport internals.
-        """
-        transport = self.transport
-        explicit = getattr(transport, "transport_kind", None)
-        if isinstance(explicit, str) and explicit:
-            return explicit
-
-        # Fallback for third-party transports that have not adopted the
-        # explicit property yet.
-        module = type(transport).__module__
-        name = type(transport).__name__.lower()
-        if "webrtc" in module or "webrtc" in name:
-            return "webrtc"
-        if "websocket" in module or "websocket" in name:
-            return "websocket"
-        if "local" in module or name == "localtransport":
-            return "local"
-        if "noop" in name or "stubs" in module:
-            return "noop"
-        return "custom"
-
-    @property
     def dnc_list(self) -> Any | None:
         """Do-Not-Call list consulted by outbound telephony pre-dial checks.
 
@@ -1168,17 +893,6 @@ class Session:
         return self._is_running
 
     @property
-    def is_speaking(self) -> bool:
-        return self._turn_manager.state in (
-            TurnManagerState.USER_SPEAKING,
-            TurnManagerState.USER_PAUSED,
-        )
-
-    @property
-    def is_bot_speaking(self) -> bool:
-        return self._turn_manager.state == TurnManagerState.BOT_SPEAKING
-
-    @property
     def journal(self) -> JournalView | None:
         """Read-only journal view, including after a clean stop.
 
@@ -1222,10 +936,6 @@ class Session:
         )
         if sequence is not None and sequence < 0:
             raise RuntimeError("Application journal record could not be written")
-
-    @property
-    def cancel_token(self) -> CancelToken | None:
-        return self._turn.cancel_token if self._turn else None
 
     async def replay_gated_audio(self, events: list[Any]) -> None:
         """Replay buffered TTS audio chunks through the outbound queue.
@@ -1337,9 +1047,9 @@ class Session:
     async def __aenter__(self) -> Self:
         """Enter an ``async with session:`` block.
 
-        Starts the session when it has not been started already so that
-        ``async with create_session(cfg):`` is a one-liner equivalent to
-        ``easycat.run()`` for callers who already own an event loop.
+        Starts the session when it has not been started already. Use it to do
+        something of your own while the call lasts; :meth:`run` is enough when
+        there is nothing else to do.
         """
         if self._runtime_mode != "text_session" and not self._is_running and not self._closed:
             await self.start()
@@ -1349,28 +1059,52 @@ class Session:
         """Exit the context manager, tearing the session down cleanly."""
         await self.stop(force=True)
 
-    async def wait_closed(self) -> None:
-        """Block until the session has been stopped or shut down.
+    async def run(self) -> None:
+        """Start the session, wait until the conversation is over, then stop.
 
-        Mirrors ``asyncio.Server.wait_closed()`` / ``Queue.join()`` and
-        is the idiomatic pair for ``async with session: await
-        session.wait_closed()``.  Returns immediately when the session
-        is already closed.
+        The whole life of one conversation inside your own event loop::
+
+            session = create_session(config)
+            await session.run()
+
+        Returns when the caller leaves, when the bot ends the call, or when
+        another task calls :meth:`stop`. The stop is the graceful one, also when
+        the task running this is cancelled: a reply in progress is finished
+        first. The session is released if it fails to start, too.
         """
-        if self._closed:
-            return
-        event = self._closed_event
-        if event is None:
-            event = asyncio.Event()
-            self._closed_event = event
-        await event.wait()
+        try:
+            await self.start()
+            await self.wait_ended()
+        finally:
+            await self.stop()
+
+    async def wait_ended(self) -> None:
+        """Wait until the conversation is over.
+
+        Returns when the caller leaves (the transport delivers no more audio),
+        when the bot ends the call, or when :meth:`stop` has finished. While a
+        :meth:`stop` is letting the bot finish its sentence, the conversation is
+        not over yet. A text session has no caller to leave; it ends by
+        :meth:`stop`.
+
+        When only the caller has left, the session still has to be stopped.
+        Leaving ``async with session:`` does that, and :meth:`run` is the two
+        together.
+        """
+        await self._ended.wait()
+
+    def _on_input_ended(self) -> None:
+        """React to the end of the caller's audio: they have left.
+
+        A :meth:`stop` in progress announces the end itself, when it is done.
+        """
+        self._is_running = False
+        if self._stop_task is None:
+            self._ended.set()
 
     def _mark_closed(self) -> None:
-        """Flip the closed flag and wake any `wait_closed()` waiters."""
+        """Note that teardown is complete."""
         self._closed = True
-        event = self._closed_event
-        if event is not None:
-            event.set()
 
     def _mark_observability_active(self) -> None:
         if self._observability_active:
@@ -1463,6 +1197,7 @@ class Session:
                 self._audio_router.replace_outbound_queue(self._outbound_queue)
 
             self._is_running = True
+            self._ended.clear()
             self._mark_observability_active()
             self._audio_router.start_outbound()
             self._audio_router.start_ingress()
@@ -1492,13 +1227,10 @@ class Session:
             if cleanup_error is not None:
                 self._lifecycle_cleanup_error = cleanup_error
                 self._stopping = True
-                # Incomplete rollback can leave a provider retaining the
-                # caller-owned bus after SessionManager drops this Session.
-                # Release our handlers and require explicit correlation so a
-                # replacement cannot claim the abandoned provider's late
-                # bare callbacks. Successful rollback remains retryable and
-                # keeps its subscriptions.
-                cast(Any, self.event_bus)._easycat_was_shared_by_sessions = True
+                # Incomplete rollback can leave a provider retaining the bus
+                # after SessionManager drops this Session, so release our
+                # handlers. Successful rollback remains retryable and keeps
+                # its subscriptions.
                 self._unsubscribe_session_event_handlers()
                 raise startup_error from cleanup_error
             raise
@@ -1908,13 +1640,6 @@ class Session:
         finally:
             owns_stop = self._stop_task is current_task
             if owns_stop:
-                if not self._closed:
-                    # A failed/cancelled teardown can leave a custom provider
-                    # retaining this caller-owned bus after we release our
-                    # handlers. A replacement Session must not infer that a
-                    # later bare callback belongs to it merely because the
-                    # failed owner is no longer subscribed.
-                    cast(Any, self.event_bus)._easycat_was_shared_by_sessions = True
                 # Whether teardown completed or failed, this owner has made
                 # the Session unavailable for new work. Release its EventBus
                 # handlers so an abandoned failed stop cannot retain or keep
@@ -1923,6 +1648,9 @@ class Session:
                 self._unsubscribe_session_event_handlers()
                 self._stop_task = None
                 self._stop_force = False
+                # Also after a failed stop, so that whoever waits for the end
+                # can retry it instead of waiting for ever.
+                self._ended.set()
                 if self._closed:
                     self._lifecycle_cleanup_error = None
                     self._stopping = False
@@ -2083,11 +1811,8 @@ class Session:
             self._greeting.request_interrupt()
             if turn:
                 turn.record_barge_in()
-        self._tts_scheduler.set_playback_suppressed(True)
         tts_task = self._tts_scheduler.request_turn_cancel()
-        self._outbound_queue.flush_for_new_turn()
-        self._audio_router.reset_replay_chunks()
-        await self._clear_transport_playback(barge_in=barge_in)
+        await self._stop_bot_audio()
 
         if cutoff_started is not None:
             observability.record_histogram(
@@ -2097,9 +1822,22 @@ class Session:
             )
         return manager_token, tts_task, prompt_cleanup
 
-    async def _clear_transport_playback(self, *, barge_in: bool) -> None:
-        """Clear transport playback under a bounded wait."""
-        context = " during barge-in" if barge_in else ""
+    async def _stop_bot_audio(self, *, mute_turn: bool = True, stop_tts: bool = False) -> None:
+        """Silence the bot now: drop queued audio, then what the transport holds.
+
+        This stops sound only. Cancelling the turn is up to the caller.
+        """
+        if mute_turn:
+            # Not for a greeting: the caller's new turn is open by then, and
+            # its reply has to play.
+            self._tts_scheduler.set_playback_suppressed(True)
+        self._outbound_queue.flush_for_new_turn()
+        self._audio_router.reset_replay_chunks()
+        if stop_tts:
+            # For a turn that goes on. The transport clear below can let in the
+            # next turn, which speaks through the same TTS provider, so the
+            # provider has to be cancelled first.
+            await self._tts_scheduler.synthesizer.cancel()
         try:
             async with asyncio.timeout(_BARGE_IN_CUTOFF_TIMEOUT_S):
                 cleared = await clear_audio_if_supported(self.transport)
@@ -2107,12 +1845,11 @@ class Session:
                 self._audio_router.forget_unplayed_audio()
         except TimeoutError:
             logger.warning(
-                "Transport playback clear exceeded %.0f ms%s",
+                "Transport playback clear exceeded %.0f ms",
                 _BARGE_IN_CUTOFF_TIMEOUT_S * 1000,
-                context,
             )
         except Exception:
-            logger.exception("Transport playback clear failed%s", context)
+            logger.exception("Transport playback clear failed")
 
     async def _cut_off_greeting(self, _event: TurnStarted | VADStartSpeaking) -> None:
         """Stop the greeting when the caller starts talking over it.
@@ -2136,19 +1873,9 @@ class Session:
         # Let the greeting task observe its cancellation, so it cannot queue
         # another chunk behind the flush.
         await asyncio.sleep(0)
-        self._outbound_queue.flush_for_new_turn()
-        await self._clear_transport_playback(barge_in=True)
+        await self._stop_bot_audio(mute_turn=False)
         # Not through ``_emit``: that would count it against the caller's new turn.
         await self.event_bus.emit(Interruption(session_id=self.session_id, turn_id=None))
-
-    async def _notify_barge_in(self, turn: TurnContext | None) -> None:
-        turn_id = turn.id if turn is not None else None
-        await self._emit(Interruption(turn_id=turn_id))
-        await self._cancel.propagate_signal(
-            _InterruptSignal(signal_id=f"barge-in-{uuid4().hex[:8]}"),
-            cause="barge_in",
-            turn_id=turn_id,
-        )
 
     def _cancel_cleanup_owns_turn(
         self,
@@ -2200,7 +1927,7 @@ class Session:
         stt_cleanup_complete = True
         try:
             if barge_in:
-                await self._notify_barge_in(turn)
+                await self._emit(Interruption(turn_id=turn.id if turn is not None else None))
             if not successor_expected and self._cancel_cleanup_owns_turn(turn, manager_token):
                 await self._turn_runner.cancel_preemptive_generation()
                 if self._cancel_cleanup_owns_turn(turn, manager_token):
@@ -2222,14 +1949,23 @@ class Session:
         if not barge_in and self._cancel_cleanup_owns_turn(turn, manager_token):
             self._reset_turn_state()
 
-    async def _begin_barge_in(self) -> None:
+    async def _begin_barge_in(self) -> bool:
         """Cut off playback inline and detach only old-turn cleanup work.
+
+        The turn manager calls this when the caller talks over the bot, and
+        starts no user turn when it returns ``False``: a queued action with
+        ``no_interrupt=True`` (an end-call or transfer announcement, say) is
+        spoken in full.
 
         This callback returns after the transport has been cleared so audio
         ingress can immediately resume and the turn manager can install the
-        successor user turn. Provider cleanup, application interruption
-        handlers, and signal journaling remain runtime-owned.
+        successor user turn. Provider cleanup and application interruption
+        handlers remain runtime-owned.
         """
+        actions = self._session_actions
+        if actions is not None and actions.no_interrupt:
+            logger.debug("Barge-in suppressed: queued action has no_interrupt=True")
+            return False
         turn = self._turn
         manager_token, tts_task, prompt_cleanup = await self._cut_off_turn_playback(
             turn, barge_in=True
@@ -2248,6 +1984,7 @@ class Session:
             turn_id=turn.id if turn is not None else None,
         )
         cleanup.add_done_callback(self._runtime_scope.log_task_exception)
+        return True
 
     async def cancel_turn(self, *, barge_in: bool = False) -> None:
         """Cancel the active turn and await full provider cleanup.
@@ -2281,21 +2018,11 @@ class Session:
         would abort the agent stream.
         """
         turn = self._turn
-        self._tts_scheduler.set_playback_suppressed(True)
-        self._outbound_queue.flush_for_new_turn()
-        self._audio_router.reset_replay_chunks()
-        # Start provider cancellation before the transport clear yields to a
-        # successor admission. Calling the shared provider afterwards could
-        # cancel synthesis that belongs to the newly installed turn.
-        await self._tts_scheduler.synthesizer.cancel()
-        if await clear_audio_if_supported(self.transport):
-            self._audio_router.forget_unplayed_audio()
+        await self._stop_bot_audio(stop_tts=True)
         # A VAD barge-in can install a successor while a delayed transport
         # clear is in flight. Its shared TTS provider and BOT_SPEAKING state
         # belong to that successor, so this stale playback-only cancellation
         # must not touch either one.
-        if self._turn is not turn:
-            return
         if self._turn is turn and self._turn_manager.state == TurnManagerState.BOT_SPEAKING:
             self._reset_turn_state()
 
@@ -2308,12 +2035,7 @@ class Session:
         consumer invokes this cutoff and suppresses further TTS while the
         agent continues to produce the corrected final transcript.
         """
-        self._tts_scheduler.set_playback_suppressed(True)
-        self._outbound_queue.flush_for_new_turn()
-        self._audio_router.reset_replay_chunks()
-        await self._tts_scheduler.synthesizer.cancel()
-        if await clear_audio_if_supported(self.transport):
-            self._audio_router.forget_unplayed_audio()
+        await self._stop_bot_audio(stop_tts=True)
 
     async def reset_state(self) -> None:
         """Cancel everything and return to idle/listening state.
@@ -2325,12 +2047,8 @@ class Session:
             turn.cancel_token.cancel()
         await self._turn_runner.cancel_application_prompt()
 
-        self._tts_scheduler.set_playback_suppressed(True)
         tts_task = self._tts_scheduler.request_turn_cancel()
-        self._outbound_queue.flush_for_new_turn()
-        self._audio_router.reset_replay_chunks()
-        if await clear_audio_if_supported(self.transport):
-            self._audio_router.forget_unplayed_audio()
+        await self._stop_bot_audio()
         await self._turn_runner.cancel_preemptive_generation()
         stt_cleanup_complete = await self._stt_committer.cancel(turn)
         await self._tts_scheduler.finish_turn_cancel(tts_task)
@@ -2347,18 +2065,6 @@ class Session:
         self._reset_turn_state()
 
     # ── Session actions ───────────────────────────────────────
-
-    def register_action_executor(self, executor: SessionActionExecutor) -> None:
-        """Register a session action executor.
-
-        Executors are tried in the order they were registered. The first
-        executor whose ``supports(...)`` method returns true handles the action.
-        Executors supplied through ``SessionConfig.action_executors`` come first,
-        then runtime registrations, and the built-in core executor is always the
-        final fallback.
-        """
-        # The core executor appended in ``__init__`` stays last as the fallback.
-        self._action_executors.insert(len(self._action_executors) - 1, executor)
 
     async def _drain_session_actions(self) -> bool:
         """Execute any session actions queued by agent tools during this turn.
@@ -2435,10 +2141,9 @@ class Session:
         settles normally.  Every cancellation path left them behind, so an
         ``end_call`` requested during turn A fired after some later, unrelated
         turn C finalized — or never, if no further turn settled.  Worse, a
-        stranded ``no_interrupt=True`` action kept
-        ``CancelOrchestrator.for_barge_in`` returning ``False`` on *every*
-        subsequent barge-in: the caller could not interrupt the bot again for
-        the rest of the call (gh 1099).
+        stranded ``no_interrupt=True`` action kept ``_begin_barge_in``
+        returning ``False`` on *every* subsequent barge-in: the caller could
+        not interrupt the bot again for the rest of the call (gh 1099).
 
         Dropping rather than executing is deliberate: the turn that requested
         the action was cancelled, so its intent is stale — a caller who just

@@ -30,20 +30,17 @@ bot's own voice from the captured mic signal.
   `build_session(self, cfg)` call — a newcomer can scan the constructor in
   under a minute.
 - `session/_builder.py` — `build_session(session, cfg) -> SessionComponents`.
-  Owns ALL collaborator construction that used to be inlined in `__init__`:
-  the 7 stages, the shared `RunContext`, the `no-turn` `TurnContext`, the
-  journal sink, the outbound audio queue, and every collaborator
-  (AudioRouter/STTCommitter/TTSScheduler/CancelOrchestrator/TurnRunner/
-  GreetingController), plus their deferred event-bus
-  subscriptions and TurnManager bindings. Returns a frozen
+  Constructs the 7 stages, the shared `RunContext`, the `no-turn`
+  `TurnContext`, the journal sink, the outbound audio queue, and every
+  collaborator (AudioRouter/STTCommitter/TTSScheduler/TurnRunner/GreetingController),
+  and makes their event-bus subscriptions and TurnManager bindings. Returns a frozen
   `SessionComponents` bundle the constructor unpacks onto private fields.
 - `session/_wiring.py` — `SessionWiringContext`, a typed frozen dataclass of
   late-binding getters/setters (current_turn, is_running, enable_* flags,
-  provider/agent getters, emit, drain_session_actions,
+  provider getters, emit, drain_session_actions,
   caller_id_system_message, stop, …) built once from the live Session and
-  passed to every collaborator constructor in place of ~40 inline lambdas.
-  Also holds `_SessionTurnHandle` (the `TurnHandle` adapter). Imports
-  `Session` only under `TYPE_CHECKING`.
+  passed to every collaborator constructor. Also holds `_SessionTurnHandle`
+  (the `TurnHandle` adapter). Imports `Session` only under `TYPE_CHECKING`.
 - `session/_greeting.py` — `GreetingController`. Subscribes itself to
   `CallAnswered` and speaks the configured greeting once (warm-transfer
   re-answer ignored) via the bypass synth path.
@@ -52,15 +49,11 @@ bot's own voice from the captured mic signal.
   `Session.call_identity` / `caller_id_exposure` delegate here;
   `private_identity` is the raw value used by `config/` wiring.
 - `session/_telephony_facade.py` — `TelephonyFacade` exposed as
-  `session.telephony`. Wraps the helper list with `.get(type)` plus typed
-  accessors (`outbound_call_manager`, `outbound_call_state_machine`,
-  `number_health_monitor`, `call_disposition_tracker`). `session.get_helper`
-  delegates to it.
+  `session.telephony`. Wraps the helper list with `.get(type)`.
 - `session/_streaming.py` — `consume_agent_stream()` translates agent stream
   events into TTS payloads on sentence boundaries.
 - `session/_turn_runner.py` — Drives a single turn end-to-end (agent run →
-  streaming → TTS scheduling), holding the logic that used to be inlined in
-  `session/_session.py`.
+  streaming → TTS scheduling).
 - `session/_audio_router.py` — Routes captured audio through echo cancellation
   / noise reduction and feeds TTS output back as AEC reference audio.
   `send_protected_sequence()` sends in-band DTMF tone frames for
@@ -128,11 +121,11 @@ bot's own voice from the captured mic signal.
   and `runtime/journal_sqlite.py` the on-disk one (`debug="full"`).
 - `redaction.py` — the rules that strip secrets and personal data from
   journals, bundles, and CLI output.
-- `stages/` — Pipeline stages wrapping providers with a uniform `execute` /
-  `snapshot_state` / `handle_upstream` surface and optional journal
-  recording. `Stage` protocol defined in `stages/base.py`;
-  `stages/_provider_stage.py` and `stages/_capture.py` hold the failure,
-  latency, and capture code the stages share.
+- `stages/` — one small class per provider call. Each stage says how its
+  provider is called and what to record; `ProviderStage` in
+  `stages/_provider_stage.py` does the recording, failure, and latency work for
+  all of them. `stages/base.py` writes the journal records and
+  `stages/_capture.py` stores the audio, with consent.
 - `debug/` — `RunBundle` for serializing/loading complete session
   recordings. `load_bundle()` for test fixtures. `debug/_serialize.py` is
   the canonical record/config → JSON-safe-dict walk shared by the bundle

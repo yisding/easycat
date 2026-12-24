@@ -37,6 +37,7 @@ class _ImmediateSession:
     def __init__(self) -> None:
         self.events: list[str] = []
         self.loop: asyncio.AbstractEventLoop | None = None
+        self.conversation_over = asyncio.Event()
 
     async def __aenter__(self) -> Self:
         self.loop = asyncio.get_running_loop()
@@ -46,8 +47,8 @@ class _ImmediateSession:
     async def __aexit__(self, *exc: object) -> None:
         self.events.append("stop(force=True)")
 
-    async def wait_closed(self) -> None:
-        await asyncio.Event().wait()
+    async def wait_ended(self) -> None:
+        await self.conversation_over.wait()
 
 
 def _install_immediate_shutdown(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -126,6 +127,26 @@ async def test_arun_uses_callers_loop_and_public_session_lifecycle(
     await helpers.arun(_minimal_config(), feedback="off")
 
     assert session.loop is current_loop
+    assert session.events == ["start", "stop(force=True)"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("signals_supported", [True, False])
+async def test_arun_returns_when_the_conversation_is_over(
+    monkeypatch: pytest.MonkeyPatch, signals_supported: bool
+) -> None:
+    session = _ImmediateSession()
+    session.conversation_over.set()
+    monkeypatch.setattr("easycat.config.create_session", lambda _config: session)
+
+    @contextmanager
+    def no_signal_arrives(_loop: asyncio.AbstractEventLoop, _stop_event: asyncio.Event):
+        yield signals_supported
+
+    monkeypatch.setattr(helpers, "_shutdown_signal_handler_scope", no_signal_arrives)
+
+    await asyncio.wait_for(helpers.arun(_minimal_config(), feedback="off"), 1)
+
     assert session.events == ["start", "stop(force=True)"]
 
 

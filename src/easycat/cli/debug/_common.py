@@ -68,12 +68,8 @@ def _format_ms(value: object) -> str:
 
 def _record_stage(record: Mapping[str, Any]) -> str:
     data = record.get("data")
-    if isinstance(data, Mapping):
-        for key in ("stage", "observed_stage"):
-            value = data.get(key)
-            if value:
-                return str(value)
-    return ""
+    stage = data.get("stage") if isinstance(data, Mapping) else None
+    return str(stage) if stage else ""
 
 
 def _record_detail(record: Mapping[str, Any]) -> str:

@@ -93,9 +93,8 @@ class RunBundle:
         results: list[dict[str, Any]] = []
         for r in self.records():
             data = r.get("data") or {}
-            if isinstance(data, dict):  # noqa: SIM102 nested branches preserve decision context
-                if data.get("stage") == stage_name or data.get("observed_stage") == stage_name:
-                    results.append(r)
+            if isinstance(data, dict) and data.get("stage") == stage_name:
+                results.append(r)
         return results
 
     def filter_by_turn(self, turn_id: str) -> list[dict[str, Any]]:

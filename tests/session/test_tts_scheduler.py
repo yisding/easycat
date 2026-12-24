@@ -1,4 +1,4 @@
-"""Tests for ``TTSScheduler`` extracted from Session in Phase 3."""
+"""Tests for ``TTSScheduler``."""
 
 from __future__ import annotations
 
@@ -182,11 +182,11 @@ def _build_scheduler(
     turn_manager = TurnManager(bus, config=TurnManagerConfig())
     turn_manager.bind_session(session_id)
 
-    audio_stage = AudioStage(_PassthroughNR(), echo_canceller=None, journal=journal)
-    vad_stage = VADStage(_NoopVAD(), journal=journal)
-    stt_stage = STTStage(_NoopSTT(), journal=journal)
-    transport_stage = TransportStage(transport, journal=journal)
-    tts_stage = TTSStage(tts, journal=journal)
+    audio_stage = AudioStage(_PassthroughNR(), echo_canceller=None)
+    vad_stage = VADStage(_NoopVAD())
+    stt_stage = STTStage(_NoopSTT())
+    transport_stage = TransportStage(transport)
+    tts_stage = TTSStage(tts)
 
     outbound_queue = BoundedAudioQueue(max_size=200, name="outbound")
     turn_identity: Epoch[TurnContext | None] = Epoch(None)
@@ -940,7 +940,7 @@ async def test_finalize_speaking_turn_rejects_same_state_activity_republication(
 
     finalizer = asyncio.create_task(scheduler.finalize_speaking_turn(turn))
     await drain_entered.wait()
-    turn_manager._state = TurnManagerState.BOT_SPEAKING
+    turn_manager._transition(TurnManagerState.BOT_SPEAKING, reason="test", observe=False)
     release_drain.set()
 
     assert await finalizer is False
@@ -982,16 +982,3 @@ async def test_finalize_speaking_turn_does_not_stop_successor_during_action_drai
     release_drain.set()
     assert await finalizer is False
     assert turn_manager.state.value == "bot_speaking"
-
-
-# ── Tests: synthesize_sentences stub ─────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_synthesize_sentences_raises_not_implemented() -> None:
-    tts = _RecordingTTS()
-    scheduler, _ = _build_scheduler(tts=tts)
-    turn = TurnContext("turn-1", CancelToken())
-
-    with pytest.raises(NotImplementedError):
-        await scheduler._synthesize_sentences(payloads=None, cancel_token=None, turn=turn)

@@ -10,6 +10,7 @@ from easycat.audio_format import PCM16_MONO_16K, AudioChunk
 from easycat.events import EventBus, TurnEnded, VADStartSpeaking, VADStopSpeaking
 from easycat.smart_turn import SmartTurnResult
 from easycat.turn_manager import TurnManager, TurnManagerConfig, TurnManagerState
+from tests.session.test_playout_tail import _Call
 
 
 def _chunk(n_bytes: int = 640) -> AudioChunk:
@@ -234,3 +235,27 @@ async def test_empty_audio_skips_detector():
     assert detector.call_count == 0
     # Turn should still end via timeout
     assert len(events) == 1
+
+
+# ── In a session ────────────────────────────────────────────────────
+
+
+async def test_session_journals_each_decision_under_its_turn():
+    detector = FakeSmartTurn(prediction=1, probability=0.9)
+    config = TurnManagerConfig(end_of_turn_silence_ms=5000, endpoint_detector=detector)
+
+    async with _Call(turn_manager_config=config) as call:
+        call.far_end.caller_speaks()
+        await call.reply_sent()
+
+        assert detector.call_count == 1
+        records = call.session.journal.read()
+        [started] = [record for record in records if record.name == "turn_started"]
+        [decision] = [
+            record
+            for record in records
+            if record.data.get("stage") == "turn" and record.name == "stage_complete"
+        ]
+        assert decision.turn_id == started.turn_id
+        assert decision.data["prediction"] == 1
+        assert decision.data["probability"] == 0.9

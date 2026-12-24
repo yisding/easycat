@@ -221,7 +221,7 @@ while it talks.
 | In what order is each chunk cleaned, checked and transcribed? | `session/_audio_router.py` |
 | What happens once the user stops? | `session/_turn_runner.py` |
 | How does text become queued sound? | `session/_tts_scheduler.py` |
-| How does everything stop? | `session/_cancel_orchestrator.py` |
+| How does everything stop? | `cancel_turn` in `session/_session.py` |
 | What did the user hear? | `session/interruption.py` |
 
 ## Words you will meet

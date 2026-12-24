@@ -179,7 +179,7 @@ class _Call:
         self.unheard_at: dict[type[Event], list[float]] = {}
         for event_type in (BotStoppedSpeaking, Interruption):
             self.unheard_at[event_type] = []
-            self.session.subscribe_event(event_type, self._record)
+            self.session.on(event_type, self._record)
 
     def _record(self, event: Event) -> None:
         self.unheard_at[type(event)].append(self.far_end.unheard_ms)
@@ -716,7 +716,7 @@ async def test_stop_from_a_call_ended_handler_does_not_wait() -> None:
     async def _stop(_event: Event) -> None:
         await call.session.stop()
 
-    call.session.subscribe_event(CallEnded, _stop)
+    call.session.on(CallEnded, _stop)
     call.far_end.caller_speaks()
     await call.reply_sent(frames=200)
     started = time.monotonic()
@@ -755,7 +755,7 @@ async def test_stop_from_an_audio_out_handler_does_not_wait_for_itself() -> None
             await call.session.stop()
             took.append(time.monotonic() - started)
 
-    call.session.subscribe_event(AudioOut, _stop)
+    call.session.on(AudioOut, _stop)
     call.far_end.caller_speaks()
     await _until(lambda: took)
 
@@ -802,6 +802,16 @@ async def test_interrupted_greeting_does_not_count_against_the_callers_turn() ->
 
         [interruption] = [r for r in call.session.journal.read() if r.name == "interruption"]
         assert interruption.turn_id is None
+
+
+async def test_caller_who_interrupts_the_greeting_hears_the_reply() -> None:
+    async with _Call(greeting="Welcome to the clinic.") as call:
+        await call.session.event_bus.emit(CallAnswered(call_sid="CA1"))
+        await call.reply_sent()
+        call.far_end.caller_speaks()
+        await _until(lambda: call.unheard_at[Interruption])
+
+        await call.reply_sent(frames=2 * _REPLY_FRAMES)
 
 
 async def test_one_interruption_for_a_reply_queued_behind_the_greeting() -> None:

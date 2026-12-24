@@ -88,10 +88,8 @@ def _filter_records(
         if name_set is not None and r.get("name") not in name_set:
             continue
         if stage is not None:
-            data = r.get("data") or {}
-            if not isinstance(data, dict):
-                continue
-            if data.get("stage") != stage and data.get("observed_stage") != stage:
+            data = r.get("data")
+            if not isinstance(data, dict) or data.get("stage") != stage:
                 continue
         if errors_only and not r.get("error"):
             continue

@@ -134,14 +134,7 @@ def test_barge_in_milestone_is_robust_to_record_order() -> None:
 def test_waterfall_carries_interruption_count_top_level() -> None:
     records = [
         _rec(1, "turn_started", wall_ms=0),
-        _rec(
-            2,
-            "control_signal",
-            wall_ms=100,
-            stage="tts",
-            signal_kind="interrupt",
-            signal_id="abc",
-        ),
+        _rec(2, "interruption", wall_ms=100),
         _rec(3, "turn_ended", wall_ms=200),
     ]
     (turn,) = turn_waterfall(records)
@@ -153,21 +146,6 @@ def test_waterfall_carries_interruption_count_top_level() -> None:
 def test_waterfall_interruption_count_defaults_to_zero() -> None:
     (turn,) = turn_waterfall([_rec(1, "stt_final", text="hi")])
     assert turn["interruption_count"] == 0
-
-
-def test_waterfall_ignores_non_string_interrupt_signal_id() -> None:
-    records = [
-        _rec(
-            1,
-            "control_signal",
-            signal_kind="interrupt",
-            signal_id=["malformed"],
-        ),
-    ]
-
-    (turn,) = turn_waterfall(records)
-
-    assert turn["interruption_count"] == 1
 
 
 # ── slow_barge_in card ───────────────────────────────────────────
@@ -202,10 +180,10 @@ def test_slow_barge_in_does_not_fire_on_fast_cutoff() -> None:
     assert not [i for i in report["issues"] if i["code"] == "slow_barge_in"]
 
 
-def test_slow_barge_in_handles_control_signal_interrupt() -> None:
+def test_slow_barge_in_measures_to_a_drain_ack() -> None:
     records = [
         _rec(1, "bot_started_speaking", wall_ms=0),
-        _rec(2, "control_signal", wall_ms=100, signal_kind="interrupt", signal_id="x"),
+        _rec(2, "interruption", wall_ms=100),
         _rec(3, "playback_mark_ack", wall_ms=1000),
     ]
     report = build_issues(records)

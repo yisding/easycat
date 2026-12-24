@@ -17,8 +17,8 @@ from easycat import EasyConfig, STTFinal, create_session
 from easycat.helpers import run_session
 
 session = create_session(EasyConfig(agent=my_agent, debug="full"))
-subscription = session.subscribe_event(STTFinal, lambda e: print(e.text))
-run_session(session)  # start, wait for shutdown signal, stop
+subscription = session.on(STTFinal, lambda e: print(e.text))
+run_session(session)  # start, wait until the conversation ends or Ctrl+C, stop
 ```
 
 Construction is safe off the event-loop thread. Async servers that build
@@ -27,9 +27,23 @@ sessions on a connection hot path may use
 and optional model initialization from blocking unrelated calls. Start, use,
 and stop the returned session on the owning event loop.
 
-For manual control, `await session.start()` begins audio capture and
-`await session.stop()` ends it. `async with session:` is the preferred idiom
-for tests and scripts — it calls `stop(force=True)` on exit.
+In your own event loop, one call covers the life of a conversation:
+
+```python
+await session.run()
+```
+
+It starts the session, waits until the caller leaves, the bot ends the call, or
+another task calls `stop()`, and then stops gracefully. Cancelling the task
+running it stops the session in the same way. When a server holds many sessions,
+`await manager.run(session)` on a `SessionManager` does the same and keeps the
+session in its registry meanwhile, so that `manager.stop_all()` can reach it.
+
+To do something of your own while the call lasts, use `async with session:`. It
+starts the session, and calls `stop(force=True)` on exit. Inside the block,
+`await session.wait_ended()` waits for the end of the conversation. For manual
+control, `await session.start()` begins audio capture and
+`await session.stop()` ends it.
 
 ## Stopping: `stop()` and `force`
 

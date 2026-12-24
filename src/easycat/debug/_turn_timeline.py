@@ -30,7 +30,6 @@ from easycat.runtime.records import (
     AGENT_REQUEST_STARTED_RECORD_NAME,
     BOT_STARTED_SPEAKING_RECORD_NAME,
     BOT_STOPPED_SPEAKING_RECORD_NAME,
-    CONTROL_SIGNAL_RECORD_NAME,
     INTERRUPTION_RECORD_NAME,
     NO_TURN_ID,
     PLAYBACK_MARK_ACK_RECORD_NAME,
@@ -186,7 +185,6 @@ def summarise_turns(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "stt_audio_bytes": 0,
                 "interruption_count": 0,
                 "error_count": 0,
-                "_interrupt_signal_ids": set(),
             }
             by_turn[turn_id] = bucket
             order.append(turn_id)
@@ -212,30 +210,13 @@ def summarise_turns(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
             if r.get("name") in (STAGE_START_RECORD_NAME, "stt_audio_in"):  # noqa: SIM102 nested branches preserve decision context
                 if isinstance(audio_bytes, int) and stage == "stt":
                     bucket["stt_audio_bytes"] += audio_bytes
-        # A single barge-in fans an InterruptSignal across all stages, so it
-        # produces one ``control_signal`` record per stage plus one
-        # ``interruption`` event. Count both here and choose in the post-pass
-        # below, so record order doesn't affect the result.
-        if r.get("name") == CONTROL_SIGNAL_RECORD_NAME:
-            data = r.get("data") or {}
-            if isinstance(data, dict) and data.get("signal_kind") == "interrupt":
-                signal_id = data.get("signal_id")
-                bucket["_interrupt_signal_ids"].add(
-                    signal_id if isinstance(signal_id, str) else ""
-                )
-        elif r.get("name") == INTERRUPTION_RECORD_NAME:
-            bucket["_interruption_events"] = bucket.get("_interruption_events", 0) + 1
+        if r.get("name") == INTERRUPTION_RECORD_NAME:
+            bucket["interruption_count"] += 1
         if r.get("error"):
             bucket["error_count"] += 1
     rolled: list[dict[str, Any]] = []
     for turn_id in order:
         bucket = by_turn[turn_id]
-        # Prefer the distinct signal ids; a turn without them still has its
-        # ``interruption`` events.
-        signal_count = len(bucket["_interrupt_signal_ids"])
-        event_count = bucket.pop("_interruption_events", 0)
-        bucket["interruption_count"] = signal_count if signal_count else event_count
-        bucket.pop("_interrupt_signal_ids", None)
         first = bucket["first_wall_ns"]
         last = bucket["last_wall_ns"]
         bucket["wall_ms"] = ((last - first) / 1_000_000) if first and last else None
@@ -275,19 +256,10 @@ def build_timeline(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
         data = r.get("data") or {}
         if not isinstance(data, dict):
             continue
-        stage = data.get("stage") or data.get("observed_stage")
+        stage = data.get("stage")
         if not isinstance(stage, str):
             continue
         name = r.get("name")
-        # Skip ``control_signal`` records when computing stage spans.
-        # Interrupts fan out across all stages, so each stage gets a
-        # ``control_signal`` with ``observed_stage`` set even when that stage
-        # had no real pipeline activity. Counting those here would render a
-        # synthetic instant-span for stages the turn never actually touched.
-        # ``stage_counts`` in ``summarise_turns`` still accounts for the
-        # signals.
-        if name == CONTROL_SIGNAL_RECORD_NAME:
-            continue
         slot = bucket["stages"].setdefault(
             stage,
             {"stage": stage, "first_wall_ns": None, "last_wall_ns": None, "record_count": 0},
@@ -563,9 +535,7 @@ def extract_turn_transcripts(records: list[dict[str, Any]]) -> list[dict[str, An
             if isinstance(txt, str) and txt:
                 bucket["user"] = txt
                 bucket["user_seq"] = seq
-        elif name == STAGE_COMPLETE_RECORD_NAME and (
-            data.get("stage") == "agent" or data.get("observed_stage") == "agent"
-        ):
+        elif name == STAGE_COMPLETE_RECORD_NAME and data.get("stage") == "agent":
             resp = data.get("response")
             if isinstance(resp, str) and resp:
                 bucket["agent"] = resp

@@ -31,6 +31,7 @@ from easycat.events import (
     CallRinging,
     Event,
     EventBus,
+    EventSubscription,
     VoicemailDetected,
 )
 from easycat.telephony._install import TELEPHONY_INSTALL_HINT
@@ -563,6 +564,7 @@ class OutboundCallManager:
         # subscriber does not mistake it for a provider terminal callback.
         self._synthetic_failure_event_ids: set[int] = set()
         self._started = False
+        self._subscriptions: list[EventSubscription] = []
         # Synchronous lifecycle methods cannot acquire ``_place_call_lock``.
         # Advance an epoch on every real start/stop transition instead, so an
         # in-flight REST create can detect that the lifecycle which authorized
@@ -597,10 +599,12 @@ class OutboundCallManager:
         if self._started:
             return
         self._lifecycle_epoch.bump(None)
-        self._event_bus.subscribe(CallRinging, self._on_call_ringing)
-        self._event_bus.subscribe(CallAnswered, self._on_call_answered)
-        self._event_bus.subscribe(CallEnded, self._on_call_ended)
-        self._event_bus.subscribe(CallFailed, self._on_call_failed)
+        self._subscriptions = [
+            self._event_bus.subscribe(CallRinging, self._on_call_ringing),
+            self._event_bus.subscribe(CallAnswered, self._on_call_answered),
+            self._event_bus.subscribe(CallEnded, self._on_call_ended),
+            self._event_bus.subscribe(CallFailed, self._on_call_failed),
+        ]
         self._started = True
         self._state = OutboundCallManagerState.IDLE
         self._active_call_sid = None
@@ -611,10 +615,8 @@ class OutboundCallManager:
         # will immediately complete any SID returned for this stale epoch.
         self._lifecycle_epoch.bump(None)
         if self._started:
-            self._event_bus.unsubscribe(CallRinging, self._on_call_ringing)
-            self._event_bus.unsubscribe(CallAnswered, self._on_call_answered)
-            self._event_bus.unsubscribe(CallEnded, self._on_call_ended)
-            self._event_bus.unsubscribe(CallFailed, self._on_call_failed)
+            for subscription in self._subscriptions:
+                subscription.unsubscribe()
         self._state = OutboundCallManagerState.IDLE
         self._active_call_sid = None
         self._owned_call_sids.clear()

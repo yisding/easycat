@@ -17,8 +17,7 @@ four-layer model.
 EasyCat has two event layers, and only one of them is meant for your code:
 
 - **EasyCat-level events** (this catalog) are emitted on the session
-  `EventBus`. Subscribe with `session.subscribe_event(STTFinal, handler)` or
-  `bus.subscribe(...)`. Every event carries optional `session_id` /
+  `EventBus`. Subscribe with `session.on(STTFinal, handler)`. Every event carries optional `session_id` /
   `turn_id` correlation fields (injected by `Session`) and a monotonic
   `timestamp`.
 - **Provider-scoped events** (`STTEvent`, `TTSEvent`) are produced by STT/TTS
@@ -30,11 +29,10 @@ EasyCat has two event layers, and only one of them is meant for your code:
 
 Handlers may be sync or async; `EventBus.emit()` dispatches inline in
 subscription order and also invokes handlers registered for parent classes,
-so subscribing to `Event` receives everything (`subscribe_all` does the
-same).
+so subscribing to `Event` receives everything. Pass a tuple of event types to
+give several of them one handler.
 
-`Session.subscribe_event(EventType, handler)` links the event class to the
-handler parameter for type checkers. For example, an `STTFinal` subscription
+`Session.on(EventType, handler)` links the event class to the handler parameter for type checkers. For example, an `STTFinal` subscription
 infers `event` as `STTFinal` in a lambda and rejects a callback annotated for an
 unrelated event type. Keep the returned subscription and call its idempotent
 `unsubscribe()` method when the listener's owner shuts down.

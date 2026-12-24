@@ -1,4 +1,4 @@
-"""Tests for easycat.strip_markdown — detection and stripping utilities."""
+"""Tests for easycat.strip_markdown."""
 
 from __future__ import annotations
 
@@ -8,15 +8,13 @@ from collections.abc import Callable
 
 import pytest
 
-from easycat.strip_markdown import _MarkdownReferenceScanner, has_markdown, strip_markdown
+from easycat.strip_markdown import _MarkdownReferenceScanner, strip_markdown
 
 # ── Adversarial DoS payloads ───────────────────────────────────────
 #
-# These exercise the bracket-scanning paths that were previously quadratic
-# (O(n^2)) on unbalanced input. ``"[" * n`` and ``"[" * n + "]"`` forced
-# ``strip_markdown`` to rescan every opener to end-of-string, and
-# ``"[" * n + ")"`` did the same for ``has_markdown``. The builders keep
-# functional coverage for those malformed shapes without wall-clock assertions.
+# Unbalanced brackets, where a naive scan looks for the partner of every opener
+# up to the end of the string. The builders cover these malformed shapes
+# without wall-clock assertions.
 _ADVERSARIAL_PAYLOADS: tuple[tuple[str, Callable[[int], str]], ...] = (
     ("open_brackets", lambda n: "[" * n),
     ("open_brackets_then_paren", lambda n: "[" * n + ")"),
@@ -28,134 +26,33 @@ def _malformed_destinations(count: int) -> str:
     return " ".join("[label](()" for _ in range(count))
 
 
-# ── has_markdown detection ─────────────────────────────────────────
-
-
-class TestHasMarkdown:
-    def test_plain_text(self) -> None:
-        assert not has_markdown("Hello, how can I help you today?")
-
-    def test_bold(self) -> None:
-        assert has_markdown("This is **bold** text")
-
-    def test_italic_asterisk(self) -> None:
-        assert has_markdown("This is *italic* text")
-
-    def test_italic_underscore(self) -> None:
-        assert has_markdown("This is _italic_ text")
-
-    def test_bold_underscore(self) -> None:
-        assert has_markdown("This is __bold__ text")
-
-    def test_heading(self) -> None:
-        assert has_markdown("# Heading")
-
-    def test_heading_h3(self) -> None:
-        assert has_markdown("### Sub-heading")
-
-    def test_link(self) -> None:
-        assert has_markdown("Click [here](https://example.com)")
-
-    def test_link_with_parenthesized_url(self) -> None:
-        assert has_markdown("See [Function](https://en.wikipedia.org/wiki/Function_(math))")
-
-    def test_inline_code(self) -> None:
-        assert has_markdown("Use `print()` to debug")
-
-    def test_fenced_code_block(self) -> None:
-        assert has_markdown("```\nprint('hello')\n```")
-
-    def test_unordered_list(self) -> None:
-        assert has_markdown("- item one\n- item two")
-
-    def test_ordered_list(self) -> None:
-        assert has_markdown("1. first\n2. second")
-
-    def test_blockquote(self) -> None:
-        assert has_markdown("> This is a quote")
-
-    def test_horizontal_rule(self) -> None:
-        assert has_markdown("---")
-
-    @pytest.mark.parametrize(
-        "rule",
-        [
-            "---",
-            "***",
-            "___",
-            "* * *",
-            "_ _ _",
-        ],
-    )
-    def test_horizontal_rule_variants_match_strip_markdown(self, rule: str) -> None:
-        """Every thematic break ``strip_markdown`` removes is also detected."""
-        text = f"Intro\n\n{rule}\n\nNext"
-        assert strip_markdown(text) == "Intro\n\nNext"
-        assert has_markdown(text)
-
-    def test_image(self) -> None:
-        assert has_markdown("![alt text](image.png)")
-
-    def test_image_with_parenthesized_url(self) -> None:
-        assert has_markdown("![alt text](https://example.com/a(b))")
-
-    def test_strikethrough(self) -> None:
-        assert has_markdown("~~deleted~~")
-
-    def test_snake_case_not_detected(self) -> None:
-        """Underscores in snake_case identifiers should not trigger detection."""
-        assert not has_markdown("The variable my_variable_name is defined")
-
-    @pytest.mark.parametrize(
-        "text",
-        ["foo__bar__baz", "Files test__one.py and test__two.py", "a__b c__d"],
-    )
-    def test_intraword_double_underscores_not_detected(self, text: str) -> None:
-        """Intraword ``__`` runs cannot open or close bold, so they are not markdown."""
-        assert not has_markdown(text)
-
-    def test_empty_string(self) -> None:
-        assert not has_markdown("")
-
-    @pytest.mark.parametrize(
-        "build", [b for _, b in _ADVERSARIAL_PAYLOADS], ids=[n for n, _ in _ADVERSARIAL_PAYLOADS]
-    )
-    def test_adversarial_brackets_not_detected(self, build: Callable[[int], str]) -> None:
-        assert has_markdown(build(2000)) is False
-
-
 class TestMarkdownReferenceScanner:
     @pytest.mark.parametrize(
-        ("text", "detected", "expected"),
+        ("text", "expected"),
         [
             (
                 "broken [x](a(b) then [ok](url)",
-                True,
                 "broken [x](a(b) then ok url",
             ),
             (
                 "broken [x](a(b then [ok](url)",
-                False,
                 "broken [x](a(b then [ok](url)",
             ),
             (
                 r"broken [x](a(b\) then [ok](url)",
-                True,
                 "broken [x](a(b) then ok url",
             ),
-            ("![one](img) and [two](url)", True, "one and two url"),
-            ("[label]   (url)", True, "label url"),
-            ("[outer [inner]](url)", True, "outer [inner] url"),
-            ('[Docs](https://example.test "title")', True, "Docs https://example.test"),
+            ("![one](img) and [two](url)", "one and two url"),
+            ("[label]   (url)", "label url"),
+            ("[outer [inner]](url)", "outer [inner] url"),
+            ('[Docs](https://example.test "title")', "Docs https://example.test"),
         ],
     )
-    def test_detection_and_rendering_share_reference_policy(
+    def test_references_are_rendered_and_malformed_ones_kept(
         self,
         text: str,
-        detected: bool,
         expected: str,
     ) -> None:
-        assert has_markdown(text) is detected
         assert strip_markdown(text) == expected
 
     @pytest.mark.parametrize(
@@ -185,7 +82,6 @@ class TestMarkdownReferenceScanner:
         (the big key on the right)`` was spoken as ``Press Enter the``. A line
         break between ``]`` and ``(`` also made one.
         """
-        assert has_markdown(text) is False
         assert strip_markdown(text) == text
 
     @pytest.mark.parametrize(
@@ -205,7 +101,6 @@ class TestMarkdownReferenceScanner:
         ],
     )
     def test_valid_destinations_with_titles_still_render(self, text: str, expected: str) -> None:
-        assert has_markdown(text) is True
         assert strip_markdown(text) == expected
 
     @pytest.mark.parametrize(
@@ -218,14 +113,12 @@ class TestMarkdownReferenceScanner:
     def test_escaped_angle_close_stays_inside_destination(self, text: str, expected: str) -> None:
         """A backslash-escaped ``>`` does not close an ``<...>`` destination,
         and the rendered URL runs to the unescaped closing ``>``."""
-        assert has_markdown(text) is True
         assert strip_markdown(text) == expected
 
     def test_backslash_does_not_escape_whitespace_in_destination(self) -> None:
         """CommonMark only escapes ASCII punctuation: ``foo\\ bar`` is two
         tokens, so the parenthetical is not a destination and stays prose."""
         text = "Use [x](foo\\ bar) here."
-        assert has_markdown(text) is False
         assert strip_markdown(text) == text
 
     @pytest.mark.parametrize(
@@ -240,7 +133,6 @@ class TestMarkdownReferenceScanner:
         self, build: Callable[[int], str]
     ) -> None:
         text = build(2000)
-        assert has_markdown(text) is False
         assert strip_markdown(text) == text
 
     @pytest.mark.parametrize(
@@ -279,11 +171,6 @@ class TestMarkdownReferenceScanner:
         text = prefix * n + inner.format(title="t" * n) + ")" * n
         expected = prefix * (n - 1) + "a x" + ")" * (n - 1)
 
-        assert has_markdown(text) is True
-        assert title_starts
-        assert len(title_starts) == len(set(title_starts))
-
-        title_starts.clear()
         assert strip_markdown(text) == expected
         assert title_starts
         assert len(title_starts) == len(set(title_starts))
@@ -542,8 +429,8 @@ class TestStripMarkdown:
         text = "A\n\n___\n\nB\n\n___\n\nC"
         assert strip_markdown(text) == "A\n\nB\n\nC"
 
-    @pytest.mark.parametrize("rule", ["___", "_____", "****"])
-    def test_horizontal_rule_underscores_and_long_asterisks_removed(self, rule: str) -> None:
+    @pytest.mark.parametrize("rule", ["___", "_____", "_ _ _", "***", "****", "* * *"])
+    def test_horizontal_rule_underscores_and_asterisks_removed(self, rule: str) -> None:
         # HR lines are stripped before the emphasis passes, which would otherwise
         # eat part of the rule and leave a stray "_" / "**" that TTS would speak.
         result = strip_markdown(f"Above\n{rule}\nBelow")
@@ -986,7 +873,6 @@ def test_strip_markdown_fence_run_inside_inline_span_is_span_content(
     text = "``a ```b``` c``"
 
     assert strip_markdown(text, normalize_code_spans=normalize_code_spans) == "a ```b``` c"
-    assert has_markdown(text)
 
 
 @pytest.mark.parametrize(
@@ -1306,7 +1192,6 @@ def test_strip_markdown_strips_tilde_fenced_code_markers(text: str, expected: st
 
     Left verbatim, TTS would speak the fence delimiters and the info string.
     """
-    assert has_markdown(text)
     assert strip_markdown(text) == expected
 
 
@@ -1360,7 +1245,6 @@ def test_strip_markdown_keeps_section_number_of_numbered_heading(text: str, expe
 )
 def test_strip_markdown_removes_setext_level_two_underline(text: str) -> None:
     """A ``---`` setext underline is removed (it doubles as a thematic break)."""
-    assert has_markdown(text)
     stripped = strip_markdown(text)
     assert "-" not in stripped
     assert stripped.startswith("Summary")
@@ -1382,7 +1266,6 @@ def test_strip_markdown_removes_setext_level_one_underline(text: str) -> None:
     Only the heading text should reach TTS; the underline is decoration,
     just like the ``---`` underline of a level-2 setext heading.
     """
-    assert has_markdown(text)
     stripped = strip_markdown(text)
     assert "=" not in stripped
     assert "Summary" in stripped

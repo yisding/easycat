@@ -216,8 +216,7 @@ async def test_start_preserves_warmup_error_and_blocks_restart_after_failed_roll
     assert isinstance(session._lifecycle_cleanup_error, RuntimeError)
     assert session._event_subscriptions == []
     assert external.active is True
-    assert bus.subscribers(TurnStarted) == [observed.append]
-    assert getattr(bus, "_easycat_was_shared_by_sessions", False)
+    assert bus._handlers[TurnStarted] == [observed.append]
 
     with pytest.raises(RuntimeError, match="cleanup is incomplete"):
         await session.start()
@@ -424,7 +423,7 @@ async def test_session_default_construction():
     session = Session(_full_config())
     assert session.turn_state == TurnState.IDLE
     assert not session.is_running
-    assert session.cancel_token is None
+    assert session._turn is None
     for removed in ("shutdown", "close", "destroy"):
         assert not hasattr(session, removed)
 
@@ -616,18 +615,14 @@ async def test_session_stop_retries_after_backend_finalize_failure() -> None:
     journal = FailingOnceJournal()
     session = Session(_full_config(journal=journal))
     await session.start()
-    waiter = asyncio.create_task(session.wait_closed())
-    await asyncio.sleep(0)
 
     with pytest.raises(RuntimeError, match="finalize failed"):
         await session.stop()
 
     assert session._closed is False
-    assert waiter.done() is False
 
     await session.stop()
 
-    await asyncio.wait_for(waiter, timeout=1.0)
     assert session._closed is True
     assert session.journal.read() == []
     assert journal.finalize_calls == 2
@@ -1085,7 +1080,6 @@ async def test_cancel_turn_reclaims_late_context_for_captured_manager_turn():
         await asyncio.wait_for(transport.clear_entered.wait(), timeout=1)
         late_turn = TurnContext("late-turn", manager_token)
         session._turn = late_turn
-        session._turn_generation = late_turn.generation
 
         transport.release_clear.set()
         await cancel_task
@@ -1117,7 +1111,6 @@ async def test_stale_cancel_turn_cleanup_preserves_barge_in_successor():
     session._is_running = True
     old_turn = TurnContext("old-turn", CancelToken())
     session._turn = old_turn
-    session._turn_generation = old_turn.generation
     session._turn_manager.begin_application_turn(old_turn.id, old_turn.cancel_token)
     await session._turn_manager.bot_started_speaking()
     cancel_task = asyncio.create_task(session.cancel_turn())
@@ -1176,7 +1169,6 @@ async def test_stale_cancel_tts_playback_preserves_barge_in_successor():
     session._is_running = True
     old_turn = TurnContext("old-turn", CancelToken())
     session._turn = old_turn
-    session._turn_generation = old_turn.generation
     session._turn_manager.begin_application_turn(old_turn.id, old_turn.cancel_token)
     await session._turn_manager.bot_started_speaking()
     cancel_task = asyncio.create_task(session.cancel_tts_playback())
@@ -1192,7 +1184,9 @@ async def test_stale_cancel_tts_playback_preserves_barge_in_successor():
 
         # The successor can finish its agent work and begin playback while
         # the old transport clear remains blocked.
-        session._turn_manager._state = TurnManagerState.BOT_SPEAKING
+        session._turn_manager._transition(
+            TurnManagerState.BOT_SPEAKING, reason="test", observe=False
+        )
 
         transport.release_first_clear.set()
         await cancel_task
@@ -1210,11 +1204,7 @@ async def test_stale_cancel_tts_playback_preserves_barge_in_successor():
 
 
 @pytest.mark.asyncio
-async def test_cancel_turn_barge_in_propagates_signal_through_all_stages():
-    """WS3 T3.8: a barge-in must dispatch an InterruptSignal through
-    every stage, producing one ControlSignalRecord per stage in the
-    journal so replay can see who observed the signal and when.
-    """
+async def test_cancel_turn_barge_in_journals_one_interruption():
     journal = InMemoryRingBuffer(capacity=64)
     session = Session(_full_config(journal=journal))
     session._turn_state = TurnState.BOT_SPEAKING
@@ -1222,30 +1212,8 @@ async def test_cancel_turn_barge_in_propagates_signal_through_all_stages():
 
     await session.cancel_turn(barge_in=True)
 
-    signal_records = [r for r in journal.read() if r.kind == JournalRecordKind.CONTROL]
-    # One per stage plus the trailing cause record.
-    stage_records = [r for r in signal_records if r.name == "control_signal"]
-    cause_records = [r for r in signal_records if r.name == "control_signal_cause"]
-    observed = {r.data["observed_stage"] for r in stage_records}
-    # Telephony doesn't have its own stage; the session only fans the
-    # signal through helpers when at least one is registered.
-    assert observed == {
-        "transport",
-        "tts",
-        "agent",
-        "turn",
-        "stt",
-        "vad",
-        "audio",
-    }
-    # Every stage record carries the same signal_id so a replay UI can
-    # group the upstream walk into one logical event.
-    signal_ids = {r.data["signal_id"] for r in stage_records}
-    assert len(signal_ids) == 1
-    # The cause record links the signal back to "barge_in".
-    assert len(cause_records) == 1
-    assert cause_records[0].data["cause"] == "barge_in"
-    assert cause_records[0].data["signal_id"] == next(iter(signal_ids))
+    (record,) = [r for r in journal.read() if r.kind == JournalRecordKind.CONTROL]
+    assert (record.name, record.turn_id) == ("interruption", "test-turn-signal")
 
 
 @pytest.mark.asyncio
@@ -1273,7 +1241,7 @@ async def test_runtime_barge_in_returns_after_cutoff_before_slow_handlers_finish
 
     session.event_bus.subscribe(Interruption, slow_handler)
 
-    result = await asyncio.wait_for(session._cancel.for_barge_in(), timeout=0.25)
+    result = await asyncio.wait_for(session._begin_barge_in(), timeout=0.25)
 
     assert result is True
     assert transport.cleared.is_set()
@@ -1303,7 +1271,7 @@ async def test_graceful_stop_drains_barge_in_cleanup_before_provider_teardown():
         handler_finished.set()
 
     session.event_bus.subscribe(Interruption, slow_handler)
-    assert await session._cancel.for_barge_in() is True
+    assert await session._begin_barge_in() is True
     await asyncio.wait_for(handler_started.wait(), timeout=0.25)
 
     stopping = asyncio.create_task(session.stop())
@@ -1325,7 +1293,7 @@ async def test_vad_barge_in_starts_successor_while_old_notifications_drain():
     session._is_running = True
     old_turn = TurnContext("old-turn", CancelToken())
     session._turn = old_turn
-    session._turn_manager._state = TurnManagerState.BOT_SPEAKING
+    session._turn_manager._transition(TurnManagerState.BOT_SPEAKING, reason="test", observe=False)
     handler_started = asyncio.Event()
     handler_release = asyncio.Event()
 
@@ -1350,35 +1318,53 @@ async def test_vad_barge_in_starts_successor_while_old_notifications_drain():
         await session.stop(force=True)
 
 
+class StuckClearTransport(FakeTransport):
+    def __init__(self) -> None:
+        super().__init__()
+        self.clear_started = asyncio.Event()
+        self.clear_cancelled = asyncio.Event()
+
+    async def clear_audio(self) -> None:
+        self.clear_started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            self.clear_cancelled.set()
+            raise
+
+
 @pytest.mark.asyncio
 async def test_runtime_barge_in_bounds_a_stuck_transport_clear(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    class StuckClearTransport(FakeTransport):
-        def __init__(self) -> None:
-            super().__init__()
-            self.clear_started = asyncio.Event()
-            self.clear_cancelled = asyncio.Event()
-
-        async def clear_audio(self) -> None:
-            self.clear_started.set()
-            try:
-                await asyncio.Event().wait()
-            except asyncio.CancelledError:
-                self.clear_cancelled.set()
-                raise
-
     monkeypatch.setattr("easycat.session._session._BARGE_IN_CUTOFF_TIMEOUT_S", 0.01)
     transport = StuckClearTransport()
     session = Session(_full_config(transport=transport))
     session._turn = TurnContext("stuck-clear-turn", CancelToken())
 
-    result = await asyncio.wait_for(session._cancel.for_barge_in(), timeout=0.1)
+    result = await asyncio.wait_for(session._begin_barge_in(), timeout=0.1)
 
     assert result is True
     assert transport.clear_started.is_set()
     assert transport.clear_cancelled.is_set()
     await session._runtime_scope.drain("barge_in_cleanup")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["cancel_turn", "cancel_tts_playback", "reset_state"])
+async def test_every_way_to_silence_the_bot_bounds_a_stuck_transport_clear(
+    command: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("easycat.session._session._BARGE_IN_CUTOFF_TIMEOUT_S", 0.01)
+    transport = StuckClearTransport()
+    session = Session(_full_config(transport=transport))
+    session._turn_manager._transition(TurnManagerState.BOT_SPEAKING, reason="test", observe=False)
+    session._turn = TurnContext("stuck-clear-turn", CancelToken())
+
+    await asyncio.wait_for(getattr(session, command)(), timeout=1)
+
+    assert transport.clear_cancelled.is_set()
+    assert session.turn_state == TurnState.IDLE
 
 
 @pytest.mark.asyncio
@@ -1397,7 +1383,7 @@ async def test_cancel_tts_playback_resets_state():
 @pytest.mark.asyncio
 async def test_text_replacement_cutoff_preserves_agent_turn_state():
     session = Session(_full_config())
-    session._turn_manager._state = TurnManagerState.BOT_SPEAKING
+    session._turn_manager._transition(TurnManagerState.BOT_SPEAKING, reason="test", observe=False)
     turn = TurnContext("replacement-turn", CancelToken())
     session._turn = turn
     await session._outbound_queue.put(_make_chunk())

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from easycat.events import DTMF, CallAnswered, CallEnded, EventBus
+from easycat.events import DTMF, CallAnswered, CallEnded, CallFailed, EventBus
 from easycat.telephony import (
     TwilioCallSessionIndex,
     TwilioWebhookSignatureError,
@@ -172,7 +172,14 @@ def test_twilio_app_settings_can_require_auth_and_validate_session_limit() -> No
 
 
 @pytest.mark.asyncio
-async def test_twilio_call_session_index_tracks_and_unsubscribes() -> None:
+@pytest.mark.parametrize(
+    "over",
+    [CallEnded(call_sid="CA123"), CallFailed(call_sid="CA123", reason="busy")],
+    ids=lambda event: type(event).__name__,
+)
+async def test_twilio_call_session_index_tracks_and_unsubscribes(
+    over: CallEnded | CallFailed,
+) -> None:
     bus = EventBus()
     session = SimpleNamespace(event_bus=bus)
     index = TwilioCallSessionIndex()
@@ -180,7 +187,7 @@ async def test_twilio_call_session_index_tracks_and_unsubscribes() -> None:
 
     await bus.emit(CallAnswered(call_sid="CA123"))
     assert index.get("CA123") is session
-    await bus.emit(CallEnded(call_sid="CA123"))
+    await bus.emit(over)
     assert index.get("CA123") is None
 
     cleanup()

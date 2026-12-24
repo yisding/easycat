@@ -44,7 +44,8 @@ async def test_turn_helper_force_stops_the_session_when_no_reply_arrives() -> No
 
     assert not session.is_running
     assert session.event_bus._handlers[BotStoppedSpeaking] == handlers_before
-    await asyncio.wait_for(session.wait_closed(), 5.0)
+    await asyncio.wait_for(session.wait_ended(), 5.0)
+    assert session._closed
 
 
 async def test_api_serves_text_session_records(tmp_path):
@@ -129,7 +130,7 @@ async def test_api_filters_records_by_stage_and_turn(tmp_path):
         assert tts_only["total"] < all_recs["total"]
         for r in tts_only["records"]:
             data = r.get("data") or {}
-            assert data.get("stage") == "tts" or data.get("observed_stage") == "tts"
+            assert data.get("stage") == "tts"
 
 
 async def test_api_records_full_text_search_filters(tmp_path):

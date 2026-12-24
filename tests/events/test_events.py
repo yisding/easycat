@@ -2,6 +2,7 @@ import asyncio
 import functools
 import inspect
 import logging
+from typing import Any
 
 import pytest
 
@@ -405,45 +406,18 @@ async def test_eventbus_async_handler():
     assert received[0].text == "async hello"
 
 
-def test_eventbus_subscribers_snapshot_excludes_globals_and_parents():
-    bus = EventBus()
-
-    def exact(event: STTFinal) -> None: ...
-
-    def global_handler(event: Event) -> None: ...
-
-    bus.subscribe(STTFinal, exact)
-    bus.subscribe_all(global_handler)
-    # A parent-class subscription must not leak into the exact-type snapshot.
-    bus.subscribe(Event, global_handler)
-
-    snapshot = bus.subscribers(STTFinal)
-    assert snapshot == [exact]
-    # Snapshot is a copy: later subscriptions do not mutate it.
-    bus.subscribe(STTFinal, lambda e: None)
-    assert snapshot == [exact]
-    assert len(bus.subscribers(STTFinal)) == 2
-
-
-def test_eventbus_subscribers_empty_for_unknown_type():
-    bus = EventBus()
-    assert bus.subscribers(STTFinal) == []
-    # Querying must not create an empty bucket in the underlying defaultdict.
-    assert STTFinal not in bus._handlers
-
-
 @pytest.mark.asyncio
-async def test_eventbus_reserved_handler_precedes_global_and_public_observers() -> None:
+async def test_eventbus_reserved_handler_precedes_public_observers() -> None:
     bus = EventBus()
     order: list[str] = []
     reserved = bus._subscribe_reserved(STTFinal, lambda _event: order.append("reserved"))
-    bus.subscribe_all(lambda _event: order.append("global"))
+    bus.subscribe(Event, lambda _event: order.append("any"))
     public = bus.subscribe(STTFinal, lambda _event: order.append("public"))
 
     await bus.emit(STTFinal(text="first"))
 
-    assert order == ["reserved", "global", "public"]
-    assert len(bus.subscribers(STTFinal)) == 1
+    assert order == ["reserved", "public", "any"]
+    assert len(bus._handlers[STTFinal]) == 1
 
     reserved.unsubscribe()
     public.unsubscribe()
@@ -451,7 +425,7 @@ async def test_eventbus_reserved_handler_precedes_global_and_public_observers() 
     await bus.emit(STTFinal(text="second"))
 
     assert not reserved.active
-    assert order == ["global"]
+    assert order == ["any"]
 
 
 @pytest.mark.asyncio
@@ -463,7 +437,7 @@ async def test_eventbus_reserved_failure_prevents_public_observation() -> None:
         raise RuntimeError("private lifecycle failed")
 
     bus._subscribe_reserved(STTFinal, fail)
-    bus.subscribe_all(observed.append)
+    bus.subscribe(Event, observed.append)
     bus.subscribe(STTFinal, observed.append)
 
     with pytest.raises(RuntimeError, match="private lifecycle failed"):
@@ -496,21 +470,6 @@ async def test_eventbus_no_cross_event_dispatch():
 
 
 @pytest.mark.asyncio
-async def test_eventbus_unsubscribe():
-    bus = EventBus()
-    received: list = []
-
-    def handler(event: STTFinal) -> None:
-        received.append(event)
-
-    bus.subscribe(STTFinal, handler)
-    bus.unsubscribe(STTFinal, handler)
-
-    await bus.emit(STTFinal(text="hello"))
-    assert len(received) == 0
-
-
-@pytest.mark.asyncio
 async def test_eventbus_subscription_token_unsubscribes_idempotently():
     bus = EventBus()
     received: list[STTFinal] = []
@@ -528,7 +487,7 @@ async def test_eventbus_subscription_token_unsubscribes_idempotently():
 
 
 @pytest.mark.asyncio
-async def test_eventbus_handler_error_does_not_stop_others():
+async def test_eventbus_handler_error_does_not_stop_others(caplog: pytest.LogCaptureFixture):
     bus = EventBus()
     received: list = []
 
@@ -543,11 +502,9 @@ async def test_eventbus_handler_error_does_not_stop_others():
 
     await bus.emit(STTFinal(text="hello"))
     assert len(received) == 1
-    assert bus.handler_failures == 1
-    assert bus.last_handler_error is not None
-    assert bus.last_handler_error.handler_name == "bad_handler"
-    assert bus.last_handler_error.event_type == "STTFinal"
-    assert isinstance(bus.last_handler_error.exception, RuntimeError)
+    [record] = caplog.records
+    assert record.getMessage() == "Error in handler bad_handler for event STTFinal"
+    assert record.exc_info is not None and record.exc_info[0] is RuntimeError
 
 
 def test_eventbus_rejects_unknown_handler_error_policy():
@@ -581,7 +538,9 @@ def test_eventbus_rejects_oversized_int_slow_handler_threshold_with_value_error(
 
 
 @pytest.mark.asyncio
-async def test_eventbus_raise_error_policy_stops_and_propagates():
+async def test_eventbus_raise_error_policy_stops_and_propagates(
+    caplog: pytest.LogCaptureFixture,
+):
     bus = EventBus(handler_error_policy="raise")
     received: list[STTFinal] = []
 
@@ -599,13 +558,13 @@ async def test_eventbus_raise_error_policy_stops_and_propagates():
 
     assert received == []
     assert bus.handler_error_policy == "raise"
-    assert bus.handler_failures == 1
-    assert bus.last_handler_error is not None
-    assert bus.last_handler_error.handler_name == "bad_handler"
+    assert "Error in handler bad_handler for event STTFinal" in caplog.text
 
 
 @pytest.mark.asyncio
-async def test_eventbus_raise_error_policy_propagates_async_handler_error():
+async def test_eventbus_raise_error_policy_propagates_async_handler_error(
+    caplog: pytest.LogCaptureFixture,
+):
     bus = EventBus(handler_error_policy="raise")
     received: list[STTFinal] = []
 
@@ -620,9 +579,7 @@ async def test_eventbus_raise_error_policy_propagates_async_handler_error():
         await bus.emit(STTFinal(text="hello"))
 
     assert received == []
-    assert bus.handler_failures == 1
-    assert bus.last_handler_error is not None
-    assert bus.last_handler_error.handler_name == "bad_handler"
+    assert "Error in handler bad_handler for event STTFinal" in caplog.text
 
 
 @pytest.mark.asyncio
@@ -651,19 +608,10 @@ async def test_eventbus_handler_error_with_partial_logs_and_continues(
     )
 
 
-@pytest.mark.asyncio
-async def test_eventbus_subscribe_all_receives_multiple_event_types():
-    bus = EventBus()
-    received: list[str] = []
-
-    def handler(event: object) -> None:
-        received.append(type(event).__name__)
-
-    bus.subscribe_all(handler)
-    await bus.emit(STTPartial(text="p"))
-    await bus.emit(STTFinal(text="f"))
-
-    assert received == ["STTPartial", "STTFinal"]
+@pytest.mark.parametrize("not_an_event", ["stt_final", STTEvent, (), (STTFinal, str), [STTFinal]])
+def test_subscribing_to_something_that_is_no_event_says_what_to_pass(not_an_event: Any):
+    with pytest.raises(TypeError, match="Pass an event class from easycat.events, such as STTF"):
+        EventBus().subscribe(not_an_event, print)
 
 
 @pytest.mark.asyncio
@@ -681,36 +629,6 @@ async def test_eventbus_event_subscriber_receives_telephony_helper_events():
     await bus.emit(changed)
 
     assert received == [screening, action, changed]
-
-
-@pytest.mark.asyncio
-async def test_eventbus_unsubscribe_all():
-    bus = EventBus()
-    received: list[str] = []
-
-    def handler(event: object) -> None:
-        received.append(type(event).__name__)
-
-    bus.subscribe_all(handler)
-    bus.unsubscribe_all(handler)
-    await bus.emit(STTFinal(text="hello"))
-
-    assert not received
-
-
-@pytest.mark.asyncio
-async def test_eventbus_subscribe_all_token_unsubscribes_idempotently():
-    bus = EventBus()
-    received: list[str] = []
-
-    token = bus.subscribe_all(lambda event: received.append(type(event).__name__))
-    token.unsubscribe()
-    token.unsubscribe()
-
-    await bus.emit(STTFinal(text="hello"))
-
-    assert token.active is False
-    assert received == []
 
 
 @pytest.mark.asyncio

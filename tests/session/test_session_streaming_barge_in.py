@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from unittest.mock import Mock
 
 import pytest
 
@@ -58,9 +59,8 @@ async def _wait_for_active_cancel_token(
 ) -> CancelToken:
     """Wait for real agent output and return the turn token that produced it."""
     await asyncio.wait_for(first_delta.wait(), timeout=1.0)
-    token = session.cancel_token
-    assert token is not None
-    return token
+    assert session._turn is not None
+    return session._turn.cancel_token
 
 
 @pytest.mark.asyncio
@@ -174,8 +174,8 @@ async def test_session_barge_in_completes_tool_calls():
         await asyncio.wait_for(tool_started_event.wait(), timeout=1.0)
 
         # Simulate barge-in while tool call is in-flight.
-        assert session.cancel_token is not None
-        session.cancel_token.cancel()
+        assert session._turn is not None
+        session._turn.cancel_token.cancel()
 
         await asyncio.wait_for(tool_result_event.wait(), timeout=1.0)
     finally:
@@ -296,7 +296,10 @@ async def test_session_barge_in_streaming_task_cancel_records_interruption():
 
 
 @pytest.mark.asyncio
-async def test_session_barge_in_writes_interruption_journal_record():
+@pytest.mark.parametrize("notified", [True, False])
+async def test_session_barge_in_writes_interruption_journal_record(
+    notified: bool, monkeypatch: pytest.MonkeyPatch
+):
     agent = FastDoneAgent()
     tts = SlowStartTTS()
     journal = InMemoryRingBuffer()
@@ -312,6 +315,9 @@ async def test_session_barge_in_writes_interruption_journal_record():
             journal=journal,
         )
     )
+    if not notified:
+        failing_bridge = Mock(side_effect=RuntimeError("history is read-only"))
+        monkeypatch.setattr(agent, "apply_interruption", failing_bridge)
     token = CancelToken()
     session._turn = TurnContext("turn-interruption-journal", token)
 
@@ -333,7 +339,7 @@ async def test_session_barge_in_writes_interruption_journal_record():
         "source": "streaming_turn",
         "mode": "truncate",
         "text_spoken": "",
-        "notified": True,
+        "notified": notified,
     }
 
 

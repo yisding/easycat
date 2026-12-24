@@ -723,9 +723,8 @@ class EventBus:
     dispatching remaining public handlers. Reserved internal lifecycle handlers
     always fail closed before public observation. Use
     ``handler_error_policy="raise"`` in tests or strict app code when any public
-    handler failure should abort dispatch and propagate to the emitter. Use the
-    returned :class:`EventSubscription` when lifecycle ownership matters; the
-    older ``unsubscribe(event_type, handler)`` form remains supported.
+    handler failure should abort dispatch and propagate to the emitter. Stop
+    listening through the :class:`EventSubscription` that ``subscribe`` returns.
     """
 
     def __init__(
@@ -742,16 +741,10 @@ class EventBus:
             raise ValueError("handler_error_policy must be either 'continue' or 'raise'")
         self._handlers: defaultdict[type, list[EventHandler]] = defaultdict(list)
         self._reserved_handlers: defaultdict[type, list[EventHandler]] = defaultdict(list)
-        self._all_handlers: list[EventHandler] = []
-        self._handler_failures = 0
-        self._last_handler_error: HandlerDispatchError | None = None
         self._slow_handler_threshold_s = slow_handler_threshold_s
         self._handler_error_policy = handler_error_policy
-
-    @property
-    def handler_failures(self) -> int:
-        """Number of handler exceptions observed by this bus."""
-        return self._handler_failures
+        # Set by the Session that owns this bus. A bus serves one session.
+        self._session_id: str | None = None
 
     @property
     def slow_handler_threshold_s(self) -> float | None:
@@ -763,72 +756,35 @@ class EventBus:
         """How ``emit`` handles exceptions raised by event handlers."""
         return self._handler_error_policy
 
-    @property
-    def last_handler_error(self) -> HandlerDispatchError | None:
-        """Most recent handler exception metadata, if any."""
-        return self._last_handler_error
-
-    def subscribe(self, event_type: type, handler: EventHandler) -> EventSubscription:
-        """Register a handler for a specific event type."""
-        self._handlers[event_type].append(handler)
-        return EventSubscription(self, event_type, handler)
-
-    def _subscribe_reserved(
-        self,
-        event_type: type,
-        handler: EventHandler,
+    def subscribe(
+        self, event_type: type | tuple[type, ...], handler: EventHandler
     ) -> EventSubscription:
-        """Register an internal handler that runs before every public observer."""
-        self._reserved_handlers[event_type].append(handler)
-        return EventSubscription(self, event_type, handler, reserved=True)
+        """Call ``handler`` with each event of a type, or of any type in a tuple.
 
-    def unsubscribe(self, event_type: type, handler: EventHandler) -> None:
-        """Remove a handler for a specific event type."""
-        handlers = self._handlers.get(event_type)
-        if not handlers:
-            return
-        try:
-            handlers.remove(handler)
-        except ValueError:
-            pass
-
-    def _unsubscribe_reserved(self, event_type: type, handler: EventHandler) -> None:
-        handlers = self._reserved_handlers.get(event_type)
-        if not handlers:
-            return
-        try:
-            handlers.remove(handler)
-        except ValueError:
-            pass
-
-    def subscribers(self, event_type: type) -> list[EventHandler]:
-        """Return a snapshot of handlers registered for the exact event type.
-
-        Only handlers registered via :meth:`subscribe` for *this exact* type are
-        included — parent-class handlers and :meth:`subscribe_all` handlers are
-        excluded, matching the buckets :meth:`emit` walks per class. The result
-        is a fresh list, so callers may iterate or filter it without observing
-        later subscribe/unsubscribe mutations. Intended for collaborators that
-        must reason about who else listens to an internal event (e.g. a router
-        deciding whether it is the sole owner of a bus-scoped callback).
+        A handler for a parent class also receives the events of its subclasses,
+        so a handler for ``Event`` receives everything.
         """
-        handlers = self._handlers.get(event_type)
-        return list(handlers) if handlers else []
+        event_types = event_type if isinstance(event_type, tuple) else (event_type,)
+        if not event_types or not all(
+            isinstance(each, type) and issubclass(each, Event) for each in event_types
+        ):
+            raise TypeError(
+                "Pass an event class from easycat.events, such as STTFinal, "
+                f"or a tuple of them, not {event_type!r}"
+            )
+        return self._add(handler, [self._handlers[each] for each in event_types])
 
-    def subscribe_all(self, handler: EventHandler) -> EventSubscription:
-        """Register a handler that receives every emitted event."""
-        self._all_handlers.append(handler)
-        return EventSubscription(self, None, handler, all_events=True)
+    def _subscribe_reserved(self, event_type: type, handler: EventHandler) -> EventSubscription:
+        """Register an internal handler that runs before every public observer."""
+        return self._add(handler, [self._reserved_handlers[event_type]])
 
-    def unsubscribe_all(self, handler: EventHandler) -> None:
-        """Remove a global handler registered by ``subscribe_all``."""
-        try:
-            self._all_handlers.remove(handler)
-        except ValueError:
-            pass
+    def _add(self, handler: EventHandler, buckets: list[list[EventHandler]]) -> EventSubscription:
+        for bucket in buckets:
+            bucket.append(handler)
+        return EventSubscription(handler, buckets)
 
     async def emit(self, event: Event) -> None:
-        """Emit an event to matching and global handlers.
+        """Emit an event to its handlers.
 
         Handlers registered for the exact event type **and** any of its
         parent classes (up to and including :class:`Event`) are invoked.
@@ -838,17 +794,12 @@ class EventBus:
         """
         event_type = type(event)
         # Reserved exact-type handlers establish private lifecycle state before
-        # the event becomes visible to subscribe_all(), exact-type, or parent
-        # observers. They are intentionally excluded from ``subscribers()``.
+        # the event becomes visible to exact-type or parent observers.
         reserved = self._reserved_handlers.get(event_type)
         handlers: list[EventHandler] = list(reserved) if reserved else []
         reserved_count = len(handlers)
-        # Build the handler list lazily.  This runs on the per-audio-chunk hot
-        # path, so avoid the ``list(...)`` copy when there are no global
-        # handlers, and read ``_handlers`` with ``.get`` so an emit with no
-        # subscriber does not mutate the defaultdict with an empty bucket.
-        if self._all_handlers:
-            handlers.extend(self._all_handlers)
+        # Read ``_handlers`` with ``.get`` so an emit with no subscriber does
+        # not add an empty bucket.
         for cls in event_type.__mro__:
             bucket = self._handlers.get(cls)
             if bucket:
@@ -861,13 +812,7 @@ class EventBus:
                 result = handler(event)
                 if asyncio.iscoroutine(result):
                     await result
-            except Exception as exc:
-                self._handler_failures += 1
-                self._last_handler_error = HandlerDispatchError(
-                    handler_name=_handler_name(handler),
-                    event_type=event_type.__name__,
-                    exception=exc,
-                )
+            except Exception:
                 logger.exception(
                     "Error in handler %s for event %s",
                     _handler_name(handler),
@@ -890,52 +835,21 @@ class EventBus:
                     )
 
 
-@dataclass(frozen=True)
-class HandlerDispatchError:
-    """Metadata for the most recent EventBus handler exception."""
-
-    handler_name: str
-    event_type: str
-    exception: Exception
-
-
 class EventSubscription:
-    """Handle returned by :meth:`EventBus.subscribe`.
+    """Handle returned by ``Session.on()`` and :meth:`EventBus.subscribe`."""
 
-    Calling :meth:`unsubscribe` is idempotent, which makes it safe to keep the
-    token on long-lived collaborators and release it during teardown without
-    tracking whether teardown already ran.
-    """
-
-    def __init__(
-        self,
-        bus: EventBus,
-        event_type: type | None,
-        handler: EventHandler,
-        *,
-        all_events: bool = False,
-        reserved: bool = False,
-    ) -> None:
-        self._bus = bus
-        self.event_type = event_type
-        self.handler = handler
-        self.all_events = all_events
-        self.reserved = reserved
-        self._active = True
+    def __init__(self, handler: EventHandler, buckets: list[list[EventHandler]]) -> None:
+        self._handler = handler
+        self._buckets = buckets
 
     @property
     def active(self) -> bool:
-        """Whether this token is still subscribed."""
-        return self._active
+        """Whether the handler is still subscribed."""
+        return bool(self._buckets)
 
     def unsubscribe(self) -> None:
-        """Remove this subscription if it is still active."""
-        if not self._active:
-            return
-        if self.all_events:
-            self._bus.unsubscribe_all(self.handler)
-        elif self.reserved and self.event_type is not None:
-            self._bus._unsubscribe_reserved(self.event_type, self.handler)
-        elif self.event_type is not None:
-            self._bus.unsubscribe(self.event_type, self.handler)
-        self._active = False
+        """Stop calling the handler. Calling this again does nothing."""
+        buckets, self._buckets = self._buckets, []
+        for bucket in buckets:
+            if self._handler in bucket:
+                bucket.remove(self._handler)

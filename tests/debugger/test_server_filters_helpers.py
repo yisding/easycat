@@ -9,9 +9,6 @@ import zipfile
 
 from easycat.debug._issues import build_issues as _build_issues
 from easycat.debug._turn_timeline import (
-    build_timeline as _build_timeline,
-)
-from easycat.debug._turn_timeline import (
     summarise_turns as _summarise_turns,
 )
 from easycat.debug.bundle import RunBundle
@@ -742,50 +739,7 @@ def test_search_records_sets_scan_truncated_past_limit():
     assert len(matched) == _SEARCH_SCAN_LIMIT
 
 
-def test_summarise_turns_dedupes_t3_8_interrupt_fanout():
-    """T3.8 fans an InterruptSignal across 8 stages, so a single
-    barge-in would appear as 9 interruptions (8 control_signal + 1
-    legacy interruption event).  ``_summarise_turns`` must dedupe by
-    ``signal_id`` and report 1.
-    """
-    sig_id = "barge-1"
-    records = [
-        {
-            "sequence": 1,
-            "turn_id": "t1",
-            "name": "interruption",
-            "data": {},
-            "timing": {"wall_ns": 1_000_000},
-        },
-    ]
-    # Fan-out from T3.8: one control_signal per stage, all sharing
-    # the same signal_id.
-    for i, stage in enumerate(
-        ("transport", "tts", "agent", "turn", "stt", "vad", "audio", "telephony")
-    ):
-        records.append(
-            {
-                "sequence": 2 + i,
-                "turn_id": "t1",
-                "kind": "control",
-                "name": "control_signal",
-                "data": {
-                    "stage": stage,
-                    "observed_stage": stage,
-                    "signal_kind": "interrupt",
-                    "signal_id": sig_id,
-                },
-                "timing": {"wall_ns": (2 + i) * 1_000_000},
-            }
-        )
-    out = _summarise_turns(records)
-    assert len(out) == 1
-    assert out[0]["interruption_count"] == 1
-
-
-def test_summarise_turns_counts_legacy_interruption_when_no_signals():
-    """Older bundles have only the legacy ``interruption`` event with
-    no ``control_signal`` records.  The counter should still find them."""
+def test_summarise_turns_counts_interruptions():
     records = [
         {
             "sequence": 1,
@@ -798,44 +752,3 @@ def test_summarise_turns_counts_legacy_interruption_when_no_signals():
     out = _summarise_turns(records)
     assert len(out) == 1
     assert out[0]["interruption_count"] == 1
-
-
-def test_build_timeline_skips_control_signal_records_for_spans():
-    """``control_signal`` from a barge-in shouldn't generate synthetic
-    instant-spans for stages that had no real pipeline activity in
-    that turn (e.g. telephony in a pure-WS session)."""
-    records = [
-        {
-            "sequence": 1,
-            "turn_id": "t1",
-            "name": "stage_start",
-            "data": {"stage": "tts"},
-            "timing": {"wall_ns": 1_000_000},
-        },
-        {
-            "sequence": 2,
-            "turn_id": "t1",
-            "name": "stage_complete",
-            "data": {"stage": "tts"},
-            "timing": {"wall_ns": 5_000_000},
-        },
-        # Barge-in fan-out reaches telephony but it had no real activity.
-        {
-            "sequence": 3,
-            "turn_id": "t1",
-            "kind": "control",
-            "name": "control_signal",
-            "data": {
-                "stage": "telephony",
-                "observed_stage": "telephony",
-                "signal_kind": "interrupt",
-                "signal_id": "barge-1",
-            },
-            "timing": {"wall_ns": 6_000_000},
-        },
-    ]
-    timeline = _build_timeline(records)
-    assert len(timeline) == 1
-    stage_names = [s["stage"] for s in timeline[0]["spans"]]
-    assert "tts" in stage_names
-    assert "telephony" not in stage_names

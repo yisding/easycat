@@ -485,12 +485,12 @@ async def _measure_one_turn(
             enable_smart_turn=enable_smart_turn,
             stt_provider=stt_provider,
         )
-        session.subscribe_event(VADStartSpeaking, probe.on_vad_start)
-        session.subscribe_event(VADStopSpeaking, probe.on_vad_stop)
-        session.subscribe_event(STTFinal, probe.on_stt_final)
-        session.subscribe_event(AgentRequestStarted, probe.on_agent_request_started)
-        session.subscribe_event(AgentDelta, probe.on_agent_delta)
-        session.subscribe_event(TTSAudio, probe.on_tts_audio)
+        session.on(VADStartSpeaking, probe.on_vad_start)
+        session.on(VADStopSpeaking, probe.on_vad_stop)
+        session.on(STTFinal, probe.on_stt_final)
+        session.on(AgentRequestStarted, probe.on_agent_request_started)
+        session.on(AgentDelta, probe.on_agent_delta)
+        session.on(TTSAudio, probe.on_tts_audio)
         return session
 
     handle = await ws_server_factory(builder)

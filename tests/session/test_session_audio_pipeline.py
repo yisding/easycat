@@ -104,7 +104,7 @@ async def test_schedule_turn_ended_cancels_inflight_stt_commit():
     session._turn.stt_has_uncommitted_audio = True
     session._stt_committer.mark_active()
     session._stt_committer._segment_silence_ms = 0  # match plan-7's fast config
-    session._turn_manager._state = TurnManagerState.USER_PAUSED
+    session._turn_manager._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
 
     events = []
     commit_started = asyncio.Event()
@@ -128,7 +128,6 @@ async def test_schedule_turn_ended_cancels_inflight_stt_commit():
             yield
 
     session.stt = _RaceSTT()
-    session._stt_stage = type(session._stt_stage)(session.stt, journal=session._journal)
 
     session._stt_committer.schedule(VADStopSpeaking(), turn=session._turn)
     await asyncio.wait_for(commit_started.wait(), timeout=1.0)
@@ -193,7 +192,7 @@ async def test_flux_auto_turn_does_not_barge_in_during_bot_playback():
         _full_config(transport=transport, enable_vad=False, auto_turn_from_stt_final=True)
     )
     session._is_running = True
-    session._turn_manager._state = TurnManagerState.BOT_SPEAKING
+    session._turn_manager._transition(TurnManagerState.BOT_SPEAKING, reason="test", observe=False)
     session._turn_manager.start_turn = AsyncMock()  # type: ignore[method-assign]
 
     await session._audio_router._run_pipeline()
@@ -315,7 +314,7 @@ async def test_pause_commit_keeps_turn_open_but_collects_segment_final():
     session._turn = TurnContext("turn-1", CancelToken())
     session._turn.stt_has_uncommitted_audio = True
     session._stt_committer.mark_active()
-    session._turn_manager._state = TurnManagerState.USER_PAUSED
+    session._turn_manager._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
     session._stt_committer.start_event_loop(session._turn)
 
     try:
@@ -499,14 +498,14 @@ async def test_active_turn_gated_to_non_idle_state():
     tts_correlation = session._tts_scheduler._synth._correlation_ids
 
     # Active while the turn manager is mid-turn.
-    session._turn_manager._state = TurnManagerState.BOT_SPEAKING
+    session._turn_manager._transition(TurnManagerState.BOT_SPEAKING, reason="test", observe=False)
     assert session._active_turn() is session._turn
     stamped = session._with_correlation(AudioIn(chunk=_make_chunk()))
     assert stamped.turn_id == "turn-active"
     assert tts_correlation() == (session.session_id, "turn-active")
 
     # Once IDLE, the still-alive turn pointer must not be treated as active.
-    session._turn_manager._state = TurnManagerState.IDLE
+    session._turn_manager._transition(TurnManagerState.IDLE, reason="test", observe=False)
     assert session._active_turn() is None
     not_stamped = session._with_correlation(AudioIn(chunk=_make_chunk()))
     assert not_stamped.turn_id is None

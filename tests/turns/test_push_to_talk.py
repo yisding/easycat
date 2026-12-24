@@ -40,7 +40,7 @@ class _ManagedFakeSession(_FakeSession):
 
 
 class _FeedbackManagedFakeSession(_ManagedFakeSession):
-    def subscribe_event(self, event_type: object, callback: object) -> None:
+    def on(self, event_type: object, callback: object) -> None:
         pass
 
 

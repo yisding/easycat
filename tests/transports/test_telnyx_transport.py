@@ -15,6 +15,7 @@ from easycat.events import (
     DTMF,
     CallAnswered,
     CallEnded,
+    Event,
     EventBus,
     PlaybackMarkAck,
     TransportDegraded,
@@ -81,7 +82,7 @@ def make_telnyx_bus() -> tuple[EventBus, dict[type[Any], list[Any]]]:
     def collect(event: Any) -> None:
         collected.setdefault(type(event), []).append(event)
 
-    bus.subscribe_all(collect)
+    bus.subscribe(Event, collect)
     return bus, collected
 
 

@@ -95,7 +95,7 @@ pointless until the runtime can select a drain mode.
 `src/easycat/session/interruption.py:59-61` swallows every exception into
 `logger.debug` and returns `False` — the user gets no journal record and no
 diagnostic. No `shallow` reference exists anywhere in `src/easycat/cli/`, so
-`doctor` cannot warn either. Work: a `ControlSignalRecord` on downgrade plus a
+`doctor` cannot warn either. Work: a `CONTROL` journal record on downgrade plus a
 doctor warning.
 
 ### 2.4 A real MCP round-trip test
@@ -195,9 +195,8 @@ the slice before starting so the work is not done twice or in conflict.
 | # | Item | Verified evidence | Cross-reference |
 |---|---|---|---|
 | 5.1 | Shared `ConnectionPolicy` for transports (origin, path, token, max payload, compression, ping/close timeouts) | `grep -rn ConnectionPolicy src/` → zero hits | Overlaps WS5.1 `authorized_bind` and item 4.10 |
-| 5.2 | `record_schema_version` on `JournalRecord`; promote control-signal fields to first-class record fields | `grep -rn record_schema_version src/` → zero hits | The journal is the declared single source of truth for observability, so an unversioned record schema is a durability gap |
+| 5.2 | `record_schema_version` on `JournalRecord` | `grep -rn record_schema_version src/` → zero hits | The journal is the declared single source of truth for observability, so an unversioned record schema is a durability gap |
 | 5.3 | Shared `JournalSlice` helper; collapse parallel journal serialization into one module | `grep -rn 'class JournalSlice' src/` → zero hits; `src/easycat/runtime/serialization.py` does not exist. `JournalView` and `RunBundle` still slice independently | Touches the same code as 1.1 and 1.2 |
-| 5.4 | Reduce stage boilerplate — eight handwritten wrappers repeating `snapshot_state`/`execute`/`handle_upstream`/`replay` | `cat src/easycat/stages/*.py \| wc -l` = **2,853** against the audit's 1,573; the cost grew 81% since it was flagged. `stages/base.py` alone is 793 lines. Includes removing or inlining `src/easycat/runtime/nondeterministic.py`, which still exists | Overlaps WS3 |
 | 5.5 | Unify `easycat.debug` and `easycat.debugger` into one product namespace | No `src/easycat/inspect` module or package exists; both namespaces remain, with low-level code mixed into the user-facing surface | — |
 | 5.6 | Normalize public provider config field names: `model_id` → `model`, `ws_url` → `base_url` | `model_id` at `tts/elevenlabs_tts.py:82` and `tts/cartesia_tts.py:55`; `ws_url` at `stt/openai_realtime_provider.py:78` and `stt/elevenlabs_provider.py:68`. The `MODEL_FIELD` workaround in the TTS factory can be deleted once done | Breaking change; sequence with 4.8 |
 | 5.7 | Shared `EventTranslator` base; PydanticAI tool deltas must retain tool names | `grep -rn 'class .*EventTranslator' src/` → zero hits. Interleaved tool-call journals stay unreadable without pending-call tracking | — |

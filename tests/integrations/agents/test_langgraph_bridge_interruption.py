@@ -72,9 +72,14 @@ class TestLangGraphBridgeAclosePropagation:
         graph = _HangingGraph(state=_MockState(values={"messages": [prior_ai]}))
         bridge = LangGraphBridge(graph)
         runner = AgentRunner(bridge, AgentRunnerConfig(timeout=None))
-        stage = AgentStage(runner, journal=InMemoryRingBuffer(capacity=1000))
+        stage = AgentStage(runner)
 
-        ctx = RunContext(run_id="r1", session_id="s1", runtime_mode="chained_pipeline")
+        ctx = RunContext(
+            run_id="r1",
+            session_id="s1",
+            runtime_mode="chained_pipeline",
+            journal=InMemoryRingBuffer(capacity=1000),
+        )
         turn = TurnContext(turn_id="t1", cancel_token=CancelToken())
 
         stream = stage.execute_streaming("hi", ctx, turn)

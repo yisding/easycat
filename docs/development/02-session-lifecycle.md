@@ -58,7 +58,7 @@ flowchart TD
     BUILD["build_session(session, cfg)"]
     CTX["RunContext + no-turn TurnContext"]
     STAGES["7 stages"]
-    COLLAB["AudioRouter\nSTTCommitter\nTTSScheduler\nCancelOrchestrator\nTurnRunner\nGreetingController"]
+    COLLAB["AudioRouter\nSTTCommitter\nTTSScheduler\nTurnRunner\nGreetingController"]
     SUBS["EventBus subscriptions\nTurnManager bindings"]
     BUNDLE["SessionComponents"]
 
@@ -89,7 +89,6 @@ The main collaborators have narrow responsibilities:
 | [`STTCommitter`](../../src/easycat/session/_stt_committer.py) | STT event consumption, segment commits, stream teardown | stream start and pre-roll priming (TurnRunner), or when a user turn semantically ends |
 | [`TTSScheduler`](../../src/easycat/session/_tts_scheduler.py) | TTS payload preparation, synthesis scheduling, TTS cancellation | agent stream grammar |
 | [`TurnRunner`](../../src/easycat/session/_turn_runner.py) | turn-start STT stream priming plus transcript-to-agent-to-TTS orchestration for voice and text turns; interruption history application on cancelled-turn unwind | raw transport receive loop |
-| [`CancelOrchestrator`](../../src/easycat/session/_cancel_orchestrator.py) | control-signal propagation; interruption policy settings and journaling | deciding that speech is a barge-in |
 | [`GreetingController`](../../src/easycat/session/_greeting.py) | one first-answer greeting task | general agent turns |
 | [`SessionJournalSink`](../../src/easycat/session/_journal_sink.py) | event-to-record projection | application reaction to events |
 
@@ -114,14 +113,12 @@ flowchart LR
     ROUTER["AudioRouter"]
     COMMIT["STTCommitter"]
     SCHED["TTSScheduler"]
-    CANCEL["CancelOrchestrator"]
     RUNNER["TurnRunner"]
 
     SESSION --> WIRING
     WIRING --> ROUTER
     WIRING --> COMMIT
     WIRING --> SCHED
-    WIRING --> CANCEL
     WIRING --> RUNNER
 ```
 
@@ -155,16 +152,16 @@ sequenceDiagram
     participant T2 as TurnContext generation N+1
 
     TM->>S: TurnStarted(turn_id)
-    S->>T1: begin_turn()
+    S->>T1: _begin_turn()
     Note over T1: STT futures and playback accounting live here
     TM->>S: new turn after pause or barge-in
-    S->>T2: begin_turn()
+    S->>T2: _begin_turn()
     Note over T1: stale callbacks retain old generation
     Note over T2: successor state cannot be mutated by T1 callbacks
 ```
 
 The generation protects against stale callbacks, but only if code checks or
-retains the correct context. Never fetch `session.current_turn` after an
+retains the correct context. Never fetch `session._turn` after an
 unbounded await and assume it is the same turn that started the operation.
 Capture the `TurnContext` or generation before awaiting.
 

@@ -82,17 +82,15 @@ from easycat.helpers import run_session
 
 def main(agent) -> None:
     session = create_session(EasyConfig.mic(agent=agent))
-    subscription = session.subscribe_event(STTFinal, lambda e: print("You said:", e.text))
+    subscription = session.on(STTFinal, lambda e: print("You said:", e.text))
     try:
         run_session(session)
     finally:
         subscription.unsubscribe()
 ```
 
-The returned `EventSubscription` is the preferred unsubscribe handle: it
-retains the exact event type and handler and its `unsubscribe()` method is
-idempotent. `session.unsubscribe_event(event_type, handler)` remains available
-for code that already manages those pairs directly.
+The returned `EventSubscription` is how you stop listening. Its `unsubscribe()`
+method is idempotent.
 
 Multi-session owners can inspect every best-effort teardown attempt instead of
 inferring partial failure from logs:

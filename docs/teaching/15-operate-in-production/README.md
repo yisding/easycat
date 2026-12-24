@@ -108,7 +108,8 @@ async def handle_call(call_id, connection):
 The manager starts the session, keeps it under its key while the call lasts, and calls
 `session.stop()` at the end. If the start fails, the key is free again. If a *stop* fails, the key
 stays taken, so that you can see the session and try again. At shutdown, `stop_all()` stops everyone
-and reports which ones failed.
+and reports which ones failed. When your server has nothing to do during a call but wait for its end,
+`await manager.run(session)` replaces the whole block, with the session's own id as the key.
 
 ## Everyone shares one loop
 

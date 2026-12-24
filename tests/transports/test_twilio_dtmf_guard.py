@@ -871,7 +871,7 @@ async def test_burst_queued_behind_speech_is_never_sent_on_a_replacement_stream(
         # Queued speech blocks mid-write on the old stream, so the burst
         # waits behind it in the drain.
         ws.gate_event = "media"
-        await router.queue_outbound(_make_chunk())
+        await router._outbound_queue.put(_make_chunk())
         await asyncio.wait_for(ws.gate_reached.wait(), 5.0)
         drain_entered = asyncio.Event()
         original_drain = router.await_drain

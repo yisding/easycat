@@ -13,6 +13,7 @@ from easycat import _observability as observability
 from easycat._turn_context import TurnContext
 from easycat.audio_format import PCM16_MONO_16K, AudioChunk, AudioFormat
 from easycat.cancel import CancelToken
+from easycat.events import TTSEvent, TTSEventType
 from easycat.integrations.agents.base import (
     AgentBridgeEvent,
     AgentTurnInput,
@@ -21,25 +22,18 @@ from easycat.integrations.agents.base import (
 from easycat.runtime import InMemoryRingBuffer
 from easycat.runtime.artifacts import InMemoryArtifactStore
 from easycat.runtime.context import RunContext
-from easycat.stages import (
-    AgentStage,
-    AudioStage,
-    BackpressureSignal,
-    CancelSignal,
-    ControlSignal,
-    InterruptSignal,
-    PauseSignal,
-    ResumeSignal,
-    Stage,
-    StageStateSnapshot,
-    STTStage,
-    TransportStage,
-    TTSStage,
-    TurnStage,
-    VADStage,
-)
 from easycat.stages._capture import put_artifact_async
-from easycat.stages.base import journal_append_event
+from easycat.stages.agent import AgentStage
+from easycat.stages.audio import AudioStage
+from easycat.stages.base import (
+    StageStateSnapshot,
+    journal_append_event,
+)
+from easycat.stages.stt import STTStage
+from easycat.stages.transport import TransportStage
+from easycat.stages.tts import TTSStage
+from easycat.stages.turn import TurnStage
+from easycat.stages.vad import VADStage
 from easycat.tts.input import TTSInput
 
 # ── Helpers ──────────────────────────────────────────────────────
@@ -128,8 +122,9 @@ class _StubSTT:
 
 
 class _StubTTS:
-    def synthesize(self, payload):
-        return f"audio:{payload}"
+    async def synthesize(self, payload):
+        audio = AudioChunk(data=payload.encode(), format=PCM16_MONO_16K)
+        yield TTSEvent(type=TTSEventType.AUDIO, audio=audio)
 
 
 class _StubAgent:
@@ -234,38 +229,6 @@ class TestRunContext:
         assert ctx.journal is j
 
 
-# ── ControlSignal types ──────────────────────────────────────────
-
-
-class TestControlSignals:
-    def test_interrupt_signal(self):
-        sig = InterruptSignal(signal_id="int-1")
-        assert sig.signal_id == "int-1"
-        assert isinstance(sig, ControlSignal)
-
-    def test_cancel_signal(self):
-        sig = CancelSignal(signal_id="can-1")
-        assert isinstance(sig, ControlSignal)
-
-    def test_pause_signal(self):
-        sig = PauseSignal(signal_id="pau-1")
-        assert isinstance(sig, ControlSignal)
-
-    def test_resume_signal(self):
-        sig = ResumeSignal(signal_id="res-1")
-        assert isinstance(sig, ControlSignal)
-
-    def test_backpressure_signal(self):
-        sig = BackpressureSignal(signal_id="bp-1")
-        assert isinstance(sig, ControlSignal)
-
-    def test_all_frozen(self):
-        for cls in (InterruptSignal, CancelSignal, PauseSignal, ResumeSignal, BackpressureSignal):
-            sig = cls(signal_id="test")
-            with pytest.raises(AttributeError):
-                sig.signal_id = "other"
-
-
 # ── StageStateSnapshot ───────────────────────────────────────────
 
 
@@ -291,7 +254,7 @@ class TestStageStateSnapshot:
             snap.stage_name = "other"
 
 
-# ── Stage protocol conformance ───────────────────────────────────
+# ── What every stage has in common ───────────────────────────────
 
 
 _STAGE_CLASSES = [
@@ -304,7 +267,7 @@ _STAGE_CLASSES = [
 ]
 
 
-class TestStageProtocol:
+class TestEveryStage:
     @pytest.mark.parametrize(
         "stage_cls,provider_cls",
         _STAGE_CLASSES,
@@ -326,74 +289,8 @@ class TestStageProtocol:
         assert isinstance(snap, StageStateSnapshot)
         assert snap.stage_name == stage.name
 
-    @pytest.mark.parametrize(
-        "stage_cls,provider_cls",
-        _STAGE_CLASSES,
-        ids=[c[0].__name__ for c in _STAGE_CLASSES],
-    )
-    async def test_handle_upstream(self, stage_cls, provider_cls):
-        stage = stage_cls(provider_cls())
-        # Should not raise
-        await stage.handle_upstream(InterruptSignal(signal_id="test"))
 
-    @pytest.mark.parametrize(
-        "stage_cls,provider_cls",
-        _STAGE_CLASSES,
-        ids=[c[0].__name__ for c in _STAGE_CLASSES],
-    )
-    async def test_handle_upstream_journals_control_signal_when_ctx_supplied(
-        self, stage_cls, provider_cls
-    ):
-        """WS3 T3.8: every stage's ``handle_upstream`` writes a
-        ``ControlSignalRecord`` when called with a ``RunContext``.
-
-        Without ctx (legacy callers), it stays a silent passthrough so
-        the protocol change is non-breaking.
-        """
-        from easycat.runtime.records import JournalRecordKind
-
-        journal = InMemoryRingBuffer(capacity=32)
-        ctx = _make_ctx(journal=journal)
-        stage = stage_cls(provider_cls())
-
-        await stage.handle_upstream(InterruptSignal(signal_id="sig-1"), ctx)
-
-        records = journal.read()
-        signal_records = [r for r in records if r.kind == JournalRecordKind.CONTROL]
-        assert len(signal_records) == 1
-        rec = signal_records[0]
-        assert rec.name == "control_signal"
-        assert rec.data["signal_kind"] == "interrupt"
-        assert rec.data["signal_id"] == "sig-1"
-        assert rec.data["observed_stage"] == stage.name
-        assert rec.data["direction"] == "upstream"
-
-    @pytest.mark.parametrize(
-        "stage_cls,provider_cls",
-        _STAGE_CLASSES,
-        ids=[c[0].__name__ for c in _STAGE_CLASSES],
-    )
-    async def test_handle_upstream_without_ctx_is_silent(self, stage_cls, provider_cls):
-        """Legacy callers (no ctx) keep the historical no-op behaviour."""
-        from easycat.runtime.records import JournalRecordKind
-
-        journal = InMemoryRingBuffer(capacity=32)
-        stage = stage_cls(provider_cls(), journal=journal)
-        await stage.handle_upstream(InterruptSignal(signal_id="sig-1"))
-        signals = [r for r in journal.read() if r.kind == JournalRecordKind.CONTROL]
-        assert signals == []
-
-    @pytest.mark.parametrize(
-        "stage_cls,provider_cls",
-        _STAGE_CLASSES,
-        ids=[c[0].__name__ for c in _STAGE_CLASSES],
-    )
-    def test_runtime_checkable(self, stage_cls, provider_cls):
-        stage = stage_cls(provider_cls())
-        assert isinstance(stage, Stage)
-
-
-class TestAudioStageProtocol:
+class TestAudioStage:
     """AudioStage has extra ctor params; test separately."""
 
     def test_has_name(self):
@@ -413,10 +310,6 @@ class TestAudioStageProtocol:
         turn = _make_turn()
         result = await stage.execute(b"audio-data", ctx, turn)
         assert result == b"audio-data"
-
-    def test_runtime_checkable(self):
-        stage = AudioStage(_StubNoiseReducer())
-        assert isinstance(stage, Stage)
 
 
 # ── Stage execute with journal recording ─────────────────────────
@@ -450,7 +343,7 @@ class TestStageExecuteRecording:
         journal = InMemoryRingBuffer(capacity=100)
         ctx = _make_ctx(journal=journal)
         turn = _make_turn()
-        stage = STTStage(_StubSTT(), journal=journal)
+        stage = STTStage(_StubSTT())
         await stage.execute(b"chunk", ctx, turn)
         records = journal.read()
         names = [r.name for r in records]
@@ -474,20 +367,20 @@ class TestStageExecuteRecording:
         )
         turn = _make_turn()
         stages = (
-            AudioStage(_StubNoiseReducer(), journal=journal),
-            VADStage(_StubVAD(), journal=journal),
-            STTStage(_StubSTT(), journal=journal),
+            AudioStage(_StubNoiseReducer()),
+            VADStage(_StubVAD()),
+            STTStage(_StubSTT()),
         )
 
         for _ in range(20):
             for stage in stages:
                 await stage.execute(b"\x00\x00", ctx, turn)
-            await TransportStage(_StubTransport(), journal=journal).execute(
+            await TransportStage(_StubTransport()).execute(
                 b"\x00\x00",
                 ctx,
                 turn,
             )
-            stream = await TTSStage(_StreamingTTS(), journal=journal).execute("hello", ctx, turn)
+            stream = await TTSStage(_StreamingTTS()).execute("hello", ctx, turn)
             assert [event async for event in stream]
 
         assert journal.read() == []
@@ -516,7 +409,7 @@ class TestStageExecuteRecording:
 
         journal = InMemoryRingBuffer(capacity=5)
         ctx = _make_ctx(journal=journal, journal_detail="light")
-        stage = STTStage(_BrokenSTT(), journal=journal)
+        stage = STTStage(_BrokenSTT())
 
         with pytest.raises(RuntimeError, match="stt failed"):
             await stage.execute(b"\x00\x00", ctx, _make_turn())
@@ -535,7 +428,7 @@ class TestStageExecuteRecording:
             audio_capture_enabled=lambda: False,
         )
 
-        await STTStage(_StubSTT(), journal=journal).execute(b"chunk", ctx, _make_turn())
+        await STTStage(_StubSTT()).execute(b"chunk", ctx, _make_turn())
 
         records = journal.read()
         assert [record.name for record in records] == ["stage_start", "stage_complete"]
@@ -555,9 +448,9 @@ class TestStageExecuteRecording:
             audio_capture_enabled=lambda: consent["enabled"],
         )
         chunk = AudioChunk(data=b"\x01\x00" * 160, format=PCM16_MONO_16K)
-        await STTStage(_StubSTT(), journal=journal).execute(chunk, ctx, _make_turn())
+        await STTStage(_StubSTT()).execute(chunk, ctx, _make_turn())
         consent["enabled"] = True
-        await TransportStage(_StubTransport(), journal=journal).execute(
+        await TransportStage(_StubTransport()).execute(
             chunk,
             ctx,
             _make_turn(),
@@ -565,6 +458,33 @@ class TestStageExecuteRecording:
 
         assert all(record.input_ref is None for record in journal.read())
         assert all(record.output_ref is None for record in journal.read())
+        assert artifacts._current_bytes == 0
+
+    async def test_processed_audio_keeps_the_capture_decision_of_its_input(self):
+        consent = {"enabled": False}
+
+        class _ConsentIsGivenMeanwhile:
+            async def process(self, chunk):
+                consent["enabled"] = True
+                return AudioChunk(data=chunk.data, format=chunk.format)
+
+        journal = InMemoryRingBuffer(capacity=100)
+        artifacts = InMemoryArtifactStore()
+        ctx = RunContext(
+            run_id="run-1",
+            session_id="sess-1",
+            runtime_mode="chained_pipeline",
+            journal=journal,
+            artifact_store=artifacts,
+            audio_capture_enabled=lambda: consent["enabled"],
+        )
+        chunk = AudioChunk(data=b"\x01\x00" * 160, format=PCM16_MONO_16K)
+
+        cleaned = await AudioStage(_ConsentIsGivenMeanwhile()).execute(chunk, ctx, _make_turn())
+        await STTStage(_StubSTT()).execute(cleaned, ctx, _make_turn())
+
+        assert cleaned is not chunk
+        assert consent["enabled"]
         assert artifacts._current_bytes == 0
 
     async def test_smart_turn_does_not_capture_mixed_consent_window(self):
@@ -582,7 +502,7 @@ class TestStageExecuteRecording:
         denied._easycat_capture_allowed = False
         allowed = AudioChunk(data=b"\x02\x00" * 160, format=PCM16_MONO_16K)
 
-        await TurnStage(_StubSmartTurn(), journal=journal).execute(
+        await TurnStage(_StubSmartTurn()).execute(
             [denied, allowed],
             ctx,
             _make_turn(),
@@ -596,7 +516,7 @@ class TestStageExecuteRecording:
         journal = InMemoryRingBuffer(capacity=100)
         ctx = _make_ctx(journal=journal)
         turn = _make_turn()
-        stage = AgentStage(_StubAgent(), journal=journal)
+        stage = AgentStage(_StubAgent())
         result = await stage.execute("hello", ctx, turn)
         assert result == "reply:hello"
         records = journal.read()
@@ -631,9 +551,7 @@ class TestStageExecuteRecording:
         journal = InMemoryRingBuffer(capacity=100)
         ctx = _make_ctx(journal=journal)
         turn = _make_turn()
-        stream = AgentStage(_OneDeltaBridge(), journal=journal).execute_streaming(
-            "hello", ctx, turn
-        )
+        stream = AgentStage(_OneDeltaBridge()).execute_streaming("hello", ctx, turn)
 
         first = await anext(stream)
         assert first.kind == "text_delta"
@@ -675,7 +593,7 @@ class TestStageExecuteRecording:
         ctx = _make_ctx(journal=journal)
         turn = _make_turn()
         turn.cancel_token.cancel()
-        stage = AgentStage(_CancelledDeltaBridge(), journal=journal)
+        stage = AgentStage(_CancelledDeltaBridge())
         stream = stage.execute_streaming("hello", ctx, turn, cancel_token=turn.cancel_token)
 
         first = await anext(stream)
@@ -697,7 +615,7 @@ class TestStageExecuteRecording:
         ctx = _make_ctx(journal=journal)
         turn = _make_turn()
         turn.cancel_token.cancel()
-        stage = AgentStage(_ContextRecordingBridge("unheard"), journal=journal)
+        stage = AgentStage(_ContextRecordingBridge("unheard"))
 
         events = [
             event
@@ -730,7 +648,7 @@ class TestStageExecuteRecording:
         journal = InMemoryRingBuffer(capacity=100)
         ctx = _make_ctx(journal=journal)
         turn = _make_turn()
-        stage = AgentStage(_CancelDuringDoneDrainBridge("unheard"), journal=journal)
+        stage = AgentStage(_CancelDuringDoneDrainBridge("unheard"))
 
         events = [
             event
@@ -751,9 +669,9 @@ class TestStageExecuteRecording:
         journal = InMemoryRingBuffer(capacity=100)
         ctx = _make_ctx(journal=journal)
         turn = _make_turn()
-        stage = TTSStage(_StubTTS(), journal=journal)
-        result = await stage.execute("hello", ctx, turn)
-        assert result == "audio:hello"
+        stage = TTSStage(_StubTTS())
+        stream = await stage.execute("hello", ctx, turn)
+        assert [event.audio.data async for event in stream] == [b"hello"]
         records = journal.read()
         names = [r.name for r in records]
         assert "stage_start" in names
@@ -775,7 +693,7 @@ class TestStageExecuteRecording:
 
         provider = _ClosableStreamingTTS()
         journal = InMemoryRingBuffer(capacity=100) if journal_detail == "full" else None
-        stage = TTSStage(provider, journal=journal)
+        stage = TTSStage(provider)
         stream = await stage.execute(
             "hello",
             _make_ctx(journal=journal, journal_detail=journal_detail),
@@ -795,7 +713,7 @@ class TestStageExecuteRecording:
         journal = InMemoryRingBuffer(capacity=100)
         ctx = _make_ctx(journal=journal)
         turn = _make_turn()
-        stage = AgentStage(_FailingAgent(), journal=journal)
+        stage = AgentStage(_FailingAgent())
         with pytest.raises(ValueError, match="boom") as exc_info:
             await stage.execute("hello", ctx, turn)
         records = journal.read()
@@ -839,25 +757,22 @@ class TestStageExecuteRecording:
         assert result == "reply:hello"
 
     @pytest.mark.parametrize(
-        ("stage", "input", "expected"),
-        [
-            (TTSStage(_StubTTS()), "hello", "audio:hello"),
-            (TransportStage(_StubTransport()), b"audio", True),
-        ],
+        "stage", [TTSStage(_StubTTS()), TransportStage(_StubTransport())], ids=["tts", "transport"]
     )
-    async def test_tts_output_stages_skip_snapshots_without_capture(
-        self, monkeypatch, stage, input, expected
-    ):
-        """The live path avoids replay state work when both capture sinks are absent."""
+    async def test_tts_output_stages_skip_snapshots_without_capture(self, monkeypatch, stage):
+        """The live path avoids snapshot work when there is no journal to write it to."""
         monkeypatch.setattr(
             stage,
             "snapshot_state",
-            lambda: pytest.fail("snapshot_state should not run without capture"),
+            lambda: pytest.fail("snapshot_state should not run without a journal"),
         )
 
-        result = await stage.execute(input, _make_ctx(), _make_turn())
+        result = await stage.execute("hello", _make_ctx(), _make_turn())
 
-        assert result == expected
+        if isinstance(stage, TTSStage):
+            assert [event.audio.data async for event in result] == [b"hello"]
+        else:
+            assert result is True
 
     async def test_streaming_tts_skips_frame_inspection_without_capture(self, monkeypatch):
         class _OpaqueEvent:
@@ -891,45 +806,15 @@ class TestStageExecuteRecording:
             await anext(stream)
 
     def test_agent_stage_uses_contextual_null_recorder_without_capture(self):
-        stage = AgentStage(
-            _StubAgent(),
-            session_id="session-1",
-            mcp_servers=("weather",),
-        )
+        stage = AgentStage(_StubAgent(), mcp_servers=("weather",))
+        ctx = RunContext(run_id="run-1", session_id="session-1", runtime_mode="chained_pipeline")
 
-        recorder = stage._make_recorder("turn-1", _make_ctx())
+        recorder = stage._make_recorder("turn-1", ctx)
 
         assert isinstance(recorder, NullAgentRecorder)
         assert recorder.context.session_id == "session-1"
         assert recorder.context.turn_id == "turn-1"
         assert recorder.context.mcp_servers == ("weather",)
-
-    async def test_constructor_journal_used_when_ctx_journal_is_none(self):
-        """Lock the fallback: a constructor journal records even when
-        ``ctx.journal`` is None (otherwise the ctor arg would be dead state).
-        """
-        journal = InMemoryRingBuffer(capacity=100)
-        ctx = _make_ctx(journal=None)
-        turn = _make_turn()
-        stage = STTStage(_StubSTT(), journal=journal)
-        await stage.execute(b"chunk", ctx, turn)
-        names = [r.name for r in journal.read()]
-        assert "stage_start" in names
-        assert "stage_complete" in names
-
-    async def test_agent_constructor_journal_used_when_ctx_journal_is_none(self):
-        """AgentStage routes both stage events and the recorder through the
-        same fallback journal when ``ctx.journal`` is None.
-        """
-        journal = InMemoryRingBuffer(capacity=100)
-        ctx = _make_ctx(journal=None)
-        turn = _make_turn()
-        stage = AgentStage(_StubAgent(), journal=journal)
-        result = await stage.execute("hello", ctx, turn)
-        assert result == "reply:hello"
-        names = [r.name for r in journal.read()]
-        assert "stage_start" in names
-        assert "stage_complete" in names
 
     async def test_agent_stage_reset_history_clears_raw_bridge_context(self):
         ctx = _make_ctx()
@@ -970,7 +855,7 @@ class TestStageExecuteRecording:
         framework-state mutation on the journal recording boundary."""
         journal = InMemoryRingBuffer(capacity=100)
         ctx = _make_ctx(journal=journal)
-        stage = AgentStage(_StubAgent(), journal=journal)
+        stage = AgentStage(_StubAgent())
         stage.replace_last_assistant_text("cleaned", ctx=ctx, turn_id="turn-x")
         records = [r for r in journal.read() if r.name == "replace_last_assistant_text"]
         assert len(records) == 1
@@ -1005,7 +890,7 @@ class TestStageExecuteRecording:
 
         journal = InMemoryRingBuffer(capacity=100)
         ctx = _make_ctx(journal=journal)
-        stage = AgentStage(_RecordingBridge(), journal=journal)
+        stage = AgentStage(_RecordingBridge())
         stage.apply_interruption("heard this", ctx=ctx, turn_id="turn-y")
         assert seen["delivered"] == "heard this"
         # A recorder must be threaded so the bridge can journal its
@@ -1029,7 +914,7 @@ class TestStageExecuteRecording:
                 seen.append((delivered_text, note))
 
         journal = InMemoryRingBuffer(capacity=100)
-        stage = AgentStage(_NoteBridge(), journal=journal)
+        stage = AgentStage(_NoteBridge())
         stage.apply_interruption(
             "heard this", note="interrupted", ctx=_make_ctx(journal=journal), turn_id="turn-y"
         )
@@ -1057,7 +942,7 @@ class TestStageExecuteRecording:
         journal = InMemoryRingBuffer(capacity=100)
         ctx = _make_ctx(journal=journal)
         turn = _make_turn()
-        stage = TransportStage(_DisconnectedTransport(), journal=journal)
+        stage = TransportStage(_DisconnectedTransport())
         delivered = await stage.execute(b"chunk", ctx, turn)
         assert delivered is False
         records = journal.read()
@@ -1073,7 +958,7 @@ class TestStageExecuteRecording:
         ctx = _make_ctx(journal=journal)
         turn = _make_turn()
         transport = _LegacyTransport()
-        stage = TransportStage(transport, journal=journal)
+        stage = TransportStage(transport)
 
         delivered = await stage.execute(b"chunk", ctx, turn)
 
@@ -1106,7 +991,7 @@ class TestStageExecuteRecording:
             artifact_store=artifact_store,
             journal_detail=journal_detail,
         )
-        stage = TTSStage(_StreamingTTS(), journal=journal)
+        stage = TTSStage(_StreamingTTS())
         turn = _make_turn()
         for payload in payloads:
             stream = await stage.execute(payload, ctx, turn)
@@ -1189,7 +1074,7 @@ class TestDecisionStages:
         provider = _RecordingVAD()
         journal = InMemoryRingBuffer(capacity=100)
         artifacts = InMemoryArtifactStore()
-        stage = VADStage(provider, journal=journal)
+        stage = VADStage(provider)
         chunk = AudioChunk(data=b"\x10\xf0\x20\xe0", format=audio_format)
 
         with pytest.raises(ValueError, match="VAD requires PCM16 audio"):
@@ -1216,7 +1101,7 @@ class TestDecisionStages:
         provider = _GeometryVAD()
         journal = InMemoryRingBuffer(capacity=100)
         artifacts = InMemoryArtifactStore()
-        stage = VADStage(provider, journal=journal)
+        stage = VADStage(provider)
         stereo = AudioChunk(
             data=struct.pack("<hhhh", 1200, -1200, -900, 900),
             format=AudioFormat(sample_rate=48_000, channels=2, sample_width=2),
@@ -1306,7 +1191,7 @@ class TestDecisionStages:
         journal = InMemoryRingBuffer(capacity=100)
         ctx = _make_ctx(journal=journal)
         turn = _make_turn()
-        stage = VADStage(_SpeakingVAD(), journal=journal)
+        stage = VADStage(_SpeakingVAD())
         await stage.execute(b"\x00\x00", ctx, turn)
         complete = next(r for r in journal.read() if r.name == "stage_complete")
         events = complete.data.get("events")
@@ -1400,7 +1285,7 @@ class TestDecisionStages:
         journal = InMemoryRingBuffer(capacity=100)
         ctx = _make_ctx(journal=journal)
         turn = _make_turn()
-        stage = TurnStage(_StubSmartTurn(), journal=journal)
+        stage = TurnStage(_StubSmartTurn())
 
         await stage.execute([b"\x00\x00"], ctx, turn)
 
@@ -1434,7 +1319,7 @@ class TestDecisionStages:
         journal = InMemoryRingBuffer(capacity=100)
         ctx = _make_ctx(journal=journal)
         turn = _make_turn()
-        stage = TurnStage(_DataclassSmartTurn(), journal=journal)
+        stage = TurnStage(_DataclassSmartTurn())
         await stage.execute([b"\x00\x00"], ctx, turn)
         complete = next(r for r in journal.read() if r.name == "stage_complete")
         assert complete.data.get("prediction") == 1

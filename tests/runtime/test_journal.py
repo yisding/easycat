@@ -763,10 +763,10 @@ class TestReadonlyStageSlices:
                 data={"stage": "stt"},
             )
             writer.append(
-                kind=JournalRecordKind.CONTROL,
-                name="observed",
+                kind=JournalRecordKind.EVENT,
+                name="direct-again",
                 session_id="stage-sess",
-                data={"stage": "agent", "observed_stage": "stt"},
+                data={"stage": "stt"},
             )
             writer.append(
                 kind=JournalRecordKind.EVENT,
@@ -779,14 +779,13 @@ class TestReadonlyStageSlices:
             writer.close()
         return tmp_path / "journals" / "stage-sess.sqlite"
 
-    def test_readonly_sqlite_uses_indexed_stage_columns(self, tmp_path):
+    def test_readonly_sqlite_uses_the_indexed_stage_column(self, tmp_path):
         from easycat.runtime.journal_views import ReadonlySqliteJournal
 
         db_path = self._seed(tmp_path)
         view = ReadonlySqliteJournal(db_path)
 
-        assert [r.name for r in view.slice_by_stage("stt")] == ["direct", "observed"]
-        assert [r.name for r in view.slice_by_stage("agent")] == ["observed"]
+        assert [r.name for r in view.slice_by_stage("stt")] == ["direct", "direct-again"]
         assert [r.name for r in view.slice_by_stage("tts")] == ["other"]
         assert view.slice_by_stage("missing") == []
 
@@ -804,7 +803,7 @@ class TestReadonlyStageSlices:
         with pytest.raises(sqlite3.OperationalError, match="locked"):
             view.slice_by_stage("stt")
 
-    def test_frozen_snapshot_matches_stage_and_observed_stage(self):
+    def test_frozen_snapshot_matches_stage(self):
         from easycat.runtime.journal_views import FrozenJournalSnapshot
 
         def _rec(seq: int, name: str, data: object) -> JournalRecord:
@@ -818,18 +817,17 @@ class TestReadonlyStageSlices:
         snapshot = FrozenJournalSnapshot(
             [
                 _rec(1, "direct", {"stage": "stt"}),
-                _rec(2, "observed", {"stage": "agent", "observed_stage": "stt"}),
+                _rec(2, "direct-again", {"stage": "stt"}),
                 _rec(3, "other", {"stage": "tts"}),
                 _rec(4, "not-a-dict", ["stt"]),
             ]
         )
 
-        assert [r.name for r in snapshot.slice_by_stage("stt")] == ["direct", "observed"]
-        assert [r.name for r in snapshot.slice_by_stage("agent")] == ["observed"]
+        assert [r.name for r in snapshot.slice_by_stage("stt")] == ["direct", "direct-again"]
         assert snapshot.slice_by_stage("missing") == []
         # Results are copies; mutating them cannot alter the frozen snapshot.
         snapshot.slice_by_stage("stt")[0].data["stage"] = "tts"
-        assert [r.name for r in snapshot.slice_by_stage("stt")] == ["direct", "observed"]
+        assert [r.name for r in snapshot.slice_by_stage("stt")] == ["direct", "direct-again"]
 
 
 class TestSliceFiltersAcrossBackends:

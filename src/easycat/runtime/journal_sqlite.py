@@ -531,15 +531,12 @@ class SqliteJournal:
     def slice_by_stage(self, stage_name: str) -> list[JournalRecord]:
         """Return records whose indexed stage token equals *stage_name*.
 
-        Backs :meth:`JournalView.filter_by_stage`. The two derived columns
-        preserve the public ``stage OR observed_stage`` contract even when a
-        producer supplies different values; both predicates are indexed.
+        Backs :meth:`JournalView.filter_by_stage`.
         """
         with self._lock:
             rows = self._conn.execute(
-                f"SELECT {_RECORD_COLUMNS} FROM journal "
-                "WHERE stage = ? OR observed_stage = ? ORDER BY sequence",
-                [stage_name, stage_name],
+                f"SELECT {_RECORD_COLUMNS} FROM journal WHERE stage = ? ORDER BY sequence",
+                [stage_name],
             ).fetchall()
         return [_row_to_record(r) for r in rows]
 

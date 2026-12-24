@@ -76,7 +76,7 @@ class _StubSession:
         self.events.append(f"stop(force={force})")
         self.closed.set()
 
-    async def wait_closed(self) -> None:
+    async def wait_ended(self) -> None:
         await self.closed.wait()
 
     async def __aenter__(self) -> Self:
@@ -86,7 +86,7 @@ class _StubSession:
     async def __aexit__(self, *exc) -> None:
         await self.stop(force=True)
 
-    def subscribe_event(self, *a, **kw) -> None:
+    def on(self, *a, **kw) -> None:
         self.events.append("subscribe")
 
 

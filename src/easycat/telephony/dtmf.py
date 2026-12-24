@@ -9,7 +9,7 @@ from typing import Any, TypeGuard
 
 from easycat._json import decode_json_object
 from easycat._numeric import require_positive_int
-from easycat.events import DTMF, DTMFAggregated, EventBus
+from easycat.events import DTMF, DTMFAggregated, EventBus, EventSubscription
 from easycat.runtime.scope import BackgroundTaskScope
 
 logger = logging.getLogger(__name__)
@@ -131,7 +131,7 @@ class DTMFAggregator:
         # delivering a DTMFAggregated event. A new digit must not cancel these;
         # only stop() does.
         self._delivery_tasks: set[asyncio.Task[Any]] = set()
-        self._started = False
+        self._subscription: EventSubscription | None = None
 
     @property
     def buffer(self) -> str:
@@ -140,15 +140,14 @@ class DTMFAggregator:
 
     def start(self) -> None:
         """Subscribe to DTMF events on the event bus."""
-        if not self._started:
-            self._event_bus.subscribe(DTMF, self._on_dtmf)
-            self._started = True
+        if self._subscription is None:
+            self._subscription = self._event_bus.subscribe(DTMF, self._on_dtmf)
 
     def stop(self) -> None:
         """Unsubscribe and cancel any pending timer."""
-        if self._started:
-            self._event_bus.unsubscribe(DTMF, self._on_dtmf)
-            self._started = False
+        if self._subscription is not None:
+            self._subscription.unsubscribe()
+            self._subscription = None
         self._cancel_timer()
         self._cancel_deliveries()
         self._buffer.clear()

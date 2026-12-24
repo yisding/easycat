@@ -335,7 +335,7 @@ sequenceDiagram
     participant S as Session
     participant TTS as TTS + outbound queue
     participant X as Transport
-    participant C as CancelOrchestrator
+    participant E as EventBus
     participant R as TurnRunner
     participant A as Agent bridge
 
@@ -343,19 +343,18 @@ sequenceDiagram
     S->>TTS: cancel generation + flush queued audio
     S->>X: clear retractable playback
     S-->>TM: audible cutoff established
-    S->>C: propagate InterruptSignal
+    S->>E: emit Interruption
     R->>A: on token cancel, estimate delivered text and apply interruption
     Note over R,A: cleanup may continue in owned scoped task
     TM->>TM: start successor user turn
 ```
 
 The first responsibility is audible cutoff. Model generation and tool cleanup
-can be slower. [`CancelOrchestrator`](../../src/easycat/session/_cancel_orchestrator.py)
-fans out the observable signal, holds the interruption-mode policy, and
-journals the outcome; `TurnRunner` applies the history change through
+can be slower. `Session._begin_barge_in` does the cutoff and emits the
+`Interruption` event, which the journal records once. `TurnRunner` holds the
+interruption-mode policy: it applies the history change through
 [`session/interruption.py`](../../src/easycat/session/interruption.py) when the
-cancelled streaming turn unwinds. Stage `handle_upstream()` methods record the
-signal but do not perform teardown.
+cancelled streaming turn unwinds, and journals the outcome.
 
 The old-turn cleanup task remains owned by `RuntimeScope` while the new user
 turn begins. Graceful session stop drains that cleanup before closing its

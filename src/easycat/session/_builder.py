@@ -5,15 +5,12 @@ config, resolves provider fallbacks, sets up the agent, runs noop
 validation, creates the event bus / turn manager / caller-id state, then
 calls :func:`build_session` to construct everything else.
 
-This module owns ALL collaborator construction that used to be inlined in
-the constructor — the seven pipeline stages, the shared ``RunContext``,
-the ``no-turn`` ``TurnContext``, the journal sink, the outbound audio
-queue, the AudioRouter / STTCommitter / TTSScheduler / CancelOrchestrator
-/ TurnRunner, and the greeting collaborator — plus the
-deferred event-bus subscriptions and TurnManager bindings.  Pulling this
-out of ``__init__`` keeps construction and subscription from interleaving
-in the constructor body, and concentrates the dependency order here where
-the typed :class:`SessionWiringContext` makes it safe.
+This module constructs every collaborator — the seven pipeline stages, the
+shared ``RunContext``, the ``no-turn`` ``TurnContext``, the journal sink, the
+outbound audio queue, the AudioRouter / STTCommitter / TTSScheduler /
+TurnRunner, and the greeting — and then makes the event-bus subscriptions and
+TurnManager bindings. The dependency order lives here, where the typed
+:class:`SessionWiringContext` makes it safe.
 """
 
 from __future__ import annotations
@@ -38,7 +35,6 @@ from easycat.events import (
 from easycat.runtime.context import RunContext
 from easycat.runtime.records import NO_TURN_ID
 from easycat.session._audio_router import AudioRouter
-from easycat.session._cancel_orchestrator import CancelOrchestrator
 from easycat.session._greeting import GreetingController
 from easycat.session._journal_sink import SessionJournalSink
 from easycat.session._stt_committer import STTCommitter
@@ -69,9 +65,7 @@ _OUTBOUND_QUEUE_NAME = "outbound_audio"
 class SessionComponents:
     """The assembled collaborator bundle handed back to ``Session.__init__``.
 
-    Session unpacks these onto its private fields (keeping the historical
-    names ``_audio_router``, ``_stt_committer``, … so the test fauna that
-    pokes those attributes keeps working).
+    Session unpacks these onto its private fields of the same names.
     """
 
     run_ctx: RunContext
@@ -80,18 +74,11 @@ class SessionComponents:
     warmup: WarmupRunner
     outbound_queue: BoundedAudioQueue
 
-    stt_stage: STTStage
-    tts_stage: TTSStage
-    vad_stage: VADStage
-    audio_stage: AudioStage
-    transport_stage: TransportStage
     agent_stage: AgentStage
-    turn_stage: TurnStage
 
     audio_router: AudioRouter
     stt_committer: STTCommitter
     tts_scheduler: TTSScheduler
-    cancel_orchestrator: CancelOrchestrator
     turn_runner: TurnRunner
 
     greeting: GreetingController
@@ -168,29 +155,18 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
         on_drop=session._on_queue_drop,
     )
 
-    # ── Stages (the debug / replay surface) ──────────────────────
-    stt_stage = STTStage(session.stt, journal=journal)
-    tts_stage = TTSStage(session.tts, journal=journal)
-    vad_stage = VADStage(session.vad, journal=journal)
+    # ── Stages: one provider call plus its journal records ───────
+    stt_stage = STTStage(session.stt)
+    tts_stage = TTSStage(session.tts)
+    vad_stage = VADStage(session.vad)
     audio_stage = AudioStage(
         session.noise_reducer,
         echo_canceller=session.echo_canceller if session._enable_aec else None,
-        journal=journal,
     )
-    transport_stage = TransportStage(session.transport, journal=journal)
-    agent_stage = AgentStage(
-        session.agent,
-        journal=journal,
-        artifact_store=session._artifact_store,
-        session_id=session.session_id,
-        mcp_servers=tuple(cfg.mcp_servers),
-    )
-    turn_stage = TurnStage(
-        session._turn_manager.endpoint_detector,
-        journal=journal,
-    )
+    transport_stage = TransportStage(session.transport)
+    agent_stage = AgentStage(session.agent, mcp_servers=tuple(cfg.mcp_servers))
 
-    # ── Typed late-binding wiring (replaces ~40 inline lambdas) ──
+    # ── Typed late-binding wiring ────────────────────────────────
     # Built once from the live Session; every collaborator reads its
     # Session-derived getters off this single object.  The getters
     # resolve live state when called, so construction order below is not
@@ -227,7 +203,6 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
     # ── STTCommitter ─────────────────────────────────────────────
     stt_committer = STTCommitter(
         wiring=wiring,
-        event_bus=event_bus,
         journal_sink=journal_sink,
         runtime_scope=session._runtime_scope,
         timeout_config=session._timeout_config,
@@ -256,26 +231,7 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
         strip_markdown_enabled=cfg.strip_markdown,
     )
 
-    # ── CancelOrchestrator ───────────────────────────────────────
-    # Owns control-signal propagation and barge-in policy; needs all 7
-    # stages above.  Wired into the TurnManager as the barge-in callback.
-    cancel_orchestrator = CancelOrchestrator(
-        wiring=wiring,
-        transport_stage=transport_stage,
-        tts_stage=tts_stage,
-        agent_stage=agent_stage,
-        turn_stage=turn_stage,
-        stt_stage=stt_stage,
-        vad_stage=vad_stage,
-        audio_stage=audio_stage,
-        run_ctx=run_ctx,
-        journal_sink=journal_sink,
-        interruption_mode=cfg.interruption_mode,
-        interruption_latency_compensation_ms=cfg.interruption_latency_compensation_ms,
-        interruption_ack_stale_ms=cfg.interruption_ack_stale_ms,
-        interruption_ack_tail_cap_ms=cfg.interruption_ack_tail_cap_ms,
-    )
-    session._turn_manager.set_cancel_callback(cancel_orchestrator.for_barge_in)
+    session._turn_manager.set_cancel_callback(session._begin_barge_in)
 
     # ── TurnRunner ───────────────────────────────────────────────
     # The hub: depends on every collaborator above.  Its TurnStarted /
@@ -285,7 +241,6 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
         stt_committer=stt_committer,
         tts_scheduler=tts_scheduler,
         audio_router=audio_router,
-        cancel_orchestrator=cancel_orchestrator,
         turn_manager=session._turn_manager,
         agent_stage=agent_stage,
         run_ctx=run_ctx,
@@ -293,7 +248,7 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
         journal_sink=journal_sink,
         runtime_scope=session._runtime_scope,
         timeout_config=session._timeout_config,
-        on_agent_failure=cfg.on_agent_failure,
+        config=cfg,
         turn_handle=_SessionTurnHandle(session),
         stt_stage=stt_stage,
         session_id=session.session_id,
@@ -304,14 +259,11 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
     session._subscribe_owned(STTFinal, turn_runner.on_stt_final)
     session._subscribe_owned(TurnEnded, turn_runner.schedule_turn_ended)
 
-    # Plug the TurnStage into the TurnManager's endpoint-detector call so
-    # smart-turn decisions go through stage.execute() and produce journal
-    # records.
+    # Journal every smart-turn decision.
     if session._turn_manager.endpoint_detector is not None:
-        session._turn_manager.bind_endpoint_stage(
-            turn_stage,
-            run_ctx_getter=lambda: run_ctx,
-            turn_getter=lambda: session._turn or no_turn,
+        turn_stage = TurnStage(session._turn_manager.endpoint_detector)
+        session._turn_manager.bind_endpoint_detection(
+            lambda window: turn_stage.execute(window, run_ctx, session._turn or no_turn)
         )
 
     # ── Greeting collaborator ────────────────────────────────────
@@ -324,10 +276,9 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
         greeting=cfg.greeting,
         synthesize=lambda text: session.synthesize_bypass(text),
         await_playout=lambda: audio_router.await_playout(None, still_wanted=lambda: True),
-        event_bus=event_bus,
         runtime_scope=session._runtime_scope,
         journal_sink=journal_sink,
-        subscribe_event=session._subscribe_owned,
+        subscribe=session._subscribe_owned,
     )
     session._subscribe_owned(
         VADStartSpeaking if session._auto_turn_from_stt_final else TurnStarted,
@@ -340,17 +291,10 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
         journal_sink=journal_sink,
         warmup=warmup,
         outbound_queue=outbound_queue,
-        stt_stage=stt_stage,
-        tts_stage=tts_stage,
-        vad_stage=vad_stage,
-        audio_stage=audio_stage,
-        transport_stage=transport_stage,
         agent_stage=agent_stage,
-        turn_stage=turn_stage,
         audio_router=audio_router,
         stt_committer=stt_committer,
         tts_scheduler=tts_scheduler,
-        cancel_orchestrator=cancel_orchestrator,
         turn_runner=turn_runner,
         greeting=greeting,
     )

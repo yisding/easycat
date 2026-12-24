@@ -12,7 +12,7 @@ This guide is the "which layer do I use when" map.
 | Layer | What it is | Use it for | Guarantees |
 | --- | --- | --- | --- |
 | **A — stdlib logging** | `logging.getLogger("easycat")`, controlled by `EASYCAT_LOG_LEVEL` | Human, ad-hoc diagnostics while developing or tailing a process | Lossy. Off by default in library mode. |
-| **B — EventBus** | `easycat.events`, `session.subscribe_event(...)` | Driving application behavior in reaction to session events | Live, in-process. Not a durable record. |
+| **B — EventBus** | `easycat.events`, `session.on(...)` | Driving application behavior in reaction to session events | Live, in-process. Not a durable record. |
 | **C — ExecutionJournal** | `runtime/`, `session.journal.read()`, `export_debug_bundle()`, the `easycat` CLI | Structured record of a session | Full mode is durable and replay-complete. Light mode is bounded, omits per-frame spans, and reports any eviction. PII-bearing by design. |
 | **D — OpenTelemetry facade** | `easycat._observability` | Production metrics and traces | PII-scrubbed, low-cardinality. No-op without an SDK. |
 
@@ -38,19 +38,19 @@ Standard Python logging on the `easycat` logger. All module loggers are
 
 ### B — EventBus
 
-`easycat.events` defines the event types; `session.subscribe_event(...)` lets you
+`easycat.events` defines the event types; `session.on(...)` lets you
 react to them. The EventBus **drives application behavior** — it is how your app
 learns that the user started speaking, a turn ended, the bot produced audio, etc.
 
 - It is **not an observability sink.** Subscribing to events to "log" things is
   fine for app logic, but the bus is live and in-process; it is not a durable
   record and it is not replayable.
-- `session.subscribe_event(...)` and `EventBus.subscribe(...)` return an
+- `session.on(...)` and `EventBus.subscribe(...)` return an
   idempotent subscription token. Keep that token when a component owns a
   callback lifecycle and call `token.unsubscribe()` during teardown.
 - Event handlers run inline in subscription order. By default, handler
-  exceptions are logged, counted on the bus, and do not stop later handlers from
-  running. Set `EasyConfig(handler_error_policy="raise")` (or the equivalent
+  exceptions are logged and do not stop later handlers from running. Set
+  `EasyConfig(handler_error_policy="raise")` (or the equivalent
   `TextSessionConfig` / `create_text_session` option) in tests or strict app
   code when a handler failure should abort dispatch and propagate to the
   emitter. Direct `EventBus` construction accepts the same option.
@@ -111,7 +111,7 @@ async def run_and_tail(config: EasyConfig) -> None:
         stop_tailing = asyncio.Event()
         tail_task = asyncio.create_task(tail(session, stop_tailing))
         try:
-            await session.wait_closed()
+            await session.wait_ended()
         finally:
             stop_tailing.set()
             await tail_task

@@ -38,6 +38,8 @@ from easycat import (
     BotStartedSpeaking,
     BotStoppedSpeaking,
     EasyConfig,
+    Error,
+    Interruption,
     Session,
     SessionActions,
     STTFinal,
@@ -133,11 +135,9 @@ def parse_mode() -> Mode:
 
 async def run_text_demo() -> None:
     session = create_text_session(agent=CounterWorkflow(), debug="off")
-    session.on(
-        turn_started=lambda: print("[event] turn started"),
-        agent_response=lambda text: print(f"[event] agent: {text}"),
-        turn_ended=lambda: print("[event] turn ended"),
-    )
+    session.on(TurnStarted, lambda _event: print("[event] turn started"))
+    session.on(AgentFinal, lambda event: print(f"[event] agent: {event.text}"))
+    session.on(TurnEnded, lambda _event: print("[event] turn ended"))
 
     async with session:
         first = await session.send_text("first message")
@@ -145,7 +145,6 @@ async def run_text_demo() -> None:
         await session.reset_state()
         after_reset = await session.send_text("after reset")
 
-    await session.wait_closed()
     print("Reply 1:", first)
     print("Reply 2:", second)
     print("Reply after reset:", after_reset)
@@ -191,8 +190,7 @@ async def print_one_turn() -> bool:
         if isinstance(event, BotStoppedSpeaking):
             heard_it_all.set()
 
-    for event_type in TIMELINE:
-        session.subscribe_event(event_type, on_event)
+    session.on(TIMELINE, on_event)
     async with session:
         try:
             await asyncio.wait_for(heard_it_all.wait(), timeout=PATIENCE_S)
@@ -206,14 +204,14 @@ async def end_while_speaking(label: str) -> None:
     """End one call 200 ms into a one-second reply, and count what was played."""
     session, line = build_scripted_call(hang_up=label == "end_call()")
     speaking = asyncio.Event()
-    session.on(bot_started_speaking=speaking.set)
+    session.on(BotStartedSpeaking, lambda _event: speaking.set())
     await session.start()
     await asyncio.wait_for(speaking.wait(), timeout=PATIENCE_S)
     await asyncio.sleep(0.2)
 
     if label == "end_call()":
         with contextlib.suppress(TimeoutError):  # the agent asked for this one
-            await asyncio.wait_for(session.wait_closed(), timeout=PATIENCE_S)
+            await asyncio.wait_for(session.wait_ended(), timeout=PATIENCE_S)
     await session.stop(force=label == "stop(force=True)")  # no effect if already closed
     print(f"{label:<18}played {len(line.sent):>2} of {REPLY_FRAMES} frames")
 
@@ -230,19 +228,12 @@ async def run_turn_demo() -> None:
 def run_voice_demo() -> None:
     require_env("OPENAI_API_KEY")
     session = create_session(EasyConfig.mic(agent=CounterWorkflow()))
-    session.on(  # stop() removes these
-        agent_response=lambda text: print(f"bot: {text}"),
-        interruption=lambda: print("(you interrupted the bot)"),
-        error=lambda exc, stage: print(f"{stage} failed: {exc}"),
-    )
-    transcripts = session.subscribe_event(  # this one stays until unsubscribed
-        STTFinal, lambda event: print(f"you: {event.text}")
-    )
+    session.on(STTFinal, lambda event: print(f"you: {event.text}"))
+    session.on(AgentFinal, lambda event: print(f"bot: {event.text}"))
+    session.on(Interruption, lambda _event: print("(you interrupted the bot)"))
+    session.on(Error, lambda event: print(f"{event.stage.value} failed: {event.exception}"))
     print("Speak now. Press Ctrl+C to finish.")
-    try:
-        run_session(session, feedback="off")  # we print the conversation ourselves
-    finally:
-        transcripts.unsubscribe()
+    run_session(session, feedback="off")  # we print the conversation ourselves
 
 
 def main() -> None:

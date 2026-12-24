@@ -1,9 +1,9 @@
 """Typed late-binding wiring between a Session and its collaborators.
 
 The Session collaborators (AudioRouter, STTCommitter, TTSScheduler,
-CancelOrchestrator, TurnRunner) need to read live Session state —
-the active turn, the running flag, the enable_* knobs, the agent /
-provider getters, ``emit`` and so on.  Rather than passing each
+TurnRunner) need to read live Session state —
+the active turn, the running flag, the enable_* knobs, the provider
+getters, ``emit`` and so on.  Rather than passing each
 collaborator its own pile of bare ``Callable[[], Any]`` lambdas
 (re-derived inline in the constructor, in an order that was enforced
 only by comments), Session builds a single :class:`SessionWiringContext`
@@ -20,8 +20,8 @@ Two wins:
 
 This module also holds :class:`_SessionTurnHandle`, the tiny
 :class:`~easycat._turn_context.TurnHandle` adapter that forwards the
-turn pointer / generation reads-and-writes onto Session — it is wiring
-glue, not Session core.
+turn pointer reads-and-writes onto Session — it is wiring glue, not
+Session core.
 """
 
 from __future__ import annotations
@@ -35,7 +35,6 @@ from easycat._turn_context import TurnContext
 from easycat.cancel import CancelToken
 
 if TYPE_CHECKING:
-    from easycat.integrations.agents.base import ExternalAgentBridge
     from easycat.providers import STTProvider, TTSProvider
     from easycat.session._session import Session
     from easycat.session.actions import SessionActions
@@ -44,10 +43,9 @@ if TYPE_CHECKING:
 class _SessionTurnHandle:
     """Tiny adapter exposing :class:`TurnHandle` on a Session.
 
-    Session is the single authority on the active turn pointer and turn
-    generation; this adapter forwards :class:`TurnHandle` reads/writes
-    onto the Session attributes so TurnRunner can use the protocol
-    without holding a Session reference directly.
+    Session is the single authority on the active turn; this adapter forwards
+    :class:`TurnHandle` reads/writes onto the Session attributes so TurnRunner
+    can use the protocol without holding a Session reference directly.
     """
 
     __slots__ = ("_session",)
@@ -60,10 +58,6 @@ class _SessionTurnHandle:
         return self._session._turn
 
     @property
-    def generation(self) -> int:
-        return self._session._turn_generation
-
-    @property
     def no_turn(self) -> TurnContext:
         return self._session._no_turn
 
@@ -72,7 +66,7 @@ class _SessionTurnHandle:
         turn_id: str,
         cancel_token: CancelToken | None = None,
     ) -> TurnContext:
-        return self._session.begin_turn(turn_id, cancel_token)
+        return self._session._begin_turn(turn_id, cancel_token)
 
     def set(self, turn: TurnContext | None) -> None:
         if turn is None:
@@ -103,7 +97,7 @@ class SessionWiringContext:
 
     # ── Lifecycle flags ──────────────────────────────────────────
     is_running: Callable[[], bool]
-    set_running: Callable[[bool], None]
+    input_ended: Callable[[], None]
     is_gated: Callable[[], bool]
     is_stt_active: Callable[[], bool]
 
@@ -113,10 +107,9 @@ class SessionWiringContext:
     enable_vad: Callable[[], bool]
     auto_turn_from_stt_final: Callable[[], bool]
 
-    # ── Provider / agent getters ─────────────────────────────────
+    # ── Provider getters ─────────────────────────────────
     stt: Callable[[], STTProvider]
     tts: Callable[[], TTSProvider]
-    agent: Callable[[], ExternalAgentBridge]
 
     # Inbound STT track label declared by the transport (e.g. Twilio's
     # ``"inbound"``), or ``None`` for transports that do not guarantee
@@ -132,7 +125,6 @@ class SessionWiringContext:
     #: ``SessionActionFailed`` per dropped action and clearing the barge-in
     #: guard (gh 1099).
     fence_session_actions: Callable[[str], Awaitable[None]]
-    telephony_helpers_present: Callable[[], bool]
     caller_id_system_message: Callable[[], str | None]
 
     # ── Turn-state mutation ──────────────────────────────────────
@@ -142,7 +134,6 @@ class SessionWiringContext:
     # ── Lifecycle verbs ──────────────────────────────────────────
     cancel_turn: Callable[..., Awaitable[None]]
     cut_off_tts_for_text_replacement: Callable[[], Awaitable[None]]
-    begin_barge_in: Callable[[], Awaitable[None]]
     stop: Callable[[], Awaitable[None]]
 
 
@@ -166,9 +157,6 @@ def build_wiring(session: Session) -> SessionWiringContext:
     ``session.stop = AsyncMock(...)`` stay observable to the runner.
     """
 
-    def _set_running(value: bool) -> None:
-        session._is_running = value
-
     def _clear_turn() -> None:
         session._turn_lifecycle.clear_identity()
 
@@ -182,7 +170,7 @@ def build_wiring(session: Session) -> SessionWiringContext:
         with_correlation=session._with_correlation,
         emit=session._emit,
         is_running=lambda: session._is_running,
-        set_running=_set_running,
+        input_ended=session._on_input_ended,
         is_gated=lambda: session._is_gated,
         is_stt_active=lambda: session._stt_committer.is_active,
         enable_noise_reduction=lambda: session._enable_noise_reduction,
@@ -191,20 +179,17 @@ def build_wiring(session: Session) -> SessionWiringContext:
         auto_turn_from_stt_final=lambda: session._auto_turn_from_stt_final,
         stt=lambda: session.stt,
         tts=lambda: session.tts,
-        agent=lambda: session.agent,
         stt_track_label=lambda: _coerce_track_label(
             getattr(session.transport, "inbound_stt_track", None)
         ),
         session_actions=lambda: session._session_actions,
         drain_session_actions=session._drain_session_actions,
         fence_session_actions=session._fence_session_actions,
-        telephony_helpers_present=lambda: bool(session.telephony.helpers),
         caller_id_system_message=session._caller_id.system_message,
         clear_turn=_clear_turn,
         reset_turn_state=session._reset_turn_state,
         cancel_turn=session.cancel_turn,
         cut_off_tts_for_text_replacement=session._cut_off_tts_for_text_replacement,
-        begin_barge_in=session._begin_barge_in,
         stop=lambda: session.stop(),
     )
 

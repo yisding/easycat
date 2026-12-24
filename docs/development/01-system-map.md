@@ -155,18 +155,16 @@ specific code:
   [`session/_streaming.py`](../../src/easycat/session/_streaming.py), and the
   provider protocols.
 - Control: [`turn_manager.py`](../../src/easycat/turn_manager.py),
-  [`session/_cancel_orchestrator.py`](../../src/easycat/session/_cancel_orchestrator.py),
   [`session/_turn_runner.py`](../../src/easycat/session/_turn_runner.py), and
   [`runtime/scope.py`](../../src/easycat/runtime/scope.py).
 - Evidence: [`events.py`](../../src/easycat/events.py),
   [`session/_journal_sink.py`](../../src/easycat/session/_journal_sink.py),
   stage wrappers, and [`_observability.py`](../../src/easycat/_observability.py).
 
-A `ControlSignal` in [`stages/base.py`](../../src/easycat/stages/base.py) is an
-especially important example. Stages observe and journal the signal, but they
-do not own actual cancellation. The orchestrator cancels tasks and providers.
-This keeps the evidence trail visible without distributing teardown authority
-through every stage.
+An interruption is an especially important example. `Session` cancels the turn's
+`CancelToken` and the provider work behind it, then emits one `Interruption`
+event, which the journal sink records. The record is evidence that the cutoff
+happened. Nothing is cancelled by writing or reading it.
 
 ## 1.6 Read the Code in This Order
 
@@ -181,8 +179,8 @@ through every stage.
 5. [`session/_builder.py`](../../src/easycat/session/_builder.py) — see the
    collaborator graph in one place.
 6. [`providers.py`](../../src/easycat/providers.py) and
-   [`stages/base.py`](../../src/easycat/stages/base.py) — distinguish the two
-   extension boundaries.
+   [`stages/_provider_stage.py`](../../src/easycat/stages/_provider_stage.py) —
+   tell what a provider must do from what a stage records about it.
 
 Then read [`tests/test_public_api.py`](../../tests/test_public_api.py) and
 [`tests/docs/test_reference_sync.py`](../../tests/docs/test_reference_sync.py)

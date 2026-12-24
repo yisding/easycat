@@ -649,7 +649,7 @@ class TestOutboundPipelineWiring:
         wiring = _OutboundPipelineWiring(session, bus)  # type: ignore[arg-type]
         wiring.start()
 
-        assert wiring._on_screening_response in bus.subscribers(ScreeningResponse)
+        assert wiring._on_screening_response in bus._handlers[ScreeningResponse]
         wiring.play_hold_audio("please hold")
         await session.hold_started.wait()
         hold_task = wiring._hold_audio_task
@@ -662,7 +662,7 @@ class TestOutboundPipelineWiring:
             await hold_task
         assert session.hold_cancelled.is_set()
         assert wiring._hold_audio_tasks.empty
-        assert wiring._on_screening_response not in bus.subscribers(ScreeningResponse)
+        assert wiring._on_screening_response not in bus._handlers[ScreeningResponse]
         assert wiring._hold_audio_task is None
         wiring.play_hold_audio("late hold")
         await asyncio.sleep(0)

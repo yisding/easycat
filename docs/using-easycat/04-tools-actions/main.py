@@ -26,6 +26,8 @@ from easycat import (
     PauseProcessor,
     Session,
     SessionActions,
+    ToolCallResult,
+    ToolCallStarted,
     VoiceApp,
     default_pronunciation_processors,
     require_env,
@@ -133,10 +135,8 @@ def build_live_session(tool_delay: float = 0.0) -> Session:
         output_processors=build_output_processors(),
     )
     session = VoiceApp(config=config).session("local")
-    session.on(
-        tool_started=lambda tool_name, call_id: print(f"[tool started] {tool_name} ({call_id})"),
-        tool_result=lambda call_id, result: print(f"[tool result] {call_id}: {result}"),
-    )
+    session.on(ToolCallStarted, lambda e: print(f"[tool started] {e.tool_name} ({e.call_id})"))
+    session.on(ToolCallResult, lambda e: print(f"[tool result] {e.call_id}: {e.result}"))
     return session
 
 

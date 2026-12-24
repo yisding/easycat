@@ -71,10 +71,10 @@ from easycat.runtime.scope import (
 )
 from easycat.session._journal_sink import SessionJournalSink
 from easycat.session.text import _chunk_has_speech_energy
-from easycat.stages._capture import audio_capture_allowed
+from easycat.stages._capture import REDACT_CAPTURE_CHUNK_ATTR, audio_capture_allowed
 from easycat.stages.audio import AudioStage
 from easycat.stages.stt import STTStage
-from easycat.stages.transport import REDACT_CAPTURE_CHUNK_ATTR, TransportStage
+from easycat.stages.transport import TransportStage
 from easycat.stages.vad import VADStage
 from easycat.teardown_budgets import (
     SESSION_AUDIO_DRAIN_TIMEOUT_S as _AUDIO_DRAIN_TIMEOUT_S,
@@ -332,7 +332,7 @@ class AudioRouter:
 
         self._emit = wiring.emit
         self._is_running = wiring.is_running
-        self._set_running = wiring.set_running
+        self._report_input_ended = wiring.input_ended
         self._current_turn = wiring.current_turn
         self._correlation_ids = wiring.correlation_ids
         self._is_stt_active = wiring.is_stt_active
@@ -756,10 +756,6 @@ class AudioRouter:
         if turn is not None and turn.all_sent_audio_acknowledged and not self._tones_sent_last:
             return 0.0
         return self._playout_clock.remaining_s()
-
-    async def queue_outbound(self, chunk: AudioChunk) -> None:
-        """Enqueue a TTS chunk for the outbound drain loop."""
-        await self._outbound_queue.put(chunk)
 
     async def try_send_first_audio_inline(self, chunk: AudioChunk) -> bool:
         """Send an uncontended first TTS frame without a queue/task handoff."""
@@ -1495,87 +1491,29 @@ class AudioRouter:
         turn.playback_ack_log.append((event.timestamp, acked_bytes))
 
     async def on_audio_delivered(self, event: TransportAudioDelivered) -> None:
-        """Finalize accounting for buffered transports at their no-clear point."""
+        """Count audio that a buffering transport has now sent for good."""
         from easycat._turn_context import TurnContext as _TurnCtx
-
-        session_id, _ = self._correlation_ids()
-        if (
-            event.session_id is not None
-            and session_id is not None
-            and event.session_id != session_id
-        ):
-            return
 
         if getattr(event.chunk, DTMF_TONE_CHUNK_ATTR, False):
             # Tone frames belong to the session, never to whichever turn is
-            # active.  Ownership comes from the event's session stamp (or the
-            # chunk's, when the transport forwards the original chunk).
-            owner = event.session_id or getattr(event.chunk, "_easycat_session_id", None)
-            if (owner is not None and owner == session_id) or (
-                owner is None and self._accept_unscoped_audio_delivery()
-            ):
-                await self._deliver_tone_chunk(event.chunk)
+            # active.
+            await self._deliver_tone_chunk(event.chunk)
             return
 
         active = self._current_turn()
         turn = None
         if isinstance(event.turn_ref, _TurnCtx):
-            # A turn reference proves ownership only when the transport callback
-            # is scoped to this session, or when it is literally this router's
-            # current turn.  Shared EventBus deployments otherwise expose every
-            # session to every buffered transport callback, and trusting an
-            # unscoped foreign TurnContext can leak/re-label another session's
-            # audio.
-            if event.session_id == session_id or event.turn_ref is active:
-                turn = event.turn_ref
-            else:
-                return
-        elif event.session_id == session_id:
-            if active is not None and (event.turn_id is None or active.id == event.turn_id):
-                turn = active
-        elif active is not None and event.turn_id is not None and active.id == event.turn_id:
+            turn = event.turn_ref
+        elif active is not None and event.turn_id in (None, active.id):
             turn = active
-        elif (
-            active is not None
-            and event.session_id is None
-            and event.turn_id is None
-            and event.turn_ref is None
-            and self._accept_unscoped_audio_delivery()
-        ):
-            # Fully-unscoped callback: a custom reporting transport that
-            # declares ``reports_audio_delivery = True`` and emits a bare
-            # ``TransportAudioDelivered(chunk=...)`` with no ownership
-            # metadata.  Only a private single-router bus can safely attribute
-            # that callback to this session; shared buses must require stamped
-            # session/turn metadata so one delivery cannot be relabeled by every
-            # session router subscribed to the bus.
-            turn = active
-        else:
+        elif event.session_id is None:
+            # The transport named neither a session nor the active turn, so
+            # nothing says which reply this audio was.
             return
 
         turn_id = event.turn_id or (turn.id if turn is not None else None)
         await self._handle_audio_delivery(event.chunk, turn)
         await self._emit(AudioOut(chunk=event.chunk, turn_id=turn_id))
-
-    def _accept_unscoped_audio_delivery(self) -> bool:
-        """Return whether a bare delivery callback is attributable to this router.
-
-        ``TransportAudioDelivered`` is an internal bus event, and every Session
-        installs one ``AudioRouter.on_audio_delivered`` handler.  A delivery
-        event with no session id, turn id, or turn reference has no ownership
-        proof, so it is safe to accept only when this router is the sole audio
-        delivery router on the bus.  App-level observers do not affect this
-        check; a second router means the bus is shared across sessions and bare
-        delivery callbacks must be dropped instead of relabeled.
-        """
-        routers = []
-        for handler in self._event_bus.subscribers(TransportAudioDelivered):
-            target = getattr(handler, "__wrapped__", handler)
-            if getattr(target, "__func__", None) is AudioRouter.on_audio_delivered and isinstance(
-                getattr(target, "__self__", None), AudioRouter
-            ):
-                routers.append(target)
-        return len(routers) == 1 and routers[0] == self.on_audio_delivered
 
     # ── Internal: ingress loop ─────────────────────────────────
 
@@ -1639,15 +1577,15 @@ class AudioRouter:
             await self._emit(Error(exception=exc, stage=ErrorStage.PIPELINE))
         finally:
             # When the pipeline exits (transport disconnect, cancellation, or
-            # error), the Session needs to know so callers polling
-            # ``is_running`` can detect the transport is gone.
+            # error), the Session needs to know: ``is_running`` turns false and
+            # ``wait_ended()`` returns.
             #
             # We do NOT close the outbound queue here — an in-flight turn
             # (agent + TTS) may still be producing audio that needs to drain.
             # Session.stop() handles full cleanup.
             if self._is_running():
                 logger.debug("Pipeline exited while session was running; marking session stopped")
-                self._set_running(False)
+                self._report_input_ended()
 
     async def _feed_reference_or_disable(
         self,

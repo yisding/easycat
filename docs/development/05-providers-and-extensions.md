@@ -21,8 +21,8 @@ flowchart LR
 
 - A **provider** implements the structural behavior in
   [`providers.py`](../../src/easycat/providers.py).
-- A **stage** implements the uniform execution/evidence surface in
-  [`stages/base.py`](../../src/easycat/stages/base.py).
+- A **stage** makes one provider call and records it, on top of
+  [`ProviderStage`](../../src/easycat/stages/_provider_stage.py).
 - A **catalog** maps names and config types to implementations and discovery
   metadata in [`_provider_catalog.py`](../../src/easycat/_provider_catalog.py).
 
@@ -93,9 +93,8 @@ and runs during construction before provider work begins.
 
 Every concrete stage supplies:
 
-- an `execute` path;
-- a serializable state snapshot; and
-- `handle_upstream` for control-signal observation.
+- an `execute` path; and
+- a serializable state snapshot.
 
 ```mermaid
 sequenceDiagram
@@ -127,13 +126,12 @@ detail, and capture-consent access. `TurnContext` carries the turn correlation
 and cancellation state.
 
 In `debug="light"`, stages avoid expensive per-frame artifacts and spans. In
-`full`, input/output refs keep the audio that went in and came out. Stage wrappers also attribute
-exceptions to a stable stage/provider/surface and attach journal sequence
-context.
+`full`, input/output refs keep the audio that went in and came out. Stage
+wrappers also attribute exceptions to a stable stage/provider/surface and attach
+journal sequence context.
 
-Control signals are observational in stages. `handle_upstream()` can update
-local evidence state and journal the signal, but real cancellation belongs to
-the session orchestrator and provider lifecycle calls.
+Stages do not cancel anything. Cancelling a turn belongs to `Session`, its
+`CancelToken`, and the provider lifecycle calls.
 
 ## 5.5 Provider Catalogs
 
@@ -234,7 +232,7 @@ out-of-tree examples.
 There are two supported construction cases:
 
 1. A provider config dataclass declares an optional `event_bus` field. Session
-   construction passes a copy of the config with the shared bus when the field
+   construction passes a copy of the config with the session bus when the field
    is unset.
 2. A prebuilt live instance implements `set_event_bus(event_bus)`. `Session`
    calls it before work starts.

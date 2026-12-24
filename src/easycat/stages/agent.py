@@ -27,39 +27,39 @@ from easycat.integrations.agents.base import (
 )
 from easycat.runtime.context import RunContext
 from easycat.stages._provider_stage import ProviderStage
-from easycat.stages.base import journal_append_event, journal_ctx
+from easycat.stages.base import journal_append_event
+
+_TEXT_KINDS = frozenset({"text_delta", "text_replace", "done"})
+
+
+def _delta_data(event: AgentBridgeEvent) -> dict[str, Any] | None:
+    """Return the ``agent_delta`` data for *event*, or ``None`` when it is not recorded."""
+    if event.kind in {"text_delta", "text_replace"}:
+        data = {"type": event.kind.upper(), "text": event.text}
+        return data if event.part_index is None else {**data, "part_index": event.part_index}
+    if event.kind == "done" and event.text:
+        return {"type": "DONE", "text": event.text}
+    if event.kind == "tool_started" and event.tool_name:
+        return {"type": "TOOL_STARTED", "tool_name": event.tool_name, "call_id": event.call_id}
+    if event.kind == "tool_result":
+        return {"type": "TOOL_RESULT", "call_id": event.call_id, "result": event.result}
+    return None
 
 
 class AgentStage(ProviderStage):
     """Stage wrapper around an :class:`ExternalAgentBridge`.
 
     ``execute_streaming`` drives ``bridge.invoke()`` and journals a
-    ``stage_start``, per-event ``agent_delta`` / ``agent_tool_*`` marker,
-    and a final ``stage_complete`` carrying the accumulated text response.
-    Session's streaming consumer keeps driving the event loop; the stage
-    just observes.
-
-    ``execute`` provides a non-streaming convenience surface: it drives
-    the same ``invoke()`` stream internally and returns the final text
-    response as a string.  The bridge is still the single source of
-    truth — there is no separate ``run()`` method anywhere in the stack.
+    ``stage_start``, an ``agent_delta`` per text or tool event, and a
+    ``stage_complete`` with the whole response. ``execute`` drives the same
+    stream and returns the response text.
     """
 
     name = "agent"
     surface = "agent_bridge"
 
-    def __init__(
-        self,
-        provider: Any,
-        *,
-        journal: Any = None,
-        artifact_store: Any = None,
-        session_id: str = "",
-        mcp_servers: tuple[str, ...] = (),
-    ) -> None:
-        super().__init__(self._adapt_provider(provider), journal=journal)
-        self._artifact_store = artifact_store
-        self._session_id = session_id
+    def __init__(self, provider: Any, *, mcp_servers: tuple[str, ...] = ()) -> None:
+        super().__init__(self._adapt_provider(provider))
         self._mcp_servers = mcp_servers
         # Shadow history forwarded as ``turn_input.context`` when the
         # provider is a raw bridge (not wrapped in :class:`AgentRunner`).
@@ -133,30 +133,17 @@ class AgentStage(ProviderStage):
         )
 
     def _make_recorder(self, turn_id: str | None, ctx: RunContext) -> AgentRecorder:
-        # Prefer the per-run ``ctx.journal`` so the recorder writes to the
-        # same sink as ``journal_append_event`` (which always uses
-        # ``ctx.journal``).  ``self._journal`` is only a fallback for
-        # direct construction where the caller wired a journal into the
-        # stage but not into the RunContext.
-        journal = ctx.journal if ctx.journal is not None else self._journal
-        if journal is None and self._artifact_store is None:
-            return NullAgentRecorder(
-                RecorderContext(
-                    run_id="null",
-                    session_id=self._session_id,
-                    turn_id=turn_id,
-                    mcp_servers=self._mcp_servers,
-                )
-            )
+        recording = ctx.journal is not None or ctx.artifact_store is not None
+        context = RecorderContext(
+            run_id=f"run-{uuid4().hex[:8]}" if recording else "null",
+            session_id=ctx.session_id,
+            turn_id=turn_id,
+            mcp_servers=self._mcp_servers,
+        )
+        if not recording:
+            return NullAgentRecorder(context)
         return JournalAgentRecorder(
-            journal=journal,
-            artifact_store=self._artifact_store,
-            context=RecorderContext(
-                run_id=f"run-{uuid4().hex[:8]}",
-                session_id=self._session_id,
-                turn_id=turn_id,
-                mcp_servers=self._mcp_servers,
-            ),
+            journal=ctx.journal, artifact_store=ctx.artifact_store, context=context
         )
 
     # ── Execution ───────────────────────────────────────────────
@@ -165,12 +152,10 @@ class AgentStage(ProviderStage):
         """Drive a full turn and return the accumulated text response."""
         accumulated = AgentTextStream()
         async for event in self.execute_streaming(input, ctx, turn):
-            kind = getattr(event, "kind", None)
-            text = getattr(event, "text", "")
-            if kind in {"text_delta", "text_replace"}:
+            if event.kind == "done" and event.text:
+                accumulated.replace_final(event.text)
+            else:
                 accumulated.apply(event)
-            elif kind == "done" and text:
-                accumulated.replace_final(text)
         return accumulated.text
 
     async def execute_streaming(
@@ -191,14 +176,12 @@ class AgentStage(ProviderStage):
         to ``turn_input.context``; Session uses it to surface caller-ID
         metadata when ``caller_id_exposure == "system_message"``.
         """
-        ctx = journal_ctx(ctx, self._journal)
         bridge = self._provider
         history_epoch = self._history_epoch
-        journal_enabled = ctx.journal is not None
         input_text = input if isinstance(input, str) else str(input)
-        state_before = self.snapshot_state() if journal_enabled else None
+        state_before = self.snapshot_state() if ctx.journal is not None else None
         start_sequence = None
-        if journal_enabled:
+        if ctx.journal is not None:
             start_sequence = journal_append_event(
                 ctx,
                 stage=self.name,
@@ -261,79 +244,31 @@ class AgentStage(ProviderStage):
                     async for event in stream:
                         if commit_guard is not None and not commit_guard():
                             break
-                        kind = getattr(event, "kind", None)
-                        text = getattr(event, "text", "")
-                        if kind in {"text_delta", "text_replace"}:
-                            # Record the delivered token before yielding it.
-                            # Async generator cleanup (``aclose()``, disconnects,
-                            # or cancellation) resumes by injecting
-                            # ``GeneratorExit`` at the suspended yield, so
-                            # post-yield code is not a reliable audit boundary
-                            # for text already handed to downstream TTS or text
-                            # clients.
-                            cancelled = bool(cancel_token and cancel_token.is_cancelled)
-                            if journal_enabled and not cancelled:
-                                delta_data: dict[str, Any] = {
-                                    "type": (
-                                        "TEXT_REPLACE" if kind == "text_replace" else "TEXT_DELTA"
-                                    ),
-                                    "text": text,
-                                }
-                                part_index = getattr(event, "part_index", None)
-                                if part_index is not None:
-                                    delta_data["part_index"] = part_index
-                                journal_append_event(
-                                    ctx,
-                                    stage=self.name,
-                                    name="agent_delta",
-                                    turn_id=turn.id,
-                                    data_extra=delta_data,
-                                )
-                            if not cancelled:
-                                accumulated.apply(event)
-                            yield event
-                            continue
-                        elif kind == "done":
-                            cancelled = bool(cancel_token and cancel_token.is_cancelled)
-                            if text and not cancelled:
-                                if journal_enabled:
-                                    journal_append_event(
-                                        ctx,
-                                        stage=self.name,
-                                        name="agent_delta",
-                                        turn_id=turn.id,
-                                        data_extra={"type": "DONE", "text": text},
-                                    )
-                                accumulated.replace_final(text)
-                        elif kind == "tool_started" and getattr(event, "tool_name", ""):
-                            if journal_enabled:
-                                journal_append_event(
-                                    ctx,
-                                    stage=self.name,
-                                    name="agent_delta",
-                                    turn_id=turn.id,
-                                    data_extra={
-                                        "type": "TOOL_STARTED",
-                                        "tool_name": event.tool_name,
-                                        "call_id": getattr(event, "call_id", ""),
-                                    },
-                                )
-                        elif kind == "tool_result" and journal_enabled:
+                        # A cancelled turn's text was never heard, so it is not recorded.
+                        # Tool events are: the tool did run.
+                        cancelled = bool(cancel_token and cancel_token.is_cancelled)
+                        delta = _delta_data(event)
+                        is_text = event.kind in _TEXT_KINDS
+                        if ctx.journal is not None and delta and not (is_text and cancelled):
+                            # Record before yielding. A consumer that goes away
+                            # (a disconnect or cancellation) resumes this
+                            # generator with ``GeneratorExit``, so code after the
+                            # yield may never run for text already handed on.
                             journal_append_event(
                                 ctx,
                                 stage=self.name,
                                 name="agent_delta",
                                 turn_id=turn.id,
-                                data_extra={
-                                    "type": "TOOL_RESULT",
-                                    "call_id": getattr(event, "call_id", ""),
-                                    "result": getattr(event, "result", ""),
-                                },
+                                data_extra=delta,
                             )
-                        if kind == "done":
+                        if event.kind == "done":
+                            if event.text and not cancelled:
+                                accumulated.replace_final(event.text)
                             await close_stream_after_done(stream)
                             yield event
                             return
+                        if is_text and not cancelled:
+                            accumulated.apply(event)
                         yield event
                 finally:
                     # Forward an early consumer close (a barge-in ``aclose()``
@@ -348,14 +283,7 @@ class AgentStage(ProviderStage):
                     await aclose_quietly(stream)
         except Exception as exc:
             errored = True
-            self._record_failure(
-                exc,
-                ctx,
-                turn.id,
-                started=started,
-                sequence=start_sequence,
-                state_before=state_before,
-            )
+            self._record_failure(exc, ctx, turn.id, started=started, sequence=start_sequence)
             raise
         finally:
             self._record_latency(started, "fail" if errored else "pass")
@@ -388,72 +316,55 @@ class AgentStage(ProviderStage):
                     # state.
                     self._history.append({"role": "user", "content": input_text})
                     self._history.append({"role": "assistant", "content": final_text})
-                if journal_enabled:
-                    state_after = self.snapshot_state()
+                if ctx.journal is not None:
                     journal_append_event(
                         ctx,
                         stage=self.name,
                         name="stage_complete",
                         turn_id=turn.id,
                         state_before=state_before,
-                        state_after=state_after,
+                        state_after=self.snapshot_state(),
                         data_extra={"response": final_text, "elapsed_ms": elapsed_ms},
                     )
 
-    # ── Post-turn framework-state mutations ─────────────────────
+    # ── Changes to the agent's conversation ─────────────────────
     #
-    # These thread the same journal sink the streaming path uses so that
-    # interruption / last-assistant rewrites land on the recording
-    # boundary (stages are the documented debug surface) instead of
-    # reaching around the stage straight to the live bridge.  Without this,
-    # the journal captured agent streaming but not the mutations applied to
-    # the same bridge on the hardest-to-debug path (barge-in).
+    # These go through the stage, not straight to the bridge, so the journal
+    # shows what the agent was made to remember after a barge-in.
 
     def apply_interruption(
         self,
         delivered_text: str,
         *,
         note: str | None = None,
-        ctx: RunContext | None = None,
+        ctx: RunContext,
         turn_id: str | None = None,
     ) -> None:
-        """Apply a barge-in to the bridge and journal it.
+        """Rewrite the interrupted reply to what was heard, or add ``note`` to the history.
 
-        The recorder lets the bridge write its interruption records tied to
-        this turn, matching the streaming path's recording.  A ``note`` is
-        journaled here, because a bridge only adds it to its history.
+        The bridge records each step of a rewrite. A ``note`` is journaled here,
+        because a bridge only adds it to its history.
         """
-        run_ctx = journal_ctx(ctx, self._journal) if ctx is not None else None
-        if note is not None and run_ctx is not None:
+        if note is not None:
             journal_append_event(
-                run_ctx,
+                ctx,
                 stage=self.name,
                 name="interruption_note",
                 turn_id=turn_id,
                 data_extra={"note": note},
             )
-        recorder = self._make_recorder(turn_id, run_ctx) if run_ctx is not None else None
+        recorder = self._make_recorder(turn_id, ctx)
         self._provider.apply_interruption(delivered_text, note=note, recorder=recorder)
 
     def replace_last_assistant_text(
-        self,
-        text: str,
-        *,
-        ctx: RunContext | None = None,
-        turn_id: str | None = None,
+        self, text: str, *, ctx: RunContext, turn_id: str | None = None
     ) -> None:
-        """Rewrite the bridge's last assistant entry and journal the rewrite.
-
-        Records the framework-state mutation on the stage boundary so a
-        postmortem reflects the cleaned text the next turn conditions on,
-        not just the raw streamed output.
-        """
-        if ctx is not None:
-            journal_append_event(
-                journal_ctx(ctx, self._journal),
-                stage=self.name,
-                name="replace_last_assistant_text",
-                turn_id=turn_id,
-                data_extra={"text": text},
-            )
+        """Replace the agent's last reply with the cleaned text, and journal it."""
+        journal_append_event(
+            ctx,
+            stage=self.name,
+            name="replace_last_assistant_text",
+            turn_id=turn_id,
+            data_extra={"text": text},
+        )
         self._provider.replace_last_assistant_text(text)

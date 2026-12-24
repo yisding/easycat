@@ -16,8 +16,6 @@ import pytest
 from easycat._concurrency import (
     HardTimeoutStatus,
     LifecycleGate,
-    LifecycleLock,
-    LifecycleLockHeldError,
     OwnerState,
     ReservationState,
     RuntimeSupervisor,
@@ -27,7 +25,6 @@ from easycat._concurrency import (
     reap,
     shielded_cleanup,
     start_owned,
-    swallow_cancel,
 )
 
 
@@ -687,41 +684,6 @@ async def test_hard_timeout_pending_entry_cancellation_parks_before_reraise() ->
 
 
 @pytest.mark.asyncio
-async def test_hard_timeout_rejects_parking_lifecycle_lock_holder() -> None:
-    _supervisor, registry = _registry()
-    lock = LifecycleLock(registry.supervisor)
-    started = asyncio.Event()
-    cancel_seen = asyncio.Event()
-    release = asyncio.Event()
-
-    async def work() -> None:
-        async with lock:
-            await _release_after_cancel(started, cancel_seen, release)
-
-    owned = await start_owned(
-        work,
-        registry=registry,
-        owner_id="session-1",
-        task_name="worker",
-    )
-    await started.wait()
-
-    outcome = await hard_timeout(owned, asyncio.get_running_loop().time())
-    assert outcome.status is HardTimeoutStatus.PARK_REJECTED_LOCK_HELD
-    assert isinstance(outcome.error, LifecycleLockHeldError)
-    assert owned.state is ReservationState.ACTIVE
-    assert registry.owner_state("session-1") is OwnerState.CLOSED_WITH_SURVIVORS
-    await cancel_seen.wait()
-
-    release.set()
-    await owned.task
-    await asyncio.sleep(0)
-    assert not lock.locked()
-    assert owned.state is ReservationState.RELEASED
-    assert registry.owner_state("session-1") is OwnerState.CLOSED
-
-
-@pytest.mark.asyncio
 async def test_shielded_cleanup_returns_success_and_failure() -> None:
     success = await shielded_cleanup(lambda: asyncio.sleep(0, result="ok"))
     assert success.succeeded
@@ -782,76 +744,6 @@ async def test_shielded_cleanup_distinguishes_child_cancellation() -> None:
     settlement = await shielded_cleanup(cancel_self)
     assert isinstance(settlement.error, asyncio.CancelledError)
     assert settlement.cancellation_requests == 0
-
-
-@pytest.mark.asyncio
-async def test_swallow_cancel_suppresses_child_cancellation_and_journals() -> None:
-    records: list[tuple[str, dict[str, object]]] = []
-    child = asyncio.create_task(asyncio.sleep(60))
-    child.cancel()
-
-    async with swallow_cancel(journal=lambda event, data: records.append((event, dict(data)))):
-        await child
-
-    assert records == [("child_cancellation_swallowed", {"cancellation_requests": 0})]
-
-
-@pytest.mark.asyncio
-async def test_swallow_cancel_does_not_consume_caller_cancellation() -> None:
-    entered = asyncio.Event()
-
-    async def wait() -> None:
-        async with swallow_cancel():
-            entered.set()
-            await asyncio.Event().wait()
-
-    caller = asyncio.create_task(wait())
-    await entered.wait()
-    caller.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await caller
-
-
-@pytest.mark.asyncio
-async def test_swallow_cancel_delivers_pre_entry_pending_cancellation() -> None:
-    entered = False
-
-    async def run() -> None:
-        nonlocal entered
-        task = asyncio.current_task()
-        assert task is not None
-        task.cancel()
-        async with swallow_cancel():
-            entered = True
-
-    with pytest.raises(asyncio.CancelledError):
-        await run()
-    assert not entered
-
-
-@pytest.mark.asyncio
-async def test_swallow_cancel_ignores_stale_caught_request_for_child_cancel() -> None:
-    task = asyncio.current_task()
-    assert task is not None
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await asyncio.sleep(0)
-    baseline = task.cancelling()
-
-    child = asyncio.create_task(asyncio.sleep(60))
-    child.cancel()
-    async with swallow_cancel():
-        await child
-
-    assert task.cancelling() == baseline
-
-
-@pytest.mark.asyncio
-async def test_swallow_cancel_composes_with_asyncio_timeout() -> None:
-    with pytest.raises(TimeoutError):
-        async with asyncio.timeout(0.01):
-            async with swallow_cancel():
-                await asyncio.Event().wait()
 
 
 async def test_lifecycle_gate_serializes_actions_and_reports_reentry() -> None:

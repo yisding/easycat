@@ -111,13 +111,11 @@ def attach_runtime_feedback(session: Session) -> None:
         # user/assistant content) intact rather than letting Rich reinterpret it.
         feedback_console.print(text, markup=False, highlight=False)
 
-    session.subscribe_event(TurnStarted, lambda _e: _say("\U0001f3a4 Listening\u2026"))
-    session.subscribe_event(STTFinal, lambda e: _say(f"\U0001f4dd You: {e.text}"))
-    session.subscribe_event(AgentFinal, lambda e: _say(f"\U0001f916 Assistant: {e.text}"))
-    session.subscribe_event(
-        BotStoppedSpeaking, lambda _e: _say("\u2705 Your turn \u2014 you can speak now.")
-    )
-    session.subscribe_event(Interruption, lambda _e: _say("\u26a1 Interruption detected."))
+    session.on(TurnStarted, lambda _e: _say("\U0001f3a4 Listening\u2026"))
+    session.on(STTFinal, lambda e: _say(f"\U0001f4dd You: {e.text}"))
+    session.on(AgentFinal, lambda e: _say(f"\U0001f916 Assistant: {e.text}"))
+    session.on(BotStoppedSpeaking, lambda _e: _say("\u2705 Your turn \u2014 you can speak now."))
+    session.on(Interruption, lambda _e: _say("\u26a1 Interruption detected."))
 
 
 def _feedback_enabled(
@@ -154,7 +152,7 @@ def _enable_console_logging_from_env() -> None:
 
 
 async def _await_session_until_shutdown(session: Session) -> None:
-    """Run a prebuilt session in the current loop until signal or self-stop."""
+    """Run a prebuilt session in the current loop until it ends or a signal arrives."""
     # ``async with`` is the one public teardown idiom: __aenter__ starts the
     # session and __aexit__ tears it down with ``stop(force=True)``.
     async with session:
@@ -175,8 +173,8 @@ async def _await_session_until_shutdown(session: Session) -> None:
                     task_name="run-session-signal-waiter",
                 )
                 session_waiter = waiters.create_task(
-                    session.wait_closed(),
-                    task_name="run-session-close-waiter",
+                    session.wait_ended(),
+                    task_name="run-session-end-waiter",
                 )
                 assert signal_waiter is not None
                 assert session_waiter is not None
@@ -192,13 +190,13 @@ async def _await_session_until_shutdown(session: Session) -> None:
                     await waiters.cancel_and_drain()
             else:
                 # No signal-handler support (e.g. Windows ProactorEventLoop).
-                # Session-driven shutdown still completes normally; Ctrl+C is
+                # The end of the conversation is still noticed; Ctrl+C is
                 # propagated by the synchronous wrapper when it owns the loop.
-                await session.wait_closed()
+                await session.wait_ended()
 
 
 def _run_session_until_shutdown(session: Session) -> None:
-    """Run a prebuilt session until it closes or receives SIGINT/SIGTERM."""
+    """Run a prebuilt session until the conversation ends or on SIGINT/SIGTERM."""
 
     try:
         asyncio.run(_await_session_until_shutdown(session))
@@ -268,7 +266,7 @@ async def arun(config: EasyConfig, *, feedback: FeedbackMode = "auto") -> None:
 
     This is the behavioral peer of :func:`run`: it creates the same session,
     applies the same logging and runtime-feedback policy, waits for an OS
-    shutdown signal or session-driven close, and tears down through
+    shutdown signal or the end of the conversation, and tears down through
     ``async with session:`` (which calls ``stop(force=True)`` on exit).
 
     Use ``await arun(config)`` in notebooks, ASGI lifespan hooks, async test
@@ -283,8 +281,11 @@ def run(config: EasyConfig, *, feedback: FeedbackMode = "auto") -> None:
     """Run a voice agent to completion from a synchronous entry point.
 
     Replaces the ``asyncio.run(main())`` wrapper, manual
-    ``await session.start()``, signal waiting, and teardown ceremony
-    that every example used to carry. Internally it uses the public
+    ``await session.start()``, signal waiting, and teardown ceremony.
+    Returns when the conversation is over (the caller leaves or the bot ends
+    the call) or on Ctrl+C.
+
+    Internally it uses the public
     ``async with session:`` lifecycle: entering starts the session and
     exiting calls ``stop(force=True)``. ``feedback="auto"`` preserves
     the default first-run behavior: runtime feedback (``Listening...``,

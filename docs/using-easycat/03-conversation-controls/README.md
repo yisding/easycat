@@ -292,7 +292,7 @@ Silero comes with the `quickstart` extra, and RNNoise with `--extra rnnoise`. Th
 [EasyConfig reference](../../reference/easyconfig.md) lists every field.
 
 In the source, `turn_manager.py` makes the decisions in this chapter, `smart_turn/` runs
-the model, and `session/_cancel_orchestrator.py` stops everything after an interruption.
+the model, and `session/_session.py` stops everything after an interruption.
 
 Continue with [the exercises](./EXERCISES.md).
 

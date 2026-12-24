@@ -15,6 +15,7 @@ from easycat.events import (
     AudioIn,
     AudioOut,
     EventBus,
+    EventSubscription,
     SupervisorListenerAttached,
     SupervisorListenerDetached,
 )
@@ -36,11 +37,8 @@ class _DummySession:
         self.session_id = session_id
         self.event_bus = EventBus()
 
-    def subscribe_event(self, event_type, handler) -> None:
-        self.event_bus.subscribe(event_type, handler)
-
-    def unsubscribe_event(self, event_type, handler) -> None:
-        self.event_bus.unsubscribe(event_type, handler)
+    def on(self, event_type, handler) -> EventSubscription:
+        return self.event_bus.subscribe(event_type, handler)
 
 
 class _ScopedDummySession(_DummySession):
@@ -226,6 +224,7 @@ async def test_session_audio_broadcaster_drops_slow_listener_frames_and_closes_c
 
     broadcaster.close()
     await broadcaster.drain_audit_events()
+    assert not any(session.event_bus._handlers.values())
     assert broadcaster.listener_count == 0
     assert broadcaster.dropped_frames == 1
     assert broadcaster.dropped_frames_by_listener == {}

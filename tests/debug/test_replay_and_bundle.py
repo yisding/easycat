@@ -1312,8 +1312,8 @@ class TestBundlePartialJournal:
     @pytest.mark.parametrize(
         ("version", "found"),
         [
-            (1, "journal format version 1"),
-            (3, "journal format version 3"),
+            (2, "journal format version 2"),
+            (4, "journal format version 4"),
             (None, "no journal format version"),
         ],
     )
@@ -1332,7 +1332,7 @@ class TestBundlePartialJournal:
 
         assert str(exc_info.value) == (
             f"{db_path} has {found}, and this easycat reads only "
-            "version 2. Open it with the easycat that wrote it."
+            "version 3. Open it with the easycat that wrote it."
         )
 
     def test_from_partial_journal_refuses_a_database_without_a_journal(self, tmp_path):

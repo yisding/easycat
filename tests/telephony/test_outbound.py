@@ -16,6 +16,7 @@ from easycat.events import (
     CallFailed,
     CallInitiated,
     CallRinging,
+    Event,
     EventBus,
     VoicemailDetected,
 )
@@ -40,6 +41,7 @@ def _make_bare_manager(**overrides: object) -> OutboundCallManager:
         "_synthetic_failure_event_ids": set(),
         "_session_id": None,
         "_started": False,
+        "_subscriptions": [],
         "_lifecycle_epoch": Epoch(None),
         "_place_call_lock": asyncio.Lock(),
     }
@@ -231,7 +233,7 @@ class TestEmitCallStatus:
     async def test_skips_unparseable(self) -> None:
         bus = EventBus()
         received: list[object] = []
-        bus.subscribe_all(received.append)
+        bus.subscribe(Event, received.append)
         result = await emit_call_status({"invalid": "data"}, bus)
         assert result is None
         assert len(received) == 0

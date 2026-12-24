@@ -210,7 +210,7 @@ async def run_scripted_audio_turn(
         reply.setdefault("text", event.text)
         done.set()
 
-    session.subscribe_event(AgentFinal, _on_reply)
+    session.on(AgentFinal, _on_reply)
     timed_out = False
     wall_ms = 0.0
     async with session:

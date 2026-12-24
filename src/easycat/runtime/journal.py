@@ -237,23 +237,16 @@ class JournalView:
         )
 
     def filter_by_stage(self, stage_name: str) -> list[JournalRecord]:
-        """Return records whose ``data['stage']`` or ``data['observed_stage']``
-        matches *stage_name*.  Mirrors :meth:`RunBundle.filter_by_stage`.
+        """Return records whose ``data['stage']`` matches *stage_name*.
 
-        A SQLite journal answers from its indexed ``stage`` and
-        ``observed_stage`` columns through ``slice_by_stage``. A journal
+        Mirrors :meth:`RunBundle.filter_by_stage`. A SQLite journal answers
+        from its indexed ``stage`` column through ``slice_by_stage``. A journal
         without that method is scanned.
         """
         indexed = getattr(self._journal, "slice_by_stage", None)
         if indexed is not None:
             return indexed(stage_name)
-        results: list[JournalRecord] = []
-        for r in self._journal.read():
-            stage = r.data.get("stage")
-            observed = r.data.get("observed_stage")
-            if stage == stage_name or observed == stage_name:
-                results.append(r)
-        return results
+        return [r for r in self._journal.read() if r.data.get("stage") == stage_name]
 
     def filter_by_turn(self, turn_id: str) -> list[JournalRecord]:
         """Return records whose ``turn_id`` matches.  Mirrors

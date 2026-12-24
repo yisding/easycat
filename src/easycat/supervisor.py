@@ -403,8 +403,10 @@ class SessionAudioBroadcaster:
         self._redacted_frames = 0
         self._event_tasks = _supervisor_event_tasks(session)
 
-        self._session.subscribe_event(AudioIn, self._on_audio_in)
-        self._session.subscribe_event(AudioOut, self._on_audio_out)
+        self._subscriptions = (
+            session.on(AudioIn, self._on_audio_in),
+            session.on(AudioOut, self._on_audio_out),
+        )
 
     @property
     def listener_count(self) -> int:
@@ -474,8 +476,8 @@ class SessionAudioBroadcaster:
             return
         self._closed = True
 
-        self._session.unsubscribe_event(AudioIn, self._on_audio_in)
-        self._session.unsubscribe_event(AudioOut, self._on_audio_out)
+        for subscription in self._subscriptions:
+            subscription.unsubscribe()
 
         listeners = list(self._listeners.items())
         self._listeners.clear()

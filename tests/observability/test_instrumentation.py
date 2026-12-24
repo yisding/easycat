@@ -482,9 +482,7 @@ async def test_audio_stage_attributes_error_to_failed_component(
 
     The echo canceller runs before the noise reducer; when it raises, the
     ``easycat.provider`` counter attribute must name the echo canceller
-    (not ``self._provider``, the noise reducer). This locks the
-    ``record_stage_failure(provider=error_provider)`` threading after the
-    stage-wrapper consolidation.
+    (not ``self._provider``, the noise reducer).
     """
     from easycat.audio_format import PCM16_MONO_16K, AudioChunk
     from easycat.stages.audio import AudioStage

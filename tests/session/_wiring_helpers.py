@@ -1,11 +1,10 @@
 """Test helper: build a :class:`SessionWiringContext` for direct-construction fixtures.
 
-The session collaborators (AudioRouter, STTCommitter, TTSScheduler,
-CancelOrchestrator) take a single ``wiring`` object instead of a pile of
-individual callables.  Unit tests that construct a collaborator directly
-(without a host Session) use :func:`make_wiring` to assemble a context
-with no-op defaults, overriding only the accessors a given test cares
-about.
+The session collaborators (AudioRouter, STTCommitter, TTSScheduler) take a
+single ``wiring`` object instead of a pile of individual callables.  Unit
+tests that construct a collaborator directly (without a host Session) use
+:func:`make_wiring` to assemble a context with no-op defaults, overriding
+only the accessors a given test cares about.
 """
 
 from __future__ import annotations
@@ -38,7 +37,7 @@ def make_wiring(
     with_correlation: Callable[[Any], Any] | None = None,
     emit: Callable[[Any], Awaitable[None]] | None = None,
     is_running: Callable[[], bool] | None = None,
-    set_running: Callable[[bool], None] | None = None,
+    input_ended: Callable[[], None] | None = None,
     is_gated: Callable[[], bool] | None = None,
     is_stt_active: Callable[[], bool] | None = None,
     enable_noise_reduction: Callable[[], bool] | None = None,
@@ -47,18 +46,15 @@ def make_wiring(
     auto_turn_from_stt_final: Callable[[], bool] | None = None,
     stt: Callable[[], Any] | None = None,
     tts: Callable[[], Any] | None = None,
-    agent: Callable[[], Any] | None = None,
     stt_track_label: Callable[[], str | None] | None = None,
     session_actions: Callable[[], Any] | None = None,
     drain_session_actions: Callable[[], Awaitable[bool]] | None = None,
     fence_session_actions: Callable[[str], Awaitable[None]] | None = None,
-    telephony_helpers_present: Callable[[], bool] | None = None,
     caller_id_system_message: Callable[[], str | None] | None = None,
     clear_turn: Callable[[], None] | None = None,
     reset_turn_state: Callable[[], None] | None = None,
     cancel_turn: Callable[..., Awaitable[None]] | None = None,
     cut_off_tts_for_text_replacement: Callable[[], Awaitable[None]] | None = None,
-    begin_barge_in: Callable[[], Awaitable[None]] | None = None,
     stop: Callable[[], Awaitable[None]] | None = None,
 ) -> SessionWiringContext:
     """Return a wiring context with no-op defaults; override what a test needs."""
@@ -70,7 +66,7 @@ def make_wiring(
         with_correlation=with_correlation or (lambda event: event),
         emit=emit or _noop_emit,
         is_running=is_running or (lambda: True),
-        set_running=set_running or (lambda _v: None),
+        input_ended=input_ended or (lambda: None),
         is_gated=is_gated or (lambda: False),
         is_stt_active=is_stt_active or (lambda: False),
         enable_noise_reduction=enable_noise_reduction or (lambda: False),
@@ -79,17 +75,14 @@ def make_wiring(
         auto_turn_from_stt_final=auto_turn_from_stt_final or (lambda: False),
         stt=stt or (lambda: None),
         tts=tts or (lambda: None),
-        agent=agent or (lambda: None),
         stt_track_label=stt_track_label or (lambda: None),
         session_actions=session_actions or (lambda: None),
         drain_session_actions=drain_session_actions or _noop_drain,
         fence_session_actions=fence_session_actions or _noop_async,
-        telephony_helpers_present=telephony_helpers_present or (lambda: False),
         caller_id_system_message=caller_id_system_message or (lambda: None),
         clear_turn=clear_turn or (lambda: None),
         reset_turn_state=reset_turn_state or (lambda: None),
         cancel_turn=cancel_turn or _noop_async,
         cut_off_tts_for_text_replacement=cut_off_tts_for_text_replacement or _noop_async,
-        begin_barge_in=begin_barge_in or _noop_async,
         stop=stop or _noop_async,
     )

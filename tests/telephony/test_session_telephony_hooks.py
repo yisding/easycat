@@ -5,7 +5,7 @@ Covers the feature wires added alongside the caller-ID support:
 - ``EasyConfig.greeting`` / ``SessionConfig.greeting`` auto-
   synthesizes on the first ``CallAnswered`` event, without a second
   ``CallAnswered`` re-greeting.
-- ``session.transport_kind`` labels the transport for tool-side
+- ``session.transport.transport_kind`` labels the transport for tool-side
   branching.
 """
 
@@ -76,10 +76,10 @@ class _AnsweredHelper:
         self.call_sid = ""
 
     def start(self) -> None:
-        self._bus.subscribe(CallAnswered, self._on_answered)
+        self._subscription = self._bus.subscribe(CallAnswered, self._on_answered)
 
     def stop(self) -> None:
-        self._bus.unsubscribe(CallAnswered, self._on_answered)
+        self._subscription.unsubscribe()
 
     def _on_answered(self, event: CallAnswered) -> None:
         self.call_sid = event.call_sid
@@ -94,7 +94,7 @@ def test_transport_kind_telephony() -> None:
     session = _text_session(
         transport=TwilioTransport(TwilioTransportConfig(), event_bus=EventBus()),
     )
-    assert session.transport_kind == "telephony"
+    assert session.transport.transport_kind == "telephony"
 
 
 @pytest.mark.asyncio
@@ -150,9 +150,9 @@ async def test_session_stop_cancels_outbound_hold_audio_helper() -> None:
     )
 
     assert wiring in session.telephony.helpers
-    assert wiring._on_screening_response not in bus.subscribers(ScreeningResponse)
+    assert wiring._on_screening_response not in bus._handlers[ScreeningResponse]
     await session.start()
-    assert wiring._on_screening_response in bus.subscribers(ScreeningResponse)
+    assert wiring._on_screening_response in bus._handlers[ScreeningResponse]
     wiring.play_hold_audio("please hold")
     await hold_started.wait()
     hold_task = wiring._hold_audio_task
@@ -163,18 +163,18 @@ async def test_session_stop_cancels_outbound_hold_audio_helper() -> None:
     with pytest.raises(asyncio.CancelledError):
         await hold_task
     assert hold_task.cancelled()
-    assert wiring._on_screening_response not in bus.subscribers(ScreeningResponse)
+    assert wiring._on_screening_response not in bus._handlers[ScreeningResponse]
 
 
 def test_transport_kind_local() -> None:
     session = _text_session(transport=LocalTransport(LocalTransportConfig()))
-    assert session.transport_kind == "local"
+    assert session.transport.transport_kind == "local"
 
 
 def test_transport_kind_noop_default() -> None:
     # text-session uses NoopTransport under the hood.
     session = _text_session()
-    assert session.transport_kind == "noop"
+    assert session.transport.transport_kind == "noop"
 
 
 # ── Greeting on CallAnswered ───────────────────────────────────────

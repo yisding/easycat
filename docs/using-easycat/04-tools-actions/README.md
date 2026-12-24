@@ -120,13 +120,11 @@ number to a do-not-call list. [Chapter 10](../10-telephony/) uses those.
 
 ## Tool events observe; they do not act
 
-The `[tool started]` lines come from two callbacks:
+The `[tool started]` and `[tool result]` lines come from two event handlers:
 
 ```python
-session.on(
-    tool_started=lambda tool_name, call_id: print(tool_name, call_id),
-    tool_result=lambda call_id, result: print(call_id, result),
-)
+session.on(ToolCallStarted, lambda event: print(event.tool_name, event.call_id))
+session.on(ToolCallResult, lambda event: print(event.call_id, event.result))
 ```
 
 Use them for logs, timing, or a "looking it up…" message on a screen. They cannot change

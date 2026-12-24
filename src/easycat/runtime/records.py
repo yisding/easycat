@@ -27,7 +27,6 @@ VAD_START_SPEAKING_RECORD_NAME = "vad_start_speaking"
 BOT_STOPPED_SPEAKING_RECORD_NAME = "bot_stopped_speaking"
 PLAYBACK_MARK_ACK_RECORD_NAME = "playback_mark_ack"
 INTERRUPTION_RECORD_NAME = "interruption"
-CONTROL_SIGNAL_RECORD_NAME = "control_signal"
 CALL_ENDED_RECORD_NAME = "call_ended"
 
 # ``turn_id`` of records written while no turn is open, such as idle VAD frames
@@ -47,7 +46,7 @@ class JournalRecordKind(enum.Enum):
     SPAN_START = "span_start"
     SPAN_END = "span_end"
     METRIC = "metric"
-    CONTROL = "control"  # control signals (interrupt, cancel, etc.)
+    CONTROL = "control"  # what bent the normal flow (interruption, degraded transport, ...)
     FRAMEWORK_TRANSITION = "framework_transition"  # agent bridge boundaries
     DEGRADED = "degraded"  # journal health
     RECOVERY = "recovery"  # crash recovery markers

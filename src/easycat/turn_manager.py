@@ -45,9 +45,11 @@ from easycat.events import (
     _mark_turn_started_observation,
 )
 from easycat.runtime.scope import RuntimeScope
-from easycat.smart_turn import SmartTurnProvider
+from easycat.smart_turn import SmartTurnProvider, SmartTurnResult
 
 logger = logging.getLogger(__name__)
+
+_DetectEndpoint = Callable[[list[AudioChunk]], Awaitable[SmartTurnResult]]
 
 
 def _validate_non_negative_finite_number(name: str, value: object) -> None:
@@ -157,8 +159,8 @@ class TurnManagerConfig:
     # ``result.probability > endpoint_threshold`` instead of trusting the
     # provider-precomputed ``result.prediction``.  This lets callers tune
     # endpoint sensitivity without reconstructing the provider.  When None
-    # (default), the provider's own ``prediction`` int is used, preserving
-    # back-compat.  The comparison is strict-greater, matching the provider:
+    # (default), the provider's own ``prediction`` int is used.
+    # The comparison is strict-greater, matching the provider:
     # ``probability == endpoint_threshold`` stays incomplete.
     #
     # Precedence: this manager-level threshold *wins* over the provider's
@@ -227,9 +229,8 @@ class TurnManager:
 
         # Callback for barge-in: expected to perform the audible cutoff and
         # arrange old-turn cleanup. The callback is the sole emitter of the
-        # Interruption event. Phase 4 of the session decomposition installs it
-        # late (after the CancelOrchestrator exists), so it is also settable
-        # post-construction via :meth:`set_cancel_callback`.
+        # Interruption event. Session installs its own via
+        # :meth:`set_cancel_callback`, because it builds this object first.
         self._cancel_turn_callback = cancel_turn_callback
 
         # Activity phase. Every change, including an IDLE reset while already
@@ -261,21 +262,18 @@ class TurnManager:
         # then publish competing successor turns.
         self._barge_in_claim: object | None = None
 
-        # Optional endpoint detector (smart-turn model)
-        self._endpoint_detector: SmartTurnProvider | None = self._config.endpoint_detector
+        # Optional smart-turn model: is the user done, or only pausing?
+        detector = self._config.endpoint_detector
+        self._detect_endpoint: _DetectEndpoint | None = (
+            None if detector is None else detector.detect
+        )
 
-        # Optional TurnStage wrapper that journals each detection call.
-        # When bound, ``detect`` goes through ``stage.execute()`` so the
-        # decision + audio window land in the journal automatically.
-        self._endpoint_stage: Any = None
-        self._endpoint_ctx_getter: Any = None
         # Optional journal hook for state-transition records.  Session
         # calls :meth:`bind_journal` during wiring; TurnManager stays
         # self-contained (no hard dep on Session) and the hook is a
         # simple callable so downstream consumers can wire their own
         # recorder without pulling in the Session machinery.
         self._journal_state_change: Any = None
-        self._endpoint_turn_getter: Any = None
         self._turn_publication_callback: (
             Callable[[TurnPublication], Awaitable[TurnPublication]] | None
         ) = None
@@ -290,19 +288,6 @@ class TurnManager:
     @property
     def state(self) -> TurnManagerState:
         return self._activity.capture().value
-
-    @property
-    def _state(self) -> TurnManagerState:
-        """Compatibility view for focused harnesses that predate activity leases."""
-        return self.state
-
-    @_state.setter
-    def _state(self, state: TurnManagerState) -> None:
-        self._transition(
-            state,
-            reason="compatibility_state_set",
-            observe=False,
-        )
 
     def capture_activity(self) -> Lease[TurnManagerState]:
         """Capture the manager activity generation and state atomically."""
@@ -340,13 +325,8 @@ class TurnManager:
 
     @property
     def endpoint_detector(self) -> SmartTurnProvider | None:
-        """The smart-turn endpoint detector this manager uses, if any.
-
-        Public accessor so Session can wire the ``TurnStage`` without
-        reaching into ``_config``; returns the same ``_endpoint_detector``
-        the manager consults internally (single source of truth).
-        """
-        return self._endpoint_detector
+        """The smart-turn endpoint detector this manager uses, if any."""
+        return self._config.endpoint_detector
 
     def bind_session(self, session_id: str) -> None:
         """Bind a stable session identifier used for emitted events."""
@@ -355,10 +335,8 @@ class TurnManager:
     def set_cancel_callback(self, callback: Any | None) -> None:
         """Install (or replace) the barge-in cancel callback.
 
-        Phase 4 of the session decomposition constructs TurnManager
-        before the CancelOrchestrator exists, so the callback is
-        installed late.  The callback is expected to be awaitable and
-        to return ``False`` when barge-in should be suppressed.
+        The callback is expected to be awaitable and to return ``False``
+        when barge-in should be suppressed.
         """
         self._cancel_turn_callback = callback
 
@@ -394,15 +372,13 @@ class TurnManager:
         This is the sole activity Epoch writer. Every call bumps the activity
         generation, including same-state IDLE resets. Ordinary lifecycle
         transitions emit a ``turn_state_changed`` record so bundles can answer
-        "why did the turn end when it did" from the journal alone. Reset and
-        compatibility setup preserve their historical silent behavior with
-        ``observe=False`` while still invalidating outstanding activity leases.
+        "why did the turn end when it did" from the journal alone. ``reset()``
+        passes ``observe=False``: it stays silent, and still invalidates
+        outstanding activity leases.
 
         The debug log line is derived from the real ``from_state`` /
         ``to_state`` / ``reason`` so it can never disagree with the journal
-        record (callers no longer pass a hardcoded ``log_msg`` that could
-        drift from the actual transition — e.g. a barge-in from PROCESSING
-        used to falsely log a from-state of BOT_SPEAKING).
+        record.
         """
         from_state = self.state
         generation = self._activity.bump(to_state)
@@ -422,22 +398,9 @@ class TurnManager:
                 logger.debug("journal state-change hook raised", exc_info=True)
         return lease
 
-    def bind_endpoint_stage(
-        self,
-        stage: Any,
-        *,
-        run_ctx_getter: Any,
-        turn_getter: Any,
-    ) -> None:
-        """Route smart-turn ``detect`` calls through a TurnStage wrapper.
-
-        ``run_ctx_getter`` / ``turn_getter`` are called at detection time
-        so each decision lands in the journal under the right session +
-        turn id without holding stale references.
-        """
-        self._endpoint_stage = stage
-        self._endpoint_ctx_getter = run_ctx_getter
-        self._endpoint_turn_getter = turn_getter
+    def bind_endpoint_detection(self, detect: _DetectEndpoint) -> None:
+        """Ask *detect* instead of the detector itself, so Session can journal each decision."""
+        self._detect_endpoint = detect
 
     # ── Audio frame handling ────────────────────────────────────
 
@@ -458,7 +421,7 @@ class TurnManager:
         self._trim_pre_roll_buffer()
 
         # If user is speaking, capture the audio
-        if self._state in (TurnManagerState.USER_SPEAKING, TurnManagerState.USER_PAUSED):
+        if self.state in (TurnManagerState.USER_SPEAKING, TurnManagerState.USER_PAUSED):
             self._append_turn_audio(chunk, duration_ms)
 
     def _trim_pre_roll_buffer(self) -> None:
@@ -514,7 +477,7 @@ class TurnManager:
         "…", "….", "．．", "。。"). The lease guard prevents a delayed segment
         final from an earlier pause from leaking into a later pause.
         """
-        if self._state != TurnManagerState.USER_PAUSED or not pause.guard():
+        if self.state != TurnManagerState.USER_PAUSED or not pause.guard():
             return
         normalized = text.rstrip().rstrip("\"'”’)]}")
         # Count the trailing full-stop run instead of matching a fixed literal:
@@ -530,18 +493,18 @@ class TurnManager:
 
     async def _handle_speech_start(self) -> None:
         """Handle VAD speech start."""
-        if self._state == TurnManagerState.BOT_SPEAKING:
+        if self.state == TurnManagerState.BOT_SPEAKING:
             # Barge-in: user interrupted the bot
             await self._handle_barge_in()
             return
 
-        if self._state == TurnManagerState.PROCESSING:
+        if self.state == TurnManagerState.PROCESSING:
             # User spoke again while agent is processing — treat as barge-in
             # to cancel the stale response and start a fresh turn.
             await self._handle_barge_in()
             return
 
-        if self._state == TurnManagerState.USER_PAUSED:
+        if self.state == TurnManagerState.USER_PAUSED:
             # Speech resumed before timeout — cancel silence timer
             self._cancel_silence_timer()
             self._transition(
@@ -550,7 +513,7 @@ class TurnManager:
             )
             return
 
-        if self._state == TurnManagerState.IDLE:
+        if self.state == TurnManagerState.IDLE:
             # New turn starting
             await self._begin_turn("vad_speech_start")
 
@@ -645,7 +608,7 @@ class TurnManager:
 
     async def _handle_speech_stop(self) -> None:
         """Handle VAD speech stop — transition to UserPaused and start timer."""
-        if self._state != TurnManagerState.USER_SPEAKING:
+        if self.state != TurnManagerState.USER_SPEAKING:
             return
 
         self._cancel_silence_timer()
@@ -704,22 +667,10 @@ class TurnManager:
         """
         try:
             punctuated_endpoint = False
-            detector = self._endpoint_detector
-            detector_attempted = detector is not None and bool(self._turn_audio)
-            if detector_attempted and detector is not None:
+            detect = self._detect_endpoint if self._turn_audio else None
+            if detect is not None:
                 try:
-                    if (
-                        self._endpoint_stage is not None
-                        and self._endpoint_ctx_getter is not None
-                        and self._endpoint_turn_getter is not None
-                    ):
-                        result = await self._endpoint_stage.execute(
-                            self._detector_audio_window(),
-                            self._endpoint_ctx_getter(),
-                            self._endpoint_turn_getter(),
-                        )
-                    else:
-                        result = await detector.detect(self._detector_audio_window())
+                    result = await detect(self._detector_audio_window())
                     logger.debug(
                         "Smart-turn prediction=%d probability=%.3f",
                         result.prediction,
@@ -734,7 +685,7 @@ class TurnManager:
                     else:
                         is_complete = result.prediction == 1
                     if is_complete:
-                        if self._state == TurnManagerState.USER_PAUSED and pause.guard():
+                        if self.state == TurnManagerState.USER_PAUSED and pause.guard():
                             await self._complete_user_turn("smart_turn_complete")
                         return
                     logger.debug(
@@ -744,7 +695,7 @@ class TurnManager:
                 except Exception:
                     logger.exception("Endpoint detection failed, falling back to silence timeout")
 
-            if detector_attempted:
+            if detect is not None:
                 # Grant the full grace budget from the moment of the
                 # "incomplete" (or failed) decision — do not penalize the user
                 # for detector latency, which would let a slow model collapse
@@ -754,7 +705,7 @@ class TurnManager:
             else:
                 punctuated_endpoint = await self._wait_for_fixed_endpoint()
 
-            if self._state == TurnManagerState.USER_PAUSED and pause.guard():
+            if self.state == TurnManagerState.USER_PAUSED and pause.guard():
                 await self._complete_user_turn(
                     "punctuated_silence_timeout" if punctuated_endpoint else "silence_timeout"
                 )
@@ -825,7 +776,7 @@ class TurnManager:
         if self._barge_in_claim is not None:
             return
 
-        expected_state = self._state
+        expected_state = self.state
         expected_turn_id = self._current_turn_id
         expected_token = self._cancel_token
         claim = object()
@@ -844,13 +795,13 @@ class TurnManager:
             # expected state change: cancelling a silent application prompt
             # releases its old turn before this callback returns, after which
             # this already-claimed barge-in must install the voice successor.
-            if self._state is expected_state:
+            if self.state is expected_state:
                 if (
                     self._current_turn_id != expected_turn_id
                     or self._cancel_token is not expected_token
                 ):
                     return
-            elif self._state is not TurnManagerState.IDLE:
+            elif self.state is not TurnManagerState.IDLE:
                 return
 
             # Start new turn, cancelling the prior token (see ``_begin_turn``).
@@ -868,17 +819,17 @@ class TurnManager:
         """
         if self._shutting_down:
             return
-        if self._state == TurnManagerState.PROCESSING:
+        if self.state == TurnManagerState.PROCESSING:
             # PTT press while the agent is processing — treat as a barge-in
             # to cancel the stale response and start a fresh turn (mirrors the
             # VAD path in _handle_speech_start).
             await self._handle_barge_in()
             return
 
-        if self._state not in (TurnManagerState.IDLE, TurnManagerState.BOT_SPEAKING):
+        if self.state not in (TurnManagerState.IDLE, TurnManagerState.BOT_SPEAKING):
             return
 
-        if self._state == TurnManagerState.BOT_SPEAKING:
+        if self.state == TurnManagerState.BOT_SPEAKING:
             await self._handle_barge_in()
             return
 
@@ -891,7 +842,7 @@ class TurnManager:
         """
         if self._shutting_down:
             return
-        if self._state not in (
+        if self.state not in (
             TurnManagerState.USER_SPEAKING,
             TurnManagerState.USER_PAUSED,
         ):
@@ -904,9 +855,9 @@ class TurnManager:
         """Bind an application-initiated turn directly in the processing state."""
         if self._shutting_down:
             raise RuntimeError("Turn manager is shutting down")
-        if self._state != TurnManagerState.IDLE:
+        if self.state != TurnManagerState.IDLE:
             raise RuntimeError(
-                f"Cannot start an application turn while turn manager is {self._state.value}"
+                f"Cannot start an application turn while turn manager is {self.state.value}"
             )
         self._cancel_token = cancel_token
         self._current_turn_id = turn_id
@@ -919,10 +870,10 @@ class TurnManager:
 
     async def bot_started_speaking(self) -> Lease[TurnManagerState] | None:
         """Enter bot playback and return the exact published activity lease."""
-        if self._state in (TurnManagerState.USER_SPEAKING, TurnManagerState.USER_PAUSED):
+        if self.state in (TurnManagerState.USER_SPEAKING, TurnManagerState.USER_PAUSED):
             logger.warning(
                 "bot_started_speaking called in unexpected state %s, ignoring",
-                self._state.value,
+                self.state.value,
             )
             return None
         # Defensive cleanup: there should be no pending silence timer once a
@@ -940,7 +891,7 @@ class TurnManager:
 
     async def bot_stopped_speaking(self) -> Lease[TurnManagerState] | None:
         """Leave bot playback and return the exact published activity lease."""
-        if self._state == TurnManagerState.BOT_SPEAKING:
+        if self.state == TurnManagerState.BOT_SPEAKING:
             activity = self._transition(
                 TurnManagerState.IDLE,
                 reason="bot_done",
@@ -952,13 +903,6 @@ class TurnManager:
         return None
 
     # ── State management ────────────────────────────────────────
-
-    def set_mode(self, mode: TurnMode) -> None:
-        """Switch between VAD and push-to-talk mode."""
-        normalized = _normalize_turn_mode(mode)
-        self._mode = normalized
-        self._config.mode = normalized
-        logger.debug("Turn mode set to %s", normalized.value)
 
     def reset(self, *, preserve_token: bool = False) -> None:
         """Reset turn manager to idle state.

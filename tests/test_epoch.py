@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from easycat._epoch import Epoch, Lease, Stale
+from easycat._epoch import Epoch, Lease
 
 
 def test_epoch_module_is_a_package_leaf() -> None:
@@ -103,29 +103,14 @@ def test_guard_requires_a_running_event_loop() -> None:
 
 
 @pytest.mark.asyncio
-async def test_guard_supports_skip_and_raise_stale_policies() -> None:
+async def test_guard_fails_once_the_value_is_replaced() -> None:
     epoch = Epoch("original")
     lease = epoch.capture()
-
     assert lease.guard()
-    assert lease.guard(on_stale="raise")
 
     epoch.bump("replacement")
 
-    assert not lease.guard(on_stale="skip")
-    with pytest.raises(Stale) as exc_info:
-        lease.guard(on_stale="raise")
-    assert exc_info.value.lease_generation == 0
-    assert exc_info.value.current_generation == 1
-    assert "generation 0 is stale" in str(exc_info.value)
-
-
-@pytest.mark.asyncio
-async def test_guard_rejects_unknown_stale_policy() -> None:
-    lease = Epoch("value").capture()
-
-    with pytest.raises(ValueError, match="on_stale"):
-        lease.guard(on_stale="unknown")  # type: ignore[arg-type,call-overload]
+    assert not lease.guard()
 
 
 @pytest.mark.asyncio

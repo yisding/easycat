@@ -46,7 +46,7 @@ agent = Agent(name="Support", instructions="Help customers with account issues."
 
 def main() -> None:
     session = create_session(EasyConfig.mic(agent=agent))
-    subscription = session.subscribe_event(STTFinal, lambda e: print("You said:", e.text))
+    subscription = session.on(STTFinal, lambda e: print("You said:", e.text))
     try:
         run_session(session)
     finally:
@@ -56,46 +56,38 @@ def main() -> None:
 main()
 ```
 
-If you already own an event loop, use the one public teardown idiom
-directly — `async with session:` starts the session on entry and calls
-`stop(force=True)` on exit:
+If you already own an event loop, `run()` is one conversation from start to
+stop. It returns when the caller leaves, when the bot ends the call, or when
+another task calls `stop()`:
 
 ```python
 async def serve() -> None:
     session = create_session(EasyConfig.mic(agent=agent))
-    async with session:
-        await session.wait_closed()
+    await session.run()
 ```
 
-Outside the context manager, `await session.stop()` is the single public
-teardown verb: the default drains in-flight work gracefully, and
-`stop(force=True)` cancels it first. After a clean stop, the journal and
-debug-bundle export below still work through the preserved read-only
-postmortem view.
+To do something of your own while the session runs, use `async with session:`,
+which starts it on entry and calls `stop(force=True)` on exit. Inside the block,
+`await session.wait_ended()` waits for the end of the conversation.
+
+`await session.stop()` is the single public teardown verb: the default drains
+in-flight work gracefully, and `stop(force=True)` cancels it first. After a
+clean stop, the journal and debug-bundle export below still work through the
+preserved read-only postmortem view.
 
 ## 3. Subscribe to events
 
-`session.subscribe_event(event_type, handler)` attaches a sync or async
+`session.on(event_type, handler)` attaches a sync or async
 handler on the session's `EventBus` and returns a subscription you can
-`unsubscribe()`. The events you will reach for first:
+`unsubscribe()`. A tuple of event types works too. The events you will reach for first:
 
 ```python
 from easycat import AgentFinal, Interruption, STTFinal, TurnEnded, TurnStarted
 
-session.subscribe_event(STTFinal, lambda e: print("user:", e.text))
-session.subscribe_event(AgentFinal, lambda e: print("bot:", e.text))
-session.subscribe_event(TurnStarted, on_turn_started)  # sync or async handler
-session.subscribe_event(Interruption, on_barge_in)
-```
-
-For agent and tool-call streams there is a one-call helper that registers
-`AgentDelta` / `AgentFinal` / tool-call handlers together:
-
-```python
-registrations = session.subscribe_agent_events(
-    on_delta=lambda e: print(e.text, end="", flush=True),
-    on_final=lambda e: print(),
-)
+session.on(STTFinal, lambda e: print("user:", e.text))
+session.on(AgentFinal, lambda e: print("bot:", e.text))
+session.on(TurnStarted, on_turn_started)  # sync or async handler
+session.on(Interruption, on_barge_in)
 ```
 
 Handlers run on the session's event loop, so keep them fast; offload
@@ -171,7 +163,7 @@ dataclasses — that `create_session(...)` resolves and wires for you. The
 bottom rung swaps descriptors for live provider *instances*. Reach for it
 when `EasyConfig` cannot express your wiring: you construct providers
 yourself (custom credentials flow, a provider EasyCat does not ship, a
-test double), or you need raw pipeline fields like a shared `EventBus`,
+test double), or you need raw pipeline fields like your own `EventBus`,
 a custom `TurnManager`, your own journal, or an injected outbound audio
 queue. If you only need to hand-build the providers, use
 `Session.from_providers(...)`; spell out `SessionConfig` only when you
@@ -187,7 +179,7 @@ session = Session(
         vad=my_vad,
         transport=my_transport,
         agent=my_agent,
-        event_bus=shared_bus,
+        event_bus=my_bus,  # one bus per session
     )
 )
 ```

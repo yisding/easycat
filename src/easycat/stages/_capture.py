@@ -12,12 +12,19 @@ from easycat.runtime.context import RunContext
 
 logger = logging.getLogger(__name__)
 
+REDACT_CAPTURE_CHUNK_ATTR = "_easycat_redact_capture"
+"""Chunk attribute asking capture to store silence instead of the chunk's audio.
+
+Set by the session router on in-band DTMF tone frames under
+``journal_redaction="pii"``: the tones encode the digits, so the captured
+artifact keeps the frame length but not its content.
+"""
 
 _T = TypeVar("_T")
 
 
 def captures_verbose_stage_io(ctx: RunContext) -> bool:
-    """Whether per-frame stage spans and replay artifacts should be retained."""
+    """Whether per-frame records and audio artifacts should be retained."""
     return ctx.journal is not None and ctx.journal_detail == "full"
 
 
@@ -51,6 +58,19 @@ def set_audio_capture_allowed(audio: Any, allowed: bool) -> None:
         audio._easycat_capture_allowed = allowed
     except Exception:
         logger.debug("Could not stamp audio capture decision", exc_info=True)
+
+
+async def store_audio(ctx: RunContext, audio: Any, *, allowed: bool = True) -> str | None:
+    """Store the bytes behind *audio*, if its capture is allowed, and return their ref.
+
+    ``allowed`` narrows the consent stamped on *audio* itself: pass the decision
+    made for the input when *audio* was derived from it.
+    """
+    payload = audio_payload(audio)
+    if payload and getattr(audio, REDACT_CAPTURE_CHUNK_ATTR, False):
+        payload = bytes(len(payload))
+    allowed = allowed and audio_capture_allowed(ctx, audio)
+    return await put_artifact_async(ctx, payload, capture_allowed=allowed)
 
 
 async def put_artifact_async(

@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 # Bump this when the tables below change. A file with another version is refused,
 # not converted.
-JOURNAL_SCHEMA_VERSION = 2
+JOURNAL_SCHEMA_VERSION = 3
 
 # One transaction, so a file has all of the schema or none of it.
 _SQLITE_SCHEMA = f"""\
@@ -55,12 +55,10 @@ CREATE TABLE journal (
     output_ref   TEXT,
     tags         TEXT    NOT NULL DEFAULT '',
     error_children TEXT,
-    stage        TEXT,
-    observed_stage TEXT
+    stage        TEXT
 );
 CREATE INDEX idx_journal_turn_id ON journal(turn_id);
 CREATE INDEX idx_journal_stage ON journal(stage);
-CREATE INDEX idx_journal_observed_stage ON journal(observed_stage);
 CREATE TABLE journal_tags (
     tag      TEXT    NOT NULL,
     sequence INTEGER NOT NULL,
@@ -106,8 +104,7 @@ def has_current_journal(conn: sqlite3.Connection, path: str | Path) -> bool:
 
 
 # The fields of a record, in the order ``_row_to_record`` unpacks them. ``stage``
-# and ``observed_stage`` are not listed: they are search columns copied out of
-# ``data``.
+# is not listed: it is a search column copied out of ``data``.
 _RECORD_COLUMNS = (
     "sequence, session_id, kind, name, wall_ns, mono_ns, cpu_ns, "
     "turn_id, data, error_type, error_msg, error_tb, error_notes, "
@@ -116,27 +113,15 @@ _RECORD_COLUMNS = (
 
 # ``_encode_journal_row`` builds the values in this column order.
 _JOURNAL_INSERT_SQL = (
-    f"INSERT INTO journal ({_RECORD_COLUMNS}, stage, observed_stage) "
-    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    f"INSERT INTO journal ({_RECORD_COLUMNS}, stage) "
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
 )
 
 
-def _indexable_token(data: dict[str, Any] | None, key: str) -> str | None:
-    """Return a non-empty string token from record data, else ``None``."""
-    if not isinstance(data, dict):
-        return None
-    candidate = data.get(key)
-    return candidate if isinstance(candidate, str) and candidate else None
-
-
 def _stage_of(data: dict[str, Any] | None) -> str | None:
-    """Return the primary indexable ``stage`` token from record data."""
-    return _indexable_token(data, "stage")
-
-
-def _observed_stage_of(data: dict[str, Any] | None) -> str | None:
-    """Return the indexable ``observed_stage`` token from record data."""
-    return _indexable_token(data, "observed_stage")
+    """Return the non-empty ``stage`` string from record data, else ``None``."""
+    stage = data.get("stage") if isinstance(data, dict) else None
+    return stage if isinstance(stage, str) and stage else None
 
 
 def _insert_tag_index_rows(conn: Any, sequence: int, tags: frozenset[str]) -> None:
@@ -237,7 +222,6 @@ def _encode_journal_row(
         ",".join(sorted(tags)) if tags else "",
         error_children,
         _stage_of(data),
-        _observed_stage_of(data),
     )
 
 

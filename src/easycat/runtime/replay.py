@@ -102,14 +102,10 @@ def replay_frames(
 
 
 def _record_stage(record: dict[str, Any]) -> str:
-    """Return the stage that wrote or observed *record*, or ``""`` for neither."""
+    """Return the stage that wrote *record*, or ``""`` if no stage did."""
     data = record.get("data")
-    if isinstance(data, dict):
-        for key in ("stage", "observed_stage"):
-            stage = data.get(key)
-            if isinstance(stage, str) and stage:
-                return stage
-    return ""
+    stage = data.get("stage") if isinstance(data, dict) else None
+    return stage if isinstance(stage, str) else ""
 
 
 # ── Audio ────────────────────────────────────────────────────────
@@ -162,9 +158,7 @@ def _recorded_audio(
         if record.get("name") != record_name:
             continue
         data = record.get("data")
-        if not isinstance(data, dict):
-            continue
-        if stage not in (data.get("stage"), data.get("observed_stage")):
+        if not isinstance(data, dict) or data.get("stage") != stage:
             continue
         if turn_id is not None and record.get("turn_id") != turn_id:
             continue

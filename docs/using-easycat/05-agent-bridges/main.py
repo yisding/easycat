@@ -149,9 +149,8 @@ async def time_one_answer(workflow: object) -> tuple[int, int]:
     def note(event: Event) -> None:
         seen.setdefault(type(event), event.timestamp)
 
-    for event_type in (AgentRequestStarted, TTSAudio, AgentFinal):
-        session.subscribe_event(event_type, note)
-    session.subscribe_event(BotStoppedSpeaking, lambda _event: finished.set())
+    session.on((AgentRequestStarted, TTSAudio, AgentFinal), note)
+    session.on(BotStoppedSpeaking, lambda _event: finished.set())
     async with session:
         await finished.wait()
 

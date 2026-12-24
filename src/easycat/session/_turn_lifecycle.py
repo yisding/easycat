@@ -9,7 +9,7 @@ __all__ = ["TurnLifecycle"]
 
 
 class TurnLifecycle:
-    """Own one Session's turn-identity epoch and legacy generation dual-write.
+    """Own one Session's turn-identity epoch.
 
     Session is the single logical writer. Readers may capture a lease from any
     thread, but liveness-sensitive effects still guard it on the event loop as
@@ -28,7 +28,7 @@ class TurnLifecycle:
 
     @property
     def generation(self) -> int:
-        """Return the current identity generation during legacy migration."""
+        """Return the current identity generation."""
         return self._identity.generation
 
     def capture_identity(self) -> Lease[TurnContext | None]:
@@ -36,7 +36,7 @@ class TurnLifecycle:
         return self._identity.capture()
 
     def publish_identity(self, turn: TurnContext) -> Lease[TurnContext | None]:
-        """Install ``turn``, invalidate prior leases, and dual-write its generation."""
+        """Install ``turn``, stamp its generation, and invalidate prior leases."""
         next_generation = self._identity.generation + 1
         turn.generation = next_generation
         published_generation = self._identity.bump(turn)
@@ -57,10 +57,3 @@ class TurnLifecycle:
             assert lease.value is None
             assert lease.is_current()
         return lease
-
-    def assert_legacy_generation(self, generation: int) -> None:
-        """Debug-check a legacy mirror write without creating a second owner."""
-        if __debug__:
-            assert generation == self.generation
-            current = self.current
-            assert current is None or current.generation == generation

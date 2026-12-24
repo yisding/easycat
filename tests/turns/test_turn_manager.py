@@ -992,19 +992,6 @@ async def test_push_to_talk_end_from_paused():
     assert "TurnEnded" in collector.type_names
 
 
-@pytest.mark.asyncio
-async def test_mode_switching():
-    """Switching modes at runtime should work."""
-    bus = EventBus()
-    tm = TurnManager(bus)
-
-    assert tm.mode == TurnMode.VAD
-    tm.set_mode(TurnMode.PUSH_TO_TALK)
-    assert tm.mode == TurnMode.PUSH_TO_TALK
-    tm.set_mode(TurnMode.VAD)
-    assert tm.mode == TurnMode.VAD
-
-
 def test_config_normalizes_serialized_turn_mode() -> None:
     config = TurnManagerConfig(mode="push_to_talk")  # type: ignore[arg-type]
 
@@ -1014,15 +1001,6 @@ def test_config_normalizes_serialized_turn_mode() -> None:
 def test_config_rejects_invalid_turn_mode() -> None:
     with pytest.raises(ValueError, match="Invalid mode"):
         TurnManagerConfig(mode="push-to-talk")  # type: ignore[arg-type]
-
-
-def test_set_mode_rejects_invalid_value_without_mutating_mode() -> None:
-    tm = TurnManager(EventBus(), config=TurnManagerConfig(mode=TurnMode.PUSH_TO_TALK))
-
-    with pytest.raises(ValueError, match="Invalid mode"):
-        tm.set_mode("manual")  # type: ignore[arg-type]
-
-    assert tm.mode is TurnMode.PUSH_TO_TALK
 
 
 @pytest.mark.asyncio
@@ -1059,7 +1037,7 @@ async def test_bot_started_cancels_stale_silence_timer_after_turn_completion():
     bus = EventBus()
     tm = TurnManager(bus)
     stale_timer = asyncio.create_task(asyncio.sleep(10))
-    tm._state = TurnManagerState.PROCESSING
+    tm._transition(TurnManagerState.PROCESSING, reason="test", observe=False)
     tm._silence_timer_task = stale_timer
 
     try:
@@ -1124,7 +1102,7 @@ async def test_barge_in_starts_new_turn():
     tm = TurnManager(bus, cancel_turn_callback=mock_cancel)
 
     # Get to BotSpeaking
-    tm._state = TurnManagerState.BOT_SPEAKING
+    tm._transition(TurnManagerState.BOT_SPEAKING, reason="test", observe=False)
 
     # Feed some audio for pre-roll
     for _ in range(3):
@@ -1157,7 +1135,7 @@ async def test_concurrent_vad_and_manual_barge_ins_claim_one_successor_turn():
     tm = TurnManager(bus, cancel_turn_callback=delayed_cancel)
     collector = EventCollector(bus)
     previous_token = CancelToken()
-    tm._state = TurnManagerState.BOT_SPEAKING
+    tm._transition(TurnManagerState.BOT_SPEAKING, reason="test", observe=False)
     tm._current_turn_id = "old-turn"
     tm._cancel_token = previous_token
 
@@ -1195,7 +1173,7 @@ async def test_begin_turn_shared_bookkeeping_across_paths(path):
     collector = EventCollector(bus)
 
     if path == "barge_in":
-        tm._state = TurnManagerState.BOT_SPEAKING
+        tm._transition(TurnManagerState.BOT_SPEAKING, reason="test", observe=False)
 
     # Feed pre-roll audio that must land in turn_audio after the turn starts.
     for _ in range(3):
@@ -1354,7 +1332,7 @@ async def test_barge_in_via_push_to_talk():
     tm = TurnManager(bus, cancel_turn_callback=mock_cancel)
     collector = EventCollector(bus)
 
-    tm._state = TurnManagerState.BOT_SPEAKING
+    tm._transition(TurnManagerState.BOT_SPEAKING, reason="test", observe=False)
 
     await tm.start_turn()
 
