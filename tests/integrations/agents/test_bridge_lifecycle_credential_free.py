@@ -26,7 +26,7 @@ from easycat.integrations.agents.base import (
 from easycat.integrations.agents.generic_workflow import GenericWorkflowBridge
 from easycat.integrations.agents.responses_api import RemoteResponsesAPIBridge
 from easycat.testing import RecordingAgentRecorder
-from easycat.testing._bridge_lifecycle import (
+from tests._lifecycle.bridges import (
     BridgeLifecycleScenario,
     BridgeLifecycleScenarioSuite,
     HistoryIsolationObservation,

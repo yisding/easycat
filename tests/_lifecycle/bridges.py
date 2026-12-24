@@ -1,12 +1,9 @@
-"""Internal lifecycle scenario suite for EasyCat's built-in agent bridges.
+"""Lifecycle scenario suite for EasyCat's built-in agent bridges.
 
-The public :class:`easycat.testing.AgentBridgeContractSuite` is deliberately
-limited to behavior a third-party bridge can expose through its portable
-factory.  This module owns the stronger first-party harness: SDK-specific
-drivers translate controlled faults and cleanup probes into the normalized
-observations asserted here.
-
-The module is private and is not re-exported from :mod:`easycat.testing`.
+The public :class:`easycat.testing.AgentBridgeContractSuite` checks only what
+any third-party bridge can expose through its factory. This suite is stronger:
+SDK-specific drivers cause controlled faults, then report what they saw as the
+normalized observations asserted here.
 """
 
 from __future__ import annotations
@@ -21,7 +18,7 @@ import pytest
 
 from easycat.integrations.agents._text_stream import AgentTextStream
 from easycat.integrations.agents.base import AgentBridgeEvent, FrameworkStateSnapshot
-from easycat.testing._scenario_suite import ScenarioSuite
+from tests._lifecycle.scenario_suite import ScenarioSuite
 
 BridgeLifecycleScenario = Literal[
     "interruption_prior_turn_isolation",

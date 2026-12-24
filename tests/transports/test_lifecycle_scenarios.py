@@ -8,7 +8,7 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from easycat.testing._transport_lifecycle import (
+from tests._lifecycle.transports import (
     ConnectLeadershipObservation,
     DegradedEmissionObservation,
     DisconnectDuringConnectObservation,

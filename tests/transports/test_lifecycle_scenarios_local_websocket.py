@@ -14,7 +14,13 @@ import easycat.transports._base as base_mod
 import easycat.transports.local as local_mod
 from easycat.audio_format import PCM16_MONO_16K, PCM16_MONO_24K, AudioChunk
 from easycat.events import EventBus, TransportDegraded
-from easycat.testing._transport_lifecycle import (
+from easycat.transports.local import LocalTransport, LocalTransportConfig
+from easycat.transports.websocket import (
+    WebSocketConnectionTransport,
+    WebSocketTransport,
+    WebSocketTransportConfig,
+)
+from tests._lifecycle.transports import (
     ConnectLeadershipObservation,
     DegradedEmissionObservation,
     DisconnectDuringConnectObservation,
@@ -26,12 +32,6 @@ from easycat.testing._transport_lifecycle import (
     QueueOverflowObservation,
     StartupRollbackObservation,
     TransportLifecycleScenarioSuite,
-)
-from easycat.transports.local import LocalTransport, LocalTransportConfig
-from easycat.transports.websocket import (
-    WebSocketConnectionTransport,
-    WebSocketTransport,
-    WebSocketTransportConfig,
 )
 
 

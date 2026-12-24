@@ -1,9 +1,8 @@
-"""Internal lifecycle scenario suite for EasyCat's built-in transports.
+"""Lifecycle scenario suite for EasyCat's built-in transports.
 
-The public :class:`easycat.testing.TransportContractSuite` remains limited to
-portable protocol behavior. Built-in capability drivers translate concrete
-backend races and faults into the normalized observations asserted here. This
-module is private and is not re-exported from :mod:`easycat.testing`.
+The public :class:`easycat.testing.TransportContractSuite` checks only portable
+protocol behavior. Here, per-transport drivers provoke concrete backend races
+and faults and report them as the normalized observations asserted below.
 """
 
 from __future__ import annotations
@@ -15,7 +14,7 @@ from typing import Any, ClassVar, Literal, Protocol
 
 import pytest
 
-from easycat.testing._scenario_suite import ScenarioSuite
+from tests._lifecycle.scenario_suite import ScenarioSuite
 
 TransportLifecycleScenario = Literal[
     "connect_leadership_race",

@@ -21,7 +21,7 @@ from easycat.integrations.agents.base import (
 )
 from easycat.integrations.agents.pydantic_ai import PydanticAIBridge
 from easycat.testing import RecordingAgentRecorder
-from easycat.testing._bridge_lifecycle import (
+from tests._lifecycle.bridges import (
     BridgeLifecycleScenarioSuite,
     HistoryIsolationObservation,
     NormalizedHistoryEntry,

@@ -18,7 +18,7 @@ from easycat.integrations.agents.base import (
 )
 from easycat.integrations.agents.llama_agents import LlamaAgentsBridge
 from easycat.testing import RecordingAgentRecorder
-from easycat.testing._bridge_lifecycle import (
+from tests._lifecycle.bridges import (
     BridgeLifecycleScenario,
     BridgeLifecycleScenarioSuite,
     HistoryIsolationObservation,
