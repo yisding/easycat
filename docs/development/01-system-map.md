@@ -185,8 +185,9 @@ through every stage.
    extension boundaries.
 
 Then read [`tests/test_public_api.py`](../../tests/test_public_api.py) and
-[`tests/install/test_agent_guides.py`](../../tests/install/test_agent_guides.py)
-to see how the repository prevents those maps from silently drifting.
+[`tests/docs/test_reference_sync.py`](../../tests/docs/test_reference_sync.py)
+to see how the repository keeps the public exports and their reference pages
+from silently drifting.
 
 ## 1.7 Common First Misreadings
 
