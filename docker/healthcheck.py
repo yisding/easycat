@@ -40,7 +40,11 @@ def _health_url() -> str:
 
 async def _check_http(url: str) -> bool:
     try:
-        async with httpx.AsyncClient(timeout=TIMEOUT_S, follow_redirects=False) as client:
+        # ``trust_env=False``: the server is in this container, so the probe must not
+        # go through the HTTP_PROXY that the container uses for the outside world.
+        async with httpx.AsyncClient(
+            timeout=TIMEOUT_S, follow_redirects=False, trust_env=False
+        ) as client:
             response = await client.get(url)
         return response.is_success
     except (httpx.HTTPError, httpx.InvalidURL, OSError, ValueError):

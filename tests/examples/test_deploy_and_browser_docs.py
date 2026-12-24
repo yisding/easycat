@@ -311,6 +311,27 @@ def test_docker_healthcheck_probes_the_running_server(
     assert healthcheck["_health_url"]() == url
 
 
+@pytest.mark.integration_socket
+async def test_docker_healthcheck_does_not_use_the_containers_proxy(
+    monkeypatch: pytest.MonkeyPatch, unused_tcp_port: int
+) -> None:
+    async def answer(_reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        writer.close()
+
+    for name in ("no_proxy", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+    for name in ("http_proxy", "HTTP_PROXY"):
+        monkeypatch.setenv(name, f"http://127.0.0.1:{unused_tcp_port}")
+    healthcheck = await asyncio.to_thread(
+        runpy.run_path, str(REPO_ROOT / "docker" / "healthcheck.py")
+    )
+
+    async with await asyncio.start_server(answer, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        assert await healthcheck["_check_http"](f"http://127.0.0.1:{port}/health/live")
+
+
 async def test_docker_entrypoint_warns_when_missing_data_dir_parent_is_unwritable(
     tmp_path: Path,
 ) -> None:
