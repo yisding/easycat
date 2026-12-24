@@ -26,11 +26,14 @@ documented side effect on the planning path.
 
 A role ``create_session`` builds NOTHING for is reported ``provider="off"``
 with ``capabilities={"disabled"}`` and no extra, so its install extra is not a
-blocking gap. That covers a disabled ``noise_reducer`` and — mirroring
-``create_session``'s stage-skip decision
-(:func:`easycat._pipeline_decisions.vad_stage_enabled`) — the ``vad`` role when
-the STT declares ``native_endpointing`` and nothing (smart turn, push-to-talk,
-the voicemail detector) takes endpointing back from it.
+blocking gap. That covers a disabled ``noise_reducer``.
+
+The ``vad`` role carries ``barge_in_only`` instead of ``endpointing`` when the
+STT declares ``native_endpointing`` and nothing (smart turn, push-to-talk, the
+voicemail detector) takes endpointing back from it
+(:func:`easycat._pipeline_decisions.auto_turn_from_stt_final`). The session then
+uses the VAD only to notice the caller interrupting the bot, and builds it best
+effort, so a missing VAD extra or SDK is a degraded warning, not a blocking gap.
 
 The planner-vs-``create_session`` PARITY TEST is the required gate: the
 manifest/plan readiness checks may only ship once parity is green.

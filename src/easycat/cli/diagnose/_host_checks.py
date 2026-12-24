@@ -332,14 +332,16 @@ def check_selected_extras(selected: SelectedApp | None) -> list[CheckResult]:
                 )
             )
         elif role.degrades_without_extra:
+            consequence = (
+                "the caller cannot interrupt the bot"
+                if "barge_in_only" in role.capabilities
+                else f"{role.role} degrades to passthrough instead of failing"
+            )
             results.append(
                 CheckResult(
                     name=f"extra_{extra}",
                     status="skip",
-                    detail=(
-                        f"{extra} extra not installed; {role.role} degrades to "
-                        "passthrough instead of failing"
-                    ),
+                    detail=f"{extra} extra not installed; {consequence}",
                     requirement="optional",
                     role=role.role,
                     field=extra,

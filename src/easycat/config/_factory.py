@@ -37,7 +37,6 @@ from easycat._pipeline_decisions import (
     is_tts_provider_instance,
     is_vad_provider_instance,
     noise_reduction_enabled,
-    vad_stage_enabled,
 )
 from easycat._provider_catalog import inject_event_bus
 from easycat.config._emergency_export import _emergency_export_enabled, install_emergency_export
@@ -53,7 +52,10 @@ from easycat.integrations.agents._factory import auto_adapt_agent
 from easycat.noise_reduction import NoiseReducerConfig, create_noise_reducer
 from easycat.providers import TransportLike
 from easycat.runtime.artifacts import FilesystemArtifactStore, InMemoryArtifactStore
-from easycat.runtime.capabilities import bind_identity_sink_if_supported
+from easycat.runtime.capabilities import (
+    bind_identity_sink_if_supported,
+    is_passthrough_provider,
+)
 from easycat.runtime.journal_factory import create_journal
 from easycat.session._session import Session
 from easycat.session._types import Agent as _AgentProto
@@ -214,6 +216,30 @@ def _create_vad(config: Any) -> Any:
     return create_vad(config)
 
 
+def _create_barge_in_vad(config: Any) -> Any | None:
+    """Build the VAD that only notices barge-in, or return ``None`` without one.
+
+    The STT ends the turns in this mode, so a call works without a VAD; the
+    caller just cannot interrupt the bot. A backend that cannot be built is
+    therefore a warning, never a failed call. ``EasyConfigError`` is how the
+    provider catalog reports a registered backend it could not construct, such
+    as one with no API key. Invalid built-in settings raise a plain
+    ``ValueError`` and still propagate.
+    """
+    try:
+        vad = _create_vad(config)
+    except (RuntimeError, ImportError, EasyConfigError) as exc:
+        logger.warning(
+            "No VAD could be built, so the caller cannot interrupt the bot while it "
+            "thinks or speaks. The STT provider still ends the caller's turns. Cause: %s",
+            exc,
+        )
+        return None
+    # ``Session`` rejects an enabled passthrough VAD. Injecting one means "no
+    # detection", which this mode can honor.
+    return None if is_passthrough_provider(vad) else vad
+
+
 def _is_noise_reducer_instance(value: Any) -> bool:
     return is_noise_reducer_instance(value)
 
@@ -257,10 +283,10 @@ def _should_auto_turn_from_stt_final(config: EasyConfig) -> bool:
     True for STT providers that do their own endpointing (Deepgram Flux,
     Cartesia ink-2, ElevenLabs realtime VAD) — unless an explicit endpointing
     choice overrides it: push-to-talk, smart-turn, or a telephony voicemail
-    detector all keep EasyCat's own VAD + commit path. When True, the caller
-    disables the Silero VAD stage (``enable_vad = not auto_turn``) and the STT
-    committer stops driving manual commits, so the provider's native VAD is the
-    single source of turn boundaries (no double endpointing / duplicate FINALs).
+    detector all keep EasyCat's own VAD + commit path. When True, the provider
+    is the only thing that ends a turn: the STT committer stops driving manual
+    commits and EasyCat's VAD only detects barge-in, so there is no double
+    endpointing and no duplicate FINAL.
     """
     from ._provider_configs import _stt_uses_native_endpointing
 
@@ -458,17 +484,14 @@ class _AudioDecisions:
     # pre-built provider objects alongside the typed provider configs.
     stt_spec: Any
     tts_spec: Any
-    # The caller's vad spec, or None when the VAD stage is skipped. NOT an
-    # iff: this is also None when the caller left ``vad`` unset while the
-    # stage runs, in which case construction builds a default VAD. Branch on
-    # ``enable_vad`` — it is the only authority on whether the stage runs.
+    # None means the caller left ``vad`` unset; construction then builds the
+    # default VAD.
     vad_spec: Any | None
     # The reducer spec, defaulted when needed; None when reduction is off.
     noise_spec: Any | None
     echo_spec: Any
     transport_spec: Any
     auto_turn_from_stt_final: bool
-    enable_vad: bool
     enable_noise_reduction: bool
     enable_echo_cancellation: bool
 
@@ -578,20 +601,11 @@ def _decide_audio_pipeline(config: EasyConfig) -> _AudioDecisions:
     namespace never has ``turn_taking`` / ``smart_turn`` / ``telephony`` read
     off it here.
 
-    Two ``inject_event_bus`` steps move relative to these decisions and both
-    are no-ops at this revision:
-
-    1. A *defaulted* ``NoiseReducerConfig`` now reaches ``inject_event_bus``
-       (it did not before, because the default was applied after injection).
-       ``NoiseReducerConfig`` declares no ``event_bus`` field, so injection
-       returns it unchanged. If that field is ever added, add a test in the
-       same change.
-    2. VAD injection becomes conditional on the stage running at all. The
-       discarded copy was already unobservable because ``inject_event_bus``
-       returns a ``dataclasses.replace`` copy and never mutates its argument.
+    A *defaulted* ``NoiseReducerConfig`` reaches ``inject_event_bus`` like an
+    explicit one. It declares no ``event_bus`` field, so injection returns it
+    unchanged. If that field is ever added, add a test in the same change.
     """
     auto_turn = _should_auto_turn_from_stt_final(config)
-    enable_vad = vad_stage_enabled(auto_turn_from_stt_final=auto_turn)
     noise_on = noise_reduction_enabled(
         enable_noise_reduction=config.enable_noise_reduction,
         noise_reduction=config.noise_reduction,
@@ -602,12 +616,11 @@ def _decide_audio_pipeline(config: EasyConfig) -> _AudioDecisions:
     return _AudioDecisions(
         stt_spec=config.stt,
         tts_spec=config.tts,
-        vad_spec=config.vad if enable_vad else None,
+        vad_spec=config.vad,
         noise_spec=(config.noise_reduction or NoiseReducerConfig()) if noise_on else None,
         echo_spec=echo_spec,
         transport_spec=config.transport,
         auto_turn_from_stt_final=auto_turn,
-        enable_vad=enable_vad,
         enable_noise_reduction=noise_on,
         enable_echo_cancellation=echo_cancellation_enabled(
             echo_spec, config_cls=EchoCancellationConfig
@@ -628,14 +641,13 @@ def _construct_audio_pipeline(
     with ExitStack() as rollback:
         stt = _create_stt(decisions.stt_spec, event_bus)
         tts = _create_tts(decisions.tts_spec, event_bus)
-        vad = None
-        if decisions.enable_vad:
-            vad_config_or_provider = (
-                decisions.vad_spec
-                if _is_vad_provider_instance(decisions.vad_spec)
-                else inject_event_bus(decisions.vad_spec, event_bus)
-            )
-            vad = _register_close(rollback, _create_vad(vad_config_or_provider))
+        vad_config_or_provider = (
+            decisions.vad_spec
+            if _is_vad_provider_instance(decisions.vad_spec)
+            else inject_event_bus(decisions.vad_spec, event_bus)
+        )
+        create = _create_barge_in_vad if decisions.auto_turn_from_stt_final else _create_vad
+        vad = _register_close(rollback, create(vad_config_or_provider))
         noise_reducer = None
         if decisions.enable_noise_reduction:
             noise_config_or_provider = (
@@ -663,7 +675,7 @@ def _construct_audio_pipeline(
             echo_canceller=echo_canceller,
             transport=_create_transport(decisions.transport_spec, event_bus),
             auto_turn_from_stt_final=decisions.auto_turn_from_stt_final,
-            enable_vad=decisions.enable_vad,
+            enable_vad=vad is not None,
             enable_echo_cancellation=decisions.enable_echo_cancellation,
         )
         rollback.pop_all()

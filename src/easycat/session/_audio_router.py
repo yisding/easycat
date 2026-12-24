@@ -4,7 +4,8 @@ Responsibilities:
 
 - **Ingress.** The transport -> audio-stage -> vad-stage -> stt-stage
   receive loop. Handles auto-turn speech-energy detection (the
-  "start a turn from raw audio" path used when VAD is off).
+  "start a turn from raw audio" path used when STT finals end the
+  turns) and limits VAD to barge-in for those sessions.
 - **Outbound.** Drains the outbound queue to ``transport.send_audio``,
   stamps each chunk with the current turn's byte counters, emits
   playback marks at fixed byte intervals, and observes playback acks
@@ -45,6 +46,7 @@ from easycat.events import (
     PlaybackMarkAck,
     TransportAudioDelivered,
     TransportDegraded,
+    VADStartSpeaking,
     VADStopSpeaking,
 )
 from easycat.providers import Transport
@@ -335,6 +337,8 @@ class AudioRouter:
 
         # Auto-turn speech-energy detector state
         self._auto_turn_speech_frames: int = 0
+        # Consecutive failures of a VAD that only serves barge-in.
+        self._barge_in_vad_failures: int = 0
 
         # Gated replay
         self._replay_chunks_pending: int = 0
@@ -1726,7 +1730,7 @@ class AudioRouter:
         # Stage 3: VAD (optional) via VADStage.
         deferred_vad_events: list[Any] = []
         if self._enable_vad():
-            vad_events = await self._vad_stage.execute(chunk, self._run_ctx, turn)
+            vad_events = await self._detect_vad_events(chunk, turn)
             deferred_vad_events = await self._route_vad_events_before_stt(vad_events)
 
         # TurnManager always sees raw audio frames for pre-roll buffering
@@ -1745,10 +1749,51 @@ class AudioRouter:
                 # STTCommitter subscribes to that event and must capture the
                 # exact new pause lease when it creates the delayed commit.
                 if isinstance(vad_event, VADStopSpeaking):
-                    await self._turn_manager.on_vad_event(vad_event)
+                    await self._apply_vad_event(vad_event)
                 await self._emit(vad_event)
                 if not isinstance(vad_event, VADStopSpeaking):
-                    await self._turn_manager.on_vad_event(vad_event)
+                    await self._apply_vad_event(vad_event)
+
+    async def _detect_vad_events(self, chunk: AudioChunk, turn: TurnContext) -> list[Any]:
+        """Run the VAD stage, containing its failures when it only serves barge-in.
+
+        STT needs no VAD when its finals end the turns, so a failing VAD must
+        not cost it the frame or, after a run of failures, the call.
+        """
+        if not self._auto_turn_from_stt_final():
+            return await self._vad_stage.execute(chunk, self._run_ctx, turn)
+        if self._barge_in_vad_failures >= self._MAX_CONSECUTIVE_CHUNK_ERRORS:
+            return []
+        try:
+            vad_events = await self._vad_stage.execute(chunk, self._run_ctx, turn)
+        except Exception as exc:
+            self._barge_in_vad_failures += 1
+            if self._barge_in_vad_failures >= self._MAX_CONSECUTIVE_CHUNK_ERRORS:
+                logger.warning(
+                    "VAD failed on %d frames in a row and is off for the rest of this "
+                    "session; the caller can no longer interrupt the bot",
+                    self._barge_in_vad_failures,
+                    exc_info=True,
+                )
+            await self._emit(Error(exception=exc, stage=ErrorStage.PIPELINE))
+            return []
+        self._barge_in_vad_failures = 0
+        return vad_events
+
+    async def _apply_vad_event(self, vad_event: Any) -> None:
+        """Let a VAD event drive the turn, or only barge-in when STT ends turns.
+
+        Two endpointers would end the same turn twice, so when STT finals own
+        that decision the VAD may only report speech over a busy bot. Every
+        other event still reaches the bus, but changes no turn state.
+        """
+        if self._auto_turn_from_stt_final() and not (
+            isinstance(vad_event, VADStartSpeaking)
+            and self._turn_manager.state
+            in (TurnManagerState.PROCESSING, TurnManagerState.BOT_SPEAKING)
+        ):
+            return
+        await self._turn_manager.on_vad_event(vad_event)
 
     async def _send_chunk_to_stt(self, chunk: AudioChunk) -> None:
         """Start auto-turn STT when needed and send one active-turn frame."""
@@ -1792,7 +1837,7 @@ class AudioRouter:
                 deferred_events.append(vad_event)
                 continue
             await self._emit(vad_event)
-            await self._turn_manager.on_vad_event(vad_event)
+            await self._apply_vad_event(vad_event)
         return deferred_events
 
     # ── Internal: outbound drain ───────────────────────────────

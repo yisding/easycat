@@ -1511,6 +1511,19 @@ _SELECTED_APP_CASES: tuple[tuple[str, str, str, dict[str, str], tuple[str, ...],
         },
     ),
     (
+        # Flux ends the turns, so its session starts without a VAD.
+        "barge-in-only-vad-extra",
+        'transport = "websocket"\nstt = "deepgram/flux"\nvad = "silero"',
+        "",
+        {"OPENAI_API_KEY": "sk-stub", "DEEPGRAM_API_KEY": "dg-stub"},
+        ("onnxruntime",),
+        {
+            "exit_code": 0,
+            "rows": {"extra_silero-vad": {"status": "skip", "requirement": "optional"}},
+            "detail_contains": {"extra_silero-vad": "the caller cannot interrupt the bot"},
+        },
+    ),
+    (
         "phone-without-token",
         'transport = "twilio"',
         "",

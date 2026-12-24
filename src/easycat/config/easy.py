@@ -339,8 +339,8 @@ class EasyConfig(_AgentSessionConfig):
         # (Deepgram Flux, Cartesia ink-2, ElevenLabs realtime VAD), which can
         # arrive either typed or as a ``"provider/model"`` string spec — only
         # recognizable once ``parse_stt_string`` has run above.  Computing it
-        # before string resolution left the string form with smart-turn (and a
-        # Silero VAD) on, diverging from the typed form.
+        # before string resolution left the string form with smart-turn on,
+        # diverging from the typed form.
         self._smart_turn_default: SmartTurnConfig | None = None
         self._smart_turn_default_snapshot: SmartTurnConfig | None = None
         self._renormalize_smart_turn()
@@ -431,7 +431,7 @@ class EasyConfig(_AgentSessionConfig):
         but smart-turn was not, so switching ``cfg.stt`` to a
         provider-side-endpointing provider (``"deepgram/flux"``) left the mic
         preset's smart-turn on.  ``_should_auto_turn_from_stt_final`` then
-        returns False, EasyCat's own VAD keeps running alongside the
+        returns False, EasyCat's own VAD keeps ending turns alongside the
         provider's, and the turn double-endpoints (duplicate ``STTFinal``,
         stalled classification gate).  gh 1027.
 
@@ -460,26 +460,13 @@ class EasyConfig(_AgentSessionConfig):
         """Surface VAD/pre-roll combinations that can clip utterance onset."""
         if not isinstance(self.vad, VADConfig) or self.turn_taking.mode != TurnMode.VAD:
             return
-        smart_turn_enabled = (
-            isinstance(self.smart_turn, SmartTurnConfig) and self.smart_turn.enabled
-        )
-        voicemail_vad_enabled = bool(self.telephony and self.telephony.enable_voicemail_detector)
-        if (
-            _stt_uses_native_endpointing(self.stt)
-            and not smart_turn_enabled
-            and not voicemail_vad_enabled
-        ):
-            # This is the same native-endpointing path that
-            # _should_auto_turn_from_stt_final() uses to disable EasyCat's VAD
-            # stage. Neither pre-roll nor min_speech_duration participates.
-            return
         required_ms = self.vad.min_speech_duration_ms + _MIN_VAD_PRE_ROLL_MARGIN_MS
         if self.turn_taking.pre_roll_ms >= required_ms:
             return
         logger.warning(
             "turn_taking.pre_roll_ms=%d is shorter than "
             "vad.min_speech_duration_ms=%d plus the %d ms onset margin; "
-            "the start of each utterance may be clipped. Increase pre_roll_ms "
+            "the start of the speech may be clipped. Increase pre_roll_ms "
             "to at least %d or lower min_speech_duration_ms.",
             self.turn_taking.pre_roll_ms,
             self.vad.min_speech_duration_ms,

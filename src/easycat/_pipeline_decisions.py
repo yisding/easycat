@@ -11,11 +11,11 @@ construction, no SDK import, no env read, no network, no allocation.
 Consumers:
 
 * :mod:`easycat.config._factory` — construction. It calls the instance
-  predicates, :func:`noise_reduction_enabled`, :func:`echo_cancellation_enabled`,
-  :func:`auto_turn_from_stt_final` and :func:`vad_stage_enabled`.
+  predicates, :func:`noise_reduction_enabled`, :func:`echo_cancellation_enabled`
+  and :func:`auto_turn_from_stt_final`.
 * :mod:`easycat.planning._resolution` — preview. It calls the same instance
-  predicates, :func:`noise_reduction_enabled`, :func:`is_push_to_talk`,
-  :func:`auto_turn_from_stt_final` and :func:`vad_stage_enabled`.
+  predicates, :func:`noise_reduction_enabled`, :func:`is_push_to_talk` and
+  :func:`auto_turn_from_stt_final`.
 * The leaf factories ``easycat.vad.factory.create_vad``,
   ``easycat.noise_reduction.create_noise_reducer`` and
   ``easycat.echo_cancellation.create_echo_canceller`` — they call
@@ -161,18 +161,18 @@ def auto_turn_from_stt_final(
     voicemail_detector_enabled: bool,
     stt_native_endpointing: bool,
 ) -> bool:
-    """Whether turn boundaries come from STT finals, so the VAD stage is skipped.
+    """Whether STT finals end the turns, which leaves the VAD only barge-in.
 
     True for STT providers that do their own endpointing (Deepgram Flux,
     Cartesia ink-2, ElevenLabs realtime VAD) — unless an explicit endpointing
     choice overrides it: push-to-talk, smart-turn, or a telephony voicemail
     detector all keep EasyCat's own VAD + commit path.
+
+    When True, the VAD does one job: notice the caller speaking while the bot
+    thinks or speaks. It never ends a turn, so a VAD backend that cannot be
+    built is a warning rather than an error. ``create_session`` and the planner
+    both read that rule from this one answer.
     """
     if push_to_talk or smart_turn_enabled or voicemail_detector_enabled:
         return False
     return stt_native_endpointing
-
-
-def vad_stage_enabled(*, auto_turn_from_stt_final: bool) -> bool:
-    """Whether the VAD stage runs at all (the STT owns endpointing when it does not)."""
-    return not auto_turn_from_stt_final

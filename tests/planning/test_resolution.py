@@ -24,7 +24,6 @@ from easycat.planning import build_provider_plan
 from easycat.planning._resolution import (
     ProbeEnvironment,
     RoleDecision,
-    _backend_gap,
     resolve_from_easyconfig,
 )
 from easycat.planning.provider_plan import _plan_with_probe
@@ -243,7 +242,10 @@ def test_resolution_reports_the_pipeline_booleans(
         _config(**overrides), probe=ProbeEnvironment.fake(default=True)
     )
     assert resolved.auto_turn_from_stt_final is expected_auto_turn
-    assert resolved.enable_vad is not expected_auto_turn
+    vad = resolved.roles["vad"]
+    assert vad.enabled is True
+    assert ("barge_in_only" in vad.capabilities) is expected_auto_turn
+    assert ("endpointing" in vad.capabilities) is not expected_auto_turn
 
 
 def test_voicemail_detector_overrides_native_endpointing(
@@ -258,10 +260,10 @@ def test_voicemail_detector_overrides_native_endpointing(
         probe=ProbeEnvironment.fake(default=True),
     )
     assert resolved.auto_turn_from_stt_final is False
-    assert resolved.enable_vad is True
+    assert "endpointing" in resolved.roles["vad"].capabilities
 
 
-# ── The VAD role the session skips ───────────────────────────────────
+# ── The VAD role the session uses for barge-in only ───────────────────────────────────
 
 
 _VAD_OVERRIDE_CASES: dict[str, dict[str, object]] = {
@@ -276,32 +278,42 @@ _NATIVE_ENDPOINTING_ENV = {
 }
 
 
-def test_vad_role_is_disabled_when_the_stt_owns_endpointing(
+def test_vad_role_is_barge_in_only_when_the_stt_owns_endpointing(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The role is RESOLVED, then reported disabled — its extra stops blocking."""
+    """The VAD is used, but the call runs without it, so its extra only warns."""
     monkeypatch.setenv("DEEPGRAM_API_KEY", "dg-resolution-test")
     resolved = resolve_from_easyconfig(
         _config(stt="deepgram/flux-general-en"),
         probe=ProbeEnvironment.fake(env=_NATIVE_ENDPOINTING_ENV, default=False),
     )
-    assert resolved.roles["vad"].enabled is False
-    assert resolved.enable_vad is False
-    # The underlying resolution is intact — only ``enabled`` changed.
-    assert resolved.roles["vad"].provider == "silero"
-    assert resolved.roles["vad"].extra == "silero-vad"
-    assert "silero-vad" not in resolved.missing_extras
+    vad = resolved.roles["vad"]
+    assert vad.enabled is True
+    assert (vad.provider, vad.extra) == ("silero", "silero-vad")
+    assert "barge_in_only" in vad.capabilities
+    assert "endpointing" not in vad.capabilities
+    assert resolved.missing_extras == ()
+    assert "vad_extra_silero-vad_missing_degraded" in resolved.warnings
+
+
+def test_an_installed_barge_in_vad_adds_no_warning(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DEEPGRAM_API_KEY", "dg-resolution-test")
+    resolved = resolve_from_easyconfig(
+        _config(stt="deepgram/flux-general-en"),
+        probe=ProbeEnvironment.fake(env=_NATIVE_ENDPOINTING_ENV, default=True),
+    )
+    assert not any(warning.startswith("vad_") for warning in resolved.warnings)
 
 
 @pytest.mark.parametrize("override", sorted(_VAD_OVERRIDE_CASES))
 def test_vad_role_returns_when_an_override_beats_native_endpointing(
     override: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A skipped VAD must never hide a genuinely missing extra.
+    """The barge-in-only downgrade must never hide a genuinely missing extra.
 
     Smart turn, push-to-talk and the voicemail detector each take endpointing
-    back from the STT, so ``create_session`` builds the VAD again — and the
-    plan must block on its absent extra again.
+    back from the STT, so the VAD ends turns again — and the plan must block on
+    its absent extra again.
     """
     monkeypatch.setenv("DEEPGRAM_API_KEY", "dg-resolution-test")
     resolved = resolve_from_easyconfig(
@@ -310,12 +322,12 @@ def test_vad_role_returns_when_an_override_beats_native_endpointing(
     )
     assert resolved.auto_turn_from_stt_final is False
     assert resolved.roles["vad"].enabled is True
-    assert resolved.enable_vad is True
+    assert "barge_in_only" not in resolved.roles["vad"].capabilities
     assert resolved.roles["vad"].provider == "silero"
     assert "silero-vad" in resolved.missing_extras
 
 
-def test_profile_vad_role_is_disabled_when_the_stt_owns_endpointing() -> None:
+def test_profile_vad_role_is_barge_in_only_when_the_stt_owns_endpointing() -> None:
     """The manifest path has no override knob, so the STT capability decides."""
     from easycat.planning._resolution import resolve_from_profile
 
@@ -324,7 +336,7 @@ def test_profile_vad_role_is_disabled_when_the_stt_owns_endpointing() -> None:
         probe=ProbeEnvironment.fake(env=_NATIVE_ENDPOINTING_ENV, default=False),
     )
     assert resolved.auto_turn_from_stt_final is True
-    assert resolved.roles["vad"].enabled is False
+    assert "barge_in_only" in resolved.roles["vad"].capabilities
     assert "silero-vad" not in resolved.missing_extras
 
 
@@ -334,7 +346,7 @@ class _KeyedVADConfig:
 
 class _KeyedVADProvider:
     def configure(self, **_kwargs: object) -> None:  # pragma: no cover - never built
-        raise AssertionError("a skipped VAD stage must never be constructed")
+        raise AssertionError("planning must never construct a VAD")
 
 
 @pytest.fixture
@@ -376,16 +388,16 @@ def keyed_vad_catalog():
     object.__setattr__(vad_catalog, "_discovered", discovered)
 
 
-def test_skipped_vad_still_reports_the_credential_its_shortcut_parses(
+def test_barge_in_vad_still_reports_the_credential_its_shortcut_parses(
     keyed_vad_catalog: None,
 ) -> None:
-    """A disabled VAD drops its EXTRA, never the key ``_coerce_vad`` demands.
+    """A missing EXTRA only warns, but the key ``_coerce_vad`` demands blocks.
 
     ``ProjectManifest._coerce_vad`` parses ``vad = "keyedvad"`` through
     ``parse_vad_string`` -> ``ProviderCatalog.parse_string`` on EVERY connection,
     raising ``EASYCAT_E203`` when the key is unset — it never gets as far as
-    noticing the STT owns endpointing. Skipping the credential along with the
-    stage would report ``/health/ready`` GREEN for a profile that fails every
+    noticing the STT owns endpointing. Downgrading the credential along with the
+    extra would report ``/health/ready`` GREEN for a profile that fails every
     connect.
     """
     from easycat.planning._resolution import resolve_from_profile
@@ -400,21 +412,19 @@ def test_skipped_vad_still_reports_the_credential_its_shortcut_parses(
         probe=ProbeEnvironment.fake(env=_NATIVE_ENDPOINTING_ENV, default=False),
     )
 
-    assert resolved.roles["vad"].enabled is False
-    # The credential survives the skip; the install extra does not.
     assert "KEYED_VAD_API_KEY" in resolved.missing_env
     assert "keyed-vad" not in resolved.missing_extras
 
 
-def test_a_skipped_role_credential_stays_attributable_to_its_role(
+def test_a_barge_in_vad_credential_stays_attributable_to_its_role(
     keyed_vad_catalog: None,
 ) -> None:
-    """The surviving gap must reach ``issues[]``, not just ``blocking_errors``.
+    """The credential gap must reach ``issues[]``, not just ``blocking_errors``.
 
     ``plan_issues`` pairs each selection's ``required_env`` against the plan's
-    ``missing_env``, so blanking ``required_env`` on the disabled selection
-    while still collecting the gap would give a RED ``/health/ready`` with no
-    coded ``EASYCAT_E203`` row and no fix on ``easycat plan`` / ``doctor``.
+    ``missing_env``, so collecting the gap without keeping ``required_env`` would
+    give a RED ``/health/ready`` with no coded ``EASYCAT_E203`` row and no fix on
+    ``easycat plan`` / ``doctor``.
     """
     from easycat.planning.selection import plan_issues, plan_selected_profile
 
@@ -429,21 +439,20 @@ def test_a_skipped_role_credential_stays_attributable_to_its_role(
         environ={"DEEPGRAM_API_KEY": "dg", "OPENAI_API_KEY": "sk"},
     )
 
-    assert plan.selected["vad"].provider == "off"
-    assert plan.selected["vad"].extra is None
+    assert plan.selected["vad"].provider == "keyedvad"
     assert plan.selected["vad"].required_env == "KEYED_VAD_API_KEY"
     assert plan.blocking_errors() == ("missing_env:KEYED_VAD_API_KEY",)
     issue = next(i for i in plan_issues(plan) if i.field == "KEYED_VAD_API_KEY")
     assert (issue.code, issue.role, issue.severity) == ("EASYCAT_E203", "vad", "blocking")
 
 
-def test_skipped_vad_from_a_typed_config_needs_no_credential(
+def test_barge_in_vad_from_a_typed_config_needs_no_credential(
     keyed_vad_catalog: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The other half: a typed config is never re-parsed, so nothing is required.
+    """The other half: a typed config is never re-parsed, so its key is optional.
 
-    Pins the narrow shape of the rule above — keeping the credential for EVERY
-    disabled role would block a deployment ``create_session`` starts fine.
+    ``create_session`` builds this VAD best effort and starts without it, so a
+    blocking credential here would disagree with construction.
     """
     monkeypatch.setenv("DEEPGRAM_API_KEY", "dg-resolution-test")
     resolved = resolve_from_easyconfig(
@@ -451,8 +460,7 @@ def test_skipped_vad_from_a_typed_config_needs_no_credential(
         probe=ProbeEnvironment.fake(env=_NATIVE_ENDPOINTING_ENV, default=False),
     )
 
-    assert resolved.roles["vad"].enabled is False
-    assert resolved.roles["vad"].required_env == "KEYED_VAD_API_KEY"
+    assert resolved.roles["vad"].required_env is None
     assert resolved.missing_env == ()
     assert resolved.missing_extras == ()
 
@@ -510,7 +518,7 @@ def test_late_stt_mutation_resolves_the_renormalized_smart_turn(
     ``EasyConfig.mic`` ships ``smart_turn.enabled=True``. Reassigning ``stt`` to
     a native-endpointing provider afterwards makes ``_validate_for_session``
     turn smart-turn back off (``_renormalize_smart_turn``, gh-1027), so
-    ``create_session`` drives turns from STT finals and builds no VAD. The
+    ``create_session`` drives turns from STT finals. The
     resolver used to read the un-renormalized attribute and say the opposite;
     this row carried an ``xfail(strict=True)`` until
     :func:`easycat.planning._resolution._resolved_smart_turn_enabled` learned
@@ -529,14 +537,14 @@ def test_late_stt_mutation_resolves_the_renormalized_smart_turn(
     resolved = resolve_from_easyconfig(config, probe=ProbeEnvironment.fake(default=True))
 
     assert resolved.auto_turn_from_stt_final is True
-    assert resolved.enable_vad is False
+    assert "barge_in_only" in resolved.roles["vad"].capabilities
 
-    # ...and switching back restores the preset default, so the stage the
+    # ...and switching back restores the preset default, so the role the
     # planner reports is never frozen by an earlier preview.
     config.stt = "openai"
     restored = resolve_from_easyconfig(config, probe=ProbeEnvironment.fake(default=True))
     assert restored.auto_turn_from_stt_final is False
-    assert restored.enable_vad is True
+    assert "barge_in_only" not in restored.roles["vad"].capabilities
 
 
 @pytest.mark.parametrize("spelling", ["bool", "sensitivity"])
@@ -548,9 +556,8 @@ def test_late_smart_turn_override_keeps_the_vad_role_and_its_extra(
     ``cfg.smart_turn = True`` is a supported assignment (the field is typed
     ``SmartTurnConfig | bool | None``) and ``getattr(True, "enabled", False)`` is
     ``False``; a late ``cfg.smart_turn_sensitivity`` forces ``enabled=True``
-    without touching ``smart_turn`` at all. Both make ``create_session`` build a
-    VAD, so both must keep the role — and its missing extra as a blocking gap —
-    in the plan.
+    without touching ``smart_turn`` at all. Both make the VAD end turns again, so
+    both must keep its missing extra as a blocking gap in the plan.
     """
     monkeypatch.setenv("DEEPGRAM_API_KEY", "dg-resolution-test")
     config = _config(stt="deepgram/flux-general-en")
@@ -563,7 +570,6 @@ def test_late_smart_turn_override_keeps_the_vad_role_and_its_extra(
         config, probe=ProbeEnvironment.fake(env=_NATIVE_ENDPOINTING_ENV, default=False)
     )
     assert resolved.auto_turn_from_stt_final is False
-    assert resolved.enable_vad is True
     assert resolved.roles["vad"].provider == "silero"
     assert "silero-vad" in resolved.missing_extras
 
@@ -738,11 +744,9 @@ def test_degrading_backend_is_never_a_backend_gap() -> None:
     when nothing is installed, so ``/health/ready`` must stay ready however many
     probes are absent.
 
-    Resolver-level companion to
-    :func:`test_backend_gap_skips_a_degrading_backend_whose_probe_is_absent`: the
-    ``auto`` chain declares the ``rnnoise`` extra, so it exits :func:`_backend_gap`
-    on the extra guard and this row covers the missing-EXTRA degrade path, not the
-    ``degrades_to_passthrough`` guard itself.
+    The ``auto`` chain declares the ``rnnoise`` extra, so this row covers the
+    missing-EXTRA degrade path. The extra-less path is covered by
+    :func:`test_a_barge_in_vad_without_its_sdk_warns_instead_of_blocking`.
     """
     from easycat.noise_reduction import NoiseReducerConfig
 
@@ -761,56 +765,28 @@ def test_degrading_backend_is_never_a_backend_gap() -> None:
     assert any("degraded" in warning for warning in resolved.warnings)
 
 
-def _decision(**overrides: Any) -> RoleDecision:
-    """A hand-built decision for the gap predicates, defaulted to the Krisp shape."""
-    fields: dict[str, Any] = {
-        "role": "noise_reducer",
-        "provider": "krisp",
-        "model": None,
-        "config_type": "NoiseReducerConfig",
-        "extra": None,
-        "required_env": None,
-        "capabilities": frozenset({"noise_reduction", "commercial"}),
-        "probe_module": "krisp_audio",
-    }
-    fields.update(overrides)
-    return RoleDecision(**fields)
-
-
-def test_backend_gap_skips_a_degrading_backend_whose_probe_is_absent() -> None:
-    """The ``degrades_to_passthrough`` guard, exercised where it is reachable.
-
-    No backend today carries BOTH an absent probe and the degrade tag — the two
-    extra-less probes are the Krisp entries and the tag is only added to the auto
-    chains, which declare extras — so no config can drive :func:`_backend_gap`
-    past the extra guard into this branch. Calling the predicate directly is the
-    only way to pin it, and without the pairing assertion below the guard could be
-    deleted with every end-to-end row still green.
-    """
-    probe = ProbeEnvironment.fake(unavailable=["krisp_audio"], default=True)
-
-    blocking = _decision()
-    degrading = _decision(capabilities=blocking.capabilities | {"degrades_to_passthrough"})
-
-    assert _backend_gap(blocking, probe) is True
-    assert _backend_gap(degrading, probe) is False
-
-
-def test_a_disabled_role_never_contributes_a_backend_gap(
+def test_a_barge_in_vad_without_its_sdk_warns_instead_of_blocking(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A skipped stage is not a requirement — the same rule env/extras follow.
+    """The same absent Krisp SDK that blocks an endpointing VAD only warns here.
 
-    ``deepgram/flux-general-en`` owns endpointing, so ``create_session`` builds no
-    VAD at all and the absent Krisp SDK is not a gap for this deployment.
+    Krisp declares no extra, so the missing-extra warning cannot name it; without
+    a warning of its own the operator would get no sign that barge-in is off.
     """
     monkeypatch.setenv("DEEPGRAM_API_KEY", "dg-resolution-test")
-    resolved = resolve_from_easyconfig(
-        _config(stt="deepgram/flux-general-en", vad=VADConfig(backend="krisp")),
-        probe=ProbeEnvironment.fake(env=_NATIVE_ENDPOINTING_ENV, unavailable=["krisp_audio"]),
+    probe = ProbeEnvironment.fake(
+        env=_NATIVE_ENDPOINTING_ENV, unavailable=["krisp_audio"], default=True
     )
-    assert resolved.roles["vad"].enabled is False
-    assert resolved.missing_backends == ()
+    krisp = VADConfig(backend="krisp")
+
+    endpointing = resolve_from_easyconfig(_config(vad=krisp), probe=probe)
+    assert endpointing.missing_backends == ("vad:krisp",)
+
+    barge_in = resolve_from_easyconfig(
+        _config(stt="deepgram/flux-general-en", vad=krisp), probe=probe
+    )
+    assert barge_in.missing_backends == ()
+    assert "vad_backend_krisp_missing_degraded" in barge_in.warnings
 
 
 # ── Injected stt/tts providers ───────────────────────────────────────
@@ -875,7 +851,7 @@ def test_injected_stt_does_not_claim_native_endpointing() -> None:
     """The ``{"injected"}`` tag must not accidentally satisfy the turn policy.
 
     ``_decide_auto_turn`` reads ``"native_endpointing" in stt.capabilities``, so an
-    opaque STT keeps EasyCat's own VAD stage — the conservative answer, and the
+    opaque STT keeps EasyCat's own endpointing — the conservative answer, and the
     one ``create_session`` takes (``_stt_uses_native_endpointing`` asks the
     catalog, which knows nothing about a live object).
     """
@@ -883,7 +859,7 @@ def test_injected_stt_does_not_claim_native_endpointing() -> None:
         _config(stt=_InjectedSTT()), probe=ProbeEnvironment.fake(default=True)
     )
     assert resolved.auto_turn_from_stt_final is False
-    assert resolved.enable_vad is True
+    assert "endpointing" in resolved.roles["vad"].capabilities
 
 
 def test_a_registered_stt_config_instance_still_reports_its_catalog_capabilities() -> None:

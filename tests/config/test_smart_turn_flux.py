@@ -22,21 +22,8 @@ from tests.config._helpers import (
 )
 
 
-def test_create_session_disables_vad_for_deepgram_flux(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(
-        "easycat.config._factory.create_vad",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            RuntimeError("create_vad should not be called")
-        ),
-    )
-
-    class _NoiseReducer:
-        async def process(self, chunk):
-            return chunk
-
-    monkeypatch.setattr(
-        "easycat.config._factory.create_noise_reducer", lambda *_args, **_kwargs: _NoiseReducer()
-    )
+def test_create_session_lets_deepgram_flux_end_turns(monkeypatch: pytest.MonkeyPatch):
+    _stub_audio_backends(monkeypatch)
 
     config = EasyConfig(
         stt=DeepgramSTTConfig(api_key="test-key", model="flux-general-en"),
@@ -45,39 +32,26 @@ def test_create_session_disables_vad_for_deepgram_flux(monkeypatch: pytest.Monke
     )
 
     # Flux keeps smart-turn off by default (even on the local-mic preset), so
-    # it drives turns from STT finals and never wires a Silero VAD.
+    # it drives turns from STT finals and its VAD only detects barge-in.
     assert config.smart_turn.enabled is False
 
     session = create_session(config)
 
-    assert session._enable_vad is False
+    assert session._enable_vad is True
     assert session._auto_turn_from_stt_final is True
 
 
-def test_create_session_disables_vad_for_deepgram_flux_string_shortcut(
+def test_create_session_lets_deepgram_flux_string_shortcut_end_turns(
     monkeypatch: pytest.MonkeyPatch,
 ):
     """The ``"deepgram/flux"`` string spec must match the typed config.
 
     Smart-turn is normalized after string shortcuts resolve, so the string
-    form is recognized as Flux and keeps smart-turn (and the VAD) off — the
-    same as passing a ``DeepgramSTTConfig`` directly.
+    form is recognized as Flux and keeps smart-turn off — the same as passing a
+    ``DeepgramSTTConfig`` directly.
     """
     monkeypatch.setenv("DEEPGRAM_API_KEY", "test-key")
-    monkeypatch.setattr(
-        "easycat.config._factory.create_vad",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            RuntimeError("create_vad should not be called")
-        ),
-    )
-
-    class _NoiseReducer:
-        async def process(self, chunk):
-            return chunk
-
-    monkeypatch.setattr(
-        "easycat.config._factory.create_noise_reducer", lambda *_args, **_kwargs: _NoiseReducer()
-    )
+    _stub_audio_backends(monkeypatch)
 
     config = EasyConfig(
         stt="deepgram/flux-general-en",
@@ -89,27 +63,14 @@ def test_create_session_disables_vad_for_deepgram_flux_string_shortcut(
 
     session = create_session(config)
 
-    assert session._enable_vad is False
+    assert session._enable_vad is True
     assert session._auto_turn_from_stt_final is True
 
 
 def test_named_provider_config_preserves_flux_endpointing_capabilities(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(
-        "easycat.config._factory.create_vad",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            RuntimeError("create_vad should not be called")
-        ),
-    )
-
-    class _NoiseReducer:
-        async def process(self, chunk):
-            return chunk
-
-    monkeypatch.setattr(
-        "easycat.config._factory.create_noise_reducer", lambda *_args, **_kwargs: _NoiseReducer()
-    )
+    _stub_audio_backends(monkeypatch)
     config = EasyConfig(
         stt=STTProviderConfig(
             provider="deepgram",
@@ -125,7 +86,7 @@ def test_named_provider_config_preserves_flux_endpointing_capabilities(
 
     session = create_session(config)
 
-    assert session._enable_vad is False
+    assert session._enable_vad is True
     assert session._auto_turn_from_stt_final is True
 
 
@@ -393,7 +354,7 @@ def test_mutating_stt_to_flux_before_create_session_disables_smart_turn(
     stayed False, and EasyCat's VAD double-endpointed against Flux's own.
     """
     monkeypatch.setenv("DEEPGRAM_API_KEY", "test-key")
-    created = _stub_pipeline(monkeypatch)
+    _stub_pipeline(monkeypatch)
 
     config = EasyConfig(
         stt="openai/gpt-4o-transcribe",
@@ -406,9 +367,8 @@ def test_mutating_stt_to_flux_before_create_session_disables_smart_turn(
     config.stt = "deepgram/flux-general-en"
     session = create_session(config)
 
-    assert session._enable_vad is False
+    assert session._enable_vad is True
     assert session._auto_turn_from_stt_final is True
-    assert created == []
 
 
 def test_validate_for_session_recomputes_smart_turn_after_stt_mutation(

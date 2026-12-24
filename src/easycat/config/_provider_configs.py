@@ -22,9 +22,9 @@ def _stt_uses_native_endpointing(stt: Any) -> bool:
     Shared by the smart-turn default here and
     ``_should_auto_turn_from_stt_final`` in the factory so both stay
     consistent: such providers derive turn boundaries from their own
-    endpointing, so EasyCat should drive turns from STT finals and run
-    neither smart-turn nor the Silero VAD it pulls in (which would otherwise
-    double-endpoint and produce duplicate FINAL transcripts).
+    endpointing, so EasyCat should drive turns from STT finals, leave
+    smart-turn off, and use its VAD only to notice barge-in (anything more
+    would double-endpoint and produce duplicate FINAL transcripts).
 
     The answer comes from the open STT provider catalog, so third-party
     providers can declare the same ``native_endpointing`` capability as the
@@ -55,8 +55,8 @@ def _normalize_smart_turn_config(
     A provider-side-endpointing STT (Deepgram Flux, Cartesia ink-2, or
     ElevenLabs realtime with the built-in VAD commit strategy) is the
     exception on the mic preset: it does its own endpointing, so smart-turn
-    (and the Silero VAD it would pull in) stays off by default and the
-    provider's native end-of-turn signal drives turns.  An explicit
+    stays off by default and the provider's native end-of-turn signal drives
+    turns.  An explicit
     ``smart_turn=True`` / ``SmartTurnConfig`` still wins.
     """
     if isinstance(smart_turn, bool):

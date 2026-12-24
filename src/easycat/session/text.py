@@ -538,7 +538,7 @@ def _truncate_partial_text_to_boundary(text: str, chars: int) -> str:
 
 
 def _chunk_has_speech_energy(chunk: AudioChunk, *, threshold: int = 500) -> bool:
-    """Heuristic speech gate for STT-driven turns when VAD is disabled.
+    """Heuristic speech gate that starts a turn when STT finals end the turns.
 
     Computes the peak absolute PCM sample value for mono 16-bit chunks
     and compares it to ``threshold``.  Filters continuous silent /
