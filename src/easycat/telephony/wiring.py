@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from easycat.telephony.screening import CallScreeningDetector
     from easycat.telephony.voicemail import VoicemailDetector
 
-logger = logging.getLogger("easycat.config")
+logger = logging.getLogger(__name__)
 _HOLD_AUDIO_MEMBER = "outbound_hold_audio"
 
 

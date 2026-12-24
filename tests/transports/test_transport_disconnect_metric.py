@@ -15,7 +15,7 @@ from collections.abc import Iterator
 
 import pytest
 
-from easycat._internal import telemetry as observability
+from easycat._internal import telemetry
 from easycat.transports.base import AudioQueueMixin
 
 
@@ -47,14 +47,14 @@ class _StubQueueTransport(AudioQueueMixin):
 @pytest.fixture
 def fake_meter(monkeypatch: pytest.MonkeyPatch) -> Iterator[_FakeMeter]:
     meter = _FakeMeter()
-    original_get_meter = observability._get_meter
-    observability._COUNTERS.clear()
+    original_get_meter = telemetry._get_meter
+    telemetry._COUNTERS.clear()
     original_get_meter.cache_clear()
-    monkeypatch.setattr(observability, "_get_meter", lambda: meter)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: meter)
     try:
         yield meter
     finally:
-        observability._COUNTERS.clear()
+        telemetry._COUNTERS.clear()
         original_get_meter.cache_clear()
 
 

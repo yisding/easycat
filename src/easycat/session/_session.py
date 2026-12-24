@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Literal, Self, TypeVar, cast
 from uuid import uuid4
 
-from easycat._internal import telemetry as observability
+from easycat._internal import telemetry
 from easycat._internal.concurrency import RuntimeSupervisor
 from easycat._internal.log_context import bind_session, bind_turn, reset_session
 from easycat._internal.numeric import is_finite_number
@@ -563,17 +563,17 @@ class Session:
                         "outbound_queue_drops": self._outbound_queue.drops,
                     },
                 )
-                observability.record_histogram(
+                telemetry.record_histogram(
                     "easycat.event_loop.lag",
                     loop_lag_ms / 1000.0,
                     {"easycat.stage": "session"},
                 )
-                observability.observe_gauge(
+                telemetry.observe_gauge(
                     "easycat.queue.depth",
                     self._outbound_queue.qsize(),
                     {"easycat.stage": "audio_queue"},
                 )
-                observability.observe_gauge(
+                telemetry.observe_gauge(
                     "easycat.journal.degraded",
                     1 if self._journal is not None and self._journal.degraded else 0,
                 )
@@ -1101,13 +1101,13 @@ class Session:
     def _mark_observability_active(self) -> None:
         if self._observability_active:
             return
-        observability.session_started()
+        telemetry.session_started()
         self._observability_active = True
 
     def _mark_observability_inactive(self) -> None:
         if not self._observability_active:
             return
-        observability.session_ended()
+        telemetry.session_ended()
         self._observability_active = False
 
     # ── Lifecycle ──────────────────────────────────────────────
@@ -1807,7 +1807,7 @@ class Session:
         await self._stop_bot_audio()
 
         if cutoff_started is not None:
-            observability.record_histogram(
+            telemetry.record_histogram(
                 "easycat.interruption.cutoff_latency",
                 time.monotonic() - cutoff_started,
                 attributes={"easycat.surface": "vad"},
@@ -2351,7 +2351,7 @@ class Session:
         was_active = self._observability_active
         self._mark_observability_active()
         try:
-            with observability.span("easycat.session", {"easycat.surface": "agent_bridge"}):
+            with telemetry.span("easycat.session", {"easycat.surface": "agent_bridge"}):
                 return await self._turn_runner.prompt_agent(
                     text.strip(),
                     role=role,
@@ -2387,7 +2387,7 @@ class Session:
             raise RuntimeError("Session is stopping")
         self._mark_observability_active()
         try:
-            with observability.span("easycat.session", {"easycat.surface": "agent_bridge"}):
+            with telemetry.span("easycat.session", {"easycat.surface": "agent_bridge"}):
                 return await self._turn_runner.send_text(
                     text,
                     admit=lambda: not self._closed and not self._stopping,

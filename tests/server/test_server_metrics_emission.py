@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from easycat._internal import telemetry as observability
+from easycat._internal import telemetry
 from easycat.server import CapacityGate
 from easycat.server import metrics as server_metrics
 from easycat.server.metrics import ROUTE_TEMPLATES
@@ -21,19 +21,19 @@ def _reset_observability_instruments() -> None:
     # The observability layer caches instruments in module-level dicts. The
     # ``tests/observability`` autouse reset does NOT apply to ``tests/server``,
     # so clear them here to keep each fake-meter test isolated.
-    observability._COUNTERS.clear()
-    observability._HISTOGRAMS.clear()
-    observability._GAUGES.clear()
-    observability._GAUGE_VALUES.clear()
+    telemetry._COUNTERS.clear()
+    telemetry._HISTOGRAMS.clear()
+    telemetry._GAUGES.clear()
+    telemetry._GAUGE_VALUES.clear()
 
 
 @pytest.fixture
 def fake_meter(monkeypatch: pytest.MonkeyPatch) -> _FakeMeter:
     meter = _FakeMeter()
-    monkeypatch.setattr(observability, "_get_meter", lambda: meter)
-    monkeypatch.setattr(observability, "_get_tracer", lambda: None)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: meter)
+    monkeypatch.setattr(telemetry, "_get_tracer", lambda: None)
     monkeypatch.setattr(
-        observability,
+        telemetry,
         "_make_observation",
         lambda value, attributes: (value, attributes),
     )
@@ -127,8 +127,8 @@ def test_observe_draining_emits_zero_one_gauge(fake_meter: _FakeMeter) -> None:
 def test_emission_is_noop_without_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
     # With no meter (no OTel SDK), sanitize_attributes still runs but the helpers
     # must not raise on the registered names/labels.
-    monkeypatch.setattr(observability, "_get_meter", lambda: None)
-    monkeypatch.setattr(observability, "_get_tracer", lambda: None)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: None)
+    monkeypatch.setattr(telemetry, "_get_tracer", lambda: None)
 
     server_metrics.record_request("/metrics", duration_s=0.0, server_state="serving")
     server_metrics.record_session_rejected(server_state="serving", auth_result="missing")
@@ -157,7 +157,7 @@ def test_route_label_rejects_off_template_value(raw_route: str) -> None:
 def test_record_request_rejects_off_template_route(monkeypatch: pytest.MonkeyPatch) -> None:
     # The raw path is rejected before any meter is touched.
     meter = _FakeMeter()
-    monkeypatch.setattr(observability, "_get_meter", lambda: meter)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: meter)
     with pytest.raises(ValueError, match="easycat.route must be an enumerated route template"):
         server_metrics.record_request(
             "/health/ready?token=x", duration_s=0.1, server_state="serving"

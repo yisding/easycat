@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from easycat._internal import telemetry as observability
+from easycat._internal import telemetry
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -86,14 +86,14 @@ class _FakeMeter:
 
 
 def _clear_observability_state() -> None:
-    observability._COUNTERS.clear()
-    observability._HISTOGRAMS.clear()
-    observability._GAUGES.clear()
-    observability._GAUGE_VALUES.clear()
-    observability._get_meter.cache_clear()
-    observability._get_tracer.cache_clear()
-    with observability._ACTIVE_SESSIONS_LOCK:
-        observability._ACTIVE_SESSIONS = 0
+    telemetry._COUNTERS.clear()
+    telemetry._HISTOGRAMS.clear()
+    telemetry._GAUGES.clear()
+    telemetry._GAUGE_VALUES.clear()
+    telemetry._get_meter.cache_clear()
+    telemetry._get_tracer.cache_clear()
+    with telemetry._ACTIVE_SESSIONS_LOCK:
+        telemetry._ACTIVE_SESSIONS = 0
 
 
 @pytest.fixture(autouse=True)

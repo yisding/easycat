@@ -226,7 +226,7 @@ def test_export_failure_is_swallowed_and_warned(tmp_path: Path, caplog: pytest.L
     session.export_debug_bundle = _boom  # type: ignore[method-assign]
     _emergency_export.install_emergency_export(session)
 
-    with caplog.at_level("WARNING", logger="easycat.config"):
+    with caplog.at_level("WARNING", logger="easycat.session._emergency_export"):
         # Must not raise even though the export blows up.
         try:
             raise RuntimeError("boom")

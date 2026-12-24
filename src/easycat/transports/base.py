@@ -18,7 +18,7 @@ from typing import Any
 import websockets
 from websockets.asyncio.server import Server, ServerConnection
 
-from easycat._internal import telemetry as observability
+from easycat._internal import telemetry
 from easycat._internal.event_tasks import RuntimeEventTaskScope, RuntimeTaskScope
 from easycat._internal.extras import get_package_version
 from easycat._internal.task_scope import RuntimeScope
@@ -305,7 +305,7 @@ class AudioQueueMixin:
         ``reason`` stays in logs/journal and is intentionally not a metric
         attribute (it can be high-cardinality / attacker-influenced).
         """
-        observability.increment_counter(
+        telemetry.increment_counter(
             "easycat.transport.disconnects.total",
             attributes={"easycat.transport": getattr(self, "transport_kind", "unknown")},
         )

@@ -19,7 +19,7 @@ from collections.abc import Iterable
 from re import _parser as re_parser  # type: ignore[attr-defined]
 from typing import Any
 
-from easycat.bundles.turn_timeline import extract_turn_transcripts as _extract_turn_transcripts
+from easycat.bundles.turn_timeline import extract_turn_transcripts
 
 # Hard cap on records scanned by full-text search (``/api/records?q=`` and
 # ``easycat journal grep``) so a pathological journal can't pin the event
@@ -443,4 +443,4 @@ def _build_transcript(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     so the two-source ``easycat diff`` shares one implementation; this thin
     wrapper keeps the historical name the SPA routes call.
     """
-    return _extract_turn_transcripts(records)
+    return extract_turn_transcripts(records)

@@ -5,8 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from easycat.bundles.pcm import full_scale as _full_scale
-from easycat.bundles.pcm import is_supported_width as _is_supported_width
+from easycat.bundles.pcm import full_scale, is_supported_width
 from easycat.debugger._audio import (
     _coerce_frames_to_format,
     _safe_audio_format_from_metadata,
@@ -182,7 +181,7 @@ class AudioRoutes(RouteGroup):
         # 8-bit mu-law telephony (sample_width == 1) can't be losslessly
         # wrapped as linear PCM WAV here — decoding it as int8 would emit
         # garbage.  Surface a clear unsupported result instead.
-        if not _is_supported_width(fmt.get("sample_width", 2)):
+        if not is_supported_width(fmt.get("sample_width", 2)):
             return self._unsupported_format("concat", fmt)
         # Stream the WAV out incrementally.  Whole-file response would
         # buffer tens of MB for long turns; StreamResponse lets aiohttp
@@ -245,7 +244,7 @@ class AudioRoutes(RouteGroup):
         # 8-bit mu-law (sample_width == 1) decodes to nothing in the shared PCM
         # decoder; rather than paint a misleading flat/garbage strip, return a
         # clear unsupported result so the SPA can show a placeholder.
-        if not _is_supported_width(sample_width):
+        if not is_supported_width(sample_width):
             return self._unsupported_format("waveform", fmt)
         peaks = decode_pcm_peaks(
             pcm,
@@ -257,7 +256,7 @@ class AudioRoutes(RouteGroup):
             peaks,
             width=width,
             height=height,
-            full_scale_value=_full_scale(sample_width),
+            full_scale_value=full_scale(sample_width),
         )
         return self.web.Response(
             body=png,

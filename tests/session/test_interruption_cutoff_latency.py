@@ -15,7 +15,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from easycat._internal import telemetry as observability
+from easycat._internal import telemetry
 from easycat.cancel import CancelToken
 from easycat.session import _session as session_module
 from easycat.session._session import Session
@@ -59,16 +59,16 @@ class _FakeMeter:
 @pytest.fixture
 def fake_meter(monkeypatch: pytest.MonkeyPatch) -> Iterator[_FakeMeter]:
     meter = _FakeMeter()
-    original_get_meter = observability._get_meter
-    observability._COUNTERS.clear()
-    observability._HISTOGRAMS.clear()
+    original_get_meter = telemetry._get_meter
+    telemetry._COUNTERS.clear()
+    telemetry._HISTOGRAMS.clear()
     original_get_meter.cache_clear()
-    monkeypatch.setattr(observability, "_get_meter", lambda: meter)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: meter)
     try:
         yield meter
     finally:
-        observability._COUNTERS.clear()
-        observability._HISTOGRAMS.clear()
+        telemetry._COUNTERS.clear()
+        telemetry._HISTOGRAMS.clear()
         original_get_meter.cache_clear()
 
 

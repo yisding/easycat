@@ -16,7 +16,7 @@ from __future__ import annotations
 import struct
 from typing import Any
 
-from easycat.bundles.pcm import is_supported_width as _is_supported_width
+from easycat.bundles.pcm import is_supported_width
 
 # ``audioop`` was removed from the stdlib in Python 3.13.  Fall back to numpy
 # (optional extra) for mic-track resample/downmix; skip mismatched frames only
@@ -149,7 +149,7 @@ def _is_safe_audio_format(fmt: dict[str, int]) -> bool:
     return (
         _AUDIO_MIN_SAMPLE_RATE <= rate <= _AUDIO_MAX_SAMPLE_RATE
         and channels in _AUDIO_VALID_CHANNELS
-        and _is_supported_width(width)
+        and is_supported_width(width)
     )
 
 
@@ -164,7 +164,7 @@ def _safe_audio_format_from_metadata(data: dict[str, Any]) -> dict[str, int]:
     Rewriting it to the 16-bit default here would mask a genuinely unsupported
     capture, so the route handlers would drop the only blobs and return 404/409
     instead of the explicit 415 "unsupported format" response.  Preserving the
-    width lets ``_is_supported_width`` at the route layer surface that 415.
+    width lets ``is_supported_width`` at the route layer surface that 415.
     """
     rate = _audio_metadata_int(data, "sample_rate", _AUDIO_DEFAULT_FMT["sample_rate"])
     channels = _audio_metadata_int(data, "channels", _AUDIO_DEFAULT_FMT["channels"])

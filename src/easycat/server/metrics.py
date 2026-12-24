@@ -48,14 +48,14 @@ def _route_attrs(route: str) -> dict[str, str]:
 
 def record_request(route: str, *, duration_s: float, server_state: ServerState) -> None:
     """Record one answered HTTP request: a count and its duration."""
-    from easycat._internal import telemetry as observability
+    from easycat._internal import telemetry
 
     route_attrs = _route_attrs(route)
-    observability.increment_counter(
+    telemetry.increment_counter(
         "easycat.server.requests.total",
         attributes={**route_attrs, "easycat.server_state": server_state},
     )
-    observability.record_histogram(
+    telemetry.record_histogram(
         "easycat.server.request.duration",
         duration_s,
         attributes=route_attrs,
@@ -72,12 +72,12 @@ def record_session_rejected(
     ``auth_result`` says why authorization failed (``missing`` or ``invalid``);
     it is ``None`` when the server was full or draining.
     """
-    from easycat._internal import telemetry as observability
+    from easycat._internal import telemetry
 
     attributes: dict[str, str] = {"easycat.server_state": server_state}
     if auth_result is not None:
         attributes["easycat.auth_result"] = auth_result
-    observability.increment_counter(
+    telemetry.increment_counter(
         "easycat.server.sessions.rejected.total",
         attributes=attributes,
     )
@@ -85,9 +85,9 @@ def record_session_rejected(
 
 def observe_connections_active(count: int, *, server_state: ServerState) -> None:
     """Publish how many conversations hold a capacity slot."""
-    from easycat._internal import telemetry as observability
+    from easycat._internal import telemetry
 
-    observability.observe_gauge(
+    telemetry.observe_gauge(
         "easycat.server.connections.active",
         count,
         attributes={"easycat.server_state": server_state},
@@ -96,6 +96,6 @@ def observe_connections_active(count: int, *, server_state: ServerState) -> None
 
 def observe_draining(is_draining: bool) -> None:
     """Publish whether the server is draining, as 0 or 1."""
-    from easycat._internal import telemetry as observability
+    from easycat._internal import telemetry
 
-    observability.observe_gauge("easycat.server.draining", 1 if is_draining else 0)
+    telemetry.observe_gauge("easycat.server.draining", 1 if is_draining else 0)

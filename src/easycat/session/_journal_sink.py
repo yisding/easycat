@@ -15,7 +15,7 @@ from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from easycat._internal import telemetry as observability
+from easycat._internal import telemetry
 from easycat.events import (
     AgentDelta,
     AgentFinal,
@@ -446,7 +446,7 @@ class SessionJournalSink:
 
         async def _handler(event: Any) -> None:
             await journal_handler(event)
-            observability.increment_counter(
+            telemetry.increment_counter(
                 "easycat.interruption.total",
                 attributes={"easycat.surface": "vad"},
             )

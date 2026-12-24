@@ -38,7 +38,7 @@ from easycat.telephony.voicemail import (
     VoicemailPolicyHandler,
 )
 
-logger = logging.getLogger("easycat.config")
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)

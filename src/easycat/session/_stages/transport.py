@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from easycat._internal import telemetry as observability
+from easycat._internal import telemetry
 from easycat.session._run_context import RunContext
 from easycat.session._stages.capture import audio_payload, audio_payload_fields
 from easycat.session._stages.provider_stage import ProviderStage
@@ -43,10 +43,10 @@ class TransportStage(ProviderStage):
 
 
 def _count_sent_audio(payload: Any) -> None:
-    if not observability.metrics_available() or not isinstance(payload, (bytes, bytearray)):
+    if not telemetry.metrics_available() or not isinstance(payload, (bytes, bytearray)):
         return
     surface = {"easycat.surface": "tts"}
-    observability.increment_counter(
+    telemetry.increment_counter(
         "easycat.audio.bytes.total", value=len(payload), attributes=surface
     )
-    observability.increment_counter("easycat.audio.frames.total", attributes=surface)
+    telemetry.increment_counter("easycat.audio.frames.total", attributes=surface)

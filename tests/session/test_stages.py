@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from easycat._internal import telemetry as observability
+from easycat._internal import telemetry
 from easycat.agents.base import (
     AgentBridgeEvent,
     AgentTurnInput,
@@ -785,15 +785,15 @@ class TestStageExecuteRecording:
                 _ = payload
                 yield _OpaqueEvent()
 
-        monkeypatch.setattr(observability, "_get_tracer", lambda: None)
-        monkeypatch.setattr(observability, "_get_meter", lambda: None)
+        monkeypatch.setattr(telemetry, "_get_tracer", lambda: None)
+        monkeypatch.setattr(telemetry, "_get_meter", lambda: None)
         monkeypatch.setattr(
-            observability,
+            telemetry,
             "span",
             lambda *args, **kwargs: pytest.fail("unavailable tracing must be skipped"),
         )
         monkeypatch.setattr(
-            observability,
+            telemetry,
             "record_histogram",
             lambda *args, **kwargs: pytest.fail("unavailable metrics must be skipped"),
         )

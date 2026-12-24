@@ -29,7 +29,7 @@ import time
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, Final
 
-from easycat._internal import telemetry as observability
+from easycat._internal import telemetry
 from easycat._internal.concurrency import SurvivorCapacityError
 from easycat._internal.env import is_truthy
 from easycat._internal.log_context import bind_turn
@@ -1702,18 +1702,18 @@ class AudioRouter:
         # (cleared to "-" while idle).
         bind_turn(None if turn is self._no_turn else turn.id)
 
-        with observability.span(
+        with telemetry.span(
             "easycat.transport.receive",
             {"easycat.surface": "stt"},
         ):
             chunk_bytes = getattr(chunk, "data", None)
             if isinstance(chunk_bytes, (bytes, bytearray)):
-                observability.increment_counter(
+                telemetry.increment_counter(
                     "easycat.audio.bytes.total",
                     value=len(chunk_bytes),
                     attributes={"easycat.surface": "stt"},
                 )
-                observability.increment_counter(
+                telemetry.increment_counter(
                     "easycat.audio.frames.total",
                     attributes={"easycat.surface": "stt"},
                 )

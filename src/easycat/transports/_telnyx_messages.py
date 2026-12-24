@@ -21,8 +21,7 @@ from websockets.asyncio.server import ServerConnection
 from easycat.telephony.call_identity import CallIdentity
 from easycat.telephony.dtmf import VALID_DTMF_DIGITS
 from easycat.telephony.stream_tokens import StreamTokenContext
-from easycat.transports._telephony_media import parse_wire_int as _parse_telnyx_int
-from easycat.transports._telephony_media import run_stream_token_validation
+from easycat.transports._telephony_media import parse_wire_int, run_stream_token_validation
 
 logger = logging.getLogger(__name__)
 
@@ -153,9 +152,9 @@ def _telnyx_sequence_number(
     (like Twilio's ``sequenceNumber``); the nested payload is accepted as a
     fallback so either placement drives gap detection.
     """
-    sequence = _parse_telnyx_int(message.get("sequence_number"))
+    sequence = parse_wire_int(message.get("sequence_number"))
     if sequence is None and nested is not None:
-        sequence = _parse_telnyx_int(nested.get("sequence_number"))
+        sequence = parse_wire_int(nested.get("sequence_number"))
     return sequence
 
 

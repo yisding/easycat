@@ -18,7 +18,7 @@ from easycat._internal.task_scope import (
     RuntimeTaskAction,
     RuntimeTaskPolicy,
 )
-from easycat.audio.convert import pcm_to_wav as _pcm_to_wav
+from easycat.audio.convert import pcm_to_wav
 from easycat.audio.format import AudioChunk, AudioFormat
 from easycat.events import STTEvent, WordTimestamp
 
@@ -617,7 +617,7 @@ class STTBase:
         """
         if not self._buffer or self._audio_format is None:
             return None
-        wav_data = _pcm_to_wav(bytes(self._buffer), self._audio_format)
+        wav_data = pcm_to_wav(bytes(self._buffer), self._audio_format)
         self._buffer.clear()
         return wav_data
 

@@ -41,8 +41,8 @@ from easycat.transports._telephony_lifecycle import (
 )
 from easycat.transports._telephony_media import (
     StreamTokenValidator,
+    parse_wire_int,
 )
-from easycat.transports._telephony_media import parse_wire_int as _parse_telnyx_int
 from easycat.transports._telephony_protocol import (
     TelephonyMediaConfig,
     TelephonyProtocolMixin,
@@ -218,8 +218,8 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
             )
             return False
         encoding = str(media_format.get("encoding", "")).strip().upper()
-        sample_rate = _parse_telnyx_int(media_format.get("sample_rate"))
-        channels = _parse_telnyx_int(media_format.get("channels")) or 1
+        sample_rate = parse_wire_int(media_format.get("sample_rate"))
+        channels = parse_wire_int(media_format.get("channels")) or 1
         if encoding in _L16_ENCODINGS:
             sample_rate = sample_rate or 16000
             if sample_rate not in _L16_SAMPLE_RATES:

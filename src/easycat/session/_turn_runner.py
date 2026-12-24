@@ -32,7 +32,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import uuid4
 
-from easycat._internal import telemetry as observability
+from easycat._internal import telemetry
 from easycat._internal.epoch import Lease
 from easycat._internal.log_context import bind_turn, reset_turn
 from easycat._internal.task_scope import RuntimeScope
@@ -2219,7 +2219,7 @@ class TurnRunner:
             emit=self._emit,
             session_id=self._session_id,
             turn_id=turn_id,
-            tool_span=lambda: observability.span(
+            tool_span=lambda: telemetry.span(
                 "easycat.agent.tool",
                 {
                     "easycat.stage": "agent",
@@ -2296,7 +2296,7 @@ class TurnRunner:
         except Exception as exc:
             elapsed_ms = (time.monotonic() - t0) * 1000
             logger.exception("Agent error in text_session send_text")
-            observability.increment_counter(
+            telemetry.increment_counter(
                 "easycat.session.errors.total",
                 attributes={
                     "easycat.error_type": type(exc).__name__,
@@ -2321,19 +2321,19 @@ class TurnRunner:
                     # rather than letting a later turn execute them or a
                     # stranded ``no_interrupt`` guard block barge-in (gh 1167).
                     await self._fence_session_actions("text turn ended without completing")
-                with observability.span(
+                with telemetry.span(
                     "easycat.turn.commit",
                     {
                         "easycat.surface": "agent_bridge",
                         "easycat.result": result_attr,
                     },
                 ):
-                    observability.record_histogram(
+                    telemetry.record_histogram(
                         "easycat.turn.latency",
                         time.monotonic() - t0,
                         {"easycat.surface": "agent_bridge", "easycat.result": result_attr},
                     )
-                    observability.increment_counter(
+                    telemetry.increment_counter(
                         "easycat.turns.total",
                         attributes={
                             "easycat.surface": "agent_bridge",

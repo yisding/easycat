@@ -13,7 +13,7 @@ from contextlib import AbstractContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass, field
 from typing import Any
 
-from easycat._internal import telemetry as observability
+from easycat._internal import telemetry
 from easycat.events import _add_exception_notes
 from easycat.session._run_context import RunContext
 from easycat.session._stages.capture import (
@@ -152,7 +152,7 @@ class ProviderStage:
             sequence=data.get("input_sequence"),
             record_key=data.get("input_record_ref"),
         )
-        observability.increment_counter(
+        telemetry.increment_counter(
             "easycat.provider.errors.total",
             attributes={
                 "easycat.surface": self.surface,
@@ -170,21 +170,21 @@ class ProviderStage:
         )
 
     def _record_latency(self, started: float, result: str) -> None:
-        if observability.metrics_available():
-            observability.record_histogram(
+        if telemetry.metrics_available():
+            telemetry.record_histogram(
                 "easycat.stage.latency",
                 time.perf_counter() - started,
                 {"easycat.stage": self.name, "easycat.result": result},
             )
 
     def _span(self, span_name: str) -> AbstractContextManager[Any]:
-        return observability.span(
+        return telemetry.span(
             span_name, {"easycat.stage": self.name, "easycat.surface": self.surface}
         )
 
     def _span_if_tracing(self, span_name: str) -> AbstractContextManager[Any]:
         """Return a span, or nothing at all on hot streams when tracing is unavailable."""
-        return self._span(span_name) if observability.tracing_available() else nullcontext()
+        return self._span(span_name) if telemetry.tracing_available() else nullcontext()
 
     def _state_fields(self) -> dict[str, Any]:
         return {"provider": type(self._provider).__name__}

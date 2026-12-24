@@ -3,8 +3,8 @@ from __future__ import annotations
 from tests.observability._observability_helpers import (
     _FakeMeter,
     _FakeTracer,
-    observability,
     pytest,
+    telemetry,
 )
 
 
@@ -12,9 +12,9 @@ def test_span_uses_configured_tracer_with_sanitized_attributes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     tracer = _FakeTracer()
-    monkeypatch.setattr(observability, "_get_tracer", lambda: tracer)
+    monkeypatch.setattr(telemetry, "_get_tracer", lambda: tracer)
 
-    with observability.span(
+    with telemetry.span(
         "easycat.agent.invoke",
         {"easycat.provider": "openai", "easycat.surface": "agent"},
     ):
@@ -32,23 +32,23 @@ def test_metrics_use_configured_meter_with_low_cardinality_attributes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     meter = _FakeMeter()
-    monkeypatch.setattr(observability, "_get_meter", lambda: meter)
+    monkeypatch.setattr(telemetry, "_get_meter", lambda: meter)
     monkeypatch.setattr(
-        observability,
+        telemetry,
         "_make_observation",
         lambda value, attributes: (value, attributes),
     )
 
-    observability.record_histogram(
+    telemetry.record_histogram(
         "easycat.stage.latency",
         0.25,
         {"easycat.stage": "agent", "easycat.result": "pass"},
     )
-    observability.increment_counter(
+    telemetry.increment_counter(
         "easycat.turns.total",
         attributes={"easycat.transport": "local"},
     )
-    observability.observe_gauge(
+    telemetry.observe_gauge(
         "easycat.queue.depth",
         2,
         {"easycat.stage": "transport"},
@@ -67,7 +67,7 @@ def test_metrics_use_configured_meter_with_low_cardinality_attributes(
 )
 def test_forbidden_observability_attributes_fail(forbidden: str) -> None:
     with pytest.raises(ValueError, match=f"forbidden observability attribute: {forbidden}"):
-        observability.sanitize_attributes({forbidden: "secret"})
+        telemetry.sanitize_attributes({forbidden: "secret"})
 
 
 @pytest.mark.parametrize(
@@ -84,21 +84,21 @@ def test_forbidden_observability_attributes_fail(forbidden: str) -> None:
 )
 def test_substring_forbidden_attributes_fail(forbidden: str) -> None:
     with pytest.raises(ValueError, match=f"forbidden observability attribute: {forbidden}"):
-        observability.sanitize_attributes({forbidden: "secret"})
+        telemetry.sanitize_attributes({forbidden: "secret"})
 
 
 def test_allowed_keys_checked_before_substring_guard() -> None:
-    result = observability.sanitize_attributes({"easycat.surface": "tts"})
+    result = telemetry.sanitize_attributes({"easycat.surface": "tts"})
     assert result == {"easycat.surface": "tts"}
 
 
 def test_forbidden_keys_checked_before_allow_list(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(observability, "LOW_CARDINALITY_ATTRIBUTE_KEYS", frozenset({"prompt"}))
+    monkeypatch.setattr(telemetry, "LOW_CARDINALITY_ATTRIBUTE_KEYS", frozenset({"prompt"}))
     with pytest.raises(ValueError, match="forbidden observability attribute: prompt"):
-        observability.sanitize_attributes({"prompt": "secret"})
+        telemetry.sanitize_attributes({"prompt": "secret"})
 
 
 def test_no_allowed_key_contains_a_forbidden_substring() -> None:
-    for key in observability.LOW_CARDINALITY_ATTRIBUTE_KEYS:
+    for key in telemetry.LOW_CARDINALITY_ATTRIBUTE_KEYS:
         low = key.lower()
-        assert not any(substring in low for substring in observability._FORBIDDEN_SUBSTRINGS), key
+        assert not any(substring in low for substring in telemetry._FORBIDDEN_SUBSTRINGS), key

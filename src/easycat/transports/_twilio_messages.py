@@ -15,8 +15,7 @@ from typing import Any
 
 from easycat.telephony.call_identity import CallIdentity
 from easycat.telephony.stream_tokens import StreamTokenContext
-from easycat.transports._telephony_media import parse_wire_int as _parse_twilio_int
-from easycat.transports._telephony_media import run_stream_token_validation
+from easycat.transports._telephony_media import parse_wire_int, run_stream_token_validation
 
 logger = logging.getLogger(__name__)
 
@@ -160,7 +159,7 @@ def _observe_twilio_sequence_gap(
     previous_sequence: int | None,
     emit_degraded: Callable[..., None],
 ) -> int | None:
-    sequence = _parse_twilio_int(msg.get("sequenceNumber"))
+    sequence = parse_wire_int(msg.get("sequenceNumber"))
     if sequence is None:
         return None
     if previous_sequence is not None and sequence != previous_sequence + 1:
@@ -182,7 +181,7 @@ def _observe_twilio_timestamp_gap(
     previous_duration_ms: int | None,
     emit_degraded: Callable[..., None],
 ) -> int | None:
-    timestamp_ms = _parse_twilio_int(media.get("timestamp"))
+    timestamp_ms = parse_wire_int(media.get("timestamp"))
     if timestamp_ms is None:
         return None
     if (
@@ -216,7 +215,7 @@ class _TwilioStreamDiagnostics:
 
     def start(self, msg: dict[str, Any]) -> None:
         self.reset()
-        self._last_sequence_number = _parse_twilio_int(msg.get("sequenceNumber"))
+        self._last_sequence_number = parse_wire_int(msg.get("sequenceNumber"))
 
     def observe_sequence(self, msg: dict[str, Any]) -> None:
         self._last_sequence_number = _observe_twilio_sequence_gap(

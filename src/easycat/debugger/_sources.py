@@ -18,8 +18,7 @@ from typing import Any
 
 from easycat.bundles.audio_health import AUDIO_ANALYSIS_BYTE_CAP
 from easycat.bundles.bundle import RunBundle
-from easycat.bundles.serialize import record_to_dict as _record_to_dict
-from easycat.bundles.serialize import safe_config_snapshot_from_session
+from easycat.bundles.serialize import record_to_dict, safe_config_snapshot_from_session
 from easycat.debugger._audio import _serialize_frame
 
 _SHA256_REF = re.compile(r"^[a-f0-9]{64}$")
@@ -288,7 +287,7 @@ def _session_records(session: Any) -> Iterable[dict[str, Any]]:
     journal = getattr(session, "journal", None)
     if journal is None:
         return []
-    return [_record_to_dict(r) for r in journal.read()]
+    return [record_to_dict(r) for r in journal.read()]
 
 
 def _session_records_since(session: Any, after_seq: int, cap: int) -> list[dict[str, Any]]:
@@ -299,7 +298,7 @@ def _session_records_since(session: Any, after_seq: int, cap: int) -> list[dict[
     journal = getattr(session, "journal", None)
     if journal is None:
         return []
-    return [_record_to_dict(r) for r in journal.read(start=after_seq + 1, limit=cap)]
+    return [record_to_dict(r) for r in journal.read(start=after_seq + 1, limit=cap)]
 
 
 def _session_progress(session: Any) -> tuple[int, int]:

@@ -12,7 +12,7 @@ import logging
 from collections import deque
 from collections.abc import Callable
 
-from easycat._internal import telemetry as observability
+from easycat._internal import telemetry
 from easycat._internal.numeric import is_finite_number
 from easycat.audio.format import AudioChunk
 
@@ -71,7 +71,7 @@ class BoundedAudioQueue:
     def _note_drop(self, kind: str) -> None:
         """Increment the drop counter and notify the hook (if any)."""
         self._drops += 1
-        observability.increment_counter(
+        telemetry.increment_counter(
             "easycat.queue.dropped.total",
             attributes={"easycat.stage": "audio_queue"},
         )
@@ -84,7 +84,7 @@ class BoundedAudioQueue:
                 logger.debug("on_drop hook raised", exc_info=True)
 
     def _observe_depth(self, value: int | None = None) -> None:
-        observability.observe_gauge(
+        telemetry.observe_gauge(
             "easycat.queue.depth",
             len(self._queue) if value is None else value,
             attributes={"easycat.stage": "audio_queue"},

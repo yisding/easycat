@@ -448,7 +448,7 @@ def test_auto_mode_swaps_stock_twilio_delivery_for_per_session_in_band(
     shared = DTMFDelivery(twilio_client=Mock(), call_sid="")
     config = _ivr_config(ivr_dtmf_delivery=shared, ivr_dtmf_tones=tones)
 
-    with caplog.at_level(logging.INFO, logger="easycat.config"):
+    with caplog.at_level(logging.INFO, logger="easycat.telephony._outbound_helpers"):
         first, first_nav, first_coordinator = _build(config)
         second, _nav, _coordinator = _build(config)
 

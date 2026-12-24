@@ -611,7 +611,7 @@ class TestTelephonyConfigExtension:
         import logging
 
         bus = EventBus()
-        with caplog.at_level(logging.WARNING, logger="easycat.config"):
+        with caplog.at_level(logging.WARNING, logger="easycat.telephony._outbound_helpers"):
             result = _create_telephony_helpers(
                 bus,
                 TelephonyConfig(

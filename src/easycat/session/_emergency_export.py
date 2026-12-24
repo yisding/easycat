@@ -9,7 +9,7 @@ from typing import Any
 
 from easycat.session._session import Session
 
-logger = logging.getLogger("easycat.config")
+logger = logging.getLogger(__name__)
 
 
 def _emergency_export_enabled(config: Any) -> bool:
