@@ -103,9 +103,10 @@ flowchart TD
 asynchronous and composes into an existing loop. Do not call `run()` from
 inside a server or async test.
 
-The shareability guard in `voice_app.py` accepts declarative specs and
-registered provider config dataclasses for multi-session reuse, but rejects
-built stateful instances. The cases are covered in
+The shareability guard, `unshareable_settings()` in
+[`session/_resolve.py`](../../src/easycat/session/_resolve.py), accepts
+declarative specs and registered provider config dataclasses for multi-session
+reuse, but rejects built stateful instances. The cases are covered in
 [`tests/test_app.py`](../../tests/test_app.py) and
 [`tests/agents/test_factory_reusable_spec.py`](../../tests/agents/test_factory_reusable_spec.py).
 

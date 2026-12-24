@@ -46,7 +46,7 @@ class _DocumentedContract:
 
 
 def _producer_paths() -> list[Path]:
-    registry = PACKAGE_ROOT / "runtime" / "record_contracts.py"
+    registry = PACKAGE_ROOT / "journal" / "record_contracts.py"
     return [path for path in sorted(PACKAGE_ROOT.rglob("*.py")) if path != registry]
 
 

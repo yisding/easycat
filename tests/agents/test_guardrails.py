@@ -35,7 +35,7 @@ class TestNoRealtimeBridgeSurface:
     def test_no_realtime_bridge_references(self):
         patterns = ["RealtimeBridge", "realtime_session", "RealtimeStage"]
         search_dirs = [
-            "src/easycat/integrations/",
+            "src/easycat/agents/",
             "src/easycat/session/",
             "src/easycat/journal/",
         ]

@@ -260,7 +260,7 @@ def test_resolve_config_matches_the_per_connection_factory(mode: str) -> None:
 
     ``resolve_config(mode, transport=...)`` short-circuits to
     ``self._per_connection_factory(mode)(transport)`` verbatim
-    (``voice_app.py``), so passing a transport here would compare the factory's
+    (``app.py``), so passing a transport here would compare the factory's
     result with itself and pin nothing. The branch worth pinning is the
     NO-transport one, which calls ``_per_connection_factory`` only for its
     validation side effect and then rebuilds the preset inline — a duplication

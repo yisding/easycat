@@ -32,12 +32,12 @@ def _maintained_markdown_files() -> list[Path]:
     files.update(
         {
             REPO_ROOT / "examples" / "README.md",
-            REPO_ROOT / "src" / "easycat" / "runtime" / "DURABILITY.md",
+            REPO_ROOT / "src" / "easycat" / "journal" / "DURABILITY.md",
             REPO_ROOT / "tests" / "cli" / "TEST_PLANS.md",
             REPO_ROOT / "tests" / "contracts" / "README.md",
         }
     )
-    return sorted(path for path in files if path.exists())
+    return sorted(files)
 
 
 def _current_user_markdown_files() -> list[Path]:
@@ -49,11 +49,11 @@ def _current_user_markdown_files() -> list[Path]:
     files.update(
         {
             REPO_ROOT / "examples" / "README.md",
-            REPO_ROOT / "src" / "easycat" / "runtime" / "DURABILITY.md",
+            REPO_ROOT / "src" / "easycat" / "journal" / "DURABILITY.md",
             REPO_ROOT / "tests" / "contracts" / "README.md",
         }
     )
-    return sorted(path for path in files if path.exists())
+    return sorted(files)
 
 
 def _links_in(path: Path) -> Iterable[tuple[int, str]]:
