@@ -29,7 +29,7 @@ from easycat.cli.debug._common import (
 )
 from easycat.cli.debug._context_projection import project_context_records
 from easycat.debug.bundle import RunBundle
-from easycat.validation.redaction import (
+from easycat.redaction import (
     REDACTION_VERSION,
     contains_unredacted_sensitive_text,
     redact_text,

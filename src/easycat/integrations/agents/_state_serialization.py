@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from typing import Any
 
-from easycat.validation.redaction import (
+from easycat.redaction import (
     REDACTED_SECRET,
     redact_text,
     redact_value,

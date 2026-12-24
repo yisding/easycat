@@ -17,6 +17,7 @@ from typing import Any, ClassVar, Literal
 
 from easycat._observability import observe_gauge
 from easycat._session_id import validate_persistent_session_id
+from easycat.redaction import RedactionPolicy, validate_redaction_policy
 from easycat.runtime._crash_sweep_schedule import _sweep_crashed_journals_if_due
 from easycat.runtime._journal_codec import (
     _SQLITE_SCHEMA,
@@ -42,7 +43,6 @@ from easycat.runtime.journal_sql import (
     _SqlJournalBase,
 )
 from easycat.runtime.records import ErrorInfo, JournalRecordKind, TimingInfo
-from easycat.validation.redaction import RedactionPolicy, validate_redaction_policy
 
 logger = logging.getLogger(__name__)
 

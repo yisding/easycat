@@ -6,6 +6,7 @@ import os
 from dataclasses import dataclass
 from unittest.mock import patch
 
+from easycat.redaction import REDACTED_PHONE, REDACTED_SECRET
 from easycat.runtime.records import ErrorInfo, JournalRecord
 from easycat.runtime.safe_defaults import (
     SAFE_CONFIG_FIELDS,
@@ -14,7 +15,6 @@ from easycat.runtime.safe_defaults import (
     safe_config_snapshot,
     safe_env_snapshot,
 )
-from easycat.validation.redaction import REDACTED_PHONE, REDACTED_SECRET
 
 
 @dataclass

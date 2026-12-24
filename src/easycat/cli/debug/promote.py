@@ -23,6 +23,7 @@ from easycat.cli.debug._common import _load_bundle_or_journal
 from easycat.debug._turn_timeline import safe_turn_id
 from easycat.debug.bundle import BundleError, BundleValidationError, RunBundle
 from easycat.debug.export import slice_bundle_by_turn
+from easycat.redaction import contains_unredacted_sensitive_text, redact_text
 from easycat.runtime.replay import (
     ReplayError,
     ReplayFidelity,
@@ -30,7 +31,6 @@ from easycat.runtime.replay import (
     ReplaySpec,
     ToolReplayPolicy,
 )
-from easycat.validation.redaction import contains_unredacted_sensitive_text, redact_text
 
 
 def _replay_signature(bundle: RunBundle) -> tuple[tuple[int, str, str | None], ...]:

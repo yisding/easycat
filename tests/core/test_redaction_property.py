@@ -20,9 +20,9 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
+from easycat import redaction as redaction_module
 from easycat._provider_catalog import ProviderCatalog
-from easycat.validation import redaction as redaction_module
-from easycat.validation.redaction import (
+from easycat.redaction import (
     REDACTED_SECRET,
     ArtifactRedactionError,
     RedactionPolicy,
@@ -86,7 +86,7 @@ def test_redact_text_prefilter_covers_midword_bearer_policy() -> None:
 
 @pytest.mark.parametrize(
     "pattern",
-    [pattern for pattern, _replacement in redaction_module._TEXT_REDACTIONS],
+    [pattern for pattern, _replacement in redaction_module._PII_TEXT_REDACTIONS],
 )
 @given(data=st.data())
 def test_text_redaction_trigger_is_policy_superset(
@@ -94,7 +94,7 @@ def test_text_redaction_trigger_is_policy_superset(
     data: st.DataObject,
 ) -> None:
     value = data.draw(st.from_regex(pattern, fullmatch=True))
-    assert redaction_module._TEXT_REDACTION_TRIGGER_RE.search(value) is not None
+    assert redaction_module._PII_TEXT_REDACTION_TRIGGER_RE.search(value) is not None
 
 
 def test_redact_text_preserves_ordinary_text() -> None:

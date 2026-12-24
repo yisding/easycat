@@ -11,6 +11,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from easycat._observability import observe_gauge, record_histogram
+from easycat.redaction import RedactionPolicy, validate_redaction_policy
 from easycat.runtime._journal_codec import _journal_record_for_append
 from easycat.runtime.journal import _read_records, _slice_records
 from easycat.runtime.journal_views import FrozenJournalSnapshot
@@ -22,7 +23,6 @@ from easycat.runtime.records import (
     JournalRecordKind,
     TimingInfo,
 )
-from easycat.validation.redaction import RedactionPolicy, validate_redaction_policy
 
 if TYPE_CHECKING:
     from easycat.runtime.artifacts import InMemoryArtifactStore

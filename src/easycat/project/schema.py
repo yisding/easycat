@@ -13,7 +13,7 @@ dataclasses that mirror an ``easycat.toml`` (``ProjectSection`` / ``ServerSectio
   role (transport has no provider catalog; see the M6b planner note).
 
 Import weight: this module pulls only ``dataclasses`` / ``re`` / ``typing`` and
-(for the secret rule) the leaf ``easycat.validation.redaction`` helpers. It does
+(for the secret rule) the leaf ``easycat.redaction`` helpers. It does
 NOT import ``EasyConfig``/``create_session`` or any heavy provider SDK, so the
 loader can validate a manifest without importing the runtime — exactly the
 "validate without importing heavy SDKs" loader responsibility.
@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 from easycat.errors import EASYCAT_E602, EASYCAT_E603, EASYCAT_E604
-from easycat.validation.redaction import contains_unredacted_sensitive_text
+from easycat.redaction import contains_unredacted_sensitive_text
 
 # The env-reference grammar shared by every ``auth``/``token`` field. ``NAME``
 # is a user-chosen env var identifier (the canonical example uses

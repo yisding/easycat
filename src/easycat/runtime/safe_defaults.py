@@ -18,8 +18,8 @@ from itertools import islice
 from typing import Any
 from urllib.parse import urlparse
 
+from easycat.redaction import RedactionPolicy, redact_text, redact_value
 from easycat.runtime.records import ErrorInfo, JournalRecord
-from easycat.validation.redaction import RedactionPolicy, redact_text, redact_value
 
 # ── Config field allowlist ────────────────────────────────────────
 

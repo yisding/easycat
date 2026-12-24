@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from easycat._observability import record_histogram
+from easycat.redaction import RedactionPolicy
 from easycat.runtime._journal_codec import (
     _JOURNAL_INSERT_SQL,
     _build_slice_where,
@@ -36,7 +37,6 @@ from easycat.runtime.records import (
     JournalRecordKind,
     TimingInfo,
 )
-from easycat.validation.redaction import RedactionPolicy
 
 logger = logging.getLogger(__name__)
 

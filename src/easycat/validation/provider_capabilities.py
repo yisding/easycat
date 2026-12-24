@@ -12,8 +12,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Literal
 
+from easycat.redaction import REDACTION_VERSION, redact_text, redact_value
 from easycat.tts.input import TTSInputPolicy
-from easycat.validation.redaction import REDACTION_VERSION, redact_text, redact_value
 
 ProviderCapabilityStatus = Literal[
     "pass",

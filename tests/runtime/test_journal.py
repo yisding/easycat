@@ -12,9 +12,9 @@ from typing import Protocol
 
 import pytest
 
+from easycat.redaction import REDACTED_PHONE, REDACTED_SECRET
 from easycat.runtime import ExecutionJournal, InMemoryRingBuffer, JournalView, create_journal
 from easycat.runtime.records import ErrorInfo, JournalRecord, JournalRecordKind
-from easycat.validation.redaction import REDACTED_PHONE, REDACTED_SECRET
 
 
 class _JournalQuery(Protocol):

@@ -16,7 +16,7 @@ from easycat.cli._errors import cli_command
 from easycat.cli._output import emit_command_error, stderr_console, stdout_console
 from easycat.cli.debug._common import _record_detail, _record_stage, redact_free_text_data
 from easycat.debug._turn_timeline import safe_turn_id
-from easycat.validation.redaction import redact_value
+from easycat.redaction import redact_value
 
 # Record names whose ``data['audio_bytes']`` we render as a compact audio
 # bar so a tail watcher can eyeball codec/frame throughput without opening

@@ -27,8 +27,8 @@ from easycat.debug.bundle import (
     BundleVersionError,
     RunBundle,
 )
+from easycat.redaction import REDACTED_TRANSCRIPT, redact_text
 from easycat.runtime.crash_sweep import crash_dump_artifact_root
-from easycat.validation.redaction import REDACTED_TRANSCRIPT, redact_text
 
 # Free-form STT/agent/tool text that ``SessionJournalSink`` stores under generic
 # ``data`` keys.  None of these names are in ``redact_value``'s field-name

@@ -15,11 +15,9 @@ it.  The ladder of evals, smallest to largest:
    drives one turn through the real *audio* pipeline with scripted
    stub I/O — it checks pipeline wiring, not speech quality.
 3. **Latency + judge** — :func:`assert_latency` budgets turn latency
-   using the validation percentile vocabulary; :func:`assert_llm_judge`
-   scores conversational quality with an LLM rubric (teaching chapter
-   12 promotes the same rubric).
-4. **Live audio** — ``easycat validate latency`` / ``validate live``
-   cover full-pipeline runs against real providers.
+   at a percentile; :func:`assert_llm_judge` scores conversational
+   quality with an LLM rubric (teaching chapter 12 promotes the same
+   rubric).
 """
 
 from __future__ import annotations
@@ -487,12 +485,12 @@ def assert_latency(
     """Assert turn latency stays under ``max_ms`` at the given percentile.
 
     Accepts one :class:`TurnResult`, one raw millisecond value, or any
-    iterable mixing the two.  Percentiles are computed with the same
-    :class:`~easycat.validation.latency.LatencyPercentileStats`
-    interpolating code that backs ``easycat validate latency``, so a
-    budget asserted here means the same thing in CI and release lanes.
+    iterable mixing the two.  Percentiles come from the same
+    :class:`~easycat.debug.percentiles.LatencyPercentileStats` that
+    ``easycat latency`` prints, so a budget asserted here means the same
+    thing as the number read off a recorded call.
     """
-    from easycat.validation.latency import LatencyPercentileStats
+    from easycat.debug.percentiles import LatencyPercentileStats
 
     if percentile not in _LATENCY_PERCENTILES:
         raise ValueError(

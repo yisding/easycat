@@ -211,8 +211,8 @@ ingress and survives buffering. Capturing an AEC reference is a further
 explicit, decimated diagnostic opt-in because per-frame writes would add
 pressure and sensitive audio.
 
-Redaction rules and reports live in
-[`validation/redaction.py`](../../src/easycat/validation/redaction.py). Contract
+Redaction rules live in
+[`redaction.py`](../../src/easycat/redaction.py). Contract
 tests guard cassettes and provider metadata against credentials.
 
 ## 6.7 Task and State Evidence

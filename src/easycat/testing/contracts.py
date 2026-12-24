@@ -59,9 +59,9 @@ from easycat.providers import (
     VADProvider,
     VersionedProvider,
 )
+from easycat.redaction import contains_unredacted_sensitive_text, redact_text
 from easycat.testing.recorder import RecordingAgentRecorder
 from easycat.tts.input import coerce_tts_input
-from easycat.validation.redaction import contains_unredacted_sensitive_text, redact_text
 
 __all__ = [
     "AgentBridgeContractSuite",

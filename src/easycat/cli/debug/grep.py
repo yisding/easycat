@@ -25,7 +25,7 @@ from easycat.cli.debug._common import (
     _record_detail,
     redact_free_text_data,
 )
-from easycat.validation.redaction import redact_text, redact_value
+from easycat.redaction import redact_text, redact_value
 
 
 def _redact_grep_match(record: Mapping[str, Any]) -> dict[str, Any]:

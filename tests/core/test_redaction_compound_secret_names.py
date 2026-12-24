@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from easycat.validation.redaction import redact_command, redact_text, redact_value
+from easycat.redaction import redact_command, redact_text, redact_value
 
 _VALUE = "wJalrXUtnFEMI-K7MDENG-bPxRfiCYzzzzzzzz"
 _NAMES = ("AWS_SECRET_ACCESS_KEY", "secret_key", "SECRET_KEY", "private_key")

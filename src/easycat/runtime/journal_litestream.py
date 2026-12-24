@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Final, Literal
 from urllib.parse import quote, unquote, urlparse, urlsplit, urlunsplit
 
+from easycat.redaction import RedactionPolicy
 from easycat.runtime.journal_sqlite import SqliteJournal
 from easycat.runtime.records import ErrorInfo, JournalRecord, JournalRecordKind
 from easycat.teardown_budgets import (
@@ -19,7 +20,6 @@ from easycat.teardown_budgets import (
     JOURNAL_LITESTREAM_STDERR_JOIN_TIMEOUT_S,
     JOURNAL_LITESTREAM_TERMINATE_TIMEOUT_S,
 )
-from easycat.validation.redaction import RedactionPolicy
 
 logger = logging.getLogger(__name__)
 

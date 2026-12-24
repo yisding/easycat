@@ -11,6 +11,7 @@ from typing import Any
 from easycat._numeric import is_finite_number
 from easycat._observability import observe_gauge
 from easycat._session_id import validate_persistent_session_id
+from easycat.redaction import RedactionPolicy, validate_redaction_policy
 from easycat.runtime._journal_codec import (
     _SQLITE_SCHEMA,
     _ensure_index_backfill,
@@ -29,7 +30,6 @@ from easycat.runtime.journal_sql import (
 )
 from easycat.runtime.records import ErrorInfo, JournalRecordKind
 from easycat.teardown_budgets import JOURNAL_LIBSQL_SYNC_THREAD_JOIN_TIMEOUT_S
-from easycat.validation.redaction import RedactionPolicy, validate_redaction_policy
 
 logger = logging.getLogger(__name__)
 

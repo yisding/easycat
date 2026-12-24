@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from easycat.redaction import TextArtifactFormat
 from easycat.validation._environment import runtime_secret_values
 from easycat.validation._lane_harness import (
     LaneRunContext,
@@ -31,7 +32,6 @@ from easycat.validation._runner_support import (
     validation_exit_code_from_pytest,
     validation_test_paths,
 )
-from easycat.validation.redaction import TextArtifactFormat
 from easycat.validation.report import (
     ArtifactRef,
     ValidationCheck,

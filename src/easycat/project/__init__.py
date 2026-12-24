@@ -17,7 +17,7 @@ Milestone boundary (Phase 2 "Neo"):
   this package deliberately does NOT import the planner.
 
 Import weight: validation pulls only ``tomllib`` + the SDK-free schema leaf and
-``validation.redaction`` helpers. ``EasyConfig`` / ``create_session`` /
+``easycat.redaction`` helpers. ``EasyConfig`` / ``create_session`` /
 ``BearerTokenAuth`` are imported lazily inside ``ProjectManifest`` methods, so
 ``import easycat.project`` pulls no heavy provider/runtime SDK.
 """

@@ -71,26 +71,26 @@ widening the histogram:
   than baseline (> 800 ms), since a given fixture may not trigger
   early termination.
 
-All thresholds are overridable via env vars (see ``_SLO_*`` module
-constants) so slow hardware or known regressions can loosen them
-without editing the test.
+- P95 of the LLM, TTS and interruption-cutoff stages stays inside
+  ``_STAGE_P95_BUDGETS_MS`` in every condition.
+
+The ``_SLO_*`` thresholds are overridable via env vars so slow
+hardware or known regressions can loosen them without editing the test.
 
 Run with the usual ``OPENAI_API_KEY`` env var:
 
-    OPENAI_API_KEY=... uv run pytest tests/e2e/test_plan_7_latency_benchmark.py -s -v
+    OPENAI_API_KEY=... uv run pytest tests/e2e/test_plan_7_latency_benchmark.py -m latency -s -v
 """
 
 from __future__ import annotations
 
 import asyncio
-import json
 import math
 import os
 import pathlib
 import statistics
 import time
-import uuid
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 import pytest
@@ -103,14 +103,7 @@ from easycat.events import (
     VADStartSpeaking,
     VADStopSpeaking,
 )
-from easycat.validation.latency import (
-    LatencySample,
-    LatencyStageDurations,
-    ReliabilitySample,
-    ReliabilitySignals,
-    append_reliability_sample,
-    classify_latency_failure,
-)
+from tests.e2e._samples import append_sample, p95_over_budget
 
 pytestmark = [
     pytest.mark.asyncio,
@@ -781,6 +774,14 @@ _SLO_NR_OVERHEAD_MS = _slo("EASYCAT_BENCHMARK_SLO_NR_OVERHEAD_MS", 500.0)
 _SLO_AEC_OVERHEAD_MS = _slo("EASYCAT_BENCHMARK_SLO_AEC_OVERHEAD_MS", 500.0)
 _SLO_SMART_TURN_SLOWDOWN_MS = _slo("EASYCAT_BENCHMARK_SLO_SMART_TURN_SLOWDOWN_MS", 800.0)
 
+# P95 budget (ms) for each stage that has one, checked for every condition. They
+# tolerate provider jitter and catch a stage that got several times slower.
+_STAGE_P95_BUDGETS_MS = {
+    "llm_ttft_ms": 2500.0,
+    "tts_ttfb_ms": 1500.0,
+    "interruption_cutoff_ms": 400.0,
+}
+
 
 def _format_ms(value: float | None) -> str:
     if value is None:
@@ -800,108 +801,20 @@ def _append_latency_sample(
     breakdown: StageBreakdown | None,
     failure: Exception | None = None,
 ) -> None:
-    samples_path = os.environ.get("EASYCAT_LATENCY_SAMPLES_PATH")
-    if not samples_path:
-        return
-
-    path = pathlib.Path(samples_path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if path.exists():
-        try:
-            payload = json.loads(path.read_text())
-        except json.JSONDecodeError:
-            payload = []
-    else:
-        payload = []
-    if not isinstance(payload, list):
-        payload = []
-
-    sample_id = f"{condition_id.lower()}-{uuid.uuid4().hex[:12]}"
-    sample = LatencySample(
-        sample_id=sample_id,
-        condition_id=condition_id,
+    append_sample(
+        condition_id,
         warmup=warmup,
-        timestamp_source="time.monotonic",
-        provider={
-            "stt": stt_provider,
-            "tts": os.environ.get("EASYCAT_BENCHMARK_TTS_PROVIDER", "openai").strip().lower(),
-            "agent": "openai",
-        },
-        model={
-            "llm": os.environ.get("EASYCAT_BENCHMARK_LLM_MODEL", "gpt-5.4").strip(),
-            "tts": os.environ.get("EASYCAT_BENCHMARK_TTS_MODEL", "gpt-4o-mini-tts").strip(),
-        },
-        transport={"kind": "websocket"},
-        debug={
-            "journal": debug,
-            "noise_reduction": str(enable_noise_reduction).lower(),
-            "echo_cancellation": str(enable_echo_cancellation).lower(),
-            "smart_turn": str(enable_smart_turn).lower(),
-        },
-        stages=_latency_stage_durations(breakdown),
-        missing_stage_reason=_missing_stage_reason(breakdown, failure),
-        failure_class=classify_latency_failure(str(failure)) if failure is not None else None,
+        journal=debug,
+        noise_reduction=enable_noise_reduction,
+        echo_cancellation=enable_echo_cancellation,
+        smart_turn=enable_smart_turn,
+        stt=stt_provider,
+        tts=os.environ.get("EASYCAT_BENCHMARK_TTS_PROVIDER", "openai").strip().lower(),
+        tts_model=os.environ.get("EASYCAT_BENCHMARK_TTS_MODEL", "gpt-4o-mini-tts").strip(),
+        llm_model=os.environ.get("EASYCAT_BENCHMARK_LLM_MODEL", "gpt-5.4").strip(),
+        stages_ms=asdict(breakdown) if breakdown is not None else None,
+        failure=type(failure).__name__ if failure is not None else None,
     )
-    payload.append(sample.to_dict())
-    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
-
-    reliability_samples_path = os.environ.get("EASYCAT_RELIABILITY_SAMPLES_PATH")
-    if reliability_samples_path:
-        append_reliability_sample(
-            reliability_samples_path,
-            ReliabilitySample(
-                sample_id=sample_id,
-                condition_id=condition_id,
-                mode="latency",
-                informational=True,
-                eligible=False,
-                signals=ReliabilitySignals(
-                    unavailable_reason="runtime_saturation_signals_unavailable"
-                ),
-            ),
-        )
-
-
-def _latency_stage_durations(breakdown: StageBreakdown | None) -> LatencyStageDurations:
-    if breakdown is None:
-        return LatencyStageDurations()
-    return LatencyStageDurations(
-        detection_ms=breakdown.detection,
-        stt_ms=breakdown.stt,
-        stt_finalize_close_ms=breakdown.stt_finalize_close,
-        agent_request_start_ms=breakdown.agent_request_start,
-        llm_ttft_ms=breakdown.llm_ttft,
-        tts_ttfb_ms=breakdown.tts_ttfb,
-        transport_ms=breakdown.transport,
-        interruption_cutoff_ms=breakdown.interruption_cutoff,
-        total_ms=breakdown.total,
-    )
-
-
-def _missing_stage_reason(
-    breakdown: StageBreakdown | None,
-    failure: Exception | None,
-) -> str | None:
-    if failure is not None:
-        return str(failure)
-    if breakdown is None:
-        return "sample_missing"
-    missing = [
-        name
-        for name, value in (
-            ("detection", breakdown.detection),
-            ("stt", breakdown.stt),
-            ("stt_finalize_close", breakdown.stt_finalize_close),
-            ("agent_request_start", breakdown.agent_request_start),
-            ("llm_ttft", breakdown.llm_ttft),
-            ("tts_ttfb", breakdown.tts_ttfb),
-            ("transport", breakdown.transport),
-            ("interruption_cutoff", breakdown.interruption_cutoff),
-            ("total", breakdown.total),
-        )
-        if value is None
-    ]
-    return ",".join(missing) if missing else None
 
 
 async def test_latency_benchmark_by_pipeline_flags(
@@ -1059,6 +972,12 @@ async def test_latency_benchmark_by_pipeline_flags(
     # stage that got worse, not just the first.
     by_id = {r.name.split(":", 1)[0]: r for r in results if r.samples_ms}
     slo_violations: list[str] = []
+
+    for r in any_ran:
+        slo_violations.extend(
+            f"{r.name} {violation}"
+            for violation in p95_over_budget(asdict(r), _STAGE_P95_BUDGETS_MS)
+        )
 
     if "B" in by_id:
         baseline = by_id["B"]

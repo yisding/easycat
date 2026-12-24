@@ -233,7 +233,7 @@ class SetupIssue:
         substitution by returning the raw template, so this never raises.
 
         **This constructor does NOT redact.** ``errors.py`` is a stdlib-only
-        leaf and must not import ``easycat.validation.redaction``. Some coded
+        leaf and must not import ``easycat.redaction``. Some coded
         errors interpolate a RAW manifest value into their message
         (``EASYCAT_E104``'s headline is one), so any issue built from a CAUGHT
         EXCEPTION that will reach a terminal or an HTTP body MUST instead be

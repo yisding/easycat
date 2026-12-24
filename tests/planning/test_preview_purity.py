@@ -17,7 +17,7 @@ import pytest
 
 from easycat.config import EasyConfig
 from easycat.planning import build_provider_plan
-from easycat.validation.redaction import contains_unredacted_sensitive_text
+from easycat.redaction import contains_unredacted_sensitive_text
 
 
 class _Agent:

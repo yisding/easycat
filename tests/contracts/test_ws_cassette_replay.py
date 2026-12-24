@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from easycat.validation.redaction import contains_unredacted_sensitive_text
+from easycat.redaction import contains_unredacted_sensitive_text
 
 pytestmark = [
     pytest.mark.contract,

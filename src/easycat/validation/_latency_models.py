@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import math
-import statistics
-from collections.abc import Sequence
 from dataclasses import dataclass, fields
 from enum import StrEnum
 from typing import Any, Literal
 
 from easycat._numeric import is_finite_number
+from easycat.debug.percentiles import LatencyPercentileStats
 
 __all__ = [
     "LatencyComparisonThresholds",
@@ -56,65 +55,6 @@ class LatencyComparisonThresholds:
             "min_samples": self.min_samples,
             "regression_percentile": self.regression_percentile,
         }
-
-
-@dataclass(frozen=True, slots=True)
-class LatencyPercentileStats:
-    count: int
-    p50: float | None
-    p90: float | None
-    p95: float | None
-    p99: float | None
-
-    def __post_init__(self) -> None:
-        if isinstance(self.count, bool) or not isinstance(self.count, int) or self.count < 0:
-            raise ValueError("latency percentile count must be an integer >= 0")
-        for item in fields(self):
-            if item.name == "count":
-                continue
-            _require_non_negative_number(
-                f"latency percentile {item.name}",
-                getattr(self, item.name),
-            )
-
-    def to_dict(self) -> dict[str, float | int | None]:
-        return {
-            "count": self.count,
-            "p50": self.p50,
-            "p90": self.p90,
-            "p95": self.p95,
-            "p99": self.p99,
-        }
-
-    @classmethod
-    def from_values(cls, values: Sequence[float | None]) -> LatencyPercentileStats:
-        cleaned = [
-            parsed
-            for value in values
-            if (parsed := _float_or_none(value, name="latency percentile value")) is not None
-        ]
-        count = len(cleaned)
-        if count == 0:
-            return cls(count=0, p50=None, p90=None, p95=None, p99=None)
-        if count == 1:
-            only = cleaned[0]
-            return cls(count=1, p50=only, p90=only, p95=only, p99=only)
-        # Exclusive (N+1)*p interpolation makes tail samples visible. Clamp
-        # small-sample extrapolation to values that were actually observed.
-        cuts = statistics.quantiles(cleaned, n=100, method="exclusive")
-        lower = min(cleaned)
-        upper = max(cleaned)
-        return cls(
-            count=count,
-            p50=_clamp_percentile(cuts[49], lower, upper),
-            p90=_clamp_percentile(cuts[89], lower, upper),
-            p95=_clamp_percentile(cuts[94], lower, upper),
-            p99=_clamp_percentile(cuts[98], lower, upper),
-        )
-
-
-def _clamp_percentile(value: float, lower: float, upper: float) -> float:
-    return min(max(value, lower), upper)
 
 
 @dataclass(frozen=True, slots=True)

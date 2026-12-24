@@ -6,6 +6,13 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
+from easycat.redaction import REDACTION_VERSION
+from easycat.redaction import (
+    redact_runtime_secrets as _redact_runtime_secrets,
+)
+from easycat.redaction import (
+    redact_text as _redact_text,
+)
 from easycat.validation._report_models import (
     ArtifactRef,
     GitMetadata,
@@ -18,13 +25,6 @@ from easycat.validation._report_models import (
     ValidationStatus,
 )
 from easycat.validation._report_serialization import serialize_dataclass
-from easycat.validation.redaction import REDACTION_VERSION
-from easycat.validation.redaction import (
-    redact_runtime_secrets as _redact_runtime_secrets,
-)
-from easycat.validation.redaction import (
-    redact_text as _redact_text,
-)
 
 __all__ = [
     "ArtifactRef",

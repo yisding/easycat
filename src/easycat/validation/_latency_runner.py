@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from easycat.redaction import TextArtifactFormat
 from easycat.validation._environment import runtime_secret_values
 from easycat.validation._failure_classification import classify_latency_failure
 from easycat.validation._lane_harness import (
@@ -47,7 +48,6 @@ from easycat.validation._runner_support import (
     run_timed_command,
     validation_exit_code_from_pytest,
 )
-from easycat.validation.redaction import TextArtifactFormat
 from easycat.validation.report import (
     ArtifactRef,
     ValidationCheck,

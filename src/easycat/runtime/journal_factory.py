@@ -7,12 +7,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from easycat._session_id import validate_persistent_session_id
+from easycat.redaction import RedactionPolicy
 from easycat.runtime.journal_libsql import LibsqlJournal
 from easycat.runtime.journal_litestream import LitestreamSqliteJournal
 from easycat.runtime.journal_memory import InMemoryRingBuffer
 from easycat.runtime.journal_retention import validate_retention_mode
 from easycat.runtime.journal_sqlite import SqliteJournal
-from easycat.validation.redaction import RedactionPolicy
 
 if TYPE_CHECKING:
     from easycat.runtime.artifacts import InMemoryArtifactStore

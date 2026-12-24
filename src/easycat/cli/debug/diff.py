@@ -20,7 +20,7 @@ from easycat.cli._output import (
 )
 from easycat.cli.debug._common import _format_ms, _load_bundle_or_journal, _print_wide
 from easycat.debug._turn_diff import diff_bundles
-from easycat.validation.redaction import REDACTED_TRANSCRIPT
+from easycat.redaction import REDACTED_TRANSCRIPT
 
 # Transcript fields whose free-form text must be suppressed before any diff
 # result is emitted (JSON envelope or human table).  A regressed milestone or

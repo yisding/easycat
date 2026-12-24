@@ -21,6 +21,7 @@ from unittest import mock
 
 import pytest
 
+from easycat.redaction import REDACTED_PHONE, REDACTED_SECRET
 from easycat.runtime import (
     JournalView,
     LitestreamSqliteJournal,
@@ -42,7 +43,6 @@ from easycat.runtime.records import (
     RecoveredSessionMarker,
 )
 from easycat.runtime.safe_defaults import safe_env_snapshot
-from easycat.validation.redaction import REDACTED_PHONE, REDACTED_SECRET
 
 
 def _mode(path):

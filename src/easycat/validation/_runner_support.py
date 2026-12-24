@@ -12,13 +12,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal, Protocol
 
-from easycat.validation._report_models import ValidationFailure
-from easycat.validation.redaction import (
+from easycat.redaction import (
     ArtifactRedactionError,
     TextArtifactFormat,
     redact_runtime_secrets,
     redact_runtime_secrets_in_file,
 )
+from easycat.validation._report_models import ValidationFailure
 
 _SOURCE_CHECKOUT_ERROR = (
     "validation lanes require the EasyCat source checkout; run from the EasyCat "

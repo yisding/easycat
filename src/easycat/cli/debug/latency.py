@@ -19,7 +19,7 @@ from easycat.cli._output import (
 )
 from easycat.cli.debug._common import _format_ms, _load_bundle_or_journal, _print_wide
 from easycat.debug._turn_timeline import turn_waterfall
-from easycat.validation.latency import LatencyPercentileStats
+from easycat.debug.percentiles import LatencyPercentileStats
 
 # The five critical-path milestone deltas, in pipeline order, paired with
 # the compact column labels the per-turn table renders.  These mirror the
@@ -37,8 +37,8 @@ _LATENCY_MILESTONES: tuple[tuple[str, str], ...] = (
 def _latency_percentiles(turns: list[dict[str, Any]]) -> dict[str, LatencyPercentileStats]:
     """Per-milestone p50/p90/p95/p99 across all turns.
 
-    Reuses ``validation.latency.LatencyPercentileStats.from_values`` (which
-    drops ``None`` deltas) so the CLI never reimplements percentile math.
+    ``LatencyPercentileStats.from_values`` drops ``None``, a milestone the turn
+    never reached.
     """
     stats: dict[str, LatencyPercentileStats] = {}
     for label, key in _LATENCY_MILESTONES:

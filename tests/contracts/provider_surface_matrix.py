@@ -7,11 +7,23 @@ from easycat.config import _transport_factories
 from easycat.stt.factory import _PROVIDER_TO_CONFIG as _STT_REGISTRY
 from easycat.tts.factory import _PROVIDER_TO_CONFIG as _TTS_REGISTRY
 from easycat.vad._base import _VALID_VAD_BACKENDS, VADBackend
-from easycat.validation.provider_reports import _default_model_api_version
 
 Surface = Literal["stt", "tts", "vad", "transport", "agent_bridge"]
 CassetteStatus = Literal["required", "deferred", "not_applicable"]
 LiveCanaryStatus = Literal["required", "deferred", "not_applicable"]
+
+
+def _default_model_api_version(surface: Literal["stt", "tts"], provider: str) -> str:
+    """Return the model a provider's config uses when the caller names none."""
+    registry = _STT_REGISTRY if surface == "stt" else _TTS_REGISTRY
+    config_cls = registry[provider][1]
+    config = config_cls()
+    model = getattr(config, "resolved_model", None)
+    if model is None:
+        model = getattr(config, getattr(config_cls, "MODEL_FIELD", "model"))
+    if model is None:
+        raise ValueError(f"{provider}/{surface} config {config_cls.__name__} has no default model")
+    return str(model)
 
 
 @dataclass(frozen=True)

@@ -10,8 +10,8 @@ from enum import StrEnum
 from functools import singledispatch
 from typing import Any
 
+from easycat.redaction import redact_text, redact_value, should_redact_key
 from easycat.validation._report_models import ArtifactRef, ValidationEnvironment
-from easycat.validation.redaction import redact_text, redact_value, should_redact_key
 
 _GENERATED_RUN_PATH_SEGMENT_RE = re.compile(
     r"(?<=/runs/)\d{8}T\d{6}Z-"

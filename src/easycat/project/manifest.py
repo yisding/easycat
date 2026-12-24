@@ -39,7 +39,7 @@ from easycat.project.schema import (
     ServerSection,
     VoiceProfile,
 )
-from easycat.validation.redaction import redact_value
+from easycat.redaction import redact_value
 
 if TYPE_CHECKING:
     from pathlib import Path

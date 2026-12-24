@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import pytest
 
-from easycat.runtime.records import ErrorInfo
-from easycat.runtime.safe_defaults import _redact_error
-from easycat.validation.redaction import (
+from easycat.redaction import (
     REDACTED_SECRET,
     contains_unredacted_sensitive_text,
     redact_text,
 )
+from easycat.runtime.records import ErrorInfo
+from easycat.runtime.safe_defaults import _redact_error
 
 # Synthetic keys in the shapes two built-in providers issue. Cartesia documents
 # the ``sk_car_`` prefix; ElevenLabs keys are ``sk_`` plus a long hex string.

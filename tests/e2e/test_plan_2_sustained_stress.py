@@ -22,22 +22,16 @@ from __future__ import annotations
 import asyncio
 import os
 import resource
-import uuid
 
 import pytest
 
 from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
-from easycat.validation.latency import (
-    ReliabilitySample,
-    ReliabilitySignals,
-    append_reliability_sample,
-)
-from easycat.validation.reliability import EventLoopLagSampler
 from tests.e2e._assertions import (
     assert_no_dangling_artifacts,
     assert_strictly_monotonic_sequences,
     count_distinct_turns,
 )
+from tests.e2e._samples import EventLoopLagSampler, append_sample
 
 pytestmark = [pytest.mark.asyncio]
 
@@ -50,42 +44,6 @@ pytestmark = [pytest.mark.asyncio]
 # actually does, so a timeout here means genuinely stuck rather than merely
 # contended.
 _STRESS_TIMEOUT_S = 300
-
-
-def _append_stress_reliability_sample(
-    *,
-    condition_id: str,
-    event_loop_lag_ms: float | None = None,
-    journal_degraded: bool | None = None,
-    active_sessions: int | None = None,
-    memory_growth_kib: int | None = None,
-    dropped_frames: int | None = None,
-    queue_depth: int | None = None,
-) -> None:
-    samples_path = os.environ.get("EASYCAT_RELIABILITY_SAMPLES_PATH")
-    if not samples_path:
-        return
-    append_reliability_sample(
-        samples_path,
-        ReliabilitySample(
-            sample_id=f"{condition_id}-{uuid.uuid4().hex[:12]}",
-            condition_id=condition_id,
-            mode="stress",
-            informational=True,
-            eligible=False,
-            signals=ReliabilitySignals(
-                event_loop_lag_ms=event_loop_lag_ms,
-                queue_depth=queue_depth,
-                dropped_frames=dropped_frames,
-                journal_degraded=journal_degraded,
-                active_sessions=active_sessions,
-                memory_growth_kib=memory_growth_kib,
-                unavailable_reason=(
-                    "event_loop_lag_unavailable" if event_loop_lag_ms is None else None
-                ),
-            ),
-        ),
-    )
 
 
 # ---------------------------------------------------------------------------
@@ -210,8 +168,8 @@ async def test_fifty_turns_single_session_scripted(
     # Memory growth bound: < 250 MB for 50 turns.
     rss_after_kib = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     memory_growth_kib = rss_after_kib - rss_before_kib
-    _append_stress_reliability_sample(
-        condition_id="fifty_turns_single_session_scripted",
+    append_sample(
+        "fifty_turns_single_session_scripted",
         event_loop_lag_ms=event_loop_lag_ms,
         journal_degraded=journal.degraded,
         active_sessions=1,
@@ -302,8 +260,8 @@ async def test_concurrent_sessions_journal_isolation(
         ids = {r.session_id for r in records}
         assert len(ids) == 1, f"cross-session contamination: {ids}"
         assert session.session_id in ids
-    _append_stress_reliability_sample(
-        condition_id="concurrent_sessions_journal_isolation",
+    append_sample(
+        "concurrent_sessions_journal_isolation",
         event_loop_lag_ms=event_loop_lag_ms,
         journal_degraded=any(
             bool(session.journal and session.journal.degraded) for session in sessions
@@ -369,8 +327,8 @@ async def test_ten_turns_live_openai(
     assert_strictly_monotonic_sequences(records)
     assert count_distinct_turns(session.journal) >= 3  # at least a few
     assert not session.journal.degraded
-    _append_stress_reliability_sample(
-        condition_id="ten_turns_live_openai",
+    append_sample(
+        "ten_turns_live_openai",
         event_loop_lag_ms=event_loop_lag_ms,
         journal_degraded=session.journal.degraded,
         active_sessions=1,

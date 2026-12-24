@@ -22,6 +22,7 @@ The capability-report models re-exported here come from
 through one shared, secret-safe schema instead of inventing their own.
 """
 
+from easycat.redaction import contains_unredacted_sensitive_text
 from easycat.testing.contracts import (
     AGENT_BRIDGE_EVENT_KINDS,
     AgentBridgeContractSuite,
@@ -38,7 +39,6 @@ from easycat.validation.provider_capabilities import (
     ProviderCapabilityReport,
     ProviderIdentifier,
 )
-from easycat.validation.redaction import contains_unredacted_sensitive_text
 
 __all__ = [
     "AGENT_BRIDGE_EVENT_KINDS",

@@ -6,13 +6,13 @@ from pathlib import Path
 
 import pytest
 
+from easycat.redaction import REDACTION_VERSION
 from easycat.tts.input import TTSInputPolicy
 from easycat.validation.provider_capabilities import (
     ProviderCapabilities,
     ProviderCapabilityReport,
     ProviderIdentifier,
 )
-from easycat.validation.redaction import REDACTION_VERSION
 
 pytestmark = [
     pytest.mark.contract,

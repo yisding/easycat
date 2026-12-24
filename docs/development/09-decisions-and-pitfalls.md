@@ -136,7 +136,7 @@ flowchart LR
 - exporting a racing partial snapshot as complete.
 
 **Evidence.** [`runtime/`](../../src/easycat/runtime),
-[`validation/redaction.py`](../../src/easycat/validation/redaction.py),
+[`redaction.py`](../../src/easycat/redaction.py),
 [`tests/runtime/`](../../tests/runtime), and
 [`tests/cli/test_bundles.py`](../../tests/cli/test_bundles.py).
 

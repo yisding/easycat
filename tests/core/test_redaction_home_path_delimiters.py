@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from easycat.validation.redaction import redact_text
+from easycat.redaction import redact_text
 
 
 @pytest.mark.parametrize(

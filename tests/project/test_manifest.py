@@ -17,8 +17,8 @@ import pytest
 
 from easycat.errors import EasyCatError
 from easycat.project import load_manifest, parse_manifest
+from easycat.redaction import contains_unredacted_sensitive_text
 from easycat.server.auth import BearerTokenAuth
-from easycat.validation.redaction import contains_unredacted_sensitive_text
 
 _RESOLVED_TOKEN = "sk-supersecret-token-1234567890"
 

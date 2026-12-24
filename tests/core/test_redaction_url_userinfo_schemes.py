@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import pytest
 
+from easycat.redaction import REDACTED_SECRET, redact_text
 from easycat.runtime.records import ErrorInfo
 from easycat.runtime.safe_defaults import _redact_error
-from easycat.validation.redaction import REDACTED_SECRET, redact_text
 
 # A synthetic password with no shape any other redaction rule recognises, so
 # only the URL-userinfo rule can remove it.

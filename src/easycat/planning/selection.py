@@ -5,7 +5,7 @@ filesystem or raise coded CLI errors. This module is the thin boundary that does
 both, so ``easycat plan``, ``easycat doctor``, and ``VoiceServer`` map an
 unresolvable profile to the SAME error instead of three private strategies.
 
-Import weight: ``easycat.project`` and ``easycat.validation.redaction`` are
+Import weight: ``easycat.project`` and ``easycat.redaction`` are
 imported lazily inside the functions, so importing this module costs nothing
 beyond ``easycat.errors`` (a stdlib-only leaf) and ``easycat.planning``.
 """
@@ -81,7 +81,7 @@ def selection_error(exc: BaseException, *, profile: str, path: str | None = None
       becomes ``EASYCAT_E602(path=path or f"[voice.{profile}]", problem=...)``
       with a REDACTED problem string.
 
-    ``str(exc)`` is routed through ``easycat.validation.redaction.redact_value``
+    ``str(exc)`` is routed through ``easycat.redaction.redact_value``
     (imported lazily) so a secret-shaped manifest value inside the exception text
     cannot reach a terminal or an HTTP body.
 
@@ -93,7 +93,7 @@ def selection_error(exc: BaseException, *, profile: str, path: str | None = None
     """
     if isinstance(exc, EasyCatError):
         return exc
-    from easycat.validation.redaction import redact_value
+    from easycat.redaction import redact_value
 
     problem: str = redact_value(str(exc))
     return EASYCAT_E602(path=path or f"[voice.{profile}]", problem=problem)
@@ -108,7 +108,7 @@ def selection_issue(exc: BaseException, *, profile: str, path: str | None = None
     ``EASYCAT_E104(provider=<raw manifest value>)`` would otherwise put that raw
     value in a JSON ``issues[].detail``.
     """
-    from easycat.validation.redaction import redact_value
+    from easycat.redaction import redact_value
 
     err = selection_error(exc, profile=profile, path=path)
     detail: str = redact_value(err.message)
@@ -139,7 +139,7 @@ def _redacted(issue: SetupIssue) -> SetupIssue:
     issue whose ``detail``/``fix`` is pure catalog text over provably non-secret
     inputs must be appended WITHOUT this wrapper.
     """
-    from easycat.validation.redaction import redact_value
+    from easycat.redaction import redact_value
 
     return replace(issue, detail=redact_value(issue.detail), fix=redact_value(issue.fix))
 

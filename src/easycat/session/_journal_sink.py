@@ -56,6 +56,7 @@ from easycat.events import (
     VADStartSpeaking,
     VADStopSpeaking,
 )
+from easycat.redaction import RedactionPolicy, redact_value
 from easycat.runtime.artifacts import (
     ArtifactClass,
     ArtifactStore,
@@ -66,7 +67,6 @@ from easycat.runtime.journal import ExecutionJournal, append_journal_record_asyn
 from easycat.runtime.record_contracts import validate_builtin_record
 from easycat.runtime.records import ErrorInfo, JournalRecordKind
 from easycat.runtime.safe_defaults import truncate_with_count
-from easycat.validation.redaction import RedactionPolicy, redact_value
 
 logger = logging.getLogger(__name__)
 _JOURNAL_ATTRS = (
@@ -254,7 +254,7 @@ def _redact_session_action_data(
 
     Session actions can carry telephony secrets and customer content (DTMF
     PINs/account numbers, SMS bodies, transfer targets, and arbitrary custom
-    payloads).  Generic validation redaction catches long phone numbers and
+    payloads).  Generic redaction catches long phone numbers and
     token-like values, but short DTMF strings and provider-neutral field names
     need action-specific minimization at the journal boundary.
     """

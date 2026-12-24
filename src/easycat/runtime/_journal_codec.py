@@ -14,6 +14,7 @@ import logging
 import time
 from typing import Any
 
+from easycat.redaction import RedactionPolicy
 from easycat.runtime.records import (
     BufferOverflow,
     ErrorInfo,
@@ -24,7 +25,6 @@ from easycat.runtime.records import (
     TimingInfo,
 )
 from easycat.runtime.safe_defaults import apply_write_filter
-from easycat.validation.redaction import RedactionPolicy
 
 logger = logging.getLogger(__name__)
 

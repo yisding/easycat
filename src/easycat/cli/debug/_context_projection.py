@@ -9,7 +9,7 @@ from typing import Any
 
 from easycat.debug._turn_timeline import record_wall_ns
 from easycat.events import _render_exception_note_value
-from easycat.validation.redaction import redact_value
+from easycat.redaction import redact_value
 
 _CONTEXT_DATA_KEYS = frozenset(
     {

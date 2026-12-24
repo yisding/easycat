@@ -43,7 +43,7 @@ def summarize_samples(samples_ms: list[float]) -> dict[str, float | int]:
     isolated environment that contains only Pipecat (see module docstring),
     which is why this import is deferred out of module scope.
     """
-    from easycat.validation.latency import LatencyPercentileStats
+    from easycat.debug.percentiles import LatencyPercentileStats
 
     if not samples_ms:
         raise ValueError("at least one latency sample is required")

@@ -1,4 +1,4 @@
-"""Shared redaction policy for validation reports and contract artifacts."""
+"""Redaction policy for journals, exported bundles, CLI output and cassettes."""
 
 from __future__ import annotations
 
@@ -268,9 +268,6 @@ _PII_TEXT_REDACTION_TRIGGER_RE = re.compile(
     re.IGNORECASE,
 )
 _SECRET_TEXT_REDACTION_TRIGGER_RE = re.compile(r"[:=_\-.]|bearer\s", re.IGNORECASE)
-# Backwards-compatible private aliases used by the validation policy tests.
-_TEXT_REDACTIONS = _PII_TEXT_REDACTIONS
-_TEXT_REDACTION_TRIGGER_RE = _PII_TEXT_REDACTION_TRIGGER_RE
 _SENSITIVE_COMMAND_FLAGS = frozenset(
     {
         "--access-token",
@@ -284,7 +281,7 @@ _SENSITIVE_COMMAND_FLAGS = frozenset(
 
 
 def validate_redaction_policy(policy: str) -> RedactionPolicy:
-    """Validate and narrow a journal/validation redaction policy."""
+    """Narrow a redaction policy name, rejecting an unknown one."""
     if policy not in ("secrets", "pii"):
         raise ValueError(f"Unknown redaction policy: {policy!r}")
     return cast(RedactionPolicy, policy)
@@ -295,8 +292,7 @@ def redact_text(value: str, *, policy: RedactionPolicy = "pii") -> str:
 
     ``policy="secrets"`` preserves replay-relevant customer content such as
     phone numbers, URLs, request IDs, and filesystem paths while still
-    scrubbing credentials. ``policy="pii"`` applies the complete
-    validation/export policy and remains the default for existing callers.
+    scrubbing credentials. ``policy="pii"`` applies the complete policy.
     """
     if policy == "secrets":
         redactions = _SECRET_TEXT_REDACTIONS
