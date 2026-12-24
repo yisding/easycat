@@ -30,10 +30,12 @@ class TestBaseClassesHaveVersionInfo:
     def test_stt_base(self):
         info = STTBase().version_info()
         assert set(info.keys()) == EXPECTED_KEYS
+        assert info["provider"] == "STTBase"
 
     def test_tts_base(self):
         info = TTSBase().version_info()
         assert set(info.keys()) == EXPECTED_KEYS
+        assert info["provider"] == "TTSBase"
 
     def test_transport_base(self):
         # AudioQueueMixin isn't instantiated directly, but check the method exists.

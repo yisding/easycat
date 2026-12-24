@@ -249,6 +249,26 @@ def test_provider_catalog_key_order_is_given_then_override_then_environment(
     assert catalog.parse_string("known").api_key == "ambient"
 
 
+def test_provider_catalog_copies_a_config_that_is_not_a_dataclass(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _PlainConfig:
+        api_key = ""
+        voice = "alloy"
+
+    catalog = _catalog()
+    catalog.register("plain", _CatalogProvider, _PlainConfig, env_var="PLAIN_API_KEY")
+    monkeypatch.setenv("PLAIN_API_KEY", "ambient")
+    shared = _PlainConfig()
+
+    built = catalog.create(shared, {"voice": "coral"})
+
+    assert (built.config.api_key, built.config.voice) == ("ambient", "coral")
+    assert (shared.api_key, shared.voice) == ("", "alloy")
+    with pytest.raises(EasyConfigError, match="_PlainConfig has no field 'voise'"):
+        catalog.create(shared, {"voise": "coral"})
+
+
 def test_provider_catalog_returns_a_built_provider_and_refuses_options_for_it():
     class _Built:
         def run(self) -> None:

@@ -154,7 +154,7 @@ def test_leaf_factories_hand_back_exactly_the_shared_shape(role: str) -> None:
 @pytest.mark.parametrize("role", _LEAF_FACTORY_ROLES)
 def test_leaf_factories_reject_a_provider_class(role: str) -> None:
     _predicate, methods = _ROLE_PREDICATES[role]
-    with pytest.raises(ValueError, match="Unsupported .* configuration type: 'type'"):
+    with pytest.raises(ValueError, match="is a class, so create an instance of it first"):
         _leaf_factory(role)(_shaped_class(methods))
 
 

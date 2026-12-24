@@ -52,6 +52,8 @@ def _with_fields(config: Any, values: Mapping[str, Any]) -> Any:
         return replace(config, **values)
     clone = copy.copy(config)
     for name, value in values.items():
+        if not hasattr(clone, name):
+            raise TypeError(f"{type(config).__name__} has no field {name!r}")
         setattr(clone, name, value)
     return clone
 
@@ -329,9 +331,13 @@ class ProviderCatalog:
             config = spec
         name = self.name_for_config(config)
         if name is None:
+            if isinstance(config, type):
+                problem = f"{config.__name__} is a class, so create an instance of it first."
+            else:
+                problem = f"Unsupported {self.kind} configuration type: {type(config).__name__!r}."
             raise ValueError(
-                f"Unsupported {self.kind} configuration type: {type(config).__name__!r}. Pass a "
-                f"provider name, a {self.kind} provider config, or a built {self.kind} provider."
+                f"{problem} Pass a provider name, a {self.kind} provider config, or a built "
+                f"{self.kind} provider."
             )
         config = self.with_credential(config)
         with self._readable_errors("Could not construct", name):
