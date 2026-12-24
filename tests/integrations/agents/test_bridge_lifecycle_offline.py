@@ -424,7 +424,7 @@ class _OfflineLifecycleDriver:
 
 
 class TestOfflineBridgeLifecycleScenarios(BridgeLifecycleScenarioSuite):
-    """Run all shared WS3.1 lifecycle rows without optional SDK extras."""
+    """Run every shared lifecycle scenario without optional SDK extras."""
 
     driver_factory = _OfflineLifecycleDriver
 

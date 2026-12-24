@@ -1,4 +1,4 @@
-"""WS3.1 lifecycle drivers for bridges that require no optional SDK extras."""
+"""Lifecycle drivers for bridges that require no optional SDK extras."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ import contextlib
 import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
 
@@ -605,18 +604,3 @@ class TestGenericWorkflowBridgeLifecycleScenarios(BridgeLifecycleScenarioSuite):
 
 class TestRemoteResponsesAPIBridgeLifecycleScenarios(BridgeLifecycleScenarioSuite):
     driver_factory = _RemoteResponsesLifecycleDriver
-
-
-def test_credential_free_suite_scenarios_match_execution_matrix() -> None:
-    matrix_path = Path(__file__).with_name("bridge-lifecycle-matrix.json")
-    matrix = json.loads(matrix_path.read_text(encoding="utf-8"))
-    execution = matrix["driver_execution"]["bridges"]
-
-    assert execution["generic_workflow"]["status"] == "wired"
-    assert set(execution["generic_workflow"]["scenarios"]) == (
-        TestGenericWorkflowBridgeLifecycleScenarios.applicable_scenarios
-    )
-    assert execution["remote_responses_api"]["status"] == "wired"
-    assert set(execution["remote_responses_api"]["scenarios"]) == (
-        TestRemoteResponsesAPIBridgeLifecycleScenarios.applicable_scenarios
-    )

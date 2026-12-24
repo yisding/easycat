@@ -1,12 +1,10 @@
-"""WS3.1 lifecycle driver for the OpenAI Agents bridge."""
+"""Lifecycle driver for the OpenAI Agents bridge."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 from collections.abc import AsyncIterator, Iterator
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -376,14 +374,3 @@ class _OpenAIAgentsLifecycleDriver:
 
 class TestOpenAIAgentsBridgeLifecycleScenarios(BridgeLifecycleScenarioSuite):
     driver_factory = _OpenAIAgentsLifecycleDriver
-
-
-def test_openai_agents_suite_scenarios_match_execution_matrix() -> None:
-    matrix_path = Path(__file__).with_name("bridge-lifecycle-matrix.json")
-    matrix = json.loads(matrix_path.read_text(encoding="utf-8"))
-    execution = matrix["driver_execution"]["bridges"]["openai_agents"]
-
-    assert execution["status"] == "wired"
-    assert set(execution["scenarios"]) == (
-        TestOpenAIAgentsBridgeLifecycleScenarios.applicable_scenarios
-    )

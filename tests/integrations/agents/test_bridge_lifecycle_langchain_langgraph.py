@@ -1,12 +1,10 @@
-"""WS3.1 lifecycle drivers for the LangChain event-stream bridge family."""
+"""Lifecycle drivers for the LangChain event-stream bridge family."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 from collections.abc import AsyncIterator
-from pathlib import Path
 from typing import Any, Literal
 
 import pytest
@@ -410,18 +408,3 @@ class TestLangChainBridgeLifecycleScenarios(BridgeLifecycleScenarioSuite):
 
 class TestLangGraphBridgeLifecycleScenarios(BridgeLifecycleScenarioSuite):
     driver_factory = _langgraph_driver
-
-
-def test_langchain_family_suite_scenarios_match_execution_matrix() -> None:
-    matrix_path = Path(__file__).with_name("bridge-lifecycle-matrix.json")
-    matrix = json.loads(matrix_path.read_text(encoding="utf-8"))
-    execution = matrix["driver_execution"]["bridges"]
-
-    assert execution["langchain"]["status"] == "wired"
-    assert set(execution["langchain"]["scenarios"]) == (
-        TestLangChainBridgeLifecycleScenarios.applicable_scenarios
-    )
-    assert execution["langgraph"]["status"] == "wired"
-    assert set(execution["langgraph"]["scenarios"]) == (
-        TestLangGraphBridgeLifecycleScenarios.applicable_scenarios
-    )

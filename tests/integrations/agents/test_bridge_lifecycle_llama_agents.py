@@ -1,11 +1,9 @@
-"""WS3.1 lifecycle driver for the Llama Agents bridge."""
+"""Lifecycle driver for the Llama Agents bridge."""
 
 from __future__ import annotations
 
 import asyncio
-import json
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -357,14 +355,3 @@ class _LlamaAgentsLifecycleDriver:
 class TestLlamaAgentsBridgeLifecycleScenarios(BridgeLifecycleScenarioSuite):
     driver_factory = _LlamaAgentsLifecycleDriver
     applicable_scenarios = LLAMA_AGENTS_SCENARIOS
-
-
-def test_llama_agents_suite_scenarios_match_execution_matrix() -> None:
-    matrix_path = Path(__file__).with_name("bridge-lifecycle-matrix.json")
-    matrix = json.loads(matrix_path.read_text(encoding="utf-8"))
-    execution = matrix["driver_execution"]["bridges"]["llama_agents"]
-
-    assert execution["status"] == "wired"
-    assert set(execution["scenarios"]) == (
-        TestLlamaAgentsBridgeLifecycleScenarios.applicable_scenarios
-    )

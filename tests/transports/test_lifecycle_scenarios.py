@@ -362,6 +362,6 @@ class _OfflineLifecycleDriver:
 
 
 class TestOfflineTransportLifecycleScenarios(TransportLifecycleScenarioSuite):
-    """Run every WS4.1 lifecycle row without optional backends or devices."""
+    """Run every lifecycle scenario without optional backends or devices."""
 
     driver_factory = _OfflineLifecycleDriver

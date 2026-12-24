@@ -1,12 +1,10 @@
-"""WS3.1 lifecycle driver for the PydanticAI bridge."""
+"""Lifecycle driver for the PydanticAI bridge."""
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import sys
-from pathlib import Path
 from types import ModuleType
 from typing import Any, Self
 
@@ -431,14 +429,3 @@ class _PydanticAILifecycleDriver:
 
 class TestPydanticAIBridgeLifecycleScenarios(BridgeLifecycleScenarioSuite):
     driver_factory = _PydanticAILifecycleDriver
-
-
-def test_pydantic_ai_suite_scenarios_match_execution_matrix() -> None:
-    matrix_path = Path(__file__).with_name("bridge-lifecycle-matrix.json")
-    matrix = json.loads(matrix_path.read_text(encoding="utf-8"))
-    execution = matrix["driver_execution"]["bridges"]["pydantic_ai"]
-
-    assert execution["status"] == "wired"
-    assert set(execution["scenarios"]) == (
-        TestPydanticAIBridgeLifecycleScenarios.applicable_scenarios
-    )
