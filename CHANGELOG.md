@@ -205,7 +205,7 @@ versioning contract that begins at 1.0.0 is documented in
   value can no longer allocate an unbounded pause timeline.
 - `OpenAISTTConfig` and `ElevenLabsSTTConfig` reject NaN, infinite and
   non-positive timeouts, and ElevenLabs STT rejects unsupported
-  `realtime_sample_rate` values when the config is built.
+  `sample_rate` values when the config is built.
 - `OpenAITTSConfig.speed` must be in [0.25, 4.0] and ElevenLabs TTS
   `stability`/`similarity_boost` in [0.0, 1.0]; bad values now fail when the
   config is built instead of on the first synthesis.
@@ -254,10 +254,9 @@ versioning contract that begins at 1.0.0 is documented in
   newline; `require_module("pkg.sub")` keeps the install hint when `pkg` is
   missing; `EASYCAT_DEBUGGER_DISABLE=0`/`false` no longer disables the
   debugger auto-launch.
-- Audio: the linear streaming downsampler no longer fades in from zero or drops
-  its last samples at `finish()`. TTS: default phone pauses cover `+`
-  international numbers with 5+ digit groups, and chained SSML
-  `PauseProcessor` / `PhoneticReplacementProcessor` keep earlier markup.
+- TTS: default phone pauses cover `+` international numbers with 5+ digit
+  groups, and chained SSML `PauseProcessor` / `PhoneticReplacementProcessor`
+  keep earlier markup.
 - The caller can interrupt the bot when the STT provider ends the turns itself
   (Deepgram Flux, Cartesia ink-2, ElevenLabs realtime). EasyCat built no VAD for
   these providers, so nothing noticed the caller speaking and the bot talked over

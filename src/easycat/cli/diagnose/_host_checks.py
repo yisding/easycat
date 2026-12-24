@@ -41,10 +41,10 @@ def check_easycat_version() -> CheckResult:
         )
     # Detect which integration extras are importable — informational,
     # not fail/ok.
-    # NOTE: the Deepgram/ElevenLabs/Cartesia providers talk to their HTTP
-    # APIs directly via ``httpx`` and never import a vendor SDK, so there
-    # is no SDK module to probe for here — their availability is gated by
-    # the API-key env-var checks (E203) instead, not an importable extra.
+    # NOTE: the Deepgram/ElevenLabs/Cartesia providers talk to their APIs
+    # directly and never import a vendor SDK, so there is no SDK module to
+    # probe for here — their availability is gated by the API-key env-var
+    # checks (E203) instead, not an importable extra.
     integrations: list[str] = []
     for module, name in (
         ("agents", "openai-agents"),

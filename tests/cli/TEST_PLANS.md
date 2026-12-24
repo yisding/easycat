@@ -373,7 +373,7 @@ and polluting stdout.
 win the plan promised. If the string parser silently mis-routes or
 grabs the wrong env var, templates ship with broken defaults.
 
-**Risks.** `model_id` (ElevenLabs) not mapped from `model`; fuzzy
+**Risks.** The model after the slash not reaching the config; fuzzy
 match suggesting an off-tree provider; empty env var slipping
 through as a valid key.
 
@@ -381,7 +381,7 @@ through as a valid key.
 - `parse_stt_string("deepgram/flux")` with `DEEPGRAM_API_KEY` set →
   `DeepgramSTTConfig(model="flux", api_key=...)`.
 - `parse_tts_string("elevenlabs/eleven_flash_v2_5")` with
-  `ELEVENLABS_API_KEY` set → `ElevenLabsTTSConfig(model_id=...)`.
+  `ELEVENLABS_API_KEY` set → `ElevenLabsTTSConfig(model=...)`.
 - Unknown provider → `EASYCAT_E104` with fuzzy suggestion.
 - Missing env var → `EASYCAT_E203`.
 - `EasyConfig(stt="...")` resolves in `__post_init__` before any

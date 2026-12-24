@@ -1584,8 +1584,7 @@ class LangGraphBridge:
     def _advance_checkpoint_baseline(self, updated_config: Any) -> None:
         """Move the checkpoint-trail baseline past a between-turn write.
 
-        ``replace_last_assistant_text`` / ``apply_interruption`` (via
-        :meth:`_rewrite_last_ai_message`) and :meth:`append_interruption_note`
+        ``replace_last_assistant_text`` and ``apply_interruption``
         call ``update_state`` *between* turns, which creates a fresh
         checkpoint.  ``_last_checkpoint_id`` still points at the prior
         turn's final checkpoint, so the next turn's
