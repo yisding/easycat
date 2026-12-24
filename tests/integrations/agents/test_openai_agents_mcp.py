@@ -11,6 +11,7 @@ import asyncio
 import os
 import shlex
 import sys
+import traceback
 from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -41,6 +42,7 @@ from easycat.integrations.agents._openai_agents_mcp import (
 )
 from easycat.integrations.agents.base import AgentTurnInput, BridgeConfigurationError
 from easycat.integrations.agents.openai_agents import OpenAIAgentsBridge
+from easycat.runtime import InMemoryRingBuffer
 from easycat.stubs import scripted_turn_config
 from tests.integrations.agents._recorder_support import make_recorder
 
@@ -316,6 +318,23 @@ async def test_real_command_that_does_not_start_is_reported() -> None:
 # ── Connection lifetime ─────────────────────────────────────────────
 
 
+async def test_error_leaves_out_what_may_be_secret(opened: OpenedServers) -> None:
+    url = "https://user:secret@tools.example:8443/secret?token=secret"
+    opened.errors = [ConnectionError(f"401 Unauthorized for url '{url}'")]
+    journal = InMemoryRingBuffer(capacity=100)
+    bridge = OpenAIAgentsBridge(_agent(), mcp_servers=[url])
+
+    with pytest.raises(BridgeConfigurationError) as caught:
+        async for _ in bridge.invoke(AgentTurnInput.from_text("one"), make_recorder(journal)):
+            pass
+    await bridge.aclose()
+
+    assert "401 Unauthorized for url 'https://tools.example:8443'" in str(caught.value)
+    recorded = [repr(record) for record in journal.read()]
+    assert any("401 Unauthorized" in record for record in recorded)
+    assert not any("secret" in record for record in recorded)
+
+
 async def test_one_task_connects_once_and_closes(opened: OpenedServers) -> None:
     bridge = OpenAIAgentsBridge(_agent(), mcp_servers=[_ORDERS])
 
@@ -383,6 +402,33 @@ async def test_cancelled_turn_leaves_the_connection_for_the_next_one(
     ]
     await bridge.aclose()
     assert opened.servers == [server]
+
+
+async def test_cancelled_turn_reaches_a_conversation_the_provider_stores(
+    opened: OpenedServers,
+) -> None:
+    model = ToolModel()
+    bridge = OpenAIAgentsBridge(_agent(model))
+    await _say(bridge, "Hello.")
+
+    opened.hold_connects = True
+    bridge.configure_runtime(mcp_servers=[_ORDERS])
+    turn = asyncio.create_task(_say(bridge, "Where is order 42?"))
+    server = await opened.first_connecting()
+    turn.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await turn
+    server.may_connect.set()
+
+    await _say(bridge, "I mean order 43.")
+    assert [item["content"] for item in model.inputs[1]] == [
+        "Where is order 42?",
+        "I mean order 43.",
+    ]
+    calls = len(model.inputs)
+    await _say(bridge, "Thanks.")
+    assert [item["content"] for item in model.inputs[calls]] == ["Thanks."]
+    await bridge.aclose()
 
 
 async def test_barge_in_while_connecting_starts_no_model_request(opened: OpenedServers) -> None:
@@ -621,6 +667,24 @@ def test_label_leaves_out_what_may_be_secret() -> None:
 def test_bad_server_is_rejected_when_the_bridge_is_built(server: object, reason: str) -> None:
     with pytest.raises(BridgeConfigurationError, match=reason):
         OpenAIAgentsBridge(_agent(), mcp_servers=[server])
+
+
+@pytest.mark.parametrize(
+    "uri",
+    [
+        "stdio://'orders --token=secret",
+        "https://user:secret/x@tools.example/mcp",
+        "https:///mcp?token=secret",
+        "ftp://user:secret@tools",
+        "secret",
+    ],
+)
+def test_bad_uri_is_not_repeated_in_the_error(uri: str) -> None:
+    with pytest.raises(BridgeConfigurationError, match="index 0") as caught:
+        OpenAIAgentsBridge(_agent(), mcp_servers=[uri])
+
+    assert "secret" not in "".join(traceback.format_exception(caught.value)).split("Error: ")[-1]
+    assert caught.value.__cause__ is None
 
 
 def test_bad_uri_is_rejected_when_the_session_is_created() -> None:

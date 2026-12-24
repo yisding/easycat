@@ -830,8 +830,13 @@ class PydanticAIBridge:
         self._last_output = await _run_output(run)
 
     def _runtime_mcp_servers(self) -> list[Any]:
-        """The constructor's and the session's MCP servers, without repeats."""
+        """The constructor's and the session's MCP servers, without repeats.
+
+        None of them when explicit ``toolsets=`` take their place.
+        """
         servers: list[Any] = []
+        if self._toolsets is not None:
+            return servers
         for server in [*(self._mcp_servers or []), *self._session_mcp_servers]:
             if server not in servers:
                 servers.append(server)

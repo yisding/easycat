@@ -119,7 +119,7 @@ class TtsChunk(NamedTuple):
         )
 
     def written(self, spoken: str) -> str:
-        """The agent's own words for ``spoken``, the start of this chunk's text."""
+        """The agent's own words for ``spoken``, a first part of this chunk's text."""
         if self.agent_text is None:
             return spoken
         voiced = _cleanup_estimation_text(self.text)
@@ -130,6 +130,8 @@ class TtsChunk(NamedTuple):
 
 def _matching_length(voiced: str, written: str, heard: int) -> int:
     """How much of ``written`` corresponds to the first ``heard`` chars of ``voiced``."""
+    if heard <= 0:
+        return 0
     if heard >= len(voiced):
         return len(written)
     if len(voiced) * len(written) > _MAX_TEXT_COMPARISON:
@@ -198,7 +200,7 @@ def _estimate_text_spoken(
         full_audio = _full_audio_bytes(chunk, tts_chunks, bytes_per_second)
         if remaining >= full_audio:
             # This entire chunk was delivered.
-            spoken += chunk.written(chunk_text)
+            spoken += chunk_text if chunk.agent_text is None else chunk.agent_text
             remaining -= full_audio
         else:
             # Partial chunk — estimate by fraction of audio delivered.

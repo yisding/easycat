@@ -225,16 +225,32 @@ def _record_issues(
     return issues
 
 
+def _reply_playing_ms(records: list[dict[str, Any]]) -> dict[str | None, float]:
+    """How long each turn's reply played, which an interruption cuts short."""
+    audio_ns: dict[str | None, int] = {}
+    started: dict[str | None, int] = {}
+    ended: dict[str | None, int] = {}
+    for record in records:
+        turn_id = safe_turn_id(record.get("turn_id"))
+        wall = record_wall_ns(record)
+        if wall is None:
+            continue
+        ended[turn_id] = max(wall, ended.get(turn_id, wall))
+        if reply_audio_ns(record):
+            started[turn_id] = min(wall, started.get(turn_id, wall))
+            audio_ns[turn_id] = audio_ns.get(turn_id, 0) + reply_audio_ns(record)
+    return {
+        turn_id: min(audio_ns[turn_id], ended[turn_id] - started[turn_id]) / 1_000_000
+        for turn_id in audio_ns
+    }
+
+
 def _milestone_issues(
     records: list[dict[str, Any]], thresholds: IssueThresholds
 ) -> list[dict[str, Any]]:
     """Flag slow turns and milestone deltas that exceed their thresholds."""
     issues: list[dict[str, Any]] = []
-    reply_ms: dict[str | None, float] = {}
-    for record in records:
-        record_turn_id = safe_turn_id(record.get("turn_id"))
-        audio_ms = reply_audio_ns(record) / 1_000_000
-        reply_ms[record_turn_id] = reply_ms.get(record_turn_id, 0.0) + audio_ms
+    reply_ms = _reply_playing_ms(records)
     for turn in turn_waterfall(records):
         turn_id = turn.get("turn_id")
         turn_id = turn_id if isinstance(turn_id, str) and turn_id else None

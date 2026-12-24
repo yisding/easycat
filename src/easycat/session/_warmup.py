@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from easycat._audio_utils import resample_backend
@@ -43,6 +43,8 @@ class WarmupRunner:
     enabled: bool
     journal_sink: JournalSink
     components: Sequence[WarmupComponent]
+    # Components a session can do without, and what to call when one fails.
+    optional: Mapping[str, Callable[[Exception], None]] = field(default_factory=dict)
 
     async def run(self, *, select: Callable[[str], bool] | None = None) -> None:
         """Execute supported ``warmup()`` hooks and record startup timing.
@@ -76,7 +78,8 @@ class WarmupRunner:
             return
 
         tasks = [
-            asyncio.create_task(_warm_component(name, provider)) for name, provider in components
+            asyncio.create_task(self._warm_component(name, provider))
+            for name, provider in components
         ]
         try:
             _, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
@@ -89,7 +92,7 @@ class WarmupRunner:
         if pending:
             await _cancel_tasks(pending)
 
-        warmed: list[dict[str, Any]] = []
+        warmed: list[dict[str, Any] | None] = []
         failures: list[_ComponentWarmupError] = []
         for task in tasks:
             if task.cancelled():
@@ -97,15 +100,7 @@ class WarmupRunner:
             exc = task.exception()
             if isinstance(exc, _ComponentWarmupError):
                 failures.append(exc)
-                self.journal_sink.append_record(
-                    kind=JournalRecordKind.CONTROL,
-                    name="warmup_failed",
-                    data={
-                        "component": exc.component,
-                        "elapsed_ms": exc.elapsed_ms,
-                        "exc_type": type(exc.cause).__name__,
-                    },
-                )
+                self._record_failure(exc)
                 continue
             warmed.append(task.result())
 
@@ -116,7 +111,29 @@ class WarmupRunner:
             name="warmup_completed",
             data={
                 "elapsed_ms": _elapsed_ms(started),
-                "components": warmed,
+                "components": [entry for entry in warmed if entry is not None],
+            },
+        )
+
+    async def _warm_component(self, name: str, provider: Any) -> dict[str, Any] | None:
+        try:
+            return await _warm_component(name, provider)
+        except _ComponentWarmupError as exc:
+            on_failure = self.optional.get(name)
+            if on_failure is None:
+                raise
+            self._record_failure(exc)
+            on_failure(exc.cause)
+            return None
+
+    def _record_failure(self, failure: _ComponentWarmupError) -> None:
+        self.journal_sink.append_record(
+            kind=JournalRecordKind.CONTROL,
+            name="warmup_failed",
+            data={
+                "component": failure.component,
+                "elapsed_ms": failure.elapsed_ms,
+                "exc_type": type(failure.cause).__name__,
             },
         )
 
@@ -129,7 +146,7 @@ class _ComponentWarmupError(Exception):
     slow provider, while the original error is preserved on ``cause``.
     """
 
-    def __init__(self, component: str, elapsed_ms: float, cause: BaseException) -> None:
+    def __init__(self, component: str, elapsed_ms: float, cause: Exception) -> None:
         super().__init__(component)
         self.component = component
         self.elapsed_ms = elapsed_ms

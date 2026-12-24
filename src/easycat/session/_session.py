@@ -2162,8 +2162,9 @@ class Session:
         context = " during barge-in" if barge_in else ""
         try:
             async with asyncio.timeout(_BARGE_IN_CUTOFF_TIMEOUT_S):
-                await clear_audio_if_supported(self.transport)
-            self._audio_router.forget_unplayed_audio()
+                cleared = await clear_audio_if_supported(self.transport)
+            if cleared:
+                self._audio_router.forget_unplayed_audio()
         except TimeoutError:
             logger.warning(
                 "Transport playback clear exceeded %.0f ms%s",
@@ -2347,8 +2348,8 @@ class Session:
         # successor admission. Calling the shared provider afterwards could
         # cancel synthesis that belongs to the newly installed turn.
         await self._tts_scheduler.synthesizer.cancel()
-        await clear_audio_if_supported(self.transport)
-        self._audio_router.forget_unplayed_audio()
+        if await clear_audio_if_supported(self.transport):
+            self._audio_router.forget_unplayed_audio()
         # A VAD barge-in can install a successor while a delayed transport
         # clear is in flight. Its shared TTS provider and BOT_SPEAKING state
         # belong to that successor, so this stale playback-only cancellation
@@ -2371,8 +2372,8 @@ class Session:
         self._outbound_queue.flush_for_new_turn()
         self._audio_router.reset_replay_chunks()
         await self._tts_scheduler.synthesizer.cancel()
-        await clear_audio_if_supported(self.transport)
-        self._audio_router.forget_unplayed_audio()
+        if await clear_audio_if_supported(self.transport):
+            self._audio_router.forget_unplayed_audio()
 
     async def reset_state(self) -> None:
         """Cancel everything and return to idle/listening state.
@@ -2388,8 +2389,8 @@ class Session:
         tts_task = self._tts_scheduler.request_turn_cancel()
         self._outbound_queue.flush_for_new_turn()
         self._audio_router.reset_replay_chunks()
-        await clear_audio_if_supported(self.transport)
-        self._audio_router.forget_unplayed_audio()
+        if await clear_audio_if_supported(self.transport):
+            self._audio_router.forget_unplayed_audio()
         await self._turn_runner.cancel_preemptive_generation()
         stt_cleanup_complete = await self._stt_committer.cancel(turn)
         await self._tts_scheduler.finish_turn_cancel(tts_task)

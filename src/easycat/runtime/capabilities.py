@@ -233,11 +233,13 @@ def drain_aec_reference_frames(provider: Any) -> list[AudioChunk | bytes] | None
     return None
 
 
-async def clear_audio_if_supported(provider: Any) -> None:
-    """Clear outbound audio only when the transport supports it."""
+async def clear_audio_if_supported(provider: Any) -> bool:
+    """Clear outbound audio and return whether the transport supports that."""
     clear_audio = getattr(provider, "clear_audio", None)
-    if callable(clear_audio):
-        await clear_audio()
+    if not callable(clear_audio):
+        return False
+    await clear_audio()
+    return True
 
 
 def bind_identity_sink_if_supported(provider: Any, sink: Any) -> bool:

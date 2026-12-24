@@ -757,6 +757,18 @@ async def test_bridge_assigns_raw_mcp_servers_to_legacy_agent_attribute() -> Non
 
 
 @pytest.mark.asyncio
+async def test_explicit_toolsets_replace_the_sessions_mcp_servers_on_a_legacy_agent() -> None:
+    agent = _LegacyMCPAgent()
+    bridge = PydanticAIBridge(agent=agent, toolsets=[object()])
+    bridge.configure_runtime(mcp_servers=["sse://session-server"])
+
+    async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
+        pass
+
+    assert agent.seen_mcp_servers == ["original"]
+
+
+@pytest.mark.asyncio
 async def test_bridge_speaks_structured_output_when_no_text_parts_stream() -> None:
     bridge = PydanticAIBridge(agent=_StructuredOutputAgent())
 

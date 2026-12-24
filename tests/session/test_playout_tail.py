@@ -16,7 +16,9 @@ from typing import Any, Self
 import pytest
 
 from easycat._transport_pacing import TransportPacer
+from easycat._turn_context import TurnContext
 from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.cancel import CancelToken
 from easycat.events import (
     AudioOut,
     BotStoppedSpeaking,
@@ -453,6 +455,34 @@ async def test_keypad_tones_count_as_audio_still_to_be_heard() -> None:
         assert call.far_end.unheard_ms == pytest.approx(0, abs=25)
 
 
+async def test_tones_after_an_acknowledged_reply_are_still_to_be_heard() -> None:
+    turn = TurnContext("turn-1", CancelToken())
+    turn.record_audio_sent(len(_FRAME), _FRAME_MS)
+    turn.playback_ack_log.append((time.monotonic(), turn.audio_bytes_sent))
+    assert turn.all_sent_audio_acknowledged
+
+    async with _Call() as call:
+        await call.session.play_dtmf_tones("55")
+        await call.session._audio_router.await_playout(
+            turn, still_wanted=lambda: True, confirm=True
+        )
+
+        assert call.far_end.unheard_ms == pytest.approx(0, abs=25)
+
+
+async def test_audio_a_transport_cannot_clear_is_still_to_be_heard() -> None:
+    class _FarEndWithoutClear(_BufferingFarEnd):
+        clear_audio = None  # type: ignore[assignment]
+
+    async with _Call(transport=_FarEndWithoutClear()) as call:
+        call.far_end.caller_speaks()
+        await call.reply_sent()
+        await call.session.cancel_tts_playback()
+        await call.session._audio_router.await_playout(None, still_wanted=lambda: True)
+
+        assert call.far_end.unheard_ms == pytest.approx(0, abs=25)
+
+
 # ── What the caller heard ──────────────────────────────────────────
 
 
@@ -525,6 +555,15 @@ def test_words_heard_are_matched_to_what_the_agent_wrote(
     chunk = TtsChunk(voiced, 1000, True, agent_text="Call 911 now, please.")
 
     assert _estimate_text_spoken([chunk], audio_heard) == remembered
+
+
+def test_a_sentence_nobody_heard_adds_nothing_to_the_agents_memory() -> None:
+    chunks = [
+        TtsChunk("One.", 1000, True),
+        TtsChunk("Hello.", 1000, True, agent_text="Please say Hello."),
+    ]
+
+    assert _estimate_text_spoken(chunks, 1000) == "One."
 
 
 def test_a_very_long_rewritten_reply_is_matched_by_proportion() -> None:
