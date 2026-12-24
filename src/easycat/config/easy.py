@@ -37,6 +37,7 @@ from easycat.config._telephony_config import TelephonyConfig
 from easycat.config._validation import (
     _validate_common,
     _validate_on_agent_failure,
+    _validate_timeouts,
 )
 from easycat.echo_cancellation import (
     EchoCancellationConfig,
@@ -381,9 +382,7 @@ class EasyConfig(_AgentSessionConfig):
         """Validate mutable config immediately before allocating session resources."""
         self._validate_common_fields()
         _validate_on_agent_failure(self.on_agent_failure)
-        if not isinstance(self.timeouts, TimeoutConfig):
-            raise EasyConfigError("timeouts must be a TimeoutConfig instance.")
-        self.timeouts.validate()
+        _validate_timeouts(self.timeouts)
         if self.agent is None:
             raise EasyConfigError(
                 "agent is required for an audio session. Pass agent=... to EasyConfig."
@@ -681,6 +680,8 @@ class TextSessionConfig(_AgentSessionConfig):
     Validated by the same :func:`_validate_common` as :class:`EasyConfig`.
     """
 
+    # Only ``agent_timeout`` applies: a text session has no STT or TTS stage.
+    timeouts: TimeoutConfig = field(default_factory=TimeoutConfig)
     session_id: str | None = None
     data_dir: str | Path | None = None
     # Match EasyConfig(record_to=...): text sessions can auto-export a
@@ -693,6 +694,7 @@ class TextSessionConfig(_AgentSessionConfig):
     def _validate_for_session(self) -> None:
         """Revalidate a possibly mutated config before allocating resources."""
         self._validate_common_fields()
+        _validate_timeouts(self.timeouts)
 
     @classmethod
     def from_kwargs(

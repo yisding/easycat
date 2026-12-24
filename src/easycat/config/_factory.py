@@ -359,6 +359,7 @@ def _audio_runtime_config(config: EasyConfig) -> EasyConfig:
 def _text_runtime_config(config: TextSessionConfig) -> TextSessionConfig:
     """Copy mutable text-session specification fields for one runtime."""
     runtime = copy.copy(config)
+    runtime.timeouts = copy.copy(config.timeouts)
     runtime.mcp_servers = list(config.mcp_servers) if config.mcp_servers is not None else None
     return runtime
 
@@ -1081,6 +1082,7 @@ def create_text_session(
                 transport=NoopTransport(),
                 agent=adapted,
                 event_bus=event_bus,
+                timeout_config=config.timeouts,
                 journal=debug_resources.journal,
                 artifact_store=debug_resources.artifact_store,
                 journal_detail=config.debug,

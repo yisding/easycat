@@ -199,6 +199,9 @@ Two of the wrappers are more than `asyncio.wait_for`:
   `agent_stream_aborted` and cancels only the agent task on expiry — the TTS
   consumer stays alive so a configured failure fallback can still be spoken
   (`on_agent_failure`; see the [EasyConfig reference](../reference/easyconfig.md)).
+  `AgentRunner` applies a deadline of its own inside that one. `Session` points
+  it at `agent_timeout` unless the user set `AgentRunnerConfig.timeout`, so
+  raising `agent_timeout` raises both. Text turns have only the runner's.
 - `with_tts_timeout` is a **first-byte** deadline over an async iterator, not a
   whole-synthesis budget. It arms until the first *non-empty audio* event;
   marker and empty-audio events are still yielded but neither disarm nor reset

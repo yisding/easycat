@@ -265,6 +265,7 @@ class Session:
 
         # ── Reliability / observability config ───────────────────
         self._timeout_config = cfg.timeout_config or self._default_timeout_config()
+        self._bind_agent_timeout()
         self._journal = cfg.journal
         self._journal_view: JournalView | None = (
             JournalView(self._journal) if self._journal is not None else None
@@ -1040,10 +1041,16 @@ class Session:
                 adapted = AgentRunner(adapted)
             self._agent = adapted
             self._inject_agent_runtime_config(self._agent)
+        self._bind_agent_timeout()
 
         stage = getattr(self, "_agent_stage", None)
         if stage is not None:
             stage.set_provider(self._agent)  # keep the wrapper in sync and reset shadow history
+
+    def _bind_agent_timeout(self) -> None:
+        """Let a runner without a timeout of its own follow ``agent_timeout``."""
+        if isinstance(self._agent, AgentRunner):
+            self._agent.follow_session_timeout(self._timeout_config.agent_timeout)
 
     def _inject_agent_runtime_config(self, agent: Any) -> None:
         """Apply session MCP servers, remote model, and API key to ``agent``.

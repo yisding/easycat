@@ -631,8 +631,9 @@ EASYCAT_E302 = register(
         "is likely hanging."
     ),
     fix=(
-        "Increase `TimeoutConfig.agent_timeout` for long-running agents, "
-        "or add per-tool timeouts inside the agent. Inspect the session "
+        "Increase `TimeoutConfig.agent_timeout` for long-running agents "
+        "(and `AgentRunnerConfig.timeout`, if you set one), or add per-tool "
+        "timeouts inside the agent. Inspect the session "
         "journal Error record (tagged with this code) for the turn that "
         "stalled."
     ),

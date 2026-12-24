@@ -267,6 +267,7 @@ def _build_text_session(config_or_agent: Any) -> Any:
             remote_agent_api_key=source.remote_agent_api_key,
             agent_runner=source.agent_runner,
             wrap_agent=source.wrap_agent,
+            timeouts=source.timeouts,
             mcp_servers=list(source.mcp_servers) if source.mcp_servers else None,
             debug=source.debug if source.debug != "off" else "light",
         )

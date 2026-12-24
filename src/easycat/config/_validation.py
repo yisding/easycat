@@ -9,6 +9,7 @@ from typing import Any
 from easycat._numeric import is_finite_number
 from easycat._session_id import validate_session_id
 from easycat.errors import EasyConfigError
+from easycat.timeouts import TimeoutConfig
 
 _VALID_MCP_SCHEMES = ("stdio://", "sse://", "http://", "https://")
 _VALID_DEBUG = {"off", "light", "full"}
@@ -54,6 +55,12 @@ def _validate_on_agent_failure(
         raise EasyConfigError("on_agent_failure must be text, a callable, or None")
     if isinstance(policy, str) and not policy.strip():
         raise EasyConfigError("on_agent_failure text must not be empty")
+
+
+def _validate_timeouts(timeouts: Any) -> None:
+    if not isinstance(timeouts, TimeoutConfig):
+        raise EasyConfigError("timeouts must be a TimeoutConfig instance.")
+    timeouts.validate()
 
 
 def _validate_capture_audio(policy: bool | Callable[[], bool]) -> None:

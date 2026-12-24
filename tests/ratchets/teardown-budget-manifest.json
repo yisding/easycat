@@ -1,10 +1,10 @@
 {
   "version": 1,
-  "update_rationale": "in-band DTMF: tone playback, fence and acknowledgement waits join the inventory",
+  "update_rationale": "agent timeout: text sessions take TimeoutConfig and the runner default follows it",
   "counts": {
     "configurable": 29,
     "lifecycle_budget": 102,
-    "not_teardown": 36,
+    "not_teardown": 37,
     "protocol_local": 53
   },
   "entries": [
@@ -134,9 +134,10 @@
     "named_constant\tconfig/_telephony_config.py\tVoicemailDetectionConfig\tconstant detection_timeout_s\tcf9db373124ce423\t0\tprotocol_local\tConfigures voicemail detection latency.",
     "named_constant\tconfig/_telephony_config.py\tVoicemailDetectionConfig\tconstant silence_timeout_ms\t4c7e07dd626c6be8\t0\tprotocol_local\tConfigures voicemail silence detection.",
     "named_constant\tconfig/easy.py\tEasyConfig\tconstant timeouts\t010335f2d653c837\t0\tnot_teardown\tCarries ordinary provider latency configuration.",
+    "named_constant\tconfig/easy.py\tTextSessionConfig\tconstant timeouts\t010335f2d653c837\t0\tnot_teardown\tCarries the ordinary agent response limit for text sessions.",
     "named_constant\tconfig/easy.py\t_EasyConfigPresetKwargs\tconstant timeouts\t0f47a2c826f0b5e6\t0\tnot_teardown\tTypes ordinary provider latency configuration.",
     "named_constant\tdebug/_issues.py\tIssueThresholds\tconstant timeout_names\t5b81887d12cf7dd9\t0\tnot_teardown\tNames diagnostic timeout issue categories.",
-    "named_constant\tintegrations/agents/_agent_runner.py\tAgentRunnerConfig\tconstant timeout\t6efd731f838d7f2d\t0\tnot_teardown\tConfigures overall agent event latency.",
+    "named_constant\tintegrations/agents/_agent_runner.py\tAgentRunnerConfig\tconstant timeout\t9936cb43bcb7dbf3\t0\tnot_teardown\tConfigures overall agent event latency.",
     "named_constant\tintegrations/agents/openai_agents.py\t<module>\tconstant _OPENAI_AGENTS_WARMUP_TIMEOUT_SECONDS\tda1cc5372bfac04e\t0\tnot_teardown\tBounds provider warmup rather than teardown.",
     "named_constant\tintegrations/agents/pydantic_ai.py\t<module>\tconstant _PYDANTIC_AI_WARMUP_TIMEOUT_SECONDS\t87b6a717add38016\t0\tnot_teardown\tBounds provider warmup rather than teardown.",
     "named_constant\truntime/crash_sweep.py\t<module>\tconstant _PS_TIMEOUT_S\tca94f6f528f71c27\t0\tnot_teardown\tBounds the ps process-birth query, not a teardown or lifecycle deadline.",

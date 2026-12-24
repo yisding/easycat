@@ -48,9 +48,12 @@ Every keyword `EasyConfig(...)` accepts as a real (stored) field:
 - `remote_agent_api_key` — API key forwarded to a remote Responses API
   agent.
 - `agent_runner` — optional `AgentRunnerConfig` tuning the timeout, history,
-  and cancellation wrapper applied to plain `async run` agents. Preemptive
-  generation is opt-in; enable it only for replayable, side-effect-free
-  agents because an unconfirmed transcript may be cancelled and retried.
+  and cancellation wrapper applied to the agent. Leave its `timeout` unset to
+  follow `timeouts.agent_timeout`. A number set here is a second limit, and
+  the shorter of the two ends the turn; `None` removes only this one.
+  Preemptive generation is opt-in; enable it only for replayable,
+  side-effect-free agents because an unconfirmed transcript may be cancelled
+  and retried.
 - `wrap_agent` — when `True` (default), plain agents are wrapped in
   `AgentRunner`; set `False` only when passing a fully-constructed bridge.
 - `mcp_servers` — optional list of MCP server URIs (`stdio://`, `sse://`,
@@ -145,6 +148,9 @@ Every keyword `EasyConfig(...)` accepts as a real (stored) field:
 - `turn_taking` — `TurnManagerConfig` controlling the turn FSM: VAD vs
   push-to-talk mode, silence timeouts, and pre-roll buffering.
 - `timeouts` — `TimeoutConfig` with per-stage deadlines (STT, agent, TTS).
+  `agent_timeout` (default 30 seconds) covers the whole agent run, tool calls
+  included. `TextSessionConfig` accepts `timeouts` too and uses only
+  `agent_timeout`.
 - `telephony` — optional `TelephonyConfig` enabling DTMF aggregation,
   voicemail detection, and outbound call management. Twilio and Telnyx are
   both first-class: `EasyConfig.phone(provider="telnyx", ...)` builds a
