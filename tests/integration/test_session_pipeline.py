@@ -525,14 +525,14 @@ async def test_cancel_token_set_on_barge_in(
         await collector.wait_for(BotStartedSpeaking, timeout=3.0)
 
         # Capture the token before barge-in
-        old_token = session.cancel_token
+        assert session._turn is not None
+        old_token = session._turn.cancel_token
 
         # Barge-in
         await transport.push_audio(make_chunk())
         await collector.wait_for(Interruption, timeout=3.0)
 
         # Old token should be cancelled
-        assert old_token is not None
         assert old_token.is_cancelled
     finally:
         await transport.finish_input()

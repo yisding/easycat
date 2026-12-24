@@ -423,7 +423,7 @@ async def test_session_default_construction():
     session = Session(_full_config())
     assert session.turn_state == TurnState.IDLE
     assert not session.is_running
-    assert session.cancel_token is None
+    assert session._turn is None
     for removed in ("shutdown", "close", "destroy"):
         assert not hasattr(session, removed)
 

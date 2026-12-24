@@ -152,16 +152,16 @@ sequenceDiagram
     participant T2 as TurnContext generation N+1
 
     TM->>S: TurnStarted(turn_id)
-    S->>T1: begin_turn()
+    S->>T1: _begin_turn()
     Note over T1: STT futures and playback accounting live here
     TM->>S: new turn after pause or barge-in
-    S->>T2: begin_turn()
+    S->>T2: _begin_turn()
     Note over T1: stale callbacks retain old generation
     Note over T2: successor state cannot be mutated by T1 callbacks
 ```
 
 The generation protects against stale callbacks, but only if code checks or
-retains the correct context. Never fetch `session.current_turn` after an
+retains the correct context. Never fetch `session._turn` after an
 unbounded await and assume it is the same turn that started the operation.
 Capture the `TurnContext` or generation before awaiting.
 

@@ -58,9 +58,8 @@ async def _wait_for_active_cancel_token(
 ) -> CancelToken:
     """Wait for real agent output and return the turn token that produced it."""
     await asyncio.wait_for(first_delta.wait(), timeout=1.0)
-    token = session.cancel_token
-    assert token is not None
-    return token
+    assert session._turn is not None
+    return session._turn.cancel_token
 
 
 @pytest.mark.asyncio
@@ -174,8 +173,8 @@ async def test_session_barge_in_completes_tool_calls():
         await asyncio.wait_for(tool_started_event.wait(), timeout=1.0)
 
         # Simulate barge-in while tool call is in-flight.
-        assert session.cancel_token is not None
-        session.cancel_token.cancel()
+        assert session._turn is not None
+        session._turn.cancel_token.cancel()
 
         await asyncio.wait_for(tool_result_event.wait(), timeout=1.0)
     finally:

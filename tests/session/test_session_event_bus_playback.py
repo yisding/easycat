@@ -120,7 +120,7 @@ async def test_hand_built_turn_started_installs_identity_before_public_observati
     observed_turn_ids: list[tuple[str, str | None]] = []
 
     def observe(source: str, _event: TurnStarted) -> None:
-        turn = session.current_turn
+        turn = session._turn
         observed_turn_ids.append((source, turn.id if turn is not None else None))
 
     any_external = bus.subscribe(Event, lambda event: observe("any", event))
@@ -130,8 +130,8 @@ async def test_hand_built_turn_started_installs_identity_before_public_observati
     try:
         await bus.emit(TurnStarted(session_id=session.session_id, turn_id="hand-built-turn"))
 
-        assert session.current_turn is not None
-        assert session.current_turn.id == "hand-built-turn"
+        assert session._turn is not None
+        assert session._turn.id == "hand-built-turn"
         assert observed_turn_ids == [
             ("exact", "hand-built-turn"),
             ("any", "hand-built-turn"),
@@ -149,7 +149,7 @@ async def test_internal_voice_publication_precedes_existing_public_observers() -
     public_events: list[TurnStarted] = []
 
     def observe(source: str, _event: TurnStarted) -> None:
-        turn = session.current_turn
+        turn = session._turn
         observations.append(
             (
                 source,
@@ -170,8 +170,8 @@ async def test_internal_voice_publication_precedes_existing_public_observers() -
     try:
         await session._turn_manager.start_turn()
 
-        assert session.current_turn is not None
-        turn_id = session.current_turn.id
+        assert session._turn is not None
+        turn_id = session._turn.id
         assert observations == [
             ("exact", turn_id, True),
             ("any", turn_id, True),
@@ -255,20 +255,19 @@ async def test_failed_session_stop_releases_owned_event_handlers() -> None:
 
     late_event = TurnStarted(turn_id="late-failed-session-turn")
     await bus.emit(late_event)
-    assert session.current_turn is None
+    assert session._turn is None
     assert observed == [late_event]
 
 
-def test_begin_turn_exposes_coherent_test_and_replay_seam() -> None:
+def test_begin_turn_installs_the_turn_and_rejects_a_blank_id() -> None:
     session = Session(_full_config())
 
-    turn = session.begin_turn("turn-harness")
+    turn = session._begin_turn("turn-harness")
 
-    assert session.current_turn is turn
+    assert session._turn is turn
     assert turn.id == "turn-harness"
-    assert session.cancel_token is turn.cancel_token
     with pytest.raises(ValueError, match="non-empty"):
-        session.begin_turn("  ")
+        session._begin_turn("  ")
 
 
 @pytest.mark.asyncio
@@ -282,14 +281,14 @@ async def test_playback_mark_ack_scoped_to_current_turn():
     session._playback_mark_bytes_interval = 1
 
     # ── First turn ──
-    first_turn = session.begin_turn("turn-first")
+    first_turn = session._begin_turn("turn-first")
     await session._outbound_queue.put(_make_chunk())
     await session._audio_router._drain_outbound_audio()
     first_turn_marks = list(first_turn.playback_mark_to_bytes)
     assert len(first_turn_marks) == 1
 
     # ── Second turn (replaces the TurnContext) ──
-    second_turn = session.begin_turn("turn-second")
+    second_turn = session._begin_turn("turn-second")
 
     await session._outbound_queue.put(_make_chunk())
     await session._audio_router._drain_outbound_audio()
@@ -314,7 +313,7 @@ async def test_playback_mark_ack_tracks_transport_confirmed_name():
     transport = CanonicalizingPlaybackAckTransport()
     session = Session(_full_config(transport=transport))
     session._playback_mark_bytes_interval = 1
-    turn = session.begin_turn("test-turn")
+    turn = session._begin_turn("test-turn")
 
     await session._outbound_queue.put(_make_chunk())
     await session._audio_router._drain_outbound_audio()
@@ -334,7 +333,7 @@ async def test_trailing_playback_mark_emitted_while_session_running():
 
     await session.start()
     try:
-        session.begin_turn("test-turn")
+        session._begin_turn("test-turn")
         await session._outbound_queue.put(_make_chunk())
 
         await asyncio.wait_for(transport.playback_mark_sent.wait(), timeout=1.0)
@@ -352,7 +351,7 @@ async def test_trailing_playback_mark_flushed_after_speaking_turn_already_draine
 
     await session.start()
     try:
-        turn = session.begin_turn("test-turn")
+        turn = session._begin_turn("test-turn")
         await session._turn_manager.bot_started_speaking()
         await session._outbound_queue.put(_make_chunk())
 
@@ -388,7 +387,7 @@ async def test_trailing_playback_mark_not_flushed_for_replaced_turn():
 
     await session.start()
     try:
-        old_turn = session.begin_turn("old-turn")
+        old_turn = session._begin_turn("old-turn")
         await session._turn_manager.bot_started_speaking()
         await session._outbound_queue.put(_make_chunk())
 
@@ -407,13 +406,13 @@ async def test_trailing_playback_mark_not_flushed_for_replaced_turn():
         assert old_turn_drained_without_mark()
         assert transport.playback_marks == []
 
-        new_turn = session.begin_turn("new-turn")
+        new_turn = session._begin_turn("new-turn")
 
         await session._tts_scheduler.finalize_speaking_turn(old_turn)
 
         assert transport.playback_marks == []
         assert old_turn.bytes_since_last_mark == 320
-        assert session.current_turn is new_turn
+        assert session._turn is new_turn
     finally:
         await session.stop()
 
@@ -422,7 +421,7 @@ async def test_trailing_playback_mark_not_flushed_for_replaced_turn():
 async def test_buffered_transport_delivery_is_counted_only_after_report() -> None:
     transport = ReportingTransport()
     session = Session(_full_config(transport=transport))
-    turn = session.begin_turn("test-turn")
+    turn = session._begin_turn("test-turn")
     seen: list[AudioOut] = []
     session.event_bus.subscribe(AudioOut, lambda event: seen.append(event))
 
@@ -454,7 +453,7 @@ async def test_buffered_transport_delivery_reaches_audio_out_with_its_session(
     stamped: bool,
 ) -> None:
     session = Session(_full_config(transport=ReportingTransport()))
-    turn = session.begin_turn("test-turn")
+    turn = session._begin_turn("test-turn")
     seen: list[AudioOut] = []
     session.event_bus.subscribe(AudioOut, seen.append)
     chunk = _make_chunk(16)
@@ -482,7 +481,7 @@ async def test_buffered_transport_delivery_unscoped_falls_back_to_active_turn() 
     # and emit exactly one AudioOut — otherwise older reporting transports
     # regress to silently dropping buffered-playback accounting.
     session = Session(_full_config(transport=ReportingTransport()))
-    turn = session.begin_turn("test-turn")
+    turn = session._begin_turn("test-turn")
 
     seen: list[AudioOut] = []
     session.event_bus.subscribe(AudioOut, lambda event: seen.append(event))
@@ -517,7 +516,7 @@ async def test_failed_send_does_not_emit_audio_out_or_count_bytes() -> None:
     transport = RejectingTransport()
     session = Session(_full_config(transport=transport))
     session._playback_mark_bytes_interval = 1
-    turn = session.begin_turn("test-turn")
+    turn = session._begin_turn("test-turn")
     seen: list[AudioOut] = []
     session.event_bus.subscribe(AudioOut, lambda event: seen.append(event))
 

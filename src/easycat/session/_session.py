@@ -496,28 +496,12 @@ class Session:
         else:
             self._turn_lifecycle.publish_identity(turn)
 
-    @property
-    def current_turn(self) -> TurnContext | None:
-        """Return the live turn context, including post-playback bookkeeping.
-
-        Most applications should use :attr:`turn_state` for lifecycle decisions.
-        This lower-level accessor exists for diagnostics, replay, and focused
-        test harnesses that need to inspect per-turn accounting without reaching
-        into Session's collaborator graph.
-        """
-        return self._turn
-
-    def begin_turn(
+    def _begin_turn(
         self,
         turn_id: str,
         cancel_token: CancelToken | None = None,
     ) -> TurnContext:
-        """Create and install a turn context without advancing the turn manager.
-
-        This is a low-level seam for diagnostics, replay, and focused test
-        harnesses. Applications that initiate user speech should call
-        :meth:`start_turn`, which performs the full lifecycle transition.
-        """
+        """Create and install a turn context without advancing the turn manager."""
         if not turn_id.strip():
             raise ValueError("turn_id must be a non-empty string")
         turn = TurnContext(turn_id=turn_id, cancel_token=cancel_token or CancelToken())
@@ -963,10 +947,6 @@ class Session:
         )
         if sequence is not None and sequence < 0:
             raise RuntimeError("Application journal record could not be written")
-
-    @property
-    def cancel_token(self) -> CancelToken | None:
-        return self._turn.cancel_token if self._turn else None
 
     async def replay_gated_audio(self, events: list[Any]) -> None:
         """Replay buffered TTS audio chunks through the outbound queue.

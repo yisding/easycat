@@ -176,7 +176,7 @@ async def test_playback_mark_ack_event_received(monkeypatch: pytest.MonkeyPatch)
         assert session._turn is not None, "Expected an active turn"
 
         # Simulate a mark being tracked in the turn context's internal state.
-        turn = session.current_turn
+        turn = session._turn
         assert turn is not None
         turn.playback_mark_to_bytes["test_mark"] = 1000
 

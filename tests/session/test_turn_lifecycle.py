@@ -56,12 +56,12 @@ def test_session_turn_assignment_routes_through_identity_owner() -> None:
     published = session._turn_lifecycle.capture_identity()
     assert not initial.is_current()
     assert published.value is turn
-    assert session.current_turn is turn
+    assert session._turn is turn
     assert turn.generation == published.generation
 
     session._turn = None
 
-    assert session.current_turn is None
+    assert session._turn is None
     assert not published.is_current()
 
 
@@ -69,7 +69,7 @@ def test_session_begin_turn_publishes_through_identity_owner() -> None:
     session = Session(_full_config())
     before = session._turn_lifecycle.capture_identity()
 
-    turn = session.begin_turn("published-turn")
+    turn = session._begin_turn("published-turn")
 
     lease = session._turn_lifecycle.capture_identity()
     assert not before.is_current()
@@ -79,7 +79,7 @@ def test_session_begin_turn_publishes_through_identity_owner() -> None:
 
 def test_manager_activity_reset_does_not_stale_retained_session_identity() -> None:
     session = Session(_full_config())
-    turn = session.begin_turn("gated-replay-turn")
+    turn = session._begin_turn("gated-replay-turn")
     session._turn_manager.begin_application_turn(turn.id, turn.cancel_token)
     identity = session._turn_lifecycle.capture_identity()
     activity = session._turn_manager.capture_activity()
@@ -87,7 +87,7 @@ def test_manager_activity_reset_does_not_stale_retained_session_identity() -> No
     session._turn_manager.reset(preserve_token=True)
 
     assert session._turn_manager.state is TurnManagerState.IDLE
-    assert session.current_turn is turn
+    assert session._turn is turn
     assert identity.is_current()
     assert not activity.is_current()
     assert not turn.cancel_token.is_cancelled

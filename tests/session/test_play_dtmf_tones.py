@@ -432,7 +432,7 @@ async def test_audio_out_has_no_turn_and_is_masked_under_pii(redaction: str) -> 
     captured = b""
     async with session:
         await session.start_turn()
-        assert session.current_turn is not None
+        assert session._turn is not None
         await session.play_dtmf_tones("0")
         # Read the verbose transport captures before stop() closes the store.
         for record in journal.read():
@@ -528,7 +528,7 @@ async def test_reporting_transport_keeps_tones_out_of_the_turn_and_masks_them() 
     session.on(AudioOut, received.append)
     async with session:
         await session.start_turn()
-        turn = session.current_turn
+        turn = session._turn
         assert turn is not None
         bytes_before = turn.audio_bytes_sent
         await session.play_dtmf_tones("0")

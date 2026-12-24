@@ -120,7 +120,7 @@ def _build_session(
             enable_vad=False,
         )
     )
-    session.begin_turn("turn-rt")
+    session._begin_turn("turn-rt")
     return session, journal, artifact_store
 
 

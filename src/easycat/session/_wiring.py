@@ -66,7 +66,7 @@ class _SessionTurnHandle:
         turn_id: str,
         cancel_token: CancelToken | None = None,
     ) -> TurnContext:
-        return self._session.begin_turn(turn_id, cancel_token)
+        return self._session._begin_turn(turn_id, cancel_token)
 
     def set(self, turn: TurnContext | None) -> None:
         if turn is None:
