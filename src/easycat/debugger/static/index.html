@@ -1717,13 +1717,19 @@ function activateTab(name) {
     v.classList.toggle("active", v.id === `${name}-view`);
   }
   state.activeTab = name;
-  TAB_LOADERS[name]?.();
+  runTabLoader(name);
   _writeHash();
 }
 
 function rerenderActiveTab() {
-  const fn = TAB_LOADERS[state.activeTab || "overview"];
-  fn?.();
+  runTabLoader(state.activeTab || "overview");
+}
+
+// The name can come from the URL hash, so only run a loader listed above.
+function runTabLoader(name) {
+  if (!Object.prototype.hasOwnProperty.call(TAB_LOADERS, name)) return;
+  const load = TAB_LOADERS[name];
+  if (typeof load === "function") load();
 }
 
 function fmtMs(value) {
