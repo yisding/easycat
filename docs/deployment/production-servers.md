@@ -433,7 +433,7 @@ extra, or a manifest path.
 The blocking reasons behind that verdict use one `key:value` grammar —
 `missing_env:<VAR>`, `missing_extra:<extra>`,
 `missing_backend:<role>:<provider>` for a selected backend whose SDK is absent
-even though it declares no pip extra (`vad:krisp`, say), `unset_reference:<VAR>`
+even though it declares no pip extra (`vad:acmevad`, say), `unset_reference:<VAR>`
 for a configured `bearer-env:` reference whose variable is unset, and the
 sibling `incomplete_selection:[voice.<name>]` token, which names a manifest path
 and never a value. A defect keeps its own `reason`, so an absent reference

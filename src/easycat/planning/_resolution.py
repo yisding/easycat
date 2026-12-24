@@ -60,11 +60,11 @@ if TYPE_CHECKING:
     from easycat.planning.provider_plan import Role
     from easycat.project.schema import VoiceProfile
 
-# ``create_vad('auto')`` tries Silero -> FunASR -> TEN -> Krisp and only raises
+# ``create_vad('auto')`` tries Silero -> FunASR -> TEN and only raises
 # when NONE is importable. These are the probe modules for that union (Silero +
 # FunASR both ride onnxruntime); the planner blocks the ``auto`` VAD only when
 # all are absent. ``silero-vad`` is the extra it recommends installing.
-_AUTO_VAD_PROBE_MODULES: tuple[str, ...] = ("onnxruntime", "ten_vad", "krisp_audio")
+_AUTO_VAD_PROBE_MODULES: tuple[str, ...] = ("onnxruntime", "ten_vad")
 _AUTO_VAD_INSTALL_EXTRA = "silero-vad"
 
 
@@ -204,8 +204,8 @@ class ResolvedConfiguration:
     missing_backends: tuple[str, ...]
     """``"<role>:<provider>"`` for every selected backend whose SDK is absent.
 
-    The gap class a pip extra cannot express: a commercial backend (Krisp) ships
-    no PyPI package, so ``extra`` is ``None`` and no missing-extra check can fire
+    The gap class a pip extra cannot express: a registered backend can need an SDK
+    that has no PyPI package, so ``extra`` is ``None`` and no missing-extra check can fire
     — yet ``create_vad`` / ``create_noise_reducer`` raise on every machine without
     the SDK. Blocking, exactly like a missing extra, because construction refuses.
     A role that degrades instead (a barge-in-only VAD) is in ``warnings``.
@@ -488,7 +488,7 @@ def _decide_vad(vad: Any, *, catalog: Any, probe: ProbeEnvironment) -> RoleDecis
         # ``auto`` is satisfiable by ANY backend in the create_vad union, so it
         # is only a blocking gap when none of the probe modules is importable —
         # otherwise the static ``silero-vad`` extra would falsely block a server
-        # that ``create_vad`` would happily run on TEN or Krisp. Mirror the union.
+        # that ``create_vad`` would happily run on TEN. Mirror the union.
         if any(probe.module_available(m) for m in _AUTO_VAD_PROBE_MODULES):
             decision = replace(decision, extra=None)
         else:
@@ -562,7 +562,7 @@ def _decide_noise_reducer(config: EasyConfig, *, catalog: Any) -> RoleDecision:
         )
     decision = _backend_decision("noise_reducer", backend_name, backend, spec=cfg)
     # ``create_noise_reducer`` only degrades gracefully in AUTO mode: it tries
-    # Krisp -> RNNoise and, when neither is installed, honors ``fallback_policy``
+    # RNNoise and, when that is not installed, honors ``fallback_policy``
     # ("passthrough" => no-op reducer, "error" => raise). An explicit
     # ``backend="rnnoise"`` calls ``RNNoiseReducer()`` directly and still raises
     # when the extra is missing, so only auto+non-error degrades. Mirror that (as
@@ -766,13 +766,12 @@ def _role_gap(decision: RoleDecision, probe: ProbeEnvironment) -> bool:
 def _backend_gap(decision: RoleDecision, probe: ProbeEnvironment) -> bool:
     """Whether a selected backend's SDK is absent although it declares NO extra.
 
-    The gap a missing-extra check structurally cannot find. ``VAD_BACKENDS`` /
-    ``NOISE_REDUCER_BACKENDS`` declare ``extra=None`` for Krisp because it ships
-    no PyPI package, so :func:`_role_gap` always answers ``False`` for it while
-    ``create_vad`` / ``create_noise_reducer`` raise ``RuntimeError`` on every
-    machine without the commercial SDK. Reporting ready there breaks the
-    planner-vs-``create_session`` parity contract in the same way an unknown
-    backend would.
+    The gap a missing-extra check structurally cannot find. A registered backend
+    whose SDK ships no PyPI package declares ``extra=None``, so
+    :func:`_role_gap` always answers ``False`` for it while ``create_vad`` /
+    ``create_noise_reducer`` raise on every machine without the SDK. Reporting ready
+    there breaks the planner-vs-``create_session`` parity contract in the same way an
+    unknown backend would.
 
     Mutually exclusive with :func:`_role_gap`: a backend that DOES declare an
     extra keeps its existing missing-extra behaviour and never lands here.

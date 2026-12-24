@@ -1,4 +1,4 @@
-"""Noise reduction tests: RNNoise, Krisp, factory, and helpers."""
+"""Noise reduction tests: RNNoise, factory, and helpers."""
 
 import struct
 from unittest.mock import MagicMock, patch
@@ -7,7 +7,6 @@ import pytest
 
 from easycat.audio_format import PCM16_MONO_16K, AudioChunk, AudioFormat
 from easycat.noise_reduction import (
-    KrispNoiseReducer,
     NoiseReducerConfig,
     PassthroughNoiseReducer,
     RNNoiseReducer,
@@ -274,40 +273,6 @@ def test_rnnoise_uses_pyrnnoise_state_lifecycle():
     mock_rnnoise.destroy.assert_called_once_with(mock_state)
 
 
-# ── KrispNoiseReducer tests ─────────────────────────────────────────
-
-
-def test_krisp_fails_without_sdk():
-    """KrispNoiseReducer should raise RuntimeError if SDK is missing."""
-    with pytest.raises(RuntimeError, match="Krisp"):
-        KrispNoiseReducer()
-
-
-@pytest.mark.asyncio
-async def test_krisp_process_mocked():
-    """KrispNoiseReducer.process with mocked SDK."""
-    mock_module = MagicMock()
-    mock_session = MagicMock()
-    mock_module.create_noise_cancellation_session.return_value = mock_session
-
-    data = b"\x00\x00" * 160
-    mock_module.process_frame.return_value = data
-
-    import sys
-
-    sys.modules["krisp_audio"] = mock_module
-    try:
-        reducer = KrispNoiseReducer()
-        chunk = AudioChunk(data=data, format=PCM16_MONO_16K)
-        result = await reducer.process(chunk)
-
-        assert result.format == PCM16_MONO_16K
-        assert result.data == data
-        mock_module.process_frame.assert_called_once()
-    finally:
-        del sys.modules["krisp_audio"]
-
-
 # ── PassthroughNoiseReducer tests ────────────────────────────────────
 
 
@@ -345,12 +310,6 @@ def test_factory_auto_falls_back_to_passthrough():
     ):
         reducer = create_noise_reducer(NoiseReducerConfig(backend="auto"))
         assert isinstance(reducer, PassthroughNoiseReducer)
-
-
-def test_factory_explicit_krisp_fails():
-    """Explicitly requesting krisp without SDK should raise."""
-    with pytest.raises(RuntimeError, match="Krisp"):
-        create_noise_reducer(NoiseReducerConfig(backend="krisp"))
 
 
 def test_factory_explicit_rnnoise_fails():
@@ -416,21 +375,6 @@ async def test_factory_auto_passthrough_processes_audio():
         chunk = AudioChunk(data=b"\x00\x00" * 160, format=PCM16_MONO_16K)
         result = await reducer.process(chunk)
         assert result.data == chunk.data
-
-
-def test_factory_krisp_preferred_in_auto():
-    """In auto mode, Krisp should be tried first."""
-    mock_module = MagicMock()
-    mock_module.create_noise_cancellation_session.return_value = MagicMock()
-
-    import sys
-
-    sys.modules["krisp_audio"] = mock_module
-    try:
-        reducer = create_noise_reducer(NoiseReducerConfig(backend="auto"))
-        assert isinstance(reducer, KrispNoiseReducer)
-    finally:
-        del sys.modules["krisp_audio"]
 
 
 # ── Vectorized clip/round regression test ────────────────────────────

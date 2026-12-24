@@ -47,11 +47,6 @@ def test_vad_backends_cover_vad_literal() -> None:
     assert VAD_BACKENDS["silero"].extra == "silero-vad"
     assert VAD_BACKENDS["ten"].extra == "ten-vad"
     assert VAD_BACKENDS["funasr"].extra == "funasr-vad"
-    # Krisp is a commercial SDK with no pyproject extra, so it declares the
-    # module to probe instead — see
-    # ``test_every_backend_without_an_extra_declares_a_probe_or_needs_none``.
-    assert VAD_BACKENDS["krisp"].extra is None
-    assert VAD_BACKENDS["krisp"].probe_module == "krisp_audio"
 
 
 def test_noise_reducer_backends_cover_backend_literal() -> None:
@@ -59,8 +54,6 @@ def test_noise_reducer_backends_cover_backend_literal() -> None:
 
     assert set(NOISE_REDUCER_BACKENDS) == set(_VALID_NOISE_REDUCER_BACKENDS)
     assert NOISE_REDUCER_BACKENDS["rnnoise"].extra == "rnnoise"
-    assert NOISE_REDUCER_BACKENDS["krisp"].extra is None
-    assert NOISE_REDUCER_BACKENDS["krisp"].probe_module == "krisp_audio"
 
 
 def test_echo_canceller_backends() -> None:
@@ -229,10 +222,9 @@ def _backend_tables() -> dict[str, dict[str, RoleBackend]]:
 
 
 def test_every_backend_without_an_extra_declares_a_probe_or_needs_none() -> None:
-    # The D2 guard. ``VAD_BACKENDS["krisp"]`` reported READY on every machine
-    # without the commercial SDK for exactly this reason: no extra to probe and
-    # no probe module either. This test makes the next extra-less backend a
-    # deliberate decision rather than a silent repeat.
+    # A backend with no extra to probe and no probe module either reports READY
+    # on every machine. This test makes the next extra-less backend a deliberate
+    # decision.
     tables = _backend_tables()
     undeclared: list[str] = []
     for role, table in tables.items():

@@ -219,7 +219,7 @@ class AudioRouter:
 
     # Number of *consecutive* per-chunk pipeline failures tolerated before
     # the loop gives up and lets the session tear down.  A single bad
-    # frame (malformed audio, momentary ONNX/Krisp/VAD glitch, one STT
+    # frame (malformed audio, momentary ONNX/VAD glitch, one STT
     # send failure) must not drop the call; a sustained run of failures
     # signals a genuinely broken backend.
     _MAX_CONSECUTIVE_CHUNK_ERRORS = 10

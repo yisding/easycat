@@ -19,18 +19,17 @@ from easycat.vad._base import (
     _validate_vad_backend,
 )
 from easycat.vad.funasr import _FUNASR_DEFAULT_CHUNK_MS, _FUNASR_DEFAULT_MODEL, FunASROnnxVAD
-from easycat.vad.krisp import KrispVAD
 from easycat.vad.silero import SileroVAD
 from easycat.vad.ten import _TEN_DEFAULT_SENSITIVITY, TenVAD
 
 logger = logging.getLogger(__name__)
 
-_ConcreteVADBackend: TypeAlias = Literal["silero", "funasr", "ten", "krisp"]
+_ConcreteVADBackend: TypeAlias = Literal["silero", "funasr", "ten"]
 VAD_PROVIDER_ENTRY_POINT_GROUP = "easycat.vad_providers"
 
 # Built-ins continue to use the optimized fallback chain below. The catalog is
 # intentionally extension-only because every built-in shares ``VADConfig``;
-# registering that one config type four times would make reverse dispatch
+# registering that one config type several times would make reverse dispatch
 # ambiguous. Third-party providers use their own config type and therefore map
 # cleanly through the same open catalog as STT/TTS.
 _CATALOG = ProviderCatalog(
@@ -44,8 +43,7 @@ _CATALOG = ProviderCatalog(
 class VADConfig:
     """Configuration for VAD factory."""
 
-    # "funasr", "krisp", "ten", "silero", or "auto"
-    # (auto tries silero -> funasr -> ten -> krisp)
+    # "silero", "funasr", "ten", or "auto" (tries them in that order)
     backend: VADBackend = "auto"
     # FunASR-specific
     funasr_model_dir: str = _FUNASR_DEFAULT_MODEL
@@ -54,8 +52,6 @@ class VADConfig:
     funasr_quantize: bool = False
     funasr_intra_op_num_threads: int = 4
     funasr_cache_dir: str | None = None
-    # Krisp-specific
-    krisp_model_path: str | None = None
     # Shared VAD settings
     # min_speech_duration_ms doubles as the only barge-in debounce: a
     # confirmed VADStartSpeaking during bot playback cancels in-flight
@@ -108,15 +104,10 @@ def _build_ten(_config: VADConfig) -> VADProvider:
     return TenVAD()
 
 
-def _build_krisp(config: VADConfig) -> VADProvider:
-    return KrispVAD(model_path=config.krisp_model_path)
-
-
 _AUTO_BACKENDS: tuple[_VADBackendSpec, ...] = (
     _VADBackendSpec("silero", "Silero", _build_silero),
     _VADBackendSpec("funasr", "FunASR", _build_funasr),
     _VADBackendSpec("ten", "TEN", _build_ten, _TEN_DEFAULT_SENSITIVITY),
-    _VADBackendSpec("krisp", "Krisp", _build_krisp),
 )
 _BACKEND_BY_NAME: dict[_ConcreteVADBackend, _VADBackendSpec] = {
     backend.name: backend for backend in _AUTO_BACKENDS
@@ -177,13 +168,11 @@ def create_vad(config: Any = None) -> VADProvider:
     Selection order:
       1. If config.backend == "silero": use Silero (fail if unavailable)
       2. If config.backend == "ten": use TEN VAD (fail if unavailable)
-      3. If config.backend == "krisp": use Krisp (fail if unavailable)
-      4. If config.backend == "funasr": use FunASR ONNX VAD (fail if unavailable)
-      5. If config.backend == "auto" (default):
+      3. If config.backend == "funasr": use FunASR ONNX VAD (fail if unavailable)
+      4. If config.backend == "auto" (default):
          - Try Silero first (permissively-licensed, bundled ONNX model)
          - Fall back to FunASR ONNX VAD
          - Fall back to TEN VAD (PyPI ``ten-vad`` if user installed it)
-         - Fall back to Krisp (requires commercial SDK)
 
     Returns an object satisfying the VADProvider protocol.
     """
@@ -247,8 +236,7 @@ def _no_backend_available(failures: list[_VADBackendFailure]) -> RuntimeError:
         "TEN VAD with: uv add 'easycat[ten-vad]' "
         "(repo: uv sync --extra ten-vad --group dev), or FunASR VAD with "
         "backend='funasr' and uv add 'easycat[funasr-vad]' "
-        "(repo: uv sync --extra funasr-vad --group dev). Krisp users can configure "
-        "krisp-audio."
+        "(repo: uv sync --extra funasr-vad --group dev)."
     )
     for failure in failures:
         error.add_note(f"{failure.backend.label}: {type(failure.error).__name__}: {failure.error}")

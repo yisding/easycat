@@ -17,12 +17,6 @@ fix instead of carrying an ``xfail(strict=True)``:
   ``off`` when the STT owns endpointing, matching the stage ``create_session``
   skips, so a VAD extra is no longer a blocking gap for a deployment that starts
   fine.
-* **D2** (``commercial_backend_without_sdk_*``) — a selected backend whose
-  commercial SDK is absent used to have no pip extra and therefore no blocking
-  gap. It now declares a ``probe_module`` and an absent SDK is reported in
-  ``missing_backends``. These two rows cannot compare constructed values at all
-  (construction raises, and keeps raising — the fix touches only the planner), so
-  they assert both halves: that construction raises AND that the plan blocks.
 * **D3** (``custom_stt_reports_unknown_capabilities``) — an injected STT was
   described as a provider with no capabilities, indistinguishable from a
   known-capability-free provider. It is now tagged ``{"injected"}``, the same as
@@ -44,7 +38,6 @@ import pytest
 
 from easycat.config import EasyConfig
 from easycat.echo_cancellation import register_echo_canceller_provider
-from easycat.noise_reduction import NoiseReducerConfig
 from easycat.planning import ProviderPlan, build_provider_plan
 from easycat.project.schema import TRANSPORT_SHORTCUTS
 from easycat.stt.deepgram_provider import DeepgramSTTConfig
@@ -589,31 +582,6 @@ def _registered_third_party_vad_checks(
     assert plan.selected["vad"].config_type == "_EnergyVADConfig"
 
 
-def _commercial_backend_without_sdk_vad(monkeypatch: pytest.MonkeyPatch) -> EasyConfig:
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
-    return EasyConfig(
-        vad=VADConfig(backend="krisp"),
-        transport=WebSocketTransportConfig(),
-        agent=_Agent(),
-        debug="off",
-    )
-
-
-def _commercial_backend_without_sdk_noise(monkeypatch: pytest.MonkeyPatch) -> EasyConfig:
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
-    return EasyConfig(
-        noise_reduction=NoiseReducerConfig(backend="krisp"),
-        enable_noise_reduction=True,
-        # An injected VAD instance, so the row's plan assertion cannot be
-        # satisfied by the UNRELATED default vad="auto" backend missing its
-        # silero-vad extra: only the krisp noise reducer may decide the verdict.
-        vad=_DuckVAD(),
-        transport=WebSocketTransportConfig(),
-        agent=_Agent(),
-        debug="off",
-    )
-
-
 def _third_party_aec_config_reports_disabled(monkeypatch: pytest.MonkeyPatch) -> EasyConfig:
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     _register_acme_aec()
@@ -707,26 +675,12 @@ _ROWS: dict[str, _Row] = {
     "registered_third_party_vad": _Row(
         _registered_third_party_vad, checks=_registered_third_party_vad_checks
     ),
-    "commercial_backend_without_sdk_vad": _Row(
-        _commercial_backend_without_sdk_vad,
-        passthrough=frozenset({"vad"}),
-        skip_if_installed="krisp_audio",
-        expects_construction_error=RuntimeError,
-        expects_missing_backends=("vad:krisp",),
-    ),
-    "commercial_backend_without_sdk_noise": _Row(
-        _commercial_backend_without_sdk_noise,
-        passthrough=frozenset({"noise"}),
-        skip_if_installed="krisp_audio",
-        expects_construction_error=RuntimeError,
-        expects_missing_backends=("noise_reducer:krisp",),
-    ),
     "third_party_aec_config_reports_disabled": _Row(
         _third_party_aec_config_reports_disabled, checks=_third_party_aec_checks
     ),
 }
 
-# DX1-D1 (``native_endpointing_stt``), DX1-D2 (``commercial_backend_without_sdk_*``)
+# DX1-D1 (``native_endpointing_stt``)
 # and DX1-D3 (``custom_stt_reports_unknown_capabilities``) each carried an
 # ``xfail(strict=True)`` here until their fix landed. The table is empty on
 # purpose rather than deleted: a future characterization row can register a
@@ -798,7 +752,7 @@ def test_native_endpointing_profile_warns_instead_of_blocking_on_the_vad_extra()
 
     probe = ProbeEnvironment.fake(
         env={"DEEPGRAM_API_KEY": "dg-test", "OPENAI_API_KEY": "sk-test"},
-        unavailable=["onnxruntime", "ten_vad", "krisp_audio"],
+        unavailable=["onnxruntime", "ten_vad"],
         default=True,
     )
 

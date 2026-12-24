@@ -375,7 +375,7 @@ def check_selected_backends(selected: SelectedApp | None) -> list[CheckResult]:
 
     The peer of :func:`check_selected_extras` for the gap an extras check
     structurally cannot find: these backends declare NO pip extra (a vendor SDK
-    such as Krisp ships no PyPI package), so ``EASYCAT_E202``'s
+    may ship no PyPI package), so ``EASYCAT_E202``'s
     ``uv add 'easycat[...]'`` would name an extra that does not exist — hence
     ``EASYCAT_E211`` and a fix that names the SDK instead.
 

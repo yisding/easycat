@@ -273,7 +273,7 @@ Change one setting at a time, and test it with sentences that contain a pause.
 `enable_noise_reduction=True` means "use the best one you can find". If none is
 installed, EasyCat logs a warning and passes the audio through unchanged, so your bot
 runs with noise reduction switched on and doing nothing. VAD also takes the first
-backend it finds (Silero, FunASR, TEN, then Krisp), which may differ between your laptop
+backend it finds (Silero, FunASR, then TEN), which may differ between your laptop
 and your server. Name what you tested, and a missing package becomes an error at
 startup:
 

@@ -138,12 +138,6 @@ markers so tooling such as `easycat doctor` can enumerate the provider surface
 uniformly; naming one is harmless and makes intent explicit, but do not expect
 `uv sync --extra deepgram --group dev` to change your lockfile.
 
-Krisp is supplied outside the optional-dependency table:
-
-```bash
-uv pip install krisp_audio
-```
-
 Deepgram, ElevenLabs, and Cartesia use EasyCat's core WebSocket/HTTP stack, so
 their extras are install markers and do not add vendor SDKs. The `langchain`
 and `langchain-v0` extras each install a complete, compatible LangChain and

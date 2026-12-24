@@ -374,10 +374,10 @@ transcript.
 
 Fallback is explicit policy, not exception swallowing:
 
-- VAD auto mode tries Silero, FunASR, TEN, then Krisp and raises with collected
+- VAD auto mode tries Silero, FunASR, then TEN and raises with collected
   installation evidence when none resolves. A session whose STT ends the turns
   catches that error, warns that the caller cannot interrupt the bot, and runs.
-- Noise reduction auto mode tries Krisp, then RNNoise, then follows its
+- Noise reduction auto mode tries RNNoise, then follows its
   `fallback_policy` (passthrough or error).
 - Echo cancellation uses LiveKit AEC when enabled/available, then follows its
   fallback policy.

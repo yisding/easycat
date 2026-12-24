@@ -111,7 +111,7 @@ class ProviderPlan:
 
     ``missing_backends`` holds ``"<role>:<provider>"`` entries for selections
     ``create_session`` would refuse to build even though they need no pip extra
-    (a commercial SDK such as Krisp ships no PyPI package, so no missing-extra
+    (a registered backend's SDK may ship no PyPI package, so no missing-extra
     check can see it). It is keyword-defaulted and last-positioned so existing
     positional construction keeps working.
 

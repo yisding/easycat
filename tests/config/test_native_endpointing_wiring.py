@@ -177,18 +177,18 @@ def test_passthrough_vad_is_accepted_when_the_stt_ends_turns(caplog):
 
 
 def test_real_factory_and_planner_agree_on_a_missing_barge_in_backend(monkeypatch):
-    """Krisp has no PyPI package, so its real constructor fails everywhere."""
+    """Without its SDK the real constructor fails, and the plan only warns."""
     from easycat.planning import build_provider_plan
 
-    monkeypatch.setitem(sys.modules, "krisp_audio", None)
+    monkeypatch.setitem(sys.modules, "ten_vad", None)
     config = _build(
         CartesiaSTTConfig(api_key="k"),
-        vad=VADConfig(backend="krisp"),
+        vad=VADConfig(backend="ten"),
         openai_api_key="k",
         debug="off",
     )
 
     assert create_session(config)._enable_vad is False
     plan = build_provider_plan(config, environ={"OPENAI_API_KEY": "k", "CARTESIA_API_KEY": "k"})
-    assert plan.missing_backends == ()
-    assert "vad_backend_krisp_missing_degraded" in plan.warnings
+    assert "ten-vad" not in plan.missing_extras
+    assert "vad_extra_ten-vad_missing_degraded" in plan.warnings

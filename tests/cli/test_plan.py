@@ -56,31 +56,33 @@ def _write_backend_manifest(tmp_path: Path, *, vad: str) -> Path:
     return manifest
 
 
+@pytest.mark.usefixtures("sdk_only_vad")
 def test_plan_human_output_prints_missing_backends(
     cli: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A selected backend the session cannot construct gets its own red line.
 
-    Krisp ships no PyPI package, so there is no extra to name on the
+    The SDK ships no PyPI package, so there is no extra to name on the
     ``missing extras:`` line — without a line of its own the operator would see a
     ``blocked`` status with nothing explaining it.
     """
     monkeypatch.setenv("OPENAI_API_KEY", "sk-stub")
     monkeypatch.setattr(
         "easycat.planning._resolution._default_module_available",
-        lambda name: name != "krisp_audio",
+        lambda name: name != "acme_vad_sdk",
     )
 
     result = cli.invoke(
-        app, ["plan", "--manifest", str(_write_backend_manifest(tmp_path, vad="krisp"))]
+        app, ["plan", "--manifest", str(_write_backend_manifest(tmp_path, vad="acmevad"))]
     )
 
     assert result.exit_code == 0, result.stdout
     output = " ".join(result.stdout.split())
-    assert "missing backends: vad:krisp" in output
+    assert "missing backends: vad:acmevad" in output
     assert "status: blocked" in output
 
 
+@pytest.mark.usefixtures("sdk_only_vad")
 def test_plan_human_output_omits_missing_backends_when_there_are_none(
     cli: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -91,7 +93,7 @@ def test_plan_human_output_omits_missing_backends_when_there_are_none(
     )
 
     result = cli.invoke(
-        app, ["plan", "--manifest", str(_write_backend_manifest(tmp_path, vad="krisp"))]
+        app, ["plan", "--manifest", str(_write_backend_manifest(tmp_path, vad="acmevad"))]
     )
 
     assert result.exit_code == 0, result.stdout
@@ -422,6 +424,7 @@ def test_plan_exit_code_is_zero_with_blocking_errors(
     assert json.loads(result.stdout)["has_blocking_errors"] is True
 
 
+@pytest.mark.usefixtures("sdk_only_vad")
 def test_plan_codes_a_missing_backend_on_both_surfaces(
     cli: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -431,34 +434,35 @@ def test_plan_codes_a_missing_backend_on_both_surfaces(
     ``issues: []`` next to it in ``--json`` — the one blocking cause with no
     code, no role, and no fix.
     """
-    manifest = _write_backend_manifest(tmp_path, vad="krisp")
+    manifest = _write_backend_manifest(tmp_path, vad="acmevad")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-stub")
     monkeypatch.setenv("NO_COLOR", "1")
-    _pin_extras(monkeypatch, "krisp_audio")
+    _pin_extras(monkeypatch, "acme_vad_sdk")
 
     payload = json.loads(cli.invoke(app, ["plan", "--manifest", str(manifest), "--json"]).stdout)
     output = " ".join(cli.invoke(app, ["plan", "--manifest", str(manifest)]).stdout.split())
 
-    assert payload["missing_backends"] == ["vad:krisp"]
-    assert payload["blocking_errors"] == ["missing_backend:vad:krisp"]
+    assert payload["missing_backends"] == ["vad:acmevad"]
+    assert payload["blocking_errors"] == ["missing_backend:vad:acmevad"]
     (issue,) = payload["issues"]
     assert set(issue) == {"code", "reason", "severity", "field", "role", "detail", "fix"}
     assert issue["code"] == "EASYCAT_E211"
     assert issue["reason"] == "missing_backend"
     assert issue["severity"] == "blocking"
-    assert issue["field"] == "vad:krisp"
+    assert issue["field"] == "vad:acmevad"
     assert issue["role"] == "vad"
-    assert "krisp" in issue["detail"]
+    assert "acmevad" in issue["detail"]
     # The human surface prints the code row beneath its red gap line, exactly
     # as it does for a missing key or extra.
-    assert "missing backends: vad:krisp" in output
+    assert "missing backends: vad:acmevad" in output
     assert "status: blocked" in output
-    assert "EASYCAT_E211 vad:krisp (vad):" in output
+    assert "EASYCAT_E211 vad:acmevad (vad):" in output
     # ...and the fix names the SDK, not an extra the backend does not declare.
-    assert "Fix: Install the krisp SDK" in output
+    assert "Fix: Install the acmevad SDK" in output
     assert "uv add" not in output
 
 
+@pytest.mark.usefixtures("sdk_only_vad")
 def test_plan_and_doctor_report_the_same_missing_backend(
     cli: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -468,9 +472,9 @@ def test_plan_and_doctor_report_the_same_missing_backend(
     that had no code at all: plan, doctor, and ``/plan`` must agree on
     ``EASYCAT_E211``, the role, and the ``role:provider`` field.
     """
-    manifest = _write_backend_manifest(tmp_path, vad="krisp")
+    manifest = _write_backend_manifest(tmp_path, vad="acmevad")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-stub")
-    _pin_extras(monkeypatch, "krisp_audio")
+    _pin_extras(monkeypatch, "acme_vad_sdk")
 
     planned = json.loads(cli.invoke(app, ["plan", "--manifest", str(manifest), "--json"]).stdout)
     diagnosed = json.loads(
@@ -484,7 +488,7 @@ def test_plan_and_doctor_report_the_same_missing_backend(
 
     assert issue["code"] == row["code"] == "EASYCAT_E211"
     assert issue["role"] == row["role"] == "vad"
-    assert issue["field"] == row["field"] == "vad:krisp"
+    assert issue["field"] == row["field"] == "vad:acmevad"
     assert issue["detail"] == row["detail"]
     assert issue["fix"] == row["fix"]
 

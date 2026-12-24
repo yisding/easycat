@@ -655,6 +655,7 @@ def test_plan_envelope(cli: CliRunner, tmp_path: Path, monkeypatch: pytest.Monke
     assert payload["has_blocking_errors"] is False
 
 
+@pytest.mark.usefixtures("sdk_only_vad")
 def test_plan_envelope_reports_missing_backends_without_extras(
     cli: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -662,19 +663,19 @@ def test_plan_envelope_reports_missing_backends_without_extras(
 
     ``test_plan_envelope`` is gated on three ``importorskip`` calls and SKIPS in
     a dev-group-only environment (``just check``, ``just test-fast``), so
-    it gates nothing about the plan envelope there. ``websocket`` + ``krisp``
+    it gates nothing about the plan envelope there. ``websocket`` + ``acmevad``
     need no installed extra at all, so this row runs everywhere — and it is the
     one that pins the ``missing_backends`` key, whose whole point is a selection
     that has no extra to be missing.
 
-    The probe seam is forced rather than trusted: a machine that HAS the Krisp
+    The probe seam is forced rather than trusted: a machine that HAS the
     SDK would otherwise report a ready plan.
     """
-    manifest = _write_plan_manifest(tmp_path, vad="krisp", transport="websocket")
+    manifest = _write_plan_manifest(tmp_path, vad="acmevad", transport="websocket")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-stub")
     monkeypatch.setattr(
         "easycat.planning._resolution._default_module_available",
-        lambda name: name != "krisp_audio",
+        lambda name: name != "acme_vad_sdk",
     )
 
     result = cli.invoke(app, ["plan", "--manifest", str(manifest), "--json"])
@@ -682,9 +683,9 @@ def test_plan_envelope_reports_missing_backends_without_extras(
     assert result.exit_code == 0, result.stdout
     payload = json.loads(result.stdout)
     _assert_envelope(payload, "plan")
-    assert payload["missing_backends"] == ["vad:krisp"]
+    assert payload["missing_backends"] == ["vad:acmevad"]
     assert payload["missing_extras"] == []
-    assert "missing_backend:vad:krisp" in payload["blocking_errors"]
+    assert "missing_backend:vad:acmevad" in payload["blocking_errors"]
     assert payload["has_blocking_errors"] is True
 
 

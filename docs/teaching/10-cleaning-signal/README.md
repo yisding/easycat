@@ -385,7 +385,7 @@ has little left to do, and what it gets no longer resembles the reference.
 | `clean_audio_pipeline` | `session/_audio_router.py` feeds the reference, then `stages/audio.py` runs AEC and NR, then comes the VAD | The same order as here. |
 | `drain_aec_reference_frames()` | The same method. Transports without it get the sent audio as reference, plus a `TransportDegraded` event with the reason `aec_reference_degraded` | The early-reference mistake is at least reported. |
 | `fallback_policy="error"` | The default is a warning | See below. |
-| `--nr on` | Krisp if it is installed, then RNNoise, else nothing | Off unless you ask for it. |
+| `--nr on` | RNNoise if it is installed, else nothing | Off unless you ask for it. |
 
 EasyCat's own canceller is on by default in two cases: with `LocalTransport`, and with the
 `EasyConfig.browser()` preset, where it runs after the browser's. With WebSockets, WebTransport,

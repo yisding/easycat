@@ -1619,24 +1619,24 @@ _SELECTED_APP_CASES: tuple[tuple[str, str, str, dict[str, str], tuple[str, ...],
     (
         "missing-backend",
         # ``websocket`` needs no extra, so the only red row can be the backend.
-        'transport = "websocket"\nstt = "openai"\ntts = "openai"\nvad = "krisp"',
+        'transport = "websocket"\nstt = "openai"\ntts = "openai"\nvad = "acmevad"',
         "",
         {"OPENAI_API_KEY": "sk-stub"},
-        ("krisp_audio",),
+        ("acme_vad_sdk",),
         {
             "exit_code": 1,
             "rows": {
                 "backend_vad": {
                     "status": "fail",
                     "code": "EASYCAT_E211",
-                    "field": "vad:krisp",
+                    "field": "vad:acmevad",
                     "role": "vad",
                     "requirement": "required",
                 }
             },
-            "detail_contains": {"backend_vad": "krisp"},
-            # The fix must not name an ``easycat`` extra Krisp does not declare.
-            "fix_contains": {"backend_vad": "Install the krisp SDK"},
+            "detail_contains": {"backend_vad": "acmevad"},
+            # The fix must not name an ``easycat`` extra the backend does not declare.
+            "fix_contains": {"backend_vad": "Install the acmevad SDK"},
             "forbidden_codes": ["EASYCAT_E202"],
         },
     ),
@@ -1661,6 +1661,7 @@ _SELECTED_APP_CASES: tuple[tuple[str, str, str, dict[str, str], tuple[str, ...],
     _SELECTED_APP_CASES,
     ids=[case[0] for case in _SELECTED_APP_CASES],
 )
+@pytest.mark.usefixtures("sdk_only_vad")
 def test_doctor_selected_app(
     cli: CliRunner,
     monkeypatch: pytest.MonkeyPatch,
@@ -2111,7 +2112,7 @@ _BACKEND_ROW_APP = SelectedApp(
     roles=(
         RoleRequirement(
             role="vad",
-            provider="krisp",
+            provider="acmevad",
             extra=None,
             backend_missing=True,
             capabilities=frozenset({"endpointing"}),

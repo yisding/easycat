@@ -82,10 +82,6 @@ def test_vad_base_configure_validates_numeric_knobs(kwargs: dict[str, object], m
 def test_vad_factory_no_backends(monkeypatch: pytest.MonkeyPatch):
     """Factory should raise RuntimeError when no backends are available."""
 
-    class _BrokenKrisp:
-        def __init__(self, *_args: object, **_kwargs: object) -> None:
-            raise RuntimeError("krisp missing")
-
     class _BrokenTen:
         def __init__(self, *_args: object, **_kwargs: object) -> None:
             raise RuntimeError("ten missing")
@@ -98,7 +94,6 @@ def test_vad_factory_no_backends(monkeypatch: pytest.MonkeyPatch):
         def __init__(self, *_args: object, **_kwargs: object) -> None:
             raise RuntimeError("silero missing")
 
-    monkeypatch.setattr(vad_factory_module, "KrispVAD", _BrokenKrisp)
     monkeypatch.setattr(vad_factory_module, "TenVAD", _BrokenTen)
     monkeypatch.setattr(vad_factory_module, "FunASROnnxVAD", _BrokenFunASR)
     monkeypatch.setattr(vad_factory_module, "SileroVAD", _BrokenSilero)
@@ -114,10 +109,9 @@ def test_vad_factory_no_backends(monkeypatch: pytest.MonkeyPatch):
         "Silero: RuntimeError: silero missing",
         "FunASR: RuntimeError: funasr missing",
         "TEN: RuntimeError: ten missing",
-        "Krisp: RuntimeError: krisp missing",
     ]
     assert isinstance(exc_info.value.__cause__, RuntimeError)
-    assert str(exc_info.value.__cause__) == "krisp missing"
+    assert str(exc_info.value.__cause__) == "ten missing"
 
 
 def test_vad_auto_backend_policy_order_is_explicit():
@@ -125,7 +119,6 @@ def test_vad_auto_backend_policy_order_is_explicit():
         "silero",
         "funasr",
         "ten",
-        "krisp",
     )
 
 
@@ -139,12 +132,6 @@ def test_vad_factory_explicit_silero_fails(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(vad_factory_module, "SileroVAD", _BrokenSilero)
     with pytest.raises(RuntimeError, match="torch|PyTorch|Silero"):
         create_vad(VADConfig(backend="silero"))
-
-
-def test_vad_factory_explicit_krisp_fails():
-    """Explicitly requesting krisp without SDK should raise."""
-    with pytest.raises(RuntimeError, match="Krisp"):
-        create_vad(VADConfig(backend="krisp"))
 
 
 def test_vad_factory_explicit_ten_fails(monkeypatch: pytest.MonkeyPatch):
@@ -290,26 +277,17 @@ def test_vad_factory_ten_respects_explicit_sensitivity(monkeypatch: pytest.Monke
     assert abs(vad._threshold - 0.3) < 1e-9
 
 
-def test_vad_factory_applies_config():
+def test_vad_factory_applies_config(monkeypatch: pytest.MonkeyPatch):
     """Factory should apply configuration to the created VAD."""
-    mock_module = MagicMock()
-    mock_module.create_vad_session.return_value = MagicMock()
-
-    import sys
-
-    sys.modules["krisp_audio"] = mock_module
-
-    try:
-        cfg = VADConfig(
-            backend="krisp",
-            min_speech_duration_ms=100,
-            sensitivity=0.7,
-        )
-        vad = create_vad(cfg)
-        assert vad._min_speech_duration_ms == 100
-        assert vad._threshold == pytest.approx(0.3)
-    finally:
-        del sys.modules["krisp_audio"]
+    monkeypatch.setattr(vad_factory_module, "SileroVAD", _VADBase)
+    cfg = VADConfig(
+        backend="silero",
+        min_speech_duration_ms=100,
+        sensitivity=0.7,
+    )
+    vad = create_vad(cfg)
+    assert vad._min_speech_duration_ms == 100
+    assert vad._threshold == pytest.approx(0.3)
 
 
 def test_silero_close_releases_model(monkeypatch: pytest.MonkeyPatch):

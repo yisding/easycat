@@ -302,7 +302,7 @@ def test_ready_is_ready_for_a_native_endpointing_profile(
     monkeypatch.setenv("DEEPGRAM_API_KEY", "dg-stub")
     monkeypatch.setattr(
         "easycat.planning._resolution._default_module_available",
-        lambda name: name not in {"onnxruntime", "ten_vad", "krisp_audio"},
+        lambda name: name not in {"onnxruntime", "ten_vad"},
     )
 
     control_dir = tmp_path / "control"
@@ -333,43 +333,42 @@ def test_ready_is_ready_for_a_native_endpointing_profile(
     assert native._manifest_readiness() == (True, ())
 
 
+@pytest.mark.usefixtures("sdk_only_vad")
 async def test_ready_blocks_for_a_selected_backend_whose_sdk_is_absent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """DX1-D2, the operator-visible half: readiness for an unbuildable backend.
 
-    Krisp ships no PyPI package, so ``VAD_BACKENDS["krisp"]`` declares no extra
-    and ``/health/ready`` reported READY on every machine without the commercial
-    SDK — while ``create_vad`` raises there on the first connection. The backend's
-    ``probe_module`` makes that a blocking gap of its own class.
+    ``acmevad`` declares no extra because its SDK ships no PyPI package. Its
+    ``probe_module`` makes the missing SDK a blocking gap of its own class.
 
     ``transport = "websocket"`` so the profile pulls no unrelated extra, and the
-    probe seam is forced rather than trusted: a machine that HAS ``krisp_audio``
+    probe seam is forced rather than trusted: a machine that HAS ``acme_vad_sdk``
     would otherwise make the control assertion vacuous.
     """
     monkeypatch.setenv("EASYCAT_SERVE_TOKEN", _RESOLVED_TOKEN)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-stub")
     monkeypatch.setattr(
         "easycat.planning._resolution._default_module_available",
-        lambda name: name != "krisp_audio",
+        lambda name: name != "acme_vad_sdk",
     )
 
     blocked_dir = tmp_path / "blocked"
     blocked_dir.mkdir()
     server = VoiceServer.from_manifest(
-        _write_manifest(blocked_dir, vad="krisp", transport="websocket")
+        _write_manifest(blocked_dir, vad="acmevad", transport="websocket")
     )
     payload = server.plan_payload()
-    assert payload["selected"]["vad"]["provider"] == "krisp"
-    assert payload["missing_backends"] == ["vad:krisp"]
+    assert payload["selected"]["vad"]["provider"] == "acmevad"
+    assert payload["missing_backends"] == ["vad:acmevad"]
     assert payload["missing_extras"] == []
-    assert "missing_backend:vad:krisp" in payload["blocking_errors"]
+    assert "missing_backend:vad:acmevad" in payload["blocking_errors"]
     assert payload["has_blocking_errors"] is True
     # The tuple ``VoiceServerHealth`` turns into the 200/503 verdict
     # (``server/health.py`` reads ``plan_blocking_errors``). Asserted directly
     # because the HTTP peers in this file need aiohttp, which the dev group does
     # not install.
-    assert server._manifest_readiness() == (True, ("missing_backend:vad:krisp",))
+    assert server._manifest_readiness() == (True, ("missing_backend:vad:acmevad",))
     health = await server.health()
     assert "plan_has_blocking_errors" in health.readiness_failures()
     assert health.is_ready() is False
@@ -382,7 +381,7 @@ async def test_ready_blocks_for_a_selected_backend_whose_sdk_is_absent(
     installed_dir = tmp_path / "installed"
     installed_dir.mkdir()
     installed = VoiceServer.from_manifest(
-        _write_manifest(installed_dir, vad="krisp", transport="websocket")
+        _write_manifest(installed_dir, vad="acmevad", transport="websocket")
     )
     assert installed.plan_payload()["missing_backends"] == []
     assert installed._manifest_readiness() == (True, ())

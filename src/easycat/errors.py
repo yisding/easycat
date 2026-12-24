@@ -583,7 +583,7 @@ EASYCAT_E211 = register(
     "Selected backend {provider!r} for role {role} is not importable.",
     cause=(
         "The selected backend needs a vendor SDK that ships no PyPI package, so "
-        "EasyCat declares no install extra for it (Krisp is the built-in example). "
+        "EasyCat declares no install extra for it. "
         "The planner probed the backend's own Python module and it is absent, so "
         "`create_session` would raise when it built that role. This is the gap a "
         "missing-extra check structurally cannot find, which is why it is a code "

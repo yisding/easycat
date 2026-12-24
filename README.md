@@ -183,8 +183,8 @@ Use the [CLI reference](docs/cli.md) for every command family and
 - Session pipeline: noise reduction, echo cancellation, VAD, turn taking, STT,
   agent streaming, output processors, and TTS.
 - STT and TTS: OpenAI, Deepgram, ElevenLabs, and Cartesia.
-- VAD: Silero, FunASR, optional TEN VAD, and Krisp. Noise reduction: RNNoise,
-  Krisp, and a passthrough fallback.
+- VAD: Silero, FunASR, and optional TEN VAD. Noise reduction: RNNoise with a
+  passthrough fallback.
 - Transports: Local, WebSocket, WebRTC, WebTransport, Twilio Media Streams, and
   Telnyx Media Streams.
 - Agent/workflow adapters: `OpenAIAgentsBridge`, `PydanticAIBridge`,

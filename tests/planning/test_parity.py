@@ -330,8 +330,8 @@ def test_parity_auto_passthrough_noise_reducer_missing_is_warning_not_blocking(
     assert not plan.has_blocking_errors, plan.blocking_errors()
     assert any("degraded" in warning for warning in plan.warnings)
 
-    # create_session degrades to PassthroughNoiseReducer (no raise) when neither
-    # Krisp nor RNNoise is importable under the passthrough policy.
+    # create_session degrades to PassthroughNoiseReducer (no raise) when
+    # RNNoise is not importable under the passthrough policy.
     import easycat.noise_reduction as nr
 
     def boom(module_name: str, **kwargs: object) -> object:
@@ -345,8 +345,8 @@ def test_parity_auto_passthrough_noise_reducer_missing_is_warning_not_blocking(
 def test_parity_auto_vad_satisfied_by_union_does_not_block(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # ``create_vad('auto')`` tries Silero -> FunASR -> TEN -> Krisp, so it is
-    # satisfiable by ANY of {onnxruntime, ten_vad, krisp_audio}. The planner must
+    # ``create_vad('auto')`` tries Silero -> FunASR -> TEN, so it is
+    # satisfiable by ANY of {onnxruntime, ten_vad}. The planner must
     # not block the auto VAD on a single missing extra when another union member
     # is importable — here onnxruntime is gone but ten_vad remains.
     # No ``importorskip("ten_vad")``: ``_plan_without`` names onnxruntime as the
@@ -369,7 +369,7 @@ def test_parity_auto_vad_blocks_only_when_whole_union_absent(
     monkeypatch.setenv("OPENAI_API_KEY", "sk-parity-test")
     config = _base_config(vad="auto")
 
-    plan = _plan_without(config, "onnxruntime", "ten_vad", "krisp_audio")
+    plan = _plan_without(config, "onnxruntime", "ten_vad")
     assert "silero-vad" in plan.missing_extras
     assert plan.has_blocking_errors
 

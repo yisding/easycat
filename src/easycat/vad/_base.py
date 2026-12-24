@@ -9,8 +9,8 @@ from typing import Literal, TypeAlias
 from easycat._numeric import is_finite_real, require_probability
 from easycat.events import Event, VADStartSpeaking, VADStopSpeaking
 
-VADBackend: TypeAlias = Literal["auto", "silero", "funasr", "ten", "krisp"]
-_VALID_VAD_BACKENDS: tuple[VADBackend, ...] = ("auto", "silero", "funasr", "ten", "krisp")
+VADBackend: TypeAlias = Literal["auto", "silero", "funasr", "ten"]
+_VALID_VAD_BACKENDS: tuple[VADBackend, ...] = ("auto", "silero", "funasr", "ten")
 
 _DEFAULT_VAD_SENSITIVITY = 0.5
 
@@ -153,7 +153,7 @@ class _VADBase:
         differently-named handle override this; see ``SileroVAD``/``TenVAD``.
         This makes the cleanup contract uniform across the subpackage so the
         ``close`` hook invoked by ``Session.stop()`` is honoured by every
-        backend, not just the commercial ones.
+        backend.
         """
         inner_close = getattr(getattr(self, "_model", None), "close", None)
         if callable(inner_close):

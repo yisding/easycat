@@ -129,8 +129,8 @@ def test_probe_environment_fake_honours_available_and_unavailable() -> None:
     assert probe.module_available("onnxruntime") is True
     assert probe.module_available("ten_vad") is False
     # Anything unnamed falls to ``default``.
-    assert probe.module_available("krisp_audio") is False
-    assert ProbeEnvironment.fake(default=True).module_available("krisp_audio") is True
+    assert probe.module_available("aiortc") is False
+    assert ProbeEnvironment.fake(default=True).module_available("aiortc") is True
 
 
 def test_probe_environment_fake_refuses_a_module_named_on_both_sides() -> None:
@@ -582,68 +582,15 @@ def test_missing_backends_is_empty_for_a_fully_available_pipeline() -> None:
     assert resolved.missing_backends == ()
 
 
-def test_missing_probe_module_without_an_extra_is_a_blocking_backend_gap() -> None:
-    """DX1-D2: a commercial backend with no pip extra must still be able to block.
-
-    ``VAD_BACKENDS["krisp"]`` declares ``extra=None`` because Krisp ships no PyPI
-    package, so ``_role_gap`` (which resolves a probe module FROM the extra) can
-    never fire for it — while ``create_vad(VADConfig(backend="krisp"))`` raises on
-    every machine without the SDK. The backend's own ``probe_module`` closes that,
-    and the gap is reported separately from ``missing_extras`` because there is no
-    extra to install.
-    """
-    resolved = resolve_from_easyconfig(
-        _config(vad=VADConfig(backend="krisp")),
-        probe=ProbeEnvironment.fake(
-            env={"OPENAI_API_KEY": "sk-resolution-test"},
-            unavailable=["krisp_audio"],
-            default=True,
-        ),
-    )
-    assert resolved.missing_backends == ("vad:krisp",)
-    # Reported as its OWN gap class: there is no extra to name, so
-    # ``missing_extras`` must stay untouched.
-    assert resolved.missing_extras == ()
-
-    plan = _plan_with_probe(
-        _config(vad=VADConfig(backend="krisp")),
-        probe=ProbeEnvironment.fake(
-            env={"OPENAI_API_KEY": "sk-resolution-test"},
-            unavailable=["krisp_audio"],
-            default=True,
-        ),
-    )
-    assert plan.missing_backends == ("vad:krisp",)
-    assert "missing_backend:vad:krisp" in plan.blocking_errors()
-    assert plan.has_blocking_errors is True
-    assert plan.missing_extras == ()
-
-
-def test_present_probe_module_is_not_a_gap() -> None:
-    """The SAME selection on a machine that HAS the SDK is buildable, so no gap."""
-    resolved = resolve_from_easyconfig(
-        _config(vad=VADConfig(backend="krisp")),
-        probe=ProbeEnvironment.fake(
-            env={"OPENAI_API_KEY": "sk-resolution-test"},
-            available=["krisp_audio"],
-            default=True,
-        ),
-    )
-    assert resolved.missing_backends == ()
-    assert resolved.roles["vad"].provider == "krisp"
-    assert resolved.roles["vad"].probe_module == "krisp_audio"
-
-
 def test_a_registered_backend_without_an_extra_reports_its_missing_probe_module() -> None:
     """``docs/extending/vad.md`` promises this for a REGISTERED backend too.
 
-    The built-in tables are not the only source of an extra-less backend: a
-    third-party provider registered with ``extra=None, probe_module=...`` is the
-    same shape as Krisp, and the doc paragraph next to ``register_vad_provider``
-    tells extension authors the planner reports it. The catalog has always stored
-    the value (``ProviderCatalog.probe_modules``); ``_decide_catalog_role`` /
-    ``_decide_catalog_string`` carry it onto the decision so the gap loop can see
-    it.
+    A third-party provider registered with ``extra=None, probe_module=...`` has
+    no extra for ``_role_gap`` to probe, and the doc paragraph next to
+    ``register_vad_provider`` tells extension authors the planner reports it. The
+    catalog has always stored the value (``ProviderCatalog.probe_modules``);
+    ``_decide_catalog_role`` / ``_decide_catalog_string`` carry it onto the decision so
+    the gap loop can see it.
     """
     from easycat.vad.factory import _CATALOG as vad_catalog
     from easycat.vad.factory import register_vad_provider
@@ -694,7 +641,7 @@ def test_every_builtin_catalog_provider_declares_an_extra() -> None:
     _probe_or_needs_none``: every built-in stt/tts provider spec declares an
     install extra and no probe module, so ``_backend_gap`` exits on its extra
     guard for all of them and the new ``missing_backends`` class can only be
-    reached by Krisp or by a third-party registration. Reads ``catalog.specs``
+    reached by a third-party registration. Reads ``catalog.specs``
     (the static built-in table) rather than the discovered providers, so an
     installed third-party plugin cannot turn this red on a contributor's machine.
     """
@@ -718,10 +665,9 @@ def test_every_builtin_catalog_provider_declares_an_extra() -> None:
 def test_a_backend_declaring_an_extra_never_becomes_a_backend_gap() -> None:
     """An extra-bearing backend keeps the missing-EXTRA path, unchanged.
 
-    ``silero`` is absent here in exactly the same way ``krisp`` is above, and it
-    must still be reported as ``missing_extras=("silero-vad",)`` — the operator
-    fix is ``uv sync --extra silero-vad``, which ``missing_backends`` cannot
-    express.
+    ``silero`` is absent here and must still be reported as
+    ``missing_extras=("silero-vad",)`` — the operator fix is
+    ``uv sync --extra silero-vad``, which ``missing_backends`` cannot express.
     """
     resolved = resolve_from_easyconfig(
         _config(),
@@ -745,8 +691,7 @@ def test_degrading_backend_is_never_a_backend_gap() -> None:
     probes are absent.
 
     The ``auto`` chain declares the ``rnnoise`` extra, so this row covers the
-    missing-EXTRA degrade path. The extra-less path is covered by
-    :func:`test_a_barge_in_vad_without_its_sdk_warns_instead_of_blocking`.
+    missing-EXTRA degrade path.
     """
     from easycat.noise_reduction import NoiseReducerConfig
 
@@ -763,30 +708,6 @@ def test_degrading_backend_is_never_a_backend_gap() -> None:
     assert resolved.missing_backends == ()
     assert resolved.missing_extras == ()
     assert any("degraded" in warning for warning in resolved.warnings)
-
-
-def test_a_barge_in_vad_without_its_sdk_warns_instead_of_blocking(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The same absent Krisp SDK that blocks an endpointing VAD only warns here.
-
-    Krisp declares no extra, so the missing-extra warning cannot name it; without
-    a warning of its own the operator would get no sign that barge-in is off.
-    """
-    monkeypatch.setenv("DEEPGRAM_API_KEY", "dg-resolution-test")
-    probe = ProbeEnvironment.fake(
-        env=_NATIVE_ENDPOINTING_ENV, unavailable=["krisp_audio"], default=True
-    )
-    krisp = VADConfig(backend="krisp")
-
-    endpointing = resolve_from_easyconfig(_config(vad=krisp), probe=probe)
-    assert endpointing.missing_backends == ("vad:krisp",)
-
-    barge_in = resolve_from_easyconfig(
-        _config(stt="deepgram/flux-general-en", vad=krisp), probe=probe
-    )
-    assert barge_in.missing_backends == ()
-    assert "vad_backend_krisp_missing_degraded" in barge_in.warnings
 
 
 # ── Injected stt/tts providers ───────────────────────────────────────

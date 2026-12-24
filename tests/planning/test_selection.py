@@ -243,17 +243,18 @@ def test_plan_issues_attribute_gaps_to_pipeline_roles(
     assert [issue.severity for issue in issues] == sorted(issue.severity for issue in issues)
 
 
+@pytest.mark.usefixtures("sdk_only_vad")
 def test_plan_issues_code_a_backend_gap_with_no_extra(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """#1155: the one blocking cause that used to report ``issues == ()``.
 
-    Krisp ships no PyPI package, so the backend declares no extra and no
+    ``acmevad`` needs an SDK with no PyPI package, so the backend declares no extra and no
     missing-extra check can see it. Without its own code the plan was
     ``blocked`` with an empty coded array — a red ``/health/ready`` and nothing
     naming the SDK.
     """
-    _absent(monkeypatch, "krisp_audio")
+    _absent(monkeypatch, "acme_vad_sdk")
     manifest = parse_manifest(
         {
             "project": {"name": "sel"},
@@ -262,7 +263,7 @@ def test_plan_issues_code_a_backend_gap_with_no_extra(
                     "transport": "websocket",
                     "stt": "openai",
                     "tts": "openai",
-                    "vad": "krisp",
+                    "vad": "acmevad",
                 }
             },
         }
@@ -271,19 +272,19 @@ def test_plan_issues_code_a_backend_gap_with_no_extra(
     plan = build_manifest_plan(manifest, environ={"OPENAI_API_KEY": "sk-stub"})
     issues = plan_issues(plan)
 
-    assert plan.blocking_errors() == ("missing_backend:vad:krisp",)
+    assert plan.blocking_errors() == ("missing_backend:vad:acmevad",)
     (issue,) = issues
     assert issue.code == "EASYCAT_E211"
     assert issue.reason == "missing_backend"
     # The field is the blocking reason's own ``<role>:<provider>`` entry, so a
     # consumer can join the coded row to the reason it explains.
-    assert issue.field == "vad:krisp"
+    assert issue.field == "vad:acmevad"
     assert issue.role == "vad"
     assert issue.severity == "blocking"
-    assert "krisp" in issue.detail
+    assert "acmevad" in issue.detail
     # The whole point of a separate code: no install command for an extra the
     # backend does not have.
-    assert "krisp" in issue.fix
+    assert "acmevad" in issue.fix
     assert "uv add" not in issue.fix
     assert "uv sync --extra" not in issue.fix
 
@@ -302,14 +303,14 @@ def test_plan_issues_still_code_an_unattributable_backend_entry() -> None:
         missing_env=(),
         missing_extras=(),
         warnings=(),
-        missing_backends=("vad:krisp",),
+        missing_backends=("vad:acmevad",),
     )
 
     (issue,) = plan_issues(plan)
 
     assert plan.has_blocking_errors is True
     assert issue.code == "EASYCAT_E211"
-    assert issue.field == "vad:krisp"
+    assert issue.field == "vad:acmevad"
     assert issue.role == "vad"
 
 

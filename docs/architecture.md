@@ -244,12 +244,12 @@ final transcript.
 
 ## Dual-Backend Fallback
 
-- VAD: `create_vad` auto-resolves Silero → FunASR → TEN → Krisp and raises if
+- VAD: `create_vad` auto-resolves Silero → FunASR → TEN and raises if
   none resolve. When the STT provider ends the turns (`native_endpointing`), the
   VAD only detects barge-in, so `create_session` logs a warning and runs without
   it instead of failing.
-- Noise reduction: `create_noise_reducer` auto-resolves Krisp → RNNoise →
-  passthrough.
+- Noise reduction: `create_noise_reducer` uses RNNoise when it is installed,
+  else passthrough.
 - Echo cancellation: `create_echo_canceller` builds from
   `EchoCancellationConfig` — LiveKitAEC when enabled and available, else
   `PassthroughAEC`; `EasyConfig` derives a transport-aware default via

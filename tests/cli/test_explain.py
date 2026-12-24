@@ -123,7 +123,7 @@ def _plan_keys_and_reasons_from_cli(
     backend = root / "backend.toml"
     backend.write_text(
         '[project]\nname = "schema"\n\n[voice.default]\n'
-        'transport = "websocket"\nstt = "openai"\ntts = "openai"\nvad = "krisp"\n',
+        'transport = "websocket"\nstt = "openai"\ntts = "openai"\nvad = "acmevad"\n',
         encoding="utf-8",
     )
 
@@ -132,7 +132,7 @@ def _plan_keys_and_reasons_from_cli(
     reasons |= {issue["reason"] for issue in _plan_json(cli, defective, monkeypatch)["issues"]}
     reasons |= {
         issue["reason"]
-        for issue in _plan_json(cli, backend, monkeypatch, absent="krisp_audio")["issues"]
+        for issue in _plan_json(cli, backend, monkeypatch, absent="acme_vad_sdk")["issues"]
     }
     reasons.add(selection_issue(ValueError("Unknown VAD backend"), profile="default").reason)
 
@@ -481,6 +481,7 @@ def test_explain_meta_init_schema(cli: CliRunner) -> None:
     assert documented_keys == SCHEMA_V1_KEYS
 
 
+@pytest.mark.usefixtures("sdk_only_vad")
 def test_explain_meta_json_schema_documents_error_fix(
     cli: CliRunner,
     tmp_path: Path,

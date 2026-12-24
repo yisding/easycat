@@ -30,9 +30,8 @@ from dataclasses import dataclass, field
 # The catalog (and the tables below) store the pyproject EXTRA NAME. To detect a
 # missing extra via ``importlib.util.find_spec`` we need an importable module
 # name. Providers that need only core dependencies (OpenAI/Deepgram/
-# ElevenLabs/Cartesia use ``websockets``/``httpx`` directly; Krisp ships no
-# PyPI package) map to ``None`` — there is no additional runtime import to
-# probe, so they are never reported as a missing extra.
+# ElevenLabs/Cartesia use ``websockets``/``httpx`` directly) map to ``None`` — there is
+# no additional runtime import to probe, so they are never reported as a missing extra.
 EXTRA_PROBE_MODULE: dict[str, str | None] = {
     # STT/TTS catalog extras.
     "openai": None,
@@ -172,9 +171,7 @@ TRANSPORT_BACKENDS_BY_CONFIG_TYPE["WebTransportTransportConfig"] = RoleBackend(
 # Backends mirror ``vad/_base.py::VADBackend`` Literal. ``auto`` tries silero
 # first (its extra is the planner's reported extra for ``auto`` so a no-VAD
 # install is flagged); ``silero``/``funasr`` need an onnxruntime extra;
-# ``ten`` needs ``ten-vad``; ``krisp`` is a commercial SDK with no PyPI extra, so
-# it declares a ``probe_module`` instead and a missing SDK is reported as an
-# unbuildable backend rather than a missing extra.
+# ``ten`` needs ``ten-vad``.
 VAD_BACKENDS: dict[str, RoleBackend] = {
     "auto": RoleBackend(
         config_type="VADConfig",
@@ -196,12 +193,6 @@ VAD_BACKENDS: dict[str, RoleBackend] = {
         extra="ten-vad",
         capabilities=frozenset({"endpointing"}),
     ),
-    "krisp": RoleBackend(
-        config_type="VADConfig",
-        extra=None,
-        probe_module="krisp_audio",
-        capabilities=frozenset({"endpointing", "commercial"}),
-    ),
 }
 DEFAULT_VAD = "auto"
 
@@ -209,8 +200,7 @@ DEFAULT_VAD = "auto"
 # ── NOISE_REDUCER ────────────────────────────────────────────────────
 #
 # Backends mirror ``noise_reduction.py::NoiseReducerBackend``. ``auto`` reports
-# the ``rnnoise`` extra (the open-source fallback); ``krisp`` is commercial and
-# declares a ``probe_module`` for the SDK it has no pip extra for.
+# the ``rnnoise`` extra.
 NOISE_REDUCER_BACKENDS: dict[str, RoleBackend] = {
     "auto": RoleBackend(
         config_type="NoiseReducerConfig",
@@ -221,12 +211,6 @@ NOISE_REDUCER_BACKENDS: dict[str, RoleBackend] = {
         config_type="NoiseReducerConfig",
         extra="rnnoise",
         capabilities=frozenset({"noise_reduction", "open_source"}),
-    ),
-    "krisp": RoleBackend(
-        config_type="NoiseReducerConfig",
-        extra=None,
-        probe_module="krisp_audio",
-        capabilities=frozenset({"noise_reduction", "commercial"}),
     ),
 }
 DEFAULT_NOISE_REDUCER = "auto"
@@ -296,7 +280,7 @@ def probe_module_for_extra(
     """Return the importable probe module for ``extra`` (or ``None``).
 
     ``None`` means there is nothing to probe — either no extra is required, or
-    the extra is an empty-dependency marker (deepgram/elevenlabs/cartesia/krisp)
+    the extra is an empty-dependency marker (deepgram/elevenlabs/cartesia)
     that installs no importable package. The planner treats a ``None`` probe as
     "extra is always satisfied" so it never falsely reports it missing.
 

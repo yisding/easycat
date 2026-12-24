@@ -121,10 +121,10 @@ STT declares `native_endpointing` and ends the turns: the plan marks it
 `--json` reports the gap tuples `missing_env`, `missing_extras`, and
 `missing_backends`. `missing_backends` names a selected backend whose SDK is
 absent even though it has no pip extra, as `role:provider` (for example
-`vad:krisp`); like the other two it blocks the plan, because `create_session`
+`vad:acmevad`, a registered backend); like the other two it blocks the plan, because `create_session`
 raises for it. A `barge_in_only` VAD never appears in any of the three for a
 missing extra or SDK; look in `warnings` for
-`vad_extra_silero-vad_missing_degraded` or `vad_backend_krisp_missing_degraded`.
+`vad_extra_silero-vad_missing_degraded` or `vad_backend_<name>_missing_degraded`.
 
 `plan --json` adds an `issues` array next to its existing keys. Each entry
 carries the stable `code` (`EASYCAT_E203` for a missing credential,
