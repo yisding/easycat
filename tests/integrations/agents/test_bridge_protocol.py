@@ -96,7 +96,6 @@ class TestProtocolTypes:
             kind="test",
         )
         assert s.fields["agent"] == "TestAgent"
-        assert s.state_ref is None
 
     def test_recorder_context(self):
         ctx = RecorderContext(

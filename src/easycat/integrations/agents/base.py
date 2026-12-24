@@ -10,7 +10,7 @@ from __future__ import annotations
 import enum
 from collections.abc import AsyncIterator, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal, Protocol, runtime_checkable
 
 from easycat.cancel import CancelToken
@@ -41,33 +41,23 @@ class ExecutionCursor:
     unit_kind: UnitKind | str
     display_name: str = ""
     parent_unit_id: str | None = None
-    sequence: int = 0
     entered_at: int = 0  # monotonic_ns
     committable: bool = False
 
     def with_committable(self, committable: bool) -> ExecutionCursor:
         """Return a copy with a different ``committable`` flag."""
-        return ExecutionCursor(
-            unit_id=self.unit_id,
-            unit_kind=self.unit_kind,
-            display_name=self.display_name,
-            parent_unit_id=self.parent_unit_id,
-            sequence=self.sequence,
-            entered_at=self.entered_at,
-            committable=committable,
-        )
+        return replace(self, committable=committable)
 
 
 @dataclass(frozen=True)
 class FrameworkStateSnapshot:
     """JSON-safe snapshot of framework state at a point in time.
 
-    Small fields go in ``fields`` (target: < 4 KB inline).  Anything
-    larger goes via ``state_ref`` into the artifact store.
+    Keep ``fields`` small (under 4 KB): name a large state instead of
+    copying it.
     """
 
     fields: dict[str, Any] = field(default_factory=dict)
-    state_ref: str | None = None
     kind: str = ""
 
 

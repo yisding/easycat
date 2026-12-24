@@ -105,7 +105,6 @@ async def test_deep_workflow_records_framework_units() -> None:
                 unit_id="user-step-1",
                 unit_kind=UnitKind.WORKFLOW_NODE,
                 display_name="analyze",
-                sequence=0,
             )
             with recorder.unit(cursor):
                 pass

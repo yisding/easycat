@@ -49,7 +49,6 @@ class DirectChatBridge:
             unit_kind=UnitKind.AGENT,
             display_name="DirectChat",
             parent_unit_id=None,
-            sequence=len(self._history) + 1,
             entered_at=time.monotonic_ns(),
             committable=False,
         )

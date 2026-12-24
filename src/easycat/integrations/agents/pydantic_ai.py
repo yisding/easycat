@@ -401,13 +401,10 @@ class PydanticAIBridge:
                 "active_node": self._active_node,
                 "session_count": len(self._graph_states),
             }
-            # State may be large — use artifact ref if needed.
-            state_ref = None
             if self._state is not None:
                 try:
                     state_json = serialize_framework_state(_safe_state_dict(self._state))
                     if len(state_json) > 4096:
-                        state_ref = f"state-{uuid4().hex[:16]}"
                         fields["state_summary"] = type(self._state).__name__
                     else:
                         fields["state"] = json.loads(state_json.decode("utf-8"))
@@ -415,7 +412,6 @@ class PydanticAIBridge:
                     fields["state_summary"] = type(self._state).__name__
             return FrameworkStateSnapshot(
                 fields=fields,
-                state_ref=state_ref,
                 kind="pydantic_ai_graph",
             )
         return FrameworkStateSnapshot(

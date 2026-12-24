@@ -636,7 +636,6 @@ class AgentBridgeContractSuite(ContractSuite):
                 f"reset() must rotate declared isolation identity {field_name!r}"
             )
         assert reset.kind == initial.kind
-        assert reset.state_ref == initial.state_ref
         assert reset_fields == initial_fields, (
             "reset() must restore every stable field to its fresh-session value"
         )
