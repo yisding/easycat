@@ -157,7 +157,9 @@ lives in [`tests/contracts/test_transport_contracts.py`](../../tests/contracts/t
   `pending_playout_ms() -> float`; the session then uses that number instead.
   Return only audio that `clear_audio()` could still discard. The session also
   stops sending while the number is above 5000, so a bounded playback queue needs
-  room for a little more than 5 seconds.
+  room for a little more than 5 seconds. The estimate is not used when the STT
+  ends the turns and no VAD works: nothing could notice an interruption then, so
+  the turn ends once everything has been sent.
 
 ## Optional: protected playback for in-band DTMF
 
