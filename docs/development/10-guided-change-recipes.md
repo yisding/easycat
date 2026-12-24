@@ -136,7 +136,7 @@ Tests:
 - [`tests/events/test_events.py`](../../tests/events/test_events.py)
 - [`tests/session/test_journal_sink.py`](../../tests/session/test_journal_sink.py)
 - [`tests/test_public_api.py`](../../tests/test_public_api.py)
-- `tests/docs/test_route_contracts.py::test_events_reference_tracks_public_event_types`
+- `tests/docs/test_reference_sync.py::test_events_reference_tracks_public_event_types`
 - one behavior test at the actual emitter.
 
 Finish with `just guard-docs`.

@@ -1,46 +1,21 @@
 from __future__ import annotations
 
+import ast
+import importlib.util
+
+import pytest
+
+from easycat import EasyConfig, WebSocketTransportConfig, create_session
 from tests.examples._examples_helpers import (
     REPO_ROOT,
-    EasyConfig,
-    WebSocketTransportConfig,
     _DummyAgent,
     _load_slim_example,
     _skip_unless_langchain_v0,
-    _top_level_example_names,
-    _visible_code_line_count,
-    ast,
-    create_session,
-    importlib,
-    pytest,
 )
 
 
 def test_openai_agents_voice_example_imports(monkeypatch: pytest.MonkeyPatch):
     _load_slim_example(monkeypatch, "examples.openai_agents_voice", framework="agents")
-
-
-def test_top_level_examples_do_not_alias_easycat_imports() -> None:
-    aliased: list[str] = []
-
-    for example_name in sorted(_top_level_example_names()):
-        path = REPO_ROOT / "examples" / example_name
-        module = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in ast.walk(module):
-            if isinstance(node, ast.Import):
-                for alias in node.names:
-                    if alias.asname and alias.name.startswith("easycat"):
-                        aliased.append(f"{example_name}:{node.lineno}: import {alias.name}")
-            elif isinstance(node, ast.ImportFrom) and node.module == "easycat":
-                for alias in node.names:
-                    if alias.asname:
-                        aliased.append(
-                            f"{example_name}:{node.lineno}: from easycat import {alias.name}"
-                        )
-
-    assert not aliased, "Top-level examples should teach EasyCat names without aliases: " + (
-        "; ".join(aliased)
-    )
 
 
 def test_pydantic_ai_example_imports(monkeypatch: pytest.MonkeyPatch):
@@ -125,31 +100,6 @@ def test_session_actions_openai_example_imports(monkeypatch: pytest.MonkeyPatch)
 
 def test_session_actions_pydantic_example_imports(monkeypatch: pytest.MonkeyPatch):
     _load_slim_example(monkeypatch, "examples.session_actions_pydantic", framework="pydantic_ai")
-
-
-def test_session_actions_pydantic_model_can_be_overridden_by_env() -> None:
-    path = REPO_ROOT / "examples/session_actions_pydantic.py"
-    module = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-
-    agent_calls = [
-        node
-        for node in ast.walk(module)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "Agent"
-    ]
-
-    assert len(agent_calls) == 1
-    model_arg = agent_calls[0].args[0]
-    assert isinstance(model_arg, ast.Call)
-    assert isinstance(model_arg.func, ast.Attribute)
-    assert isinstance(model_arg.func.value, ast.Name)
-    assert model_arg.func.value.id == "os"
-    assert model_arg.func.attr == "getenv"
-    assert [arg.value for arg in model_arg.args if isinstance(arg, ast.Constant)] == [
-        "PYDANTIC_AI_MODEL",
-        "openai:gpt-5.2",
-    ]
 
 
 def test_pydantic_ai_workflow_voice_example_imports(monkeypatch: pytest.MonkeyPatch):
@@ -293,25 +243,19 @@ def test_twilio_example_factory(monkeypatch: pytest.MonkeyPatch):
     assert app is not None
 
 
-def test_twilio_example_uses_manager_feedback_lifecycle():
-    path = REPO_ROOT / "examples" / "twilio_app.py"
-    source = path.read_text(encoding="utf-8")
+@pytest.mark.parametrize("path", ["/twiml", "/status"])
+def test_twilio_example_rejects_unsigned_webhooks(
+    monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    pytest.importorskip("agents")
+    testclient = pytest.importorskip("fastapi.testclient")
+    monkeypatch.setenv("TWILIO_AUTH_TOKEN", "twilio-test-token")
+    from examples import twilio_app
 
-    # Authentication preflight, bounded capacity, and idempotent call-bound
-    # grants are intentionally visible in this maintained production example.
-    assert _visible_code_line_count(path) <= 180
-    assert "WebSocketSessionRuntime(" in source
-    assert "runtime_feedback=True" in source
-    assert "TwilioCallSessionIndex" in source
-    assert "session_slots" not in source
-    assert "twilio_websocket_signature_process_request" in source
-    assert "twilio_app_settings_from_env" in source
-    assert "twilio_form_items_from_request" in source
-    assert "twilio_stream_parameters_from_form" in source
-    assert "os.getenv" not in source
-    assert "parse_qsl" not in source
-    assert "validate_twilio_webhook_signature" not in source
-    assert "attach_runtime_feedback" not in source
+    app = twilio_app.create_app(api_key="test-key", stream_url="wss://example.com/stream")
+    response = testclient.TestClient(app).post(path, data={"CallSid": "CA123"})
+
+    assert response.status_code == 403
 
 
 def test_twilio_example_missing_openai_key_is_actionable(
@@ -353,21 +297,20 @@ def test_telnyx_example_factory(monkeypatch: pytest.MonkeyPatch):
     assert app is not None
 
 
-def test_telnyx_example_uses_manager_feedback_lifecycle():
-    path = REPO_ROOT / "examples" / "telnyx_app.py"
-    source = path.read_text(encoding="utf-8")
+@pytest.mark.parametrize("path", ["/telnyx", "/status"])
+def test_telnyx_example_rejects_unsigned_webhooks(
+    monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    pytest.importorskip("agents")
+    testclient = pytest.importorskip("fastapi.testclient")
+    monkeypatch.setenv("TELNYX_API_KEY", "telnyx-test-key")
+    monkeypatch.setenv("TELNYX_PUBLIC_KEY", "dGVzdC1wdWJsaWMta2V5")
+    from examples import telnyx_app
 
-    # Authentication posture, bounded capacity, and the outbound client seam
-    # are intentionally visible in this maintained production example.
-    assert _visible_code_line_count(path) <= 180
-    assert "WebSocketSessionRuntime(" in source
-    assert "runtime_feedback=True" in source
-    assert "session_slots" not in source
-    assert "verify_telnyx_webhook_signature" in source
-    assert "telnyx_app_settings_from_env" in source
-    assert "TelnyxOutboundClient" in source
-    assert "bearer_token_matches" in source
-    assert "attach_runtime_feedback" not in source
+    app = telnyx_app.create_app(api_key="test-key", stream_url="wss://example.com/stream")
+    response = testclient.TestClient(app).post(path, json={"data": {}})
+
+    assert response.status_code == 403
 
 
 def test_telnyx_example_missing_openai_key_is_actionable(

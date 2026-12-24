@@ -116,29 +116,3 @@ def _make_turn_ctx() -> object:
     from easycat.cancel import CancelToken
 
     return TurnContext(turn_id="turn-1", cancel_token=CancelToken())
-
-
-_LATENCY_DOC = REPO_ROOT / "docs/latency.md"
-
-_LATENCY_DEFAULT_ROW = re.compile(
-    r"^\| `(?P<cls>\w+)\.(?P<field>\w+)` \| `(?P<value>[0-9]+(?:\.[0-9]+)?)` \|",
-    re.MULTILINE,
-)
-
-
-def _latency_config_classes() -> dict[str, type]:
-    from easycat.integrations.agents import AgentRunnerConfig
-    from easycat.session._types import SessionConfig
-    from easycat.smart_turn import SmartTurnConfig
-    from easycat.transports.local import LocalTransportConfig
-    from easycat.turn_manager import TurnManagerConfig
-    from easycat.vad import VADConfig
-
-    return {
-        "AgentRunnerConfig": AgentRunnerConfig,
-        "LocalTransportConfig": LocalTransportConfig,
-        "SessionConfig": SessionConfig,
-        "SmartTurnConfig": SmartTurnConfig,
-        "TurnManagerConfig": TurnManagerConfig,
-        "VADConfig": VADConfig,
-    }

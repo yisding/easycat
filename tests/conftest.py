@@ -32,7 +32,7 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 _MAX_AUTO_XDIST_WORKERS = 8
 
 # Near-pure prose/route-scanning trees whose whole directory is guard coverage.
-GUARD_DIRS = {"tests/docs", "tests/install", "tests/examples"}
+GUARD_DIRS = {"tests/docs", "tests/examples"}
 # Individual root-level guard modules that scan Markdown, routes, or generated
 # blocks rather than exercising product runtime.
 GUARD_FILES = {
@@ -40,7 +40,6 @@ GUARD_FILES = {
     "tests/test_markdown_links.py",
     "tests/test_llms_txt.py",
     "tests/test_regen_guard_commands.py",
-    "tests/test_contributing.py",
     # Teaching prose/generated-block scanners; the rest of tests/teaching is
     # behavioral (executes chapter scripts) and stays in the fast loop.
     "tests/teaching/test_regen_teaching_chapters.py",

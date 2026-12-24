@@ -54,6 +54,7 @@ def test_openai_defaults_match_the_planner_default_provider_names():
 
     config = EasyConfig(openai_api_key="test-key")
     assert type(config.stt) is stt_catalog.providers["openai-realtime"][1]
+    assert EasyConfig(openai_api_key="test-key", stt="openai-realtime").stt == config.stt
     assert type(config.tts) is tts_catalog.providers["openai"][1]
 
     plan = build_provider_plan(

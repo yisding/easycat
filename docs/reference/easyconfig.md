@@ -7,7 +7,7 @@ need separate treatment. `EasyConfigError` remains a `ValueError` for existing
 callers and carries code `EASYCAT_E105`.
 
 This page is the handwritten reference for every `EasyConfig` field. It is kept honest
-by `tests/docs/test_route_contracts.py::test_easyconfig_reference_tracks_config_fields`,
+by `tests/docs/test_reference_sync.py::test_easyconfig_reference_tracks_config_fields`,
 which compares each section against the live dataclass fields — the same
 pattern that keeps [public-api.md](../public-api.md) in sync with
 `easycat.__all__`.
