@@ -353,6 +353,7 @@ extend-immutable-calls = ["typer.Option", "typer.Argument"]
 "src/easycat/server/webrtc_routes.py" = ["T201"]
 "src/easycat/server/websocket.py" = ["T201"]
 "src/easycat/server/webtransport.py" = ["T201"]
+"src/easycat/telephony/_voice_server.py" = ["T201"]
 # ── Complexity-lint grandfather list (M4) ─────────────────────────
 # Pre-existing C901/PLR0912/PLR0915 offenders at the time the rules were
 # enabled.  Fix a file → delete its line.  Do not add new entries.

@@ -505,6 +505,29 @@ async def test_cancelled_http_cleanup_still_waits_for_media_listener() -> None:
     assert media_server.waited is True
 
 
+def test_the_running_server_says_where_it_listens(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = TwilioVoiceServerConfig(
+        host="127.0.0.1",
+        media_port=8766,
+        http_host="0.0.0.0",
+        http_port=8000,
+        stream_url="wss://example/media",
+        twilio_auth_token="tw-secret",
+    )
+
+    async def body(_h: ServerHarness) -> None:
+        pass
+
+    asyncio.run(_harness(monkeypatch).run(lambda t: EasyConfig.phone(transport=t), config, body))
+
+    output = capsys.readouterr().out
+    assert "Twilio webhook: http://0.0.0.0:8000/twiml" in output
+    assert "call audio: ws://127.0.0.1:8766" in output
+    assert "tw-secret" not in output
+
+
 def test_media_listener_bounds_messages_and_disables_compression(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

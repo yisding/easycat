@@ -131,15 +131,12 @@ async def serve_voice_app(
         media_server=media_server,
         endpoints=OperationalEndpoints(runtime.gate, auth=_metrics_auth(config.http_host)),
     )
-    logger.info(
-        "%s voice server ready: media ws://%s:%s, webhook http://%s:%s%s",
-        carrier,
-        config.host,
-        config.media_port,
-        config.http_host,
-        config.http_port,
-        webhook_path,
+    print(
+        f"\nServer ready. {carrier} webhook: "
+        f"http://{config.http_host}:{config.http_port}{webhook_path}, "
+        f"call audio: ws://{config.host}:{config.media_port}"
     )
+    print("Press Ctrl+C to stop.\n")
 
     event = create_shutdown_event()
     try:
