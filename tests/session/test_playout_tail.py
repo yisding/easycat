@@ -804,6 +804,16 @@ async def test_interrupted_greeting_does_not_count_against_the_callers_turn() ->
         assert interruption.turn_id is None
 
 
+async def test_caller_who_interrupts_the_greeting_hears_the_reply() -> None:
+    async with _Call(greeting="Welcome to the clinic.") as call:
+        await call.session.event_bus.emit(CallAnswered(call_sid="CA1"))
+        await call.reply_sent()
+        call.far_end.caller_speaks()
+        await _until(lambda: call.unheard_at[Interruption])
+
+        await call.reply_sent(frames=2 * _REPLY_FRAMES)
+
+
 async def test_one_interruption_for_a_reply_queued_behind_the_greeting() -> None:
     async with _Call(greeting="Welcome to the clinic.") as call:
         await call.session.event_bus.emit(CallAnswered(call_sid="CA1"))

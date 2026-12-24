@@ -124,6 +124,23 @@ async def test_wait_ended_returns_when_the_caller_leaves() -> None:
         assert not call.session._closed  # the block closes it
 
 
+async def test_session_started_again_after_the_caller_left_waits_for_the_next_one() -> None:
+    call = _Call()
+    await call.session.start()
+    call.far_end.caller_hangs_up()
+    await asyncio.wait_for(call.session.wait_ended(), 1)
+
+    await call.session.start()
+    ended = asyncio.create_task(call.session.wait_ended())
+    call.far_end.caller_speaks()
+    await call.reply_sent()
+    assert not ended.done()
+
+    call.far_end.caller_hangs_up()
+    await asyncio.wait_for(ended, 1)
+    await call.session.stop()
+
+
 # ── The bot ends the call ──────────────────────────────────────────
 
 

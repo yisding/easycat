@@ -224,6 +224,7 @@ async def test_session_audio_broadcaster_drops_slow_listener_frames_and_closes_c
 
     broadcaster.close()
     await broadcaster.drain_audit_events()
+    assert not any(session.event_bus._handlers.values())
     assert broadcaster.listener_count == 0
     assert broadcaster.dropped_frames == 1
     assert broadcaster.dropped_frames_by_listener == {}

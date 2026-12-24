@@ -529,6 +529,33 @@ class TestStageExecuteRecording:
         assert all(record.output_ref is None for record in journal.read())
         assert artifacts._current_bytes == 0
 
+    async def test_processed_audio_keeps_the_capture_decision_of_its_input(self):
+        consent = {"enabled": False}
+
+        class _ConsentIsGivenMeanwhile:
+            async def process(self, chunk):
+                consent["enabled"] = True
+                return AudioChunk(data=chunk.data, format=chunk.format)
+
+        journal = InMemoryRingBuffer(capacity=100)
+        artifacts = InMemoryArtifactStore()
+        ctx = RunContext(
+            run_id="run-1",
+            session_id="sess-1",
+            runtime_mode="chained_pipeline",
+            journal=journal,
+            artifact_store=artifacts,
+            audio_capture_enabled=lambda: consent["enabled"],
+        )
+        chunk = AudioChunk(data=b"\x01\x00" * 160, format=PCM16_MONO_16K)
+
+        cleaned = await AudioStage(_ConsentIsGivenMeanwhile()).execute(chunk, ctx, _make_turn())
+        await STTStage(_StubSTT()).execute(cleaned, ctx, _make_turn())
+
+        assert cleaned is not chunk
+        assert consent["enabled"]
+        assert artifacts._current_bytes == 0
+
     async def test_smart_turn_does_not_capture_mixed_consent_window(self):
         journal = InMemoryRingBuffer(capacity=100)
         artifacts = InMemoryArtifactStore()

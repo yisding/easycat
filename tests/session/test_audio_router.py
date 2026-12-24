@@ -29,11 +29,13 @@ from easycat.runtime.context import RunContext
 from easycat.runtime.scope import RuntimeScope
 from easycat.session._audio_router import AudioRouter
 from easycat.session._journal_sink import SessionJournalSink
+from easycat.session._session import Session
 from easycat.stages.audio import AudioStage
 from easycat.stages.stt import STTStage
 from easycat.stages.transport import TransportStage
 from easycat.stages.vad import VADStage
 from easycat.turn_manager import TurnManager, TurnManagerConfig, TurnManagerState
+from tests.session._session_core_helpers import _full_config
 from tests.session._wiring_helpers import make_wiring
 
 # ── Test doubles ─────────────────────────────────────────────
@@ -867,6 +869,19 @@ async def test_gated_replay_enqueues_chunks_and_transitions_to_bot_speaking():
     assert state["tm"].state == TurnManagerState.BOT_SPEAKING
     assert state["queue"].qsize() == 2
     assert router._replay_chunks_pending == 2
+
+
+@pytest.mark.asyncio
+async def test_cutting_off_a_gated_replay_forgets_its_chunks():
+    """Otherwise the next reply would count as the end of that replay."""
+    session = Session(_full_config())
+    router = session._audio_router
+
+    await router.gated_replay([TTSAudio(chunk=_make_chunk())])
+    assert router._replay_chunks_pending == 1
+    await session.cancel_tts_playback()
+
+    assert router._replay_chunks_pending == 0
 
 
 @pytest.mark.asyncio

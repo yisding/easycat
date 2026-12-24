@@ -264,7 +264,9 @@ class TurnManager:
 
         # Optional smart-turn model: is the user done, or only pausing?
         detector = self._config.endpoint_detector
-        self._detect_endpoint: _DetectEndpoint | None = detector.detect if detector else None
+        self._detect_endpoint: _DetectEndpoint | None = (
+            None if detector is None else detector.detect
+        )
 
         # Optional journal hook for state-transition records.  Session
         # calls :meth:`bind_journal` during wiring; TurnManager stays

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from unittest.mock import Mock
 
 import pytest
 
@@ -295,7 +296,10 @@ async def test_session_barge_in_streaming_task_cancel_records_interruption():
 
 
 @pytest.mark.asyncio
-async def test_session_barge_in_writes_interruption_journal_record():
+@pytest.mark.parametrize("notified", [True, False])
+async def test_session_barge_in_writes_interruption_journal_record(
+    notified: bool, monkeypatch: pytest.MonkeyPatch
+):
     agent = FastDoneAgent()
     tts = SlowStartTTS()
     journal = InMemoryRingBuffer()
@@ -311,6 +315,9 @@ async def test_session_barge_in_writes_interruption_journal_record():
             journal=journal,
         )
     )
+    if not notified:
+        failing_bridge = Mock(side_effect=RuntimeError("history is read-only"))
+        monkeypatch.setattr(agent, "apply_interruption", failing_bridge)
     token = CancelToken()
     session._turn = TurnContext("turn-interruption-journal", token)
 
@@ -332,7 +339,7 @@ async def test_session_barge_in_writes_interruption_journal_record():
         "source": "streaming_turn",
         "mode": "truncate",
         "text_spoken": "",
-        "notified": True,
+        "notified": notified,
     }
 
 

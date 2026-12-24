@@ -496,6 +496,23 @@ async def test_buffered_transport_delivery_unscoped_falls_back_to_active_turn() 
 
 
 @pytest.mark.asyncio
+async def test_buffered_audio_of_an_earlier_turn_does_not_count_for_the_current_one() -> None:
+    session = Session(_full_config(transport=ReportingTransport()))
+    current = session._begin_turn("current")
+    seen: list[AudioOut] = []
+    session.event_bus.subscribe(AudioOut, seen.append)
+
+    await session.event_bus.emit(
+        TransportAudioDelivered(
+            chunk=_make_chunk(16), session_id=session.session_id, turn_id="earlier"
+        )
+    )
+
+    assert current.audio_bytes_sent == 0
+    assert [event.turn_id for event in seen] == ["earlier"]
+
+
+@pytest.mark.asyncio
 async def test_buffered_transport_delivery_unscoped_idle_session_is_dropped() -> None:
     session = Session(_full_config(transport=ReportingTransport()))
 

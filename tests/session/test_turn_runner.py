@@ -3610,6 +3610,45 @@ async def test_send_text_records_total_latency_metric() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_new_text_journals_how_much_of_the_replaced_reply_was_delivered() -> None:
+    class _SlowOnTheFirstText(_TestBridgeBase):
+        async def invoke(
+            self,
+            turn_input: AgentTurnInput,
+            recorder: AgentRecorder,
+            cancel_token: CancelToken | None = None,
+        ) -> AsyncIterator[AgentBridgeEvent]:
+            yield AgentBridgeEvent(kind="text_delta", text="Reply.")
+            if turn_input.text == "first":
+                await asyncio.Event().wait()
+            yield AgentBridgeEvent(kind="done", text="Reply.")
+
+    journal = InMemoryRingBuffer(capacity=64)
+    config = SessionConfig(
+        runtime_mode="text_session", agent=_SlowOnTheFirstText(), journal=journal
+    )
+    session = Session(config)
+    replying = asyncio.Event()
+    session.on(AgentDelta, lambda _event: replying.set())
+    first = asyncio.create_task(session.send_text("first"))
+    await asyncio.wait_for(replying.wait(), 1)
+
+    assert await session.send_text("second") == "Reply."
+
+    await asyncio.gather(first, return_exceptions=True)
+    [interruption] = [
+        record for record in journal.read() if record.name == "assistant_interruption_notified"
+    ]
+    assert interruption.data == {
+        "source": "text_session",
+        "mode": "truncate",
+        "text_spoken": "Reply.",
+        "notified": True,
+    }
+    await session.stop()
+
+
+@pytest.mark.asyncio
 async def test_send_text_dispatches_tool_events_with_correlation() -> None:
     """The text path translates tool events via the shared dispatch.
 
