@@ -95,8 +95,11 @@ def has_current_journal(conn: sqlite3.Connection, path: str | Path) -> bool:
     if "schema_version" in tables:
         version = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
     if version != JOURNAL_SCHEMA_VERSION:
+        found = (
+            "no journal format version" if version is None else f"journal format version {version}"
+        )
         raise JournalVersionError(
-            f"{path} has journal format version {version}, and this easycat reads only "
+            f"{path} has {found}, and this easycat reads only "
             f"version {JOURNAL_SCHEMA_VERSION}. Open it with the easycat that wrote it."
         )
     return True

@@ -1309,8 +1309,15 @@ class TestBundlePartialJournal:
 
         assert "tags" not in recovered
 
-    @pytest.mark.parametrize("version", [1, 3, None])
-    def test_from_partial_journal_refuses_another_format_version(self, tmp_path, version):
+    @pytest.mark.parametrize(
+        ("version", "found"),
+        [
+            (1, "journal format version 1"),
+            (3, "journal format version 3"),
+            (None, "no journal format version"),
+        ],
+    )
+    def test_from_partial_journal_refuses_another_format_version(self, tmp_path, version, found):
         db_path = tmp_path / "other-version.sqlite"
         _write_sqlite_journal(db_path, [{"sequence": 1}])
         conn = sqlite3.connect(db_path)
@@ -1324,7 +1331,7 @@ class TestBundlePartialJournal:
             RunBundle.from_partial_journal(db_path)
 
         assert str(exc_info.value) == (
-            f"{db_path} has journal format version {version}, and this easycat reads only "
+            f"{db_path} has {found}, and this easycat reads only "
             "version 2. Open it with the easycat that wrote it."
         )
 

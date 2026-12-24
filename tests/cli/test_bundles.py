@@ -2207,8 +2207,12 @@ def test_journal_from_another_format_version_is_refused(
     payload = json.loads(result.stdout)
     assert result.exit_code == 5
     assert payload["command"] == command
-    detail = payload.get("context", {}).get("detail", payload["message"])
-    assert "has journal format version 1, and this easycat reads only version 2" in detail
+    refusal = "has journal format version 1, and this easycat reads only version 2"
+    assert refusal in payload["message"]
+
+    human = cli.invoke(app, [*argv, str(journal)])
+    assert human.exit_code == 5
+    assert refusal in " ".join(human.stderr.split())
 
 
 def test_inspect_locked_sqlite_journal_message(
