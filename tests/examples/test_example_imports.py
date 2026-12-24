@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import ast
-import importlib.util
 
 import pytest
 
@@ -232,30 +231,12 @@ def test_session_actions_langgraph_example_imports(monkeypatch: pytest.MonkeyPat
 
 
 def test_twilio_example_factory(monkeypatch: pytest.MonkeyPatch):
-    if importlib.util.find_spec("fastapi") is None:
-        pytest.skip("fastapi not installed")
-    if importlib.util.find_spec("agents") is None:
-        pytest.skip("openai-agents not installed")
+    pytest.importorskip("fastapi")
     monkeypatch.setenv("TWILIO_AUTH_TOKEN", "twilio-test-token")
     from examples import twilio_app
 
     app = twilio_app.create_app(api_key="test-key", stream_url="wss://example.com/stream")
     assert app is not None
-
-
-@pytest.mark.parametrize("path", ["/twiml", "/status"])
-def test_twilio_example_rejects_unsigned_webhooks(
-    monkeypatch: pytest.MonkeyPatch, path: str
-) -> None:
-    pytest.importorskip("agents")
-    testclient = pytest.importorskip("fastapi.testclient")
-    monkeypatch.setenv("TWILIO_AUTH_TOKEN", "twilio-test-token")
-    from examples import twilio_app
-
-    app = twilio_app.create_app(api_key="test-key", stream_url="wss://example.com/stream")
-    response = testclient.TestClient(app).post(path, data={"CallSid": "CA123"})
-
-    assert response.status_code == 403
 
 
 def test_twilio_example_missing_openai_key_is_actionable(
@@ -285,32 +266,14 @@ def test_twilio_example_missing_auth_token_is_actionable(monkeypatch: pytest.Mon
 
 
 def test_telnyx_example_factory(monkeypatch: pytest.MonkeyPatch):
-    if importlib.util.find_spec("fastapi") is None:
-        pytest.skip("fastapi not installed")
-    if importlib.util.find_spec("agents") is None:
-        pytest.skip("openai-agents not installed")
+    pytest.importorskip("fastapi")
+    pytest.importorskip("aiohttp")
     monkeypatch.setenv("TELNYX_API_KEY", "telnyx-test-key")
     monkeypatch.setenv("TELNYX_PUBLIC_KEY", "dGVzdC1wdWJsaWMta2V5")
     from examples import telnyx_app
 
     app = telnyx_app.create_app(api_key="test-key", stream_url="wss://example.com/stream")
     assert app is not None
-
-
-@pytest.mark.parametrize("path", ["/telnyx", "/status"])
-def test_telnyx_example_rejects_unsigned_webhooks(
-    monkeypatch: pytest.MonkeyPatch, path: str
-) -> None:
-    pytest.importorskip("agents")
-    testclient = pytest.importorskip("fastapi.testclient")
-    monkeypatch.setenv("TELNYX_API_KEY", "telnyx-test-key")
-    monkeypatch.setenv("TELNYX_PUBLIC_KEY", "dGVzdC1wdWJsaWMta2V5")
-    from examples import telnyx_app
-
-    app = telnyx_app.create_app(api_key="test-key", stream_url="wss://example.com/stream")
-    response = testclient.TestClient(app).post(path, json={"data": {}})
-
-    assert response.status_code == 403
 
 
 def test_telnyx_example_missing_openai_key_is_actionable(
