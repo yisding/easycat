@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from easycat._provider_catalog import ProviderCatalog
+from easycat._transport_pacing import wait_for_transport_room
 from easycat.audio_format import AudioChunk, AudioFormat
 from easycat.events import STTEventType, TTSEventType
 from easycat.runtime.capabilities import close_if_supported
@@ -145,6 +146,7 @@ async def speak(
     try:
         async for event in tts.synthesize(TTSInput(text=text)):
             if event.type == TTSEventType.AUDIO and event.audio is not None:
+                await wait_for_transport_room(transport)
                 delivered = await transport.send_audio(event.audio)
                 if delivered is None or bool(delivered):
                     accepted_chunks += 1

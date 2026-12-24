@@ -155,7 +155,9 @@ lives in [`tests/contracts/test_transport_contracts.py`](../../tests/contracts/t
   help, EasyCat estimates that from the length of the audio it sent. If your
   transport knows how much it still has to play, add
   `pending_playout_ms() -> float`; the session then uses that number instead.
-  Return only audio that `clear_audio()` could still discard.
+  Return only audio that `clear_audio()` could still discard. The session also
+  stops sending while the number is above 5000, so a bounded playback queue needs
+  room for a little more than 5 seconds.
 
 ## Optional: protected playback for in-band DTMF
 

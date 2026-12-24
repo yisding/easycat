@@ -109,6 +109,12 @@ versioning contract that begins at 1.0.0 is documented in
 
 ### Fixed
 
+- Long replies are no longer cut short on microphone and WebRTC sessions. A TTS
+  service that ran more than about 10 seconds ahead of playback (2 seconds on
+  WebRTC with 20 ms chunks) overran the transport's queue, and the rest of the
+  reply was dropped. Audio is now sent about 5 seconds ahead and waits in the
+  session's own queue, which holds two minutes of 20 ms chunks.
+  `easycat.recipes.speak()` had the same fault.
 - Barge-in works for the whole reply. When synthesis had finished but the phone
   provider or browser was still playing the reply, caller speech started a new
   turn without clearing that audio, so the bot kept talking over the caller and

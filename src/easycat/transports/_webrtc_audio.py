@@ -131,6 +131,8 @@ class OutboundAudioSource:
     """Queue-backed source that produces paced 20 ms Opus-compatible frames."""
 
     _AEC_REF_QUEUE_MAX: ClassVar[int] = 100
+    # Room for ``TRANSPORT_LEAD_MS`` of audio in chunks as short as 10 ms.
+    _OUTBOUND_QUEUE_MAX: ClassVar[int] = 500
     # Backlog cap for not-yet-emitted delivery events: a slow EventBus
     # subscriber must not grow memory without bound during sustained playback.
     # Overflow drops the oldest events; the retained ones stay FIFO.
@@ -140,7 +142,9 @@ class OutboundAudioSource:
     _ACLOSE_TIMEOUT_S: ClassVar[float] = WEBRTC_AUDIO_ACLOSE_TIMEOUT_S
 
     def __init__(self) -> None:
-        self._queue: asyncio.Queue[_QueuedOutboundChunk] = asyncio.Queue(maxsize=100)
+        self._queue: asyncio.Queue[_QueuedOutboundChunk] = asyncio.Queue(
+            maxsize=self._OUTBOUND_QUEUE_MAX
+        )
         self._pending: deque[_QueuedOutboundChunk] = deque()
         self._queued_bytes = 0
         self._pts = 0

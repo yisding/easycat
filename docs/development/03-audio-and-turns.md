@@ -319,6 +319,12 @@ rejects the arriving frame and emits an `inbound_queue_full`
 for current size and policy; do not duplicate those numbers in downstream
 docs or code.
 
+A transport that plays in real time can hold only so much. While it reports more
+than a few seconds of unplayed audio through `pending_playout_ms()`, the drain
+loop leaves the next chunk in the session's queue
+([`_transport_pacing.py`](../../src/easycat/_transport_pacing.py)), where a
+barge-in can still flush it.
+
 The router counts a chunk as in flight before awaiting the send lock, so a
 dequeued-but-contended chunk cannot disappear from both queue depth and drain
 accounting. See

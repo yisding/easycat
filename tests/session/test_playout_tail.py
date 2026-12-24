@@ -15,6 +15,7 @@ from typing import Any, Self
 
 import pytest
 
+from easycat._transport_pacing import wait_for_transport_room
 from easycat.audio_format import PCM16_MONO_16K, AudioChunk
 from easycat.events import (
     BotStoppedSpeaking,
@@ -29,6 +30,7 @@ from easycat.events import (
     VADStartSpeaking,
     VADStopSpeaking,
 )
+from easycat.recipes import speak
 from easycat.runtime import InMemoryRingBuffer
 from easycat.session._session import Session
 from easycat.session._types import SessionConfig
@@ -273,6 +275,70 @@ async def test_transport_that_stops_accepting_audio_does_not_hold_the_turn(
         await _until(lambda: call.unheard_at[BotStoppedSpeaking])
 
         assert len(call.far_end.sent) == 3
+
+
+# ── Replies longer than the transport can hold ─────────────────────
+
+
+class _SmallBufferFarEnd(_BufferingFarEnd):
+    """Rejects audio beyond 200 ms, and reports how much it still has to play."""
+
+    rejected = 0
+
+    def pending_playout_ms(self) -> float:
+        return self.unheard_ms
+
+    async def send_audio(self, chunk: AudioChunk) -> bool:
+        if self.unheard_ms + chunk.duration_ms > 200:
+            self.rejected += 1
+            return False
+        return await super().send_audio(chunk)
+
+
+async def test_reply_longer_than_the_transport_buffer_is_heard_in_full(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("easycat._transport_pacing.TRANSPORT_LEAD_MS", 100)
+    far_end = _SmallBufferFarEnd()
+    async with _Call(transport=far_end) as call:
+        far_end.caller_speaks()
+        await _until(lambda: call.unheard_at[BotStoppedSpeaking])
+
+        assert len(far_end.sent) == _REPLY_FRAMES
+        assert far_end.rejected == 0
+
+
+async def test_barge_in_drops_the_audio_waiting_for_room(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("easycat._transport_pacing.TRANSPORT_LEAD_MS", 100)
+    far_end = _SmallBufferFarEnd()
+    async with _Call(transport=far_end) as call:
+        far_end.caller_speaks()
+        await call.reply_sent(frames=8)
+        far_end.caller_starts()
+        await _until(lambda: call.unheard_at[Interruption])
+        sent = len(far_end.sent)
+        await asyncio.sleep(0.15)
+
+        assert len(far_end.sent) == sent < _REPLY_FRAMES
+
+
+async def test_speak_recipe_does_not_overrun_the_transport(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("easycat._transport_pacing.TRANSPORT_LEAD_MS", 100)
+    far_end = _SmallBufferFarEnd()
+
+    assert await speak(far_end, _REPLY, tts=_TTS(_REPLY_FRAMES)) == (_REPLY_FRAMES, 0)
+
+
+async def test_pacing_gives_up_when_playback_has_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("easycat._transport_pacing._STALL_TIMEOUT_S", 0.05)
+
+    class _Paused:
+        def pending_playout_ms(self) -> float:
+            return 60_000
+
+    await asyncio.wait_for(wait_for_transport_room(_Paused()), timeout=1)
 
 
 # ── What the caller heard ──────────────────────────────────────────

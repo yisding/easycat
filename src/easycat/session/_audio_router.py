@@ -34,6 +34,7 @@ from easycat._concurrency import SurvivorCapacityError
 from easycat._dtmf_tones import DTMFPlaybackCancelled, DTMFPlaybackOutcome, DTMFTonePlayback
 from easycat._env import is_truthy
 from easycat._log_context import bind_turn
+from easycat._transport_pacing import wait_for_transport_room
 from easycat.audio_format import AudioChunk
 from easycat.events import (
     AudioIn,
@@ -557,9 +558,9 @@ class AudioRouter:
         The wait is event-driven (``_outbound_idle``) rather than a
         busy-poll on ``sleep(0)``, so a backpressured/slow transport does
         not spin the event loop and compete with the drain task for loop
-        time.  If the transport's ``send_audio`` stays blocked (network
-        backpressure, stalled connection) the bounded ``timeout`` prevents
-        turn cleanup from hanging indefinitely.
+        time.  A queue that has not moved for ``timeout`` seconds (network
+        backpressure, stalled connection) ends the wait, so cleanup never
+        hangs indefinitely; a long reply that is still playing does not.
 
         Transports with a local speaker buffer (duck-typed
         ``pending_playout_ms``) are additionally waited on so the queue
@@ -574,14 +575,8 @@ class AudioRouter:
         """
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout
-        if self._outbound_task and not self._outbound_task.done():  # noqa: SIM102 nested branches preserve decision context
-            if self._outbound_in_flight != 0 or not self._outbound_queue.empty():
-                self._update_outbound_idle()
-                try:
-                    await asyncio.wait_for(self._outbound_idle.wait(), timeout=timeout)
-                except TimeoutError:
-                    logger.warning("Outbound queue drain timed out after %.1fs", timeout)
-                    return
+        if not await self._await_outbound_idle_while_moving(lambda: True, stall_timeout=timeout):
+            return
         # The queue is drained, but a local speaker buffer may still hold
         # seconds of audio.  Extend the playout deadline to cover the
         # transport's reported queued playout (with a ~0.5s margin) so the
@@ -636,7 +631,9 @@ class AudioRouter:
         takes long to play; it gives up only when the transport stops accepting
         audio.
         """
-        if not await self._await_outbound_idle_while_moving(still_wanted):
+        if not await self._await_outbound_idle_while_moving(
+            still_wanted, stall_timeout=_AUDIO_DRAIN_TIMEOUT_S
+        ):
             return
         await self.flush_trailing_playback_mark(turn)
         loop = asyncio.get_running_loop()
@@ -660,7 +657,12 @@ class AudioRouter:
             and not turn.all_sent_audio_acknowledged
         )
 
-    async def _await_outbound_idle_while_moving(self, still_wanted: Callable[[], bool]) -> bool:
+    async def _await_outbound_idle_while_moving(
+        self,
+        still_wanted: Callable[[], bool],
+        *,
+        stall_timeout: float,
+    ) -> bool:
         """Wait for the outbound queue to empty; return ``False`` if it stalls.
 
         Synthesis is over by now, so a queue that still moves only gets shorter.
@@ -673,10 +675,10 @@ class AudioRouter:
                 return True
             waiting_before = self._outbound_queue.qsize()
             try:
-                await asyncio.wait_for(self._outbound_idle.wait(), timeout=_AUDIO_DRAIN_TIMEOUT_S)
+                await asyncio.wait_for(self._outbound_idle.wait(), timeout=stall_timeout)
             except TimeoutError:
                 if self._outbound_queue.qsize() >= waiting_before:
-                    logger.warning("Outbound queue stalled for %.1fs", _AUDIO_DRAIN_TIMEOUT_S)
+                    logger.warning("Outbound queue drain timed out after %.1fs", stall_timeout)
                     return False
         return False
 
@@ -1800,6 +1802,8 @@ class AudioRouter:
         while True:
             if not self._is_running() and self._outbound_queue.empty():
                 break
+            # Before the chunk leaves the queue, so a barge-in can flush it.
+            await wait_for_transport_room(self._transport, still_wanted=self._is_running)
             try:
                 chunk = await self._outbound_queue.get()
             except asyncio.QueueEmpty:

@@ -55,7 +55,9 @@ if TYPE_CHECKING:
     from easycat.session._session import Session
     from easycat.session._types import SessionConfig
 
-_OUTBOUND_QUEUE_MAX_SIZE = 500
+# Holds a long reply that TTS finished well ahead of playback: two minutes of
+# 20 ms chunks. The transport itself is only sent a few seconds at a time.
+_OUTBOUND_QUEUE_MAX_SIZE = 6000
 _OUTBOUND_QUEUE_POLICY = DropPolicy.DROP_NEWEST
 _OUTBOUND_QUEUE_NAME = "outbound_audio"
 
