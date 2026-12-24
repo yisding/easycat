@@ -3,7 +3,7 @@
 EasyCat separates the object that performs work from the wrapper that records
 the work, and separates both from the catalog that constructs named
 integrations. This keeps third-party providers small while giving the runtime
-uniform lifecycle, error, discovery, and replay behavior.
+uniform lifecycle, error, discovery, and recording behavior.
 
 ## 5.1 Three Different Concepts
 
@@ -11,7 +11,7 @@ uniform lifecycle, error, discovery, and replay behavior.
 flowchart LR
     CATALOG["ProviderCatalog\nname + config + metadata"]
     PROVIDER["provider instance\nprotocol behavior"]
-    STAGE["stage wrapper\njournal + replay + errors"]
+    STAGE["stage wrapper\njournal + artifacts + errors"]
     ORCH["session collaborator\nwhen and why to call"]
 
     CATALOG -->|constructs| PROVIDER
@@ -423,8 +423,8 @@ uv run easycat init my-vad --template provider
 
 - **Subclassing a framework base unnecessarily:** structural protocols are the
   public boundary.
-- **Writing a custom stage for a normal provider:** it bypasses shared replay
-  and error semantics.
+- **Writing a custom stage for a normal provider:** it bypasses the shared
+  recording and error handling.
 - **Using `isinstance` as conformance proof:** run the behavioral contract
   suite.
 - **Adding metadata in doctor/scaffold only:** the catalog must be the source.

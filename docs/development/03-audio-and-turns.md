@@ -99,7 +99,7 @@ it off for the session instead of ending the call
 ([`tests/session/test_native_endpointing_barge_in.py`](../../tests/session/test_native_endpointing_barge_in.py)).
 
 [`AudioStage`](../../src/easycat/stages/audio.py) groups AEC and noise
-reduction as one replay stage but preserves the internal AEC-before-NR order.
+reduction as one stage but preserves the internal AEC-before-NR order.
 Noise reduction is nonlinear and can destroy the relationship the adaptive
 echo canceller needs to converge.
 

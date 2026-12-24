@@ -117,7 +117,7 @@ starting points.
 - Paths beginning with `src/easycat/` are library implementation.
 - Paths beginning with `tests/` are executable contract evidence.
 - “Provider” means a concrete integration behind a structural protocol.
-- “Stage” means EasyCat's journal/replay wrapper around a provider or
+- “Stage” means EasyCat's journaling wrapper around a provider or
   decision boundary.
 - “Session” means one conversation. Multi-client process ownership belongs
   above it.
