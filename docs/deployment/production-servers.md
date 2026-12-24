@@ -332,8 +332,9 @@ and a liveness probe at `/health/live`. A full server is healthy, so do not
 restart it for a failed readiness probe.
 
 `/metrics` answers with `active_sessions`, `max_sessions`, `draining`,
-`requests_total`, and `sessions_rejected_total` (callers turned away because the
-server was full or draining, or because their token was wrong). It is open when
+`requests_total` (HTTP requests, without the callers' WebSocket connections), and
+`sessions_rejected_total` (callers turned away because the server was full or
+draining, or because their token was wrong). It is open when
 the server has no token, which a public bind does not allow by accident. The phone
 servers have no caller token, so there it is `EASYCAT_SERVE_TOKEN`; without that
 variable, `/metrics` answers `401` unless `http_host` is a loopback address.
