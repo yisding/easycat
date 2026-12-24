@@ -361,9 +361,6 @@ def _serve(
     web.run_app(app, host=host, port=port, print=None, handle_signals=handle_signals)
 
 
-# ── Async-friendly variant for callers already inside an event loop ─
-
-
 __all__ = [
     "DebuggerSource",
     "serve_bundle",

@@ -1,10 +1,9 @@
 """Shared stdlib-only PCM decode helpers for the debug/debugger audio paths.
 
-Three near-identical decoders used to live in :mod:`easycat.debug._audio_health`
-(``_iter_int16``), :mod:`easycat.debugger._aec` (``_pcm_to_samples``), and
-:mod:`easycat.debugger._waveform` (its inline decode loop).  They all turned a
-little-endian PCM blob into mono signed-integer samples, with subtly different
-edge-case handling.  This module is the single source of truth they now call.
+Turns a little-endian PCM blob into mono signed-integer samples.
+:mod:`easycat.debug._audio_health`, :mod:`easycat.debugger._aec`, and
+:mod:`easycat.debugger._waveform` all decode through this module, so they treat
+odd-sized and multi-channel blobs alike.
 
 DEPENDENCY CONSTRAINT: ``numpy``/``audioop`` are NOT available — ``audioop`` was
 removed from the stdlib in Python 3.13 and never carried mu-law helpers we could

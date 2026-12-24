@@ -118,8 +118,7 @@ def _filter_and_paginate(
     """Return ``(page, total)`` so the UI can render "X of N".
 
     ``limit`` and ``offset`` are validated by the HTTP boundary before this
-    helper runs. The previous endpoint returned ``page_size`` as ``total``,
-    which made it impossible to render a real pager and confused tooling.
+    helper runs. ``total`` counts every matching record, not only this page.
     """
     full = _filter_records(
         records,

@@ -23,10 +23,9 @@ class STTStage(ProviderStage):
 
     ``execute`` accepts one audio chunk at a time, hands it to the
     provider's ``send_audio``, and journals a ``stage_start`` /
-    ``stage_complete`` pair.  The chunk's bytes are stored as a
-    ``replay_critical`` artifact and attached to ``stage_start`` via
-    ``input_ref``, so a recording holds the exact audio the provider
-    received.
+    ``stage_complete`` pair.  The chunk's bytes are stored as an
+    artifact and attached to ``stage_start`` via ``input_ref``, so a
+    recording holds the exact audio the provider received.
     """
 
     name = "stt"

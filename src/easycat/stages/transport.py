@@ -31,9 +31,9 @@ class TransportStage(ProviderStage):
     """Stage wrapper around a :class:`Transport`.
 
     ``execute`` wraps the outbound ``send_audio`` call: the chunk's
-    bytes are stored as a ``replay_critical`` artifact and attached to
-    ``stage_complete`` via ``output_ref``, so a recording holds
-    exactly what the transport pushed toward the client.
+    bytes are stored as an artifact and attached to ``stage_complete``
+    via ``output_ref``, so a recording holds exactly what the transport
+    pushed toward the client.
     """
 
     name = "transport"
