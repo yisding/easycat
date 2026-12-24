@@ -1,8 +1,8 @@
 # Journal Durability Guarantees
 
 This page is the single source for the journal's numeric guarantees — the
-batch-commit window, the `PRAGMA synchronous` setting, and the per-backend
-crash-recovery matrix. The deployment guides
+batch-commit window, the `PRAGMA synchronous` setting, and crash recovery. The
+deployment guides
 ([docker.md](../../../docs/deployment/docker.md),
 [production-servers.md](../../../docs/deployment/production-servers.md)) link
 here for those numbers instead of restating them, so a change to
@@ -106,12 +106,11 @@ application-level voice pipeline issues.
 
 For environments where kernel-crash durability matters:
 
-1. **Litestream** (`journal_backend="sqlite+litestream"`) — ships WAL
-   segments to S3 every ~1 second, bounding loss to the replication
-   interval
-2. **libSQL** (`journal_backend="libsql"`) — embedded replica with
-   async remote sync, bounding loss to the sync interval
-3. **`synchronous=FULL`** — forces `fsync()` on every commit; adds
+1. **A Litestream sidecar** — a separate process that ships WAL segments
+   to object storage every ~1 second, bounding loss to the replication
+   interval. It needs no EasyCat setting; the recipe is in
+   [docker.md](../../../docs/deployment/docker.md#copying-journals-to-object-storage-with-litestream)
+2. **`synchronous=FULL`** — forces `fsync()` on every commit; adds
    storage-dependent latency (~1-10ms per turn on SSD, ~50-200ms on
    EBS). Not recommended for real-time voice.
 
@@ -143,21 +142,6 @@ exists without a `clean_close` marker):
 
 SQLite's native WAL recovery handles any uncheckpointed WAL pages
 automatically — no special handling is needed.
-
-### Backend support
-
-Crash recovery (crash-dump promotion + `RecoveredSessionMarker` at
-`sequence=0` + truncating the live journal to start fresh at
-`sequence=1`) is provided by the **SQLite** and **`sqlite+litestream`**
-backends only.
-
-The **libSQL** backend (`journal_backend="libsql"`) does **not**
-implement crash recovery. It mirrors only the clean-reuse truncation:
-if a session id is reused after a clean close, the prior records are
-deleted. If a libSQL session is reused after an unclean shutdown, it
-continues appending into the existing table with a continued sequence
-counter and emits **no** recovery marker. Use the SQLite backend if
-crash-recovery semantics are required.
 
 ## Storage layout
 
@@ -227,9 +211,8 @@ EasyCat performs logical finalization and physical backend teardown as one
 internally owned operation:
 
 - `Session._finalize_debug_backends()` writes the journal's clean-close marker,
-  closes live resources such as SQLite connections, Litestream sidecars,
-  libSQL sync threads, and in-memory artifact stores, then installs the
-  preserved read-only postmortem view.
+  closes the journal and the artifact store, then installs the preserved
+  read-only postmortem view.
 - `await session.stop()` is the one public teardown verb: `force=False`
   (default) drains in-flight work gracefully, `force=True` cancels it
   first. Both end by finalizing the same backends — the difference is

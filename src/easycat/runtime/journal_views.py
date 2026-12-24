@@ -18,8 +18,7 @@ class ReadonlySqliteJournal:
     """Read-only wrapper over a persisted SQLite journal file.
 
     Used after session teardown so callers can still inspect or export
-    the final journal after the live backend connection, Litestream
-    sidecar, or libSQL sync thread has been closed.
+    the final journal after the live backend connection has been closed.
     """
 
     def __init__(self, db_path: str | Path, *, degraded: bool = False) -> None:

@@ -4,13 +4,9 @@ Backend implementations live in sibling modules:
 
 - :mod:`easycat.runtime.journal_memory` — ``InMemoryRingBuffer``
 - :mod:`easycat.runtime.journal_sqlite` — ``SqliteJournal``
-- :mod:`easycat.runtime.journal_litestream` — ``LitestreamSqliteJournal``
-- :mod:`easycat.runtime.journal_libsql` — ``LibsqlJournal``
-- :mod:`easycat.runtime.journal_sql` — the base the SQL backends share
 - :mod:`easycat.runtime.journal_views` — ``ReadonlySqliteJournal`` /
   ``FrozenJournalSnapshot``
 - :mod:`easycat.runtime.journal_retention` — ``run_retention``
-- :mod:`easycat.runtime.journal_factory` — ``create_journal``
 """
 
 from __future__ import annotations
@@ -301,8 +297,8 @@ class JournalView:
         the oldest retained record, ``follow`` yields a synthetic
         :class:`BufferOverflow` notice (``data['dropped_from'] == 'follow_gap'``
         with ``data['gap']`` = number of skipped sequences) so the consumer has
-        an in-band signal that the sequence stream is non-contiguous.  Persistent
-        backends (SQLite/libSQL) retain every record, so no gap occurs there.
+        an in-band signal that the sequence stream is non-contiguous.  A SQLite
+        journal retains every record, so no gap occurs there.
 
         **Stopping:** the loop exits when *stop* (an :class:`asyncio.Event`) is
         set, or when the caller closes the generator (``aclose()`` / breaking

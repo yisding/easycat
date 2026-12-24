@@ -1,7 +1,7 @@
-"""Config, environment, and journal safety defaults.
+"""Config and journal safety defaults.
 
-Hard-coded allowlists keep obvious credentials out of generated config and
-environment metadata. The journal write filter always scrubs secrets and can
+A hard-coded allowlist keeps obvious credentials out of the config snapshot in
+a bundle. The journal write filter always scrubs secrets and can
 optionally scrub PII, while its default deliberately preserves normal
 transcript, agent-output, and tool-result text so replay remains useful.
 Journal records and exported bundles therefore remain sensitive.
@@ -9,14 +9,12 @@ Journal records and exported bundles therefore remain sensitive.
 
 from __future__ import annotations
 
-import os
 from collections.abc import Iterable
 from dataclasses import dataclass, field, is_dataclass, replace
 from dataclasses import fields as dc_fields
 from enum import Enum
 from itertools import islice
 from typing import Any
-from urllib.parse import urlparse
 
 from easycat.redaction import RedactionPolicy, redact_text, redact_value
 from easycat.runtime.records import ErrorInfo, JournalRecord
@@ -48,7 +46,6 @@ SAFE_CONFIG_FIELDS: frozenset[str] = frozenset(
         "interruption_mode",
         "on_agent_failure",
         # Journal config (safe to report)
-        "journal_backend",
         "journal_capacity",
         "journal_redaction",
         "journal_retention",
@@ -66,32 +63,6 @@ _SECRET_FRAGMENTS: frozenset[str] = frozenset(
         "password",
         "credential",
         "auth",
-    }
-)
-
-# ── Environment variable allowlist ────────────────────────────────
-
-SAFE_ENV_VARS: frozenset[str] = frozenset(
-    {
-        # EasyCat runtime control
-        "EASYCAT_DEBUG",
-        "EASYCAT_DATA_DIR",
-        # Journal backend adapters (presence only — values may contain paths)
-        "EASYCAT_JOURNAL_LITESTREAM_REPLICA",
-        "EASYCAT_LIBSQL_URL",
-        # Deployment identification (non-secret, useful for bundles)
-        "HOSTNAME",
-        "REGION",
-        "DEPLOY_ENV",
-    }
-)
-
-# Vars whose values are URLs that may embed credentials or signed query
-# params.  ``safe_env_snapshot`` reduces these to ``scheme://host`` form.
-_URL_VALUED_VARS: frozenset[str] = frozenset(
-    {
-        "EASYCAT_JOURNAL_LITESTREAM_REPLICA",
-        "EASYCAT_LIBSQL_URL",
     }
 )
 
@@ -323,35 +294,6 @@ def safe_config_snapshot(config: object) -> dict[str, Any]:
             continue
         if val is not None:
             result[name] = _safe_repr(val)
-    return result
-
-
-def _sanitize_url(raw: str) -> str:
-    """Reduce a URL to ``scheme://host`` so credentials/query params are stripped."""
-    try:
-        parsed = urlparse(raw)
-        scheme = parsed.scheme or "unknown"
-        host = parsed.hostname or "unknown"
-        return f"{scheme}://{host}"
-    except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
-        return "<redacted>"
-
-
-def safe_env_snapshot() -> dict[str, str]:
-    """Return a dict of allowlisted environment variables that are set.
-
-    URL-valued vars (``EASYCAT_LIBSQL_URL``, etc.) are reduced to
-    ``scheme://host`` to avoid leaking embedded credentials or signed
-    query parameters.
-    """
-    result: dict[str, str] = {}
-    for var in SAFE_ENV_VARS:
-        if var not in os.environ:
-            continue
-        if var in _URL_VALUED_VARS:
-            result[var] = _sanitize_url(os.environ[var])
-        else:
-            result[var] = os.environ[var]
     return result
 
 

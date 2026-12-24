@@ -56,7 +56,8 @@ from easycat.runtime.capabilities import (
     bind_identity_sink_if_supported,
     is_passthrough_provider,
 )
-from easycat.runtime.journal_factory import create_journal
+from easycat.runtime.journal_memory import InMemoryRingBuffer
+from easycat.runtime.journal_sqlite import SqliteJournal
 from easycat.session._session import Session
 from easycat.session._types import Agent as _AgentProto
 from easycat.session._types import SessionConfig, SessionHelper
@@ -268,6 +269,34 @@ def _create_artifact_store(
     if debug == "full":
         return FilesystemArtifactStore(session_id, data_dir=data_dir)
     return InMemoryArtifactStore()
+
+
+def _create_journal(
+    config: _AgentSessionConfig,
+    session_id: str,
+    artifact_store: InMemoryArtifactStore | FilesystemArtifactStore | None,
+) -> InMemoryRingBuffer | SqliteJournal:
+    """Open the journal: a SQLite file for ``debug="full"``, memory for ``"light"``."""
+    if config.debug == "full":
+        journal = SqliteJournal(
+            session_id,
+            data_dir=config.data_dir,
+            retention_mode=config.journal_retention,
+            redaction=config.journal_redaction,
+        )
+        logger.info("Journal: session=%s backend=sqlite path=%s", session_id, journal.db_path)
+        return journal
+    logger.info(
+        "Journal: session=%s backend=in-memory capacity=%d", session_id, config.journal_capacity
+    )
+    return InMemoryRingBuffer(
+        capacity=config.journal_capacity,
+        # The ring buffer drops an artifact with the last record that names it.
+        artifact_store=(
+            artifact_store if isinstance(artifact_store, InMemoryArtifactStore) else None
+        ),
+        redaction=config.journal_redaction,
+    )
 
 
 def _normalized_smart_turn(config: EasyConfig) -> SmartTurnConfig:
@@ -544,18 +573,7 @@ def _create_debug_resources(
     if config.debug == "off":
         return _DebugResources(artifact_store=artifact_store, journal=None)
     try:
-        journal = create_journal(
-            session_id,
-            debug=config.debug,
-            backend=config.journal_backend,
-            capacity=config.journal_capacity,
-            redaction=config.journal_redaction,
-            artifact_store=(
-                artifact_store if isinstance(artifact_store, InMemoryArtifactStore) else None
-            ),
-            retention_mode=config.journal_retention,
-            data_dir=config.data_dir,
-        )
+        journal = _create_journal(config, session_id, artifact_store)
     except BaseException:
         _close_factory_resource(artifact_store)
         raise
@@ -1004,7 +1022,6 @@ def create_text_session(
     debug: Literal["off", "light", "full"] = "light",
     slow_handler_threshold_s: float | None = 0.005,
     handler_error_policy: Literal["continue", "raise"] = "continue",
-    journal_backend: Literal["sqlite", "sqlite+litestream", "libsql"] = "sqlite",
     journal_capacity: int = 10_000,
     journal_redaction: Literal["secrets", "pii"] = "secrets",
     journal_retention: Literal["archive", "delete"] = "archive",
@@ -1046,7 +1063,6 @@ def create_text_session(
         debug=debug,
         slow_handler_threshold_s=slow_handler_threshold_s,
         handler_error_policy=handler_error_policy,
-        journal_backend=journal_backend,
         journal_capacity=journal_capacity,
         journal_redaction=journal_redaction,
         journal_retention=journal_retention,
@@ -1114,7 +1130,6 @@ def create_text_session(
 
     session._easycat_config = SimpleNamespace(
         debug=config.debug,
-        journal_backend=config.journal_backend,
         journal_capacity=config.journal_capacity,
         journal_redaction=config.journal_redaction,
         journal_retention=config.journal_retention,

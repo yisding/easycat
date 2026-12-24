@@ -1005,28 +1005,6 @@ async def test_session_stop_idempotent():
 
 
 @pytest.mark.asyncio
-async def test_closed_session_stop_retries_pending_debug_backend_close() -> None:
-    class PendingCloseJournal(TrackingJournal):
-        @property
-        def close_complete(self) -> bool:
-            return self.close_calls >= 2
-
-    journal = PendingCloseJournal()
-    session = Session(_full_config(journal=journal))
-
-    await session.stop()
-
-    assert session._closed is True
-    assert journal.close_calls == 1
-    assert session._debug_backends._pending_journal_close is journal
-
-    await session.stop()
-
-    assert journal.close_calls == 2
-    assert session._debug_backends._pending_journal_close is None
-
-
-@pytest.mark.asyncio
 async def test_manual_turns_are_rejected_while_session_stop_is_in_progress() -> None:
     class BlockingDisconnectTransport(FakeTransport):
         def __init__(self) -> None:

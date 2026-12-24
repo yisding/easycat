@@ -12,9 +12,8 @@ _PASSWORD = "hunter2Tr0ub4dor"
 
 
 # ``scheme://user:password@host`` URLs with a scheme other than http(s)/ws(s).
-# The first three use Litestream replica schemes (``runtime/journal_litestream.py``
-# treats ``s3``/``abs`` userinfo as credentials); the rest are common
-# connection strings that show up in captured logs and exception messages.
+# Backup targets and connection strings like these show up in captured logs and
+# exception messages.
 _NON_HTTP_CREDENTIAL_URLS = [
     pytest.param(f"sftp://backup:{_PASSWORD}@backup.example.com:22/journals", id="sftp"),
     pytest.param(f"s3://AKIAIOSFODNN7EXAMPLE:{_PASSWORD}@bucket/journals", id="s3"),

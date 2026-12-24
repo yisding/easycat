@@ -126,7 +126,6 @@ class _AgentSessionPresetKwargs(TypedDict, total=False):
     debug: Literal["off", "light", "full"]
     slow_handler_threshold_s: float | None
     handler_error_policy: Literal["continue", "raise"]
-    journal_backend: Literal["sqlite", "sqlite+litestream", "libsql"]
     journal_capacity: int
     journal_redaction: Literal["secrets", "pii"]
     journal_retention: Literal["archive", "delete"]
@@ -195,7 +194,6 @@ class _AgentSessionConfig:
     debug: Literal["off", "light", "full"] = "light"
     slow_handler_threshold_s: float | None = 0.005
     handler_error_policy: Literal["continue", "raise"] = "continue"
-    journal_backend: Literal["sqlite", "sqlite+litestream", "libsql"] = "sqlite"
     journal_capacity: int = 10_000
     journal_redaction: Literal["secrets", "pii"] = "secrets"
     journal_retention: Literal["archive", "delete"] = "archive"
@@ -212,7 +210,6 @@ class _AgentSessionConfig:
             debug=self.debug,
             slow_handler_threshold_s=self.slow_handler_threshold_s,
             handler_error_policy=self.handler_error_policy,
-            journal_backend=self.journal_backend,
             journal_capacity=self.journal_capacity,
             journal_redaction=self.journal_redaction,
             journal_retention=self.journal_retention,
@@ -250,8 +247,7 @@ class EasyConfig(_AgentSessionConfig):
         data_dir: Optional root for this session's journals and artifacts.
             When unset, the runtime falls back to ``EASYCAT_DATA_DIR`` or
             ``.easycat``.
-        debug / journal_backend / journal_capacity / journal_redaction /
-        journal_retention:
+        debug / journal_capacity / journal_redaction / journal_retention:
             Debug-journal settings.
         slow_handler_threshold_s / handler_error_policy: Inline EventBus
             diagnostics and failure handling.
@@ -695,7 +691,6 @@ class TextSessionConfig(_AgentSessionConfig):
         debug: Literal["off", "light", "full"] = "light",
         slow_handler_threshold_s: float | None = 0.005,
         handler_error_policy: Literal["continue", "raise"] = "continue",
-        journal_backend: Literal["sqlite", "sqlite+litestream", "libsql"] = "sqlite",
         journal_capacity: int = 10_000,
         journal_redaction: Literal["secrets", "pii"] = "secrets",
         journal_retention: Literal["archive", "delete"] = "archive",
@@ -727,7 +722,6 @@ class TextSessionConfig(_AgentSessionConfig):
                 "debug": (debug, "light"),
                 "slow_handler_threshold_s": (slow_handler_threshold_s, 0.005),
                 "handler_error_policy": (handler_error_policy, "continue"),
-                "journal_backend": (journal_backend, "sqlite"),
                 "journal_capacity": (journal_capacity, 10_000),
                 "journal_redaction": (journal_redaction, "secrets"),
                 "journal_retention": (journal_retention, "archive"),
@@ -756,7 +750,6 @@ class TextSessionConfig(_AgentSessionConfig):
             debug=debug,
             slow_handler_threshold_s=slow_handler_threshold_s,
             handler_error_policy=handler_error_policy,
-            journal_backend=journal_backend,
             journal_capacity=journal_capacity,
             journal_redaction=journal_redaction,
             journal_retention=journal_retention,

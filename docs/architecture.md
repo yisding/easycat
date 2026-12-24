@@ -123,10 +123,9 @@ bot's own voice from the captured mic signal.
   capabilities, such as `playback_acknowledgements()` and
   `protected_playback()`. The `ProtectedPlayback` protocol lets a transport
   hold a barge-in `clear` until an in-band DTMF burst has played; see
-  [Extending transports](extending/transport.md). `runtime/journal_sql.py`
-  holds the shared SQL journal, with one module per backend beside it:
-  `runtime/journal_sqlite.py`, `runtime/journal_litestream.py`, and
-  `runtime/journal_libsql.py`.
+  [Extending transports](extending/transport.md).
+  `runtime/journal_memory.py` holds the in-memory journal (`debug="light"`)
+  and `runtime/journal_sqlite.py` the on-disk one (`debug="full"`).
 - `redaction.py` — the rules that strip secrets and personal data from
   journals, bundles, and CLI output.
 - `stages/` — Pipeline stages wrapping providers with a uniform `execute` /

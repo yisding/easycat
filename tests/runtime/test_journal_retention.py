@@ -21,7 +21,7 @@ from contextlib import contextmanager
 
 import pytest
 
-from easycat.runtime import LitestreamSqliteJournal, SqliteJournal, run_retention
+from easycat.runtime import SqliteJournal, run_retention
 from easycat.runtime import journal_retention as journal_retention_module
 from easycat.runtime._journal_lock import _LOCK_BUCKET_COUNT, journal_file_claim
 from easycat.runtime.records import JournalRecordKind
@@ -677,9 +677,8 @@ def test_fractional_age_and_float_byte_limits_are_accepted(tmp_path):
     assert fresh.exists()
 
 
-@pytest.mark.parametrize("journal_cls", [SqliteJournal, LitestreamSqliteJournal])
-def test_journal_rejects_invalid_retention_mode_at_construction(tmp_path, journal_cls):
+def test_journal_rejects_invalid_retention_mode_at_construction(tmp_path):
     with pytest.raises(ValueError, match="retention mode"):
-        journal_cls("sess", data_dir=tmp_path, retention_mode="bogus")
+        SqliteJournal("sess", data_dir=tmp_path, retention_mode="bogus")
 
     assert not (tmp_path / "journals" / "sess.sqlite").exists()

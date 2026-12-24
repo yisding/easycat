@@ -32,7 +32,6 @@ async def probe() -> dict[str, object]:
                 agent=None,
                 session_id="ch15-postmortem-probe",
                 debug="full",
-                journal_backend="sqlite",
             )
             view = session.journal
             assert view is not None

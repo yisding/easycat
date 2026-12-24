@@ -14,7 +14,6 @@ from easycat.timeouts import TimeoutConfig
 _VALID_MCP_SCHEMES = ("stdio://", "sse://", "http://", "https://")
 _VALID_DEBUG = {"off", "light", "full"}
 _VALID_HANDLER_ERROR_POLICY = {"continue", "raise"}
-_VALID_JOURNAL_BACKEND = {"sqlite", "sqlite+litestream", "libsql"}
 _VALID_JOURNAL_REDACTION = {"secrets", "pii"}
 _VALID_JOURNAL_RETENTION = {"archive", "delete"}
 
@@ -131,7 +130,6 @@ def _validate_common(
     debug: str,
     slow_handler_threshold_s: float | None,
     handler_error_policy: str,
-    journal_backend: str,
     journal_capacity: int,
     journal_redaction: str,
     journal_retention: str,
@@ -145,11 +143,6 @@ def _validate_common(
     if not isinstance(debug, str) or debug not in _VALID_DEBUG:
         raise EasyConfigError(f"Invalid debug={debug!r}. Must be one of {sorted(_VALID_DEBUG)}.")
     _validate_event_dispatch(slow_handler_threshold_s, handler_error_policy)
-    if not isinstance(journal_backend, str) or journal_backend not in _VALID_JOURNAL_BACKEND:
-        raise EasyConfigError(
-            f"Invalid journal_backend={journal_backend!r}. "
-            f"Must be one of {sorted(_VALID_JOURNAL_BACKEND)}."
-        )
     _validate_journal_capacity(journal_capacity)
     _validate_journal_redaction(journal_redaction)
     if not isinstance(journal_retention, str) or journal_retention not in _VALID_JOURNAL_RETENTION:

@@ -366,7 +366,7 @@ class RecoveredSessionMarker(JournalRecord):
 
     On SQLite persistence the typed fields below are mirrored into the base
     ``data`` dict (the journal table has no dedicated columns for them) and
-    rehydrated by ``_SqlJournalBase._row_to_record`` on read.
+    rehydrated by ``_journal_codec._row_to_record`` on read.
     """
 
     kind: JournalRecordKind = JournalRecordKind.RECOVERY

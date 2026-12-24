@@ -1,10 +1,9 @@
-"""Shared SQL schema and record encode/decode helpers for journal backends.
+"""SQL schema and record encode/decode helpers for the SQLite journal.
 
-Single source of truth for the persisted journal row shape: the schema,
-the INSERT statement, the value-tuple builder, and the row decoder live
-together so the SQL backends (:class:`~easycat.runtime.journal_sqlite.SqliteJournal`,
-:class:`~easycat.runtime.journal_libsql.LibsqlJournal`) and the read-only views
-cannot silently diverge.
+The schema, the INSERT statement, the value-tuple builder and the row decoder
+live together so the writer
+(:class:`~easycat.runtime.journal_sqlite.SqliteJournal`) and the read-only view
+(:class:`~easycat.runtime.journal_views.ReadonlySqliteJournal`) cannot diverge.
 """
 
 from __future__ import annotations
@@ -65,11 +64,9 @@ _INDEX_MIGRATION_VERSION = 2
 _INDEX_BACKFILL_BATCH_SIZE = 500
 
 
-# Single source of truth for the persisted INSERT shared by every SQL backend
-# (SqliteJournal / LibsqlJournal).  Keeping the column list, placeholders, and
-# the value-tuple builder (``_encode_journal_row``) together guarantees the two
-# backends cannot silently diverge — a column add/reorder is a one-place change
-# that ``_row_to_record`` round-trips identically for both.
+# The column list, the placeholders and the value-tuple builder
+# (``_encode_journal_row``) must stay in the same order; ``_row_to_record``
+# decodes what they write.
 _JOURNAL_INSERT_SQL = (
     "INSERT INTO journal "
     "(sequence, session_id, kind, name, wall_ns, mono_ns, cpu_ns, "
@@ -284,9 +281,8 @@ def _ensure_index_backfill(conn: Any) -> None:
     Tracked by ``schema_version``: completion is recorded only after every
     historical row has been processed, so a process failure mid-backfill
     safely resumes on the next open. Run this *after* prior-session
-    reconciliation — for the SQLite backend the live table is empty by then
-    (prior rows were promoted/truncated), so the scan is O(0); for libSQL's
-    retained-rows unclean reuse it keeps stage/tag queries correct.
+    reconciliation — the live table is empty by then (prior rows were
+    promoted/truncated), so the scan is O(0).
     """
     version_row = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()
     version = int(version_row[0]) if version_row and version_row[0] is not None else 0

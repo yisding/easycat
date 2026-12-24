@@ -142,31 +142,26 @@ I/O does not run directly on the audio loop.
 
 ## 6.5 Debug Modes
 
-[`create_journal`](../../src/easycat/runtime/journal_factory.py) turns the
-`debug` setting into a precise evidence contract:
+`_create_debug_resources` in
+[`config/_factory.py`](../../src/easycat/config/_factory.py) turns the `debug`
+setting into a precise evidence contract:
 
 | Mode | Journal | Stage detail/artifacts | Intended use |
 | --- | --- | --- | --- |
 | `off` | none | none | lowest overhead, no forensic record |
 | `light` | bounded in-memory ring | turn/control/error history; no per-frame capture | default development/operational context |
-| `full` | selected persistent backend | replay-complete configured detail | production incidents and deep debugging |
+| `full` | SQLite file | replay-complete configured detail | production incidents and deep debugging |
 
 ```mermaid
 flowchart TD
     MODE{"debug"}
     OFF["no journal"]
     LIGHT["InMemoryRingBuffer\nbounded capacity"]
-    FULL{"persistent backend"}
-    SQLITE["SQLite WAL"]
-    LITE["SQLite + Litestream"]
-    LIBSQL["libSQL\nor documented fallback"]
+    FULL["SqliteJournal\none WAL file per session"]
 
     MODE -->|off| OFF
     MODE -->|light| LIGHT
     MODE -->|full| FULL
-    FULL --> SQLITE
-    FULL --> LITE
-    FULL --> LIBSQL
 ```
 
 Light-mode eviction is observable through dropped-record counts and synthetic
@@ -174,7 +169,7 @@ follow gaps. Full-mode durability, clean-close, recovery, and retention are
 specified in
 [`src/easycat/runtime/DURABILITY.md`](../../src/easycat/runtime/DURABILITY.md).
 
-Debug level, storage backend, capacity, retention, redaction, and audio
+Debug level, capacity, retention, redaction, and audio
 capture consent are orthogonal. Increasing debug detail does not override
 capture consent.
 

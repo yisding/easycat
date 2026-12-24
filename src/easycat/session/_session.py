@@ -1737,10 +1737,7 @@ class Session:
                     )
 
             if self._closed:
-                # A bounded libSQL close may have left a strongly-owned retry
-                # pending after this Session first became logically closed.
-                # Give later stop() calls a deterministic opportunity to
-                # finish physical cleanup.
+                # Finish cleanup that an earlier stop() could not.
                 await self._stt_committer.retry_transferred_provider_close()
                 self._finalize_debug_backends()
                 return
@@ -2088,11 +2085,9 @@ class Session:
     def _finalize_debug_backends(self) -> None:
         """Finalize live debug backends and preserve post-stop inspection.
 
-        This closes backend resources such as SQLite connections,
-        Litestream sidecars, libSQL sync threads, and in-memory artifact
-        stores. The session retains a read-only postmortem view, so
-        ``session.journal.read()`` and ``export_debug_bundle()`` continue
-        to work after :meth:`stop`.
+        This closes the journal and the artifact store. The session retains
+        a read-only postmortem view, so ``session.journal.read()`` and
+        ``export_debug_bundle()`` continue to work after :meth:`stop`.
 
         Invoked only by :meth:`stop` (and therefore the ``async with`` exit
         path). Safe to call multiple times.
