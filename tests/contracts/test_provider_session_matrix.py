@@ -103,7 +103,7 @@ def _build_stt_config(config_cls: type) -> Any:
     if config_cls is CartesiaSTTConfig:
         kwargs["model"] = "ink-whisper"
     elif config_cls is ElevenLabsSTTConfig:
-        kwargs["realtime_commit_strategy"] = "manual"
+        kwargs["commit_strategy"] = "manual"
     return config_cls(**kwargs)
 
 

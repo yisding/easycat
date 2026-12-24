@@ -380,7 +380,7 @@ def _build_session_with_flags(
         elevenlabs_api_key = os.environ.get("ELEVENLABS_API_KEY")
         if not elevenlabs_api_key:
             pytest.skip("ELEVENLABS_API_KEY required for ElevenLabs latency benchmark")
-        stt_config = ElevenLabsSTTConfig(api_key=elevenlabs_api_key, mode="realtime")
+        stt_config = ElevenLabsSTTConfig(api_key=elevenlabs_api_key)
     else:
         raise ValueError(f"Unsupported STT provider for benchmark: {stt_provider!r}")
 

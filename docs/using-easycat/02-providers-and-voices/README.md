@@ -96,7 +96,7 @@ effects you should know about:
 - EasyCat's silence settings, such as `end_of_turn_silence_ms`
   ([chapter 3](../03-conversation-controls/)), do nothing. How long a pause survives is up
   to the provider. `ElevenLabsSTTConfig` has a field for it,
-  `realtime_vad_silence_threshold_secs`; the Deepgram and Cartesia configs have none.
+  `vad_silence_threshold_secs`; the Deepgram and Cartesia configs have none.
 - EasyCat's voice activity detection (VAD) has one job left: while the bot thinks or
   speaks, it listens for you talking over it. You can interrupt as usual, as long as a
   VAD is installed. The `quickstart` extra includes one. Without any, EasyCat logs a

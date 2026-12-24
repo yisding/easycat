@@ -87,16 +87,7 @@ def test_elevenlabs_realtime_vad_ends_turns_and_keeps_vad_for_barge_in(monkeypat
 
 def test_elevenlabs_manual_commit_keeps_local_vad(monkeypatch):
     _stub_audio_backends(monkeypatch)
-    config = _build(ElevenLabsSTTConfig(api_key="k", realtime_commit_strategy="manual"))
-
-    session = create_session(config)
-    assert session._enable_vad is True
-    assert session._auto_turn_from_stt_final is False
-
-
-def test_elevenlabs_batch_keeps_local_vad(monkeypatch):
-    _stub_audio_backends(monkeypatch)
-    config = _build(ElevenLabsSTTConfig(api_key="k", mode="batch"))
+    config = _build(ElevenLabsSTTConfig(api_key="k", commit_strategy="manual"))
 
     session = create_session(config)
     assert session._enable_vad is True

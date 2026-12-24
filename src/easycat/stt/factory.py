@@ -67,12 +67,10 @@ def _cartesia_capabilities(config: Any, model: str | None) -> frozenset[str]:
 def _elevenlabs_capabilities(config: Any, model: str | None) -> frozenset[str]:
     del model
     if isinstance(config, ElevenLabsSTTConfig):
-        mode = config.mode
-        commit_strategy = config.realtime_commit_strategy
+        commit_strategy = config.commit_strategy
     else:
-        mode = ElevenLabsSTTConfig.mode
-        commit_strategy = ElevenLabsSTTConfig.realtime_commit_strategy
-    if mode == "realtime" and commit_strategy == "vad":
+        commit_strategy = ElevenLabsSTTConfig.commit_strategy
+    if commit_strategy == "vad":
         return frozenset({"native_endpointing"})
     return frozenset()
 

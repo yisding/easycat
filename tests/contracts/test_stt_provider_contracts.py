@@ -223,8 +223,7 @@ def _elevenlabs_stt() -> ElevenLabsSTT:
     return ElevenLabsSTT(
         ElevenLabsSTTConfig(
             api_key="contract-key",
-            mode="realtime",
-            realtime_commit_strategy="manual",
+            commit_strategy="manual",
             ws_connect=_ws_connect(_elevenlabs_response),
         )
     )

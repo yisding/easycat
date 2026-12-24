@@ -54,7 +54,7 @@ def catalog() -> list[dict[str, object]]:
         _row(
             "elevenlabs_realtime_stt_target",
             "provider_input",
-            ElevenLabsSTTConfig().realtime_sample_rate,
+            ElevenLabsSTTConfig().sample_rate,
         ),
         _format_row(
             "websocket_pipeline_target",
