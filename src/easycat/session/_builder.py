@@ -25,6 +25,8 @@ from easycat._bounded_queue import BoundedAudioQueue, DropPolicy
 from easycat._turn_context import TurnContext
 from easycat.cancel import CancelToken
 from easycat.events import (
+    CallAnswered,
+    CallEnded,
     PlaybackMarkAck,
     STTFinal,
     TransportAudioDelivered,
@@ -213,6 +215,8 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
         capture_aec_reference=cfg.capture_aec_reference,
     )
     session._subscribe_owned(PlaybackMarkAck, audio_router.on_playback_ack)
+    session._subscribe_owned(CallAnswered, audio_router.on_call_boundary)
+    session._subscribe_owned(CallEnded, audio_router.on_call_boundary)
     session._subscribe_owned(TransportAudioDelivered, audio_router.on_audio_delivered)
 
     # ── STTCommitter ─────────────────────────────────────────────
@@ -320,7 +324,10 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
         journal_sink=journal_sink,
         subscribe_event=session._subscribe_owned,
     )
-    session._subscribe_owned(TurnStarted, session._cut_off_greeting)
+    session._subscribe_owned(
+        VADStartSpeaking if session._auto_turn_from_stt_final else TurnStarted,
+        session._cut_off_greeting,
+    )
 
     return SessionComponents(
         run_ctx=run_ctx,

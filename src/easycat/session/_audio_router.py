@@ -35,11 +35,13 @@ from easycat._concurrency import SurvivorCapacityError
 from easycat._dtmf_tones import DTMFPlaybackCancelled, DTMFPlaybackOutcome, DTMFTonePlayback
 from easycat._env import is_truthy
 from easycat._log_context import bind_turn
-from easycat._transport_pacing import wait_for_transport_room
+from easycat._transport_pacing import StallWatch, TransportPacer
 from easycat.audio_format import AudioChunk
 from easycat.events import (
     AudioIn,
     AudioOut,
+    CallAnswered,
+    CallEnded,
     Error,
     ErrorStage,
     EventBus,
@@ -100,8 +102,10 @@ logger = logging.getLogger(__name__)
 # rate is approximate because real frames vary in size.
 _AEC_REFERENCE_CAPTURE_EVERY_N_FRAMES = 50
 
-# How often ``await_playout`` looks again: one audio frame.
+# How often the playout waits look again: one audio frame.
 _PLAYOUT_POLL_S = 0.02
+# Playback that has not moved for this long is not going to finish.
+_PLAYOUT_STALL_S = 2.0
 
 DTMF_TONE_CHUNK_ATTR = "_easycat_dtmf_tone"
 """Chunk attribute marking an in-band DTMF tone frame (set by ``Session``).
@@ -383,6 +387,10 @@ class AudioRouter:
         # the transport.
         self._outbound_in_flight: int = 0
         self._playout_clock = _PlayoutClock()
+        self._pacer = TransportPacer()
+        # Set between a call's end and the start of the next one.
+        self._call_has_ended = False
+        self._input_ignored = False
         self._outbound_idle: asyncio.Event = asyncio.Event()
         self._outbound_idle.set()
         self._outbound_send_lock = asyncio.Lock()
@@ -458,6 +466,8 @@ class AudioRouter:
 
     def start_ingress(self) -> asyncio.Task[None]:
         """Start the transport receive loop."""
+        self._call_has_ended = False
+        self._input_ignored = False
         self._pipeline_task = self._runtime_scope.create_journaled_task(
             self._run_pipeline(),
             name=self._INGRESS_TASK_NAME,
@@ -465,6 +475,15 @@ class AudioRouter:
         )
         self._pipeline_task.add_done_callback(self._runtime_scope.log_task_exception)
         return self._pipeline_task
+
+    def ignore_input(self) -> None:
+        """Discard received audio unprocessed until the next ``start_ingress``.
+
+        For a graceful stop that lets the last reply finish: nothing would answer
+        the caller any more, and a session that lags behind its microphone would
+        notice a hang-up only after working through the backlog.
+        """
+        self._input_ignored = True
 
     def start_outbound(self) -> asyncio.Task[None]:
         """Start the outbound audio drain task."""
@@ -634,27 +653,53 @@ class AudioRouter:
         playback a short margin to acknowledge the last byte, for callers about
         to do something that would discard unheard audio.
 
-        Returns early once ``still_wanted()`` is false. Unlike
-        :meth:`await_drain`, the wait has no fixed limit, because a long reply
-        takes long to play; it gives up only when the transport stops accepting
-        audio.
+        Returns early once ``still_wanted()`` is false or nobody is listening any
+        more. Unlike :meth:`await_drain`, the wait has no fixed limit, because a
+        long reply takes long to play; it gives up only when playback stops.
         """
         if not await self._await_outbound_idle_while_moving(
-            still_wanted, stall_timeout=_AUDIO_DRAIN_TIMEOUT_S
+            lambda: still_wanted() and not self._call_has_ended,
+            stall_timeout=_AUDIO_DRAIN_TIMEOUT_S,
         ):
             return
         await self.flush_trailing_playback_mark(turn)
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + self._remaining_playout_s(turn) + _AUDIO_PLAYOUT_MARGIN_S
-        while still_wanted():
+        ack_deadline = time.monotonic() + self._remaining_playout_s(turn) + _AUDIO_PLAYOUT_MARGIN_S
+        playback = StallWatch(_PLAYOUT_STALL_S)
+        while still_wanted() and not self.listener_has_left:
             remaining = self._remaining_playout_s(turn)
-            if remaining <= 0 and not (confirm and self._playback_ack_outstanding(turn)):
-                return
-            if loop.time() >= deadline:
-                if remaining > 0:
-                    logger.warning("Transport playout drain timed out")
+            if remaining <= 0:
+                acknowledged = not (confirm and self._playback_ack_outstanding(turn))
+                if acknowledged or time.monotonic() >= ack_deadline:
+                    return
+            elif playback.stalled(remaining):
+                logger.warning("Transport playback stopped with %.1fs unheard", remaining)
                 return
             await asyncio.sleep(min(remaining, _PLAYOUT_POLL_S) or _PLAYOUT_POLL_S)
+
+    @property
+    def listener_has_left(self) -> bool:
+        """Whether the connection or the call has ended, so nobody hears the bot."""
+        ingress_ended = self._pipeline_task is not None and self._pipeline_task.done()
+        return ingress_ended or self._call_has_ended
+
+    def on_call_boundary(self, event: CallAnswered | CallEnded) -> None:
+        """Track whether a phone call is up.
+
+        A transport reports the end of a call before its audio stream ends, and
+        waits for the application's ``CallEnded`` handlers in between.
+        """
+        self._call_has_ended = isinstance(event, CallEnded)
+
+    @property
+    def hears_caller_during_playback(self) -> bool:
+        """Whether speech over the bot is noticed while a reply plays out.
+
+        Only a VAD can tell it from noise and echo. A session whose STT ends the
+        turns may run without one, and then starts its next turn from idle.
+        """
+        return not self._auto_turn_from_stt_final() or (
+            self._enable_vad() and self._barge_in_vad_failures < self._MAX_CONSECUTIVE_CHUNK_ERRORS
+        )
 
     def _playback_ack_outstanding(self, turn: TurnContext | None) -> bool:
         """Whether an acknowledging transport has yet to confirm all of ``turn``."""
@@ -673,21 +718,24 @@ class AudioRouter:
     ) -> bool:
         """Wait for the outbound queue to empty; return ``False`` if it stalls.
 
-        Synthesis is over by now, so a queue that still moves only gets shorter.
+        Synthesis is over by now, so the queue only gets shorter, and while the
+        next chunk waits for room in the transport, the transport's buffer does.
         """
+        unsent = StallWatch(stall_timeout)
         while still_wanted():
             if self._outbound_task is None or self._outbound_task.done():
                 return True
             self._update_outbound_idle()
             if self._outbound_idle.is_set():
                 return True
-            waiting_before = self._outbound_queue.qsize()
+            transport_ms = pending_playout_ms(self._transport) or 0.0
+            if unsent.stalled((self._outbound_queue.qsize(), transport_ms)):
+                logger.warning("Outbound queue drain timed out after %.1fs", stall_timeout)
+                return False
             try:
-                await asyncio.wait_for(self._outbound_idle.wait(), timeout=stall_timeout)
+                await asyncio.wait_for(self._outbound_idle.wait(), timeout=_PLAYOUT_POLL_S)
             except TimeoutError:
-                if self._outbound_queue.qsize() >= waiting_before:
-                    logger.warning("Outbound queue drain timed out after %.1fs", stall_timeout)
-                    return False
+                pass
         return False
 
     def _remaining_playout_s(self, turn: TurnContext | None) -> float:
@@ -1165,6 +1213,7 @@ class AudioRouter:
             or self._journal_sink.redaction == "pii"
         )
         masked = AudioChunk(data=bytes(len(chunk.data)), format=chunk.format) if mask else None
+        self._playout_clock.add(chunk.duration_ms / 1000.0)
         self._extend_tone_capture_mask(chunk.duration_ms / 1000)
         if self._transport_reports_audio_delivery:
             self._tone_ms_in_flight = max(0.0, self._tone_ms_in_flight - chunk.duration_ms)
@@ -1529,6 +1578,8 @@ class AudioRouter:
             async for chunk in self._transport.receive_audio():
                 if not self._is_running():
                     break
+                if self._input_ignored:
+                    continue
 
                 # A failure inside a single frame's stage pipeline (noise
                 # reduction, VAD, or STT) must not kill the whole live
@@ -1852,7 +1903,7 @@ class AudioRouter:
             if not self._is_running() and self._outbound_queue.empty():
                 break
             # Before the chunk leaves the queue, so a barge-in can flush it.
-            await wait_for_transport_room(self._transport, still_wanted=self._is_running)
+            await self._pacer.wait_for_room(self._transport, still_wanted=self._is_running)
             try:
                 chunk = await self._outbound_queue.get()
             except asyncio.QueueEmpty:

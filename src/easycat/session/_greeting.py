@@ -108,11 +108,12 @@ class GreetingController:
     def request_interrupt(self) -> bool:
         """Cancel a greeting the caller is talking over.
 
-        Returns whether one was still playing. An interrupted greeting counts
-        as spoken: a later ``CallAnswered`` does not repeat it.
+        Returns whether one was still playing; a second call for the same
+        greeting returns ``False``. An interrupted greeting counts as spoken: a
+        later ``CallAnswered`` does not repeat it.
         """
         task = self._task
-        if task is None or task.done():
+        if task is None or task.done() or task.cancelling():
             return False
         self._spoken = True
         task.cancel()

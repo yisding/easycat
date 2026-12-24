@@ -148,6 +148,8 @@ from easycat.turn_manager import TurnManager, TurnManagerState
 logger = logging.getLogger(__name__)
 _BARGE_IN_CLEANUP_TASK = "barge_in_cleanup"
 _SUPERVISOR_STREAM_COHORT = "supervisor-streams"
+# How often a graceful stop checks whether the reply is still worth waiting for.
+_REPLY_POLL_S = 0.02
 _EventT = TypeVar("_EventT", bound=Event)
 
 # Actions that can discard audio the caller has not heard yet.
@@ -319,6 +321,8 @@ class Session:
         self._stopping = False
         self._stop_task: asyncio.Task[Any] | None = None
         self._stop_force = False
+        # The reply a graceful stop is waiting for has itself called ``stop()``.
+        self._reply_waits_for_stop = False
         self._lifecycle_cleanup_error: Exception | None = None
         self._observability_active = False
         self._closed_event: asyncio.Event | None = None
@@ -1628,8 +1632,8 @@ class Session:
 
         The single public teardown verb.  ``force=False`` (the default)
         lets the reply in progress finish, for up to
-        ``SESSION_GRACEFUL_SPOKEN_TURN_TIMEOUT_S`` (an application prompt for
-        up to ``SESSION_GRACEFUL_PROMPT_TIMEOUT_S``), then tears down.
+        ``SESSION_GRACEFUL_SPOKEN_TURN_TIMEOUT_S``, and an application prompt
+        for up to ``SESSION_GRACEFUL_PROMPT_TIMEOUT_S``, then tears down.
         Speech the caller has not finished is discarded.  ``force=True``
         cancels the pipeline / TTS / outbound tasks first, for when the reply
         does not matter or a graceful stop is hung on a misbehaving provider.
@@ -1689,6 +1693,7 @@ class Session:
                 self._stop_task = current_task
                 self._stop_force = force
                 self._stopping = True
+                self._reply_waits_for_stop = False
                 break
             if active_stop is current_task:
                 return
@@ -1698,6 +1703,8 @@ class Session:
                 self._stop_force = True
                 superseded_task.cancel()
                 break
+            if self._reply_runs_in(self._tts_scheduler.enclosing_turn_tasks()):
+                self._reply_waits_for_stop = True
             cancellation_requests = current_task.cancelling()
             try:
                 await asyncio.shield(active_stop)
@@ -1744,38 +1751,16 @@ class Session:
             # from here is a circular cancel/await, so treat the whole
             # adopted chain like ``current_task``.
             enclosing_tasks = self._tts_scheduler.enclosing_turn_tasks()
-            if not force:
-                try:
-                    await self._finish_spoken_turn(enclosing_tasks)
-                finally:
-                    self._is_running = False
             prompt_task = self._turn_runner.active_application_prompt
             prompt_is_current = prompt_task is not None and prompt_task in enclosing_tasks
-            if (
-                not force
-                and prompt_task is not None
-                and not prompt_is_current
-                and not prompt_task.done()
-            ):
-                # Application prompts are confirmed turn work. Graceful stop
-                # lets them finish with a bound wait so cancellation-resistant
-                # prompts do not hang teardown forever (gh 1025). asyncio.wait
-                # keeps the prompt independent of this graceful owner; once
-                # the bound expires the prompt is cancelled under the same
-                # bounded drain as the force path, so it cannot keep running
-                # against a transport and providers that are being closed.
+            if not force:
+                # The session keeps running meanwhile: the outbound loop would
+                # otherwise exit the first time its queue ran dry, mid-sentence.
                 try:
-                    await asyncio.wait_for(
-                        asyncio.wait({prompt_task}),
-                        timeout=SESSION_GRACEFUL_PROMPT_TIMEOUT_S,
-                    )
-                except TimeoutError:
-                    logger.warning(
-                        "Graceful Session.stop() prompt wait exceeded %.1fs; "
-                        "cancelling the application prompt before teardown",
-                        SESSION_GRACEFUL_PROMPT_TIMEOUT_S,
-                    )
-                    await self._turn_runner.cancel_application_prompt()
+                    await self._finish_spoken_turn(enclosing_tasks)
+                    await self._finish_application_prompt(enclosing_tasks)
+                finally:
+                    self._is_running = False
 
             turn = self._turn
             if turn and not prompt_is_current:
@@ -2014,37 +1999,83 @@ class Session:
         """Let the reply in progress reach the caller before a graceful stop.
 
         Covers a voice turn from the moment the caller finished talking until
-        they have heard the reply. The wait is bounded, and skipped once the
-        connection has ended, since there is then nobody to hear it. The
-        session keeps running meanwhile: the outbound loop would otherwise
-        exit the first time its queue ran dry, mid-sentence. New turns are
-        already refused, so the caller cannot interrupt this last reply:
-        nothing would answer them.
+        they have heard the reply. The wait is bounded, and ends once the caller
+        has left, since there is then nobody to hear it. New turns are already
+        refused, so the caller cannot interrupt this last reply: nothing would
+        answer them.
         """
         turn_task = self._tts_scheduler.active_turn_task
-        pipeline_task = self._audio_router.pipeline_task
         if (
             turn_task is None
-            or turn_task.done()
-            or turn_task in enclosing_tasks
+            or self._reply_runs_in(enclosing_tasks)
             or not self._is_running
-            or pipeline_task is None
-            or pipeline_task.done()
+            or self._audio_router.pipeline_task is None
             or self._turn_manager.state
             not in (TurnManagerState.PROCESSING, TurnManagerState.BOT_SPEAKING)
         ):
             return
-        # Also wake when the caller disconnects part-way through the reply.
-        await asyncio.wait(
-            {turn_task, pipeline_task},
+        self._audio_router.ignore_input()
+        finished = await self._wait_for_reply(
+            turn_task,
             timeout=SESSION_GRACEFUL_SPOKEN_TURN_TIMEOUT_S,
-            return_when=asyncio.FIRST_COMPLETED,
+            still_wanted=lambda: not self._audio_router.listener_has_left,
         )
-        if not turn_task.done() and not pipeline_task.done():
+        if not finished:
             logger.warning(
                 "Graceful Session.stop() waited %.1fs for the reply in progress; cancelling it",
                 SESSION_GRACEFUL_SPOKEN_TURN_TIMEOUT_S,
             )
+
+    async def _finish_application_prompt(self, enclosing_tasks: set[asyncio.Task[Any]]) -> None:
+        """Let a running ``prompt_agent()`` finish before a graceful stop.
+
+        Prompts are confirmed turn work, so they finish even after the caller
+        has left; only their playback is then skipped. The wait is bounded, so
+        a prompt that ignores cancellation cannot hang teardown (gh 1025). Once
+        the bound expires the prompt is cancelled under the same bounded drain
+        as the force path, so it cannot keep running against a transport and
+        providers that are being closed.
+        """
+        prompt_task = self._turn_runner.active_application_prompt
+        if prompt_task is None or self._reply_runs_in(enclosing_tasks):
+            return
+        if not await self._wait_for_reply(prompt_task, timeout=SESSION_GRACEFUL_PROMPT_TIMEOUT_S):
+            logger.warning(
+                "Graceful Session.stop() prompt wait exceeded %.1fs; "
+                "cancelling the application prompt before teardown",
+                SESSION_GRACEFUL_PROMPT_TIMEOUT_S,
+            )
+            await self._turn_runner.cancel_application_prompt()
+
+    def _reply_runs_in(self, tasks: set[asyncio.Task[Any]]) -> bool:
+        """Whether one of ``tasks`` has to go on before the reply can finish."""
+        return not tasks.isdisjoint(
+            {
+                self._tts_scheduler.active_turn_task,
+                self._turn_runner.active_application_prompt,
+                self._audio_router.outbound_task,
+            }
+        )
+
+    async def _wait_for_reply(
+        self,
+        task: asyncio.Task[Any],
+        *,
+        timeout: float,
+        still_wanted: Callable[[], bool] = lambda: True,
+    ) -> bool:
+        """Wait for the task that speaks a reply; return ``False`` on timeout.
+
+        Gives up as soon as the reply itself calls ``stop()``, as ``end_call``
+        does: it then waits for this stop, and this stop must not wait for it.
+        """
+        deadline = time.monotonic() + timeout
+        while not task.done() and still_wanted() and not self._reply_waits_for_stop:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            await asyncio.wait({task}, timeout=min(remaining, _REPLY_POLL_S))
+        return True
 
     def _reset_session_log_context(self) -> None:
         """Restore this task's pre-session logging correlation binding."""
@@ -2107,8 +2138,11 @@ class Session:
         # the cleanup task itself remains owned by detached turn cleanup.
         await asyncio.sleep(0)
         await asyncio.sleep(0)
-        if barge_in and turn:
-            turn.record_barge_in()
+        if barge_in:
+            # A greeting still playing in front of the reply is cut off with it.
+            self._greeting.request_interrupt()
+            if turn:
+                turn.record_barge_in()
         self._tts_scheduler.set_playback_suppressed(True)
         tts_task = self._tts_scheduler.request_turn_cancel()
         self._outbound_queue.flush_for_new_turn()
@@ -2139,15 +2173,22 @@ class Session:
         except Exception:
             logger.exception("Transport playback clear failed%s", context)
 
-    async def _cut_off_greeting(self, event: TurnStarted) -> None:
+    async def _cut_off_greeting(self, _event: TurnStarted | VADStartSpeaking) -> None:
         """Stop the greeting when the caller starts talking over it.
 
         The greeting plays outside any turn, so the turn manager does not see
-        it as bot speech to interrupt. While the outbound classification gate
-        is closed the greeting keeps playing: "Hello?" from whoever picked up
-        is what the classifier is listening to, not a barge-in.
+        it as bot speech to interrupt, unless a reply is already under way
+        behind it. While the outbound classification gate is closed the greeting
+        keeps playing: "Hello?" from whoever picked up is what the classifier is
+        listening to, not a barge-in.
+
+        Runs on ``TurnStarted``, or on ``VADStartSpeaking`` when the STT ends the
+        turns: those turns start on a loudness check, which line noise passes.
         """
-        if self._turn_runner.is_application_turn(event.turn_id) or self._is_gated:
+        if self._is_gated or self._turn_manager.state in (
+            TurnManagerState.PROCESSING,
+            TurnManagerState.BOT_SPEAKING,
+        ):
             return
         if not self._greeting.request_interrupt():
             return
@@ -2156,7 +2197,8 @@ class Session:
         await asyncio.sleep(0)
         self._outbound_queue.flush_for_new_turn()
         await self._clear_transport_playback(barge_in=True)
-        await self._emit(Interruption(turn_id=None))
+        # Not through ``_emit``: that would count it against the caller's new turn.
+        await self.event_bus.emit(Interruption(session_id=self.session_id, turn_id=None))
 
     async def _notify_barge_in(self, turn: TurnContext | None) -> None:
         turn_id = turn.id if turn is not None else None

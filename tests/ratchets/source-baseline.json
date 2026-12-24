@@ -7,7 +7,7 @@
     "gather_return_exceptions": 21,
     "raw_task_spawn": 17,
     "shield_loop": 5,
-    "task_cancelling": 53
+    "task_cancelling": 54
   },
   "entries": [
     "cancelled_error_handler\tconfig/_telephony_wiring.py\t_OutboundPipelineWiring._on_screening_response\texcept asyncio.CancelledError\t5cd2397f33959d65\t0",
@@ -196,6 +196,7 @@
     "task_cancelling\tserver/voice_server.py\tVoiceServer._finish_listener_cleanup_task\tTask.cancelling\t4c4fd1cba5cfda47\t0",
     "task_cancelling\tserver/voice_server.py\tVoiceServer._finish_listener_cleanup_task\tTask.cancelling\t97b0e2d243884e98\t0",
     "task_cancelling\tsession/_audio_router.py\tAudioRouter._await_non_cancellable_send\tTask.cancelling\ted8c5abdab511cda\t0",
+    "task_cancelling\tsession/_greeting.py\tGreetingController.request_interrupt\tTask.cancelling\t9c3f7545bde1e4c1\t0",
     "task_cancelling\tsession/_session.py\tSession._drain_force_runtime_signals\tTask.cancelling\t9a8e082bfd593441\t0",
     "task_cancelling\tsession/_session.py\tSession.stop\tTask.cancelling\tca4bad2549874da3\t0",
     "task_cancelling\tsession/_session.py\tSession.stop\tTask.cancelling\td2e70716c464ec8d\t0",

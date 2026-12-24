@@ -58,12 +58,13 @@ SESSION_BARGE_IN_CUTOFF_TIMEOUT_S: Final = 0.4
 # cancellation-resistant predecessor cannot overlap the next turn's ``run()``.
 SESSION_TURN_ENDED_PREDECESSOR_DRAIN_TIMEOUT_S: Final = 2.0
 
-# Bound graceful prompt wait during session stop.
-SESSION_GRACEFUL_PROMPT_TIMEOUT_S: Final = 5.0
+# Bound graceful prompt wait during session stop. A spoken prompt has finished
+# once it has been heard, like any other reply.
+SESSION_GRACEFUL_PROMPT_TIMEOUT_S: Final = 10.0
 
 # Let the caller hear the reply in progress during a graceful session stop.
-# Stays well inside ``SERVER_DRAIN_TIMEOUT_S`` so a draining server still closes
-# the session cleanly instead of escalating to a forced stop.
+# Together with the prompt budget it stays inside ``SERVER_DRAIN_TIMEOUT_S``, so a
+# draining server still closes the session cleanly instead of forcing it.
 SESSION_GRACEFUL_SPOKEN_TURN_TIMEOUT_S: Final = 10.0
 
 # Briefly drain a superseded application prompt before abandoning its cleanup.

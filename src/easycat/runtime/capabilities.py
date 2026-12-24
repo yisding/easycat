@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import logging
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 
 from easycat.audio_format import AudioChunk
@@ -15,6 +17,8 @@ from easycat.runtime.scope import RuntimeScope
 
 if TYPE_CHECKING:
     from easycat._dtmf_tones import DTMFPlaybackOutcome
+
+logger = logging.getLogger(__name__)
 
 PROTECTED_PLAYBACK_CHUNK_ATTR = "_easycat_protected_playback"
 """Chunk attribute that tags outbound audio with an active protected-playback token.
@@ -187,13 +191,25 @@ def pending_playout_ms(provider: Any) -> float | None:
 
     Transports that own their playout buffer (``LocalTransport``, WebRTC)
     expose ``pending_playout_ms()`` so the bot counts as speaking until that
-    buffer is empty. Returns ``None`` for transports that lack the hook; callers
-    then ignore playout or estimate it from the audio sent.
+    buffer is empty. Returns ``None`` for transports that lack the hook, or whose
+    hook fails; callers then ignore playout or estimate it from the audio sent.
     """
     hook = getattr(provider, "pending_playout_ms", None)
-    if callable(hook):
+    if not callable(hook):
+        return None
+    try:
         return float(hook())
-    return None
+    except Exception as exc:  # noqa: BLE001 a transport's bug must not silence the bot
+        _warn_playout_hook_failed(type(provider).__qualname__, repr(exc))
+        return None
+
+
+@lru_cache(maxsize=64)
+def _warn_playout_hook_failed(transport_name: str, error: str) -> None:
+    """Log a broken hook once; it is polled many times per second."""
+    logger.warning(
+        "%s.pending_playout_ms() failed (%s); estimating playback instead", transport_name, error
+    )
 
 
 def drain_aec_reference_frames(provider: Any) -> list[AudioChunk | bytes] | None:

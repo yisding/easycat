@@ -205,7 +205,9 @@ class TTSScheduler:
         The manager stays in BOT_SPEAKING until the listener has heard the
         reply, not merely until it has been synthesized. Speech during that
         tail is therefore a barge-in: it flushes the queue, clears the
-        transport and corrects the agent's memory, like any other barge-in.
+        transport and corrects the agent's memory, like any other barge-in. A
+        session that cannot notice such speech waits only until everything has
+        been sent, because it hears the caller again once the manager is idle.
 
         Pending session actions (end_call, transfer) are drained first; the
         Session makes the ones that would cut the audio off wait for playout.
@@ -229,7 +231,10 @@ class TTSScheduler:
             still_speaking = partial(self._still_speaking, turn, identity, activity)
             if not still_speaking():
                 return should_stop
-            await self._audio_router.await_playout(turn, still_wanted=still_speaking)
+            if self._audio_router.hears_caller_during_playback:
+                await self._audio_router.await_playout(turn, still_wanted=still_speaking)
+            else:
+                await self._audio_router.await_drain()
             if still_speaking():
                 settled_activity = await self._turn_manager.bot_stopped_speaking()
         finally:

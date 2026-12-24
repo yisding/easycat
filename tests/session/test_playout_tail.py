@@ -15,11 +15,13 @@ from typing import Any, Self
 
 import pytest
 
-from easycat._transport_pacing import wait_for_transport_room
+from easycat._transport_pacing import TransportPacer
 from easycat.audio_format import PCM16_MONO_16K, AudioChunk
 from easycat.events import (
+    AudioOut,
     BotStoppedSpeaking,
     CallAnswered,
+    CallEnded,
     Event,
     Interruption,
     PlaybackMarkAck,
@@ -338,7 +340,116 @@ async def test_pacing_gives_up_when_playback_has_stopped(monkeypatch: pytest.Mon
         def pending_playout_ms(self) -> float:
             return 60_000
 
-    await asyncio.wait_for(wait_for_transport_room(_Paused()), timeout=1)
+    pacer = TransportPacer()
+    started = time.monotonic()
+    for _ in range(100):
+        await pacer.wait_for_room(_Paused())
+
+    # One wait for the whole stall, not one per chunk.
+    assert time.monotonic() - started < 1
+
+
+async def test_pacing_resumes_when_playback_does(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("easycat._transport_pacing._STALL_TIMEOUT_S", 0.05)
+
+    class _Speaker:
+        pending = 6000.0
+
+        def pending_playout_ms(self) -> float:
+            return self.pending
+
+    speaker, pacer = _Speaker(), TransportPacer()
+    await pacer.wait_for_room(speaker)
+
+    speaker.pending = 5900.0
+    waiting = asyncio.create_task(pacer.wait_for_room(speaker))
+    await asyncio.sleep(0.03)
+    assert not waiting.done()
+    speaker.pending = 4000.0
+    await asyncio.wait_for(waiting, timeout=1)
+
+
+async def test_playback_that_stops_does_not_hold_the_turn(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("easycat._transport_pacing.TRANSPORT_LEAD_MS", 100)
+    monkeypatch.setattr("easycat._transport_pacing._STALL_TIMEOUT_S", 0.05)
+    monkeypatch.setattr("easycat.session._audio_router._PLAYOUT_STALL_S", 0.05)
+
+    class _FrozenSpeaker(_BufferingFarEnd):
+        def pending_playout_ms(self) -> float:
+            return sum(chunk.duration_ms for chunk in self.sent)
+
+    async with _Call(transport=_FrozenSpeaker()) as call:
+        call.far_end.caller_speaks()
+        started = time.monotonic()
+        await _until(lambda: call.unheard_at[BotStoppedSpeaking])
+
+        # Far less than one stall timeout for each of the 25 waiting frames.
+        assert time.monotonic() - started < 0.6
+
+
+async def test_chunks_longer_than_the_stall_timeout_are_not_a_stall(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("easycat._transport_pacing.TRANSPORT_LEAD_MS", 100)
+    monkeypatch.setattr("easycat.session._audio_router._AUDIO_DRAIN_TIMEOUT_S", 0.06)
+
+    class _Speaker(_BufferingFarEnd):
+        def pending_playout_ms(self) -> float:
+            return self.unheard_ms
+
+    class _LongChunkTTS(_TTS):
+        async def synthesize(self, _payload: TTSInput) -> AsyncIterator[TTSEvent]:
+            for _ in range(3):
+                yield TTSEvent(type=TTSEventType.AUDIO, audio=_frame(_FRAME * 12))
+
+    async with _Call(transport=_Speaker(), tts=_LongChunkTTS(1)) as call:
+        call.far_end.caller_speaks()
+        await _until(lambda: call.unheard_at[BotStoppedSpeaking])
+
+        assert len(call.far_end.sent) == 3
+        assert call.unheard_at[BotStoppedSpeaking] == [pytest.approx(0, abs=25)]
+
+
+async def test_transport_with_a_broken_playout_report_is_still_heard(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class _BrokenReport(_BufferingFarEnd):
+        def pending_playout_ms(self) -> float:
+            raise OSError("no audio device")
+
+    async with _Call(transport=_BrokenReport()) as call:
+        call.far_end.caller_speaks()
+        await _until(lambda: call.unheard_at[BotStoppedSpeaking])
+
+        assert len(call.far_end.sent) == _REPLY_FRAMES
+        # The end of playback is estimated instead.
+        assert call.unheard_at[BotStoppedSpeaking] == [pytest.approx(0, abs=25)]
+    warnings = [r for r in caplog.records if "pending_playout_ms() failed" in r.message]
+    assert len(warnings) == 1
+
+
+async def test_dropping_a_reply_that_waits_for_room_releases_the_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("easycat._transport_pacing.TRANSPORT_LEAD_MS", 100)
+    far_end = _SmallBufferFarEnd()
+    async with _Call(transport=far_end, tts=_TTS(200)) as call:
+        prompt = asyncio.create_task(call.session.prompt_agent("Tell them the news.", role="user"))
+        await call.reply_sent(frames=8)
+        started = time.monotonic()
+        await call.session.cancel_tts_playback()
+        await asyncio.wait_for(prompt, timeout=5)
+
+        assert time.monotonic() - started < 0.5
+
+
+async def test_keypad_tones_count_as_audio_still_to_be_heard() -> None:
+    async with _Call() as call:
+        await call.session.play_dtmf_tones("55")
+        await call.session._audio_router.await_playout(None, still_wanted=lambda: True)
+
+        assert call.far_end.sent
+        assert call.far_end.unheard_ms == pytest.approx(0, abs=25)
 
 
 # ── What the caller heard ──────────────────────────────────────────
@@ -440,6 +551,29 @@ async def test_graceful_stop_does_not_wait_after_the_caller_hung_up() -> None:
     assert time.monotonic() - started < 1
 
 
+async def test_graceful_stop_notices_a_hang_up_behind_a_backlog_of_audio() -> None:
+    class _SlowVAD(_MarkedVAD):
+        async def process(self, chunk: AudioChunk) -> AsyncIterator[Event]:
+            if chunk.data == _FRAME:
+                await asyncio.sleep(0.05)
+            async for event in super().process(chunk):
+                yield event
+
+    call = _Call(tts=_TTS(200), vad=_SlowVAD())
+    await call.session.start()
+    call.far_end.caller_speaks()
+    await call.reply_sent(frames=200)
+    for _ in range(100):
+        call.far_end._incoming.put_nowait(_frame())
+    call.far_end.caller_hangs_up()
+    started = time.monotonic()
+
+    await call.session.stop()
+
+    # Working through the backlog would take 5 s.
+    assert time.monotonic() - started < 1
+
+
 async def test_graceful_stop_wait_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("easycat.session._session.SESSION_GRACEFUL_SPOKEN_TURN_TIMEOUT_S", 0.05)
     call = _Call(tts=_TTS(200, pace_s=0.02))
@@ -452,6 +586,87 @@ async def test_graceful_stop_wait_is_bounded(monkeypatch: pytest.MonkeyPatch) ->
 
     assert time.monotonic() - started < 1
     assert len(call.far_end.sent) < 200
+
+
+async def test_graceful_stop_lets_the_caller_hear_a_prompt() -> None:
+    call = _Call(tts=_TTS(_REPLY_FRAMES, pace_s=0.005))
+    await call.session.start()
+    prompt = asyncio.create_task(call.session.prompt_agent("Tell them the news.", role="user"))
+    await call.reply_sent(frames=2)
+
+    await call.session.stop()
+
+    assert len(call.far_end.sent) == _REPLY_FRAMES
+    assert call.far_end.unheard_ms == pytest.approx(0, abs=25)
+    await prompt
+
+
+async def test_graceful_stop_during_a_prompt_does_not_wait_after_a_hang_up() -> None:
+    call = _Call(tts=_TTS(200))
+    await call.session.start()
+    prompt = asyncio.create_task(call.session.prompt_agent("Tell them the news.", role="user"))
+    await call.reply_sent(frames=200)
+    started = time.monotonic()
+    call.far_end.caller_hangs_up()
+
+    await call.session.stop()
+
+    assert time.monotonic() - started < 1
+    await prompt
+
+
+async def test_stop_from_a_call_ended_handler_does_not_wait() -> None:
+    """A phone transport reports the hang-up, then ends the audio stream."""
+    call = _Call(tts=_TTS(200))
+    await call.session.start()
+
+    async def _stop(_event: Event) -> None:
+        await call.session.stop()
+
+    call.session.subscribe_event(CallEnded, _stop)
+    call.far_end.caller_speaks()
+    await call.reply_sent(frames=200)
+    started = time.monotonic()
+
+    await call.session.event_bus.emit(CallEnded(call_sid="CA1"))
+
+    assert time.monotonic() - started < 1
+
+
+async def test_graceful_stop_and_a_reply_that_ends_the_call_do_not_wait_for_each_other() -> None:
+    actions = SessionActions()
+    call = _Call(
+        agent=_Agent(lambda: actions.end_call(reason="done")),
+        session_actions=actions,
+    )
+    await call.session.start()
+    call.far_end.caller_speaks()
+    await call.reply_sent(frames=2)
+    started = time.monotonic()
+
+    await call.session.stop()
+
+    # The goodbye lasts 0.6 s; the bound on a graceful stop is 10 s.
+    assert time.monotonic() - started < 3
+    assert call.far_end.unheard_ms == pytest.approx(0, abs=25)
+
+
+async def test_stop_from_an_audio_out_handler_does_not_wait_for_itself() -> None:
+    call = _Call(tts=_TTS(200))
+    await call.session.start()
+    took: list[float] = []
+
+    async def _stop(_event: Event) -> None:
+        if len(call.far_end.sent) == 5:
+            started = time.monotonic()
+            await call.session.stop()
+            took.append(time.monotonic() - started)
+
+    call.session.subscribe_event(AudioOut, _stop)
+    call.far_end.caller_speaks()
+    await _until(lambda: took)
+
+    assert took[0] < 1
 
 
 # ── Greeting ───────────────────────────────────────────────────────
@@ -483,6 +698,32 @@ async def test_greeting_keeps_playing_while_the_call_is_being_classified() -> No
 
         assert call.far_end.cleared_with_unheard_ms == []
         assert call.unheard_at[Interruption] == []
+
+
+async def test_interrupted_greeting_does_not_count_against_the_callers_turn() -> None:
+    async with _Call(greeting="Welcome to the clinic.") as call:
+        await call.session.event_bus.emit(CallAnswered(call_sid="CA1"))
+        await call.reply_sent()
+        call.far_end.caller_speaks()
+        await _until(lambda: call.unheard_at[Interruption])
+
+        [interruption] = [r for r in call.session.journal.read() if r.name == "interruption"]
+        assert interruption.turn_id is None
+
+
+async def test_one_interruption_for_a_reply_queued_behind_the_greeting() -> None:
+    async with _Call(greeting="Welcome to the clinic.") as call:
+        await call.session.event_bus.emit(CallAnswered(call_sid="CA1"))
+        await call.reply_sent()
+        prompt = asyncio.create_task(call.session.prompt_agent("Tell them the news.", role="user"))
+        await call.reply_sent(frames=2 * _REPLY_FRAMES)
+        call.far_end.caller_starts()
+        await _until(lambda: call.unheard_at[Interruption])
+        await asyncio.sleep(0.05)
+
+        assert len(call.unheard_at[Interruption]) == 1
+        assert len(call.far_end.cleared_with_unheard_ms) == 1
+        await asyncio.gather(prompt, return_exceptions=True)
 
 
 async def test_speech_after_the_greeting_is_an_ordinary_turn() -> None:

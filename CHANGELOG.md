@@ -69,11 +69,14 @@ versioning contract that begins at 1.0.0 is documented in
   reply, as documented. It used to fire when synthesis finished, which with a
   fast TTS service could be seconds earlier. Until then `session.turn_state`
   stays `bot_speaking`, a spoken `prompt_agent()` returns only once it has been
-  heard, and a new one replaces the reply in progress instead of
+  heard (an interruption until then raises `CancelledError`, as it did during
+  synthesis), and a new one replaces the reply in progress instead of
   queueing behind it. A custom transport can report its exact remaining playout
   with `pending_playout_ms()`; `WebRTCTransport` now does.
 - `await session.stop()` lets the reply in progress finish, for up to 10
   seconds, as documented. It used to cancel the reply and drop its queued audio.
+  The same bound now holds for a running `prompt_agent()`, whose speech was cut
+  off too. Nothing is waited for once the caller has hung up.
   `stop(force=True)`, which `async with session:` uses, still cuts it off.
 - A caller who talks over the configured `greeting` interrupts it. The greeting
   keeps playing while outbound answering-machine detection is still deciding.

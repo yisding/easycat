@@ -23,8 +23,10 @@ from easycat import EasyConfig, create_session
 from easycat.audio_format import PCM16_MONO_16K, AudioChunk
 from easycat.events import (
     AgentFinal,
+    AudioOut,
     BotStartedSpeaking,
     BotStoppedSpeaking,
+    CallAnswered,
     Interruption,
     STTEvent,
     STTEventType,
@@ -217,6 +219,7 @@ class _Call:
             TurnStarted,
             TurnEnded,
             AgentFinal,
+            AudioOut,
             BotStartedSpeaking,
             BotStoppedSpeaking,
             Interruption,
@@ -415,6 +418,40 @@ async def test_a_session_without_a_vad_backend_runs_without_barge_in(
         await call.reach_bot_speaking()
         await call.mic.say(ONSET, CONFIRMED)
         assert call.state is TurnManagerState.BOT_SPEAKING
+
+
+async def test_without_a_vad_the_caller_is_heard_as_soon_as_the_reply_is_sent(
+    start_call, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def missing_backend(_config: Any) -> Any:
+        raise RuntimeError("Install Silero VAD with: uv add 'easycat[silero-vad]'")
+
+    monkeypatch.setattr("easycat.config._factory.create_vad", missing_backend)
+    minute_of_audio = AudioChunk(data=bytes(60 * 32_000), format=PCM16_MONO_16K)
+
+    async with start_call(vad=VADConfig(), tts=ScriptedTTS([minute_of_audio])) as call:
+        await call.mic.say(NOISE, NOISE, END_OF_TURN)
+        await call.wait_for(BotStoppedSpeaking)
+
+        # Most of the reply is still playing, but only a new turn can hear them.
+        await call.mic.say(NOISE, NOISE, END_OF_TURN)
+        await call.wait_for(AgentFinal, predicate=lambda event: "turn 2" in event.text)
+
+
+async def test_only_speech_the_vad_confirms_interrupts_the_greeting(start_call) -> None:
+    async with start_call(greeting="Welcome to the clinic.") as call:
+        await call.session.event_bus.emit(CallAnswered(call_sid="CA1"))
+        await call.wait_for(AudioOut)
+
+        # Loud enough to start a turn, which on its own proves nothing.
+        await call.mic.say(NOISE, NOISE)
+        assert call.count(TurnStarted) == 1
+        assert call.count(Interruption) == 0
+        assert call.mic.clear_calls == 0
+
+        await call.mic.say(CONFIRMED)
+        assert call.count(Interruption) == 1
+        assert call.mic.clear_calls == 1
 
 
 async def test_a_hand_built_session_config_follows_the_same_rule() -> None:

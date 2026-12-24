@@ -96,7 +96,7 @@ def test_turn_started_topology_has_one_command_path() -> None:
     assert producers.count("identity_command") == 0
     assert producers.count("observation") == 2
     assert subscriptions.count("identity_command") == 1
-    assert subscriptions.count("observation") == 2
+    assert subscriptions.count("observation") == 1
     assert publications == ["private_handoff"] * 4
     assert markers == ["observation"] * 2
     assert bindings == ["private_handoff"]
