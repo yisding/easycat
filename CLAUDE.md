@@ -61,12 +61,12 @@ test, decision, and pitfall tour.
 - `config/` — `EasyConfig` (simplified, auto-wires OpenAI providers) and `SessionConfig` (advanced, explicit providers). `create_session()` factory builds a wired Session. Field reference: [docs/reference/easyconfig.md](docs/reference/easyconfig.md).
 - `events.py` — `EventBus` pub/sub. Two event layers: provider-scoped (`STTEvent`, `TTSEvent`) emitted by providers, mapped to EasyCat-level events (`STTFinal`, `TTSAudio`, `TurnStarted`, etc.) by Session. Catalog: [docs/reference/events.md](docs/reference/events.md).
 - `providers.py` — `@runtime_checkable` Protocol definitions for all provider interfaces. Providers use duck typing, not inheritance.
-- `session/turn_manager.py` — 5-state turn FSM with pre-roll buffering and interruption detection; `smart_turn/` — optional ONNX endpoint detection.
+- `turn_manager.py` — 5-state turn FSM with pre-roll buffering and interruption detection; `smart_turn/` — optional ONNX endpoint detection.
 - `runtime/` — journal-based debug-first runtime; the journal is the single source of truth for all observability.
 - `stages/` — pipeline stages wrapping providers; `debug/` — `RunBundle` serialization; `debugger/` — aiohttp debugger UI; `cli/` — Typer command surface.
 - `server/` — the WebSocket/WebRTC/WebTransport servers and what they share with the phone servers: capacity and draining, auth, health/readiness, and metrics.
 - Provider subpackages `stt/`, `tts/`, `vad/`, `transports/`, `telephony/` — one provider per file; `AudioQueueMixin`, `ServerTransportBase`, and `TransportDegraded` are re-exported from `easycat.transports` for out-of-tree transports (see `docs/extending/`); agent bridges in `integrations/agents/` behind the `ExternalAgentBridge` protocol.
-- `session/_turn_context.py` (package root) — `TurnContext` per-turn state and the `TurnHandle` protocol; a leaf depending only on `cancel.py` so `session/` and `stages/` both import downward.
+- `_turn_context.py` (package root) — `TurnContext` per-turn state and the `TurnHandle` protocol; a leaf depending only on `cancel.py` so `session/` and `stages/` both import downward.
 
 ## Key Patterns
 
@@ -74,9 +74,9 @@ test, decision, and pitfall tour.
 - **Async-first** — all I/O is async; providers are async iterators
 - **Cooperative cancellation** — `CancelToken` (not exceptions) for turn/TTS cancellation
 - **Factory functions** — `create_session()`, `create_vad()`, `create_noise_reducer()`
-- **Provider registries** — `stt/factory.py` and `tts/factory.py` each build a `ProviderCatalog` (`_internal/provider_catalog.py`) from one `ProviderSpec` per backend. Construction, doctor, scaffolding, and redaction all read that spec. To add a built-in provider, write its module and add one spec.
+- **Provider registries** — `stt/factory.py` and `tts/factory.py` each build a `ProviderCatalog` (`_provider_catalog.py`) from one `ProviderSpec` per backend. Construction, doctor, scaffolding, and redaction all read that spec. To add a built-in provider, write its module and add one spec.
 - **Event bus injection** — a provider config that declares optional `event_bus` receives the session bus when unset; no provider requires it. Injected STT/TTS/VAD/noise/AEC/transport instances that emit provider-scoped events expose synchronous `set_event_bus(bus)`; private attribute probes are compatibility-only.
-- **Silent stand-ins** (`session/_silent.py`) — `NoopSTT`, `NoopTTS`, `NoopVAD`, `NoopTransport` fill the parts a session was built without; **scripted providers** (`testing/scripted.py`) play one voice turn in tests and demos
+- **Noop stubs** (`stubs.py`) — `NoopSTT`, `NoopTTS`, `NoopVAD`, `NoopTransport` for test isolation
 
 ## Session Lifecycle
 

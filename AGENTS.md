@@ -9,11 +9,11 @@ testing, decision, and change-recipe tour before making a cross-cutting change.
 ## Project Structure & Module Organization
 - `src/easycat/`: core library code.
 - Key subpackages: `session/`, `stages/`, `stt/`, `tts/`, `vad/`, `transports/`, `telephony/`, `integrations/agents/`, `runtime/`, `server/`, `debug/`, `debugger/`, `cli/`.
-- Core orchestrators/utilities live alongside: `config/`, `events.py`, `session/turn_manager.py`, `smart_turn/`, `timeouts.py`.
+- Core orchestrators/utilities live alongside: `config/`, `events.py`, `turn_manager.py`, `smart_turn/`, `timeouts.py`.
 - Provider interfaces are centralized in `providers.py`; STT/TTS factory registries live in `stt/factory.py` and `tts/factory.py`.
-- Agent framework bridges live in `src/easycat/agents/` (`OpenAIAgentsBridge`, `PydanticAIBridge`, `GenericWorkflowBridge`, `RemoteResponsesAPIBridge`, `LlamaAgentsBridge`, `LangChainBridge`, `LangGraphBridge`, plus `AgentRunner`).
+- Agent framework bridges live in `src/easycat/integrations/agents/` (`OpenAIAgentsBridge`, `PydanticAIBridge`, `GenericWorkflowBridge`, `RemoteResponsesAPIBridge`, `LlamaAgentsBridge`, `LangChainBridge`, `LangGraphBridge`, plus `AgentRunner`).
 - `src/easycat/models/`: runtime model assets (for example ONNX smart-turn model).
-- `tests/`: pytest suite mirroring domains (`tests/stt/`, `tests/tts/`, `tests/vad/`, `tests/session/`, `tests/stages/`, `tests/transports/`, `tests/websocket/`, `tests/agents/`, `tests/telephony/`, `tests/journal/`, `tests/cli/`, `tests/bundles/`, `tests/debugger/`).
+- `tests/`: pytest suite mirroring domains (`tests/stt/`, `tests/tts/`, `tests/vad/`, `tests/session/`, `tests/stages/`, `tests/transports/`, `tests/websocket/`, `tests/integrations/agents/`, `tests/telephony/`, `tests/runtime/`, `tests/cli/`, `tests/debug/`, `tests/debugger/`).
 - `examples/`: runnable reference apps covering local microphone, WebSocket, WebRTC, Twilio, and Cartesia/Deepgram/ElevenLabs provider swaps.
 
 ## Build, Test, and Development Commands
