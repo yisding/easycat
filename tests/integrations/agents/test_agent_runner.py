@@ -796,7 +796,7 @@ def test_agent_runner_is_warmupable():
     Without a ``warmup`` method, ``warmupable(AgentRunner)`` is ``None`` and
     the warmup loop skips the agent entirely.
     """
-    from easycat.runtime.capabilities import warmupable
+    from easycat.providers import warmupable
 
     runner = AgentRunner(_FakeBridge())
     assert warmupable(runner) is not None

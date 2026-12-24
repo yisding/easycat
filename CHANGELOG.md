@@ -27,7 +27,7 @@ versioning contract that begins at 1.0.0 is documented in
   first frame (raising `DTMFPlaybackCancelled`, a `RuntimeError`), so an IVR
   navigator that hands off to a human mid-fence never presses the key.
 - The optional `ProtectedPlayback` transport capability
-  (`easycat.runtime.capabilities.protected_playback`). Twilio Media Streams
+  (`easycat.providers.protected_playback`). Twilio Media Streams
   implement it: a playout fence mark before the tones, a barge-in `clear`
   deferred until the tones are acknowledged (at most the tone length plus
   5 s), no guard armed on a stream that replaced the fenced one, and inbound

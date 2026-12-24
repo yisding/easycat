@@ -40,8 +40,7 @@ from easycat.events import (
     VADStartSpeaking,
     VADStopSpeaking,
 )
-from easycat.providers import PendingCommitReporter, STTProvider
-from easycat.runtime.capabilities import close_if_supported
+from easycat.providers import PendingCommitReporter, STTProvider, close_if_supported
 from easycat.runtime.scope import (
     RuntimeMemberPolicy,
     RuntimeScope,

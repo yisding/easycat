@@ -58,7 +58,7 @@ Only universally required behavior belongs on a runtime-checkable protocol.
 Transport playback marks, buffered-audio clearing, pending playout, AEC
 reference drains, provider warmup, and close hooks are
 discovered structurally in
-[`runtime/capabilities.py`](../../src/easycat/runtime/capabilities.py).
+[`providers.py`](../../src/easycat/providers.py).
 
 ```mermaid
 flowchart TD

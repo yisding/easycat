@@ -495,8 +495,8 @@ Compared with chapter 9's `estimate.py`:
      VADStopSpeaking,
  )
 +from easycat.noise_reduction import NoiseReducerConfig, create_noise_reducer
+ from easycat.providers import close_if_supported
  from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
- from easycat.runtime.capabilities import close_if_supported
  from easycat.session import split_at_sentence_boundaries
 @@ -60,7 +65,7 @@
  END_SILENCE_MS = 500  # quiet the VAD needs before it says "stopped"

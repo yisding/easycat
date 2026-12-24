@@ -17,7 +17,7 @@ import time
 
 from easycat import LocalTransportConfig
 from easycat.audio_format import PCM16_MONO_24K
-from easycat.runtime.capabilities import close_if_supported
+from easycat.providers import close_if_supported
 from easycat.transports.local import LocalTransport
 from easycat.vad import VADConfig
 from easycat.vad.factory import create_vad

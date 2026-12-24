@@ -357,7 +357,7 @@ speaker, and it creates a new problem with the first syllable of every sentence.
 ```diff
 --- docs/teaching/02-transcribe/streaming.py
 +++ docs/teaching/03-parrot-naive/main.py
-@@ -1,117 +1,261 @@
+@@ -1,116 +1,261 @@
 -"""Chapter 2 — streaming transcription.
 -
 -Send microphone audio to a speech-to-text (STT) provider while you talk,
@@ -411,11 +411,11 @@ speaker, and it creates a new problem with the first syllable of every sentence.
  from easycat.audio_format import PCM16_MONO_24K
  from easycat.debug.export import export_debug_bundle
 -from easycat.events import EventBus, STTEventType
--from easycat.providers import STTProvider
+-from easycat.providers import STTProvider, close_if_supported
 +from easycat.events import Error, EventBus, STTEvent, STTEventType
++from easycat.providers import close_if_supported
 +from easycat.recipes import speak
  from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
- from easycat.runtime.capabilities import close_if_supported
  from easycat.stt.factory import create_stt
  from easycat.transports.local import LocalTransport
 
@@ -703,7 +703,7 @@ speaker, and it creates a new problem with the first syllable of every sentence.
          resources.push_async_callback(transport.disconnect)
          resources.push_async_callback(close_if_supported, stt)
          await transport.connect()
-@@ -119,91 +263,20 @@
+@@ -118,91 +263,20 @@
          await stt.start_stream()
          resources.push_async_callback(stt.end_stream)
 
@@ -808,7 +808,7 @@ speaker, and it creates a new problem with the first syllable of every sentence.
 
 
  def write_bundle(journal: InMemoryRingBuffer, session_id: str) -> None:
-@@ -214,42 +287,32 @@
+@@ -213,42 +287,32 @@
      print(f"\nWrote bundle → {path}")
 
 

@@ -91,7 +91,7 @@ def test_chapters_2_through_6_close_manually_created_stt() -> None:
             TEACHING / "03-parrot-naive" / "main.py",
         ),
         required=(
-            "from easycat.runtime.capabilities import close_if_supported",
+            "from easycat.providers import close_if_supported",
             "resources.push_async_callback(close_if_supported, stt)",
         ),
         label="Scoped STT cleanup copies",
@@ -103,7 +103,7 @@ def test_chapters_2_through_6_close_manually_created_stt() -> None:
             CHAPTER_6 / "main.py",
         ),
         required=(
-            "from easycat.runtime.capabilities import close_if_supported",
+            "from easycat.providers import close_if_supported",
             "await close_if_supported(",
         ),
         label="Direct STT cleanup copies",

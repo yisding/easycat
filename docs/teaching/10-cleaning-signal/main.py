@@ -46,8 +46,8 @@ from easycat.events import (
     VADStopSpeaking,
 )
 from easycat.noise_reduction import NoiseReducerConfig, create_noise_reducer
+from easycat.providers import close_if_supported
 from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
-from easycat.runtime.capabilities import close_if_supported
 from easycat.session import split_at_sentence_boundaries
 from easycat.strip_markdown import strip_markdown
 from easycat.stt.factory import create_stt

@@ -38,8 +38,8 @@ from easycat.debug.export import export_debug_bundle
 from easycat.echo_cancellation import EchoCancellationConfig, create_echo_canceller
 from easycat.events import VADStartSpeaking
 from easycat.noise_reduction import NoiseReducerConfig, create_noise_reducer
+from easycat.providers import close_if_supported
 from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
-from easycat.runtime.capabilities import close_if_supported
 from easycat.vad import VADConfig
 from easycat.vad.factory import create_vad
 

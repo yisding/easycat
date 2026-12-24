@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from easycat._audio_utils import load_resampler
-from easycat.runtime.capabilities import warmup_if_supported, warmupable
+from easycat.providers import warmup_if_supported, warmupable
 from easycat.runtime.records import JournalRecordKind
 
 

@@ -51,11 +51,11 @@ from easycat.events import (
     VADStartSpeaking,
     VADStopSpeaking,
 )
-from easycat.providers import Transport
-from easycat.runtime.capabilities import (
+from easycat.providers import (
     PROTECTED_PLAYBACK_CHUNK_ATTR,
     PlaybackAcknowledgements,
     ProtectedPlayback,
+    Transport,
     drain_aec_reference_frames,
     pending_playout_ms,
     playback_acknowledgements,
@@ -936,7 +936,7 @@ class AudioRouter:
 
         1. wait for queued TTS to drain, so the tones follow it;
         2. take the outbound send lock, so no other audio interleaves;
-        3. on a :class:`~easycat.runtime.capabilities.ProtectedPlayback`
+        3. on a :class:`~easycat.providers.ProtectedPlayback`
            transport, send a playout fence (bounded by *fence_timeout_s*;
            a clear during the fence still passes through) and arm the clear
            guard with no await in between, tagging every frame with its token;
@@ -1003,7 +1003,7 @@ class AudioRouter:
         """Identity of the protected-playback transport's active stream.
 
         Read through the optional ``protected_playback_stream_id()`` hook of a
-        :class:`~easycat.runtime.capabilities.ProtectedPlayback` transport.
+        :class:`~easycat.providers.ProtectedPlayback` transport.
         Returns :data:`_NO_STREAM_BINDING` only when the transport has no such
         hook (the burst is then not bound to a stream), and
         :data:`_STREAM_PROBE_FAILED` when the hook raises. The value is opaque:

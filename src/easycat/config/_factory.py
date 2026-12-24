@@ -48,12 +48,13 @@ from easycat.integrations.agents._agent_runner import (
 )
 from easycat.integrations.agents._factory import auto_adapt_agent
 from easycat.noise_reduction import NoiseReducerConfig, create_noise_reducer
-from easycat.providers import Transport, provider_version_info
-from easycat.runtime.artifacts import FilesystemArtifactStore, InMemoryArtifactStore
-from easycat.runtime.capabilities import (
+from easycat.providers import (
+    Transport,
     bind_identity_sink_if_supported,
     is_passthrough_provider,
+    provider_version_info,
 )
+from easycat.runtime.artifacts import FilesystemArtifactStore, InMemoryArtifactStore
 from easycat.runtime.journal_memory import InMemoryRingBuffer
 from easycat.runtime.journal_sqlite import SqliteJournal
 from easycat.session._session import Session

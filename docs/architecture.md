@@ -105,18 +105,17 @@ bot's own voice from the captured mic signal.
 - `providers.py` — `@runtime_checkable` Protocol definitions for all provider
   interfaces (`STTProvider`, `TTSProvider`, `VADProvider`, `Transport`,
   `NoiseReducer`, `EchoCanceller`). Providers use duck typing, not
-  inheritance.
+  inheritance. The second half of the file holds the optional capabilities,
+  such as `playback_acknowledgements()` and `protected_playback()`. The
+  `ProtectedPlayback` protocol lets a transport hold a barge-in `clear` until
+  an in-band DTMF burst has played; see
+  [Extending transports](extending/transport.md).
 - `turn_manager.py` — 5-state FSM (IDLE → USER_SPEAKING → USER_PAUSED →
   PROCESSING → BOT_SPEAKING) with pre-roll buffering and interruption
   detection. Supports VAD (automatic) and PUSH_TO_TALK turn modes.
 - `runtime/` — Journal-based debug-first runtime. `ExecutionJournal` records
   events, spans, and metrics. `JournalView` provides query access. The
   journal is the single source of truth for all observability.
-  `runtime/capabilities.py` holds the duck-typed optional transport
-  capabilities, such as `playback_acknowledgements()` and
-  `protected_playback()`. The `ProtectedPlayback` protocol lets a transport
-  hold a barge-in `clear` until an in-band DTMF burst has played; see
-  [Extending transports](extending/transport.md).
   `runtime/journal_memory.py` holds the in-memory journal (`debug="light"`)
   and `runtime/journal_sqlite.py` the on-disk one (`debug="full"`).
 - `redaction.py` — the rules that strip secrets and personal data from

@@ -31,9 +31,9 @@ from easycat import LocalTransportConfig
 from easycat.audio_format import PCM16_MONO_24K
 from easycat.debug.export import export_debug_bundle
 from easycat.events import Error, EventBus, STTEvent, STTEventType
+from easycat.providers import close_if_supported
 from easycat.recipes import speak
 from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
-from easycat.runtime.capabilities import close_if_supported
 from easycat.stt.factory import create_stt
 from easycat.transports.local import LocalTransport
 

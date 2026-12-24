@@ -50,8 +50,8 @@ from easycat.providers import (
     Transport,
     TTSProvider,
     VADProvider,
+    default_echo_cancellation_enabled,
 )
-from easycat.runtime.capabilities import default_echo_cancellation_enabled
 from easycat.session._types import _validate_caller_id_exposure
 from easycat.session.actions import SessionActionExecutor, SessionActions
 from easycat.smart_turn import SmartTurnConfig

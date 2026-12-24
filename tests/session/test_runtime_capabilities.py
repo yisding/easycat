@@ -6,7 +6,7 @@ import pytest
 
 from easycat.audio_format import AudioChunk
 from easycat.events import Event, STTEvent, TTSEvent
-from easycat.runtime.capabilities import (
+from easycat.providers import (
     aclose_if_supported,
     bind_identity_sink_if_supported,
     clear_audio_if_supported,

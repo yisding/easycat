@@ -18,9 +18,9 @@ from easycat._dtmf_tones import (
 )
 from easycat.audio_format import PCM16_MONO_8K, PCM16_MONO_16K, AudioChunk, AudioFormat
 from easycat.events import AudioOut, PlaybackMarkAck, TransportAudioDelivered
+from easycat.providers import PROTECTED_PLAYBACK_CHUNK_ATTR, protected_playback
 from easycat.runtime import InMemoryRingBuffer
 from easycat.runtime.artifacts import InMemoryArtifactStore
-from easycat.runtime.capabilities import PROTECTED_PLAYBACK_CHUNK_ATTR, protected_playback
 from easycat.session._media_output import SessionMediaOutput
 from easycat.session._session import Session
 from easycat.session._types import SessionConfig

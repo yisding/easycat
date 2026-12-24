@@ -371,9 +371,9 @@ Chapter 6 comes first because it removes the biggest bar.
 +    VADStartSpeaking,
 +    VADStopSpeaking,
 +)
+ from easycat.providers import close_if_supported
  from easycat.recipes import speak
  from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
- from easycat.runtime.capabilities import close_if_supported
  from easycat.stt.factory import create_stt
  from easycat.transports.local import LocalTransport
 +from easycat.tts.factory import create_tts

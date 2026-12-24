@@ -187,6 +187,6 @@ class TestWebRTCTransportConformance:
     def test_echo_cancellation_default_is_on(self):
         # Deliberate flip from the prior implicit ``False`` default: WebRTC is a
         # browser-mic transport and matches WebSocket's EasyCat-side AEC default.
-        from easycat.runtime.capabilities import default_echo_cancellation_enabled
+        from easycat.providers import default_echo_cancellation_enabled
 
         assert default_echo_cancellation_enabled(WebRTCTransport()) is True

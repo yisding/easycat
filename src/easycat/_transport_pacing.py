@@ -7,7 +7,7 @@ import time
 from collections.abc import Callable
 from typing import Any, Final
 
-from easycat.runtime.capabilities import pending_playout_ms
+from easycat.providers import pending_playout_ms
 
 TRANSPORT_LEAD_MS: Final = 5000.0
 """How far ahead of playback to send.

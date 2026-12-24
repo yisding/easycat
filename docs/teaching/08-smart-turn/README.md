@@ -409,8 +409,8 @@ This chapter starts from chapter 6, so the tools from chapter 7 are gone again.
  from easycat.debug.export import export_debug_bundle
  from easycat.events import (
 @@ -44,6 +45,7 @@
+ from easycat.providers import close_if_supported
  from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
- from easycat.runtime.capabilities import close_if_supported
  from easycat.session import split_at_sentence_boundaries
 +from easycat.smart_turn import create_smart_turn
  from easycat.strip_markdown import strip_markdown

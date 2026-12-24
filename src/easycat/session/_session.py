@@ -56,13 +56,11 @@ from easycat.noise_reduction import PassthroughNoiseReducer
 from easycat.providers import (
     EchoCanceller,
     NoiseReducer,
+    RuntimeScopeBindable,
     STTProvider,
     Transport,
     TTSProvider,
     VADProvider,
-)
-from easycat.runtime.capabilities import (
-    RuntimeScopeBindable,
     aclose_if_supported,
     clear_audio_if_supported,
     close_if_supported,

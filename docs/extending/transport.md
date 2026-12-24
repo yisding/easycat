@@ -164,7 +164,7 @@ lives in [`tests/contracts/test_transport_contracts.py`](../../tests/contracts/t
 A barge-in `clear_audio()` during the burst would cut the key sequence on the
 far end, so a transport that buffers audio far away (such as a telephony
 media stream) can implement the optional `ProtectedPlayback` protocol from
-`easycat.runtime.capabilities`. The router detects it with
+`easycat.providers`. The router detects it with
 `protected_playback(transport)`, which checks that all four hooks are
 callable:
 

@@ -221,7 +221,7 @@ support the behavior.
 If optional:
 
 1. define a narrow runtime-checkable capability protocol or helper in
-   [`runtime/capabilities.py`](../../src/easycat/runtime/capabilities.py);
+   [`providers.py`](../../src/easycat/providers.py);
 2. make absence a documented no-op or conservative fallback;
 3. use it at one central orchestration boundary;
 4. add a fake with and without the capability; and

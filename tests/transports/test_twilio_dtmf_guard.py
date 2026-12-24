@@ -22,7 +22,7 @@ import websockets
 from easycat._dtmf_tones import render_dtmf_pcm16
 from easycat.audio_format import PCM16_MONO_8K, AudioChunk
 from easycat.events import DTMF, EventBus, PlaybackMarkAck
-from easycat.runtime.capabilities import (
+from easycat.providers import (
     PROTECTED_PLAYBACK_CHUNK_ATTR,
     ProtectedPlayback,
     protected_playback,

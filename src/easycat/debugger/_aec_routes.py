@@ -17,7 +17,7 @@ from easycat.debugger._aec_diagnostics import (
 from easycat.debugger._audio import _safe_audio_format_from_metadata
 from easycat.debugger._route_group import RouteGroup
 from easycat.debugger._sources import DebuggerSource
-from easycat.runtime.capabilities import close_if_supported
+from easycat.providers import close_if_supported
 
 logger = logging.getLogger(__name__)
 

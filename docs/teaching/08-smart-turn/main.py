@@ -42,8 +42,8 @@ from easycat.events import (
     VADStartSpeaking,
     VADStopSpeaking,
 )
+from easycat.providers import close_if_supported
 from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
-from easycat.runtime.capabilities import close_if_supported
 from easycat.session import split_at_sentence_boundaries
 from easycat.smart_turn import create_smart_turn
 from easycat.strip_markdown import strip_markdown

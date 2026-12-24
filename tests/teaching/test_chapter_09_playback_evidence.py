@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from easycat.runtime.capabilities import (
+from easycat.providers import (
     pending_playout_ms,
     playback_acknowledgements,
     transport_reports_audio_delivery,

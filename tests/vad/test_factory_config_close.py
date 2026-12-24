@@ -360,7 +360,7 @@ def test_funasr_vad_close_releases_model(monkeypatch: pytest.MonkeyPatch):
 @pytest.mark.asyncio
 async def test_close_if_supported_invokes_vad_close(monkeypatch: pytest.MonkeyPatch):
     """Session teardown's close_if_supported reaches the VAD close hook."""
-    from easycat.runtime.capabilities import close_if_supported
+    from easycat.providers import close_if_supported
 
     def _initialize(self: FunASROnnxVAD) -> None:
         self._numpy = object()
