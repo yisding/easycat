@@ -304,7 +304,7 @@ happened and not what the current code would do.
 | Call | Returns |
 | --- | --- |
 | `RunBundle.replay()` | one `ReplayFrame` per record, in recorded order, with the artifact bytes the record refers to |
-| `RunBundle.replay_audio()` | the TTS audio the session sent to its transport |
+| `RunBundle.replay_audio()` | the audio the TTS provider produced, including speech an interruption cut off before it played |
 | `RunBundle.replay_stt_audio()` | the audio the session sent to STT |
 
 `replay()` takes an inclusive sequence range and a set of stages. The audio

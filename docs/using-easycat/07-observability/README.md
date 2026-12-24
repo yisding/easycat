@@ -219,8 +219,9 @@ A recorded call may contain tool calls, and repeating "refund the order" would b
 Replay only shows you that the call was made. Add `--turn` or `--stage` to look at one part.
 
 From Python, `RunBundle.load(path).replay()` returns the same records, each with the audio it saved.
-`replay_audio()` returns the speech your app sent, and `replay_stt_audio()` returns the sound it sent to
-the recognizer, so you can feed an old call to a new one.
+`replay_audio()` returns the speech your app made, even the part an interruption cut off, and
+`replay_stt_audio()` returns the sound it sent to the recognizer, so you can feed an old call to a new
+one.
 
 ## Which command do I need?
 

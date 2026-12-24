@@ -1,12 +1,12 @@
 """Record a session with debug capture, auto-export a bundle, and inspect it.
 
 End-to-end debug-capture workflow:
-  1. Run a local mic/speaker session with ``debug="light"`` so every
-     pipeline stage records to the journal.
+  1. Run a local mic/speaker session with ``debug="full"`` so the journal
+     records every pipeline stage and its audio.
   2. After ``Ctrl+C`` stops the session, ``record_to=`` writes a
      timestamped ``RunBundle`` zip.
   3. Load the bundle back in the same process and print the records,
-     provider versions, and replayable TTS audio summary.
+     provider versions, and a summary of the synthesized speech.
 
 Setup:
   export OPENAI_API_KEY="..."
@@ -75,7 +75,7 @@ def main() -> None:
         EasyConfig.mic(
             agent=Agent(name="assistant", instructions="You are a helpful voice assistant."),
             record_to=BUNDLE_DIR,
-            debug="light",
+            debug="full",
         )
     )
     bundle_path = _new_bundle_after(before)

@@ -137,7 +137,7 @@ class RunBundle:
         )
 
     def replay_audio(self, *, turn_id: str | None = None) -> list[ReplayAudioChunk]:
-        """Return the speech the session played, byte for byte.
+        """Return the speech the TTS provider produced, byte for byte.
 
         See :func:`easycat.runtime.replay.replay_audio`.
         """

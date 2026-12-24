@@ -2,8 +2,8 @@
 
 Replay runs nothing: no provider, model, or tool is called.  :func:`replay_frames`
 walks the journal records of a bundle and attaches the artifact blobs they refer
-to.  :func:`replay_audio` and :func:`replay_stt_audio` return the audio the
-session played and the audio it sent to speech recognition.
+to.  :func:`replay_audio` and :func:`replay_stt_audio` return the speech the
+session synthesized and the audio it sent to speech recognition.
 """
 
 from __future__ import annotations
@@ -130,11 +130,12 @@ class ReplayAudioChunk:
 
 
 def replay_audio(bundle: RunBundle, *, turn_id: str | None = None) -> list[ReplayAudioChunk]:
-    """Return the speech the session sent to its transport, in recorded order.
+    """Return the speech the TTS provider produced, in recorded order.
 
+    Speech that an interruption cut off before the caller heard it is included.
     Joining ``chunk.data`` gives the exact bytes of the recording.  ``turn_id``
-    narrows the result to one turn.  Chunks recorded without their audio
-    (artifact capture was off) are left out.  Raises :class:`ReplayError` when a
+    narrows the result to one turn.  Only ``debug="full"`` records audio, so the
+    result is empty for other recordings.  Raises :class:`ReplayError` when a
     record refers to audio the bundle does not contain.
     """
     return _recorded_audio(
