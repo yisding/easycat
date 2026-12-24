@@ -253,7 +253,9 @@ final transcript.
 ## Dual-Backend Fallback
 
 - VAD: `create_vad` auto-resolves Silero → FunASR → TEN → Krisp and raises if
-  none resolve.
+  none resolve. When the STT provider ends the turns (`native_endpointing`), the
+  VAD only detects barge-in, so `create_session` logs a warning and runs without
+  it instead of failing.
 - Noise reduction: `create_noise_reducer` auto-resolves Krisp → RNNoise →
   passthrough.
 - Echo cancellation: `create_echo_canceller` builds from
@@ -519,7 +521,7 @@ stdlib-only leaf `easycat._pipeline_decisions`, below both, and an Import Linter
 independence contract keeps the two layers from reaching for each other. Inside
 `config/_factory.py` the same split runs again in the small:
 `_decide_audio_pipeline` resolves every audio-pipeline decision — which specs
-each role uses, whether the VAD stage runs, whether noise reduction is on —
+each role uses, who ends the turns, whether noise reduction is on —
 without constructing any provider, and `_construct_audio_pipeline` builds only what
 those decisions selected, inside the rollback boundary.
 

@@ -198,19 +198,28 @@ What each metadata field feeds:
 | `env_var` | Optional `easycat doctor` credential check and auto-filled API key for `"yours/model"` shortcuts; omit for local/self-hosted providers |
 | `extra` | `easycat init` scaffold, to add the right install extra to a generated `pyproject.toml` |
 | `probe_module` | `/health/ready` import check; set this when the extra and Python module names differ, or when your provider ships no pip extra at all — `easycat plan` then reports it under `missing_backends` instead of reporting it ready |
-| `capabilities` | planner and session behavior; declare `native_endpointing` when STT finals own turn boundaries — `easycat plan` then reports the `vad` role as `off` |
+| `capabilities` | planner and session behavior; declare `native_endpointing` when STT finals own turn boundaries — `easycat plan` then marks the `vad` role `barge_in_only` |
 | `capability_resolver` | model/config-dependent capabilities; returns a `frozenset[str]` that is combined with static capabilities |
 | `api_domains` | validation's redaction, to scrub your API host from exported debug bundles |
 
-When `native_endpointing` is declared, `EasyConfig` drives turns from STT
-FINAL events and disables its own VAD/smart-turn endpointing. Omit it when the
+When `native_endpointing` is declared, `EasyConfig` ends turns on STT FINAL
+events whose `ends_turn` is true, and leaves smart turn off. Omit it when the
 provider expects EasyCat to commit segments.
 
-`easycat plan` and `/health/ready` report the same decision: the `vad` role
-comes back as `off` with the `disabled` capability, so a missing VAD install
-extra is **not** a blocking gap for that deployment. Set `smart_turn`,
+EasyCat still runs its own VAD in that mode, for one job: when the caller
+speaks while the bot thinks or speaks, the VAD's speech start interrupts the
+bot and opens the next turn. Your provider then receives a new stream that
+begins with the buffered pre-roll. VAD events never end a turn or commit a
+segment, so your provider stays the only endpointer.
+
+The VAD is best effort there. If its backend is not installed, the session logs
+a warning and runs, but the caller cannot interrupt the bot. `easycat plan` and
+`/health/ready` report the same decision: the `vad` role carries the
+`barge_in_only` capability, and a missing VAD extra is a warning, **not** a
+blocking gap. Set `smart_turn`,
 `turn_taking=TurnManagerConfig(mode=TurnMode.PUSH_TO_TALK)`, or the voicemail
-detector to take endpointing back, and the VAD role — and its extra — return.
+detector to take endpointing back; the VAD then ends turns and its extra is
+required.
 
 For a credential-free local provider, omit `env_var`; shortcut parsing and the
 planner then construct the config without reading an API key:

@@ -56,7 +56,10 @@ VAD endpoint ──► STT final ──► agent request ──► agent first t
 A delta is `null` when a turn never reached that milestone — text turns have
 no VAD endpoint, and a turn that errored before synthesis has no TTS byte. The
 `user_speech_start_to_bot_stopped_ms` barge-in delta is `null` for turns the
-user never interrupted.
+user never interrupted. When the STT provider ends the turns itself (Deepgram
+Flux, for example), its own end-of-turn wait falls inside
+`vad_endpoint_to_stt_final_ms`, and the EasyCat silence settings below do not
+apply.
 
 ## Compare framework-owned scheduling
 

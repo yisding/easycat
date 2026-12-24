@@ -108,16 +108,23 @@ the selected `VoiceServer` profile. `plan` resolves the same provider and
 capability inputs without starting the server — and
 `easycat doctor --manifest easycat.toml --profile default` diagnoses that same
 selection against the local machine, so the two describe one selection
-mechanism rather than two. Roles the session does not build are reported as
-`off` — a `vad` role, for example, when the STT declares `native_endpointing`
-and owns turn boundaries — so their install extras are not counted as blocking
-gaps by either command.
+mechanism rather than two. Roles the session does not build, such as a
+`noise_reducer` nobody enabled, are reported as `off`, so their install extras
+are not counted as gaps by either command.
+
+A role the session can run without is a warning instead of a blocking gap when
+its extra or SDK is missing: the plan stays `ready` and `warnings` names it. The
+echo canceller falls back to passthrough. The `vad` role does the same when the
+STT declares `native_endpointing` and ends the turns: the plan marks it
+`barge_in_only`, and without it the caller cannot interrupt the bot.
 
 `--json` reports the gap tuples `missing_env`, `missing_extras`, and
 `missing_backends`. `missing_backends` names a selected backend whose SDK is
 absent even though it has no pip extra, as `role:provider` (for example
 `vad:krisp`); like the other two it blocks the plan, because `create_session`
-raises for it.
+raises for it. A `barge_in_only` VAD never appears in any of the three for a
+missing extra or SDK; look in `warnings` for
+`vad_extra_silero-vad_missing_degraded` or `vad_backend_krisp_missing_degraded`.
 
 `plan --json` adds an `issues` array next to its existing keys. Each entry
 carries the stable `code` (`EASYCAT_E203` for a missing credential,

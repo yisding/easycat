@@ -326,8 +326,9 @@ long-running tool as justification for continuing stale bot audio. Review
 ## 4.8 Barge-In Is a Multi-Phase Protocol
 
 When VAD reports speech during `PROCESSING` or `BOT_SPEAKING`,
-`TurnManager` invokes the session's barge-in callback. The critical sequence
-is:
+`TurnManager` invokes the session's barge-in callback. That holds even when the
+STT provider ends the turns: barge-in is then the only thing VAD does. The
+critical sequence is:
 
 ```mermaid
 sequenceDiagram

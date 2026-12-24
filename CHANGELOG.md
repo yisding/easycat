@@ -237,6 +237,12 @@ versioning contract that begins at 1.0.0 is documented in
   its last samples at `finish()`. TTS: default phone pauses cover `+`
   international numbers with 5+ digit groups, and chained SSML
   `PauseProcessor` / `PhoneticReplacementProcessor` keep earlier markup.
+- The caller can interrupt the bot when the STT provider ends the turns itself
+  (Deepgram Flux, Cartesia ink-2, ElevenLabs realtime). EasyCat built no VAD for
+  these providers, so nothing noticed the caller speaking and the bot talked over
+  them. It now runs the configured VAD to detect barge-in only; the provider
+  still ends every turn. Without a VAD backend the session logs a warning and
+  runs as before, and `easycat plan` reports the missing extra as a warning.
 
 ## 0.1.0 - Unreleased
 

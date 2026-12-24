@@ -88,6 +88,16 @@ ordering is firm:
    if the send raises, the stop is still replayed and the frame is not
    delivered.
 
+When STT finals end the turns (`auto_turn_from_stt_final`, set for providers
+that declare `native_endpointing`), VAD events in steps 6 and 9 are still
+published, but only one reaches `TurnManager`: `VADStartSpeaking` during
+`PROCESSING` or `BOT_SPEAKING`, which is a barge-in. From `IDLE`, two
+consecutive frames above an energy threshold start the turn instead. That
+threshold is not used for barge-in, because room noise would pass it and cut the
+bot off. The VAD is optional in this mode, so ten failed frames in a row switch
+it off for the session instead of ending the call
+([`tests/session/test_native_endpointing_barge_in.py`](../../tests/session/test_native_endpointing_barge_in.py)).
+
 [`AudioStage`](../../src/easycat/stages/audio.py) groups AEC and noise
 reduction as one replay stage but preserves the internal AEC-before-NR order.
 Noise reduction is nonlinear and can destroy the relationship the adaptive
