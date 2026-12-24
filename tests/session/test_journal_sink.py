@@ -1,6 +1,5 @@
 import pytest
 
-from easycat._turn_context import TurnContext
 from easycat.cancel import CancelToken
 from easycat.events import (
     AgentDelta,
@@ -19,10 +18,11 @@ from easycat.events import (
     ToolCallResult,
     TransportDegraded,
 )
-from easycat.runtime import InMemoryRingBuffer
-from easycat.runtime.records import JournalRecordKind
+from easycat.journal import InMemoryRingBuffer
+from easycat.journal.records import JournalRecordKind
 from easycat.session._journal_sink import _SIMPLE_EVENT_RECORDS, SessionJournalSink
 from easycat.session._session import Session
+from easycat.session._turn_context import TurnContext
 from easycat.session._types import SessionConfig
 
 

@@ -98,7 +98,7 @@ flowchart TD
 [`session/interruption.py`](../../src/easycat/session/interruption.py),
 [`tests/session/test_session_streaming_barge_in.py`](../../tests/session/test_session_streaming_barge_in.py),
 and bridge cancellation suites under
-[`tests/integrations/agents/`](../../tests/integrations/agents).
+[`tests/agents/`](../../tests/agents).
 
 ## 9.4 Decision: Journal Detail, Privacy, and Retention Are Orthogonal
 
@@ -135,9 +135,9 @@ flowchart LR
 - hiding light-ring-buffer eviction; and
 - exporting a racing partial snapshot as complete.
 
-**Evidence.** [`runtime/`](../../src/easycat/runtime),
+**Evidence.** [`runtime/`](../../src/easycat/journal),
 [`redaction.py`](../../src/easycat/redaction.py),
-[`tests/runtime/`](../../tests/runtime), and
+[`tests/journal/`](../../tests/journal), and
 [`tests/cli/test_bundles.py`](../../tests/cli/test_bundles.py).
 
 ## 9.5 Decision: Protocols and Catalogs Are the Extension Boundary
@@ -171,7 +171,7 @@ flowchart TD
 - publishing application events from provider normal streams.
 
 **Evidence.** [`providers.py`](../../src/easycat/providers.py),
-[`_provider_catalog.py`](../../src/easycat/_provider_catalog.py),
+[`_internal/provider_catalog.py`](../../src/easycat/_internal/provider_catalog.py),
 [`tests/contracts/`](../../tests/contracts), and
 [`tests/testing/`](../../tests/testing).
 
@@ -204,8 +204,8 @@ flowchart LR
 - feeding AEC raw TTS output; and
 - timing media with event-loop sleeps.
 
-**Evidence.** [`audio_format.py`](../../src/easycat/audio_format.py),
-[`_audio_utils.py`](../../src/easycat/_audio_utils.py),
+**Evidence.** [`audio/format.py`](../../src/easycat/audio/format.py),
+[`audio/convert.py`](../../src/easycat/audio/convert.py),
 [`session/_audio_router.py`](../../src/easycat/session/_audio_router.py), and
 [`tests/audio/`](../../tests/audio).
 

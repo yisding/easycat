@@ -7,11 +7,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal, TypeAlias
 
-from easycat._numeric import require_positive_int, require_probability
-from easycat._pipeline_decisions import VAD_INSTANCE_METHODS
-from easycat._provider_catalog import ProviderCatalog
+from easycat._internal.numeric import require_positive_int, require_probability
+from easycat._internal.provider_catalog import ProviderCatalog
+from easycat._internal.provider_instances import VAD_INSTANCE_METHODS
 from easycat.providers import VADProvider
-from easycat.vad._base import (
+from easycat.vad.base import (
     _DEFAULT_VAD_SENSITIVITY,
     _VALID_VAD_BACKENDS,
     VADBackend,

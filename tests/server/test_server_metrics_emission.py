@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from easycat import _observability as observability
+from easycat._internal import telemetry as observability
 from easycat.server import CapacityGate
 from easycat.server import metrics as server_metrics
 from easycat.server.metrics import ROUTE_TEMPLATES

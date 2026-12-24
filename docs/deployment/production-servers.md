@@ -68,7 +68,7 @@ The bundled WebRTC client sends `Authorization: Bearer` and does not need it.
 ## Unified auth model
 
 The WebSocket, browser, and WebTransport servers share one token check
-(`easycat.server.auth`): `Authorization: Bearer <token>`, compared in constant
+(`easycat._internal.auth`): `Authorization: Bearer <token>`, compared in constant
 time, with `?token=` as an opt-in. A blank token counts as no token.
 
 **A public bind needs a token.** Each of these servers raises `ValueError` at
@@ -218,7 +218,7 @@ rather than bypassing the check.
 ## Twilio multi-call servers
 
 Use `VoiceApp.run("twilio")` or
-`easycat.telephony.server.serve_twilio_voice_app` as the production starting
+`easycat.telephony.twilio_server.serve_twilio_voice_app` as the production starting
 point for phone calls. The reusable helper authenticates Twilio's HTTP
 webhooks and media WebSocket handshake before minting tokens or constructing
 provider sessions, caps concurrent calls, and stops all sessions during
@@ -263,7 +263,7 @@ For public Telnyx deployments:
 `debug="light"`, which writes nothing to disk) writes a crash-durable SQLite
 journal per session under `EasyConfig.data_dir` when set, otherwise
 `EASYCAT_DATA_DIR` (default `.easycat`) — see
-[`src/easycat/runtime/DURABILITY.md`](../../src/easycat/runtime/DURABILITY.md)
+[`src/easycat/journal/DURABILITY.md`](../../src/easycat/journal/DURABILITY.md)
 for the exact durability guarantees and storage layout — that page owns the
 batch-commit window, the `PRAGMA synchronous` setting, and the per-backend
 crash-recovery matrix, so this page does not restate the numbers. In outline:
@@ -290,7 +290,7 @@ has the configuration.
 [Health and metrics](#health-and-metrics)); it needs no OTel SDK. For histograms
 and traces, install an OTel SDK/exporter and initialize
 `MeterProvider`/`TracerProvider` yourself before creating sessions (EasyCat's
-`easycat._observability` facade is a no-op without one); point the standard
+`easycat._internal.telemetry` facade is a no-op without one); point the standard
 `OTEL_EXPORTER_OTLP_ENDPOINT` / `OTEL_EXPORTER_OTLP_PROTOCOL` /
 `OTEL_SERVICE_NAME` environment variables at your collector, which then bridges to
 a Prometheus scrape target or your backend of choice. See

@@ -1,7 +1,7 @@
 # Writing a Custom Agent Bridge
 
 Agents plug into the Session through `ExternalAgentBridge`, the single
-contract defined in `easycat.integrations.agents.base`. There are three
+contract defined in `easycat.agents.base`. There are three
 tiers, and most custom agents never need the full protocol:
 
 1. **A plain async agent** — any object with `async def run(text) -> str`.
@@ -65,7 +65,7 @@ from `BridgeTemplate`, which implements the whole protocol and leaves you three
 methods:
 
 ```python
-from easycat.integrations.agents import (
+from easycat.agents import (
     AgentBridgeEvent,
     BridgeTemplate,
     FrameworkStateSnapshot,
@@ -91,7 +91,7 @@ class MyFrameworkBridge(BridgeTemplate):
 ```
 
 Override `append_note(note)` as well to support `interruption_mode="message"`.
-[`generic_workflow.py`](../../src/easycat/integrations/agents/generic_workflow.py)
+[`workflow.py`](../../src/easycat/agents/workflow.py)
 is a shipped bridge that is built this way.
 
 The session talks to these members of `ExternalAgentBridge` (see
@@ -107,15 +107,15 @@ also implement them directly, without the template:
 | `reset()` | Clear all framework state for a fresh session. |
 
 Change the history through `journal_interruption(...)` from
-`easycat.integrations.agents`, as `BridgeTemplate` does. It writes the journal
+`easycat.agents`, as `BridgeTemplate` does. It writes the journal
 records around the change, and skips the change if the journal cannot record it.
 
 ## Verifying conformance
 
 ```python
-from easycat.integrations.agents import AgentRunner
-from easycat.integrations.agents.base import ExternalAgentBridge
-from easycat.integrations.agents.generic_workflow import GenericWorkflowBridge
+from easycat.agents import AgentRunner
+from easycat.agents.base import ExternalAgentBridge
+from easycat.agents.workflow import GenericWorkflowBridge
 
 
 def test_workflow_adapts_to_bridge() -> None:

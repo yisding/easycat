@@ -13,7 +13,7 @@ import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from easycat.debug.percentiles import LatencyPercentileStats
+from easycat.bundles.percentiles import LatencyPercentileStats
 
 
 def append_sample(condition: str, **measurements: object) -> None:

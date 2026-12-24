@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from easycat.transports._telephony_media import parse_call_direction
 
 if TYPE_CHECKING:
-    from easycat.transports.telnyx_media import TelnyxTransportConfig
+    from easycat.transports.telnyx import TelnyxTransportConfig
 
 import base64
 import json
@@ -18,9 +18,9 @@ from urllib.parse import parse_qs, urlsplit
 
 from websockets.asyncio.server import ServerConnection
 
-from easycat.telephony._stream_tokens import StreamTokenContext
 from easycat.telephony.call_identity import CallIdentity
 from easycat.telephony.dtmf import VALID_DTMF_DIGITS
+from easycat.telephony.stream_tokens import StreamTokenContext
 from easycat.transports._telephony_media import parse_wire_int as _parse_telnyx_int
 from easycat.transports._telephony_media import run_stream_token_validation
 

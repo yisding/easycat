@@ -11,10 +11,10 @@ from pathlib import Path
 import pytest
 import websockets
 
-from easycat.audio_format import AudioChunk
+from easycat._internal.task_scope import RuntimeScope, RuntimeSupervisor
+from easycat.audio.format import AudioChunk
 from easycat.events import EventBus
-from easycat.runtime.scope import RuntimeScope, RuntimeSupervisor
-from easycat.transports._limits import MAX_WEBSOCKET_MESSAGE_BYTES
+from easycat.transports.limits import MAX_WEBSOCKET_MESSAGE_BYTES
 from easycat.transports.websocket import (
     WebSocketConnectionTransport,
     WebSocketTransport,
@@ -580,7 +580,7 @@ async def test_server_websocket_transports_disable_compression(monkeypatch: pyte
         calls.append(kwargs)
         return FakeServer()
 
-    monkeypatch.setattr("easycat.transports._base.websockets.serve", fake_serve)
+    monkeypatch.setattr("easycat.transports.base.websockets.serve", fake_serve)
 
     transport = WebSocketTransport(WebSocketTransportConfig())
     await transport.connect()
@@ -621,7 +621,7 @@ async def test_concurrent_server_connects_publish_one_listener(
             await release_first_serve.wait()
         return server
 
-    monkeypatch.setattr("easycat.transports._base.websockets.serve", fake_serve)
+    monkeypatch.setattr("easycat.transports.base.websockets.serve", fake_serve)
     transport = WebSocketTransport(WebSocketTransportConfig())
 
     first = asyncio.create_task(transport.connect())
@@ -967,7 +967,7 @@ async def test_disconnect_queued_behind_connect_closes_late_browser_forwarder(
         await release_serve.wait()
         return FakeServer()
 
-    monkeypatch.setattr("easycat.transports._base.websockets.serve", fake_serve)
+    monkeypatch.setattr("easycat.transports.base.websockets.serve", fake_serve)
     transport = WebSocketTransport(WebSocketTransportConfig())
     transport.set_event_bus(EventBus())
 

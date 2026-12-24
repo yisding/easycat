@@ -15,7 +15,7 @@ from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from easycat import _observability as observability
+from easycat._internal import telemetry as observability
 from easycat.events import (
     AgentDelta,
     AgentFinal,
@@ -55,11 +55,11 @@ from easycat.events import (
     VADStartSpeaking,
     VADStopSpeaking,
 )
+from easycat.journal.base import ExecutionJournal, append_journal_record_async
+from easycat.journal.record_contracts import validate_builtin_record
+from easycat.journal.records import ErrorInfo, JournalRecordKind
+from easycat.journal.sanitize import truncate_with_count
 from easycat.redaction import RedactionPolicy, redact_value
-from easycat.runtime.journal import ExecutionJournal, append_journal_record_async
-from easycat.runtime.record_contracts import validate_builtin_record
-from easycat.runtime.records import ErrorInfo, JournalRecordKind
-from easycat.runtime.safe_defaults import truncate_with_count
 
 logger = logging.getLogger(__name__)
 _JOURNAL_ATTRS = (

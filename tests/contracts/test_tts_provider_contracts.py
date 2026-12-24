@@ -8,15 +8,15 @@ from typing import Any
 import httpx
 import pytest
 
-from easycat.audio_format import PCM16_MONO_24K, AudioChunk
+from easycat.audio.format import PCM16_MONO_24K, AudioChunk
 from easycat.events import TTSEvent, TTSEventType
 from easycat.testing import TTSProviderContractSuite
-from easycat.tts.cartesia_tts import CartesiaTTS, CartesiaTTSConfig
-from easycat.tts.deepgram_tts import DeepgramTTS, DeepgramTTSConfig
-from easycat.tts.elevenlabs_tts import ElevenLabsTTS, ElevenLabsTTSConfig
+from easycat.tts.cartesia import CartesiaTTS, CartesiaTTSConfig
+from easycat.tts.deepgram import DeepgramTTS, DeepgramTTSConfig
+from easycat.tts.elevenlabs import ElevenLabsTTS, ElevenLabsTTSConfig
 from easycat.tts.factory import _CATALOG as _TTS_CATALOG
 from easycat.tts.input import TTSInput, coerce_tts_input
-from easycat.tts.openai_tts import OpenAITTS, OpenAITTSConfig
+from easycat.tts.openai import OpenAITTS, OpenAITTSConfig
 from tests.contracts.provider_surface_matrix import PROVIDER_SURFACE_CONTRACTS
 from tests.tts._harness import ScriptedContextSocket
 

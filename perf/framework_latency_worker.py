@@ -79,7 +79,8 @@ async def _shutdown_pipecat_runner(
 async def _sample_easycat(  # noqa: C901 - self-contained adapter mirrors a real Session
     llm_delay_s: float, tts_delay_s: float
 ) -> dict[str, Any]:
-    from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+    from easycat.agents import AgentRunner
+    from easycat.audio.format import PCM16_MONO_16K, AudioChunk
     from easycat.events import (
         AgentRequestStarted,
         BotStoppedSpeaking,
@@ -88,11 +89,10 @@ async def _sample_easycat(  # noqa: C901 - self-contained adapter mirrors a real
         TTSEvent,
         TTSEventType,
     )
-    from easycat.integrations.agents import AgentRunner
     from easycat.session._session import Session
     from easycat.session._types import SessionConfig
+    from easycat.session.turn_manager import TurnManagerConfig
     from easycat.tts.input import TTSInput
-    from easycat.turn_manager import TurnManagerConfig
 
     class Transport:
         send_audio_is_nonblocking = True

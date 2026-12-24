@@ -5,12 +5,12 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.agents.base import AgentBridgeEvent, AgentRecorder, AgentTurnInput
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.cancel import CancelToken
 from easycat.events import TTSEvent, TTSEventType
-from easycat.integrations.agents.base import AgentBridgeEvent, AgentRecorder, AgentTurnInput
+from easycat.session.turn_manager import TurnManagerConfig
 from easycat.tts.input import TTSInput
-from easycat.turn_manager import TurnManagerConfig
 from tests._bridge_helpers import _TestBridgeBase
 from tests._fakes import FakeSTT, FakeTransport, FakeTTS, FakeVAD
 

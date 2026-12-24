@@ -7,8 +7,8 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from easycat._signals import create_shutdown_event
-from easycat.session_manager import SessionManager, log_session_stop_failures
+from easycat._internal.signals import create_shutdown_event
+from easycat.server.session_manager import SessionManager, log_session_stop_failures
 from easycat.transports.webtransport import (
     WebTransportConnectionTransport,
     WebTransportServer,

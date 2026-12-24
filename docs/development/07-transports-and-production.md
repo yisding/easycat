@@ -34,7 +34,7 @@ delivery boundary. Optional capabilities add:
 
 Transport implementations live under
 [`transports/`](../../src/easycat/transports). The public out-of-tree base
-surface in [`transports/_base.py`](../../src/easycat/transports/_base.py)
+surface in [`transports/base.py`](../../src/easycat/transports/base.py)
 provides `AudioQueueMixin` and `ServerTransportBase`; it is re-exported from
 `easycat.transports`, not top-level `easycat`.
 
@@ -67,7 +67,7 @@ the new transport and build fresh session-scoped collaborators.
 
 ## 7.3 VoiceApp Product Modes
 
-[`VoiceApp`](../../src/easycat/voice_app.py) is the product-level facade:
+[`VoiceApp`](../../src/easycat/app.py) is the product-level facade:
 
 | Mode | Shape | Construction rule |
 | --- | --- | --- |
@@ -106,12 +106,12 @@ inside a server or async test.
 The shareability guard in `voice_app.py` accepts declarative specs and
 registered provider config dataclasses for multi-session reuse, but rejects
 built stateful instances. The cases are covered in
-[`tests/test_voice_app.py`](../../tests/test_voice_app.py) and
-[`tests/integrations/agents/test_factory_reusable_spec.py`](../../tests/integrations/agents/test_factory_reusable_spec.py).
+[`tests/test_app.py`](../../tests/test_app.py) and
+[`tests/agents/test_factory_reusable_spec.py`](../../tests/agents/test_factory_reusable_spec.py).
 
 ## 7.4 SessionManager
 
-[`SessionManager`](../../src/easycat/session_manager.py) is a registry and
+[`SessionManager`](../../src/easycat/server/session_manager.py) is a registry and
 lifecycle owner for sessions keyed by connection identity:
 
 ```mermaid
@@ -157,11 +157,11 @@ rollback and shutdown order. What all of them need lives once in
 
 | Module | Owns |
 | --- | --- |
-| [`_capacity.py`](../../src/easycat/server/_capacity.py) | `CapacityGate`: the session cap, the draining flag, and graceful-then-forced session stops |
-| [`auth.py`](../../src/easycat/server/auth.py) | the bearer-token policy and the guard against a public bind without a token |
+| [`capacity.py`](../../src/easycat/server/capacity.py) | `CapacityGate`: the session cap, the draining flag, and graceful-then-forced session stops |
+| [`auth.py`](../../src/easycat/_internal/auth.py) | the bearer-token policy and the guard against a public bind without a token |
 | [`health.py`](../../src/easycat/server/health.py) | `/health/live`, `/health/ready`, and `/metrics` |
 | [`metrics.py`](../../src/easycat/server/metrics.py) | the OpenTelemetry names and labels of the server layer |
-| [`_websocket_runtime.py`](../../src/easycat/server/_websocket_runtime.py) | connection handling and drain for the WebSocket and phone servers |
+| [`websocket_runtime.py`](../../src/easycat/server/websocket_runtime.py) | connection handling and drain for the WebSocket and phone servers |
 
 ```mermaid
 flowchart TD
@@ -224,7 +224,7 @@ flowchart LR
     REQUEST --> PARSE --> AUTH --> CAP --> TRANSPORT --> CONFIG --> SESSION
 ```
 
-The unified policy lives in [`server/auth.py`](../../src/easycat/server/auth.py).
+The unified policy lives in [`_internal/auth.py`](../../src/easycat/_internal/auth.py).
 Non-loopback binds are rejected without authentication unless an explicit
 unsafe override is provided. Browser query tokens are a separate opt-in
 because browsers cannot set arbitrary WebSocket handshake headers; enabling
@@ -246,7 +246,7 @@ WebRTC has two layers:
 
 - [`transports/webrtc.py`](../../src/easycat/transports/webrtc.py) owns
   per-peer connection, tracks, audio, and negotiation state.
-- [`server/webrtc_routes.py`](../../src/easycat/server/webrtc_routes.py) owns
+- [`server/browser.py`](../../src/easycat/server/browser.py) owns
   stateless/per-server route handling, admission, and per-offer transport
   construction. Each accepted offer also installs one named runtime cleanup
   task that waits for peer closure and releases its Session and capacity slot.
@@ -258,7 +258,7 @@ The hard deadline may return before cancellation-resistant Session teardown,
 but the sweep remains strongly owned until it settles.
 
 Shared config/stats/health/CORS/root behavior lives once in
-[`server/_webrtc_handlers.py`](../../src/easycat/server/_webrtc_handlers.py).
+[`transports/webrtc_signaling.py`](../../src/easycat/transports/webrtc_signaling.py).
 Both the single-peer transport and the multi-session server delegate there,
 preventing two copies of security and signaling policy.
 
@@ -318,7 +318,7 @@ and `examples/webtransport_server.py` plus
 
 ## 7.8 Twilio, Telnyx, and Telephony
 
-[`telephony/server.py`](../../src/easycat/telephony/server.py) runs two
+[`telephony/twilio_server.py`](../../src/easycat/telephony/twilio_server.py) runs two
 coordinated listeners:
 
 ```mermaid
@@ -423,7 +423,7 @@ documents the operator surface. Lifecycle tests live under
 
 ## 7.10 Supervisors and Passive Audio
 
-[`SessionAudioBroadcaster`](../../src/easycat/supervisor.py) supports passive
+[`SessionAudioBroadcaster`](../../src/easycat/server/supervisor.py) supports passive
 listeners without turning the transport into a multi-consumer queue. Listener
 queues are bounded; attach/detach and dropped-frame counts are visible as
 events.

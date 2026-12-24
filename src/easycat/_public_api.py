@@ -35,18 +35,18 @@ _register(
     "run",
     "wait_for_shutdown_signal",
 )
-_register("easycat._logging", "set_easycat_log_level")
+_register("easycat._internal.logging", "set_easycat_log_level")
 
 # Session and advanced app construction.
 _register("easycat.cancel", "CancelToken")
 _register("easycat.session._session", "Session")
 _register("easycat.session._types", "SessionConfig")
 _register("easycat.session.actions", "SessionActions")
-_register("easycat.session_manager", "SessionManager")
-_register("easycat.voice_app", "VoiceApp")
-_register("easycat.supervisor", "SessionAudioBroadcaster")
-_register("easycat.turn_manager", "TurnManagerConfig", "TurnMode")
-_register("easycat.integrations.agents", "auto_adapt_agent")
+_register("easycat.server.session_manager", "SessionManager")
+_register("easycat.app", "VoiceApp")
+_register("easycat.server.supervisor", "SessionAudioBroadcaster")
+_register("easycat.session.turn_manager", "TurnManagerConfig", "TurnMode")
+_register("easycat.agents", "auto_adapt_agent")
 
 # Pluggable audio backends.
 _register(
@@ -56,7 +56,7 @@ _register(
     "create_vad",
     "register_vad_provider",
 )
-_register("easycat.noise_reduction", "NoiseReducerConfig", "create_noise_reducer")
+_register("easycat.audio.noise_reduction", "NoiseReducerConfig", "create_noise_reducer")
 
 # Provider factory functions.
 _register("easycat.stt.factory", "available_stt_providers", "create_stt", "register_stt_provider")
@@ -64,7 +64,7 @@ _register("easycat.tts.factory", "available_tts_providers", "create_tts", "regis
 
 # Speech and output-processing knobs commonly used by applications.
 _register(
-    "easycat.llm_output_processing",
+    "easycat.text.processors",
     "MarkdownStripProcessor",
     "PauseProcessor",
     "PhoneticReplacementProcessor",
@@ -73,9 +73,9 @@ _register(
 _register("easycat.smart_turn", "SmartTurnConfig")
 
 # Public debug and journal inspection.
-_register("easycat.runtime", "JournalRecordKind")
-_register("easycat.debug.bundle", "RunBundle")
-_register("easycat.debug.export", "export_debug_bundle")
+_register("easycat.journal", "JournalRecordKind")
+_register("easycat.bundles.bundle", "RunBundle")
+_register("easycat.bundles.export", "export_debug_bundle")
 
 # Errors.
 _register("easycat.errors", "EasyCatError", "EasyConfigError", "ErrorEntry")
@@ -147,7 +147,7 @@ _register(
 
 # Audio format values used when configuring transports/providers.
 _register(
-    "easycat.audio_format",
+    "easycat.audio.format",
     "PCM16_MONO_8K",
     "PCM16_MONO_16K",
     "PCM16_MONO_24K",
@@ -158,13 +158,13 @@ _register(
 
 # Transport config and endpoint types used by README/examples.
 _register("easycat.transports.local", "LocalTransportConfig")
-_register("easycat.transports.telnyx_media", "TelnyxConnectionTransport")
-_register("easycat.transports.twilio_media", "TwilioConnectionTransport")
+_register("easycat.transports.telnyx", "TelnyxConnectionTransport")
+_register("easycat.transports.twilio", "TwilioConnectionTransport")
 _register("easycat.telephony.call_identity", "CallIdentity")
 _register("easycat.telephony.session_actions", "TwilioSessionActionConfig")
-_register("easycat.transports._webrtc_config", "ICEServer", "WebRTCTransportConfig")
+_register("easycat.transports.webrtc_config", "ICEServer", "WebRTCTransportConfig")
 _register(
-    "easycat.server.webrtc_routes",
+    "easycat.server.browser",
     "run_webrtc_config_server",
     "serve_webrtc_config_sessions",
 )

@@ -177,7 +177,7 @@ async def test_arun_releases_temporary_signal_handlers(
 def test_scoped_shutdown_handlers_restore_loop_and_os_handlers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat import _signals
+    from easycat._internal import signals as _signals
 
     original_loop_callback = lambda: None  # noqa: E731
     original_os_handler = lambda _sig, _frame: None  # noqa: E731

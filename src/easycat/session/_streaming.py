@@ -19,7 +19,7 @@ from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Any
 
-from easycat._turn_context import TurnContext
+from easycat.agents.text_stream import AgentTextStream, AgentTextUpdate
 from easycat.events import (
     AgentDelta,
     Error,
@@ -28,8 +28,8 @@ from easycat.events import (
     ToolCallResult,
     ToolCallStarted,
 )
-from easycat.integrations.agents._text_stream import AgentTextStream, AgentTextUpdate
-from easycat.strip_markdown import strip_markdown
+from easycat.session._turn_context import TurnContext
+from easycat.text.markdown import strip_markdown
 from easycat.text.open_markdown import markdown_open_state
 from easycat.text.sentences import (
     _FIRST_PHRASE_TARGET_CHARS,

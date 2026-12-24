@@ -12,15 +12,15 @@ from websockets.asyncio.server import ServerConnection
 from websockets.datastructures import Headers
 from websockets.http11 import Request, Response
 
-from easycat._concurrency import RuntimeSupervisor
-from easycat._net import normalize_auth_token
-from easycat._signals import create_shutdown_event
-from easycat.server._websocket_runtime import WebSocketSessionRuntime
-from easycat.server.auth import BearerTokenAuth, authorized_bind, from_websocket
+from easycat._internal.auth import BearerTokenAuth, authorized_bind, from_websocket
+from easycat._internal.concurrency import RuntimeSupervisor
+from easycat._internal.net import normalize_auth_token
+from easycat._internal.signals import create_shutdown_event
 from easycat.server.health import OperationalEndpoints
+from easycat.server.session_manager import SessionManager
+from easycat.server.websocket_runtime import WebSocketSessionRuntime
 from easycat.session import Session
-from easycat.session_manager import SessionManager
-from easycat.transports._limits import MAX_WEBSOCKET_MESSAGE_BYTES
+from easycat.transports.limits import MAX_WEBSOCKET_MESSAGE_BYTES
 from easycat.transports.websocket import (
     WebSocketConnectionTransport,
     WebSocketSessionServerConfig,

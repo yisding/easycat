@@ -12,15 +12,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from easycat.debug._pcm import is_supported_width as _is_supported_width
-from easycat.debug._turn_timeline import record_mono_ns as _record_mono_ns
+from easycat.bundles.pcm import is_supported_width as _is_supported_width
+from easycat.bundles.turn_timeline import record_mono_ns as _record_mono_ns
 from easycat.debugger._aec import align_tracks as _align_aec_tracks
 from easycat.debugger._aec import compute_erle as _compute_erle
 from easycat.debugger._aec import detect_double_talk as _detect_double_talk
 from easycat.debugger._aec import detect_self_echo as _detect_self_echo
 from easycat.debugger._aec import frame_rms_series as _frame_rms_series
 from easycat.debugger._sources import DebuggerSource
-from easycat.runtime._record_fields import record_sequence
+from easycat.journal.record_fields import record_sequence
 
 # Default decode geometry used when the journal frames carry no explicit
 # PCM format fields (debugger-internal fixtures, malformed captures).

@@ -14,23 +14,23 @@ from typing import Any
 import pytest
 
 import easycat.telephony._voice_server as voice_server_module
-import easycat.telephony.server as server_module
+import easycat.telephony.twilio_server as server_module
+from easycat.app import VoiceApp
 from easycat.config import EasyConfig, TelephonyConfig
 from easycat.server import CapacityGate
 from easycat.server.health import OperationalEndpoints
 from easycat.telephony import twilio_stream_parameters_from_form
-from easycat.telephony.server import (
+from easycat.telephony.twilio_server import (
     TwilioVoiceServerConfig,
     run_twilio_voice_app,
     serve_twilio_voice_app,
 )
 from easycat.transports import TwilioStreamTokenStore
-from easycat.transports._limits import MAX_WEBSOCKET_MESSAGE_BYTES
-from easycat.transports.twilio_media import (
+from easycat.transports.limits import MAX_WEBSOCKET_MESSAGE_BYTES
+from easycat.transports.twilio import (
     TWILIO_STREAM_TOKEN_PARAMETER,
     twiml_connect_stream,
 )
-from easycat.voice_app import VoiceApp
 from tests.telephony._voice_server_harness import (
     FakeAiohttpWeb,
     FakeMediaServer,
@@ -300,7 +300,7 @@ def test_missing_telephony_extra_raises_import_error(
 
     def _fake_require_module(module_name: str, **kwargs: Any) -> Any:
         if module_name == "aiohttp.web":
-            from easycat._extras import _extra_install_hint
+            from easycat._internal.extras import _extra_install_hint
 
             hint = _extra_install_hint(kwargs.get("extra"))
             purpose = kwargs.get("purpose") or module_name
@@ -1143,8 +1143,8 @@ def test_media_handler_creates_and_tears_down_session(
         return _FakeSession(config, events)
 
     import easycat.config as config_mod
-    import easycat.session_manager as sm_mod
-    import easycat.transports.twilio_media as twilio_mod
+    import easycat.server.session_manager as sm_mod
+    import easycat.transports.twilio as twilio_mod
 
     monkeypatch.setattr(config_mod, "create_session", _fake_create_session)
     monkeypatch.setattr(sm_mod, "SessionManager", lambda: manager)
@@ -1194,8 +1194,8 @@ def test_media_handler_rejects_invalid_stream_before_building_session(
         return _FakeSession(config, events)
 
     import easycat.config as config_mod
-    import easycat.session_manager as sm_mod
-    import easycat.transports.twilio_media as twilio_mod
+    import easycat.server.session_manager as sm_mod
+    import easycat.transports.twilio as twilio_mod
 
     monkeypatch.setattr(config_mod, "create_session", _fake_create_session)
     monkeypatch.setattr(sm_mod, "SessionManager", lambda: manager)
@@ -1229,7 +1229,7 @@ def test_media_handler_closes_preflighted_transport_when_session_creation_fails(
     events: list[str] = []
 
     import easycat.config as config_mod
-    import easycat.transports.twilio_media as twilio_mod
+    import easycat.transports.twilio as twilio_mod
 
     def _fail_create_session(_config: Any) -> None:
         raise RuntimeError("invalid session")
@@ -1279,8 +1279,8 @@ def test_media_handler_rejects_connections_over_session_limit(
         return _FakeSession(config, manager.events)
 
     import easycat.config as config_mod
-    import easycat.session_manager as sm_mod
-    import easycat.transports.twilio_media as twilio_mod
+    import easycat.server.session_manager as sm_mod
+    import easycat.transports.twilio as twilio_mod
 
     monkeypatch.setattr(config_mod, "create_session", _fake_create_session)
     monkeypatch.setattr(sm_mod, "SessionManager", lambda: manager)

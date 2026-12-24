@@ -7,10 +7,10 @@ import sys
 
 import pytest
 
-from easycat._bounded_queue import BoundedAudioQueue
-from easycat._provider_helpers import ProviderErrorEmitter
-from easycat._turn_context import TurnContext
-from easycat.audio_format import AudioChunk
+from easycat._internal.provider_errors import ProviderErrorEmitter
+from easycat._internal.task_scope import RuntimeScope
+from easycat.audio.format import AudioChunk
+from easycat.audio.queue import BoundedAudioQueue
 from easycat.cancel import CancelToken
 from easycat.events import (
     AgentFinal,
@@ -22,13 +22,13 @@ from easycat.events import (
     TurnStarted,
     VADStartSpeaking,
 )
-from easycat.runtime import InMemoryRingBuffer
-from easycat.runtime.records import JournalRecordKind
-from easycat.runtime.scope import RuntimeScope
+from easycat.journal import InMemoryRingBuffer
+from easycat.journal.records import JournalRecordKind
 from easycat.session._session import Session
+from easycat.session._turn_context import TurnContext
 from easycat.session._types import TurnState
+from easycat.session.turn_manager import TurnManagerState
 from easycat.stt.base import STTBase
-from easycat.turn_manager import TurnManagerState
 from tests.session._session_core_helpers import (
     FakeSTT,
     FakeTransport,
@@ -240,7 +240,7 @@ async def test_stop_unregisters_armed_emergency_export():
     shared excepthook/atexit hook runs, pinning every stopped session in
     memory for the process lifetime.
     """
-    from easycat.config import _emergency_export
+    from easycat.session import _emergency_export
 
     saved_excepthook = sys.excepthook
     saved_registry = dict(_emergency_export._EXPORT_REGISTRY)

@@ -10,13 +10,13 @@ from typing import Any
 import pytest
 
 from easycat import AgentFinal, EasyConfig, Error, create_session, create_text_session
+from easycat.agents import AgentRunner, AgentRunnerConfig
+from easycat.agents.runner import _DefaultTimeout
 from easycat.config import TextSessionConfig
-from easycat.debug.testing import run_text_turn
 from easycat.errors import EasyConfigError
-from easycat.integrations.agents import AgentRunner, AgentRunnerConfig
-from easycat.integrations.agents._agent_runner import _DefaultTimeout
 from easycat.session import Session, SessionConfig
 from easycat.testing.scripted import scripted_turn_config
+from easycat.testing.turns import run_text_turn
 from easycat.timeouts import AgentTimeoutError, TimeoutConfig
 
 _DEFAULT_S = 0.05

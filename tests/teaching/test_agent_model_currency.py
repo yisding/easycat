@@ -7,7 +7,7 @@ import inspect
 from pathlib import Path
 
 from easycat.cli import console
-from easycat.debug.testing import assert_llm_judge
+from easycat.testing.turns import assert_llm_judge
 
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_MODEL = "gpt-5.6-luna"

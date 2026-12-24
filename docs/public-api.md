@@ -104,12 +104,12 @@ for failure in report.failures:
 `report.ok`, `attempted_keys`, `stopped_keys`, `failed_keys`, and `failures`
 describe the sweep. Failed sessions remain registered so teardown can be
 retried. Import `SessionStopReport` and `SessionStopFailure` from
-`easycat.session_manager` when explicit annotations are useful.
+`easycat.server.session_manager` when explicit annotations are useful.
 
 Use submodules for rare or implementation-specific names:
 
 ```python
-from easycat.integrations.agents import OpenAIAgentsBridge
+from easycat.agents import OpenAIAgentsBridge
 from easycat.telephony.ivr import IVRNavigator
 ```
 
@@ -190,7 +190,7 @@ or network. They do not need pytest:
 
 ## Agent Bridge Extension Surface
 
-Agent framework bridges are public from `easycat.integrations.agents`, not from
+Agent framework bridges are public from `easycat.agents`, not from
 the top-level `easycat` package. Application compilers and bridge authors can
 depend on this surface:
 
@@ -237,7 +237,7 @@ depend on this surface:
   human_response_step=None, display_name=None, include_internal_events=False)`.
 
 ```python
-from easycat.integrations.agents import PydanticAIBridge
+from easycat.agents import PydanticAIBridge
 ```
 
 ## Top-Level Allowlist

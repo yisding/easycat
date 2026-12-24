@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
-from easycat.audio_format import AudioChunk
+from easycat.audio.format import AudioChunk
 from easycat.events import TTSEvent, TTSEventType
 from easycat.providers import TTSProvider
 

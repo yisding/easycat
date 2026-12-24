@@ -10,7 +10,7 @@ import pytest
 
 from easycat.events import CallAnswered, EventBus, TransportDegraded
 from easycat.transports.local import LocalTransport
-from easycat.transports.twilio_media import TwilioConnectionTransport, TwilioTransport
+from easycat.transports.twilio import TwilioConnectionTransport, TwilioTransport
 from easycat.transports.webrtc import WebRTCTransport
 from easycat.transports.websocket import (
     WebSocketConnectionTransport,

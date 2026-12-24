@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from easycat.events import EventBus, TurnEnded, VADStartSpeaking, VADStopSpeaking
-from easycat.turn_manager import TurnManager, TurnManagerConfig
+from easycat.session.turn_manager import TurnManager, TurnManagerConfig
 
 
 def _percentile(samples: list[float], percentile: float) -> float:

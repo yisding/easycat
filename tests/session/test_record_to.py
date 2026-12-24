@@ -7,14 +7,14 @@ from pathlib import Path
 
 import pytest
 
-from easycat.audio_format import AudioChunk
+from easycat.audio.format import AudioChunk
 from easycat.config import (
     EasyConfig,
     TextSessionConfig,
     create_session,
     create_text_session,
 )
-from easycat.runtime import InMemoryRingBuffer
+from easycat.journal import InMemoryRingBuffer
 from easycat.session._session import Session
 from easycat.session._types import SessionConfig
 

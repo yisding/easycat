@@ -96,7 +96,7 @@ flowchart TD
 Some behavior belongs at a boundary rather than in one mirrored directory:
 
 - full turns and failure paths live in `tests/integration/`;
-- turn state policy lives in `tests/turns/`;
+- turn state policy lives in `tests/session/test_turn_manager.py`;
 - public import contracts live in `tests/test_public_api.py`;
 - provider/bridge semantics live in `tests/contracts/`;
 - reference pages and links are checked in `tests/docs/` and
@@ -123,7 +123,7 @@ streaming tests, not a paid provider call. A provider
 wire-protocol change needs unit/cassette/contract evidence and likely a
 separate live canary.
 
-For agent logic, [`easycat.debug.testing`](../../src/easycat/debug/testing.py)
+For agent logic, [`easycat.testing.turns`](../../src/easycat/testing/turns.py)
 provides a similar product-level ladder:
 
 1. load a checked-in bundle and assert records;
@@ -204,7 +204,7 @@ During implementation:
 
 ```bash
 uv run pytest tests/session/test_audio_router.py
-uv run pytest tests/turns/test_turn_manager.py::test_vad_stop_transitions_to_user_paused
+uv run pytest tests/session/test_turn_manager.py::test_vad_stop_transitions_to_user_paused
 uv run ruff check .
 uv run ruff format --check .
 ```
@@ -278,7 +278,7 @@ export requires deprecation and migration even before 1.0 under the accepted
 architecture policy.
 
 Submodule extension surfaces such as `easycat.transports`,
-`easycat.integrations.agents`, and `easycat.testing` are documented contracts
+`easycat.agents`, and `easycat.testing` are documented contracts
 even when their names are not top-level exports.
 
 ## 8.11 Dependencies and Extras
@@ -304,7 +304,7 @@ simple import smoke test will not prove.
 
 | Change | Focused evidence | Broader evidence |
 | --- | --- | --- |
-| turn timing/state | `tests/turns/`, committer/runner tests | `just test-fast`; stress if saturation-sensitive |
+| turn timing/state | `tests/session/test_turn_manager.py`, committer/runner tests | `just test-fast`; stress if saturation-sensitive |
 | audio format/resampling/AEC | `tests/audio/`, router tests | `just test-fast`; relevant external/live tests |
 | bridge behavior | bridge-specific tests + agent contract | `just test-contracts` |
 | provider adapter | unit + cassette + contract | `just test-contracts`; explicit live canary |

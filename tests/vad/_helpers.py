@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import struct
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 
 
 def _make_chunk(value: int = 0, n_samples: int = 512) -> AudioChunk:

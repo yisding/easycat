@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import (
     Event,
     STTEvent,

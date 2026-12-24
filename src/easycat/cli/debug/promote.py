@@ -11,6 +11,9 @@ from typing import Any
 
 import typer
 
+from easycat.bundles.bundle import RunBundle
+from easycat.bundles.export import slice_bundle_by_turn
+from easycat.bundles.turn_timeline import safe_turn_id
 from easycat.cli._errors import cli_command
 from easycat.cli._output import (
     emit_command_error,
@@ -20,9 +23,6 @@ from easycat.cli._output import (
     success,
 )
 from easycat.cli.debug._common import _load_bundle_or_journal
-from easycat.debug._turn_timeline import safe_turn_id
-from easycat.debug.bundle import RunBundle
-from easycat.debug.export import slice_bundle_by_turn
 from easycat.redaction import contains_unredacted_sensitive_text, redact_text
 
 
@@ -41,7 +41,7 @@ def _promote_test_stub(*, bundle_name: str, turn_id: str, expected: str | None) 
 
     Uses the ``easycat_bundle`` fixture plus ``assert_no_error`` /
     ``assert_turn_completed`` / ``assert_exact_match`` from
-    :mod:`easycat.debug.testing`.  When the turn's ``agent_final`` text was
+    :mod:`easycat.testing.turns`.  When the turn's ``agent_final`` text was
     captured we assert it exactly; otherwise we emit a ``TODO`` so the
     author fills in the expected reply.
     """
@@ -55,7 +55,7 @@ def _promote_test_stub(*, bundle_name: str, turn_id: str, expected: str | None) 
         )
     return "\n".join(
         [
-            "from easycat.debug.testing import (",
+            "from easycat.testing.turns import (",
             "    assert_exact_match,",
             "    assert_no_error,",
             "    assert_turn_completed,",

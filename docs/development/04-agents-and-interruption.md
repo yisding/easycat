@@ -9,7 +9,7 @@ make those two problems explicit.
 ## 4.1 One Bridge Protocol
 
 Every agent path reaches
-[`ExternalAgentBridge`](../../src/easycat/integrations/agents/base.py):
+[`ExternalAgentBridge`](../../src/easycat/agents/base.py):
 
 ```python
 def invoke(
@@ -62,7 +62,7 @@ define observable bridge semantics.
 
 ## 4.2 Agent Adaptation
 
-[`auto_adapt_agent`](../../src/easycat/integrations/agents/_factory.py)
+[`auto_adapt_agent`](../../src/easycat/agents/factory.py)
 recognizes supported framework objects in a policy-sensitive order. The order
 is not cosmetic: a compiled LangGraph may also satisfy LangChain's `Runnable`,
 so LangGraph detection must happen first.
@@ -99,7 +99,7 @@ a detector predicate never sees URL-shaped input. Custom detectors take
 precedence over the built-in framework adapters only.
 
 Plain `async run(text) -> str` objects are wrapped by
-[`AgentRunner`](../../src/easycat/integrations/agents/_agent_runner.py), which
+[`AgentRunner`](../../src/easycat/agents/runner.py), which
 adds bridge semantics such as timeout, history, cancellation, and optional
 preemptive response preparation. `Session` contains a final safety wrapper so
 the downstream stack always sees the bridge interface.
@@ -107,7 +107,7 @@ the downstream stack always sees the bridge interface.
 Do not detect frameworks by class-name substring alone. Detection must be
 cheap, ordered, testable, and fail with actionable input errors for shapes
 that require explicit configuration. See
-[`tests/integrations/agents/test_factory.py`](../../tests/integrations/agents/test_factory.py).
+[`tests/agents/test_factory.py`](../../tests/agents/test_factory.py).
 
 Bridge cleanup must remain owned even when an SDK exposes a synchronous reset
 hook. `LlamaAgentsBridge` starts paused-handler reset work in a named task
@@ -121,7 +121,7 @@ Responses first lets an in-flight tool call finish.
 
 ## 4.3 The Agent Stage
 
-[`AgentStage`](../../src/easycat/stages/agent.py) is the recordable execution
+[`AgentStage`](../../src/easycat/session/_stages/agent.py) is the recordable execution
 boundary. It:
 
 - adapts or validates its provider;
@@ -208,11 +208,11 @@ Two of the wrappers are more than `asyncio.wait_for`:
   never does still times out.
 
 Consumers are `session/_stt_committer.py`, `_turn_runner.py`,
-`_tts_scheduler.py`, `_tts_synthesizer.py`,
-`integrations/agents/_agent_runner.py`, and `config/easy.py` (which surfaces
+`_tts_scheduler.py`, `session/_tts_synthesizer.py`,
+`agents/runner.py`, and `config/easy.py` (which surfaces
 `timeouts=` on `EasyConfig`). These are *stage* budgets and are distinct from
 the teardown budgets in
-[`teardown_budgets.py`](../../src/easycat/teardown_budgets.py) discussed in
+[`_internal/teardown_budgets.py`](../../src/easycat/_internal/teardown_budgets.py) discussed in
 §2.6 — one bounds how long a stage may take to answer, the other bounds how
 long teardown may take to give up.
 
@@ -287,9 +287,9 @@ place. After final output processing succeeds, the bridge's last assistant
 history is replaced with the cleaned final form so the next model turn does
 not condition on raw Markdown or unspoken markup.
 
-[`_tts_synthesizer.py`](../../src/easycat/_tts_synthesizer.py) drives provider
+[`session/_tts_synthesizer.py`](../../src/easycat/session/_tts_synthesizer.py) drives provider
 events and enforces first-audio and cancellation barriers. Its focused tests
-are in [`tests/tts/test_tts_synthesizer.py`](../../tests/tts/test_tts_synthesizer.py).
+are in [`tests/session/test_tts_synthesizer.py`](../../tests/session/test_tts_synthesizer.py).
 
 ## 4.7 Tools and Session Actions
 
@@ -411,7 +411,7 @@ checkpoints, workflow cursors, tool state, and model response ids can also
 change on interruption.
 
 Every bridge makes its change through `journal_interruption` in
-[`integrations/agents/_interruption.py`](../../src/easycat/integrations/agents/_interruption.py),
+[`agents/_interruption.py`](../../src/easycat/agents/_interruption.py),
 which fixes the order:
 
 1. persist the state before the change;
@@ -422,7 +422,7 @@ which fixes the order:
 
 If the journal cannot take the announcement, the bridge skips the change, so
 no state changes without a record. Tests live in
-[`tests/integrations/agents/test_journal_interruption.py`](../../tests/integrations/agents/test_journal_interruption.py).
+[`tests/agents/test_journal_interruption.py`](../../tests/agents/test_journal_interruption.py).
 
 ## 4.11 Agent and Interruption Pitfalls
 

@@ -8,8 +8,9 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 import pytest
 
 from easycat import create_text_session
-from easycat._turn_context import TurnContext
-from easycat.audio_format import AudioChunk
+from easycat.agents.base import AgentBridgeEvent, AgentRecorder, AgentTurnInput
+from easycat.agents.runner import AgentRunner
+from easycat.audio.format import AudioChunk
 from easycat.cancel import CancelToken
 from easycat.events import (
     AgentDelta,
@@ -29,14 +30,13 @@ from easycat.events import (
     TurnEnded,
     TurnStarted,
 )
-from easycat.integrations.agents._agent_runner import AgentRunner
-from easycat.integrations.agents.base import AgentBridgeEvent, AgentRecorder, AgentTurnInput
-from easycat.runtime import InMemoryRingBuffer
+from easycat.journal import InMemoryRingBuffer
 from easycat.session._session import Session
+from easycat.session._turn_context import TurnContext
 from easycat.session._types import SessionConfig
+from easycat.session.turn_manager import TurnManagerState
 from easycat.timeouts import AgentTimeoutError, TimeoutConfig, TTSTimeoutError
 from easycat.tts.input import TTSInput
-from easycat.turn_manager import TurnManagerState
 from tests._bridge_helpers import _TestBridgeBase
 from tests.session._session_streaming_helpers import (
     _FAST_TURN,

@@ -1,6 +1,6 @@
 """Reusable two-listener Telnyx Call Control voice server.
 
-This mirrors :mod:`easycat.telephony.server` (the Twilio Media Streams voice
+This mirrors :mod:`easycat.telephony.twilio_server` (the Twilio Media Streams voice
 server) for Telnyx. It runs two listeners:
 
 * an :mod:`aiohttp.web` HTTP listener on ``http_port`` serving the ``POST
@@ -32,14 +32,14 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from easycat._extras import require_module
-from easycat.teardown_budgets import (
+from easycat._internal.extras import require_module
+from easycat._internal.teardown_budgets import (
     SERVER_DRAIN_TIMEOUT_S,
     SERVER_FORCE_SHUTDOWN_TIMEOUT_S,
 )
-from easycat.telephony._stream_tokens import STREAM_TOKEN_PARAMETER, StreamTokenStore
 from easycat.telephony._voice_server import serve_voice_app, validate_server_timeouts
-from easycat.telephony.telnyx import (
+from easycat.telephony.stream_tokens import STREAM_TOKEN_PARAMETER, StreamTokenStore
+from easycat.telephony.telnyx_webhooks import (
     TELNYX_WEBHOOK_SIGNATURE_HEADER,
     TELNYX_WEBHOOK_TIMESTAMP_HEADER,
 )
@@ -72,7 +72,7 @@ async def _handle_telnyx_webhook_request(
     stream_tokens: Any,
     api_client: Any,
 ) -> Any:
-    from easycat.telephony.telnyx import (
+    from easycat.telephony.telnyx_webhooks import (
         parse_telnyx_webhook,
         telnyx_webhook_idempotency_key,
         verify_telnyx_webhook_signature,
@@ -115,8 +115,8 @@ async def _handle_telnyx_webhook_request(
     except ValueError as exc:
         return web.Response(status=400, text=str(exc))
 
-    from easycat.telephony.telnyx import build_answer_payload
     from easycat.telephony.telnyx_client import TelnyxApiError
+    from easycat.telephony.telnyx_webhooks import build_answer_payload
 
     answer_payload = build_answer_payload(
         stream_url=f"{config.stream_url}/?{STREAM_TOKEN_PARAMETER}={stream_token}",
@@ -231,7 +231,7 @@ async def serve_telnyx_voice_app(
         )
 
     from easycat.telephony.telnyx_client import TelnyxCallControlClient
-    from easycat.transports.telnyx_media import TelnyxConnectionTransport, TelnyxTransportConfig
+    from easycat.transports.telnyx import TelnyxConnectionTransport, TelnyxTransportConfig
 
     stream_tokens = StreamTokenStore(config.stream_token_secret)
     api_client = TelnyxCallControlClient(config.telnyx_api_key)
@@ -269,7 +269,7 @@ def run_telnyx_voice_app(
     """Run a Telnyx voice app from a synchronous entry point.
 
     Thin ``asyncio.run`` wrapper around :func:`serve_telnyx_voice_app`,
-    mirroring :func:`~easycat.telephony.server.run_twilio_voice_app` and
+    mirroring :func:`~easycat.telephony.twilio_server.run_twilio_voice_app` and
     :func:`~easycat.server.websocket.run_websocket_config_server` so the
     loop ownership lives next to the async server rather than in the caller.
     """

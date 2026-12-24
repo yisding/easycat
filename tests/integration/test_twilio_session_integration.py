@@ -10,7 +10,7 @@ import websockets
 
 from easycat import TwilioConnectionTransport, create_session
 from easycat.events import DTMF, PlaybackMarkAck, STTFinal
-from easycat.transports.twilio_media import pcm16_to_mulaw
+from easycat.transports.twilio import pcm16_to_mulaw
 
 from .harness import (
     EventCollector,

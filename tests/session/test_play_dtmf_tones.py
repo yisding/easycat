@@ -9,21 +9,21 @@ from typing import Any
 
 import pytest
 
-from easycat._audio_utils import resample
-from easycat._dtmf_tones import (
+from easycat.audio.convert import resample
+from easycat.audio.dtmf_tones import (
     DTMFPlaybackCancelled,
     DTMFToneConfig,
     dtmf_sequence_duration_ms,
     render_dtmf_pcm16,
 )
-from easycat.audio_format import PCM16_MONO_8K, PCM16_MONO_16K, AudioChunk, AudioFormat
+from easycat.audio.format import PCM16_MONO_8K, PCM16_MONO_16K, AudioChunk, AudioFormat
 from easycat.events import AudioOut, PlaybackMarkAck, TransportAudioDelivered
+from easycat.journal import InMemoryRingBuffer
+from easycat.journal.artifacts import InMemoryArtifactStore
 from easycat.providers import PROTECTED_PLAYBACK_CHUNK_ATTR, protected_playback
-from easycat.runtime import InMemoryRingBuffer
-from easycat.runtime.artifacts import InMemoryArtifactStore
-from easycat.session._media_output import SessionMediaOutput
 from easycat.session._session import Session
 from easycat.session._types import SessionConfig
+from easycat.session.media_output import SessionMediaOutput
 from tests._fakes import FakeTransport
 from tests.session._session_core_helpers import _full_config, _make_chunk
 from tests.telephony._dtmf_decoder import decode_dtmf

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from easycat.debug.percentiles import LatencyPercentileStats
+from easycat.bundles.percentiles import LatencyPercentileStats
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "12-evals-and-latency"

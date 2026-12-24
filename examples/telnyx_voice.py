@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import os
 
-from easycat.voice_app import VoiceApp
+from easycat.app import VoiceApp
 
 
 def main() -> None:

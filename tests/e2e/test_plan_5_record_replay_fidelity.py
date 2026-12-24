@@ -20,8 +20,9 @@ from collections.abc import AsyncIterator
 import pytest
 
 from easycat import create_text_session
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
-from easycat.debug.bundle import (
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.noise_reduction import PassthroughNoiseReducer
+from easycat.bundles.bundle import (
     DebugCaptureDisabledError,
     RunBundle,
 )
@@ -34,12 +35,11 @@ from easycat.events import (
     VADStartSpeaking,
     VADStopSpeaking,
 )
-from easycat.noise_reduction import PassthroughNoiseReducer
-from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
-from easycat.runtime.artifacts import InMemoryArtifactStore
+from easycat.journal import InMemoryRingBuffer, JournalRecordKind
+from easycat.journal.artifacts import InMemoryArtifactStore
 from easycat.session._session import Session
 from easycat.session._types import SessionConfig
-from easycat.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnManagerConfig
 
 pytestmark = [pytest.mark.asyncio]
 
@@ -124,7 +124,7 @@ async def test_export_with_debug_off_raises(tmp_path: pathlib.Path) -> None:
 
 async def test_export_overwrite_guard(tmp_path: pathlib.Path) -> None:
     """Re-exporting to the same path with overwrite=False raises."""
-    from easycat.debug.bundle import BundleExists
+    from easycat.bundles.bundle import BundleExists
 
     session = create_text_session(agent=DeterministicAgent(), debug="full", wrap_agent=False)
     await session.send_text("one")
@@ -147,7 +147,7 @@ async def test_export_overwrite_guard(tmp_path: pathlib.Path) -> None:
 async def test_recover_from_partial_journal(tmp_path: pathlib.Path) -> None:
     """After an unclean shutdown, ``from_partial_journal`` must load the
     remaining records into a valid bundle."""
-    from easycat.runtime import SqliteJournal
+    from easycat.journal import SqliteJournal
 
     data_dir = tmp_path / "recovery"
     data_dir.mkdir()
@@ -441,7 +441,7 @@ async def test_replay_audio_raises_when_artifact_is_missing(
     (e.g. artifact eviction under memory pressure), ``replay_audio`` must
     raise ``ReplayError`` rather than silently returning a truncated
     stream."""
-    from easycat.runtime.replay import ReplayError
+    from easycat.bundles.replay import ReplayError
 
     session_id = "replay-missing-artifact"
     artifact_store = InMemoryArtifactStore()

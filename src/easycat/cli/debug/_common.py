@@ -17,18 +17,18 @@ import typer
 from rich.markup import escape
 from rich.table import Table
 
-from easycat.cli._output import emit_command_error, stdout_console
-from easycat.debug._bundle_summary import summarise_annotations, summarise_bundle_records
-from easycat.debug._issues import build_issues
-from easycat.debug._turn_timeline import turn_waterfall
-from easycat.debug.bundle import (
+from easycat.bundles.bundle import (
     BundleError,
     BundleInUseError,
     BundleVersionError,
     RunBundle,
 )
+from easycat.bundles.issues import build_issues
+from easycat.bundles.summary import summarise_annotations, summarise_bundle_records
+from easycat.bundles.turn_timeline import turn_waterfall
+from easycat.cli._output import emit_command_error, stdout_console
+from easycat.journal.crash_sweep import crash_dump_artifact_root
 from easycat.redaction import REDACTED_TRANSCRIPT, redact_text
-from easycat.runtime.crash_sweep import crash_dump_artifact_root
 
 # Free-form STT/agent/tool text that ``SessionJournalSink`` stores under generic
 # ``data`` keys.  None of these names are in ``redact_value``'s field-name
@@ -123,11 +123,11 @@ def _summarise_bundle(
         **record_summary.to_dict(),
         # Per-turn latency waterfall: per-stage spans plus milestone deltas
         # (VAD endpoint → STT final → agent first token → TTS first byte),
-        # shared with the debugger UI via ``debug/_turn_timeline``.
+        # shared with the debugger UI via ``bundles/turn_timeline``.
         "turns": turn_waterfall(records),
         # Severity-ranked heuristic findings (errors, tool failures, timeouts,
         # empty transcripts, slow milestones) shared with the debugger UI via
-        # ``debug/_issues``.  Always present so the JSON shape is stable; the
+        # ``bundles/issues``.  Always present so the JSON shape is stable; the
         # ``--issues`` flag only toggles the human-readable card table.
         "issues": build_issues(records, artifact_resolver=bundle.artifact_blobs.get),
         # Reviewer verdict tally from the ``<bundle>.annotations.json``

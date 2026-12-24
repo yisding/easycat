@@ -14,11 +14,11 @@ import gc
 
 import pytest
 
-from easycat.server import _capacity
+from easycat.server import capacity as _capacity
+from easycat.server.browser import WebRTCRoutes
+from easycat.server.session_manager import SessionManager
 from easycat.server.transports import CapacityGate
-from easycat.server.webrtc_routes import WebRTCRoutes
-from easycat.session_manager import SessionManager
-from easycat.transports._webrtc_config import WebRTCTransportConfig
+from easycat.transports.webrtc_config import WebRTCTransportConfig
 
 
 class _GracefulSession:
@@ -754,7 +754,7 @@ async def test_webrtc_cleanup_reports_only_unexpected_results_with_task_name(
         _NeverClosedTransport(),  # type: ignore[arg-type]
     )
 
-    with caplog.at_level("ERROR", logger="easycat.server.webrtc_routes"):
+    with caplog.at_level("ERROR", logger="easycat.server.browser"):
         await routes.cancel_cleanup_tasks()
 
     messages = [record.getMessage() for record in caplog.records]
@@ -798,7 +798,7 @@ async def test_webrtc_cleanup_reports_forced_finalizer_failure_after_timeout(
         _NeverClosedTransport(),  # type: ignore[arg-type]
     )
 
-    with caplog.at_level("ERROR", logger="easycat.server.webrtc_routes"):
+    with caplog.at_level("ERROR", logger="easycat.server.browser"):
         await routes.cancel_cleanup_tasks(timeout_s=0.0)
         await cancellation_seen.wait()
         release.set()

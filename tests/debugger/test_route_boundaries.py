@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from easycat.audio_format import AudioFormat
+from easycat.audio.format import AudioFormat
 from easycat.debugger._core_routes import CoreRoutes
 from easycat.debugger._sources import DebuggerSource
 

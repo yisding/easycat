@@ -8,8 +8,8 @@ import json
 import pytest
 
 from easycat.events import STTEventType
-from easycat.stt import elevenlabs_provider
-from easycat.stt.elevenlabs_provider import ElevenLabsSTT, ElevenLabsSTTConfig
+from easycat.stt import elevenlabs as elevenlabs_provider
+from easycat.stt.elevenlabs import ElevenLabsSTT, ElevenLabsSTTConfig
 from tests.stt.helpers import collect_stt_events, generate_pcm_sine, make_audio_chunks
 
 
@@ -1035,7 +1035,7 @@ async def test_elevenlabs_realtime_keeps_late_final_when_no_partial_promoted(mon
 
 
 def test_elevenlabs_version_info_reports_the_websocket_library():
-    from easycat._extras import get_package_version
+    from easycat._internal.extras import get_package_version
 
     stt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k"))
     assert stt.version_info()["sdk_version"] == get_package_version("websockets")

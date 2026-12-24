@@ -26,26 +26,26 @@ from collections.abc import Callable
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
-from easycat._bounded_queue import BoundedAudioQueue
-from easycat._tts_synthesizer import TTSSynthesizer, TTSSynthResult
+from easycat.audio.queue import BoundedAudioQueue
 from easycat.cancel import CancelToken
 from easycat.events import EventBus
-from easycat.llm_output_processing import (
+from easycat.session._journal_sink import SessionJournalSink
+from easycat.session._run_context import RunContext
+from easycat.session._stages.tts import TTSStage
+from easycat.session._tts_synthesizer import TTSSynthesizer, TTSSynthResult
+from easycat.session.interruption import RewrittenTTSInput
+from easycat.session.turn_manager import TurnManager, TurnManagerState
+from easycat.text.processors import (
     LLMOutputProcessor,
     apply_output_processors,
 )
-from easycat.runtime.context import RunContext
-from easycat.session._journal_sink import SessionJournalSink
-from easycat.session.interruption import RewrittenTTSInput
-from easycat.stages.tts import TTSStage
 from easycat.timeouts import TimeoutConfig
 from easycat.tts.input import TTSInput, resolve_tts_input_policy, strip_ssml_tags
-from easycat.turn_manager import TurnManager, TurnManagerState
 
 if TYPE_CHECKING:
-    from easycat._epoch import Lease
-    from easycat._turn_context import TurnContext
+    from easycat._internal.epoch import Lease
     from easycat.session._audio_router import AudioRouter
+    from easycat.session._turn_context import TurnContext
     from easycat.session._wiring import SessionWiringContext
 
 logger = logging.getLogger(__name__)

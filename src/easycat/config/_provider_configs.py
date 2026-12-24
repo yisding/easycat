@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import replace
 from typing import Any, Literal
 
-from easycat._numeric import require_probability
-from easycat._provider_catalog import ProviderCatalog
+from easycat._internal.numeric import require_probability
+from easycat._internal.provider_catalog import ProviderCatalog
 from easycat.errors import EasyConfigError
 from easycat.smart_turn import SmartTurnConfig
 from easycat.transports.local import LocalTransportConfig

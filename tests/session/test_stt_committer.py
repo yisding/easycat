@@ -9,9 +9,9 @@ from typing import TypeVar
 
 import pytest
 
-from easycat._concurrency import RuntimeSupervisor
-from easycat._epoch import Epoch, Lease
-from easycat._turn_context import TurnContext
+from easycat._internal.concurrency import RuntimeSupervisor
+from easycat._internal.epoch import Epoch, Lease
+from easycat._internal.task_scope import RuntimeScope
 from easycat.cancel import CancelToken
 from easycat.events import (
     Error,
@@ -25,13 +25,13 @@ from easycat.events import (
     VADStopSpeaking,
     WordTimestamp,
 )
-from easycat.runtime import InMemoryRingBuffer
-from easycat.runtime.scope import RuntimeScope
+from easycat.journal import InMemoryRingBuffer
 from easycat.session import _stt_committer as stt_committer_module
 from easycat.session._journal_sink import SessionJournalSink
 from easycat.session._stt_committer import STTCommitter
+from easycat.session._turn_context import TurnContext
+from easycat.session.turn_manager import TurnManager, TurnManagerConfig, TurnManagerState
 from easycat.timeouts import STTTimeoutError, TimeoutConfig
-from easycat.turn_manager import TurnManager, TurnManagerConfig, TurnManagerState
 from tests.session._wiring_helpers import make_wiring
 
 _EventT = TypeVar("_EventT")
@@ -1001,7 +1001,7 @@ async def test_elevenlabs_reconnect_on_silent_fresh_socket_still_ends_native_tur
     so its server VAD never commits; the provider's bounded reconnect fallback
     must still deliver the cut-off transcript and end the turn.
     """
-    from easycat.stt.elevenlabs_provider import ElevenLabsSTT, ElevenLabsSTTConfig
+    from easycat.stt.elevenlabs import ElevenLabsSTT, ElevenLabsSTTConfig
 
     stt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k", final_transcript_timeout_s=0.05))
     stt._running = True

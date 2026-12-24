@@ -13,7 +13,13 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from easycat.audio_format import PCM16_MONO_24K, AudioChunk
+from easycat.agents.base import (
+    AgentBridgeEvent,
+    AgentRecorder,
+    AgentTurnInput,
+    FrameworkStateSnapshot,
+)
+from easycat.audio.format import PCM16_MONO_24K, AudioChunk
 from easycat.events import (
     Event,
     STTEvent,
@@ -22,12 +28,6 @@ from easycat.events import (
     TTSEventType,
     VADStartSpeaking,
     VADStopSpeaking,
-)
-from easycat.integrations.agents.base import (
-    AgentBridgeEvent,
-    AgentRecorder,
-    AgentTurnInput,
-    FrameworkStateSnapshot,
 )
 from easycat.testing import (
     AGENT_BRIDGE_EVENT_KINDS,

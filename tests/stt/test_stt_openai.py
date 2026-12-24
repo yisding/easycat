@@ -8,9 +8,9 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk, AudioFormat
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk, AudioFormat
 from easycat.events import STTEvent, STTEventType
-from easycat.stt.openai_provider import OpenAISTT, OpenAISTTConfig, OpenAISTTStreamLimitError
+from easycat.stt.openai import OpenAISTT, OpenAISTTConfig, OpenAISTTStreamLimitError
 from tests.stt.helpers import collect_stt_events, generate_pcm_sine, make_audio_chunks
 
 
@@ -495,7 +495,7 @@ async def test_openai_stt_reuses_one_client_across_retries(monkeypatch):
         constructed.append(client)
         return client
 
-    monkeypatch.setattr("easycat.stt.openai_provider.httpx.AsyncClient", _factory)
+    monkeypatch.setattr("easycat.stt.openai.httpx.AsyncClient", _factory)
     monkeypatch.setattr("easycat.stt.base.asyncio.sleep", AsyncMock())
 
     # No ``http_client`` supplied: the provider owns the client.
@@ -528,7 +528,7 @@ async def test_openai_stt_reports_client_construction_failure(monkeypatch):
     def _broken_client(*args, **kwargs):
         raise RuntimeError("invalid proxy configuration")
 
-    monkeypatch.setattr("easycat.stt.openai_provider.httpx.AsyncClient", _broken_client)
+    monkeypatch.setattr("easycat.stt.openai.httpx.AsyncClient", _broken_client)
 
     config = OpenAISTTConfig(api_key="test-key", event_bus=bus)
     stt = OpenAISTT(config)
@@ -846,7 +846,7 @@ async def test_openai_stt_nan_stream_event_cap_does_not_disable_limit():
 
 @pytest.mark.asyncio
 async def test_openai_stt_rejects_mid_stream_format_change():
-    from easycat.audio_format import AudioChunk, AudioFormat
+    from easycat.audio.format import AudioChunk, AudioFormat
 
     mock_client = _make_mock_client()
     config = OpenAISTTConfig(api_key="test-key", http_client=mock_client)

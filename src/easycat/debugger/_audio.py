@@ -16,7 +16,7 @@ from __future__ import annotations
 import struct
 from typing import Any
 
-from easycat.debug._pcm import is_supported_width as _is_supported_width
+from easycat.bundles.pcm import is_supported_width as _is_supported_width
 
 # ``audioop`` was removed from the stdlib in Python 3.13.  Fall back to numpy
 # (optional extra) for mic-track resample/downmix; skip mismatched frames only
@@ -57,7 +57,7 @@ def _np_tomono(data: bytes, width: int) -> bytes:
 
     Rounds the frame sum half-to-even rather than flooring it (``>> 1``
     rounds toward negative infinity and biases the signal negative on odd
-    sums), matching ``easycat.debug._pcm.decode_pcm_mono`` and
+    sums), matching ``easycat.bundles.pcm.decode_pcm_mono`` and
     ``easycat.debugger._waveform.decode_pcm_peaks``.
     """
     dt = _np_pcm_dtype(width)

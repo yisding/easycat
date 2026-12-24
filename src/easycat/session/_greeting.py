@@ -19,8 +19,8 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from easycat._internal.task_scope import RuntimeScope
 from easycat.events import CallAnswered, EventHandler, EventSubscription
-from easycat.runtime.scope import RuntimeScope
 from easycat.session._journal_sink import SessionJournalSink
 
 logger = logging.getLogger(__name__)

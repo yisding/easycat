@@ -4,14 +4,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from easycat._pipeline_decisions import STT_INSTANCE_METHODS
-from easycat._provider_catalog import ProviderCatalog, ProviderSpec
+from easycat._internal.provider_catalog import ProviderCatalog, ProviderSpec
+from easycat._internal.provider_instances import STT_INSTANCE_METHODS
 from easycat.providers import STTProvider
-from easycat.stt.cartesia_provider import CartesiaSTT, CartesiaSTTConfig
-from easycat.stt.deepgram_provider import DeepgramSTT, DeepgramSTTConfig
-from easycat.stt.elevenlabs_provider import ElevenLabsSTT, ElevenLabsSTTConfig
-from easycat.stt.openai_provider import OpenAISTT, OpenAISTTConfig
-from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTT, OpenAIRealtimeSTTConfig
+from easycat.stt.cartesia import CartesiaSTT, CartesiaSTTConfig
+from easycat.stt.deepgram import DeepgramSTT, DeepgramSTTConfig
+from easycat.stt.elevenlabs import ElevenLabsSTT, ElevenLabsSTTConfig
+from easycat.stt.openai import OpenAISTT, OpenAISTTConfig
+from easycat.stt.openai_realtime import OpenAIRealtimeSTT, OpenAIRealtimeSTTConfig
 
 
 def _deepgram_capabilities(config: Any, model: str | None) -> frozenset[str]:

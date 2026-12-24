@@ -5,9 +5,9 @@ import sys
 import zipfile
 from pathlib import Path
 
-from easycat.debug.bundle import FORMAT_VERSION
-from easycat.debug.testing import load_bundle
-from easycat.runtime.record_contracts import BUILTIN_JOURNAL_RECORD_CONTRACTS
+from easycat.bundles.bundle import FORMAT_VERSION
+from easycat.journal.record_contracts import BUILTIN_JOURNAL_RECORD_CONTRACTS
+from easycat.testing.turns import load_bundle
 from tests.teaching import _script_runner as script_runner
 
 ROOT = Path(__file__).resolve().parents[2]

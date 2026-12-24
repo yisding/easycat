@@ -35,7 +35,14 @@ from typing import Any, ClassVar, get_args
 
 import pytest
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk, AudioFormat
+from easycat.agents.base import (
+    AgentBridgeEvent,
+    AgentEventKind,
+    AgentTurnInput,
+    ExternalAgentBridge,
+    FrameworkStateSnapshot,
+)
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk, AudioFormat
 from easycat.events import (
     STTEvent,
     STTEventType,
@@ -43,13 +50,6 @@ from easycat.events import (
     TTSEventType,
     VADStartSpeaking,
     VADStopSpeaking,
-)
-from easycat.integrations.agents.base import (
-    AgentBridgeEvent,
-    AgentEventKind,
-    AgentTurnInput,
-    ExternalAgentBridge,
-    FrameworkStateSnapshot,
 )
 from easycat.providers import (
     STTProvider,

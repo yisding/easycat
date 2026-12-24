@@ -6,10 +6,10 @@ import importlib.util
 import sys
 from pathlib import Path
 
-from easycat.audio_format import PCM16_MONO_24K, AudioChunk
+from easycat.audio.format import PCM16_MONO_24K, AudioChunk
 from easycat.events import TTSEvent, TTSEventType
+from easycat.journal import InMemoryRingBuffer
 from easycat.recipes import speak
-from easycat.runtime import InMemoryRingBuffer
 from easycat.tts.input import TTSInput
 
 ROOT = Path(__file__).resolve().parents[2]

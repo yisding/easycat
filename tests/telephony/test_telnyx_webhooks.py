@@ -27,7 +27,7 @@ from easycat.events import (
     TransportDegraded,
     VoicemailDetected,
 )
-from easycat.telephony.telnyx import (
+from easycat.telephony.telnyx_webhooks import (
     TELNYX_DEFAULT_REPLAY_WINDOW_S,
     build_answer_payload,
     build_dial_payload,

@@ -8,9 +8,9 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from easycat._audio_utils import load_resampler
+from easycat.audio.convert import load_resampler
+from easycat.journal.records import JournalRecordKind
 from easycat.providers import warmup_if_supported, warmupable
-from easycat.runtime.records import JournalRecordKind
 
 
 class JournalSink(Protocol):

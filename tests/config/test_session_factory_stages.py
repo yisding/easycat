@@ -10,13 +10,13 @@ from unittest.mock import Mock
 import pytest
 
 from easycat import EasyConfig, create_session, create_text_session
-from easycat._provider_catalog import inject_event_bus
+from easycat._internal.provider_catalog import inject_event_bus
+from easycat.audio.noise_reduction import NoiseReducerConfig
 from easycat.config import TextSessionConfig, _factory
-from easycat.noise_reduction import NoiseReducerConfig
-from easycat.runtime.artifacts import InMemoryArtifactStore
-from easycat.stt.deepgram_provider import DeepgramSTTConfig
-from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTTConfig
-from easycat.tts.openai_tts import OpenAITTSConfig
+from easycat.journal.artifacts import InMemoryArtifactStore
+from easycat.stt.deepgram import DeepgramSTTConfig
+from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
+from easycat.tts.openai import OpenAITTSConfig
 from tests.config._construction_recorder import LEAF_CONSTRUCTOR_NAMES
 from tests.config._helpers import (
     _DummyAgent,

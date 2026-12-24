@@ -18,10 +18,10 @@ from collections.abc import Callable, Coroutine
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
-from easycat._numeric import is_finite_number
+from easycat._internal.numeric import is_finite_number
 
 if TYPE_CHECKING:
-    from easycat.audio_format import AudioChunk
+    from easycat.audio.format import AudioChunk
     from easycat.session.actions import SessionAction
 
 logger = logging.getLogger(__name__)

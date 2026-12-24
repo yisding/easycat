@@ -15,7 +15,7 @@ redistribution terms.
 
 from __future__ import annotations
 
-from easycat.vad._base import VADBackend
+from easycat.vad.base import VADBackend
 from easycat.vad.factory import (
     VADConfig,
     available_vad_providers,

@@ -10,8 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from easycat.integrations.agents import GenericWorkflowBridge
-from easycat.integrations.agents.base import NULL_RECORDER
+from easycat.agents import GenericWorkflowBridge
+from easycat.agents.base import NULL_RECORDER
 from easycat.session.actions import EndCallAction, SessionActions
 
 ROOT = Path(__file__).resolve().parents[2]

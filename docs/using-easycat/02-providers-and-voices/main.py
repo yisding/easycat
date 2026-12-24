@@ -38,8 +38,8 @@ from easycat import (
     require_env,
 )
 from easycat.helpers import run_session
-from easycat.tts.elevenlabs_tts import ElevenLabsTTSConfig
-from easycat.tts.openai_tts import OpenAITTSConfig
+from easycat.tts.elevenlabs import ElevenLabsTTSConfig
+from easycat.tts.openai import OpenAITTSConfig
 
 Profile = Literal["list", "openai", "deepgram-stt", "elevenlabs-voice"]
 PROFILES: tuple[Profile, ...] = ("list", "openai", "deepgram-stt", "elevenlabs-voice")

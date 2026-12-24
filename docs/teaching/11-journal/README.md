@@ -319,7 +319,7 @@ facts can go in the same list with `session.record("app.order_placed", data={"or
 A loaded bundle and a running session answer the same questions in slightly different forms:
 
 ```python
-from easycat.debug.testing import load_bundle
+from easycat.testing.turns import load_bundle
 
 bundle = load_bundle("call.bundle")  # a RunBundle; records are dictionaries
 bundle.filter_by_turn(turn_id)[0]["name"]

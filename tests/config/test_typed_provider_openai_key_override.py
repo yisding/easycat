@@ -12,11 +12,11 @@ import pytest
 
 from easycat import EasyConfig
 from easycat.errors import EasyCatError
-from easycat.stt.deepgram_provider import DeepgramSTTConfig
-from easycat.stt.openai_provider import OpenAISTTConfig
-from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTTConfig
-from easycat.tts.elevenlabs_tts import ElevenLabsTTSConfig
-from easycat.tts.openai_tts import OpenAITTSConfig
+from easycat.stt.deepgram import DeepgramSTTConfig
+from easycat.stt.openai import OpenAISTTConfig
+from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
+from easycat.tts.elevenlabs import ElevenLabsTTSConfig
+from easycat.tts.openai import OpenAITTSConfig
 
 
 @pytest.mark.parametrize(

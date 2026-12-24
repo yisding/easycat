@@ -15,6 +15,8 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from easycat.bundles.bundle import FORMAT_VERSION
+from easycat.bundles.export import export_debug_bundle
 from easycat.cli._app import app
 from easycat.cli.debug._common import _crash_dump_artifact_root
 from easycat.cli.debug.bundles import _format_size
@@ -24,11 +26,9 @@ from easycat.cli.debug.follow import (
     _redact_follow_record,
     _stream_follow,
 )
-from easycat.debug.bundle import FORMAT_VERSION
-from easycat.debug.export import export_debug_bundle
 from easycat.errors import EasyCatError
-from easycat.runtime._journal_codec import _SQLITE_SCHEMA
-from easycat.runtime.records import ErrorInfo, JournalRecord, TimingInfo
+from easycat.journal.codec import _SQLITE_SCHEMA
+from easycat.journal.records import ErrorInfo, JournalRecord, TimingInfo
 
 
 def _unwrapped(text: str) -> str:
@@ -225,7 +225,7 @@ def test_bundles_list_skips_a_dangling_entry(cli: CliRunner, tmp_path: Path) -> 
 
 
 def test_discover_bundles_skips_entries_that_do_not_resolve(tmp_path: Path) -> None:
-    from easycat.debug.bundle import discover_bundles, discover_bundles_with_status
+    from easycat.bundles.bundle import discover_bundles, discover_bundles_with_status
 
     recordings = tmp_path / "recordings"
     recordings.mkdir()
@@ -240,8 +240,8 @@ def test_discover_bundles_skips_entries_that_do_not_resolve(tmp_path: Path) -> N
 
 def _crash_journal_file(journals_dir: Path, session_id: str) -> Path:
     """Create a crashed ``journals/<id>.sqlite`` (rows, no clean_close)."""
-    from easycat.runtime import SqliteJournal
-    from easycat.runtime.records import JournalRecordKind
+    from easycat.journal import SqliteJournal
+    from easycat.journal.records import JournalRecordKind
 
     journals_dir.parent.mkdir(parents=True, exist_ok=True)
     j = SqliteJournal(session_id, data_dir=journals_dir.parent)
@@ -294,8 +294,8 @@ def test_bundles_list_marks_malformed_journal_live(cli: CliRunner, tmp_path: Pat
 
 
 def test_bundles_list_marks_clean_journal_as_bundle(cli: CliRunner, tmp_path: Path) -> None:
-    from easycat.runtime import SqliteJournal
-    from easycat.runtime.records import JournalRecordKind
+    from easycat.journal import SqliteJournal
+    from easycat.journal.records import JournalRecordKind
 
     j = SqliteJournal("ok", data_dir=tmp_path)
     j.append(kind=JournalRecordKind.EVENT, name="ev", session_id="ok")
@@ -309,8 +309,8 @@ def test_bundles_list_marks_clean_journal_as_bundle(cli: CliRunner, tmp_path: Pa
 
 
 def test_bundles_list_marks_live_journal(cli: CliRunner, tmp_path: Path) -> None:
-    from easycat.runtime import SqliteJournal
-    from easycat.runtime.records import JournalRecordKind
+    from easycat.journal import SqliteJournal
+    from easycat.journal.records import JournalRecordKind
 
     live = SqliteJournal("alive", data_dir=tmp_path)
     live.append(kind=JournalRecordKind.EVENT, name="ev", session_id="alive")
@@ -326,7 +326,7 @@ def test_bundles_list_marks_live_journal(cli: CliRunner, tmp_path: Path) -> None
 
 
 def test_discover_bundles_with_status_classifies_crash_dump(tmp_path: Path) -> None:
-    from easycat.debug.bundle import discover_bundles_with_status
+    from easycat.bundles.bundle import discover_bundles_with_status
 
     crash_dir = tmp_path / "crash-dumps"
     crash_dir.mkdir()
@@ -1607,7 +1607,7 @@ def test_bundles_show_json(cli: CliRunner, tmp_path: Path) -> None:
 def test_bundles_show_surfaces_annotation_tally(cli: CliRunner, tmp_path: Path) -> None:
     """When a ``<bundle>.annotations.json`` sidecar exists, ``bundles show``
     must surface a pass/fail + failure-type tally in both JSON and the table."""
-    from easycat.debug.annotations import Annotation, save_annotation
+    from easycat.bundles.annotations import Annotation, save_annotation
 
     bundle = tmp_path / "demo.zip"
     _make_bundle(
@@ -2221,7 +2221,7 @@ def test_inspect_locked_sqlite_journal_message(
     def raise_locked(*args: object, **kwargs: object) -> None:
         raise sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr("easycat.debug.bundle.sqlite3.connect", raise_locked)
+    monkeypatch.setattr("easycat.bundles.bundle.sqlite3.connect", raise_locked)
 
     result = cli.invoke(app, ["inspect", str(journal)])
     assert result.exit_code == 5
@@ -2465,7 +2465,7 @@ def _make_promotable_bundle(path: Path) -> None:
 
 
 def test_promote_writes_single_turn_slice(cli: CliRunner, tmp_path: Path) -> None:
-    from easycat.debug.bundle import RunBundle
+    from easycat.bundles.bundle import RunBundle
 
     src = tmp_path / "src.zip"
     _make_promotable_bundle(src)
@@ -2567,7 +2567,7 @@ def test_promote_missing_turn_exits_5(cli: CliRunner, tmp_path: Path) -> None:
 
 def test_promote_accepts_a_turn_with_a_tool_call(cli: CliRunner, tmp_path: Path) -> None:
     """Promoting copies records and runs nothing, so a tool call is no obstacle."""
-    from easycat.debug.bundle import RunBundle
+    from easycat.bundles.bundle import RunBundle
 
     src = tmp_path / "src.zip"
     _make_promotable_bundle(src)
@@ -2641,7 +2641,7 @@ def test_promote_does_not_overwrite_destination_created_during_validation(
 
 
 def test_promote_force_overwrites_existing_out(cli: CliRunner, tmp_path: Path) -> None:
-    from easycat.debug.bundle import RunBundle
+    from easycat.bundles.bundle import RunBundle
 
     src = tmp_path / "src.zip"
     _make_promotable_bundle(src)
@@ -2675,7 +2675,7 @@ def test_promote_force_rejects_directory_out(cli: CliRunner, tmp_path: Path) -> 
 
 def test_promoted_stub_is_a_runnable_regression_test(cli: CliRunner, tmp_path: Path) -> None:
     """The emitted stub's assertions actually pass against the promoted bundle."""
-    from easycat.debug.testing import (
+    from easycat.testing.turns import (
         assert_exact_match,
         assert_no_error,
         assert_turn_completed,

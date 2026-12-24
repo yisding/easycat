@@ -13,8 +13,8 @@ import pytest
 
 import easycat.transports._webtransport_h3 as h3_module
 import easycat.transports.webtransport as webtransport_module
-from easycat.runtime.scope import RuntimeScope, RuntimeScopeState, RuntimeSupervisor
-from easycat.server.auth import BearerTokenAuth
+from easycat._internal.auth import BearerTokenAuth
+from easycat._internal.task_scope import RuntimeScope, RuntimeScopeState, RuntimeSupervisor
 from easycat.server.webtransport import (
     run_webtransport_config_server,
     serve_webtransport_config_sessions,
@@ -245,7 +245,7 @@ class TestWebTransportServerWiring:
         self,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        import easycat.server.auth as auth_module
+        import easycat._internal.auth as auth_module
 
         serve = AsyncMock()
         self._patch_server_start_dependencies(monkeypatch, serve)
@@ -1112,8 +1112,8 @@ async def test_serve_webtransport_config_sessions_manages_session_lifecycle(
 async def test_webtransport_shutdown_surfaces_failed_session_report(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
+    from easycat.server.session_manager import SessionStopFailure, SessionStopReport
     from easycat.server.webtransport import _shutdown_webtransport_sessions
-    from easycat.session_manager import SessionStopFailure, SessionStopReport
 
     report = SessionStopReport(
         attempted_keys=(7,),

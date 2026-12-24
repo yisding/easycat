@@ -20,12 +20,12 @@ from collections.abc import AsyncIterator
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 
-from easycat.audio_format import AudioChunk
+from easycat._internal.task_scope import RuntimeScope
+from easycat.audio.format import AudioChunk
 from easycat.events import Event, EventBus, STTEvent, TTSEvent
-from easycat.runtime.scope import RuntimeScope
 
 if TYPE_CHECKING:
-    from easycat._dtmf_tones import DTMFPlaybackOutcome
+    from easycat.audio.dtmf_tones import DTMFPlaybackOutcome
     from easycat.tts.input import TTSInput
 
 logger = logging.getLogger(__name__)

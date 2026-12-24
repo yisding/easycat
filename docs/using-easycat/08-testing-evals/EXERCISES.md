@@ -68,7 +68,7 @@ uv run python docs/using-easycat/07-observability/main.py incidents .easycat/tut
 ```
 
 ```python
-from easycat.debug.testing import assert_no_error, load_bundle
+from easycat.testing.turns import assert_no_error, load_bundle
 
 assert_no_error(load_bundle(".easycat/tutorial/ch07/silent.bundle"))
 ```

@@ -9,7 +9,7 @@ import logging
 from dataclasses import dataclass, field
 
 from easycat import SessionManager
-from easycat.session_manager import SessionStopReport
+from easycat.server.session_manager import SessionStopReport
 
 
 @dataclass
@@ -49,7 +49,7 @@ async def _stop_all_with_captured_error(
     manager: SessionManager[str],
 ) -> tuple[SessionStopReport[str], str]:
     error_output = io.StringIO()
-    manager_logger = logging.getLogger("easycat.session_manager")
+    manager_logger = logging.getLogger("easycat.server.session_manager")
     previous_handlers = manager_logger.handlers
     previous_level = manager_logger.level
     previous_propagate = manager_logger.propagate

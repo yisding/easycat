@@ -12,7 +12,9 @@ from typing import Any
 
 import pytest
 
+from easycat._internal.auth import BearerTokenAuth
 from easycat._public_api import LAZY_EXPORTS, PUBLIC_CONFIG_EXPORTS
+from easycat.audio.noise_reduction import NoiseReducerConfig
 from easycat.config import (
     EasyConfig,
     OutboundCallConfig,
@@ -20,23 +22,21 @@ from easycat.config import (
     TextSessionConfig,
     VoicemailDetectionConfig,
 )
-from easycat.noise_reduction import NoiseReducerConfig
-from easycat.runtime.safe_defaults import _is_secret_name
-from easycat.server.auth import BearerTokenAuth
+from easycat.journal.sanitize import _is_secret_name
 from easycat.session._types import SessionConfig
+from easycat.session.turn_manager import TurnManagerConfig
 from easycat.smart_turn import SmartTurnConfig
 from easycat.stt.factory import _CATALOG as _STT_CATALOG
-from easycat.telephony.server import TwilioVoiceServerConfig
 from easycat.telephony.session_actions import TelnyxSessionActionConfig, TwilioSessionActionConfig
 from easycat.telephony.telnyx_app import TelnyxAppSettings
 from easycat.telephony.telnyx_server import TelnyxVoiceServerConfig
 from easycat.telephony.twilio_app import TwilioAppSettings
-from easycat.transports._webrtc_config import ICEServer, WebRTCTransportConfig
+from easycat.telephony.twilio_server import TwilioVoiceServerConfig
 from easycat.transports.local import LocalTransportConfig
+from easycat.transports.webrtc_config import ICEServer, WebRTCTransportConfig
 from easycat.transports.websocket import WebSocketSessionServerConfig, WebSocketTransportConfig
 from easycat.transports.webtransport import WebTransportTransportConfig
 from easycat.tts.factory import _CATALOG as _TTS_CATALOG
-from easycat.turn_manager import TurnManagerConfig
 from easycat.vad import VADConfig
 
 _SENTINEL = "easycat-repr-secret-sentinel"
@@ -52,17 +52,17 @@ _PROVIDER_CONFIGS = tuple(
 _SECRET_FIELD_INVENTORY = frozenset(
     {
         "config/easy.py:EasyConfig.openai_api_key",
-        "config/_telephony_config.py:OutboundCallConfig.telnyx_api_key",
-        "config/_telephony_config.py:OutboundCallConfig.twilio_auth_token",
+        "telephony/config.py:OutboundCallConfig.telnyx_api_key",
+        "telephony/config.py:OutboundCallConfig.twilio_auth_token",
         "config/easy.py:_AgentSessionConfig.remote_agent_api_key",
-        "server/auth.py:BearerTokenAuth.token",
-        "stt/cartesia_provider.py:CartesiaSTTConfig.api_key",
-        "stt/deepgram_provider.py:DeepgramSTTConfig.api_key",
-        "stt/elevenlabs_provider.py:ElevenLabsSTTConfig.api_key",
-        "stt/openai_provider.py:OpenAISTTConfig.api_key",
-        "stt/openai_realtime_provider.py:OpenAIRealtimeSTTConfig.api_key",
-        "telephony/server.py:TwilioVoiceServerConfig.stream_token_secret",
-        "telephony/server.py:TwilioVoiceServerConfig.twilio_auth_token",
+        "_internal/auth.py:BearerTokenAuth.token",
+        "stt/cartesia.py:CartesiaSTTConfig.api_key",
+        "stt/deepgram.py:DeepgramSTTConfig.api_key",
+        "stt/elevenlabs.py:ElevenLabsSTTConfig.api_key",
+        "stt/openai.py:OpenAISTTConfig.api_key",
+        "stt/openai_realtime.py:OpenAIRealtimeSTTConfig.api_key",
+        "telephony/twilio_server.py:TwilioVoiceServerConfig.stream_token_secret",
+        "telephony/twilio_server.py:TwilioVoiceServerConfig.twilio_auth_token",
         "telephony/session_actions.py:TelnyxSessionActionConfig.api_key",
         "telephony/session_actions.py:TwilioSessionActionConfig.auth_token",
         "telephony/telnyx_app.py:TelnyxAppSettings.api_key",
@@ -72,14 +72,14 @@ _SECRET_FIELD_INVENTORY = frozenset(
         "telephony/twilio_app.py:TwilioAppSettings.auth_token",
         "telephony/twilio_app.py:TwilioAppSettings.call_api_token",
         "telephony/twilio_app.py:TwilioAppSettings.stream_token_secret",
-        "transports/_webrtc_config.py:ICEServer.credential",
-        "transports/_webrtc_config.py:WebRTCTransportConfig.auth_token",
+        "transports/webrtc_config.py:ICEServer.credential",
+        "transports/webrtc_config.py:WebRTCTransportConfig.auth_token",
         "transports/websocket.py:WebSocketSessionServerConfig.auth_token",
-        "transports/_webtransport_config.py:WebTransportTransportConfig.auth_token",
-        "tts/cartesia_tts.py:CartesiaTTSConfig.api_key",
-        "tts/deepgram_tts.py:DeepgramTTSConfig.api_key",
-        "tts/elevenlabs_tts.py:ElevenLabsTTSConfig.api_key",
-        "tts/openai_tts.py:OpenAITTSConfig.api_key",
+        "transports/webtransport_config.py:WebTransportTransportConfig.auth_token",
+        "tts/cartesia.py:CartesiaTTSConfig.api_key",
+        "tts/deepgram.py:DeepgramTTSConfig.api_key",
+        "tts/elevenlabs.py:ElevenLabsTTSConfig.api_key",
+        "tts/openai.py:OpenAITTSConfig.api_key",
     }
 )
 

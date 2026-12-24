@@ -6,7 +6,7 @@ import asyncio
 import math
 import struct
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk, AudioFormat
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk, AudioFormat
 from easycat.events import STTEvent
 
 

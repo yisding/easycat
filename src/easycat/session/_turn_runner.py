@@ -32,11 +32,25 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import uuid4
 
-from easycat import _observability as observability
-from easycat._epoch import Lease
-from easycat._log_context import bind_turn, reset_turn
-from easycat._tts_synthesizer import TTSSynthResult
-from easycat._turn_context import TurnContext, TurnHandle
+from easycat._internal import telemetry as observability
+from easycat._internal.epoch import Lease
+from easycat._internal.log_context import bind_turn, reset_turn
+from easycat._internal.task_scope import RuntimeScope
+from easycat._internal.teardown_budgets import (
+    SESSION_APPLICATION_PROMPT_CANCEL_DRAIN_TIMEOUT_S as _APPLICATION_PROMPT_CANCEL_DRAIN_S,
+)
+from easycat._internal.teardown_budgets import (
+    SESSION_STT_REJECTION_CLEANUP_CANCEL_GRACE_TIMEOUT_S as _STT_REJECTION_CLEANUP_GRACE_S,
+)
+from easycat._internal.teardown_budgets import (
+    SESSION_STT_REJECTION_CLEANUP_JOIN_TIMEOUT_S as _STT_REJECTION_CLEANUP_JOIN_S,
+)
+from easycat._internal.teardown_budgets import (
+    SESSION_TURN_ENDED_PREDECESSOR_DRAIN_TIMEOUT_S as _TURN_ENDED_PREDECESSOR_DRAIN_S,
+)
+from easycat.agents.base import AgentBridgeEvent
+from easycat.agents.runner import PreparedAgentResponse
+from easycat.agents.text_stream import AgentTextStream
 from easycat.cancel import CancelToken
 from easycat.events import (
     AgentDelta,
@@ -51,18 +65,17 @@ from easycat.events import (
     _is_turn_started_observation,
     _mark_turn_started_observation,
 )
-from easycat.integrations.agents._agent_runner import PreparedAgentResponse
-from easycat.integrations.agents._text_stream import AgentTextStream
-from easycat.integrations.agents.base import AgentBridgeEvent
-from easycat.runtime.context import RunContext
-from easycat.runtime.records import JournalRecordKind
-from easycat.runtime.scope import RuntimeScope
+from easycat.journal.records import JournalRecordKind
 from easycat.session._journal_sink import SessionJournalSink
+from easycat.session._run_context import RunContext
+from easycat.session._stages.agent import AgentStage
 from easycat.session._streaming import (
     AgentStreamResult,
     consume_agent_stream,
     emit_tool_event,
 )
+from easycat.session._tts_synthesizer import TTSSynthResult
+from easycat.session._turn_context import TurnContext, TurnHandle
 from easycat.session.interruption import (
     TtsChunk,
     estimate_and_notify_interruption,
@@ -70,20 +83,8 @@ from easycat.session.interruption import (
 from easycat.session.interruption import (
     notify_bridge_interruption as _notify_bridge_interruption,
 )
-from easycat.stages.agent import AgentStage
-from easycat.strip_markdown import strip_markdown
-from easycat.teardown_budgets import (
-    SESSION_APPLICATION_PROMPT_CANCEL_DRAIN_TIMEOUT_S as _APPLICATION_PROMPT_CANCEL_DRAIN_S,
-)
-from easycat.teardown_budgets import (
-    SESSION_STT_REJECTION_CLEANUP_CANCEL_GRACE_TIMEOUT_S as _STT_REJECTION_CLEANUP_GRACE_S,
-)
-from easycat.teardown_budgets import (
-    SESSION_STT_REJECTION_CLEANUP_JOIN_TIMEOUT_S as _STT_REJECTION_CLEANUP_JOIN_S,
-)
-from easycat.teardown_budgets import (
-    SESSION_TURN_ENDED_PREDECESSOR_DRAIN_TIMEOUT_S as _TURN_ENDED_PREDECESSOR_DRAIN_S,
-)
+from easycat.session.turn_manager import TurnManager, TurnManagerState, TurnPublication
+from easycat.text.markdown import strip_markdown
 from easycat.timeouts import (
     AgentTimeoutError,
     TimeoutConfig,
@@ -91,16 +92,15 @@ from easycat.timeouts import (
     with_agent_timeout,
 )
 from easycat.tts.input import TTSInput
-from easycat.turn_manager import TurnManager, TurnManagerState, TurnPublication
 
 if TYPE_CHECKING:
-    from easycat.integrations.agents.base import AgentBridgeEvent
+    from easycat.agents.base import AgentBridgeEvent
     from easycat.session._audio_router import AudioRouter
+    from easycat.session._stages.stt import STTStage
     from easycat.session._stt_committer import STTCommitter
     from easycat.session._tts_scheduler import TTSScheduler
     from easycat.session._types import SessionConfig
     from easycat.session._wiring import SessionWiringContext
-    from easycat.stages.stt import STTStage
 
 logger = logging.getLogger(__name__)
 _APPLICATION_SYSTEM_TRIGGER = "Follow the application instruction above."

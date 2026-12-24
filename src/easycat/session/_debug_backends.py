@@ -8,10 +8,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from re import sub
 
-from easycat.runtime.artifacts import ArtifactStore, SnapshotArtifactStore
-from easycat.runtime.journal import ExecutionJournal, JournalView
-from easycat.runtime.journal_memory import InMemoryRingBuffer
-from easycat.runtime.journal_views import ReadonlySqliteJournal
+from easycat.journal.artifacts import ArtifactStore, SnapshotArtifactStore
+from easycat.journal.base import ExecutionJournal, JournalView
+from easycat.journal.memory import InMemoryRingBuffer
+from easycat.journal.views import ReadonlySqliteJournal
 from easycat.session._journal_sink import SessionJournalSink
 
 

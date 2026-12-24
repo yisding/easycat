@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import pytest
 
-from easycat._provider_domains import _BUILTIN_SENSITIVE_API_DOMAINS
-from easycat._provider_registry import (
+from easycat._internal.provider_domains import _BUILTIN_SENSITIVE_API_DOMAINS
+from easycat._internal.provider_registry import (
     credential_env_vars,
     provider_env_vars,
     provider_probe_urls,

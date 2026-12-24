@@ -22,9 +22,9 @@ flowchart LR
 - A **provider** implements the structural behavior in
   [`providers.py`](../../src/easycat/providers.py).
 - A **stage** makes one provider call and records it, on top of
-  [`ProviderStage`](../../src/easycat/stages/_provider_stage.py).
+  [`ProviderStage`](../../src/easycat/session/_stages/provider_stage.py).
 - A **catalog** maps names and config types to implementations and discovery
-  metadata in [`_provider_catalog.py`](../../src/easycat/_provider_catalog.py).
+  metadata in [`_internal/provider_catalog.py`](../../src/easycat/_internal/provider_catalog.py).
 
 Provider authors usually implement the protocol, not a stage. Session creates
 the standard stage wrappers. A catalog is optional for direct instance
@@ -113,13 +113,13 @@ sequenceDiagram
 
 The concrete wrappers are:
 
-- [`AudioStage`](../../src/easycat/stages/audio.py) for AEC + NR;
-- [`VADStage`](../../src/easycat/stages/vad.py);
-- [`STTStage`](../../src/easycat/stages/stt.py);
-- [`AgentStage`](../../src/easycat/stages/agent.py);
-- [`TTSStage`](../../src/easycat/stages/tts.py);
-- [`TransportStage`](../../src/easycat/stages/transport.py); and
-- [`TurnStage`](../../src/easycat/stages/turn.py) for smart endpoint decisions.
+- [`AudioStage`](../../src/easycat/session/_stages/audio.py) for AEC + NR;
+- [`VADStage`](../../src/easycat/session/_stages/vad.py);
+- [`STTStage`](../../src/easycat/session/_stages/stt.py);
+- [`AgentStage`](../../src/easycat/session/_stages/agent.py);
+- [`TTSStage`](../../src/easycat/session/_stages/tts.py);
+- [`TransportStage`](../../src/easycat/session/_stages/transport.py); and
+- [`TurnStage`](../../src/easycat/session/_stages/turn.py) for smart endpoint decisions.
 
 `RunContext` carries session/run identity, journal, artifact store, debug
 detail, and capture-consent access. `TurnContext` carries the turn correlation
@@ -135,7 +135,7 @@ Stages do not cancel anything. Cancelling a turn belongs to `Session`, its
 
 ## 5.5 Provider Catalogs
 
-[`ProviderSpec`](../../src/easycat/_provider_catalog.py) groups construction
+[`ProviderSpec`](../../src/easycat/_internal/provider_catalog.py) groups construction
 and discovery metadata:
 
 - provider class and config class;
@@ -176,7 +176,7 @@ using their catalogs for third-party config types. Their built-ins share one
 config type, so the catalog knows them by name only; registering the same
 config type several times would make reverse dispatch ambiguous.
 
-[`_provider_registry.py`](../../src/easycat/_provider_registry.py) aggregates
+[`_internal/provider_registry.py`](../../src/easycat/_internal/provider_registry.py) aggregates
 the family catalogs only for consumers that need a cross-family view. Provider
 families remain independently importable.
 
@@ -185,7 +185,7 @@ families remain independently importable.
 Session construction and the VAD, noise-reduction, and echo-cancellation
 factories must agree on one question: is this value already a provider or only
 its config? The answer lives in one leaf that imports only the standard library,
-[`_pipeline_decisions.py`](../../src/easycat/_pipeline_decisions.py). A rule that
+[`_internal/provider_instances.py`](../../src/easycat/_internal/provider_instances.py). A rule that
 only `create_session` applies belongs in
 [`config/_factory.py`](../../src/easycat/config/_factory.py).
 
@@ -241,7 +241,7 @@ fallback, not the contract.
 
 STT and TTS providers yield provider-scoped normal events, while provider
 failures may publish session `Error` events through the injected bus.
-[`ProviderErrorEmitter`](../../src/easycat/_provider_helpers.py) places
+[`ProviderErrorEmitter`](../../src/easycat/_internal/provider_errors.py) places
 asynchronous error-emission tasks in a named child of the Session runtime
 scope. Standalone providers use a local scope with the same drain semantics.
 That explicit ownership keeps pending publications alive, joins them during

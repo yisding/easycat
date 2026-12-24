@@ -10,8 +10,12 @@ import tomllib
 from pathlib import Path
 from typing import Literal
 
-from easycat._credentials import has_usable_credential
-from easycat._provider_registry import credential_env_vars, provider_env_vars, provider_probe_urls
+from easycat._internal.credentials import has_usable_credential
+from easycat._internal.provider_registry import (
+    credential_env_vars,
+    provider_env_vars,
+    provider_probe_urls,
+)
 from easycat.cli.diagnose._results import CheckResult, ScaffoldRequirements, _registry_fix
 
 # ``\Z``, not ``$``: ``$`` also matches before a trailing newline.

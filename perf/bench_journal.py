@@ -26,8 +26,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from easycat.runtime import InMemoryRingBuffer, SqliteJournal
-from easycat.runtime.records import JournalRecordKind
+from easycat.journal import InMemoryRingBuffer, SqliteJournal
+from easycat.journal.records import JournalRecordKind
 
 _DEFAULT_REGRESSION_THRESHOLD_PERCENT = 25.0
 _LATENCY_METRICS = (

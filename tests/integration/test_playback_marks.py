@@ -8,7 +8,7 @@ import pytest
 
 from easycat import Session, SessionConfig, create_session
 from easycat.events import AgentFinal, PlaybackMarkAck
-from easycat.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnManagerConfig
 
 from .harness import (
     EventCollector,

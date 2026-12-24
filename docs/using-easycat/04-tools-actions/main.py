@@ -32,9 +32,9 @@ from easycat import (
     default_pronunciation_processors,
     require_env,
 )
+from easycat.agents import OpenAIAgentsBridge
 from easycat.helpers import run_session
-from easycat.integrations.agents import OpenAIAgentsBridge
-from easycat.llm_output_processing import LLMOutputProcessor
+from easycat.text.processors import LLMOutputProcessor
 from easycat.tts.input import TTSInput
 
 CONTACT_RESULT = "Siobhan Nguyen's phone number is +1 (555) 123-4567."

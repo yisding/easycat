@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
-from easycat._privacy import redacted_phone_number_label
+from easycat._internal.privacy import redacted_phone_number_label
 
 try:  # Optional; provided by the ``telephony`` extra (phonenumberslite).
     import phonenumbers
@@ -437,7 +437,7 @@ class SQLiteDNCList:
             # Create a missing parent (so a fresh first run does not crash) and
             # the DB file itself owner-only before SQLite opens it.
             db_path.parent.mkdir(parents=True, exist_ok=True)
-            from easycat.runtime._private_files import touch_private_file
+            from easycat._internal.private_files import touch_private_file
 
             touch_private_file(db_path)
         self._conn = sqlite3.connect(self._path, check_same_thread=False)
@@ -462,7 +462,7 @@ class SQLiteDNCList:
         """Force owner-only perms on the DB and any WAL/SHM sidecars."""
         if not self._persistent:
             return
-        from easycat.runtime._private_files import harden_sqlite_files
+        from easycat._internal.private_files import harden_sqlite_files
 
         harden_sqlite_files(Path(self._path))
 

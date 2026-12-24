@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from easycat.runtime import (
+from easycat.journal import (
     JournalRecordKind,
     ReadonlySqliteJournal,
     SqliteJournal,

@@ -24,9 +24,9 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
+from easycat.bundles.bundle import FORMAT_VERSION
 from easycat.cli._app import app
 from easycat.cli.scaffold import init as init_module
-from easycat.debug.bundle import FORMAT_VERSION
 
 
 def _assert_envelope(payload: dict, command: str, status: str = "ok") -> None:

@@ -13,7 +13,7 @@ import warnings
 from pathlib import Path
 from typing import Any
 
-from easycat._extras import require_module
+from easycat._internal.extras import require_module
 
 
 class ONNXRuntimeError(Exception):

@@ -5,7 +5,7 @@ import pytest
 pytest.importorskip("aiohttp")
 
 from easycat import create_text_session
-from easycat.debug.bundle import RunBundle
+from easycat.bundles.bundle import RunBundle
 from easycat.debugger import _audio
 from easycat.debugger._audio import _coerce_frames_to_format
 from easycat.debugger._audio_routes import _collect_audio_frames, _collect_concat_pcm
@@ -19,8 +19,8 @@ async def test_turn_helper_force_stops_the_session_when_no_reply_arrives() -> No
     """A missed reply must not leave the started session (or its handler) behind."""
     import asyncio
 
+    from easycat.audio.noise_reduction import PassthroughNoiseReducer
     from easycat.events import BotStoppedSpeaking
-    from easycat.noise_reduction import PassthroughNoiseReducer
     from easycat.session._session import Session
     from easycat.session._types import SessionConfig
 
@@ -1076,7 +1076,7 @@ def test_np_tomono_rounds_odd_sums_instead_of_flooring():
     # Then (3, 4): sum 7, true average 3.5 -> rounds to 4.
     # `>> 1` (arithmetic right shift, i.e. floor division by 2) wrongly yields
     # -1 and 3 -- it never rounds up, a systematic negative bias. Must agree
-    # with easycat.debug._pcm.decode_pcm_mono and
+    # with easycat.bundles.pcm.decode_pcm_mono and
     # easycat.debugger._waveform.decode_pcm_peaks, which round(sum/channels).
     stereo = struct.pack("<hhhh", 3, -4, 3, 4)
 

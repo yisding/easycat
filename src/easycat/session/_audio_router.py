@@ -29,15 +29,30 @@ import time
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, Final
 
-from easycat import _observability as observability
-from easycat._audio_utils import resample_chunk
-from easycat._bounded_queue import BoundedAudioQueue
-from easycat._concurrency import SurvivorCapacityError
-from easycat._dtmf_tones import DTMFPlaybackCancelled, DTMFPlaybackOutcome, DTMFTonePlayback
-from easycat._env import is_truthy
-from easycat._log_context import bind_turn
-from easycat._transport_pacing import StallWatch, TransportPacer
-from easycat.audio_format import AudioChunk
+from easycat._internal import telemetry as observability
+from easycat._internal.concurrency import SurvivorCapacityError
+from easycat._internal.env import is_truthy
+from easycat._internal.log_context import bind_turn
+from easycat._internal.task_scope import (
+    RuntimeMemberPolicy,
+    RuntimeScope,
+    RuntimeTaskAction,
+    RuntimeTaskPolicy,
+)
+from easycat._internal.teardown_budgets import (
+    SESSION_AUDIO_DRAIN_TIMEOUT_S as _AUDIO_DRAIN_TIMEOUT_S,
+)
+from easycat._internal.teardown_budgets import (
+    SESSION_AUDIO_PLAYOUT_MARGIN_S as _AUDIO_PLAYOUT_MARGIN_S,
+)
+from easycat._internal.teardown_budgets import (
+    SESSION_INLINE_SEND_CANCEL_GRACE_TIMEOUT_S,
+    SESSION_INLINE_SEND_TIMEOUT_S,
+)
+from easycat.audio.convert import resample_chunk
+from easycat.audio.dtmf_tones import DTMFPlaybackCancelled, DTMFPlaybackOutcome, DTMFTonePlayback
+from easycat.audio.format import AudioChunk
+from easycat.audio.queue import BoundedAudioQueue
 from easycat.events import (
     AudioIn,
     AudioOut,
@@ -63,33 +78,18 @@ from easycat.providers import (
     protected_playback,
     transport_reports_audio_delivery,
 )
-from easycat.runtime.context import RunContext
-from easycat.runtime.scope import (
-    RuntimeMemberPolicy,
-    RuntimeScope,
-    RuntimeTaskAction,
-    RuntimeTaskPolicy,
-)
 from easycat.session._journal_sink import SessionJournalSink
-from easycat.stages._capture import REDACT_CAPTURE_CHUNK_ATTR, audio_capture_allowed
-from easycat.stages.audio import AudioStage
-from easycat.stages.stt import STTStage
-from easycat.stages.transport import TransportStage
-from easycat.stages.vad import VADStage
-from easycat.teardown_budgets import (
-    SESSION_AUDIO_DRAIN_TIMEOUT_S as _AUDIO_DRAIN_TIMEOUT_S,
-)
-from easycat.teardown_budgets import (
-    SESSION_AUDIO_PLAYOUT_MARGIN_S as _AUDIO_PLAYOUT_MARGIN_S,
-)
-from easycat.teardown_budgets import (
-    SESSION_INLINE_SEND_CANCEL_GRACE_TIMEOUT_S,
-    SESSION_INLINE_SEND_TIMEOUT_S,
-)
-from easycat.turn_manager import TurnManager, TurnManagerState
+from easycat.session._run_context import RunContext
+from easycat.session._stages.audio import AudioStage
+from easycat.session._stages.capture import REDACT_CAPTURE_CHUNK_ATTR, audio_capture_allowed
+from easycat.session._stages.stt import STTStage
+from easycat.session._stages.transport import TransportStage
+from easycat.session._stages.vad import VADStage
+from easycat.session.turn_manager import TurnManager, TurnManagerState
+from easycat.transports.pacing import StallWatch, TransportPacer
 
 if TYPE_CHECKING:
-    from easycat._turn_context import TurnContext
+    from easycat.session._turn_context import TurnContext
     from easycat.session._wiring import SessionWiringContext
 
 logger = logging.getLogger(__name__)
@@ -954,7 +954,7 @@ class AudioRouter:
         *should_continue*, when given, is checked after the drain wait and
         again after the playout fence (with no await between that check and
         arming the guard).  If it returns ``False`` no frame is sent, no guard
-        is armed and :class:`~easycat._dtmf_tones.DTMFPlaybackCancelled` is
+        is armed and :class:`~easycat.audio.dtmf_tones.DTMFPlaybackCancelled` is
         raised.  Once the first frame is sent the predicate is ignored, so a
         started burst keeps its protection.
 
@@ -1492,7 +1492,7 @@ class AudioRouter:
 
     async def on_audio_delivered(self, event: TransportAudioDelivered) -> None:
         """Count audio that a buffering transport has now sent for good."""
-        from easycat._turn_context import TurnContext as _TurnCtx
+        from easycat.session._turn_context import TurnContext as _TurnCtx
 
         if getattr(event.chunk, DTMF_TONE_CHUNK_ATTR, False):
             # Tone frames belong to the session, never to whichever turn is

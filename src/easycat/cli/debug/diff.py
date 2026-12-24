@@ -9,6 +9,7 @@ import typer
 from rich.markup import escape
 from rich.table import Table
 
+from easycat.bundles.turn_diff import diff_bundles
 from easycat.cli._errors import cli_command
 from easycat.cli._output import (
     emit_command_error,
@@ -19,7 +20,6 @@ from easycat.cli._output import (
     warn,
 )
 from easycat.cli.debug._common import _format_ms, _load_bundle_or_journal, _print_wide
-from easycat.debug._turn_diff import diff_bundles
 from easycat.redaction import REDACTED_TRANSCRIPT
 
 # Transcript fields whose free-form text must be suppressed before any diff

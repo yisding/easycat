@@ -9,16 +9,16 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 
 import easycat.transports.webtransport as webtransport_module
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk, AudioFormat
+from easycat._internal.task_scope import RuntimeScope, RuntimeSupervisor
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk, AudioFormat
 from easycat.providers import Transport
-from easycat.runtime.scope import RuntimeScope, RuntimeSupervisor
-from easycat.transports._webtransport_config import _MAX_STREAM_DATA
 from easycat.transports._webtransport_session import _OUTBOUND_SEND_BUFFER_HIGH_WATER
 from easycat.transports.webtransport import (
     WebTransportConnectionTransport,
     WebTransportTransport,
     WebTransportTransportConfig,
 )
+from easycat.transports.webtransport_config import _MAX_STREAM_DATA
 
 from ._webtransport_helpers import (
     _audio_frame,

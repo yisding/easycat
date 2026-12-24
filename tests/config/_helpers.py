@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from easycat.audio_format import AudioChunk
+from easycat.audio.format import AudioChunk
 
 
 class _DummyAgent:

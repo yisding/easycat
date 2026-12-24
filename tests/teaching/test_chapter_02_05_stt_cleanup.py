@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from easycat.runtime import InMemoryRingBuffer
+from easycat.journal import InMemoryRingBuffer
 from tests.teaching._source_guards import assert_sources_match
 
 ROOT = Path(__file__).resolve().parents[2]

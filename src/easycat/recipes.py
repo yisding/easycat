@@ -13,11 +13,11 @@ import wave
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from easycat._transport_pacing import TransportPacer
-from easycat.audio_format import AudioChunk, AudioFormat
+from easycat.audio.format import AudioChunk, AudioFormat
 from easycat.events import STTEventType, TTSEventType
 from easycat.providers import close_if_supported
 from easycat.stt.factory import create_stt
+from easycat.transports.pacing import TransportPacer
 from easycat.tts.factory import create_tts
 from easycat.tts.input import TTSInput
 

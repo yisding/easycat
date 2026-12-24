@@ -19,7 +19,7 @@ from easycat import (
     WebSocketTransportConfig,
     create_session,
 )
-from easycat.audio_format import PCM16_MONO_16K, AudioFormat
+from easycat.audio.format import PCM16_MONO_16K, AudioFormat
 from easycat.events import (
     AgentFinal,
     BotStartedSpeaking,
@@ -103,7 +103,7 @@ async def test_ws_full_turn_e2e(monkeypatch: pytest.MonkeyPatch) -> None:
 
     async def handler(ws) -> None:
         transport = WebSocketConnectionTransport(ws, make_ws_config())
-        from easycat.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnManagerConfig
 
         session = create_session(
             make_test_config(
@@ -176,7 +176,7 @@ async def test_ws_client_disconnect_session_shutdown(
 
     async def handler(ws) -> None:
         transport = WebSocketConnectionTransport(ws, make_ws_config())
-        from easycat.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnManagerConfig
 
         session = create_session(
             make_test_config(
@@ -270,7 +270,7 @@ async def test_ws_server_transport_full_turn(monkeypatch: pytest.MonkeyPatch) ->
     config = WebSocketTransportConfig(host="127.0.0.1", port=port)
     transport = WebSocketTransport(config)
 
-    from easycat.turn_manager import TurnManagerConfig
+    from easycat.session.turn_manager import TurnManagerConfig
 
     session = create_session(
         make_test_config(
@@ -318,7 +318,7 @@ async def test_ws_server_transport_rejects_second_client(
     config = WebSocketTransportConfig(host="127.0.0.1", port=port)
     transport = WebSocketTransport(config)
 
-    from easycat.turn_manager import TurnManagerConfig
+    from easycat.session.turn_manager import TurnManagerConfig
 
     session = create_session(
         make_test_config(
@@ -356,7 +356,7 @@ async def test_ws_server_transport_client_reconnection(
     config = WebSocketTransportConfig(host="127.0.0.1", port=port)
     transport = WebSocketTransport(config)
 
-    from easycat.turn_manager import TurnManagerConfig
+    from easycat.session.turn_manager import TurnManagerConfig
 
     session = create_session(
         make_test_config(
@@ -411,7 +411,7 @@ async def test_ws_multi_turn_single_connection(
         transport = WebSocketConnectionTransport(
             ws, WebSocketTransportConfig(audio_format=PCM16_MONO_16K)
         )
-        from easycat.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnManagerConfig
 
         session = create_session(
             make_test_config(
@@ -489,7 +489,7 @@ async def test_ws_audio_format_message_sent_once(
 
     async def handler(ws) -> None:
         transport = WebSocketConnectionTransport(ws, make_ws_config())
-        from easycat.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnManagerConfig
 
         session = create_session(
             make_test_config(
@@ -736,7 +736,7 @@ async def test_ws_text_only_no_audio_no_crash(
         transport = WebSocketConnectionTransport(
             ws, WebSocketTransportConfig(audio_format=PCM16_MONO_16K)
         )
-        from easycat.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnManagerConfig
 
         session = create_session(
             make_test_config(
@@ -790,7 +790,7 @@ async def test_ws_disconnect_during_tts_no_hang(
         transport = WebSocketConnectionTransport(
             ws, WebSocketTransportConfig(audio_format=PCM16_MONO_16K)
         )
-        from easycat.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnManagerConfig
 
         session = create_session(
             make_test_config(
@@ -853,7 +853,7 @@ async def test_ws_burst_audio_no_crash(
                 max_pending_chunks=10,  # Small queue to trigger backpressure
             ),
         )
-        from easycat.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnManagerConfig
 
         session = create_session(
             make_test_config(
@@ -941,7 +941,7 @@ async def test_ws_barge_in_through_websocket(
 
     async def handler(ws) -> None:
         transport = WebSocketConnectionTransport(ws, make_ws_config())
-        from easycat.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnManagerConfig
 
         session = create_session(
             make_test_config(
@@ -1002,7 +1002,7 @@ async def test_barge_in_calls_transport_clear_audio(
 ) -> None:
     """cancel_turn(barge_in=True) should call transport.clear_audio()."""
     from easycat import create_session
-    from easycat.turn_manager import TurnManagerConfig
+    from easycat.session.turn_manager import TurnManagerConfig
 
     from .harness import QueueTransport
 

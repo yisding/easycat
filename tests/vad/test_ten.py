@@ -9,7 +9,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from easycat.audio_format import AudioChunk, AudioFormat
+from easycat.audio.format import AudioChunk, AudioFormat
 from easycat.events import VADStartSpeaking
 from easycat.vad import (
     TenVAD,

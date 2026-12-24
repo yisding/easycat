@@ -7,11 +7,11 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
-from easycat.audio_format import PCM16_MONO_24K, AudioFormat
+from easycat.audio.format import PCM16_MONO_24K, AudioFormat
 from easycat.events import TTSEvent
 from easycat.reconnecting_ws import ReconnectingWebSocket
 from easycat.tts._multi_context_ws import MultiContextAdapter, MultiContextWSManager, _Context
-from easycat.tts._ws_base import _WSTTSBase
+from easycat.tts._websocket_base import _WSTTSBase
 from easycat.tts.base import _AudioConversionState
 from easycat.tts.input import TTSInput, coerce_tts_input
 

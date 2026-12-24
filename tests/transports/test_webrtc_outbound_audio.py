@@ -7,9 +7,9 @@ import time
 
 import pytest
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat._internal.task_scope import RuntimeScope, RuntimeSupervisor
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import EventBus, TransportAudioDelivered
-from easycat.runtime.scope import RuntimeScope, RuntimeSupervisor
 from easycat.transports._webrtc_audio import OutboundAudioSource, _background_emit_scope
 from easycat.transports.webrtc import WebRTCTransport
 

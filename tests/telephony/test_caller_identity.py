@@ -19,19 +19,19 @@ from typing import Any
 
 import pytest
 
-from easycat._turn_context import TurnContext
-from easycat.cancel import CancelToken
-from easycat.events import CallInitiated, EventBus
-from easycat.integrations.agents._agent_runner import AgentRunner
-from easycat.integrations.agents.base import (
+from easycat.agents.base import (
     AgentBridgeEvent,
     AgentTurnInput,
 )
-from easycat.runtime.context import RunContext
-from easycat.stages.agent import AgentStage
+from easycat.agents.runner import AgentRunner
+from easycat.cancel import CancelToken
+from easycat.events import CallInitiated, EventBus
+from easycat.session._run_context import RunContext
+from easycat.session._stages.agent import AgentStage
+from easycat.session._turn_context import TurnContext
 from easycat.telephony.call_identity import CallIdentity
 from easycat.telephony.compliance import DNCList
-from easycat.transports.twilio_media import TwilioTransport, TwilioTransportConfig
+from easycat.transports.twilio import TwilioTransport, TwilioTransportConfig
 
 
 class _CaptureBridge:
@@ -51,7 +51,7 @@ class _CaptureBridge:
         yield AgentBridgeEvent(kind="done", text="ok")
 
     def snapshot_state(self) -> Any:  # pragma: no cover - unused
-        from easycat.integrations.agents.base import FrameworkStateSnapshot
+        from easycat.agents.base import FrameworkStateSnapshot
 
         return FrameworkStateSnapshot(fields={})
 

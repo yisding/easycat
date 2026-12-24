@@ -1,7 +1,7 @@
 """``require_env`` must reject whitespace-only values like ``easycat doctor`` does.
 
 ``easycat doctor`` and ``EasyConfig`` both treat a blank or whitespace-only
-credential as missing (``easycat._credentials.has_usable_credential``).
+credential as missing (``easycat._internal.credentials.has_usable_credential``).
 ``require_env`` used to check only ``not value``, so a whitespace-only value passed
 the startup guard that scaffolded apps and examples rely on. For
 ``OPENAI_API_KEY`` the user gets a later ``EasyConfig`` EASYCAT_E203 traceback
@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import pytest
 
-from easycat._credentials import has_usable_credential
+from easycat._internal.credentials import has_usable_credential
 from easycat.cli.diagnose._env_checks import _env_value_state
 from easycat.helpers import require_env
 

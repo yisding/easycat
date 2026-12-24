@@ -51,7 +51,7 @@ Use this page as the map for the maintained docs. Planning notes live under
   bundles you can inspect with `uv run easycat replay PATH`.
 - Testing agents and running evals: climb the
   [testing and evals ladder](testing-and-evals.md) — bundle fixtures,
-  offline text turns through `easycat.debug.testing` (`run_text_turn`,
+  offline text turns through `easycat.testing.turns` (`run_text_turn`,
   `run_text_turns` for a multi-turn scenario, `run_scripted_audio_turn`
   for one scripted pass through the audio pipeline, `assert_latency`,
   `assert_llm_judge`), teaching chapter 12 metrics, then
@@ -123,7 +123,7 @@ Use this page as the map for the maintained docs. Planning notes live under
   `uv sync --extra debugger --group dev` when you need the UI. When a turn
   feels slow, use the [latency guide](latency.md) for the per-turn CLI
   waterfall and the table of latency-adding defaults. Then review the
-  [journal durability contract](../src/easycat/runtime/DURABILITY.md) for
+  [journal durability contract](../src/easycat/journal/DURABILITY.md) for
   persistence, recovery, and storage layout.
 - Hardening a deployment or reporting a vulnerability: read the
   [security policy](../SECURITY.md) for private reporting, supported versions,

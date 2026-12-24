@@ -8,14 +8,14 @@ from typing import Any
 import httpx
 import pytest
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import STTEvent, STTEventType
-from easycat.stt.cartesia_provider import CartesiaSTT, CartesiaSTTConfig
-from easycat.stt.deepgram_provider import DeepgramSTT, DeepgramSTTConfig
-from easycat.stt.elevenlabs_provider import ElevenLabsSTT, ElevenLabsSTTConfig
+from easycat.stt.cartesia import CartesiaSTT, CartesiaSTTConfig
+from easycat.stt.deepgram import DeepgramSTT, DeepgramSTTConfig
+from easycat.stt.elevenlabs import ElevenLabsSTT, ElevenLabsSTTConfig
 from easycat.stt.factory import _CATALOG as _STT_CATALOG
-from easycat.stt.openai_provider import OpenAISTT, OpenAISTTConfig
-from easycat.stt.openai_realtime_provider import (
+from easycat.stt.openai import OpenAISTT, OpenAISTTConfig
+from easycat.stt.openai_realtime import (
     OpenAIRealtimeSTT,
     OpenAIRealtimeSTTConfig,
 )

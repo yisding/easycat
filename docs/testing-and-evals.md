@@ -4,7 +4,7 @@ How to test an EasyCat agent, from fully offline regression tests to
 live-audio validation. Work up the ladder; each rung costs more (keys,
 time, flakiness) and catches a different class of failure. Every rung
 shares one vocabulary: journal records, read through the helpers in
-`easycat.debug.testing`.
+`easycat.testing.turns`.
 
 ## The ladder
 
@@ -22,7 +22,7 @@ check it into your test fixtures, and assert on its records. The
 `easycat_bundle` pytest fixture ships with the library:
 
 ```python
-from easycat.debug.testing import assert_no_error, assert_tool_called
+from easycat.testing.turns import assert_no_error, assert_tool_called
 
 
 def test_refund_flow_regression(easycat_bundle):
@@ -50,7 +50,7 @@ or any agent object, and returns a journal-backed `TurnResult` that
 the rung-1 helpers accept directly:
 
 ```python
-from easycat.debug.testing import (
+from easycat.testing.turns import (
     assert_latency,
     assert_no_error,
     assert_turn_completed,
@@ -104,7 +104,7 @@ live model quality, which is what rungs 3 and 4 are for. The repo's own coverage
 these helpers lives in the debug test suite:
 
 ```bash
-uv run pytest tests/debug/test_testing_helpers.py
+uv run pytest tests/testing/test_turns.py
 ```
 
 ## Rung 3 — metrics and judges
@@ -115,7 +115,7 @@ bundles. Its LLM-as-judge rubric is promoted into the library as
 `assert_llm_judge`:
 
 ```python
-from easycat.debug.testing import assert_llm_judge
+from easycat.testing.turns import assert_llm_judge
 
 
 async def test_turn_quality():

@@ -9,7 +9,7 @@ from typing import Literal
 import pytest
 
 from easycat.events import VADStartSpeaking, VADStopSpeaking
-from easycat.vad._base import _VADBase
+from easycat.vad.base import _VADBase
 
 _LEAD_OFFSETS = range(0, 400, 7)
 _RATE_16K = 16_000

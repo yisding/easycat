@@ -25,7 +25,7 @@ import resource
 
 import pytest
 
-from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
+from easycat.journal import InMemoryRingBuffer, JournalRecordKind
 from tests.e2e._assertions import (
     assert_no_dangling_artifacts,
     assert_strictly_monotonic_sequences,

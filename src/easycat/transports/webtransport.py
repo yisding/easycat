@@ -102,30 +102,30 @@ from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
-from easycat._concurrency import LifecycleGate
-from easycat._extras import require_module
-from easycat._net import normalize_auth_token
-from easycat.audio_format import AudioChunk, AudioFormat
-from easycat.runtime._event_tasks import RuntimeTaskScope
-from easycat.runtime.scope import RuntimeScope
-from easycat.transports._base import (
-    AudioQueueMixin,
-    make_version_info,
-)
-from easycat.transports._webtransport_config import (
-    WebTransportTransportConfig,
-    _build_quic_configuration,
-)
+from easycat._internal.concurrency import LifecycleGate
+from easycat._internal.event_tasks import RuntimeTaskScope
+from easycat._internal.extras import require_module
+from easycat._internal.net import normalize_auth_token
+from easycat._internal.task_scope import RuntimeScope
+from easycat.audio.format import AudioChunk, AudioFormat
 from easycat.transports._webtransport_connection import WebTransportConnectionTransport
 from easycat.transports._webtransport_h3 import (
     _preflight_aioquic_backpressure_api,
     _protocol_factory,
 )
+from easycat.transports.base import (
+    AudioQueueMixin,
+    make_version_info,
+)
+from easycat.transports.webtransport_config import (
+    WebTransportTransportConfig,
+    _build_quic_configuration,
+)
 
 if TYPE_CHECKING:
     from aioquic.asyncio.server import QuicServer
 
-    from easycat.server.auth import AuthPolicy
+    from easycat._internal.auth import AuthPolicy
 
 logger = logging.getLogger(__name__)
 
@@ -248,7 +248,7 @@ class WebTransportServer:
         if token is None:
             self._auth_policy: AuthPolicy | None = None
         else:
-            from easycat.server.auth import BearerTokenAuth
+            from easycat._internal.auth import BearerTokenAuth
 
             self._auth_policy = BearerTokenAuth(
                 token=token,
@@ -352,7 +352,7 @@ class WebTransportServer:
                 "remain; call stop() again to retry cleanup"
             )
         self._accepting_sessions = False
-        from easycat.server.auth import authorized_bind, enforce_bind_guard
+        from easycat._internal.auth import authorized_bind, enforce_bind_guard
 
         enforce_bind_guard(
             self._config.host,

@@ -8,11 +8,11 @@ from collections.abc import AsyncIterator
 from importlib.metadata import version
 from typing import Any
 
-from easycat._audio_utils import AudioFrameAligner, PCM16StreamResampler, to_mono_chunk
-from easycat._extras import require_module
-from easycat.audio_format import AudioChunk
+from easycat._internal.extras import require_module
+from easycat.audio.convert import AudioFrameAligner, PCM16StreamResampler, to_mono_chunk
+from easycat.audio.format import AudioChunk
 from easycat.events import Event
-from easycat.vad._base import _VADBase
+from easycat.vad.base import _VADBase
 
 logger = logging.getLogger(__name__)
 

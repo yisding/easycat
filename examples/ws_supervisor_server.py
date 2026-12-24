@@ -49,13 +49,13 @@ from easycat import (
     require_env,
 )
 from easycat.helpers import create_shutdown_event
-from easycat.session_manager import log_session_stop_failures as log_stop_failures
-from easycat.supervisor import (
+from easycat.server.session_manager import log_session_stop_failures as log_stop_failures
+from easycat.server.supervisor import (
     SUPERVISOR_TOKEN_ENV,
     serve_supervisor_websocket,
     supervisor_auth_token_from_env,
 )
-from easycat.transports._limits import MAX_WEBSOCKET_MESSAGE_BYTES
+from easycat.transports.limits import MAX_WEBSOCKET_MESSAGE_BYTES
 
 logger = logging.getLogger(__name__)
 

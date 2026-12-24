@@ -40,8 +40,10 @@ _VERSION_ATTR = "__version__"
 if TYPE_CHECKING:
     __version__: str
 
-    from easycat._logging import set_easycat_log_level
-    from easycat.audio_format import (
+    from easycat._internal.logging import set_easycat_log_level
+    from easycat.agents import auto_adapt_agent
+    from easycat.app import VoiceApp
+    from easycat.audio.format import (
         PCM16_MONO_8K,
         PCM16_MONO_16K,
         PCM16_MONO_24K,
@@ -49,6 +51,9 @@ if TYPE_CHECKING:
         AudioChunk,
         AudioFormat,
     )
+    from easycat.audio.noise_reduction import NoiseReducerConfig, create_noise_reducer
+    from easycat.bundles.bundle import RunBundle
+    from easycat.bundles.export import export_debug_bundle
     from easycat.cancel import CancelToken
     from easycat.config import (
         EasyConfig,
@@ -58,8 +63,6 @@ if TYPE_CHECKING:
         create_session,
         create_text_session,
     )
-    from easycat.debug.bundle import RunBundle
-    from easycat.debug.export import export_debug_bundle
     from easycat.errors import EasyCatError, EasyConfigError, ErrorEntry
     from easycat.events import (
         DTMF,
@@ -118,14 +121,7 @@ if TYPE_CHECKING:
         run,
         wait_for_shutdown_signal,
     )
-    from easycat.integrations.agents import auto_adapt_agent
-    from easycat.llm_output_processing import (
-        MarkdownStripProcessor,
-        PauseProcessor,
-        PhoneticReplacementProcessor,
-        default_pronunciation_processors,
-    )
-    from easycat.noise_reduction import NoiseReducerConfig, create_noise_reducer
+    from easycat.journal import JournalRecordKind
     from easycat.providers import (
         EchoCanceller,
         EventBusBindable,
@@ -135,31 +131,37 @@ if TYPE_CHECKING:
         TTSProvider,
         VADProvider,
     )
-    from easycat.runtime import JournalRecordKind
-    from easycat.server.webrtc_routes import (
+    from easycat.server.browser import (
         run_webrtc_config_server,
         serve_webrtc_config_sessions,
     )
+    from easycat.server.session_manager import SessionManager
+    from easycat.server.supervisor import SessionAudioBroadcaster
     from easycat.session._session import Session
     from easycat.session._types import SessionConfig
     from easycat.session.actions import SessionActions
-    from easycat.session_manager import SessionManager
+    from easycat.session.turn_manager import TurnManagerConfig, TurnMode
     from easycat.smart_turn import SmartTurnConfig
     from easycat.stt.factory import (
         available_stt_providers,
         create_stt,
         register_stt_provider,
     )
-    from easycat.supervisor import SessionAudioBroadcaster
     from easycat.telephony.call_identity import CallIdentity
     from easycat.telephony.session_actions import TwilioSessionActionConfig
-    from easycat.transports._webrtc_config import (
+    from easycat.text.processors import (
+        MarkdownStripProcessor,
+        PauseProcessor,
+        PhoneticReplacementProcessor,
+        default_pronunciation_processors,
+    )
+    from easycat.transports.local import LocalTransportConfig
+    from easycat.transports.telnyx import TelnyxConnectionTransport
+    from easycat.transports.twilio import TwilioConnectionTransport
+    from easycat.transports.webrtc_config import (
         ICEServer,
         WebRTCTransportConfig,
     )
-    from easycat.transports.local import LocalTransportConfig
-    from easycat.transports.telnyx_media import TelnyxConnectionTransport
-    from easycat.transports.twilio_media import TwilioConnectionTransport
     from easycat.transports.websocket import (
         WebSocketConnectionTransport,
         WebSocketTransportConfig,
@@ -174,14 +176,12 @@ if TYPE_CHECKING:
         create_tts,
         register_tts_provider,
     )
-    from easycat.turn_manager import TurnManagerConfig, TurnMode
     from easycat.vad import (
         VADConfig,
         available_vad_providers,
         create_vad,
         register_vad_provider,
     )
-    from easycat.voice_app import VoiceApp
 
 
 def __getattr__(name: str):  # PEP 562

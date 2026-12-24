@@ -27,7 +27,7 @@ flowchart TB
 
 The progression is a ladder, not a set of competing APIs:
 
-- [`VoiceApp`](../../src/easycat/voice_app.py) chooses a product mode
+- [`VoiceApp`](../../src/easycat/app.py) chooses a product mode
   (`local`, `browser`, `websocket`, `twilio`, or `telnyx`) and owns the
   synchronous versus asynchronous serving entrance.
 - [`EasyConfig`](../../src/easycat/config/easy.py) accepts provider names,
@@ -36,7 +36,7 @@ The progression is a ladder, not a set of competing APIs:
   descriptors into live providers and a low-level `SessionConfig`.
 - [`Session`](../../src/easycat/session/_session.py) owns exactly one
   conversation and delegates focused concerns to collaborators.
-- [`stages`](../../src/easycat/stages) wrap live boundaries with uniform
+- [`stages`](../../src/easycat/session/_stages) wrap live boundaries with uniform
   recording, snapshots, and error metadata.
 - [`providers.py`](../../src/easycat/providers.py) defines structural
   interfaces. Implementations live in the provider subpackages.
@@ -51,19 +51,19 @@ The table below is an ownership map, not a marketing list.
 
 | Capability | Primary implementation | Neighboring contracts |
 | --- | --- | --- |
-| Product modes and dev mode | [`voice_app.py`](../../src/easycat/voice_app.py) | [`tests/test_voice_app.py`](../../tests/test_voice_app.py) |
+| Product modes and dev mode | [`voice_app.py`](../../src/easycat/app.py) | [`tests/test_app.py`](../../tests/test_app.py) |
 | Friendly configuration and presets | [`config/easy.py`](../../src/easycat/config/easy.py) | [EasyConfig reference](../reference/easyconfig.md) |
 | Session construction | [`config/_factory.py`](../../src/easycat/config/_factory.py) | [`session/_types.py`](../../src/easycat/session/_types.py) |
-| Audio ingress/egress | [`session/_audio_router.py`](../../src/easycat/session/_audio_router.py) | [`audio_format.py`](../../src/easycat/audio_format.py) |
-| Turn detection and smart endpointing | [`turn_manager.py`](../../src/easycat/turn_manager.py), [`smart_turn/`](../../src/easycat/smart_turn/) | [`tests/turns/`](../../tests/turns) |
-| Agent and workflow support | [`integrations/agents/`](../../src/easycat/integrations/agents) | [`tests/integrations/agents/`](../../tests/integrations/agents) |
+| Audio ingress/egress | [`session/_audio_router.py`](../../src/easycat/session/_audio_router.py) | [`audio/format.py`](../../src/easycat/audio/format.py) |
+| Turn detection and smart endpointing | [`session/turn_manager.py`](../../src/easycat/session/turn_manager.py), [`smart_turn/`](../../src/easycat/smart_turn/) | [`tests/session/test_turn_manager.py`](../../tests/session/test_turn_manager.py) |
+| Agent and workflow support | [`integrations/agents/`](../../src/easycat/agents) | [`tests/agents/`](../../tests/agents) |
 | Streaming speech output | [`session/_streaming.py`](../../src/easycat/session/_streaming.py), [`session/_tts_scheduler.py`](../../src/easycat/session/_tts_scheduler.py) | [`tts/input.py`](../../src/easycat/tts/input.py) |
 | Tools and session actions | [`session/actions.py`](../../src/easycat/session/actions.py) | [`events.py`](../../src/easycat/events.py) |
-| Debug journals and replay | [`runtime/`](../../src/easycat/runtime), [`debug/`](../../src/easycat/debug) | [journal record reference](../reference/journal-records.md) |
+| Debug journals and replay | [`runtime/`](../../src/easycat/journal), [`debug/`](../../src/easycat/bundles) | [journal record reference](../reference/journal-records.md) |
 | Browser debugger | [`debugger/`](../../src/easycat/debugger) | [observability guide](../observability.md) |
-| Provider discovery | [`_provider_catalog.py`](../../src/easycat/_provider_catalog.py) | [`stt/factory.py`](../../src/easycat/stt/factory.py), [`tts/factory.py`](../../src/easycat/tts/factory.py) |
-| WebSocket/WebRTC production process | [`server/`](../../src/easycat/server) | [`session_manager.py`](../../src/easycat/session_manager.py) |
-| Twilio and call policy | [`telephony/`](../../src/easycat/telephony), [`transports/twilio_media.py`](../../src/easycat/transports/twilio_media.py), [`transports/_telephony_protocol.py`](../../src/easycat/transports/_telephony_protocol.py) | [telephony feature chapter](../using-easycat/10-telephony/) |
+| Provider discovery | [`_internal/provider_catalog.py`](../../src/easycat/_internal/provider_catalog.py) | [`stt/factory.py`](../../src/easycat/stt/factory.py), [`tts/factory.py`](../../src/easycat/tts/factory.py) |
+| WebSocket/WebRTC production process | [`server/`](../../src/easycat/server) | [`server/session_manager.py`](../../src/easycat/server/session_manager.py) |
+| Twilio and call policy | [`telephony/`](../../src/easycat/telephony), [`transports/twilio.py`](../../src/easycat/transports/twilio.py), [`transports/_telephony_protocol.py`](../../src/easycat/transports/_telephony_protocol.py) | [telephony feature chapter](../using-easycat/10-telephony/) |
 
 If a capability appears in several rows, ask which object owns its state. For
 example, Twilio media bytes belong to a transport, one call's policy belongs
@@ -97,14 +97,14 @@ flowchart TD
     SESSION --> RUNTIME
 ```
 
-[`_turn_context.py`](../../src/easycat/_turn_context.py) is at the package root
+[`session/_turn_context.py`](../../src/easycat/session/_turn_context.py) is at the package root
 for a reason: both `session/` and the lower `stages/` layer need the type.
 Putting it under `session/` would make stages import upward and create a cycle.
 The same “small leaf shared downward” pattern appears in
 [`cancel.py`](../../src/easycat/cancel.py),
-[`audio_format.py`](../../src/easycat/audio_format.py),
-[`_net.py`](../../src/easycat/_net.py), and
-[`_env.py`](../../src/easycat/_env.py).
+[`audio/format.py`](../../src/easycat/audio/format.py),
+[`_internal/net.py`](../../src/easycat/_internal/net.py), and
+[`_internal/env.py`](../../src/easycat/_internal/env.py).
 
 Import weight is also architecture. [`easycat/__init__.py`](../../src/easycat/__init__.py)
 uses PEP 562 lazy exports backed by
@@ -154,12 +154,12 @@ specific code:
 - Data: [`session/_audio_router.py`](../../src/easycat/session/_audio_router.py),
   [`session/_streaming.py`](../../src/easycat/session/_streaming.py), and the
   provider protocols.
-- Control: [`turn_manager.py`](../../src/easycat/turn_manager.py),
+- Control: [`session/turn_manager.py`](../../src/easycat/session/turn_manager.py),
   [`session/_turn_runner.py`](../../src/easycat/session/_turn_runner.py), and
-  [`runtime/scope.py`](../../src/easycat/runtime/scope.py).
+  [`_internal/task_scope.py`](../../src/easycat/_internal/task_scope.py).
 - Evidence: [`events.py`](../../src/easycat/events.py),
   [`session/_journal_sink.py`](../../src/easycat/session/_journal_sink.py),
-  stage wrappers, and [`_observability.py`](../../src/easycat/_observability.py).
+  stage wrappers, and [`_internal/telemetry.py`](../../src/easycat/_internal/telemetry.py).
 
 An interruption is an especially important example. `Session` cancels the turn's
 `CancelToken` and the provider work behind it, then emits one `Interruption`
@@ -179,7 +179,7 @@ happened. Nothing is cancelled by writing or reading it.
 5. [`session/_builder.py`](../../src/easycat/session/_builder.py) — see the
    collaborator graph in one place.
 6. [`providers.py`](../../src/easycat/providers.py) and
-   [`stages/_provider_stage.py`](../../src/easycat/stages/_provider_stage.py) —
+   [`session/_stages/provider_stage.py`](../../src/easycat/session/_stages/provider_stage.py) —
    tell what a provider must do from what a stage records about it.
 
 Then read [`tests/test_public_api.py`](../../tests/test_public_api.py) and

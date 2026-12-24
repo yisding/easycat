@@ -216,7 +216,7 @@ def test_dev_no_op_under_ci(monkeypatch: pytest.MonkeyPatch):
 
 def test_voice_app_dev_defaults_to_durable_debugging():
     """``VoiceApp(dev=True)`` defaults the forwarded preset to debug='full'."""
-    from easycat.voice_app import VoiceApp
+    from easycat.app import VoiceApp
 
     app = VoiceApp(agent="echo", dev=True)
     assert app._forwardable_config_kwargs().get("debug") == "full"
@@ -232,7 +232,7 @@ def test_voice_app_dev_defaults_to_durable_debugging():
 
 def test_voice_app_build_local_session_arms_dev_hook(monkeypatch: pytest.MonkeyPatch):
     """Local-mode session construction fires the dev hook with the app's flag."""
-    from easycat.voice_app import VoiceApp
+    from easycat.app import VoiceApp
 
     captured: list[bool] = []
     monkeypatch.setattr(
@@ -291,7 +291,7 @@ async def test_dev_sessions_route_lists_and_selects():
 
 async def test_dev_routes_absent_for_plain_source(tmp_path):
     """A non-dev (bundle) app does NOT mount the dev registry routes."""
-    from easycat.debug.bundle import RunBundle
+    from easycat.bundles.bundle import RunBundle
     from easycat.debugger.server import _bundle_source, _make_app
 
     from ._server_helpers import _build_voice_bundle

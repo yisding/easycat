@@ -19,7 +19,7 @@ Run:   uv run python examples/responses_api_bridge.py
 """
 
 from easycat import EasyConfig, require_env, run
-from easycat.integrations.agents import RemoteResponsesAPIBridge
+from easycat.agents import RemoteResponsesAPIBridge
 
 require_env("OPENAI_API_KEY")
 base_url = require_env("EASYCAT_REMOTE_AGENT_BASE_URL")

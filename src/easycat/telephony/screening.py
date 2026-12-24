@@ -22,7 +22,8 @@ from dataclasses import dataclass, field
 from enum import Enum
 from typing import Literal
 
-from easycat._numeric import require_positive_int, require_positive_number
+from easycat._internal.numeric import require_positive_int, require_positive_number
+from easycat._internal.task_scope import BackgroundTaskScope
 from easycat.events import (
     CallAnswered,
     CallEnded,
@@ -36,7 +37,6 @@ from easycat.events import (
     STTPartial,
     VoicemailDetected,
 )
-from easycat.runtime.scope import BackgroundTaskScope
 from easycat.telephony.voicemail import _CallBoundaryAcceptor
 
 logger = logging.getLogger(__name__)

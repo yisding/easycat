@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from easycat._pipeline_decisions import TTS_INSTANCE_METHODS
-from easycat._provider_catalog import ProviderCatalog, ProviderSpec
+from easycat._internal.provider_catalog import ProviderCatalog, ProviderSpec
+from easycat._internal.provider_instances import TTS_INSTANCE_METHODS
 from easycat.providers import TTSProvider
-from easycat.tts.cartesia_tts import CartesiaTTS, CartesiaTTSConfig
-from easycat.tts.deepgram_tts import DeepgramTTS, DeepgramTTSConfig
-from easycat.tts.elevenlabs_tts import ElevenLabsTTS, ElevenLabsTTSConfig
-from easycat.tts.openai_tts import OpenAITTS, OpenAITTSConfig
+from easycat.tts.cartesia import CartesiaTTS, CartesiaTTSConfig
+from easycat.tts.deepgram import DeepgramTTS, DeepgramTTSConfig
+from easycat.tts.elevenlabs import ElevenLabsTTS, ElevenLabsTTSConfig
+from easycat.tts.openai import OpenAITTS, OpenAITTSConfig
 
 _CATALOG = ProviderCatalog(
     "TTS",

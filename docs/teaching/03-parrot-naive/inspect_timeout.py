@@ -8,7 +8,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
-from easycat.debug.testing import load_bundle
+from easycat.testing.turns import load_bundle
 
 STT_RECORD_NAMES = frozenset({"stt.partial", "stt.final"})
 

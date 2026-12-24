@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from easycat._epoch import Epoch, Lease
-from easycat._turn_context import TurnContext
+from easycat._internal.epoch import Epoch, Lease
+from easycat.session._turn_context import TurnContext
 
 __all__ = ["TurnLifecycle"]
 
@@ -13,7 +13,7 @@ class TurnLifecycle:
 
     Session is the single logical writer. Readers may capture a lease from any
     thread, but liveness-sensitive effects still guard it on the event loop as
-    required by :mod:`easycat._epoch`.
+    required by :mod:`easycat._internal.epoch`.
     """
 
     __slots__ = ("_identity",)

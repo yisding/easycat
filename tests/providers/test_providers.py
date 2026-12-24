@@ -7,8 +7,8 @@ from threading import Thread
 
 import pytest
 
-from easycat._provider_catalog import ProviderCatalog, ProviderSpec, inject_event_bus
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat._internal.provider_catalog import ProviderCatalog, ProviderSpec, inject_event_bus
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.errors import EasyCatError, EasyConfigError
 from easycat.events import (
     Event,

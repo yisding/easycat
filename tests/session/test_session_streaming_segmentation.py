@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from easycat._turn_context import TURN_AUDIO_LOG_MAXLEN, TurnContext
 from easycat.cancel import CancelToken
+from easycat.session._turn_context import TURN_AUDIO_LOG_MAXLEN, TurnContext
 from easycat.session.interruption import (
     TtsChunk,
     _all_tts_audio_delivered,
@@ -947,7 +947,7 @@ def test_audio_send_log_eviction_preserves_cumulative_heard_bytes(monkeypatch):
         now += 0.001
         return current
 
-    monkeypatch.setattr("easycat._turn_context.time.monotonic", monotonic)
+    monkeypatch.setattr("easycat.session._turn_context.time.monotonic", monotonic)
     turn = TurnContext("long-turn", CancelToken())
     for _ in range(TURN_AUDIO_LOG_MAXLEN + 1):
         turn.record_audio_sent(1, 1.0)
@@ -1011,7 +1011,7 @@ def test_long_turn_evicted_send_log_does_not_notify_when_fully_delivered(monkeyp
         def apply_interruption(self, delivered_text: str, **kwargs):
             self.interruptions.append(delivered_text)
 
-    monkeypatch.setattr("easycat._turn_context.time.monotonic", monotonic)
+    monkeypatch.setattr("easycat.session._turn_context.time.monotonic", monotonic)
     turn = TurnContext("long-turn", CancelToken())
     for _ in range(TURN_AUDIO_LOG_MAXLEN + 1):
         turn.record_audio_sent(1, 1.0)

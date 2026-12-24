@@ -20,7 +20,7 @@ from types import SimpleNamespace
 import main as chapter
 
 from easycat.events import STTEvent, STTEventType
-from easycat.runtime import InMemoryRingBuffer
+from easycat.journal import InMemoryRingBuffer
 
 PARTIAL, FINAL = STTEventType.PARTIAL, STTEventType.FINAL
 Message = tuple[float, STTEventType, str]  # (seconds since the start, kind, text)

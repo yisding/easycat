@@ -419,7 +419,7 @@ recordings stays green. It has to put the same question to today's bot. This ask
 audio:
 
 ```python
-from easycat.debug.testing import assert_latency, run_text_turn
+from easycat.testing.turns import assert_latency, run_text_turn
 
 
 async def test_milk_reminder():
@@ -447,7 +447,7 @@ In one combined "quality score", a faster agent can hide more mishearings.
 | `latency_budget.py` | `easycat latency BUNDLE` and `easycat bundles show BUNDLE` print the same spans for every turn of a call |
 | P50 and P95 in `evals.py` | the same code, `LatencyPercentileStats`, is behind `easycat latency` and `assert_latency` |
 | word error rate | nothing built in. It needs your labels |
-| `llm_judge.py` | `assert_llm_judge` in `easycat.debug.testing`, with the same rubric. Pass your own `judge=` to use another model |
+| `llm_judge.py` | `assert_llm_judge` in `easycat.testing.turns`, with the same rubric. Pass your own `judge=` to use another model |
 | a tool was called | `assert_tool_called` |
 | measuring live | record a real conversation and run `easycat latency` on it. It calls real providers, so it needs keys and costs a little |
 

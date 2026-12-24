@@ -14,8 +14,8 @@ from langchain_core.runnables import RunnableLambda
 
 import easycat
 from easycat import EasyConfig, auto_adapt_agent
-from easycat.integrations.agents import LangChainBridge
-from easycat.integrations.agents.base import NULL_RECORDER, AgentTurnInput
+from easycat.agents import LangChainBridge
+from easycat.agents.base import NULL_RECORDER, AgentTurnInput
 
 EXAMPLES_BY_LINE = {
     "v0": ("function_tools_langchain.py", "session_actions_langchain.py"),

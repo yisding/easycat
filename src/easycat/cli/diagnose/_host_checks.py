@@ -8,7 +8,7 @@ import os
 import sys
 from pathlib import Path
 
-from easycat._extras import PORTAUDIO_INSTALL_FIX
+from easycat._internal.extras import PORTAUDIO_INSTALL_FIX
 from easycat.cli.diagnose._results import CheckResult, _registry_fix
 
 

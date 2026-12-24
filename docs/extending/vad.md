@@ -34,7 +34,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
 from easycat import Event, VADStartSpeaking, VADStopSpeaking
-from easycat.audio_format import AudioChunk
+from easycat.audio.format import AudioChunk
 
 
 @dataclass
@@ -135,7 +135,7 @@ also accepts `extra`, `probe_module`, `capabilities`, optional `env_var`,
 
 ```python
 from easycat import VADStartSpeaking
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.testing import VADProviderContractSuite
 
 

@@ -27,8 +27,8 @@ from easycat.telephony.outbound import (
     emit_telnyx_call_event,
     telnyx_dial_payload_from_create_kwargs,
 )
-from easycat.telephony.telnyx import decode_client_state
-from easycat.transports.telnyx_media import TelnyxTransport, TelnyxTransportConfig
+from easycat.telephony.telnyx_webhooks import decode_client_state
+from easycat.transports.telnyx import TelnyxTransport, TelnyxTransportConfig
 
 
 @contextmanager

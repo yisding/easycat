@@ -18,16 +18,16 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
-from easycat._turn_context import TurnContext
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.agents.runner import AgentRunner
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.cancel import CancelToken
 from easycat.events import AgentDelta, STTEvent, STTEventType, TTSEvent, TTSEventType
-from easycat.integrations.agents._agent_runner import AgentRunner
 from easycat.session._session import Session
 from easycat.session._streaming import _AgentStreamConsumer
+from easycat.session._turn_context import TurnContext
 from easycat.session._types import SessionConfig
+from easycat.session.turn_manager import TurnManagerConfig
 from easycat.tts.input import TTSInput
-from easycat.turn_manager import TurnManagerConfig
 
 
 class _Transport:

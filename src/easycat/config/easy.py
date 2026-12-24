@@ -2,14 +2,14 @@
 
 This is the "super easy" surface: the config dataclasses a newcomer sees
 first, :class:`EasyConfig` and :class:`TextSessionConfig`. The telephony
-settings nested under them live in :mod:`easycat.config._telephony_config`,
+settings nested under them live in :mod:`easycat.telephony.config`,
 their checks in :mod:`easycat.config._validation`, and the lookup of provider
 names and keys in :mod:`easycat.config._provider_configs`.
 
 The session-building factories (:func:`create_session` /
 :func:`create_text_session`) live in :mod:`easycat.config._factory`, and the
 outbound/telephony runtime wiring lives in
-:mod:`easycat.config._telephony_wiring` — both imported lazily so touching
+:mod:`easycat.telephony.wiring` — both imported lazily so touching
 :class:`EasyConfig` never drags in the Session class or the telephony stack.
 """
 
@@ -22,27 +22,25 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypedDict, Unpack
 
-from easycat._credentials import has_usable_credential
+from easycat._internal.credentials import has_usable_credential
+from easycat.agents.runner import AgentRunnerConfig
+from easycat.audio.echo_cancellation import (
+    EchoCancellationConfig,
+    is_echo_canceller_config,
+    parse_echo_canceller_string,
+)
+from easycat.audio.noise_reduction import NoiseReducerConfig, parse_noise_reducer_string
 from easycat.config._provider_configs import (
     _catalog_for,
     _normalize_smart_turn_config,
     _stt_uses_native_endpointing,
 )
-from easycat.config._telephony_config import TelephonyConfig
 from easycat.config._validation import (
     _validate_common,
     _validate_on_agent_failure,
     _validate_timeouts,
 )
-from easycat.echo_cancellation import (
-    EchoCancellationConfig,
-    is_echo_canceller_config,
-    parse_echo_canceller_string,
-)
 from easycat.errors import EASYCAT_E203, EasyConfigError
-from easycat.integrations.agents._agent_runner import AgentRunnerConfig
-from easycat.llm_output_processing import LLMOutputProcessor
-from easycat.noise_reduction import NoiseReducerConfig, parse_noise_reducer_string
 from easycat.providers import (
     EchoCanceller,
     NoiseReducer,
@@ -54,9 +52,12 @@ from easycat.providers import (
 )
 from easycat.session._types import _validate_caller_id_exposure
 from easycat.session.actions import SessionActionExecutor, SessionActions
+from easycat.session.turn_manager import TurnManagerConfig, TurnMode
 from easycat.smart_turn import SmartTurnConfig
 from easycat.stt.factory import parse_stt_string
-from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTTConfig
+from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
+from easycat.telephony.config import TelephonyConfig
+from easycat.text.processors import LLMOutputProcessor
 
 # Lightweight, config-only dataclasses needed at *module* scope — for the
 # ``TransportConfig`` union and ``field(default_factory=...)`` defaults. These
@@ -65,18 +66,17 @@ from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTTConfig
 # drags in the rest of the telephony / transport stack. The heavier runtime
 # classes (state machines, navigators, transport implementations, the outbound
 # call manager, etc.) are imported lazily inside ``easycat.config._factory`` /
-# ``easycat.config._telephony_wiring`` — so touching ``EasyConfig`` never pulls
+# ``easycat.telephony.wiring`` — so touching ``EasyConfig`` never pulls
 # them in.
 from easycat.timeouts import TimeoutConfig
-from easycat.transports._webrtc_config import WebRTCTransportConfig
 from easycat.transports.local import LocalTransportConfig
-from easycat.transports.telnyx_media import TelnyxTransportConfig
-from easycat.transports.twilio_media import TwilioTransportConfig
+from easycat.transports.telnyx import TelnyxTransportConfig
+from easycat.transports.twilio import TwilioTransportConfig
+from easycat.transports.webrtc_config import WebRTCTransportConfig
 from easycat.transports.websocket import WebSocketTransportConfig
 from easycat.transports.webtransport import WebTransportTransportConfig
 from easycat.tts.factory import is_tts_config, parse_tts_string
-from easycat.tts.openai_tts import OpenAITTSConfig
-from easycat.turn_manager import TurnManagerConfig, TurnMode
+from easycat.tts.openai import OpenAITTSConfig
 from easycat.vad import VADConfig, parse_vad_string
 
 if TYPE_CHECKING:
@@ -336,7 +336,7 @@ class EasyConfig(_AgentSessionConfig):
         # Catalog membership, so third-party configs registered via
         # ``register_tts_provider`` take the same alignment path.
         if is_tts_config(self.tts) and self.auto_align_tts_output_to_transport:
-            from ._tts_alignment import align_tts_config_to_transport
+            from easycat.tts.alignment import align_tts_config_to_transport
 
             self.tts = align_tts_config_to_transport(self.tts, self.transport)
         if self.echo_cancellation is None:
@@ -495,7 +495,7 @@ class EasyConfig(_AgentSessionConfig):
         The default is INFO (matching :func:`easycat.run`); DEBUG is only
         selected when ``EASYCAT_LOG_LEVEL`` explicitly requests it.
         """
-        from easycat._logging import enable_console_logging
+        from easycat._internal.logging import enable_console_logging
 
         enable_console_logging()
         level = logging.getLogger("easycat").level

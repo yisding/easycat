@@ -1,6 +1,6 @@
 """``easycat.transport.disconnects.total`` emission on abnormal disconnects.
 
-The counter is declared in ``_observability.METRIC_DEFINITIONS`` and is
+The counter is declared in ``_internal/telemetry.METRIC_DEFINITIONS`` and is
 incremented by ``AudioQueueMixin._record_transport_disconnect`` — invoked at
 each transport's abnormal-disconnect detection site (a ``ConnectionClosedError``
 in WebSocket/Twilio, an ICE ``failed``/``disconnected`` transition in WebRTC,
@@ -15,8 +15,8 @@ from collections.abc import Iterator
 
 import pytest
 
-from easycat import _observability as observability
-from easycat.transports._base import AudioQueueMixin
+from easycat._internal import telemetry as observability
+from easycat.transports.base import AudioQueueMixin
 
 
 class _FakeCounter:

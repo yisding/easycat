@@ -9,12 +9,12 @@ from typing import Any
 import pytest
 import websockets
 
-from easycat._concurrency import RuntimeSupervisor
-from easycat.audio_format import AudioChunk, AudioFormat
+from easycat._internal.concurrency import RuntimeSupervisor
+from easycat._internal.task_scope import RuntimeScope
+from easycat.audio.format import AudioChunk, AudioFormat
 from easycat.events import Error, ErrorStage, EventBus
 from easycat.reconnecting_ws import ReconnectConfig
-from easycat.runtime.scope import RuntimeScope
-from easycat.stt.websocket_base import WebSocketSTTBase, _noop_reconnect
+from easycat.stt._websocket_base import WebSocketSTTBase, _noop_reconnect
 
 
 class _Probe(WebSocketSTTBase):
@@ -117,7 +117,7 @@ async def test_failed_partial_connect_closes_published_socket_before_retry(monke
     second = _FakeWrapper(block_connect=False)
     wrappers = iter([first, second])
     monkeypatch.setattr(
-        "easycat.stt.websocket_base.ReconnectingWebSocket",
+        "easycat.stt._websocket_base.ReconnectingWebSocket",
         lambda *args, **kwargs: next(wrappers),
     )
 
@@ -175,7 +175,7 @@ async def test_failed_start_retains_socket_when_close_fails_then_retries(monkeyp
     second = _FakeWrapper()
     wrappers = iter([first, second])
     monkeypatch.setattr(
-        "easycat.stt.websocket_base.ReconnectingWebSocket",
+        "easycat.stt._websocket_base.ReconnectingWebSocket",
         lambda *args, **kwargs: next(wrappers),
     )
 
@@ -243,7 +243,7 @@ async def test_failed_end_retains_exact_socket_and_retries_without_refinalizing(
     second = _FakeWrapper()
     wrappers = iter([first, second])
     monkeypatch.setattr(
-        "easycat.stt.websocket_base.ReconnectingWebSocket",
+        "easycat.stt._websocket_base.ReconnectingWebSocket",
         lambda *args, **kwargs: next(wrappers),
     )
 
@@ -576,7 +576,7 @@ async def test_connect_websocket_emits_e304_then_e305_when_retries_exhausted(mon
             extra_headers=kwargs["extra_headers"],
         )
 
-    monkeypatch.setattr("easycat.stt.websocket_base.ReconnectConfig", reconnect_config)
+    monkeypatch.setattr("easycat.stt._websocket_base.ReconnectConfig", reconnect_config)
 
     probe = _Probe()
     bus = _RecordingBus()
@@ -681,7 +681,7 @@ async def test_connect_websocket_defaults_to_present_on_reconnect(monkeypatch):
         async def connect(self) -> None:
             pass
 
-    monkeypatch.setattr("easycat.stt.websocket_base.ReconnectingWebSocket", _FakeWS)
+    monkeypatch.setattr("easycat.stt._websocket_base.ReconnectingWebSocket", _FakeWS)
 
     probe = _Probe()
 

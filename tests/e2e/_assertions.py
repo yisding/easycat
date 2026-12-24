@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from easycat.runtime import JournalRecordKind
+from easycat.journal import JournalRecordKind
 
 
 def journal_event_names(journal) -> list[str]:  # type: ignore[no-untyped-def]

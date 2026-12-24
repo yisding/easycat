@@ -23,10 +23,10 @@ _LAZY_ATTR: dict[str, str] = {
     "DTMFAggregatorConfig": "easycat.telephony.dtmf",
     "parse_twilio_dtmf_message": "easycat.telephony.dtmf",
     # In-band DTMF tone synthesis (shared leaf so the session layer can render)
-    "DTMFToneConfig": "easycat._dtmf_tones",
-    "DTMFTonePlayback": "easycat._dtmf_tones",
-    "render_dtmf_mulaw": "easycat._dtmf_tones",
-    "render_dtmf_pcm16": "easycat._dtmf_tones",
+    "DTMFToneConfig": "easycat.audio.dtmf_tones",
+    "DTMFTonePlayback": "easycat.audio.dtmf_tones",
+    "render_dtmf_mulaw": "easycat.audio.dtmf_tones",
+    "render_dtmf_pcm16": "easycat.audio.dtmf_tones",
     # TwiML helpers
     "compute_twilio_webhook_signature": "easycat.telephony.twiml",
     "parse_gather_webhook": "easycat.telephony.twiml",
@@ -51,15 +51,15 @@ _LAZY_ATTR: dict[str, str] = {
     "bearer_token_matches": "easycat.telephony.twilio_app",
     "twilio_app_settings_from_env": "easycat.telephony.twilio_app",
     # Telnyx protocol helpers
-    "build_answer_payload": "easycat.telephony.telnyx",
-    "build_dial_payload": "easycat.telephony.telnyx",
-    "build_stream_parameters": "easycat.telephony.telnyx",
-    "decode_client_state": "easycat.telephony.telnyx",
-    "encode_client_state": "easycat.telephony.telnyx",
-    "parse_telnyx_call_event": "easycat.telephony.telnyx",
-    "parse_telnyx_webhook": "easycat.telephony.telnyx",
-    "telnyx_webhook_idempotency_key": "easycat.telephony.telnyx",
-    "verify_telnyx_webhook_signature": "easycat.telephony.telnyx",
+    "build_answer_payload": "easycat.telephony.telnyx_webhooks",
+    "build_dial_payload": "easycat.telephony.telnyx_webhooks",
+    "build_stream_parameters": "easycat.telephony.telnyx_webhooks",
+    "decode_client_state": "easycat.telephony.telnyx_webhooks",
+    "encode_client_state": "easycat.telephony.telnyx_webhooks",
+    "parse_telnyx_call_event": "easycat.telephony.telnyx_webhooks",
+    "parse_telnyx_webhook": "easycat.telephony.telnyx_webhooks",
+    "telnyx_webhook_idempotency_key": "easycat.telephony.telnyx_webhooks",
+    "verify_telnyx_webhook_signature": "easycat.telephony.telnyx_webhooks",
     # Telnyx app settings
     "TelnyxAppSettings": "easycat.telephony.telnyx_app",
     "telnyx_app_settings_from_env": "easycat.telephony.telnyx_app",
@@ -109,7 +109,7 @@ __all__ = sorted(_LAZY_ATTR)  # noqa: PLE0605 exports are generated from the pub
 
 
 if TYPE_CHECKING:
-    from easycat._dtmf_tones import (
+    from easycat.audio.dtmf_tones import (
         DTMFToneConfig,
         DTMFTonePlayback,
         render_dtmf_mulaw,
@@ -162,7 +162,11 @@ if TYPE_CHECKING:
         TwilioSessionActionConfig,
         TwilioSessionActionExecutor,
     )
-    from easycat.telephony.telnyx import (
+    from easycat.telephony.telnyx_app import (
+        TelnyxAppSettings,
+        telnyx_app_settings_from_env,
+    )
+    from easycat.telephony.telnyx_webhooks import (
         build_answer_payload,
         build_dial_payload,
         build_stream_parameters,
@@ -172,10 +176,6 @@ if TYPE_CHECKING:
         parse_telnyx_webhook,
         telnyx_webhook_idempotency_key,
         verify_telnyx_webhook_signature,
-    )
-    from easycat.telephony.telnyx_app import (
-        TelnyxAppSettings,
-        telnyx_app_settings_from_env,
     )
     from easycat.telephony.twilio_app import (
         TwilioAppSettings,

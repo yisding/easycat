@@ -16,11 +16,11 @@ import sys
 import pytest
 
 from easycat import EasyConfig, create_session
-from easycat._provider_catalog import ProviderSpec
+from easycat._internal.provider_catalog import ProviderSpec
 from easycat.session._silent import NoopVAD
-from easycat.stt.cartesia_provider import CartesiaSTTConfig
-from easycat.stt.elevenlabs_provider import ElevenLabsSTTConfig
-from easycat.tts.openai_tts import OpenAITTSConfig
+from easycat.stt.cartesia import CartesiaSTTConfig
+from easycat.stt.elevenlabs import ElevenLabsSTTConfig
+from easycat.tts.openai import OpenAITTSConfig
 from easycat.vad import VADConfig
 from easycat.vad.factory import _CATALOG as VAD_CATALOG
 from tests.config._helpers import _DummyAgent, _stub_audio_backends

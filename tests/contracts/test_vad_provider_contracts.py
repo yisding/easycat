@@ -4,7 +4,7 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import Event, VADStartSpeaking, VADStopSpeaking
 from easycat.testing import VADProviderContractSuite
 from tests.contracts.provider_surface_matrix import PROVIDER_SURFACE_CONTRACTS

@@ -503,10 +503,10 @@ Compared with chapter 13's `main.py`:
      wait_for_shutdown_signal,
  )
 -
++from easycat.agents.base import AgentRecorder
 +from easycat.cancel import CancelToken
-+from easycat.integrations.agents.base import AgentRecorder
-+from easycat.llm_output_processing import LLMOutputProcessor
 +from easycat.session.actions import EndCallAction, SessionActions
++from easycat.text.processors import LLMOutputProcessor
 +
 +if TYPE_CHECKING:
 +    from openai import AsyncOpenAI
@@ -557,7 +557,7 @@ Compared with chapter 13's `main.py`:
 -        # Needs `uv sync --extra telephony --group dev`. Twilio opens a WebSocket to this
 -        # process for each call. `examples/twilio_app.py` shows the webhook that tells
 -        # Twilio where to connect.
--        from easycat.transports.twilio_media import TwilioTransportConfig
+-        from easycat.transports.twilio import TwilioTransportConfig
 -
 -        return TwilioTransportConfig()
 -    raise SystemExit(f"Unknown transport: {name}")

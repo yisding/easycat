@@ -197,4 +197,4 @@ def test_ruff_bans_task_uncancel(tmp_path: Path) -> None:
 
     assert result.returncode == 1
     assert "TID251" in result.stdout
-    assert "easycat._concurrency cancellation accounting" in result.stdout
+    assert "easycat._internal.concurrency cancellation accounting" in result.stdout

@@ -1,6 +1,6 @@
 """Static consumer contract for every shipped agent bridge."""
 
-from easycat.integrations.agents import (
+from easycat.agents import (
     AgentRunner,
     GenericWorkflowBridge,
     LangChainBridge,
@@ -10,7 +10,7 @@ from easycat.integrations.agents import (
     PydanticAIBridge,
     RemoteResponsesAPIBridge,
 )
-from easycat.integrations.agents.base import ExternalAgentBridge
+from easycat.agents.base import ExternalAgentBridge
 
 
 def accept_shipped_bridges(

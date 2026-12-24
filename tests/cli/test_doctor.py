@@ -13,7 +13,7 @@ import pytest
 from rich.console import Console
 from typer.testing import CliRunner
 
-from easycat._provider_registry import provider_probe_urls
+from easycat._internal.provider_registry import provider_probe_urls
 from easycat.cli._app import _COMMAND_TEXT, app
 from easycat.cli.diagnose import _host_checks as host_checks_module
 from easycat.cli.diagnose import doctor as doctor_module

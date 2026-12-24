@@ -6,8 +6,8 @@ import inspect
 from collections.abc import Callable
 from typing import Any
 
-from easycat._numeric import is_finite_number
-from easycat._session_id import validate_session_id
+from easycat._internal.numeric import is_finite_number
+from easycat._internal.session_id import validate_session_id
 from easycat.errors import EasyConfigError
 from easycat.timeouts import TimeoutConfig
 

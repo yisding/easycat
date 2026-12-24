@@ -21,8 +21,8 @@ from typing import Any, ClassVar, Protocol
 import websockets
 from websockets.asyncio.server import ServerConnection
 
-from easycat._audio_utils import PCM16StreamResampler
-from easycat.audio_format import AudioChunk, AudioFormat
+from easycat.audio.convert import PCM16StreamResampler
+from easycat.audio.format import AudioChunk, AudioFormat
 from easycat.events import CallAnswered, EventBus, PlaybackMarkAck
 from easycat.transports._telephony_media import (
     StreamTokenValidator,

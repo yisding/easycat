@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
-from easycat.voice_app import VoiceApp
+from easycat.app import VoiceApp
 
 _BOT = "from easycat import VoiceApp\n\napp = VoiceApp(agent='assistant')\n"
 
@@ -206,7 +206,9 @@ def test_serve_reports_a_public_bind_without_a_token(
 def test_serve_names_the_extra_that_a_place_needs(
     cli: CliRunner, typer_app, real_bot: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("easycat._extras._module_is_missing", lambda name: name == "aiohttp.web")
+    monkeypatch.setattr(
+        "easycat._internal.extras._module_is_missing", lambda name: name == "aiohttp.web"
+    )
 
     result = cli.invoke(typer_app, ["serve", real_bot, "browser"])
 

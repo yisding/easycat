@@ -11,10 +11,10 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 
-from easycat.audio_format import AudioChunk, AudioFormat
+from easycat._internal.task_scope import RuntimeScope, RuntimeSupervisor
+from easycat.audio.format import AudioChunk, AudioFormat
 from easycat.events import EventBus, TransportDegraded
-from easycat.runtime.scope import RuntimeScope, RuntimeSupervisor
-from easycat.server.webrtc_routes import serve_webrtc_config_sessions
+from easycat.server.browser import serve_webrtc_config_sessions
 from easycat.transports.webrtc import (
     _DEGRADED_INBOUND_CONSUME_ERROR,
     _DEGRADED_NEGOTIATION_FAILED,
@@ -512,7 +512,7 @@ class TestWebRTCIngressQueueOwnership:
         self,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        import easycat.server.auth as auth_module
+        import easycat._internal.auth as auth_module
         import easycat.transports.webrtc as webrtc_module
 
         web, runner, _site = _fake_serve_web()
@@ -1831,7 +1831,7 @@ def _fake_serve_web(
 async def test_serve_webrtc_config_sessions_cleans_runner_on_start_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import easycat._extras as extras_module
+    import easycat._internal.extras as extras_module
 
     error = RuntimeError("port busy")
     web, runner, site = _fake_serve_web(start_error=error)
@@ -1855,8 +1855,8 @@ async def test_serve_webrtc_config_sessions_cleans_runner_on_start_failure(
 async def test_serve_webrtc_config_sessions_authorizes_the_backend_capability(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import easycat._extras as extras_module
-    import easycat.server.auth as auth_module
+    import easycat._internal.auth as auth_module
+    import easycat._internal.extras as extras_module
 
     web, runner, _site = _fake_serve_web()
     monkeypatch.setattr(extras_module, "require_module", lambda *_args, **_kwargs: web)
@@ -1890,9 +1890,9 @@ async def test_serve_webrtc_config_sessions_bounds_shutdown(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    import easycat._extras as extras_module
+    import easycat._internal.extras as extras_module
+    import easycat.server.session_manager as manager_module
     import easycat.server.transports as transports_module
-    import easycat.session_manager as manager_module
 
     web, runner, site = _fake_serve_web()
     monkeypatch.setattr(extras_module, "require_module", lambda *_args, **_kwargs: web)
@@ -1942,7 +1942,7 @@ async def test_serve_webrtc_config_sessions_bounds_shutdown(
 async def test_standalone_sweep_scope_survives_timeout_until_task_settles() -> None:
     import gc
 
-    from easycat.server import webrtc_routes as routes_module
+    from easycat.server import browser as routes_module
 
     class _Gate:
         def start_draining(self) -> None:
@@ -2000,7 +2000,7 @@ async def test_standalone_sweep_scope_survives_timeout_until_task_settles() -> N
 async def test_serve_webrtc_config_sessions_drains_after_listener_stop_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import easycat._extras as extras_module
+    import easycat._internal.extras as extras_module
     import easycat.server.transports as transports_module
 
     web, runner, site = _fake_serve_web()
@@ -2037,8 +2037,8 @@ async def test_serve_webrtc_config_sessions_drains_after_listener_stop_failure(
 async def test_standalone_shutdown_surfaces_failed_session_report_and_retains_ledger(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    from easycat.server.webrtc_routes import _shutdown_standalone_webrtc
-    from easycat.session_manager import SessionStopFailure, SessionStopReport
+    from easycat.server.browser import _shutdown_standalone_webrtc
+    from easycat.server.session_manager import SessionStopFailure, SessionStopReport
 
     class _Gate:
         def start_draining(self) -> None:
@@ -2096,7 +2096,7 @@ async def test_standalone_shutdown_surfaces_failed_session_report_and_retains_le
 
 @pytest.mark.asyncio
 async def test_standalone_shutdown_preserves_drain_cancellation_after_listener_error() -> None:
-    from easycat.server.webrtc_routes import _shutdown_standalone_webrtc
+    from easycat.server.browser import _shutdown_standalone_webrtc
 
     class _Gate:
         def start_draining(self) -> None:
@@ -2147,7 +2147,7 @@ class TestWebRTCConfigServer(_UsesPytestTcpPortFactory):
     ) -> None:
         """``unsafe_allow_no_auth=True`` lets a non-loopback unauthenticated bind
         get past the guard (proven by reaching the telephony-extra import seam)."""
-        import easycat._extras as extras_module
+        import easycat._internal.extras as extras_module
 
         def _reached(*_args: object, **_kwargs: object) -> object:
             raise RuntimeError("reached require_module past the auth guard")

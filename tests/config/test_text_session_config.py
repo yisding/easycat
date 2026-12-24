@@ -119,7 +119,7 @@ def test_create_text_session_forwards_event_dispatch_config():
 def test_create_text_session_defaults_build_memory_journal(
     tmp_path, monkeypatch: pytest.MonkeyPatch
 ):
-    from easycat.runtime import InMemoryRingBuffer, SqliteJournal
+    from easycat.journal import InMemoryRingBuffer, SqliteJournal
 
     monkeypatch.setenv("EASYCAT_DATA_DIR", str(tmp_path))
     session = create_text_session(agent=_DummyAgent())

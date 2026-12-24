@@ -20,8 +20,8 @@ import typer
 from rich.markup import escape
 from rich.table import Table
 
-from easycat._env import temporary_environ
-from easycat._provider_registry import credential_env_vars, provider_env_vars
+from easycat._internal.env import temporary_environ
+from easycat._internal.provider_registry import credential_env_vars, provider_env_vars
 from easycat.cli._errors import cli_command
 from easycat.cli._output import emit_command_error, emit_json, json_envelope, stderr_console
 from easycat.cli.diagnose._env_checks import (

@@ -31,7 +31,7 @@ import socket
 import threading
 from typing import TYPE_CHECKING
 
-from easycat._env import is_interactive_terminal, is_truthy
+from easycat._internal.env import is_interactive_terminal, is_truthy
 from easycat.debugger._install_hint import DEBUGGER_INSTALL_HINT
 from easycat.debugger.session_registry import (
     get_registry,

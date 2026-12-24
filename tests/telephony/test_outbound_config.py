@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from easycat._dtmf_tones import DTMFToneConfig, DTMFTonePlayback
+from easycat.audio.dtmf_tones import DTMFToneConfig, DTMFTonePlayback
 from easycat.config import (
     OutboundCallConfig,
     TelephonyConfig,
@@ -27,7 +27,7 @@ from easycat.events import (
     VADStopSpeaking,
     VoicemailDetected,
 )
-from easycat.session._media_output import SessionMediaOutput
+from easycat.session.media_output import SessionMediaOutput
 from easycat.telephony.call_state import OutboundCallStateMachine
 from easycat.telephony.compliance import DNCList
 from easycat.telephony.ivr import DTMFDelivery, InBandDTMFDelivery
@@ -630,7 +630,7 @@ class TestTelephonyConfigExtension:
 class TestOutboundPipelineWiring:
     @pytest.mark.asyncio
     async def test_stop_cancels_hold_audio_and_unsubscribes_screening(self) -> None:
-        from easycat.config._telephony_wiring import _OutboundPipelineWiring
+        from easycat.telephony.wiring import _OutboundPipelineWiring
 
         class FakeSession:
             def __init__(self) -> None:
@@ -670,7 +670,7 @@ class TestOutboundPipelineWiring:
 
     @pytest.mark.asyncio
     async def test_new_hold_audio_replaces_owned_synthesis(self) -> None:
-        from easycat.config._telephony_wiring import _OutboundPipelineWiring
+        from easycat.telephony.wiring import _OutboundPipelineWiring
 
         class FakeSession:
             def __init__(self) -> None:
@@ -716,9 +716,9 @@ class TestOutboundPipelineWiring:
         """
         import asyncio
 
-        from easycat.audio_format import AudioChunk, AudioFormat
-        from easycat.config._telephony_wiring import _OutboundPipelineWiring
+        from easycat.audio.format import AudioChunk, AudioFormat
         from easycat.events import TTSAudio
+        from easycat.telephony.wiring import _OutboundPipelineWiring
 
         class FakeSession:
             def __init__(self) -> None:
@@ -919,7 +919,7 @@ class TestIVRDTMFModeConfig:
 class TestInBandIVRWiring:
     @pytest.mark.asyncio
     async def test_wire_outbound_pipeline_binds_a_session_media_output(self) -> None:
-        from easycat.config._telephony_wiring import wire_outbound_pipeline
+        from easycat.telephony.wiring import wire_outbound_pipeline
 
         class _FakeSession:
             def __init__(self) -> None:
@@ -963,7 +963,7 @@ class TestInBandIVRWiring:
     @pytest.mark.parametrize("mode", ["auto", "in_band"])
     async def test_shared_in_band_template_gets_one_sender_per_session(self, mode: str) -> None:
         """Two sessions built from one config never share an in-band sender."""
-        from easycat.config._telephony_wiring import wire_outbound_pipeline
+        from easycat.telephony.wiring import wire_outbound_pipeline
 
         class _FakeSession:
             def __init__(self) -> None:
@@ -1010,7 +1010,7 @@ class TestInBandIVRWiring:
         assert second_session.tones == ["2"]
 
     def test_wire_outbound_pipeline_leaves_rest_delivery_unbound(self) -> None:
-        from easycat.config._telephony_wiring import wire_outbound_pipeline
+        from easycat.telephony.wiring import wire_outbound_pipeline
 
         shared = DTMFDelivery()
         bus = EventBus()

@@ -8,8 +8,8 @@ from collections.abc import AsyncIterator
 from dataclasses import replace
 from typing import Any, TypeVar
 
-from easycat._audio_utils import PCM16StreamResampler, to_mono, validate_pcm16_format
-from easycat.audio_format import PCM16_MONO_24K, AudioChunk, AudioFormat
+from easycat.audio.convert import PCM16StreamResampler, to_mono, validate_pcm16_format
+from easycat.audio.format import PCM16_MONO_24K, AudioChunk, AudioFormat
 from easycat.events import TTSEvent, TTSEventType
 from easycat.tts.input import TTSInput, TTSInputPolicy
 

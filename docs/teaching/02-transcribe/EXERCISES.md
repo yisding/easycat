@@ -190,7 +190,7 @@ In the third case the text is no better than before, and the caller waits two se
 Take a bundle from one of your runs and collect the partials twice:
 
 ```python
-from easycat.debug.testing import load_bundle
+from easycat.testing.turns import load_bundle
 
 b = load_bundle("docs/teaching/02-transcribe/runs/<file>.bundle")
 

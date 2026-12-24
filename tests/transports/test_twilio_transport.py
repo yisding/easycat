@@ -15,7 +15,8 @@ import websockets
 from websockets.datastructures import Headers
 from websockets.http11 import Request
 
-from easycat.audio_format import PCM16_MONO_8K, PCM16_MONO_16K, AudioChunk
+from easycat._internal.task_scope import RuntimeScope, RuntimeSupervisor
+from easycat.audio.format import PCM16_MONO_8K, PCM16_MONO_16K, AudioChunk
 from easycat.events import (
     DTMF,
     CallAnswered,
@@ -25,14 +26,13 @@ from easycat.events import (
     PlaybackMarkAck,
     TransportDegraded,
 )
-from easycat.runtime.scope import RuntimeScope, RuntimeSupervisor
 from easycat.telephony import compute_twilio_webhook_signature
-from easycat.transports._base import ServerTransportBase
 from easycat.transports._twilio_messages import (
     _DEGRADED_TWILIO_SEQUENCE_GAP,
     _DEGRADED_TWILIO_TIMESTAMP_GAP,
 )
-from easycat.transports.twilio_media import (
+from easycat.transports.base import ServerTransportBase
+from easycat.transports.twilio import (
     TWILIO_STREAM_TOKEN_PARAMETER,
     StreamTokenContext,
     TwilioConnectionTransport,

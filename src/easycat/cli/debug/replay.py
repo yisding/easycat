@@ -9,6 +9,7 @@ import typer
 from rich.markup import escape
 from rich.table import Table
 
+from easycat.bundles.turn_timeline import safe_turn_id
 from easycat.cli._errors import cli_command
 from easycat.cli._output import (
     emit_command_error,
@@ -18,7 +19,6 @@ from easycat.cli._output import (
     stdout_console,
 )
 from easycat.cli.debug._common import _load_bundle_or_journal
-from easycat.debug._turn_timeline import safe_turn_id
 
 
 @cli_command("replay")

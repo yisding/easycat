@@ -12,10 +12,10 @@ The layers have different guarantees:
 
 | Layer | Code | Best question | Durability/privacy |
 | --- | --- | --- | --- |
-| stdlib logs | [`_logging.py`](../../src/easycat/_logging.py) and module loggers | “What should a human notice now?” | lossy; app-controlled |
+| stdlib logs | [`_internal/logging.py`](../../src/easycat/_internal/logging.py) and module loggers | “What should a human notice now?” | lossy; app-controlled |
 | EventBus | [`events.py`](../../src/easycat/events.py) | “What should application code react to?” | live, in-process |
-| execution journal | [`runtime/`](../../src/easycat/runtime) | “What exactly happened in this session?” | structured; light or durable; PII-bearing |
-| OpenTelemetry facade | [`_observability.py`](../../src/easycat/_observability.py) | “How is the fleet behaving?” | low-cardinality, PII-scrubbed |
+| execution journal | [`runtime/`](../../src/easycat/journal) | “What exactly happened in this session?” | structured; light or durable; PII-bearing |
+| OpenTelemetry facade | [`_internal/telemetry.py`](../../src/easycat/_internal/telemetry.py) | “How is the fleet behaving?” | low-cardinality, PII-scrubbed |
 
 ```mermaid
 flowchart TD
@@ -57,7 +57,7 @@ surfaces are not redundant.
 
 ## 6.3 Journal Record Model
 
-[`JournalRecord`](../../src/easycat/runtime/records.py) carries:
+[`JournalRecord`](../../src/easycat/journal/records.py) carries:
 
 - a monotonically assigned `sequence`;
 - session id and optional turn id;
@@ -102,12 +102,12 @@ classDiagram
 ```
 
 The `ExecutionJournal` protocol in
-[`runtime/journal.py`](../../src/easycat/runtime/journal.py) is append-only and
+[`journal/base.py`](../../src/easycat/journal/base.py) is append-only and
 must not raise from `append`; backend failures enter degraded mode. Readers
 use a read-only `JournalView`. Stable record names shared by producers and
-consumers live in [`runtime/records.py`](../../src/easycat/runtime/records.py)
+consumers live in [`journal/records.py`](../../src/easycat/journal/records.py)
 and schema rules in
-[`runtime/record_contracts.py`](../../src/easycat/runtime/record_contracts.py).
+[`journal/record_contracts.py`](../../src/easycat/journal/record_contracts.py).
 
 A new field needs a default, so bundles already written in the current format
 stay loadable. Renaming a record or changing meaning is a persisted-schema change,
@@ -116,7 +116,7 @@ not a private refactor.
 ## 6.4 Artifacts and Atomic References
 
 Large audio/framework payloads live in an
-[`ArtifactStore`](../../src/easycat/runtime/artifacts.py). The SHA-256 content
+[`ArtifactStore`](../../src/easycat/journal/artifacts.py). The SHA-256 content
 digest is the ref stored on a record:
 
 ```mermaid
@@ -166,7 +166,7 @@ flowchart TD
 Light-mode eviction is observable through dropped-record counts and synthetic
 follow gaps. Full-mode durability, clean-close, recovery, and retention are
 specified in
-[`src/easycat/runtime/DURABILITY.md`](../../src/easycat/runtime/DURABILITY.md).
+[`src/easycat/journal/DURABILITY.md`](../../src/easycat/journal/DURABILITY.md).
 
 Debug level, capacity, retention, redaction, and audio
 capture consent are orthogonal. Increasing debug detail does not override
@@ -242,7 +242,7 @@ the scope keeps it until the owner inspects or pops it.
 
 ## 6.8 Bundles
 
-[`export_debug_bundle`](../../src/easycat/debug/export.py) snapshots a session
+[`export_debug_bundle`](../../src/easycat/bundles/export.py) snapshots a session
 into:
 
 ```mermaid
@@ -261,7 +261,7 @@ flowchart TD
     BLOBS --> ZIP
 ```
 
-[`RunBundle`](../../src/easycat/debug/bundle.py) validates archive paths,
+[`RunBundle`](../../src/easycat/bundles/bundle.py) validates archive paths,
 artifact hashes, limits, format versions, and manifests. It can load exported
 archives or recover a raw SQLite journal plus artifacts. A bundle can filter
 by stage, turn, or sequence range.
@@ -282,11 +282,11 @@ failure type, a 1-5 score, a note. The journal behind a served bundle is opened
 into the journal anyway would make the record lie about what the session
 observed.
 
-[`debug/annotations.py`](../../src/easycat/debug/annotations.py) therefore keeps
+[`bundles/annotations.py`](../../src/easycat/bundles/annotations.py) therefore keeps
 verdicts in a JSON **sidecar** at `<bundle>.annotations.json`, a flat
 `{turn_id: record}` map so both the debugger SPA and `easycat bundles show` can
 hydrate a per-turn verdict in O(1). Writes are read-modify-write under a file
-lock with an atomic temp-file rename, mirroring `debug/export.py`, so a crash
+lock with an atomic temp-file rename, mirroring `bundles/export.py`, so a crash
 mid-write cannot corrupt an existing sidecar. The module also owns the
 failure-type taxonomy (`FAILURE_TYPES`); the SPA hard-codes the same strings and
 a parity test keeps the two in lockstep.
@@ -296,7 +296,7 @@ human decides after the fact belongs beside the bundle, never inside it.
 
 ## 6.9 Replay
 
-[`runtime/replay.py`](../../src/easycat/runtime/replay.py) reads a recording
+[`bundles/replay.py`](../../src/easycat/bundles/replay.py) reads a recording
 back. It never runs a stage, a provider, a model, or a tool, so it says what
 happened and not what the current code would do.
 
@@ -314,8 +314,8 @@ contain, so a truncated recording cannot pass for a complete one.
 that checks that recording. To test new code against an old turn, feed the
 recorded input to your agent or recognizer in a test of your own.
 
-See [`tests/runtime/test_replay.py`](../../tests/runtime/test_replay.py) and
-[`tests/debug/test_replay_and_bundle.py`](../../tests/debug/test_replay_and_bundle.py).
+See [`tests/bundles/test_replay.py`](../../tests/bundles/test_replay.py) and
+[`tests/bundles/test_replay_and_bundle.py`](../../tests/bundles/test_replay_and_bundle.py).
 
 ## 6.10 Debugger and CLI
 
@@ -335,7 +335,7 @@ modules separate source adapters, record filtering, audio coercion, and AEC
 diagnostics. It is loopback-only by default; remote exposure is a security
 decision, not a convenience flag to add to examples.
 
-`debug/_serialize.py` is the canonical record/config-to-JSON walk shared by
+`bundles/serialize.py` is the canonical record/config-to-JSON walk shared by
 exports and the debugger. Adding a second serializer would let live and
 postmortem views disagree.
 

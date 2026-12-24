@@ -35,7 +35,9 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from easycat._numeric import is_finite_number
+from easycat._internal.event_tasks import RuntimeEventTaskScope
+from easycat._internal.numeric import is_finite_number
+from easycat._internal.task_scope import RuntimeScope
 from easycat.events import (
     AgentDelta,
     AgentFinal,
@@ -47,8 +49,6 @@ from easycat.events import (
     STTPartial,
     TurnStarted,
 )
-from easycat.runtime._event_tasks import RuntimeEventTaskScope
-from easycat.runtime.scope import RuntimeScope
 
 logger = logging.getLogger(__name__)
 

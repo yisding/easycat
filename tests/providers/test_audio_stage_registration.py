@@ -14,32 +14,32 @@ from easycat import (
     create_vad,
     register_vad_provider,
 )
-from easycat._provider_registry import (
+from easycat._internal.provider_registry import (
     provider_env_vars,
     provider_extras,
     provider_probe_modules,
 )
-from easycat.config import EasyConfig
-from easycat.echo_cancellation import (
+from easycat.audio.echo_cancellation import (
     _CATALOG as ECHO_CATALOG,
 )
-from easycat.echo_cancellation import (
+from easycat.audio.echo_cancellation import (
     available_echo_canceller_providers,
     create_echo_canceller,
     parse_echo_canceller_string,
     register_echo_canceller_provider,
 )
-from easycat.noise_reduction import (
+from easycat.audio.noise_reduction import (
     _CATALOG as NOISE_CATALOG,
 )
-from easycat.noise_reduction import (
+from easycat.audio.noise_reduction import (
     available_noise_reducer_providers,
     create_noise_reducer,
     parse_noise_reducer_string,
     register_noise_reducer_provider,
 )
-from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTTConfig
-from easycat.tts.openai_tts import OpenAITTSConfig
+from easycat.config import EasyConfig
+from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
+from easycat.tts.openai import OpenAITTSConfig
 from easycat.vad.factory import _CATALOG as VAD_CATALOG
 from easycat.vad.factory import parse_vad_string
 

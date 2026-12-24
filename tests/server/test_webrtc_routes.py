@@ -17,9 +17,9 @@ from collections.abc import AsyncIterator
 import pytest
 
 from easycat.server import BearerTokenAuth
+from easycat.server.browser import WebRTCRoutes
+from easycat.server.session_manager import SessionManager
 from easycat.server.transports import CapacityGate
-from easycat.server.webrtc_routes import WebRTCRoutes
-from easycat.session_manager import SessionManager
 from easycat.transports.webrtc import ICEServer, WebRTCTransportConfig
 from tests.server._running_server import FakeSession, running_server, wait_until
 from tests.transports._webrtc_fakes import _install_fake_webrtc_modules

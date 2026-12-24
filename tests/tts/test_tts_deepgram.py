@@ -10,9 +10,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from easycat.audio_format import PCM16_MONO_24K
+from easycat.audio.format import PCM16_MONO_24K
 from easycat.events import Error, ErrorStage, EventBus, TTSEventType
-from easycat.tts.deepgram_tts import DeepgramTTS, DeepgramTTSConfig
+from easycat.tts.deepgram import DeepgramTTS, DeepgramTTSConfig
 from tests.tts._deepgram_socket import QueueDeepgramSocket
 from tests.tts._harness import extract_audio_chunks, verify_pcm16_audio
 
@@ -327,7 +327,7 @@ class TestDeepgramPersistent:
         with (
             patch.object(provider, "_create_ws", return_value=fake) as factory,
             patch(
-                "easycat.tts.deepgram_tts.time.monotonic",
+                "easycat.tts.deepgram.time.monotonic",
                 side_effect=lambda: now,
             ),
         ):

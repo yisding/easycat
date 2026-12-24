@@ -19,19 +19,19 @@ from easycat import (
 )
 from easycat.config import EasyConfigError, OutboundCallConfig, TelephonyConfig
 from easycat.config import _factory as config_factory
-from easycat.runtime.artifacts import ArtifactWriteReceipt
-from easycat.stages._capture import put_artifact_async
-from easycat.stt.deepgram_provider import DeepgramSTTConfig
+from easycat.journal.artifacts import ArtifactWriteReceipt
+from easycat.session._stages.capture import put_artifact_async
+from easycat.stt.deepgram import DeepgramSTTConfig
 from easycat.stt.factory import create_stt
-from easycat.stt.openai_provider import OpenAISTT, OpenAISTTConfig
+from easycat.stt.openai import OpenAISTT, OpenAISTTConfig
 from easycat.telephony.call_identity import CallIdentity
 from easycat.telephony.retry import RetryStrategyConfig
 from easycat.timeouts import TimeoutConfig
-from easycat.transports.twilio_media import TwilioConnectionTransport
-from easycat.tts.deepgram_tts import DeepgramTTSConfig
+from easycat.transports.twilio import TwilioConnectionTransport
+from easycat.tts.deepgram import DeepgramTTSConfig
 from easycat.tts.factory import create_tts
 from easycat.tts.input import TTSInputPolicy
-from easycat.tts.openai_tts import OpenAITTS, OpenAITTSConfig
+from easycat.tts.openai import OpenAITTS, OpenAITTSConfig
 from tests.config._helpers import (
     _DummyAgent,
     _DummyWebSocket,
@@ -252,7 +252,7 @@ def test_session_audio_capture_predicate_fails_closed():
 
 
 def test_enabling_capture_discards_pre_consent_turn_buffers():
-    from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+    from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 
     consent = {"enabled": False}
     session = create_session(

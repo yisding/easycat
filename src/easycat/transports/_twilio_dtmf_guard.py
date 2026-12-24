@@ -9,13 +9,13 @@ import time
 from collections import deque
 from typing import TYPE_CHECKING, Any
 
-from easycat._numeric import is_finite_number
-from easycat.audio_format import AudioChunk
+from easycat._internal.numeric import is_finite_number
+from easycat.audio.format import AudioChunk
 from easycat.providers import PROTECTED_PLAYBACK_CHUNK_ATTR
 
 if TYPE_CHECKING:
-    from easycat._dtmf_tones import DTMFPlaybackOutcome
-    from easycat.transports.twilio_media import TwilioTransportConfig
+    from easycat.audio.dtmf_tones import DTMFPlaybackOutcome
+    from easycat.transports.twilio import TwilioTransportConfig
 
 logger = logging.getLogger(__name__)
 

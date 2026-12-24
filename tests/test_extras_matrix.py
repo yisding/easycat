@@ -70,12 +70,12 @@ def test_extras_matrix_main_emits_github_output_json_assignment() -> None:
 def test_every_agent_framework_extra_runs_its_real_sdk_contract() -> None:
     extras_matrix = _load_script("extras_matrix")
     extras_smoke = _load_script("extras_smoke")
-    from tests.integrations.agents import test_real_sdk_bridge_contracts
+    from tests.agents import test_real_sdk_bridge_contracts
 
     framework_extras = {
         extra
         for extra in extras_matrix.planned_extras()
-        if any(".integrations.agents." in name for name in extras_smoke.adapter_targets(extra))
+        if any(".agents." in name for name in extras_smoke.adapter_targets(extra))
     }
 
     assert framework_extras <= set(extras_matrix.BACKEND_TESTS) <= _declared_extras()
@@ -94,8 +94,8 @@ def test_smoke_adapter_targets_derive_from_required_extra_mapping() -> None:
         {row.adapter for row in PROVIDER_SURFACE_CONTRACTS if row.required_extra == "deepgram"}
     )
     assert deepgram_targets == expected
-    assert any("deepgram_provider" in target for target in deepgram_targets)
-    assert any("deepgram_tts" in target for target in deepgram_targets)
+    assert any("stt.deepgram" in target for target in deepgram_targets)
+    assert any("tts.deepgram" in target for target in deepgram_targets)
 
 
 def test_smoke_covers_cartesia_marker_extra_via_adapters() -> None:
@@ -103,8 +103,8 @@ def test_smoke_covers_cartesia_marker_extra_via_adapters() -> None:
 
     assert extras_smoke.extra_requirements("cartesia") == []
     targets = extras_smoke.adapter_targets("cartesia")
-    assert any("cartesia_provider" in target for target in targets)
-    assert any("cartesia_tts" in target for target in targets)
+    assert any("stt.cartesia" in target for target in targets)
+    assert any("tts.cartesia" in target for target in targets)
 
 
 def test_smoke_aliases_versioned_extras_to_their_bridge_rows() -> None:
@@ -118,13 +118,13 @@ def test_smoke_aliases_versioned_extras_to_their_bridge_rows() -> None:
         "langchain"
     )
     assert extras_smoke.adapter_targets("langchain") == [
-        "easycat.integrations.agents.langchain.LangChainBridge"
+        "easycat.agents.langchain.LangChainBridge"
     ]
     assert extras_smoke.adapter_targets("pydantic-ai-v2") == (
         extras_smoke.adapter_targets("pydantic-ai")
     )
     assert extras_smoke.adapter_targets("pydantic-ai") == [
-        "easycat.integrations.agents.pydantic_ai.PydanticAIBridge"
+        "easycat.agents.pydantic_ai.PydanticAIBridge"
     ]
 
 

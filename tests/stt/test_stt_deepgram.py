@@ -8,10 +8,10 @@ import json
 import pytest
 import websockets
 
-from easycat._concurrency import RuntimeSupervisor
+from easycat._internal.concurrency import RuntimeSupervisor
+from easycat._internal.task_scope import RuntimeScope
 from easycat.events import Error, ErrorStage, EventBus, STTEventType
-from easycat.runtime.scope import RuntimeScope
-from easycat.stt.deepgram_provider import DeepgramSTT, DeepgramSTTConfig
+from easycat.stt.deepgram import DeepgramSTT, DeepgramSTTConfig
 from tests.stt.helpers import collect_stt_events, generate_pcm_sine, make_audio_chunks
 
 
@@ -345,7 +345,7 @@ async def test_deepgram_resamples_mismatched_rate_instead_of_raising():
     # Deepgram is configured for 16 kHz but receives 48 kHz audio. It should
     # resample down to its configured rate rather than raising a ValueError,
     # matching the realtime providers' contract.
-    from easycat.audio_format import AudioChunk, AudioFormat
+    from easycat.audio.format import AudioChunk, AudioFormat
 
     stt, ws = _make_deepgram_stt([])
     stt._config.sample_rate = 16000

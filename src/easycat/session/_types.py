@@ -8,10 +8,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, Protocol, cast, runtime_checkable
 
-from easycat._bounded_queue import BoundedAudioQueue
+from easycat.audio.queue import BoundedAudioQueue
 from easycat.errors import EasyConfigError
 from easycat.events import EventBus
-from easycat.llm_output_processing import LLMOutputProcessor
 from easycat.providers import (
     EchoCanceller,
     NoiseReducer,
@@ -21,13 +20,14 @@ from easycat.providers import (
     VADProvider,
 )
 from easycat.session.actions import SessionActionExecutor, SessionActions
+from easycat.session.turn_manager import TurnManager, TurnManagerConfig, TurnManagerState
 from easycat.telephony.call_identity import CallIdentity
+from easycat.text.processors import LLMOutputProcessor
 from easycat.timeouts import TimeoutConfig
-from easycat.turn_manager import TurnManager, TurnManagerConfig, TurnManagerState
 
 if TYPE_CHECKING:
-    from easycat.runtime.artifacts import ArtifactStore
-    from easycat.runtime.journal import ExecutionJournal
+    from easycat.journal.artifacts import ArtifactStore
+    from easycat.journal.base import ExecutionJournal
     from easycat.telephony.compliance import DNCStore
 
 # ── Agent protocol (lightweight — agent adapters provide real implementations) ──

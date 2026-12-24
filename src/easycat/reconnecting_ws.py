@@ -19,8 +19,8 @@ from typing import Any, NoReturn
 import websockets
 from websockets.asyncio.client import ClientConnection
 
-from easycat._numeric import is_finite_number
-from easycat.runtime.scope import BackgroundTaskScope
+from easycat._internal.numeric import is_finite_number
+from easycat._internal.task_scope import BackgroundTaskScope
 
 logger = logging.getLogger(__name__)
 

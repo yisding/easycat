@@ -13,11 +13,11 @@ from typing import Any
 
 import pytest
 
-import easycat.server.webrtc_routes as webrtc_module
+import easycat.server.browser as webrtc_module
 import easycat.server.websocket as websocket_module
 import easycat.server.webtransport as webtransport_module
+from easycat.app import VoiceApp
 from easycat.config import EasyConfig
-from easycat.voice_app import VoiceApp
 
 
 @pytest.fixture(autouse=True)
@@ -189,7 +189,7 @@ def test_browser_allows_string_and_config_high_level_fields(
     per-connection sessions, so they pass the live-collaborator guard that runs
     when the per-connection factory is built (a fresh provider is built from
     them each connection)."""
-    from easycat.stt.openai_provider import OpenAISTTConfig
+    from easycat.stt.openai import OpenAISTTConfig
 
     # Building the per-connection factory (where the guard runs) must not raise.
     VoiceApp(agent="a", stt=OpenAISTTConfig()).run("browser")
@@ -214,7 +214,7 @@ def test_browser_rejects_built_agent_bridge() -> None:
     """A built ``ExternalAgentBridge`` carries per-session conversation state and
     is passed through (not rebuilt) per session, so sharing one across
     per-connection sessions must be rejected with the ``config_factory`` remedy."""
-    from easycat.integrations.agents.responses_api import RemoteResponsesAPIBridge
+    from easycat.agents.responses_api import RemoteResponsesAPIBridge
 
     bridge = RemoteResponsesAPIBridge(base_url="https://api.openai.com", model="gpt-4o")
     app = VoiceApp(agent=bridge)

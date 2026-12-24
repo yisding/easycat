@@ -12,7 +12,7 @@ import json
 
 import main as chapter
 
-from easycat.llm_output_processing import apply_output_processors
+from easycat.text.processors import apply_output_processors
 from easycat.tts.input import TTSInput
 
 SENTENCES = (

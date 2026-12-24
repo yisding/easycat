@@ -7,7 +7,7 @@ import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from easycat.debug._turn_timeline import record_wall_ns
+from easycat.bundles.turn_timeline import record_wall_ns
 from easycat.events import _render_exception_note_value
 from easycat.redaction import redact_value
 

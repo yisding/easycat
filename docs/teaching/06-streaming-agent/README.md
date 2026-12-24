@@ -411,12 +411,12 @@ After that, [chapter 8](../08-smart-turn/) shortens the wait before the transcri
      VADStartSpeaking,
      VADStopSpeaking,
  )
+ from easycat.journal import InMemoryRingBuffer, JournalRecordKind
  from easycat.providers import close_if_supported
 -from easycat.recipes import speak
- from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
 +from easycat.session import split_at_sentence_boundaries
-+from easycat.strip_markdown import strip_markdown
  from easycat.stt.factory import create_stt
++from easycat.text.markdown import strip_markdown
  from easycat.transports.local import LocalTransport
  from easycat.tts.factory import create_tts
 +from easycat.tts.input import TTSInput

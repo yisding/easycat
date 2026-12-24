@@ -10,12 +10,12 @@ from typing import Any
 
 import pytest
 
-from easycat._concurrency import RuntimeSupervisor
-from easycat.audio_format import AudioChunk
+from easycat._internal.concurrency import RuntimeSupervisor
+from easycat._internal.task_scope import RuntimeScope
+from easycat.audio.format import AudioChunk
 from easycat.events import STTEvent, STTEventType
-from easycat.runtime.scope import RuntimeScope
-from easycat.stt import openai_realtime_provider as realtime_provider
-from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTT, OpenAIRealtimeSTTConfig
+from easycat.stt import openai_realtime as realtime_provider
+from easycat.stt.openai_realtime import OpenAIRealtimeSTT, OpenAIRealtimeSTTConfig
 from tests.stt.helpers import (
     collect_stt_events as _collect_stt_events,
 )

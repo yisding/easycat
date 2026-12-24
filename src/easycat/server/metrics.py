@@ -1,7 +1,7 @@
 """OpenTelemetry metrics of the server layer.
 
 Without an OpenTelemetry SDK every function here is a no-op. The metric names and
-label keys are registered in :mod:`easycat._observability`, which rejects any
+label keys are registered in :mod:`easycat._internal.telemetry`, which rejects any
 other name or label. It is imported inside each function so that importing the
 server package stays light.
 """
@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Literal, get_args
 
 if TYPE_CHECKING:
-    from easycat.server.auth import AuthReason
+    from easycat._internal.auth import AuthReason
 
 ServerState = Literal["serving", "draining"]
 SERVER_STATES: tuple[ServerState, ...] = get_args(ServerState)
@@ -48,7 +48,7 @@ def _route_attrs(route: str) -> dict[str, str]:
 
 def record_request(route: str, *, duration_s: float, server_state: ServerState) -> None:
     """Record one answered HTTP request: a count and its duration."""
-    from easycat import _observability as observability
+    from easycat._internal import telemetry as observability
 
     route_attrs = _route_attrs(route)
     observability.increment_counter(
@@ -72,7 +72,7 @@ def record_session_rejected(
     ``auth_result`` says why authorization failed (``missing`` or ``invalid``);
     it is ``None`` when the server was full or draining.
     """
-    from easycat import _observability as observability
+    from easycat._internal import telemetry as observability
 
     attributes: dict[str, str] = {"easycat.server_state": server_state}
     if auth_result is not None:
@@ -85,7 +85,7 @@ def record_session_rejected(
 
 def observe_connections_active(count: int, *, server_state: ServerState) -> None:
     """Publish how many conversations hold a capacity slot."""
-    from easycat import _observability as observability
+    from easycat._internal import telemetry as observability
 
     observability.observe_gauge(
         "easycat.server.connections.active",
@@ -96,6 +96,6 @@ def observe_connections_active(count: int, *, server_state: ServerState) -> None
 
 def observe_draining(is_draining: bool) -> None:
     """Publish whether the server is draining, as 0 or 1."""
-    from easycat import _observability as observability
+    from easycat._internal import telemetry as observability
 
     observability.observe_gauge("easycat.server.draining", 1 if is_draining else 0)

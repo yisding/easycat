@@ -13,8 +13,8 @@ import pytest
 
 from easycat.server import CapacityGate, serve_webrtc_config_sessions, serve_websocket_sessions
 from easycat.telephony import _voice_server as phone_server
-from easycat.telephony.server import TwilioVoiceServerConfig, serve_twilio_voice_app
 from easycat.telephony.telnyx_server import TelnyxVoiceServerConfig, serve_telnyx_voice_app
+from easycat.telephony.twilio_server import TwilioVoiceServerConfig, serve_twilio_voice_app
 from easycat.transports import WebRTCTransportConfig
 from easycat.transports.websocket import WebSocketSessionServerConfig
 

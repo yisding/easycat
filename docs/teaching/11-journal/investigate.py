@@ -22,8 +22,8 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from easycat.debug.bundle import RunBundle
-from easycat.debug.testing import load_bundle
+from easycat.bundles.bundle import RunBundle
+from easycat.testing.turns import load_bundle
 
 # Some records carry many fields. Show the one that tells the story, or all with --raw.
 HEADLINE_FIELDS = {"tts_payload_prepared": "prepared_text", "tts_audio": "duration_ms"}

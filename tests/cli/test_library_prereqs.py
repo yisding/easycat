@@ -25,12 +25,12 @@ import pytest
 import easycat
 from easycat import EasyConfig
 from easycat.errors import EasyCatError
-from easycat.stt.deepgram_provider import DeepgramSTTConfig
+from easycat.stt.deepgram import DeepgramSTTConfig
 from easycat.stt.factory import parse_stt_string
-from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTTConfig
-from easycat.tts.elevenlabs_tts import ElevenLabsTTSConfig
+from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
+from easycat.tts.elevenlabs import ElevenLabsTTSConfig
 from easycat.tts.factory import parse_tts_string
-from easycat.tts.openai_tts import OpenAITTSConfig
+from easycat.tts.openai import OpenAITTSConfig
 
 # ── Plan 14: easycat.run() lifecycle ─────────────────────────────
 

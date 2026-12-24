@@ -6,7 +6,7 @@ import importlib.util
 from pathlib import Path
 
 from easycat.events import STTEvent, STTEventType
-from easycat.runtime import InMemoryRingBuffer
+from easycat.journal import InMemoryRingBuffer
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "04-vad-preroll"

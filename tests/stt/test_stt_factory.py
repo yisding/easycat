@@ -4,12 +4,12 @@ import pytest
 
 from easycat.events import EventBus
 from easycat.providers import STTProvider
-from easycat.stt.cartesia_provider import CartesiaSTT
-from easycat.stt.deepgram_provider import DeepgramSTT
-from easycat.stt.elevenlabs_provider import ElevenLabsSTT
+from easycat.stt.cartesia import CartesiaSTT
+from easycat.stt.deepgram import DeepgramSTT
+from easycat.stt.elevenlabs import ElevenLabsSTT
 from easycat.stt.factory import available_stt_providers, create_stt
-from easycat.stt.openai_provider import OpenAISTT
-from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTT
+from easycat.stt.openai import OpenAISTT
+from easycat.stt.openai_realtime import OpenAIRealtimeSTT
 
 _PROVIDERS = [
     ("openai", OpenAISTT),

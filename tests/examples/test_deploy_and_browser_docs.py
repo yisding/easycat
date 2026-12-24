@@ -230,7 +230,7 @@ def test_ws_server_authorizes_bearer_or_query_token():
     # The WebSocket handshake now authorizes through the UNIFIED
     # ``BearerTokenAuth``/``from_websocket`` path (the old
     # ``websocket_server_authorized`` helper was removed). Same contract.
-    from easycat.server.auth import BearerTokenAuth, from_websocket
+    from easycat._internal.auth import BearerTokenAuth, from_websocket
 
     def authorized(headers: Headers, path: str, *, allow_query_token: bool = False) -> bool:
         auth = BearerTokenAuth(token="expected-token", allow_query_token=allow_query_token)

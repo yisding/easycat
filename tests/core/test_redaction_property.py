@@ -17,7 +17,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from easycat import redaction as redaction_module
-from easycat._provider_catalog import ProviderCatalog
+from easycat._internal.provider_catalog import ProviderCatalog
 from easycat.redaction import (
     REDACTED_SECRET,
     RedactionPolicy,

@@ -5,13 +5,13 @@ forbidden/quota responses, the stats rate-limit/size/record quota deque logic,
 the stats-write permission, and request authorization — exists twice today: on
 the singleton :class:`~easycat.transports.webrtc.WebRTCTransport`
 (``transports/webrtc.py``) and on the multi-session
-:class:`~easycat.server.webrtc_routes.WebRTCRoutes` (``server/webrtc_routes.py``).
+:class:`~easycat.server.browser.WebRTCRoutes` (``server/browser.py``).
 The two copies are kept "byte-identical" by docstring promise only, with no test
 enforcing it.
 
 This is the QS6 PR1 safety net: it pins the two copies to AGREE across an
 origin/token/quota matrix BEFORE PR2 changes the transport's auth and PR3 lifts
-both onto the shared ``server/_webrtc_handlers.py`` unit. Any drift in either
+both onto the shared ``transports/webrtc_signaling.py`` unit. Any drift in either
 copy fails here.
 
 The non-ASCII-credential auth case is pinned to the CORRECTED 401 (deny)
@@ -34,11 +34,11 @@ from typing import Any
 
 import pytest
 
-from easycat._net import normalize_auth_token
-from easycat.server.auth import BearerTokenAuth
+from easycat._internal.auth import BearerTokenAuth
+from easycat._internal.net import normalize_auth_token
+from easycat.server.browser import WebRTCRoutes
+from easycat.server.session_manager import SessionManager
 from easycat.server.transports import CapacityGate
-from easycat.server.webrtc_routes import WebRTCRoutes
-from easycat.session_manager import SessionManager
 from easycat.transports.webrtc import WebRTCTransport, WebRTCTransportConfig
 
 from ._webrtc_fakes import _FakeWeb

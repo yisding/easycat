@@ -18,7 +18,7 @@ from easycat import (
     WebSocketTransportConfig,
     create_session,
 )
-from easycat.audio_format import PCM16_MONO_16K
+from easycat.audio.format import PCM16_MONO_16K
 
 from .harness import (
     RecordingTTS,
@@ -82,7 +82,7 @@ async def test_is_running_becomes_false_after_disconnect(
     vad = ScriptedVAD(["start", "stop"])
     patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
-    from easycat.turn_manager import TurnManagerConfig
+    from easycat.session.turn_manager import TurnManagerConfig
 
     port = _unused_port()
     result_future: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
@@ -137,7 +137,7 @@ async def test_poll_is_running_then_stop(
     vad = ScriptedVAD(["start", "stop"])
     patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
-    from easycat.turn_manager import TurnManagerConfig
+    from easycat.session.turn_manager import TurnManagerConfig
 
     port = _unused_port()
     session_stopped = asyncio.Event()
@@ -186,7 +186,7 @@ async def test_stop_completes_after_slow_agent_disconnect(
     vad = ScriptedVAD(["start", "stop"])
     patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
-    from easycat.turn_manager import TurnManagerConfig
+    from easycat.session.turn_manager import TurnManagerConfig
 
     port = _unused_port()
     stop_result: asyncio.Future[str] = asyncio.get_running_loop().create_future()
@@ -251,7 +251,7 @@ async def test_session_double_stop_is_safe(
         transport = WebSocketConnectionTransport(
             ws, WebSocketTransportConfig(audio_format=PCM16_MONO_16K)
         )
-        from easycat.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnManagerConfig
 
         session = create_session(
             make_test_config(
@@ -304,7 +304,7 @@ async def test_session_stop_then_shutdown_is_safe(
         transport = WebSocketConnectionTransport(
             ws, WebSocketTransportConfig(audio_format=PCM16_MONO_16K)
         )
-        from easycat.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnManagerConfig
 
         session = create_session(
             make_test_config(
@@ -357,7 +357,7 @@ async def test_session_shutdown_without_stop(
         transport = WebSocketConnectionTransport(
             ws, WebSocketTransportConfig(audio_format=PCM16_MONO_16K)
         )
-        from easycat.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnManagerConfig
 
         session = create_session(
             make_test_config(

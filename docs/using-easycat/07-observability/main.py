@@ -37,13 +37,13 @@ from easycat import (
     create_session,
     create_text_session,
 )
+from easycat.session.turn_manager import TurnManagerConfig
 from easycat.testing.scripted import (
     ScriptedTransport,
     ScriptedTTS,
     ScriptedVAD,
     scripted_turn_config,
 )
-from easycat.turn_manager import TurnManagerConfig
 
 Mode = Literal["incidents", "read", "pair", "record"]
 Variant = Literal["baseline", "candidate"]

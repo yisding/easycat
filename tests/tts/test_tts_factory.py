@@ -3,11 +3,11 @@
 import pytest
 
 from easycat.events import EventBus
-from easycat.tts.cartesia_tts import CartesiaTTS
-from easycat.tts.deepgram_tts import DeepgramTTS
-from easycat.tts.elevenlabs_tts import ElevenLabsTTS
+from easycat.tts.cartesia import CartesiaTTS
+from easycat.tts.deepgram import DeepgramTTS
+from easycat.tts.elevenlabs import ElevenLabsTTS
 from easycat.tts.factory import available_tts_providers, create_tts
-from easycat.tts.openai_tts import OpenAITTS
+from easycat.tts.openai import OpenAITTS
 
 _PROVIDERS = [
     ("openai", OpenAITTS),

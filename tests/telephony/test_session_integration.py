@@ -204,7 +204,7 @@ class TestOutboundSessionPipeline:
     @pytest.mark.asyncio
     async def test_classification_gate_intercepts_tts(self) -> None:
         """Classification gate buffers TTS during CLASSIFYING state."""
-        from easycat.audio_format import AudioChunk, AudioFormat
+        from easycat.audio.format import AudioChunk, AudioFormat
         from easycat.events import TTSAudio
 
         bus = EventBus()
@@ -423,7 +423,7 @@ class TestInboundCallIsNotAdoptedByOutboundMachine:
         in CLASSIFYING for the whole ``detection_timeout_s`` and the caller
         heard silence until the UNKNOWN timeout flushed the buffer.
         """
-        from easycat.audio_format import AudioChunk, AudioFormat
+        from easycat.audio.format import AudioChunk, AudioFormat
         from easycat.events import TTSAudio
 
         bus = EventBus()
@@ -503,7 +503,7 @@ class TestInboundCallIsNotAdoptedByOutboundMachine:
         Note: an analogous ``CallFailed`` gap does not exist in practice --
         no inbound producer in this codebase ever emits ``CallFailed`` (it is
         only raised by the outbound call-placement path in
-        ``telephony/outbound.py`` and ``telephony/telnyx.py``'s webhook
+        ``telephony/outbound.py`` and ``telephony/telnyx_webhooks.py``'s webhook
         parser for a call that path itself placed), and ``_on_failed``'s
         current unguarded behavior is exactly what ``test_outbound_busy`` /
         ``test_outbound_no_answer`` (``tests/telephony/test_outbound_integration.py``)
@@ -558,8 +558,8 @@ class TestInboundCallIsNotAdoptedByOutboundMachine:
         it the outbound machine has nothing to tell an unrelated inbound call
         apart from a call it placed itself.
         """
-        from easycat.transports.telnyx_media import TelnyxTransport, TelnyxTransportConfig
-        from easycat.transports.twilio_media import TwilioTransport
+        from easycat.transports.telnyx import TelnyxTransport, TelnyxTransportConfig
+        from easycat.transports.twilio import TwilioTransport
 
         bus = EventBus()
         answered: list[CallAnswered] = []

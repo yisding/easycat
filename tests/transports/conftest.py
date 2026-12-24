@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from easycat.audio_format import AudioChunk, AudioFormat
+from easycat.audio.format import AudioChunk, AudioFormat
 
 
 def make_chunk(n_bytes: int = 320, sample_rate: int = 16000) -> AudioChunk:

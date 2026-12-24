@@ -8,9 +8,9 @@ from easycat import (
     EasyConfig,
 )
 from easycat.errors import EasyCatError
-from easycat.stt.deepgram_provider import DeepgramSTTConfig
-from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTTConfig
-from easycat.tts.openai_tts import OpenAITTSConfig
+from easycat.stt.deepgram import DeepgramSTTConfig
+from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
+from easycat.tts.openai import OpenAITTSConfig
 
 
 @pytest.fixture

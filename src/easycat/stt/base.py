@@ -11,16 +11,16 @@ from typing import Any, TypeVar
 
 import httpx
 
-from easycat._audio_utils import pcm_to_wav as _pcm_to_wav
-from easycat._concurrency import shielded_cleanup
-from easycat.audio_format import AudioChunk, AudioFormat
-from easycat.events import STTEvent, WordTimestamp
-from easycat.runtime.scope import (
+from easycat._internal.concurrency import shielded_cleanup
+from easycat._internal.task_scope import (
     RuntimeMemberPolicy,
     RuntimeScope,
     RuntimeTaskAction,
     RuntimeTaskPolicy,
 )
+from easycat.audio.convert import pcm_to_wav as _pcm_to_wav
+from easycat.audio.format import AudioChunk, AudioFormat
+from easycat.events import STTEvent, WordTimestamp
 
 logger = logging.getLogger(__name__)
 

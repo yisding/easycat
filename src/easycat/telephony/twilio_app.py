@@ -8,11 +8,11 @@ from dataclasses import dataclass, field
 from hmac import compare_digest
 from typing import TYPE_CHECKING, Any, cast
 
-from easycat.events import CallAnswered, CallEnded, CallFailed, EventBus
-from easycat.teardown_budgets import (
+from easycat._internal.teardown_budgets import (
     SERVER_DRAIN_TIMEOUT_S,
     SERVER_FORCE_SHUTDOWN_TIMEOUT_S,
 )
+from easycat.events import CallAnswered, CallEnded, CallFailed, EventBus
 from easycat.telephony._app_settings import (
     non_negative_float_setting,
     positive_float_setting,

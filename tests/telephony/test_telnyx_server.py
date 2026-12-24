@@ -32,19 +32,19 @@ from cryptography.hazmat.primitives.serialization import (
 import easycat.telephony._voice_server as voice_server_module
 import easycat.telephony.telnyx_client as telnyx_client_module
 import easycat.telephony.telnyx_server as telnyx_server_module
+from easycat.app import VoiceApp
 from easycat.config import EasyConfig
-from easycat.telephony.telnyx import (
-    TELNYX_WEBHOOK_SIGNATURE_HEADER,
-    TELNYX_WEBHOOK_TIMESTAMP_HEADER,
-    decode_client_state,
-)
 from easycat.telephony.telnyx_server import (
     TelnyxVoiceServerConfig,
     run_telnyx_voice_app,
     serve_telnyx_voice_app,
 )
-from easycat.transports._limits import MAX_WEBSOCKET_MESSAGE_BYTES
-from easycat.voice_app import VoiceApp
+from easycat.telephony.telnyx_webhooks import (
+    TELNYX_WEBHOOK_SIGNATURE_HEADER,
+    TELNYX_WEBHOOK_TIMESTAMP_HEADER,
+    decode_client_state,
+)
+from easycat.transports.limits import MAX_WEBSOCKET_MESSAGE_BYTES
 from tests.telephony._voice_server_harness import (
     FakeAiohttpWeb,
     FakeMediaServer,
@@ -338,7 +338,7 @@ def test_telnyx_factory_builds_fresh_config_per_transport(
     assert config2.transport is t2
     assert config1.agent == "telnyx-agent"
     # The telnyx mode resolves through the phone preset with provider="telnyx".
-    from easycat.transports.telnyx_media import TelnyxTransportConfig
+    from easycat.transports.telnyx import TelnyxTransportConfig
 
     assert isinstance(EasyConfig.phone(provider="telnyx").transport, TelnyxTransportConfig)
 
@@ -392,7 +392,7 @@ def test_missing_telnyx_extra_raises_import_error(
 
     def _fake_require_module(module_name: str, **kwargs: Any) -> Any:
         if module_name == "aiohttp.web":
-            from easycat._extras import _extra_install_hint
+            from easycat._internal.extras import _extra_install_hint
 
             hint = _extra_install_hint(kwargs.get("extra"))
             purpose = kwargs.get("purpose") or module_name
@@ -782,7 +782,7 @@ def _stub_session_plumbing(
     events: list[str],
 ) -> None:
     import easycat.config as config_mod
-    import easycat.session_manager as sm_mod
+    import easycat.server.session_manager as sm_mod
 
     def _fake_create_session(config: Any) -> _FakeSession:
         events.append("create_session")

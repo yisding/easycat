@@ -7,7 +7,7 @@ import time
 from collections import defaultdict
 from dataclasses import dataclass
 
-from easycat._privacy import redacted_phone_number_label
+from easycat._internal.privacy import redacted_phone_number_label
 from easycat.events import (
     CallEnded,
     CallFailed,

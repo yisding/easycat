@@ -30,7 +30,7 @@ events below. Three surfaces render them:
 - **Debugger UI** — `serve_bundle(...)` / `serve_session(...)` render the
   interactive waterfall (`uv sync --extra debugger --group dev` from this
   repo). The CLI and the UI share one implementation
-  (`easycat.debug._turn_timeline`), so the numbers always agree.
+  (`easycat.bundles.turn_timeline`), so the numbers always agree.
 
 The milestone chain is the response-latency skeleton of a turn:
 
@@ -123,11 +123,11 @@ against the code by a guard test
 | `SessionConfig.interruption_ack_stale_ms` | `500` | On barge-in, playback acks older than this are treated as stale when estimating what the user actually heard. | Affects truncation accuracy after an interruption, not response speed. Tune together with the tail cap below for transports with infrequent acks. |
 | `SessionConfig.interruption_ack_tail_cap_ms` | `500` | Maximum extra playout budget (beyond acked bytes) granted by the timing heuristic when acks are stale. | Larger values assume more audio reached the user before the interruption; keep the default unless transcripts show systematic over- or under-truncation. |
 
-Sources: [`turn_manager.py`](../src/easycat/turn_manager.py),
+Sources: [`session/turn_manager.py`](../src/easycat/session/turn_manager.py),
 [`vad/factory.py`](../src/easycat/vad/factory.py),
 [`smart_turn/`](../src/easycat/smart_turn/),
 [`transports/local.py`](../src/easycat/transports/local.py),
-[`integrations/agents/_agent_runner.py`](../src/easycat/integrations/agents/_agent_runner.py),
+[`agents/runner.py`](../src/easycat/agents/runner.py),
 and [`session/_types.py`](../src/easycat/session/_types.py).
 
 Plain `async run(text) -> str` agents can overlap model work with endpoint
@@ -193,7 +193,7 @@ effects for an unconfirmed transcript.
   `text_turn_latency_ms` (text) metric record, so slow turns are findable; see
   [observability](observability.md). EasyCat does not slow down or reject turns
   to hit a target. For regression gating in CI, use
-  `assert_latency` from `easycat.debug.testing`.
+  `assert_latency` from `easycat.testing.turns`.
 
 ## A worked triage
 

@@ -12,18 +12,18 @@ from typing import Any, cast
 import typer
 from rich.markup import escape
 
+from easycat.bundles.turn_timeline import safe_turn_id
 from easycat.cli._errors import cli_command
 from easycat.cli._output import emit_command_error, stderr_console, stdout_console
 from easycat.cli.debug._common import _record_detail, _record_stage, redact_free_text_data
-from easycat.debug._turn_timeline import safe_turn_id
+from easycat.journal.codec import JournalVersionError
 from easycat.redaction import redact_value
-from easycat.runtime._journal_codec import JournalVersionError
 
 # Record names whose ``data['audio_bytes']`` we render as a compact audio
 # bar so a tail watcher can eyeball codec/frame throughput without opening
 # the debugger UI.
 _FOLLOW_AUDIO_NAMES = frozenset(("tts_frame", "stt_audio_in"))
-# The TTS first-byte names mirror ``debug/_turn_timeline._TTS_FIRST`` — the
+# The TTS first-byte names mirror ``bundles/turn_timeline._TTS_FIRST`` — the
 # first such record per turn closes the critical-path milestone, so the
 # follow line flags it as a per-turn milestone landmark.
 _FOLLOW_TTS_FIRST = frozenset(("tts_frame", "tts_audio"))
@@ -351,8 +351,8 @@ def follow_journal(
     writing the same ``.sqlite`` file.  Exported ZIP bundles are immutable
     and cannot grow, so they exit with guidance to use ``bundles show``.
     """
-    from easycat.runtime import JournalView
-    from easycat.runtime.journal_views import ReadonlySqliteJournal
+    from easycat.journal import JournalView
+    from easycat.journal.views import ReadonlySqliteJournal
 
     if bundle_path.suffix != ".sqlite":
         emit_command_error(

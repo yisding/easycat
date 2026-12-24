@@ -10,7 +10,7 @@ are plain attribute checks — no socket bind — so they run outside the
 
 from __future__ import annotations
 
-from easycat.transports.twilio_media import TwilioTransport
+from easycat.transports.twilio import TwilioTransport
 
 
 def test_twilio_transport_declares_inbound_stt_track() -> None:
@@ -22,6 +22,6 @@ def test_twilio_transport_declares_inbound_stt_track() -> None:
 def test_twilio_connection_transport_declares_inbound_stt_track() -> None:
     # Imported lazily because the per-connection class lives alongside the
     # websockets server transport; the class attribute is what matters here.
-    from easycat.transports.twilio_media import TwilioConnectionTransport
+    from easycat.transports.twilio import TwilioConnectionTransport
 
     assert TwilioConnectionTransport.inbound_stt_track == "inbound"

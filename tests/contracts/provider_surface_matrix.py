@@ -6,7 +6,7 @@ from typing import Literal
 from easycat.config import _transport_factories
 from easycat.stt.factory import _CATALOG as _STT_CATALOG
 from easycat.tts.factory import _CATALOG as _TTS_CATALOG
-from easycat.vad._base import _VALID_VAD_BACKENDS, VADBackend
+from easycat.vad.base import _VALID_VAD_BACKENDS, VADBackend
 
 Surface = Literal["stt", "tts", "vad", "transport", "agent_bridge"]
 CassetteStatus = Literal["required", "deferred", "not_applicable"]
@@ -53,7 +53,7 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
     ProviderSurfaceContract(
         provider="openai",
         surface="stt",
-        adapter="easycat.stt.openai_provider.OpenAISTT",
+        adapter="easycat.stt.openai.OpenAISTT",
         protocol="http",
         mode="batch",
         model_api_version=_default_model_api_version("stt", "openai"),
@@ -67,7 +67,7 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
     ProviderSurfaceContract(
         provider="openai-realtime",
         surface="stt",
-        adapter="easycat.stt.openai_realtime_provider.OpenAIRealtimeSTT",
+        adapter="easycat.stt.openai_realtime.OpenAIRealtimeSTT",
         protocol="websocket",
         mode="realtime",
         model_api_version=_default_model_api_version("stt", "openai-realtime"),
@@ -81,7 +81,7 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
     ProviderSurfaceContract(
         provider="deepgram",
         surface="stt",
-        adapter="easycat.stt.deepgram_provider.DeepgramSTT",
+        adapter="easycat.stt.deepgram.DeepgramSTT",
         protocol="websocket",
         mode="realtime",
         model_api_version=_default_model_api_version("stt", "deepgram"),
@@ -95,7 +95,7 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
     ProviderSurfaceContract(
         provider="elevenlabs",
         surface="stt",
-        adapter="easycat.stt.elevenlabs_provider.ElevenLabsSTT",
+        adapter="easycat.stt.elevenlabs.ElevenLabsSTT",
         protocol="http/websocket",
         mode="batch+realtime",
         model_api_version=_default_model_api_version("stt", "elevenlabs"),
@@ -109,7 +109,7 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
     ProviderSurfaceContract(
         provider="cartesia",
         surface="stt",
-        adapter="easycat.stt.cartesia_provider.CartesiaSTT",
+        adapter="easycat.stt.cartesia.CartesiaSTT",
         protocol="websocket",
         mode="realtime",
         model_api_version=_default_model_api_version("stt", "cartesia"),
@@ -123,7 +123,7 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
     ProviderSurfaceContract(
         provider="openai",
         surface="tts",
-        adapter="easycat.tts.openai_tts.OpenAITTS",
+        adapter="easycat.tts.openai.OpenAITTS",
         protocol="http",
         mode="streaming",
         model_api_version=_default_model_api_version("tts", "openai"),
@@ -137,7 +137,7 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
     ProviderSurfaceContract(
         provider="deepgram",
         surface="tts",
-        adapter="easycat.tts.deepgram_tts.DeepgramTTS",
+        adapter="easycat.tts.deepgram.DeepgramTTS",
         protocol="websocket",
         mode="streaming",
         model_api_version=_default_model_api_version("tts", "deepgram"),
@@ -151,7 +151,7 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
     ProviderSurfaceContract(
         provider="elevenlabs",
         surface="tts",
-        adapter="easycat.tts.elevenlabs_tts.ElevenLabsTTS",
+        adapter="easycat.tts.elevenlabs.ElevenLabsTTS",
         protocol="http/websocket",
         mode="streaming",
         model_api_version=_default_model_api_version("tts", "elevenlabs"),
@@ -165,7 +165,7 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
     ProviderSurfaceContract(
         provider="cartesia",
         surface="tts",
-        adapter="easycat.tts.cartesia_tts.CartesiaTTS",
+        adapter="easycat.tts.cartesia.CartesiaTTS",
         protocol="websocket",
         mode="streaming",
         model_api_version=_default_model_api_version("tts", "cartesia"),
@@ -179,7 +179,7 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
     ProviderSurfaceContract(
         provider="openai-agents",
         surface="agent_bridge",
-        adapter="easycat.integrations.agents.openai_agents.OpenAIAgentsBridge",
+        adapter="easycat.agents.openai_agents.OpenAIAgentsBridge",
         protocol="python-sdk",
         mode="streaming",
         model_api_version="openai-agents",
@@ -193,7 +193,7 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
     ProviderSurfaceContract(
         provider="pydantic-ai",
         surface="agent_bridge",
-        adapter="easycat.integrations.agents.pydantic_ai.PydanticAIBridge",
+        adapter="easycat.agents.pydantic_ai.PydanticAIBridge",
         protocol="python-sdk",
         mode="agent+graph",
         model_api_version="pydantic-ai",
@@ -207,7 +207,7 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
     ProviderSurfaceContract(
         provider="generic-workflow",
         surface="agent_bridge",
-        adapter="easycat.integrations.agents.generic_workflow.GenericWorkflowBridge",
+        adapter="easycat.agents.workflow.GenericWorkflowBridge",
         protocol="python-callback",
         mode="deep+shallow",
         model_api_version="easycat-generic-workflow-v1",
@@ -221,7 +221,7 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
     ProviderSurfaceContract(
         provider="remote-responses-api",
         surface="agent_bridge",
-        adapter="easycat.integrations.agents.responses_api.RemoteResponsesAPIBridge",
+        adapter="easycat.agents.responses_api.RemoteResponsesAPIBridge",
         protocol="http/sse",
         mode="streaming",
         model_api_version="responses-api",
@@ -235,7 +235,7 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
     ProviderSurfaceContract(
         provider="langchain",
         surface="agent_bridge",
-        adapter="easycat.integrations.agents.langchain.LangChainBridge",
+        adapter="easycat.agents.langchain.LangChainBridge",
         protocol="python-runnable",
         mode="streaming",
         model_api_version="langchain-core",
@@ -249,7 +249,7 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
     ProviderSurfaceContract(
         provider="langgraph",
         surface="agent_bridge",
-        adapter="easycat.integrations.agents.langgraph.LangGraphBridge",
+        adapter="easycat.agents.langgraph.LangGraphBridge",
         protocol="python-graph",
         mode="streaming",
         model_api_version="langgraph",
@@ -263,7 +263,7 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
     ProviderSurfaceContract(
         provider="llama-agents",
         surface="agent_bridge",
-        adapter="easycat.integrations.agents.llama_agents.LlamaAgentsBridge",
+        adapter="easycat.agents.llama_agents.LlamaAgentsBridge",
         protocol="python-workflow",
         mode="streaming",
         model_api_version="llama-index-workflows",
@@ -347,7 +347,7 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
     ProviderSurfaceContract(
         provider="twilio",
         surface="transport",
-        adapter="easycat.transports.twilio_media.TwilioTransport",
+        adapter="easycat.transports.twilio.TwilioTransport",
         protocol="twilio-media-streams",
         mode="duplex",
         model_api_version="twilio-media-streams-v1",
@@ -361,7 +361,7 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
     ProviderSurfaceContract(
         provider="telnyx",
         surface="transport",
-        adapter="easycat.transports.telnyx_media.TelnyxTransport",
+        adapter="easycat.transports.telnyx.TelnyxTransport",
         protocol="telnyx-media-streams",
         mode="duplex",
         model_api_version="telnyx-media-streams-v1",

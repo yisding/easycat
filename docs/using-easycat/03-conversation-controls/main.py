@@ -39,9 +39,9 @@ from easycat import (
     VoiceApp,
     require_env,
 )
+from easycat.session.turn_manager import TurnManager
 from easycat.smart_turn import SmartTurnResult
 from easycat.testing.scripted import silent_pcm16_chunk
-from easycat.turn_manager import TurnManager
 
 Profile = Literal["balanced", "vad-only", "fast", "clean", "raw"]
 PROFILES: tuple[Profile, ...] = ("balanced", "vad-only", "fast", "clean", "raw")

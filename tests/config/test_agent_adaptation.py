@@ -6,10 +6,10 @@ from easycat import (
     EasyConfig,
     create_session,
 )
+from easycat.agents.runner import AgentRunner
 from easycat.config import TextSessionConfig, _factory
-from easycat.integrations.agents._agent_runner import AgentRunner
 from easycat.session._silent import NoopAgent
-from easycat.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnManagerConfig
 from tests.config._helpers import (
     _DummyAgent,
     _stub_audio_backends,
@@ -33,7 +33,7 @@ def test_easycat_config_wraps_agent():
 
 def test_create_session_auto_adapts_openai_agents():
     agents_mod = pytest.importorskip("agents")
-    from easycat.integrations.agents.openai_agents import OpenAIAgentsBridge
+    from easycat.agents.openai_agents import OpenAIAgentsBridge
 
     raw = agents_mod.Agent(name="test", instructions="hi")
     config = EasyConfig(openai_api_key="test-key", agent=raw)
@@ -52,7 +52,7 @@ def test_create_session_auto_adapts_pydantic_agents():
     pydantic_ai_mod = pytest.importorskip("pydantic_ai")
     from pydantic_ai.models.test import TestModel
 
-    from easycat.integrations.agents.pydantic_ai import PydanticAIBridge
+    from easycat.agents.pydantic_ai import PydanticAIBridge
 
     raw = pydantic_ai_mod.Agent(TestModel(custom_output_text="ok"))
     config = EasyConfig(openai_api_key="test-key", agent=raw)
@@ -69,7 +69,7 @@ def test_create_session_auto_adapts_pydantic_agents():
 
 def test_inject_agent_runtime_uses_configure_runtime_surface():
     """A bridge declaring configure_runtime gets settings via that method."""
-    from easycat.integrations.agents._agent_runner import inject_agent_runtime
+    from easycat.agents.runner import inject_agent_runtime
 
     class _Bridge:
         def __init__(self) -> None:
@@ -94,7 +94,7 @@ def test_inject_agent_runtime_uses_configure_runtime_surface():
 
 def test_inject_agent_runtime_clears_mcp_when_empty():
     """An empty mcp_servers must overwrite a stale list (no leak across sessions)."""
-    from easycat.integrations.agents._agent_runner import inject_agent_runtime
+    from easycat.agents.runner import inject_agent_runtime
 
     class _Bridge:
         def __init__(self) -> None:

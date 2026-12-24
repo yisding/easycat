@@ -13,13 +13,13 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from easycat.integrations.agents.base import INTERRUPTION_NOTE
+from easycat.agents.base import INTERRUPTION_NOTE
 from easycat.text.sentences import is_word_char
 from easycat.tts.input import TTSInput, strip_ssml_tags
 
 if TYPE_CHECKING:
-    from easycat._turn_context import TurnContext
     from easycat.cancel import CancelToken
+    from easycat.session._turn_context import TurnContext
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +48,7 @@ def notify_bridge_interruption(
     bridge adds that to its history.  Returns ``True`` on success, ``False`` if
     the bridge raised.
 
-    ``agent`` is normally the :class:`~easycat.stages.agent.AgentStage`, which
+    ``agent`` is normally the :class:`~easycat.session._stages.agent.AgentStage`, which
     accepts ``ctx`` / ``turn_id`` so the change is journaled.  They are only
     passed when a ``ctx`` is supplied, so a plain bridge works here too.
     """

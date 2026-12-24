@@ -8,8 +8,8 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, Literal, get_args
 
-from easycat._dtmf_tones import DTMFToneConfig, dtmf_sequence_duration_ms
-from easycat._numeric import is_finite_number, is_finite_real
+from easycat._internal.numeric import is_finite_number, is_finite_real
+from easycat.audio.dtmf_tones import DTMFToneConfig, dtmf_sequence_duration_ms
 from easycat.session.actions import (
     MAX_DTMF_INTER_DIGIT_DELAY_MS,
     EndCallAction,

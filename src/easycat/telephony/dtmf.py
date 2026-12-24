@@ -7,10 +7,10 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, TypeGuard
 
-from easycat._json import decode_json_object
-from easycat._numeric import require_positive_int
+from easycat._internal.json import decode_json_object
+from easycat._internal.numeric import require_positive_int
+from easycat._internal.task_scope import BackgroundTaskScope
 from easycat.events import DTMF, DTMFAggregated, EventBus, EventSubscription
-from easycat.runtime.scope import BackgroundTaskScope
 
 logger = logging.getLogger(__name__)
 

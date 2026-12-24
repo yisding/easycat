@@ -164,9 +164,9 @@ is read-only. With journaling disabled, a valid call is a no-op.
 
 ## Contract Guard
 
-`easycat.runtime.record_contracts` defines the built-in names, allowed kinds,
+`easycat.journal.record_contracts` defines the built-in names, allowed kinds,
 and required keys enforced at write time.
-`tests/runtime/test_journal_record_contract.py` independently extracts producer
+`tests/journal/test_journal_record_contract.py` independently extracts producer
 names from the full source tree and compares the runtime registry with every
 catalog cell on this page. Adding or changing a built-in record therefore
 requires an intentional runtime contract and documentation update.

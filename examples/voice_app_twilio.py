@@ -1,7 +1,7 @@
 """App-first Twilio phone bot: one ``VoiceApp``, one mode switch.
 
 ``VoiceApp.run("twilio")`` delegates to the reusable two-listener Twilio server
-helper in ``easycat.telephony.server`` — a raw media WebSocket plus an HTTP
+helper in ``easycat.telephony.twilio_server`` — a raw media WebSocket plus an HTTP
 ``/twiml`` route. Per-call telephony behavior (DTMF aggregation, voicemail
 detection) is opted in through the ``config_factory`` via ``TelephonyConfig``,
 not through server config.

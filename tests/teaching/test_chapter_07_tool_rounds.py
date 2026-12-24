@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from easycat.events import STTEvent, STTEventType, TTSEventType
-from easycat.runtime import InMemoryRingBuffer
+from easycat.journal import InMemoryRingBuffer
 from tests.teaching import _script_runner as script_runner
 
 ROOT = Path(__file__).resolve().parents[2]

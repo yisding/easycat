@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from easycat._turn_context import TurnContext
 from easycat.cancel import CancelToken
 from easycat.session._session import Session
+from easycat.session._turn_context import TurnContext
 from easycat.session._turn_lifecycle import TurnLifecycle
-from easycat.turn_manager import TurnManagerState
+from easycat.session.turn_manager import TurnManagerState
 from tests.session._session_core_helpers import _full_config
 
 

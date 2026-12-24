@@ -9,6 +9,8 @@ import typer
 from rich.markup import escape
 from rich.table import Table
 
+from easycat.bundles.percentiles import LatencyPercentileStats
+from easycat.bundles.turn_timeline import turn_waterfall
 from easycat.cli._errors import cli_command
 from easycat.cli._output import (
     emit_json,
@@ -18,8 +20,6 @@ from easycat.cli._output import (
     warn,
 )
 from easycat.cli.debug._common import _format_ms, _load_bundle_or_journal, _print_wide
-from easycat.debug._turn_timeline import turn_waterfall
-from easycat.debug.percentiles import LatencyPercentileStats
 
 # The five critical-path milestone deltas, in pipeline order, paired with
 # the compact column labels the per-turn table renders.  These mirror the

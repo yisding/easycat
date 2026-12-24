@@ -9,7 +9,7 @@ from unittest.mock import patch
 import pytest
 
 import easycat.transports.webtransport as webtransport_mod
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import EventBus, TransportDegraded
 from easycat.transports.webtransport import (
     WebTransportConnectionTransport,

@@ -8,14 +8,16 @@ import os
 import sys
 from typing import TYPE_CHECKING, Literal
 
-from easycat._credentials import has_usable_credential
-from easycat._env import is_truthy
-from easycat._signals import create_shutdown_event as _create_shutdown_event
-from easycat._signals import scoped_shutdown_signal_handlers as _shutdown_signal_handler_scope
-from easycat.echo_cancellation import EchoCancellationConfig
+from easycat._internal.credentials import has_usable_credential
+from easycat._internal.env import is_truthy
+from easycat._internal.event_tasks import RuntimeTaskScope
+from easycat._internal.signals import create_shutdown_event as _create_shutdown_event
+from easycat._internal.signals import (
+    scoped_shutdown_signal_handlers as _shutdown_signal_handler_scope,
+)
+from easycat.audio.echo_cancellation import EchoCancellationConfig
+from easycat.audio.noise_reduction import noise_reduction_enabled
 from easycat.events import AgentFinal, BotStoppedSpeaking, Interruption, STTFinal, TurnStarted
-from easycat.noise_reduction import noise_reduction_enabled
-from easycat.runtime._event_tasks import RuntimeTaskScope
 from easycat.session._session import Session
 
 if TYPE_CHECKING:
@@ -52,7 +54,7 @@ def require_env(name: str) -> str:
         # the attached-code convention differs) plus a note, leaving
         # ``args``/``code`` intact. Both imports are inside this failure branch,
         # so a successful ``require_env`` never triggers entry-point discovery.
-        from easycat._provider_registry import credential_env_vars
+        from easycat._internal.provider_registry import credential_env_vars
         from easycat.errors import EASYCAT_E203, EASYCAT_E210
 
         coded = (
@@ -104,7 +106,7 @@ def attach_runtime_feedback(session: Session) -> None:
     rendered through the shared stderr console so ``NO_COLOR``/``CI`` are
     honored (a bare ``print`` would ignore them).
     """
-    from easycat._console import feedback_console
+    from easycat._internal.console import feedback_console
 
     def _say(text: str) -> None:
         # ``markup=False``/``highlight=False`` keep the literal text (emoji and
@@ -143,7 +145,7 @@ def _enable_console_logging_from_env() -> None:
     if not env_level:
         return
 
-    from easycat._logging import enable_console_logging
+    from easycat._internal.logging import enable_console_logging
 
     # Only attach a console handler when the user explicitly asked for a log
     # level; otherwise stay silent so applications that already own logging

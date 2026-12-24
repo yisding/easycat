@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from easycat.integrations.agents import journal_interruption
-from easycat.integrations.agents.base import (
+from easycat.agents import journal_interruption
+from easycat.agents.base import (
     AgentBridgeEvent,
     AgentRecorder,
     AgentTurnInput,

@@ -17,7 +17,7 @@ import re
 
 import pytest
 from easycat import available_tts_providers, create_tts
-from easycat.debug.testing import (
+from easycat.testing.turns import (
     assert_latency,
     assert_no_error,
     assert_turn_completed,

@@ -5,9 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
-from easycat.debug.export import export_debug_bundle
-from easycat.debug.testing import load_bundle
-from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
+from easycat.bundles.export import export_debug_bundle
+from easycat.journal import InMemoryRingBuffer, JournalRecordKind
+from easycat.testing.turns import load_bundle
 
 ROOT = Path(__file__).resolve().parents[2]
 EXERCISES = ROOT / "docs" / "teaching" / "02-transcribe" / "EXERCISES.md"

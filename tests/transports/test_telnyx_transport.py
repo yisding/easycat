@@ -10,7 +10,8 @@ from typing import Any
 
 import pytest
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.g711 import _mulaw_encode
 from easycat.events import (
     DTMF,
     CallAnswered,
@@ -20,10 +21,9 @@ from easycat.events import (
     PlaybackMarkAck,
     TransportDegraded,
 )
-from easycat.telephony._stream_tokens import StreamTokenStore
-from easycat.transports._g711 import _mulaw_encode
+from easycat.telephony.stream_tokens import StreamTokenStore
 from easycat.transports._telnyx_messages import _DEGRADED_TELNYX_SEQUENCE_GAP
-from easycat.transports.telnyx_media import (
+from easycat.transports.telnyx import (
     _DEGRADED_TELNYX_ERROR,
     _DEGRADED_TELNYX_MEDIA_FORMAT,
     TelnyxConnectionTransport,

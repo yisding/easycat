@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from easycat.debug.testing import load_bundle
+from easycat.testing.turns import load_bundle
 from tests.teaching import _script_runner as script_runner
 
 REPO_ROOT = Path(__file__).resolve().parents[2]

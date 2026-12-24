@@ -16,7 +16,7 @@ import math
 from pathlib import Path
 from typing import TypedDict
 
-from easycat.tts.openai_tts import (
+from easycat.tts.openai import (
     _FIRST_AUDIO_CHUNK_BYTES,
     _STEADY_AUDIO_CHUNK_BYTES,
 )

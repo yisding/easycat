@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import struct
 
-from easycat._audio_utils import PCM16StreamResampler
+from easycat.audio.convert import PCM16StreamResampler
 
 _FROM_RATE = 48_000
 _TO_RATE = 16_000

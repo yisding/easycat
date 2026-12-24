@@ -12,9 +12,9 @@ Whisper-Tiny classifier), and :func:`create_smart_turn` builds it from a
 
 from __future__ import annotations
 
-from easycat.smart_turn._base import SmartTurnProvider, SmartTurnResult
-from easycat.smart_turn._onnx import SmartTurnONNX
+from easycat.smart_turn.base import SmartTurnProvider, SmartTurnResult
 from easycat.smart_turn.factory import SmartTurnConfig, create_smart_turn
+from easycat.smart_turn.onnx import SmartTurnONNX
 
 __all__ = [
     "SmartTurnConfig",

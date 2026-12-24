@@ -5,7 +5,8 @@ import contextlib
 import pathlib
 from collections.abc import AsyncIterator
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.noise_reduction import PassthroughNoiseReducer
 from easycat.events import (
     BotStoppedSpeaking,
     Event,
@@ -16,12 +17,11 @@ from easycat.events import (
     VADStartSpeaking,
     VADStopSpeaking,
 )
-from easycat.noise_reduction import PassthroughNoiseReducer
-from easycat.runtime import InMemoryRingBuffer
-from easycat.runtime.artifacts import InMemoryArtifactStore
+from easycat.journal import InMemoryRingBuffer
+from easycat.journal.artifacts import InMemoryArtifactStore
 from easycat.session._session import Session
 from easycat.session._types import SessionConfig
-from easycat.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnManagerConfig
 
 
 class _DeterministicAgent:

@@ -8,9 +8,9 @@ from pathlib import Path
 
 from typer.testing import CliRunner
 
+from easycat.bundles.issues import IssueThresholds
 from easycat.cli._app import _register_commands, app
-from easycat.debug._issues import IssueThresholds
-from easycat.debug.testing import load_bundle
+from easycat.testing.turns import load_bundle
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = REPO_ROOT / "docs" / "teaching" / "11-journal"

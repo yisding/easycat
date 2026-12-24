@@ -180,7 +180,7 @@ them.
 For the last column, run [Litestream beside your
 app](../../deployment/docker.md#copying-journals-to-object-storage-with-litestream). Then restore a journal
 from the copy once, on purpose. The exact guarantees are in
-[the durability notes](../../../src/easycat/runtime/DURABILITY.md).
+[the durability notes](../../../src/easycat/journal/DURABILITY.md).
 
 You can keep the script's own journal and open it, as you would after an incident:
 

@@ -19,10 +19,25 @@ from pathlib import Path
 from typing import Any, Literal, Self, TypeVar, cast
 from uuid import uuid4
 
-from easycat import _observability as observability
-from easycat._bounded_queue import BoundedAudioQueue
-from easycat._concurrency import RuntimeSupervisor
-from easycat._dtmf_tones import (
+from easycat._internal import telemetry as observability
+from easycat._internal.concurrency import RuntimeSupervisor
+from easycat._internal.log_context import bind_session, bind_turn, reset_session
+from easycat._internal.numeric import is_finite_number
+from easycat._internal.provider_errors import ProviderErrorEmitter
+from easycat._internal.task_scope import RuntimeCohortSignal, RuntimeScope, RuntimeTaskAction
+from easycat._internal.teardown_budgets import (
+    SESSION_BARGE_IN_CUTOFF_TIMEOUT_S as _BARGE_IN_CUTOFF_TIMEOUT_S,
+)
+from easycat._internal.teardown_budgets import (
+    SESSION_FORCE_START_LOCK_TIMEOUT_S,
+    SESSION_GRACEFUL_PROMPT_TIMEOUT_S,
+    SESSION_GRACEFUL_SPOKEN_TURN_TIMEOUT_S,
+    SESSION_SUPERSEDED_STOP_TIMEOUT_S,
+)
+from easycat.agents.base import ExternalAgentBridge
+from easycat.agents.factory import auto_adapt_agent
+from easycat.agents.runner import AgentRunner
+from easycat.audio.dtmf_tones import (
     DTMFPlaybackCancelled,
     DTMFToneConfig,
     DTMFTonePlayback,
@@ -30,12 +45,10 @@ from easycat._dtmf_tones import (
     dtmf_sequence_duration_ms,
     render_dtmf_pcm16_async,
 )
-from easycat._log_context import bind_session, bind_turn, reset_session
-from easycat._numeric import is_finite_number
-from easycat._provider_helpers import ProviderErrorEmitter
-from easycat._turn_context import TurnContext
+from easycat.audio.echo_cancellation import PassthroughAEC
+from easycat.audio.noise_reduction import PassthroughNoiseReducer
+from easycat.audio.queue import BoundedAudioQueue
 from easycat.cancel import CancelToken
-from easycat.echo_cancellation import PassthroughAEC
 from easycat.events import (
     Event,
     EventBus,
@@ -49,10 +62,8 @@ from easycat.events import (
     TurnStarted,
     VADStartSpeaking,
 )
-from easycat.integrations.agents._agent_runner import AgentRunner
-from easycat.integrations.agents._factory import auto_adapt_agent
-from easycat.integrations.agents.base import ExternalAgentBridge
-from easycat.noise_reduction import PassthroughNoiseReducer
+from easycat.journal.base import JournalView
+from easycat.journal.records import JournalRecordKind
 from easycat.providers import (
     EchoCanceller,
     NoiseReducer,
@@ -68,9 +79,6 @@ from easycat.providers import (
     is_passthrough_provider,
     rollback_warmup_if_supported,
 )
-from easycat.runtime.journal import JournalView
-from easycat.runtime.records import JournalRecordKind
-from easycat.runtime.scope import RuntimeCohortSignal, RuntimeScope, RuntimeTaskAction
 from easycat.session._application_records import (
     application_record_data,
     application_record_tags,
@@ -92,6 +100,7 @@ from easycat.session._dtmf_output import (
 )
 from easycat.session._silent import NoopAgent, NoopSTT, NoopTransport, NoopTTS, NoopVAD
 from easycat.session._telephony_facade import TelephonyFacade
+from easycat.session._turn_context import TurnContext
 from easycat.session._turn_lifecycle import TurnLifecycle
 from easycat.session._types import (
     _TM_TO_TURN_STATE,
@@ -108,17 +117,8 @@ from easycat.session.actions import (
     SessionActionExecutor,
     TransferCallAction,
 )
-from easycat.teardown_budgets import (
-    SESSION_BARGE_IN_CUTOFF_TIMEOUT_S as _BARGE_IN_CUTOFF_TIMEOUT_S,
-)
-from easycat.teardown_budgets import (
-    SESSION_FORCE_START_LOCK_TIMEOUT_S,
-    SESSION_GRACEFUL_PROMPT_TIMEOUT_S,
-    SESSION_GRACEFUL_SPOKEN_TURN_TIMEOUT_S,
-    SESSION_SUPERSEDED_STOP_TIMEOUT_S,
-)
+from easycat.session.turn_manager import TurnManager, TurnManagerState
 from easycat.telephony.call_identity import CallIdentity
-from easycat.turn_manager import TurnManager, TurnManagerState
 
 logger = logging.getLogger(__name__)
 _BARGE_IN_CLEANUP_TASK = "barge_in_cleanup"
@@ -726,9 +726,9 @@ class Session:
     ) -> None:
         """Export a debug bundle from this running or cleanly stopped session.
 
-        Delegates to :func:`easycat.debug.export.export_debug_bundle`.
+        Delegates to :func:`easycat.bundles.export.export_debug_bundle`.
         """
-        from easycat.debug.export import export_debug_bundle
+        from easycat.bundles.export import export_debug_bundle
 
         export_debug_bundle(
             self,
@@ -765,7 +765,7 @@ class Session:
 
     @agent.setter
     def agent(self, value: Any) -> None:
-        from easycat.integrations.agents._agent_runner import AgentRunner
+        from easycat.agents.runner import AgentRunner
 
         previous_agent = getattr(self, "_agent", None)
         previous_runner: AgentRunner | None = (
@@ -821,7 +821,7 @@ class Session:
         is created or swapped.  Remote model / API key follow the same
         pattern for :class:`RemoteResponsesAPIBridge`.
         """
-        from easycat.integrations.agents._agent_runner import inject_agent_runtime
+        from easycat.agents.runner import inject_agent_runtime
 
         inject_agent_runtime(
             agent,
@@ -972,7 +972,7 @@ class Session:
         after rendering, after queued speech has drained and after the
         playout fence. If it returns ``False`` before the first tone frame is
         sent, nothing is sent and
-        :class:`~easycat._dtmf_tones.DTMFPlaybackCancelled` (a
+        :class:`~easycat.audio.dtmf_tones.DTMFPlaybackCancelled` (a
         :class:`RuntimeError`) is raised. Once a frame is sent the burst
         finishes regardless. On a transport that names its media stream
         (Twilio's ``streamSid``), the burst is bound to the stream active when

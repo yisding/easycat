@@ -4,7 +4,7 @@ Bridges journal their execution (unit cursors, tool calls, handoffs, state
 snapshots, interruption boundaries) through the ``AgentRecorder`` protocol.
 :class:`RecordingAgentRecorder` captures every write as a plain tuple so a
 contract test can assert *what* a bridge journaled without standing up the
-real :mod:`easycat.runtime` journal.
+real :mod:`easycat.journal` journal.
 """
 
 from __future__ import annotations
@@ -13,12 +13,12 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
-from easycat.integrations.agents._recorder import TurnCursorMixin
-from easycat.integrations.agents.base import (
+from easycat.agents.base import (
     ExecutionCursor,
     RecorderContext,
 )
-from easycat.runtime.records import ErrorInfo
+from easycat.agents.recorder import TurnCursorMixin
+from easycat.journal.records import ErrorInfo
 
 __all__ = ["RecordingAgentRecorder"]
 

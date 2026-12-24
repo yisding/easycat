@@ -15,9 +15,7 @@ from typing import Any, Self
 
 import pytest
 
-from easycat._transport_pacing import TransportPacer
-from easycat._turn_context import TurnContext
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.cancel import CancelToken
 from easycat.events import (
     AudioOut,
@@ -34,10 +32,10 @@ from easycat.events import (
     VADStartSpeaking,
     VADStopSpeaking,
 )
-from easycat.llm_output_processing import PauseProcessor, PhoneticReplacementProcessor
+from easycat.journal import InMemoryRingBuffer
 from easycat.recipes import speak
-from easycat.runtime import InMemoryRingBuffer
 from easycat.session._session import Session
+from easycat.session._turn_context import TurnContext
 from easycat.session._types import SessionConfig
 from easycat.session.actions import (
     CustomAction,
@@ -48,9 +46,11 @@ from easycat.session.actions import (
     TransferCallAction,
 )
 from easycat.session.interruption import TtsChunk, _estimate_text_spoken
+from easycat.session.turn_manager import TurnManagerConfig, TurnManagerState
+from easycat.text.processors import PauseProcessor, PhoneticReplacementProcessor
 from easycat.transports._webrtc_audio import OutboundAudioSource
+from easycat.transports.pacing import TransportPacer
 from easycat.tts.input import TTSInput
-from easycat.turn_manager import TurnManagerConfig, TurnManagerState
 
 _FRAME_MS = 20
 _FRAME = bytes(640)
@@ -303,7 +303,7 @@ class _SmallBufferFarEnd(_BufferingFarEnd):
 async def test_reply_longer_than_the_transport_buffer_is_heard_in_full(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("easycat._transport_pacing.TRANSPORT_LEAD_MS", 100)
+    monkeypatch.setattr("easycat.transports.pacing.TRANSPORT_LEAD_MS", 100)
     far_end = _SmallBufferFarEnd()
     async with _Call(transport=far_end) as call:
         far_end.caller_speaks()
@@ -314,7 +314,7 @@ async def test_reply_longer_than_the_transport_buffer_is_heard_in_full(
 
 
 async def test_barge_in_drops_the_audio_waiting_for_room(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("easycat._transport_pacing.TRANSPORT_LEAD_MS", 100)
+    monkeypatch.setattr("easycat.transports.pacing.TRANSPORT_LEAD_MS", 100)
     far_end = _SmallBufferFarEnd()
     async with _Call(transport=far_end) as call:
         far_end.caller_speaks()
@@ -330,14 +330,14 @@ async def test_barge_in_drops_the_audio_waiting_for_room(monkeypatch: pytest.Mon
 async def test_speak_recipe_does_not_overrun_the_transport(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("easycat._transport_pacing.TRANSPORT_LEAD_MS", 100)
+    monkeypatch.setattr("easycat.transports.pacing.TRANSPORT_LEAD_MS", 100)
     far_end = _SmallBufferFarEnd()
 
     assert await speak(far_end, _REPLY, tts=_TTS(_REPLY_FRAMES)) == (_REPLY_FRAMES, 0)
 
 
 async def test_pacing_gives_up_when_playback_has_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("easycat._transport_pacing._STALL_TIMEOUT_S", 0.05)
+    monkeypatch.setattr("easycat.transports.pacing._STALL_TIMEOUT_S", 0.05)
 
     class _Paused:
         def pending_playout_ms(self) -> float:
@@ -353,7 +353,7 @@ async def test_pacing_gives_up_when_playback_has_stopped(monkeypatch: pytest.Mon
 
 
 async def test_pacing_resumes_when_playback_does(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("easycat._transport_pacing._STALL_TIMEOUT_S", 0.05)
+    monkeypatch.setattr("easycat.transports.pacing._STALL_TIMEOUT_S", 0.05)
 
     class _Speaker:
         pending = 6000.0
@@ -373,8 +373,8 @@ async def test_pacing_resumes_when_playback_does(monkeypatch: pytest.MonkeyPatch
 
 
 async def test_playback_that_stops_does_not_hold_the_turn(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("easycat._transport_pacing.TRANSPORT_LEAD_MS", 100)
-    monkeypatch.setattr("easycat._transport_pacing._STALL_TIMEOUT_S", 0.05)
+    monkeypatch.setattr("easycat.transports.pacing.TRANSPORT_LEAD_MS", 100)
+    monkeypatch.setattr("easycat.transports.pacing._STALL_TIMEOUT_S", 0.05)
     monkeypatch.setattr("easycat.session._audio_router._PLAYOUT_STALL_S", 0.05)
 
     class _FrozenSpeaker(_BufferingFarEnd):
@@ -393,7 +393,7 @@ async def test_playback_that_stops_does_not_hold_the_turn(monkeypatch: pytest.Mo
 async def test_chunks_longer_than_the_stall_timeout_are_not_a_stall(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("easycat._transport_pacing.TRANSPORT_LEAD_MS", 100)
+    monkeypatch.setattr("easycat.transports.pacing.TRANSPORT_LEAD_MS", 100)
     monkeypatch.setattr("easycat.session._audio_router._AUDIO_DRAIN_TIMEOUT_S", 0.06)
 
     class _Speaker(_BufferingFarEnd):
@@ -434,7 +434,7 @@ async def test_transport_with_a_broken_playout_report_is_still_heard(
 async def test_dropping_a_reply_that_waits_for_room_releases_the_prompt(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("easycat._transport_pacing.TRANSPORT_LEAD_MS", 100)
+    monkeypatch.setattr("easycat.transports.pacing.TRANSPORT_LEAD_MS", 100)
     far_end = _SmallBufferFarEnd()
     async with _Call(transport=far_end, tts=_TTS(200)) as call:
         prompt = asyncio.create_task(call.session.prompt_agent("Tell them the news.", role="user"))

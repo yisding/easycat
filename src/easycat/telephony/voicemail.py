@@ -11,12 +11,13 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from easycat._numeric import (
+from easycat._internal.numeric import (
     require_non_negative_number,
     require_positive_int,
     require_positive_number,
 )
-from easycat._privacy import redacted_phone_number_label
+from easycat._internal.privacy import redacted_phone_number_label
+from easycat._internal.task_scope import BackgroundTaskScope
 from easycat.events import (
     CallAnswered,
     CallInitiated,
@@ -29,7 +30,6 @@ from easycat.events import (
     VADStopSpeaking,
     VoicemailDetected,
 )
-from easycat.runtime.scope import BackgroundTaskScope
 
 logger = logging.getLogger(__name__)
 _POST_SCREENING_TIMER_MEMBER = "post_screening_voicemail_timeout"

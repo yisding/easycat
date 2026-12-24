@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from easycat import recipes
-from easycat.audio_format import PCM16_MONO_24K, AudioChunk
+from easycat.audio.format import PCM16_MONO_24K, AudioChunk
 from easycat.events import STTEvent, STTEventType, TTSEvent, TTSEventType
 from easycat.recipes import speak, transcribe_file
 from easycat.tts.input import TTSInput

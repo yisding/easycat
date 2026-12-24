@@ -8,28 +8,28 @@ from typing import Any
 
 import pytest
 
-from easycat._bounded_queue import BoundedAudioQueue
-from easycat._concurrency import RuntimeSupervisor
-from easycat._epoch import Epoch
-from easycat._turn_context import TurnContext
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat._internal.concurrency import RuntimeSupervisor
+from easycat._internal.epoch import Epoch
+from easycat._internal.task_scope import RuntimeScope
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.queue import BoundedAudioQueue
 from easycat.cancel import CancelToken
 from easycat.events import BotStartedSpeaking, EventBus, TTSAudio
-from easycat.llm_output_processing import LLMOutputProcessor
-from easycat.runtime import InMemoryRingBuffer
-from easycat.runtime.context import RunContext
-from easycat.runtime.scope import RuntimeScope
+from easycat.journal import InMemoryRingBuffer
 from easycat.session._audio_router import AudioRouter
 from easycat.session._journal_sink import SessionJournalSink
+from easycat.session._run_context import RunContext
+from easycat.session._stages.audio import AudioStage
+from easycat.session._stages.stt import STTStage
+from easycat.session._stages.transport import TransportStage
+from easycat.session._stages.tts import TTSStage
+from easycat.session._stages.vad import VADStage
 from easycat.session._tts_scheduler import TTSScheduler
+from easycat.session._turn_context import TurnContext
 from easycat.session.actions import SessionActions
-from easycat.stages.audio import AudioStage
-from easycat.stages.stt import STTStage
-from easycat.stages.transport import TransportStage
-from easycat.stages.tts import TTSStage
-from easycat.stages.vad import VADStage
+from easycat.session.turn_manager import TurnManager, TurnManagerConfig, TurnManagerState
+from easycat.text.processors import LLMOutputProcessor
 from easycat.tts.input import TTSInput, TTSInputPolicy
-from easycat.turn_manager import TurnManager, TurnManagerConfig, TurnManagerState
 from tests.session._wiring_helpers import make_wiring
 
 # ── Test doubles ─────────────────────────────────────────────

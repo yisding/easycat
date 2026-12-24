@@ -7,10 +7,10 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from easycat._bounded_queue import BoundedAudioQueue
-from easycat._concurrency import RuntimeSupervisor
-from easycat._turn_context import TurnContext
-from easycat.audio_format import PCM16_MONO_16K, PCM16_MONO_24K, AudioChunk
+from easycat._internal.concurrency import RuntimeSupervisor
+from easycat._internal.task_scope import RuntimeScope
+from easycat.audio.format import PCM16_MONO_16K, PCM16_MONO_24K, AudioChunk
+from easycat.audio.queue import BoundedAudioQueue
 from easycat.cancel import CancelToken
 from easycat.events import (
     AudioIn,
@@ -24,17 +24,17 @@ from easycat.events import (
     TransportDegraded,
     TTSAudio,
 )
-from easycat.runtime import InMemoryRingBuffer
-from easycat.runtime.context import RunContext
-from easycat.runtime.scope import RuntimeScope
+from easycat.journal import InMemoryRingBuffer
 from easycat.session._audio_router import AudioRouter
 from easycat.session._journal_sink import SessionJournalSink
+from easycat.session._run_context import RunContext
 from easycat.session._session import Session
-from easycat.stages.audio import AudioStage
-from easycat.stages.stt import STTStage
-from easycat.stages.transport import TransportStage
-from easycat.stages.vad import VADStage
-from easycat.turn_manager import TurnManager, TurnManagerConfig, TurnManagerState
+from easycat.session._stages.audio import AudioStage
+from easycat.session._stages.stt import STTStage
+from easycat.session._stages.transport import TransportStage
+from easycat.session._stages.vad import VADStage
+from easycat.session._turn_context import TurnContext
+from easycat.session.turn_manager import TurnManager, TurnManagerConfig, TurnManagerState
 from tests.session._session_core_helpers import _full_config
 from tests.session._wiring_helpers import make_wiring
 
@@ -1277,7 +1277,7 @@ async def test_batch_stt_buffer_cap_does_not_tear_down_session():
 
     import httpx
 
-    from easycat.stt.openai_provider import OpenAISTT, OpenAISTTConfig
+    from easycat.stt.openai import OpenAISTT, OpenAISTTConfig
 
     # Mock OpenAI streaming transcription so the early finalize stays offline.
     class _MockStreamResponse:
@@ -1405,8 +1405,8 @@ async def test_drain_path_journals_reference_and_feeds_before_near_end():
     """
     import dataclasses
 
-    from easycat.runtime.artifacts import InMemoryArtifactStore
-    from easycat.runtime.records import AEC_REFERENCE_FRAME_NAME
+    from easycat.journal.artifacts import InMemoryArtifactStore
+    from easycat.journal.records import AEC_REFERENCE_FRAME_NAME
 
     ref_frames = [b"\x01\x02" * 80, b"\x03\x04" * 80]
     transport = _DrainRefTransport(ref_frames)

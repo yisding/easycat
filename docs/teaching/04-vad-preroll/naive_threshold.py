@@ -25,9 +25,9 @@ import types
 from pathlib import Path
 
 from easycat import LocalTransportConfig
-from easycat.audio_format import PCM16_MONO_24K
-from easycat.debug.export import export_debug_bundle
-from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
+from easycat.audio.format import PCM16_MONO_24K
+from easycat.bundles.export import export_debug_bundle
+from easycat.journal import InMemoryRingBuffer, JournalRecordKind
 from easycat.transports.local import LocalTransport
 
 RUNS_DIR = Path(__file__).parent / "runs"

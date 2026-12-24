@@ -22,7 +22,7 @@ except ImportError as exc:
     ) from exc
 
 from easycat import EasyConfig, SessionActions, run
-from easycat.integrations.agents.openai_agents import OpenAIAgentsBridge
+from easycat.agents.openai_agents import OpenAIAgentsBridge
 
 actions = SessionActions()
 

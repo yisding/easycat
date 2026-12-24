@@ -16,10 +16,19 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from easycat._log_context import CorrelationFilter, bind_turn
-from easycat._tts_synthesizer import TTSSynthResult
-from easycat._turn_context import TurnContext
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat._internal.log_context import CorrelationFilter, bind_turn
+from easycat._internal.teardown_budgets import (
+    SESSION_FORCE_START_LOCK_TIMEOUT_S,
+    SESSION_STT_REJECTION_CLEANUP_CANCEL_GRACE_TIMEOUT_S,
+    SESSION_STT_REJECTION_CLEANUP_JOIN_TIMEOUT_S,
+)
+from easycat.agents.base import (
+    AgentBridgeEvent,
+    AgentRecorder,
+    AgentTurnInput,
+)
+from easycat.agents.runner import AgentRunner, AgentRunnerConfig
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.cancel import CancelToken
 from easycat.events import (
     AgentDelta,
@@ -46,28 +55,19 @@ from easycat.events import (
     VADStartSpeaking,
     VADStopSpeaking,
 )
-from easycat.integrations.agents._agent_runner import AgentRunner, AgentRunnerConfig
-from easycat.integrations.agents.base import (
-    AgentBridgeEvent,
-    AgentRecorder,
-    AgentTurnInput,
-)
-from easycat.runtime import InMemoryRingBuffer
-from easycat.runtime.records import JournalRecordKind
+from easycat.journal import InMemoryRingBuffer
+from easycat.journal.records import JournalRecordKind
 from easycat.session._session import Session
 from easycat.session._stt_committer import STTCommitter
+from easycat.session._tts_synthesizer import TTSSynthResult
+from easycat.session._turn_context import TurnContext
 from easycat.session._turn_runner import TurnRunner, _StreamingTtsState
 from easycat.session._types import SessionConfig
 from easycat.session.actions import SessionActions
+from easycat.session.turn_manager import TurnManagerConfig, TurnManagerState, TurnPublication
 from easycat.stt.base import STTBase
-from easycat.teardown_budgets import (
-    SESSION_FORCE_START_LOCK_TIMEOUT_S,
-    SESSION_STT_REJECTION_CLEANUP_CANCEL_GRACE_TIMEOUT_S,
-    SESSION_STT_REJECTION_CLEANUP_JOIN_TIMEOUT_S,
-)
 from easycat.timeouts import AgentTimeoutError, STTTimeoutError, TimeoutConfig
 from easycat.tts.input import TTSInput
-from easycat.turn_manager import TurnManagerConfig, TurnManagerState, TurnPublication
 from tests._bridge_helpers import _TestBridgeBase
 
 _FAST_TURN = TurnManagerConfig(end_of_turn_silence_ms=1)

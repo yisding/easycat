@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from easycat.integrations.agents.base import (
+from easycat.agents.base import (
     FrameworkStateSnapshot,
 )
 

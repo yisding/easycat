@@ -16,7 +16,7 @@ from easycat.vad import (
 )
 from easycat.vad import factory as vad_factory_module
 from easycat.vad import silero as vad_silero_module
-from easycat.vad._base import _VADBase
+from easycat.vad.base import _VADBase
 from tests.vad._helpers import _assert_extra_hint
 
 

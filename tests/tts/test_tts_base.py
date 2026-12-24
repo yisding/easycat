@@ -6,7 +6,7 @@ import struct
 
 import pytest
 
-from easycat.audio_format import PCM16_MONO_8K, PCM16_MONO_16K, PCM16_MONO_24K, AudioFormat
+from easycat.audio.format import PCM16_MONO_8K, PCM16_MONO_16K, PCM16_MONO_24K, AudioFormat
 from easycat.events import TTSEventType
 from easycat.tts.base import TTSBase
 from easycat.tts.input import TTSInput

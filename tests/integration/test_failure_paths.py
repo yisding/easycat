@@ -15,7 +15,7 @@ from easycat.events import (
     ErrorStage,
     Interruption,
 )
-from easycat.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnManagerConfig
 
 from .harness import (
     EventCollector,

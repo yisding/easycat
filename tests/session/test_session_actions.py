@@ -10,8 +10,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from easycat._turn_context import TurnContext
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.noise_reduction import PassthroughNoiseReducer
 from easycat.cancel import CancelToken
 from easycat.events import (
     Interruption,
@@ -22,9 +22,9 @@ from easycat.events import (
     TTSEvent,
     TTSEventType,
 )
-from easycat.noise_reduction import PassthroughNoiseReducer
-from easycat.runtime import InMemoryRingBuffer
+from easycat.journal import InMemoryRingBuffer
 from easycat.session._session import Session
+from easycat.session._turn_context import TurnContext
 from easycat.session._types import SessionConfig
 from easycat.session.actions import (
     MAX_DTMF_DIGITS,
@@ -41,10 +41,10 @@ from easycat.session.actions import (
     TransferCallAction,
     TransferPlan,
 )
+from easycat.session.turn_manager import TurnManagerConfig
 from easycat.telephony.call_identity import CallIdentity
 from easycat.telephony.compliance import DNCList
 from easycat.tts.input import TTSInput
-from easycat.turn_manager import TurnManagerConfig
 
 
 def _make_chunk(n_bytes: int = 320) -> AudioChunk:

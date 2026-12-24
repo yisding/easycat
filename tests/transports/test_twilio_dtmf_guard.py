@@ -19,8 +19,8 @@ from typing import Any
 import pytest
 import websockets
 
-from easycat._dtmf_tones import render_dtmf_pcm16
-from easycat.audio_format import PCM16_MONO_8K, AudioChunk
+from easycat.audio.dtmf_tones import render_dtmf_pcm16
+from easycat.audio.format import PCM16_MONO_8K, AudioChunk
 from easycat.events import DTMF, EventBus, PlaybackMarkAck
 from easycat.providers import (
     PROTECTED_PLAYBACK_CHUNK_ATTR,
@@ -28,7 +28,7 @@ from easycat.providers import (
     protected_playback,
 )
 from easycat.transports._twilio_dtmf_guard import _ProtectedGuard
-from easycat.transports.twilio_media import (
+from easycat.transports.twilio import (
     TwilioConnectionTransport,
     TwilioTransport,
     TwilioTransportConfig,
@@ -856,7 +856,7 @@ def _signal_handled_messages(transport: TwilioAny) -> asyncio.Queue[None]:
 
 async def test_burst_queued_behind_speech_is_never_sent_on_a_replacement_stream() -> None:
     """A replacement ``start`` while a burst waits for speech gets no fence or tone."""
-    from easycat._dtmf_tones import DTMFPlaybackCancelled
+    from easycat.audio.dtmf_tones import DTMFPlaybackCancelled
     from easycat.session._session import Session
     from tests.session._session_core_helpers import _full_config, _make_chunk
 

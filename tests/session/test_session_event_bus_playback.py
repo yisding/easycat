@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from easycat.audio_format import AudioChunk
+from easycat.audio.format import AudioChunk
 from easycat.events import (
     AgentDelta,
     AgentFinal,
@@ -25,7 +25,7 @@ from easycat.events import (
     VADStartSpeaking,
     VADStopSpeaking,
 )
-from easycat.runtime import InMemoryRingBuffer
+from easycat.journal import InMemoryRingBuffer
 from easycat.session._session import Session
 from tests.session._session_core_helpers import (
     FakePlaybackAckTransport,

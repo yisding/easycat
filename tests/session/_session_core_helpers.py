@@ -6,18 +6,18 @@ import asyncio
 from collections.abc import AsyncIterator
 from typing import Any
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.noise_reduction import PassthroughNoiseReducer
 from easycat.events import (
     STTEvent,
     STTEventType,
     TTSEvent,
     TTSEventType,
 )
-from easycat.noise_reduction import PassthroughNoiseReducer
-from easycat.runtime.records import JournalRecordKind
+from easycat.journal.records import JournalRecordKind
 from easycat.session._types import SessionConfig
+from easycat.session.turn_manager import TurnManagerConfig
 from easycat.tts.input import TTSInput
-from easycat.turn_manager import TurnManagerConfig
 from tests._fakes import FakeSTT, FakeTransport, FakeTTS, FakeVAD
 
 _FAST_TURN = TurnManagerConfig(end_of_turn_silence_ms=1)

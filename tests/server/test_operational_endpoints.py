@@ -170,7 +170,7 @@ async def test_sigterm_drains_and_closes_the_listener(
 def test_phone_metrics_are_open_only_on_loopback_without_a_token(
     http_host: str, token: str | None, *, allowed: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from easycat.server.auth import from_websocket
+    from easycat._internal.auth import from_websocket
     from easycat.telephony._voice_server import _metrics_auth
 
     if token is None:

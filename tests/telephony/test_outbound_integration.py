@@ -51,7 +51,7 @@ from easycat.telephony.voicemail import (
     VoicemailPolicyHandler,
     classify_greeting,
 )
-from easycat.transports.twilio_media import mulaw_to_pcm16
+from easycat.transports.twilio import mulaw_to_pcm16
 from tests.telephony._dtmf_decoder import decode_dtmf
 from tests.telephony.test_outbound import _make_bare_manager
 
@@ -779,13 +779,13 @@ class TestInBandIVROnTwilioStream:
         agent: Any,
         rest_client: MagicMock,
     ) -> tuple[Any, _LiveTwilioSocket, EventBus, IVRNavigator, list[object]]:
-        from easycat.config._outbound_helpers import build_outbound_helpers
-        from easycat.config._telephony_config import OutboundCallConfig
-        from easycat.config._telephony_wiring import TelephonyHelpers, wire_outbound_pipeline
         from easycat.session._session import Session
+        from easycat.telephony._outbound_helpers import build_outbound_helpers
+        from easycat.telephony.config import OutboundCallConfig
         from easycat.telephony.ivr import DTMFDelivery
         from easycat.telephony.outbound import OutboundCallManager
-        from easycat.transports.twilio_media import TwilioConnectionTransport
+        from easycat.telephony.wiring import TelephonyHelpers, wire_outbound_pipeline
+        from easycat.transports.twilio import TwilioConnectionTransport
         from tests.session._session_core_helpers import _full_config
 
         bus = EventBus()

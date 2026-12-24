@@ -29,7 +29,7 @@ from easycat.events import (
     Interruption,
     STTFinal,
 )
-from easycat.transports.twilio_media import (
+from easycat.transports.twilio import (
     TwilioConnectionTransport,
     pcm16_to_mulaw,
 )
@@ -96,7 +96,7 @@ async def test_twilio_full_turn_e2e(
 
     async def handler(ws) -> None:
         transport = TwilioConnectionTransport(ws)
-        from easycat.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnManagerConfig
 
         session = create_session(
             make_test_config(
@@ -357,7 +357,7 @@ async def test_twilio_dtmf_during_session(
 
     async def handler(ws) -> None:
         transport = TwilioConnectionTransport(ws)
-        from easycat.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnManagerConfig
 
         session = create_session(
             make_test_config(
@@ -438,7 +438,7 @@ async def test_twilio_barge_in_sends_clear(
 
     async def handler(ws) -> None:
         transport = TwilioConnectionTransport(ws)
-        from easycat.turn_manager import TurnManagerConfig
+        from easycat.session.turn_manager import TurnManagerConfig
 
         session = create_session(
             make_test_config(

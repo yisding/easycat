@@ -138,7 +138,7 @@ Compose's `healthcheck:` block in `docker/compose.yaml` only overrides the timin
 ## Persisting the journal across restarts
 
 EasyCat's crash-durability promise (see
-[`src/easycat/runtime/DURABILITY.md`](../../src/easycat/runtime/DURABILITY.md))
+[`src/easycat/journal/DURABILITY.md`](../../src/easycat/journal/DURABILITY.md))
 only holds if you opt into a durable journal *and* the journal directory
 survives container restarts and recreation. The `EasyConfig` default is
 `debug="light"` — an in-memory journal that writes nothing to disk — and the
@@ -204,7 +204,7 @@ A volume survives a container restart, not the loss of its disk. To keep a copy
 elsewhere, run [Litestream](https://litestream.io) as a sidecar container next
 to the app. It ships new journal data to object storage about every second, so
 losing the machine costs you about a second of records. EasyCat needs no setting
-for this. [DURABILITY.md](../../src/easycat/runtime/DURABILITY.md) says what a
+for this. [DURABILITY.md](../../src/easycat/journal/DURABILITY.md) says what a
 crash can lose without a copy.
 
 EasyCat writes one SQLite file per session, at
@@ -256,7 +256,7 @@ keep them in `docker/.env`, never in an image.
   directly (e.g. with a sidecar `curl` + your own metrics pipeline, or a
   Prometheus `json_exporter`). Send the server's bearer token
   (`EASYCAT_WS_TOKEN` for this image).
-- **OpenTelemetry (`easycat._observability`)** — for histograms and traces
+- **OpenTelemetry (`easycat._internal.telemetry`)** — for histograms and traces
   beyond the `/metrics` snapshot, install an OTel SDK and exporter
   (`opentelemetry-sdk`, `opentelemetry-exporter-otlp`; EasyCat treats OTel as
   fully optional and never pulls it in as a hard dependency — see

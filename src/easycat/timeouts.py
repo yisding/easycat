@@ -15,7 +15,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
-from easycat._numeric import is_finite_number
+from easycat._internal.numeric import is_finite_number
 from easycat.errors import EasyCatError
 from easycat.events import TTSEventType
 

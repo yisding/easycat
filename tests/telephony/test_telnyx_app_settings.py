@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from easycat.teardown_budgets import SERVER_DRAIN_TIMEOUT_S, SERVER_FORCE_SHUTDOWN_TIMEOUT_S
+from easycat._internal.teardown_budgets import (
+    SERVER_DRAIN_TIMEOUT_S,
+    SERVER_FORCE_SHUTDOWN_TIMEOUT_S,
+)
 from easycat.telephony.telnyx_app import TelnyxAppSettings, telnyx_app_settings_from_env
 
 

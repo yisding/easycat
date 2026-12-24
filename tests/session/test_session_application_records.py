@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import pytest
 
-from easycat._turn_context import TurnContext
 from easycat.cancel import CancelToken
+from easycat.journal import InMemoryRingBuffer, SqliteJournal
+from easycat.journal.base import ExecutionJournal
+from easycat.journal.records import JournalRecordKind
 from easycat.redaction import REDACTED_SECRET
-from easycat.runtime import InMemoryRingBuffer, SqliteJournal
-from easycat.runtime.journal import ExecutionJournal
-from easycat.runtime.records import JournalRecordKind
 from easycat.session._session import Session
+from easycat.session._turn_context import TurnContext
 from easycat.session._types import SessionConfig
 
 

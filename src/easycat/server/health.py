@@ -21,12 +21,12 @@ from typing import TYPE_CHECKING, Any
 from websockets.datastructures import Headers
 from websockets.http11 import Request, Response
 
-from easycat.server.auth import from_aiohttp_request, from_websocket
+from easycat._internal.auth import from_aiohttp_request, from_websocket
 from easycat.server.metrics import ROUTE_TEMPLATES, record_request
 
 if TYPE_CHECKING:
-    from easycat.server._capacity import CapacityGate
-    from easycat.server.auth import AuthPolicy, RequestLike
+    from easycat._internal.auth import AuthPolicy, RequestLike
+    from easycat.server.capacity import CapacityGate
 
 
 class OperationalEndpoints:

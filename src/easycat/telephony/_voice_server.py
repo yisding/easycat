@@ -14,14 +14,14 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 import websockets
 
-from easycat._concurrency import RuntimeSupervisor
-from easycat._net import is_loopback_host
-from easycat._numeric import is_finite_number
-from easycat._signals import create_shutdown_event
-from easycat.server._websocket_runtime import WebSocketSessionRuntime
-from easycat.server.auth import BearerTokenAuth, bearer_auth_from_env
+from easycat._internal.auth import BearerTokenAuth, bearer_auth_from_env
+from easycat._internal.concurrency import RuntimeSupervisor
+from easycat._internal.net import is_loopback_host
+from easycat._internal.numeric import is_finite_number
+from easycat._internal.signals import create_shutdown_event
 from easycat.server.health import OperationalEndpoints
-from easycat.transports._limits import MAX_WEBSOCKET_MESSAGE_BYTES
+from easycat.server.websocket_runtime import WebSocketSessionRuntime
+from easycat.transports.limits import MAX_WEBSOCKET_MESSAGE_BYTES
 
 if TYPE_CHECKING:
     from websockets.asyncio.server import ServerConnection
@@ -90,7 +90,7 @@ async def serve_voice_app(
     built once that transport has authenticated its ``start`` frame.
     """
     from easycat.config import create_session
-    from easycat.session_manager import SessionManager
+    from easycat.server.session_manager import SessionManager
 
     async def build_session(ws: ServerConnection) -> Session | None:
         transport = build_transport(ws)

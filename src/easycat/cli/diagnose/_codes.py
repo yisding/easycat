@@ -239,7 +239,7 @@ Docs route: docs/reference/events.md.
 """
 
 _TURN_TAKING_BODY = """\
-Turn-taking is a 5-state finite state machine in `turn_manager.py`:
+Turn-taking is a 5-state finite state machine in `session/turn_manager.py`:
 
   IDLE -> USER_SPEAKING -> USER_PAUSED -> PROCESSING -> BOT_SPEAKING
 

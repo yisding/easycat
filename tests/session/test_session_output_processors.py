@@ -6,15 +6,15 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from easycat._turn_context import TurnContext
 from easycat.cancel import CancelToken
 from easycat.events import (
     TTSEvent,
     TTSEventType,
 )
-from easycat.llm_output_processing import PauseProcessor, PhoneticReplacementProcessor
-from easycat.runtime import InMemoryRingBuffer
+from easycat.journal import InMemoryRingBuffer
 from easycat.session._session import Session
+from easycat.session._turn_context import TurnContext
+from easycat.text.processors import PauseProcessor, PhoneticReplacementProcessor
 from easycat.tts.input import TTSInput
 from tests.session._session_core_helpers import (
     FakeSTT,

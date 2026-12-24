@@ -11,10 +11,10 @@ from easycat import (
 )
 from easycat.config import TelephonyConfig
 from easycat.errors import EasyCatError, EasyConfigError
+from easycat.session.turn_manager import TurnManagerConfig, TurnMode
 from easycat.smart_turn import SmartTurnConfig
-from easycat.stt.deepgram_provider import DeepgramSTTConfig
-from easycat.tts.openai_tts import OpenAITTSConfig
-from easycat.turn_manager import TurnManagerConfig, TurnMode
+from easycat.stt.deepgram import DeepgramSTTConfig
+from easycat.tts.openai import OpenAITTSConfig
 from tests.config._helpers import (
     _DummyAgent,
     _stub_audio_backends,

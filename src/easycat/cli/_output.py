@@ -15,7 +15,7 @@ from typing import Any
 from rich.console import Console
 from rich.markup import escape
 
-from easycat._console import color_enabled, feedback_console
+from easycat._internal.console import color_enabled, feedback_console
 
 SCHEMA_VERSION = 1
 
@@ -35,7 +35,7 @@ EXIT_CODES: dict[int, tuple[str, str]] = {
 }
 
 
-# Backwards-compatible alias: the color policy now lives in ``easycat._console``
+# Backwards-compatible alias: the color policy now lives in ``easycat._internal.console``
 # (the single source of truth shared with the logging handler and runtime
 # feedback lines).  Kept under the original name for CLI modules that import it.
 _color_enabled = color_enabled

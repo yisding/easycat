@@ -23,17 +23,17 @@ from typing import Any, ClassVar
 import websockets
 from websockets.asyncio.server import ServerConnection
 
-from easycat._audio_utils import PCM16StreamResampler
-from easycat._epoch import Epoch, Lease
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk, AudioFormat
-from easycat.runtime._event_tasks import RuntimeTaskScope
-from easycat.runtime.scope import BackgroundTaskScope, RuntimeScope
-from easycat.teardown_budgets import (
+from easycat._internal.epoch import Epoch, Lease
+from easycat._internal.event_tasks import RuntimeTaskScope
+from easycat._internal.task_scope import BackgroundTaskScope, RuntimeScope
+from easycat._internal.teardown_budgets import (
     SERVER_DRAIN_TIMEOUT_S,
     SERVER_FORCE_SHUTDOWN_TIMEOUT_S,
 )
-from easycat.transports._base import AudioQueueMixin, ServerTransportBase, make_version_info
-from easycat.transports._limits import DEFAULT_INBOUND_AUDIO_MAX_BYTES
+from easycat.audio.convert import PCM16StreamResampler
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk, AudioFormat
+from easycat.transports.base import AudioQueueMixin, ServerTransportBase, make_version_info
+from easycat.transports.limits import DEFAULT_INBOUND_AUDIO_MAX_BYTES
 
 logger = logging.getLogger(__name__)
 _MIN_NEGOTIATED_SAMPLE_RATE = 8000
@@ -44,7 +44,7 @@ _MAX_NEGOTIATED_SAMPLE_RATE = 384000
 # mirror conditions that previously only reached ``logger.warning``; emitting
 # them keeps the journal the single source of truth for observability.  The
 # cross-transport ``inbound_queue_full`` code is emitted by ``_enqueue_chunk``
-# in ``_base`` and needs no wiring here.
+# in ``base`` and needs no wiring here.
 _DEGRADED_EXTRA_CLIENT_REJECTED = "extra_client_rejected"
 _DEGRADED_CONTROL_DECODE_FAILED = "control_decode_failed"
 _DEGRADED_INVALID_SAMPLE_RATE = "invalid_sample_rate"

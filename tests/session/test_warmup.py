@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from easycat.runtime.records import JournalRecordKind
+from easycat.journal.records import JournalRecordKind
 from easycat.session._warmup import AudioResamplingWarmup, WarmupRunner
 
 

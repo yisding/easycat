@@ -180,12 +180,12 @@ jobs:
       - name: Test the exact floors
         run: >-
           uv run pytest -q
-          tests/integrations/agents/test_langchain_bridge_history_store.py
-          tests/integrations/agents/test_langchain_bridge_stream_config.py
-          tests/integrations/agents/test_langchain_bridge_interruption.py
-          tests/integrations/agents/test_langchain_bridge_invoke.py
+          tests/agents/test_langchain_bridge_history_store.py
+          tests/agents/test_langchain_bridge_stream_config.py
+          tests/agents/test_langchain_bridge_interruption.py
+          tests/agents/test_langchain_bridge_invoke.py
           tests/transports/test_websocket_transport.py
-          tests/websocket/test_reconnecting_ws.py
+          tests/core/test_reconnecting_ws.py
           tests/stt/test_stt_openai.py
           tests/tts/test_tts_openai.py
           tests/server/test_webrtc_routes.py

@@ -16,8 +16,8 @@ from typing import Any, ClassVar, Literal, Protocol
 
 import pytest
 
-from easycat.integrations.agents._text_stream import AgentTextStream
-from easycat.integrations.agents.base import AgentBridgeEvent, FrameworkStateSnapshot
+from easycat.agents.base import AgentBridgeEvent, FrameworkStateSnapshot
+from easycat.agents.text_stream import AgentTextStream
 from tests._lifecycle.scenario_suite import ScenarioSuite
 
 BridgeLifecycleScenario = Literal[

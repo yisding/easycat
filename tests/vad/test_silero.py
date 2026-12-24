@@ -12,7 +12,7 @@ from unittest.mock import MagicMock
 import pytest
 
 import easycat
-from easycat.audio_format import PCM16_MONO_8K, PCM16_MONO_16K, AudioChunk, AudioFormat
+from easycat.audio.format import PCM16_MONO_8K, PCM16_MONO_16K, AudioChunk, AudioFormat
 from easycat.events import VADStartSpeaking
 from easycat.vad import (
     SileroVAD,
@@ -23,7 +23,9 @@ from tests.vad._helpers import _make_chunk
 
 def test_silero_onnx_model_path_uses_bundled_asset():
     package = Path(easycat.__file__).parent
-    assert vad_silero_module._silero_onnx_model_path() == str(package / "models/silero_vad.onnx")
+    assert vad_silero_module._silero_onnx_model_path() == str(
+        package / "vad/models/silero_vad.onnx"
+    )
 
 
 def test_silero_onnx_session_is_cached_while_recurrent_state_is_not(
@@ -289,7 +291,7 @@ async def test_silero_downmixes_stereo_to_mono(monkeypatch: pytest.MonkeyPatch):
         import numpy  # noqa: F401
     except (ImportError, RecursionError):
         pytest.skip("numpy not importable")
-    from easycat.audio_format import AudioFormat
+    from easycat.audio.format import AudioFormat
 
     seen: list[int] = []
 

@@ -21,26 +21,26 @@ import importlib
 from typing import TYPE_CHECKING
 
 _LAZY_ATTR: dict[str, str] = {
-    "AudioQueueMixin": "easycat.transports._base",
-    "ServerTransportBase": "easycat.transports._base",
+    "AudioQueueMixin": "easycat.transports.base",
+    "ServerTransportBase": "easycat.transports.base",
     "TransportDegraded": "easycat.events",
     "LocalTransport": "easycat.transports.local",
     "LocalTransportConfig": "easycat.transports.local",
-    "TelnyxTransport": "easycat.transports.telnyx_media",
-    "TelnyxTransportConfig": "easycat.transports.telnyx_media",
-    "TelnyxConnectionTransport": "easycat.transports.telnyx_media",
-    "TwilioTransport": "easycat.transports.twilio_media",
-    "TwilioTransportConfig": "easycat.transports.twilio_media",
-    "TwilioConnectionTransport": "easycat.transports.twilio_media",
-    "StreamTokenContext": "easycat.transports.twilio_media",
-    "TwilioStreamTokenStore": "easycat.transports.twilio_media",
-    "twilio_websocket_signature_process_request": "easycat.transports.twilio_media",
-    "TWILIO_STREAM_TOKEN_PARAMETER": "easycat.transports.twilio_media",
-    "ICEServer": "easycat.transports._webrtc_config",
+    "TelnyxTransport": "easycat.transports.telnyx",
+    "TelnyxTransportConfig": "easycat.transports.telnyx",
+    "TelnyxConnectionTransport": "easycat.transports.telnyx",
+    "TwilioTransport": "easycat.transports.twilio",
+    "TwilioTransportConfig": "easycat.transports.twilio",
+    "TwilioConnectionTransport": "easycat.transports.twilio",
+    "StreamTokenContext": "easycat.transports.twilio",
+    "TwilioStreamTokenStore": "easycat.transports.twilio",
+    "twilio_websocket_signature_process_request": "easycat.transports.twilio",
+    "TWILIO_STREAM_TOKEN_PARAMETER": "easycat.transports.twilio",
+    "ICEServer": "easycat.transports.webrtc_config",
     "WebRTCTransport": "easycat.transports.webrtc",
-    "WebRTCTransportConfig": "easycat.transports._webrtc_config",
-    "webrtc_ice_servers_from_env": "easycat.transports._webrtc_config",
-    "webrtc_transport_config_from_env": "easycat.transports._webrtc_config",
+    "WebRTCTransportConfig": "easycat.transports.webrtc_config",
+    "webrtc_ice_servers_from_env": "easycat.transports.webrtc_config",
+    "webrtc_transport_config_from_env": "easycat.transports.webrtc_config",
     "WebSocketTransport": "easycat.transports.websocket",
     "WebSocketTransportConfig": "easycat.transports.websocket",
     "WebSocketConnectionTransport": "easycat.transports.websocket",
@@ -57,20 +57,14 @@ __all__ = sorted(_LAZY_ATTR)  # noqa: PLE0605 exports are generated from the pub
 
 if TYPE_CHECKING:
     from easycat.events import TransportDegraded
-    from easycat.transports._base import AudioQueueMixin, ServerTransportBase
-    from easycat.transports._webrtc_config import (
-        ICEServer,
-        WebRTCTransportConfig,
-        webrtc_ice_servers_from_env,
-        webrtc_transport_config_from_env,
-    )
+    from easycat.transports.base import AudioQueueMixin, ServerTransportBase
     from easycat.transports.local import LocalTransport, LocalTransportConfig
-    from easycat.transports.telnyx_media import (
+    from easycat.transports.telnyx import (
         TelnyxConnectionTransport,
         TelnyxTransport,
         TelnyxTransportConfig,
     )
-    from easycat.transports.twilio_media import (
+    from easycat.transports.twilio import (
         TWILIO_STREAM_TOKEN_PARAMETER,
         StreamTokenContext,
         TwilioConnectionTransport,
@@ -80,6 +74,12 @@ if TYPE_CHECKING:
         twilio_websocket_signature_process_request,
     )
     from easycat.transports.webrtc import WebRTCTransport
+    from easycat.transports.webrtc_config import (
+        ICEServer,
+        WebRTCTransportConfig,
+        webrtc_ice_servers_from_env,
+        webrtc_transport_config_from_env,
+    )
     from easycat.transports.websocket import (
         WebSocketConnectionTransport,
         WebSocketSessionServerConfig,

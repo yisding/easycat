@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from easycat._internal.task_scope import RuntimeScope, RuntimeSupervisor
 from easycat.events import (
     AgentDelta,
     AgentFinal,
@@ -17,7 +18,6 @@ from easycat.events import (
     STTPartial,
     TurnStarted,
 )
-from easycat.runtime.scope import RuntimeScope, RuntimeSupervisor
 from easycat.transports._browser_events import (
     BROWSER_EVENT_SCHEMA_VERSION,
     BROWSER_EVENT_TYPES,

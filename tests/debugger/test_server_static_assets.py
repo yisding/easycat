@@ -155,7 +155,7 @@ def test_static_index_has_annotation_controls_in_parity_with_python():
     the controls must be gated on ``supports_annotate`` so live sessions
     never render them.
     """
-    from easycat.debug.annotations import FAILURE_TYPES
+    from easycat.bundles.annotations import FAILURE_TYPES
 
     static_path = (
         pathlib.Path(__file__).resolve().parent.parent.parent
@@ -239,7 +239,7 @@ def test_index_html_loads_aec_script():
 
 async def test_static_aec_js_served_with_correct_content_type(tmp_path):
     """The static route serves ``aec.js`` as JavaScript."""
-    from easycat.debug.bundle import RunBundle
+    from easycat.bundles.bundle import RunBundle
     from easycat.debugger.server import _bundle_source, _make_app
 
     from ._server_helpers import _build_voice_bundle
@@ -286,7 +286,7 @@ def test_index_html_loads_waveform_script():
 
 async def test_static_waveform_js_served_with_correct_content_type(tmp_path):
     """The static route serves ``waveform.js`` as JavaScript."""
-    from easycat.debug.bundle import RunBundle
+    from easycat.bundles.bundle import RunBundle
     from easycat.debugger.server import _bundle_source, _make_app
 
     from ._server_helpers import _build_voice_bundle

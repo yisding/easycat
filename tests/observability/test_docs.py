@@ -8,12 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from easycat.debug._turn_timeline import turn_waterfall
-from easycat.integrations.agents import AgentRunnerConfig
+from easycat.agents import AgentRunnerConfig
+from easycat.bundles.turn_timeline import turn_waterfall
 from easycat.session._types import SessionConfig
+from easycat.session.turn_manager import TurnManagerConfig
 from easycat.smart_turn import SmartTurnConfig
 from easycat.transports.local import LocalTransportConfig
-from easycat.turn_manager import TurnManagerConfig
 from easycat.vad import VADConfig
 
 LATENCY_DOC = Path(__file__).resolve().parents[2] / "docs" / "latency.md"

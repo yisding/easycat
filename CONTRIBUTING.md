@@ -183,15 +183,15 @@ this). When a provider's wire protocol changes:
 Never commit a cassette containing a real key — codespell and the redaction
 test are backstops, not a substitute for review.
 
-## RunBundle golden tests (`src/easycat/debug/testing.py`)
+## RunBundle golden tests (`src/easycat/testing/turns.py`)
 
 A `RunBundle` is a zipped, replayable recording of a full session journal.
 `session.export_debug_bundle(path)` writes one; `load_bundle(path)` reads it.
-The helpers in `easycat.debug.testing` turn a captured production failure into
+The helpers in `easycat.testing.turns` turn a captured production failure into
 a regression test in the same PR that fixes it:
 
 ```python
-from easycat.debug.testing import load_bundle, assert_turn_completed, assert_no_error
+from easycat.testing.turns import load_bundle, assert_turn_completed, assert_no_error
 
 
 def test_roundtrip_regression():
@@ -258,8 +258,8 @@ EasyCat uses **registries**, not inheritance. To add a provider:
 - New code is typed (Python `>=3.11`, typing-first). `mypy` is the
   authoritative type checker: `just typecheck` gates the whole package at
   zero errors (vendored `vad/_funasr_runtime` excluded), with stricter
-  checks layered on the core packages (`easycat.debug`, `easycat.runtime`,
-  `easycat.stages`, `easycat.session`, and `easycat.integrations`).
+  checks layered on the core packages (`easycat.bundles`, `easycat.journal`,
+  `easycat.session._stages`, `easycat.session`, and `easycat.integrations`).
 - **Patch coverage**: cover the lines your PR changes (`just coverage` locally).
   There is no hard global coverage gate; reviewers look at the diff.
 - Tests added/updated for every behavior change.

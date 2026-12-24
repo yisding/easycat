@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from easycat._epoch import Epoch
+from easycat._internal.epoch import Epoch
 from easycat.events import (
     CallAnswered,
     CallEnded,

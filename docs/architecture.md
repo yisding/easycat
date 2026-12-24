@@ -67,7 +67,7 @@ bot's own voice from the captured mic signal.
   (resampled to the near-end rate), emit `AudioOut` with `turn_id=None`, and
   never count toward a turn's audio bytes. Under `"pii"` journal redaction,
   their `AudioOut` and captured copies are silence of the same length.
-- `session/_media_output.py` — `SessionMediaOutput`, a weak-reference
+- `session/media_output.py` — `SessionMediaOutput`, a weak-reference
   adapter exposing `play_dtmf_tones()` and `synthesize_bypass()` to helpers
   that must not keep a session alive. `wire_outbound_pipeline` binds a
   per-session `InBandDTMFDelivery` to it.
@@ -90,10 +90,10 @@ bot's own voice from the captured mic signal.
 - `config/` — `EasyConfig` (simplified, auto-wires OpenAI providers) and
   `SessionConfig` (advanced, explicit providers). `create_session()` factory
   builds a wired Session. `config/easy.py` holds the `EasyConfig` and
-  `TextSessionConfig` dataclasses, `config/_telephony_config.py` the telephony
+  `TextSessionConfig` dataclasses, `telephony/config.py` the telephony
   settings nested in them, `config/_validation.py` their checks, and
   `config/_provider_configs.py` the lookup from provider names and keys to
-  provider configs. `config/_emergency_export.py` writes debug bundles when
+  provider configs. `session/_emergency_export.py` writes debug bundles when
   the process exits abnormally. Field-by-field documentation lives in the
   [EasyConfig reference](reference/easyconfig.md).
 - `events.py` — `EventBus` pub/sub with sync/async handlers. Two event
@@ -109,23 +109,23 @@ bot's own voice from the captured mic signal.
   `ProtectedPlayback` protocol lets a transport hold a barge-in `clear` until
   an in-band DTMF burst has played; see
   [Extending transports](extending/transport.md).
-- `turn_manager.py` — 5-state FSM (IDLE → USER_SPEAKING → USER_PAUSED →
+- `session/turn_manager.py` — 5-state FSM (IDLE → USER_SPEAKING → USER_PAUSED →
   PROCESSING → BOT_SPEAKING) with pre-roll buffering and interruption
   detection. Supports VAD (automatic) and PUSH_TO_TALK turn modes.
 - `runtime/` — Journal-based debug-first runtime. `ExecutionJournal` records
   events, spans, and metrics. `JournalView` provides query access. The
   journal is the single source of truth for all observability.
-  `runtime/journal_memory.py` holds the in-memory journal (`debug="light"`)
-  and `runtime/journal_sqlite.py` the on-disk one (`debug="full"`).
+  `journal/memory.py` holds the in-memory journal (`debug="light"`)
+  and `journal/sqlite.py` the on-disk one (`debug="full"`).
 - `redaction.py` — the rules that strip secrets and personal data from
   journals, bundles, and CLI output.
 - `stages/` — one small class per provider call. Each stage says how its
   provider is called and what to record; `ProviderStage` in
-  `stages/_provider_stage.py` does the recording, failure, and latency work for
-  all of them. `stages/base.py` writes the journal records and
-  `stages/_capture.py` stores the audio, with consent.
+  `session/_stages/provider_stage.py` does the recording, failure, and latency work for
+  all of them. `session/_stages/records.py` writes the journal records and
+  `session/_stages/capture.py` stores the audio, with consent.
 - `debug/` — `RunBundle` for serializing/loading complete session
-  recordings. `load_bundle()` for test fixtures. `debug/_serialize.py` is
+  recordings. `load_bundle()` for test fixtures. `bundles/serialize.py` is
   the canonical record/config → JSON-safe-dict walk shared by the bundle
   exporter and the debugger (one serializer, so live views and exported
   bundles cannot drift).
@@ -138,7 +138,7 @@ bot's own voice from the captured mic signal.
   `debugger/_live_feed.py` (the WebSocket). `debugger/_origin_guard.py`
   refuses cross-origin requests to all of them. Behind the routes,
   `debugger/_sources.py` adapts journals and bundles to `DebuggerSource`,
-  `debugger/_records.py` filters and searches records,
+  `debugger/records.py` filters and searches records,
   `debugger/_aec_diagnostics.py` shapes the `debugger/_aec.py` signal math,
   and `debugger/_audio.py` coerces PCM.
 - `cli/` — Typer command surface for `init`, `doctor`, `bundles`,
@@ -149,29 +149,29 @@ bot's own voice from the captured mic signal.
   `cli/diagnose/` splits `doctor` into the command, environment checks, and
   host checks.
 - `server/` — the browser, WebSocket, and WebTransport servers plus what every
-  server shares: `server/_capacity.py` holds `CapacityGate` (session cap and
+  server shares: `server/capacity.py` holds `CapacityGate` (session cap and
   draining), `server/health.py` answers `/health/live`, `/health/ready`, and
   `/metrics` for these servers and the phone servers,
-  `server/_websocket_runtime.py` holds `WebSocketSessionRuntime`, and
+  `server/websocket_runtime.py` holds `WebSocketSessionRuntime`, and
   `server/transports.py` is the import path for both in application code.
-  `server/auth.py` owns the unified `AuthPolicy` / `BearerTokenAuth` layer,
-  and `server/_webrtc_handlers.py` holds `WebRTCSignalingHandlers`, the
+  `_internal/auth.py` owns the unified `AuthPolicy` / `BearerTokenAuth` layer,
+  and `transports/webrtc_signaling.py` holds `WebRTCSignalingHandlers`, the
   single copy of the stateless WebRTC config/stats/health/root/CORS
   handlers that both the singleton `transports/webrtc.py` transport and the
-  multi-session `server/webrtc_routes.py` delegate to.
-- `_net.py` / `_env.py` (package root) — leaf helpers with zero
+  multi-session `server/browser.py` delegate to.
+- `_internal/net.py` / `_internal/env.py` (package root) — leaf helpers with zero
   intra-package imports: loopback-host + auth-token normalization shared by
   transports, CLI serve, server auth, and the debugger origin guard
-  (`_net.py`), and env-var flag parsing (`_env.py`).
+  (`_internal/net.py`), and env-var flag parsing (`_internal/env.py`).
 - `smart_turn/` — Optional ONNX-based endpoint detection that classifies
   whether a user has finished speaking, enabling faster turn transitions
   without waiting for silence timeout.
-- `_dtmf_tones.py` (package root) — ITU-T Q.23 DTMF tone rendering
+- `audio/dtmf_tones.py` (package root) — ITU-T Q.23 DTMF tone rendering
   (`DTMFToneConfig`, `render_dtmf_pcm16`, `render_dtmf_mulaw`) and the
   `DTMFTonePlayback` handle. A leaf with no numpy dependency that imports only
-  the stdlib and `transports/_g711.py`, so `session/` can render tones without
+  the stdlib and `audio/g711.py`, so `session/` can render tones without
   importing `telephony/`. `easycat.telephony` re-exports its public names.
-- `_turn_context.py` (package root) — `TurnContext` per-turn state (timing,
+- `session/_turn_context.py` (package root) — `TurnContext` per-turn state (timing,
   playback tracking, cancel token; created fresh each turn) and the
   `TurnHandle` protocol. Lives at the root as a leaf (depends only on
   `cancel.py`) so both `session/` and the lower `stages/` layer import it
@@ -200,7 +200,7 @@ per-connection transport live in `transports/_webtransport_h3.py`,
 `transports/_webtransport_connection.py`.
 
 `stt/factory.py` and `tts/factory.py` each build a `ProviderCatalog`
-(`_provider_catalog.py`) from one `ProviderSpec` per backend. Construction,
+(`_internal/provider_catalog.py`) from one `ProviderSpec` per backend. Construction,
 doctor, scaffolding, and redaction all read that spec. To add a new STT/TTS
 provider, write its module and add one spec. `create_stt(spec, **options)` and
 `create_tts(spec, **options)` build a provider from a name, a config, or an
@@ -212,14 +212,14 @@ already built provider.
 between Session and agents) with implementations `OpenAIAgentsBridge`,
 `PydanticAIBridge`, `GenericWorkflowBridge`, `RemoteResponsesAPIBridge`,
 `LlamaAgentsBridge`, `LangChainBridge`, and `LangGraphBridge`. `AgentRunner`
-(in `integrations/agents/_agent_runner.py`) implements `ExternalAgentBridge`
+(in `agents/runner.py`) implements `ExternalAgentBridge`
 by wrapping a simple `async run(text) -> str` object — used for basic agents
 that need timeout/cancellation/history. `auto_adapt_agent()` in
-`integrations/agents/_factory.py` detects known framework objects and returns
-the right bridge. `integrations/agents/_langchain_messages.py` holds the
+`agents/factory.py` detects known framework objects and returns
+the right bridge. `agents/_langchain_messages.py` holds the
 message handling common to the LangChain and LangGraph bridges.
 
-`integrations/agents/_openai_agents_mcp.py` turns the MCP server URIs in
+`agents/_openai_agents_mcp.py` turns the MCP server URIs in
 `EasyConfig.mcp_servers` into OpenAI Agents SDK servers and owns their
 connections. An MCP client has to be closed by the task that connected it, and
 every turn runs in its own task, so each server has one background task that
@@ -503,7 +503,7 @@ each role uses, who ends the turns, whether noise reduction is on —
 without constructing any provider, and `_construct_audio_pipeline` builds only what
 those decisions selected, inside the rollback boundary. Every catalog must answer
 "is this value already a live provider?" the same way, so that rule lives in the
-stdlib-only leaf `easycat._pipeline_decisions`.
+stdlib-only leaf `easycat._internal.provider_instances`.
 
 ## Non-goals
 

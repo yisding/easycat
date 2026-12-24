@@ -27,7 +27,7 @@ from easycat import EasyConfig, require_env, run
 from easycat.events import TTSEvent
 from easycat.providers import TTSProvider
 from easycat.tts.input import TTSInput
-from easycat.tts.openai_tts import OpenAITTS, OpenAITTSConfig
+from easycat.tts.openai import OpenAITTS, OpenAITTSConfig
 
 
 class LoggingTTS:

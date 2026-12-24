@@ -381,8 +381,8 @@ has little left to do, and what it gets no longer resembles the reference.
 
 | In this chapter | In EasyCat | What it is for |
 |---|---|---|
-| `cancel_echo`, 14 lines | `LiveKitAEC` in `echo_cancellation.py`, the WebRTC canceller | It searches for the delay, copes with double-talk, and suppresses what is left. |
-| `clean_audio_pipeline` | `session/_audio_router.py` feeds the reference, then `stages/audio.py` runs AEC and NR, then comes the VAD | The same order as here. |
+| `cancel_echo`, 14 lines | `LiveKitAEC` in `audio/echo_cancellation.py`, the WebRTC canceller | It searches for the delay, copes with double-talk, and suppresses what is left. |
+| `clean_audio_pipeline` | `session/_audio_router.py` feeds the reference, then `session/_stages/audio.py` runs AEC and NR, then comes the VAD | The same order as here. |
 | `drain_aec_reference_frames()` | The same method. Transports without it get the sent audio as reference, plus a `TransportDegraded` event with the reason `aec_reference_degraded` | The early-reference mistake is at least reported. |
 | `fallback_policy="error"` | The default is a warning | See below. |
 | `--nr on` | RNNoise if it is installed, else nothing | Off unless you ask for it. |
@@ -482,22 +482,16 @@ Compared with chapter 9's `estimate.py`:
  import asyncio
  import collections
  import os
-@@ -34,6 +37,7 @@
+@@ -32,7 +35,9 @@
+ from openai import AsyncOpenAI
+
  from easycat import CancelToken, LocalTransportConfig
- from easycat.audio_format import PCM16_MONO_24K, AudioChunk
- from easycat.debug.export import export_debug_bundle
-+from easycat.echo_cancellation import EchoCancellationConfig, create_echo_canceller
++from easycat.audio.echo_cancellation import EchoCancellationConfig, create_echo_canceller
+ from easycat.audio.format import PCM16_MONO_24K, AudioChunk
++from easycat.audio.noise_reduction import NoiseReducerConfig, create_noise_reducer
+ from easycat.bundles.export import export_debug_bundle
  from easycat.events import (
      EventBus,
-     STTEventType,
-@@ -41,6 +45,7 @@
-     VADStartSpeaking,
-     VADStopSpeaking,
- )
-+from easycat.noise_reduction import NoiseReducerConfig, create_noise_reducer
- from easycat.providers import close_if_supported
- from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
- from easycat.session import split_at_sentence_boundaries
 @@ -60,7 +65,7 @@
  END_SILENCE_MS = 500  # quiet the VAD needs before it says "stopped"
  PREROLL_FRAMES = 23  # 23 x 20 ms = 460 ms of audio kept from *before* VAD fires

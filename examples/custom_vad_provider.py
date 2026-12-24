@@ -24,7 +24,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 
 from easycat import EasyConfig, require_env, run
-from easycat.audio_format import AudioChunk
+from easycat.audio.format import AudioChunk
 from easycat.events import Event
 from easycat.providers import VADProvider
 from easycat.vad import VADConfig, create_vad

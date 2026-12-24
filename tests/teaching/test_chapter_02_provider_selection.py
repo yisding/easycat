@@ -11,10 +11,10 @@ from pathlib import Path
 import pytest
 
 from easycat import EasyConfig
-from easycat.audio_format import PCM16_MONO_24K, AudioChunk
-from easycat.debug.testing import load_bundle
+from easycat.audio.format import PCM16_MONO_24K, AudioChunk
 from easycat.events import STTEvent, STTEventType
-from easycat.runtime import InMemoryRingBuffer
+from easycat.journal import InMemoryRingBuffer
+from easycat.testing.turns import load_bundle
 from tests.teaching import _script_runner as script_runner
 
 pytest.importorskip("numpy")

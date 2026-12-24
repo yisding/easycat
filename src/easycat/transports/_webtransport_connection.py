@@ -7,22 +7,22 @@ import logging
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from easycat._concurrency import LifecycleGate, shielded_cleanup
-from easycat.audio_format import AudioChunk, AudioFormat
-from easycat.runtime._event_tasks import RuntimeTaskScope
-from easycat.runtime.scope import RuntimeScope
-from easycat.transports._base import (
-    AudioQueueMixin,
-    _raise_rollback_cancellation,
-    make_version_info,
-)
-from easycat.transports._webtransport_config import WebTransportTransportConfig
+from easycat._internal.concurrency import LifecycleGate, shielded_cleanup
+from easycat._internal.event_tasks import RuntimeTaskScope
+from easycat._internal.task_scope import RuntimeScope
+from easycat.audio.format import AudioChunk, AudioFormat
 from easycat.transports._webtransport_session import (
     _OUTBOUND_SEND_WRITE_MAX_BYTES,
     _WEBTRANSPORT_WRITER_COHORT,
     _WEBTRANSPORT_WRITER_TASK_NAME,
     _WebTransportSession,
 )
+from easycat.transports.base import (
+    AudioQueueMixin,
+    _raise_rollback_cancellation,
+    make_version_info,
+)
+from easycat.transports.webtransport_config import WebTransportTransportConfig
 
 if TYPE_CHECKING:
     from aioquic.asyncio.protocol import QuicConnectionProtocol
@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 # ``logger.warning``; emitting them keeps the journal the single source of
 # truth for observability (a dropped frame / torn-down session is now visible
 # in an exported debug bundle, not just the process log).  The cross-transport
-# ``inbound_queue_full`` code is shared from ``_base`` (imported above).
+# ``inbound_queue_full`` code is shared from ``base`` (imported above).
 _DEGRADED_OUTBOUND_QUEUE_FULL = "outbound_queue_full"
 
 

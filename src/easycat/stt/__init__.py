@@ -11,19 +11,19 @@ import importlib
 from typing import TYPE_CHECKING
 
 _LAZY: dict[str, tuple[str, str]] = {
-    "CartesiaSTT": ("easycat.stt.cartesia_provider", "CartesiaSTT"),
-    "CartesiaSTTConfig": ("easycat.stt.cartesia_provider", "CartesiaSTTConfig"),
-    "DeepgramSTT": ("easycat.stt.deepgram_provider", "DeepgramSTT"),
-    "DeepgramSTTConfig": ("easycat.stt.deepgram_provider", "DeepgramSTTConfig"),
-    "ElevenLabsSTT": ("easycat.stt.elevenlabs_provider", "ElevenLabsSTT"),
-    "ElevenLabsSTTConfig": ("easycat.stt.elevenlabs_provider", "ElevenLabsSTTConfig"),
-    "OpenAIRealtimeSTT": ("easycat.stt.openai_realtime_provider", "OpenAIRealtimeSTT"),
+    "CartesiaSTT": ("easycat.stt.cartesia", "CartesiaSTT"),
+    "CartesiaSTTConfig": ("easycat.stt.cartesia", "CartesiaSTTConfig"),
+    "DeepgramSTT": ("easycat.stt.deepgram", "DeepgramSTT"),
+    "DeepgramSTTConfig": ("easycat.stt.deepgram", "DeepgramSTTConfig"),
+    "ElevenLabsSTT": ("easycat.stt.elevenlabs", "ElevenLabsSTT"),
+    "ElevenLabsSTTConfig": ("easycat.stt.elevenlabs", "ElevenLabsSTTConfig"),
+    "OpenAIRealtimeSTT": ("easycat.stt.openai_realtime", "OpenAIRealtimeSTT"),
     "OpenAIRealtimeSTTConfig": (
-        "easycat.stt.openai_realtime_provider",
+        "easycat.stt.openai_realtime",
         "OpenAIRealtimeSTTConfig",
     ),
-    "OpenAISTT": ("easycat.stt.openai_provider", "OpenAISTT"),
-    "OpenAISTTConfig": ("easycat.stt.openai_provider", "OpenAISTTConfig"),
+    "OpenAISTT": ("easycat.stt.openai", "OpenAISTT"),
+    "OpenAISTTConfig": ("easycat.stt.openai", "OpenAISTTConfig"),
     "STTBase": ("easycat.stt.base", "STTBase"),
     "create_stt": ("easycat.stt.factory", "create_stt"),
 }
@@ -31,12 +31,12 @@ _LAZY: dict[str, tuple[str, str]] = {
 
 if TYPE_CHECKING:
     from easycat.stt.base import STTBase
-    from easycat.stt.cartesia_provider import CartesiaSTT, CartesiaSTTConfig
-    from easycat.stt.deepgram_provider import DeepgramSTT, DeepgramSTTConfig
-    from easycat.stt.elevenlabs_provider import ElevenLabsSTT, ElevenLabsSTTConfig
+    from easycat.stt.cartesia import CartesiaSTT, CartesiaSTTConfig
+    from easycat.stt.deepgram import DeepgramSTT, DeepgramSTTConfig
+    from easycat.stt.elevenlabs import ElevenLabsSTT, ElevenLabsSTTConfig
     from easycat.stt.factory import create_stt
-    from easycat.stt.openai_provider import OpenAISTT, OpenAISTTConfig
-    from easycat.stt.openai_realtime_provider import (
+    from easycat.stt.openai import OpenAISTT, OpenAISTTConfig
+    from easycat.stt.openai_realtime import (
         OpenAIRealtimeSTT,
         OpenAIRealtimeSTTConfig,
     )

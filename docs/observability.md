@@ -14,7 +14,7 @@ This guide is the "which layer do I use when" map.
 | **A — stdlib logging** | `logging.getLogger("easycat")`, controlled by `EASYCAT_LOG_LEVEL` | Human, ad-hoc diagnostics while developing or tailing a process | Lossy. Off by default in library mode. |
 | **B — EventBus** | `easycat.events`, `session.on(...)` | Driving application behavior in reaction to session events | Live, in-process. Not a durable record. |
 | **C — ExecutionJournal** | `runtime/`, `session.journal.read()`, `export_debug_bundle()`, the `easycat` CLI | Structured record of a session | Full mode is durable and replay-complete. Light mode is bounded, omits per-frame spans, and reports any eviction. PII-bearing by design. |
-| **D — OpenTelemetry facade** | `easycat._observability` | Production metrics and traces | PII-scrubbed, low-cardinality. No-op without an SDK. |
+| **D — OpenTelemetry facade** | `easycat._internal.telemetry` | Production metrics and traces | PII-scrubbed, low-cardinality. No-op without an SDK. |
 
 ### A — stdlib logging
 
@@ -258,7 +258,7 @@ copies it no longer owns.
 
 ### D: OpenTelemetry facade
 
-`easycat._observability` is a thin facade over the OpenTelemetry API for
+`easycat._internal.telemetry` is a thin facade over the OpenTelemetry API for
 production **metrics and traces**.
 
 - It is a **no-op without an SDK**: if `opentelemetry-api` is absent or no SDK is
@@ -405,5 +405,5 @@ ids, but EasyCat avoids that boundary.
   (voice, once first TTS audio is available) or `text_turn_latency_ms` (text)
   metric record. EasyCat does not reject or alert on slow turns at runtime; use
   the OTel latency histograms (D) and the `easycat latency` bundle summary to
-  observe real numbers, and `assert_latency` from `easycat.debug.testing` to
+  observe real numbers, and `assert_latency` from `easycat.testing.turns` to
   catch regressions in CI.

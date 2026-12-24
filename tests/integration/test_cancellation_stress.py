@@ -12,7 +12,7 @@ from easycat.events import (
     TurnEnded,
     TurnStarted,
 )
-from easycat.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnManagerConfig
 
 from .harness import (
     EventCollector,

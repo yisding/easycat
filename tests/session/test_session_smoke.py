@@ -16,7 +16,7 @@ from collections.abc import AsyncIterator
 
 import pytest
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import (
     AgentDelta,
     AgentFinal,
@@ -37,8 +37,8 @@ from easycat.events import (
 )
 from easycat.session._session import Session
 from easycat.session._types import SessionConfig, TurnState
+from easycat.session.turn_manager import TurnManagerConfig
 from easycat.tts.input import TTSInput
-from easycat.turn_manager import TurnManagerConfig
 
 _FAST_TURN = TurnManagerConfig(end_of_turn_silence_ms=1)
 

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from easycat import _observability as observability
+from easycat._internal import telemetry as observability
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -106,13 +106,13 @@ def reset_observability_state() -> Iterator[None]:
 
 
 def _make_run_ctx() -> object:
-    from easycat.runtime.context import RunContext
+    from easycat.session._run_context import RunContext
 
     return RunContext(run_id="r1", session_id="s1", runtime_mode="chained_pipeline")
 
 
 def _make_turn_ctx() -> object:
-    from easycat._turn_context import TurnContext
     from easycat.cancel import CancelToken
+    from easycat.session._turn_context import TurnContext
 
     return TurnContext(turn_id="turn-1", cancel_token=CancelToken())

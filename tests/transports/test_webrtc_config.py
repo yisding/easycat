@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from easycat.audio_format import PCM16_MONO_16K, AudioFormat
+from easycat.audio.format import PCM16_MONO_16K, AudioFormat
 from easycat.transports.webrtc import (
     ICEServer,
     WebRTCTransport,

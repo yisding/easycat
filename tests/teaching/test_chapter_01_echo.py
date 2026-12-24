@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from easycat import LocalTransportConfig
-from easycat.audio_format import PCM16_MONO_24K, AudioChunk
+from easycat.audio.format import PCM16_MONO_24K, AudioChunk
 from easycat.transports.local import LocalTransport
 from tests.teaching import _script_runner as script_runner
 

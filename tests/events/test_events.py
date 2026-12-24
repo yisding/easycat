@@ -8,7 +8,7 @@ import pytest
 
 import easycat
 import easycat.events as events_module
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import (
     ALL_EVENTS,
     DTMF,
@@ -532,7 +532,7 @@ def test_eventbus_rejects_non_finite_slow_handler_threshold(threshold):
 def test_eventbus_rejects_oversized_int_slow_handler_threshold_with_value_error(threshold):
     # math.isfinite() converts ints to C doubles and raises OverflowError for
     # integers beyond float range; the documented validation error is ValueError
-    # (see easycat._numeric.is_finite_number).
+    # (see easycat._internal.numeric.is_finite_number).
     with pytest.raises(ValueError, match="slow_handler_threshold_s"):
         EventBus(slow_handler_threshold_s=threshold)
 

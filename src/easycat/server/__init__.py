@@ -14,8 +14,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from easycat.server._capacity import CapacityGate
-from easycat.server.auth import (
+from easycat._internal.auth import (
     AuthPolicy,
     AuthResult,
     BearerTokenAuth,
@@ -23,9 +22,10 @@ from easycat.server.auth import (
     bearer_auth_from_env,
     enforce_bind_guard,
 )
+from easycat.server.capacity import CapacityGate
 
 if TYPE_CHECKING:
-    from easycat.server.webrtc_routes import (
+    from easycat.server.browser import (
         WebRTCRoutes,
         run_webrtc_config_server,
         serve_webrtc_config_sessions,
@@ -59,9 +59,9 @@ __all__ = [
 ]
 
 _LAZY_ATTRS = {
-    "WebRTCRoutes": "easycat.server.webrtc_routes",
-    "run_webrtc_config_server": "easycat.server.webrtc_routes",
-    "serve_webrtc_config_sessions": "easycat.server.webrtc_routes",
+    "WebRTCRoutes": "easycat.server.browser",
+    "run_webrtc_config_server": "easycat.server.browser",
+    "serve_webrtc_config_sessions": "easycat.server.browser",
     "run_websocket_config_server": "easycat.server.websocket",
     "serve_websocket_config_sessions": "easycat.server.websocket",
     "serve_websocket_sessions": "easycat.server.websocket",

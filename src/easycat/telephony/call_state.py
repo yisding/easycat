@@ -19,7 +19,8 @@ from contextvars import ContextVar
 from enum import Enum
 from typing import TYPE_CHECKING, Any, NoReturn
 
-from easycat._epoch import Epoch, Lease
+from easycat._internal.epoch import Epoch, Lease
+from easycat._internal.task_scope import BackgroundTaskScope
 from easycat.events import (
     CallAnswered,
     CallEnded,
@@ -35,7 +36,6 @@ from easycat.events import (
     TTSAudio,
     VoicemailDetected,
 )
-from easycat.runtime.scope import BackgroundTaskScope
 
 if TYPE_CHECKING:
     from easycat.telephony.screening import ScreeningPatternSet

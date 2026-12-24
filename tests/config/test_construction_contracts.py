@@ -16,13 +16,13 @@ import pytest
 
 from easycat.config import EasyConfig, TelephonyConfig
 from easycat.errors import EasyCatError
-from easycat.stt.deepgram_provider import DeepgramSTTConfig
-from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTTConfig
-from easycat.transports._webrtc_config import WebRTCTransportConfig
+from easycat.session.turn_manager import TurnManagerConfig, TurnMode
+from easycat.stt.deepgram import DeepgramSTTConfig
+from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
 from easycat.transports.local import LocalTransportConfig
+from easycat.transports.webrtc_config import WebRTCTransportConfig
 from easycat.transports.websocket import WebSocketTransportConfig
-from easycat.tts.openai_tts import OpenAITTSConfig
-from easycat.turn_manager import TurnManagerConfig, TurnMode
+from easycat.tts.openai import OpenAITTSConfig
 from easycat.vad import VADConfig
 from tests.config._construction_recorder import ConstructedInputs, capture_construction
 

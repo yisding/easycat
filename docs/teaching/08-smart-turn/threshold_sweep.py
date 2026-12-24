@@ -18,7 +18,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
-from easycat.debug.testing import load_bundle
+from easycat.testing.turns import load_bundle
 
 
 def _threshold(value: str) -> float:

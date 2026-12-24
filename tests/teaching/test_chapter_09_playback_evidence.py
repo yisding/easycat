@@ -14,8 +14,8 @@ from easycat.providers import (
 )
 from easycat.session._audio_router import _PlayoutClock
 from easycat.transports.local import LocalTransport
-from easycat.transports.telnyx_media import TelnyxTransport
-from easycat.transports.twilio_media import TwilioTransport
+from easycat.transports.telnyx import TelnyxTransport
+from easycat.transports.twilio import TwilioTransport
 from easycat.transports.webrtc import WebRTCTransport
 from easycat.transports.websocket import WebSocketTransport
 from easycat.transports.webtransport import WebTransportTransport

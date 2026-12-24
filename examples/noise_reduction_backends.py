@@ -23,7 +23,7 @@ except ImportError as exc:
     ) from exc
 
 from easycat import EasyConfig, run
-from easycat.noise_reduction import (
+from easycat.audio.noise_reduction import (
     NoiseReducerBackend,
     NoiseReducerConfig,
     create_noise_reducer,

@@ -333,8 +333,8 @@ def test_provider_testing_extension_surface_is_public_and_documented() -> None:
 
 
 def test_agent_bridge_extension_surface_is_public_and_documented() -> None:
-    """`easycat.integrations.agents` exposes the supported bridge seam."""
-    from easycat.integrations import agents
+    """`easycat.agents` exposes the supported bridge seam."""
+    from easycat import agents
 
     doc = Path("docs/public-api.md").read_text(encoding="utf-8")
     try:
@@ -353,7 +353,7 @@ def test_agent_bridge_extension_surface_is_public_and_documented() -> None:
 
 
 def test_agent_bridge_constructor_signatures_are_stable() -> None:
-    from easycat.integrations import agents
+    from easycat import agents
 
     actual = {
         name: str(inspect.signature(getattr(agents, name)))
@@ -441,10 +441,10 @@ def test_touching_easyconfig_does_not_eager_load_telephony_stack() -> None:
         "import json, sys, easycat\n"
         "easycat.EasyConfig\n"
         "tele = sorted(m for m in sys.modules if m.startswith('easycat.telephony'))\n"
-        "import easycat.config._telephony_wiring\n"
+        "import easycat.telephony.wiring\n"
         "print(json.dumps({\n"
         "    'telephony_modules': tele,\n"
-        "    'outbound_builder_loaded': 'easycat.config._outbound_helpers' in sys.modules,\n"
+        "    'outbound_builder_loaded': 'easycat.telephony._outbound_helpers' in sys.modules,\n"
         "    'webrtc_transport_loaded': 'easycat.transports.webrtc' in sys.modules,\n"
         "    'webrtc_audio_loaded': 'easycat.transports._webrtc_audio' in sys.modules,\n"
         "}))\n"
@@ -460,13 +460,14 @@ def test_touching_easyconfig_does_not_eager_load_telephony_stack() -> None:
     assert import_state["outbound_builder_loaded"] is False
     assert import_state["webrtc_transport_loaded"] is False
     assert import_state["webrtc_audio_loaded"] is False
-    # Only the package, the two config-only submodules, the CallIdentity value
+    # Only the package, the three config-only submodules, the CallIdentity value
     # type, and the stdlib-only shared stream-token store (pulled in by
-    # twilio_media for its dataclass defaults) are allowed.
+    # twilio for its dataclass defaults) are allowed.
     allowed = {
         "easycat.telephony",
-        "easycat.telephony._stream_tokens",
+        "easycat.telephony.stream_tokens",
         "easycat.telephony.call_identity",
+        "easycat.telephony.config",
         "easycat.telephony.dtmf",
         "easycat.telephony.voicemail",
     }
@@ -487,11 +488,11 @@ def test_touching_easyconfig_does_not_eager_load_telephony_stack() -> None:
 
 
 def test_culled_symbols_remain_available_from_modules() -> None:
-    from easycat.debug.testing import load_bundle
-    from easycat.integrations.agents import AgentRunner, AgentRunnerConfig
+    from easycat.agents import AgentRunner, AgentRunnerConfig
     from easycat.recipes import speak, transcribe_file
     from easycat.session import split_at_sentence_boundaries
     from easycat.session.actions import CoreSessionActionExecutor
+    from easycat.testing.turns import load_bundle
 
     assert "AgentRunner" not in easycat.__all__
     assert "AgentRunnerConfig" not in easycat.__all__

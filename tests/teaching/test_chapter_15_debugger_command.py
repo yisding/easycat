@@ -11,9 +11,9 @@ from types import ModuleType, SimpleNamespace
 import pytest
 from typer.testing import CliRunner
 
+from easycat.bundles.export import export_debug_bundle
 from easycat.cli._app import _register_commands, app
-from easycat.debug.export import export_debug_bundle
-from easycat.runtime import JournalRecord
+from easycat.journal import JournalRecord
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "15-operate-in-production"

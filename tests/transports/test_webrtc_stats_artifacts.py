@@ -9,8 +9,8 @@ from pathlib import Path
 import pytest
 
 import easycat.transports.webrtc as webrtc_mod
-from easycat.transports._webrtc_stats import append_webrtc_stats_record
 from easycat.transports.webrtc import WebRTCTransport, WebRTCTransportConfig
+from easycat.transports.webrtc_stats import append_webrtc_stats_record
 
 from ._webrtc_fakes import _FakeJsonRequest, _FakeWeb
 

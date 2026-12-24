@@ -361,10 +361,10 @@ def _build_session_with_flags(
     import easycat.config as config_module
     from easycat import EasyConfig
     from easycat.smart_turn import SmartTurnConfig
-    from easycat.stt.elevenlabs_provider import ElevenLabsSTTConfig
-    from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTTConfig
-    from easycat.tts.elevenlabs_tts import ElevenLabsTTSConfig
-    from easycat.tts.openai_tts import OpenAITTSConfig
+    from easycat.stt.elevenlabs import ElevenLabsSTTConfig
+    from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
+    from easycat.tts.elevenlabs import ElevenLabsTTSConfig
+    from easycat.tts.openai import OpenAITTSConfig
 
     api_key = os.environ["OPENAI_API_KEY"]
     llm_model = os.environ.get("EASYCAT_BENCHMARK_LLM_MODEL", "gpt-5.4")

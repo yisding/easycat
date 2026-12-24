@@ -180,8 +180,8 @@ async def test_text_turn_emits_turn_metrics(monkeypatch: pytest.MonkeyPatch) -> 
 async def test_audio_queue_emits_drop_counter_and_depth_gauge(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat._bounded_queue import BoundedAudioQueue, DropPolicy
-    from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+    from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+    from easycat.audio.queue import BoundedAudioQueue, DropPolicy
 
     meter = _FakeMeter()
     monkeypatch.setattr(observability, "_get_meter", lambda: meter)
@@ -206,8 +206,8 @@ async def test_audio_queue_emits_drop_counter_and_depth_gauge(
 async def test_audio_queue_refreshes_depth_after_block_put_and_close(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat._bounded_queue import BoundedAudioQueue, DropPolicy
-    from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+    from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+    from easycat.audio.queue import BoundedAudioQueue, DropPolicy
 
     meter = _FakeMeter()
     monkeypatch.setattr(observability, "_get_meter", lambda: meter)
@@ -264,7 +264,7 @@ async def test_interruption_emits_counter_with_surface_attribute(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from easycat.events import EventBus, Interruption
-    from easycat.runtime import InMemoryRingBuffer
+    from easycat.journal import InMemoryRingBuffer
     from easycat.session._journal_sink import SessionJournalSink
 
     meter = _FakeMeter()
@@ -290,7 +290,7 @@ async def test_interruption_emits_counter_with_surface_attribute(
 async def test_transport_send_span_and_audio_counters_emit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat.stages.transport import TransportStage
+    from easycat.session._stages.transport import TransportStage
 
     class _StubTransport:
         async def send_audio(self, chunk):
@@ -322,8 +322,8 @@ async def test_transport_send_span_and_audio_counters_emit(
 async def test_transport_drop_is_tagged_in_stage_latency(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat.audio_format import PCM16_MONO_16K, AudioChunk
-    from easycat.stages.transport import TransportStage
+    from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+    from easycat.session._stages.transport import TransportStage
     from tests._fakes import FakeTransport
 
     meter = _FakeMeter()
@@ -345,7 +345,7 @@ async def test_transport_drop_is_tagged_in_stage_latency(
 async def test_transport_send_validates_span_without_otel(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat.stages.transport import TransportStage
+    from easycat.session._stages.transport import TransportStage
 
     class _StubTransport:
         async def send_audio(self, chunk):
@@ -386,7 +386,7 @@ async def test_transport_send_validates_span_without_otel(
 async def test_transport_send_error_increments_provider_errors_counter(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat.stages.transport import TransportStage
+    from easycat.session._stages.transport import TransportStage
 
     class _BrokenTransport:
         async def send_audio(self, chunk):
@@ -416,8 +416,8 @@ async def test_transport_send_error_increments_provider_errors_counter(
 
 @pytest.mark.asyncio
 async def test_vad_detect_span_emits(monkeypatch: pytest.MonkeyPatch) -> None:
-    from easycat.audio_format import PCM16_MONO_16K, AudioChunk
-    from easycat.stages.vad import VADStage
+    from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+    from easycat.session._stages.vad import VADStage
 
     class _StubVAD:
         async def process(self, chunk):
@@ -443,8 +443,8 @@ async def test_vad_detect_span_emits(monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_vad_error_increments_provider_errors_counter(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat.audio_format import PCM16_MONO_16K, AudioChunk
-    from easycat.stages.vad import VADStage
+    from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+    from easycat.session._stages.vad import VADStage
 
     class _BrokenVAD:
         async def process(self, chunk):
@@ -484,8 +484,8 @@ async def test_audio_stage_attributes_error_to_failed_component(
     ``easycat.provider`` counter attribute must name the echo canceller
     (not ``self._provider``, the noise reducer).
     """
-    from easycat.audio_format import PCM16_MONO_16K, AudioChunk
-    from easycat.stages.audio import AudioStage
+    from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+    from easycat.session._stages.audio import AudioStage
 
     class _StubNR:
         async def process(self, chunk):
@@ -521,7 +521,7 @@ async def test_audio_stage_attributes_error_to_failed_component(
 async def test_stt_error_increments_provider_errors_counter(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat.stages.stt import STTStage
+    from easycat.session._stages.stt import STTStage
 
     class _BrokenSTT:
         async def send_audio(self, chunk):
@@ -552,7 +552,7 @@ async def test_stt_error_increments_provider_errors_counter(
 async def test_agent_error_increments_provider_errors_counter(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from easycat.stages.agent import AgentStage
+    from easycat.session._stages.agent import AgentStage
 
     class _BrokenAgent:
         async def run(self, text):
@@ -582,7 +582,7 @@ async def test_transport_receive_span_and_audio_counters_emit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The audio router wraps inbound chunks in a transport.receive span."""
-    from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+    from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 
     tracer = _FakeTracer()
     meter = _FakeMeter()
@@ -657,7 +657,7 @@ async def test_turn_commit_span_emits_on_text_turn(monkeypatch: pytest.MonkeyPat
 async def test_agent_tool_span_emits_on_tool_call(monkeypatch: pytest.MonkeyPatch) -> None:
     """A turn that emits a tool_started event should open agent.tool span."""
     from easycat import create_text_session
-    from easycat.integrations.agents.base import AgentBridgeEvent
+    from easycat.agents.base import AgentBridgeEvent
     from tests._bridge_helpers import _TestBridgeBase
 
     class _ToolBridge(_TestBridgeBase):

@@ -217,7 +217,7 @@ while it talks.
 
 | Question | Who answers it in `src/easycat/` |
 |---|---|
-| Whose turn is it? | `turn_manager.py` |
+| Whose turn is it? | `session/turn_manager.py` |
 | In what order is each chunk cleaned, checked and transcribed? | `session/_audio_router.py` |
 | What happens once the user stops? | `session/_turn_runner.py` |
 | How does text become queued sound? | `session/_tts_scheduler.py` |

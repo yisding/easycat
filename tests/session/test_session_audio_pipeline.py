@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from easycat._turn_context import TurnContext
-from easycat.audio_format import AudioChunk
+from easycat.audio.format import AudioChunk
+from easycat.audio.noise_reduction import PassthroughNoiseReducer
 from easycat.cancel import CancelToken
 from easycat.events import (
     AgentDelta,
@@ -27,11 +27,11 @@ from easycat.events import (
     VADStartSpeaking,
     VADStopSpeaking,
 )
-from easycat.noise_reduction import PassthroughNoiseReducer
 from easycat.session._session import Session
+from easycat.session._turn_context import TurnContext
 from easycat.session._types import TurnState
+from easycat.session.turn_manager import TurnManagerConfig, TurnManagerState
 from easycat.timeouts import AgentTimeoutError
-from easycat.turn_manager import TurnManagerConfig, TurnManagerState
 from tests.session._session_core_helpers import (
     _FAST_TURN,
     AutoTurnSTT,

@@ -8,13 +8,13 @@ from typing import TYPE_CHECKING
 from easycat.transports._telephony_media import parse_call_direction
 
 if TYPE_CHECKING:
-    from easycat.transports.twilio_media import TwilioTransportConfig
+    from easycat.transports.twilio import TwilioTransportConfig
 
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from easycat.telephony._stream_tokens import StreamTokenContext
 from easycat.telephony.call_identity import CallIdentity
+from easycat.telephony.stream_tokens import StreamTokenContext
 from easycat.transports._telephony_media import parse_wire_int as _parse_twilio_int
 from easycat.transports._telephony_media import run_stream_token_validation
 

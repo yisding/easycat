@@ -7,7 +7,7 @@ import contextlib
 
 import pytest
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import Error, ErrorStage, EventBus, TTSEvent, TTSEventType
 from easycat.timeouts import (
     AgentTimeoutError,

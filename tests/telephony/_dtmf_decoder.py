@@ -20,7 +20,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from easycat._dtmf_tones import DTMF_SAMPLE_RATE
+from easycat.audio.dtmf_tones import DTMF_SAMPLE_RATE
 
 BLOCK_SAMPLES = 205
 HOP_SAMPLES = 40

@@ -100,7 +100,7 @@ def transport_config(name: str):
         # Needs `uv sync --extra telephony --group dev`. Twilio opens a WebSocket to this
         # process for each call. `examples/twilio_app.py` shows the webhook that tells
         # Twilio where to connect.
-        from easycat.transports.twilio_media import TwilioTransportConfig
+        from easycat.transports.twilio import TwilioTransportConfig
 
         return TwilioTransportConfig()
     raise SystemExit(f"Unknown transport: {name}")

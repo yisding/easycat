@@ -11,14 +11,14 @@ import importlib
 from typing import TYPE_CHECKING
 
 _LAZY: dict[str, tuple[str, str]] = {
-    "CartesiaTTS": ("easycat.tts.cartesia_tts", "CartesiaTTS"),
-    "CartesiaTTSConfig": ("easycat.tts.cartesia_tts", "CartesiaTTSConfig"),
-    "DeepgramTTS": ("easycat.tts.deepgram_tts", "DeepgramTTS"),
-    "DeepgramTTSConfig": ("easycat.tts.deepgram_tts", "DeepgramTTSConfig"),
-    "ElevenLabsTTS": ("easycat.tts.elevenlabs_tts", "ElevenLabsTTS"),
-    "ElevenLabsTTSConfig": ("easycat.tts.elevenlabs_tts", "ElevenLabsTTSConfig"),
-    "OpenAITTS": ("easycat.tts.openai_tts", "OpenAITTS"),
-    "OpenAITTSConfig": ("easycat.tts.openai_tts", "OpenAITTSConfig"),
+    "CartesiaTTS": ("easycat.tts.cartesia", "CartesiaTTS"),
+    "CartesiaTTSConfig": ("easycat.tts.cartesia", "CartesiaTTSConfig"),
+    "DeepgramTTS": ("easycat.tts.deepgram", "DeepgramTTS"),
+    "DeepgramTTSConfig": ("easycat.tts.deepgram", "DeepgramTTSConfig"),
+    "ElevenLabsTTS": ("easycat.tts.elevenlabs", "ElevenLabsTTS"),
+    "ElevenLabsTTSConfig": ("easycat.tts.elevenlabs", "ElevenLabsTTSConfig"),
+    "OpenAITTS": ("easycat.tts.openai", "OpenAITTS"),
+    "OpenAITTSConfig": ("easycat.tts.openai", "OpenAITTSConfig"),
     "TTSBase": ("easycat.tts.base", "TTSBase"),
     "create_tts": ("easycat.tts.factory", "create_tts"),
 }
@@ -26,11 +26,11 @@ _LAZY: dict[str, tuple[str, str]] = {
 
 if TYPE_CHECKING:
     from easycat.tts.base import TTSBase
-    from easycat.tts.cartesia_tts import CartesiaTTS, CartesiaTTSConfig
-    from easycat.tts.deepgram_tts import DeepgramTTS, DeepgramTTSConfig
-    from easycat.tts.elevenlabs_tts import ElevenLabsTTS, ElevenLabsTTSConfig
+    from easycat.tts.cartesia import CartesiaTTS, CartesiaTTSConfig
+    from easycat.tts.deepgram import DeepgramTTS, DeepgramTTSConfig
+    from easycat.tts.elevenlabs import ElevenLabsTTS, ElevenLabsTTSConfig
     from easycat.tts.factory import create_tts
-    from easycat.tts.openai_tts import OpenAITTS, OpenAITTSConfig
+    from easycat.tts.openai import OpenAITTS, OpenAITTSConfig
 
 
 def __getattr__(name: str):  # PEP 562

@@ -1,4 +1,4 @@
-"""Unit tests for the unified ``easycat.server.auth`` layer.
+"""Unit tests for the unified ``easycat._internal.auth`` layer.
 
 These exercise behavior (not call-spy assertions) for the bearer/query token
 policies, the structured non-loopback bind guard, the env helper, and the
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from easycat.server.auth import (
+from easycat._internal.auth import (
     EASYCAT_SERVE_TOKEN_ENV,
     BearerTokenAuth,
     authorized_bind,

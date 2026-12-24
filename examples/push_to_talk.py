@@ -27,7 +27,7 @@ from easycat import (
     TurnMode,
     create_session,
 )
-from easycat.push_to_talk import run_stdin_push_to_talk_session
+from easycat.session.push_to_talk import run_stdin_push_to_talk_session
 
 
 def main() -> None:

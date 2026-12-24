@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import (
     Event,
     STTEvent,
@@ -246,7 +246,7 @@ def scripted_turn_config(
     The audio is synthetic: this exercises pipeline wiring, not speech quality.
     """
     from easycat.config import EasyConfig
-    from easycat.turn_manager import TurnManagerConfig
+    from easycat.session.turn_manager import TurnManagerConfig
 
     providers = scripted_turn_providers(transcript=transcript, reply=reply)
     return EasyConfig.mic(

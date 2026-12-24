@@ -278,7 +278,7 @@ record a **journal**, and the file it is saved in a **bundle**. Each script prin
 end. Open one:
 
 ```python
-from easycat.debug.testing import load_bundle
+from easycat.testing.turns import load_bundle
 
 b = load_bundle("docs/teaching/02-transcribe/runs/<file>.bundle")
 for rec in b.records():
@@ -295,7 +295,7 @@ them.
 
 | This chapter | EasyCat | What it prevents |
 |---|---|---|
-| `segments.append(event.text)`, joined at the end | Finals collect in the turn: `TurnContext.append_stt_segment()` and `transcript_text` in `_turn_context.py` | an agent that answers the first half of a sentence |
+| `segments.append(event.text)`, joined at the end | Finals collect in the turn: `TurnContext.append_stt_segment()` and `transcript_text` in `session/_turn_context.py` | an agent that answers the first half of a sentence |
 | The microphone stays open for five seconds | The turn manager decides when the turn is over, from voice detection and the text | a caller waiting for a fixed timer, or being cut off by one |
 | `end_stream()` once, when the time is up | `STTCommitter` in `session/` asks for a final whenever the caller falls silent, and waits only a limited time for it | a turn that hangs because the provider never sends its last final |
 | Every chunk is sent, room noise included | Chunks go to the recognizer while a turn is open, starting with a little audio from before it | words invented from background noise |
@@ -399,12 +399,12 @@ hard "they have finished" is to decide.
 +import numpy as np
 
  from easycat import LocalTransportConfig
--from easycat.audio_format import AudioChunk
-+from easycat.audio_format import PCM16_MONO_24K
-+from easycat.debug.export import export_debug_bundle
+-from easycat.audio.format import AudioChunk
++from easycat.audio.format import PCM16_MONO_24K
++from easycat.bundles.export import export_debug_bundle
 +from easycat.events import EventBus, STTEventType
++from easycat.journal import InMemoryRingBuffer, JournalRecordKind
 +from easycat.providers import STTProvider, close_if_supported
-+from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
 +from easycat.stt.factory import create_stt
  from easycat.transports.local import LocalTransport
 

@@ -31,7 +31,7 @@ offline: `EasyConfig` validates credentials at construction, so the offline
 test stops at the agent. A green run means the app is wired and the pipeline
 is healthy; it says nothing about live model quality — an offline stub cannot
 decide which tool a model calls, so `assert_tool_called` belongs in a live or
-bundle-backed test. Build on it with the helpers in `easycat.debug.testing`:
+bundle-backed test. Build on it with the helpers in `easycat.testing.turns`:
 
 - `run_text_turn(agent_or_config, "...")` drives one real text turn
   and returns a journal-backed `TurnResult`.

@@ -33,8 +33,8 @@ from pathlib import Path
 from openai import AsyncOpenAI
 
 from easycat import LocalTransportConfig, SmartTurnConfig
-from easycat.audio_format import PCM16_MONO_24K, AudioChunk
-from easycat.debug.export import export_debug_bundle
+from easycat.audio.format import PCM16_MONO_24K, AudioChunk
+from easycat.bundles.export import export_debug_bundle
 from easycat.events import (
     EventBus,
     STTEventType,
@@ -42,12 +42,12 @@ from easycat.events import (
     VADStartSpeaking,
     VADStopSpeaking,
 )
+from easycat.journal import InMemoryRingBuffer, JournalRecordKind
 from easycat.providers import close_if_supported
-from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
 from easycat.session import split_at_sentence_boundaries
 from easycat.smart_turn import create_smart_turn
-from easycat.strip_markdown import strip_markdown
 from easycat.stt.factory import create_stt
+from easycat.text.markdown import strip_markdown
 from easycat.transports.local import LocalTransport
 from easycat.tts.factory import create_tts
 from easycat.tts.input import TTSInput

@@ -6,13 +6,11 @@ import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from easycat._numeric import require_finite_positive_float, require_probability
-from easycat.smart_turn._base import SmartTurnProvider
-from easycat.smart_turn._onnx import SmartTurnONNX
+from easycat._internal.numeric import require_finite_positive_float, require_probability
+from easycat.smart_turn.base import SmartTurnProvider
+from easycat.smart_turn.onnx import SmartTurnONNX
 
-_BUNDLED_MODEL = str(
-    Path(__file__).resolve().parent.parent / "models" / "smart-turn-v3.2-cpu.onnx"
-)
+_BUNDLED_MODEL = str(Path(__file__).resolve().parent / "models" / "smart-turn-v3.2-cpu.onnx")
 
 logger = logging.getLogger(__name__)
 

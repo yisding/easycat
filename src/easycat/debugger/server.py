@@ -36,7 +36,7 @@ import webbrowser
 from pathlib import Path
 from typing import Any
 
-from easycat.debug.bundle import RunBundle
+from easycat.bundles.bundle import RunBundle
 from easycat.debugger._aec_routes import AecRoutes
 from easycat.debugger._audio_routes import AudioRoutes
 from easycat.debugger._bundle_routes import BundleRoutes

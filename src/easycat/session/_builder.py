@@ -18,8 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from easycat._bounded_queue import BoundedAudioQueue, DropPolicy
-from easycat._turn_context import TurnContext
+from easycat.audio.queue import BoundedAudioQueue, DropPolicy
 from easycat.cancel import CancelToken
 from easycat.events import (
     CallAnswered,
@@ -32,23 +31,24 @@ from easycat.events import (
     VADStartSpeaking,
     VADStopSpeaking,
 )
-from easycat.runtime.context import RunContext
-from easycat.runtime.records import NO_TURN_ID
+from easycat.journal.records import NO_TURN_ID
 from easycat.session._audio_router import AudioRouter
 from easycat.session._greeting import GreetingController
 from easycat.session._journal_sink import SessionJournalSink
+from easycat.session._run_context import RunContext
+from easycat.session._stages.agent import AgentStage
+from easycat.session._stages.audio import AudioStage
+from easycat.session._stages.stt import STTStage
+from easycat.session._stages.transport import TransportStage
+from easycat.session._stages.tts import TTSStage
+from easycat.session._stages.turn import TurnStage
+from easycat.session._stages.vad import VADStage
 from easycat.session._stt_committer import STTCommitter
 from easycat.session._tts_scheduler import TTSScheduler
+from easycat.session._turn_context import TurnContext
 from easycat.session._turn_runner import TurnRunner
 from easycat.session._warmup import AudioResamplingWarmup, WarmupRunner
 from easycat.session._wiring import _SessionTurnHandle, build_wiring
-from easycat.stages.agent import AgentStage
-from easycat.stages.audio import AudioStage
-from easycat.stages.stt import STTStage
-from easycat.stages.transport import TransportStage
-from easycat.stages.tts import TTSStage
-from easycat.stages.turn import TurnStage
-from easycat.stages.vad import VADStage
 
 if TYPE_CHECKING:
     from easycat.session._session import Session

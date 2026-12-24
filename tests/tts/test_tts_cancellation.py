@@ -13,9 +13,9 @@ import json
 import struct
 from unittest.mock import patch
 
-from easycat.tts.deepgram_tts import DeepgramTTS, DeepgramTTSConfig
-from easycat.tts.elevenlabs_tts import ElevenLabsTTS, ElevenLabsTTSConfig
-from easycat.tts.openai_tts import OpenAITTS, OpenAITTSConfig
+from easycat.tts.deepgram import DeepgramTTS, DeepgramTTSConfig
+from easycat.tts.elevenlabs import ElevenLabsTTS, ElevenLabsTTSConfig
+from easycat.tts.openai import OpenAITTS, OpenAITTSConfig
 from tests.tts._deepgram_socket import QueueDeepgramSocket
 from tests.tts._harness import ScriptedContextSocket
 

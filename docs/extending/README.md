@@ -53,9 +53,9 @@ injection:
 - `register_stt_provider` / entry-point group `easycat.stt_providers`
 - `register_tts_provider` / entry-point group `easycat.tts_providers`
 - `register_vad_provider` / entry-point group `easycat.vad_providers`
-- `easycat.noise_reduction.register_noise_reducer_provider` /
+- `easycat.audio.noise_reduction.register_noise_reducer_provider` /
   entry-point group `easycat.noise_reducer_providers`
-- `easycat.echo_cancellation.register_echo_canceller_provider` /
+- `easycat.audio.echo_cancellation.register_echo_canceller_provider` /
   entry-point group `easycat.echo_canceller_providers`
 
 ## Verifying conformance

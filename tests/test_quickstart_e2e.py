@@ -112,7 +112,7 @@ async def test_quickstart_public_api_imports_resolve() -> None:
         create_session,
         create_text_session,
     )
-    from easycat.integrations.agents import (  # noqa: F401
+    from easycat.agents import (  # noqa: F401
         AgentRunner,
         AgentRunnerConfig,
         OpenAIAgentsBridge,

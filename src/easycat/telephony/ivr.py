@@ -24,17 +24,17 @@ from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol, Self, runtime_checkable
 
-from easycat._dtmf_tones import DTMFPlaybackCancelled, DTMFToneConfig
-from easycat._epoch import Epoch, Lease
-from easycat._numeric import require_non_negative_number, require_positive_number
+from easycat._internal.epoch import Epoch, Lease
+from easycat._internal.numeric import require_non_negative_number, require_positive_number
+from easycat._internal.task_scope import BackgroundTaskScope
+from easycat.audio.dtmf_tones import DTMFPlaybackCancelled, DTMFToneConfig
 from easycat.events import EventBus, EventSubscription, IVRAction, IVRActionType, STTFinal
-from easycat.runtime.scope import BackgroundTaskScope
 from easycat.telephony._ivr_decision import IVRAgentDecision, parse_ivr_agent_decision
 from easycat.telephony.dtmf import is_valid_dtmf_output
 from easycat.telephony.twiml import twiml_play_digits
 
 if TYPE_CHECKING:
-    from easycat.session._media_output import SessionMediaOutput
+    from easycat.session.media_output import SessionMediaOutput
 
 logger = logging.getLogger(__name__)
 _IVR_PROMPT_TIMER_MEMBER = "ivr_prompt_timeout"

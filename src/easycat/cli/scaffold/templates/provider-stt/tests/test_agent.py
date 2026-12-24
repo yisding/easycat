@@ -17,7 +17,7 @@ import re
 
 import pytest
 from easycat import available_stt_providers, create_stt
-from easycat.debug.testing import (
+from easycat.testing.turns import (
     assert_latency,
     assert_no_error,
     assert_turn_completed,

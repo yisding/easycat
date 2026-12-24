@@ -30,7 +30,7 @@ EXCLUDED_EXTRAS: dict[str, str] = {
 }
 
 
-_BRIDGE_TESTS = "tests/integrations/agents/test_real_sdk_bridge_contracts.py"
+_BRIDGE_TESTS = "tests/agents/test_real_sdk_bridge_contracts.py"
 
 # Tests that run an adapter against the real package. They skip when it is
 # missing, so the nightly job runs them with ``--fail-on-skip``.

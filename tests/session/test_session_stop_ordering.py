@@ -8,9 +8,9 @@ from typing import Any
 
 import pytest
 
-from easycat._epoch import Lease
-from easycat._turn_context import TurnContext
+from easycat._internal.epoch import Lease
 from easycat.session._session import Session
+from easycat.session._turn_context import TurnContext
 from easycat.session.actions import SessionAction, SessionActionResult
 from tests.session._session_core_helpers import (
     FakeSTT,

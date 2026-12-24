@@ -141,7 +141,7 @@ them, so 2 are still missing.
 
 ## 4. Find the five states
 
-**Task.** Open `src/easycat/turn_manager.py` and find `TurnManagerState`. For the sentence "the
+**Task.** Open `src/easycat/session/turn_manager.py` and find `TurnManagerState`. For the sentence "the
 capital of France is... uh... Paris", write down the states EasyCat goes through if the pause is 200
 ms and if it is two seconds. EasyCat writes every change to its journal as a `turn_state_changed`
 record that says why it happened. Search the file for `speech_resumed` and `silence_timeout`, and

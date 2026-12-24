@@ -28,7 +28,7 @@ audio pipeline, journal, and latency metrics) runs end to end. A green
 run means the app is wired and the pipeline is healthy.
 
 It says nothing about live model quality. Build on it with the helpers
-in `easycat.debug.testing`:
+in `easycat.testing.turns`:
 
 - `run_text_turn(agent_or_config, "...")` drives one real text turn
   and returns a journal-backed `TurnResult`.

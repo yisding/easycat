@@ -25,7 +25,7 @@ from easycat import (
 from easycat.events import CallAnswered, CallEnded, EventBus, ScreeningResponse
 from easycat.session._silent import NoopAgent
 from easycat.transports.local import LocalTransport, LocalTransportConfig
-from easycat.transports.twilio_media import TwilioTransport, TwilioTransportConfig
+from easycat.transports.twilio import TwilioTransport, TwilioTransportConfig
 from tests.session._session_core_helpers import FakeTransport, _full_config
 
 
@@ -118,7 +118,7 @@ async def test_helpers_subscribe_before_transport_emits_deferred_answered() -> N
 
 @pytest.mark.asyncio
 async def test_session_stop_cancels_outbound_hold_audio_helper() -> None:
-    from easycat.config._telephony_wiring import (
+    from easycat.telephony.wiring import (
         TelephonyHelpers,
         wire_outbound_pipeline,
     )
@@ -257,17 +257,17 @@ async def test_greeting_not_spoken_when_disabled() -> None:
 async def test_agent_screening_prompt_does_not_include_untrusted_transcript() -> None:
     from collections.abc import AsyncIterator
 
-    from easycat.cancel import CancelToken
-    from easycat.config._telephony_wiring import (
-        TelephonyHelpers,
-        wire_outbound_pipeline,
-    )
-    from easycat.integrations.agents.base import (
+    from easycat.agents.base import (
         AgentBridgeEvent,
         AgentRecorder,
         AgentTurnInput,
     )
+    from easycat.cancel import CancelToken
     from easycat.telephony.screening import ScreeningResponse
+    from easycat.telephony.wiring import (
+        TelephonyHelpers,
+        wire_outbound_pipeline,
+    )
     from tests._bridge_helpers import _TestBridgeBase
 
     class RecordingBridge(_TestBridgeBase):

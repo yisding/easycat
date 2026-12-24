@@ -27,33 +27,33 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
-from easycat._concurrency import LifecycleGate, shielded_cleanup
-from easycat._epoch import Epoch, Lease
-from easycat._extras import require_module
-from easycat._net import normalize_auth_token
-from easycat.audio_format import AudioChunk
-from easycat.runtime._event_tasks import RuntimeTaskScope
-from easycat.runtime.scope import RuntimeScope
-from easycat.teardown_budgets import (
+from easycat._internal.concurrency import LifecycleGate, shielded_cleanup
+from easycat._internal.epoch import Epoch, Lease
+from easycat._internal.event_tasks import RuntimeTaskScope
+from easycat._internal.extras import require_module
+from easycat._internal.net import normalize_auth_token
+from easycat._internal.task_scope import RuntimeScope
+from easycat._internal.teardown_budgets import (
     WEBRTC_OFFER_CANCEL_DRAIN_TIMEOUT_S as _OFFER_CANCEL_DRAIN_TIMEOUT_S,
 )
-from easycat.transports._base import (
-    AudioQueueMixin,
-    _raise_rollback_cancellation,
-    make_version_info,
-)
+from easycat.audio.format import AudioChunk
 from easycat.transports._webrtc_audio import (
     WEBRTC_SAMPLE_RATE,
     OutboundAudioSource,
     audio_frame_pcm16_bytes,
 )
-from easycat.transports._webrtc_config import (
+from easycat.transports.base import (
+    AudioQueueMixin,
+    _raise_rollback_cancellation,
+    make_version_info,
+)
+from easycat.transports.webrtc_config import (
     ICEServer,
     WebRTCTransportConfig,
     webrtc_ice_servers_from_env,
     webrtc_transport_config_from_env,
 )
-from easycat.transports._webrtc_stats import WebRTCStatsState
+from easycat.transports.webrtc_stats import WebRTCStatsState
 
 __all__ = [
     "ICEServer",
@@ -64,8 +64,8 @@ __all__ = [
 ]
 
 if TYPE_CHECKING:
-    from easycat.server._webrtc_handlers import WebRTCSignalingHandlers
-    from easycat.server.auth import AuthPolicy
+    from easycat._internal.auth import AuthPolicy
+    from easycat.transports.webrtc_signaling import WebRTCSignalingHandlers
 
 logger = logging.getLogger(__name__)
 
@@ -220,11 +220,11 @@ class WebRTCTransport(AudioQueueMixin):
         """Build the unified bearer-token policy, or ``None`` for open access.
 
         No configured token maps to ``None`` (open); otherwise a
-        :class:`~easycat.server.auth.BearerTokenAuth` carrying ``allow_query_token``
+        :class:`~easycat._internal.auth.BearerTokenAuth` carrying ``allow_query_token``
         is returned. Imported lazily so ``import easycat.transports.webrtc`` pulls
         no server package.
         """
-        from easycat.server.auth import BearerTokenAuth
+        from easycat._internal.auth import BearerTokenAuth
 
         token = normalize_auth_token(self._config.auth_token)
         if token is None:
@@ -239,7 +239,7 @@ class WebRTCTransport(AudioQueueMixin):
         ``_has_bundled_client``; the per-server rate-limit / record state persists
         across calls via the shared ``self._stats_state`` object passed in.
         """
-        from easycat.server._webrtc_handlers import WebRTCSignalingHandlers
+        from easycat.transports.webrtc_signaling import WebRTCSignalingHandlers
 
         return WebRTCSignalingHandlers(
             self._config,
@@ -258,7 +258,7 @@ class WebRTCTransport(AudioQueueMixin):
             self._enqueue_sentinel()
 
     # The stateless signaling surface (CORS, auth, stats permission/quota/deque)
-    # lives ONCE in ``easycat.server._webrtc_handlers.WebRTCSignalingHandlers``;
+    # lives ONCE in ``easycat.transports.webrtc_signaling.WebRTCSignalingHandlers``;
     # these thin delegators keep the transport's private names for the offer path
     # and the transport unit tests. ``_request_authorized`` is retained (rather
     # than inlined) because the offer path and the auth tests call it by name.
@@ -300,7 +300,7 @@ class WebRTCTransport(AudioQueueMixin):
                 "again before reconnecting"
             ) from self._disconnect_cleanup_error
 
-        from easycat.server.auth import authorized_bind, enforce_bind_guard
+        from easycat._internal.auth import authorized_bind, enforce_bind_guard
 
         auth_policy = self._auth_policy()
         try:
@@ -765,7 +765,7 @@ class WebRTCTransport(AudioQueueMixin):
         if self._pc is None or self._outbound_track is None:
             return False
 
-        from easycat._audio_utils import resample, to_mono, validate_pcm16_format
+        from easycat.audio.convert import resample, to_mono, validate_pcm16_format
 
         # Transport sends have a per-call delivery result and no tail-send
         # phase. Keep this fallback conversion immediate; normal configured
@@ -1266,7 +1266,7 @@ class WebRTCTransport(AudioQueueMixin):
         Always enqueues a sentinel on exit so that ``receive_audio()`` does not
         block indefinitely if the track ends without a connection-state callback.
         """
-        from easycat._audio_utils import PCM16StreamResampler, to_mono
+        from easycat.audio.convert import PCM16StreamResampler, to_mono
 
         target_rate = self._config.audio_format.sample_rate
         target_format = self._config.audio_format

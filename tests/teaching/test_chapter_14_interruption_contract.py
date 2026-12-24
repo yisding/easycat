@@ -13,13 +13,13 @@ from typing import Self
 import pytest
 
 from easycat import create_text_session
-from easycat.cancel import CancelToken
-from easycat.integrations.agents.base import (
+from easycat.agents.base import (
     NULL_RECORDER,
     AgentTurnInput,
     ShallowModeInterruptionError,
 )
-from easycat.integrations.agents.generic_workflow import GenericWorkflowBridge
+from easycat.agents.workflow import GenericWorkflowBridge
+from easycat.cancel import CancelToken
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "14-bring-your-own-agent"

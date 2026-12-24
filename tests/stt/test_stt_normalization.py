@@ -22,9 +22,9 @@ import httpx
 import pytest
 
 from easycat.events import STTEvent, STTEventType, WordTimestamp
-from easycat.stt.deepgram_provider import DeepgramSTT, DeepgramSTTConfig
-from easycat.stt.elevenlabs_provider import ElevenLabsSTT, ElevenLabsSTTConfig
-from easycat.stt.openai_provider import OpenAISTT, OpenAISTTConfig
+from easycat.stt.deepgram import DeepgramSTT, DeepgramSTTConfig
+from easycat.stt.elevenlabs import ElevenLabsSTT, ElevenLabsSTTConfig
+from easycat.stt.openai import OpenAISTT, OpenAISTTConfig
 from tests.stt.helpers import collect_stt_events, generate_pcm_sine, make_audio_chunks
 
 # ── Fixture helpers ──────────────────────────────────────────────

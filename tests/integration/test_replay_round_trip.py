@@ -19,15 +19,15 @@ from typing import Any
 
 import pytest
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
-from easycat.debug.bundle import RunBundle
-from easycat.debug.export import export_debug_bundle
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+from easycat.bundles.bundle import RunBundle
+from easycat.bundles.export import export_debug_bundle
 from easycat.events import STTEvent, STTEventType, TTSEvent, TTSEventType
-from easycat.runtime import InMemoryRingBuffer
-from easycat.runtime.artifacts import InMemoryArtifactStore
+from easycat.journal import InMemoryRingBuffer
+from easycat.journal.artifacts import InMemoryArtifactStore
 from easycat.session._session import Session
 from easycat.session._types import SessionConfig
-from easycat.turn_manager import TurnManagerConfig
+from easycat.session.turn_manager import TurnManagerConfig
 
 
 def _chunk(data: bytes = b"\x01\x02\x03\x04") -> AudioChunk:

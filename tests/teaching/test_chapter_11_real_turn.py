@@ -7,7 +7,7 @@ import re
 import sys
 from pathlib import Path
 
-from easycat.debug.testing import load_bundle
+from easycat.testing.turns import load_bundle
 from tests.teaching import _script_runner as script_runner
 
 ROOT = Path(__file__).resolve().parents[2]

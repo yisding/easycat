@@ -227,7 +227,7 @@ that turn, and the caller hears your `on_agent_failure` line. The next turn trie
 The [EasyConfig reference](../../reference/easyconfig.md#mcp-servers) lists the accepted
 addresses and shows what to do when a server needs a header or a key.
 
-In the source, `session/actions.py` holds the queue and `llm_output_processing.py` holds
+In the source, `session/actions.py` holds the queue and `text/processors.py` holds
 the processors.
 
 Continue with [the exercises](./EXERCISES.md).

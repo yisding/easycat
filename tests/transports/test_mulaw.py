@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import struct
 
-from easycat.transports import twilio_media
-from easycat.transports.twilio_media import (
+from easycat.transports import twilio as twilio_media
+from easycat.transports.twilio import (
     _mulaw_decode_sample,
     _mulaw_encode_sample,
     mulaw_to_pcm16,

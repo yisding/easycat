@@ -1,1 +1,0 @@
-"""EasyCat framework integrations."""

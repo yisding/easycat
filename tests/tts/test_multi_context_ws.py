@@ -8,8 +8,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from easycat._concurrency import RuntimeSupervisor
-from easycat.runtime.scope import RuntimeScope, RuntimeScopeState
+from easycat._internal.concurrency import RuntimeSupervisor
+from easycat._internal.task_scope import RuntimeScope, RuntimeScopeState
 from easycat.tts import _multi_context_ws as multi_context_ws_module
 from easycat.tts._multi_context_ws import (
     _READER_TASK,

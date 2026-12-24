@@ -14,7 +14,7 @@ import base64
 
 import pytest
 
-from easycat.runtime import JournalRecordKind
+from easycat.journal import JournalRecordKind
 from tests.e2e._audio import (
     scale_pcm16,
     sine_pcm16,
@@ -131,7 +131,7 @@ async def test_sample_rate_mismatch_resamples(
 ) -> None:
     """Client announces 44.1 kHz; pipeline at 16 kHz must accept via
     transport-side resampling."""
-    from easycat._audio_utils import resample
+    from easycat.audio.convert import resample
     from tests.e2e._clients import WSVoiceClient
 
     handle, _ = await _make_scripted_server(monkeypatch, ws_server_factory, transcripts=["hello"])
@@ -247,7 +247,7 @@ async def test_twilio_outbound_track_and_wrong_stream_sid_are_ignored(
     """TwilioConnectionTransport must drop outbound_track frames and
     mismatched streamSids without affecting STT input."""
     from easycat import create_session
-    from easycat.transports.twilio_media import TwilioConnectionTransport
+    from easycat.transports.twilio import TwilioConnectionTransport
     from tests.e2e._clients import TwilioVoiceClient
     from tests.integration.harness import (
         RecordingTTS,

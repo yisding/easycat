@@ -309,9 +309,9 @@ EasyCat also waits 500 ms by default. It starts the clock from something else:
 
 | The parrot | EasyCat | What that prevents |
 |---|---|---|
-| times the gap between text messages | `TurnManager` in `turn_manager.py` starts its timer when the voice detector stops hearing speech | firing in the middle of a sentence |
+| times the gap between text messages | `TurnManager` in `session/turn_manager.py` starts its timer when the voice detector stops hearing speech | firing in the middle of a sentence |
 | speaks, then finds out you were not done | while the timer runs the turn is only *paused*; if speech comes back in time, the timer is cancelled and the turn goes on | splitting one sentence at a short pause |
-| keeps the newest text | `TurnContext.transcript_text` in `_turn_context.py` joins the segments of a turn | losing the first half |
+| keeps the newest text | `TurnContext.transcript_text` in `session/_turn_context.py` joins the segments of a turn | losing the first half |
 | speaks on a partial | the agent runs once the turn has ended | saying things twice |
 | is done with a reply once it is in the queue | the session counts the bot as speaking until you have heard the last sound | missing your interruption, and talking on, because the bot thinks it has finished |
 | always waits the same time | 200 ms after a final that ends in `.`, `!` or `?`, and optionally a model that judges whether the sentence sounds finished | everyone paying for the slowest speaker |
@@ -408,14 +408,14 @@ speaker, and it creates a new problem with the first syllable of every sentence.
 -import numpy as np
 
  from easycat import LocalTransportConfig
- from easycat.audio_format import PCM16_MONO_24K
- from easycat.debug.export import export_debug_bundle
+ from easycat.audio.format import PCM16_MONO_24K
+ from easycat.bundles.export import export_debug_bundle
 -from easycat.events import EventBus, STTEventType
--from easycat.providers import STTProvider, close_if_supported
 +from easycat.events import Error, EventBus, STTEvent, STTEventType
+ from easycat.journal import InMemoryRingBuffer, JournalRecordKind
+-from easycat.providers import STTProvider, close_if_supported
 +from easycat.providers import close_if_supported
 +from easycat.recipes import speak
- from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
  from easycat.stt.factory import create_stt
  from easycat.transports.local import LocalTransport
 

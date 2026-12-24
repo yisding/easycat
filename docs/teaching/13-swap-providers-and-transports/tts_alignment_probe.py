@@ -14,16 +14,16 @@ import json
 from collections.abc import Callable
 
 from easycat import EasyConfig
-from easycat.audio_format import PCM16_MONO_16K
-from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTTConfig
+from easycat.audio.format import PCM16_MONO_16K
+from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
 from easycat.transports.local import LocalTransportConfig
-from easycat.transports.twilio_media import TwilioTransportConfig
+from easycat.transports.twilio import TwilioTransportConfig
 from easycat.transports.webrtc import WebRTCTransportConfig
 from easycat.transports.websocket import WebSocketTransportConfig
-from easycat.tts.cartesia_tts import CartesiaTTSConfig
-from easycat.tts.deepgram_tts import DeepgramTTSConfig
-from easycat.tts.elevenlabs_tts import ElevenLabsTTSConfig
-from easycat.tts.openai_tts import _OPENAI_PCM_FORMAT, OpenAITTSConfig
+from easycat.tts.cartesia import CartesiaTTSConfig
+from easycat.tts.deepgram import DeepgramTTSConfig
+from easycat.tts.elevenlabs import ElevenLabsTTSConfig
+from easycat.tts.openai import _OPENAI_PCM_FORMAT, OpenAITTSConfig
 
 TTSConfig = CartesiaTTSConfig | DeepgramTTSConfig | ElevenLabsTTSConfig | OpenAITTSConfig
 

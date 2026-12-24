@@ -78,7 +78,7 @@ reporter to confirm intended behaviour before filing.
   an outbound-call endpoint, and the one-use media-stream token.
 - **Recording and redaction** —
   [`docs/observability.md`](docs/observability.md) and
-  [`src/easycat/runtime/DURABILITY.md`](src/easycat/runtime/DURABILITY.md):
+  [`src/easycat/journal/DURABILITY.md`](src/easycat/journal/DURABILITY.md):
   what the journal stores, `journal_redaction="secrets"` (the default) versus
   the irreversible `"pii"` mode, and what a redacted export does and does not
   remove.

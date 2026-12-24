@@ -163,7 +163,7 @@ A string has room for a provider and a model. For a voice, a language, or a spee
 the provider's config class:
 
 ```python
-from easycat.tts.openai_tts import OpenAITTSConfig
+from easycat.tts.openai import OpenAITTSConfig
 
 tts = OpenAITTSConfig(api_key=require_env("OPENAI_API_KEY"), voice="nova")
 app = VoiceApp(agent=agent, stt="deepgram/nova-2", tts=tts)

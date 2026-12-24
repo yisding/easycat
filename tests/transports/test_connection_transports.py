@@ -13,9 +13,9 @@ import json
 import pytest
 import websockets
 
-from easycat.audio_format import PCM16_MONO_8K, PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_8K, PCM16_MONO_16K, AudioChunk
 from easycat.events import DTMF, EventBus, PlaybackMarkAck
-from easycat.transports.twilio_media import (
+from easycat.transports.twilio import (
     TwilioConnectionTransport,
     pcm16_to_mulaw,
 )

@@ -135,7 +135,7 @@ avoid importing `Session` at runtime from a lower layer.
 
 Session-wide state includes providers, event bus, journal, helper list,
 runtime scope, and lifecycle flags. Turn-specific mutable state belongs in
-[`TurnContext`](../../src/easycat/_turn_context.py):
+[`TurnContext`](../../src/easycat/session/_turn_context.py):
 
 - turn id and monotonically increasing generation;
 - the turn's `CancelToken`;
@@ -217,7 +217,7 @@ and the broader lifecycle scenarios in
 ## 2.6 Background Task Ownership
 
 Async code is not owned merely because a variable once referenced its task.
-[`RuntimeScope`](../../src/easycat/runtime/scope.py) retains named tasks until
+[`RuntimeScope`](../../src/easycat/_internal/task_scope.py) retains named tasks until
 they are drained, supports group cancellation, and can write scheduled and
 terminal journal records. It owns runtime work such as:
 
@@ -240,7 +240,7 @@ task cancellation. Each member declares graceful and force policies with a
 named cohort, optional token signal, `finish` or `cancel` task action, and
 optional grace/hard budgets. Those budgets are not literals scattered through
 the call sites: every teardown deadline is a named constant in
-[`teardown_budgets.py`](../../src/easycat/teardown_budgets.py), so all of them
+[`_internal/teardown_budgets.py`](../../src/easycat/_internal/teardown_budgets.py), so all of them
 can be read and compared in one place. (Those are *teardown* budgets; the
 per-stage STT/agent/TTS deadlines are a different thing, in §4.4.) Teardown synchronously signals every member in a
 cohort before awaiting any sibling, then drains cohorts in an explicit phase
@@ -287,7 +287,7 @@ concurrency.
 
 - `stop(force=False)` lets the reply in progress and confirmed application
   prompt work finish, each within a bound from
-  [`teardown_budgets.py`](../../src/easycat/teardown_budgets.py), then drains
+  [`_internal/teardown_budgets.py`](../../src/easycat/_internal/teardown_budgets.py), then drains
   and closes the pipeline. The session counts as running until the reply has
   finished, because the outbound drain exits on the first empty queue after
   that.

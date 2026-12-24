@@ -16,9 +16,9 @@ import pytest
 import websockets.exceptions
 import websockets.frames
 
+from easycat._internal.task_scope import RuntimeScope, RuntimeSupervisor
 from easycat.events import EventBus, TransportDegraded
-from easycat.runtime.scope import RuntimeScope, RuntimeSupervisor
-from easycat.transports._base import (
+from easycat.transports.base import (
     _DEGRADED_EMIT_MIN_INTERVAL_SECONDS,
     _DEGRADED_INBOUND_QUEUE_FULL,
     _DEGRADED_MAX_DETAIL_CHARS,

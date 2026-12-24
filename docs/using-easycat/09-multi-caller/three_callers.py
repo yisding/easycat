@@ -25,9 +25,9 @@ import websockets
 
 from easycat import EasyConfig
 from easycat.server import serve_websocket_config_sessions
+from easycat.session.turn_manager import TurnManagerConfig
 from easycat.testing.scripted import ScriptedSTT, ScriptedTTS, ScriptedVAD
 from easycat.transports import WebSocketSessionServerConfig
-from easycat.turn_manager import TurnManagerConfig
 
 TOKEN = "chapter-9-demo-token"
 FRAME = bytes(640)  # 20 ms of silence at 16 kHz, 16-bit mono

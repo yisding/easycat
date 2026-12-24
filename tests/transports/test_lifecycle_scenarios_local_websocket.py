@@ -10,9 +10,9 @@ from unittest.mock import patch
 import pytest
 import websockets
 
-import easycat.transports._base as base_mod
+import easycat.transports.base as base_mod
 import easycat.transports.local as local_mod
-from easycat.audio_format import PCM16_MONO_16K, PCM16_MONO_24K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, PCM16_MONO_24K, AudioChunk
 from easycat.events import EventBus, TransportDegraded
 from easycat.transports.local import LocalTransport, LocalTransportConfig
 from easycat.transports.websocket import (

@@ -8,7 +8,7 @@ monkeypatch (``create_vad``, ``create_noise_reducer``, …) are bound here so a
 same globals :func:`create_session` resolves them from.
 
 Telephony runtime wiring is imported LAZILY (inside :func:`create_session`)
-from :mod:`easycat.config._telephony_wiring`, so a non-telephony session never
+from :mod:`easycat.telephony.wiring`, so a non-telephony session never
 loads the outbound stack.
 """
 
@@ -24,70 +24,68 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
-from easycat._pipeline_decisions import (
+from easycat._internal.provider_catalog import inject_event_bus
+from easycat._internal.provider_instances import (
     is_echo_canceller_instance,
     is_noise_reducer_instance,
     is_stt_provider_instance,
     is_tts_provider_instance,
     is_vad_provider_instance,
 )
-from easycat._provider_catalog import inject_event_bus
-from easycat.config._emergency_export import _emergency_export_enabled, install_emergency_export
-from easycat.echo_cancellation import EchoCancellationConfig, create_echo_canceller
-from easycat.errors import EasyCatError
-from easycat.events import EventBus
-from easycat.integrations.agents import ExternalAgentBridge
-from easycat.integrations.agents._agent_runner import (
+from easycat.agents import ExternalAgentBridge
+from easycat.agents.factory import auto_adapt_agent
+from easycat.agents.runner import (
     AgentRunner,
     AgentRunnerConfig,
     inject_agent_runtime,
 )
-from easycat.integrations.agents._factory import auto_adapt_agent
-from easycat.noise_reduction import (
+from easycat.audio.echo_cancellation import EchoCancellationConfig, create_echo_canceller
+from easycat.audio.noise_reduction import (
     NoiseReducerConfig,
     create_noise_reducer,
     noise_reduction_enabled,
 )
-from easycat.providers import (
-    Transport,
-    bind_identity_sink_if_supported,
-    is_passthrough_provider,
-    provider_version_info,
-)
-from easycat.runtime.artifacts import FilesystemArtifactStore, InMemoryArtifactStore
-from easycat.runtime.journal_memory import InMemoryRingBuffer
-from easycat.runtime.journal_sqlite import SqliteJournal
-from easycat.session._session import Session
-from easycat.session._silent import NoopAgent
-from easycat.session._types import Agent as _AgentProto
-from easycat.session._types import SessionConfig, SessionHelper
-from easycat.session.actions import SessionActionExecutor
-from easycat.smart_turn import SmartTurnConfig, create_smart_turn
-from easycat.stt.factory import create_stt
-from easycat.transports._webrtc_config import WebRTCTransportConfig
-from easycat.transports.local import LocalTransportConfig
-from easycat.transports.telnyx_media import TelnyxTransportConfig
-from easycat.transports.twilio_media import TwilioTransportConfig
-from easycat.transports.websocket import WebSocketTransportConfig
-from easycat.transports.webtransport import WebTransportTransportConfig
-from easycat.tts.factory import create_tts
-from easycat.turn_manager import TurnManagerConfig, TurnMode
-from easycat.vad import create_vad
-
-from ._telephony_config import OutboundCallConfig, TelephonyConfig
-from .easy import (
+from easycat.config.easy import (
     EasyConfig,
     EasyConfigError,
     TextSessionConfig,
     TransportConfig,
     _AgentSessionConfig,
 )
+from easycat.errors import EasyCatError
+from easycat.events import EventBus
+from easycat.journal.artifacts import FilesystemArtifactStore, InMemoryArtifactStore
+from easycat.journal.memory import InMemoryRingBuffer
+from easycat.journal.sqlite import SqliteJournal
+from easycat.providers import (
+    Transport,
+    bind_identity_sink_if_supported,
+    is_passthrough_provider,
+    provider_version_info,
+)
+from easycat.session._emergency_export import _emergency_export_enabled, install_emergency_export
+from easycat.session._session import Session
+from easycat.session._silent import NoopAgent
+from easycat.session._types import Agent as _AgentProto
+from easycat.session._types import SessionConfig, SessionHelper
+from easycat.session.actions import SessionActionExecutor
+from easycat.session.turn_manager import TurnManagerConfig, TurnMode
+from easycat.smart_turn import SmartTurnConfig, create_smart_turn
+from easycat.stt.factory import create_stt
+from easycat.telephony.config import OutboundCallConfig, TelephonyConfig
+from easycat.transports.local import LocalTransportConfig
+from easycat.transports.telnyx import TelnyxTransportConfig
+from easycat.transports.twilio import TwilioTransportConfig
+from easycat.transports.webrtc_config import WebRTCTransportConfig
+from easycat.transports.websocket import WebSocketTransportConfig
+from easycat.transports.webtransport import WebTransportTransportConfig
+from easycat.tts.factory import create_tts
+from easycat.vad import create_vad
 
 if TYPE_CHECKING:
-    from easycat.runtime.journal import ExecutionJournal
+    from easycat.journal.base import ExecutionJournal
     from easycat.telephony.call_state import OutboundCallStateMachine
-
-    from ._telephony_wiring import TelephonyHelpers
+    from easycat.telephony.wiring import TelephonyHelpers
 
 logger = logging.getLogger("easycat.config")
 
@@ -112,8 +110,8 @@ def _transport_factories() -> dict[type[TransportConfig], Any]:
     to keeping ``EasyConfig`` cold starts free of every transport SDK.
     """
     from easycat.transports.local import LocalTransport
-    from easycat.transports.telnyx_media import TelnyxTransport
-    from easycat.transports.twilio_media import TwilioTransport
+    from easycat.transports.telnyx import TelnyxTransport
+    from easycat.transports.twilio import TwilioTransport
     from easycat.transports.webrtc import WebRTCTransport
     from easycat.transports.websocket import WebSocketTransport
     from easycat.transports.webtransport import WebTransportTransport
@@ -269,7 +267,7 @@ def _should_auto_turn_from_stt_final(config: EasyConfig) -> bool:
     commits and EasyCat's VAD only detects barge-in, so there is no double
     endpointing and no duplicate FINAL.
     """
-    from ._provider_configs import _stt_uses_native_endpointing
+    from easycat.config._provider_configs import _stt_uses_native_endpointing
 
     if (
         config.turn_taking.mode is TurnMode.PUSH_TO_TALK
@@ -312,7 +310,7 @@ def _safe_config_ns(config: EasyConfig) -> object:
     """
     from types import SimpleNamespace
 
-    from easycat.runtime.safe_defaults import SAFE_CONFIG_FIELDS
+    from easycat.journal.sanitize import SAFE_CONFIG_FIELDS
 
     attrs: dict[str, Any] = {}
     for name in SAFE_CONFIG_FIELDS:
@@ -416,8 +414,8 @@ def _emit_provider_versions(
     agent: Any = None,
 ) -> None:
     """Write a single journal record with version info from all providers."""
-    from easycat.runtime.record_contracts import validate_builtin_record
-    from easycat.runtime.records import JournalRecordKind
+    from easycat.journal.record_contracts import validate_builtin_record
+    from easycat.journal.records import JournalRecordKind
 
     versions: dict[str, dict[str, str]] = {}
     for role, provider in [
@@ -723,7 +721,7 @@ def _resolve_telephony(config: EasyConfig, event_bus: EventBus) -> _TelephonyPip
             outbound_state_machine=None,
             action_executors=tuple(config.action_executors),
         )
-    from easycat.config import _telephony_wiring
+    from easycat.telephony import wiring as _telephony_wiring
 
     bundle = _telephony_wiring.create_telephony_helpers(
         event_bus,
@@ -880,7 +878,7 @@ def _wire_outbound_pipeline(built: _BuiltAudioSession) -> None:
     telephony = built.telephony
     if telephony.outbound_state_machine is None or telephony.bundle is None:
         return
-    from easycat.config import _telephony_wiring
+    from easycat.telephony import wiring as _telephony_wiring
 
     _telephony_wiring.wire_outbound_pipeline(
         built.session,
@@ -893,7 +891,7 @@ def _maybe_arm_dev_session(session: Session) -> None:
     import os
     import sys
 
-    from easycat._env import is_truthy
+    from easycat._internal.env import is_truthy
 
     if not (is_truthy(os.getenv("EASYCAT_DEV")) or "easycat.debugger.dev" in sys.modules):
         return

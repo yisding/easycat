@@ -22,7 +22,7 @@ from easycat.telephony.call_state import (
 class TestClassificationGate:
     @pytest.mark.asyncio
     async def test_gate_buffers_agent_tts_during_classifying(self) -> None:
-        from easycat.audio_format import AudioChunk, AudioFormat
+        from easycat.audio.format import AudioChunk, AudioFormat
 
         bus = EventBus()
         gate = ClassificationGate(bus, enabled=True, timeout_s=5.0)
@@ -43,7 +43,7 @@ class TestClassificationGate:
 
     @pytest.mark.asyncio
     async def test_stale_timeout_cannot_mutate_reopened_gate(self) -> None:
-        from easycat.audio_format import AudioChunk, AudioFormat
+        from easycat.audio.format import AudioChunk, AudioFormat
 
         bus = EventBus()
         replay_started = asyncio.Event()
@@ -90,7 +90,7 @@ class TestClassificationGate:
 
     @pytest.mark.asyncio
     async def test_gate_overflow_drops_newest_preserving_opener_start(self) -> None:
-        from easycat.audio_format import AudioChunk, AudioFormat
+        from easycat.audio.format import AudioChunk, AudioFormat
 
         bus = EventBus()
         # Small timeout -> small buffer cap (50 frames/s * 1s floor = 50).
@@ -114,7 +114,7 @@ class TestClassificationGate:
 
     @pytest.mark.asyncio
     async def test_gate_releases_on_amd_result(self) -> None:
-        from easycat.audio_format import AudioChunk, AudioFormat
+        from easycat.audio.format import AudioChunk, AudioFormat
 
         bus = EventBus()
         flushed: list[list[TTSAudio]] = []
@@ -139,7 +139,7 @@ class TestClassificationGate:
 
     @pytest.mark.asyncio
     async def test_gate_releases_on_stt_classification(self) -> None:
-        from easycat.audio_format import AudioChunk, AudioFormat
+        from easycat.audio.format import AudioChunk, AudioFormat
 
         bus = EventBus()
         gate = ClassificationGate(bus, enabled=True, timeout_s=5.0)
@@ -161,7 +161,7 @@ class TestClassificationGate:
 
     @pytest.mark.asyncio
     async def test_gate_releases_on_timeout(self) -> None:
-        from easycat.audio_format import AudioChunk, AudioFormat
+        from easycat.audio.format import AudioChunk, AudioFormat
 
         bus = EventBus()
         gate = ClassificationGate(bus, enabled=True, timeout_s=0.05)
@@ -184,7 +184,7 @@ class TestClassificationGate:
 
     @pytest.mark.asyncio
     async def test_timeout_replay_survives_concurrent_gate_release(self) -> None:
-        from easycat.audio_format import AudioChunk, AudioFormat
+        from easycat.audio.format import AudioChunk, AudioFormat
 
         bus = EventBus()
         replay_started = asyncio.Event()
@@ -256,7 +256,7 @@ class TestClassificationGate:
 
     @pytest.mark.asyncio
     async def test_gate_releases_on_first_signal(self) -> None:
-        from easycat.audio_format import AudioChunk, AudioFormat
+        from easycat.audio.format import AudioChunk, AudioFormat
 
         bus = EventBus()
         gate = ClassificationGate(bus, enabled=True, timeout_s=5.0)
@@ -318,7 +318,7 @@ class TestClassificationGate:
         self,
         failure_type: type[BaseException],
     ) -> None:
-        from easycat.audio_format import AudioChunk, AudioFormat
+        from easycat.audio.format import AudioChunk, AudioFormat
 
         bus = EventBus()
         gate = ClassificationGate(bus, enabled=True, timeout_s=60)
@@ -372,7 +372,7 @@ class TestClassificationGate:
 
     @pytest.mark.asyncio
     async def test_gate_disabled_no_buffering(self) -> None:
-        from easycat.audio_format import AudioChunk, AudioFormat
+        from easycat.audio.format import AudioChunk, AudioFormat
 
         bus = EventBus()
         gate = ClassificationGate(bus, enabled=False)
@@ -393,7 +393,7 @@ class TestClassificationGate:
 
     @pytest.mark.asyncio
     async def test_gate_no_buffering_after_classifying(self) -> None:
-        from easycat.audio_format import AudioChunk, AudioFormat
+        from easycat.audio.format import AudioChunk, AudioFormat
 
         bus = EventBus()
         gate = ClassificationGate(bus, enabled=True, timeout_s=5.0)
@@ -423,7 +423,7 @@ class TestClassificationGate:
         would be buffered forever (no timeout in VOICEMAIL) and silently
         dropped on overflow, leaving an empty voicemail.
         """
-        from easycat.audio_format import AudioChunk, AudioFormat
+        from easycat.audio.format import AudioChunk, AudioFormat
 
         bus = EventBus()
         sm = OutboundCallStateMachine(

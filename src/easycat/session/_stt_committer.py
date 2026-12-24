@@ -30,7 +30,13 @@ import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from easycat._concurrency import RuntimeSupervisor, SurvivorCapacityError
+from easycat._internal.concurrency import RuntimeSupervisor, SurvivorCapacityError
+from easycat._internal.task_scope import (
+    RuntimeMemberPolicy,
+    RuntimeScope,
+    RuntimeTaskAction,
+    RuntimeTaskPolicy,
+)
 from easycat.events import (
     Error,
     ErrorStage,
@@ -41,21 +47,15 @@ from easycat.events import (
     VADStopSpeaking,
 )
 from easycat.providers import PendingCommitReporter, STTProvider, close_if_supported
-from easycat.runtime.scope import (
-    RuntimeMemberPolicy,
-    RuntimeScope,
-    RuntimeTaskAction,
-    RuntimeTaskPolicy,
-)
 from easycat.session._journal_sink import SessionJournalSink
+from easycat.session.turn_manager import TurnManagerState
 from easycat.timeouts import STTTimeoutError, TimeoutConfig, resolve_provider_name
-from easycat.turn_manager import TurnManagerState
 
 if TYPE_CHECKING:
-    from easycat._epoch import Lease
-    from easycat._turn_context import TurnContext
+    from easycat._internal.epoch import Lease
+    from easycat.session._turn_context import TurnContext
     from easycat.session._wiring import SessionWiringContext
-    from easycat.turn_manager import TurnManager
+    from easycat.session.turn_manager import TurnManager
 
 logger = logging.getLogger(__name__)
 

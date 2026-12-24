@@ -19,8 +19,8 @@ import pathlib
 
 import pytest
 
-from easycat._audio_utils import resample
-from easycat.runtime import JournalRecordKind
+from easycat.audio.convert import resample
+from easycat.journal import JournalRecordKind
 from tests.e2e._assertions import assert_turn_complete
 from tests.e2e._audio import decode_and_asr, detect_clipping, measure_rms
 

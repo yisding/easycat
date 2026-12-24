@@ -21,8 +21,8 @@ from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, Literal, cast, get_type_hints
 
 from easycat.events import CallEnded, EventBus
-from easycat.telephony._stream_tokens import StreamTokenContext
 from easycat.telephony.call_identity import CallDirection
+from easycat.telephony.stream_tokens import StreamTokenContext
 
 logger = logging.getLogger(__name__)
 

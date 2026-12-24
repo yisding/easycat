@@ -111,7 +111,7 @@ def test_telnyx_actions_requires_config_instance():
 
 
 def test_both_action_executors_wire_together():
-    from easycat.config._telephony_wiring import create_action_executors
+    from easycat.telephony.wiring import create_action_executors
 
     executors = create_action_executors(
         TelephonyConfig(
@@ -129,7 +129,7 @@ def test_create_session_binds_in_band_ivr_delivery_to_the_session(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from easycat.config import OutboundCallConfig
-    from easycat.session._media_output import SessionMediaOutput
+    from easycat.session.media_output import SessionMediaOutput
     from easycat.telephony.ivr import DTMFDelivery, InBandDTMFDelivery, IVRNavigator
 
     async def press_one(_context: dict[str, object]) -> dict[str, str]:

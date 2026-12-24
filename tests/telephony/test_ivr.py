@@ -15,9 +15,9 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from easycat._dtmf_tones import DTMFToneConfig, DTMFTonePlayback
+from easycat.audio.dtmf_tones import DTMFToneConfig, DTMFTonePlayback
 from easycat.events import EventBus, STTFinal
-from easycat.session._media_output import SessionMediaOutput
+from easycat.session.media_output import SessionMediaOutput
 from easycat.telephony.ivr import (
     DTMFDelivery,
     InBandDTMFDelivery,
@@ -82,7 +82,7 @@ class TestIVRNavigatorConfig:
     def test_rejects_integers_too_large_for_float_with_value_error(self, field: str) -> None:
         # ``math.isfinite`` converts to a C double and raises OverflowError for
         # ints above ~1.8e308; config validation must raise its documented
-        # ValueError instead (see ``easycat._numeric.is_finite_number``).
+        # ValueError instead (see ``easycat._internal.numeric.is_finite_number``).
         with pytest.raises(ValueError, match=field):
             IVRNavigatorConfig(**{field: 10**400})
 

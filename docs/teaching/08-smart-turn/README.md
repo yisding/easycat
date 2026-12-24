@@ -302,7 +302,7 @@ digit number should simply wait longer.
 | This chapter | EasyCat | What that prevents |
 |---|---|---|
 | asks after 200 ms of quiet, about 350 in practice | asks as soon as the voice detector reports a pause: 50 ms by setting, about 190 in practice ([chapter 4](../04-vad-preroll/) measured both) | about 150 ms of waiting on every turn |
-| "not done" allows 800 ms more | allows `end_of_turn_silence_ms` more, 500 by default (`TurnManager` in `turn_manager.py`) | a turn that never ends |
+| "not done" allows 800 ms more | allows `end_of_turn_silence_ms` more, 500 by default (`TurnManager` in `session/turn_manager.py`) | a turn that never ends |
 | stops with an error if the model fails | an error, or no answer within 2 seconds, counts as "not done" | a call that dies because of a helper |
 | always on | on by default for the local microphone, and off if the STT service finds the end of the turn itself. Otherwise you choose, with `EasyConfig(smart_turn=True)` | two judges that disagree |
 | loaded before the microphone opens | warmed up while the session starts | a slow first turn |
@@ -405,16 +405,16 @@ This chapter starts from chapter 6, so the tools from chapter 7 are gone again.
 
 -from easycat import LocalTransportConfig
 +from easycat import LocalTransportConfig, SmartTurnConfig
- from easycat.audio_format import PCM16_MONO_24K, AudioChunk
- from easycat.debug.export import export_debug_bundle
+ from easycat.audio.format import PCM16_MONO_24K, AudioChunk
+ from easycat.bundles.export import export_debug_bundle
  from easycat.events import (
 @@ -44,6 +45,7 @@
+ from easycat.journal import InMemoryRingBuffer, JournalRecordKind
  from easycat.providers import close_if_supported
- from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
  from easycat.session import split_at_sentence_boundaries
 +from easycat.smart_turn import create_smart_turn
- from easycat.strip_markdown import strip_markdown
  from easycat.stt.factory import create_stt
+ from easycat.text.markdown import strip_markdown
  from easycat.transports.local import LocalTransport
 @@ -52,45 +54,132 @@
  from easycat.vad import VADConfig

@@ -10,9 +10,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
-from easycat.audio_format import PCM16_MONO_24K
+from easycat.audio.format import PCM16_MONO_24K
 from easycat.events import Error, ErrorStage, EventBus, TTSEventType
-from easycat.tts.openai_tts import (
+from easycat.tts.openai import (
     _FIRST_AUDIO_CHUNK_BYTES,
     _STEADY_AUDIO_CHUNK_BYTES,
     OpenAITTS,

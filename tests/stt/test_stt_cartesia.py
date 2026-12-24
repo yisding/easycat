@@ -10,7 +10,7 @@ import pytest
 import websockets
 
 from easycat.events import Error, ErrorStage, EventBus, STTEvent, STTEventType
-from easycat.stt.cartesia_provider import CartesiaSTT, CartesiaSTTConfig
+from easycat.stt.cartesia import CartesiaSTT, CartesiaSTTConfig
 from tests.stt.helpers import collect_stt_events, generate_pcm_sine, make_audio_chunks
 
 

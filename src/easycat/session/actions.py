@@ -427,7 +427,7 @@ class CoreSessionActionExecutor(SessionActionExecutor):
             )
             return SessionActionResult(metadata={**meta, "applied": False, "skipped": "no_number"})
         dnc_list = getattr(session, "dnc_list", None)
-        from easycat._privacy import redacted_phone_number_label
+        from easycat._internal.privacy import redacted_phone_number_label
 
         if dnc_list is None:
             logger.warning(

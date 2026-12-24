@@ -22,7 +22,7 @@ from tempfile import TemporaryDirectory
 from websockets.datastructures import Headers
 from websockets.http11 import Request
 
-from easycat.runtime import (
+from easycat.journal import (
     JournalRecordKind,
     ReadonlySqliteJournal,
     SqliteJournal,

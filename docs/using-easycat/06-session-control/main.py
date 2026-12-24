@@ -52,6 +52,7 @@ from easycat import (
     require_env,
 )
 from easycat.helpers import run_session
+from easycat.session.turn_manager import TurnManagerConfig
 from easycat.testing.scripted import (
     ScriptedTransport,
     ScriptedTTS,
@@ -59,7 +60,6 @@ from easycat.testing.scripted import (
     scripted_turn_config,
     silent_pcm16_chunk,
 )
-from easycat.turn_manager import TurnManagerConfig
 
 Mode = Literal["text", "turn", "voice"]
 

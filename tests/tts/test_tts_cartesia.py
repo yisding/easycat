@@ -11,10 +11,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from easycat.audio_format import PCM16_MONO_24K
+from easycat.audio.format import PCM16_MONO_24K
 from easycat.events import Error, ErrorStage, EventBus, TTSEventType
 from easycat.session._session import Session
-from easycat.tts.cartesia_tts import CartesiaTTS, CartesiaTTSConfig
+from easycat.tts.cartesia import CartesiaTTS, CartesiaTTSConfig
 from tests.session._session_core_helpers import _full_config
 from tests.tts._harness import (
     ScriptedContextSocket,

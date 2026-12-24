@@ -7,13 +7,14 @@ pytest.importorskip("aiohttp")
 import json
 import zipfile
 
-from easycat.debug._issues import build_issues as _build_issues
-from easycat.debug._turn_timeline import (
+from easycat.bundles.bundle import RunBundle
+from easycat.bundles.export import export_debug_bundle
+from easycat.bundles.issues import build_issues as _build_issues
+from easycat.bundles.turn_timeline import (
     summarise_turns as _summarise_turns,
 )
-from easycat.debug.bundle import RunBundle
-from easycat.debug.export import export_debug_bundle
-from easycat.debugger._records import (
+from easycat.debugger._sources import _session_source
+from easycat.debugger.records import (
     _SEARCH_MAX_QUERY_LEN,
     _SEARCH_SCAN_LIMIT,
     _build_transcript,
@@ -21,10 +22,9 @@ from easycat.debugger._records import (
     _filter_records,
     _search_records,
 )
-from easycat.debugger._sources import _session_source
-from easycat.runtime import InMemoryRingBuffer
-from easycat.runtime.artifacts import InMemoryArtifactStore
-from easycat.runtime.records import (
+from easycat.journal import InMemoryRingBuffer
+from easycat.journal.artifacts import InMemoryArtifactStore
+from easycat.journal.records import (
     ErrorInfo,
     JournalRecord,
     JournalRecordKind,
@@ -136,7 +136,7 @@ def test_build_issues_surfaces_errors_empty_stt_and_latency():
     # The shared issue engine uses unified codes (any errored record ->
     # record_error; per-stage latency
     # -> slow_milestone with the stage in the ``metric`` field).  Its full code
-    # surface (barge-in, audio-health, latency) is covered by tests/debug/.
+    # surface (barge-in, audio-health, latency) is covered by tests/bundles/.
     assert {"record_error", "empty_stt_final", "slow_turn"} <= codes
     assert out["summary"]["error"] >= 1
     assert out["summary"]["warning"] >= 2
@@ -176,12 +176,12 @@ def test_build_transcript_delegates_to_shared_helper():
     """The server transcript projection is the shared dependency-free helper.
 
     ``_build_transcript`` must be byte-identical to
-    ``debug/_turn_timeline.extract_turn_transcripts`` so the SPA transcript
+    ``bundles/turn_timeline.extract_turn_transcripts`` so the SPA transcript
     panel and the two-source ``easycat diff`` agree on what each turn said.
     """
     import json as _json
 
-    from easycat.debug._turn_timeline import extract_turn_transcripts
+    from easycat.bundles.turn_timeline import extract_turn_transcripts
 
     records = [
         {"sequence": 1, "name": "stt_final", "turn_id": "t1", "data": {"text": "hi there"}},
@@ -364,7 +364,7 @@ def test_live_and_bundle_serialization_agree_with_tags_and_subclass_fields(tmp_p
     Regression for #28: the server used to walk a hardcoded attribute tuple that
     dropped ``tags`` and the extra fields of record subclasses, so a record
     looked narrower live than in a bundle. Both paths now share
-    :func:`easycat.debug._serialize.record_to_dict`, so they must agree.
+    :func:`easycat.bundles.serialize.record_to_dict`, so they must agree.
     """
     records = [
         JournalRecord(
@@ -413,7 +413,7 @@ def test_live_and_bundle_serialization_agree_with_tags_and_subclass_fields(tmp_p
 def test_journal_view_exposes_latest_sequence():
     """``JournalView`` re-exposes the backend's O(1) ``latest_sequence`` so
     live-tailing callers can detect growth without re-reading the journal."""
-    from easycat.runtime import JournalView
+    from easycat.journal import JournalView
 
     journal = InMemoryRingBuffer(capacity=8)
     view = JournalView(journal)
@@ -432,7 +432,7 @@ def test_session_source_progress_is_cheap_and_tracks_growth():
     ``records()`` (full ``read()`` + ``_record_to_dict`` per record) every
     500ms just to compare a count.
     """
-    from easycat.runtime import JournalView
+    from easycat.journal import JournalView
 
     journal = InMemoryRingBuffer(capacity=8)
 
@@ -469,13 +469,13 @@ def test_session_source_progress_is_cheap_and_tracks_growth():
 
 
 async def test_timeline_helpers_are_shared_with_cli(tmp_path):
-    """The waterfall math lives once in ``debug/_turn_timeline``.
+    """The waterfall math lives once in ``bundles/turn_timeline``.
 
     The debugger endpoints and ``easycat bundles show`` / ``inspect``
     must compute identical per-turn spans, and ``turn_waterfall`` decorates
     the shared timeline with milestone deltas for the CLI.
     """
-    from easycat.debug import _turn_timeline
+    from easycat.bundles import turn_timeline as _turn_timeline
 
     bundle_path = await _build_voice_bundle(tmp_path)
     records = list(RunBundle.load(bundle_path).records())

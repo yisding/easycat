@@ -24,7 +24,7 @@ except ImportError as exc:
     ) from exc
 
 from easycat import EasyConfig, SessionActions, run
-from easycat.integrations.agents.pydantic_ai import PydanticAIBridge
+from easycat.agents.pydantic_ai import PydanticAIBridge
 
 
 @dataclass

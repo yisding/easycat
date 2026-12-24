@@ -5,8 +5,8 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from easycat.debug._pcm import full_scale as _full_scale
-from easycat.debug._pcm import is_supported_width as _is_supported_width
+from easycat.bundles.pcm import full_scale as _full_scale
+from easycat.bundles.pcm import is_supported_width as _is_supported_width
 from easycat.debugger._audio import (
     _coerce_frames_to_format,
     _safe_audio_format_from_metadata,
@@ -15,8 +15,8 @@ from easycat.debugger._audio import (
 from easycat.debugger._route_group import RouteGroup
 from easycat.debugger._sources import DebuggerSource
 from easycat.debugger._waveform import decode_pcm_peaks, encode_peaks_png
-from easycat.runtime._record_fields import record_sequence
-from easycat.runtime.records import AEC_REFERENCE_FRAME_NAME
+from easycat.journal.record_fields import record_sequence
+from easycat.journal.records import AEC_REFERENCE_FRAME_NAME
 
 logger = logging.getLogger(__name__)
 

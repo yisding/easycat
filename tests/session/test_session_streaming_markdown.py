@@ -8,18 +8,18 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from easycat._turn_context import TurnContext
+from easycat.agents.base import AgentBridgeEvent, AgentRecorder, AgentTurnInput
+from easycat.agents.runner import AgentRunner
 from easycat.cancel import CancelToken
 from easycat.events import (
     AgentFinal,
     BotStoppedSpeaking,
 )
-from easycat.integrations.agents._agent_runner import AgentRunner
-from easycat.integrations.agents.base import AgentBridgeEvent, AgentRecorder, AgentTurnInput
-from easycat.runtime import InMemoryRingBuffer
+from easycat.journal import InMemoryRingBuffer
 from easycat.session._session import Session
+from easycat.session._turn_context import TurnContext
 from easycat.session._types import SessionConfig
-from easycat.strip_markdown import strip_markdown
+from easycat.text.markdown import strip_markdown
 from easycat.text.open_markdown import has_unclosed_markdown_delimiters
 from tests._bridge_helpers import _TestBridgeBase
 from tests.session._session_streaming_helpers import (
@@ -702,7 +702,7 @@ def test_literal_double_delimiters_do_not_hold_markdown_window_open(sentence: st
 
 @pytest.mark.parametrize("sentence", _LITERAL_DELIMITER_SENTENCES)
 async def test_literal_double_delimiters_do_not_stall_streaming_tts(sentence: str) -> None:
-    from easycat.integrations.agents.base import AgentBridgeEvent
+    from easycat.agents.base import AgentBridgeEvent
     from easycat.session._streaming import consume_agent_stream
     from easycat.tts.input import TTSInput
 

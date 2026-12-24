@@ -1443,11 +1443,11 @@ function _applyHashToState() {
   return tab;
 }
 
-// Stage names mirrored from runtime/replay.py:STAGE_NAMES.  Used to
+// Stage names mirrored from bundles/replay.py:STAGE_NAMES.  Used to
 // render the stage-filter checkbox group and the frame-stage select.
 const REPLAY_STAGE_NAMES = ["stt", "tts", "vad", "agent", "audio", "transport", "telephony", "turn"];
 
-// Failure-type taxonomy mirrored from debug/annotations.py:FAILURE_TYPES.
+// Failure-type taxonomy mirrored from bundles/annotations.py:FAILURE_TYPES.
 // Keep this list in lockstep with the Python tuple (a static-asset parity
 // test enforces the match).  Populates the per-turn annotation <select>.
 const ANNOTATION_FAILURE_TYPES = [

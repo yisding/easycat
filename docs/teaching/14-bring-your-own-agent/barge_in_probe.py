@@ -25,8 +25,8 @@ from easycat.events import (
     STTEventType,
     VADStartSpeaking,
 )
+from easycat.session.turn_manager import TurnManagerConfig
 from easycat.testing.scripted import ScriptedSTT, ScriptedTransport, ScriptedTTS, ScriptedVAD
-from easycat.turn_manager import TurnManagerConfig
 
 FORECAST = (
     "Monday is sunny. Tuesday brings rain. Wednesday is windy. Thursday is cold. "

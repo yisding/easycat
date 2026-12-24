@@ -19,7 +19,7 @@ Two wins:
   the turn pointer has been constructed.
 
 This module also holds :class:`_SessionTurnHandle`, the tiny
-:class:`~easycat._turn_context.TurnHandle` adapter that forwards the
+:class:`~easycat.session._turn_context.TurnHandle` adapter that forwards the
 turn pointer reads-and-writes onto Session — it is wiring glue, not
 Session core.
 """
@@ -30,9 +30,9 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from easycat._epoch import Lease
-from easycat._turn_context import TurnContext
+from easycat._internal.epoch import Lease
 from easycat.cancel import CancelToken
+from easycat.session._turn_context import TurnContext
 
 if TYPE_CHECKING:
     from easycat.providers import STTProvider, TTSProvider

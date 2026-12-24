@@ -10,9 +10,9 @@ from typing import Any, ClassVar
 
 import pytest
 
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import EventBus, TransportDegraded
-from easycat.transports.telnyx_media import (
+from easycat.transports.telnyx import (
     TelnyxConnectionTransport,
     TelnyxTransportConfig,
 )

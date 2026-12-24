@@ -40,10 +40,10 @@ from easycat import (
     export_debug_bundle,
     wait_for_shutdown_signal,
 )
+from easycat.agents.base import AgentRecorder
 from easycat.cancel import CancelToken
-from easycat.integrations.agents.base import AgentRecorder
-from easycat.llm_output_processing import LLMOutputProcessor
 from easycat.session.actions import EndCallAction, SessionActions
+from easycat.text.processors import LLMOutputProcessor
 
 if TYPE_CHECKING:
     from openai import AsyncOpenAI

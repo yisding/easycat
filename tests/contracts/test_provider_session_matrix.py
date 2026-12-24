@@ -40,7 +40,7 @@ from typing import Any
 import pytest
 
 from easycat import create_session
-from easycat._provider_catalog import ProviderCatalog, inject_event_bus
+from easycat._internal.provider_catalog import ProviderCatalog, inject_event_bus
 from easycat.events import (
     AgentFinal,
     BotStoppedSpeaking,
@@ -50,20 +50,20 @@ from easycat.events import (
     TurnEnded,
     TurnStarted,
 )
-from easycat.stt.cartesia_provider import CartesiaSTTConfig
-from easycat.stt.deepgram_provider import DeepgramSTTConfig
-from easycat.stt.elevenlabs_provider import ElevenLabsSTTConfig
+from easycat.session.turn_manager import TurnManagerConfig
+from easycat.stt.cartesia import CartesiaSTTConfig
+from easycat.stt.deepgram import DeepgramSTTConfig
+from easycat.stt.elevenlabs import ElevenLabsSTTConfig
 from easycat.stt.factory import _CATALOG as _STT_CATALOG
 from easycat.stt.factory import create_stt
-from easycat.stt.openai_provider import OpenAISTTConfig
-from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTTConfig
-from easycat.tts.cartesia_tts import CartesiaTTSConfig
-from easycat.tts.deepgram_tts import DeepgramTTSConfig
-from easycat.tts.elevenlabs_tts import ElevenLabsTTSConfig
+from easycat.stt.openai import OpenAISTTConfig
+from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
+from easycat.tts.cartesia import CartesiaTTSConfig
+from easycat.tts.deepgram import DeepgramTTSConfig
+from easycat.tts.elevenlabs import ElevenLabsTTSConfig
 from easycat.tts.factory import _CATALOG as _TTS_CATALOG
 from easycat.tts.factory import create_tts
-from easycat.tts.openai_tts import OpenAITTSConfig
-from easycat.turn_manager import TurnManagerConfig
+from easycat.tts.openai import OpenAITTSConfig
 from tests.integration.harness import (
     EventCollector,
     QueueTransport,

@@ -47,7 +47,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from uuid import uuid4
 
-from easycat.runtime.scope import (
+from easycat._internal.task_scope import (
     BackgroundTaskScope,
     RuntimeMemberPolicy,
     RuntimeScope,

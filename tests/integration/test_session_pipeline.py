@@ -7,7 +7,9 @@ from collections.abc import AsyncIterator
 import pytest
 
 from easycat import create_session
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.agents.base import AgentBridgeEvent
+from easycat.agents.runner import AgentRunner, AgentRunnerConfig
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.cancel import CancelToken
 from easycat.events import (
     AgentDelta,
@@ -28,9 +30,7 @@ from easycat.events import (
     TurnEnded,
     TurnStarted,
 )
-from easycat.integrations.agents._agent_runner import AgentRunner, AgentRunnerConfig
-from easycat.integrations.agents.base import AgentBridgeEvent
-from easycat.turn_manager import TurnManagerConfig, TurnMode
+from easycat.session.turn_manager import TurnManagerConfig, TurnMode
 from tests._bridge_helpers import _TestBridgeBase
 
 from .harness import (

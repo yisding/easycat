@@ -6,12 +6,12 @@ import asyncio
 
 import pytest
 
-from easycat._concurrency import RuntimeSupervisor
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk, AudioFormat
+from easycat._internal.concurrency import RuntimeSupervisor
+from easycat._internal.task_scope import RuntimeScope, RuntimeScopeState
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk, AudioFormat
 from easycat.events import STTEvent, STTEventType
-from easycat.runtime.scope import RuntimeScope, RuntimeScopeState
+from easycat.stt._websocket_base import WebSocketSTTBase
 from easycat.stt.base import STTBase
-from easycat.stt.websocket_base import WebSocketSTTBase
 from tests.stt.helpers import (
     collect_stt_events,
     generate_pcm_sine,

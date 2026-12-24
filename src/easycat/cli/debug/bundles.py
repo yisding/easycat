@@ -43,6 +43,10 @@ import typer
 from rich.markup import escape
 from rich.table import Table
 
+from easycat.bundles.annotations import load_annotations
+from easycat.bundles.bundle import (
+    discover_bundles_with_status,
+)
 from easycat.cli._errors import cli_command
 from easycat.cli._output import (
     emit_command_error,
@@ -65,10 +69,6 @@ from easycat.cli.debug.grep import journal_grep
 from easycat.cli.debug.latency import latency_command
 from easycat.cli.debug.promote import promote_turn
 from easycat.cli.debug.replay import replay_bundle
-from easycat.debug.annotations import load_annotations
-from easycat.debug.bundle import (
-    discover_bundles_with_status,
-)
 
 bundles_app = typer.Typer(
     name="bundles",

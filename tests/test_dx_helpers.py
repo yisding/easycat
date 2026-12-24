@@ -10,11 +10,11 @@ import os
 import pytest
 
 from easycat import EasyConfig, require_env, run
-from easycat._logging import _EASYCAT_LOG_LEVELS, _resolve_easycat_log_level
+from easycat._internal.logging import _EASYCAT_LOG_LEVELS, _resolve_easycat_log_level
 from easycat.helpers import _feedback_enabled, _wired_summary
-from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTTConfig
+from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
 from easycat.transports.local import LocalTransportConfig
-from easycat.transports.twilio_media import TwilioTransportConfig
+from easycat.transports.twilio import TwilioTransportConfig
 from easycat.transports.webrtc import WebRTCTransportConfig
 
 # ── EASYCAT_LOG_LEVEL ─────────────────────────────────────────────
@@ -180,7 +180,9 @@ async def test_create_shutdown_event_wires_signal_handlers(monkeypatch: pytest.M
         captured["event"] = event
         return True
 
-    monkeypatch.setattr("easycat._signals.install_shutdown_signal_handlers", install_shutdown)
+    monkeypatch.setattr(
+        "easycat._internal.signals.install_shutdown_signal_handlers", install_shutdown
+    )
 
     event = create_shutdown_event()
 
@@ -257,7 +259,7 @@ def test_wired_banner_suppressed_by_any_non_empty_no_color(
     """``NO_COLOR`` disables output decoration whenever it is non-empty.
 
     https://no-color.org: "when present and not an empty string (regardless of
-    its value)". ``easycat._console.color_enabled()`` honors that, but the
+    its value)". ``easycat._internal.console.color_enabled()`` honors that, but the
     banner policy in ``helpers._prepare_configured_session`` routes
     ``NO_COLOR`` through ``is_truthy``, so ``NO_COLOR=0`` still prints it.
     """

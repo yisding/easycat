@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from easycat.strip_markdown import _scan_code
+from easycat.text.markdown import _scan_code
 from easycat.text.sentences import is_word_char
 
 __all__ = ["has_unclosed_markdown_delimiters", "markdown_open_state"]

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from easycat.debug.percentiles import LatencyPercentileStats
+from easycat.bundles.percentiles import LatencyPercentileStats
 from perf import bench_smart_turn
 from perf.bench_smart_turn import _run_worker, compare_results, summarize_samples
 

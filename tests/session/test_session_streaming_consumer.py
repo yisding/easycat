@@ -8,10 +8,10 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from easycat._turn_context import TurnContext
+from easycat.agents.base import AgentBridgeEvent
 from easycat.cancel import CancelToken
 from easycat.events import AgentDelta
-from easycat.integrations.agents.base import AgentBridgeEvent
+from easycat.session._turn_context import TurnContext
 from easycat.tts.input import TTSInput
 
 
@@ -798,7 +798,7 @@ async def test_markdown_holds_double_backtick_span_split_across_deltas():
     the closer) for TTS to speak.  The single backtick inside the span is
     code content and survives; the delimiter runs never reach TTS.
     """
-    from easycat.strip_markdown import strip_markdown
+    from easycat.text.markdown import strip_markdown
 
     deltas = ["Use ``obj.", "`method()`` now."]
     built = await _run_streaming_payloads(deltas, strip_md=True)
@@ -968,7 +968,7 @@ _SPLIT_SWEEP_TEXTS = [
 @pytest.mark.parametrize("text", _SPLIT_SWEEP_TEXTS)
 async def test_markdown_streaming_matches_one_shot_strip_at_every_split(text: str) -> None:
     """Wherever the stream splits the text, the spoken text is ``strip_markdown`` of it."""
-    from easycat.strip_markdown import strip_markdown
+    from easycat.text.markdown import strip_markdown
 
     expected = strip_markdown(text, normalize_code_spans=True)
     mismatches = []
@@ -1055,7 +1055,7 @@ async def test_markdown_buffer_stays_bounded_on_long_turns(separator: str) -> No
     which made long single-paragraph turns quadratic.
     """
     from easycat.session._streaming import _SentenceStreamBuffer
-    from easycat.strip_markdown import strip_markdown
+    from easycat.text.markdown import strip_markdown
 
     text = "".join(
         f"Sentence {i} has a [link](https://x/_a_/{i}) and **bold {i}** text.{separator}"
@@ -1192,7 +1192,7 @@ async def test_markdown_buffer_stays_bounded_on_non_letter_sentences(kind: str) 
     stripped it again, making streaming quadratic.
     """
     from easycat.session._streaming import _SentenceStreamBuffer
-    from easycat.strip_markdown import strip_markdown
+    from easycat.text.markdown import strip_markdown
 
     sentence = _NON_LETTER_SENTENCES[kind]
     # A line that merely starts with ``#`` (not ``#`` then a blank) is no

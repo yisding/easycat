@@ -9,7 +9,7 @@ import importlib.util
 import pytest
 
 import easycat.transports.local as local_mod
-from easycat.audio_format import PCM16_MONO_24K, AudioChunk, AudioFormat
+from easycat.audio.format import PCM16_MONO_24K, AudioChunk, AudioFormat
 from easycat.events import EventBus
 from easycat.transports.local import LocalTransport, LocalTransportConfig
 
@@ -732,7 +732,7 @@ class TestLocalTransport:
     async def test_mic_queue_full_emits_inbound_queue_full(self):
         """Mic-queue overflow surfaces a TransportDegraded like other transports."""
         from easycat.events import TransportDegraded
-        from easycat.transports._base import _DEGRADED_INBOUND_QUEUE_FULL
+        from easycat.transports.base import _DEGRADED_INBOUND_QUEUE_FULL
 
         transport = LocalTransport(LocalTransportConfig(max_pending_in_chunks=1))
         bus = EventBus()

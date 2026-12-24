@@ -11,12 +11,12 @@ from dataclasses import dataclass
 from typing import Any, ClassVar
 from weakref import ReferenceType, WeakKeyDictionary, ref
 
-from easycat._extras import require_module
-from easycat.audio_format import AudioChunk, AudioFormat
+from easycat._internal.event_tasks import RuntimeEventTaskScope
+from easycat._internal.extras import require_module
+from easycat._internal.task_scope import RuntimeScope
+from easycat._internal.teardown_budgets import WEBRTC_AUDIO_ACLOSE_TIMEOUT_S
+from easycat.audio.format import AudioChunk, AudioFormat
 from easycat.events import EventBus, TransportAudioDelivered
-from easycat.runtime._event_tasks import RuntimeEventTaskScope
-from easycat.runtime.scope import RuntimeScope
-from easycat.teardown_budgets import WEBRTC_AUDIO_ACLOSE_TIMEOUT_S
 
 logger = logging.getLogger(__name__)
 

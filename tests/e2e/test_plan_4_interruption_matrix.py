@@ -26,13 +26,13 @@ import os
 
 import pytest
 
-from easycat.integrations.agents.base import (
+from easycat.agents.base import (
     AgentRecorder,
     ExecutionCursor,
     ShallowModeInterruptionError,
     UnitKind,
 )
-from easycat.runtime import JournalRecordKind
+from easycat.journal import JournalRecordKind
 
 pytestmark = [pytest.mark.asyncio]
 
@@ -64,7 +64,7 @@ async def test_shallow_workflow_downgrade_on_mid_turn_interruption() -> None:
     ``ShallowModeInterruptionError`` when ``apply_interruption`` is
     called; this downgrade is the documented contract for shallow
     workflows."""
-    from easycat.integrations.agents.generic_workflow import (
+    from easycat.agents.workflow import (
         GenericWorkflowBridge,
     )
 
@@ -89,7 +89,7 @@ async def test_deep_workflow_records_framework_units() -> None:
     """Deep-mode workflow must record user-defined ExecutionCursors via
     ``recorder.unit(...)``."""
     from easycat import create_text_session
-    from easycat.integrations.agents.generic_workflow import (
+    from easycat.agents.workflow import (
         GenericWorkflowBridge,
     )
 
@@ -139,10 +139,10 @@ async def test_openai_agents_bridge_atomic_interruption_ordering() -> None:
     Runs against a synthetic bridge without live APIs by constructing
     the bridge with a minimal stub agent.
     """
-    from easycat.integrations.agents._recorder import JournalAgentRecorder
-    from easycat.integrations.agents.base import RecorderContext
-    from easycat.integrations.agents.openai_agents import OpenAIAgentsBridge
-    from easycat.runtime import InMemoryRingBuffer
+    from easycat.agents.base import RecorderContext
+    from easycat.agents.openai_agents import OpenAIAgentsBridge
+    from easycat.agents.recorder import JournalAgentRecorder
+    from easycat.journal import InMemoryRingBuffer
 
     class StubAgent:
         name = "stub"
@@ -215,13 +215,13 @@ async def test_remote_bridge_applies_interruption_with_n1_chain() -> None:
     without requiring the network."""
     import httpx
 
-    from easycat.integrations.agents._recorder import JournalAgentRecorder
-    from easycat.integrations.agents.base import RecorderContext
-    from easycat.integrations.agents.responses_api import (
+    from easycat.agents.base import RecorderContext
+    from easycat.agents.recorder import JournalAgentRecorder
+    from easycat.agents.responses_api import (
         RemoteResponsesAPIBridge,
     )
-    from easycat.runtime import InMemoryRingBuffer
-    from tests.integrations.agents.mock_responses_server import (
+    from easycat.journal import InMemoryRingBuffer
+    from tests.agents.mock_responses_server import (
         MockResponsesServer,
     )
 

@@ -9,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
-from easycat._provider_registry import stt_tts_catalogs
+from easycat._internal.provider_registry import stt_tts_catalogs
 from easycat.stt.factory import create_stt
 from easycat.tts.factory import create_tts
 

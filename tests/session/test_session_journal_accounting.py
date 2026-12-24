@@ -7,17 +7,17 @@ import zipfile
 
 import pytest
 
-from easycat._bounded_queue import DropPolicy
-from easycat._turn_context import TurnContext
+from easycat.audio.queue import DropPolicy
 from easycat.cancel import CancelToken
 from easycat.events import (
     VADStopSpeaking,
 )
-from easycat.runtime import InMemoryRingBuffer, SqliteJournal
-from easycat.runtime.artifacts import FilesystemArtifactStore, InMemoryArtifactStore
-from easycat.runtime.records import JournalRecordKind
+from easycat.journal import InMemoryRingBuffer, SqliteJournal
+from easycat.journal.artifacts import FilesystemArtifactStore, InMemoryArtifactStore
+from easycat.journal.records import JournalRecordKind
 from easycat.session._session import Session
-from easycat.turn_manager import TurnManagerConfig, TurnManagerState
+from easycat.session._turn_context import TurnContext
+from easycat.session.turn_manager import TurnManagerConfig, TurnManagerState
 from tests.session._session_core_helpers import (
     FakeTransport,
     MarkerTTS,

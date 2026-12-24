@@ -16,10 +16,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from easycat.debug._audio_health import AUDIO_ANALYSIS_BYTE_CAP
-from easycat.debug._serialize import record_to_dict as _record_to_dict
-from easycat.debug._serialize import safe_config_snapshot_from_session
-from easycat.debug.bundle import RunBundle
+from easycat.bundles.audio_health import AUDIO_ANALYSIS_BYTE_CAP
+from easycat.bundles.bundle import RunBundle
+from easycat.bundles.serialize import record_to_dict as _record_to_dict
+from easycat.bundles.serialize import safe_config_snapshot_from_session
 from easycat.debugger._audio import _serialize_frame
 
 _SHA256_REF = re.compile(r"^[a-f0-9]{64}$")
@@ -192,7 +192,7 @@ def _validated_replay_kwargs(payload: dict[str, Any]) -> dict[str, Any]:
     names are rejected here rather than silently ignored — a typo in a
     UI checkbox should surface, not produce surprising frame slices.
     """
-    from easycat.runtime.replay import STAGE_NAMES
+    from easycat.bundles.replay import STAGE_NAMES
 
     out: dict[str, Any] = {}
     for key in ("from_sequence", "to_sequence"):
@@ -407,7 +407,7 @@ def _bundle_zip_from_session(session: Any) -> Path | None:
         return None
     import tempfile
 
-    from easycat.debug.export import export_debug_bundle
+    from easycat.bundles.export import export_debug_bundle
 
     with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
         tmp_path = Path(tmp.name)
@@ -426,7 +426,7 @@ def _turn_bundle_zip_from_session(session: Any, turn_id: str) -> Path | None:
 
     Exports the full session bundle to a temp file, reloads it, and writes a
     self-contained slice for *turn_id* via
-    :func:`easycat.debug.export.export_turn_bundle`.  Loopback-only, so no
+    :func:`easycat.bundles.export.export_turn_bundle`.  Loopback-only, so no
     redaction is applied — the slice carries raw transcripts/audio exactly
     like the full export.  Returns ``None`` when the session has no journal
     (debug='off'); raises :class:`ValueError` when the turn is absent so the
@@ -434,7 +434,7 @@ def _turn_bundle_zip_from_session(session: Any, turn_id: str) -> Path | None:
     """
     import tempfile
 
-    from easycat.debug.export import export_turn_bundle
+    from easycat.bundles.export import export_turn_bundle
 
     full_path = _bundle_zip_from_session(session)
     if full_path is None:

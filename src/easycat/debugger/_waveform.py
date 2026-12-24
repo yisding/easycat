@@ -24,7 +24,7 @@ import sys
 import zlib
 from array import array
 
-from easycat.debug._pcm import full_scale, is_supported_width
+from easycat.bundles.pcm import full_scale, is_supported_width
 
 __all__ = [
     "decode_pcm_peaks",
@@ -40,12 +40,12 @@ def decode_pcm_peaks(
     """Downmix ``pcm`` to ``buckets`` ``(min, max)`` integer peak pairs.
 
     Channels are averaged into mono before bucketing, rounding each frame sum
-    exactly the way :func:`easycat.debug._pcm.decode_pcm_mono` does.
+    exactly the way :func:`easycat.bundles.pcm.decode_pcm_mono` does.
     ``buckets`` is the exact length of the returned list; empty/short audio or
     an unsupported width (e.g. 8-bit mu-law) yields ``(0, 0)`` pairs so the
     caller can always paint a fixed-width strip.  Callers that must distinguish
     "unsupported" from "silence" should check
-    :func:`easycat.debug._pcm.is_supported_width` first.
+    :func:`easycat.bundles.pcm.is_supported_width` first.
     """
     buckets = max(1, int(buckets))
     samples, frame_count, channels = _decode_pcm_sample_array(
@@ -75,8 +75,8 @@ def decode_pcm_peaks(
                 total += samples[sample_index + channel_offset]
             # ``round`` (half-to-even), never ``//``: floor division rounds
             # toward negative infinity and biases the strip negative by up
-            # to 1 LSB.  Matches ``easycat.debug._pcm.decode_pcm_mono`` and
-            # ``easycat._audio_utils.to_mono``.
+            # to 1 LSB.  Matches ``easycat.bundles.pcm.decode_pcm_mono`` and
+            # ``easycat.audio.convert.to_mono``.
             sample = round(total / channels)
             lo = sample if lo is None else min(lo, sample)
             hi = sample if hi is None else max(hi, sample)
@@ -125,7 +125,7 @@ def encode_peaks_png(
     on a dark background.  Output is a valid truecolour (RGB) PNG.
 
     ``full_scale_value`` is the format's real sample ceiling (e.g. 32767 for
-    16-bit PCM, from :func:`easycat.debug._pcm.full_scale`).  The clip tint is
+    16-bit PCM, from :func:`easycat.bundles.pcm.full_scale`).  The clip tint is
     keyed off it so only samples near the *format's* maximum are flagged —
     clean, quiet audio is never painted red just because it is the loudest
     column in the strip.  Vertical normalisation still uses the per-strip peak

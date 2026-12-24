@@ -14,7 +14,7 @@ from easycat.server.websocket import (
     serve_websocket_config_sessions,
     serve_websocket_sessions,
 )
-from easycat.transports._limits import MAX_WEBSOCKET_MESSAGE_BYTES
+from easycat.transports.limits import MAX_WEBSOCKET_MESSAGE_BYTES
 from easycat.transports.websocket import (
     WebSocketConnectionTransport,
     WebSocketSessionServerConfig,

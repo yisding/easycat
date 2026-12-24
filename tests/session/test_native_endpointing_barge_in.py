@@ -20,7 +20,7 @@ from typing import Any, Self
 import pytest
 
 from easycat import EasyConfig, create_session
-from easycat.audio_format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import (
     AgentFinal,
     AudioOut,
@@ -38,9 +38,9 @@ from easycat.events import (
 from easycat.session._session import Session
 from easycat.session._types import SessionConfig
 from easycat.session.actions import SessionActions
+from easycat.session.turn_manager import TurnManagerState
 from easycat.stt.factory import _CATALOG, register_stt_provider
 from easycat.testing.scripted import ScriptedTransport, ScriptedTTS
-from easycat.turn_manager import TurnManagerState
 from easycat.vad import VADConfig
 from tests.integration.harness import EventCollector
 

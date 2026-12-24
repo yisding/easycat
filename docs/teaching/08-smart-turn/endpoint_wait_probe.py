@@ -22,7 +22,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from easycat.events import VADStartSpeaking, VADStopSpeaking
-from easycat.runtime import InMemoryRingBuffer
+from easycat.journal import InMemoryRingBuffer
 
 SAMPLES = Path(__file__).with_name("sample_pauses.json")
 FRAME_MS = 20

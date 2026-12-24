@@ -29,10 +29,10 @@ from easycat import (
     VADStopSpeaking,
     create_session,
 )
+from easycat.session.turn_manager import TurnManagerConfig
 from easycat.telephony import TwilioSessionActionConfig, TwilioSessionActionExecutor
 from easycat.testing.scripted import ScriptedSTT, ScriptedTTS, ScriptedVAD
 from easycat.transports import TwilioConnectionTransport, TwilioTransportConfig
-from easycat.turn_manager import TurnManagerConfig
 
 FRAME_S = 0.02
 FRAMES = {"answer": 250, "goodbye": 150}  # five seconds and three seconds of speech

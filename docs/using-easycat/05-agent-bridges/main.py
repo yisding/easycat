@@ -36,8 +36,8 @@ from easycat import (
     create_session,
     require_env,
 )
+from easycat.agents import AgentRunner, GenericWorkflowBridge
 from easycat.events import Event
-from easycat.integrations.agents import AgentRunner, GenericWorkflowBridge
 from easycat.testing.scripted import scripted_turn_config
 
 Mode = Literal["latency", "matrix", "run"]

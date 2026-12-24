@@ -1024,7 +1024,7 @@ def test_template_ships_offline_agent_tests(name: str) -> None:
     """
     source = (_template_dir(name) / "tests" / "test_agent.py").read_text(encoding="utf-8")
 
-    assert "from easycat.debug.testing import" in source
+    assert "from easycat.testing.turns import" in source
     assert "run_text_turn" in source
     assert "assert_turn_completed" in source
     assert "assert_no_error" in source

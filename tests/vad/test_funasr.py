@@ -11,7 +11,7 @@ from types import ModuleType
 
 import pytest
 
-from easycat.audio_format import PCM16_MONO_8K, AudioChunk, AudioFormat
+from easycat.audio.format import PCM16_MONO_8K, AudioChunk, AudioFormat
 from easycat.events import VADStartSpeaking, VADStopSpeaking
 from easycat.vad import (
     FunASROnnxVAD,

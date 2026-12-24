@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 
-from easycat.audio_format import AudioChunk
+from easycat.audio.format import AudioChunk
 from easycat.events import Event, STTEvent, TTSEvent
 from easycat.tts.input import TTSInput, coerce_tts_input
 

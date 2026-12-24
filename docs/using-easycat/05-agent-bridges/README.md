@@ -223,7 +223,7 @@ the guide.
 One more option for speed works only for `async run(text)` agents:
 
 ```python
-from easycat.integrations.agents import AgentRunnerConfig
+from easycat.agents import AgentRunnerConfig
 
 EasyConfig.mic(agent=my_agent, agent_runner=AgentRunnerConfig(preemptive_generation=True))
 ```

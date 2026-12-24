@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import pytest
 
-from easycat._dtmf_tones import (
+from easycat.audio.dtmf_tones import (
     DTMFToneConfig,
     DTMFTonePlayback,
     count_dtmf_keys,
@@ -39,7 +39,7 @@ from easycat.telephony.twiml import (
     compute_twilio_webhook_signature,
     validate_twilio_webhook_signature,
 )
-from easycat.transports.twilio_media import TwilioConnectionTransport
+from easycat.transports.twilio import TwilioConnectionTransport
 
 
 class _FakeCallUpdater:

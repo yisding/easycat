@@ -327,7 +327,7 @@ text. That repairs two of chapter 3's failures, the repetition and the lost firs
 
 ## How EasyCat does it
 
-`MiniTurnDetector` has two states. EasyCat's `TurnManager`, in `turn_manager.py`, has five, and each
+`MiniTurnDetector` has two states. EasyCat's `TurnManager`, in `session/turn_manager.py`, has five, and each
 extra one is there for something the small one cannot do:
 
 | `TurnManager` state | Meaning | What goes wrong without it |
@@ -347,7 +347,7 @@ stops listening:
 |---|---|---|
 | one 500 ms wait | 50 ms in the VAD, then 500 ms, or 200 ms after a final ending in `.`, `!` or `?` | `VADConfig`, `TurnManagerConfig` |
 | 460 ms of pre-roll | 450 ms (`pre_roll_ms`) | `TurnManagerConfig` |
-| a new STT connection for every turn | one Deepgram connection kept open for the whole call | `stt/deepgram_provider.py` |
+| a new STT connection for every turn | one Deepgram connection kept open for the whole call | `stt/deepgram.py` |
 | the bot is deaf while it speaks | the VAD runs all the time | `session/_audio_router.py` |
 
 You can also see a limit in that table. To leave `USER_PAUSED`, EasyCat has to be sure that you are
@@ -443,14 +443,14 @@ tuned.
  from pathlib import Path
 
  from easycat import LocalTransportConfig
--from easycat.audio_format import PCM16_MONO_24K
-+from easycat.audio_format import PCM16_MONO_24K, AudioChunk
- from easycat.debug.export import export_debug_bundle
+-from easycat.audio.format import PCM16_MONO_24K
++from easycat.audio.format import PCM16_MONO_24K, AudioChunk
+ from easycat.bundles.export import export_debug_bundle
 -from easycat.events import Error, EventBus, STTEvent, STTEventType
 +from easycat.events import EventBus, STTEventType, VADStartSpeaking, VADStopSpeaking
+ from easycat.journal import InMemoryRingBuffer, JournalRecordKind
  from easycat.providers import close_if_supported
  from easycat.recipes import speak
- from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
  from easycat.stt.factory import create_stt
  from easycat.transports.local import LocalTransport
 -

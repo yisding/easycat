@@ -12,8 +12,8 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from easycat._epoch import Epoch, Lease
-from easycat._turn_context import TurnContext
+from easycat._internal.epoch import Epoch, Lease
+from easycat.session._turn_context import TurnContext
 from easycat.session._wiring import SessionWiringContext
 
 

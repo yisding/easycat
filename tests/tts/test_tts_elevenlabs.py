@@ -11,10 +11,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from easycat._extras import get_package_version
-from easycat.audio_format import PCM16_MONO_24K
+from easycat._internal.extras import get_package_version
+from easycat.audio.format import PCM16_MONO_24K
 from easycat.events import Error, EventBus, TTSEventType
-from easycat.tts.elevenlabs_tts import (
+from easycat.tts.elevenlabs import (
     ElevenLabsTTS,
     ElevenLabsTTSConfig,
 )
@@ -191,7 +191,7 @@ class TestElevenLabsTTSWebSocket:
         fake_ws = ScriptedContextSocket(context_key="contextId", messages=[self._final_message()])
         mock_ctor = MagicMock(return_value=fake_ws)
 
-        with patch("easycat.tts.elevenlabs_tts.ReconnectingWebSocket", mock_ctor):
+        with patch("easycat.tts.elevenlabs.ReconnectingWebSocket", mock_ctor):
             async for _ in provider.synthesize("Hello"):
                 pass
 

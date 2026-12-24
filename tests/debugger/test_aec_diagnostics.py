@@ -17,7 +17,7 @@ from easycat.debugger._aec import (
     detect_self_echo,
     frame_rms_series,
 )
-from easycat.runtime.records import AEC_REFERENCE_FRAME_NAME
+from easycat.journal.records import AEC_REFERENCE_FRAME_NAME
 
 from ._server_helpers import _SAFE_HEADERS
 
@@ -298,12 +298,12 @@ async def _aec_bundle(tmp_path):
     """
     from collections.abc import AsyncIterator
 
-    from easycat.noise_reduction import PassthroughNoiseReducer
-    from easycat.runtime import InMemoryRingBuffer
-    from easycat.runtime.artifacts import InMemoryArtifactStore
+    from easycat.audio.noise_reduction import PassthroughNoiseReducer
+    from easycat.journal import InMemoryRingBuffer
+    from easycat.journal.artifacts import InMemoryArtifactStore
     from easycat.session._session import Session
     from easycat.session._types import SessionConfig
-    from easycat.turn_manager import TurnManagerConfig
+    from easycat.session.turn_manager import TurnManagerConfig
 
     from ._server_helpers import (
         _DistinctiveTTS,
@@ -358,7 +358,7 @@ async def _aec_bundle(tmp_path):
 
 
 async def test_api_aec_reports_has_reference_true_for_aec_bundle(tmp_path):
-    from easycat.debug.bundle import RunBundle
+    from easycat.bundles.bundle import RunBundle
     from easycat.debugger.server import _bundle_source, _make_app
 
     bundle_path = await _aec_bundle(tmp_path)
@@ -534,7 +534,7 @@ def test_collect_audio_frames_stitches_reference_track():
 async def test_api_audio_reference_track_fetchable_when_reference_frames_exist(tmp_path):
     """The reference waveform/concat is fetchable on an AEC bundle whose journal
     carries ``aec_reference_frame`` records, and 404s on a bundle without them."""
-    from easycat.debug.bundle import RunBundle
+    from easycat.bundles.bundle import RunBundle
     from easycat.debugger.server import _bundle_source, _make_app
 
     bundle_path = await _aec_bundle(tmp_path)
@@ -682,8 +682,8 @@ def _flat_journal_bundle(tmp_path, rows, blobs):
     import json
     import sqlite3
 
-    from easycat.debug.bundle import RunBundle
-    from easycat.runtime._journal_codec import _SQLITE_SCHEMA
+    from easycat.bundles.bundle import RunBundle
+    from easycat.journal.codec import _SQLITE_SCHEMA
 
     artifacts = tmp_path / "artifacts"
     refs = {}
@@ -806,8 +806,8 @@ def test_align_tracks_orders_flat_records_by_top_level_mono_ns():
 
 
 def test_record_mono_ns_reads_both_shapes_and_rejects_bools():
-    from easycat.debug import _turn_timeline
-    from easycat.debug._turn_timeline import record_mono_ns
+    from easycat.bundles import turn_timeline as _turn_timeline
+    from easycat.bundles.turn_timeline import record_mono_ns
 
     assert "record_mono_ns" in _turn_timeline.__all__
     assert record_mono_ns({"timing": {"mono_ns": 7}}) == 7

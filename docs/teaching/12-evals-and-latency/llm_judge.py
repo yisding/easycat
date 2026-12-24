@@ -26,7 +26,7 @@ from pathlib import Path
 
 from openai import AsyncOpenAI
 
-from easycat.debug import testing
+from easycat.testing import turns as testing
 
 JUDGE_MODEL = "gpt-5.6-luna"
 SCORE_KEYS = ("relevance", "fluency", "appropriate_length")

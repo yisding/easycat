@@ -10,10 +10,10 @@ from types import ModuleType, SimpleNamespace
 import pytest
 from typer.testing import CliRunner
 
+from easycat.bundles.export import export_debug_bundle
 from easycat.cli._app import _register_commands, app
-from easycat.config._telephony_wiring import create_action_executors
-from easycat.debug.export import export_debug_bundle
-from easycat.runtime import JournalRecord, TimingInfo
+from easycat.journal import JournalRecord, TimingInfo
+from easycat.telephony.wiring import create_action_executors
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = REPO_ROOT / "docs" / "teaching" / "13-swap-providers-and-transports"
@@ -164,9 +164,9 @@ async def test_run_stops_before_export_and_prints_measurement_commands(
 
 def test_lesson_distinguishes_pipeline_from_delivery_latency() -> None:
     from easycat.transports._webrtc_audio import WEBRTC_SAMPLE_RATE
-    from easycat.transports._webrtc_config import WebRTCTransportConfig
     from easycat.transports.local import LocalTransportConfig
-    from easycat.transports.twilio_media import MULAW_8K
+    from easycat.transports.twilio import MULAW_8K
+    from easycat.transports.webrtc_config import WebRTCTransportConfig
 
     readme = (CHAPTER / "README.md").read_text(encoding="utf-8")
     exercises = (CHAPTER / "EXERCISES.md").read_text(encoding="utf-8")

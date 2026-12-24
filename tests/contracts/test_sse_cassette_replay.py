@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from easycat.integrations.agents._responses_api_events import translate_sse_event
-from easycat.integrations.agents.base import NULL_RECORDER
+from easycat.agents._responses_api_events import translate_sse_event
+from easycat.agents.base import NULL_RECORDER
 from easycat.redaction import contains_unredacted_sensitive_text
 
 pytestmark = [

@@ -163,7 +163,7 @@ async def _run_text_mode(mode: ConsoleMode, record_dir: Path) -> None:
 
         agent: object = NoopAgent()
     else:
-        from easycat.integrations.agents import RemoteResponsesAPIBridge
+        from easycat.agents import RemoteResponsesAPIBridge
 
         agent = RemoteResponsesAPIBridge(
             base_url=_OPENAI_BASE_URL,
@@ -214,9 +214,9 @@ async def _run_voice_demo(record_dir: Path) -> None:
 async def _run_live_voice(record_dir: Path) -> None:
     """Live OpenAI voice session over the local microphone, until Ctrl-C."""
     from easycat import EasyConfig, create_session
-    from easycat._signals import install_shutdown_signal_handlers
+    from easycat._internal.signals import install_shutdown_signal_handlers
+    from easycat.agents import RemoteResponsesAPIBridge
     from easycat.helpers import attach_runtime_feedback
-    from easycat.integrations.agents import RemoteResponsesAPIBridge
 
     agent = RemoteResponsesAPIBridge(
         base_url=_OPENAI_BASE_URL,

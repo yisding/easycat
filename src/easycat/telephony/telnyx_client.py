@@ -16,7 +16,7 @@ from typing import Any
 
 import aiohttp
 
-from easycat._numeric import is_finite_number
+from easycat._internal.numeric import is_finite_number
 
 TELNYX_API_BASE_URL = "https://api.telnyx.com/v2"
 

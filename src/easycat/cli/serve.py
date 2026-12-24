@@ -13,7 +13,7 @@ from typing import Any, Literal, NoReturn
 
 import typer
 
-from easycat._env import is_truthy
+from easycat._internal.env import is_truthy
 from easycat.cli._errors import cli_command
 from easycat.cli._output import emit_command_error
 from easycat.errors import EasyCatError
@@ -64,7 +64,7 @@ def _import_module(name: str) -> ModuleType:
 
 def load_voice_app(target: str) -> Any:
     """Import ``path/to/bot.py`` or ``package.module``, with an optional ``:attribute``."""
-    from easycat.voice_app import VoiceApp
+    from easycat.app import VoiceApp
 
     source, _, attribute = target.rpartition(":")
     if not source or not attribute.isidentifier():

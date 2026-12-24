@@ -21,8 +21,8 @@ from collections.abc import Callable, Mapping
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
 
-from easycat._concurrency import shielded_cleanup
-from easycat._epoch import Epoch, Lease
+from easycat._internal.concurrency import shielded_cleanup
+from easycat._internal.epoch import Epoch, Lease
 from easycat.events import (
     CallAnswered,
     CallEnded,
@@ -302,7 +302,7 @@ def telnyx_dial_payload_from_create_kwargs(
     any caller-supplied ``client_state`` mapping, whose explicit direction
     wins) so the media stream's start frame parses as an outbound leg.
     """
-    from easycat.telephony.telnyx import build_stream_parameters
+    from easycat.telephony.telnyx_webhooks import build_stream_parameters
 
     if not connection_id:
         raise ValueError("connection_id must be non-empty")
@@ -479,9 +479,9 @@ async def emit_telnyx_call_event(
 
     Returns the emitted event, or ``None`` when the envelope carries no
     supported call event. AMD results are already mapped by
-    :func:`easycat.telephony.telnyx.parse_telnyx_call_event`.
+    :func:`easycat.telephony.telnyx_webhooks.parse_telnyx_call_event`.
     """
-    from easycat.telephony.telnyx import parse_telnyx_call_event
+    from easycat.telephony.telnyx_webhooks import parse_telnyx_call_event
 
     event = parse_telnyx_call_event(envelope, session_id=session_id)
     if event is not None:

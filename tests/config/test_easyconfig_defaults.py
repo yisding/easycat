@@ -11,20 +11,20 @@ from easycat import (
     PCM16_MONO_24K,
     EasyConfig,
 )
+from easycat.audio.echo_cancellation import EchoCancellationConfig
 from easycat.config import EasyConfigError, TelephonyConfig
-from easycat.echo_cancellation import EchoCancellationConfig
-from easycat.stt.elevenlabs_provider import ElevenLabsSTTConfig
-from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTTConfig
+from easycat.session.turn_manager import TurnManagerConfig, TurnMode
+from easycat.stt.elevenlabs import ElevenLabsSTTConfig
+from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
 from easycat.transports.local import LocalTransportConfig
-from easycat.transports.twilio_media import TwilioConnectionTransport, TwilioTransportConfig
+from easycat.transports.twilio import TwilioConnectionTransport, TwilioTransportConfig
 from easycat.transports.webrtc import WebRTCTransportConfig
 from easycat.transports.websocket import WebSocketTransportConfig
 from easycat.transports.webtransport import WebTransportTransportConfig
-from easycat.tts.cartesia_tts import CartesiaTTSConfig
-from easycat.tts.deepgram_tts import DeepgramTTSConfig
-from easycat.tts.elevenlabs_tts import ElevenLabsTTSConfig
-from easycat.tts.openai_tts import OpenAITTSConfig
-from easycat.turn_manager import TurnManagerConfig, TurnMode
+from easycat.tts.cartesia import CartesiaTTSConfig
+from easycat.tts.deepgram import DeepgramTTSConfig
+from easycat.tts.elevenlabs import ElevenLabsTTSConfig
+from easycat.tts.openai import OpenAITTSConfig
 from easycat.vad import VADConfig
 from tests.config._helpers import (
     _CapabilityTransportConfig,

@@ -57,7 +57,7 @@ flowchart LR
 Open, in order:
 
 1. [`session/_audio_router.py`](../../src/easycat/session/_audio_router.py)
-2. [`turn_manager.py`](../../src/easycat/turn_manager.py)
+2. [`session/turn_manager.py`](../../src/easycat/session/turn_manager.py)
 3. [`session/_stt_committer.py`](../../src/easycat/session/_stt_committer.py)
 4. [`session/_turn_runner.py`](../../src/easycat/session/_turn_runner.py)
 
@@ -69,7 +69,7 @@ records. Determine whether the wrong evidence entered at VAD, segment commit,
 endpoint policy, or stale generation.
 
 Add the smallest deterministic case to
-[`tests/turns/test_turn_manager.py`](../../tests/turns/test_turn_manager.py) or
+[`tests/session/test_turn_manager.py`](../../tests/session/test_turn_manager.py) or
 [`tests/session/test_stt_committer.py`](../../tests/session/test_stt_committer.py).
 Use a full pipeline test only if the failure depends on collaborator
 interaction.
@@ -77,7 +77,7 @@ interaction.
 ### Verify
 
 ```bash
-uv run pytest tests/turns/test_turn_manager.py tests/session/test_stt_committer.py
+uv run pytest tests/session/test_turn_manager.py tests/session/test_stt_committer.py
 just test-fast
 ```
 
@@ -307,9 +307,9 @@ instead of a collaborator.
 
 ### Keep producers and consumers aligned
 
-Put shared names in [`runtime/records.py`](../../src/easycat/runtime/records.py)
+Put shared names in [`journal/records.py`](../../src/easycat/journal/records.py)
 and validation in
-[`runtime/record_contracts.py`](../../src/easycat/runtime/record_contracts.py).
+[`journal/record_contracts.py`](../../src/easycat/journal/record_contracts.py).
 Update:
 
 - the producer;
@@ -318,7 +318,7 @@ Update:
 - [`docs/reference/journal-records.md`](../reference/journal-records.md); and
 - schema, old-bundle, and projection tests.
 
-Run `uv run pytest tests/runtime tests/debug tests/debugger tests/observability`.
+Run `uv run pytest tests/journal tests/bundles tests/debugger tests/observability`.
 
 ## 10.9 Recipe: Change Playback or Interruption Accounting
 
@@ -339,7 +339,7 @@ flowchart LR
 Inspect:
 
 - [`session/_audio_router.py`](../../src/easycat/session/_audio_router.py)
-- [`_turn_context.py`](../../src/easycat/_turn_context.py)
+- [`session/_turn_context.py`](../../src/easycat/session/_turn_context.py)
 - [`session/interruption.py`](../../src/easycat/session/interruption.py)
 - [`session/_turn_runner.py`](../../src/easycat/session/_turn_runner.py)
 - [`session/_session.py`](../../src/easycat/session/_session.py)
@@ -394,7 +394,7 @@ just test-socket
    ```
 
 5. Store only a redacted/minimized fixture appropriate for the repository.
-6. Load it with [`easycat.debug.testing`](../../src/easycat/debug/testing.py).
+6. Load it with [`easycat.testing.turns`](../../src/easycat/testing/turns.py).
 7. Assert the failing record sequence, transcript, tool call, or latency.
 8. Add a smaller unit/property test too when the root cause can be isolated.
 

@@ -1,6 +1,6 @@
 import pytest
 
-from easycat.audio_format import (
+from easycat.audio.format import (
     PCM16_MONO_8K,
     PCM16_MONO_16K,
     PCM16_MONO_24K,

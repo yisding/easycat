@@ -224,7 +224,7 @@ def test_cli_command_labels_escaped_errors_with_the_envelope_name(
 def _hide_module(monkeypatch: pytest.MonkeyPatch, module: str) -> None:
     """Make the REAL ``require_module`` see *module* as not installed.
 
-    Patches the seam ``easycat._extras.require_module`` itself consults —
+    Patches the seam ``easycat._internal.extras.require_module`` itself consults —
     ``sys.modules`` plus ``importlib.util.find_spec`` — rather than stubbing
     ``require_module``, so the production call site's own ``extra=`` argument is
     what the assertion reads. Identical in the credential-free lane and in an
