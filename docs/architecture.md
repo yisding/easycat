@@ -24,6 +24,11 @@ bot's own voice from the captured mic signal.
 
 `session/` contains the core orchestrator. Key files:
 
+- `session/_resolve.py` — `resolve(description, where) -> Resolved` makes every
+  choice a bot's description leaves open, with one short function per choice, and
+  lists what would stop the bot on this machine. It has no side effects.
+- `session/_build.py` — `build(resolved) -> Session` constructs what was chosen, in
+  a fixed order, and closes what it has built when a later step fails.
 - `session/_session.py` — `Session` class. Owns the public lifecycle API
   (start/stop/cancel_turn/reset_state/send_text/etc.) and turn-pointer state.
   `Session.__init__` is a short field-assignment shell that ends with a single
@@ -47,7 +52,8 @@ bot's own voice from the captured mic signal.
 - `session/_caller_id.py` — `CallerIdState`. Holds the caller/callee identity
   + exposure policy and renders the caller-ID system message.
   `Session.call_identity` / `caller_id_exposure` delegate here;
-  `private_identity` is the raw value used by `config/` wiring.
+  `private_identity` is the raw value that `session/_build.py` completes with what
+  a phone transport reports.
 - `session/_telephony_facade.py` — `TelephonyFacade` exposed as
   `session.telephony`. Wraps the helper list with `.get(type)`.
 - `session/_streaming.py` — `consume_agent_stream()` translates agent stream
@@ -83,18 +89,19 @@ bot's own voice from the captured mic signal.
 - `session/_application_records.py` / `session/_dtmf_output.py` — validation
   for `Session.record()` entries, and conversion of rendered DTMF tones to the
   transport's output format.
+- `session/debug.py` — `DebugConfig`, how much of a conversation is recorded and
+  where. `session/_emergency_export.py` writes a debug bundle when the process exits
+  abnormally.
 - `session/_types.py` — `SessionParts` (the live objects and values a `Session`
   is assembled from), `TurnState`, `Agent` protocol.
 
 ## Core Modules Around the Session
 
-- `config/` — `EasyConfig` (simplified, auto-wires OpenAI providers). The
-  `create_session()` factory builds a wired Session from it. `config/easy.py` holds the `EasyConfig` and
-  `TextSessionConfig` dataclasses, `telephony/config.py` the telephony
-  settings nested in them, `config/_validation.py` their checks, and
-  `config/_provider_configs.py` the lookup from provider names and keys to
-  provider configs. `session/_emergency_export.py` writes debug bundles when
-  the process exits abnormally. Field-by-field documentation lives in the
+- `config/easy.py` — `EasyConfig` and `TextSessionConfig`, the settings of a session
+  with audio and of one without. They describe a bot, and `create_session()` and
+  `create_text_session()` hand that description to `session/_resolve.py` and the
+  result to `session/_build.py`. The telephony settings nested in `EasyConfig` live
+  in `telephony/config.py`. Field-by-field documentation lives in the
   [EasyConfig reference](reference/easyconfig.md).
 - `events.py` — `EventBus` pub/sub with sync/async handlers. Two event
   layers: provider-scoped (`STTEvent`, `TTSEvent`) emitted by providers,
@@ -498,13 +505,19 @@ process shutdown belong above it.
 constructs sessions should produce `EasyConfig` objects or accept user
 factories that produce them, rather than bypassing `create_session()`.
 
-`config/_factory.py` keeps deciding and constructing apart.
-`_decide_audio_pipeline` resolves every audio-pipeline decision — which specs
-each role uses, who ends the turns, whether noise reduction is on —
-without constructing any provider, and `_construct_audio_pipeline` builds only what
-those decisions selected, inside the rollback boundary. Every catalog must answer
-"is this value already a live provider?" the same way, so that rule lives in the
-stdlib-only leaf `easycat._internal.provider_instances`.
+Deciding and constructing are two steps. `resolve()` in `session/_resolve.py` makes
+every choice: which provider each role uses and with which key, who ends the turns,
+whether echo is cancelled, which audio format the TTS sends. It builds no provider,
+imports no optional package, opens no socket or device, and changes neither its input
+nor the process, so a test, a preview, and a server can all ask it. It reads the
+environment once, through one argument. A value that is wrong everywhere raises; what
+this machine lacks, such as a key or an extra, becomes a `Problem` in the result.
+`build()` in `session/_build.py` constructs what was chosen and decides nothing. A new
+rule about which part to use belongs in the resolver, with a row in
+`tests/session/test_resolve.py`.
+
+Every catalog must answer "is this value already a live provider?" the same way, so
+that rule lives in the stdlib-only leaf `easycat._internal.provider_instances`.
 
 ## Non-goals
 

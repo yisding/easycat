@@ -105,7 +105,7 @@ overrides and current exception timing unless a separate behavior-change PR
 documents and tests the change.
 
 **Targets:** [`config/easy.py`](../../src/easycat/config/easy.py),
-[`config/_factory.py`](../../src/easycat/config/_factory.py),
+[`session/_resolve.py`](../../src/easycat/session/_resolve.py),
 `planning/`, `project/`,
 and [`voice_app.py`](../../src/easycat/app.py).
 

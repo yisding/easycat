@@ -37,7 +37,7 @@ from easycat.telephony.voicemail import VoicemailPolicyHandler
 class TestOutboundSessionCreation:
     def test_create_session_with_outbound_config(self) -> None:
         """create_telephony_helpers with outbound config creates all helpers."""
-        from easycat.config import _create_telephony_helpers
+        from easycat.telephony.wiring import create_telephony_helpers
 
         async def _dummy_agent(ctx: dict) -> dict:
             return {"action": "wait"}
@@ -50,7 +50,7 @@ class TestOutboundSessionCreation:
                 ivr_agent_callback=_dummy_agent,
             ),
         )
-        helpers = _create_telephony_helpers(bus, config).helpers
+        helpers = create_telephony_helpers(bus, config).helpers
         types = [type(h).__name__ for h in helpers]
         assert "OutboundCallStateMachine" in types
         assert "CallScreeningDetector" in types
@@ -59,38 +59,38 @@ class TestOutboundSessionCreation:
 
     def test_create_session_without_ivr_agent_skips_navigator(self) -> None:
         """Without ivr_agent_callback, IVRNavigator is not created."""
-        from easycat.config import _create_telephony_helpers
+        from easycat.telephony.wiring import create_telephony_helpers
 
         bus = EventBus()
         config = TelephonyConfig(
             enable_outbound_call_manager=True,
             outbound=OutboundCallConfig(from_number="+15551234567"),
         )
-        helpers = _create_telephony_helpers(bus, config).helpers
+        helpers = create_telephony_helpers(bus, config).helpers
         types = [type(h).__name__ for h in helpers]
         assert "IVRNavigator" not in types
 
     def test_create_session_without_outbound(self) -> None:
         """Without outbound config, no outbound helpers created."""
-        from easycat.config import _create_telephony_helpers
+        from easycat.telephony.wiring import create_telephony_helpers
 
         bus = EventBus()
         config = TelephonyConfig(enable_dtmf_aggregator=True)
-        helpers = _create_telephony_helpers(bus, config).helpers
+        helpers = create_telephony_helpers(bus, config).helpers
         types = [type(h).__name__ for h in helpers]
         assert "OutboundCallStateMachine" not in types
         assert "DTMFAggregator" in types
 
     def test_outbound_helpers_started_on_session_start(self) -> None:
         """start() on all helpers doesn't error."""
-        from easycat.config import _create_telephony_helpers
+        from easycat.telephony.wiring import create_telephony_helpers
 
         bus = EventBus()
         config = TelephonyConfig(
             enable_outbound_call_manager=True,
             outbound=OutboundCallConfig(from_number="+15551234567"),
         )
-        helpers = _create_telephony_helpers(bus, config).helpers
+        helpers = create_telephony_helpers(bus, config).helpers
         for h in helpers:
             h.start()
         for h in helpers:
@@ -100,14 +100,14 @@ class TestOutboundSessionCreation:
 
     def test_outbound_helpers_stopped_on_session_stop(self) -> None:
         """stop() on all helpers cleans up."""
-        from easycat.config import _create_telephony_helpers
+        from easycat.telephony.wiring import create_telephony_helpers
 
         bus = EventBus()
         config = TelephonyConfig(
             enable_outbound_call_manager=True,
             outbound=OutboundCallConfig(from_number="+15551234567"),
         )
-        helpers = _create_telephony_helpers(bus, config).helpers
+        helpers = create_telephony_helpers(bus, config).helpers
         for h in helpers:
             h.start()
         for h in helpers:
@@ -117,14 +117,14 @@ class TestOutboundSessionCreation:
 
     def test_outbound_manager_accessible(self) -> None:
         """OutboundCallStateMachine is accessible from helpers list."""
-        from easycat.config import _create_telephony_helpers
+        from easycat.telephony.wiring import create_telephony_helpers
 
         bus = EventBus()
         config = TelephonyConfig(
             enable_outbound_call_manager=True,
             outbound=OutboundCallConfig(from_number="+15551234567"),
         )
-        helpers = _create_telephony_helpers(bus, config).helpers
+        helpers = create_telephony_helpers(bus, config).helpers
         sm_list = [h for h in helpers if isinstance(h, OutboundCallStateMachine)]
         assert len(sm_list) == 1
 
@@ -136,7 +136,7 @@ class TestOutboundSessionPipeline:
     @pytest.mark.asyncio
     async def test_outbound_stt_events_reach_screening_detector(self) -> None:
         """STTPartial events reach CallScreeningDetector through shared bus."""
-        from easycat.config import _create_telephony_helpers
+        from easycat.telephony.wiring import create_telephony_helpers
 
         bus = EventBus()
         config = TelephonyConfig(
@@ -146,7 +146,7 @@ class TestOutboundSessionPipeline:
                 enable_screening_detection=True,
             ),
         )
-        helpers = _create_telephony_helpers(bus, config).helpers
+        helpers = create_telephony_helpers(bus, config).helpers
         for h in helpers:
             h.start()
 
@@ -166,7 +166,7 @@ class TestOutboundSessionPipeline:
     @pytest.mark.asyncio
     async def test_outbound_stt_events_reach_ivr_navigator(self) -> None:
         """STTFinal events reach IVRNavigator when activated."""
-        from easycat.config import _create_telephony_helpers
+        from easycat.telephony.wiring import create_telephony_helpers
 
         received_prompts: list[str] = []
 
@@ -182,7 +182,7 @@ class TestOutboundSessionPipeline:
                 ivr_agent_callback=_mock_agent,
             ),
         )
-        helpers = _create_telephony_helpers(bus, config).helpers
+        helpers = create_telephony_helpers(bus, config).helpers
         for h in helpers:
             h.start()
 

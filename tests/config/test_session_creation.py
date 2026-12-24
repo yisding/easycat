@@ -17,8 +17,8 @@ from easycat import (
     create_session,
 )
 from easycat.config import EasyConfigError, OutboundCallConfig, TelephonyConfig
-from easycat.config import _factory as config_factory
 from easycat.journal.artifacts import ArtifactWriteReceipt
+from easycat.session import _build
 from easycat.session._stages.capture import put_artifact_async
 from easycat.session._types import SessionParts
 from easycat.stt.deepgram import DeepgramSTTConfig
@@ -123,7 +123,7 @@ class _BlockingArtifactStore:
 @pytest.mark.asyncio
 async def test_outbound_identity_comes_from_the_initiated_call() -> None:
     session = Session(SessionParts(runtime_mode="text_session"))
-    config_factory._subscribe_outbound_identity(session)
+    _build._connect_call(session, session.transport, None, session.event_bus)
 
     try:
         await session.event_bus.emit(
@@ -149,7 +149,7 @@ async def test_session_stop_releases_outbound_identity_subscription_only() -> No
     session = Session(
         SessionParts(runtime_mode="text_session", event_bus=bus, session_id="stopped-session")
     )
-    config_factory._subscribe_outbound_identity(session)
+    _build._connect_call(session, session.transport, None, session.event_bus)
 
     await session.stop(force=True)
 
@@ -305,11 +305,10 @@ def test_create_session_closes_vad_when_later_construction_fails(
     vad = _ProviderShapeVAD()
     vad.closed = False
     vad.close = lambda: setattr(vad, "closed", True)
-    monkeypatch.setattr(config_factory, "_create_vad", lambda config: vad)
     monkeypatch.setattr(
-        config_factory,
-        "_resolve_agent",
-        lambda config, mcp_servers: (_ for _ in ()).throw(RuntimeError("agent failed")),
+        _build,
+        "_agent",
+        lambda bot: (_ for _ in ()).throw(RuntimeError("agent failed")),
     )
 
     with pytest.raises(RuntimeError, match="agent failed"):
@@ -317,7 +316,7 @@ def test_create_session_closes_vad_when_later_construction_fails(
             EasyConfig(
                 stt=_ProviderShapeSTT(),
                 tts=_ProviderShapeTTS(),
-                vad=_ProviderShapeVAD(),
+                vad=vad,
                 transport=_IdentitySinkTransport(),
                 agent=_DummyAgent(),
             )
@@ -543,11 +542,11 @@ def test_create_session_accepts_custom_provider_instances_without_sessionconfig(
     noise_reducer = _CustomNoiseReducer()
     echo_canceller = _CustomEchoCanceller()
 
-    monkeypatch.setattr("easycat.config._factory.create_stt", _fail_factory)
-    monkeypatch.setattr("easycat.config._factory.create_tts", _fail_factory)
-    monkeypatch.setattr("easycat.config._factory.create_vad", _fail_factory)
-    monkeypatch.setattr("easycat.config._factory.create_noise_reducer", _fail_factory)
-    monkeypatch.setattr("easycat.config._factory.create_echo_canceller", _fail_factory)
+    monkeypatch.setattr("easycat.session._build.create_stt", _fail_factory)
+    monkeypatch.setattr("easycat.session._build.create_tts", _fail_factory)
+    monkeypatch.setattr("easycat.session._build.create_vad", _fail_factory)
+    monkeypatch.setattr("easycat.session._build.create_noise_reducer", _fail_factory)
+    monkeypatch.setattr("easycat.session._build.create_echo_canceller", _fail_factory)
 
     session = create_session(
         EasyConfig(
@@ -573,8 +572,8 @@ def test_create_session_requires_agent_before_allocating_resources(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        config_factory,
-        "_create_debug_resources",
+        _build,
+        "_artifact_store",
         lambda *_args, **_kwargs: pytest.fail("resources allocated before agent validation"),
     )
 
@@ -602,8 +601,8 @@ def test_create_session_revalidates_mutated_privacy_policy_before_resources(
     )
     config.caller_id_exposure = "offf"  # type: ignore[assignment]
     monkeypatch.setattr(
-        config_factory,
-        "_create_debug_resources",
+        _build,
+        "_artifact_store",
         lambda *_args, **_kwargs: pytest.fail("resources allocated before policy validation"),
     )
 
@@ -623,8 +622,8 @@ def test_create_session_revalidates_mutated_timeout_policy_before_resources(
     )
     config.timeouts.agent_timeout = 0.0
     monkeypatch.setattr(
-        config_factory,
-        "_create_debug_resources",
+        _build,
+        "_artifact_store",
         lambda *_args, **_kwargs: pytest.fail("resources allocated before timeout validation"),
     )
 
@@ -646,8 +645,8 @@ def test_create_session_revalidates_mutated_outbound_policy_before_resources(
     )
     outbound.max_call_duration_s = 0
     monkeypatch.setattr(
-        config_factory,
-        "_create_debug_resources",
+        _build,
+        "_artifact_store",
         lambda *_args, **_kwargs: pytest.fail("resources allocated before outbound validation"),
     )
 
@@ -669,8 +668,8 @@ def test_create_session_revalidates_mutated_nested_voicemail_policy_before_resou
     )
     outbound.voicemail_detection.mode = "detect_end"  # type: ignore[assignment]
     monkeypatch.setattr(
-        config_factory,
-        "_create_debug_resources",
+        _build,
+        "_artifact_store",
         lambda *_args, **_kwargs: pytest.fail("resources allocated before voicemail validation"),
     )
 
@@ -698,8 +697,8 @@ def test_create_session_rejects_replaced_outbound_before_resources(
     )
     config.telephony.outbound = _RaisingCopyOutbound()  # type: ignore[assignment]
     monkeypatch.setattr(
-        config_factory,
-        "_create_debug_resources",
+        _build,
+        "_artifact_store",
         lambda *_args, **_kwargs: pytest.fail("resources allocated before outbound type check"),
     )
 
@@ -722,8 +721,8 @@ def test_create_session_revalidates_mutated_outbound_boolean_before_resources(
     )
     outbound.classification_gate = "false"  # type: ignore[assignment]
     monkeypatch.setattr(
-        config_factory,
-        "_create_debug_resources",
+        _build,
+        "_artifact_store",
         lambda *_args, **_kwargs: pytest.fail("resources allocated before boolean validation"),
     )
 
@@ -745,8 +744,8 @@ def test_create_session_revalidates_mutated_telephony_boolean_before_resources(
     )
     telephony.enable_outbound_call_manager = "false"  # type: ignore[assignment]
     monkeypatch.setattr(
-        config_factory,
-        "_create_debug_resources",
+        _build,
+        "_artifact_store",
         lambda *_args, **_kwargs: pytest.fail(
             "resources allocated before telephony boolean validation"
         ),
@@ -776,8 +775,8 @@ def test_create_session_rejects_replaced_telephony_before_copying_nested_fields(
     )
     config.telephony = _RaisingCopyTelephony()  # type: ignore[assignment]
     monkeypatch.setattr(
-        config_factory,
-        "_create_debug_resources",
+        _build,
+        "_artifact_store",
         lambda *_args, **_kwargs: pytest.fail("resources allocated before telephony type check"),
     )
 
@@ -805,7 +804,7 @@ def test_create_session_copies_timeout_policy_for_runtime() -> None:
     assert session._timeout_config.agent_timeout == 12.0
 
 
-def test_audio_runtime_config_copies_nested_retry_policy() -> None:
+def test_resolving_copies_nested_retry_policy() -> None:
     retry = RetryStrategyConfig(max_retries=4)
     outbound = OutboundCallConfig(from_number="+15551234567", retry_strategy=retry)
     config = EasyConfig(
@@ -817,7 +816,7 @@ def test_audio_runtime_config_copies_nested_retry_policy() -> None:
         telephony=TelephonyConfig(outbound=outbound),
     )
 
-    runtime = config_factory._audio_runtime_config(config)
+    runtime = config._resolve()
     runtime_retry = runtime.telephony.outbound.retry_strategy  # type: ignore[union-attr]
     retry.max_retries = 1
 
@@ -826,7 +825,7 @@ def test_audio_runtime_config_copies_nested_retry_policy() -> None:
     assert runtime_retry.max_retries == 4
 
 
-def test_audio_runtime_config_accepts_telephony_config_subclasses() -> None:
+def test_resolving_keeps_telephony_config_subclasses() -> None:
     class _PolicyTelephony(TelephonyConfig):
         pass
 
@@ -843,7 +842,7 @@ def test_audio_runtime_config_accepts_telephony_config_subclasses() -> None:
         telephony=telephony,
     )
 
-    runtime = config_factory._audio_runtime_config(config)
+    runtime = config._resolve()
 
     assert type(runtime.telephony) is _PolicyTelephony
     assert type(runtime.telephony.outbound) is _PolicyOutbound  # type: ignore[union-attr]
@@ -866,8 +865,8 @@ def test_create_session_revalidates_mutated_retry_policy_before_resources(
     )
     retry.base_delay_s = float("nan")
     monkeypatch.setattr(
-        config_factory,
-        "_create_debug_resources",
+        _build,
+        "_artifact_store",
         lambda *_args, **_kwargs: pytest.fail("resources allocated before retry validation"),
     )
 
@@ -898,7 +897,7 @@ def test_create_session_accepts_policy_only_custom_tts(
         raise RuntimeError("provider config factory should not be called")
 
     tts = _CustomTTS()
-    monkeypatch.setattr("easycat.config._factory.create_tts", _fail_tts_factory)
+    monkeypatch.setattr("easycat.session._build.create_tts", _fail_tts_factory)
 
     # Flux STT keeps SmartTurn (and the Silero VAD it pulls in) off by default
     # even on the local-mic preset, so this TTS-policy test stays free of the
@@ -934,7 +933,7 @@ def test_create_session_preserves_data_dir_before_emergency_export(
 ) -> None:
     armed_with: list[object] = []
     monkeypatch.setattr(
-        "easycat.config._factory.install_emergency_export",
+        "easycat.session._build.install_emergency_export",
         lambda session: armed_with.append(session),
     )
 

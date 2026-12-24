@@ -133,10 +133,10 @@ class TestOutboundClientCleanupLifecycle:
         from easycat.config import (
             OutboundCallConfig,
             TelephonyConfig,
-            _create_telephony_helpers,
         )
+        from easycat.telephony.wiring import create_telephony_helpers
 
-        result = _create_telephony_helpers(
+        result = create_telephony_helpers(
             EventBus(),
             TelephonyConfig(
                 enable_outbound_call_manager=True,

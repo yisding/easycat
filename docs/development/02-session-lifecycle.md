@@ -12,12 +12,12 @@ EasyCat has two intentionally different configuration levels:
 ```mermaid
 flowchart LR
     USER["EasyConfig\nstrings + typed configs + policies"]
-    VALIDATE["validation + normalization"]
-    RESOLVE["config/_factory.py\nresolve providers and resources"]
+    RESOLVE["session/_resolve.py\nmake every choice, build nothing"]
+    BUILD["session/_build.py\nconstruct, or roll back"]
     LOW["SessionParts\nlive instances"]
     SESSION["Session\nunstarted"]
 
-    USER --> VALIDATE --> RESOLVE --> LOW --> SESSION
+    USER --> RESOLVE --> BUILD --> LOW --> SESSION
 ```
 
 [`EasyConfig`](../../src/easycat/config/easy.py) is an application-facing
@@ -31,13 +31,21 @@ input. Its provider fields contain constructed instances. Callers who own their
 providers reach every one of its fields through
 `Session.from_providers(...)`.
 
-[`create_session`](../../src/easycat/config/_factory.py) is the funnel between
-the two. It:
+[`create_session`](../../src/easycat/config/easy.py) is the funnel between
+the two, in two steps.
+
+[`resolve`](../../src/easycat/session/_resolve.py) decides. It checks the settings
+and makes every choice they leave open: the providers and their keys, who ends a
+turn, echo cancellation for this transport. It constructs nothing and changes
+nothing. A value that is wrong everywhere raises, and what this machine lacks comes
+back as a list of problems, such as a missing key.
+
+[`build`](../../src/easycat/session/_build.py) constructs. It:
 
 1. allocates the stable session id;
 2. constructs journal and artifact resources when debugging is enabled;
-3. resolves and validates providers, transport, turn manager, agent bridge,
-   and telephony helpers;
+3. constructs the providers, transport, turn manager, agent bridge, and telephony
+   helpers that were chosen;
 4. builds a `SessionParts` and `Session`;
 5. wires outbound call identity and optional debugger/emergency-export hooks;
 6. rolls back owned resources if construction fails; and
@@ -357,7 +365,7 @@ pins that behavior.
 
 ## 2.9 Text Sessions
 
-[`create_text_session`](../../src/easycat/config/_factory.py) builds the same
+[`create_text_session`](../../src/easycat/config/easy.py) builds the same
 agent stage, runner, event bus, and journal concepts with no-op audio
 providers and `runtime_mode="text_session"`. It supports `send_text()` and
 rejects `start()`.

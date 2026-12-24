@@ -37,7 +37,8 @@ from easycat.audio.noise_reduction import (
     parse_noise_reducer_string,
     register_noise_reducer_provider,
 )
-from easycat.config import EasyConfig
+from easycat.config import EasyConfig, create_session
+from easycat.session._silent import NoopAgent
 from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
 from easycat.tts.openai import OpenAITTSConfig
 from easycat.vad.factory import _CATALOG as VAD_CATALOG
@@ -202,21 +203,21 @@ def test_registered_noise_and_echo_stages_reach_easyconfig_and_factories() -> No
 
 
 def test_live_audio_stage_instances_keep_identity() -> None:
-    from easycat.config._factory import _create_vad, _resolve_echo_canceller
-    from easycat.config._factory import _resolve_noise_reducer as resolve_noise
-
     vad = FakeVAD(FakeVADConfig())
     noise = FakeNoiseReducer(FakeNoiseConfig())
     echo = FakeEchoCanceller(FakeEchoConfig())
-    config = _easy_config(vad=vad, noise_reduction=noise, echo_cancellation=echo)
+    config = _easy_config(
+        agent=NoopAgent(), vad=vad, noise_reduction=noise, echo_cancellation=echo
+    )
 
     assert (config.vad, config.noise_reduction, config.echo_cancellation) == (vad, noise, echo)
     assert create_vad(vad) is vad
     assert create_noise_reducer(noise) is noise
     assert create_echo_canceller(echo) is echo
-    assert _create_vad(vad) is vad
-    assert resolve_noise(noise) is noise
-    assert _resolve_echo_canceller(echo) is echo
+
+    session = create_session(config)
+
+    assert (session.vad, session.noise_reducer, session.echo_canceller) == (vad, noise, echo)
 
 
 class _FakeEntryPoint:

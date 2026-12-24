@@ -4,7 +4,7 @@ All boolean opt-in env flags route their parse through
 :func:`easycat._internal.env.is_truthy` so ``"0"``/``"false"``/``"no"``/``"off"`` are
 consistently falsy and any other non-empty value is truthy. This asserts each
 independent reader agrees with the shared helper for the canonical value set —
-in particular ``_emergency_export_enabled``, which previously armed only on the
+in particular ``EASYCAT_EMERGENCY_EXPORT``, which previously armed only on the
 exact string ``"1"`` and silently ignored ``"true"``/``"yes"``.
 """
 
@@ -31,14 +31,10 @@ def test_is_truthy_matches_across_flag_readers(
     assert is_truthy(value) is expected
 
     from easycat.debugger import dev
-    from easycat.session import _emergency_export
+    from easycat.session._resolve import Description, resolve
 
     monkeypatch.setenv("EASYCAT_DEV", value)
     assert dev.dev_mode_opted_in() is expected
 
-    monkeypatch.setenv("EASYCAT_EMERGENCY_EXPORT", value)
-
-    class _Cfg:
-        observability = None
-
-    assert _emergency_export._emergency_export_enabled(_Cfg()) is expected
+    environ = {"EASYCAT_EMERGENCY_EXPORT": value}
+    assert resolve(Description(), "text", environ).debug.emergency_export is expected

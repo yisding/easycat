@@ -185,9 +185,9 @@ families remain independently importable.
 Session construction and the VAD, noise-reduction, and echo-cancellation
 factories must agree on one question: is this value already a provider or only
 its config? The answer lives in one leaf that imports only the standard library,
-[`_internal/provider_instances.py`](../../src/easycat/_internal/provider_instances.py). A rule that
-only `create_session` applies belongs in
-[`config/_factory.py`](../../src/easycat/config/_factory.py).
+[`_internal/provider_instances.py`](../../src/easycat/_internal/provider_instances.py). A rule about
+which provider a session uses belongs in
+[`session/_resolve.py`](../../src/easycat/session/_resolve.py).
 
 ## 5.6 Registration and Entry Points
 

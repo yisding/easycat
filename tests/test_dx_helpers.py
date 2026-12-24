@@ -11,7 +11,8 @@ import pytest
 
 from easycat import EasyConfig, require_env, run
 from easycat._internal.logging import _EASYCAT_LOG_LEVELS, _resolve_easycat_log_level
-from easycat.helpers import _feedback_enabled, _wired_summary
+from easycat.helpers import _feedback_enabled
+from easycat.session._resolve import wired_summary
 from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
 from easycat.transports.local import LocalTransportConfig
 from easycat.transports.twilio import TwilioTransportConfig
@@ -91,7 +92,7 @@ def test_wired_summary_handles_live_echo_canceller() -> None:
         echo_cancellation=_CustomEchoCanceller(),
     )
 
-    assert "echo-cancel=on" in _wired_summary(config)
+    assert "echo-cancel=on" in wired_summary(config._resolve())
 
 
 def test_require_env_missing_value_gives_actionable_hint(monkeypatch: pytest.MonkeyPatch):

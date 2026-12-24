@@ -158,8 +158,8 @@ class Session:
     for lower latency.
     """
 
-    # Set dynamically by ``easycat.config._factory``: a lightweight config
-    # snapshot for debug-bundle export, and the emergency-export unregister
+    # Set by ``easycat.session._build``: a lightweight copy of the settings
+    # for debug-bundle export, and the emergency-export unregister
     # hook. Declared (not assigned) so ``getattr(..., default)`` probes keep
     # their runtime behavior.
     _easycat_config: Any

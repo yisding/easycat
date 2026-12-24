@@ -106,7 +106,7 @@ def test_missing_vad_backend_warns_once_and_keeps_the_session(monkeypatch, caplo
     def _missing(*_args, **_kwargs):
         raise error("Install Silero VAD with: uv add 'easycat[silero-vad]'")
 
-    monkeypatch.setattr("easycat.config._factory.create_vad", _missing)
+    monkeypatch.setattr("easycat.session._build.create_vad", _missing)
 
     with caplog.at_level(logging.WARNING, logger="easycat"):
         session = create_session(_build(CartesiaSTTConfig(api_key="k"), debug="off"))
@@ -124,7 +124,7 @@ def test_missing_vad_backend_still_fails_when_the_vad_ends_turns(monkeypatch):
     def _missing(*_args, **_kwargs):
         raise RuntimeError("No VAD backend available")
 
-    monkeypatch.setattr("easycat.config._factory.create_vad", _missing)
+    monkeypatch.setattr("easycat.session._build.create_vad", _missing)
 
     with pytest.raises(RuntimeError, match="No VAD backend available"):
         create_session(_build(CartesiaSTTConfig(api_key="k", model="ink-whisper")))

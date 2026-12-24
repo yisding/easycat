@@ -23,7 +23,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
-import os
 import struct
 import time
 from collections.abc import Callable, Sequence
@@ -31,7 +30,6 @@ from typing import TYPE_CHECKING, Any, Final
 
 from easycat._internal import telemetry
 from easycat._internal.concurrency import SurvivorCapacityError
-from easycat._internal.env import is_truthy
 from easycat._internal.log_context import bind_turn
 from easycat._internal.task_scope import (
     RuntimeMemberPolicy,
@@ -139,20 +137,6 @@ _TONE_CAPTURE_MASK_TAIL_S = 1.0
 # ahead of playout, and stop waiting for playout progress after this long.
 _TONE_PACING_AHEAD_MS = 500.0
 _TONE_PACING_STALL_S = 2.0
-
-
-def _aec_reference_env_override() -> bool | None:
-    """Resolve the ``EASYCAT_CAPTURE_AEC_REFERENCE`` env override.
-
-    Returns ``True``/``False`` when the env var is set to an explicit truthy or
-    falsy value, or ``None`` when it is unset so the config-derived default
-    wins. The env var lets a developer flip per-frame AEC reference capture on
-    (or force it off) without touching code or config.
-    """
-    raw = os.getenv("EASYCAT_CAPTURE_AEC_REFERENCE")
-    if raw is None:
-        return None
-    return is_truthy(raw)
 
 
 class _PipelineTornDown(Exception):
@@ -307,17 +291,13 @@ class AudioRouter:
             getattr(transport, "drain_aec_reference_frames", None)
         )
 
-        # Per-frame AEC reference *journaling* is strictly opt-in (config knob
-        # ``capture_aec_reference`` or the
-        # ``EASYCAT_CAPTURE_AEC_REFERENCE`` env override). ``debug="full"`` keeps
+        # Per-frame AEC reference *journaling* is strictly opt-in, with
+        # ``capture_aec_reference``. ``debug="full"`` keeps
         # a durable journal but must NOT add ~50 artifact writes/sec/session of
         # fsync + journal pressure to the live audio loop on its own. Feeding
         # the reference into the canceller (which makes AEC work) is unaffected;
         # only the optional debugger-track journaling is gated here.
-        env_override = _aec_reference_env_override()
-        self._capture_aec_reference: bool = (
-            env_override if env_override is not None else bool(capture_aec_reference)
-        )
+        self._capture_aec_reference = bool(capture_aec_reference)
         # Frame counter used to decimate journaled reference frames to ~1/sec
         # even when capture is enabled.
         self._aec_reference_frame_index: int = 0

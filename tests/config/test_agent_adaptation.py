@@ -7,7 +7,8 @@ from easycat import (
     create_session,
 )
 from easycat.agents.runner import AgentRunner
-from easycat.config import TextSessionConfig, _factory
+from easycat.config import TextSessionConfig
+from easycat.session._build import _agent
 from easycat.session._silent import NoopAgent
 from easycat.session.turn_manager import TurnManagerConfig
 from tests.config._helpers import (
@@ -113,21 +114,13 @@ def test_shared_agent_resolver_preserves_audio_and_text_defaults():
     audio_config = EasyConfig(openai_api_key="test-key", agent=None)
     text_config = TextSessionConfig(agent=None)
 
-    assert _factory._resolve_agent(audio_config, ()) is None
+    assert _agent(audio_config._resolve()) is None
 
-    text_agent = _factory._resolve_agent(
-        text_config,
-        (),
-        default_agent=NoopAgent(),
-    )
+    text_agent = _agent(text_config._resolve())
     assert isinstance(text_agent, AgentRunner)
     assert isinstance(text_agent._agent, NoopAgent)
 
-    unwrapped_text_agent = _factory._resolve_agent(
-        TextSessionConfig(agent=None, wrap_agent=False),
-        (),
-        default_agent=NoopAgent(),
-    )
+    unwrapped_text_agent = _agent(TextSessionConfig(agent=None, wrap_agent=False)._resolve())
     assert isinstance(unwrapped_text_agent, NoopAgent)
 
 
@@ -154,7 +147,7 @@ def test_shared_agent_resolver_configures_text_agent_before_wrapping():
         mcp_servers=["stdio://server"],
     )
 
-    resolved = _factory._resolve_agent(config, ("stdio://server",))
+    resolved = _agent(config._resolve())
 
     assert isinstance(resolved, AgentRunner)
     assert resolved._agent is raw

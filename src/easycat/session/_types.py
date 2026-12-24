@@ -155,7 +155,6 @@ class SessionParts:
     # debugger can align all three AEC tracks. Off by default because it adds
     # ~50 writes/sec/session of fsync + journal pressure to the live audio
     # loop; the router rate-limits captures to roughly one frame per second.
-    # The ``EASYCAT_CAPTURE_AEC_REFERENCE`` env var overrides this at runtime.
     capture_aec_reference: bool = False
     strip_markdown: bool = False
     output_processors: Sequence[LLMOutputProcessor] = ()

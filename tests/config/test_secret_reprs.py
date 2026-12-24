@@ -54,6 +54,8 @@ _SECRET_FIELD_INVENTORY = frozenset(
         "telephony/config.py:OutboundCallConfig.telnyx_api_key",
         "telephony/config.py:OutboundCallConfig.twilio_auth_token",
         "config/easy.py:_AgentSessionConfig.remote_agent_api_key",
+        "session/_resolve.py:Description.remote_agent_api_key",
+        "session/_resolve.py:Resolved.remote_agent_api_key",
         "_internal/auth.py:BearerTokenAuth.token",
         "stt/cartesia.py:CartesiaSTTConfig.api_key",
         "stt/deepgram.py:DeepgramSTTConfig.api_key",
@@ -139,7 +141,8 @@ def _is_dataclass_decorator(node: ast.expr) -> bool:
 def _is_config_dataclass(node: ast.ClassDef) -> bool:
     config_name = node.name.lstrip("_")
     return any(_is_dataclass_decorator(item) for item in node.decorator_list) and (
-        config_name.endswith(("Config", "Settings", "Auth")) or config_name == "ICEServer"
+        config_name.endswith(("Config", "Settings", "Auth"))
+        or config_name in {"ICEServer", "Description", "Resolved"}
     )
 
 

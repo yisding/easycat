@@ -16,7 +16,6 @@ from unittest.mock import patch
 import main as chapter
 
 from easycat import EasyConfig
-from easycat.config._factory import _should_auto_turn_from_stt_final
 
 PLACEHOLDER_KEYS = {
     "OPENAI_API_KEY": "placeholder",
@@ -29,15 +28,16 @@ TRANSPORTS = ("local", "webrtc", "twilio")
 
 def describe(config: EasyConfig) -> dict[str, object]:
     """Pick out the settings that change how a turn feels."""
-    speech_format = getattr(config.tts, "audio_format", None) or config.tts.output_format
-    # An STT that ends turns itself leaves EasyCat's VAD one job: noticing barge-in.
-    barge_in_only = _should_auto_turn_from_stt_final(config)
+    # Making every choice is a step of its own, before EasyCat builds anything.
+    chosen = config._resolve()
+    speech_format = getattr(chosen.tts, "audio_format", None) or chosen.tts.output_format
     return {
-        "stt": type(config.stt).__name__,
-        "tts": type(config.tts).__name__,
-        "vad_used_for": "barge-in only" if barge_in_only else "turns and barge-in",
-        "smart_turn": config.smart_turn.enabled,
-        "echo_cancellation": config.echo_cancellation.enabled,
+        "stt": type(chosen.stt).__name__,
+        "tts": type(chosen.tts).__name__,
+        # An STT that ends turns itself leaves EasyCat's VAD one job: noticing barge-in.
+        "vad_used_for": "barge-in only" if chosen.stt_ends_turns else "turns and barge-in",
+        "smart_turn": chosen.smart_turn.enabled,
+        "echo_cancellation": chosen.echo_cancellation.enabled,
         "speech_sent_at_hz": speech_format.sample_rate,
     }
 

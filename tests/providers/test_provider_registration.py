@@ -229,8 +229,6 @@ def test_credential_free_provider_supports_shortcuts_factory_and_metadata(
 
 
 def test_registered_stt_capabilities_drive_endpointing() -> None:
-    from easycat.config._provider_configs import _stt_uses_native_endpointing
-
     register_stt_provider(
         "fakestt",
         FakeSTT,
@@ -240,7 +238,6 @@ def test_registered_stt_capabilities_drive_endpointing() -> None:
     )
     config = FakeSTTConfig(api_key="k")
 
-    assert _stt_uses_native_endpointing(config) is True
     assert STT_CATALOG.capabilities_for_config(config) == frozenset(
         {"native_endpointing", "word_timestamps"}
     )

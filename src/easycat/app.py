@@ -26,8 +26,6 @@ import os
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Literal, TypedDict, Unpack, overload
 
-from easycat._internal.net import is_loopback_host, normalize_auth_token
-
 if TYPE_CHECKING:
     from easycat.config import EasyConfig
     from easycat.session import Session
@@ -181,10 +179,6 @@ _SERVER_POLICY_FIELDS: frozenset[str] = frozenset(
 # typo or a misplaced field fails loudly.
 _ALLOWED_CONFIG_FIELDS: frozenset[str] = _FORWARDED_CONFIG_FIELDS | _SERVER_POLICY_FIELDS
 
-# Environment variable for the shared serve token (shipped name — do NOT rename
-# to ``EASYCAT_SERVER_TOKEN`` while migrating ``serve`` through ``VoiceApp``).
-_SERVE_TOKEN_ENV = "EASYCAT_SERVE_TOKEN"
-
 
 def _normalize_mode(mode: str) -> VoiceMode:
     """Resolve an alias to its canonical mode name or raise ``ValueError``."""
@@ -193,13 +187,6 @@ def _normalize_mode(mode: str) -> VoiceMode:
         valid = sorted(_CANONICAL_MODES | set(_MODE_ALIASES))
         raise ValueError(f"Unknown VoiceApp mode {mode!r}. Valid modes: {valid}.")
     return canonical  # type: ignore[return-value]
-
-
-# High-level fields that can hold a *live* collaborator (a built provider or an
-# agent bridge) rather than an immutable spec. Derived from the forwarded fields
-# minus ``debug``, which is always a flag/level, never a stateful collaborator —
-# so a new forwardable field is covered by the live-reuse guard automatically.
-_LIVE_CAPABLE_FIELDS: frozenset[str] = _FORWARDED_CONFIG_FIELDS - frozenset({"debug"})
 
 
 def _env_timeout_s(name: str, default: float) -> float:
@@ -231,61 +218,6 @@ def _phone_preset_factory(
         return EasyConfig.phone(provider=provider, transport=transport, **forwarded)
 
     return _phone_config
-
-
-def _is_shareable_spec(field: str, value: Any) -> bool:
-    """Return ``True`` when *value* for high-level *field* is safe to reuse
-    across concurrent sessions.
-
-    Per-connection modes build a fresh ``EasyConfig`` per connection but forward
-    the same high-level field values into each one. That is only safe for
-    *specs* — a provider-name string, a debug flag, a provider *config*
-    dataclass, or a declarative framework agent spec — from which a fresh
-    provider/bridge is built per session. A built provider or agent bridge
-    instance (e.g. a ``RemoteResponsesAPIBridge`` or an already-constructed
-    STT/TTS/VAD provider) carries per-session stream or conversation state, so
-    reusing one object across connections would let concurrent sessions corrupt
-    each other.
-    """
-    # Only ``None`` and a provider-name/URL ``str`` are universal scalar specs
-    # for these fields. ``bool``/``int``/``float`` are never valid here, so they
-    # must NOT short-circuit to "shareable" — letting them fall through to the
-    # per-field checks below makes a stray ``agent=True`` / ``stt=1`` typo fail
-    # loudly at construction (rejected as non-shareable) instead of being
-    # forwarded into every per-connection ``EasyConfig`` to blow up later. (Note
-    # ``bool`` is an ``int`` subclass, so it must not be treated as a spec.)
-    if value is None or isinstance(value, str):
-        return True
-    if field == "agent":
-        # Declarative framework agent *specs* (OpenAI/PydanticAI/LangChain/
-        # LangGraph/Llama) are rebuilt into a fresh bridge per connection, and
-        # that bridge — not the wrapped spec — owns the mutable per-session
-        # state, so the same spec is safe to forward into every connection (this
-        # keeps the documented ``VoiceApp(agent=Agent(...)).run("browser")``
-        # quickstart working). Built bridges/runners, conversation-pinned
-        # runnables, and unrecognized objects carry per-session state by
-        # reference and are rejected, so they need a ``config_factory``. Import
-        # from ``_factory`` directly (like the other internal callers) so this
-        # guard does not eagerly pull in every bridge module via the package.
-        from easycat.agents.factory import is_reusable_agent_spec
-
-        return is_reusable_agent_spec(value)
-    # Provider *config* dataclasses are specs; built provider instances are not.
-    # Use the factory predicates so registered third-party extension configs
-    # are accepted too.
-    if field == "stt":
-        from easycat.stt.factory import is_stt_config
-
-        return is_stt_config(value)
-    if field == "tts":
-        from easycat.tts.factory import is_tts_config
-
-        return is_tts_config(value)
-    if field == "vad":
-        from easycat.vad import is_vad_config
-
-        return is_vad_config(value)
-    return False
 
 
 class VoiceApp:
@@ -739,13 +671,14 @@ class VoiceApp:
         own non-loopback guard would otherwise re-reject an intentionally
         unauthenticated bind.
         """
+        from easycat.session._resolve import serve_token
         from easycat.transports.webrtc_config import WebRTCTransportConfig
 
         host = kwargs.pop("host", self._config_kwargs.get("host", "127.0.0.1"))
         port = kwargs.pop("port", self._config_kwargs.get("port", 8080))
         max_sessions = kwargs.pop("max_sessions", self._config_kwargs.get("max_sessions"))
         unsafe_allow_no_auth = kwargs.pop("unsafe_allow_no_auth", False)
-        token = self._resolve_serve_token(
+        token = serve_token(
             kwargs.pop("serve_token", self._config_kwargs.get("serve_token")),
             host=host,
             unsafe_allow_no_auth=unsafe_allow_no_auth,
@@ -827,13 +760,14 @@ class VoiceApp:
         whose own non-loopback guard would otherwise re-reject an intentionally
         unauthenticated bind.
         """
+        from easycat.session._resolve import serve_token
         from easycat.transports.websocket import WebSocketSessionServerConfig
 
         host = kwargs.pop("host", self._config_kwargs.get("host", "127.0.0.1"))
         port = kwargs.pop("port", self._config_kwargs.get("port", 8765))
         max_sessions = kwargs.pop("max_sessions", self._config_kwargs.get("max_sessions", 10))
         unsafe_allow_no_auth = kwargs.pop("unsafe_allow_no_auth", False)
-        token = self._resolve_serve_token(
+        token = serve_token(
             kwargs.pop("serve_token", self._config_kwargs.get("serve_token")),
             host=host,
             unsafe_allow_no_auth=unsafe_allow_no_auth,
@@ -877,13 +811,14 @@ class VoiceApp:
         ``certfile`` / ``keyfile`` fall back to ``EASYCAT_WEBTRANSPORT_CERT`` /
         ``EASYCAT_WEBTRANSPORT_KEY``.
         """
+        from easycat.session._resolve import serve_token
         from easycat.transports.webtransport_config import WebTransportTransportConfig
 
         host = kwargs.pop("host", self._config_kwargs.get("host", "127.0.0.1"))
         port = kwargs.pop("port", self._config_kwargs.get("port", 4433))
         max_sessions = kwargs.pop("max_sessions", self._config_kwargs.get("max_sessions"))
         unsafe_allow_no_auth = kwargs.pop("unsafe_allow_no_auth", False)
-        token = self._resolve_serve_token(
+        token = serve_token(
             kwargs.pop("serve_token", self._config_kwargs.get("serve_token")),
             host=host,
             unsafe_allow_no_auth=unsafe_allow_no_auth,
@@ -1159,17 +1094,9 @@ class VoiceApp:
         # fields stay with the transport-config builders.
         forwarded = self._forwardable_config_kwargs()
 
-        # A per-connection mode forwards the same high-level values into a fresh
-        # ``EasyConfig`` per connection. Reusing a *live* collaborator (a built
-        # provider or agent bridge) that way shares one stateful object across
-        # concurrent sessions — the same hazard that makes a static ``config``
-        # unsafe above. Reject it with the same remedy: pass a ``config_factory``
-        # that builds fresh collaborators per connection.
-        live_fields = sorted(
-            field
-            for field in _LIVE_CAPABLE_FIELDS
-            if field in forwarded and not _is_shareable_spec(field, forwarded[field])
-        )
+        from easycat.session._resolve import Description, unshareable_settings
+
+        live_fields = sorted(unshareable_settings(Description(**forwarded)))
         if live_fields:
             raise ValueError(
                 f"VoiceApp {mode!r} mode is per-connection and cannot reuse live "
@@ -1196,31 +1123,3 @@ class VoiceApp:
             return EasyConfig(transport=transport, **forwarded)
 
         return _socket_config
-
-    def _resolve_serve_token(
-        self,
-        token: str | None,
-        *,
-        host: str,
-        unsafe_allow_no_auth: bool,
-    ) -> str | None:
-        """Enforce the non-loopback token guard for server modes.
-
-        A non-loopback bind requires a token on the browser, WebSocket and
-        WebTransport paths. The token falls back to ``EASYCAT_SERVE_TOKEN``. The only
-        structured escape hatch is ``unsafe_allow_no_auth=True``.
-
-        Blank or whitespace-only tokens are normalized to ``None`` (via the
-        shared :func:`~easycat._internal.net.normalize_auth_token`) so a
-        ``"   "`` value cannot satisfy this guard as truthy while the downstream
-        WebSocket authorizer treats it as no token at all — keeping the bind
-        guard and request authorization in sync across both transports.
-        """
-        resolved = normalize_auth_token(token or os.environ.get(_SERVE_TOKEN_ENV))
-        if resolved is None and not is_loopback_host(host) and not unsafe_allow_no_auth:
-            raise ValueError(
-                f"Refusing to bind {host!r} without a token. Pass serve_token= "
-                f"(or set {_SERVE_TOKEN_ENV}) when serving beyond loopback, or pass "
-                "unsafe_allow_no_auth=True to bind an unauthenticated endpoint."
-            )
-        return resolved

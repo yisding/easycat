@@ -25,10 +25,12 @@ from easycat.events import TTSEvent, TTSEventType
 from easycat.journal import InMemoryRingBuffer
 from easycat.journal.artifacts import InMemoryArtifactStore
 from easycat.journal.records import AEC_REFERENCE_FRAME_NAME
+from easycat.session._resolve import Description, resolve
 from easycat.session._run_context import RunContext
 from easycat.session._session import Session
 from easycat.session._stages.audio import AudioStage
 from easycat.session._types import SessionParts
+from easycat.session.debug import DebugConfig
 from easycat.session.turn_manager import TurnManagerConfig
 
 # ── Test doubles ─────────────────────────────────────────────────
@@ -282,24 +284,32 @@ async def test_journal_has_no_reference_frames_when_aec_disabled():
     assert _reference_records(journal) == []
 
 
-async def test_env_var_overrides_capture_opt_in(monkeypatch):
+def _resolved_capture(*, configured: bool, env_value: str) -> bool:
+    bot = Description(debug=DebugConfig(capture_aec_reference=configured))
+    environ = {"EASYCAT_CAPTURE_AEC_REFERENCE": env_value}
+    return resolve(bot, "text", environ).debug.capture_aec_reference
+
+
+async def test_env_var_overrides_capture_opt_in():
     """``EASYCAT_CAPTURE_AEC_REFERENCE`` turns capture on even when the config
     knob defaults to off."""
-    monkeypatch.setenv("EASYCAT_CAPTURE_AEC_REFERENCE", "1")
-    aec = _PassthroughAEC()
-    journal = await _drive_session(enable_aec=True, echo_canceller=aec)
-    assert _reference_records(journal), "env override must enable per-frame capture"
-
-
-async def test_env_var_can_force_capture_off(monkeypatch):
-    """``EASYCAT_CAPTURE_AEC_REFERENCE=0`` forces capture off even when the
-    config knob opts in."""
-    monkeypatch.setenv("EASYCAT_CAPTURE_AEC_REFERENCE", "0")
     aec = _PassthroughAEC()
     journal = await _drive_session(
         enable_aec=True,
         echo_canceller=aec,
-        capture_aec_reference=True,
+        capture_aec_reference=_resolved_capture(configured=False, env_value="1"),
+    )
+    assert _reference_records(journal), "env override must enable per-frame capture"
+
+
+async def test_env_var_can_force_capture_off():
+    """``EASYCAT_CAPTURE_AEC_REFERENCE=0`` forces capture off even when the
+    config knob opts in."""
+    aec = _PassthroughAEC()
+    journal = await _drive_session(
+        enable_aec=True,
+        echo_canceller=aec,
+        capture_aec_reference=_resolved_capture(configured=True, env_value="0"),
     )
     assert _reference_records(journal) == []
 

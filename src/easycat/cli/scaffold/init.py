@@ -45,13 +45,13 @@ from easycat.cli.scaffold._schema import (
     available_templates,
     parse_config,
 )
-from easycat.config._validation import _VALID_MCP_SCHEMES
 from easycat.errors import (
     EASYCAT_E101,
     EASYCAT_E102,
     EASYCAT_E103,
     EasyCatError,
 )
+from easycat.session._resolve import MCP_SCHEMES
 
 _SCAFFOLD_DEFAULTS: dict[str, str] = {
     "AGENT_NAME": "Support",
@@ -745,11 +745,11 @@ def _validate_for_template(cfg: InitConfig) -> None:
         tts_catalog.validate_name(_provider_name(cfg.tts))
     if cfg.mcp_servers:
         for uri in cfg.mcp_servers:
-            if not any(uri.startswith(scheme) for scheme in _VALID_MCP_SCHEMES):
+            if not any(uri.startswith(scheme) for scheme in MCP_SCHEMES):
                 raise EASYCAT_E102(
                     problem=(
                         f"invalid MCP server URI {uri!r}. Must start with one "
-                        f"of {', '.join(_VALID_MCP_SCHEMES)} (e.g. "
+                        f"of {', '.join(MCP_SCHEMES)} (e.g. "
                         "'stdio://npx -y @modelcontextprotocol/server-filesystem')."
                     )
                 )

@@ -278,6 +278,14 @@ class ProviderCatalog:
             None,
         )
 
+    def spec_for(self, provider: object) -> ProviderSpec | None:
+        """Return the spec behind a ``"provider"`` or ``"provider/model"`` name or a config."""
+        self.discover()
+        if isinstance(provider, str):
+            return self.specs.get(provider.partition("/")[0].strip().lower())
+        name = self.name_for_config(provider)
+        return None if name is None else self.specs[name]
+
     def is_config_instance(self, value: object) -> bool:
         """True when ``value`` is an instance of a registered config class."""
         return self.name_for_config(value) is not None

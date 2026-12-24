@@ -141,9 +141,9 @@ I/O does not run directly on the audio loop.
 
 ## 6.5 Debug Modes
 
-`_create_debug_resources` in
-[`config/_factory.py`](../../src/easycat/config/_factory.py) turns the `debug`
-setting into a precise evidence contract:
+[`session/_build.py`](../../src/easycat/session/_build.py) turns the level of a
+[`DebugConfig`](../../src/easycat/session/debug.py), which `EasyConfig` calls `debug`,
+into a precise evidence contract:
 
 | Mode | Journal | Stage detail/artifacts | Intended use |
 | --- | --- | --- | --- |

@@ -15,9 +15,8 @@ from easycat._internal.signals import create_shutdown_event as _create_shutdown_
 from easycat._internal.signals import (
     scoped_shutdown_signal_handlers as _shutdown_signal_handler_scope,
 )
-from easycat.audio.echo_cancellation import EchoCancellationConfig
-from easycat.audio.noise_reduction import noise_reduction_enabled
 from easycat.events import AgentFinal, BotStoppedSpeaking, Interruption, STTFinal, TurnStarted
+from easycat.session._resolve import wired_summary
 from easycat.session._session import Session
 
 if TYPE_CHECKING:
@@ -246,7 +245,7 @@ def _prepare_configured_session(config: EasyConfig, *, feedback: FeedbackMode) -
             or is_truthy(os.getenv("CI"))
         )
         if not banner_suppressed:
-            print(_wired_summary(config), file=sys.stderr)
+            print(wired_summary(config._resolve()), file=sys.stderr)
         attach_runtime_feedback(session)
     return session
 
@@ -311,57 +310,3 @@ def run(config: EasyConfig, *, feedback: FeedbackMode = "auto") -> None:
     _require_sync_entry_point()
     session = _prepare_configured_session(config, feedback=feedback)
     _run_session_until_shutdown(session)
-
-
-# Transport-config type -> human label for the "what got wired" summary.
-# There is no transport-name registry (``easycat.config`` maps config types
-# type -> factory), so the summary owns this small lookup itself.
-_TRANSPORT_LABELS: dict[str, str] = {
-    "LocalTransportConfig": "local-mic",
-    "WebRTCTransportConfig": "browser",
-    "TwilioTransportConfig": "phone",
-    "WebSocketTransportConfig": "websocket",
-    "WebTransportTransportConfig": "webtransport",
-}
-
-
-def _wired_summary(config: EasyConfig) -> str:
-    """One-line "what got wired" summary for the TTY happy path.
-
-    Names the resolved STT, TTS, and transport, plus echo cancellation
-    as a resolved on/off (annotated ``(auto)`` only when the caller left
-    ``enable_echo_cancellation`` unset, i.e. the value was derived from
-    the transport default).  By the time ``run()`` sees ``config`` its
-    ``__post_init__`` has already resolved the string shortcuts and the
-    echo-cancellation tri-state, so these reads never hit ``None``.
-    """
-    from easycat.config._provider_configs import _provider_display_name
-
-    stt_label = _provider_display_name(config.stt, "STT") if config.stt is not None else "none"
-    tts_label = _provider_display_name(config.tts, "TTS") if config.tts is not None else "none"
-    transport_label = _TRANSPORT_LABELS.get(
-        type(config.transport).__name__,
-        type(config.transport).__name__.replace("Config", ""),
-    )
-
-    echo = config.echo_cancellation
-    echo_on = echo.enabled if isinstance(echo, EchoCancellationConfig) else echo is not None
-    echo_label = "on" if echo_on else "off"
-    if config.enable_echo_cancellation is None:
-        echo_label += " (auto)"
-
-    # Noise reduction is opt-in: a reducer is only wired when
-    # ``enable_noise_reduction`` is set or an explicit config is provided. This
-    # is literally the rule ``create_session`` applies — the same function —
-    # so the banner cannot drift from what was actually wired.
-    nr_on = noise_reduction_enabled(
-        enable_noise_reduction=config.enable_noise_reduction,
-        noise_reduction=config.noise_reduction,
-    )
-    nr_label = "on" if nr_on else "off"
-
-    return (
-        f"easycat: wired stt={stt_label}, tts={tts_label}, "
-        f"transport={transport_label}, noise-reduction={nr_label}, "
-        f"echo-cancel={echo_label}"
-    )

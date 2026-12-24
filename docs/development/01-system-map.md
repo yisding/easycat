@@ -32,8 +32,10 @@ The progression is a ladder, not a set of competing APIs:
   synchronous versus asynchronous serving entrance.
 - [`EasyConfig`](../../src/easycat/config/easy.py) accepts provider names,
   typed provider configs, and a small number of prebuilt objects.
-- [`create_session`](../../src/easycat/config/_factory.py) resolves those
-  descriptors into live providers and assembles the session from them.
+- [`create_session`](../../src/easycat/config/easy.py) hands that description to
+  [`resolve`](../../src/easycat/session/_resolve.py), which makes every choice left
+  open, and the result to [`build`](../../src/easycat/session/_build.py), which
+  constructs the providers and the session.
 - [`Session`](../../src/easycat/session/_session.py) owns exactly one
   conversation and delegates focused concerns to collaborators.
 - [`stages`](../../src/easycat/session/_stages) wrap live boundaries with uniform
@@ -53,7 +55,8 @@ The table below is an ownership map, not a marketing list.
 | --- | --- | --- |
 | Product modes and dev mode | [`app.py`](../../src/easycat/app.py) | [`tests/test_app.py`](../../tests/test_app.py) |
 | Friendly configuration and presets | [`config/easy.py`](../../src/easycat/config/easy.py) | [EasyConfig reference](../reference/easyconfig.md) |
-| Session construction | [`config/_factory.py`](../../src/easycat/config/_factory.py) | [`session/_types.py`](../../src/easycat/session/_types.py) |
+| Choosing the parts of a session | [`session/_resolve.py`](../../src/easycat/session/_resolve.py) | [`tests/session/test_resolve.py`](../../tests/session/test_resolve.py) |
+| Session construction | [`session/_build.py`](../../src/easycat/session/_build.py) | [`session/_types.py`](../../src/easycat/session/_types.py) |
 | Audio ingress/egress | [`session/_audio_router.py`](../../src/easycat/session/_audio_router.py) | [`audio/format.py`](../../src/easycat/audio/format.py) |
 | Turn detection and smart endpointing | [`session/turn_manager.py`](../../src/easycat/session/turn_manager.py), [`smart_turn/`](../../src/easycat/smart_turn/) | [`tests/session/test_turn_manager.py`](../../tests/session/test_turn_manager.py) |
 | Agent and workflow support | [`agents/`](../../src/easycat/agents) | [`tests/agents/`](../../tests/agents) |
@@ -170,13 +173,15 @@ happened. Nothing is cancelled by writing or reading it.
    intentionally promises.
 2. [`config/easy.py`](../../src/easycat/config/easy.py) — see the friendly
    inputs.
-3. [`config/_factory.py`](../../src/easycat/config/_factory.py) — see those
-   inputs become concrete collaborators.
-4. [`session/_session.py`](../../src/easycat/session/_session.py) — scan fields
+3. [`session/_resolve.py`](../../src/easycat/session/_resolve.py) — see every choice
+   made, one function each.
+4. [`session/_build.py`](../../src/easycat/session/_build.py) — see those choices
+   become concrete collaborators.
+5. [`session/_session.py`](../../src/easycat/session/_session.py) — scan fields
    and public verbs, not every helper.
-5. [`session/_components.py`](../../src/easycat/session/_components.py) — see the
+6. [`session/_components.py`](../../src/easycat/session/_components.py) — see the
    collaborator graph in one place.
-6. [`providers.py`](../../src/easycat/providers.py) and
+7. [`providers.py`](../../src/easycat/providers.py) and
    [`session/_stages/provider_stage.py`](../../src/easycat/session/_stages/provider_stage.py) —
    tell what a provider must do from what a stage records about it.
 

@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from easycat.config._factory import create_text_session
+from easycat.config import create_text_session
 from easycat.session import _emergency_export
 
 
@@ -67,10 +67,11 @@ def test_default_no_opt_in_installs_nothing(monkeypatch: pytest.MonkeyPatch):
     """Without the env var or config knob, nothing is armed."""
     monkeypatch.delenv("EASYCAT_EMERGENCY_EXPORT", raising=False)
 
-    class _Cfg:
-        emergency_export = False
-
-    assert _emergency_export._emergency_export_enabled(_Cfg()) is False
+    session = create_text_session()
+    try:
+        assert id(session) not in _emergency_export._EXPORT_REGISTRY
+    finally:
+        session._journal.close()
     # And the global hook is untouched because nothing armed it.
     assert _emergency_export._EXPORT_INSTALLED is False
     assert sys.excepthook is not _emergency_export._EXPORT_EXCEPTHOOK
@@ -79,19 +80,23 @@ def test_default_no_opt_in_installs_nothing(monkeypatch: pytest.MonkeyPatch):
 def test_opt_in_enabled_by_env(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("EASYCAT_EMERGENCY_EXPORT", "1")
 
-    class _Cfg:
-        pass
-
-    assert _emergency_export._emergency_export_enabled(_Cfg()) is True
+    session = create_text_session()
+    try:
+        assert id(session) in _emergency_export._EXPORT_REGISTRY
+    finally:
+        session._emergency_export_unregister()
+        session._journal.close()
 
 
 def test_opt_in_enabled_by_config_knob(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("EASYCAT_EMERGENCY_EXPORT", raising=False)
 
-    class _Cfg:
-        emergency_export = True
-
-    assert _emergency_export._emergency_export_enabled(_Cfg()) is True
+    session = create_text_session(emergency_export=True)
+    try:
+        assert id(session) in _emergency_export._EXPORT_REGISTRY
+    finally:
+        session._emergency_export_unregister()
+        session._journal.close()
 
 
 def test_text_session_emergency_export_uses_configured_data_dir(

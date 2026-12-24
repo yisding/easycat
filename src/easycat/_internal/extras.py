@@ -43,6 +43,14 @@ def _coded_extra_error(exc: ImportError, extra: str | None) -> ImportError:
     return exc
 
 
+def is_installed(module_name: str) -> bool:
+    """Return whether a module's top-level package can be found, without importing it."""
+    try:
+        return importlib.util.find_spec(module_name.partition(".")[0]) is not None
+    except ValueError:  # A module that is loaded and has no spec, such as a test double.
+        return True
+
+
 def _module_is_missing(module_name: str) -> bool:
     """Return whether ``module_name`` (or a parent package of it) is not installed.
 

@@ -182,7 +182,5 @@ def test_agent_swapped_into_a_session_follows_agent_timeout() -> None:
 
 
 def test_text_session_rejects_a_bad_timeouts_value() -> None:
-    config = TextSessionConfig(agent=_SlowAgent(), timeouts=60)  # type: ignore[arg-type]
-
     with pytest.raises(EasyConfigError, match="timeouts must be a TimeoutConfig"):
-        create_text_session(config)
+        TextSessionConfig(agent=_SlowAgent(), timeouts=60)  # type: ignore[arg-type]

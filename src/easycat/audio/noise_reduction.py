@@ -366,12 +366,3 @@ def create_noise_reducer(config: Any = None) -> Any:
         "%s Falling back to passthrough (no noise reduction).", _NOISE_REDUCER_INSTALL_HINT
     )
     return PassthroughNoiseReducer()
-
-
-def noise_reduction_enabled(*, enable_noise_reduction: Any, noise_reduction: Any) -> bool:
-    """The single expression that decides whether a reducer is built at all.
-
-    An explicit ``noise_reduction=`` value opts in on its own, so the flag only
-    has to carry the "default reducer, please" case.
-    """
-    return bool(enable_noise_reduction or noise_reduction is not None)

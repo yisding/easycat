@@ -377,9 +377,9 @@ def patch_provider_factories(
     noise_reducer: Any | None = None,
     echo_canceller: Any | None = None,
 ) -> None:
-    # ``create_session`` resolves these provider factories from its own module
-    # globals (``easycat.config._factory``), so the patch must land there.
-    import easycat.config._factory as factory_module
+    # The builder resolves these provider factories from its own module globals,
+    # so the patch must land there.
+    import easycat.session._build as factory_module
 
     monkeypatch.setattr(
         factory_module,

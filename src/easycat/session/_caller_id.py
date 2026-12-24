@@ -95,9 +95,9 @@ class CallerIdState:
     def private_identity(self) -> CallIdentity | None:
         """The raw identity regardless of exposure.
 
-        Internal telephony policy (Twilio identity merge in ``easycat.config``,
-        DNC) reads this so ``"off"`` exposure still feeds DNC state without
-        leaking the number to tools or the LLM.
+        Internal telephony policy (merging what a phone transport reports, DNC)
+        reads this so ``"off"`` exposure still feeds DNC state without leaking the
+        number to tools or the LLM.
         """
         return self._identity
 

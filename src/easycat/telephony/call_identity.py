@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal, get_args
 
 CallDirection = Literal["inbound", "outbound", "unknown"]
@@ -46,3 +46,11 @@ class CallIdentity:
             raise ValueError(
                 f"Invalid direction={self.direction!r}. Must be one of {sorted(_CALL_DIRECTIONS)}."
             )
+
+    def completed_by(self, other: CallIdentity) -> CallIdentity:
+        """Add the call SID and the custom fields that only ``other`` knows."""
+        return replace(
+            self,
+            call_sid=self.call_sid or other.call_sid,
+            custom_fields={**other.custom_fields, **self.custom_fields},
+        )

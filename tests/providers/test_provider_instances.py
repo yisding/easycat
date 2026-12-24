@@ -1,4 +1,4 @@
-"""Telling a built provider from its config, and when a noise reducer is built."""
+"""Telling a built provider from its config."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import pytest
 
 from easycat import providers
 from easycat._internal import provider_instances as decisions
-from easycat.audio.noise_reduction import NoiseReducerConfig, noise_reduction_enabled
+from easycat.audio.noise_reduction import NoiseReducerConfig
 
 _ROLE_PREDICATES: dict[str, tuple[Any, tuple[str, ...]]] = {
     "stt": (decisions.is_stt_provider_instance, decisions.STT_INSTANCE_METHODS),
@@ -90,8 +90,7 @@ def test_instance_predicates_reject_a_partial_shape(role: str, dropped: str) -> 
 
 @pytest.mark.parametrize("role", _ROLES)
 def test_instance_predicates_reject_a_class_object(role: str) -> None:
-    # ``config/_factory.py``'s predicates guard with ``not isinstance(v, type)``
-    # so a provider CLASS is never routed into ``inject_event_bus``.
+    # A provider CLASS has the methods too, and it is not a provider to use.
     predicate, methods = _ROLE_PREDICATES[role]
     assert predicate(_shaped_class(methods)) is False
 
@@ -143,11 +142,3 @@ def test_leaf_factories_reject_a_provider_class(role: str) -> None:
     _predicate, methods = _ROLE_PREDICATES[role]
     with pytest.raises(ValueError, match="is a class, so create an instance of it first"):
         _leaf_factory(role)(_shaped_class(methods))
-
-
-def test_noise_reduction_enabled_table() -> None:
-    cfg = NoiseReducerConfig()
-    assert noise_reduction_enabled(enable_noise_reduction=False, noise_reduction=None) is False
-    assert noise_reduction_enabled(enable_noise_reduction=True, noise_reduction=None) is True
-    assert noise_reduction_enabled(enable_noise_reduction=False, noise_reduction=cfg) is True
-    assert noise_reduction_enabled(enable_noise_reduction=True, noise_reduction=cfg) is True

@@ -1,7 +1,7 @@
 """Outbound / telephony runtime wiring.
 
-Imported LAZILY by :func:`easycat.config._factory.create_session` only when
-``config.telephony`` is set, so a non-telephony session never loads the
+Imported LAZILY by :func:`easycat.session._build.build` only when
+``telephony`` is set, so a non-telephony session never loads the
 outbound stack (state machines, IVR navigator, screening detector, …). The
 heavy telephony runtime classes are likewise imported inside the functions
 that build the pipeline, preserving the no-eager-telephony-import property
@@ -9,7 +9,7 @@ that :mod:`tests.test_public_api` guards.
 
 :func:`create_telephony_helpers` returns a typed :class:`TelephonyHelpers`
 bundle — the state machine and screening detector are populated directly as
-the helpers are built, so ``create_session`` and :func:`wire_outbound_pipeline`
+the helpers are built, so ``build`` and :func:`wire_outbound_pipeline`
 never re-scan a ``list[Any]`` with ``isinstance`` to recover them.
 """
 

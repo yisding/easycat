@@ -1,16 +1,10 @@
-"""The lightweight EasyCat config dataclasses — the first thing to read.
+"""The config objects and factories a newcomer sees first.
 
-This is the "super easy" surface: the config dataclasses a newcomer sees
-first, :class:`EasyConfig` and :class:`TextSessionConfig`. The telephony
-settings nested under them live in :mod:`easycat.telephony.config`,
-their checks in :mod:`easycat.config._validation`, and the lookup of provider
-names and keys in :mod:`easycat.config._provider_configs`.
-
-The session-building factories (:func:`create_session` /
-:func:`create_text_session`) live in :mod:`easycat.config._factory`, and the
-outbound/telephony runtime wiring lives in
-:mod:`easycat.telephony.wiring` — both imported lazily so touching
-:class:`EasyConfig` never drags in the Session class or the telephony stack.
+:class:`EasyConfig` describes a bot with audio and :class:`TextSessionConfig` one
+without. Both only collect settings: they hand a description to
+:func:`easycat.session._resolve.resolve`, which makes every choice left open, and
+:func:`create_session` and :func:`create_text_session` hand the result to
+:func:`easycat.session._build.build`.
 """
 
 from __future__ import annotations
@@ -18,29 +12,18 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypedDict, Unpack
 
 from easycat._internal.credentials import has_usable_credential
+from easycat._internal.logging import enable_console_logging
+from easycat._internal.numeric import require_probability
+from easycat._internal.session_id import validate_session_id
 from easycat.agents.runner import AgentRunnerConfig
-from easycat.audio.echo_cancellation import (
-    EchoCancellationConfig,
-    is_echo_canceller_config,
-    parse_echo_canceller_string,
-)
-from easycat.audio.noise_reduction import NoiseReducerConfig, parse_noise_reducer_string
-from easycat.config._provider_configs import (
-    _catalog_for,
-    _normalize_smart_turn_config,
-    _stt_uses_native_endpointing,
-)
-from easycat.config._validation import (
-    _validate_common,
-    _validate_on_agent_failure,
-    _validate_timeouts,
-)
-from easycat.errors import EASYCAT_E203, EasyConfigError
+from easycat.audio.echo_cancellation import EchoCancellationConfig
+from easycat.audio.noise_reduction import NoiseReducerConfig
+from easycat.errors import EasyConfigError
 from easycat.providers import (
     EchoCanceller,
     NoiseReducer,
@@ -48,26 +31,15 @@ from easycat.providers import (
     Transport,
     TTSProvider,
     VADProvider,
-    default_echo_cancellation_enabled,
 )
-from easycat.session._types import _validate_caller_id_exposure
+from easycat.session._build import build
+from easycat.session._resolve import Description, Resolved, resolve
 from easycat.session.actions import SessionActionExecutor, SessionActions
-from easycat.session.turn_manager import TurnManagerConfig, TurnMode
+from easycat.session.debug import DebugConfig
+from easycat.session.turn_manager import TurnManagerConfig
 from easycat.smart_turn import SmartTurnConfig
-from easycat.stt.factory import parse_stt_string
-from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
 from easycat.telephony.config import TelephonyConfig
 from easycat.text.processors import LLMOutputProcessor
-
-# Lightweight, config-only dataclasses needed at *module* scope — for the
-# ``TransportConfig`` union and ``field(default_factory=...)`` defaults. These
-# submodule imports stay cheap because ``easycat.telephony`` /
-# ``easycat.transports`` load their members lazily (PEP 562), so none of them
-# drags in the rest of the telephony / transport stack. The heavier runtime
-# classes (state machines, navigators, transport implementations, the outbound
-# call manager, etc.) are imported lazily inside ``easycat.config._factory`` /
-# ``easycat.telephony.wiring`` — so touching ``EasyConfig`` never pulls
-# them in.
 from easycat.timeouts import TimeoutConfig
 from easycat.transports.local import LocalTransportConfig
 from easycat.transports.telnyx import TelnyxTransportConfig
@@ -75,19 +47,13 @@ from easycat.transports.twilio import TwilioTransportConfig
 from easycat.transports.webrtc_config import WebRTCTransportConfig
 from easycat.transports.websocket import WebSocketTransportConfig
 from easycat.transports.webtransport import WebTransportTransportConfig
-from easycat.tts.factory import is_tts_config, parse_tts_string
-from easycat.tts.openai import OpenAITTSConfig
-from easycat.vad import VADConfig, parse_vad_string
+from easycat.vad import VADConfig
 
 if TYPE_CHECKING:
-    # Annotation-only references to telephony runtime types. Kept out of the
-    # module-level import set (which would re-trigger the telephony fan-out)
-    # because ``from __future__ import annotations`` makes these lazy strings.
+    from easycat.session._session import Session
     from easycat.telephony.compliance import DNCStore
 
 logger = logging.getLogger("easycat.config")
-
-_MIN_VAD_PRE_ROLL_MARGIN_MS = 150
 
 
 TransportConfig = (
@@ -104,13 +70,8 @@ TransportConfig = (
 # ── Session config dataclasses ───────────────────────────────────────
 
 
-class _AgentSessionPresetKwargs(TypedDict, total=False):
-    """Typed keyword surface shared by the audio-session presets.
-
-    Keep this in field order with :class:`_AgentSessionConfig`. The mapping is
-    used only for static checking; preset implementations still forward the
-    original keyword dictionary into the dataclass constructor unchanged.
-    """
+class _AgentSessionKwargs(TypedDict, total=False):
+    """The fields of :class:`TextSessionConfig`, for type checkers and editors."""
 
     agent: Any
     agent_model: str | None
@@ -129,9 +90,12 @@ class _AgentSessionPresetKwargs(TypedDict, total=False):
     capture_aec_reference: bool
     emergency_export: bool
     data_dir: str | Path | None
+    timeouts: TimeoutConfig
+    session_id: str | None
+    record_to: str | Path | None
 
 
-class _EasyConfigPresetKwargs(_AgentSessionPresetKwargs, total=False):
+class _EasyConfigPresetKwargs(_AgentSessionKwargs, total=False):
     """Every keyword accepted by ``EasyConfig.mic/browser/phone``.
 
     Provider-bearing fields deliberately remain ``Any``. Third-party provider
@@ -153,7 +117,6 @@ class _EasyConfigPresetKwargs(_AgentSessionPresetKwargs, total=False):
     smart_turn_sensitivity: float | None
     transport: TransportConfig
     turn_taking: TurnManagerConfig
-    timeouts: TimeoutConfig
     telephony: TelephonyConfig | None
     strip_markdown: bool
     auto_align_tts_output_to_transport: bool
@@ -164,8 +127,6 @@ class _EasyConfigPresetKwargs(_AgentSessionPresetKwargs, total=False):
     dnc_list: DNCStore | None
     caller_id_exposure: Literal["off", "system_message", "tools_only"]
     on_agent_failure: str | Callable[[Exception], str] | None
-    session_id: str | None
-    record_to: str | Path | None
 
 
 @dataclass(kw_only=True)
@@ -196,22 +157,35 @@ class _AgentSessionConfig:
     capture_aec_reference: bool = False
     emergency_export: bool = False
     data_dir: str | Path | None = None
+    timeouts: TimeoutConfig = field(default_factory=TimeoutConfig)
+    session_id: str | None = None
+    # When set, every session exports a timestamped debug bundle to this
+    # directory on stop, so a user who hits a real failure already has the bundle
+    # on disk. Requires ``debug != "off"``, because the bundle comes from the journal.
+    record_to: str | Path | None = None
 
-    def _validate_common_fields(self) -> None:
-        """Revalidate mutable fields at each public session-build boundary."""
-        _validate_common(
-            debug=self.debug,
+    def _describe(self, **translated: Any) -> Description:
+        """Describe this session. A field that a description has too passes straight through."""
+        if self.session_id is not None:
+            try:
+                validate_session_id(self.session_id)
+            except ValueError as exc:
+                raise EasyConfigError(str(exc)) from exc
+        shared = {f.name for f in fields(Description)} & {f.name for f in fields(self)}
+        settings = {name: getattr(self, name) for name in shared}
+        settings["debug"] = DebugConfig(
+            level=self.debug,
+            data_dir=self.data_dir,
+            journal_capacity=self.journal_capacity,
+            redaction=self.journal_redaction,
+            retention=self.journal_retention,
+            capture_audio=self.capture_audio,
+            capture_aec_reference=self.capture_aec_reference,
+            emergency_export=self.emergency_export,
             slow_handler_threshold_s=self.slow_handler_threshold_s,
             handler_error_policy=self.handler_error_policy,
-            journal_capacity=self.journal_capacity,
-            journal_redaction=self.journal_redaction,
-            journal_retention=self.journal_retention,
-            mcp_servers=self.mcp_servers,
-            session_id=getattr(self, "session_id", None),
-            agent=self.agent,
-            agent_model=self.agent_model,
-            capture_audio=self.capture_audio,
         )
+        return Description(**{**settings, **translated})
 
 
 @dataclass(kw_only=True)
@@ -265,7 +239,6 @@ class EasyConfig(_AgentSessionConfig):
     smart_turn_sensitivity: float | None = None
     transport: TransportConfig = field(default_factory=LocalTransportConfig)
     turn_taking: TurnManagerConfig = field(default_factory=TurnManagerConfig)
-    timeouts: TimeoutConfig = field(default_factory=TimeoutConfig)
     telephony: TelephonyConfig | None = None
     strip_markdown: bool = False
     auto_align_tts_output_to_transport: bool = True
@@ -276,177 +249,44 @@ class EasyConfig(_AgentSessionConfig):
     dnc_list: DNCStore | None = None
     caller_id_exposure: Literal["off", "system_message", "tools_only"] = "tools_only"
     on_agent_failure: str | Callable[[Exception], str] | None = None
-    session_id: str | None = None
-    # When set, every session exports a timestamped debug bundle to this
-    # directory on stop/shutdown — the "always be recording" flow so a
-    # user who hits a real failure already has the bundle saved to disk
-    # without flipping any switch.  Requires ``debug != "off"`` so the
-    # journal actually exists.
-    record_to: str | Path | None = None
 
     def __post_init__(self) -> None:
-        self._validate_common_fields()
-        _validate_on_agent_failure(self.on_agent_failure)
+        env_key = os.environ.get("OPENAI_API_KEY")
+        if self.openai_api_key is None and has_usable_credential(env_key):
+            self.openai_api_key = env_key
 
-        # Pick up OPENAI_API_KEY for the zero-config case so a bare
-        # ``EasyConfig(agent=...)`` works when the env var is set —
-        # the standard OpenAI SDK convention.  Resolved before string
-        # parsing so ``stt="openai-realtime"`` honors the env var
-        # without needing to be passed explicitly.
-        if self.openai_api_key is None:
-            env_key = os.getenv("OPENAI_API_KEY")
-            if has_usable_credential(env_key):
-                self.openai_api_key = env_key
+        # The smart-turn value picked below, and a copy of it. See _chosen_smart_turn.
+        self._smart_turn_default: tuple[SmartTurnConfig, SmartTurnConfig] | None = None
+        resolved = self._resolve()
+        resolved.raise_first("missing-key")
+        if self.debug != "off":
+            enable_console_logging()
 
-        # Resolve string-keyed provider shortcuts ("deepgram/flux" →
-        # DeepgramSTTConfig(...)) before any downstream validation. Typed
-        # configs still take precedence — users can pass a concrete
-        # DeepgramSTTConfig and keep full control.
-        self._resolve_provider_shortcuts()
+        self.stt, self.tts = resolved.stt, resolved.tts
+        if not isinstance(self.vad, VADConfig):
+            self.vad = resolved.vad
+        if self.noise_reduction is not None:
+            self.noise_reduction = resolved.noise_reduction
+        self.echo_cancellation = self._switch_echo_cancellation(resolved.echo_cancellation)
+        if self.smart_turn is None:
+            self._smart_turn_default = (resolved.smart_turn, replace(resolved.smart_turn))
+        self.smart_turn = resolved.smart_turn
+        self._warned = _log_settings_warnings(resolved)
 
-        if has_usable_credential(self.openai_api_key):
-            if self.stt is None:
-                # Default to the Realtime WebSocket STT: audio is streamed
-                # as it arrives (sub-second stop-to-final), versus the
-                # batch ``/v1/audio/transcriptions`` endpoint which waits
-                # for end-of-turn to upload the whole utterance.
-                self.stt = OpenAIRealtimeSTTConfig(api_key=self.openai_api_key)
-            if self.tts is None:
-                self.tts = OpenAITTSConfig(api_key=self.openai_api_key)
-
-        # Normalize smart-turn AFTER string STT shortcuts resolve to a typed
-        # config.  The mic-preset default skips provider-side-endpointing STTs
-        # (Deepgram Flux, Cartesia ink-2, ElevenLabs realtime VAD), which can
-        # arrive either typed or as a ``"provider/model"`` string spec — only
-        # recognizable once ``parse_stt_string`` has run above.  Computing it
-        # before string resolution left the string form with smart-turn on,
-        # diverging from the typed form.
-        self._smart_turn_default: SmartTurnConfig | None = None
-        self._smart_turn_default_snapshot: SmartTurnConfig | None = None
-        self._renormalize_smart_turn()
-
-        # Catalog membership, so third-party configs registered via
-        # ``register_tts_provider`` take the same alignment path.
-        if is_tts_config(self.tts) and self.auto_align_tts_output_to_transport:
-            from easycat.tts.alignment import align_tts_config_to_transport
-
-            self.tts = align_tts_config_to_transport(self.tts, self.transport)
-        if self.echo_cancellation is None:
-            self.echo_cancellation = self._default_echo_cancellation_for_transport()
-        elif self.enable_echo_cancellation is not None:
-            if isinstance(self.echo_cancellation, EchoCancellationConfig):
-                # Fold the explicit flag into the supplied config object so
-                # ``enable_echo_cancellation`` is not silently dropped.
-                self.echo_cancellation = replace(
-                    self.echo_cancellation, enabled=self.enable_echo_cancellation
-                )
-            elif is_echo_canceller_config(self.echo_cancellation):
-                logger.warning(
-                    "enable_echo_cancellation=%s ignored because a registered "
-                    "echo-canceller config was supplied via echo_cancellation=",
-                    self.enable_echo_cancellation,
-                )
-            else:
-                # Pre-built ``EchoCanceller`` instance: the flag cannot be
-                # folded in, so warn on the conflict rather than ignore it.
-                logger.warning(
-                    "enable_echo_cancellation=%s ignored because a pre-built "
-                    "EchoCanceller instance was supplied via echo_cancellation=",
-                    self.enable_echo_cancellation,
-                )
-        if self.debug in ("light", "full"):
-            self._apply_debug_defaults()
-        self._warn_if_vad_pre_roll_is_too_short()
-        self._validate()
-
-    def _validate_for_session(self) -> None:
-        """Validate mutable config immediately before allocating session resources."""
-        self._validate_common_fields()
-        _validate_on_agent_failure(self.on_agent_failure)
-        _validate_timeouts(self.timeouts)
-        if self.agent is None:
-            raise EasyConfigError(
-                "agent is required for an audio session. Pass agent=... to EasyConfig."
-            )
-        self._resolve_provider_shortcuts()
-        self._renormalize_smart_turn()
-        self.turn_taking.validate()
-        if self.telephony is not None:
-            if not isinstance(self.telephony, TelephonyConfig):
-                raise EasyConfigError("telephony must be a TelephonyConfig instance or None.")
-            self.telephony.validate()
-        self._validate()
-
-    def _smart_turn_is_untouched_default(self) -> bool:
-        """Whether ``smart_turn`` still holds exactly the value this class chose.
-
-        Identity alone is not enough: ``SmartTurnConfig`` is a mutable
-        dataclass and editing it in place (``cfg.smart_turn.enabled = False``,
-        ``cfg.smart_turn.threshold = 0.8``) is a supported style that keeps the
-        same object.  Comparing against a snapshot taken when the default was
-        synthesized distinguishes "never touched" from "edited in place", so an
-        in-place override is not silently rebuilt away.
-        """
-        default = self._smart_turn_default
-        return (
-            default is not None
-            and self.smart_turn is default
-            and default == self._smart_turn_default_snapshot
+    def _resolve(self) -> Resolved:
+        """Make every choice this config leaves open, for the fields as they are now."""
+        description = self._describe(
+            stt="openai-realtime" if self.stt is None else self.stt,
+            tts="openai" if self.tts is None else self.tts,
+            noise_reduction=(
+                self.enable_noise_reduction
+                if self.noise_reduction is None
+                else self.noise_reduction
+            ),
+            smart_turn=self._chosen_smart_turn(),
+            align_tts_to_transport=self.auto_align_tts_output_to_transport,
         )
-
-    def _renormalize_smart_turn(self) -> None:
-        """Re-resolve smart-turn against the current ``stt`` and ``transport``.
-
-        ``__post_init__`` materializes the ``smart_turn=None`` default into a
-        concrete :class:`SmartTurnConfig`, which erases the "left unset"
-        signal the default depends on.  ``create_session`` calls
-        ``_validate_for_session`` precisely so mutations made after
-        construction are honored, and the STT shortcut is re-resolved there —
-        but smart-turn was not, so switching ``cfg.stt`` to a
-        provider-side-endpointing provider (``"deepgram/flux"``) left the mic
-        preset's smart-turn on.  ``_should_auto_turn_from_stt_final`` then
-        returns False, EasyCat's own VAD keeps ending turns alongside the
-        provider's, and the turn double-endpoints (duplicate ``STTFinal``,
-        stalled classification gate).  gh 1027.
-
-        Only an *untouched* default is re-derived, so any explicit choice —
-        passed at construction, reassigned afterwards, or edited in place —
-        stays authoritative.
-        """
-        raw: SmartTurnConfig | bool | None = self.smart_turn
-        if self._smart_turn_is_untouched_default():
-            raw = None
-        resolved = _normalize_smart_turn_config(
-            raw,
-            sensitivity=self.smart_turn_sensitivity,
-            transport=self.transport,
-            stt_native_endpointing=_stt_uses_native_endpointing(self.stt),
-        )
-        self.smart_turn = resolved
-        if raw is None:
-            self._smart_turn_default = resolved
-            self._smart_turn_default_snapshot = replace(resolved)
-        else:
-            self._smart_turn_default = None
-            self._smart_turn_default_snapshot = None
-
-    def _warn_if_vad_pre_roll_is_too_short(self) -> None:
-        """Surface VAD/pre-roll combinations that can clip utterance onset."""
-        if not isinstance(self.vad, VADConfig) or self.turn_taking.mode != TurnMode.VAD:
-            return
-        required_ms = self.vad.min_speech_duration_ms + _MIN_VAD_PRE_ROLL_MARGIN_MS
-        if self.turn_taking.pre_roll_ms >= required_ms:
-            return
-        logger.warning(
-            "turn_taking.pre_roll_ms=%d is shorter than "
-            "vad.min_speech_duration_ms=%d plus the %d ms onset margin; "
-            "the start of the speech may be clipped. Increase pre_roll_ms "
-            "to at least %d or lower min_speech_duration_ms.",
-            self.turn_taking.pre_roll_ms,
-            self.vad.min_speech_duration_ms,
-            _MIN_VAD_PRE_ROLL_MARGIN_MS,
-            required_ms,
-        )
+        return resolve(description, self.transport, self._environ())
 
     def _environ(self) -> Mapping[str, str]:
         """The environment, with ``openai_api_key`` in place of ``OPENAI_API_KEY``."""
@@ -454,71 +294,45 @@ class EasyConfig(_AgentSessionConfig):
             return os.environ
         return {**os.environ, "OPENAI_API_KEY": self.openai_api_key}
 
-    def _resolve_provider_shortcuts(self) -> None:
-        """Resolve every named audio-stage provider before validation."""
-        environ = self._environ()
-        if isinstance(self.stt, str):
-            self.stt = parse_stt_string(self.stt, environ=environ)
-        if isinstance(self.tts, str):
-            self.tts = parse_tts_string(self.tts, environ=environ)
-        if isinstance(self.vad, str):
-            self.vad = parse_vad_string(self.vad, environ=environ)
-        if isinstance(self.noise_reduction, str):
-            self.noise_reduction = parse_noise_reducer_string(
-                self.noise_reduction, environ=environ
-            )
-        if isinstance(self.echo_cancellation, str):
-            self.echo_cancellation = parse_echo_canceller_string(
-                self.echo_cancellation, environ=environ
-            )
+    def _switch_echo_cancellation(self, chosen: Any) -> Any:
+        """Apply ``enable_echo_cancellation``, which a canceller with its own mind ignores."""
+        switch = self.enable_echo_cancellation
+        if switch is None:
+            return chosen
+        if isinstance(chosen, EchoCancellationConfig):
+            return replace(chosen, enabled=switch)
+        logger.warning(
+            "enable_echo_cancellation=%s is ignored, because echo_cancellation= is a %s",
+            switch,
+            type(chosen).__name__,
+        )
+        return chosen
 
-    def _default_echo_cancellation_for_transport(self) -> EchoCancellationConfig:
-        # ``enable_echo_cancellation`` is tri-state: None means "use the
-        # transport default" (auto-enable for transports that typically have
-        # a speaker loopback), while True/False explicitly force the flag
-        # on or off regardless of transport.
-        if self.enable_echo_cancellation is None:
-            enable_aec = default_echo_cancellation_enabled(self.transport)
-        else:
-            enable_aec = self.enable_echo_cancellation
-        return EchoCancellationConfig(enabled=enable_aec)
+    def _chosen_smart_turn(self) -> Any:
+        """Return the caller's smart-turn choice, or ``None`` while it is still the default.
 
-    def _apply_debug_defaults(self) -> None:
-        """Enable console logging when debug mode is active.
-
-        ``EASYCAT_LOG_LEVEL`` (``debug|info|warning|error``) overrides
-        the default level so users can keep ``debug="light"`` wiring on
-        while dialling the log verbosity up or down without code
-        changes — mirrors ``LIVEKIT_LOG_LEVEL`` / ``UVICORN_LOG_LEVEL``.
-        The default is INFO (matching :func:`easycat.run`); DEBUG is only
-        selected when ``EASYCAT_LOG_LEVEL`` explicitly requests it.
+        The default depends on ``stt``, which may change after construction. Editing
+        the default in place counts as a choice, so the object is compared with a copy.
         """
-        from easycat._internal.logging import enable_console_logging
-
-        enable_console_logging()
-        level = logging.getLogger("easycat").level
-        logger.debug("EasyCat debug mode enabled (level=%s)", logging.getLevelName(level))
-
-    def _validate(self) -> None:
+        chosen: Any = self.smart_turn
+        if self._smart_turn_default is not None:
+            default, untouched = self._smart_turn_default
+            if chosen is default and default == untouched:
+                chosen = None
+        if self.smart_turn_sensitivity is None:
+            return chosen
+        if chosen is None or isinstance(chosen, bool):
+            chosen = SmartTurnConfig(enabled=chosen is not False)
+        if not isinstance(chosen, SmartTurnConfig):
+            return chosen
+        if not chosen.enabled:
+            raise EasyConfigError("smart_turn_sensitivity requires smart_turn=True.")
         try:
-            _validate_caller_id_exposure(self.caller_id_exposure)
+            value = require_probability("smart_turn_sensitivity", self.smart_turn_sensitivity)
         except ValueError as exc:
             raise EasyConfigError(str(exc)) from exc
-        # The #1 first-run mistake: no key resolved and nothing
-        # configured.  Route it through the error catalog so the user
-        # sees the missing env var (and its fix) instead of a symptom
-        # they never touched.
-        if (self.stt is None or self.tts is None) and not has_usable_credential(
-            self.openai_api_key
-        ):
-            raise EASYCAT_E203(var="OPENAI_API_KEY")
-        if self.stt is None:
-            raise EasyConfigError("STT configuration is required.")
-        if self.tts is None:
-            raise EasyConfigError("TTS configuration is required.")
-        environ = self._environ()
-        self.stt = _catalog_for("STT").with_credential(self.stt, environ=environ)
-        self.tts = _catalog_for("TTS").with_credential(self.tts, environ=environ)
+        # A more sensitive bot accepts a less certain end of turn.
+        return replace(chosen, threshold=1.0 - value)
 
     # ── Factory presets ──────────────────────────────────────────
     #
@@ -592,117 +406,77 @@ class EasyConfig(_AgentSessionConfig):
 
 @dataclass(kw_only=True)
 class TextSessionConfig(_AgentSessionConfig):
-    """Configuration for a text-only Session (no audio pipeline).
+    """Configuration for a text-only session, which has no audio pipeline.
 
-    Mirrors the shared debug-journal and agent fields of :class:`EasyConfig`
-    (both inherit :class:`_AgentSessionConfig`) so ``create_session`` and
-    ``create_text_session`` accept a single config object of the
-    ``create_*(config)`` shape. Audio-only fields
-    (``stt``/``tts``/``vad``/``transport``/etc.) have no analogue here
-    because text sessions never enter the audio pipeline.
-    ``record_to=`` mirrors :class:`EasyConfig`: when debug journaling is
-    enabled, clean teardown exports a timestamped debug bundle to that
-    directory.
-
-    Validated by the same :func:`_validate_common` as :class:`EasyConfig`.
+    It has the agent, debug, and journal fields of :class:`EasyConfig`. Only
+    ``timeouts.agent_timeout`` applies, because there is no STT or TTS stage.
     """
 
-    # Only ``agent_timeout`` applies: a text session has no STT or TTS stage.
-    timeouts: TimeoutConfig = field(default_factory=TimeoutConfig)
-    session_id: str | None = None
-    data_dir: str | Path | None = None
-    # Match EasyConfig(record_to=...): text sessions can auto-export a
-    # timestamped debug bundle on stop when debug journaling is enabled.
-    record_to: str | Path | None = None
-
     def __post_init__(self) -> None:
-        self._validate_common_fields()
+        self._resolve()
 
-    def _validate_for_session(self) -> None:
-        """Revalidate a possibly mutated config before allocating resources."""
-        self._validate_common_fields()
-        _validate_timeouts(self.timeouts)
+    def _resolve(self) -> Resolved:
+        return resolve(self._describe(), "text")
 
-    @classmethod
-    def from_kwargs(
-        cls,
-        config: TextSessionConfig | None,
-        *,
-        agent: Any = None,
-        session_id: str | None = None,
-        debug: Literal["off", "light", "full"] = "light",
-        slow_handler_threshold_s: float | None = 0.005,
-        handler_error_policy: Literal["continue", "raise"] = "continue",
-        journal_capacity: int = 10_000,
-        journal_redaction: Literal["secrets", "pii"] = "secrets",
-        journal_retention: Literal["archive", "delete"] = "archive",
-        warmup: bool | None = None,
-        wrap_agent: bool = True,
-        agent_runner: AgentRunnerConfig | None = None,
-        agent_model: str | None = None,
-        remote_agent_api_key: str | None = None,
-        mcp_servers: list[str] | None = None,
-        record_to: str | Path | None = None,
-        capture_audio: bool | Callable[[], bool] = True,
-        data_dir: str | Path | None = None,
-        emergency_export: bool = False,
-    ) -> TextSessionConfig:
-        """Resolve the config-or-loose-kwargs calling convention to one config.
 
-        :func:`create_text_session` accepts either a fully-built
-        ``TextSessionConfig`` or the legacy loose keyword arguments. The two
-        forms are mutually exclusive: passing a ``config`` together with any
-        non-default loose keyword raises :class:`EasyConfigError`. Keeping the
-        default table here, next to the dataclass fields it must track, keeps
-        the factory body declarative and the field list maintained in one
-        place.
-        """
-        if config is not None:
-            loose = {
-                "agent": (agent, None),
-                "session_id": (session_id, None),
-                "debug": (debug, "light"),
-                "slow_handler_threshold_s": (slow_handler_threshold_s, 0.005),
-                "handler_error_policy": (handler_error_policy, "continue"),
-                "journal_capacity": (journal_capacity, 10_000),
-                "journal_redaction": (journal_redaction, "secrets"),
-                "journal_retention": (journal_retention, "archive"),
-                "warmup": (warmup, None),
-                "wrap_agent": (wrap_agent, True),
-                "agent_runner": (agent_runner, None),
-                "agent_model": (agent_model, None),
-                "remote_agent_api_key": (remote_agent_api_key, None),
-                "mcp_servers": (mcp_servers, None),
-                "record_to": (record_to, None),
-                "capture_audio": (capture_audio, True),
-                "data_dir": (data_dir, None),
-                "emergency_export": (emergency_export, False),
-            }
-            supplied = [name for name, (value, default) in loose.items() if value != default]
-            if supplied:
-                raise EasyConfigError(
-                    "create_text_session() accepts either a TextSessionConfig or loose "
-                    "keyword arguments, not both; remove the config argument or these "
-                    f"keyword(s): {', '.join(sorted(supplied))}."
-                )
-            return config
-        return cls(
-            agent=agent,
-            session_id=session_id,
-            debug=debug,
-            slow_handler_threshold_s=slow_handler_threshold_s,
-            handler_error_policy=handler_error_policy,
-            journal_capacity=journal_capacity,
-            journal_redaction=journal_redaction,
-            journal_retention=journal_retention,
-            warmup=True if warmup is None else warmup,
-            wrap_agent=wrap_agent,
-            agent_runner=agent_runner,
-            agent_model=agent_model,
-            remote_agent_api_key=remote_agent_api_key,
-            mcp_servers=mcp_servers,
-            record_to=record_to,
-            capture_audio=capture_audio,
-            data_dir=data_dir,
-            emergency_export=emergency_export,
+def create_session(config: EasyConfig) -> Session:
+    """Create a fully wired :class:`Session` from an :class:`EasyConfig`.
+
+    ``config`` is read as it is now, so a field changed after construction counts,
+    and it is never written to. Every collaborator subscribes to one ``EventBus``.
+
+    The returned session is **not started**: subscribe events, attach a
+    debugger, or register helpers first, then ``await session.start()`` or
+    hand it to ``easycat.helpers.run_session``. See
+    ``docs/reference/easyconfig.md`` for the field reference and
+    ``docs/reference/session-lifecycle.md`` for start/stop semantics.
+
+    Raises ``EasyConfigError`` for invalid app configuration and an
+    :class:`easycat.errors.EasyCatError` when a selected
+    provider's credentials or optional extra are missing.
+    """
+    resolved = config._resolve()
+    resolved.raise_first("missing-agent", "missing-key")
+    _log_settings_warnings(resolved, config._warned)
+    return build(resolved, session_id=config.session_id)
+
+
+def create_text_session(
+    config: TextSessionConfig | None = None, **settings: Unpack[_AgentSessionKwargs]
+) -> Session:
+    """Create a text-only session, which answers :meth:`Session.send_text`.
+
+    Pass a :class:`TextSessionConfig`, or its fields as keyword arguments, but not
+    both. Use it to test an agent without audio, or for a text interface to the same
+    bot. :meth:`Session.start` raises ``RuntimeError``, because there is no audio.
+
+    ``record_to=`` works as it does on :class:`EasyConfig`: unless ``debug="off"``,
+    stopping the session writes a debug bundle to that directory.
+    """
+    if config is None:
+        config = TextSessionConfig(**settings)
+    else:
+        supplied = sorted(
+            name
+            for name, value in settings.items()
+            if value != getattr(TextSessionConfig, name, None)
         )
+        if supplied:
+            raise EasyConfigError(
+                "create_text_session() accepts either a TextSessionConfig or loose "
+                "keyword arguments, not both; remove the config argument or these "
+                f"keyword(s): {', '.join(supplied)}."
+            )
+    return build(config._resolve(), session_id=config.session_id)
+
+
+def _log_settings_warnings(
+    resolved: Resolved, already_logged: frozenset[str] = frozenset()
+) -> frozenset[str]:
+    """Log what is odd about the settings, once per config, and return it."""
+    warnings = frozenset(
+        str(problem) for problem in resolved.problems if problem.kind == "settings"
+    )
+    for warning in sorted(warnings - already_logged):
+        logger.warning("%s", warning)
+    return warnings

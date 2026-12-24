@@ -12,23 +12,6 @@ from easycat.session._session import Session
 logger = logging.getLogger(__name__)
 
 
-def _emergency_export_enabled(config: Any) -> bool:
-    """Whether opt-in emergency export should be armed for *config*.
-
-    Opt-in only: armed when ``EASYCAT_EMERGENCY_EXPORT`` is truthy in the
-    environment, or the ``emergency_export`` config knob is truthy.
-    Defaults off so a normal process never installs ``atexit`` / excepthook
-    hooks.
-    """
-    import os
-
-    from easycat._internal.env import is_truthy
-
-    if is_truthy(os.environ.get("EASYCAT_EMERGENCY_EXPORT")):
-        return True
-    return bool(getattr(config, "emergency_export", False))
-
-
 # Module-level registry shared by every armed session. Chaining many
 # sessions through per-session ``sys.excepthook`` closures was un-restorable:
 # the second armed session orphaned the first's hook forever. Instead we keep
@@ -122,8 +105,8 @@ def install_emergency_export(session: Session) -> Callable[[], None]:
     and invoked directly by :meth:`Session.stop` after clean teardown; the
     export body retains a stopped-session fallback for defensive cleanup.
 
-    Strictly opt-in (see :func:`_emergency_export_enabled`): callers must
-    explicitly arm it. Never raises; the export is wrapped best-effort.
+    A session asks for this with ``DebugConfig.emergency_export``. Never raises; the
+    export is wrapped best-effort.
     """
     import os
     from datetime import UTC, datetime

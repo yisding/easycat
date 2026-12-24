@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from easycat.config import _transport_factories
+from easycat.session._build import _transport_factories
 from tests._lifecycle.transports import (
     ALL_TRANSPORT_LIFECYCLE_SCENARIOS,
     TransportLifecycleScenarioSuite,

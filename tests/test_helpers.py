@@ -7,7 +7,6 @@ import inspect
 import signal
 import sys
 from contextlib import contextmanager
-from types import SimpleNamespace
 from typing import Any, Self
 
 import pytest
@@ -16,16 +15,8 @@ import easycat
 from easycat import helpers
 
 
-def _minimal_config() -> SimpleNamespace:
-    return SimpleNamespace(
-        stt=None,
-        tts=None,
-        transport=SimpleNamespace(),
-        echo_cancellation=SimpleNamespace(enabled=False),
-        enable_echo_cancellation=False,
-        enable_noise_reduction=False,
-        noise_reduction=None,
-    )
+def _minimal_config() -> easycat.EasyConfig:
+    return easycat.EasyConfig(openai_api_key="test-key", debug="off")
 
 
 def _run_without_entering_event_loop(coro: Any) -> None:

@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from easycat.config import _transport_factories
+from easycat.session._build import _transport_factories
 from easycat.stt.factory import _CATALOG as _STT_CATALOG
 from easycat.tts.factory import _CATALOG as _TTS_CATALOG
 from easycat.vad.base import _VALID_VAD_BACKENDS, VADBackend

@@ -13,7 +13,6 @@ from easycat.config import (
     OutboundCallConfig,
     TelephonyConfig,
     VoicemailDetectionConfig,
-    _create_telephony_helpers,
 )
 from easycat.errors import EasyConfigError
 from easycat.events import (
@@ -33,6 +32,7 @@ from easycat.telephony.compliance import DNCList
 from easycat.telephony.ivr import DTMFDelivery, InBandDTMFDelivery
 from easycat.telephony.number_health import CallDispositionTracker
 from easycat.telephony.screening import CallScreeningDetector
+from easycat.telephony.wiring import create_telephony_helpers
 
 
 class TestVoicemailDetectionConfig:
@@ -419,7 +419,7 @@ class TestTelephonyConfigExtension:
 
     def test_outbound_helpers_start_disposition_tracker_before_state_machine(self) -> None:
         bus = EventBus()
-        result = _create_telephony_helpers(
+        result = create_telephony_helpers(
             bus,
             TelephonyConfig(
                 enable_outbound_call_manager=True,
@@ -445,7 +445,7 @@ class TestTelephonyConfigExtension:
         events, so it does not break screening in the common pipeline.
         """
         bus = EventBus()
-        result = _create_telephony_helpers(
+        result = create_telephony_helpers(
             bus,
             TelephonyConfig(
                 enable_outbound_call_manager=True,
@@ -459,7 +459,7 @@ class TestTelephonyConfigExtension:
     @pytest.mark.asyncio
     async def test_vad_voicemail_detector_uses_outbound_call_boundary(self) -> None:
         bus = EventBus(handler_error_policy="raise")
-        result = _create_telephony_helpers(
+        result = create_telephony_helpers(
             bus,
             TelephonyConfig(
                 enable_voicemail_detector=True,
@@ -501,7 +501,7 @@ class TestTelephonyConfigExtension:
     @pytest.mark.asyncio
     async def test_outbound_helpers_record_specific_failed_disposition(self) -> None:
         bus = EventBus()
-        helpers = _create_telephony_helpers(
+        helpers = create_telephony_helpers(
             bus,
             TelephonyConfig(
                 enable_outbound_call_manager=True,
@@ -539,7 +539,7 @@ class TestTelephonyConfigExtension:
         monkeypatch.setattr("easycat.telephony.outbound.OutboundCallManager", _Manager)
 
         dnc = DNCList()
-        helpers = _create_telephony_helpers(
+        helpers = create_telephony_helpers(
             EventBus(),
             TelephonyConfig(
                 enable_outbound_call_manager=True,
@@ -579,7 +579,7 @@ class TestTelephonyConfigExtension:
         monkeypatch.setattr("easycat.telephony.outbound.OutboundCallManager", _Manager)
 
         bus = EventBus()
-        result = _create_telephony_helpers(
+        result = create_telephony_helpers(
             bus,
             TelephonyConfig(
                 enable_outbound_call_manager=True,
@@ -612,7 +612,7 @@ class TestTelephonyConfigExtension:
 
         bus = EventBus()
         with caplog.at_level(logging.WARNING, logger="easycat.telephony._outbound_helpers"):
-            result = _create_telephony_helpers(
+            result = create_telephony_helpers(
                 bus,
                 TelephonyConfig(
                     enable_outbound_call_manager=True,
@@ -935,7 +935,7 @@ class TestInBandIVRWiring:
                 )
 
         bus = EventBus()
-        helpers = _create_telephony_helpers(
+        helpers = create_telephony_helpers(
             bus,
             TelephonyConfig(
                 enable_outbound_call_manager=True,
@@ -992,8 +992,8 @@ class TestInBandIVRWiring:
             ),
         )
         first_bus, second_bus = EventBus(), EventBus()
-        first_helpers = _create_telephony_helpers(first_bus, config)
-        second_helpers = _create_telephony_helpers(second_bus, config)
+        first_helpers = create_telephony_helpers(first_bus, config)
+        second_helpers = create_telephony_helpers(second_bus, config)
         first_session, second_session = _FakeSession(), _FakeSession()
         wire_outbound_pipeline(first_session, first_helpers, first_bus)  # type: ignore[arg-type]
         wire_outbound_pipeline(second_session, second_helpers, second_bus)  # type: ignore[arg-type]
@@ -1014,7 +1014,7 @@ class TestInBandIVRWiring:
 
         shared = DTMFDelivery()
         bus = EventBus()
-        helpers = _create_telephony_helpers(
+        helpers = create_telephony_helpers(
             bus,
             TelephonyConfig(
                 enable_outbound_call_manager=True,

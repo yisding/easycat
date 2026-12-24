@@ -11,7 +11,9 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from easycat.config import EasyConfig, _factory
+from easycat.config import EasyConfig, create_session
+from easycat.session import _build
+from easycat.session._types import SessionParts
 
 if TYPE_CHECKING:
     from easycat.session._session import Session
@@ -94,13 +96,12 @@ class _FakeTransport:
         return {"provider": "fake"}
 
 
-# role name -> (patched attribute name on easycat.config._factory, fake factory)
+# role name -> (patched attribute name on easycat.session._build, fake factory)
 #
-# The ``transport`` role is deliberately ABSENT here: ``_create_transport``
+# The ``transport`` role is deliberately ABSENT here: ``_transport``
 # is a role wrapper, not a leaf — it owns the
-# ``isinstance(config, Transport)`` injected-instance branch and the
-# ``config._event_bus`` injection, unlike ``_create_stt``/``_create_vad``/… whose
-# predicates sit above the leaf they call. Patching it out would delete both from
+# ``isinstance(where, Transport)`` injected-instance branch and the
+# ``_event_bus`` injection. Patching it out would delete both from
 # the code under test and turn every ``built.transport_spec is config.transport``
 # assertion into a tautology of this recorder. ``_patch_transport_leaves`` below
 # patches the per-config-type factories *inside* it instead.
@@ -112,26 +113,17 @@ _LEAF_TARGETS: tuple[tuple[str, str, type], ...] = (
     ("echo", "create_echo_canceller", _FakeEchoCanceller),
 )
 
-#: The leaf constructor names in ``_LEAF_TARGETS``, in declaration order. Shared
-#: with ``tests/config/test_session_factory_stages.py`` so its "must not run
-#: while deciding the pipeline" list cannot drift from the recorded list when a
-#: new leaf constructor is added. The ``transport`` role is not here for the
-#: reason ``_LEAF_TARGETS`` states.
-LEAF_CONSTRUCTOR_NAMES: tuple[str, ...] = tuple(
-    dict.fromkeys(name for _role, name, _fake in _LEAF_TARGETS)
-)
-
 
 def _patch_transport_leaves(monkeypatch: pytest.MonkeyPatch, record: Any) -> None:
-    """Record the transport role BELOW ``_create_transport``, not instead of it.
+    """Record the transport role BELOW ``_transport``, not instead of it.
 
     ``_transport_factories()`` is the real leaf: it is
-    called only after ``_create_transport`` has already handled an injected
+    called only after ``_transport`` has already handled an injected
     ``Transport`` instance and the ``_event_bus`` injection, so replacing its
     per-config-type entries leaves both of those branches executing for real
     while still keeping every built-in transport SDK out of the test.
     """
-    real_transport_factories = _factory._transport_factories
+    real_transport_factories = _build._transport_factories
 
     def _fake_transport_factories() -> dict[type, Any]:
         return {
@@ -139,7 +131,7 @@ def _patch_transport_leaves(monkeypatch: pytest.MonkeyPatch, record: Any) -> Non
             for config_type in real_transport_factories()
         }
 
-    monkeypatch.setattr(_factory, "_transport_factories", _fake_transport_factories)
+    monkeypatch.setattr(_build, "_transport_factories", _fake_transport_factories)
 
 
 @dataclass(frozen=True)
@@ -185,7 +177,7 @@ def capture_construction(
     degrade-vs-raise rows that need the real provider construction to actually
     raise or degrade). A role whose leaf never fires (a live injected
     instance, or the noise-reducer stage being skipped entirely) falls
-    back to the value ``_make_session_config`` actually received, which
+    back to the value ``SessionParts`` actually received, which
     preserves identity for injected instances and is ``None`` for a skipped
     stage.
     """
@@ -211,22 +203,20 @@ def capture_construction(
     for role, attr_name, fake_cls in _LEAF_TARGETS:
         if role in passthrough:
             continue
-        monkeypatch.setattr(_factory, attr_name, _recorder(role, fake_cls))
+        monkeypatch.setattr(_build, attr_name, _recorder(role, fake_cls))
 
     if "transport" not in passthrough:
         _patch_transport_leaves(monkeypatch, _recorder("transport", _FakeTransport))
 
     session_configs: list[Any] = []
-    real_make_session_config = _factory._make_session_config
 
-    def _wrap_make_session_config(*args: object, **kwargs: object) -> object:
-        session_config = real_make_session_config(*args, **kwargs)
-        session_configs.append(session_config)
-        return session_config
+    def _record_parts(**parts: Any) -> SessionParts:
+        session_configs.append(SessionParts(**parts))
+        return session_configs[-1]
 
-    monkeypatch.setattr(_factory, "_make_session_config", _wrap_make_session_config)
+    monkeypatch.setattr(_build, "SessionParts", _record_parts)
 
-    session = _factory.create_session(config)
+    session = create_session(config)
     assert len(session_configs) == 1
     session_config = session_configs[0]
 

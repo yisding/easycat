@@ -427,7 +427,7 @@ async def test_a_session_without_a_vad_backend_runs_without_barge_in(
     def missing_backend(_config: Any) -> Any:
         raise RuntimeError("Install Silero VAD with: uv add 'easycat[silero-vad]'")
 
-    monkeypatch.setattr("easycat.config._factory.create_vad", missing_backend)
+    monkeypatch.setattr("easycat.session._build.create_vad", missing_backend)
 
     async with start_call(vad=VADConfig()) as call:
         assert caplog.text.count("cannot interrupt the bot") == 1
@@ -442,7 +442,7 @@ async def test_without_a_vad_the_caller_is_heard_as_soon_as_the_reply_is_sent(
     def missing_backend(_config: Any) -> Any:
         raise RuntimeError("Install Silero VAD with: uv add 'easycat[silero-vad]'")
 
-    monkeypatch.setattr("easycat.config._factory.create_vad", missing_backend)
+    monkeypatch.setattr("easycat.session._build.create_vad", missing_backend)
     minute_of_audio = AudioChunk(data=bytes(60 * 32_000), format=PCM16_MONO_16K)
 
     async with start_call(vad=VADConfig(), tts=ScriptedTTS([minute_of_audio])) as call:
