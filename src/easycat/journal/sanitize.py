@@ -278,7 +278,7 @@ def _truncate_middle(value: str, max_chars: int) -> str:
 def safe_config_snapshot(config: object) -> dict[str, Any]:
     """Return a dict containing only allowlisted, non-secret config fields.
 
-    Accepts any object (typically ``EasyConfig`` or ``SessionConfig``).
+    Accepts any object (typically ``EasyConfig`` or ``SessionParts``).
     Fields are serialised via :func:`_safe_repr` which redacts secret
     fields in nested dataclass values (e.g. provider configs that contain
     ``api_key``) and avoids calling arbitrary object reprs.

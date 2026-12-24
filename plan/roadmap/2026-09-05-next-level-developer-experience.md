@@ -190,7 +190,7 @@ mapping tables. Preserve graceful/forced stop, exception precedence, stale-turn
 fences, survivor accounting, audible cutoff, and post-stop journal access.
 
 **Targets:** [`session/_wiring.py`](../../src/easycat/session/_wiring.py),
-[`session/_builder.py`](../../src/easycat/session/_builder.py), the selected
+[`session/_components.py`](../../src/easycat/session/_components.py), the selected
 collaborator, and its existing lifecycle tests.
 
 **Acceptance:** the pilot collaborator can be constructed with a small typed

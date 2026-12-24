@@ -10,7 +10,7 @@ import pytest
 from easycat import EventBusBindable
 from easycat.events import EventBus
 from easycat.session._session import Session
-from easycat.session._types import SessionConfig
+from easycat.session._types import SessionParts
 
 
 class _PublicHookProvider:
@@ -37,7 +37,7 @@ def test_session_attaches_public_event_bus_hook_to_every_audio_stage() -> None:
     providers = [_PublicHookProvider() for _ in range(6)]
 
     Session(
-        SessionConfig(
+        SessionParts(
             runtime_mode="text_session",
             event_bus=bus,
             stt=providers[0],
@@ -61,7 +61,7 @@ def test_session_binds_correlation_id_to_transport_and_telephony_producers() -> 
     helper = _SessionIdProducer()
 
     Session(
-        SessionConfig(
+        SessionParts(
             runtime_mode="text_session",
             session_id="session-owned-events",
             transport=transport,

@@ -22,12 +22,12 @@ async def test_turn_helper_force_stops_the_session_when_no_reply_arrives() -> No
     from easycat.audio.noise_reduction import PassthroughNoiseReducer
     from easycat.events import BotStoppedSpeaking
     from easycat.session._session import Session
-    from easycat.session._types import SessionConfig
+    from easycat.session._types import SessionParts
 
     from ._server_helpers import _DistinctiveTTS, _FakeAgent, _FakeSTT, _FakeTransport, _FakeVAD
 
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=_FakeTransport(chunks_in=[]),  # no caller audio, so no reply
             vad=_FakeVAD(),
             stt=_FakeSTT(),

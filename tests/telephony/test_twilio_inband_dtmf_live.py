@@ -62,8 +62,9 @@ from websockets.datastructures import Headers
 from websockets.http11 import Request, Response
 
 from easycat.providers import Transport
-from easycat.session import Session, SessionConfig
+from easycat.session import Session
 from easycat.session._silent import NoopAgent
+from easycat.session._types import SessionParts
 from easycat.telephony import DTMFToneConfig
 from easycat.telephony.twiml import validate_twilio_webhook_signature
 from easycat.transports import TwilioStreamTokenStore, TwilioTransportConfig
@@ -147,14 +148,14 @@ def _loopback_env() -> _LoopbackEnv:
     )
 
 
-def _loopback_session_config(transport: Transport) -> SessionConfig:
+def _loopback_session_config(transport: Transport) -> SessionParts:
     """An audio-mode session that only plays tones.
 
     ``Session`` rejects passthrough STT/TTS (and VAD when enabled) in audio
     mode, so this uses the shared non-passthrough fakes and turns VAD off: the
     loopback never needs a caller turn, only the outbound media path.
     """
-    return SessionConfig(
+    return SessionParts(
         transport=transport,
         stt=FakeSTT(transcript=""),
         tts=FakeTTS(),
@@ -395,7 +396,7 @@ async def test_inband_dtmf_reaches_twilio_gather_and_stream_survives(
 # ── Offline checks (no marks, no network) ─────────────────────────
 
 
-def test_loopback_session_config_passes_audio_provider_validation() -> None:
+def test_loopback_session_passes_audio_provider_validation() -> None:
     config = _loopback_session_config(FakeTransport())
     assert config.runtime_mode != "text_session"
     Session(config)

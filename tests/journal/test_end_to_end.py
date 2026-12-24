@@ -14,7 +14,7 @@ import pytest
 
 from easycat.events import BotStoppedSpeaking
 from easycat.session._session import Session
-from easycat.session._types import SessionConfig
+from easycat.session._types import SessionParts
 from easycat.session.turn_manager import TurnManagerConfig
 from easycat.testing.scripted import scripted_turn_providers
 
@@ -23,7 +23,7 @@ from easycat.testing.scripted import scripted_turn_providers
 async def test_full_turn_completes_successfully():
     """One turn with stub providers completes without error."""
     providers = scripted_turn_providers(transcript="hello")
-    config = SessionConfig(
+    config = SessionParts(
         transport=providers.transport,
         vad=providers.vad,
         stt=providers.stt,

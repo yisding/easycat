@@ -27,9 +27,9 @@ bot's own voice from the captured mic signal.
 - `session/_session.py` — `Session` class. Owns the public lifecycle API
   (start/stop/cancel_turn/reset_state/send_text/etc.) and turn-pointer state.
   `Session.__init__` is a short field-assignment shell that ends with a single
-  `build_session(self, cfg)` call — a newcomer can scan the constructor in
+  `build_components(self, cfg)` call — a newcomer can scan the constructor in
   under a minute.
-- `session/_builder.py` — `build_session(session, cfg) -> SessionComponents`.
+- `session/_components.py` — `build_components(session, cfg) -> SessionComponents`.
   Constructs the 7 stages, the shared `RunContext`, the `no-turn`
   `TurnContext`, the journal sink, the outbound audio queue, and every
   collaborator (AudioRouter/STTCommitter/TTSScheduler/TurnRunner/GreetingController),
@@ -83,13 +83,13 @@ bot's own voice from the captured mic signal.
 - `session/_application_records.py` / `session/_dtmf_output.py` — validation
   for `Session.record()` entries, and conversion of rendered DTMF tones to the
   transport's output format.
-- `session/_types.py` — `SessionConfig`, `TurnState`, `Agent` protocol.
+- `session/_types.py` — `SessionParts` (the live objects and values a `Session`
+  is assembled from), `TurnState`, `Agent` protocol.
 
 ## Core Modules Around the Session
 
-- `config/` — `EasyConfig` (simplified, auto-wires OpenAI providers) and
-  `SessionConfig` (advanced, explicit providers). `create_session()` factory
-  builds a wired Session. `config/easy.py` holds the `EasyConfig` and
+- `config/` — `EasyConfig` (simplified, auto-wires OpenAI providers). The
+  `create_session()` factory builds a wired Session from it. `config/easy.py` holds the `EasyConfig` and
   `TextSessionConfig` dataclasses, `telephony/config.py` the telephony
   settings nested in them, `config/_validation.py` their checks, and
   `config/_provider_configs.py` the lookup from provider names and keys to

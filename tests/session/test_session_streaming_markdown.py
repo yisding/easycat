@@ -18,7 +18,7 @@ from easycat.events import (
 from easycat.journal import InMemoryRingBuffer
 from easycat.session._session import Session
 from easycat.session._turn_context import TurnContext
-from easycat.session._types import SessionConfig
+from easycat.session._types import SessionParts
 from easycat.text.markdown import strip_markdown
 from easycat.text.open_markdown import has_unclosed_markdown_delimiters
 from tests._bridge_helpers import _TestBridgeBase
@@ -94,7 +94,7 @@ async def test_streaming_strip_markdown_tts_receives_clean_text():
 
     tts = FakeTTS()
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="help"),
@@ -151,7 +151,7 @@ async def test_streaming_strip_markdown_writes_journal_record():
 
     journal = InMemoryRingBuffer()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="help"),
@@ -216,7 +216,7 @@ async def test_streaming_strip_markdown_normalizes_short_code_spans_for_tts():
 
     tts = FakeTTS()
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="help"),
@@ -269,7 +269,7 @@ async def test_streaming_strip_markdown_preserves_chunk_boundary_spaces():
 
     tts = FakeTTS()
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="test"),
@@ -314,7 +314,7 @@ async def test_streaming_strip_markdown_cross_sentence_bold():
 
     tts = FakeTTS()
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="test"),
@@ -371,7 +371,7 @@ async def test_streaming_strip_markdown_unclosed_bold_multiple_sentences():
 
     tts = FakeTTS()
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="test"),
@@ -422,7 +422,7 @@ async def test_streaming_strip_markdown_unclosed_italic_multiple_sentences():
 
     tts = FakeTTS()
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="test"),
@@ -476,7 +476,7 @@ async def test_streaming_strip_markdown_unclosed_link_multiple_sentences():
 
     tts = FakeTTS()
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=FakeVAD(),
         stt=FakeSTT(transcript="test"),
@@ -527,7 +527,7 @@ async def test_streaming_strip_markdown_flushes_tail_without_sentence_boundary()
 
     tts = FakeTTS()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(chunks=[_chunk(), _chunk()]),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="test"),
@@ -582,7 +582,7 @@ async def test_streaming_strip_markdown_failed_turn_does_not_rewrite_prior_histo
 
     runner = AgentRunner(FlakyMarkdownAgent())
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="ignored"),
@@ -629,7 +629,7 @@ async def _stream_markdown_deltas(deltas: list[str]) -> list[str]:
 
     tts = FakeTTS()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=FakeTransport(chunks=[_chunk(), _chunk()]),
             vad=FakeVAD(),
             stt=FakeSTT(transcript="test"),

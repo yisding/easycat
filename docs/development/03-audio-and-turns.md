@@ -324,8 +324,8 @@ transports bound ingress separately with `_InboundAudioQueue`
 ([`transports/base.py`](../../src/easycat/transports/base.py)), which
 rejects the arriving frame and emits an `inbound_queue_full`
 `TransportDegraded`; this is why `Session.start()` warms models before
-`connect()`. The builder's constants in
-[`session/_builder.py`](../../src/easycat/session/_builder.py) are authoritative
+`connect()`. The constants in
+[`session/_components.py`](../../src/easycat/session/_components.py) are authoritative
 for current size and policy; do not duplicate those numbers in downstream
 docs or code.
 

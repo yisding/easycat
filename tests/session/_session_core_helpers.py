@@ -15,7 +15,7 @@ from easycat.events import (
     TTSEventType,
 )
 from easycat.journal.records import JournalRecordKind
-from easycat.session._types import SessionConfig
+from easycat.session._types import SessionParts
 from easycat.session.turn_manager import TurnManagerConfig
 from easycat.tts.input import TTSInput
 from tests._fakes import FakeSTT, FakeTransport, FakeTTS, FakeVAD
@@ -210,8 +210,8 @@ class TrackingJournal:
         return False
 
 
-def _full_config(**overrides: Any) -> SessionConfig:
-    """Build a SessionConfig with all required providers filled in."""
+def _full_config(**overrides: Any) -> SessionParts:
+    """Build a SessionParts with all required providers filled in."""
     defaults: dict[str, Any] = {
         "transport": FakeTransport(),
         "vad": FakeVAD(),
@@ -222,4 +222,4 @@ def _full_config(**overrides: Any) -> SessionConfig:
         "enable_noise_reduction": False,
     }
     defaults.update(overrides)
-    return SessionConfig(**defaults)
+    return SessionParts(**defaults)

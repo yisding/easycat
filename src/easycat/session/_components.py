@@ -3,7 +3,7 @@
 ``Session.__init__`` is a short field-assignment shell: it stores the
 config, resolves provider fallbacks, sets up the agent, runs noop
 validation, creates the event bus / turn manager / caller-id state, then
-calls :func:`build_session` to construct everything else.
+calls :func:`build_components` to construct everything else.
 
 This module constructs every collaborator — the seven pipeline stages, the
 shared ``RunContext``, the ``no-turn`` ``TurnContext``, the journal sink, the
@@ -52,7 +52,7 @@ from easycat.session._wiring import _SessionTurnHandle, build_wiring
 
 if TYPE_CHECKING:
     from easycat.session._session import Session
-    from easycat.session._types import SessionConfig
+    from easycat.session._types import SessionParts
 
 # Holds a long reply that TTS finished well ahead of playback: two minutes of
 # 20 ms chunks. The transport itself is only sent a few seconds at a time.
@@ -84,7 +84,7 @@ class SessionComponents:
     greeting: GreetingController
 
 
-def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
+def build_components(session: Session, cfg: SessionParts) -> SessionComponents:
     """Construct every Session collaborator and wire its subscriptions.
 
     Expects ``session`` to already have its primitive fields assigned
@@ -147,7 +147,7 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
     # audio already accepted into the queue, though sustained backpressure can
     # create gaps wherever later chunks are rejected. Callers wanting real
     # backpressure inject a BLOCK-policy queue via
-    # ``SessionConfig.outbound_queue``.
+    # ``SessionParts.outbound_queue``.
     outbound_queue = cfg.outbound_queue or BoundedAudioQueue(
         max_size=_OUTBOUND_QUEUE_MAX_SIZE,
         policy=_OUTBOUND_QUEUE_POLICY,
@@ -300,4 +300,4 @@ def build_session(session: Session, cfg: SessionConfig) -> SessionComponents:
     )
 
 
-__all__ = ["SessionComponents", "build_session"]
+__all__ = ["SessionComponents", "build_components"]

@@ -155,7 +155,7 @@ Replace `PATH` with the exported bundle (or a journal path), and
 [observability guide](observability.md) covers the debugger UI, metrics,
 and traces on top of the same journal.
 
-## When you need the explicit `SessionConfig` escape hatch
+## When you need to build the providers yourself
 
 Everything above used `EasyConfig`, whose fields take provider
 *descriptors* — shortcut strings like `stt="deepgram/flux"` or config
@@ -165,27 +165,23 @@ when `EasyConfig` cannot express your wiring: you construct providers
 yourself (custom credentials flow, a provider EasyCat does not ship, a
 test double), or you need raw pipeline fields like your own `EventBus`,
 a custom `TurnManager`, your own journal, or an injected outbound audio
-queue. If you only need to hand-build the providers, use
-`Session.from_providers(...)`; spell out `SessionConfig` only when you
-need every raw field:
+queue. `Session.from_providers(...)` takes them:
 
 ```python
-from easycat import Session, SessionConfig
+from easycat import Session
 
-session = Session(
-    SessionConfig(
-        stt=my_stt,  # live provider instances, not descriptors
-        tts=my_tts,
-        vad=my_vad,
-        transport=my_transport,
-        agent=my_agent,
-        event_bus=my_bus,  # one bus per session
-    )
+session = Session.from_providers(
+    stt=my_stt,  # live provider instances, not descriptors
+    tts=my_tts,
+    vad=my_vad,
+    transport=my_transport,
+    agent=my_agent,
+    event_bus=my_bus,  # one bus per session
 )
 ```
 
 The lifecycle, event, and debug surfaces from sections 2-5 are identical
-from here — `SessionConfig` only changes who constructs the providers.
+from here — only who constructs the providers changes.
 
 ## Where to go next
 

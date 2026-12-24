@@ -20,7 +20,7 @@ from easycat.events import (
 from easycat.journal import InMemoryRingBuffer
 from easycat.journal.artifacts import InMemoryArtifactStore
 from easycat.session._session import Session
-from easycat.session._types import SessionConfig
+from easycat.session._types import SessionParts
 from easycat.session.turn_manager import TurnManagerConfig
 
 
@@ -127,7 +127,7 @@ async def _build_voice_bundle(tmp_path: pathlib.Path) -> pathlib.Path:
     journal = InMemoryRingBuffer(capacity=1024, artifact_store=artifact_store)
     transport = _FakeTransport(chunks_in=[_silent_chunk(), _silent_chunk()])
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=transport,
             vad=_FakeVAD(),
             stt=_FakeSTT(),

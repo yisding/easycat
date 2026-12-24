@@ -16,9 +16,9 @@ changes to this page and the snapshot should be reviewed together.
 - Long-running applications should use `create_session` plus
   `easycat.helpers.run_session`, or `create_text_session`.
 - Advanced users who own concrete providers should prefer
-  `Session.from_providers(...)`. They may also import `SessionConfig`,
-  provider protocols, transport configs, core events, and debug bundle helpers
-  from the top-level package when those names are listed below.
+  `Session.from_providers(...)`. They may also import provider protocols,
+  transport configs, core events, and debug bundle helpers from the top-level
+  package when those names are listed below.
 - Provider implementations, bridge implementations, telephony internals, stage
   internals, testing helpers, and recipes stay in their own submodules.
 - Top-level exports load lazily. Adding a top-level name must not make
@@ -264,7 +264,6 @@ from easycat.agents import PydanticAIBridge
 - `run`
 - `arun`
 - `Session`
-- `SessionConfig`
 - `SessionActions`
 - `SessionManager`
 - `SessionAudioBroadcaster`

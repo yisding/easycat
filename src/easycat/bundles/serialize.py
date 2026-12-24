@@ -69,7 +69,7 @@ def safe_config_snapshot_from_session(session: Any) -> dict[str, Any]:
     """Return the allowlisted, secret-redacted config snapshot for *session*.
 
     Prefers ``_easycat_config`` (the original user-facing config) over
-    ``_config`` (the wired SessionConfig holding live provider instances) so the
+    ``_config`` (the wired SessionParts holding live provider instances) so the
     snapshot captures meaningful settings like debug mode, journal backend, and
     turn-taking policy instead of ``<object at 0x…>`` repr strings.
     """

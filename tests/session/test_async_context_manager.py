@@ -13,7 +13,7 @@ import pytest
 
 from easycat.audio.noise_reduction import PassthroughNoiseReducer
 from easycat.session._session import Session
-from easycat.session._types import SessionConfig
+from easycat.session._types import SessionParts
 from tests.session._session_core_helpers import (
     FakeAgent,
     FakeSTT,
@@ -23,7 +23,7 @@ from tests.session._session_core_helpers import (
 )
 
 
-def _config(**overrides) -> SessionConfig:
+def _config(**overrides) -> SessionParts:
     defaults = {
         "transport": FakeTransport(),
         "vad": FakeVAD(),
@@ -34,7 +34,7 @@ def _config(**overrides) -> SessionConfig:
         "enable_noise_reduction": False,
     }
     defaults.update(overrides)
-    return SessionConfig(**defaults)
+    return SessionParts(**defaults)
 
 
 @pytest.mark.asyncio

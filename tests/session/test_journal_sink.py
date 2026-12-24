@@ -23,7 +23,7 @@ from easycat.journal.records import JournalRecordKind
 from easycat.session._journal_sink import _SIMPLE_EVENT_RECORDS, SessionJournalSink
 from easycat.session._session import Session
 from easycat.session._turn_context import TurnContext
-from easycat.session._types import SessionConfig
+from easycat.session._types import SessionParts
 
 
 def test_simple_event_record_registry_is_complete() -> None:
@@ -582,7 +582,7 @@ async def test_journal_sink_redacts_sensitive_session_action_fields() -> None:
 
 def test_session_markdown_strip_delegates_to_journal_sink() -> None:
     journal = InMemoryRingBuffer()
-    session = Session(SessionConfig(runtime_mode="text_session", journal=journal))
+    session = Session(SessionParts(runtime_mode="text_session", journal=journal))
     session._turn = TurnContext("turn-markdown", CancelToken())
 
     session._tts_scheduler._record_markdown_strip(
@@ -605,7 +605,7 @@ def test_session_markdown_strip_delegates_to_journal_sink() -> None:
 
 def test_session_queue_drop_delegates_to_journal_sink() -> None:
     journal = InMemoryRingBuffer()
-    session = Session(SessionConfig(runtime_mode="text_session", journal=journal))
+    session = Session(SessionParts(runtime_mode="text_session", journal=journal))
 
     session._on_queue_drop(
         queue_name="outbound_audio",
@@ -628,7 +628,7 @@ def test_session_queue_drop_delegates_to_journal_sink() -> None:
 async def test_session_journal_stays_read_only_after_stop() -> None:
     bus = EventBus()
     journal = InMemoryRingBuffer()
-    session = Session(SessionConfig(runtime_mode="text_session", event_bus=bus, journal=journal))
+    session = Session(SessionParts(runtime_mode="text_session", event_bus=bus, journal=journal))
     view = session.journal
 
     session._on_queue_drop(

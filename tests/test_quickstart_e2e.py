@@ -108,7 +108,6 @@ async def test_quickstart_public_api_imports_resolve() -> None:
     from easycat import (  # noqa: F401
         EasyConfig,
         Session,
-        SessionConfig,
         create_session,
         create_text_session,
     )

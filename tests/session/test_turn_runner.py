@@ -62,7 +62,7 @@ from easycat.session._stt_committer import STTCommitter
 from easycat.session._tts_synthesizer import TTSSynthResult
 from easycat.session._turn_context import TurnContext
 from easycat.session._turn_runner import TurnRunner, _StreamingTtsState
-from easycat.session._types import SessionConfig
+from easycat.session._types import SessionParts
 from easycat.session.actions import SessionActions
 from easycat.session.turn_manager import TurnManagerConfig, TurnManagerState, TurnPublication
 from easycat.stt.base import STTBase
@@ -417,7 +417,7 @@ class _QuietStreamingAgent(_TestBridgeBase):
         yield AgentBridgeEvent(kind="done", text="")
 
 
-def _config(**overrides) -> SessionConfig:
+def _config(**overrides) -> SessionParts:
     base = {
         "transport": FakeTransport(),
         "vad": FakeVAD(),
@@ -428,7 +428,7 @@ def _config(**overrides) -> SessionConfig:
         "turn_manager_config": _FAST_TURN,
     }
     base.update(overrides)
-    return SessionConfig(**base)
+    return SessionParts(**base)
 
 
 def _current_turn_log_context() -> str:
@@ -3499,7 +3499,7 @@ async def test_agent_and_tts_streaming_failures_emit_pipeline_exception_group() 
 async def test_send_text_runs_agent_without_audio() -> None:
     """``send_text`` runs the agent loop without touching audio I/O."""
     session = Session(
-        SessionConfig(
+        SessionParts(
             runtime_mode="text_session",
             agent=_SimpleStreamingAgent(),
         )
@@ -3511,7 +3511,7 @@ async def test_send_text_runs_agent_without_audio() -> None:
 @pytest.mark.asyncio
 async def test_text_turn_started_observation_never_installs_voice_identity() -> None:
     session = Session(
-        SessionConfig(
+        SessionParts(
             runtime_mode="text_session",
             agent=_SimpleStreamingAgent(),
         )
@@ -3533,7 +3533,7 @@ async def test_text_turn_started_observation_never_installs_voice_identity() -> 
 async def test_send_text_rechecks_admission_after_waiting_for_prior_work() -> None:
     """A stop that begins mid-admission cannot publish a new text task."""
     session = Session(
-        SessionConfig(
+        SessionParts(
             runtime_mode="text_session",
             agent=_SimpleStreamingAgent(),
         )
@@ -3563,7 +3563,7 @@ async def test_send_text_rechecks_admission_after_waiting_for_prior_work() -> No
 async def test_send_text_task_is_runtime_scoped_and_journaled() -> None:
     journal = InMemoryRingBuffer(capacity=64)
     session = Session(
-        SessionConfig(
+        SessionParts(
             runtime_mode="text_session",
             agent=_SimpleStreamingAgent(),
             journal=journal,
@@ -3590,7 +3590,7 @@ async def test_send_text_task_is_runtime_scoped_and_journaled() -> None:
 async def test_send_text_records_total_latency_metric() -> None:
     journal = InMemoryRingBuffer(capacity=64)
     session = Session(
-        SessionConfig(
+        SessionParts(
             runtime_mode="text_session",
             agent=_SimpleStreamingAgent(),
             journal=journal,
@@ -3623,7 +3623,7 @@ async def test_a_new_text_journals_how_much_of_the_replaced_reply_was_delivered(
             yield AgentBridgeEvent(kind="done", text="Reply.")
 
     journal = InMemoryRingBuffer(capacity=64)
-    config = SessionConfig(
+    config = SessionParts(
         runtime_mode="text_session", agent=_SlowOnTheFirstText(), journal=journal
     )
     session = Session(config)
@@ -3677,7 +3677,7 @@ async def test_send_text_dispatches_tool_events_with_correlation() -> None:
             yield AgentBridgeEvent(kind="done", text="Done.")
 
     session = Session(
-        SessionConfig(
+        SessionParts(
             runtime_mode="text_session",
             agent=_ToolStreamingAgent(),
         )
@@ -3716,7 +3716,7 @@ async def test_send_text_clears_turn_log_context_after_turn() -> None:
     """The caller task should not keep the text turn id after send_text returns."""
     bind_turn(None)
     session = Session(
-        SessionConfig(
+        SessionParts(
             runtime_mode="text_session",
             agent=_SimpleStreamingAgent(),
         )
@@ -3744,7 +3744,7 @@ async def test_send_text_drains_queued_session_actions() -> None:
     actions = SessionActions()
     actions.end_call(reason="done")
     session = Session(
-        SessionConfig(
+        SessionParts(
             runtime_mode="text_session",
             agent=_SimpleStreamingAgent(),
             session_actions=actions,
@@ -3783,7 +3783,7 @@ async def test_send_text_end_call_really_stops_session_without_deadlock() -> Non
     actions = SessionActions()
     actions.end_call(reason="done")
     session = Session(
-        SessionConfig(
+        SessionParts(
             runtime_mode="text_session",
             agent=_SimpleStreamingAgent(),
             session_actions=actions,
@@ -3832,7 +3832,7 @@ async def test_superseded_send_text_fences_queued_session_actions() -> None:
     actions = SessionActions()
     agent = _EndCallThenBlockAgent(actions)
     session = Session(
-        SessionConfig(runtime_mode="text_session", agent=agent, session_actions=actions)
+        SessionParts(runtime_mode="text_session", agent=agent, session_actions=actions)
     )
     session.stop = AsyncMock()
     failed: list[SessionActionFailed] = []
@@ -3877,7 +3877,7 @@ async def test_failed_send_text_fences_queued_session_actions() -> None:
     """An agent error must not strand the turn's ``no_interrupt`` guard."""
     actions = SessionActions()
     session = Session(
-        SessionConfig(
+        SessionParts(
             runtime_mode="text_session",
             agent=_EndCallThenRaiseAgent(actions),
             session_actions=actions,

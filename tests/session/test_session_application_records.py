@@ -9,12 +9,12 @@ from easycat.journal.records import JournalRecordKind
 from easycat.redaction import REDACTED_SECRET
 from easycat.session._session import Session
 from easycat.session._turn_context import TurnContext
-from easycat.session._types import SessionConfig
+from easycat.session._types import SessionParts
 
 
 def _session_with_journal() -> tuple[Session, InMemoryRingBuffer]:
     journal = InMemoryRingBuffer()
-    session = Session(SessionConfig(runtime_mode="text_session", journal=journal))
+    session = Session(SessionParts(runtime_mode="text_session", journal=journal))
     return session, journal
 
 
@@ -26,7 +26,7 @@ def _session_with_backend(backend: str, tmp_path) -> tuple[Session, ExecutionJou
         else SqliteJournal(session_id, data_dir=tmp_path)
     )
     session = Session(
-        SessionConfig(
+        SessionParts(
             runtime_mode="text_session",
             journal=journal,
             session_id=session_id,
@@ -219,6 +219,6 @@ async def test_record_rejects_writes_after_stop() -> None:
 
 
 def test_record_is_a_noop_when_journaling_is_disabled() -> None:
-    session = Session(SessionConfig(runtime_mode="text_session"))
+    session = Session(SessionParts(runtime_mode="text_session"))
 
     session.record("app.metadata", data={"value": 1})

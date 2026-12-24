@@ -36,7 +36,7 @@ from easycat.journal import InMemoryRingBuffer
 from easycat.recipes import speak
 from easycat.session._session import Session
 from easycat.session._turn_context import TurnContext
-from easycat.session._types import SessionConfig
+from easycat.session._types import SessionParts
 from easycat.session.actions import (
     CustomAction,
     EndCallAction,
@@ -175,7 +175,7 @@ class _Call:
             "enable_noise_reduction": False,
             "turn_manager_config": TurnManagerConfig(end_of_turn_silence_ms=1),
         }
-        self.session = Session(SessionConfig(**{**config, **overrides}))
+        self.session = Session(SessionParts(**{**config, **overrides}))
         self.unheard_at: dict[type[Event], list[float]] = {}
         for event_type in (BotStoppedSpeaking, Interruption):
             self.unheard_at[event_type] = []

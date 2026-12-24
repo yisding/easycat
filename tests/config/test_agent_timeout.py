@@ -14,7 +14,8 @@ from easycat.agents import AgentRunner, AgentRunnerConfig
 from easycat.agents.runner import _DefaultTimeout
 from easycat.config import TextSessionConfig
 from easycat.errors import EasyConfigError
-from easycat.session import Session, SessionConfig
+from easycat.session import Session
+from easycat.session._types import SessionParts
 from easycat.testing.scripted import scripted_turn_config
 from easycat.testing.turns import run_text_turn
 from easycat.timeouts import AgentTimeoutError, TimeoutConfig
@@ -159,7 +160,7 @@ def test_runner_config_default_is_unchanged_without_a_session() -> None:
             _voice_config(timeouts=timeouts, agent=AgentRunner(_SlowAgent()))
         ),
         lambda timeouts: Session(
-            SessionConfig(agent=_SlowAgent(), timeout_config=timeouts, runtime_mode="text_session")
+            SessionParts(agent=_SlowAgent(), timeout_config=timeouts, runtime_mode="text_session")
         ),
     ],
     ids=["unwrapped-by-easyconfig", "caller-built-runner", "raw-session"],

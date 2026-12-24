@@ -276,7 +276,7 @@ A new collaborator is warranted when a coherent concern has:
 flowchart TD
     CLASS["new focused collaborator"]
     WIRING["extend SessionWiringContext\nif live session access is needed"]
-    BUILD["construct in _builder.py"]
+    BUILD["construct in _components.py"]
     COMP["add to SessionComponents"]
     UNPACK["assign in Session._unpack"]
     LIFE["start/stop/cancel ownership"]

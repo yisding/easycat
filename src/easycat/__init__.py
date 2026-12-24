@@ -138,7 +138,6 @@ if TYPE_CHECKING:
     from easycat.server.session_manager import SessionManager
     from easycat.server.supervisor import SessionAudioBroadcaster
     from easycat.session._session import Session
-    from easycat.session._types import SessionConfig
     from easycat.session.actions import SessionActions
     from easycat.session.turn_manager import TurnManagerConfig, TurnMode
     from easycat.smart_turn import SmartTurnConfig

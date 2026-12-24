@@ -40,7 +40,6 @@ _register("easycat._internal.logging", "set_easycat_log_level")
 # Session and advanced app construction.
 _register("easycat.cancel", "CancelToken")
 _register("easycat.session._session", "Session")
-_register("easycat.session._types", "SessionConfig")
 _register("easycat.session.actions", "SessionActions")
 _register("easycat.server.session_manager", "SessionManager")
 _register("easycat.app", "VoiceApp")
@@ -193,7 +192,6 @@ PUBLIC_CONFIG_EXPORTS: frozenset[str] = frozenset(
         "LocalTransportConfig",
         "NoiseReducerConfig",
         "OutboundCallConfig",
-        "SessionConfig",
         "SmartTurnConfig",
         "TelephonyConfig",
         "TurnManagerConfig",

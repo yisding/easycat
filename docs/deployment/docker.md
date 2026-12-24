@@ -193,8 +193,7 @@ consistent snapshots of open files). For continuous off-host replication
 instead of periodic snapshots, see Litestream below.
 
 The default `debug="light"` already keeps journals in memory only (no disk
-writes, no mount needed); set `debug="off"` on `EasyConfig`/`SessionConfig`
-to disable recording entirely (e.g. a stateless demo). The entrypoint's
+writes, no mount needed); set `debug="off"` on `EasyConfig` to disable recording entirely (e.g. a stateless demo). The entrypoint's
 writability check is a warning, not a hard failure, so neither mode blocks
 startup when nothing is mounted at `/app/.easycat`.
 

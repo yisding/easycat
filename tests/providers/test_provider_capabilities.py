@@ -17,7 +17,7 @@ from easycat.providers import (
     warmupable,
 )
 from easycat.session._session import Session
-from easycat.session._types import SessionConfig
+from easycat.session._types import SessionParts
 from easycat.tts.input import TTSInput
 
 
@@ -167,7 +167,7 @@ class _SyncWarmupProvider:
         self.warmed = True
 
 
-def _config(**overrides: object) -> SessionConfig:
+def _config(**overrides: object) -> SessionParts:
     values = {
         "stt": _ActiveSTT(),
         "tts": _ActiveTTS(),
@@ -176,7 +176,7 @@ def _config(**overrides: object) -> SessionConfig:
         "agent": _ActiveAgent(),
     }
     values.update(overrides)
-    return SessionConfig(**values)
+    return SessionParts(**values)
 
 
 @pytest.mark.parametrize(

@@ -79,7 +79,6 @@ PUBLIC_API_SNAPSHOT = (
     "SessionActionStarted",
     "SessionActions",
     "SessionAudioBroadcaster",
-    "SessionConfig",
     "SessionManager",
     "SmartTurnConfig",
     "SupervisorListenerAttached",
@@ -403,13 +402,11 @@ def test_curated_public_api_lazy_imports() -> None:
     from easycat import (
         EasyConfig,
         MarkdownStripProcessor,
-        SessionConfig,
         arun,
         create_session,
     )
 
     assert EasyConfig.__name__ == "EasyConfig"
-    assert SessionConfig.__name__ == "SessionConfig"
     assert MarkdownStripProcessor.__name__ == "MarkdownStripProcessor"
     assert arun.__name__ == "arun"
     assert create_session.__name__ == "create_session"

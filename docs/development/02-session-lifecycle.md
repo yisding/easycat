@@ -14,7 +14,7 @@ flowchart LR
     USER["EasyConfig\nstrings + typed configs + policies"]
     VALIDATE["validation + normalization"]
     RESOLVE["config/_factory.py\nresolve providers and resources"]
-    LOW["SessionConfig\nlive instances"]
+    LOW["SessionParts\nlive instances"]
     SESSION["Session\nunstarted"]
 
     USER --> VALIDATE --> RESOLVE --> LOW --> SESSION
@@ -26,9 +26,9 @@ dataclass, or a live provider. Its defaults can depend on transport and
 provider capabilities: it resolves shortcut strings before computing
 smart-turn and audio-alignment defaults.
 
-[`SessionConfig`](../../src/easycat/session/_types.py) is the low-level runtime
-input. Its provider fields contain constructed instances. Direct callers use
-it only when they need every raw field; most advanced callers should prefer
+[`SessionParts`](../../src/easycat/session/_types.py) is the private runtime
+input. Its provider fields contain constructed instances. Callers who own their
+providers reach every one of its fields through
 `Session.from_providers(...)`.
 
 [`create_session`](../../src/easycat/config/_factory.py) is the funnel between
@@ -38,7 +38,7 @@ the two. It:
 2. constructs journal and artifact resources when debugging is enabled;
 3. resolves and validates providers, transport, turn manager, agent bridge,
    and telephony helpers;
-4. builds a `SessionConfig` and `Session`;
+4. builds a `SessionParts` and `Session`;
 5. wires outbound call identity and optional debugger/emergency-export hooks;
 6. rolls back owned resources if construction fails; and
 7. returns an unstarted session.
@@ -46,16 +46,16 @@ the two. It:
 That last point is important. Callers may subscribe events or attach other
 pre-start behavior before any live audio resource opens.
 
-## 2.2 Constructor Versus Builder
+## 2.2 Constructor Versus Components
 
-The `Session` constructor establishes primitive ownership. The builder
+The `Session` constructor establishes primitive ownership. `build_components`
 constructs the dependency graph:
 
 ```mermaid
 flowchart TD
     INIT["Session.__init__"]
     PRIM["providers, agent, EventBus,\nTurnManager, journal, RuntimeScope"]
-    BUILD["build_session(session, cfg)"]
+    BUILD["build_components(session, cfg)"]
     CTX["RunContext + no-turn TurnContext"]
     STAGES["7 stages"]
     COLLAB["AudioRouter\nSTTCommitter\nTTSScheduler\nTurnRunner\nGreetingController"]
@@ -75,8 +75,8 @@ flowchart TD
 ```
 
 Read [`session/_session.py`](../../src/easycat/session/_session.py) until the
-single `build_session(self, cfg)` call, then move to
-[`session/_builder.py`](../../src/easycat/session/_builder.py). The builder is
+single `build_components(self, cfg)` call, then move to
+[`session/_components.py`](../../src/easycat/session/_components.py). It is
 the authoritative construction-order map. It returns a frozen
 `SessionComponents` bundle, which `Session._unpack()` assigns to its historical
 private field names.
@@ -128,7 +128,7 @@ later without observing a construction-time `None`. `_SessionTurnHandle` in
 the same module narrows turn-pointer access for the runner.
 
 When a collaborator needs one more piece of session state, extend the wiring
-context deliberately. Avoid a fresh anonymous lambda pile in the builder and
+context deliberately. Avoid a fresh anonymous lambda pile in `build_components` and
 avoid importing `Session` at runtime from a lower layer.
 
 ## 2.4 Session and Turn State

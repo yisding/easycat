@@ -67,7 +67,7 @@ from easycat.session._emergency_export import _emergency_export_enabled, install
 from easycat.session._session import Session
 from easycat.session._silent import NoopAgent
 from easycat.session._types import Agent as _AgentProto
-from easycat.session._types import SessionConfig, SessionHelper
+from easycat.session._types import SessionHelper, SessionParts
 from easycat.session.actions import SessionActionExecutor
 from easycat.session.turn_manager import TurnManagerConfig, TurnMode
 from easycat.smart_turn import SmartTurnConfig, create_smart_turn
@@ -760,8 +760,8 @@ def _make_session_config(
     event_bus: EventBus,
     agent: Any | None,
     mcp_servers: tuple[str, ...],
-) -> SessionConfig:
-    return SessionConfig(
+) -> SessionParts:
+    return SessionParts(
         stt=audio.stt,
         tts=audio.tts,
         vad=audio.vad,
@@ -937,7 +937,7 @@ def create_session(config: EasyConfig) -> Session:
     # Config dataclasses are mutable for backward compatibility. Revalidate at
     # the build boundary before journals, provider clients, or transports are
     # allocated, and surface a high-level missing-agent error here rather than
-    # a low-level SessionConfig noop-provider failure after partial wiring.
+    # a low-level SessionParts noop-provider failure after partial wiring.
     runtime_config = _audio_runtime_config(config)
     runtime_config._validate_for_session()
     session_id = runtime_config.session_id or f"session-{uuid4().hex[:12]}"
@@ -1040,7 +1040,7 @@ def create_text_session(
         from easycat.session._silent import NoopSTT, NoopTransport, NoopTTS, NoopVAD
 
         session = Session(
-            SessionConfig(
+            SessionParts(
                 stt=NoopSTT(),
                 tts=NoopTTS(),
                 vad=NoopVAD(),
@@ -1062,7 +1062,7 @@ def create_text_session(
         )
         rollback.pop_all()
     # Stash user-facing settings so debug bundle export can snapshot them
-    # instead of serializing live provider instances from SessionConfig.
+    # instead of serializing live provider instances from SessionParts.
     from types import SimpleNamespace
 
     session._easycat_config = SimpleNamespace(

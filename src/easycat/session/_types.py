@@ -96,22 +96,17 @@ _TM_TO_TURN_STATE: dict[TurnManagerState, TurnState] = {
 }
 
 
-# ── Session configuration ─────────────────────────────────────────
+# ── Session parts ─────────────────────────────────────────
 
 
 @dataclass
-class SessionConfig:
-    """Configuration for a Session — the lowest rung of the ladder.
+class SessionParts:
+    """The live objects and decided values a :class:`Session` is assembled from.
 
-    This is where you supply live provider *instances* (``stt``, ``tts``,
-    ``transport``, … already constructed and ready to run). That is a
-    different field *type* from :class:`~easycat.EasyConfig`, whose
-    matching fields take provider *descriptors* (string shortcuts /
-    config objects) that it resolves and wires for you one rung up. Reach
-    for ``Session.from_providers(...)`` when you need to hand-build
-    providers; use ``SessionConfig`` + :class:`Session` only when you need
-    every raw pipeline field. Otherwise ``EasyConfig`` + ``create_session``
-    is the path.
+    ``stt``, ``tts``, ``transport`` and the rest are built providers, not the
+    names and config objects an app is described with. Applications reach these
+    fields through :meth:`Session.from_providers`, which takes them as keyword
+    arguments.
     """
 
     stt: STTProvider | None = None
@@ -129,8 +124,7 @@ class SessionConfig:
     artifact_store: ArtifactStore | None = None
     # ``light`` omits per-frame Audio/VAD/STT stage spans and artifacts so a
     # bounded journal retains turn/control history. ``full`` keeps the
-    # replay-heavy frame detail. Direct SessionConfig users retain the
-    # historical full-detail default.
+    # replay-heavy frame detail.
     journal_detail: Literal["off", "light", "full"] = "full"
     warmup: bool = True
     # Auto-export a timestamped debug bundle to this directory during stop().
@@ -234,7 +228,6 @@ class SessionConfig:
     call_identity: CallIdentity | None = None
     caller_id_exposure: CallerIdExposure = "tools_only"
 
-    # Keep appended for positional compatibility with older SessionConfig calls.
     capture_audio: bool | Callable[[], bool] = True
     journal_redaction: Literal["secrets", "pii"] = "secrets"
 
@@ -261,9 +254,9 @@ class SessionConfig:
         if missing:
             remedy = (
                 "Use EasyConfig + create_session/run for automatic provider wiring, "
-                "or pass live provider instances to SessionConfig."
+                "or pass live provider instances to Session.from_providers."
             )
             raise EasyConfigError(
-                f"SessionConfig(runtime_mode={self.runtime_mode!r}) requires: "
+                f"A session with runtime_mode={self.runtime_mode!r} requires: "
                 f"{', '.join(missing)}. {remedy}"
             )

@@ -23,7 +23,6 @@ from easycat.config import (
     VoicemailDetectionConfig,
 )
 from easycat.journal.sanitize import _is_secret_name
-from easycat.session._types import SessionConfig
 from easycat.session.turn_manager import TurnManagerConfig
 from easycat.smart_turn import SmartTurnConfig
 from easycat.stt.factory import _CATALOG as _STT_CATALOG
@@ -101,7 +100,6 @@ def _public_config_factories() -> dict[str, Callable[[], Any]]:
             from_number="+15555550100",
             twilio_auth_token=_SENTINEL,
         ),
-        "SessionConfig": lambda: SessionConfig(runtime_mode="text_session"),
         "SmartTurnConfig": SmartTurnConfig,
         "TelephonyConfig": lambda: TelephonyConfig(
             outbound=OutboundCallConfig(

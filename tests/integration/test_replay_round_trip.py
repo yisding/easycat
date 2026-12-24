@@ -26,7 +26,7 @@ from easycat.events import STTEvent, STTEventType, TTSEvent, TTSEventType
 from easycat.journal import InMemoryRingBuffer
 from easycat.journal.artifacts import InMemoryArtifactStore
 from easycat.session._session import Session
-from easycat.session._types import SessionConfig
+from easycat.session._types import SessionParts
 from easycat.session.turn_manager import TurnManagerConfig
 
 
@@ -106,7 +106,7 @@ def _build_session(
     journal = InMemoryRingBuffer(capacity=512)
     artifact_store = InMemoryArtifactStore()
     session = Session(
-        SessionConfig(
+        SessionParts(
             stt=_StubSTT(),
             tts=_ScriptedTTS(),
             transport=_StubTransport(),

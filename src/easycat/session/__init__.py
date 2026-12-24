@@ -6,7 +6,6 @@ from easycat.session._session import Session
 from easycat.session._types import (
     Agent,
     CallerIdExposure,
-    SessionConfig,
     TurnState,
 )
 from easycat.session.actions import (
@@ -40,7 +39,6 @@ __all__ = [
     "SessionActionResult",
     "SessionActionType",
     "SessionActions",
-    "SessionConfig",
     "TransferCallAction",
     "TransferPlan",
     "TurnState",

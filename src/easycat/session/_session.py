@@ -84,14 +84,14 @@ from easycat.session._application_records import (
     application_record_tags,
     validate_application_record_name,
 )
-from easycat.session._builder import (
+from easycat.session._caller_id import CallerIdState
+from easycat.session._components import (
     _OUTBOUND_QUEUE_MAX_SIZE,
     _OUTBOUND_QUEUE_NAME,
     _OUTBOUND_QUEUE_POLICY,
     SessionComponents,
-    build_session,
+    build_components,
 )
-from easycat.session._caller_id import CallerIdState
 from easycat.session._debug_backends import SessionDebugBackends, recording_bundle_path
 from easycat.session._dtmf_output import (
     convert_dtmf_pcm,
@@ -106,7 +106,7 @@ from easycat.session._types import (
     _TM_TO_TURN_STATE,
     Agent,
     CallerIdExposure,
-    SessionConfig,
+    SessionParts,
     TurnState,
 )
 from easycat.session.actions import (
@@ -166,7 +166,7 @@ class Session:
     _data_dir: str | Path | None
     _emergency_export_unregister: Callable[[], None]
 
-    def __init__(self, config: SessionConfig) -> None:
+    def __init__(self, config: SessionParts) -> None:
         cfg = config
         self._config = cfg
 
@@ -219,8 +219,8 @@ class Session:
         self._validate_providers(cfg)
 
         # ── Pipeline flags ───────────────────────────────────────
-        # Auto-enable when a real provider is supplied so that direct
-        # SessionConfig users don't silently lose processing.
+        # Auto-enable when a real provider is supplied so that callers of
+        # from_providers don't silently lose processing.
         self._enable_noise_reduction = cfg.enable_noise_reduction or is_active_provider(
             self.noise_reducer
         )
@@ -263,7 +263,7 @@ class Session:
             else:
                 self._record_to = Path(cfg.record_to)
 
-        # ── Outbound audio queue config (queue built by the builder) ─
+        # ── Outbound audio queue config (build_components builds it) ─
         self._outbound_queue_external = cfg.outbound_queue is not None
         self._outbound_queue_max_size = _OUTBOUND_QUEUE_MAX_SIZE
         self._outbound_queue_policy = _OUTBOUND_QUEUE_POLICY
@@ -345,7 +345,7 @@ class Session:
         # subscriptions and TurnManager bindings, and returns the
         # assembled bundle for us to unpack onto private fields.
         try:
-            self._unpack(build_session(self, cfg))
+            self._unpack(build_components(self, cfg))
         except BaseException:
             # The caller-supplied EventBus can outlive a failed Session
             # constructor. Do not let partially assembled collaborators remain
@@ -378,12 +378,11 @@ class Session:
         This is the advanced raw-provider entry point. New applications
         should usually start with :class:`~easycat.EasyConfig` plus
         :func:`~easycat.create_session`, but callers that truly own their
-        provider instances can use this instead of spelling out
-        ``Session(SessionConfig(...))``. Extra keyword arguments are
-        forwarded to :class:`SessionConfig` for lifecycle and policy knobs.
+        provider instances can use this instead. Extra keyword arguments set
+        the other :class:`SessionParts` fields: lifecycle and policy knobs.
         """
         return cls(
-            SessionConfig(
+            SessionParts(
                 stt=stt,
                 tts=tts,
                 vad=vad,
@@ -409,7 +408,7 @@ class Session:
         self._turn_runner = components.turn_runner
         self._greeting = components.greeting
 
-    def _validate_providers(self, cfg: SessionConfig) -> None:
+    def _validate_providers(self, cfg: SessionParts) -> None:
         """Reject noop providers for audio sessions; warn on missing NR backend.
 
         Text sessions intentionally use noop audio providers, so the check
@@ -444,7 +443,7 @@ class Session:
             noops.append("agent")
         if noops:
             raise ValueError(
-                "SessionConfig must provide non-noop implementations for: " + ", ".join(noops)
+                "A session needs real (non-noop) implementations of: " + ", ".join(noops)
             )
 
     @staticmethod

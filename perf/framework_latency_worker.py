@@ -90,7 +90,7 @@ async def _sample_easycat(  # noqa: C901 - self-contained adapter mirrors a real
         TTSEventType,
     )
     from easycat.session._session import Session
-    from easycat.session._types import SessionConfig
+    from easycat.session._types import SessionParts
     from easycat.session.turn_manager import TurnManagerConfig
     from easycat.tts.input import TTSInput
 
@@ -181,7 +181,7 @@ async def _sample_easycat(  # noqa: C901 - self-contained adapter mirrors a real
     agent_request_started_at: list[float] = []
     turn_finished: asyncio.Future[None] = loop.create_future()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=transport,
             vad=VAD(),
             stt=STT(),

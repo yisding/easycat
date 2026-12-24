@@ -22,7 +22,7 @@ from easycat.journal import InMemoryRingBuffer
 from easycat.journal.artifacts import InMemoryArtifactStore
 from easycat.providers import PROTECTED_PLAYBACK_CHUNK_ATTR, protected_playback
 from easycat.session._session import Session
-from easycat.session._types import SessionConfig
+from easycat.session._types import SessionParts
 from easycat.session.media_output import SessionMediaOutput
 from tests._fakes import FakeTransport
 from tests.session._session_core_helpers import _full_config, _make_chunk
@@ -1088,7 +1088,7 @@ async def test_raises_after_stop() -> None:
 
 
 async def test_raises_in_text_session_mode() -> None:
-    session = Session(SessionConfig(runtime_mode="text_session"))
+    session = Session(SessionParts(runtime_mode="text_session"))
     with pytest.raises(RuntimeError, match="text_session"):
         await session.play_dtmf_tones("1")
 

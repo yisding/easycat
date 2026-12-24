@@ -251,7 +251,7 @@ class AudioRouter:
         run_ctx: RunContext,
         no_turn: TurnContext,
         echo_canceller: Any,
-        # Outbound queue is constructed by the builder; the router receives
+        # Outbound queue is built by build_components; the router receives
         # the same instance so external supplies and the TTSSynthesizer
         # keep their references valid.
         outbound_queue: BoundedAudioQueue,

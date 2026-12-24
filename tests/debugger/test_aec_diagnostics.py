@@ -302,7 +302,7 @@ async def _aec_bundle(tmp_path):
     from easycat.journal import InMemoryRingBuffer
     from easycat.journal.artifacts import InMemoryArtifactStore
     from easycat.session._session import Session
-    from easycat.session._types import SessionConfig
+    from easycat.session._types import SessionParts
     from easycat.session.turn_manager import TurnManagerConfig
 
     from ._server_helpers import (
@@ -334,7 +334,7 @@ async def _aec_bundle(tmp_path):
     artifact_store = InMemoryArtifactStore()
     journal = InMemoryRingBuffer(capacity=2048, artifact_store=artifact_store)
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=_DeliveringTransport([_silent_chunk(), _silent_chunk()]),
             vad=_FakeVAD(),
             stt=_FakeSTT(),

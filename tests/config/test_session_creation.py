@@ -13,7 +13,6 @@ from easycat import (
     EasyConfig,
     EventBus,
     Session,
-    SessionConfig,
     TurnMode,
     create_session,
 )
@@ -21,6 +20,7 @@ from easycat.config import EasyConfigError, OutboundCallConfig, TelephonyConfig
 from easycat.config import _factory as config_factory
 from easycat.journal.artifacts import ArtifactWriteReceipt
 from easycat.session._stages.capture import put_artifact_async
+from easycat.session._types import SessionParts
 from easycat.stt.deepgram import DeepgramSTTConfig
 from easycat.stt.factory import create_stt
 from easycat.stt.openai import OpenAISTT, OpenAISTTConfig
@@ -122,7 +122,7 @@ class _BlockingArtifactStore:
 
 @pytest.mark.asyncio
 async def test_outbound_identity_comes_from_the_initiated_call() -> None:
-    session = Session(SessionConfig(runtime_mode="text_session"))
+    session = Session(SessionParts(runtime_mode="text_session"))
     config_factory._subscribe_outbound_identity(session)
 
     try:
@@ -147,7 +147,7 @@ async def test_session_stop_releases_outbound_identity_subscription_only() -> No
     observed: list[CallInitiated] = []
     external = bus.subscribe(CallInitiated, observed.append)
     session = Session(
-        SessionConfig(runtime_mode="text_session", event_bus=bus, session_id="stopped-session")
+        SessionParts(runtime_mode="text_session", event_bus=bus, session_id="stopped-session")
     )
     config_factory._subscribe_outbound_identity(session)
 

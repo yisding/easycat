@@ -2,9 +2,8 @@
 
 Covers the feature wires added alongside the caller-ID support:
 
-- ``EasyConfig.greeting`` / ``SessionConfig.greeting`` auto-
-  synthesizes on the first ``CallAnswered`` event, without a second
-  ``CallAnswered`` re-greeting.
+- ``EasyConfig.greeting`` is spoken on the first ``CallAnswered`` event, and
+  not again on a second one.
 - ``session.transport.transport_kind`` labels the transport for tool-side
   branching.
 """
@@ -19,11 +18,11 @@ import pytest
 
 from easycat import (
     Session,
-    SessionConfig,
     TwilioConnectionTransport,
 )
 from easycat.events import CallAnswered, CallEnded, EventBus, ScreeningResponse
 from easycat.session._silent import NoopAgent
+from easycat.session._types import SessionParts
 from easycat.transports.local import LocalTransport, LocalTransportConfig
 from easycat.transports.twilio import TwilioTransport, TwilioTransportConfig
 from tests.session._session_core_helpers import FakeTransport, _full_config
@@ -35,7 +34,7 @@ def _text_session(**overrides: Any) -> Session:
         "runtime_mode": "text_session",
     }
     defaults.update(overrides)
-    return Session(SessionConfig(**defaults))
+    return Session(SessionParts(**defaults))
 
 
 class _DummyWebSocket:

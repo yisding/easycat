@@ -16,7 +16,7 @@ import sys
 
 import pytest
 
-from easycat import Session, SessionConfig
+from easycat import Session
 from easycat._internal.console import color_enabled
 from easycat._internal.log_context import (
     CorrelationFilter,
@@ -36,6 +36,7 @@ from easycat._internal.logging import (
     set_easycat_log_level,
 )
 from easycat.session._silent import NoopAgent, NoopSTT, NoopTransport, NoopTTS, NoopVAD
+from easycat.session._types import SessionParts
 
 
 @pytest.fixture
@@ -219,7 +220,7 @@ async def test_session_stop_restores_session_log_context() -> None:
 
     outer = bind_session("outer-session")
     session = Session(
-        SessionConfig(
+        SessionParts(
             session_id="session-inner",
             stt=_ActiveSTT(),
             tts=_ActiveTTS(),
@@ -251,7 +252,7 @@ async def test_session_stop_in_different_task_does_not_raise() -> None:
     cleared.
     """
     session = Session(
-        SessionConfig(
+        SessionParts(
             session_id="session-cross-task",
             stt=_ActiveSTT(),
             tts=_ActiveTTS(),
@@ -287,7 +288,7 @@ async def test_text_turn_restores_turn_log_context() -> None:
 
     outer = bind_turn("outer-turn")
     session = Session(
-        SessionConfig(
+        SessionParts(
             session_id="session-text",
             runtime_mode="text_session",
             agent=NoopAgent(),

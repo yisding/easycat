@@ -265,12 +265,12 @@ EASYCAT_E105 = register(
     "EASYCAT_E105",
     "Invalid application configuration: {problem}",
     cause=(
-        "An EasyConfig, TextSessionConfig, or low-level SessionConfig value is "
+        "An EasyConfig, TextSessionConfig, or Session.from_providers value is "
         "missing a mode-required collaborator or contains an unsupported policy value."
     ),
     fix=(
         "Use EasyConfig plus create_session/run for descriptor-based setup, or provide "
-        "all live collaborators when constructing SessionConfig directly."
+        "all live collaborators to Session.from_providers."
     ),
     example="run(EasyConfig.mic(agent=my_agent))",
     related=["EASYCAT_E104", "EASYCAT_E203"],

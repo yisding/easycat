@@ -6,8 +6,9 @@ import asyncio
 
 import pytest
 
-from easycat import Session, SessionConfig, create_session
+from easycat import Session, create_session
 from easycat.events import AgentFinal, PlaybackMarkAck
+from easycat.session._types import SessionParts
 from easycat.session.turn_manager import TurnManagerConfig
 
 from .harness import (
@@ -75,7 +76,7 @@ async def test_playback_transport_full_turn(monkeypatch: pytest.MonkeyPatch) -> 
 async def test_replay_gated_audio_enqueues_chunks() -> None:
     """replay_gated_audio should enqueue buffered TTS chunks to the transport.
 
-    Constructs a Session directly via SessionConfig with an audio gate that
+    Constructs a Session directly via SessionParts with an audio gate that
     initially buffers, then replays the gated audio.
     """
     from easycat.events import TTSAudio
@@ -91,7 +92,7 @@ async def test_replay_gated_audio_enqueues_chunks() -> None:
         return not gate_open
 
     session = Session(
-        SessionConfig(
+        SessionParts(
             stt=stt,
             tts=tts,
             vad=vad,

@@ -77,8 +77,8 @@ for the fix text.
 
 **Invalid application configuration: {problem}**
 
-- **Cause:** An EasyConfig, TextSessionConfig, or low-level SessionConfig value is missing a mode-required collaborator or contains an unsupported policy value.
-- **Fix:** Use EasyConfig plus create_session/run for descriptor-based setup, or provide all live collaborators when constructing SessionConfig directly.
+- **Cause:** An EasyConfig, TextSessionConfig, or Session.from_providers value is missing a mode-required collaborator or contains an unsupported policy value.
+- **Fix:** Use EasyConfig plus create_session/run for descriptor-based setup, or provide all live collaborators to Session.from_providers.
 - **Example:** `run(EasyConfig.mic(agent=my_agent))`
 - **Related:** [EASYCAT_E104](#easycat_e104), [EASYCAT_E203](#easycat_e203)
 

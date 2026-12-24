@@ -25,7 +25,7 @@ from easycat.events import AgentDelta, STTEvent, STTEventType, TTSEvent, TTSEven
 from easycat.session._session import Session
 from easycat.session._streaming import _AgentStreamConsumer
 from easycat.session._turn_context import TurnContext
-from easycat.session._types import SessionConfig
+from easycat.session._types import SessionParts
 from easycat.session.turn_manager import TurnManagerConfig
 from easycat.tts.input import TTSInput
 
@@ -118,7 +118,7 @@ async def _serial_consume_text_update(self: _AgentStreamConsumer, event: Any) ->
 async def _measure_once(*, handler_ms: float, overlap: bool) -> float:
     tts = _TimedTTS()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=_Transport(),
             vad=_VAD(),
             stt=_STT(),

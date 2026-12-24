@@ -7,7 +7,7 @@ router calls it from the outbound delivery side effect, strictly additive and
 never raising.
 
 Per-frame *journaling* of that reference is strictly opt-in
-(``SessionConfig.capture_aec_reference`` / ``observability.capture_aec_reference``
+(``SessionParts.capture_aec_reference`` / ``observability.capture_aec_reference``
 / ``EASYCAT_CAPTURE_AEC_REFERENCE``): with defaults, an AEC-enabled session does
 NOT journal ``aec_reference_frame`` records even with ``debug="full"``.  Feeding
 the reference into the canceller (which makes AEC actually work) is unaffected
@@ -28,7 +28,7 @@ from easycat.journal.records import AEC_REFERENCE_FRAME_NAME
 from easycat.session._run_context import RunContext
 from easycat.session._session import Session
 from easycat.session._stages.audio import AudioStage
-from easycat.session._types import SessionConfig
+from easycat.session._types import SessionParts
 from easycat.session.turn_manager import TurnManagerConfig
 
 # ── Test doubles ─────────────────────────────────────────────────
@@ -142,7 +142,7 @@ async def _drive_session(
     journal = InMemoryRingBuffer(capacity=2048, artifact_store=artifact_store)
     transport = _FakeTransport(chunks_in=[_silent_chunk(), _silent_chunk()])
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=transport,
             vad=_FakeVAD(),
             stt=_FakeSTT(),
@@ -312,7 +312,7 @@ async def test_feed_reference_exception_emits_no_capture_and_keeps_sending():
     journal = InMemoryRingBuffer(capacity=2048, artifact_store=artifact_store)
     transport = _FakeTransport(chunks_in=[_silent_chunk(), _silent_chunk()])
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=transport,
             vad=_FakeVAD(),
             stt=_FakeSTT(),

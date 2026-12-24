@@ -36,7 +36,7 @@ from easycat.events import (
     VADStopSpeaking,
 )
 from easycat.session._session import Session
-from easycat.session._types import SessionConfig
+from easycat.session._types import SessionParts
 from easycat.session.actions import SessionActions
 from easycat.session.turn_manager import TurnManagerState
 from easycat.stt.factory import _CATALOG, register_stt_provider
@@ -412,7 +412,7 @@ async def test_a_vad_that_ends_turns_must_warm_up() -> None:
             raise RuntimeError("model file is missing")
 
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=_Mic(), stt=_NativeSTT(), tts=_LongReplyTTS(), vad=_ColdVAD(), agent=_Agent()
         )
     )
@@ -468,7 +468,7 @@ async def test_without_a_vad_the_last_playback_mark_covers_the_whole_reply(frame
             return name or "mark"
 
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=_MarkingMic(),
             stt=_NativeSTT(),
             tts=ScriptedTTS([NOISE] * frames),
@@ -501,10 +501,10 @@ async def test_only_speech_the_vad_confirms_interrupts_the_greeting(start_call) 
         assert call.mic.clear_calls == 1
 
 
-async def test_a_hand_built_session_config_follows_the_same_rule() -> None:
+async def test_a_hand_built_session_follows_the_same_rule() -> None:
     vad = _VAD()
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=_Mic(),
             stt=_NativeSTT(),
             tts=_LongReplyTTS(),

@@ -36,7 +36,7 @@ from easycat.events import (
     VADStopSpeaking,
 )
 from easycat.session._session import Session
-from easycat.session._types import SessionConfig, TurnState
+from easycat.session._types import SessionParts, TurnState
 from easycat.session.turn_manager import TurnManagerConfig
 from easycat.tts.input import TTSInput
 
@@ -141,7 +141,7 @@ def test_session_requires_an_explicit_config() -> None:
 
 
 def test_session_from_providers_builds_raw_provider_session():
-    """Advanced callers can wire provider instances without SessionConfig."""
+    """Advanced callers can wire provider instances without SessionParts."""
     transport = SmokeTransport()
 
     session = Session.from_providers(
@@ -164,7 +164,7 @@ def test_audio_session_requires_real_agent_when_pipeline_is_real():
     """Missing-agent validation survives the default NoopAgent bridge wrapper."""
     with pytest.raises(ValueError, match="agent"):
         Session(
-            SessionConfig(
+            SessionParts(
                 transport=SmokeTransport(),
                 vad=SmokeVAD(),
                 stt=SmokeSTT(),
@@ -180,7 +180,7 @@ def test_audio_session_requires_real_agent_when_pipeline_is_real():
 async def test_full_session_smoke():
     """Full end-to-end session lifecycle with stub providers."""
     transport = SmokeTransport()
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=SmokeVAD(),
         stt=SmokeSTT(),

@@ -99,7 +99,7 @@ if TYPE_CHECKING:
     from easycat.session._stages.stt import STTStage
     from easycat.session._stt_committer import STTCommitter
     from easycat.session._tts_scheduler import TTSScheduler
-    from easycat.session._types import SessionConfig
+    from easycat.session._types import SessionParts
     from easycat.session._wiring import SessionWiringContext
 
 logger = logging.getLogger(__name__)
@@ -208,7 +208,7 @@ class TurnRunner:
         journal_sink: SessionJournalSink,
         runtime_scope: RuntimeScope,
         timeout_config: TimeoutConfig,
-        config: SessionConfig,
+        config: SessionParts,
         turn_handle: TurnHandle,
         stt_stage: STTStage,
         session_id: str,

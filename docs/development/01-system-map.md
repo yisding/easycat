@@ -33,7 +33,7 @@ The progression is a ladder, not a set of competing APIs:
 - [`EasyConfig`](../../src/easycat/config/easy.py) accepts provider names,
   typed provider configs, and a small number of prebuilt objects.
 - [`create_session`](../../src/easycat/config/_factory.py) resolves those
-  descriptors into live providers and a low-level `SessionConfig`.
+  descriptors into live providers and assembles the session from them.
 - [`Session`](../../src/easycat/session/_session.py) owns exactly one
   conversation and delegates focused concerns to collaborators.
 - [`stages`](../../src/easycat/session/_stages) wrap live boundaries with uniform
@@ -42,7 +42,7 @@ The progression is a ladder, not a set of competing APIs:
   interfaces. Implementations live in the provider subpackages.
 
 Do not bypass a rung merely because the lower layer is importable. A change to
-`VoiceApp` is product-surface work; a change to `SessionConfig` is low-level
+`VoiceApp` is product-surface work; a change to `SessionParts` is private
 runtime work. They have different compatibility obligations.
 
 ## 1.2 Feature Map
@@ -174,7 +174,7 @@ happened. Nothing is cancelled by writing or reading it.
    inputs become concrete collaborators.
 4. [`session/_session.py`](../../src/easycat/session/_session.py) — scan fields
    and public verbs, not every helper.
-5. [`session/_builder.py`](../../src/easycat/session/_builder.py) — see the
+5. [`session/_components.py`](../../src/easycat/session/_components.py) — see the
    collaborator graph in one place.
 6. [`providers.py`](../../src/easycat/providers.py) and
    [`session/_stages/provider_stage.py`](../../src/easycat/session/_stages/provider_stage.py) —
@@ -194,8 +194,8 @@ from silently drifting.
   `TTSAudio` are EasyCat session events.
 - A transport returning `True` means it accepted a chunk at its contract
   boundary. It does not universally prove that a human heard it.
-- `EasyConfig` fields can be descriptors; `SessionConfig` fields are live
-  instances.
+- `EasyConfig` fields can be descriptors; `Session.from_providers(...)` takes
+  live instances.
 - Everything importable from a submodule is not automatically stable public
   API.
 

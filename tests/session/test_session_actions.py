@@ -25,7 +25,7 @@ from easycat.events import (
 from easycat.journal import InMemoryRingBuffer
 from easycat.session._session import Session
 from easycat.session._turn_context import TurnContext
-from easycat.session._types import SessionConfig
+from easycat.session._types import SessionParts
 from easycat.session.actions import (
     MAX_DTMF_DIGITS,
     MAX_DTMF_INTER_DIGIT_DELAY_MS,
@@ -109,7 +109,7 @@ class FakeTTS:
         pass
 
 
-def _config(**overrides: Any) -> SessionConfig:
+def _config(**overrides: Any) -> SessionParts:
     defaults: dict[str, Any] = {
         "transport": FakeTransport(),
         "vad": FakeVAD(),
@@ -121,7 +121,7 @@ def _config(**overrides: Any) -> SessionConfig:
         "turn_manager_config": TurnManagerConfig(end_of_turn_silence_ms=1),
     }
     defaults.update(overrides)
-    return SessionConfig(**defaults)
+    return SessionParts(**defaults)
 
 
 class RecordingExecutor(SessionActionExecutor):

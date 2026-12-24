@@ -38,7 +38,7 @@ from easycat.events import (
 from easycat.journal import InMemoryRingBuffer, JournalRecordKind
 from easycat.journal.artifacts import InMemoryArtifactStore
 from easycat.session._session import Session
-from easycat.session._types import SessionConfig
+from easycat.session._types import SessionParts
 from easycat.session.turn_manager import TurnManagerConfig
 
 pytestmark = [pytest.mark.asyncio]
@@ -328,7 +328,7 @@ async def test_voice_session_replay_is_byte_identical(tmp_path: pathlib.Path) ->
 
     transport = _FakeTransport(chunks_in=[_silent_chunk(), _silent_chunk()])
 
-    config = SessionConfig(
+    config = SessionParts(
         transport=transport,
         vad=_FakeVAD(),
         stt=_FakeSTT(transcript="hi"),
@@ -404,7 +404,7 @@ async def test_stt_input_audio_is_captured_and_replayable(tmp_path: pathlib.Path
     transport = _FakeTransport(chunks_in=input_chunks)
 
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=transport,
             vad=_FakeVAD(),
             stt=_FakeSTT(transcript="hi"),
@@ -448,7 +448,7 @@ async def test_replay_audio_raises_when_artifact_is_missing(
     journal = InMemoryRingBuffer(capacity=1024, artifact_store=artifact_store)
     transport = _FakeTransport(chunks_in=[_silent_chunk(), _silent_chunk()])
     session = Session(
-        SessionConfig(
+        SessionParts(
             transport=transport,
             vad=_FakeVAD(),
             stt=_FakeSTT(transcript="hi"),
