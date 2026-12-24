@@ -16,7 +16,7 @@ import asyncio
 import re
 
 import pytest
-from easycat import STTProviderConfig, available_stt_providers, create_stt_provider
+from easycat import available_stt_providers, create_stt
 from easycat.debug.testing import (
     assert_latency,
     assert_no_error,
@@ -38,7 +38,7 @@ class ScriptedReasoning:
 def test_register_makes_the_custom_stt_selectable() -> None:
     register()
     assert "scripted" in available_stt_providers()
-    assert isinstance(create_stt_provider(STTProviderConfig(provider="scripted")), ScriptedSTT)
+    assert isinstance(create_stt("scripted"), ScriptedSTT)
 
 
 def test_agent_wires_its_instructions() -> None:

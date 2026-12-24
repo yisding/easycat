@@ -17,7 +17,6 @@ from __future__ import annotations
 
 from easycat.vad._base import VADBackend
 from easycat.vad.factory import (
-    VAD_PROVIDER_ENTRY_POINT_GROUP,
     VADConfig,
     available_vad_providers,
     create_vad,
@@ -30,7 +29,6 @@ from easycat.vad.silero import SileroVAD
 from easycat.vad.ten import TenVAD
 
 __all__ = [
-    "VAD_PROVIDER_ENTRY_POINT_GROUP",
     "FunASROnnxVAD",
     "SileroVAD",
     "TenVAD",

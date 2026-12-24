@@ -392,35 +392,15 @@ class _KeyedVADProvider:
 
 
 @pytest.fixture
-def keyed_vad_catalog():
-    """Register a credential-bearing VAD provider, then restore the catalog.
-
-    Same snapshot/restore shape as ``tests/planning/test_resolution.py``.
-    """
+def keyed_vad_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Register a credential-bearing VAD provider for one test."""
     from easycat.vad.factory import _CATALOG as vad_catalog
     from easycat.vad.factory import register_vad_provider
 
-    tables = (
-        "providers",
-        "env_vars",
-        "extras",
-        "api_domains",
-        "probe_modules",
-        "capabilities",
-        "capability_resolvers",
-        "config_to_provider",
-    )
-    saved = {name: dict(getattr(vad_catalog, name)) for name in tables}
-    discovered = vad_catalog._discovered
+    monkeypatch.setattr(vad_catalog, "specs", dict(vad_catalog.specs))
     register_vad_provider(
         "keyedvad", _KeyedVADProvider, _KeyedVADConfig, env_var="KEYED_VAD_API_KEY"
     )
-    yield
-    for name, entries in saved.items():
-        table = getattr(vad_catalog, name)
-        table.clear()
-        table.update(entries)
-    object.__setattr__(vad_catalog, "_discovered", discovered)
 
 
 def test_to_easyconfig_keyed_vad_missing_key_raises_e203_not_e602(

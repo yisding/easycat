@@ -195,27 +195,6 @@ def test_browser_allows_string_and_config_high_level_fields(
     assert "factory" in captured_webrtc
 
 
-@pytest.mark.parametrize("mode", ["browser", "websocket"])
-def test_per_connection_modes_allow_named_provider_config_wrappers(
-    mode: str,
-    captured_webrtc: dict[str, Any],
-    captured_websocket: dict[str, Any],
-) -> None:
-    from easycat.stt.factory import STTProviderConfig
-    from easycat.tts.factory import TTSProviderConfig
-
-    app = VoiceApp(
-        agent="a",
-        stt=STTProviderConfig(provider="openai", api_key="test-key"),
-        tts=TTSProviderConfig(provider="openai", api_key="test-key"),
-    )
-
-    app.run(mode)  # type: ignore[arg-type]
-
-    captured = captured_webrtc if mode == "browser" else captured_websocket
-    assert "factory" in captured
-
-
 def test_browser_allows_framework_agent_spec(
     captured_webrtc: dict[str, Any],
 ) -> None:
@@ -250,25 +229,14 @@ def test_browser_allows_registered_extension_stt_config(
     monkeypatch: pytest.MonkeyPatch,
     captured_webrtc: dict[str, Any],
 ) -> None:
-    """A registered third-party STT *config* (outside the built-in
-    ``STTConfig`` union) is a spec from which a fresh provider is built per
+    """A registered third-party STT *config* is a spec from which a fresh provider is built per
     session, so it must pass the live-collaborator guard like the built-ins."""
     from dataclasses import dataclass
 
     from easycat.stt.factory import _CATALOG, register_stt_provider
 
-    # Snapshot/restore the global catalog so the fake provider does not leak.
-    snapshot = (
-        dict(_CATALOG.providers),
-        dict(_CATALOG.env_vars),
-        dict(_CATALOG.extras),
-        dict(_CATALOG.api_domains),
-        dict(_CATALOG.probe_modules),
-        dict(_CATALOG.capabilities),
-        dict(_CATALOG.capability_resolvers),
-        dict(_CATALOG.config_to_provider),
-        _CATALOG._discovered,
-    )
+    # Keep the fake provider out of the rest of the suite.
+    monkeypatch.setattr(_CATALOG, "specs", dict(_CATALOG.specs))
 
     @dataclass
     class _ExtensionSTTConfig:
@@ -278,39 +246,27 @@ def test_browser_allows_registered_extension_stt_config(
         def __init__(self, config: Any) -> None:
             self.config = config
 
-    try:
-        register_stt_provider(
-            "extstt", _ExtensionSTT, _ExtensionSTTConfig, env_var="EXTSTT_API_KEY"
-        )
-        # Building the per-connection factory must not reject the extension config.
-        VoiceApp(agent="a", stt=_ExtensionSTTConfig()).run("browser")
-        assert "factory" in captured_webrtc
-    finally:
-        (
-            providers,
-            env_vars,
-            extras,
-            api_domains,
-            probe_modules,
-            capabilities,
-            capability_resolvers,
-            reverse,
-            discovered,
-        ) = snapshot
-        for attr, restored in (
-            ("providers", providers),
-            ("env_vars", env_vars),
-            ("extras", extras),
-            ("api_domains", api_domains),
-            ("probe_modules", probe_modules),
-            ("capabilities", capabilities),
-            ("capability_resolvers", capability_resolvers),
-            ("config_to_provider", reverse),
-        ):
-            current = getattr(_CATALOG, attr)
-            current.clear()
-            current.update(restored)
-        object.__setattr__(_CATALOG, "_discovered", discovered)
+    register_stt_provider("extstt", _ExtensionSTT, _ExtensionSTTConfig, env_var="EXTSTT_API_KEY")
+    # Building the per-connection factory must not reject the extension config.
+    VoiceApp(agent="a", stt=_ExtensionSTTConfig()).run("browser")
+    assert "factory" in captured_webrtc
+
+
+def test_browser_allows_registered_extension_vad_config(
+    monkeypatch: pytest.MonkeyPatch,
+    captured_webrtc: dict[str, Any],
+) -> None:
+    from easycat.stubs import NoopVAD
+    from easycat.vad.factory import _CATALOG, register_vad_provider
+
+    monkeypatch.setattr(_CATALOG, "specs", dict(_CATALOG.specs))
+
+    class _ExtensionVADConfig:
+        pass
+
+    register_vad_provider("extvad", NoopVAD, _ExtensionVADConfig)
+    VoiceApp(agent="a", vad=_ExtensionVADConfig()).run("browser")
+    assert "factory" in captured_webrtc
 
 
 def test_announce_browser_url_omits_token_but_keeps_usable_hint(

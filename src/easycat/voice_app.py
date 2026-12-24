@@ -253,19 +253,19 @@ def _is_shareable_spec(field: str, value: Any) -> bool:
         return is_reusable_agent_spec(value)
     # Provider *config* dataclasses are specs; built provider instances are not.
     # Use the factory predicates so registered third-party extension configs
-    # (not just the built-in ``STTConfig`` / ``TTSConfig`` unions) are accepted.
+    # are accepted too.
     if field == "stt":
-        from easycat.stt.factory import STTProviderConfig, is_stt_config
+        from easycat.stt.factory import is_stt_config
 
-        return isinstance(value, STTProviderConfig) or is_stt_config(value)
+        return is_stt_config(value)
     if field == "tts":
-        from easycat.tts.factory import TTSProviderConfig, is_tts_config
+        from easycat.tts.factory import is_tts_config
 
-        return isinstance(value, TTSProviderConfig) or is_tts_config(value)
+        return is_tts_config(value)
     if field == "vad":
-        from easycat.vad import VADConfig
+        from easycat.vad import is_vad_config
 
-        return isinstance(value, VADConfig)
+        return is_vad_config(value)
     return False
 
 

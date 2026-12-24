@@ -26,7 +26,6 @@ from easycat.server.auth import BearerTokenAuth
 from easycat.session._types import SessionConfig
 from easycat.smart_turn import SmartTurnConfig
 from easycat.stt.factory import _CATALOG as _STT_CATALOG
-from easycat.stt.factory import STTProviderConfig
 from easycat.telephony.server import TwilioVoiceServerConfig
 from easycat.telephony.session_actions import TelnyxSessionActionConfig, TwilioSessionActionConfig
 from easycat.telephony.telnyx_app import TelnyxAppSettings
@@ -37,7 +36,6 @@ from easycat.transports.local import LocalTransportConfig
 from easycat.transports.websocket import WebSocketSessionServerConfig, WebSocketTransportConfig
 from easycat.transports.webtransport import WebTransportTransportConfig
 from easycat.tts.factory import _CATALOG as _TTS_CATALOG
-from easycat.tts.factory import TTSProviderConfig
 from easycat.turn_manager import TurnManagerConfig
 from easycat.vad import VADConfig
 
@@ -61,7 +59,6 @@ _SECRET_FIELD_INVENTORY = frozenset(
         "stt/cartesia_provider.py:CartesiaSTTConfig.api_key",
         "stt/deepgram_provider.py:DeepgramSTTConfig.api_key",
         "stt/elevenlabs_provider.py:ElevenLabsSTTConfig.api_key",
-        "stt/factory.py:STTProviderConfig.api_key",
         "stt/openai_provider.py:OpenAISTTConfig.api_key",
         "stt/openai_realtime_provider.py:OpenAIRealtimeSTTConfig.api_key",
         "telephony/server.py:TwilioVoiceServerConfig.stream_token_secret",
@@ -82,7 +79,6 @@ _SECRET_FIELD_INVENTORY = frozenset(
         "tts/cartesia_tts.py:CartesiaTTSConfig.api_key",
         "tts/deepgram_tts.py:DeepgramTTSConfig.api_key",
         "tts/elevenlabs_tts.py:ElevenLabsTTSConfig.api_key",
-        "tts/factory.py:TTSProviderConfig.api_key",
         "tts/openai_tts.py:OpenAITTSConfig.api_key",
     }
 )
@@ -105,16 +101,8 @@ def _public_config_factories() -> dict[str, Callable[[], Any]]:
             from_number="+15555550100",
             twilio_auth_token=_SENTINEL,
         ),
-        "STTProviderConfig": lambda: STTProviderConfig(
-            provider="openai",
-            api_key=_SENTINEL,
-        ),
         "SessionConfig": lambda: SessionConfig(runtime_mode="text_session"),
         "SmartTurnConfig": SmartTurnConfig,
-        "TTSProviderConfig": lambda: TTSProviderConfig(
-            provider="openai",
-            api_key=_SENTINEL,
-        ),
         "TelephonyConfig": lambda: TelephonyConfig(
             outbound=OutboundCallConfig(
                 from_number="+15555550100",
@@ -282,16 +270,6 @@ def test_registered_provider_config_repr_omits_api_key(
             lambda: TextSessionConfig(remote_agent_api_key=_SENTINEL),
         ),
         (
-            STTProviderConfig,
-            ("api_key",),
-            lambda: STTProviderConfig(provider="openai", api_key=_SENTINEL),
-        ),
-        (
-            TTSProviderConfig,
-            ("api_key",),
-            lambda: TTSProviderConfig(provider="openai", api_key=_SENTINEL),
-        ),
-        (
             BearerTokenAuth,
             ("token",),
             lambda: BearerTokenAuth(token=_SENTINEL),
@@ -374,20 +352,3 @@ def test_credential_config_repr_omits_secret_fields(
         assert _is_secret_name(field_name)
         assert fields_by_name[field_name].repr is False
     assert _SENTINEL not in repr(factory())
-
-
-@pytest.mark.parametrize("config_cls", [STTProviderConfig, TTSProviderConfig])
-def test_named_provider_config_repr_redacts_nested_param_credentials(config_cls: type) -> None:
-    config = config_cls(
-        provider="custom",
-        params={
-            "api_key": _SENTINEL,
-            "nested": {"authorization": _SENTINEL},
-            "model": "safe-model",
-        },
-    )
-
-    rendered = repr(config)
-    assert _SENTINEL not in rendered
-    assert "safe-model" in rendered
-    assert rendered.count("***") == 2

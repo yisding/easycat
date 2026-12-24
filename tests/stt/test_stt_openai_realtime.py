@@ -1466,20 +1466,18 @@ async def test_openai_realtime_no_events_on_empty_audio():
 
 
 def test_factory_creates_openai_realtime():
-    from easycat.stt.factory import STTProviderConfig, create_stt_provider
+    from easycat.stt.factory import create_stt
 
-    provider = create_stt_provider(
-        STTProviderConfig(provider="openai-realtime", api_key="sk-test")
-    )
+    provider = create_stt("openai-realtime", api_key="sk-test")
     assert isinstance(provider, OpenAIRealtimeSTT)
 
 
 def test_factory_rejects_unknown_provider():
     from easycat.errors import EasyCatError
-    from easycat.stt.factory import STTProviderConfig, create_stt_provider
+    from easycat.stt.factory import create_stt
 
     with pytest.raises(EasyCatError) as exc_info:
-        create_stt_provider(STTProviderConfig(provider="nonexistent", api_key="k"))
+        create_stt("nonexistent", api_key="k")
     assert exc_info.value.code == "EASYCAT_E104"
 
 

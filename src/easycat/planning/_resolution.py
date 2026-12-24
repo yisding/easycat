@@ -32,7 +32,7 @@ from easycat._pipeline_decisions import (
     NOISE_REDUCER_INSTANCE_METHODS,
     VAD_INSTANCE_METHODS,
     auto_turn_from_stt_final,
-    has_provider_shape,
+    is_provider_instance,
     is_push_to_talk,
     is_stt_provider_instance,
     is_tts_provider_instance,
@@ -231,9 +231,7 @@ def _is_injected_provider(role: Role, spec: Any) -> bool:
 
     Uses the STRICT predicate ``config/_factory.py`` applies when it decides
     whether to construct an STT/TTS or keep the caller's object, so a provider
-    *class* is not a live provider on either side. (The vad/noise/aec branches
-    deliberately use the looser ``has_provider_shape``, because their leaf
-    factories hand a class straight back — see :func:`_injected_decision`.)
+    *class* is not a live provider on either side.
     """
     if role == "stt":
         return is_stt_provider_instance(spec)
@@ -284,31 +282,24 @@ def _decide_catalog_role(role: Role, spec: Any, *, catalog: Any) -> RoleDecision
     if isinstance(spec, str):
         provider, model = split_shortcut(spec)
         provider = catalog.validate_name(provider)
-        _, config_cls = catalog.providers[provider]
-        config_type = config_cls.__name__
+        config_type = catalog.specs[provider].config_cls.__name__
     else:
-        # A concrete config instance (or None). Read the provider name back from
-        # the catalog's reverse map; ``None`` should not reach here (caller
-        # guards it) but stays robust.
-        config_cls = type(spec)
-        provider = next(
-            (name for name, (_p, cfg) in catalog.providers.items() if cfg is config_cls),
-            config_cls.__name__,
-        )
+        # A concrete config instance (or None). ``None`` should not reach here
+        # (caller guards it) but stays robust.
+        config_type = type(spec).__name__
+        provider = catalog.name_for_config(spec) or config_type
         model = _spec_model(spec)
-        config_type = config_cls.__name__
 
-    extra = catalog.extras.get(provider) or None
-    required_env = catalog.env_vars.get(provider)
+    provider_spec = catalog.specs.get(provider)
     return RoleDecision(
         role=role,
         provider=provider,
         model=model,
         config_type=config_type,
-        extra=extra,
-        required_env=required_env,
+        extra=provider_spec.extra if provider_spec else None,
+        required_env=provider_spec.env_var if provider_spec else None,
         capabilities=catalog.capabilities_for(provider, config=spec, model=model),
-        probe_module=catalog.probe_modules.get(provider),
+        probe_module=provider_spec.probe_module if provider_spec else None,
         spec=spec,
     )
 
@@ -333,16 +324,16 @@ def _decide_catalog_string(
     else:
         provider, model = split_shortcut(spec)
         provider = catalog.validate_name(provider)
-    _, config_cls = catalog.providers[provider]
+    provider_spec = catalog.specs[provider]
     return RoleDecision(
         role=role,
         provider=provider,
         model=model,
-        config_type=config_cls.__name__,
-        extra=catalog.extras.get(provider) or None,
-        required_env=catalog.env_vars.get(provider),
+        config_type=provider_spec.config_cls.__name__,
+        extra=provider_spec.extra,
+        required_env=provider_spec.env_var,
         capabilities=catalog.capabilities_for(provider, model=model),
-        probe_module=catalog.probe_modules.get(provider),
+        probe_module=provider_spec.probe_module,
         spec=spec,
     )
 
@@ -379,18 +370,6 @@ def _injected_decision(role: Role, provider: Any, *, model: str | None = None) -
     stt/tts used to fall through to the catalog walk and report
     ``capabilities=frozenset()``, indistinguishable from a registered provider
     that genuinely declares none.
-
-    The vad/noise/aec branches reach here through
-    :func:`~easycat._pipeline_decisions.has_provider_shape`, the LOOSER of the two
-    shared predicates, because that is the check ``create_vad`` /
-    ``create_noise_reducer`` / ``create_echo_canceller`` themselves apply — a
-    class object satisfying the method names is handed straight back by them
-    today. Tightening the planner to ``is_provider_instance`` would change plan
-    output for that input without changing what construction does, so it belongs
-    in a behaviour-change PR, not here. The stt/tts branch mirrors
-    ``config/_factory.py`` instead and uses the strict predicate
-    (:func:`_is_injected_provider`), because that is what construction applies
-    there.
 
     ``model`` stays ``None`` for the vad/noise/aec callers (those roles have never
     reported one) and is passed by the stt/tts caller, which reads the same
@@ -462,20 +441,20 @@ def _decide_vad(vad: Any, *, catalog: Any, probe: ProbeEnvironment) -> RoleDecis
     catalog.discover()
     if catalog.is_config_instance(vad):
         return _decide_catalog_role("vad", vad, catalog=catalog)
-    if vad is not None and has_provider_shape(vad, VAD_INSTANCE_METHODS):
+    if vad is not None and is_provider_instance(vad, VAD_INSTANCE_METHODS):
         return _injected_decision("vad", vad)
 
     backend_name = DEFAULT_VAD
     if isinstance(vad, str):
         provider, _model = split_shortcut(vad)
-        if provider in catalog.providers:
+        if provider in catalog.specs:
             return _decide_catalog_role("vad", vad, catalog=catalog)
         backend_name = provider
     elif vad is not None and hasattr(vad, "backend"):
         backend_name = vad.backend
     backend = VAD_BACKENDS.get(backend_name)
     if backend is None:
-        allowed = ", ".join(sorted(set(VAD_BACKENDS) | set(catalog.providers)))
+        allowed = ", ".join(sorted(set(VAD_BACKENDS) | set(catalog.specs)))
         raise ValueError(
             f"Unknown VAD backend {backend_name!r} or registered provider. "
             f"Expected one of: {allowed}."
@@ -538,10 +517,10 @@ def _decide_noise_reducer(config: EasyConfig, *, catalog: Any) -> RoleDecision:
             return _decide_catalog_role("noise_reducer", cfg, catalog=catalog)
         if isinstance(cfg, str):
             provider, _model = split_shortcut(cfg)
-            if provider in catalog.providers:
+            if provider in catalog.specs:
                 return _decide_catalog_role("noise_reducer", cfg, catalog=catalog)
             backend_name = provider
-        elif has_provider_shape(cfg, NOISE_REDUCER_INSTANCE_METHODS):
+        elif is_provider_instance(cfg, NOISE_REDUCER_INSTANCE_METHODS):
             return _injected_decision("noise_reducer", cfg)
         elif hasattr(cfg, "backend"):
             backend_name = cfg.backend
@@ -619,10 +598,10 @@ def _decide_echo_canceller(config: EasyConfig, *, catalog: Any) -> RoleDecision:
         # ``/health/ready`` that a config which crashes on the first connection
         # is deployable.
         provider, model = split_shortcut(cfg)
-        if provider in catalog.providers:
+        if provider in catalog.specs:
             return _decide_catalog_role("echo_canceller", cfg, catalog=catalog)
         if provider not in ECHO_CANCELLER_BACKENDS:
-            allowed = ", ".join(sorted(set(ECHO_CANCELLER_BACKENDS) | set(catalog.providers)))
+            allowed = ", ".join(sorted(set(ECHO_CANCELLER_BACKENDS) | set(catalog.specs)))
             raise ValueError(
                 f"Unknown echo canceller backend {provider!r} or registered provider. "
                 f"Expected one of: {allowed}."
@@ -634,7 +613,7 @@ def _decide_echo_canceller(config: EasyConfig, *, catalog: Any) -> RoleDecision:
         return _echo_canceller_decision(
             enabled=provider == "livekit", fallback_policy="passthrough", spec=cfg
         )
-    if cfg is not None and has_provider_shape(cfg, ECHO_CANCELLER_INSTANCE_METHODS):
+    if cfg is not None and is_provider_instance(cfg, ECHO_CANCELLER_INSTANCE_METHODS):
         return _injected_decision("echo_canceller", cfg)
     # ``getattr``, NOT the ``isinstance`` rule of
     # ``easycat._pipeline_decisions.echo_cancellation_enabled``. This expression

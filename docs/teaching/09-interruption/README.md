@@ -707,8 +707,8 @@ history gets the heard text:
              if consumed:
                  continue
 
-@@ -382,7 +457,7 @@
-             )
+@@ -374,7 +449,7 @@
+             tts = create_tts("openai")
              resources.push_async_callback(close_if_supported, tts)
 
 -            print("Stops when you speak. Interrupt freely. Ctrl-C to stop.\n")

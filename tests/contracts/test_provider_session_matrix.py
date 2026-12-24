@@ -11,9 +11,9 @@ pair from ``stt/factory.py`` and ``tts/factory.py`` and exercises the
 seam in two phases per pair:
 
 1. **Real factory dispatch + injection.** Calls the real
-   ``create_stt_provider_from_config`` / ``create_tts_provider_from_config``
+   ``create_stt`` / ``create_tts``
    with the config and a fresh ``EventBus``, asserts the returned
-   provider's class matches the registry's ``_CONFIG_TO_PROVIDER`` map,
+   provider's class matches the registry's spec table,
    and asserts the ``EventBus`` was injected into the provider's stored
    config for every type listed in the ``needs_event_bus`` branch.
    Without this phase, a regression like "new provider added but its
@@ -40,6 +40,7 @@ from typing import Any
 import pytest
 
 from easycat import create_session
+from easycat._provider_catalog import ProviderCatalog, inject_event_bus
 from easycat.events import (
     AgentFinal,
     BotStoppedSpeaking,
@@ -53,16 +54,14 @@ from easycat.stt.cartesia_provider import CartesiaSTTConfig
 from easycat.stt.deepgram_provider import DeepgramSTTConfig
 from easycat.stt.elevenlabs_provider import ElevenLabsSTTConfig
 from easycat.stt.factory import _CATALOG as _STT_CATALOG
-from easycat.stt.factory import _PROVIDER_TO_CONFIG as _STT_REGISTRY
-from easycat.stt.factory import create_stt_provider_from_config
+from easycat.stt.factory import create_stt
 from easycat.stt.openai_provider import OpenAISTTConfig
 from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTTConfig
 from easycat.tts.cartesia_tts import CartesiaTTSConfig
 from easycat.tts.deepgram_tts import DeepgramTTSConfig
 from easycat.tts.elevenlabs_tts import ElevenLabsTTSConfig
 from easycat.tts.factory import _CATALOG as _TTS_CATALOG
-from easycat.tts.factory import _PROVIDER_TO_CONFIG as _TTS_REGISTRY
-from easycat.tts.factory import create_tts_provider_from_config
+from easycat.tts.factory import create_tts
 from easycat.tts.openai_tts import OpenAITTSConfig
 from easycat.turn_manager import TurnManagerConfig
 from tests.integration.harness import (
@@ -114,16 +113,22 @@ def _build_tts_config(config_cls: type) -> Any:
 # We pull from the live registries so newly-added providers are
 # automatically exercised — no manual list to keep in sync.
 
-_STT_CONFIG_CLASSES = [cfg_cls for _provider_cls, cfg_cls in _STT_REGISTRY.values()]
-_TTS_CONFIG_CLASSES = [cfg_cls for _provider_cls, cfg_cls in _TTS_REGISTRY.values()]
+_STT_CONFIG_CLASSES = [spec.config_cls for spec in _STT_CATALOG.specs.values()]
+_TTS_CONFIG_CLASSES = [spec.config_cls for spec in _TTS_CATALOG.specs.values()]
+
+
+def _provider_cls_for(catalog: ProviderCatalog, config_cls: type) -> object:
+    return next(
+        spec.provider_cls for spec in catalog.specs.values() if spec.config_cls is config_cls
+    )
 
 
 def _requires_event_bus(config_cls: type) -> bool:
     """Whether a config's factory branch must inject the session EventBus.
 
     Computed structurally — a config "needs an event bus" iff it declares
-    an ``event_bus`` field — exactly the way ``create_*_provider_from_config``
-    now decides. The guard verifies the invariant independently rather than
+    an ``event_bus`` field — exactly the way ``inject_event_bus``
+    decides. The guard verifies the invariant independently rather than
     mirroring a hand-maintained list that could silently drift from the
     factories.
     """
@@ -177,19 +182,13 @@ async def test_session_wiring_for_every_provider_pair(
     # All provider __init__ methods are network-free; OpenAITTS opens
     # an httpx.AsyncClient pool but issues no requests.
     bus = EventBus()
-    real_stt = create_stt_provider_from_config(stt_cfg, bus)
-    real_tts = create_tts_provider_from_config(tts_cfg, bus)
+    real_stt = create_stt(inject_event_bus(stt_cfg, bus))
+    real_tts = create_tts(inject_event_bus(tts_cfg, bus))
     try:
         # Registry dispatch returned the right concrete class. Strict
         # `type(...) is X` rather than isinstance to catch subclass drift.
-        assert type(real_stt) is _STT_CATALOG.config_to_provider[stt_config_cls], (
-            f"STT factory returned {type(real_stt).__name__}, "
-            f"expected {_STT_CATALOG.config_to_provider[stt_config_cls].__name__}"
-        )
-        assert type(real_tts) is _TTS_CATALOG.config_to_provider[tts_config_cls], (
-            f"TTS factory returned {type(real_tts).__name__}, "
-            f"expected {_TTS_CATALOG.config_to_provider[tts_config_cls].__name__}"
-        )
+        assert type(real_stt) is _provider_cls_for(_STT_CATALOG, stt_config_cls)
+        assert type(real_tts) is _provider_cls_for(_TTS_CATALOG, tts_config_cls)
 
         # EventBus was injected into the provider's stored config for
         # every type that requires it. The factory uses

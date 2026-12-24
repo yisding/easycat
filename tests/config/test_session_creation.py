@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import uuid
+from collections.abc import Callable
 from dataclasses import replace
 
 import pytest
@@ -13,8 +14,6 @@ from easycat import (
     EventBus,
     Session,
     SessionConfig,
-    STTProviderConfig,
-    TTSProviderConfig,
     TurnMode,
     create_session,
 )
@@ -24,10 +23,13 @@ from easycat.runtime.artifacts import ArtifactWriteReceipt
 from easycat.session._types import CallIdentity
 from easycat.stages._capture import put_artifact_async
 from easycat.stt.deepgram_provider import DeepgramSTTConfig
-from easycat.stt.openai_provider import OpenAISTT
+from easycat.stt.factory import create_stt
+from easycat.stt.openai_provider import OpenAISTT, OpenAISTTConfig
 from easycat.telephony.retry import RetryStrategyConfig
 from easycat.timeouts import TimeoutConfig
 from easycat.transports.twilio_media import TwilioConnectionTransport
+from easycat.tts.deepgram_tts import DeepgramTTSConfig
+from easycat.tts.factory import create_tts
 from easycat.tts.input import TTSInputPolicy
 from easycat.tts.openai_tts import OpenAITTS, OpenAITTSConfig
 from tests.config._helpers import (
@@ -379,12 +381,12 @@ def test_create_session_binds_custom_identity_sink_capability():
     assert session.call_identity is identity
 
 
-def test_create_session_accepts_root_exported_named_provider_configs() -> None:
+def test_create_session_accepts_provider_names() -> None:
     session = create_session(
         EasyConfig(
             openai_api_key="test-key",
-            stt=STTProviderConfig(provider="openai"),
-            tts=TTSProviderConfig(provider="openai"),
+            stt="openai",
+            tts="openai",
             vad=_ProviderShapeVAD(),
             transport=_IdentitySinkTransport(),
             agent=_DummyAgent(),
@@ -398,139 +400,64 @@ def test_create_session_accepts_root_exported_named_provider_configs() -> None:
     assert session.tts._config.event_bus is session.event_bus
 
 
-@pytest.mark.parametrize(
-    ("field_name", "provider_config", "kind"),
-    [
-        (
-            "stt",
-            STTProviderConfig(
-                provider="deepgram",
-                api_key="test-key",
-                params={"warmup_timeout_s": 0},
-            ),
-            "STT",
-        ),
-        (
-            "tts",
-            TTSProviderConfig(
-                provider="deepgram",
-                api_key="test-key",
-                params={"warmup_timeout_s": 0},
-            ),
-            "TTS",
-        ),
-    ],
-)
-def test_named_provider_configs_wrap_value_validation_errors(
-    field_name: str,
-    provider_config: STTProviderConfig | TTSProviderConfig,
-    kind: str,
-) -> None:
+@pytest.mark.parametrize("create", [create_stt, create_tts])
+def test_provider_options_wrap_value_validation_errors(create: Callable[..., object]) -> None:
     with pytest.raises(
-        EasyConfigError,
-        match=rf"Invalid params for 'deepgram' {kind} provider",
+        EasyConfigError, match=r"Invalid options for 'deepgram' (STT|TTS) provider"
     ) as exc_info:
-        EasyConfig(**{field_name: provider_config})
+        create("deepgram", api_key="test-key", warmup_timeout_s=0)
 
     assert isinstance(exc_info.value.__cause__, ValueError)
     assert "Deepgram warmup_timeout_s must be" in str(exc_info.value)
 
 
-_NAMED_WRAPPERS = pytest.mark.parametrize(
-    ("field_name", "wrapper_cls"),
-    [("stt", STTProviderConfig), ("tts", TTSProviderConfig)],
+_TYPED_CONFIGS = pytest.mark.parametrize(
+    ("field_name", "config_cls"),
+    [("stt", DeepgramSTTConfig), ("tts", DeepgramTTSConfig)],
 )
 
 
-@_NAMED_WRAPPERS
-def test_named_provider_params_api_key_beats_ambient_env(
-    monkeypatch: pytest.MonkeyPatch,
-    field_name: str,
-    wrapper_cls: type[STTProviderConfig | TTSProviderConfig],
+@_TYPED_CONFIGS
+def test_config_api_key_beats_ambient_env(
+    monkeypatch: pytest.MonkeyPatch, field_name: str, config_cls: type
 ) -> None:
-    """An explicit ``params["api_key"]`` must not be replaced by an ambient env key.
-
-    Regression: EasyConfig resolved named wrappers by overwriting the params key
-    with ``DEEPGRAM_API_KEY`` whenever the top-level ``api_key`` was unset, while
-    ``create_stt_provider``/``create_tts_provider`` kept the explicit params key.
-    """
     monkeypatch.setenv("DEEPGRAM_API_KEY", "ambient-env-key")
     monkeypatch.setenv("OPENAI_API_KEY", "openai-test-key")
 
-    config = EasyConfig(
-        **{field_name: wrapper_cls(provider="deepgram", params={"api_key": "params-key"})},
-        debug="off",
-    )
+    config = EasyConfig(**{field_name: config_cls(api_key="config-key")}, debug="off")
 
-    assert getattr(config, field_name).api_key == "params-key"
+    assert getattr(config, field_name).api_key == "config-key"
 
 
-@_NAMED_WRAPPERS
-def test_named_provider_top_level_api_key_beats_params_and_env(
-    monkeypatch: pytest.MonkeyPatch,
-    field_name: str,
-    wrapper_cls: type[STTProviderConfig | TTSProviderConfig],
+@_TYPED_CONFIGS
+def test_config_falls_back_to_env_without_explicit_key(
+    monkeypatch: pytest.MonkeyPatch, field_name: str, config_cls: type
 ) -> None:
-    """A usable top-level wrapper ``api_key`` still wins over params and env."""
     monkeypatch.setenv("DEEPGRAM_API_KEY", "ambient-env-key")
     monkeypatch.setenv("OPENAI_API_KEY", "openai-test-key")
 
-    config = EasyConfig(
-        **{
-            field_name: wrapper_cls(
-                provider="deepgram",
-                api_key="top-level-key",
-                params={"api_key": "params-key"},
-            )
-        },
-        debug="off",
-    )
-
-    assert getattr(config, field_name).api_key == "top-level-key"
-
-
-@_NAMED_WRAPPERS
-@pytest.mark.parametrize("params_key", [None, ""])
-def test_named_provider_falls_back_to_env_without_explicit_key(
-    monkeypatch: pytest.MonkeyPatch,
-    field_name: str,
-    wrapper_cls: type[STTProviderConfig | TTSProviderConfig],
-    params_key: str | None,
-) -> None:
-    """Without a usable explicit key, the provider env var is still the fallback."""
-    monkeypatch.setenv("DEEPGRAM_API_KEY", "ambient-env-key")
-    monkeypatch.setenv("OPENAI_API_KEY", "openai-test-key")
-    params = {} if params_key is None else {"api_key": params_key}
-
-    config = EasyConfig(
-        **{field_name: wrapper_cls(provider="deepgram", params=params)},
-        debug="off",
-    )
+    config = EasyConfig(**{field_name: config_cls()}, debug="off")
 
     assert getattr(config, field_name).api_key == "ambient-env-key"
 
 
-@_NAMED_WRAPPERS
-def test_named_openai_provider_params_key_beats_openai_api_key_override(
-    monkeypatch: pytest.MonkeyPatch,
-    field_name: str,
-    wrapper_cls: type[STTProviderConfig | TTSProviderConfig],
+@pytest.mark.parametrize(
+    ("field_name", "config_cls"), [("stt", OpenAISTTConfig), ("tts", OpenAITTSConfig)]
+)
+def test_openai_config_key_beats_openai_api_key_override(
+    monkeypatch: pytest.MonkeyPatch, field_name: str, config_cls: type
 ) -> None:
-    """``openai_api_key`` is a fallback for wrappers, not an override of params."""
+    """``openai_api_key`` is a fallback for a config, not an override of its key."""
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
 
     explicit = EasyConfig(
         openai_api_key="override-key",
-        **{field_name: wrapper_cls(provider="openai", params={"api_key": "params-key"})},
+        **{field_name: config_cls(api_key="config-key")},
         debug="off",
     )
-    fallback = EasyConfig(
-        openai_api_key="override-key",
-        **{field_name: wrapper_cls(provider="openai")},
-        debug="off",
-    )
+    fallback = EasyConfig(openai_api_key="override-key", **{field_name: "openai"}, debug="off")
 
-    assert getattr(explicit, field_name).api_key == "params-key"
+    assert getattr(explicit, field_name).api_key == "config-key"
     assert getattr(fallback, field_name).api_key == "override-key"
 
 
@@ -540,19 +467,18 @@ def test_named_provider_configs_preserve_easycat_errors(
     from easycat.stt.factory import _CATALOG
 
     _CATALOG.discover()
-    provider_cls, _config_cls = _CATALOG.providers["deepgram"]
     expected = EasyConfigError("provider-specific validation failed")
 
     class _FailingConfig:
         def __init__(self, **_kwargs: object) -> None:
             raise expected
 
-    monkeypatch.setitem(_CATALOG.providers, "deepgram", (provider_cls, _FailingConfig))
+    monkeypatch.setitem(
+        _CATALOG.specs, "deepgram", replace(_CATALOG.specs["deepgram"], config_cls=_FailingConfig)
+    )
 
     with pytest.raises(EasyConfigError) as exc_info:
-        EasyConfig(
-            stt=STTProviderConfig(provider="deepgram", api_key="test-key"),
-        )
+        create_stt("deepgram", api_key="test-key")
 
     assert exc_info.value is expected
 
@@ -631,8 +557,8 @@ def test_create_session_accepts_custom_provider_instances_without_sessionconfig(
     noise_reducer = _CustomNoiseReducer()
     echo_canceller = _CustomEchoCanceller()
 
-    monkeypatch.setattr("easycat.config._factory.create_stt_provider_from_config", _fail_factory)
-    monkeypatch.setattr("easycat.config._factory.create_tts_provider_from_config", _fail_factory)
+    monkeypatch.setattr("easycat.config._factory.create_stt", _fail_factory)
+    monkeypatch.setattr("easycat.config._factory.create_tts", _fail_factory)
     monkeypatch.setattr("easycat.config._factory.create_vad", _fail_factory)
     monkeypatch.setattr("easycat.config._factory.create_noise_reducer", _fail_factory)
     monkeypatch.setattr("easycat.config._factory.create_echo_canceller", _fail_factory)
@@ -986,9 +912,7 @@ def test_create_session_accepts_policy_only_custom_tts(
         raise RuntimeError("provider config factory should not be called")
 
     tts = _CustomTTS()
-    monkeypatch.setattr(
-        "easycat.config._factory.create_tts_provider_from_config", _fail_tts_factory
-    )
+    monkeypatch.setattr("easycat.config._factory.create_tts", _fail_tts_factory)
 
     # Flux STT keeps SmartTurn (and the Silero VAD it pulls in) off by default
     # even on the local-mic preset, so this TTS-policy test stays free of the

@@ -112,26 +112,20 @@ def _restore_easycat_logger_state():
 @pytest.fixture
 def sdk_only_vad(monkeypatch: pytest.MonkeyPatch) -> None:
     """Register ``acmevad``, a VAD that needs an SDK EasyCat has no extra for."""
-    from easycat.providers import VADProvider
+    from easycat._provider_catalog import ProviderSpec
     from easycat.stubs import NoopVAD
     from easycat.vad.factory import _CATALOG
 
     class AcmeVADConfig:
         pass
 
-    spec: dict[str, object] = {
-        "providers": (NoopVAD, AcmeVADConfig),
-        "extras": None,
-        "probe_modules": "acme_vad_sdk",
-        "capabilities": frozenset({"endpointing"}),
-        "capability_resolvers": None,
-        "env_vars": None,
-        "api_domains": (),
-    }
-    assert isinstance(NoopVAD(), VADProvider)
-    for table, value in spec.items():
-        monkeypatch.setitem(getattr(_CATALOG, table), "acmevad", value)
-    monkeypatch.setitem(_CATALOG.config_to_provider, AcmeVADConfig, NoopVAD)
+    spec = ProviderSpec(
+        NoopVAD,
+        AcmeVADConfig,
+        probe_module="acme_vad_sdk",
+        capabilities=frozenset({"endpointing"}),
+    )
+    monkeypatch.setitem(_CATALOG.specs, "acmevad", spec)
 
 
 @pytest_asyncio.fixture

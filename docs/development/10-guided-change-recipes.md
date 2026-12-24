@@ -149,8 +149,7 @@ emitting the new public event themselves.
 
 ### Implement
 
-1. Add one provider module with a typed config dataclass, then add that config
-   to the built-in `STTConfig` or `TTSConfig` typing union in its factory.
+1. Add one provider module with a typed config dataclass.
 2. Implement the protocol and `version_info()`.
 3. Normalize all outputs to `STTEvent` or `TTSEvent`.
 4. Implement prompt cancellation and resource teardown.
@@ -162,8 +161,9 @@ emitting the new public event themselves.
 Add one `ProviderSpec` in
 [`stt/factory.py`](../../src/easycat/stt/factory.py) or
 [`tts/factory.py`](../../src/easycat/tts/factory.py). Include credential env,
-API domains, probe module, capabilities, and a non-empty install-extra name;
-the catalog contract tests reject a spec without one. Two registration points
+API domains, a probe URL for `easycat doctor`, capabilities, and an
+install-extra name; the catalog contract tests reject a built-in spec without
+them. Two registration points
 live outside the catalog:
 
 - declare that install extra in `pyproject.toml`

@@ -268,7 +268,7 @@ provider this is what produces the final.
 `consume_events()` treats the two kinds of events the way the table above says. It prints partials
 and forgets them, and it appends finals to `segments`. The transcript is `" ".join(segments)`.
 
-Only `build_stt_config()` differs between providers. Everything after it is the same code, because
+Only `build_stt()` differs between providers. Everything after it is the same code, because
 all of EasyCat's speech-to-text classes offer the same few methods.
 
 ## Your first journal
@@ -346,7 +346,7 @@ hard "they have finished" is to decide.
 ```diff
 --- docs/teaching/01-echo/main.py
 +++ docs/teaching/02-transcribe/streaming.py
-@@ -1,85 +1,261 @@
+@@ -1,85 +1,255 @@
 -"""Chapter 1 — Echo.
 -
 -Mic → speaker, continuously, through EasyCat's ``Transport`` protocol.
@@ -403,9 +403,10 @@ hard "they have finished" is to decide.
 +from easycat.audio_format import PCM16_MONO_24K
 +from easycat.debug.export import export_debug_bundle
 +from easycat.events import EventBus, STTEventType
++from easycat.providers import STTProvider
 +from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
 +from easycat.runtime.capabilities import close_if_supported
-+from easycat.stt.factory import STTProviderConfig, create_stt_provider
++from easycat.stt.factory import create_stt
  from easycat.transports.local import LocalTransport
 
 -
@@ -483,27 +484,21 @@ hard "they have finished" is to decide.
 +        return (moment - self.last_sound) * 1000
 +
 +
-+def build_stt_config(provider: str) -> STTProviderConfig:
-+    """Look up the provider's API key and settings."""
++def build_stt(provider: str) -> STTProvider:
++    """Check that the provider has an API key, then build it with its settings."""
 +    if provider not in PROVIDER_ENV_VARS:
 +        choices = ", ".join(PROVIDERS)
 +        raise ValueError(f"Unknown STT provider {provider!r}; choose one of: {choices}")
 +
 +    env_var = PROVIDER_ENV_VARS[provider]
-+    api_key = os.getenv(env_var)
-+    if not api_key:
++    if not os.getenv(env_var):
 +        raise SystemExit(f"Set {env_var} in your environment first.")
 +
-+    params = None
 +    if provider == "deepgram":
 +        # Ask Deepgram for the rate the microphone already uses, so nothing
 +        # has to be resampled on the way.
-+        params = {
-+            "sample_rate": PCM16_MONO_24K.sample_rate,
-+            "event_bus": EventBus(),
-+        }
-+
-+    return STTProviderConfig(provider=provider, api_key=api_key, params=params)
++        return create_stt(provider, sample_rate=PCM16_MONO_24K.sample_rate, event_bus=EventBus())
++    return create_stt(provider)
 +
 +
 +def loudness_dbfs(pcm: bytes) -> float:
@@ -628,13 +623,12 @@ hard "they have finished" is to decide.
 +
 +
 +async def main(provider: str = PROVIDERS[0]) -> None:
-+    config = build_stt_config(provider)
++    # Only the settings differ between providers. The code that sends audio and
++    # reads events is the same for all of them.
++    stt = build_stt(provider)
 +    session_id = f"ch02-streaming-{provider}-{int(time.time())}"
 +
 +    journal = InMemoryRingBuffer(capacity=10_000)
-+    # Only the config differs between providers. The code that sends audio and
-+    # reads events is the same for all of them.
-+    stt = create_stt_provider(config)
 +    transport = LocalTransport(LocalTransportConfig(audio_format=PCM16_MONO_24K))
 +
 +    journal.append(

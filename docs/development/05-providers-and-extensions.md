@@ -145,6 +145,7 @@ and discovery metadata:
 - optional-dependency extra;
 - sensitive API domains;
 - optional import probe module;
+- probe URL for `easycat doctor`;
 - static and config/model-dependent capabilities.
 
 ```mermaid
@@ -173,9 +174,9 @@ STT and TTS define built-in specs in
 [`stt/factory.py`](../../src/easycat/stt/factory.py) and
 [`tts/factory.py`](../../src/easycat/tts/factory.py). VAD, noise reduction,
 and echo cancellation keep optimized built-in fallback configuration while
-using extension-only catalogs for third-party config types. Their built-ins
-share one config type, so registering the same config type several times
-would make reverse dispatch ambiguous.
+using their catalogs for third-party config types. Their built-ins share one
+config type, so the catalog knows them by name only; registering the same
+config type several times would make reverse dispatch ambiguous.
 
 [`_provider_registry.py`](../../src/easycat/_provider_registry.py) aggregates
 the family catalogs only for consumers that need a cross-family view. Provider
@@ -265,8 +266,8 @@ out-of-tree examples.
 
 There are two supported construction cases:
 
-1. A provider config dataclass declares an optional `event_bus` field. The
-   catalog/factory returns a replaced config with the shared bus when the field
+1. A provider config dataclass declares an optional `event_bus` field. Session
+   construction passes a copy of the config with the shared bus when the field
    is unset.
 2. A prebuilt live instance implements `set_event_bus(event_bus)`. `Session`
    calls it before work starts.
@@ -434,9 +435,7 @@ external provider behavior are genuinely in scope.
 For an in-tree STT/TTS provider:
 
 1. add one implementation module and typed config;
-2. add one `ProviderSpec` to the family catalog and add its config class to
-   the `STTConfig`/`TTSConfig` union in the same factory (pinned by
-   [`test_builtin_config_typing_unions_match_catalog_specs`](../../tests/providers/test_provider_registration.py));
+2. add one `ProviderSpec` to the family catalog;
 3. implement `version_info`, teardown, normalized events, and error
    publication;
 4. verify string parsing and config construction;

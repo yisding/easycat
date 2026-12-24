@@ -16,12 +16,9 @@ Consumers:
 * :mod:`easycat.planning._resolution` — preview. It calls the same instance
   predicates, :func:`noise_reduction_enabled`, :func:`is_push_to_talk` and
   :func:`auto_turn_from_stt_final`.
-* The leaf factories ``easycat.vad.factory.create_vad``,
-  ``easycat.noise_reduction.create_noise_reducer`` and
-  ``easycat.echo_cancellation.create_echo_canceller`` — they call
-  :func:`has_provider_shape` with the matching method tuple, so the "is this
-  already a provider?" duck check the planner mirrors is the same object, not a
-  hand-kept copy.
+* :class:`easycat._provider_catalog.ProviderCatalog` — it calls
+  :func:`is_provider_instance` with its stage's method tuple, so ``create_stt``,
+  ``create_vad`` and the others decide "is this already a provider?" the same way.
 * :func:`easycat.helpers._wired_summary` — the startup banner. It calls
   :func:`noise_reduction_enabled` so its "noise-reduction=on/off" line cannot
   disagree with what ``create_session`` wired.
@@ -37,9 +34,7 @@ from collections.abc import Sequence
 from typing import Any
 
 # The duck-typed method tuples that discriminate a live provider *instance*
-# from a provider *config*. Transcribed from the five near-identical predicates
-# ``config/_factory.py`` used to carry, and re-typed by hand in the planner and
-# in the three leaf factories — all of which now read these tuples instead.
+# from a provider *config*.
 # ``tests/config/test_pipeline_decisions.py`` pins them against an independent
 # transcription and against the ``easycat.providers`` protocols.
 STT_INSTANCE_METHODS: tuple[str, ...] = (
@@ -60,27 +55,14 @@ ECHO_CANCELLER_INSTANCE_METHODS: tuple[str, ...] = ("process", "feed_reference")
 PUSH_TO_TALK_MODE_VALUE = "push_to_talk"
 
 
-def has_provider_shape(value: Any, methods: Sequence[str]) -> bool:
-    """Whether ``value`` exposes every method in ``methods`` as a callable.
-
-    The bare duck check, class objects included. It is what the leaf factories
-    (``create_vad`` / ``create_noise_reducer`` / ``create_echo_canceller``) call
-    to decide "is this already a provider?" — literally this function — so the
-    planner, whose job is to predict them, applies the same one.
-    :func:`is_provider_instance` is the stricter variant ``config/_factory.py``
-    uses.
-    """
-    return all(callable(getattr(value, name, None)) for name in methods)
-
-
 def is_provider_instance(value: Any, methods: Sequence[str]) -> bool:
-    """Whether ``value`` is a live OBJECT exposing every method in ``methods``.
+    """Whether ``value`` is a live object exposing every method in ``methods``.
 
-    :func:`has_provider_shape` plus a class-object guard: ``config/_factory.py``
-    has always refused to treat a provider *class* as a live provider, and
-    dropping the guard would route a class into ``inject_event_bus``.
+    A provider *class* has the methods too, but it is not a built provider.
     """
-    return not isinstance(value, type) and has_provider_shape(value, methods)
+    return not isinstance(value, type) and all(
+        callable(getattr(value, name, None)) for name in methods
+    )
 
 
 def is_stt_provider_instance(value: Any) -> bool:

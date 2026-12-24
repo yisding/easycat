@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, TypeAlias
 
 from easycat._numeric import require_positive_int, require_probability
-from easycat._pipeline_decisions import VAD_INSTANCE_METHODS, has_provider_shape
+from easycat._pipeline_decisions import VAD_INSTANCE_METHODS
 from easycat._provider_catalog import ProviderCatalog
 from easycat.providers import VADProvider
 from easycat.vad._base import (
@@ -25,18 +25,6 @@ from easycat.vad.ten import _TEN_DEFAULT_SENSITIVITY, TenVAD
 logger = logging.getLogger(__name__)
 
 _ConcreteVADBackend: TypeAlias = Literal["silero", "funasr", "ten"]
-VAD_PROVIDER_ENTRY_POINT_GROUP = "easycat.vad_providers"
-
-# Built-ins continue to use the optimized fallback chain below. The catalog is
-# intentionally extension-only because every built-in shares ``VADConfig``;
-# registering that one config type several times would make reverse dispatch
-# ambiguous. Third-party providers use their own config type and therefore map
-# cleanly through the same open catalog as STT/TTS.
-_CATALOG = ProviderCatalog(
-    specs={},
-    kind="VAD",
-    entry_point_group=VAD_PROVIDER_ENTRY_POINT_GROUP,
-)
 
 
 @dataclass(slots=True)
@@ -112,52 +100,24 @@ _BACKEND_BY_NAME: dict[_ConcreteVADBackend, _VADBackendSpec] = {
 }
 
 
-def register_vad_provider(
-    name: str,
-    provider_cls: type,
-    config_cls: type,
-    *,
-    env_var: str | None = None,
-    extra: str | None = None,
-    api_domains: tuple[str, ...] = (),
-    probe_module: str | None = None,
-    capabilities: frozenset[str] = frozenset(),
-) -> None:
-    """Register a third-party VAD provider and its discovery metadata."""
-    normalized = name.strip().lower() if isinstance(name, str) else ""
-    if normalized in _VALID_VAD_BACKENDS:
-        raise ValueError(f"VAD provider name {normalized!r} is reserved by a built-in backend.")
-    _CATALOG.register(
-        name,
-        provider_cls,
-        config_cls,
-        env_var=env_var,
-        extra=extra,
-        api_domains=api_domains,
-        probe_module=probe_module,
-        capabilities=capabilities,
-    )
+# The built-in backends share ``VADConfig``, so they are names here rather than
+# specs. A registered backend has its own config class.
+_CATALOG = ProviderCatalog(
+    "VAD",
+    instance_methods=VAD_INSTANCE_METHODS,
+    entry_point_group="easycat.vad_providers",
+    builtin_names=_VALID_VAD_BACKENDS,
+    builtin_config=lambda name: VADConfig(backend=_validate_vad_backend(name)),
+)
 
-
-def available_vad_providers() -> list[str]:
-    """Return every valid built-in or registered ``vad=`` provider name."""
-    return sorted(set(_VALID_VAD_BACKENDS) | set(_CATALOG.available_names()))
+register_vad_provider = _CATALOG.register
+available_vad_providers = _CATALOG.available_names
+parse_vad_string = _CATALOG.parse_string
 
 
 def is_vad_config(value: object) -> bool:
     """True when ``value`` is a built-in or registered VAD config."""
     return isinstance(value, VADConfig) or _CATALOG.is_config_instance(value)
-
-
-def parse_vad_string(spec: str) -> Any:
-    """Parse a built-in or registered ``provider/model`` VAD shortcut."""
-    provider, separator, model = spec.partition("/")
-    normalized = provider.strip().lower()
-    if normalized in _VALID_VAD_BACKENDS:
-        if separator and model.strip():
-            raise ValueError(f"Built-in VAD backend {normalized!r} does not accept a model.")
-        return VADConfig(backend=normalized)
-    return _CATALOG.parse_string(spec)
 
 
 def create_vad(config: Any = None) -> VADProvider:
@@ -176,21 +136,14 @@ def create_vad(config: Any = None) -> VADProvider:
     """
     if isinstance(config, str):
         config = parse_vad_string(config)
-    if config is not None and has_provider_shape(config, VAD_INSTANCE_METHODS):
-        return config
-    if _CATALOG.is_config_instance(config):
-        return _CATALOG.create_from_config(config, event_bus=None)
-
-    cfg = config if config is not None else VADConfig()
-    if not isinstance(cfg, VADConfig):
-        raise ValueError(  # noqa: TRY004 domain-specific validation error
-            f"Unsupported VAD configuration type: {type(cfg).__name__!r}. "
-            "Pass VADConfig, a registered VAD config, or a VAD provider instance."
-        )
-    backend = _validate_vad_backend(cfg.backend)
+    if config is None:
+        config = VADConfig()
+    if not isinstance(config, VADConfig):
+        return _CATALOG.create(config)
+    backend = _validate_vad_backend(config.backend)
     if backend == "auto":
-        return _create_first_available(cfg)
-    return _create_backend(_BACKEND_BY_NAME[backend], cfg)
+        return _create_first_available(config)
+    return _create_backend(_BACKEND_BY_NAME[backend], config)
 
 
 def _create_backend(backend: _VADBackendSpec, config: VADConfig) -> VADProvider:

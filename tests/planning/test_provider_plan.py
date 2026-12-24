@@ -293,31 +293,6 @@ class _VADLike:
     async def process(self, _chunk: object) -> object: ...
 
 
-def test_class_object_is_described_the_way_create_vad_treats_it() -> None:
-    """A provider CLASS keeps its current, factory-matching verdict.
-
-    ``create_vad`` (like ``create_noise_reducer`` / ``create_echo_canceller``)
-    duck-checks the method names WITHOUT a class-object guard and hands a
-    matching class straight back, so the planner must describe it the same way.
-    ``config/_factory.py``'s stricter ``_is_vad_provider_instance`` disagrees —
-    that divergence is pre-existing and belongs to a behaviour-change PR, not to
-    the structural collapse.
-    """
-    config = EasyConfig(
-        stt="openai",
-        tts="openai",
-        vad=_VADLike,  # the CLASS, not an instance
-        openai_api_key="sk-x",
-        agent=_Agent(),
-        debug="off",
-    )
-    selection = build_provider_plan(config, environ={"OPENAI_API_KEY": "sk-x"}).selected["vad"]
-    # ``type(_VADLike).__name__`` is ``"type"`` — an unflattering but faithful
-    # record of what the injected branch reports for a class today.
-    assert selection.provider == "type"
-    assert selection.capabilities == frozenset({"injected"})
-
-
 def test_instance_is_treated_as_an_injected_provider() -> None:
     config = EasyConfig(
         stt="openai",

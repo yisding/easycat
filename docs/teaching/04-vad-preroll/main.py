@@ -38,7 +38,7 @@ from easycat.events import EventBus, STTEventType, VADStartSpeaking, VADStopSpea
 from easycat.recipes import speak
 from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
 from easycat.runtime.capabilities import close_if_supported
-from easycat.stt.factory import STTProviderConfig, create_stt_provider
+from easycat.stt.factory import create_stt
 from easycat.transports.local import LocalTransport
 from easycat.vad import VADConfig
 from easycat.vad.factory import create_vad
@@ -215,9 +215,7 @@ async def main() -> None:
     )
     args = parser.parse_args()
 
-    oai_key = os.getenv("OPENAI_API_KEY")
-    dg_key = os.getenv("DEEPGRAM_API_KEY")
-    if not oai_key or not dg_key:
+    if not os.getenv("OPENAI_API_KEY") or not os.getenv("DEEPGRAM_API_KEY"):
         raise SystemExit("Set OPENAI_API_KEY (TTS) and DEEPGRAM_API_KEY (STT).")
 
     preroll = 0 if args.no_preroll else PREROLL_FRAMES
@@ -229,13 +227,7 @@ async def main() -> None:
     transport = LocalTransport(LocalTransportConfig(audio_format=PCM16_MONO_24K))
 
     def stt_factory():
-        return create_stt_provider(
-            STTProviderConfig(
-                provider="deepgram",
-                api_key=dg_key,
-                params={"sample_rate": 24000, "event_bus": EventBus()},
-            )
-        )
+        return create_stt("deepgram", sample_rate=24000, event_bus=EventBus())
 
     try:
         async with AsyncExitStack() as resources:

@@ -75,16 +75,7 @@ class _InjectedVAD:
             yield None
 
 
-_CATALOG_TABLES = (
-    "providers",
-    "env_vars",
-    "extras",
-    "api_domains",
-    "probe_modules",
-    "capabilities",
-    "capability_resolvers",
-    "config_to_provider",
-)
+_CATALOG_TABLES = ("specs",)
 
 
 @contextmanager
@@ -361,16 +352,7 @@ def keyed_vad_catalog():
     from easycat.vad.factory import _CATALOG as vad_catalog
     from easycat.vad.factory import register_vad_provider
 
-    tables = (
-        "providers",
-        "env_vars",
-        "extras",
-        "api_domains",
-        "probe_modules",
-        "capabilities",
-        "capability_resolvers",
-        "config_to_provider",
-    )
+    tables = ("specs",)
     saved = {name: dict(getattr(vad_catalog, name)) for name in tables}
     discovered = vad_catalog._discovered
     register_vad_provider(
@@ -588,7 +570,7 @@ def test_a_registered_backend_without_an_extra_reports_its_missing_probe_module(
     A third-party provider registered with ``extra=None, probe_module=...`` has
     no extra for ``_role_gap`` to probe, and the doc paragraph next to
     ``register_vad_provider`` tells extension authors the planner reports it. The
-    catalog has always stored the value (``ProviderCatalog.probe_modules``);
+    catalog has always stored the value (``ProviderSpec.probe_module``);
     ``_decide_catalog_role`` / ``_decide_catalog_string`` carry it onto the decision so
     the gap loop can see it.
     """
@@ -828,7 +810,7 @@ def test_a_registered_stt_config_instance_still_reports_its_catalog_capabilities
 def test_a_registered_vad_config_instance_still_reports_its_catalog_capabilities() -> None:
     """The vad sibling: ``catalog.is_config_instance`` wins over the shape check.
 
-    ``_decide_vad`` asks the catalog BEFORE ``has_provider_shape``, so a
+    ``_decide_vad`` asks the catalog BEFORE ``is_provider_instance``, so a
     registered config never reaches ``_injected_decision``. (This row does not
     cover ``_decide_catalog_role``'s stt/tts early return — see the test above.)
     """

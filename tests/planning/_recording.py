@@ -111,10 +111,8 @@ class _FakeTransport:
 # assertion into a tautology of this recorder. ``_patch_transport_leaves`` below
 # patches the per-config-type factories *inside* it instead.
 _LEAF_TARGETS: tuple[tuple[str, str, type], ...] = (
-    ("stt", "create_stt_provider", _FakeSTT),
-    ("stt", "create_stt_provider_from_config", _FakeSTT),
-    ("tts", "create_tts_provider", _FakeTTS),
-    ("tts", "create_tts_provider_from_config", _FakeTTS),
+    ("stt", "create_stt", _FakeSTT),
+    ("tts", "create_tts", _FakeTTS),
     ("vad", "create_vad", _FakeVAD),
     ("noise", "create_noise_reducer", _FakeNoiseReducer),
     ("echo", "create_echo_canceller", _FakeEchoCanceller),

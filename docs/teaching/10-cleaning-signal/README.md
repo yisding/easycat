@@ -628,8 +628,8 @@ Compared with chapter 9's `estimate.py`:
 +    transport = transport_type(LocalTransportConfig(audio_format=PCM16_MONO_24K))
 
      def stt_factory():
-         return create_stt_provider(
-@@ -446,9 +508,24 @@
+         return create_stt("deepgram", sample_rate=24000, event_bus=EventBus())
+@@ -440,31 +502,48 @@
              resources.push_async_callback(transport.disconnect)
              await transport.connect()
 
@@ -655,8 +655,7 @@ Compared with chapter 9's `estimate.py`:
 
              client = AsyncOpenAI()
              resources.push_async_callback(close_if_supported, client)
-@@ -457,22 +534,24 @@
-             )
+             tts = create_tts("openai")
              resources.push_async_callback(close_if_supported, tts)
 
 -            print("Stops when you speak, and remembers what you heard. Ctrl-C to stop.\n")

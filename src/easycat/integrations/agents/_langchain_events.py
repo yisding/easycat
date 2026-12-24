@@ -176,10 +176,9 @@ def translate_stream_event(
     consumers that count ``tool_started`` / ``tool_result``.  The state
     dict is mutated in place across calls within a turn.
 
-    Dispatch is a per-event-type registry (``_EVENT_HANDLERS``),
-    mirroring the ``_PROVIDER_TO_CONFIG`` registry pattern used by the
-    STT/TTS factories: to support a new ``astream_events`` event type,
-    add a handler function and one registry entry.
+    Dispatch is a per-event-type registry (``_EVENT_HANDLERS``): to support
+    a new ``astream_events`` event type, add a handler function and one
+    registry entry.
     """
     if not isinstance(event, dict):
         return
@@ -729,9 +728,8 @@ def _resolve_tool_call_id(state: dict[str, Any] | None, run_id: str) -> str:
     return run_id
 
 
-# Per-event-type dispatch registry (the ``_PROVIDER_TO_CONFIG`` pattern):
-# adding support for a new ``astream_events`` event type is one handler
-# function plus one entry here.
+# Per-event-type dispatch registry: adding support for a new ``astream_events``
+# event type is one handler function plus one entry here.
 _EVENT_HANDLERS: dict[str, Callable[[_EventContext], Iterator[AgentBridgeEvent]]] = {
     "on_chat_model_start": _on_chat_model_start,
     "on_llm_start": _on_llm_start,

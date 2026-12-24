@@ -113,6 +113,12 @@ async def test_long_reply_survives_the_first_audio_probe(monkeypatch) -> None:
             for _ in range(30):
                 yield types.SimpleNamespace(type=TTSEventType.AUDIO, audio="one second")
 
+        async def stop(self):
+            pass
+
+        async def cancel(self):
+            pass
+
     probe = chapter.FirstAudioProbe(Speaker())
 
     assert await chapter.speak(probe, "a long story", tts=FastVoice()) == (30, 0)

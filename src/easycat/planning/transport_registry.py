@@ -88,7 +88,7 @@ class RoleBackend:
     # The importable module this backend needs even when it has NO pip extra; the
     # planner reports a selected backend whose probe is absent as an unbuildable
     # gap (``missing_backends``) rather than a missing extra. This mirrors the
-    # concept ``ProviderCatalog.probe_modules`` already exposes for registered
+    # concept ``ProviderSpec.probe_module`` already exposes for registered
     # providers. A backend that DOES declare an ``extra`` keeps the ordinary
     # missing-extra path (its probe comes from :func:`probe_module_for_extra`), so
     # this field is only read when ``extra is None``. ``None`` means the backend
@@ -309,10 +309,9 @@ def probe_module_for_extra(
             (candidate for candidate in provider_catalogs() if candidate.kind == catalog_kind),
             None,
         )
-        if catalog is not None and catalog.extras.get(provider) == extra:
-            declared_probe = catalog.probe_modules.get(provider)
-            if declared_probe is not None:
-                return declared_probe
+        spec = catalog.specs.get(provider) if catalog is not None else None
+        if spec is not None and spec.extra == extra and spec.probe_module is not None:
+            return spec.probe_module
 
     if extra in EXTRA_PROBE_MODULE:
         return EXTRA_PROBE_MODULE[extra]

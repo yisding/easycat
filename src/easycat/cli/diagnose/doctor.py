@@ -22,13 +22,12 @@ from rich.markup import escape
 from rich.table import Table
 
 from easycat._env import temporary_environ
+from easycat._provider_registry import credential_env_vars, provider_env_vars
 from easycat.cli._errors import cli_command
 from easycat.cli._output import emit_command_error, emit_json, json_envelope, stderr_console
 from easycat.cli.diagnose._env_checks import (
     _load_scaffold_requirements,
     _parse_env_file,
-    _provider_env,
-    _scoped_provider_env,
     check_env_vars,
     check_provider_reachability,
 )
@@ -345,11 +344,11 @@ def doctor(
     """Check credentials, extras, providers, audio backends, and local resources."""
     manifest_mode = manifest is not None or profile is not None
     selected_profile = profile or "default"
-    provider_env = _provider_env()
+    provider_env = credential_env_vars()
     _validate_doctor_scope(
         environment=environment,
         only_provider=only_provider,
-        provider_env=_scoped_provider_env(),
+        provider_env=provider_env_vars(),
         manifest_mode=manifest_mode,
         json_output=json_output,
     )

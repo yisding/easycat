@@ -276,15 +276,13 @@ from easycat.integrations.agents import PydanticAIBridge
 - `TTSProvider`
 - `VADProvider`
 - `NoiseReducerConfig`
-- `STTProviderConfig`
-- `TTSProviderConfig`
 - `VADConfig`
 - `available_stt_providers`
 - `available_tts_providers`
 - `available_vad_providers`
 - `create_noise_reducer`
-- `create_stt_provider`
-- `create_tts_provider`
+- `create_stt`
+- `create_tts`
 - `create_vad`
 - `register_stt_provider`
 - `register_tts_provider`

@@ -7,6 +7,7 @@ import pytest
 from easycat import (
     EasyConfig,
 )
+from easycat.errors import EasyCatError
 from easycat.stt.deepgram_provider import DeepgramSTTConfig
 from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTTConfig
 from easycat.tts.openai_tts import OpenAITTSConfig
@@ -30,8 +31,6 @@ def _restore_easycat_logger():
 def test_easycat_config_requires_stt_tts(monkeypatch: pytest.MonkeyPatch):
     # No key resolved and no stt/tts configured now routes through the
     # error catalog as EASYCAT_E203 (an EasyCatError, not a ValueError).
-    from easycat.errors import EasyCatError
-
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     with pytest.raises(EasyCatError) as excinfo:
         EasyConfig()
@@ -63,16 +62,16 @@ def test_debug_bool_false_rejected():
         EasyConfig(openai_api_key="test-key", debug=False)
 
 
-def test_missing_api_key_error_uses_catalog_name_for_deepgram():
-    with pytest.raises(ValueError, match=r"deepgram STT requires an API key"):
+def test_missing_api_key_error_names_the_deepgram_variable():
+    with pytest.raises(EasyCatError, match="Missing API key: DEEPGRAM_API_KEY"):
         EasyConfig(
             stt=DeepgramSTTConfig(api_key="", model="flux-general-en"),
             tts=OpenAITTSConfig(api_key="test-key"),
         )
 
 
-def test_missing_api_key_error_uses_catalog_name_for_openai_tts():
-    with pytest.raises(ValueError, match=r"openai TTS requires an API key"):
+def test_missing_api_key_error_names_the_openai_variable():
+    with pytest.raises(EasyCatError, match="Missing API key: OPENAI_API_KEY"):
         EasyConfig(
             stt=OpenAIRealtimeSTTConfig(api_key="stt-key"),
             tts=OpenAITTSConfig(api_key=""),
@@ -80,8 +79,6 @@ def test_missing_api_key_error_uses_catalog_name_for_openai_tts():
 
 
 def test_missing_openai_key_with_no_stt_tts_raises_e203(monkeypatch: pytest.MonkeyPatch):
-    from easycat.errors import EasyCatError
-
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     with pytest.raises(EasyCatError) as excinfo:
         EasyConfig()
@@ -90,8 +87,6 @@ def test_missing_openai_key_with_no_stt_tts_raises_e203(monkeypatch: pytest.Monk
 
 
 def test_whitespace_openai_env_key_is_treated_as_missing(monkeypatch: pytest.MonkeyPatch):
-    from easycat.errors import EasyCatError
-
     monkeypatch.setenv("OPENAI_API_KEY", " \t ")
     with pytest.raises(EasyCatError) as excinfo:
         EasyConfig()
@@ -99,18 +94,14 @@ def test_whitespace_openai_env_key_is_treated_as_missing(monkeypatch: pytest.Mon
 
 
 @pytest.mark.parametrize(
-    ("stt_key", "tts_key", "provider_name"),
-    [
-        (" \t ", "tts-key", "openai-realtime STT"),
-        ("stt-key", " \t ", "openai TTS"),
-    ],
+    ("stt_key", "tts_key"),
+    [(" \t ", "tts-key"), ("stt-key", " \t ")],
 )
 def test_whitespace_concrete_provider_key_is_rejected(
     stt_key: str,
     tts_key: str,
-    provider_name: str,
 ) -> None:
-    with pytest.raises(ValueError, match=rf"{provider_name} requires an API key"):
+    with pytest.raises(EasyCatError, match="Missing API key: OPENAI_API_KEY"):
         EasyConfig(
             stt=OpenAIRealtimeSTTConfig(api_key=stt_key),
             tts=OpenAITTSConfig(api_key=tts_key),

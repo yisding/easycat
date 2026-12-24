@@ -70,7 +70,6 @@ PUBLIC_API_SNAPSHOT = (
     "STTFinal",
     "STTPartial",
     "STTProvider",
-    "STTProviderConfig",
     "ScreeningResponse",
     "ScreeningTimedOut",
     "Session",
@@ -88,7 +87,6 @@ PUBLIC_API_SNAPSHOT = (
     "TTSAudio",
     "TTSMarkers",
     "TTSProvider",
-    "TTSProviderConfig",
     "TelephonyConfig",
     "TelnyxConnectionTransport",
     "ToolCallDelta",
@@ -124,9 +122,9 @@ PUBLIC_API_SNAPSHOT = (
     "available_vad_providers",
     "create_noise_reducer",
     "create_session",
-    "create_stt_provider",
+    "create_stt",
     "create_text_session",
-    "create_tts_provider",
+    "create_tts",
     "create_vad",
     "default_pronunciation_processors",
     "export_debug_bundle",
@@ -395,24 +393,20 @@ def test_documented_factory_surface_is_importable() -> None:
     # The recipes.py docstring and public API docs advertise these as the canonical
     # top-level factory functions, so they must resolve from ``easycat``.
     from easycat import (
-        STTProviderConfig,
-        TTSProviderConfig,
         create_noise_reducer,
         create_session,
-        create_stt_provider,
-        create_tts_provider,
+        create_stt,
+        create_tts,
         create_vad,
         register_vad_provider,
     )
 
     assert create_session.__name__ == "create_session"
-    assert create_stt_provider.__name__ == "create_stt_provider"
-    assert create_tts_provider.__name__ == "create_tts_provider"
+    assert create_stt.__name__ == "create_stt"
+    assert create_tts.__name__ == "create_tts"
     assert create_vad.__name__ == "create_vad"
-    assert register_vad_provider.__name__ == "register_vad_provider"
+    assert callable(register_vad_provider)
     assert create_noise_reducer.__name__ == "create_noise_reducer"
-    assert STTProviderConfig.__name__ == "STTProviderConfig"
-    assert TTSProviderConfig.__name__ == "TTSProviderConfig"
 
 
 def test_public_api_symbols_resolve() -> None:

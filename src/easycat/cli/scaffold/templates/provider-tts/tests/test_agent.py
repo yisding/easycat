@@ -16,7 +16,7 @@ import asyncio
 import re
 
 import pytest
-from easycat import TTSProviderConfig, available_tts_providers, create_tts_provider
+from easycat import available_tts_providers, create_tts
 from easycat.debug.testing import (
     assert_latency,
     assert_no_error,
@@ -38,7 +38,7 @@ class ScriptedReasoning:
 def test_register_makes_the_custom_tts_selectable() -> None:
     register()
     assert "tone" in available_tts_providers()
-    assert isinstance(create_tts_provider(TTSProviderConfig(provider="tone")), ToneTTS)
+    assert isinstance(create_tts("tone"), ToneTTS)
 
 
 def test_agent_wires_its_instructions() -> None:

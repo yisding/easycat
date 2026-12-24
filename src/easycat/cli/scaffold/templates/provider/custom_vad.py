@@ -62,7 +62,7 @@ class EnergyVAD:
 
 
 def register() -> None:
-    """Make ``vad="energy"`` available to configs, manifests, and plans."""
+    """Make ``vad="energy"`` available to ``create_vad`` and every config."""
     register_vad_provider(
         "energy",
         EnergyVAD,

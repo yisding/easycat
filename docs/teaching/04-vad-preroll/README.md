@@ -451,7 +451,7 @@ tuned.
  from easycat.recipes import speak
  from easycat.runtime import InMemoryRingBuffer, JournalRecordKind
  from easycat.runtime.capabilities import close_if_supported
- from easycat.stt.factory import STTProviderConfig, create_stt_provider
+ from easycat.stt.factory import create_stt
  from easycat.transports.local import LocalTransport
 -
 -SILENCE_TIMEOUT_S = 0.5  # no new text for this long means "you have finished"
@@ -813,7 +813,7 @@ tuned.
 
 
  def write_bundle(journal: InMemoryRingBuffer, session_id: str) -> None:
-@@ -288,35 +201,60 @@
+@@ -288,27 +201,52 @@
 
 
  async def main() -> None:
@@ -831,9 +831,7 @@ tuned.
 +    )
 +    args = parser.parse_args()
 +
-     oai_key = os.getenv("OPENAI_API_KEY")
-     dg_key = os.getenv("DEEPGRAM_API_KEY")
-     if not oai_key or not dg_key:
+     if not os.getenv("OPENAI_API_KEY") or not os.getenv("DEEPGRAM_API_KEY"):
 -        raise SystemExit("Set OPENAI_API_KEY (for TTS) and DEEPGRAM_API_KEY (for STT).")
 +        raise SystemExit("Set OPENAI_API_KEY (TTS) and DEEPGRAM_API_KEY (STT).")
 +
@@ -851,22 +849,11 @@ tuned.
 -    provider_errors: list[BaseException] = []
 -    event_bus = EventBus()
 -    event_bus.subscribe(Error, lambda event: provider_errors.append(event.exception))
--    stt = create_stt_provider(
--        STTProviderConfig(
--            provider="deepgram",
--            api_key=dg_key,
--            params={"sample_rate": 24000, "event_bus": event_bus},
-+    def stt_factory():
-+        return create_stt_provider(
-+            STTProviderConfig(
-+                provider="deepgram",
-+                api_key=dg_key,
-+                params={"sample_rate": 24000, "event_bus": EventBus()},
-+            )
-         )
--    )
+-    stt = create_stt("deepgram", sample_rate=24000, event_bus=event_bus)
 -
 -    print("Wear headphones. Nothing here cancels echo yet, so on speakers the bot hears itself.")
++    def stt_factory():
++        return create_stt("deepgram", sample_rate=24000, event_bus=EventBus())
 +
      try:
 -        await run_parrot(stt, transport, journal, provider_errors)

@@ -58,11 +58,9 @@ _register(
 )
 _register("easycat.noise_reduction", "NoiseReducerConfig", "create_noise_reducer")
 
-# Provider factory functions and explicit config types.
-_register("easycat.stt.factory", "STTProviderConfig", "create_stt_provider")
-_register("easycat.tts.factory", "TTSProviderConfig", "create_tts_provider")
-_register("easycat.stt.factory", "available_stt_providers", "register_stt_provider")
-_register("easycat.tts.factory", "available_tts_providers", "register_tts_provider")
+# Provider factory functions.
+_register("easycat.stt.factory", "available_stt_providers", "create_stt", "register_stt_provider")
+_register("easycat.tts.factory", "available_tts_providers", "create_tts", "register_tts_provider")
 
 # Speech and output-processing knobs commonly used by applications.
 _register(
@@ -194,10 +192,8 @@ PUBLIC_CONFIG_EXPORTS: frozenset[str] = frozenset(
         "LocalTransportConfig",
         "NoiseReducerConfig",
         "OutboundCallConfig",
-        "STTProviderConfig",
         "SessionConfig",
         "SmartTurnConfig",
-        "TTSProviderConfig",
         "TelephonyConfig",
         "TurnManagerConfig",
         "TwilioSessionActionConfig",

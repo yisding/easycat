@@ -231,9 +231,8 @@ fast one proves nothing.
 
 Strings and config objects are descriptions. EasyCat builds a new connection from them
 for each session, so one `VoiceApp` can hold them for every caller. The objects that
-`create_stt_provider(...)` and `create_tts_provider(...)` return are the live
-connections themselves, each carrying one caller's audio. Build those inside a
-`config_factory`, as in [chapter 1](../01-runtime-modes/).
+`create_stt(...)` and `create_tts(...)` return are the live connections themselves,
+each carrying one caller's audio. Build those inside a `config_factory`, as in [chapter 1](../01-runtime-modes/).
 
 ## Audio alignment stays automatic
 

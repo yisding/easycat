@@ -131,8 +131,8 @@ lives in
 
 Injecting an instance (above) works for one session. To make your provider
 selectable everywhere built-ins are — `stt="yours/model"` string shortcuts,
-`easycat doctor` credential checks, `easycat init` scaffold extras, and
-validation's URL redaction — register it with the catalog instead.
+`easycat doctor` credential checks, `easycat init` scaffold extras, and URL
+redaction — register it with the catalog instead.
 
 ```python
 from easycat import register_stt_provider
@@ -146,6 +146,7 @@ register_stt_provider(
     probe_module="easycat_yours",  # import checked by /health/ready
     capabilities=frozenset({"native_endpointing"}),  # if the provider owns turns
     api_domains=("yours.example.com",),  # optional: for URL redaction
+    probe_url="https://yours.example.com",  # optional: doctor's network check
 )
 ```
 
@@ -186,9 +187,9 @@ For the `"yours/model-name"` shortcut syntax, it also needs a `model` field.
 Use the same names as the built-in configs where they apply: `api_key`,
 `model`, `language`, `base_url`, and `sample_rate`.
 
-Once registered, `"yours"` participates in `create_stt_provider`,
-`available_stt_providers`, and `stt="yours/some-model"` resolution exactly
-like `"openai"` or `"deepgram"` do.
+Once registered, `"yours"` works like `"openai"` or `"deepgram"` in
+`create_stt("yours/some-model", ...)`, `available_stt_providers()`, and
+`stt="yours/some-model"`.
 
 What each metadata field feeds:
 
@@ -199,7 +200,8 @@ What each metadata field feeds:
 | `probe_module` | `/health/ready` import check; set this when the extra and Python module names differ, or when your provider ships no pip extra at all — `easycat plan` then reports it under `missing_backends` instead of reporting it ready |
 | `capabilities` | planner and session behavior; declare `native_endpointing` when STT finals own turn boundaries — `easycat plan` then marks the `vad` role `barge_in_only` |
 | `capability_resolver` | model/config-dependent capabilities; returns a `frozenset[str]` that is combined with static capabilities |
-| `api_domains` | validation's redaction, to scrub your API host from exported debug bundles |
+| `api_domains` | redaction, to scrub your API host from exported debug bundles |
+| `probe_url` | `easycat doctor`, to check that your API can be reached from this machine |
 
 When `native_endpointing` is declared, `EasyConfig` ends turns on STT FINAL
 events whose `ends_turn` is true, and leaves smart turn off. Omit it when the
@@ -281,5 +283,5 @@ of breaking every other provider.
   `PendingCommitReporter` capability) so the journal can explain commit
   decisions.
 - Need the session `EventBus`? Declare the optional `event_bus` field on the
-  provider config as shown above; both session construction and the public
-  factory inject it when the caller has not already supplied one.
+  provider config as shown above; session construction fills it when the caller
+  has not already supplied one.

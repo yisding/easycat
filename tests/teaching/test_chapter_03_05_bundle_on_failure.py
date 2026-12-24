@@ -45,8 +45,8 @@ async def test_failed_run_still_writes_a_bundle(
     spec.loader.exec_module(chapter)
 
     monkeypatch.setattr(chapter, "LocalTransport", BrokenTransport)
-    if hasattr(chapter, "create_stt_provider"):
-        monkeypatch.setattr(chapter, "create_stt_provider", lambda _config: object())
+    if hasattr(chapter, "create_stt"):
+        monkeypatch.setattr(chapter, "create_stt", lambda _spec, **_options: object())
     monkeypatch.setattr(chapter, "RUNS_DIR", tmp_path / "runs")
     monkeypatch.setattr(sys, "argv", [script])
     monkeypatch.setenv("OPENAI_API_KEY", "test")
@@ -96,7 +96,7 @@ async def test_blocking_agent_closes_its_long_lived_providers(monkeypatch, tmp_p
 
     monkeypatch.setattr(chapter, "LocalTransport", QuietTransport)
     monkeypatch.setattr(chapter, "create_vad", lambda _config: Closable("vad"))
-    monkeypatch.setattr(chapter, "create_tts_provider", lambda _config: Closable("tts"))
+    monkeypatch.setattr(chapter, "create_tts", lambda _spec: Closable("tts"))
     monkeypatch.setattr(chapter, "collect_turns", failing_turns)
     monkeypatch.setattr(chapter, "RUNS_DIR", tmp_path / "runs")
     monkeypatch.setenv("OPENAI_API_KEY", "test")

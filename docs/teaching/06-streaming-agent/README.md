@@ -416,9 +416,9 @@ After that, [chapter 8](../08-smart-turn/) shortens the wait before the transcri
  from easycat.runtime.capabilities import close_if_supported
 +from easycat.session import split_at_sentence_boundaries
 +from easycat.strip_markdown import strip_markdown
- from easycat.stt.factory import STTProviderConfig, create_stt_provider
+ from easycat.stt.factory import create_stt
  from easycat.transports.local import LocalTransport
- from easycat.tts.factory import TTSProviderConfig, create_tts_provider
+ from easycat.tts.factory import create_tts
 +from easycat.tts.input import TTSInput
  from easycat.vad import VADConfig
  from easycat.vad.factory import create_vad
@@ -727,8 +727,8 @@ After that, [chapter 8](../08-smart-turn/) shortens the wait before the transcri
 
 
  async def collect_turns(transport, detector, stt_factory, client, tts, journal) -> None:
-@@ -340,7 +359,7 @@
-             )
+@@ -332,7 +351,7 @@
+             tts = create_tts("openai")
              resources.push_async_callback(close_if_supported, tts)
 
 -            print("Ask something that needs a long answer. Count the silence.\n")

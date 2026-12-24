@@ -132,8 +132,8 @@ energy = "my_energy_vad:register"
 ```
 
 EasyCat loads this group lazily on the first VAD lookup. Registration metadata
-also accepts `extra`, `probe_module`, `capabilities`, optional `env_var`, and
-`api_domains`, matching the STT/TTS catalogs. Local VADs normally omit
+also accepts `extra`, `probe_module`, `capabilities`, optional `env_var`,
+`api_domains`, and `probe_url`, matching the STT/TTS catalogs. Local VADs normally omit
 `env_var`; no dummy API key is required.
 
 A built-in or registered backend may declare a probe module so the planner can

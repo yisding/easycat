@@ -107,11 +107,10 @@ Every keyword `EasyConfig(...)` accepts as a real (stored) field:
 - `openai_api_key` — explicit OpenAI key for the default STT/TTS chain;
   falls back to the `OPENAI_API_KEY` environment variable.
 - `stt` — speech-to-text selection: a shortcut string such as
-  `"deepgram/flux"`, a provider config dataclass, a named
-  `STTProviderConfig`, or a live `STTProvider` instance. Unset → OpenAI
-  realtime STT.
-- `tts` — text-to-speech selection: shortcut string, config dataclass, named
-  `TTSProviderConfig`, or live `TTSProvider` instance. Unset → OpenAI TTS.
+  `"deepgram/flux"`, a provider config dataclass, or a live `STTProvider`
+  instance. Unset → OpenAI realtime STT.
+- `tts` — text-to-speech selection: shortcut string, config dataclass, or live
+  `TTSProvider` instance. Unset → OpenAI TTS.
 - `vad` — a registered shortcut string, `VADConfig`, or a live
   `VADProvider`; backend auto-resolves Silero → FunASR → TEN unless
   forced via `VADConfig.backend`. With an STT that ends turns itself, the VAD

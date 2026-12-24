@@ -110,10 +110,8 @@ def test_preview_never_calls_a_role_constructor_easyconfig(
     def boom(*_a: object, **_k: object) -> object:
         raise AssertionError("the planner must never construct a provider")
 
-    monkeypatch.setattr(stt_mod, "create_stt_provider", boom)
-    monkeypatch.setattr(stt_mod, "create_stt_provider_from_config", boom)
-    monkeypatch.setattr(tts_mod, "create_tts_provider", boom)
-    monkeypatch.setattr(tts_mod, "create_tts_provider_from_config", boom)
+    monkeypatch.setattr(stt_mod, "create_stt", boom)
+    monkeypatch.setattr(tts_mod, "create_tts", boom)
     monkeypatch.setattr(vad_mod, "create_vad", boom)
     monkeypatch.setattr(noise_mod, "create_noise_reducer", boom)
     monkeypatch.setattr(echo_mod, "create_echo_canceller", boom)
@@ -142,10 +140,8 @@ def test_preview_never_calls_a_role_constructor_voiceprofile(
     def boom(*_a: object, **_k: object) -> object:
         raise AssertionError("the planner must never construct a provider")
 
-    monkeypatch.setattr(stt_mod, "create_stt_provider", boom)
-    monkeypatch.setattr(stt_mod, "create_stt_provider_from_config", boom)
-    monkeypatch.setattr(tts_mod, "create_tts_provider", boom)
-    monkeypatch.setattr(tts_mod, "create_tts_provider_from_config", boom)
+    monkeypatch.setattr(stt_mod, "create_stt", boom)
+    monkeypatch.setattr(tts_mod, "create_tts", boom)
     monkeypatch.setattr(vad_mod, "create_vad", boom)
     monkeypatch.setattr(noise_mod, "create_noise_reducer", boom)
     monkeypatch.setattr(echo_mod, "create_echo_canceller", boom)

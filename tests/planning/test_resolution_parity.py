@@ -162,16 +162,7 @@ def restore_provider_catalogs():
     from easycat.noise_reduction import _CATALOG as noise_catalog
     from easycat.vad.factory import _CATALOG as vad_catalog
 
-    tables = (
-        "providers",
-        "env_vars",
-        "extras",
-        "api_domains",
-        "probe_modules",
-        "capabilities",
-        "capability_resolvers",
-        "config_to_provider",
-    )
+    tables = ("specs",)
     catalogs = (vad_catalog, noise_catalog, echo_catalog)
     snapshots = [
         (catalog, {name: dict(getattr(catalog, name)) for name in tables}, catalog._discovered)
@@ -881,8 +872,8 @@ def test_inline_credential_constructs_while_the_plan_blocks_on_missing_env(
 
     built = capture_construction(monkeypatch, config)
     try:
-        assert built.stt_spec is config.stt
-        assert built.tts_spec is config.tts
+        assert built.stt_spec.api_key == "sk-inline"
+        assert built.tts_spec.api_key == "sk-inline"
     finally:
         import asyncio
 

@@ -20,18 +20,13 @@ import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, TypedDict, Unpack, cast
+from typing import TYPE_CHECKING, Any, Literal, TypedDict, Unpack
 
 from easycat._credentials import has_usable_credential
 from easycat.config._provider_configs import (
     _catalog_for,
-    _catalog_provider_name,
     _normalize_smart_turn_config,
-    _provider_display_name,
-    _provider_requires_api_key,
-    _resolve_named_provider_config,
     _stt_uses_native_endpointing,
-    _with_resolved_api_key,
 )
 from easycat.config._telephony_config import TelephonyConfig
 from easycat.config._validation import (
@@ -60,7 +55,7 @@ from easycat.runtime.capabilities import default_echo_cancellation_enabled
 from easycat.session._types import _validate_caller_id_exposure
 from easycat.session.actions import SessionActionExecutor, SessionActions
 from easycat.smart_turn import SmartTurnConfig
-from easycat.stt.factory import STTConfig, STTProviderConfig, parse_stt_string
+from easycat.stt.factory import parse_stt_string
 from easycat.stt.openai_realtime_provider import OpenAIRealtimeSTTConfig
 
 # Lightweight, config-only dataclasses needed at *module* scope — for the
@@ -79,7 +74,7 @@ from easycat.transports.telnyx_media import TelnyxTransportConfig
 from easycat.transports.twilio_media import TwilioTransportConfig
 from easycat.transports.websocket import WebSocketTransportConfig
 from easycat.transports.webtransport import WebTransportTransportConfig
-from easycat.tts.factory import TTSConfig, TTSProviderConfig, is_tts_config, parse_tts_string
+from easycat.tts.factory import is_tts_config, parse_tts_string
 from easycat.tts.openai_tts import OpenAITTSConfig
 from easycat.turn_manager import TurnManagerConfig, TurnMode
 from easycat.vad import VADConfig, parse_vad_string
@@ -230,10 +225,9 @@ class EasyConfig(_AgentSessionConfig):
 
     Fields:
         stt / tts: Speech provider selection. Accepts provider shortcut
-            strings (for example ``"deepgram/nova-2"``), concrete provider
-            config dataclasses, named ``STTProviderConfig`` /
-            ``TTSProviderConfig`` wrappers, or already-built provider instances
-            that implement EasyCat's provider Protocols. Leave both unset with
+            strings (for example ``"deepgram/nova-2"``), provider config
+            dataclasses, or already-built provider instances that implement
+            EasyCat's provider Protocols. Leave both unset with
             ``openai_api_key`` (or ``OPENAI_API_KEY``) to use the default OpenAI
             realtime STT + TTS chain.
         vad: A built-in/registered shortcut string, ``VADConfig``, registered
@@ -266,8 +260,8 @@ class EasyConfig(_AgentSessionConfig):
     """
 
     openai_api_key: str | None = field(default=None, repr=False)
-    stt: STTConfig | STTProviderConfig | STTProvider | str | None = None
-    tts: TTSConfig | TTSProviderConfig | TTSProvider | str | None = None
+    stt: str | STTProvider | Any | None = None
+    tts: str | TTSProvider | Any | None = None
     vad: VADConfig | VADProvider | str = field(default_factory=VADConfig)
     noise_reduction: NoiseReducerConfig | NoiseReducer | str | None = None
     echo_cancellation: EchoCancellationConfig | EchoCanceller | str | None = None
@@ -345,13 +339,12 @@ class EasyConfig(_AgentSessionConfig):
         self._smart_turn_default_snapshot: SmartTurnConfig | None = None
         self._renormalize_smart_turn()
 
-        # Catalog membership (not an isinstance against the built-in
-        # ``TTSConfig`` union) so third-party configs registered via
+        # Catalog membership, so third-party configs registered via
         # ``register_tts_provider`` take the same alignment path.
         if is_tts_config(self.tts) and self.auto_align_tts_output_to_transport:
             from ._tts_alignment import align_tts_config_to_transport
 
-            self.tts = align_tts_config_to_transport(cast(TTSConfig, self.tts), self.transport)
+            self.tts = align_tts_config_to_transport(self.tts, self.transport)
         if self.echo_cancellation is None:
             self.echo_cancellation = self._default_echo_cancellation_for_transport()
         elif self.enable_echo_cancellation is not None:
@@ -478,20 +471,8 @@ class EasyConfig(_AgentSessionConfig):
         """Resolve every named audio-stage provider before validation/planning."""
         if isinstance(self.stt, str):
             self.stt = parse_stt_string(self.stt, api_key_overrides=api_key_overrides)
-        elif isinstance(self.stt, STTProviderConfig):
-            self.stt = _resolve_named_provider_config(
-                self.stt,
-                "STT",
-                api_key_overrides,
-            )
         if isinstance(self.tts, str):
             self.tts = parse_tts_string(self.tts, api_key_overrides=api_key_overrides)
-        elif isinstance(self.tts, TTSProviderConfig):
-            self.tts = _resolve_named_provider_config(
-                self.tts,
-                "TTS",
-                api_key_overrides,
-            )
         if isinstance(self.vad, str):
             self.vad = parse_vad_string(self.vad)
         if isinstance(self.noise_reduction, str):
@@ -543,44 +524,19 @@ class EasyConfig(_AgentSessionConfig):
             raise EasyConfigError("STT configuration is required.")
         if self.tts is None:
             raise EasyConfigError("TTS configuration is required.")
-        provider_configs: tuple[tuple[Literal["stt", "tts"], Literal["STT", "TTS"]], ...] = (
-            ("stt", "STT"),
-            ("tts", "TTS"),
-        )
         # A programmatic ``openai_api_key`` overrides ``OPENAI_API_KEY`` for
-        # typed configs exactly as it does for string/wrapper specs.
+        # typed configs exactly as it does for string specs.
         api_key_overrides = (
             {"OPENAI_API_KEY": self.openai_api_key}
             if has_usable_credential(self.openai_api_key)
-            else {}
+            else None
         )
-        for attr, kind in provider_configs:
-            cfg = getattr(self, attr)
-            if _provider_requires_api_key(cfg, kind) and not has_usable_credential(
-                getattr(cfg, "api_key", None)
-            ):
-                # Also check the credential override and ambient env var so
-                # typed configs match string/wrapper (gh 1018).
-                provider_name = _catalog_provider_name(cfg, kind)
-                env_var = (
-                    _catalog_for(kind).env_vars.get(provider_name)
-                    if provider_name is not None
-                    else None
-                )
-                resolved_key = (
-                    (api_key_overrides.get(env_var) or os.getenv(env_var)) if env_var else None
-                )
-                if has_usable_credential(resolved_key):
-                    # Inject the resolved credential so create_session
-                    # succeeds (gh 1041 review).  Store it on a copy: the
-                    # caller's config may be a shared default reused across
-                    # EasyConfigs with different ``openai_api_key`` values.
-                    cfg = _with_resolved_api_key(cfg, resolved_key)
-                    setattr(self, attr, cfg)
-                    if has_usable_credential(getattr(cfg, "api_key", None)):
-                        continue
-                name = _provider_display_name(cfg, kind)
-                raise EasyConfigError(f"{name} requires an API key.")
+        self.stt = _catalog_for("STT").with_credential(
+            self.stt, api_key_overrides=api_key_overrides
+        )
+        self.tts = _catalog_for("TTS").with_credential(
+            self.tts, api_key_overrides=api_key_overrides
+        )
 
     # ── Factory presets ──────────────────────────────────────────
     #

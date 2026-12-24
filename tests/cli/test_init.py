@@ -13,7 +13,7 @@ import pytest
 from rich.console import Console
 from typer.testing import CliRunner
 
-from easycat._provider_registry import stt_tts_catalogs
+from easycat._provider_registry import provider_env_vars, provider_extras, stt_tts_catalogs
 from easycat.cli._app import app
 from easycat.cli.scaffold import init as init_module
 from easycat.cli.scaffold._schema import available_templates
@@ -669,15 +669,13 @@ def test_scaffold_provider_shortcuts_have_install_and_env_mappings() -> None:
     credentialed_provider_names = {
         name
         for catalog in stt_tts_catalogs()
-        for name, env_var in catalog.env_vars.items()
-        if env_var is not None
+        for name, spec in catalog.specs.items()
+        if spec.env_var is not None
     }
 
-    missing_extras = sorted(provider_names - set(init_module._provider_to_extra()))
-    missing_env_vars = sorted(
-        credentialed_provider_names - set(init_module._provider_to_env_var())
-    )
-    unknown_extras = sorted(set(init_module._provider_to_extra().values()) - known_extras)
+    missing_extras = sorted(provider_names - set(provider_extras()))
+    missing_env_vars = sorted(credentialed_provider_names - set(provider_env_vars()))
+    unknown_extras = sorted(set(provider_extras().values()) - known_extras)
 
     assert not missing_extras, "Scaffold missing provider extra mappings: " + ", ".join(
         missing_extras

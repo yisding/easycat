@@ -34,6 +34,12 @@ class ThreeChunkTTS:
                 audio=AudioChunk(data=b"\x00\x00" * 480, format=PCM16_MONO_24K),
             )
 
+    async def stop(self) -> None:
+        pass
+
+    async def cancel(self) -> None:
+        pass
+
 
 class PickyTransport:
     """Accepts the first and third chunk, rejects the second."""

@@ -53,39 +53,15 @@ def test_openai_defaults_match_the_planner_default_provider_names():
     from easycat.tts.factory import _CATALOG as tts_catalog
 
     config = EasyConfig(openai_api_key="test-key")
-    assert type(config.stt) is stt_catalog.providers["openai-realtime"][1]
+    assert type(config.stt) is stt_catalog.specs["openai-realtime"].config_cls
     assert EasyConfig(openai_api_key="test-key", stt="openai-realtime").stt == config.stt
-    assert type(config.tts) is tts_catalog.providers["openai"][1]
+    assert type(config.tts) is tts_catalog.specs["openai"].config_cls
 
     plan = build_provider_plan(
         VoiceProfile(name="default", transport="local"), environ={"OPENAI_API_KEY": "test-key"}
     )
     assert plan.selected["stt"].config_type == type(config.stt).__name__
     assert plan.selected["tts"].config_type == type(config.tts).__name__
-
-
-def test_unknown_named_stt_provider_still_raises_from_requires_api_key():
-    """DX1-2: the ``strict=True`` carve-out of the collapsed catalog lookup.
-
-    ``_provider_requires_api_key`` has always let ``catalog.validate_name``
-    raise ``EASYCAT_E104`` for an unknown NAMED provider. The shared
-    ``_catalog_provider_name`` helper swallows that failure by default, so the
-    strict flag is load-bearing: without it the caller would silently fall
-    through to the ``hasattr(cfg, "api_key")`` heuristic and the coded error
-    would disappear.
-    """
-    from easycat.config._provider_configs import _catalog_provider_name, _provider_requires_api_key
-    from easycat.errors import EasyCatError
-    from easycat.stt.factory import STTProviderConfig
-
-    unknown = STTProviderConfig(provider="definitely-not-a-provider")
-    with pytest.raises(EasyCatError) as excinfo:
-        _provider_requires_api_key(unknown, "STT")
-    assert excinfo.value.code == "EASYCAT_E104"
-
-    # The lenient default is what ``_validate``'s ambient-credential lookup and
-    # ``_provider_display_name`` need: no raise, just "unknown".
-    assert _catalog_provider_name(unknown, "STT") is None
 
 
 def test_easycat_config_defaults_debug_to_light():
