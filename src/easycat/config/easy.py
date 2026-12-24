@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypedDict, Unpack
@@ -301,16 +301,8 @@ class EasyConfig(_AgentSessionConfig):
         # Resolve string-keyed provider shortcuts ("deepgram/flux" →
         # DeepgramSTTConfig(...)) before any downstream validation. Typed
         # configs still take precedence — users can pass a concrete
-        # DeepgramSTTConfig and keep full control. A programmatic
-        # ``openai_api_key`` is passed directly to the parser as a
-        # per-call credential override, avoiding process-global
-        # ``os.environ`` mutation during config construction.
-        api_key_overrides = (
-            {"OPENAI_API_KEY": self.openai_api_key}
-            if has_usable_credential(self.openai_api_key)
-            else None
-        )
-        self._resolve_provider_shortcuts(api_key_overrides)
+        # DeepgramSTTConfig and keep full control.
+        self._resolve_provider_shortcuts()
 
         if has_usable_credential(self.openai_api_key):
             if self.stt is None:
@@ -376,12 +368,7 @@ class EasyConfig(_AgentSessionConfig):
             raise EasyConfigError(
                 "agent is required for an audio session. Pass agent=... to EasyConfig."
             )
-        api_key_overrides = (
-            {"OPENAI_API_KEY": self.openai_api_key}
-            if has_usable_credential(self.openai_api_key)
-            else None
-        )
-        self._resolve_provider_shortcuts(api_key_overrides)
+        self._resolve_provider_shortcuts()
         self._renormalize_smart_turn()
         self.turn_taking.validate()
         if self.telephony is not None:
@@ -461,18 +448,29 @@ class EasyConfig(_AgentSessionConfig):
             required_ms,
         )
 
-    def _resolve_provider_shortcuts(self, api_key_overrides: dict[str, str] | None) -> None:
+    def _environ(self) -> Mapping[str, str]:
+        """The environment, with ``openai_api_key`` in place of ``OPENAI_API_KEY``."""
+        if not has_usable_credential(self.openai_api_key):
+            return os.environ
+        return {**os.environ, "OPENAI_API_KEY": self.openai_api_key}
+
+    def _resolve_provider_shortcuts(self) -> None:
         """Resolve every named audio-stage provider before validation."""
+        environ = self._environ()
         if isinstance(self.stt, str):
-            self.stt = parse_stt_string(self.stt, api_key_overrides=api_key_overrides)
+            self.stt = parse_stt_string(self.stt, environ=environ)
         if isinstance(self.tts, str):
-            self.tts = parse_tts_string(self.tts, api_key_overrides=api_key_overrides)
+            self.tts = parse_tts_string(self.tts, environ=environ)
         if isinstance(self.vad, str):
-            self.vad = parse_vad_string(self.vad)
+            self.vad = parse_vad_string(self.vad, environ=environ)
         if isinstance(self.noise_reduction, str):
-            self.noise_reduction = parse_noise_reducer_string(self.noise_reduction)
+            self.noise_reduction = parse_noise_reducer_string(
+                self.noise_reduction, environ=environ
+            )
         if isinstance(self.echo_cancellation, str):
-            self.echo_cancellation = parse_echo_canceller_string(self.echo_cancellation)
+            self.echo_cancellation = parse_echo_canceller_string(
+                self.echo_cancellation, environ=environ
+            )
 
     def _default_echo_cancellation_for_transport(self) -> EchoCancellationConfig:
         # ``enable_echo_cancellation`` is tri-state: None means "use the
@@ -518,19 +516,9 @@ class EasyConfig(_AgentSessionConfig):
             raise EasyConfigError("STT configuration is required.")
         if self.tts is None:
             raise EasyConfigError("TTS configuration is required.")
-        # A programmatic ``openai_api_key`` overrides ``OPENAI_API_KEY`` for
-        # typed configs exactly as it does for string specs.
-        api_key_overrides = (
-            {"OPENAI_API_KEY": self.openai_api_key}
-            if has_usable_credential(self.openai_api_key)
-            else None
-        )
-        self.stt = _catalog_for("STT").with_credential(
-            self.stt, api_key_overrides=api_key_overrides
-        )
-        self.tts = _catalog_for("TTS").with_credential(
-            self.tts, api_key_overrides=api_key_overrides
-        )
+        environ = self._environ()
+        self.stt = _catalog_for("STT").with_credential(self.stt, environ=environ)
+        self.tts = _catalog_for("TTS").with_credential(self.tts, environ=environ)
 
     # ── Factory presets ──────────────────────────────────────────
     #

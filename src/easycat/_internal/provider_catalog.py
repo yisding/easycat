@@ -58,13 +58,13 @@ def _with_fields(config: Any, values: Mapping[str, Any]) -> Any:
     return clone
 
 
-def _resolve_api_key(env_var: str, given: object, overrides: Mapping[str, str] | None) -> str:
-    """Return the key the caller gave, else the override, else the environment variable's.
+def _resolve_api_key(env_var: str, given: object, environ: Mapping[str, str] | None) -> str:
+    """Return the key the caller gave, else the one in ``environ``.
 
-    ``overrides`` maps an environment variable name to a key. Raises
-    ``EASYCAT_E203`` when every candidate is missing or blank.
+    ``environ`` is the process environment unless the caller passes another.
+    Raises ``EASYCAT_E203`` when both are missing or blank.
     """
-    for key in (given, (overrides or {}).get(env_var), os.getenv(env_var)):
+    for key in (given, (os.environ if environ is None else environ).get(env_var)):
         if has_usable_credential(key):
             return key
     raise EASYCAT_E203(var=env_var)
@@ -348,7 +348,7 @@ class ProviderCatalog:
         spec: str,
         options: Mapping[str, Any] | None = None,
         *,
-        api_key_overrides: Mapping[str, str] | None = None,
+        environ: Mapping[str, str] | None = None,
     ) -> Any:
         """Turn ``"provider"`` or ``"provider/model"`` into a config with its API key."""
         provider, _, model = (part.strip() for part in spec.partition("/"))
@@ -364,14 +364,12 @@ class ProviderCatalog:
         values = {"model": model, **(options or {})} if model else dict(options or {})
         if provider_spec.env_var is not None:
             values["api_key"] = _resolve_api_key(
-                provider_spec.env_var, values.get("api_key"), api_key_overrides
+                provider_spec.env_var, values.get("api_key"), environ
             )
         with self._readable_errors("Invalid options for", name):
             return provider_spec.config_cls(**values)
 
-    def with_credential(
-        self, config: Any, *, api_key_overrides: Mapping[str, str] | None = None
-    ) -> Any:
+    def with_credential(self, config: Any, *, environ: Mapping[str, str] | None = None) -> Any:
         """Return ``config`` with a usable API key, or raise ``EASYCAT_E203``.
 
         A key found elsewhere goes on a copy, because the caller may share one
@@ -382,7 +380,7 @@ class ProviderCatalog:
         if env_var is None:
             return config
         given = getattr(config, "api_key", None)
-        api_key = _resolve_api_key(env_var, given, api_key_overrides)
+        api_key = _resolve_api_key(env_var, given, environ)
         if api_key == given:
             return config
         with self._readable_errors("Invalid options for", name):

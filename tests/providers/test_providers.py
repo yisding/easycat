@@ -231,21 +231,21 @@ def test_provider_catalog_options_win_over_the_config_and_leave_it_unchanged():
         catalog.create(config, {"unknown": True})
 
 
-def test_provider_catalog_key_order_is_given_then_override_then_environment(
+def test_provider_catalog_key_order_is_given_then_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     catalog = _known_catalog()
     monkeypatch.setenv("KNOWN_API_KEY", "ambient")
-    overrides = {"KNOWN_API_KEY": "override"}
+    environ = {"KNOWN_API_KEY": "passed"}
 
     given = _CatalogConfig(api_key="given")
     blank = _CatalogConfig(api_key=" ")
 
-    assert catalog.with_credential(given, api_key_overrides=overrides) is given
-    assert catalog.with_credential(blank, api_key_overrides=overrides).api_key == "override"
+    assert catalog.with_credential(given, environ=environ) is given
+    assert catalog.with_credential(blank, environ=environ).api_key == "passed"
     assert catalog.with_credential(blank).api_key == "ambient"
     assert blank.api_key == " "
-    assert catalog.parse_string("known", api_key_overrides=overrides).api_key == "override"
+    assert catalog.parse_string("known", environ=environ).api_key == "passed"
     assert catalog.parse_string("known").api_key == "ambient"
 
 
@@ -287,17 +287,14 @@ def test_provider_catalog_rejects_an_unregistered_config():
         _known_catalog().create(3)
 
 
-def test_provider_catalog_parse_rejects_blank_override_and_environment(
+def test_provider_catalog_parse_rejects_a_blank_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     catalog = _known_catalog()
 
-    with pytest.raises(EasyCatError) as override_error:
-        catalog.parse_string(
-            "known/model",
-            api_key_overrides={"KNOWN_API_KEY": "   "},
-        )
-    assert override_error.value.code == "EASYCAT_E203"
+    with pytest.raises(EasyCatError) as passed_error:
+        catalog.parse_string("known/model", environ={"KNOWN_API_KEY": "   "})
+    assert passed_error.value.code == "EASYCAT_E203"
 
     monkeypatch.setenv("KNOWN_API_KEY", "\t ")
     with pytest.raises(EasyCatError) as env_error:
