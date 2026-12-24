@@ -124,33 +124,24 @@ class _BlockingArtifactStore:
 
 
 @pytest.mark.asyncio
-async def test_outbound_identity_subscription_is_session_scoped_on_shared_bus() -> None:
-    bus = EventBus(handler_error_policy="raise")
-    victim = Session(
-        SessionConfig(runtime_mode="text_session", event_bus=bus, session_id="victim-session")
-    )
-    other = Session(
-        SessionConfig(runtime_mode="text_session", event_bus=bus, session_id="other-session")
-    )
-    config_factory._subscribe_outbound_identity(victim)
-    config_factory._subscribe_outbound_identity(other)
+async def test_outbound_identity_comes_from_the_initiated_call() -> None:
+    session = Session(SessionConfig(runtime_mode="text_session"))
+    config_factory._subscribe_outbound_identity(session)
 
     try:
-        await bus.emit(
+        await session.event_bus.emit(
             CallInitiated(
-                session_id=victim.session_id,
-                call_sid="CA-victim",
+                session_id=session.session_id,
+                call_sid="CA-outbound",
                 to="+15551112222",
                 from_="+15559876543",
             )
         )
 
-        assert victim.call_identity is not None
-        assert victim.call_identity.call_sid == "CA-victim"
-        assert other.call_identity is None
+        assert session.call_identity is not None
+        assert session.call_identity.call_sid == "CA-outbound"
     finally:
-        await victim.stop(force=True)
-        await other.stop(force=True)
+        await session.stop(force=True)
 
 
 @pytest.mark.asyncio
@@ -166,7 +157,7 @@ async def test_session_stop_releases_outbound_identity_subscription_only() -> No
     await session.stop(force=True)
 
     assert external.active is True
-    assert bus.subscribers(CallInitiated) == [observed.append]
+    assert bus._handlers[CallInitiated] == [observed.append]
     event = CallInitiated(
         session_id="another-session",
         call_sid="CA-other",

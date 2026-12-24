@@ -150,9 +150,9 @@ async def test_session_stop_cancels_outbound_hold_audio_helper() -> None:
     )
 
     assert wiring in session.telephony.helpers
-    assert wiring._on_screening_response not in bus.subscribers(ScreeningResponse)
+    assert wiring._on_screening_response not in bus._handlers[ScreeningResponse]
     await session.start()
-    assert wiring._on_screening_response in bus.subscribers(ScreeningResponse)
+    assert wiring._on_screening_response in bus._handlers[ScreeningResponse]
     wiring.play_hold_audio("please hold")
     await hold_started.wait()
     hold_task = wiring._hold_audio_task
@@ -163,7 +163,7 @@ async def test_session_stop_cancels_outbound_hold_audio_helper() -> None:
     with pytest.raises(asyncio.CancelledError):
         await hold_task
     assert hold_task.cancelled()
-    assert wiring._on_screening_response not in bus.subscribers(ScreeningResponse)
+    assert wiring._on_screening_response not in bus._handlers[ScreeningResponse]
 
 
 def test_transport_kind_local() -> None:

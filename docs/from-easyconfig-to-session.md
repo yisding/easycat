@@ -171,7 +171,7 @@ dataclasses — that `create_session(...)` resolves and wires for you. The
 bottom rung swaps descriptors for live provider *instances*. Reach for it
 when `EasyConfig` cannot express your wiring: you construct providers
 yourself (custom credentials flow, a provider EasyCat does not ship, a
-test double), or you need raw pipeline fields like a shared `EventBus`,
+test double), or you need raw pipeline fields like your own `EventBus`,
 a custom `TurnManager`, your own journal, or an injected outbound audio
 queue. If you only need to hand-build the providers, use
 `Session.from_providers(...)`; spell out `SessionConfig` only when you
@@ -187,7 +187,7 @@ session = Session(
         vad=my_vad,
         transport=my_transport,
         agent=my_agent,
-        event_bus=shared_bus,
+        event_bus=my_bus,  # one bus per session
     )
 )
 ```

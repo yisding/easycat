@@ -216,8 +216,7 @@ async def test_start_preserves_warmup_error_and_blocks_restart_after_failed_roll
     assert isinstance(session._lifecycle_cleanup_error, RuntimeError)
     assert session._event_subscriptions == []
     assert external.active is True
-    assert bus.subscribers(TurnStarted) == [observed.append]
-    assert getattr(bus, "_easycat_was_shared_by_sessions", False)
+    assert bus._handlers[TurnStarted] == [observed.append]
 
     with pytest.raises(RuntimeError, match="cleanup is incomplete"):
         await session.start()

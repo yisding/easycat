@@ -149,52 +149,6 @@ async def test_session_on_convenience_method():
 
 
 @pytest.mark.asyncio
-async def test_shared_event_bus_scopes_session_convenience_handlers() -> None:
-    bus = EventBus(handler_error_policy="raise")
-    victim = Session(_full_config(event_bus=bus, session_id="victim-session"))
-    other = Session(_full_config(event_bus=bus, session_id="other-session"))
-    transcripts: list[str] = []
-    agent_finals: list[str] = []
-    on_registrations = victim.on(user_transcript=transcripts.append)
-    agent_registrations = victim.subscribe_agent_events(
-        on_final=lambda event: agent_finals.append(event.text)
-    )
-
-    try:
-        await bus.emit(STTFinal(text="other transcript", session_id=other.session_id))
-        await bus.emit(AgentFinal(text="other response", session_id=other.session_id))
-        await bus.emit(STTFinal(text="ambiguous transcript"))
-        await bus.emit(AgentFinal(text="ambiguous response"))
-
-        assert transcripts == []
-        assert agent_finals == []
-
-        await bus.emit(STTFinal(text="victim transcript", session_id=victim.session_id))
-        await bus.emit(AgentFinal(text="victim response", session_id=victim.session_id))
-
-        assert transcripts == ["victim transcript"]
-        assert agent_finals == ["victim response"]
-
-        victim.unsubscribe_handlers(on_registrations)
-        victim.unsubscribe_handlers(agent_registrations)
-        registration_handlers = {
-            handler for _event_type, handler in (*on_registrations, *agent_registrations)
-        }
-        assert all(
-            subscription.handler not in registration_handlers
-            for subscription in victim._event_subscriptions
-        )
-        await bus.emit(STTFinal(text="after unsubscribe", session_id=victim.session_id))
-        await bus.emit(AgentFinal(text="after unsubscribe", session_id=victim.session_id))
-
-        assert transcripts == ["victim transcript"]
-        assert agent_finals == ["victim response"]
-    finally:
-        await victim.stop(force=True)
-        await other.stop(force=True)
-
-
-@pytest.mark.asyncio
 async def test_session_stop_releases_convenience_handlers_from_shared_bus() -> None:
     bus = EventBus(handler_error_policy="raise")
     session = Session(_full_config(event_bus=bus, session_id="owned-session"))
@@ -221,7 +175,7 @@ async def test_session_stop_releases_convenience_handlers_from_shared_bus() -> N
         assert agent_finals == []
         assert external_events == [late_transcript]
         assert all(
-            handler not in bus.subscribers(event_type)
+            handler not in bus._handlers[event_type]
             for event_type, handler in (*on_registrations, *agent_registrations)
         )
         assert session._event_subscriptions == []
@@ -245,66 +199,17 @@ async def test_session_events_include_correlation_ids():
         assert event.session_id == session.session_id
 
 
-@pytest.mark.asyncio
-async def test_shared_event_bus_scopes_session_owned_turn_handlers() -> None:
-    bus = EventBus(handler_error_policy="raise")
-    victim_journal = InMemoryRingBuffer()
-    other_journal = InMemoryRingBuffer()
-    victim = Session(
-        _full_config(
-            event_bus=bus,
-            session_id="victim-session",
-            journal=victim_journal,
-        )
-    )
-    other = Session(
-        _full_config(
-            event_bus=bus,
-            session_id="other-session",
-            journal=other_journal,
-        )
-    )
-    victim._is_running = True
-    other._is_running = True
+def test_event_bus_serves_one_session() -> None:
+    bus = EventBus()
+    Session(_full_config(event_bus=bus, session_id="first-session"))
 
-    try:
-        await bus.emit(TurnStarted(turn_id="ambiguous-turn"))
-
-        assert victim.current_turn is None
-        assert other.current_turn is None
-
-        await bus.emit(TurnStarted(session_id=victim.session_id, turn_id="victim-turn"))
-
-        assert victim.current_turn is not None
-        assert victim.current_turn.id == "victim-turn"
-        assert other.current_turn is None
-        assert any(record.name == "turn_started" for record in victim_journal.read())
-        assert other_journal.read() == []
-    finally:
-        await victim.stop(force=True)
-        await other.stop(force=True)
+    with pytest.raises(ValueError, match="already belongs to session 'first-session'"):
+        Session(_full_config(event_bus=bus))
 
 
-@pytest.mark.asyncio
-async def test_shared_event_bus_stays_ambiguous_after_peer_stops() -> None:
-    bus = EventBus(handler_error_policy="raise")
-    survivor = Session(_full_config(event_bus=bus, session_id="survivor-session"))
-    peer = Session(_full_config(event_bus=bus, session_id="peer-session"))
-    survivor._is_running = True
-
-    await peer.stop(force=True)
-    try:
-        await bus.emit(TurnStarted(turn_id="late-peer-turn"))
-
-        assert survivor.current_turn is None
-    finally:
-        await survivor.stop(force=True)
-
-
-@pytest.mark.asyncio
-async def test_failed_second_session_does_not_poison_private_bus_compatibility() -> None:
+def test_failed_session_construction_leaves_the_bus_free() -> None:
     class FailNextSubscriptionBus(EventBus):
-        fail_next_subscription = False
+        fail_next_subscription = True
 
         def subscribe(self, event_type: type, handler: EventHandler) -> EventSubscription:
             if self.fail_next_subscription:
@@ -312,22 +217,14 @@ async def test_failed_second_session_does_not_poison_private_bus_compatibility()
                 raise RuntimeError("subscribe failed")
             return super().subscribe(event_type, handler)
 
-    bus = FailNextSubscriptionBus(handler_error_policy="raise")
-    survivor = Session(_full_config(event_bus=bus, session_id="survivor-session"))
-    survivor._is_running = True
-    bus.fail_next_subscription = True
-
+    bus = FailNextSubscriptionBus()
     with pytest.raises(RuntimeError, match="subscribe failed"):
-        Session(_full_config(event_bus=bus, session_id="failed-session"))
+        Session(_full_config(event_bus=bus))
+    assert not any(bus._handlers.values())
+    assert not any(bus._reserved_handlers.values())
 
-    try:
-        await bus.emit(TurnStarted(turn_id="private-bus-turn"))
-
-        assert survivor.current_turn is not None
-        assert survivor.current_turn.id == "private-bus-turn"
-        assert not getattr(bus, "_easycat_was_shared_by_sessions", False)
-    finally:
-        await survivor.stop(force=True)
+    session = Session(_full_config(event_bus=bus))
+    assert session.event_bus is bus
 
 
 @pytest.mark.asyncio
@@ -422,7 +319,7 @@ async def test_session_stop_releases_only_session_owned_event_handlers() -> None
     await session.stop(force=True)
 
     assert external.active is True
-    assert bus.subscribers(TurnStarted) == [observe]
+    assert bus._handlers[TurnStarted] == [observe]
     assert bus._reserved_handlers.get(TurnStarted, []) == []
     for event_type in (
         PlaybackMarkAck,
@@ -433,7 +330,7 @@ async def test_session_stop_releases_only_session_owned_event_handlers() -> None
         STTFinal,
         TurnEnded,
     ):
-        assert bus.subscribers(event_type) == []
+        assert bus._handlers[event_type] == []
 
     event = TurnStarted(session_id="another-session", turn_id="another-turn")
     await bus.emit(event)
@@ -465,26 +362,14 @@ async def test_failed_session_stop_releases_owned_event_handlers() -> None:
         await session.stop(force=True)
 
     assert external.active is True
-    assert bus.subscribers(TurnStarted) == [observe]
+    assert bus._handlers[TurnStarted] == [observe]
     assert bus._reserved_handlers.get(TurnStarted, []) == []
     assert session._event_subscriptions == []
 
-    replacement = Session(
-        _full_config(
-            event_bus=bus,
-            session_id="replacement-session",
-        )
-    )
-    replacement._is_running = True
-    try:
-        late_event = TurnStarted(turn_id="late-failed-session-turn")
-        await bus.emit(late_event)
-
-        assert replacement.current_turn is None
-        assert observed == [late_event]
-        assert getattr(bus, "_easycat_was_shared_by_sessions", False)
-    finally:
-        await replacement.stop(force=True)
+    late_event = TurnStarted(turn_id="late-failed-session-turn")
+    await bus.emit(late_event)
+    assert session.current_turn is None
+    assert observed == [late_event]
 
 
 def test_begin_turn_exposes_coherent_test_and_replay_seam() -> None:
@@ -677,56 +562,29 @@ async def test_buffered_transport_delivery_is_counted_only_after_report() -> Non
 
 
 @pytest.mark.asyncio
-async def test_buffered_transport_delivery_on_shared_bus_stays_session_scoped() -> None:
-    bus = EventBus()
-    victim = Session(
-        _full_config(
-            transport=ReportingTransport(),
-            event_bus=bus,
-            session_id="victim-session",
-        )
-    )
-    other = Session(
-        _full_config(
-            transport=ReportingTransport(),
-            event_bus=bus,
-            session_id="other-session",
-        )
-    )
-    victim_turn = victim.begin_turn("victim-turn")
-
+@pytest.mark.parametrize("stamped", [False, True])
+async def test_buffered_transport_delivery_reaches_audio_out_with_its_session(
+    stamped: bool,
+) -> None:
+    session = Session(_full_config(transport=ReportingTransport()))
+    turn = session.begin_turn("test-turn")
     seen: list[AudioOut] = []
-    bus.subscribe(AudioOut, lambda event: seen.append(event))
+    session.event_bus.subscribe(AudioOut, seen.append)
     chunk = _make_chunk(16)
 
-    await bus.emit(
+    await session.event_bus.emit(
         TransportAudioDelivered(
             chunk=chunk,
-            turn_id=victim_turn.id,
-            turn_ref=victim_turn,
+            session_id=session.session_id if stamped else None,
+            turn_id=turn.id,
+            turn_ref=turn,
         )
     )
 
-    assert victim_turn.audio_bytes_sent == len(chunk.data)
-    assert len(seen) == 1
-    assert seen[0].session_id == "victim-session"
-    assert seen[0].turn_id == "victim-turn"
-
-    scoped_chunk = _make_chunk(24)
-    await bus.emit(
-        TransportAudioDelivered(
-            chunk=scoped_chunk,
-            session_id=victim.session_id,
-            turn_id=victim_turn.id,
-            turn_ref=victim_turn,
-        )
-    )
-
-    assert victim_turn.audio_bytes_sent == len(chunk.data) + len(scoped_chunk.data)
-    assert len(seen) == 2
-    assert {event.session_id for event in seen} == {"victim-session"}
-    assert all(event.turn_id == "victim-turn" for event in seen)
-    assert other.session_id not in {event.session_id for event in seen}
+    assert turn.audio_bytes_sent == len(chunk.data)
+    assert [(event.session_id, event.turn_id) for event in seen] == [
+        (session.session_id, "test-turn")
+    ]
 
 
 @pytest.mark.asyncio
@@ -749,36 +607,6 @@ async def test_buffered_transport_delivery_unscoped_falls_back_to_active_turn() 
     assert len(seen) == 1
     assert seen[0].chunk is chunk
     assert seen[0].turn_id == "test-turn"
-
-
-@pytest.mark.asyncio
-async def test_buffered_transport_delivery_unscoped_is_dropped_on_shared_bus() -> None:
-    bus = EventBus()
-    victim = Session(
-        _full_config(
-            transport=ReportingTransport(),
-            event_bus=bus,
-            session_id="victim-session",
-        )
-    )
-    other = Session(
-        _full_config(
-            transport=ReportingTransport(),
-            event_bus=bus,
-            session_id="other-session",
-        )
-    )
-    victim_turn = victim.begin_turn("victim-turn")
-    other_turn = other.begin_turn("other-turn")
-
-    seen: list[AudioOut] = []
-    bus.subscribe(AudioOut, lambda event: seen.append(event))
-
-    await bus.emit(TransportAudioDelivered(chunk=_make_chunk(16)))
-
-    assert victim_turn.audio_bytes_sent == 0
-    assert other_turn.audio_bytes_sent == 0
-    assert seen == []
 
 
 @pytest.mark.asyncio

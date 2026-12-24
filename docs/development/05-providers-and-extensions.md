@@ -264,7 +264,7 @@ out-of-tree examples.
 There are two supported construction cases:
 
 1. A provider config dataclass declares an optional `event_bus` field. The
-   catalog/factory returns a replaced config with the shared bus when the field
+   catalog/factory returns a replaced config with the session bus when the field
    is unset.
 2. A prebuilt live instance implements `set_event_bus(event_bus)`. `Session`
    calls it before work starts.
