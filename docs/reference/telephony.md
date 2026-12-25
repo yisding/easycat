@@ -101,8 +101,7 @@ and [`examples/telnyx_app.py`](../../examples/telnyx_app.py), read a few more:
 |---|---|---|
 | placing calls | `TWILIO_ACCOUNT_SID`, `TWILIO_VOICE_FROM`, `TWILIO_TWIML_URL` | `TELNYX_CONNECTION_ID`, `TELNYX_VOICE_FROM` |
 | reports on those calls | `TWILIO_STATUS_CALLBACK_URL` | the webhook of the application |
-| text messages, key tones | `TWILIO_SMS_FROM`, `TWILIO_DTMF_MODE` | |
-| the size of the server | `TWILIO_MAX_SESSIONS` | `TELNYX_MAX_SESSIONS`, `TELNYX_WS_PORT` |
+| text messages | `TWILIO_SMS_FROM` | |
 
 Both let only callers with `EASYCAT_SERVE_TOKEN` place a call.
 

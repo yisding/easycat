@@ -1,8 +1,7 @@
 """Phone calls: the servers a carrier connects to, and what a bot does on the line.
 
 * Answering: ``twilio_server`` and ``telnyx_server`` take the carrier's webhook and its
-  audio stream. ``twilio_app`` and ``telnyx_app`` read their settings from the
-  environment, ``twiml`` and ``telnyx_webhooks`` speak each carrier's protocol, and
+  audio stream. ``twiml`` and ``telnyx_webhooks`` speak each carrier's protocol, and
   ``stream_tokens`` lets only the call's own stream in.
 * Calling: ``outbound`` places a call. ``call_state`` follows it, with ``voicemail``,
   ``screening`` and ``ivr`` for whatever answers. ``compliance``, ``retry`` and
@@ -67,10 +66,6 @@ if TYPE_CHECKING:
     from easycat.telephony.session_actions import (
         TwilioSessionActionExecutor as TwilioSessionActionExecutor,
     )
-    from easycat.telephony.telnyx_app import TelnyxAppSettings as TelnyxAppSettings
-    from easycat.telephony.telnyx_app import (
-        telnyx_app_settings_from_env as telnyx_app_settings_from_env,
-    )
     from easycat.telephony.telnyx_server import TelnyxServerConfig as TelnyxServerConfig
     from easycat.telephony.telnyx_webhooks import build_answer_payload as build_answer_payload
     from easycat.telephony.telnyx_webhooks import (
@@ -87,10 +82,6 @@ if TYPE_CHECKING:
     )
     from easycat.telephony.telnyx_webhooks import (
         verify_telnyx_webhook_signature as verify_telnyx_webhook_signature,
-    )
-    from easycat.telephony.twilio_app import TwilioAppSettings as TwilioAppSettings
-    from easycat.telephony.twilio_app import (
-        twilio_app_settings_from_env as twilio_app_settings_from_env,
     )
     from easycat.telephony.twilio_server import TwilioServerConfig as TwilioServerConfig
     from easycat.telephony.twiml import TwilioWebhookSignatureError as TwilioWebhookSignatureError
@@ -161,10 +152,8 @@ else:
             "twiml_reject": "easycat.telephony.twiml",
             "twiml_say_and_hangup": "easycat.telephony.twiml",
             "validate_twilio_webhook_signature": "easycat.telephony.twiml",
-            # Twilio app settings
-            "TwilioAppSettings": "easycat.telephony.twilio_app",
+            # Who may use an endpoint of yours
             "bearer_token_matches": "easycat._internal.auth",
-            "twilio_app_settings_from_env": "easycat.telephony.twilio_app",
             # Telnyx protocol helpers
             "build_answer_payload": "easycat.telephony.telnyx_webhooks",
             "build_stream_parameters": "easycat.telephony.telnyx_webhooks",
@@ -174,9 +163,6 @@ else:
             "parse_telnyx_webhook": "easycat.telephony.telnyx_webhooks",
             "telnyx_webhook_idempotency_key": "easycat.telephony.telnyx_webhooks",
             "verify_telnyx_webhook_signature": "easycat.telephony.telnyx_webhooks",
-            # Telnyx app settings
-            "TelnyxAppSettings": "easycat.telephony.telnyx_app",
-            "telnyx_app_settings_from_env": "easycat.telephony.telnyx_app",
             # Outbound calls
             "OutboundCallManager": "easycat.telephony.outbound",
             "OutboundCallManagerState": "easycat.telephony.outbound",

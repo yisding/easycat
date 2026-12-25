@@ -51,7 +51,6 @@ def twilio_env(agents: None, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TWILIO_VOICE_FROM", "+15550001111")
     monkeypatch.setenv("TWILIO_TWIML_URL", TWIML_URL)
     monkeypatch.setenv("TWILIO_STATUS_CALLBACK_URL", STATUS_URL)
-    monkeypatch.setenv("TWILIO_MAX_SESSIONS", "2")
     monkeypatch.setenv("EASYCAT_SERVE_TOKEN", CALL_API_TOKEN)
 
 
@@ -61,7 +60,6 @@ def telnyx_env(agents: None, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TELNYX_PUBLIC_KEY", "dGVzdC1wdWJsaWMta2V5")
     monkeypatch.setenv("TELNYX_CONNECTION_ID", "connection")
     monkeypatch.setenv("TELNYX_VOICE_FROM", "+15550001111")
-    monkeypatch.setenv("TELNYX_MAX_SESSIONS", "2")
     monkeypatch.setenv("EASYCAT_SERVE_TOKEN", CALL_API_TOKEN)
 
 
@@ -81,13 +79,13 @@ def placed_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 def _twilio_app() -> Any:
     from examples import twilio_app
 
-    return twilio_app.create_app(stream_url=STREAM_URL)
+    return twilio_app.create_app(stream_url=STREAM_URL, max_sessions=2)
 
 
 def _telnyx_app() -> Any:
     from examples import telnyx_app
 
-    return telnyx_app.create_app(stream_url=STREAM_URL)
+    return telnyx_app.create_app(stream_url=STREAM_URL, max_sessions=2)
 
 
 async def _post(app: Any, path: str, **kwargs: Any) -> httpx.Response:

@@ -369,7 +369,7 @@ while people depend on it.
 <details markdown="1">
 <summary>Key tones, a live test for them, number health, and your own token check</summary>
 
-`TwilioSessionActionConfig.dtmf_mode` (or `TWILIO_DTMF_MODE`) decides how `SendDTMFAction` works:
+`TwilioSessionActionConfig.dtmf_mode` decides how `SendDTMFAction` works:
 
 | Mode | Behavior |
 |---|---|

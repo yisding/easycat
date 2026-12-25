@@ -34,7 +34,6 @@ from easycat.telephony.session_actions import (
     TwilioSessionActionExecutor,
     _apply_inter_digit_delay,
 )
-from easycat.telephony.twilio_app import _TWILIO_DTMF_MODES, twilio_app_settings_from_env
 from easycat.telephony.twiml import (
     compute_twilio_webhook_signature,
     validate_twilio_webhook_signature,
@@ -589,45 +588,3 @@ async def test_executor_revalidates_a_mutated_dtmf_config() -> None:
         await executor.execute(_FakeSession(), SendDTMFAction(digits="1"))
     with pytest.raises(ValueError, match="dtmf_mode"):
         TwilioSessionActionExecutor(config)
-
-
-def test_twilio_app_settings_dtmf_mode_env() -> None:
-    env = {
-        "TWILIO_STREAM_URL": "wss://voice.example.test/media",
-        "TWILIO_ACCOUNT_SID": "AC123",
-        "TWILIO_AUTH_TOKEN": "token",
-    }
-
-    default = twilio_app_settings_from_env(environ=env)
-    in_band = twilio_app_settings_from_env(environ={**env, "TWILIO_DTMF_MODE": " In_Band "})
-
-    assert default.dtmf_mode == "rest"
-    actions = default.twilio_session_actions()
-    assert actions is not None and actions.dtmf_mode == "rest"
-    assert in_band.dtmf_mode == "in_band"
-    actions = in_band.twilio_session_actions()
-    assert actions is not None and actions.dtmf_mode == "in_band"
-    with pytest.raises(RuntimeError, match="TWILIO_DTMF_MODE"):
-        twilio_app_settings_from_env(environ={**env, "TWILIO_DTMF_MODE": "rfc2833"})
-
-
-@pytest.mark.parametrize(("mode", "configured"), [("in_band", True), ("auto", False)])
-def test_twilio_app_settings_in_band_mode_needs_no_rest_credentials(
-    mode: str, configured: bool
-) -> None:
-    env = {"TWILIO_STREAM_URL": "wss://voice.example.test/media", "TWILIO_DTMF_MODE": mode}
-
-    settings = twilio_app_settings_from_env(environ=env)
-    actions = settings.twilio_session_actions()
-
-    assert settings.twilio_actions_enabled is False
-    if not configured:
-        assert actions is None
-        return
-    assert actions is not None
-    assert actions.dtmf_mode == "in_band"
-    assert actions.account_sid == "" and actions.auth_token == ""
-
-
-def test_twilio_app_settings_dtmf_modes_match_the_executor() -> None:
-    assert set(_TWILIO_DTMF_MODES) == set(TWILIO_DTMF_MODES)

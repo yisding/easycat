@@ -35,8 +35,6 @@ from easycat.telephony.config import (
     VoicemailDetectionConfig,
 )
 from easycat.telephony.session_actions import TelnyxSessionActionConfig, TwilioSessionActionConfig
-from easycat.telephony.telnyx_app import TelnyxAppSettings
-from easycat.telephony.twilio_app import TwilioAppSettings
 from easycat.timeouts import TimeoutConfig
 from easycat.transports.local import LocalTransportConfig
 from easycat.transports.webrtc_config import ICEServer, WebRTCTransportConfig
@@ -70,10 +68,7 @@ _SECRET_FIELD_INVENTORY = frozenset(
         "telephony/twilio_server.py:TwilioServerConfig.twilio_auth_token",
         "telephony/session_actions.py:TelnyxSessionActionConfig.api_key",
         "telephony/session_actions.py:TwilioSessionActionConfig.auth_token",
-        "telephony/telnyx_app.py:TelnyxAppSettings.api_key",
         "telephony/telnyx_server.py:TelnyxServerConfig.telnyx_api_key",
-        "telephony/twilio_app.py:TwilioAppSettings.auth_token",
-        "telephony/twilio_app.py:TwilioAppSettings.call_api_token",
         "transports/webrtc_config.py:ICEServer.credential",
         "transports/webrtc_config.py:WebRTCTransportConfig.auth_token",
         "transports/webtransport_config.py:WebTransportTransportConfig.auth_token",
@@ -297,14 +292,6 @@ def test_registered_provider_config_repr_omits_api_key(
             lambda: TelnyxSessionActionConfig(api_key=_SENTINEL),
         ),
         (
-            TelnyxAppSettings,
-            ("api_key",),
-            lambda: TelnyxAppSettings(
-                stream_url="wss://example.test/media",
-                api_key=_SENTINEL,
-            ),
-        ),
-        (
             TelnyxServerConfig,
             ("telnyx_api_key",),
             lambda: TelnyxServerConfig(
@@ -317,15 +304,6 @@ def test_registered_provider_config_repr_omits_api_key(
             ("twilio_auth_token",),
             lambda: TwilioServerConfig(
                 twilio_auth_token=_SENTINEL,
-            ),
-        ),
-        (
-            TwilioAppSettings,
-            ("auth_token", "call_api_token"),
-            lambda: TwilioAppSettings(
-                stream_url="wss://example.test/media",
-                auth_token=_SENTINEL,
-                call_api_token=_SENTINEL,
             ),
         ),
     ],
