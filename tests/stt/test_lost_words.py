@@ -287,3 +287,21 @@ async def test_the_words_survive_when_the_stream_ends_without_a_final(provider: 
         await call.stt.end_stream()
 
     assert call.transcript == [(PARTIAL, "one more thing"), (FINAL, "one more thing", True)]
+
+
+@pytest.mark.parametrize("provider", [FLUX, INK_2, INK_WHISPER], ids=str)
+async def test_the_end_waits_for_the_last_words_of_the_server(provider: Provider) -> None:
+    """The server has yet to write down the audio that it got just before the goodbye."""
+    async with Call(provider) as call:
+        socket = call.sockets[0]
+        hang_up = socket.hang_up
+
+        def answer_and_hang_up() -> None:
+            socket.push(provider.final("one last thing"))
+            hang_up()
+
+        later = asyncio.get_running_loop().call_later
+        socket.hang_up = lambda: later(0.02, answer_and_hang_up)  # type: ignore[method-assign]
+        await call.stt.end_stream()
+
+    assert call.transcript == [(FINAL, "one last thing", True)]
