@@ -17,14 +17,13 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-import tempfile
 import zipfile
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from easycat._internal.private_files import sqlite_readonly_uri
+from easycat._internal.private_files import replace_file, sqlite_readonly_uri
 from easycat.bundles._loader import (
     _ArtifactAccumulator,
     _iter_journal_records,
@@ -167,8 +166,7 @@ class RunBundle:
         single byte is written, and every archive member name is checked by
         :func:`_reject_traversal`.  A tampered in-memory bundle therefore
         cannot emit a traversal path or a non-content-addressed artifact.
-        The write is atomic: a sibling temp file is renamed into place only
-        on success.
+        When the write fails, an older bundle at *path* stays as it was.
         """
         path = Path(path)
 
@@ -192,21 +190,14 @@ class RunBundle:
             artifact_refs=set(validated_artifacts.index),
         )
 
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_name: str | None = None
-        try:
-            with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".tmp", delete=False) as tmp:
-                tmp_name = tmp.name
-            with zipfile.ZipFile(tmp_name, "w", zipfile.ZIP_DEFLATED) as zf:
-                zf.writestr("manifest.json", json.dumps(manifest_dict, indent=2))
-                zf.writestr("journal.ndjson", self.journal_ndjson)
-                for ref, data in validated_artifacts.blobs.items():
-                    zf.writestr(f"artifacts/{ref}.bin", data)
-            Path(tmp_name).rename(path)
-        except Exception:
-            if tmp_name and Path(tmp_name).exists():
-                Path(tmp_name).unlink()
-            raise
+        with (
+            replace_file(path) as temporary,
+            zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as zf,
+        ):
+            zf.writestr("manifest.json", json.dumps(manifest_dict, indent=2))
+            zf.writestr("journal.ndjson", self.journal_ndjson)
+            for ref, data in validated_artifacts.blobs.items():
+                zf.writestr(f"artifacts/{ref}.bin", data)
 
     @staticmethod
     def load(path: str | Path) -> RunBundle:

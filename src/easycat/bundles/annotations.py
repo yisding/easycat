@@ -24,7 +24,6 @@ from __future__ import annotations
 import json
 import os
 import stat
-import tempfile
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -32,6 +31,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
+
+from easycat._internal.private_files import replace_file
 
 # Failure-type taxonomy shared with the SPA annotation control and the
 # troubleshooting/explain surface.  Keep this tuple and the hard-coded JS
@@ -273,11 +274,8 @@ def save_annotation(
 ) -> dict[str, Any]:
     """Persist *annotation* into the sidecar, returning its stored record.
 
-    Read-modify-write: load the existing map, upsert the record for
-    ``annotation.turn_id`` (stamping ``updated_at``), and write the whole
-    file back atomically via a temp file + rename so a crash mid-write
-    leaves the prior sidecar intact.  Never touches the bundle or its
-    journal.
+    The record of the same turn is replaced and gets a new ``updated_at``, and the other
+    turns stay. Never touches the bundle or its journal.
     """
     if allowed_turn_ids is not None and annotation.turn_id not in allowed_turn_ids:
         raise AnnotationError(f"turn_id does not exist in bundle: {annotation.turn_id!r}")
@@ -296,16 +294,6 @@ def save_annotation(
         if len(serialized.encode("utf-8")) > MAX_SIDECAR_BYTES:
             raise AnnotationError(f"annotation sidecar is limited to {MAX_SIDECAR_BYTES} bytes")
 
-        tmp_name: str | None = None
-        try:
-            with tempfile.NamedTemporaryFile(
-                dir=path.parent, suffix=".tmp", delete=False, mode="w", encoding="utf-8"
-            ) as tmp:
-                tmp_name = tmp.name
-                tmp.write(serialized)
-            Path(tmp_name).replace(path)
-        except Exception:
-            if tmp_name and Path(tmp_name).exists():
-                Path(tmp_name).unlink()
-            raise
+        with replace_file(path) as temporary:
+            temporary.write_text(serialized, encoding="utf-8")
     return record

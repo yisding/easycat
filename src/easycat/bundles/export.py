@@ -9,13 +9,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-import tempfile
 import zipfile
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
+from easycat._internal.private_files import replace_file
 from easycat.bundles._models import (
     _ARTIFACT_SIZE_CAP,
     _SHA256_REF,
@@ -299,27 +299,20 @@ def _write_bundle_archive(
 ) -> None:
     manifest_dict = _manifest_to_dict(manifest)
     artifact_sources = tuple(artifact_sources)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_name: str | None = None
-    try:
-        with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".tmp", delete=False) as tmp:
-            tmp_name = tmp.name
-        with zipfile.ZipFile(tmp_name, "w", zipfile.ZIP_DEFLATED) as zf:
-            referenced_artifact_refs = _write_journal_member(zf, journal)
-            _require_referenced_artifacts(
-                referenced_artifact_refs,
-                {source.ref for source in artifact_sources},
-            )
-            zf.writestr("manifest.json", json.dumps(manifest_dict, indent=2))
-            _write_artifact_members(
-                zf,
-                (source for source in artifact_sources if source.ref in referenced_artifact_refs),
-            )
-        Path(tmp_name).replace(path)
-    except Exception:
-        if tmp_name and Path(tmp_name).exists():
-            Path(tmp_name).unlink()
-        raise
+    with (
+        replace_file(path) as temporary,
+        zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as zf,
+    ):
+        referenced_artifact_refs = _write_journal_member(zf, journal)
+        _require_referenced_artifacts(
+            referenced_artifact_refs,
+            {source.ref for source in artifact_sources},
+        )
+        zf.writestr("manifest.json", json.dumps(manifest_dict, indent=2))
+        _write_artifact_members(
+            zf,
+            (source for source in artifact_sources if source.ref in referenced_artifact_refs),
+        )
 
 
 def _write_journal_member(

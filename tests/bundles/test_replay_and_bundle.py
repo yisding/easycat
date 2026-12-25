@@ -238,11 +238,24 @@ class TestRunBundleSave:
         assert exc_info.value.reason_code == "CHECKSUM_MISMATCH"
         assert not out.exists()
 
-    def test_save_is_atomic_on_failure(self, tmp_path, monkeypatch):
-        """A mid-write failure must not leave the destination or a temp file."""
+    def test_save_replaces_an_older_bundle_on_windows_too(self, tmp_path, monkeypatch):
+        def rename_on_windows(self, target):
+            raise FileExistsError(target)
+
+        monkeypatch.setattr(Path, "rename", rename_on_windows)
+        out = tmp_path / "again.zip"
+        out.write_bytes(b"old")
+
+        RunBundle(journal_ndjson=b"").save(out)
+
+        assert RunBundle.load(out).journal_ndjson == b""
+        assert list(tmp_path.iterdir()) == [out]
+
+    def test_a_failed_save_keeps_the_older_bundle(self, tmp_path, monkeypatch):
         ref = hashlib.sha256(b"x").hexdigest()
         bundle = RunBundle(journal_ndjson=b"", artifact_blobs={ref: b"x"})
         out = tmp_path / "atomic.zip"
+        out.write_bytes(b"old")
 
         real_writestr = zipfile.ZipFile.writestr
 
@@ -254,8 +267,8 @@ class TestRunBundleSave:
         monkeypatch.setattr(zipfile.ZipFile, "writestr", boom)
         with pytest.raises(OSError, match="disk full"):
             bundle.save(out)
-        assert not out.exists()
-        assert list(tmp_path.glob("*.tmp")) == []
+        assert out.read_bytes() == b"old"
+        assert list(tmp_path.iterdir()) == [out]
 
     def test_save_rejects_invalid_journal_before_writing(self, tmp_path):
         bundle = RunBundle(journal_ndjson=b'{"sequence": 1}\nnot-json\n')

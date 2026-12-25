@@ -5,7 +5,9 @@ from __future__ import annotations
 import os
 import stat
 import tarfile
-from collections.abc import Callable
+import tempfile
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 PRIVATE_DIR_MODE = 0o700
@@ -277,6 +279,25 @@ def chmod_private_file(path: Path) -> None:
     except FileNotFoundError:
         return
     _chmod_open_path(fd, PRIVATE_FILE_MODE)
+
+
+@contextmanager
+def replace_file(path: Path) -> Iterator[Path]:
+    """Write a file in one step: fill the path you get, and then it takes the place of *path*.
+
+    When the block raises, *path* stays as it was. Only the owner can read the new file.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    os.close(fd)
+    temporary = Path(name)
+    try:
+        yield temporary
+        # Not ``rename``, which fails on Windows when *path* exists.
+        temporary.replace(path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def harden_sqlite_files(db_path: Path) -> None:
