@@ -361,10 +361,10 @@ def test_registered_provider_surfaces_in_doctor_env_checks() -> None:
     assert "openai-realtime" not in env
 
 
-def test_registered_provider_surfaces_in_scaffold_validation() -> None:
-    from easycat.cli.scaffold.init import InitConfig, _extra_env_vars
+def test_a_new_project_names_the_key_of_a_registered_provider() -> None:
+    from tests.cli._projects import render
 
     _register_fake_tts()
 
-    config = InitConfig(template="voice", tts="faketts/fake-1")
-    assert "FAKETTS_API_KEY=" in _extra_env_vars(config)
+    files = render("openai-agents", tts="faketts/fake-1")
+    assert "\nFAKETTS_API_KEY=\n" in files[".env.example"]

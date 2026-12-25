@@ -1,13 +1,4 @@
-"""Plan 11 — Exit-code contract stability.
-
-Guards:
-* Every mapped ``EASYCAT_Exxx`` in ``_CODE_TO_EXIT`` is in ``REGISTRY``.
-* The ``exit-codes`` meta body lists every non-default code used by the
-  CLI.
-* Unlisted codes fall back to 1.
-
-See ``TEST_PLANS.md`` §11.
-"""
+"""The documented exit codes are the ones that the commands use."""
 
 from __future__ import annotations
 

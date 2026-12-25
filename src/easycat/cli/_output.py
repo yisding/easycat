@@ -46,17 +46,17 @@ stderr_console = feedback_console
 
 def info(message: str) -> None:
     """Print an informational line to stderr with a two-space prefix."""
-    stderr_console.print(f"  {escape(message)}")
+    stderr_console.print(f"  {escape(message)}", soft_wrap=True)
 
 
 def success(message: str) -> None:
     """Print a success line to stderr."""
-    stderr_console.print(f"  [green]✓[/] {escape(message)}")
+    stderr_console.print(f"  [green]✓[/] {escape(message)}", soft_wrap=True)
 
 
 def warn(message: str) -> None:
     """Print a warning line to stderr."""
-    stderr_console.print(f"  [yellow]![/] {escape(message)}")
+    stderr_console.print(f"  [yellow]![/] {escape(message)}", soft_wrap=True)
 
 
 def error(code: str, message: str, *, fix: str | None = None) -> None:

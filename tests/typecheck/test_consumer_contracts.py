@@ -8,8 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from easycat.cli.scaffold._schema import InitConfig
-from easycat.cli.scaffold.init import _render_text, _substitutions
+from tests.cli._projects import render, write
 
 _MYPY_TIMEOUT_S = 90
 
@@ -75,21 +74,6 @@ EasyConfig.phone(mcp_servers="stdio://tool")
     return {path: lines for path, (_, lines) in consumers.items()}
 
 
-def _render_twilio_scaffold(tmp_path: Path) -> tuple[Path, ...]:
-    # agent.py must keep its real name beside server.py: the server does
-    # `from agent import make_agent`, and mypy's ignore_missing_imports would
-    # silently degrade make_agent to Any if that import could not resolve.
-    template_dir = Path("src/easycat/cli/scaffold/templates/twilio-phone")
-    mapping = _substitutions(InitConfig(template="twilio-phone"), project_name="demo")
-    rendered: list[Path] = []
-    for name in ("agent.py", "server.py"):
-        target = tmp_path / name
-        source = (template_dir / name).read_text(encoding="utf-8")
-        target.write_text(_render_text(source, mapping), encoding="utf-8")
-        rendered.append(target)
-    return tuple(rendered)
-
-
 @pytest.mark.slow
 @pytest.mark.timeout(_MYPY_TIMEOUT_S + 10)
 def test_downstream_consumer_type_contracts(tmp_path: Path) -> None:
@@ -102,7 +86,7 @@ def test_downstream_consumer_type_contracts(tmp_path: Path) -> None:
         Path("tests/typecheck/voice_app_consumer.py"),
         Path("tests/typecheck/websocket_runtime_consumer.py"),
         Path("examples/twilio_app.py"),
-        *_render_twilio_scaffold(tmp_path),
+        write(tmp_path / "bot", render("twilio-phone")) / "agent.py",
     )
     result = subprocess.run(
         [

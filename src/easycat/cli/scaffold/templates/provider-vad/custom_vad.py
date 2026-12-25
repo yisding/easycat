@@ -1,11 +1,8 @@
-"""EnergyVAD — a custom EasyCat ``VADProvider``.
+"""A voice activity detector: it says when speech starts and stops.
 
-Implements the Protocol structurally (no base class): ``process`` yields
-speech start/stop events, and ``configure`` adjusts thresholds. Swap the RMS
-gate for your own detector and keep the same surface.
+EasyCat asks for these methods, not for a base class. This one listens to how loud the
+sound is. Put your own detector in ``process`` and keep the methods.
 """
-
-from __future__ import annotations
 
 import math
 from array import array
@@ -19,13 +16,13 @@ from easycat.vad import register_vad_provider
 
 @dataclass
 class EnergyVADConfig:
-    """Configuration for :class:`EnergyVAD`."""
+    """The settings of an :class:`EnergyVAD`."""
 
     threshold: float = 500.0
 
 
 class EnergyVAD:
-    """Flags speech whenever PCM16 RMS energy crosses a threshold."""
+    """Takes any sound above a threshold for speech."""
 
     def __init__(self, config: EnergyVADConfig | None = None) -> None:
         self._config = config or EnergyVADConfig()
@@ -54,10 +51,7 @@ class EnergyVAD:
 
 
 def register() -> None:
-    """Make ``vad="energy"`` available to ``create_vad`` and every config."""
+    """Make ``VoiceApp(agent, vad="energy")`` work."""
     register_vad_provider(
-        "energy",
-        EnergyVAD,
-        EnergyVADConfig,
-        capabilities=frozenset({"offline"}),
+        "energy", EnergyVAD, EnergyVADConfig, capabilities=frozenset({"offline"})
     )

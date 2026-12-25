@@ -1,14 +1,11 @@
-"""Conformance tests for EnergyVAD's EasyCat provider behavior.
+"""Offline tests: EasyCat's contract for a VAD, then what this one promises on top.
 
-Run with ``uv run pytest test_custom_vad.py``. The installable contract suite
-checks the async provider surface; the focused tests below pin the event
-grammar this implementation promises.
+Run them with ``uv run pytest``.
 """
-
-from __future__ import annotations
 
 import asyncio
 
+import pytest
 from easycat import AudioChunk
 from easycat.audio import PCM16_MONO_16K
 from easycat.events import VADStartSpeaking, VADStopSpeaking
@@ -32,7 +29,7 @@ class TestEnergyVADContract(VADProviderContractSuite):
     provider_factory = EnergyVAD
 
 
-def test_registers_named_vad_shortcut() -> None:
+def test_register_makes_the_name_available() -> None:
     register()
     assert "energy" in available_vad_providers()
     assert isinstance(create_vad("energy"), EnergyVAD)
@@ -43,11 +40,11 @@ def test_emits_events_only_on_speech_transitions() -> None:
 
     started = events_for(vad, LOUD)
     assert len(started) == 1 and isinstance(started[0], VADStartSpeaking)
-    assert events_for(vad, LOUD) == []  # still speaking — no new event
+    assert events_for(vad, LOUD) == []  # Still speaking.
 
     stopped = events_for(vad, QUIET)
     assert len(stopped) == 1 and isinstance(stopped[0], VADStopSpeaking)
-    assert events_for(vad, QUIET) == []  # still silent — no new event
+    assert events_for(vad, QUIET) == []  # Still silent.
 
 
 def test_ignores_incomplete_pcm16_sample() -> None:
@@ -63,5 +60,14 @@ def test_ignores_incomplete_pcm16_sample() -> None:
 
 def test_configure_scales_threshold_with_sensitivity() -> None:
     vad = EnergyVAD()
-    vad.configure(sensitivity=1.0)  # most sensitive: any energy is speech
+    vad.configure(sensitivity=1.0)  # Any sound is speech.
     assert isinstance(events_for(vad, LOUD)[0], VADStartSpeaking)
+
+
+def test_the_demo_is_ready_to_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("agents", reason="run `uv sync` to install the agent SDK")
+    from agent import app
+
+    # The check wants to see keys, but it sends nothing.
+    monkeypatch.setenv("OPENAI_API_KEY", "not-used")
+    app.check("local").raise_for_problems()

@@ -1,4 +1,4 @@
-"""Plan 12 — JSON envelope stability.
+"""JSON envelope stability.
 
 Every ``--json`` output shares a versioned envelope:
 
@@ -8,15 +8,12 @@ These tests walk the primary CLI JSON command families and high-risk aliases,
 checking the envelope shape against a single schema. Command-specific suites
 cover deeper payload behavior for individual subcommands. Drift here is a
 breaking change for coding-agent consumers.
-
-See ``TEST_PLANS.md`` §12.
 """
 
 from __future__ import annotations
 
 import ast
 import json
-import shlex
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -26,7 +23,6 @@ from typer.testing import CliRunner
 
 from easycat.bundles.bundle import FORMAT_VERSION
 from easycat.cli._app import app
-from easycat.cli.scaffold import init as init_module
 
 
 def _assert_envelope(payload: dict, command: str, status: str = "ok") -> None:
@@ -108,107 +104,12 @@ def test_explain_usage_error_envelope(cli: CliRunner) -> None:
 
 def test_init_envelope(cli: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(init_module, "_editable_easycat_source", lambda: None)
-    result = cli.invoke(
-        app,
-        [
-            "init",
-            "demo",
-            "--config",
-            json.dumps({"schema_version": 1, "template": "text-chat"}),
-            "--no-git",
-            "--json",
-        ],
-    )
-    assert result.exit_code == 0
-    payload = json.loads(result.stdout)
-    _assert_envelope(payload, "init")
-    assert payload["template"] == "text-chat"
-    assert payload["pyproject_name"] == "demo"
-    assert isinstance(payload["files"], list)
-    assert isinstance(payload["agent_lines"], int)
-    assert isinstance(payload["git"], bool)
-    assert payload["easycat_source"] is None
-    assert payload["easycat_git"] is None
-    assert payload["easycat_git_rev"] is None
-    assert payload["run_command"] == "uv run --env-file .env python agent.py"
-    assert payload["check_command"] == "uv run ruff check agent.py"
-    assert payload["fix_command"] == "uv run ruff check --fix agent.py"
-    assert payload["next_step_commands"] == [
-        f"cd {shlex.quote(str(tmp_path / 'demo'))}",
-        "cp .env.example .env",
-        "uv sync",
-        "uv run easycat doctor --env-file .env",
-        "uv run easycat doctor --env-file .env --json",
-        "uv run ruff check agent.py",
-        "uv run ruff check --fix agent.py",
-        "uv run easycat explain json-schema",
-        "uv run --env-file .env python agent.py",
-    ]
-    assert "after cd into the scaffolded project" in payload["command_note"]
-    assert "fix_command run after cd into the scaffolded project" in payload["command_note"]
 
+    created = cli.invoke(app, ["init", "demo", "--template", "text-chat", "--no-git", "--json"])
+    listed = cli.invoke(app, ["init", "--list-templates", "--json"])
 
-def test_init_list_templates_envelope(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["init", "--list-templates", "--json"])
-    assert result.exit_code == 0
-    payload = json.loads(result.stdout)
-    _assert_envelope(payload, "init")
-    assert isinstance(payload["templates"], list)
-    assert isinstance(payload["catalog"], list)
-    assert "installed CLI form" in payload["command_note"]
-    assert "repository root" in payload["command_note"]
-    assert "after cd into the scaffolded project" in payload["command_note"]
-    required_keys = {
-        "name",
-        "mode",
-        "transport",
-        "framework",
-        "best_for",
-        "base_extras",
-        "base_requirement",
-        "required_env",
-        "optional_env",
-        "files",
-        "description",
-        "create_command",
-        "repo_create_command",
-        "next_step_commands",
-        "run_command",
-        "check_command",
-        "fix_command",
-    }
-    for entry in payload["catalog"]:
-        assert required_keys <= set(entry)
-        assert entry["create_command"] == f"easycat init my-agent --template {entry['name']}"
-        assert entry["repo_create_command"] == (
-            f"uv run easycat init my-agent --template {entry['name']}"
-        )
-        assert entry["next_step_commands"] == [
-            "cd my-agent",
-            "cp .env.example .env",
-            "uv sync",
-            "uv run easycat doctor --env-file .env",
-            "uv run easycat doctor --env-file .env --json",
-            entry["check_command"],
-            entry["fix_command"],
-            "uv run easycat explain json-schema",
-            entry["run_command"],
-        ]
-        assert entry["run_command"].startswith("uv run ")
-        assert entry["check_command"].startswith("uv run ruff check ")
-        assert entry["fix_command"].startswith("uv run ruff check --fix ")
-        assert isinstance(entry["best_for"], str)
-        assert entry["best_for"]
-        assert isinstance(entry["base_extras"], list)
-        assert entry["base_extras"]
-        assert entry["base_requirement"].startswith("easycat[")
-        assert entry["base_requirement"].endswith(f"]>={init_module._easycat_version_floor()}")
-        assert isinstance(entry["required_env"], list)
-        assert entry["required_env"]
-        assert isinstance(entry["optional_env"], list)
-        assert isinstance(entry["files"], list)
-        assert "README.md" in entry["files"]
+    _assert_envelope(json.loads(created.stdout), "init")
+    _assert_envelope(json.loads(listed.stdout), "init")
 
 
 def test_init_error_envelope(

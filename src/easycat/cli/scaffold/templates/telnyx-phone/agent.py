@@ -1,13 +1,16 @@
-"""Telnyx phone agent built on the OpenAI Agents SDK."""
+"""Phone agent for Telnyx, built on the OpenAI Agents SDK."""
 
 from agents import Agent, function_tool
+from easycat import VoiceApp
 
 from tools import take_message
 
-AGENT_NAME = "$AGENT_NAME"
-INSTRUCTIONS = "$AGENT_INSTRUCTIONS"
+agent = Agent(
+    name="$AGENT_NAME",
+    instructions="$AGENT_INSTRUCTIONS",
+    tools=[function_tool(take_message)],
+)
+app = VoiceApp(agent)
 
-
-def make_agent() -> Agent:
-    """Build this project's agent; tests and server.py import it, so keep it side-effect free."""
-    return Agent(name=AGENT_NAME, instructions=INSTRUCTIONS, tools=[function_tool(take_message)])
+if __name__ == "__main__":
+    app.run("telnyx")

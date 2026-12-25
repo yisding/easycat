@@ -13,19 +13,14 @@ from typer.testing import CliRunner
 from easycat.bundles.bundle import FORMAT_VERSION
 from easycat.cli._app import app
 from easycat.cli.diagnose._codes import META_ENTRIES
-from easycat.cli.scaffold._schema import SCHEMA_V1_KEYS, available_templates
+from easycat.cli.scaffold._schema import CONFIG_KEYS, parse_config
 from easycat.errors import REGISTRY, register
 
 
-def _json_schema_catalog_block(body: str) -> str:
-    return body.split("catalog entries include", 1)[1].split("; `command_note`", 1)[0]
-
-
-def _catalog_entry_keys_from_cli(cli: CliRunner) -> set[str]:
+def _template_keys_from_cli(cli: CliRunner) -> set[str]:
     result = cli.invoke(app, ["init", "--list-templates", "--json"])
     assert result.exit_code == 0
-    payload = json.loads(result.stdout)
-    return set(payload["catalog"][0])
+    return set(json.loads(result.stdout)["templates"][0])
 
 
 def _doctor_keys_from_cli(
@@ -298,44 +293,14 @@ def test_explain_barge_in_cross_links_turn_taking(cli: CliRunner) -> None:
     assert "docs/teaching/09-interruption/" in stdout
 
 
-def test_explain_meta_init_schema(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["explain", "init-schema"])
-    stdout = re.sub(r"\s+", " ", result.stdout)
-    assert result.exit_code == 0
-    assert "schema_version" in result.stdout
-    assert "template" in result.stdout
-    assert '"transport": "local" | "webrtc" | "twilio"' in result.stdout
-    assert "stdio://" in result.stdout
-    assert "filesystem" in result.stdout
-    assert "easycat init --list-templates --json" in result.stdout
-    assert "`create_command`" in result.stdout
-    assert "`repo_create_command`" in result.stdout
-    assert "`best_for`" in result.stdout
-    assert "`base_extras`" in result.stdout
-    assert "`base_requirement`" in result.stdout
-    assert "`required_env`" in result.stdout
-    assert "`optional_env`" in result.stdout
-    assert "`files`" in result.stdout
-    assert "top-level `command_note`" in result.stdout
-    assert "repository root" in stdout
-    assert "post-scaffold command context" in stdout
-    assert "`next_step_commands`" in result.stdout
-    init_sequence = "copy/sync/doctor/check/fix/json-schema/run"
-    assert init_sequence in stdout
-    assert "`run_command`" in result.stdout
-    assert "`check_command`" in result.stdout
-    assert "`fix_command`" in result.stdout
-    assert "accepted `--config` input shape" in stdout
-    assert "EASYCAT_E102" in result.stdout
-    assert "agent.py" in result.stdout
-
+def test_the_init_schema_topic_shows_every_key_with_a_value_that_works() -> None:
     body = META_ENTRIES["init-schema"].body
-    template_block = body.split('"template": ', 1)[1].split('"stt"', 1)[0]
-    documented_templates = set(re.findall(r'"([a-z0-9-]+)"', template_block))
-    assert documented_templates == set(available_templates())
+    example = re.sub(r"  //.*", "", body[body.index("{") : body.index("}") + 1])
 
-    documented_keys = set(re.findall(r'^\s+"(?P<key>[a-z_]+)":', body, flags=re.MULTILINE))
-    assert documented_keys == SCHEMA_V1_KEYS
+    config = json.loads(example)
+
+    assert list(config) == list(CONFIG_KEYS)
+    assert parse_config(json.dumps(config)).stt == "deepgram/flux"
 
 
 def test_explain_meta_json_schema_documents_error_fix(
@@ -347,31 +312,8 @@ def test_explain_meta_json_schema_documents_error_fix(
     stdout = re.sub(r"\s+", " ", result.stdout)
     assert result.exit_code == 0
     assert "Successful commands may add command-specific fields" in result.stdout
-    assert "`templates`, `catalog`, `command_note`" in result.stdout
-    assert "easycat init --list-templates --json" in result.stdout
-    assert "catalog entries include" in result.stdout
-    catalog_block = _json_schema_catalog_block(result.stdout)
-    for key in _catalog_entry_keys_from_cli(cli):
-        assert f"`{key}`" in catalog_block
-    assert "`name`" in stdout
-    assert "`mode`" in stdout
-    assert "`transport`" in stdout
-    assert "`framework`" in stdout
-    assert "`best_for`" in stdout
-    assert "`description`" in stdout
-    assert "`base_extras`" in stdout
-    assert "`base_requirement`" in stdout
-    assert "`required_env`" in stdout
-    assert "`optional_env`" in stdout
-    assert "`files`" in stdout
-    assert "`create_command`" in stdout
-    assert "`repo_create_command`" in stdout
-    assert "repo-root creation" in stdout
-    assert "`path`, `template`, `pyproject_name`, `files`, `agent_lines`, `git`" in result.stdout
-    assert "`run_command`" in result.stdout
-    assert "`check_command`" in result.stdout
-    assert "`fix_command`" in result.stdout
-    assert "`next_step_commands`" in result.stdout
+    for key in _template_keys_from_cli(cli):
+        assert f"`{key}`" in result.stdout
     for key in _doctor_keys_from_cli(cli, tmp_path, monkeypatch):
         assert f"`{key}`" in result.stdout
     assert "easycat doctor --json" in result.stdout
@@ -384,7 +326,6 @@ def test_explain_meta_json_schema_documents_error_fix(
     assert "easycat inspect PATH --json" in result.stdout
     assert "easycat bundles export PATH --output DIR --json" in result.stdout
     assert "easycat replay PATH --json" in result.stdout
-    assert "post-scaffold command context" in stdout
     assert "easycat init NAME --json" in result.stdout
     assert "`fix`, `context`, and `exit_code`" in result.stdout
     assert "without inventing a fake" in result.stdout

@@ -90,8 +90,8 @@ deepgram = []
 elevenlabs = []
 cartesia = []
 # Each phone extra covers both ways to take calls: ``VoiceApp.run("twilio")``,
-# which needs only aiohttp, and a FastAPI app of your own, which is what
-# ``easycat init`` generates. phonenumberslite puts dialed numbers in E.164 form.
+# which needs only aiohttp, and a FastAPI app of your own.
+# phonenumberslite puts dialed numbers in E.164 form.
 twilio = [
     # 3.13.3 fixes the request parsing and resource-exhaustion advisories
     # published for every aiohttp release through 3.13.2.
@@ -360,7 +360,6 @@ extend-immutable-calls = ["typer.Option", "typer.Argument"]
 # Landed in concurrent wave-4 items, grandfathered at integration time.
 "scripts/extras_smoke.py" = ["C901", "PLR0912"]
 "src/easycat/cli/debug/diff.py" = ["B904"]
-"src/easycat/cli/scaffold/init.py" = ["C901", "PLR0912", "PLR0915"]
 # Landed in a concurrent wave-4 item, grandfathered at integration time.
 "src/easycat/bundles/turn_timeline.py" = ["C901", "PLR0912", "PLR0915", "B007"]
 "src/easycat/debugger/records.py" = ["C901", "PLR0912"]
@@ -381,7 +380,6 @@ extend-immutable-calls = ["typer.Option", "typer.Argument"]
 "src/easycat/text/open_markdown.py" = ["C901", "PLR0912"]
 "src/easycat/transports/webrtc.py" = ["C901", "PLR0915"]
 "tests/cli/test_explain.py" = ["PLR0915"]
-"tests/cli/test_templates.py" = ["C901", "PLR0912"]
 "tests/e2e/test_plan_1_baseline_voice_roundtrip.py" = ["PLR0915"]
 "tests/e2e/test_plan_7_latency_benchmark.py" = ["C901", "PLR0912", "PLR0915", "ASYNC240"]
 "tests/integration/test_session_pipeline.py" = ["C901"]

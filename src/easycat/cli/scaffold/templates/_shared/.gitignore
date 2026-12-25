@@ -1,0 +1,20 @@
+# API keys, and recordings of what people said
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+.easycat/
+
+# Python
+.venv/
+__pycache__/
+*.egg-info/
+build/
+dist/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/

@@ -1,11 +1,10 @@
 [project]
 name = "$PYPROJECT_NAME"
 version = "0.1.0"
-description = "Custom EasyCat STT provider package with offline contracts."
-requires-python = ">=3.11"
-dependencies = [
-    "easycat[$EXTRAS]>=$EASYCAT_VERSION_FLOOR",
-]
+description = "Speech recognition for EasyCat."
+# onnxruntime, which finds the speech in the sound, has no wheels for Python 3.15 yet.
+requires-python = ">=3.11,<3.15"
+dependencies = ["$REQUIREMENT"]
 
 [project.entry-points."easycat.stt_providers"]
 scripted = "custom_stt:register"
@@ -18,29 +17,20 @@ build-backend = "setuptools.build_meta"
 py-modules = ["custom_stt"]
 
 [dependency-groups]
-dev = [
-    "ruff>=0.9",
-    "pytest>=8",
-    "pytest-asyncio>=0.24",
-]
+dev = ["pytest>=8", "pytest-asyncio>=1", "ruff>=0.9"]
+
+# What `easycat doctor` and `easycat serve` use when you do not name a file.
+[tool.easycat]
+app = "agent.py"
+where = "$WHERE"
+required_env = $REQUIRED_ENV
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+asyncio_mode = "auto"
+addopts = '-m "not integration_live"'
+markers = ["integration_live: calls the real service and needs its key"]
 
 [tool.ruff]
 line-length = 99
-target-version = "py311"
-
-[tool.pytest.ini_options]
-asyncio_mode = "auto"
-addopts = '-m "not integration_live"'
-pythonpath = ["."]
-strict_markers = true
-markers = [
-    "integration_live: tests requiring a real provider endpoint and credential",
-    "provider_custom: coverage for this package's custom provider",
-    "surface_stt: STT provider surface coverage",
-]
-
-[tool.easycat.scaffold]
-template = "$TEMPLATE"
-required_env = $REQUIRED_ENV
-optional_env = $OPTIONAL_ENV
-$EASYCAT_SOURCES_BLOCK
+$EASYCAT_SOURCE

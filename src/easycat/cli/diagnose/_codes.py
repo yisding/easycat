@@ -61,65 +61,28 @@ Codes map one-to-one with EASYCAT_Exxx error categories.  See
 """
 
 _INIT_SCHEMA_BODY = """\
-`easycat init --config` accepts a JSON payload with this shape
-(schema_version 1):
+`easycat init NAME --config JSON` takes every choice at once, for a program:
 
     {
-      "schema_version": 1,
-      "template": "openai-agents" | "provider" | "provider-stt" |
-                  "provider-tts" |
-                  "pydantic-ai" | "pydantic-ai-workflow" | "text-chat" |
-                  "twilio-phone" | "telnyx-phone" | "webrtc-browser",
-      "stt": "<provider>/<model>",            // optional
-      "tts": "<provider>/<model>",            // optional
-      "llm": "string",                        // reserved; currently rejected
-      "transport": "local" | "webrtc" | "twilio" | "telnyx", // optional
-      "agent_name": "string",                 // optional
-      "agent_instructions": "string",         // optional
-      "tools": ["tool-name", ...],            // reserved; currently rejected
-      "mcp_servers": ["stdio://...", ...],    // optional MCP URIs
-      "easycat_source": "path/to/easycat",    // optional local checkout path
-      "easycat_git": "https://host/org/easycat.git", // optional portable source
-      "easycat_git_rev": "commit-or-tag"       // optional Git revision
+      "schema_version": 1,                 // required
+      "template": "openai-agents",         // required, a name from the list below
+      "agent_name": "Support",
+      "agent_instructions": "You ...",
+      "stt": "deepgram/flux",              // a provider, or provider/model
+      "tts": "elevenlabs",
+      "mcp_servers": ["https://..."],      // stdio://, sse://, http:// or https://
+      "easycat_source": "../easycat",      // a checkout on this computer
+      "easycat_git": "https://...",        // or a Git repository
+      "easycat_git_rev": "v0.1.0"          // and a branch, tag or commit in it
     }
 
-Required keys: `schema_version`, `template`.  Unknown keys are
-rejected on purpose so coding agents get loud feedback on typos.
-`transport` must match the selected template when provided.
-This release scaffolds voice-provider shortcuts for the voice
-templates, local microphone, browser WebRTC, and Twilio phone transports
-through separate templates, and MCP server URIs starting with
-`stdio://`, `sse://`, `http://`, or `https://`. Plain MCP names such as
-`"filesystem"` are rejected.
-`easycat_source` / `--easycat-source` points the generated
-`pyproject.toml` at a local editable checkout. `easycat_git` /
-`--easycat-git` writes a portable Git-backed `[tool.uv.sources]` entry;
-pin it with `easycat_git_rev` / `--easycat-git-rev` for reproducible CI.
-Local and Git sources are mutually exclusive. When both source kinds are
-omitted, editable/repo installs retain local-path auto-detection; published
-installs render no block. Git URLs must not embed credentials.
-Reserved keys `llm` and `tools` are accepted by schema_version 1 so
-callers get a stable EASYCAT_E102 explanation; this release does not
-wire them into templates yet. Add LLM or tool setup directly in the
-generated `agent.py` for now.
-Run `easycat init --list-templates --json` for the current
-machine-readable template catalog.  The top-level `command_note`
-explains installed vs repo-local creation and post-scaffold command
-context. Each `catalog` row includes:
-`name`, `mode`, `transport`, `framework`, `best_for`, `base_extras`,
-`base_requirement`, `required_env`, `optional_env`, `files`, `description`,
-`create_command` (installed CLI form), `repo_create_command`
-(repo-local `uv run` form from the repository root), `next_step_commands`
-(a `my-agent` preview sequence), `run_command`, `check_command`, and
-`fix_command`.
-Successful `easycat init NAME --json` also includes
-`easycat_source`, `easycat_git`, and `easycat_git_rev` so automation can
-verify the rendered dependency source, plus `next_step_commands`, an ordered
-copy/sync/doctor/check/fix/json-schema/run
-normal-path sequence from the human success footer, plus `fix_command` for
-Ruff-fixable lint findings.
-Bump `schema_version` when the accepted `--config` input shape changes;
-keep older input schemas documented before accepting a newer version.
+Leave out what the template should choose. A key that is not in this list is an error
+(EASYCAT_E102), so a typo does not go unnoticed. The provider and text-chat templates choose
+their own `stt`, `tts` and `mcp_servers`.
+
+`easycat init --list-templates --json` lists the templates. For each one it says where the bot
+runs (`where`), which environment variables it needs (`required_env`), which files you get
+(`files`) and which commands come next (`next_step_commands`).
 """
 
 _JSON_SCHEMA_BODY = """\
@@ -140,20 +103,12 @@ EASYCAT_Exxx code.
 Successful commands may add command-specific fields. Common automation
 entry points include:
 
-  `templates`, `catalog`, `command_note` -
-                         `easycat init --list-templates --json`;
-                         catalog entries include `name`, `mode`, `transport`,
-                         `framework`, `best_for`, `description`,
-                         `base_extras`, `base_requirement`, `required_env`,
-                         `optional_env`, `files`, `create_command`,
-                         `repo_create_command`, `next_step_commands`,
-                         `run_command`, `check_command`, and `fix_command`;
-                         `command_note` explains installed creation, repo-root
-                         creation, and post-scaffold command context
-  `path`, `template`, `pyproject_name`, `files`, `agent_lines`, `git`,
-  `easycat_source`, `easycat_git`, `easycat_git_rev`,
-  `run_command`, `check_command`, `fix_command`, `next_step_commands`,
-  `command_note` -
+  `templates` -          `easycat init --list-templates --json`; each entry has
+                         `name`, `description`, `where`, `required_env`,
+                         `requirement`, `takes_settings`, `files`, and
+                         `next_step_commands`
+  `path`, `template`, `files`, `git`, `easycat_source`, `easycat_git`,
+  `easycat_git_rev`, `next_step_commands` -
                          `easycat init NAME --json`
   `environment`, `checks`, `selection`, `probes` - `easycat doctor --json`;
                          each check row has `name`, `status`, and `detail`,
