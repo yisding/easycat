@@ -227,7 +227,7 @@ class ReconnectingWebSocket:
 
         self._last_connect_attempts = attempt
         if notify_reconnect:
-            self._mark_reconnect_exhausted(attempt, "failed reconnect attempts")
+            self._mark_reconnect_exhausted(attempt, "no attempt succeeded")
         await self._emit_reconnect_failure(str(last_error))
         if self._on_give_up:
             await self._invoke_callback(self._on_give_up, suppress_errors=True)
@@ -590,7 +590,7 @@ class ReconnectingWebSocket:
             )
             self._mark_reconnect_exhausted(
                 max(self._config.max_retries, 0),
-                "successful reconnect cycle budget",
+                "it dropped again after every reconnect",
             )
             self._ws = None
             return False
@@ -609,7 +609,7 @@ class ReconnectingWebSocket:
             if not self._died_abnormally:
                 self._mark_reconnect_exhausted(
                     self._last_connect_attempts,
-                    "failed reconnect attempts",
+                    "no attempt succeeded",
                 )
             self._ws = None  # Later sends fail at once, instead of waiting for a reconnect.
             return False
@@ -621,7 +621,7 @@ class ReconnectingWebSocket:
     ) -> bool:
         """End ``recv_iter``. An abnormal close is recorded, but no reconnect could help."""
         if not isinstance(exc, websockets.exceptions.ConnectionClosedOK):
-            self._mark_reconnect_exhausted(0, "peer closed abnormally during end-of-stream")
+            self._mark_reconnect_exhausted(0, "the server closed it before the last words")
         self._ws = None
         return False
 
@@ -637,7 +637,7 @@ class ReconnectingWebSocket:
             close_code,
         )
         if not isinstance(exc, websockets.exceptions.ConnectionClosedOK):
-            self._mark_reconnect_exhausted(0, "no on_reconnect callback")
+            self._mark_reconnect_exhausted(0, "this connection does not reconnect")
         self._ws = None
         raise exc
 

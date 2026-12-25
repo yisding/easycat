@@ -433,7 +433,7 @@ async def test_a_drop_without_a_new_connection_ends_the_stream(
     assert "after 2 attempt" in str(errors[1].exception)
     assert ws.died_abnormally is True
     assert ws.reconnect_attempts_exhausted == 2
-    assert ws.reconnect_exhaustion_reason == "failed reconnect attempts"
+    assert ws.reconnect_exhaustion_reason == "no attempt succeeded"
     assert len(server.urls) == 3
     assert probe._event_queue.get_nowait() is None
     await ws.close()

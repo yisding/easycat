@@ -312,7 +312,7 @@ class WebSocketSTTBase(ProviderErrorEmitter, STTBase):
                         provider=self._provider_error_name,
                         attempts=getattr(ws, "reconnect_attempts_exhausted", None) or 0,
                         reason=getattr(ws, "reconnect_exhaustion_reason", None)
-                        or "reconnect policy",
+                        or "unknown reason",
                     )
                 )
             # End the stream that this socket serves. That is the one it was opened for,

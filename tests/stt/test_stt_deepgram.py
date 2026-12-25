@@ -356,7 +356,7 @@ async def test_flux_close_records_an_abnormal_server_death():
 
     assert len(server.urls) == 1
     assert connection.died_abnormally
-    assert connection.reconnect_exhaustion_reason == "peer closed abnormally during end-of-stream"
+    assert connection.reconnect_exhaustion_reason == "the server closed it before the last words"
 
 
 async def test_deepgram_warmup_timeout_retries_on_first_stream():

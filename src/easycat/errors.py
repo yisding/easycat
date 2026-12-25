@@ -13,9 +13,9 @@ Codes are namespaced by range:
 * ``E4xx`` — bundle / journal
 * ``E5xx`` — CLI usage
 
-Adding a code is a one-file change: call :func:`register` at module
-load time and (optionally) bind the returned factory to a module-level
-``EASYCAT_Exxx`` name.
+To add a code, call :func:`register` below and bind the result to a name such as
+``EASYCAT_E101``. Then run ``scripts/regen_error_codes.py``, which writes the page
+``docs/reference/error-codes.md``.
 """
 
 from __future__ import annotations
@@ -423,17 +423,14 @@ EASYCAT_E301 = register(
     "EASYCAT_E301",
     "STT provider {provider!r} timed out after {timeout:.1f}s.",
     cause=(
-        "The speech-to-text provider did not produce a transcript "
-        "within the configured `stt_timeout`. The provider may be slow, "
-        "unreachable, or the audio stream may have stalled."
+        "The provider sent no transcript within `stt_timeout`. It is slow, or it cannot be "
+        "reached, or no sound got to it."
     ),
     fix=(
-        "Increase `TimeoutConfig.stt_timeout` if the provider is simply "
-        "slow, or check network connectivity to the STT provider. "
-        "Inspect the session journal Error record (tagged with this "
-        "code) for the failing turn."
+        "If the provider is only slow, raise `stt_timeout`. If not, check the network and the "
+        "provider's status page. `easycat show PATH --issues` names the turn in a recording."
     ),
-    example="TimeoutConfig(stt_timeout=20.0)",
+    example="VoiceApp(agent, timeouts=TimeoutConfig(stt_timeout=20))",
     related=["EASYCAT_E204"],
 )
 
@@ -441,18 +438,15 @@ EASYCAT_E302 = register(
     "EASYCAT_E302",
     "Agent timed out after {timeout:.1f}s.",
     cause=(
-        "The agent did not return a response within the configured "
-        "`agent_timeout`. A tool call, model call, or downstream service "
-        "is likely hanging."
+        "The agent gave no answer within `agent_timeout`, which includes its tool calls. A "
+        "tool, the model or a service behind them hangs."
     ),
     fix=(
-        "Increase `TimeoutConfig.agent_timeout` for long-running agents "
-        "(and `AgentRunnerConfig.timeout`, if you set one), or add per-tool "
-        "timeouts inside the agent. Inspect the session "
-        "journal Error record (tagged with this code) for the turn that "
-        "stalled."
+        "Give every tool a timeout of its own. If the agent needs longer, raise `agent_timeout`, "
+        "and `AgentRunnerConfig.timeout` if you set one. `easycat show PATH --issues` names the "
+        "turn in a recording."
     ),
-    example="TimeoutConfig(agent_timeout=60.0)",
+    example="VoiceApp(agent, timeouts=TimeoutConfig(agent_timeout=60))",
     related=["EASYCAT_E301", "EASYCAT_E303"],
 )
 
@@ -460,34 +454,25 @@ EASYCAT_E303 = register(
     "EASYCAT_E303",
     "TTS provider {provider!r} timed out after {timeout:.1f}s.",
     cause=(
-        "The text-to-speech provider did not produce its first audio "
-        "frame within the configured `tts_first_byte_timeout`. The "
-        "provider may be slow, unreachable, or rejected the request."
+        "The provider sent no sound within `tts_first_byte_timeout`. It is slow, it cannot be "
+        "reached, or it refused the request."
     ),
     fix=(
-        "Increase `TimeoutConfig.tts_first_byte_timeout` if the provider "
-        "is slow to start, or check network connectivity to the TTS "
-        "provider. Inspect the session journal Error record (tagged "
-        "with this code)."
+        "If the provider is only slow, raise `tts_first_byte_timeout`. If not, check the network "
+        "and the provider's status page. `easycat show PATH --issues` names the turn in a "
+        "recording."
     ),
-    example="TimeoutConfig(tts_first_byte_timeout=8.0)",
+    example="VoiceApp(agent, timeouts=TimeoutConfig(tts_first_byte_timeout=8))",
     related=["EASYCAT_E302"],
 )
 
 EASYCAT_E304 = register(
     "EASYCAT_E304",
-    "Provider {provider!r} became unreachable mid-call: {detail}",
-    cause=(
-        "A live provider connection dropped during an active session "
-        "(network blip, server-side disconnect, or the provider closed "
-        "the stream). Unlike `easycat doctor` probes, this happens "
-        "while audio is flowing."
-    ),
+    "The connection to provider {provider!r} dropped during the call: {detail}",
+    cause="The network failed for a moment, or the provider closed the connection.",
     fix=(
-        "EasyCat will attempt to reconnect automatically; persistent "
-        "failures surface as EASYCAT_E305. Check network stability and "
-        "the provider's status page. The session journal Error record "
-        "carries this code for correlation."
+        "Nothing, if it happens once: EasyCat connects again. If it happens often, check the "
+        "network and the provider's status page. If EasyCat gives up, you get EASYCAT_E305."
     ),
     example="",
     related=["EASYCAT_E204", "EASYCAT_E305"],
@@ -495,16 +480,12 @@ EASYCAT_E304 = register(
 
 EASYCAT_E305 = register(
     "EASYCAT_E305",
-    "Provider {provider!r} exhausted {reason} after {attempts} attempt(s).",
+    "Lost provider {provider!r} after {attempts} attempt(s) to reconnect: {reason}.",
     cause=(
-        "EasyCat either exhausted the failed-attempt retry limit or the "
-        "successful reconnect-cycle budget for a dropped provider connection. "
-        "The session can no longer reach the provider."
+        "The connection dropped, and EasyCat could not bring it back. This session cannot use "
+        "the provider any more."
     ),
-    fix=(
-        "Check sustained network connectivity and the provider's status "
-        "page, then start a new session."
-    ),
+    fix="Check the network and the provider's status page, then start a new session.",
     example="",
     related=["EASYCAT_E304"],
 )
@@ -542,7 +523,7 @@ EASYCAT_E402 = register(
         "compatible EasyCat version. Re-export from the source session "
         "if the file is corrupt."
     ),
-    example="load_bundle('/tmp/run.zip')",
+    example="RunBundle.load('/tmp/run.zip')",
     related=["EASYCAT_E401"],
 )
 
