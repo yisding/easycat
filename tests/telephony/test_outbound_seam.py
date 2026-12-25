@@ -14,6 +14,7 @@ import pytest
 from easycat.events import (
     CallAnswered,
     CallEnded,
+    CallFailed,
     CallInitiated,
     EventBus,
 )
@@ -46,8 +47,6 @@ def _stub_twilio_sdk():
     twilio_module = types.ModuleType("twilio")
     twilio_module.rest = rest_module  # type: ignore[attr-defined]
     modules = {"twilio": twilio_module, "twilio.rest": rest_module}
-    import unittest.mock
-
     with unittest.mock.patch.dict("sys.modules", modules):
         yield _StubClient
 
@@ -59,6 +58,8 @@ class _RecordingUpdater:
 
     def update(self, **kwargs: Any) -> Any:
         self._resource.updates.append((self._call_sid, kwargs))
+        if self._resource.update_error is not None:
+            raise self._resource.update_error
         return SimpleNamespace(sid=self._call_sid)
 
 
@@ -66,6 +67,7 @@ class _FakeCallsResource:
     def __init__(self) -> None:
         self.created: list[dict[str, Any]] = []
         self.updates: list[tuple[str, dict[str, Any]]] = []
+        self.update_error: Exception | None = None
 
     def create(self, **kwargs: Any) -> Any:
         self.created.append(kwargs)
@@ -126,6 +128,27 @@ class TestInjectedClientPlacement:
             assert manager.state is OutboundCallManagerState.IDLE
         finally:
             manager.stop()
+
+    @pytest.mark.parametrize("hangup_fails", [False, True])
+    async def test_an_error_does_not_name_a_provider_that_did_not_place_the_call(
+        self, hangup_fails: bool
+    ) -> None:
+        bus = EventBus()
+        client = _FakeOutboundClient()
+        if hangup_fails:
+            client.calls.update_error = RuntimeError("the line is busy")
+        manager = OutboundCallManager(bus, from_number="+1999", client=client)
+        failures: list[str] = []
+        bus.subscribe(CallFailed, lambda event: failures.append(event.reason))
+        bus.subscribe(CallInitiated, lambda _event: manager.stop())
+        manager.start()
+
+        with pytest.raises(RuntimeError, match="after the phone provider created call CA1"):
+            await manager.place_call("+15559876543")
+
+        (reason,) = failures
+        assert "CA1" in reason
+        assert "Twilio" not in reason
 
 
 class TestOutboundClientCleanupLifecycle:

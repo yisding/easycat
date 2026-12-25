@@ -594,7 +594,7 @@ class OutboundCallManager:
         # it no longer exists before publishing its SID.
         self._lifecycle_epoch: Epoch[None] = Epoch(None)
         # Serialize the full eligibility -> REST create -> activation
-        # transaction.  ``place_call`` awaits both DNC storage and the Twilio
+        # transaction.  ``place_call`` awaits both DNC storage and the REST
         # thread offload, so a state check alone lets concurrent callers both
         # observe IDLE and originate separate billable calls before either one
         # records its SID.
@@ -665,7 +665,7 @@ class OutboundCallManager:
             await result
 
     async def hangup_call(self, call_sid: str | None = None) -> None:
-        """Hang up an active Twilio call without making ``stop()`` block on REST I/O."""
+        """Hang up an active call without making ``stop()`` block on REST I/O."""
         target_call_sid = call_sid or self._active_call_sid
         if not target_call_sid:
             return
@@ -757,7 +757,7 @@ class OutboundCallManager:
         await self._check_pre_call_gates(to)
         if not self._placement_is_current(placement):
             # A stop while awaiting a DNC store invalidates the transaction
-            # before it reaches Twilio, so no provider reconciliation is needed.
+            # before it reaches the provider, so no provider reconciliation is needed.
             # Keep this lifecycle error in the create_error tuple slot:
             # place_call must route it through _finish_call_placement instead
             # of the stale-call path, which requires a provider call SID.
@@ -877,7 +877,7 @@ class OutboundCallManager:
     ) -> RuntimeError:
         message = "Outbound call placement was invalidated by a manager lifecycle change"
         if call_sid is not None:
-            message += f" after Twilio created call {call_sid}"
+            message += f" after the phone provider created call {call_sid}"
         if cleanup_error is not None:
             message += f"; immediate hangup failed: {cleanup_error}"
         return RuntimeError(message)
@@ -888,7 +888,10 @@ class OutboundCallManager:
         call_sid: str,
         cleanup_error: Exception | None = None,
     ) -> RuntimeError:
-        message = f"Outbound call placement was cancelled after Twilio created call {call_sid}"
+        message = (
+            "Outbound call placement was cancelled after the phone provider "
+            f"created call {call_sid}"
+        )
         if cleanup_error is not None:
             message += f"; immediate hangup failed: {cleanup_error}"
         return RuntimeError(message)
@@ -912,7 +915,7 @@ class OutboundCallManager:
         self,
         call_sid: str,
     ) -> tuple[Exception | None, asyncio.CancelledError | None]:
-        """Complete a Twilio call without abandoning its REST worker."""
+        """Complete a call without abandoning its REST worker."""
         settlement = await shielded_cleanup(
             lambda: asyncio.to_thread(
                 self._client.calls(call_sid).update,
@@ -1063,10 +1066,10 @@ class OutboundCallManager:
             self._pending_cleanup_call_sids.add(call_sid)
 
         if cleanup_error is None:
-            failure_reason = f"{error}; Twilio call {call_sid} was completed"
+            failure_reason = f"{error}; call {call_sid} was completed"
         else:
             failure_reason = (
-                f"{error}; immediate hangup of Twilio call {call_sid} failed: {cleanup_error}"
+                f"{error}; immediate hangup of call {call_sid} failed: {cleanup_error}"
             )
         failure_event = CallFailed(
             call_sid=call_sid,
