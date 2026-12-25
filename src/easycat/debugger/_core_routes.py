@@ -46,17 +46,18 @@ class _RecordsQuery:
         )
 
 
-def _parse_records_query(params: Any) -> _RecordsQuery:
+def _parse_records_query(params: Any, *, web: Any) -> _RecordsQuery:
+    """Return the filters that a request names, or answer 400."""
     try:
         from_seq = int(params["from"]) if "from" in params else None
         to_seq = int(params["to"]) if "to" in params else None
         limit = int(params["limit"]) if "limit" in params else None
         offset = int(params["offset"]) if "offset" in params else 0
-    except ValueError as exc:
-        raise ValueError("from/to/limit/offset must be integers") from exc
+    except ValueError:
+        raise web.HTTPBadRequest(text="from/to/limit/offset must be integers") from None
 
     if offset < 0 or (limit is not None and limit <= 0):
-        raise ValueError("invalid query parameters")
+        raise web.HTTPBadRequest(text="invalid query parameters")
 
     return _RecordsQuery(
         stage=params.get("stage") or None,
@@ -93,11 +94,7 @@ class CoreRoutes(RouteGroup):
         return self.web.json_response(self.source.manifest())
 
     async def records(self, request: Any) -> Any:
-        try:
-            query = _parse_records_query(request.query)
-        except ValueError as exc:
-            return self.web.Response(status=400, text=str(exc))
-
+        query = _parse_records_query(request.query, web=self.web)
         matches = [record for record in self.source.records() if query.matches(record)]
         scan_truncated = False
         if query.search is not None:
@@ -106,8 +103,11 @@ class CoreRoutes(RouteGroup):
                 matches, scan_truncated = await asyncio.to_thread(
                     _search_records, matches, query=query.search, use_regex=query.use_regex
                 )
-            except ValueError as exc:
-                return self.web.Response(status=400, text=str(exc))
+            except ValueError:
+                return self.web.Response(
+                    status=400,
+                    text="the search is too long, or its regular expression cannot be used",
+                )
         end = None if query.limit is None else query.offset + query.limit
         return self.web.json_response(
             {

@@ -258,9 +258,9 @@ class WebRTCSignalingHandlers:
         try:
             payload = await request.json()
             snapshot = sanitize_webrtc_stats_snapshot(payload)
-        except Exception as exc:
+        except Exception:
             return self.json_response(
-                request, {"error": f"Invalid WebRTC stats payload: {exc}"}, status=400
+                request, {"error": "WebRTC stats must be a JSON object"}, status=400
             )
 
         if self._config.stats_path:

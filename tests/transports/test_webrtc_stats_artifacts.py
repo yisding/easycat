@@ -134,6 +134,7 @@ class TestWebRTCStatsArtifact:
         response = await handlers.handle_stats(_FakeSameOriginJsonRequest(["not", "an", "object"]))
 
         assert response.status == 400
+        assert json.loads(response.text) == {"error": "WebRTC stats must be a JSON object"}
         assert not stats_path.exists()
 
     async def test_stats_endpoint_drops_nonfinite_numbers(self, tmp_path):

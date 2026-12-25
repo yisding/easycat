@@ -120,8 +120,10 @@ async def test_records_are_filtered_and_paged(
         ("offset=-5", "invalid query parameters"),
         ("limit=0", "invalid query parameters"),
         ("limit=-1&q=tts", "invalid query parameters"),
-        ("regex=1&q=%5B", "invalid regex"),
-        ("regex=1&q=(a%2B)%2B$", "unsafe regex"),
+        *(
+            (search, "the search is too long, or its regular expression cannot be used")
+            for search in ("regex=1&q=%5B", "regex=1&q=(a%2B)%2B$", f"q={'x' * 2000}")
+        ),
     ],
 )
 async def test_a_query_that_makes_no_sense_is_refused(query: str, message: str) -> None:

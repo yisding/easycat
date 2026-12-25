@@ -49,7 +49,7 @@ class BundleRoutes(RouteGroup):
             return self._bad_request("invalid turn_id")
         # A bundle has what people said, so it leaves the disk as soon as it is sent.
         with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder, f"turn-{turn_id}.zip" if turn_id else "session.zip")
+            path = Path(folder, "bundle.zip")
             try:
                 await asyncio.to_thread(self.source.export, path, turn_id)
             except ValueError as exc:
@@ -57,13 +57,14 @@ class BundleRoutes(RouteGroup):
             except Exception:
                 logger.exception("Export failed")
                 return self.web.Response(status=500, text="export failed")
-            return await self._send_file(request, path)
+            name = f"turn-{turn_id}.zip" if turn_id else "session.zip"
+            return await self._send_file(request, path, name)
 
-    async def _send_file(self, request: Any, path: Path) -> Any:
+    async def _send_file(self, request: Any, path: Path, name: str) -> Any:
         response = self.web.StreamResponse(
             headers={
                 "Content-Type": "application/zip",
-                "Content-Disposition": f"attachment; filename={path.name}",
+                "Content-Disposition": f"attachment; filename={name}",
             }
         )
         await response.prepare(request)
