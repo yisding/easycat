@@ -8,15 +8,19 @@ from easycat import (
     DebugConfig,
     Session,
     SessionActions,
+    SessionManager,
     SmartTurnConfig,
     TelephonyConfig,
     TimeoutConfig,
+    TurnMode,
     TurnTakingConfig,
     VADConfig,
     VoiceApp,
+    require_env,
 )
 from easycat.agents import AgentRunnerConfig
 from easycat.audio import EchoCancellationConfig, NoiseReducerConfig
+from easycat.events import AgentFinal
 from easycat.providers import Transport
 from easycat.server import (
     BrowserServerConfig,
@@ -25,10 +29,11 @@ from easycat.server import (
     WebSocketServerConfig,
     WebTransportServerConfig,
 )
-from easycat.stt import DeepgramSTTConfig
+from easycat.stt import DeepgramSTT, DeepgramSTTConfig
+from easycat.testing import ScriptedSTT, ScriptedTTS, ScriptedVAD, run_text_turn, scripted_session
 from easycat.text import MarkdownStripProcessor
 from easycat.transports import LocalTransportConfig
-from easycat.tts import ElevenLabsTTSConfig
+from easycat.tts import ElevenLabsTTSConfig, create_tts
 
 Place = Literal["local", "text", "browser", "websocket", "webtransport", "twilio", "telnyx"]
 
@@ -74,6 +79,16 @@ def describe(agent: Any) -> list[VoiceApp]:
         with_an_extension,
         by_name,
         by_name.replace(greeting="Hello!", debug="off"),
+        VoiceApp(agent, turn_taking=TurnTakingConfig(mode=TurnMode.PUSH_TO_TALK)),
+    ]
+
+
+def bring_providers(agent: Any) -> list[VoiceApp]:
+    config = DeepgramSTTConfig(api_key=require_env("DEEPGRAM_API_KEY"))
+    return [
+        VoiceApp(agent, stt=config, tts=create_tts("openai")),
+        VoiceApp(agent, stt=ScriptedSTT, tts=ScriptedTTS, vad=lambda: ScriptedVAD()),
+        VoiceApp(agent, stt=lambda: DeepgramSTT(config), noise_reduction=True),
     ]
 
 
@@ -111,3 +126,15 @@ async def talk(app: VoiceApp, transport: Transport) -> str:
     await app.session("local").run()
     async with app.session("text") as chat:
         return await chat.send_text("Hello!")
+
+
+async def talk_to_many(app: VoiceApp) -> None:
+    sessions = SessionManager()
+    await sessions.run(app.session())
+
+
+async def try_it_without_keys(app: VoiceApp) -> str:
+    async with scripted_session(app) as call:
+        call.on(AgentFinal, lambda event: print(event.text))
+    turn = await run_text_turn(app, "Hello!")
+    return turn.response
