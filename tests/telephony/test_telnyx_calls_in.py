@@ -132,6 +132,27 @@ async def test_a_caller_talks_until_the_server_stops(
     assert telnyx.commands == ["answer", "hangup"]
 
 
+async def test_a_call_that_the_caller_ended_is_not_ended_again(
+    telnyx: FakeTelnyx, serve: Any
+) -> None:
+    sessions: list[Session] = []
+
+    def per_session(app: VoiceApp, transport: Any) -> Session:
+        sessions.append(app.session(transport))
+        return sessions[0]
+
+    server = await serve(per_session=per_session)
+    await server.webhook("call.initiated", direction="incoming")
+    await telnyx.person_answers()
+    await until(lambda: telnyx.heard)
+
+    await telnyx.person_hangs_up()
+    await until(lambda: sessions[0]._closed)
+
+    assert telnyx.commands == ["answer"]
+    assert telnyx.refused_commands == []
+
+
 async def test_a_caller_hears_a_busy_line_when_the_server_is_full(
     telnyx: FakeTelnyx, serve: Any
 ) -> None:
