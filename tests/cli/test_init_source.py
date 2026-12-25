@@ -140,9 +140,6 @@ def chosen(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[tuple[str | 
     return calls
 
 
-_GIT = {"easycat_git": "a", "easycat_git_rev": "1"}
-
-
 @pytest.mark.parametrize(
     ("config", "flags", "expected"),
     [
