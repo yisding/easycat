@@ -21,10 +21,10 @@ from typing import Any
 from urllib.parse import parse_qsl, urlencode
 
 from easycat._internal.auth import (
-    MISSING_TOKEN_MESSAGE,
     AuthPolicy,
-    AuthReason,
+    AuthResult,
     from_aiohttp_request,
+    policy_has_token,
 )
 from easycat._internal.net import is_loopback_host
 from easycat.transports.webrtc_config import (
@@ -117,21 +117,19 @@ class WebRTCSignalingHandlers:
             headers=self.cors_headers(request),
         )
 
-    def unauthorized_response(self, request: Any) -> Any:
-        return self.json_response(request, {"error": MISSING_TOKEN_MESSAGE}, status=401)
+    def refusal_response(self, request: Any, refused: AuthResult) -> Any:
+        status, message = refused.refusal
+        return self.json_response(request, {"error": message}, status=status.value)
 
     def cors_headers(self, request: Any) -> dict[str, str]:
         """Build CORS headers for ``request`` from ``config.cors_allowed_origins``."""
         origin = getattr(request, "headers", {}).get("Origin")
         if not origin:
             return {}
-        configured_origins = self._config.cors_allowed_origins
-        if isinstance(configured_origins, str):
-            configured_origins = (configured_origins,)
-        allowed = {item.rstrip("/") for item in configured_origins}
+        allowed = self._config.cors_allowed_origins
         if "*" in allowed:
             allowed_origin = "*"
-        elif origin.rstrip("/") in allowed or _origin_matches_request(origin, request):
+        elif origin in allowed or _origin_matches_request(origin, request):
             allowed_origin = origin
         else:
             return {}
@@ -143,13 +141,12 @@ class WebRTCSignalingHandlers:
 
     # ── Auth (unified AuthPolicy) ─────────────────────────────────────
 
-    def authorized(self, request: Any) -> bool:
-        return self.auth_reason(request) == "allowed"
-
-    def auth_reason(self, request: Any) -> AuthReason:
+    def refusal(self, request: Any) -> AuthResult | None:
+        """Return why ``request`` gets no answer, or ``None`` when it does get one."""
         if self._auth is None:
-            return "allowed"
-        return self._auth.authorize(from_aiohttp_request(request)).reason
+            return None
+        result = self._auth.authorize(from_aiohttp_request(request))
+        return None if result.allowed else result
 
     # ── ICE ───────────────────────────────────────────────────────────
 
@@ -191,13 +188,13 @@ class WebRTCSignalingHandlers:
     # ── Stats ─────────────────────────────────────────────────────────
 
     def stats_write_permitted(self, request: Any) -> bool:
-        """Return whether ``request`` may append to the stats file.
+        """Return whether ``request``, which was not refused, may append to the stats file.
 
-        Without an auth policy only a page of a loopback server may, so that no
-        public server lets strangers write to the disk.
+        Without a token only a page of a loopback server may, so that no public
+        server lets strangers write to the disk.
         """
-        if self._auth is not None:
-            return self.authorized(request)
+        if policy_has_token(self._auth):
+            return True
         if not is_loopback_host(self._config.host):
             return False
         origin = getattr(request, "headers", {}).get("Origin")
@@ -246,8 +243,8 @@ class WebRTCSignalingHandlers:
 
     async def handle_config(self, request: Any) -> Any:
         """``GET /config`` — browser-safe ICE servers; TURN is explicit opt-in."""
-        if not self.authorized(request):
-            return self.unauthorized_response(request)
+        if (refused := self.refusal(request)) is not None:
+            return self.refusal_response(request, refused)
         ice_servers = self.ice_servers_as_dicts(
             include_credentials=self._config.expose_ice_credentials,
             browser_safe=True,
@@ -256,8 +253,8 @@ class WebRTCSignalingHandlers:
 
     async def handle_stats(self, request: Any) -> Any:
         """``POST /stats`` — sanitize + (optionally) persist a stats snapshot."""
-        if not self.authorized(request):
-            return self.unauthorized_response(request)
+        if (refused := self.refusal(request)) is not None:
+            return self.refusal_response(request, refused)
         try:
             payload = await request.json()
             snapshot = sanitize_webrtc_stats_snapshot(payload)

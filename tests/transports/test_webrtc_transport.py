@@ -513,7 +513,6 @@ class TestWebRTCTransportLifecycle(_UsesPytestTcpPortFactory):
 
         monkeypatch.undo()
 
-        assert transport._app is None
         assert transport._runner is None
         assert transport._site is None
 

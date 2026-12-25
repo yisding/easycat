@@ -56,6 +56,9 @@ A server with `EASYCAT_SERVE_TOKEN` wants the header `Authorization: Bearer <tok
 WebSocket or a WebTransport connection. `allow_query_token=True` on the server accepts `?token=` for those, but addresses
 end up in logs, so use short-lived tokens.
 
+A server without a token answers only pages whose address is `localhost`, and programs that are no browser. So serve your
+page, for example with `python -m http.server 8080`. A page that you open as a file gets an error 403.
+
 The page of `app.run("browser")` takes the token from the `#token=` part of its own address. A browser does not send that
 part.
 

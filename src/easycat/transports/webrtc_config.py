@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import ClassVar
 
 from easycat._internal.env import is_truthy
+from easycat._internal.net import origin_names
 from easycat.audio.convert import validate_pcm16_format
 from easycat.audio.format import PCM16_MONO_16K, AudioFormat
 from easycat.transports.limits import DEFAULT_INBOUND_AUDIO_MAX_BYTES
@@ -50,7 +52,8 @@ class WebRTCTransportConfig:
         Give the TURN credentials to every page that asks for ``/config``. Without this, the
         page learns about STUN servers only. Use short-lived credentials.
     cors_allowed_origins:
-        Other origins whose pages may call the signaling server.
+        Other origins whose pages may call the signaling server. Without ``auth_token``, only
+        these and the pages of this computer may.
     stats_path:
         A JSONL file for the connection statistics of the browsers. The default is
         ``EASYCAT_WEBRTC_STATS_PATH``.
@@ -80,7 +83,7 @@ class WebRTCTransportConfig:
     max_pending_chunks: int = 200
     static_dir: str | None = _USE_BUNDLED
     expose_ice_credentials: bool = False
-    cors_allowed_origins: tuple[str, ...] = ()
+    cors_allowed_origins: Sequence[str] = ()
     stats_path: str | None = field(default_factory=default_webrtc_stats_path)
     auth_token: str | None = field(default=None, repr=False)
     allow_query_token: bool = False
@@ -91,6 +94,7 @@ class WebRTCTransportConfig:
     max_pending_bytes: int = DEFAULT_INBOUND_AUDIO_MAX_BYTES
 
     def __post_init__(self) -> None:
+        self.cors_allowed_origins = origin_names(self.cors_allowed_origins)
         validate_pcm16_format("audio_format", self.audio_format)
         if self.audio_format.channels != 1:
             raise ValueError(

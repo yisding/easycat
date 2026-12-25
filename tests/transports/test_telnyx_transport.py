@@ -152,13 +152,18 @@ async def test_start_negotiates_pcmu_fallback() -> None:
     assert transport._negotiated_sample_rate == 8000
 
 
-async def test_unsupported_encoding_degrades_fatal_and_closes() -> None:
+@pytest.mark.parametrize(
+    "media_format", [None, {"encoding": "OPUS"}, {"encoding": "L16", "channels": 2}]
+)
+async def test_unsupported_media_format_degrades_fatal_and_closes(media_format: Any) -> None:
     bus, collected = make_telnyx_bus()
     ws = FakeSocket()
     transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
     transport._ws = ws
 
-    await transport._handle_message(_start_msg(encoding="OPUS"))
+    message = json.loads(_start_msg())
+    message["start"]["media_format"] = media_format
+    await transport._handle_message(json.dumps(message))
     await drain(transport)
 
     assert ws.closed_with == (4003, "Unsupported media format")
@@ -244,6 +249,21 @@ async def test_outbound_track_frames_are_dropped() -> None:
 
 
 # ── Lost audio ────────────────────────────────────────────────────
+async def test_half_a_sample_is_dropped_and_reported() -> None:
+    bus, collected = make_telnyx_bus()
+    transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
+    transport._ws = FakeSocket()
+    await transport._handle_message(_start_msg())
+
+    await transport._handle_message(_media_msg(_pcm_silence(20) + b"\x00"))
+    await drain(transport)
+
+    assert transport._in_queue.empty()
+    assert [event.detail for event in collected[TransportDegraded]] == [
+        "dropped L16 frame with odd byte count"
+    ]
+
+
 async def test_a_skipped_media_chunk_is_reported() -> None:
     bus, collected = make_telnyx_bus()
     transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)

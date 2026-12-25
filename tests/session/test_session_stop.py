@@ -14,10 +14,12 @@ from easycat._internal.provider_errors import ProviderErrorEmitter
 from easycat.audio.format import AudioChunk
 from easycat.audio.queue import BoundedAudioQueue
 from easycat.cancel import CancelToken
-from easycat.events import AgentFinal, Error, ErrorStage, Interruption
+from easycat.events import AgentFinal, CallEnded, Error, ErrorStage, Interruption
+from easycat.session import _lifecycle
 from easycat.session._session import Session
 from easycat.session._turn_context import TurnContext
 from easycat.session._types import TurnState
+from easycat.session.actions import SessionActionExecutor
 from tests.session._session_core_helpers import (
     FakeSTT,
     FakeTransport,
@@ -132,7 +134,6 @@ async def test_stop_ends_the_stream_of_an_stt_that_cannot_be_closed() -> None:
 
     stt = EndOnlySTT()
     session = Session(_full_config(stt=stt))
-    session._stt_active = True
 
     await session.stop(force=True)
 
@@ -416,6 +417,66 @@ async def test_a_caller_that_waits_for_a_stop_can_be_cancelled() -> None:
     running.cancel()
     with pytest.raises(asyncio.CancelledError):
         await running
+
+
+async def test_the_phone_call_ends_although_its_connection_does_not_close() -> None:
+    calls: list[str] = []
+
+    class Phone(SessionActionExecutor):
+        async def leave_call(self, session: Session) -> None:
+            calls.append("hang up")
+
+    class Transport(FakeTransport):
+        async def disconnect(self) -> None:
+            calls.append("disconnect")
+            raise OSError("the socket is broken")
+
+    session = Session(_full_config(transport=Transport(), action_executors=[Phone()]))
+    await session.start()
+
+    with pytest.raises(OSError, match="the socket is broken"):
+        await session.stop()
+
+    assert calls == ["hang up", "disconnect"]
+
+
+async def test_a_phone_provider_that_hangs_does_not_hang_the_stop(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(_lifecycle, "SESSION_LEAVE_CALL_TIMEOUT_S", 0.01)
+    provider = Gate()
+    ended = asyncio.Event()
+
+    class Phone(SessionActionExecutor):
+        async def leave_call(self, session: Session) -> None:
+            await provider.wait()
+            ended.set()
+
+    session = Session(_full_config(action_executors=[Phone()]))
+    await session.start()
+
+    await asyncio.wait_for(session.stop(), timeout=1)
+
+    assert "the call may still be open" in caplog.text
+    provider.open()
+    await asyncio.wait_for(ended.wait(), timeout=1)
+
+
+async def test_a_handler_that_the_stop_calls_can_stop_the_session() -> None:
+    """For example a handler of ``CallEnded``, which the transport emits when it disconnects."""
+
+    class Transport(FakeTransport):
+        async def disconnect(self) -> None:
+            await super().disconnect()
+            await session.event_bus.emit(CallEnded(call_sid="call-1"))
+
+    session = Session(_full_config(transport=Transport()))
+    session.on(CallEnded, lambda _event: session.stop())
+    await session.start()
+
+    await asyncio.wait_for(session.stop(), timeout=1)
+
+    assert session._closed
 
 
 @pytest.mark.parametrize("owner", ["voice turn", "text turn", "early agent work"])

@@ -23,9 +23,10 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from easycat._internal.credentials import has_usable_credential
 from easycat._internal.env import is_truthy
 from easycat._internal.extras import install_hint, is_installed
-from easycat._internal.net import is_loopback_host, normalize_auth_token
+from easycat._internal.net import is_loopback_host
 from easycat._internal.provider_catalog import ProviderCatalog
 from easycat.agents.factory import is_reusable_agent_spec, why_not_an_agent
 from easycat.agents.runner import AgentRunnerConfig
@@ -215,9 +216,9 @@ def resolve(
         timeouts=_timeouts(bot.timeouts),
         on_agent_failure=_on_agent_failure(bot.on_agent_failure),
         strip_markdown=bot.strip_markdown,
-        output_processors=tuple(bot.output_processors),
+        output_processors=_objects("output_processors", bot.output_processors, "process"),
         session_actions=_session_actions(bot.session_actions),
-        action_executors=tuple(bot.action_executors),
+        action_executors=_objects("action_executors", bot.action_executors, "execute"),
         greeting=_greeting(bot.greeting),
         greet_on_start=_greet_on_start(bot.telephony, where),
         telephony=_telephony(bot.telephony),
@@ -474,6 +475,15 @@ def _on_agent_failure(given: Any) -> Any:
     return given
 
 
+def _objects(setting: str, given: Any, method: str) -> tuple[Any, ...]:
+    """Refuse a function or a class in the list, which would fail in each conversation."""
+    if not isinstance(given, Sequence) or not all(
+        callable(getattr(one, method, None)) and not inspect.isclass(one) for one in given
+    ):
+        raise EasyConfigError(f"{setting} must be a list of objects that have {method}().")
+    return tuple(given)
+
+
 def _session_actions(given: Any) -> Any:
     if given is None or isinstance(given, SessionActions) or is_factory(given):
         return given
@@ -635,7 +645,7 @@ def _unsafe_bind(where: Any) -> Iterator[Problem]:
     """Report a server that strangers can reach and that asks for no token."""
     host = getattr(where, "host", None)
     has_token = (
-        normalize_auth_token(getattr(where, "auth_token", None)) is not None
+        has_usable_credential(getattr(where, "auth_token", None))
         or getattr(where, "stream_token_validator", None) is not None
     )
     if (

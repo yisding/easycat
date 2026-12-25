@@ -6,6 +6,7 @@ import asyncio
 import importlib
 import importlib.util
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -38,6 +39,38 @@ async def _connect_or_skip(transport: LocalTransport) -> None:
         await transport.connect()
     except (OSError, sounddevice.PortAudioError):
         pytest.skip("No audio device available (CI/container environment)")
+
+
+def _fake_microphone(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Install a sound device, and return a dict that gets its ``input_callback``."""
+    captured: dict[str, Any] = {}
+
+    class FakeStream:
+        def start(self) -> None:
+            pass
+
+        def stop(self) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    class FakeSoundDevice:
+        @staticmethod
+        def InputStream(*, callback: object, **_kwargs: object) -> FakeStream:
+            captured["input_callback"] = callback
+            return FakeStream()
+
+        @staticmethod
+        def OutputStream(**_kwargs: object) -> FakeStream:
+            return FakeStream()
+
+    def fake_require_module(module_name: str, **_kwargs: object) -> object:
+        return FakeSoundDevice() if module_name == "sounddevice" else np
+
+    np = pytest.importorskip("numpy")
+    monkeypatch.setattr(local_mod, "require_module", fake_require_module)
+    return captured
 
 
 class TestLocalTransport:
@@ -157,34 +190,7 @@ class TestLocalTransport:
         """Loud input exceeds 1.0, and a plain cast to int16 would flip its sign."""
         np = pytest.importorskip("numpy")
 
-        captured: dict[str, object] = {}
-
-        class FakeStream:
-            def start(self) -> None:
-                pass
-
-            def stop(self) -> None:
-                pass
-
-            def close(self) -> None:
-                pass
-
-        class FakeSoundDevice:
-            @staticmethod
-            def InputStream(*, callback: object, **_kwargs: object) -> FakeStream:
-                captured["input_callback"] = callback
-                return FakeStream()
-
-            @staticmethod
-            def OutputStream(**_kwargs: object) -> FakeStream:
-                return FakeStream()
-
-        def fake_require_module(module_name: str, **_kwargs: object) -> object:
-            if module_name == "sounddevice":
-                return FakeSoundDevice()
-            return np
-
-        monkeypatch.setattr(local_mod, "require_module", fake_require_module)
+        captured = _fake_microphone(monkeypatch)
 
         transport = LocalTransport()
         await transport.connect()
@@ -194,7 +200,7 @@ class TestLocalTransport:
             frame_samples = transport._frame_samples
             overdriven = np.full((frame_samples, 1), 1.5, dtype=np.float32)
             overdriven[0, 0] = -1.5
-            input_callback(overdriven, frame_samples, None, None)  # type: ignore[operator]
+            input_callback(overdriven, frame_samples, None, None)
 
             # The callback schedules ``_enqueue_chunk`` onto the loop.
             for _ in range(5):
@@ -214,34 +220,7 @@ class TestLocalTransport:
         """``astype(np.int16)`` alone would cut toward zero, which distorts quiet speech."""
         np = pytest.importorskip("numpy")
 
-        captured: dict[str, object] = {}
-
-        class FakeStream:
-            def start(self) -> None:
-                pass
-
-            def stop(self) -> None:
-                pass
-
-            def close(self) -> None:
-                pass
-
-        class FakeSoundDevice:
-            @staticmethod
-            def InputStream(*, callback: object, **_kwargs: object) -> FakeStream:
-                captured["input_callback"] = callback
-                return FakeStream()
-
-            @staticmethod
-            def OutputStream(**_kwargs: object) -> FakeStream:
-                return FakeStream()
-
-        def fake_require_module(module_name: str, **_kwargs: object) -> object:
-            if module_name == "sounddevice":
-                return FakeSoundDevice()
-            return np
-
-        monkeypatch.setattr(local_mod, "require_module", fake_require_module)
+        captured = _fake_microphone(monkeypatch)
 
         transport = LocalTransport()
         await transport.connect()
@@ -252,7 +231,7 @@ class TestLocalTransport:
             expected = [1000, -1000, 1, -1, 0, 0, 12345, -12345]
             buf = np.zeros((frame_samples, 1), dtype=np.float32)
             buf[: len(lsb), 0] = np.asarray(lsb, dtype=np.float32) / np.float32(32767.0)
-            input_callback(buf, frame_samples, None, None)  # type: ignore[operator]
+            input_callback(buf, frame_samples, None, None)
 
             for _ in range(5):
                 await asyncio.sleep(0)

@@ -97,7 +97,7 @@ def _read_zip_member(
         )
     try:
         data = archive.read(info)
-    except zipfile.BadZipFile as exc:
+    except Exception as exc:  # each kind of damage has its own: zlib.error, RuntimeError, ...
         raise BundleValidationError(
             f"Invalid bundle member {name!r}: {exc}",
             reason_code="BAD_ZIP",
@@ -345,9 +345,9 @@ def _load_bundle(bundle_path: Path) -> LoadedBundle:
 
     try:
         archive = zipfile.ZipFile(bundle_path, "r")
-    except zipfile.BadZipFile as exc:
+    except Exception as exc:
         raise BundleValidationError(
-            f"Invalid bundle archive: {bundle_path}",
+            f"Invalid bundle archive: {bundle_path}: {exc}",
             reason_code="BAD_ZIP",
         ) from exc
 

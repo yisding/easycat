@@ -728,14 +728,21 @@ class OutboundCallManager:
         if self.owns_call(call_sid) and call_sid not in self._answered_call_sids:
             self._stop_ringing()
             self._ringing_timer = asyncio.get_running_loop().call_later(
-                LONGEST_RINGING_S, self._take_for_unanswered, call_sid
+                LONGEST_RINGING_S,
+                lambda: self._tasks.create_task(
+                    "no answer", self._take_for_unanswered(call_sid), replace=True
+                ),
             )
         return call_sid
 
-    def _take_for_unanswered(self, call_sid: str) -> None:
+    async def _take_for_unanswered(self, call_sid: str) -> None:
         """Go on when the phone provider has reported nothing about a call."""
+        try:
+            await self.hangup_call(call_sid)
+        except Exception:
+            logger.exception("Could not end call %s, so it may still be open", call_sid)
         event = CallFailed(call_sid=call_sid, reason="no-answer", session_id=self._session_id)
-        self._tasks.create_task("no answer", self._event_bus.emit(event), replace=True)
+        await self._event_bus.emit(event)
 
     def _stop_ringing(self) -> None:
         if self._ringing_timer is not None:

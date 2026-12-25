@@ -67,7 +67,7 @@ Only `agent` is required.
 | `mcp_servers` | `()` | Addresses of [MCP servers](#mcp-servers) whose tools the agent may use. |
 | `agent_runner` | `None` | `AgentRunnerConfig` from `easycat.agents`: a `timeout` for the agent alone, and `preemptive_generation`, which starts an agent with `run(text)` before the turn has surely ended, and cancels it if the caller goes on. Use it only if a cancelled run does no harm. |
 | `session_actions` | `None` | `SessionActions`, the class itself, lets tools [end or transfer the call](../using-easycat/05-agent-bridges/README.md#give-the-tools-the-session-actions). |
-| `action_executors` | `()` | Carry out actions that you defined yourself. |
+| `action_executors` | `()` | Carry out actions that you defined yourself. All callers of a server use the same objects, so make one that keeps the state of a call in `per_session`. |
 | `telephony` | `None` | `TelephonyConfig`: key presses, calls that the bot places, a do-not-call list. See [Phone calls](telephony.md). |
 | `debug` | `"light"` | What to record of each conversation: `"off"`, `"light"` in memory, `"full"` on disk, or a [`DebugConfig`](#debugconfig). |
 | `record_to` | `None` | Write a debug bundle of each conversation to this directory when it ends. |

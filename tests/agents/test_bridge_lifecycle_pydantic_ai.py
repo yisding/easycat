@@ -20,6 +20,7 @@ from easycat.cancel import CancelToken
 from easycat.testing import RecordingAgentRecorder
 from tests._lifecycle.bridges import (
     BridgeLifecycleScenarioSuite,
+    ControlledEvents,
     HistoryIsolationObservation,
     NormalizedHistoryEntry,
     NormalizedLifecycleState,
@@ -104,46 +105,12 @@ class FuturePydanticEvent:
     pass
 
 
-class _ControlledNodeStream:
-    def __init__(self, items: list[object]) -> None:
-        self._items = items
-        self._index = 0
-        self.started = False
-        self.exhausted = False
-        self.closed = False
-        self.waiting = asyncio.Event()
-        self.close_calls = 0
-        self.running_work_cancelled = False
-
+class _ControlledNodeStream(ControlledEvents):
     async def __aenter__(self) -> Self:
         return self
 
     async def __aexit__(self, *_args: object) -> None:
         await self.aclose()
-
-    def __aiter__(self) -> _ControlledNodeStream:
-        return self
-
-    async def __anext__(self) -> Any:
-        self.started = True
-        while not self.closed and self._index < len(self._items):
-            item = self._items[self._index]
-            self._index += 1
-            if isinstance(item, asyncio.Event):
-                self.waiting.set()
-                await item.wait()
-                continue
-            return item
-        if not self.closed:
-            self.exhausted = True
-        raise StopAsyncIteration
-
-    async def aclose(self) -> None:
-        if self.closed:
-            return
-        self.closed = True
-        self.close_calls += 1
-        self.running_work_cancelled = not self.exhausted
 
 
 class ModelRequestNode:

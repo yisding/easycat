@@ -255,22 +255,25 @@ async def test_commit_now_uncommitted_reset_when_provider_returns_false() -> Non
     assert committer._pause_by_future == {}
 
 
+class _SlowRefusingSTT(_RecordingSTT):
+    """Refuses the commit when ``release`` is set."""
+
+    def __init__(self) -> None:
+        super().__init__(commit_result=False)
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def commit_segment(self) -> bool:
+        self.commit_calls += 1
+        self.started.set()
+        await self.release.wait()
+        return False
+
+
 async def test_failed_commit_does_not_reopen_audio_after_same_turn_republication() -> None:
-    class _BlockingFailedCommitSTT(_RecordingSTT):
-        def __init__(self) -> None:
-            super().__init__(commit_result=False)
-            self.started = asyncio.Event()
-            self.release = asyncio.Event()
-
-        async def commit_segment(self) -> bool:
-            self.commit_calls += 1
-            self.started.set()
-            await self.release.wait()
-            return False
-
     turn = _new_turn("same-turn-republication")
     identity: Epoch[TurnContext | None] = Epoch(turn)
-    stt = _BlockingFailedCommitSTT()
+    stt = _SlowRefusingSTT()
     committer, _stt, _emitted, _no_turn, _tm = _make_committer(
         stt=stt,
         identity=identity,
@@ -288,21 +291,9 @@ async def test_failed_commit_does_not_reopen_audio_after_same_turn_republication
 
 
 async def test_failed_commit_does_not_reopen_audio_after_pause_republication() -> None:
-    class _BlockingFailedCommitSTT(_RecordingSTT):
-        def __init__(self) -> None:
-            super().__init__(commit_result=False)
-            self.started = asyncio.Event()
-            self.release = asyncio.Event()
-
-        async def commit_segment(self) -> bool:
-            self.commit_calls += 1
-            self.started.set()
-            await self.release.wait()
-            return False
-
     turn = _new_turn("same-pause-republication")
     identity: Epoch[TurnContext | None] = Epoch(turn)
-    stt = _BlockingFailedCommitSTT()
+    stt = _SlowRefusingSTT()
     committer, _stt, _emitted, _no_turn, manager = _make_committer(
         stt=stt,
         identity=identity,

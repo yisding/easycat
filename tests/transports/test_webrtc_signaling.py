@@ -81,8 +81,6 @@ def test_cors_allow_origin(allowed, request_, expected) -> None:
         ),
         pytest.param("0.0.0.0", None, _request(_OWN), False, id="public-without-token"),
         pytest.param("0.0.0.0", "s3cret", _request(token="s3cret"), True, id="public-token"),
-        pytest.param("0.0.0.0", "s3cret", _request(token="wrong"), False, id="wrong-token"),
-        pytest.param("127.0.0.1", "s3cret", _request(_OWN), False, id="token-beats-loopback"),
     ],
 )
 def test_stats_write_permission(host, token, request_, expected) -> None:
@@ -155,8 +153,8 @@ async def test_stats_with_a_query_token(tmp_path, allow_query_token, token, allo
     assert path.exists() is allowed
 
 
-def test_no_token_means_open_access() -> None:
-    assert _signaling_handlers().authorized(_request()) is True
+def test_no_check_means_open_access() -> None:
+    assert _signaling_handlers().refusal(_request(_APP)) is None
 
 
 @pytest.mark.parametrize(

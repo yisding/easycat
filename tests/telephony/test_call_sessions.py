@@ -131,6 +131,15 @@ async def test_close_ends_the_calls_that_still_wait(phone: Phone, calls: CallSes
                 "call.hangup",
                 call_control_id="the new call",
                 client_state=transfer_client_state(CALL),
+                hangup_cause="unspecified",
+            ),
+            [CALL],
+        ),
+        (
+            report(
+                "call.hangup",
+                call_control_id="the new call",
+                client_state=transfer_client_state(CALL),
                 hangup_cause="normal_clearing",
             ),
             [],
@@ -142,6 +151,7 @@ async def test_close_ends_the_calls_that_still_wait(phone: Phone, calls: CallSes
     ids=[
         "the audio failed",
         "nobody took the transferred call",
+        "the transferred call failed for no given reason",
         "the transferred call is over",
         "the audio stopped",
         "nobody answered",

@@ -5,29 +5,9 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlsplit
 
-from easycat._internal.net import is_loopback_host
+from easycat._internal.net import is_loopback_host, is_loopback_origin
 
 _STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
-
-
-def _origin_is_safe(origin: str) -> bool:
-    if not origin:
-        return False
-    try:
-        parsed = urlsplit(origin)
-        port = parsed.port
-    except ValueError:
-        return False
-    return not (
-        parsed.scheme not in {"http", "https"}
-        or not is_loopback_host(parsed.hostname)
-        or parsed.username is not None
-        or parsed.password is not None
-        or parsed.path not in {"", "/"}
-        or parsed.query
-        or parsed.fragment
-        or port == 0
-    )
 
 
 def _host_is_safe(host: str) -> bool:
@@ -51,7 +31,7 @@ def _host_is_safe(host: str) -> bool:
 
 def _origin_matches_request(origin: str, *, scheme: str, host: str) -> bool:
     """Return whether an Origin is the request's exact normalized origin."""
-    if not _origin_is_safe(origin) or scheme not in {"http", "https"}:
+    if not is_loopback_origin(origin) or scheme not in {"http", "https"}:
         return False
     try:
         parsed_origin = urlsplit(origin)

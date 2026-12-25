@@ -27,6 +27,14 @@ from ._langgraph_bridge_support import (
 )
 
 
+class _SilentGraph(_MockCompiledGraph):
+    """Starts to answer, and never says a word."""
+
+    async def astream_events(self, input: Any, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
+        yield _node_start("answer", "n1")
+        await asyncio.Event().wait()
+
+
 class TestLangGraphBridgePartialTurnOnCancel:
     """The part of a reply that the caller heard goes into the checkpoint when a turn is closed.
 
@@ -69,16 +77,7 @@ class TestLangGraphBridgePartialTurnOnCancel:
         assert _content(msgs[0]) == "previous turn"  # prior turn untouched
 
     async def test_no_partial_commit_when_nothing_streamed(self):
-        class _HangingGraph(_MockCompiledGraph):
-            def astream_events(self, input: Any, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
-                async def _gen() -> AsyncIterator[dict[str, Any]]:
-                    yield _node_start("answer", "n1")
-                    await asyncio.Event().wait()
-                    yield _node_end("answer", "n1")  # pragma: no cover
-
-                return _gen()
-
-        graph = _HangingGraph(state=_MockState(values={"messages": []}))
+        graph = _SilentGraph(state=_MockState(values={"messages": []}))
         bridge = LangGraphBridge(graph)
         runner = AgentRunner(bridge, AgentRunnerConfig(timeout=0.05))
 
@@ -95,18 +94,8 @@ class TestLangGraphBridgePartialTurnOnCancel:
         the checkpoint: nothing is committed for this turn, so a
         follow-up ``apply_interruption("")`` must no-op rather than walk
         back and truncate the *previous* turn's AI message."""
-
-        class _HangingGraph(_MockCompiledGraph):
-            def astream_events(self, input: Any, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
-                async def _gen() -> AsyncIterator[dict[str, Any]]:
-                    yield _node_start("answer", "n1")
-                    await asyncio.Event().wait()
-                    yield _node_end("answer", "n1")  # pragma: no cover
-
-                return _gen()
-
         prior_ai = _MockMessage("assistant", "previous turn", message_id="prev")
-        graph = _HangingGraph(state=_MockState(values={"messages": [prior_ai]}))
+        graph = _SilentGraph(state=_MockState(values={"messages": [prior_ai]}))
         bridge = LangGraphBridge(graph)
         runner = AgentRunner(bridge, AgentRunnerConfig(timeout=0.05))
 

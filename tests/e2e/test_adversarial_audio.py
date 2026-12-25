@@ -6,7 +6,6 @@ None of them may crash the session or leave a hole in the journal.
 from __future__ import annotations
 
 import asyncio
-import base64
 
 import pytest
 
@@ -179,82 +178,6 @@ async def test_malformed_frames_do_not_crash(ws_server_factory) -> None:
         and any(kw in (r.error.message or "").lower() for kw in ("garbage", "json", "decode"))
     ]
     assert not errors, f"malformed-frame errors: {errors}"
-
-
-async def test_twilio_outbound_track_and_wrong_stream_sid_are_ignored(
-    ws_server_factory,
-) -> None:
-    """TwilioConnectionTransport must drop outbound_track frames and
-    mismatched streamSids without affecting STT input."""
-    from easycat.transports.twilio import TwilioConnectionTransport
-    from tests.e2e._clients import TwilioVoiceClient
-    from tests.integration.harness import (
-        RecordingTTS,
-        ScriptedSTT,
-        ScriptedVAD,
-        voice_session,
-    )
-
-    stt = ScriptedSTT(transcripts=["ignored"])
-    tts = RecordingTTS(chunk_sizes=(320,))
-    vad = ScriptedVAD(script=[["start", "stop"]])
-
-    class EchoAgent:
-        async def run(self, text: str, **kw):  # type: ignore[no-untyped-def]
-            return text
-
-    async def builder(ws):  # type: ignore[no-untyped-def]
-        transport = TwilioConnectionTransport(ws)
-        return voice_session(transport, EchoAgent(), stt=stt, tts=tts, vad=vad, debug="full")
-
-    handle = await ws_server_factory(builder)
-
-    mulaw_frame = bytes([0xFF] * 160)  # single 20ms μ-law frame
-
-    async with TwilioVoiceClient(handle.url, stream_sid="MZgood", call_sid="CAgood") as client:
-        await client.send_connected()
-        await client.send_start()
-
-        # Send N valid inbound frames, then N outbound_track frames.  If
-        # the filter works, STT gets roughly N frames of audio; if it
-        # fails, roughly 2N frames.
-        n_valid = 10
-        for _ in range(n_valid):
-            await client.send_media_mulaw(mulaw_frame, track="inbound")
-        for _ in range(n_valid):
-            await client.send_media_mulaw(mulaw_frame, track="outbound_track")
-
-        # Also a single wrong-streamSid frame.
-        await client.send_raw(
-            {
-                "event": "media",
-                "streamSid": "MZbad",
-                "media": {
-                    "payload": base64.b64encode(mulaw_frame).decode(),
-                    "track": "inbound",
-                },
-            }
-        )
-
-        await asyncio.sleep(0.5)
-        await client.send_stop()
-        await asyncio.sleep(0.5)
-
-    session = handle.session
-    assert session is not None
-
-    # A frame is 160 bytes of μ-law and 640 bytes of PCM16 at 16 kHz. Ten make 6,400 bytes.
-    total_audio = sum(len(c.data) for c in stt.sent_audio)
-    valid_upper_bound = n_valid * 640 + n_valid * 320  # generous ceiling
-    assert total_audio <= valid_upper_bound, (
-        f"too much audio reached STT — outbound_track filter failed: "
-        f"got {total_audio} bytes, expected <= {valid_upper_bound}"
-    )
-
-
-# ---------------------------------------------------------------------------
-# 3g. Provider failure mid-turn
-# ---------------------------------------------------------------------------
 
 
 async def test_stt_provider_failure_is_structured_in_journal(

@@ -37,10 +37,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
+from easycat._internal.auth import auth_for, authorized_bind, enforce_bind_guard
 from easycat._internal.concurrency import LifecycleGate
 from easycat._internal.event_tasks import RuntimeTaskScope
 from easycat._internal.extras import make_version_info, require_module
-from easycat._internal.net import normalize_auth_token
 from easycat._internal.task_scope import RuntimeScope
 from easycat.audio.format import AudioChunk, AudioFormat
 from easycat.transports._webtransport_connection import WebTransportConnectionTransport
@@ -59,8 +59,6 @@ from easycat.transports.webtransport_config import (
 
 if TYPE_CHECKING:
     from aioquic.asyncio.server import QuicServer
-
-    from easycat._internal.auth import AuthPolicy
 
 logger = logging.getLogger(__name__)
 
@@ -171,16 +169,11 @@ class WebTransportServer:
         self._accepting_sessions = False
         self._lifecycle = LifecycleGate(type(self).__name__)
         self._cleanup_error: Exception | None = None
-        token = normalize_auth_token(config.auth_token)
-        if token is None:
-            self._auth_policy: AuthPolicy | None = None
-        else:
-            from easycat._internal.auth import BearerTokenAuth
-
-            self._auth_policy = BearerTokenAuth(
-                token=token,
-                allow_query_token=config.allow_query_token,
-            )
+        self._auth_policy = auth_for(
+            config.auth_token,
+            allow_query_token=config.allow_query_token,
+            unsafe_allow_no_auth=config.unsafe_allow_no_auth,
+        )
         # Called for each client that is turned away because the server is full.
         self._on_client_refused: Callable[[], None] | None = None
         # Per-session transports need media settings, never the server secret.
@@ -272,8 +265,6 @@ class WebTransportServer:
                 "remain; call stop() again to retry cleanup"
             )
         self._accepting_sessions = False
-        from easycat._internal.auth import authorized_bind, enforce_bind_guard
-
         enforce_bind_guard(
             self._config.host,
             auth=self._auth_policy,
@@ -521,14 +512,6 @@ class WebTransportServer:
         if cleanup_errors:
             raise cleanup_errors[0]
         await self._release_standalone_task_scopes()
-
-    async def serve_forever(self) -> None:
-        """Convenience: start the server and block until cancelled."""
-        await self.start()
-        try:
-            await asyncio.Event().wait()
-        finally:
-            await self.stop()
 
 
 # ── Single-client convenience wrapper ─────────────────────────────

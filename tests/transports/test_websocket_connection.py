@@ -250,19 +250,22 @@ async def test_connection_transport_concurrent_disconnects_share_close_failure()
     assert transport._disconnect_cleanup_error is None
 
 
+class _SlowClosingSocket:
+    """Closes when ``release_close`` is set."""
+
+    def __init__(self) -> None:
+        self.close_calls = 0
+        self.close_started = asyncio.Event()
+        self.release_close = asyncio.Event()
+
+    async def close(self, code: int = 1000) -> None:
+        self.close_calls += 1
+        self.close_started.set()
+        await self.release_close.wait()
+
+
 async def test_connection_transport_disconnect_follower_cancellation_is_shielded():
-    class _BlockingCloseWebSocket:
-        def __init__(self) -> None:
-            self.close_calls = 0
-            self.close_started = asyncio.Event()
-            self.release_close = asyncio.Event()
-
-        async def close(self, code: int = 1000) -> None:
-            self.close_calls += 1
-            self.close_started.set()
-            await self.release_close.wait()
-
-    ws = _BlockingCloseWebSocket()
+    ws = _SlowClosingSocket()
     transport = WebSocketConnectionTransport(ws)  # type: ignore[arg-type]
     transport._connected = True
 
@@ -286,18 +289,7 @@ async def test_connection_transport_disconnect_follower_cancellation_is_shielded
 
 
 async def test_connection_transport_disconnect_emit_observer_does_not_join_itself():
-    class _BlockingCloseWebSocket:
-        def __init__(self) -> None:
-            self.close_calls = 0
-            self.close_started = asyncio.Event()
-            self.release_close = asyncio.Event()
-
-        async def close(self, code: int = 1000) -> None:
-            self.close_calls += 1
-            self.close_started.set()
-            await self.release_close.wait()
-
-    ws = _BlockingCloseWebSocket()
+    ws = _SlowClosingSocket()
     transport = WebSocketConnectionTransport(ws)  # type: ignore[arg-type]
     transport._connected = True
 

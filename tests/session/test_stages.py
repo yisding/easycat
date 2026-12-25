@@ -786,15 +786,15 @@ class TestStageExecuteRecording:
         complete = next(r for r in records if r.name == "stage_complete")
         assert complete.data.get("delivered") is False
 
-    async def test_transport_stage_treats_legacy_none_return_as_delivered(self):
-        class _LegacyTransport:
+    async def test_transport_stage_treats_none_as_delivered(self):
+        class _TransportThatReturnsNothing:
             async def send_audio(self, chunk):
                 self.sent = chunk
 
         journal = InMemoryRingBuffer(capacity=100)
         ctx = _make_ctx(journal=journal)
         turn = _make_turn()
-        transport = _LegacyTransport()
+        transport = _TransportThatReturnsNothing()
         stage = TransportStage(transport)
 
         delivered = await stage.execute(b"chunk", ctx, turn)

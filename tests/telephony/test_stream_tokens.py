@@ -107,15 +107,21 @@ class TestStreamTokenStore:
             )
         )
 
-    def test_claimed_grant_rejects_different_call_sid(self) -> None:
+    @pytest.mark.parametrize(
+        ("call_sid", "direction"), [("CA2", "inbound"), (None, "inbound"), ("CA1", "outbound")]
+    )
+    def test_a_token_is_good_only_for_the_call_that_it_names(
+        self, call_sid: str | None, direction: str
+    ) -> None:
         store = StreamTokenStore()
-        token = store.issue(claims={"CallSid": "CA1", "Direction": "inbound"})
+        claims = {"CallSid": "CA1", "Direction": "inbound"}
 
         assert not store.consume_start(
             StreamTokenContext(
-                token=token,
-                call_sid="CA1",
+                token=store.issue(claims=claims),
+                call_sid=call_sid,
                 stream_sid="MZ1",
-                parameters={"Direction": "outbound"},
+                parameters={"Direction": direction},
             )
         )
+        assert not store.consume(store.issue(claims=claims)), "nobody has said which call it is"

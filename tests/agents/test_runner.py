@@ -6,6 +6,7 @@ import asyncio
 
 import pytest
 
+from easycat.agents import BridgeTemplate
 from easycat.agents.base import (
     AgentBridge,
     AgentBridgeEvent,
@@ -294,6 +295,31 @@ async def test_timeout_rolls_back_history():
     with pytest.raises(AgentTimeoutError) as exc:
         await take_turn(runner, "test")
     assert exc.value.timeout == 0.05
+    assert runner.history == []
+
+
+@pytest.mark.parametrize("way", ["run", "bridge", "prepared"])
+async def test_a_timeout_in_the_agents_own_code_is_an_error_of_the_agent(way: str) -> None:
+    """Such as a database that is too slow. "Agent timed out after 30.0s" would be wrong."""
+
+    class Agent:
+        async def run(self, text: str) -> str:
+            raise TimeoutError("the database is slow")
+
+    class Bridge(BridgeTemplate):
+        async def stream_events(self, turn_input, recorder, cancel_token):
+            yield AgentBridgeEvent(kind="text_delta", text="Let me look. ")
+            raise TimeoutError("the database is slow")
+
+    agent = Bridge() if way == "bridge" else Agent()
+    runner = AgentRunner(agent, AgentRunnerConfig(preemptive_generation=way == "prepared"))
+
+    with pytest.raises(TimeoutError, match="the database is slow"):
+        if way == "prepared":
+            await runner.prepare_response(AgentTurnInput(text="test"))
+        else:
+            await take_turn(runner, "test")
+
     assert runner.history == []
 
 

@@ -299,14 +299,6 @@ class TestVerifyTelnyxWebhookSignature:
 
         assert verified is False
 
-    def test_stale_timestamp_beyond_tolerance_rejects_false(self) -> None:
-        key, public_key_b64 = _ed25519_pair()
-        stale_now = float(self.TIMESTAMP) + TELNYX_DEFAULT_REPLAY_WINDOW_S + 1
-
-        verified = self._verify(key, public_key_b64, now=lambda: stale_now)
-
-        assert verified is False
-
     def test_malformed_timestamp_rejects_false(self) -> None:
         key, public_key_b64 = _ed25519_pair()
 
@@ -333,17 +325,15 @@ class TestVerifyTelnyxWebhookSignature:
 
         assert verified is False
 
-    def test_signature_exactly_at_tolerance_passes(self) -> None:
+    @pytest.mark.parametrize("direction", [1, -1], ids=["old", "from the future"])
+    @pytest.mark.parametrize(("too_far_s", "accepted"), [(0, True), (1, False)])
+    def test_a_webhook_is_good_for_a_few_minutes(
+        self, direction: int, too_far_s: int, accepted: bool
+    ) -> None:
         key, public_key_b64 = _ed25519_pair()
-        boundary_now = float(self.TIMESTAMP) + TELNYX_DEFAULT_REPLAY_WINDOW_S
+        now = int(self.TIMESTAMP) + direction * (TELNYX_DEFAULT_REPLAY_WINDOW_S + too_far_s)
 
-        assert self._verify(key, public_key_b64, now=lambda: boundary_now) is True
-
-    def test_signature_one_second_past_tolerance_fails(self) -> None:
-        key, public_key_b64 = _ed25519_pair()
-        past_now = float(self.TIMESTAMP) + TELNYX_DEFAULT_REPLAY_WINDOW_S + 1
-
-        assert self._verify(key, public_key_b64, now=lambda: past_now) is False
+        assert self._verify(key, public_key_b64, now=lambda: float(now)) is accepted
 
     def test_default_clock_accepted_without_injection(self) -> None:
         key, public_key_b64 = _ed25519_pair()

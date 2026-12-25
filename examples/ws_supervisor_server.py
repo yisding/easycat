@@ -33,6 +33,7 @@ from pathlib import Path
 
 import websockets
 from websockets.asyncio.server import ServerConnection
+from websockets.typing import Origin
 
 from easycat import SessionManager, VoiceApp, require_env
 from easycat.server import SessionAudioBroadcaster
@@ -77,10 +78,14 @@ async def main() -> None:
         await serve_supervisor_websocket(ws, broadcasters, expected_token=supervisor_token)
 
     threading.Thread(target=serve_pages, daemon=True).start()
-    limit = MAX_WEBSOCKET_MESSAGE_BYTES
+    # A page of any other site could connect to this computer too.
+    pages = [Origin(f"http://localhost:{HTTP_PORT}"), None]
+    serve = functools.partial(
+        websockets.serve, host=HOST, origins=pages, max_size=MAX_WEBSOCKET_MESSAGE_BYTES
+    )
     async with (
-        websockets.serve(handle_caller, HOST, CALLER_WS_PORT, max_size=limit),
-        websockets.serve(handle_supervisor, HOST, SUPERVISOR_WS_PORT, max_size=limit),
+        serve(handle_caller, port=CALLER_WS_PORT),
+        serve(handle_supervisor, port=SUPERVISOR_WS_PORT),
     ):
         print(f"Caller UI:     http://localhost:{HTTP_PORT}/ws_browser_client.html")
         print(f"Supervisor UI: http://localhost:{HTTP_PORT}/ws_supervisor_client.html")

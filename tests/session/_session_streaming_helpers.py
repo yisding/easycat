@@ -163,6 +163,10 @@ class TimeoutThenRecoverTTS(FakeTTS):
     def __init__(self) -> None:
         super().__init__()
         self.calls = 0
+        self.cancels = 0
+
+    async def cancel(self) -> None:
+        self.cancels += 1
 
     async def synthesize(self, payload: TTSInput) -> AsyncIterator[TTSEvent]:
         self.calls += 1
@@ -222,3 +226,16 @@ class SlowStartTTS(FakeTTS):
         self.started.set()
         await asyncio.sleep(0.1)
         yield TTSEvent(type=TTSEventType.AUDIO, audio=_chunk())
+
+
+class StartSignalingTTS(FakeTTS):
+    """Tells when the first synthesis has started."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.started = asyncio.Event()
+
+    async def synthesize(self, payload: TTSInput) -> AsyncIterator[TTSEvent]:
+        self.started.set()
+        async for event in super().synthesize(payload):
+            yield event

@@ -86,6 +86,11 @@ def why_not_an_agent(agent: Any) -> str | None:
     if inspect.iscoroutinefunction(run):
         return None
     name = type(agent).__name__
+    if inspect.isasyncgenfunction(run):
+        return (
+            f"{name}.run yields its answer. Return the whole text, or stream it from a bridge: "
+            "docs/extending/agent-bridge.md."
+        )
     if callable(run):
         return f"{name}.run must be async. Write it as `async def run(self, text)`."
     return (

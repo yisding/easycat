@@ -222,6 +222,37 @@ async def test_the_next_turn_survives_the_end_of_a_cancellation(command: str) ->
     await session.stop(force=True)
 
 
+async def test_the_next_turn_survives_before_it_has_a_context(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The turn manager opens a turn first, and only then ends the turn before it."""
+    transport, starting = _SlowClearTransport(), Gate()
+    session, turn = await _speaking_session(transport)
+    session._is_running = True
+    cancel_early_reply = session._preemptive.cancel
+
+    async def cancel_slowly() -> None:
+        if not starting.reached.is_set():
+            await starting.wait()
+        await cancel_early_reply()
+
+    monkeypatch.setattr(session._preemptive, "cancel", cancel_slowly)
+    cancelling = asyncio.create_task(session.cancel_turn())
+    await asyncio.wait_for(transport.clearing.reached.wait(), timeout=1)
+    next_turn = asyncio.create_task(session._turn_manager._handle_speech_start())
+    await asyncio.wait_for(starting.reached.wait(), timeout=1)
+
+    transport.clearing.open()
+    await cancelling
+    starting.open()
+    await next_turn
+
+    assert session._turn is not None and session._turn is not turn
+    assert not session._turn.cancel_token.is_cancelled
+    assert session._turn_manager.state is TurnManagerState.USER_SPEAKING
+    await session.stop(force=True)
+
+
 async def test_a_turn_that_gets_its_context_during_its_cancellation_is_cancelled() -> None:
     """The turn manager opens a turn before the session has a context for it."""
     transport = _SlowClearTransport()

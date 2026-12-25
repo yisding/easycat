@@ -27,6 +27,8 @@ from easycat.events import (
     STTPartial,
     TTSEvent,
     TTSEventType,
+    VADStartSpeaking,
+    VADStopSpeaking,
 )
 from easycat.telephony import (
     LeaveMessage,
@@ -242,6 +244,21 @@ async def test_without_a_report_a_quiet_line_ends_the_greeting(answered: Any) ->
         await call.nothing_more_happens()
         await call.hears("Our office is open from nine to five.")
         assert call.said == []
+
+    await call.until(lambda: call.is_over)
+    assert call.said == [MESSAGE]
+
+
+async def test_a_machine_that_is_still_speaking_is_heard_out(answered: Any) -> None:
+    call = await answered(on_voicemail=LeaveMessage(MESSAGE))
+    await call.session.event_bus.emit(VADStartSpeaking())
+
+    await call.hears(GREETING)
+    for _ in range(4):
+        await call.nothing_more_happens()
+    assert call.said == []
+
+    await call.session.event_bus.emit(VADStopSpeaking())
 
     await call.until(lambda: call.is_over)
     assert call.said == [MESSAGE]

@@ -179,6 +179,7 @@ async def test_server_websocket_transports_disable_compression(monkeypatch: pyte
     try:
         assert calls == [
             {
+                "process_request": transport._refuse_handshake,
                 "compression": None,
                 "max_size": MAX_WEBSOCKET_MESSAGE_BYTES,
                 "logger": WEBSOCKET_SERVER_LOGGER,

@@ -15,10 +15,13 @@ from typing import Any, ClassVar, cast
 import websockets
 from websockets.asyncio.server import ServerConnection
 from websockets.frames import CloseCode
+from websockets.http11 import Request, Response
 
+from easycat._internal.auth import auth_for, from_websocket
 from easycat._internal.epoch import Epoch, Lease
 from easycat._internal.event_tasks import RuntimeTaskScope
 from easycat._internal.extras import make_version_info
+from easycat._internal.net import is_loopback_host
 from easycat._internal.task_scope import BackgroundTaskScope, RuntimeScope
 from easycat.audio.convert import PCM16StreamResampler
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk, AudioFormat
@@ -51,7 +54,12 @@ def _valid_config_sample_rate(value: object) -> int | None:
 
 @dataclass
 class WebSocketTransportConfig:
-    """Configuration for :class:`WebSocketTransport`."""
+    """Configuration for :class:`WebSocketTransport`.
+
+    That transport asks nobody for a token. So it answers no web page of another site, and
+    ``unsafe_allow_no_auth=True`` is needed to let other computers connect.
+    ``app.run("websocket")`` is a server that can ask for one.
+    """
 
     # The server cannot know when the browser plays the audio, which echo cancellation
     # needs. The browser can: getUserMedia({audio: {echoCancellation: true}}).
@@ -62,6 +70,7 @@ class WebSocketTransportConfig:
     audio_format: AudioFormat = field(default_factory=lambda: PCM16_MONO_16K)
     max_pending_chunks: int = 200
     max_pending_bytes: int = DEFAULT_INBOUND_AUDIO_MAX_BYTES
+    unsafe_allow_no_auth: bool = False
 
 
 class _WebSocketProtocolMixin(AudioQueueMixin):
@@ -267,6 +276,7 @@ class WebSocketTransport(_WebSocketProtocolMixin, ServerTransportBase):
             max_pending_bytes=self._config.max_pending_bytes,
         )
         self._audio_format = self._config.audio_format
+        self._auth = auth_for(None, unsafe_allow_no_auth=self._config.unsafe_allow_no_auth)
         self._outbound_rate: int | None = None
         self._connection_epoch: Epoch[ServerConnection | None] = Epoch(None)
 
@@ -296,6 +306,12 @@ class WebSocketTransport(_WebSocketProtocolMixin, ServerTransportBase):
     # ── Transport protocol ────────────────────────────────────────
 
     async def connect(self) -> None:
+        if not self._config.unsafe_allow_no_auth and not is_loopback_host(self._config.host):
+            raise ValueError(
+                f"Refusing to listen on {self._config.host!r}: WebSocketTransport asks nobody for "
+                'a token. Use app.run("websocket"), which can, or pass unsafe_allow_no_auth=True '
+                "to WebSocketTransportConfig."
+            )
         await super().connect()
         self._ensure_browser_event_forwarder()
 
@@ -317,6 +333,16 @@ class WebSocketTransport(_WebSocketProtocolMixin, ServerTransportBase):
         super()._begin_disconnect_cleanup()
 
     # ── Server helpers ────────────────────────────────────────────
+
+    def _refuse_handshake(self, ws: ServerConnection, request: Request) -> Response | None:
+        if self._auth is None:
+            return None
+        result = self._auth.authorize(from_websocket(request.headers, request.path))
+        if result.allowed:
+            return None
+        status, message = result.refusal
+        logger.warning("Rejecting WebSocket client: %s", message)
+        return ws.respond(status, f"{message}.\n")
 
     async def _handle_connection(self, ws: ServerConnection) -> None:
         """Handle a single client connection."""

@@ -20,6 +20,7 @@ from easycat.cancel import CancelToken
 from easycat.testing import RecordingAgentRecorder
 from tests._lifecycle.bridges import (
     BridgeLifecycleScenarioSuite,
+    ControlledEvents,
     HistoryIsolationObservation,
     NormalizedHistoryEntry,
     NormalizedLifecycleState,
@@ -38,47 +39,9 @@ pytestmark = pytest.mark.usefixtures("langchain_messages")
 _Family = Literal["langchain", "langgraph"]
 
 
-class _ControlledEvents:
-    """Close-aware framework iterator with an exact in-flight work probe."""
-
-    def __init__(self, items: list[object]) -> None:
-        self._items = items
-        self._index = 0
-        self.started = False
-        self.exhausted = False
-        self.closed = False
-        self.waiting = asyncio.Event()
-        self.close_calls = 0
-        self.running_work_cancelled = False
-
-    def __aiter__(self) -> _ControlledEvents:
-        return self
-
-    async def __anext__(self) -> dict[str, Any] | object:
-        self.started = True
-        while not self.closed and self._index < len(self._items):
-            item = self._items[self._index]
-            self._index += 1
-            if isinstance(item, asyncio.Event):
-                self.waiting.set()
-                await item.wait()
-                continue
-            return item
-        if not self.closed:
-            self.exhausted = True
-        raise StopAsyncIteration
-
-    async def aclose(self) -> None:
-        if self.closed:
-            return
-        self.closed = True
-        self.close_calls += 1
-        self.running_work_cancelled = not self.exhausted
-
-
 class _ControlledRunnable:
     def __init__(self) -> None:
-        self.source: _ControlledEvents | None = None
+        self.source: ControlledEvents | None = None
 
     def astream_events(self, input: Any, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
         del input, kwargs
@@ -89,7 +52,7 @@ class _ControlledRunnable:
 class _ControlledGraph(_MockCompiledGraph):
     def __init__(self) -> None:
         super().__init__(state=_MockState(values={"messages": []}))
-        self.source: _ControlledEvents | None = None
+        self.source: ControlledEvents | None = None
 
     def astream_events(self, input: Any, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
         del input, kwargs
@@ -165,10 +128,10 @@ class _LangChainFamilyLifecycleDriver:
             self.bridge = LangChainBridge(self.runnable)
         else:
             self.bridge = LangGraphBridge(self.graph)
-        self.source: _ControlledEvents | None = None
+        self.source: ControlledEvents | None = None
 
-    def _configure(self, items: list[object]) -> _ControlledEvents:
-        source = _ControlledEvents(items)
+    def _configure(self, items: list[object]) -> ControlledEvents:
+        source = ControlledEvents(items)
         self.source = source
         if self.family == "langchain":
             self.runnable.source = source

@@ -83,10 +83,7 @@ def test_plain_langchain_runnable_is_reusable() -> None:
 
 
 def test_langchain_runnable_pinning_conversation_is_rejected() -> None:
-    """The load-bearing branch: a runnable bound to one conversation key is
-    resolved identically by every per-session bridge, so all concurrent
-    connections would share one checkpointer thread / history store. Reject it
-    so the caller routes it through a ``config_factory``."""
+    """Every caller of a server would write into the same conversation."""
     rc = pytest.importorskip("langchain_core.runnables")
     runnable = rc.RunnableLambda(lambda x: x)
     for key in ("thread_id", "session_id", "checkpoint_id"):

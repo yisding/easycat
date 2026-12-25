@@ -17,18 +17,19 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from easycat._internal.task_scope import BackgroundTaskScope
 from easycat.events import EventBus, EventSubscription, ScreeningResponse, TTSAudio
 from easycat.session.actions import SessionActionExecutor
+from easycat.telephony.config import TelephonyConfig
 
 if TYPE_CHECKING:
     from easycat.session._session import Session
     from easycat.telephony.call_state import OutboundCallStateMachine
     from easycat.telephony.compliance import DNCStore
-    from easycat.telephony.config import OutboundCallConfig, TelephonyConfig
+    from easycat.telephony.config import OutboundCallConfig
     from easycat.telephony.ivr import IVRDTMFSender
     from easycat.telephony.outbound import OutboundCallManager
     from easycat.telephony.screening import CallScreeningDetector
@@ -75,10 +76,16 @@ def create_telephony_helpers(
     return result
 
 
-def create_action_executors(config: TelephonyConfig | None) -> list[SessionActionExecutor]:
+def create_action_executors(
+    config: TelephonyConfig | None, *, telnyx_api_key: str = ""
+) -> list[SessionActionExecutor]:
+    """Return what carries out the actions of the agent on a call.
+
+    ``telnyx_api_key`` is the key of the server that answered the call. It is used when
+    ``config`` has none.
+    """
     executors: list[SessionActionExecutor] = []
-    if config is None:
-        return executors
+    config = config or TelephonyConfig()
     if config.twilio_actions is not None:
         from easycat.telephony.session_actions import TwilioSessionActionExecutor
 
@@ -93,6 +100,10 @@ def create_action_executors(config: TelephonyConfig | None) -> list[SessionActio
         telnyx = TelnyxSessionActionConfig(
             api_key=outbound.telnyx_api_key, connection_id=outbound.telnyx_connection_id
         )
+    if telnyx_api_key and (telnyx is None or not telnyx.api_key):
+        from easycat.telephony.session_actions import TelnyxSessionActionConfig
+
+        telnyx = replace(telnyx or TelnyxSessionActionConfig(), api_key=telnyx_api_key)
     if telnyx is not None:
         from easycat.telephony.session_actions import TelnyxSessionActionExecutor
 

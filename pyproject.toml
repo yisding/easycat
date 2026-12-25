@@ -262,7 +262,6 @@ extend-immutable-calls = ["typer.Option", "typer.Argument"]
 # These functions are too long, or have too many branches.
 "src/easycat/bundles/turn_timeline.py" = ["C901", "PLR0912"]
 "src/easycat/debugger/records.py" = ["C901"]
-"src/easycat/agents/runner.py" = ["B904"]
 "src/easycat/agents/langchain.py" = ["C901"]
 "src/easycat/agents/langgraph.py" = ["C901", "PLR0912"]
 "src/easycat/agents/llama_agents.py" = ["C901", "PLR0912", "PLR0915"]

@@ -16,7 +16,7 @@ from easycat.session.actions import (
     TransferCallAction,
     TransferPlan,
 )
-from easycat.telephony import decode_client_state
+from easycat.telephony import decode_client_state, telnyx_client
 from easycat.telephony.session_actions import (
     TelnyxSessionActionConfig,
     TelnyxSessionActionExecutor,
@@ -218,11 +218,21 @@ class TestErrorParity:
         assert executor.supports(SendSMSAction(to="+1", body="x"))
         assert not executor.supports(AddToDNCAction(number="+15550003333"))
 
-    async def test_close_releases_created_client_once(self) -> None:
+    async def test_close_closes_its_own_client_once(self, monkeypatch: pytest.MonkeyPatch) -> None:
         client = _FakeTelnyxControlClient()
-        executor = _executor(client)
+        monkeypatch.setattr(telnyx_client, "TelnyxCallControlClient", lambda *_a, **_k: client)
+        executor = TelnyxSessionActionExecutor(TelnyxSessionActionConfig(api_key="KEY"))
+        await executor.execute(_FakeSession(), EndCallAction())
 
         await executor.close()
         await executor.close()
 
         assert client.close_calls == 1
+
+    async def test_close_leaves_the_client_of_the_app_open(self) -> None:
+        """Every call of a server uses it."""
+        client = _FakeTelnyxControlClient()
+
+        await _executor(client).close()
+
+        assert client.close_calls == 0

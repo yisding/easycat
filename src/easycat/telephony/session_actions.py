@@ -323,13 +323,14 @@ class TelnyxSessionActionConfig:
 class TelnyxSessionActionExecutor(SessionActionExecutor):
     """Carry out the agent's actions on a Telnyx call, with Call Control commands.
 
-    Its HTTP client is made on first use. :meth:`close` releases it.
+    Without ``client`` in the config, it makes one on first use, and :meth:`close` closes it.
     """
 
     def __init__(self, config: TelnyxSessionActionConfig) -> None:
         self._config = config
         self._client = config.client
         self._call_without_bot = ""
+        self._transfer: asyncio.Task[None] | None = None
 
     def supports(self, action: SessionAction) -> bool:
         return isinstance(
@@ -355,13 +356,11 @@ class TelnyxSessionActionExecutor(SessionActionExecutor):
             )
 
         if isinstance(action, TransferCallAction):
-            await client.transfer(
-                call_control_id,
-                action.target,
-                from_=action.plan.caller_id or None,
-                target_leg_client_state=transfer_client_state(call_control_id),
+            # A task of its own, because Telnyx carries out the request also after a cancel.
+            self._transfer = asyncio.create_task(
+                self._transfer_call(client, action, call_control_id)
             )
-            self._call_without_bot = call_control_id
+            await asyncio.shield(self._transfer)
             return SessionActionResult(
                 stop_session=True,
                 metadata={"call_control_id": call_control_id, "target": action.target},
@@ -392,12 +391,25 @@ class TelnyxSessionActionExecutor(SessionActionExecutor):
 
         raise RuntimeError(f"Unsupported Telnyx session action: {action.type}")
 
+    async def _transfer_call(
+        self, client: Any, action: TransferCallAction, call_control_id: str
+    ) -> None:
+        await client.transfer(
+            call_control_id,
+            action.target,
+            from_=action.plan.caller_id or None,
+            target_leg_client_state=transfer_client_state(call_control_id),
+        )
+        self._call_without_bot = call_control_id
+
     async def leave_call(self, session: Any) -> None:
         """Hang up when the session stops before the call does.
 
         Telnyx keeps a call open when its audio stream closes, so without this the other
         person hears silence and you pay for it. A call that was transferred goes on.
         """
+        if self._transfer is not None:
+            await asyncio.wait({self._transfer})
         call_control_id = _call_control_id_from(session) or _latest_call_id(session)
         if not call_control_id or call_control_id == self._call_without_bot:
             return
@@ -425,10 +437,9 @@ class TelnyxSessionActionExecutor(SessionActionExecutor):
         return self._client
 
     async def close(self) -> None:
-        """Release the underlying HTTP session, if one was created."""
-        client = self._client
-        self._client = None
-        if client is not None and hasattr(client, "close"):
+        """Close the client that this executor made. The one in the config belongs to the app."""
+        if self._client is not self._config.client:
+            client, self._client = self._client, None
             await client.close()
 
 

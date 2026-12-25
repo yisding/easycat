@@ -8,9 +8,12 @@ Setup:
       -days 1 -nodes -subj "/CN=localhost"
 Run:
   uv run python examples/webtransport_server.py
+  # In a second terminal:
+  python -m http.server 8080 --directory examples
 
-Then open ``examples/webtransport_browser_client.html`` in Chrome. Chrome does not trust your
-certificate, so start it with ``--ignore-certificate-errors-spki-list=<SPKI hash of cert.pem>``.
+Then open http://localhost:8080/webtransport_browser_client.html in Chrome. Chrome does not trust
+your certificate, so start it with
+``--ignore-certificate-errors-spki-list=<SPKI hash of cert.pem>``.
 
 For a server that others can reach, pass ``host="0.0.0.0", allow_query_token=True`` too, set
 EASYCAT_SERVE_TOKEN to a password, and open the client with ``?token=<password>``. Anybody who

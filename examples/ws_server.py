@@ -1,13 +1,15 @@
 """A WebSocket server for your own client. The Docker image in ``docker/`` runs this file.
 
 A client sends its microphone as raw PCM16 audio, mono, at 16 kHz, and plays what comes back.
-``ws_browser_client.html`` is such a client: open it in a browser.
+``ws_browser_client.html`` is such a client.
 
 Setup:
   uv sync --extra openai --extra openai-agents --extra silero-vad --group dev
   export OPENAI_API_KEY="..."
 Run:
   uv run python examples/ws_server.py
+  # In a second terminal. Then open http://localhost:8080/ws_browser_client.html
+  python -m http.server 8080 --directory examples
 
 For a server that others can reach, set EASYCAT_WS_HOST to 0.0.0.0 and EASYCAT_SERVE_TOKEN to a
 password. Each client then sends the header ``Authorization: Bearer <password>``. A web page

@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import textwrap
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -28,7 +29,7 @@ from easycat.session._resolve import (
     unshareable_settings,
 )
 from easycat.session._silent import NoopSTT, NoopTTS, NoopVAD
-from easycat.session.actions import SessionActions
+from easycat.session.actions import CoreSessionActionExecutor, SessionActions
 from easycat.session.debug import DebugConfig
 from easycat.session.turn_manager import TurnMode, TurnTakingConfig
 from easycat.smart_turn import SmartTurnConfig
@@ -41,6 +42,7 @@ from easycat.telephony.config import (
     TelephonyConfig,
     VoicemailDetectionConfig,
 )
+from easycat.text.processors import MarkdownStripProcessor
 from easycat.timeouts import TimeoutConfig
 from easycat.transports.local import LocalTransportConfig
 from easycat.transports.telnyx import TelnyxTransportConfig
@@ -518,6 +520,11 @@ class _SyncAgent:
         return text
 
 
+class _YieldingAgent:
+    async def run(self, text: str) -> AsyncIterator[str]:
+        yield text
+
+
 class _TenantWorkflow:
     async def on_user_turn(self, text: str, tenant: str) -> str:
         return text
@@ -528,9 +535,10 @@ class _TenantWorkflow:
     [
         (3, "int is not an agent. Pass an agent of"),
         (_SyncAgent(), "_SyncAgent.run must be async"),
+        (_YieldingAgent(), "_YieldingAgent.run yields its answer. Return the whole text"),
         (_TenantWorkflow(), "2 required positional parameters"),
     ],
-    ids=["int", "sync", "workflow"],
+    ids=["int", "sync", "yields", "workflow"],
 )
 @pytest.mark.parametrize("shared", [False, True])
 def test_an_object_that_cannot_answer_is_a_problem(agent: Any, message: str, shared: bool) -> None:
@@ -750,6 +758,9 @@ def _outbound(**changes: Any) -> dict[str, TelephonyConfig]:
         ({"greeting": 3}, "greeting must be text"),
         ({"agent_runner": 30}, "agent_runner must be an AgentRunnerConfig"),
         ({"session_actions": "end_call"}, "session_actions must be a SessionActions"),
+        ({"output_processors": MarkdownStripProcessor()}, "a list of objects that have process"),
+        ({"output_processors": [str.upper]}, "a list of objects that have process"),
+        ({"action_executors": [CoreSessionActionExecutor]}, "a list of objects that have execute"),
         ({"telephony": {}}, "telephony must be a TelephonyConfig"),
         (_phone(caller_id_exposure="everyone"), "caller_id_exposure"),
         (_phone(enable_dtmf_aggregator="false"), "enable_dtmf_aggregator must be a boolean"),

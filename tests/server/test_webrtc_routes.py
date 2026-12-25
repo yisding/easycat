@@ -17,7 +17,7 @@ import pytest
 from easycat.server import BearerTokenAuth, CapacityGate
 from easycat.server.browser import WebRTCRoutes
 from easycat.server.session_manager import SessionManager
-from easycat.transports.webrtc import ICEServer, WebRTCTransportConfig
+from easycat.transports.webrtc import ICEServer, WebRTCTransport, WebRTCTransportConfig
 from tests.server._running_server import FakeSession, running_server, wait_until
 from tests.transports._webrtc_fakes import _install_fake_webrtc_modules
 
@@ -321,7 +321,7 @@ async def test_an_offer_over_the_limit_is_refused(
 
 
 @pytest.mark.integration_socket
-async def test_a_wrong_offer_starts_no_session(
+async def test_a_wrong_offer_starts_no_session_and_takes_no_place(
     fake_webrtc: None, client: object, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async with (
@@ -330,6 +330,26 @@ async def test_a_wrong_offer_starts_no_session(
     ):
         assert resp.status == 400
         assert server.sessions == []
+        assert server.gate.reserved_count == 0
+
+
+@pytest.mark.integration_socket
+async def test_a_session_ends_when_the_server_cannot_keep_it(
+    fake_webrtc: None, client: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(_transport: object) -> None:
+        raise RuntimeError("no forwarder")
+
+    monkeypatch.setattr(WebRTCTransport, "_ensure_browser_event_forwarder", fail)
+    async with (
+        running_server("browser", monkeypatch) as server,
+        client.post(f"{server.http_url}/offer", json=_OFFER_BODY) as resp,
+    ):
+        assert resp.status == 500
+        [session] = server.sessions
+        assert session.stopped.is_set()
+        assert server.gate.reserved_count == 0
+        assert server.gate.active_keys() == ()
 
 
 @pytest.mark.integration_socket

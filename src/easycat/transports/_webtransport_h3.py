@@ -154,11 +154,13 @@ class _H3SessionMixin(QuicConnectionProtocol):
 
             auth_result = auth_policy.authorize(from_h3_headers(event.headers, path))
             if not auth_result.allowed:
-                logger.warning(
-                    "Rejecting WebTransport CONNECT — bearer authentication %s",
-                    auth_result.reason,
+                status, message = auth_result.refusal
+                logger.warning("Rejecting WebTransport CONNECT: %s", message)
+                self._reject(
+                    event.stream_id,
+                    str(status.value).encode(),
+                    *([(b"www-authenticate", b"Bearer")] if status == 401 else ()),
                 )
-                self._reject(event.stream_id, b"401", (b"www-authenticate", b"Bearer"))
                 return
 
         if request_path != self._accept_path:

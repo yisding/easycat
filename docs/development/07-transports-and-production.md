@@ -164,7 +164,7 @@ rollback and shutdown order. What all of them need lives once in
 | Module | Owns |
 | --- | --- |
 | [`capacity.py`](../../src/easycat/server/capacity.py) | `CapacityGate`: the session cap, the draining flag, and graceful-then-forced session stops |
-| [`auth.py`](../../src/easycat/_internal/auth.py) | the bearer-token policy and the guard against a public bind without a token |
+| [`auth.py`](../../src/easycat/_internal/auth.py) | the bearer-token policy, the check of web pages when there is no token, and the guard against a public bind without one |
 | [`health.py`](../../src/easycat/server/health.py) | `/health/live`, `/health/ready`, and `/metrics` |
 | [`metrics.py`](../../src/easycat/server/metrics.py) | the OpenTelemetry names and labels of the server layer |
 | [`websocket_runtime.py`](../../src/easycat/server/websocket_runtime.py) | connection handling and drain for the WebSocket and phone servers |
@@ -234,7 +234,9 @@ flowchart LR
 
 The unified policy lives in [`_internal/auth.py`](../../src/easycat/_internal/auth.py).
 Non-loopback binds are rejected without authentication unless an explicit
-unsafe override is provided. Browser query tokens are a separate opt-in
+unsafe override is provided. A loopback server without a token still refuses a
+request whose `Origin` is a page of another site, because every page the
+developer visits can reach `localhost`. Browser query tokens are a separate opt-in
 because browsers cannot set arbitrary WebSocket handshake headers; enabling
 them expands where credentials may appear and requires redaction discipline.
 

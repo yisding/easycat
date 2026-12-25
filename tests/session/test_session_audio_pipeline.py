@@ -69,11 +69,10 @@ async def test_schedule_turn_ended_cancels_inflight_stt_commit():
     config = _full_config()
     session = Session(config)
     session._is_running = True
-    session._turn_state = TurnState.LISTENING
     session._turn = TurnContext("race-turn", CancelToken())
     session._turn.stt_has_uncommitted_audio = True
     session._stt_committer.mark_active()
-    session._stt_committer._segment_silence_ms = 0  # match plan-7's fast config
+    session._stt_committer._segment_silence_ms = 0
     session._turn_manager._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
 
     events = []
