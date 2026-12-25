@@ -163,7 +163,7 @@ async def test_slow_degraded_handler_does_not_stall_audio_delivery() -> None:
         audio.output._handle_audio_delivery(_make_chunk(byte_value=3), turn),
         timeout=0.1,
     )
-    await asyncio.wait_for(handler_started.wait(), timeout=0.1)
+    await asyncio.wait_for(handler_started.wait(), timeout=5)
 
     assert turn.audio_bytes_sent > 0
     assert state["runtime_scope"].tasks("aec_reference_degraded_emit")

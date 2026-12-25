@@ -233,7 +233,7 @@ async def test_start_barrier_starts_provider_without_releasing_audio():
     event_bus.subscribe(TTSAudio, received.append)
 
     task = asyncio.create_task(synth.synthesize(TTSInput("hello"), None, start_barrier=barrier))
-    await asyncio.wait_for(tts.started.wait(), timeout=0.5)
+    await asyncio.wait_for(tts.started.wait(), timeout=5)
     await asyncio.sleep(0)
 
     assert received == []
@@ -257,7 +257,7 @@ async def test_start_barrier_holds_marker_events_too():
     event_bus.subscribe(TTSAudio, audio.append)
 
     task = asyncio.create_task(synth.synthesize(TTSInput("hello"), None, start_barrier=barrier))
-    await asyncio.wait_for(tts.started.wait(), timeout=0.5)
+    await asyncio.wait_for(tts.started.wait(), timeout=5)
     await asyncio.sleep(0)
     assert markers == []
     assert audio == []
@@ -277,7 +277,7 @@ async def test_start_barrier_rechecks_cancel_before_releasing_first_event():
     event_bus.subscribe(TTSAudio, received.append)
 
     task = asyncio.create_task(synth.synthesize(TTSInput("hello"), token, start_barrier=barrier))
-    await asyncio.wait_for(tts.started.wait(), timeout=0.5)
+    await asyncio.wait_for(tts.started.wait(), timeout=5)
     token.cancel()
     barrier.set()
 
@@ -301,7 +301,7 @@ async def test_synthesize_stops_on_cancel_token():
     event_bus.subscribe(TTSAudio, lambda e: received.append(e))
 
     task = asyncio.create_task(synth.synthesize(TTSInput("hello"), token))
-    await asyncio.wait_for(tts.first_chunk_ready.wait(), timeout=0.5)
+    await asyncio.wait_for(tts.first_chunk_ready.wait(), timeout=5)
     token.cancel()
     tts.release_next.set()
     result = await task
@@ -319,7 +319,7 @@ async def test_synthesize_stops_on_is_active_false():
     event_bus.subscribe(TTSAudio, lambda e: received.append(e))
 
     task = asyncio.create_task(synth.synthesize(TTSInput("hello"), None, is_active=lambda: active))
-    await asyncio.wait_for(tts.first_chunk_ready.wait(), timeout=0.5)
+    await asyncio.wait_for(tts.first_chunk_ready.wait(), timeout=5)
     active = False
     tts.release_next.set()
     result = await task

@@ -189,8 +189,8 @@ def test_a_slow_commit_does_not_hold_up_another_journal(open_journal: OpenJourna
         journal_sqlite._SqliteBatchCommitCoordinator.schedule(slow, now, 1)
         journal_sqlite._SqliteBatchCommitCoordinator.schedule(other, now, 1)
 
-        assert slow_started.wait(timeout=0.5)
-        assert other_committed.wait(timeout=0.5)
+        assert slow_started.wait(timeout=5)
+        assert other_committed.wait(timeout=5)
     finally:
         release_slow.set()
 

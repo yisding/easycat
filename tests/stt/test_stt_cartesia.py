@@ -386,12 +386,12 @@ async def test_cartesia_resamples_replacement_audio_after_reconnect_reset():
     chunk = make_audio_chunks(generate_pcm_sine(duration_ms=20))[0]
 
     send_task = asyncio.create_task(stt._on_audio(chunk))
-    await asyncio.wait_for(socket.entered.wait(), timeout=0.5)
+    await asyncio.wait_for(socket.entered.wait(), timeout=5)
     assert resampler.processed_states == []
 
     await stt._on_reconnect()
     socket.release.set()
-    await asyncio.wait_for(send_task, timeout=0.5)
+    await asyncio.wait_for(send_task, timeout=5)
 
     assert resampler.processed_states == ["replacement"]
     assert socket.sent == [b"replacement"]

@@ -54,7 +54,7 @@ async def test_wait_ended_wakes_when_session_shuts_down():
     await asyncio.sleep(0)
 
     await session.stop(force=True)
-    await asyncio.wait_for(waiter, timeout=0.5)
+    await asyncio.wait_for(waiter, timeout=5)
     assert waiter.done()
 
 

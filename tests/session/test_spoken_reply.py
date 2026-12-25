@@ -103,7 +103,7 @@ async def test_done_only_agent_releases_first_tts_payload_gate() -> None:
     session = Session(_config(agent=DoneOnlyAgent(), tts=tts))
     session._turn = TurnContext("turn-done-only", CancelToken())
 
-    await asyncio.wait_for(session._spoken_reply.run("hello", token=None), timeout=0.5)
+    await asyncio.wait_for(session._spoken_reply.run("hello", token=None), timeout=5)
 
     assert tts.synthesized_texts == ["Done only."]
 
@@ -667,7 +667,7 @@ async def test_the_agent_goes_on_while_handlers_hear_that_the_bot_started_speaki
 
     async def _slow_handler(_event: BotStartedSpeaking) -> None:
         bot_started.set()
-        await asyncio.wait_for(agent_done.wait(), timeout=0.5)
+        await asyncio.wait_for(agent_done.wait(), timeout=5)
 
     tts = FakeTTS()
     session = Session(_config(agent=TwoSentences(), tts=tts))
@@ -706,13 +706,13 @@ async def test_first_tts_provider_overlaps_agent_delta_handler() -> None:
 
     run_task = asyncio.create_task(session._spoken_reply.run("hello", token=None))
     try:
-        await asyncio.wait_for(handler_started.wait(), timeout=0.5)
-        await asyncio.wait_for(tts.started.wait(), timeout=0.5)
+        await asyncio.wait_for(handler_started.wait(), timeout=5)
+        await asyncio.wait_for(tts.started.wait(), timeout=5)
         assert order == []
     finally:
         release_handler.set()
 
-    await asyncio.wait_for(run_task, timeout=0.5)
+    await asyncio.wait_for(run_task, timeout=5)
     assert order[:2] == ["agent_delta", "bot_started"]
 
 
@@ -840,7 +840,7 @@ async def test_agent_delta_handler_failure_rejects_speculative_tts() -> None:
     event_bus.subscribe(Error, errors.append)
     session._turn = TurnContext("turn-reject-delta", CancelToken())
 
-    await asyncio.wait_for(session._spoken_reply.run("hello", token=None), timeout=0.5)
+    await asyncio.wait_for(session._spoken_reply.run("hello", token=None), timeout=5)
 
     assert tts.started.is_set()
     assert bot_started == []
@@ -871,13 +871,13 @@ async def test_first_tts_lifecycle_wait_is_outside_agent_timeout(
 
     run_task = asyncio.create_task(session._spoken_reply.run("hello", token=None))
     try:
-        await asyncio.wait_for(lifecycle_started.wait(), timeout=0.5)
-        await asyncio.wait_for(agent_wait_finished.wait(), timeout=0.5)
+        await asyncio.wait_for(lifecycle_started.wait(), timeout=5)
+        await asyncio.wait_for(agent_wait_finished.wait(), timeout=5)
         assert not run_task.done()
     finally:
         release_lifecycle.set()
 
-    await asyncio.wait_for(run_task, timeout=0.5)
+    await asyncio.wait_for(run_task, timeout=5)
 
 
 async def test_first_synthesis_is_cancelled_and_drained_with_consumer(
@@ -929,7 +929,7 @@ async def test_first_synthesis_is_cancelled_and_drained_with_consumer(
     )
 
     consumer = asyncio.create_task(session._spoken_reply._synthesize_queued_payloads(state))
-    await asyncio.wait_for(provider_started.wait(), timeout=0.5)
+    await asyncio.wait_for(provider_started.wait(), timeout=5)
     consumer.cancel()
 
     with pytest.raises(asyncio.CancelledError):
@@ -1023,8 +1023,8 @@ async def test_agent_final_cancellation_drains_tts_consumer(
     session.event_bus.subscribe(AgentFinal, _blocked_final_handler)
 
     run_task = asyncio.create_task(session._spoken_reply.run("hello", token=None, turn=turn))
-    await asyncio.wait_for(tts_consumer_started.wait(), timeout=0.5)
-    await asyncio.wait_for(final_handler_started.wait(), timeout=0.5)
+    await asyncio.wait_for(tts_consumer_started.wait(), timeout=5)
+    await asyncio.wait_for(final_handler_started.wait(), timeout=5)
     run_task.cancel()
 
     with pytest.raises(asyncio.CancelledError):

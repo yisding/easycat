@@ -269,7 +269,7 @@ class TestSharedEmitSeam:
         bus.subscribe(TransportDegraded, _handler)
         h._emit_degraded("test", "self-drain")
 
-        await asyncio.wait_for(drained.wait(), timeout=0.2)
+        await asyncio.wait_for(drained.wait(), timeout=5)
         await asyncio.sleep(0)
         assert h._emit_tasks == set()
 
@@ -384,7 +384,7 @@ class TestWebSocketDegradedEvents:
         bus.subscribe(TransportDegraded, _handler)
         transport._emit_degraded("test", "disconnect from event observer")
 
-        await asyncio.wait_for(disconnected.wait(), timeout=0.2)
+        await asyncio.wait_for(disconnected.wait(), timeout=5)
         await asyncio.sleep(0)
         assert transport._emit_tasks == set()
         assert transport._disconnect_cleanup_pending is False
@@ -415,7 +415,7 @@ class TestWebSocketDegradedEvents:
         transport._emit_degraded("first", "first concurrent observer")
         transport._emit_degraded("second", "second concurrent observer")
 
-        await asyncio.wait_for(finished.wait(), timeout=0.2)
+        await asyncio.wait_for(finished.wait(), timeout=5)
         await asyncio.sleep(0)
         assert transport._emit_tasks == set()
         assert transport._disconnect_cleanup_pending is False

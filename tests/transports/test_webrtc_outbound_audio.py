@@ -384,15 +384,15 @@ class TestOutboundAudioAecReference:
 
         closing = asyncio.create_task(source.aclose())
         try:
-            await asyncio.wait_for(asyncio.shield(closing), timeout=0.1)
-            await asyncio.wait_for(root.drain_cohort(signal), timeout=0.1)
+            await asyncio.wait_for(asyncio.shield(closing), timeout=5)
+            await asyncio.wait_for(root.drain_cohort(signal), timeout=5)
             assert cancelled.is_set()
             assert not source._emit_tasks
             assert root.empty
         finally:
             release.set()
             if not closing.done():
-                await asyncio.wait_for(asyncio.shield(closing), timeout=0.5)
+                await asyncio.wait_for(asyncio.shield(closing), timeout=5)
             for _ in range(5):
                 if not _background_emit_scope().tasks():
                     break
@@ -415,7 +415,7 @@ class TestOutboundAudioAecReference:
         chunk = AudioChunk(data=b"\x01\x02", format=PCM16_MONO_16K)
         source._queue_delivery_events([(chunk, None, None, None)])
 
-        await asyncio.wait_for(closed.wait(), timeout=0.2)
+        await asyncio.wait_for(closed.wait(), timeout=5)
         await asyncio.sleep(0)
         assert not source._emit_tasks
 

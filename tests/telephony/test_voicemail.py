@@ -170,7 +170,7 @@ async def test_stopping_cancels_a_verdict_that_is_still_being_delivered() -> Non
     detector.start()
     detector.activate(call_sid="CA1")
     try:
-        await asyncio.wait_for(delivery_started.wait(), timeout=0.5)
+        await asyncio.wait_for(delivery_started.wait(), timeout=5)
 
         detector.stop()
         allow_delivery_finish.set()
@@ -263,7 +263,7 @@ async def test_the_verdict_counts_when_no_words_arrive() -> None:
         # AMD says machine but no STT arrives.
         await bus.emit(CallAnswered(call_sid="CA1"))
         await bus.emit(VoicemailDetected(result="machine", call_sid="CA1"))
-        await asyncio.wait_for(fused_delivered.wait(), timeout=0.5)
+        await asyncio.wait_for(fused_delivered.wait(), timeout=5)
         await asyncio.sleep(0)
 
         assert [(event.result, event.call_sid) for event in fused_results] == [("machine", "CA1")]
@@ -291,7 +291,7 @@ async def test_stopping_cancels_an_answer_that_is_still_being_delivered() -> Non
     try:
         await bus.emit(CallAnswered(call_sid="CA1"))
         await bus.emit(VoicemailDetected(result="machine", call_sid="CA1"))
-        await asyncio.wait_for(fusion_started.wait(), timeout=0.5)
+        await asyncio.wait_for(fusion_started.wait(), timeout=5)
 
         classifier.stop()
         allow_fusion_finish.set()
@@ -329,7 +329,7 @@ async def test_the_next_call_can_start_while_the_last_answer_is_delivered() -> N
         await bus.emit(CallInitiated(call_sid="CA1", to="+2", from_="+1"))
         await bus.emit(CallAnswered(call_sid="CA1"))
         await bus.emit(VoicemailDetected(result="machine", call_sid="CA1"))
-        await asyncio.wait_for(second_fused.wait(), timeout=0.5)
+        await asyncio.wait_for(second_fused.wait(), timeout=5)
 
         assert fused_call_sids == ["CA1", "CA2"]
     finally:

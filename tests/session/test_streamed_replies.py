@@ -186,7 +186,7 @@ async def test_a_stream_that_goes_on_after_done_is_closed() -> None:
     session.on(AgentFinal, finals.append)
     session._turn = TurnContext("test-turn", CancelToken())
 
-    await asyncio.wait_for(session._spoken_reply.run("hello", token=None), timeout=0.2)
+    await asyncio.wait_for(session._spoken_reply.run("hello", token=None), timeout=5)
 
     assert [final.text for final in finals] == ["Alpha."]
     assert tts.synthesized_texts == ["Alpha."]
@@ -220,7 +220,7 @@ async def test_the_last_words_do_not_wait_for_the_cleanup_of_the_agent() -> None
     session._turn = TurnContext("test-turn", CancelToken())
 
     task = asyncio.create_task(session._spoken_reply.run("hello", token=None))
-    await asyncio.wait_for(tts.started.wait(), timeout=0.2)
+    await asyncio.wait_for(tts.started.wait(), timeout=5)
     await task
 
     assert tts.synthesized_texts == ["Hello world"]

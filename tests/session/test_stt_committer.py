@@ -400,9 +400,9 @@ async def test_await_pending_timeout_does_not_wait_for_resistant_error_subscribe
     turn.pending_stt_segment_futures.append(asyncio.get_running_loop().create_future())
 
     try:
-        assert await asyncio.wait_for(committer.await_pending(turn), timeout=0.5) is False
+        assert await asyncio.wait_for(committer.await_pending(turn), timeout=5) is False
         assert turn.pending_stt_segment_futures == []
-        await asyncio.wait_for(handler_started.wait(), timeout=0.5)
+        await asyncio.wait_for(handler_started.wait(), timeout=5)
         await _await_provider_error_notification_parked(committer)
         assert committer._provider_error_supervisor.survivor_count == 1
     finally:

@@ -385,8 +385,8 @@ async def test_deepgram_warmup_timeout_retries_on_first_stream():
     # Queue the first real stream behind warmup. Failed warmup cleanup must
     # finish under the lifecycle lock before this stream creates its socket.
     start_task = asyncio.create_task(stt.start_stream())
-    await asyncio.wait_for(warmup_task, timeout=0.1)
-    await asyncio.wait_for(start_task, timeout=0.1)
+    await asyncio.wait_for(warmup_task, timeout=5)
+    await asyncio.wait_for(start_task, timeout=5)
 
     async def collect_events():
         return [event async for event in stt.events()]

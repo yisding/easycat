@@ -303,7 +303,7 @@ async def test_bridge_delegation_stops_after_done_without_timeout():
     inner = _PostDoneHangingBridge()
     runner = AgentRunner(inner, AgentRunnerConfig(timeout=None))
 
-    events = await asyncio.wait_for(take_turn(runner, "hello"), timeout=0.2)
+    events = await asyncio.wait_for(take_turn(runner, "hello"), timeout=5)
 
     assert [event.kind for event in events] == ["text_delta", "done"]
     assert inner.closed

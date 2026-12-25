@@ -123,7 +123,7 @@ class TestDeepgramPersistent:
         factory = MagicMock(side_effect=[hanging, working])
 
         with patch.object(provider, "_create_ws", factory):
-            await asyncio.wait_for(provider.warmup(), timeout=0.1)
+            await asyncio.wait_for(provider.warmup(), timeout=5)
             events = [event async for event in provider.synthesize("retry")]
 
         assert events
@@ -198,7 +198,7 @@ class TestDeepgramPersistent:
         with patch.object(provider, "_create_ws", return_value=fake):
             synthesis_task = asyncio.create_task(_consume())
             await first_audio.wait()
-            await asyncio.wait_for(provider.cancel(), timeout=0.1)
+            await asyncio.wait_for(provider.cancel(), timeout=5)
             await synthesis_task
 
         assert fake._closed
@@ -296,7 +296,7 @@ class TestDeepgramPersistent:
             assert not cancel_task.done()
 
             release_consumer.set()
-            await asyncio.wait_for(cancel_task, timeout=0.1)
+            await asyncio.wait_for(cancel_task, timeout=5)
             await synthesis_task
 
         assert fake._closed

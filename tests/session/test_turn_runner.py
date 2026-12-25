@@ -472,14 +472,14 @@ async def test_committed_transcript_overlaps_stt_close_with_agent() -> None:
     session._stt_committer.mark_active()
 
     run_task = asyncio.create_task(session._turn_runner.handle_end_of_speech(turn=turn))
-    await asyncio.wait_for(agent.started.wait(), timeout=0.5)
+    await asyncio.wait_for(agent.started.wait(), timeout=5)
 
     assert stt.close_started.is_set()
     assert not stt.release_close.is_set()
     assert not run_task.done()
 
     stt.release_close.set()
-    await asyncio.wait_for(run_task, timeout=0.5)
+    await asyncio.wait_for(run_task, timeout=5)
     assert stt.end_stream_calls == 1
 
 

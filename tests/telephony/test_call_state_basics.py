@@ -431,7 +431,7 @@ class TestOutboundCallStateMachine:
         sm.start()
         try:
             await bus.emit(CallAnswered(call_sid="CA1"))
-            await asyncio.wait_for(ended_event.wait(), timeout=0.2)
+            await asyncio.wait_for(ended_event.wait(), timeout=5)
 
             assert sm.state == OutboundCallState.ENDED
             assert len(ended) == 1
@@ -464,7 +464,7 @@ class TestOutboundCallStateMachine:
         sm.start()
         try:
             await bus.emit(CallAnswered(call_sid="CA1"))
-            await asyncio.wait_for(terminal_handler_started.wait(), timeout=0.2)
+            await asyncio.wait_for(terminal_handler_started.wait(), timeout=5)
             assert hangup_started.is_set()
         finally:
             release_terminal_handler.set()

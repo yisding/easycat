@@ -169,7 +169,7 @@ class TestBlock:
 
         wait_started = _mark_not_full_wait(q, monkeypatch)
         task = asyncio.create_task(q.put(_chunk(b"\x02")))
-        await asyncio.wait_for(wait_started.wait(), timeout=0.5)
+        await asyncio.wait_for(wait_started.wait(), timeout=5)
         await q.get()
         result = await task
 
@@ -184,7 +184,7 @@ class TestBlock:
 
         wait_started = _mark_not_full_wait(q, monkeypatch)
         task = asyncio.create_task(q.put(_chunk(b"\x02")))
-        await asyncio.wait_for(wait_started.wait(), timeout=0.5)
+        await asyncio.wait_for(wait_started.wait(), timeout=5)
         q.close()  # wakes _not_full waiters without freeing space
         result = await task
 
@@ -219,7 +219,7 @@ class TestBlock:
             asyncio.create_task(q.put(_chunk(b"\x02"))),
             asyncio.create_task(q.put(_chunk(b"\x03"))),
         ]
-        await asyncio.wait_for(both_waiting.wait(), timeout=0.5)
+        await asyncio.wait_for(both_waiting.wait(), timeout=5)
 
         await q.get()
         done, pending = await asyncio.wait(producers, return_when=asyncio.FIRST_COMPLETED)

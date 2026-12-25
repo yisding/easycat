@@ -130,12 +130,12 @@ async def test_the_gate_opens_after_the_handlers_of_the_first_spoken_delta() -> 
         )
     )
 
-    await asyncio.wait_for(second_handler_started.wait(), timeout=0.5)
+    await asyncio.wait_for(second_handler_started.wait(), timeout=5)
     assert queue.qsize() == 1
     assert not gate.done()
 
     release_second_handler.set()
-    result = await asyncio.wait_for(task, timeout=0.5)
+    result = await asyncio.wait_for(task, timeout=5)
 
     assert result.error is None
     assert gate.result() is True

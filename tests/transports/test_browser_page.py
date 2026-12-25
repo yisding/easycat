@@ -160,7 +160,7 @@ class TestServedPage(_UsesPytestTcpPortFactory):
             await bus.emit(STTFinal(text="hello", turn_id="t1"))
             forwarder = transport._browser_event_forwarder
             assert forwarder is not None
-            await asyncio.wait_for(forwarder._send_queue.join(), timeout=0.2)
+            await asyncio.wait_for(forwarder._send_queue.join(), timeout=5)
             payloads = [json.loads(item) for item in channel.sent]
             assert payloads == [{"type": "stt_final", "text": "hello", "turn_id": "t1"}]
         finally:

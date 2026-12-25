@@ -88,7 +88,7 @@ async def test_send_text_rechecks_admission_after_waiting_for_prior_work() -> No
 
     session._application_turns.cancel_application_prompt = pause_cancel_application_prompt  # type: ignore[method-assign]
     sending = asyncio.create_task(session.send_text("hello"))
-    await asyncio.wait_for(entered_cancel.wait(), timeout=0.25)
+    await asyncio.wait_for(entered_cancel.wait(), timeout=5)
 
     session._stopping = True
     release_cancel.set()

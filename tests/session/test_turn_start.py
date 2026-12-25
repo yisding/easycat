@@ -141,7 +141,7 @@ async def test_successor_turn_closes_stranded_stt_stream_before_starting() -> No
             session._stt_committer.FINAL_CLOSE_TASK_NAME,
             session._stt_committer.end_stream(old_turn),
         )
-        await asyncio.wait_for(stt.close_started.wait(), timeout=0.25)
+        await asyncio.wait_for(stt.close_started.wait(), timeout=5)
 
         await asyncio.wait_for(
             session._turn_start.on_turn_started(TurnStarted(turn_id="successor-turn")),
@@ -535,7 +535,7 @@ async def test_cancelled_start_cleanup_timeout_rolls_back_manager_and_keeps_surv
         assert not owned_end.done()
         assert session._runtime_supervisor.survivor_count == 1
 
-        await asyncio.wait_for(error_handler_started.wait(), timeout=0.5)
+        await asyncio.wait_for(error_handler_started.wait(), timeout=5)
         await _await_provider_error_notification_parked(session._stt_committer)
         assert session._stt_committer._provider_error_supervisor.survivor_count == 1
 

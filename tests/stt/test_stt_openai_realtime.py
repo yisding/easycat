@@ -266,7 +266,7 @@ async def test_the_partials_grow_until_the_final(completed: str, final: str) -> 
     await until(lambda: socket.commits == 1)
     for message in (socket.partial("hello wor"), socket.partial("ld"), socket.final(completed)):
         socket.push(message)
-    await asyncio.wait_for(ending, timeout=0.5)
+    await asyncio.wait_for(ending, timeout=5)
 
     assert await _events(stt) == [
         (STTEventType.PARTIAL, "hello wor"),

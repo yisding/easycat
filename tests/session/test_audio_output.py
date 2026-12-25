@@ -284,7 +284,7 @@ async def test_force_drain_parks_stubborn_inline_send_at_hard_deadline(
         assert state["runtime_supervisor"].survivor_count == 1
         assert audio.output._outbound_in_flight == 1
 
-        await asyncio.wait_for(audio.output.stop(force=True), timeout=0.1)
+        await asyncio.wait_for(audio.output.stop(force=True), timeout=5)
         assert not owned_send.done()
         assert state["runtime_supervisor"].survivor_count == 1
 

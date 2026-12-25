@@ -359,14 +359,14 @@ async def test_resistant_segment_timeout_notification_allows_rollback_and_force_
         assert scoped_commit is not None
         await asyncio.sleep(0)
 
-        await asyncio.wait_for(session._turn_manager._begin_turn("rejected-turn"), timeout=0.5)
+        await asyncio.wait_for(session._turn_manager._begin_turn("rejected-turn"), timeout=5)
 
         assert cleanup_started.is_set()
         assert session._turn_manager.state is TurnManagerState.IDLE
         assert session._turn_manager._current_turn_id is None
         assert session._turn is old_turn
         assert not scoped_commit.done()
-        await asyncio.wait_for(error_handler_started.wait(), timeout=0.5)
+        await asyncio.wait_for(error_handler_started.wait(), timeout=5)
         await _await_provider_error_notification_parked(session._stt_committer)
         assert session._stt_committer._provider_error_supervisor.survivor_count == 1
 

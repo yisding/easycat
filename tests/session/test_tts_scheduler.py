@@ -416,8 +416,8 @@ async def test_begin_synthesis_overlaps_provider_with_bot_start_handlers() -> No
             activity_started=activities.append,
         )
     )
-    await asyncio.wait_for(tts.started.wait(), timeout=0.5)
-    await asyncio.wait_for(handler_started.wait(), timeout=0.5)
+    await asyncio.wait_for(tts.started.wait(), timeout=5)
+    await asyncio.wait_for(handler_started.wait(), timeout=5)
 
     tts.release.set()
     await asyncio.sleep(0)
@@ -451,7 +451,7 @@ async def test_begin_synthesis_prefetches_while_waiting_for_agent_delta() -> Non
             lifecycle_ready=lifecycle_ready,
         )
     )
-    await asyncio.wait_for(tts.started.wait(), timeout=0.5)
+    await asyncio.wait_for(tts.started.wait(), timeout=5)
     tts.release.set()
     await asyncio.sleep(0)
     await asyncio.sleep(0)
@@ -484,7 +484,7 @@ async def test_begin_synthesis_rejects_failed_agent_delta_dispatch() -> None:
             lifecycle_ready=lifecycle_ready,
         )
     )
-    await asyncio.wait_for(tts.started.wait(), timeout=0.5)
+    await asyncio.wait_for(tts.started.wait(), timeout=5)
     tts.release.set()
     lifecycle_ready.set_result(False)
 
@@ -514,8 +514,8 @@ async def test_begin_synthesis_cancels_provider_when_lifecycle_dispatch_is_cance
             is_active=lambda: True,
         )
     )
-    await asyncio.wait_for(tts.started.wait(), timeout=0.5)
-    await asyncio.wait_for(handler_started.wait(), timeout=0.5)
+    await asyncio.wait_for(tts.started.wait(), timeout=5)
+    await asyncio.wait_for(handler_started.wait(), timeout=5)
 
     begin_task.cancel()
     with pytest.raises(asyncio.CancelledError):

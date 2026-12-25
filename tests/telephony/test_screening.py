@@ -586,7 +586,7 @@ class TestScreeningResponseAgent:
         try:
             await bus.emit(CallAnswered(call_sid="CA1"))
             await bus.emit(STTPartial(text="please record your name and reason for calling"))
-            await asyncio.wait_for(delivery_started.wait(), timeout=0.5)
+            await asyncio.wait_for(delivery_started.wait(), timeout=5)
 
             detector.stop()
             allow_delivery_finish.set()

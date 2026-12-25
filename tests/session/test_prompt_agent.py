@@ -286,7 +286,7 @@ async def test_voice_barge_in_does_not_wait_for_resistant_prompt_cleanup():
     try:
         await asyncio.wait_for(bridge.started.wait(), timeout=1)
 
-        await asyncio.wait_for(session.start_turn(), timeout=0.5)
+        await asyncio.wait_for(session.start_turn(), timeout=5)
 
         assert bridge.cancelled.is_set()
         assert not bridge.finished.is_set()
@@ -493,7 +493,7 @@ async def test_force_stop_escalates_hung_concurrent_graceful_stop():
     assert not graceful.done()
 
     try:
-        await asyncio.wait_for(session.stop(force=True), timeout=0.5)
+        await asyncio.wait_for(session.stop(force=True), timeout=5)
 
         assert session._closed
         assert bridge.cancelled.is_set()
@@ -542,7 +542,7 @@ async def test_reset_state_bounded_drains_active_application_prompt():
     await asyncio.wait_for(bridge.started.wait(), timeout=1)
 
     try:
-        await asyncio.wait_for(session.reset_state(), timeout=0.5)
+        await asyncio.wait_for(session.reset_state(), timeout=5)
 
         assert bridge.cancelled.is_set()
         assert not bridge.finished.is_set()

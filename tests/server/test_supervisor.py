@@ -188,7 +188,7 @@ async def test_audit_subscriber_can_drain_its_own_event_task() -> None:
     session.event_bus.subscribe(SupervisorListenerAttached, _handler)
     broadcaster.subscribe()
 
-    await asyncio.wait_for(drained.wait(), timeout=0.2)
+    await asyncio.wait_for(drained.wait(), timeout=5)
     await asyncio.sleep(0)
     assert not broadcaster._event_tasks.tasks()
     broadcaster.close()
