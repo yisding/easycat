@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock, Mock, call, patch
 import pytest
 
 from easycat.audio.dtmf_tones import DTMFToneConfig
-from easycat.config import OutboundCallConfig
 from easycat.events import (
     CallAnswered,
     CallEnded,
@@ -29,9 +28,10 @@ from easycat.telephony._outbound_helpers import (
     resolve_ivr_dtmf_delivery,
 )
 from easycat.telephony.call_state import OutboundCallState
-from easycat.telephony.config import VoicemailDetectionConfig
+from easycat.telephony.config import OutboundCallConfig, VoicemailDetectionConfig
 from easycat.telephony.ivr import DTMFDelivery, InBandDTMFDelivery, IVRNavigator
-from easycat.telephony.outbound import OutboundCallManager, TelnyxOutboundClient
+from easycat.telephony.outbound import OutboundCallManager
+from easycat.telephony.outbound_clients import TelnyxOutboundClient
 from easycat.telephony.screening import CallScreeningDetector, ScreeningState
 from easycat.telephony.voicemail import (
     PostScreeningVoicemailDetector,
@@ -64,13 +64,11 @@ def test_builder_preserves_default_helper_order_and_shared_patterns() -> None:
     assert tuple(type(helper).__name__ for helper in built.helpers) == (
         "STTAMDFusionClassifier",
         "PostScreeningVoicemailDetector",
-        "CallDispositionTracker",
         "OutboundCallStateMachine",
         "CallScreeningDetector",
-        "NumberHealthMonitor",
     )
-    assert built.state_machine is built.helpers[3]
-    assert built.screening_detector is built.helpers[4]
+    assert built.state_machine is built.helpers[2]
+    assert built.screening_detector is built.helpers[3]
     assert built.state_machine._screening_patterns is built.screening_detector._patterns
 
 
@@ -105,22 +103,18 @@ def _telnyx_dial_payload(voicemail_detection: VoicemailDetectionConfig) -> dict[
     return dials[0]
 
 
-@pytest.mark.parametrize("mode", ["detect", "detect_end_of_greeting"])
-def test_telnyx_manager_honors_configured_voicemail_detection_mode(mode: str) -> None:
-    """Telnyx outbound dials carry the configured AMD mode.
-
-    The Telnyx branch of the builder used to drop ``voicemail_detection``,
-    so the manager kept its ``DetectMessageEnd`` default and every Telnyx
-    dial asked for ``greeting_end`` even when ``mode="detect"`` was set.
-    """
+@pytest.mark.parametrize(
+    ("mode", "telnyx_mode"),
+    [("detect", "detect"), ("detect_end_of_greeting", "greeting_end")],
+)
+def test_telnyx_dials_carry_the_configured_voicemail_detection_mode(
+    mode: str, telnyx_mode: str
+) -> None:
     voicemail_detection = VoicemailDetectionConfig(mode=mode, detection_timeout_s=10)
 
     payload = _telnyx_dial_payload(voicemail_detection)
 
-    assert (
-        payload["answering_machine_detection"]
-        == voicemail_detection.to_telnyx_params()["answering_machine_detection"]
-    )
+    assert payload["answering_machine_detection"] == telnyx_mode
 
 
 def test_telnyx_manager_receives_voicemail_detection_tuning() -> None:
@@ -147,8 +141,6 @@ def test_builder_omits_disabled_optional_helpers() -> None:
         OutboundCallConfig(
             from_number="+15551234567",
             enable_screening_detection=False,
-            enable_disposition_tracker=False,
-            enable_number_health=False,
         ),
         manager_cls=OutboundCallManager,
     )
@@ -161,7 +153,6 @@ def test_builder_omits_disabled_optional_helpers() -> None:
     assert built.screening_detector is None
 
 
-@pytest.mark.asyncio
 async def test_active_call_fusion_ignores_duplicate_and_overlapping_initiations() -> None:
     bus = EventBus(handler_error_policy="raise")
     built = build_outbound_helpers(
@@ -188,7 +179,7 @@ async def test_active_call_fusion_ignores_duplicate_and_overlapping_initiations(
 
         assert built.state_machine.call_sid == "CA-A"
         assert built.state_machine.state == OutboundCallState.CLASSIFYING
-        assert fusion.amd_result == "machine"
+        assert fusion._amd_result == "machine"
 
         await bus.emit(
             STTFinal(text="You've reached Alex, please leave a message", track="inbound")
@@ -203,12 +194,11 @@ async def test_active_call_fusion_ignores_duplicate_and_overlapping_initiations(
         assert built.state_machine.call_sid == "CA-B"
         assert built.state_machine.state == OutboundCallState.INITIATING
         assert fusion._call_sid == "CA-B"
-        assert fusion.amd_result is None
+        assert fusion._amd_result is None
     finally:
         _stop_helpers(built.helpers)
 
 
-@pytest.mark.asyncio
 async def test_active_screening_survives_stale_initiation_and_keeps_call_sid() -> None:
     bus = EventBus(handler_error_policy="raise")
     built = build_outbound_helpers(
@@ -259,7 +249,6 @@ async def test_active_screening_survives_stale_initiation_and_keeps_call_sid() -
         _stop_helpers(built.helpers)
 
 
-@pytest.mark.asyncio
 async def test_ivr_callback_coordinator_owns_event_transitions() -> None:
     bus = EventBus(handler_error_policy="raise")
     state_machine = Mock(state=OutboundCallState.IVR, call_sid="CA123")
@@ -300,7 +289,6 @@ async def test_ivr_callback_coordinator_owns_event_transitions() -> None:
     navigator.reset_for_call.assert_called_once_with()
 
 
-@pytest.mark.asyncio
 async def test_ivr_call_boundary_resets_navigation_without_dtmf_delivery() -> None:
     bus = EventBus(handler_error_policy="raise")
     contexts: list[dict[str, object]] = []
@@ -329,24 +317,20 @@ async def test_ivr_call_boundary_resets_navigation_without_dtmf_delivery() -> No
         await bus.emit(CallInitiated(call_sid="CA1", to="+15550000001", from_="+15550000002"))
         navigator.activate()
         await bus.emit(STTFinal(text="Press 1 for sales"))
-        navigator.notify_silence(11.0)
 
         assert navigator.menu_depth == 1
         assert len(navigator.history) == 1
-        assert navigator.in_hold is True
 
         # Repeated activation within one call must retain its traversal state.
         navigator.activate()
         assert navigator.menu_depth == 1
         assert len(navigator.history) == 1
-        assert navigator.in_hold is True
 
         await built.state_machine.transition(OutboundCallState.ENDED)
         await bus.emit(CallInitiated(call_sid="CA2", to="+15550000003", from_="+15550000002"))
 
         assert navigator.menu_depth == 0
         assert navigator.history == []
-        assert navigator.in_hold is False
 
         navigator.activate()
         await bus.emit(STTFinal(text="Press 1 for support"))
@@ -365,7 +349,6 @@ async def _agent_presses_one(_context: dict[str, object]) -> dict[str, str]:
     return {"action": "dtmf", "digits": "1"}
 
 
-@pytest.mark.asyncio
 async def test_ivr_callback_coordinator_names_a_non_awaitable_send_speech() -> None:
     bus = EventBus(handler_error_policy="raise")
     state_machine = Mock(state=OutboundCallState.IVR, call_sid="CA123")
@@ -500,7 +483,6 @@ def test_telnyx_auto_mode_leaves_delivery_unchanged() -> None:
     assert navigator._dtmf_delivery is shared
 
 
-@pytest.mark.asyncio
 async def test_in_band_mode_never_mutates_the_users_call_sid() -> None:
     bus = EventBus(handler_error_policy="raise")
     shared = DTMFDelivery(call_sid="")
@@ -517,7 +499,6 @@ async def test_in_band_mode_never_mutates_the_users_call_sid() -> None:
     assert shared.call_sid == ""
 
 
-@pytest.mark.asyncio
 async def test_rest_mode_still_receives_the_call_sid() -> None:
     bus = EventBus(handler_error_policy="raise")
     shared = DTMFDelivery(call_sid="")
@@ -535,7 +516,6 @@ async def test_rest_mode_still_receives_the_call_sid() -> None:
     assert shared.call_sid == "CA1"
 
 
-@pytest.mark.asyncio
 async def test_custom_sender_without_call_sid_is_not_mutated() -> None:
     bus = EventBus(handler_error_policy="raise")
     sender = _CustomSender()
@@ -586,7 +566,6 @@ class _ReadOnlySidSender(_CustomSender):
         return "CA-own"
 
 
-@pytest.mark.asyncio
 async def test_custom_sender_with_read_only_call_sid_still_resets_the_navigator() -> None:
     bus = EventBus(handler_error_policy="raise")
     sender = _ReadOnlySidSender()

@@ -1,4 +1,4 @@
-"""Tests for DTMF parsing and aggregation (Tasks 6.1, 6.3)."""
+"""Key presses from Twilio, and how they are collected into one entry."""
 
 from __future__ import annotations
 
@@ -11,12 +11,11 @@ from easycat.events import DTMF, DTMFAggregated, EventBus
 from easycat.telephony.dtmf import (
     DTMFAggregator,
     DTMFAggregatorConfig,
-    emit_twilio_dtmf,
     is_valid_dtmf_output,
     parse_twilio_dtmf_message,
 )
 
-# ── Task 6.1: Twilio Media Streams DTMF parsing ──────────────────
+# ── Key presses on a Twilio stream ───────────────────────────────
 
 
 class TestDtmfOutputPolicy:
@@ -94,33 +93,7 @@ class TestParseTwilioDtmfMessage:
         assert parse_twilio_dtmf_message(msg) is None
 
 
-class TestEmitTwilioDtmf:
-    """Tests for emit_twilio_dtmf convenience function."""
-
-    async def test_emits_valid_dtmf(self) -> None:
-        bus = EventBus()
-        received: list[DTMF] = []
-        bus.subscribe(DTMF, lambda e: received.append(e))
-
-        msg = {"event": "dtmf", "dtmf": {"digit": "7"}}
-        result = await emit_twilio_dtmf(msg, bus)
-        assert result is not None
-        assert result.digit == "7"
-        assert len(received) == 1
-        assert received[0].digit == "7"
-
-    async def test_skips_non_dtmf(self) -> None:
-        bus = EventBus()
-        received: list[DTMF] = []
-        bus.subscribe(DTMF, lambda e: received.append(e))
-
-        msg = {"event": "media"}
-        result = await emit_twilio_dtmf(msg, bus)
-        assert result is None
-        assert len(received) == 0
-
-
-# ── Task 6.3: DTMF Aggregator ────────────────────────────────────
+# ── Collecting key presses ───────────────────────────────────────
 
 
 class TestDTMFAggregatorConfig:
@@ -272,7 +245,7 @@ class TestDTMFAggregator:
         agg.start()
 
         await bus.emit(DTMF(digit="1"))
-        timer = agg._timer_task
+        (timer,) = agg._tasks.tasks()
         assert timer is not None
         assert agg._tasks.tasks() == (timer,)
         agg.stop()
@@ -280,7 +253,7 @@ class TestDTMFAggregator:
         await asyncio.sleep(0)
         assert timer.cancelled()
         assert agg._tasks.empty
-        assert agg._timer_task is None
+        assert agg._tasks.empty
         await asyncio.sleep(0.2)
         # Timer was cancelled, so no aggregated event
         assert len(aggregated) == 0

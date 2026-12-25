@@ -1,4 +1,4 @@
-"""Tests for the OutboundCallClient seam and provider adapters."""
+"""The clients that place calls: Twilio, Telnyx, and one of your own."""
 
 from __future__ import annotations
 
@@ -14,17 +14,19 @@ import pytest
 from easycat.events import (
     CallAnswered,
     CallEnded,
+    CallFailed,
     CallInitiated,
     EventBus,
 )
 from easycat.telephony.call_state import OutboundCallState, OutboundCallStateMachine
 from easycat.telephony.outbound import (
-    OutboundCallClient,
     OutboundCallManager,
     OutboundCallManagerState,
+)
+from easycat.telephony.outbound_clients import (
+    OutboundCallClient,
     TelnyxOutboundClient,
     TwilioRestOutboundClient,
-    emit_telnyx_call_event,
     telnyx_dial_payload_from_create_kwargs,
 )
 from easycat.telephony.telnyx_webhooks import decode_client_state
@@ -46,8 +48,6 @@ def _stub_twilio_sdk():
     twilio_module = types.ModuleType("twilio")
     twilio_module.rest = rest_module  # type: ignore[attr-defined]
     modules = {"twilio": twilio_module, "twilio.rest": rest_module}
-    import unittest.mock
-
     with unittest.mock.patch.dict("sys.modules", modules):
         yield _StubClient
 
@@ -59,6 +59,8 @@ class _RecordingUpdater:
 
     def update(self, **kwargs: Any) -> Any:
         self._resource.updates.append((self._call_sid, kwargs))
+        if self._resource.update_error is not None:
+            raise self._resource.update_error
         return SimpleNamespace(sid=self._call_sid)
 
 
@@ -66,6 +68,7 @@ class _FakeCallsResource:
     def __init__(self) -> None:
         self.created: list[dict[str, Any]] = []
         self.updates: list[tuple[str, dict[str, Any]]] = []
+        self.update_error: Exception | None = None
 
     def create(self, **kwargs: Any) -> Any:
         self.created.append(kwargs)
@@ -108,7 +111,6 @@ class TestManagerDefaultsToTwilioClient:
 
 
 class TestInjectedClientPlacement:
-    @pytest.mark.asyncio
     async def test_place_call_and_hangup_drive_the_injected_client(self) -> None:
         bus = EventBus()
         client = _FakeOutboundClient()
@@ -127,13 +129,31 @@ class TestInjectedClientPlacement:
         finally:
             manager.stop()
 
+    @pytest.mark.parametrize("hangup_fails", [False, True])
+    async def test_an_error_does_not_name_a_provider_that_did_not_place_the_call(
+        self, hangup_fails: bool
+    ) -> None:
+        bus = EventBus()
+        client = _FakeOutboundClient()
+        if hangup_fails:
+            client.calls.update_error = RuntimeError("the line is busy")
+        manager = OutboundCallManager(bus, from_number="+1999", client=client)
+        failures: list[str] = []
+        bus.subscribe(CallFailed, lambda event: failures.append(event.reason))
+        bus.subscribe(CallInitiated, lambda _event: manager.stop())
+        manager.start()
+
+        with pytest.raises(RuntimeError, match="after the phone provider created call CA1"):
+            await manager.place_call("+15559876543")
+
+        (reason,) = failures
+        assert "CA1" in reason
+        assert "Twilio" not in reason
+
 
 class TestOutboundClientCleanupLifecycle:
     async def test_manager_closes_built_telnyx_client_exactly_once(self) -> None:
-        from easycat.config import (
-            OutboundCallConfig,
-            TelephonyConfig,
-        )
+        from easycat.telephony.config import OutboundCallConfig, TelephonyConfig
         from easycat.telephony.wiring import create_telephony_helpers
 
         result = create_telephony_helpers(
@@ -223,7 +243,6 @@ class TestTelnyxOutboundClientRouting:
             client_factory=lambda: fake,
         )
 
-    @pytest.mark.asyncio
     async def test_dial_routes_to_control_client(self) -> None:
         fake = _FakeTelnyxControl()
         client = self._make_owner_client(fake)
@@ -234,7 +253,6 @@ class TestTelnyxOutboundClientRouting:
         assert response == {"data": {"call_control_id": "CC-DIAL"}}
         assert fake.closed is True
 
-    @pytest.mark.asyncio
     async def test_hangup_routes_to_control_client(self) -> None:
         fake = _FakeTelnyxControl()
         client = self._make_owner_client(fake)
@@ -289,7 +307,6 @@ class TestTelnyxOutboundClientRouting:
 
         assert fake.hangups == ["CC7"]
 
-    @pytest.mark.asyncio
     async def test_sync_create_from_async_context_raises_clear_error(self) -> None:
         fake = _FakeTelnyxControl()
         client = self._make_owner_client(fake)
@@ -297,7 +314,6 @@ class TestTelnyxOutboundClientRouting:
         with pytest.raises(RuntimeError, match="sync facade.*owner\\.dial"):
             client.calls.create(to="+1", from_="+2")
 
-    @pytest.mark.asyncio
     async def test_sync_update_from_async_context_raises_clear_error(self) -> None:
         fake = _FakeTelnyxControl()
         client = self._make_owner_client(fake)
@@ -444,15 +460,8 @@ class _NullTelnyxWebSocket:
         return None
 
 
-@pytest.mark.asyncio
 async def test_streamed_dial_start_frame_drives_outbound_state_machine() -> None:
-    """The client_state a Dial embeds must make its media stream outbound (gh 1157).
-
-    Telnyx echoes the Dial's ``client_state`` on the stream ``start`` frame;
-    with no direction marker the leg parsed as inbound, the caller/called
-    numbers were not swapped, and the ``OutboundCallStateMachine`` on the
-    same bus stayed in ``INITIATING`` after the stream's ``CallAnswered``.
-    """
+    """Telnyx repeats the ``client_state`` of the dial in the ``start`` message of the stream."""
     our_did, callee = "+15551234567", "+15557654321"
     payload = telnyx_dial_payload_from_create_kwargs(
         {"to": callee, "from_": our_did},
@@ -500,47 +509,3 @@ async def test_streamed_dial_start_frame_drives_outbound_state_machine() -> None
     ]
     assert machine.state is OutboundCallState.ENDED
     machine.stop()
-
-
-class TestEmitTelnyxCallEvent:
-    @pytest.mark.asyncio
-    async def test_answered_envelope_emits_neutral_event(self) -> None:
-        bus = EventBus()
-        emitted: list[Any] = []
-        bus.subscribe(CallAnswered, emitted.append)
-
-        event = await emit_telnyx_call_event(
-            {"event_type": "call.answered", "payload": {"call_control_id": "CC9"}},
-            bus,
-            session_id="session-1",
-        )
-
-        assert isinstance(event, CallAnswered)
-        assert event.call_sid == "CC9"
-        assert event.session_id == "session-1"
-        assert len(emitted) == 1
-
-    @pytest.mark.asyncio
-    async def test_initiated_envelope_carries_parties(self) -> None:
-        bus = EventBus()
-        emitted: list[Any] = []
-        bus.subscribe(CallInitiated, emitted.append)
-
-        event = await emit_telnyx_call_event(
-            {
-                "event_type": "call.initiated",
-                "payload": {"call_control_id": "CC1", "to": "+1555", "from": "+1999"},
-            },
-            bus,
-        )
-
-        assert isinstance(event, CallInitiated)
-        assert (event.to, event.from_) == ("+1555", "+1999")
-
-    @pytest.mark.asyncio
-    async def test_unsupported_event_emits_nothing(self) -> None:
-        bus = EventBus()
-
-        event = await emit_telnyx_call_event({"event_type": "other.thing"}, bus)
-
-        assert event is None

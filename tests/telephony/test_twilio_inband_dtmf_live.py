@@ -66,8 +66,9 @@ from easycat.session import Session
 from easycat.session._silent import NoopAgent
 from easycat.session._types import SessionParts
 from easycat.telephony import DTMFToneConfig
+from easycat.telephony.stream_tokens import StreamTokenStore
 from easycat.telephony.twiml import validate_twilio_webhook_signature
-from easycat.transports import TwilioStreamTokenStore, TwilioTransportConfig
+from easycat.transports import TwilioTransportConfig
 from easycat.transports.twilio import (
     TwilioConnectionTransport,
     twiml_connect_stream,
@@ -149,12 +150,7 @@ def _loopback_env() -> _LoopbackEnv:
 
 
 def _loopback_session_config(transport: Transport) -> SessionParts:
-    """An audio-mode session that only plays tones.
-
-    ``Session`` rejects passthrough STT/TTS (and VAD when enabled) in audio
-    mode, so this uses the shared non-passthrough fakes and turns VAD off: the
-    loopback never needs a caller turn, only the outbound media path.
-    """
+    """A session that plays tones, and never listens."""
     return SessionParts(
         transport=transport,
         stt=FakeSTT(transcript=""),
@@ -241,7 +237,7 @@ def _process_request(
 
 @contextlib.asynccontextmanager
 async def _loopback_server(env: _LoopbackEnv, state: _LoopbackState) -> AsyncIterator[Any]:
-    tokens = TwilioStreamTokenStore()
+    tokens = StreamTokenStore()
 
     async def handle(ws: ServerConnection) -> None:
         transport = TwilioConnectionTransport(

@@ -212,7 +212,7 @@ async def test_drain_does_not_await_the_current_error_handler_task():
     current = asyncio.current_task()
     assert current is not None
     sibling = asyncio.create_task(asyncio.Event().wait())
-    scope = probe._ensure_emit_scope()
+    scope = probe._event_tasks.ensure_scope()
     scope.add_task("provider_error_emit", current)
     scope.add_task("provider_error_emit", sibling)
     try:

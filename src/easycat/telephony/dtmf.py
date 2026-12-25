@@ -31,18 +31,7 @@ def is_valid_dtmf_output(value: object) -> TypeGuard[str]:
 
 
 def parse_twilio_dtmf_message(message: str | dict[str, Any]) -> DTMF | None:
-    """Parse a Twilio Media Streams WebSocket message for DTMF events.
-
-    Twilio sends DTMF events as JSON messages on the Media Streams WebSocket
-    with ``"event": "dtmf"`` and a nested ``"dtmf": {"digit": "5"}`` payload.
-
-    Args:
-        message: Raw WebSocket message string or pre-parsed dict.
-
-    Returns:
-        A ``DTMF`` event if the message contains a valid DTMF digit,
-        otherwise ``None``.
-    """
+    """Return the key press in a Twilio Media Streams message, or ``None``."""
     data = message if isinstance(message, dict) else decode_json_object(message)
     if data is None:
         return None
@@ -63,23 +52,6 @@ def parse_twilio_dtmf_message(message: str | dict[str, Any]) -> DTMF | None:
         return None
 
     return DTMF(digit=digit)
-
-
-async def emit_twilio_dtmf(
-    message: str | dict[str, Any],
-    event_bus: EventBus,
-) -> DTMF | None:
-    """Parse a Twilio WebSocket message and emit a DTMF event if present.
-
-    Convenience wrapper that combines parsing and emission.
-
-    Returns:
-        The emitted ``DTMF`` event, or ``None`` if the message was not DTMF.
-    """
-    event = parse_twilio_dtmf_message(message)
-    if event is not None:
-        await event_bus.emit(event)
-    return event
 
 
 # ── DTMF Aggregator ──────────────────────────────────────────────
@@ -120,7 +92,6 @@ class DTMFAggregator:
         self._config = config or DTMFAggregatorConfig()
         self._buffer: list[str] = []
         self._tasks = BackgroundTaskScope(name="dtmf-aggregator")
-        self._timer_task: asyncio.Task[None] | None = None
         # Timer tasks whose idle timeout already fired and that are now
         # delivering a DTMFAggregated event. A new digit must not cancel these;
         # only stop() does.
@@ -142,7 +113,7 @@ class DTMFAggregator:
         if self._subscription is not None:
             self._subscription.unsubscribe()
             self._subscription = None
-        self._cancel_timer()
+        self._tasks.cancel(_DTMF_TIMER_MEMBER)
         self._cancel_deliveries()
         self._buffer.clear()
 
@@ -151,7 +122,7 @@ class DTMFAggregator:
         digit = event.digit
 
         # Cancel pending timeout
-        self._cancel_timer()
+        self._tasks.cancel(_DTMF_TIMER_MEMBER)
 
         self._buffer.append(digit)
 
@@ -166,28 +137,16 @@ class DTMFAggregator:
             return
 
         # Start idle timeout
-        self._timer_task = self._tasks.create_task(
-            _DTMF_TIMER_MEMBER,
-            self._timeout(),
-            replace=True,
-        )
+        self._tasks.create_task(_DTMF_TIMER_MEMBER, self._timeout())
 
     async def _timeout(self) -> None:
         """Wait for the idle timeout, then emit."""
+        await asyncio.sleep(self._config.timeout_ms / 1000.0)
+        # The next digit cancels the timer, but must not interrupt the delivery that
+        # starts here. Detach this task (the scope never cancels its caller), and keep
+        # it in _delivery_tasks so that stop() can still cancel a blocked subscriber.
+        self._tasks.cancel(_DTMF_TIMER_MEMBER)
         task = asyncio.current_task()
-        try:
-            await asyncio.sleep(self._config.timeout_ms / 1000.0)
-        finally:
-            # Fired or cancelled, this task no longer waits on the timeout.
-            # Once it fires the task delivers an aggregate instead, so detach
-            # it from the pending-timer slot: the next digit (which cancels or
-            # replaces the pending timer) must not interrupt subscribers
-            # mid-delivery. _delivery_tasks keeps it reachable so a synchronous
-            # stop() can still cancel a blocked subscriber instead of allowing
-            # a stale DTMFAggregated event after teardown.
-            if self._timer_task is task:
-                self._timer_task = None
-                self._tasks.cancel(_DTMF_TIMER_MEMBER)  # detaches; never cancels itself
         if task is not None:
             self._delivery_tasks.add(task)
         try:
@@ -199,26 +158,12 @@ class DTMFAggregator:
 
     async def _emit(self) -> None:
         """Emit the aggregated sequence and reset."""
-        self._cancel_timer()
+        self._tasks.cancel(_DTMF_TIMER_MEMBER)
         if not self._buffer:
             return
         sequence = "".join(self._buffer)
         self._buffer.clear()
         await self._event_bus.emit(DTMFAggregated(sequence=sequence))
-
-    def _cancel_timer(self) -> None:
-        task = self._timer_task
-        if task is None:
-            return
-        self._tasks.cancel(_DTMF_TIMER_MEMBER)
-        try:
-            current = asyncio.current_task()
-        except RuntimeError:
-            current = None
-        if task is not current and not task.done():
-            task.cancel()
-        if task is not current:
-            self._timer_task = None
 
     def _cancel_deliveries(self) -> None:
         try:

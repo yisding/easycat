@@ -9,14 +9,24 @@ from typing import Any
 import pytest
 
 from easycat.events import CallAnswered, EventBus, TransportDegraded
-from easycat.providers import Transport
-from easycat.transports.local import LocalTransport
-from easycat.transports.telnyx import TelnyxTransport
-from easycat.transports.twilio import TwilioConnectionTransport, TwilioTransport
+from easycat.providers import Transport, default_echo_cancellation_enabled
+from easycat.transports.local import LocalTransport, LocalTransportConfig
+from easycat.transports.telnyx import (
+    TelnyxConnectionTransport,
+    TelnyxTransport,
+    TelnyxTransportConfig,
+)
+from easycat.transports.twilio import (
+    TwilioConnectionTransport,
+    TwilioTransport,
+    TwilioTransportConfig,
+)
 from easycat.transports.webrtc import WebRTCTransport
+from easycat.transports.webrtc_config import WebRTCTransportConfig
 from easycat.transports.websocket import (
     WebSocketConnectionTransport,
     WebSocketTransport,
+    WebSocketTransportConfig,
 )
 from easycat.transports.webtransport import (
     WebTransportConnectionTransport,
@@ -25,9 +35,6 @@ from easycat.transports.webtransport import (
 )
 
 from ._webtransport_helpers import _build_connection_transport
-from .conftest import make_chunk
-
-_make_chunk = make_chunk
 
 
 class _FakeServerWS:
@@ -90,7 +97,7 @@ def _make_connection_transports() -> dict[str, Any]:
             _FakeServerWS(),  # type: ignore[arg-type]
         ),
         "webrtc": WebRTCTransport(),
-        "webtransport_connection": WebTransportConnectionTransport(),
+        "webtransport_connection": _build_connection_transport(),
         "local": LocalTransport(),
     }
 
@@ -106,10 +113,31 @@ def test_webrtc_transport_offer_request_defaults_to_none() -> None:
     assert WebRTCTransport().offer_request is None
 
 
+@pytest.mark.parametrize(
+    ("config", "transports", "echo_reaches_easycat"),
+    [
+        (LocalTransportConfig, [LocalTransport], True),
+        (WebRTCTransportConfig, [WebRTCTransport], True),
+        (WebSocketTransportConfig, [WebSocketTransport, WebSocketConnectionTransport], False),
+        (
+            WebTransportTransportConfig,
+            [WebTransportTransport, WebTransportConnectionTransport],
+            False,
+        ),
+        (TwilioTransportConfig, [TwilioTransport, TwilioConnectionTransport], False),
+        (TelnyxTransportConfig, [TelnyxTransport, TelnyxConnectionTransport], False),
+    ],
+)
+def test_a_config_and_its_transports_agree_on_echo_cancellation(
+    config: type, transports: list[type], echo_reaches_easycat: bool
+) -> None:
+    described = {default_echo_cancellation_enabled(kind) for kind in (config, *transports)}
+    assert described == {echo_reaches_easycat}
+
+
 class TestEmitTaskDrain:
     """Fire-and-forget _emit_degraded tasks are drained on disconnect."""
 
-    @pytest.mark.asyncio
     @pytest.mark.parametrize("transport_name", sorted(_make_connection_transports()))
     async def test_disconnect_drains_pending_emit_tasks(self, transport_name):
         from easycat.events import TransportDegraded
@@ -137,7 +165,6 @@ class TestEmitTaskDrain:
 
 
 class TestRemoteFirstDisconnect:
-    @pytest.mark.asyncio
     async def test_websocket_disconnect_releases_resources_after_remote_eof(self):
         release_eof = asyncio.Event()
         ws = _RemoteEOFWebSocket(release_eof=release_eof)
@@ -179,7 +206,6 @@ class TestRemoteFirstDisconnect:
         await transport.disconnect()
         assert ws.close_calls == 0
 
-    @pytest.mark.asyncio
     async def test_twilio_disconnect_releases_resources_after_remote_eof(self):
         ws = _RemoteEOFWebSocket((_twilio_start_msg(),))
         bus = EventBus()
@@ -217,7 +243,6 @@ class TestRemoteFirstDisconnect:
         await transport.disconnect()
         assert ws.close_calls == 1
 
-    @pytest.mark.asyncio
     async def test_twilio_self_disconnect_does_not_rearm_call_ended_latch(self):
         ws = _RemoteEOFWebSocket((_twilio_start_msg(),))
         bus = EventBus()

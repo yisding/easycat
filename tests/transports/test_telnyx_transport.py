@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -31,48 +30,9 @@ from easycat.transports.telnyx import (
     TelnyxTransportConfig,
 )
 
+from ._sockets import FakeSocket
+
 # ── Fakes ─────────────────────────────────────────────────────────
-
-
-class _DummyTelnyxWebSocket:
-    def __init__(self, *, path: str | None = None) -> None:
-        self.sent: list[str] = []
-        self.closed_with: tuple[object, ...] | None = None
-        self.request = SimpleNamespace(path=path) if path else None
-
-    async def send(self, message: str) -> None:
-        self.sent.append(message)
-
-    async def close(self, *args: object) -> None:
-        self.closed_with = args
-
-
-class _ScriptedTelnyxWebSocket:
-    def __init__(self, *messages: str, path: str | None = None) -> None:
-        self._messages = list(messages)
-        self.sent: list[str] = []
-        self.closed_with: tuple[object, ...] | None = None
-        self.entered = asyncio.Event()
-        self.release = asyncio.Event()
-        if path is not None:
-            self.request = SimpleNamespace(path=path)
-
-    def __aiter__(self) -> _ScriptedTelnyxWebSocket:
-        return self
-
-    async def __anext__(self) -> str:
-        if self._messages:
-            return self._messages.pop(0)
-        self.entered.set()
-        await self.release.wait()
-        raise StopAsyncIteration
-
-    async def send(self, message: str) -> None:
-        self.sent.append(message)
-
-    async def close(self, *args: object) -> None:
-        self.closed_with = args
-        self.release.set()
 
 
 def make_telnyx_bus() -> tuple[EventBus, dict[type[Any], list[Any]]]:
@@ -170,12 +130,9 @@ class TestTelnyxTransportConfig:
 
 
 # ── Start-frame negotiation ───────────────────────────────────────
-
-
-@pytest.mark.asyncio
 async def test_start_negotiates_l16_passthrough() -> None:
     transport = TelnyxTransport(TelnyxTransportConfig())
-    transport._ws = _DummyTelnyxWebSocket()
+    transport._ws = FakeSocket()
 
     await transport._handle_message(_start_msg(encoding="L16", sample_rate=16000))
 
@@ -185,10 +142,9 @@ async def test_start_negotiates_l16_passthrough() -> None:
     assert transport.call_identity.caller_number == "+15550001111"
 
 
-@pytest.mark.asyncio
 async def test_start_negotiates_pcmu_fallback() -> None:
     transport = TelnyxTransport(TelnyxTransportConfig())
-    transport._ws = _DummyTelnyxWebSocket()
+    transport._ws = FakeSocket()
 
     await transport._handle_message(_start_msg(encoding="PCMU", sample_rate=8000))
 
@@ -196,10 +152,9 @@ async def test_start_negotiates_pcmu_fallback() -> None:
     assert transport._negotiated_sample_rate == 8000
 
 
-@pytest.mark.asyncio
 async def test_unsupported_encoding_degrades_fatal_and_closes() -> None:
     bus, collected = make_telnyx_bus()
-    ws = _DummyTelnyxWebSocket()
+    ws = FakeSocket()
     transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
     transport._ws = ws
 
@@ -211,11 +166,10 @@ async def test_unsupported_encoding_degrades_fatal_and_closes() -> None:
     assert any(event.reason == _DEGRADED_TELNYX_MEDIA_FORMAT and event.fatal for event in degraded)
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("sample_rate", [-16000, 3, 12345, 10**9])
 async def test_unsupported_l16_sample_rate_degrades_fatal_and_closes(sample_rate: int) -> None:
     bus, collected = make_telnyx_bus()
-    ws = _DummyTelnyxWebSocket()
+    ws = FakeSocket()
     transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
     transport._ws = ws
 
@@ -229,10 +183,9 @@ async def test_unsupported_l16_sample_rate_degrades_fatal_and_closes(sample_rate
     assert any(event.reason == _DEGRADED_TELNYX_MEDIA_FORMAT and event.fatal for event in degraded)
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(("sample_rate", "expected"), [(0, 16000), (8000, 8000), (48000, 48000)])
 async def test_supported_l16_sample_rates_are_accepted(sample_rate: int, expected: int) -> None:
-    ws = _DummyTelnyxWebSocket()
+    ws = FakeSocket()
     transport = TelnyxTransport(TelnyxTransportConfig())
     transport._ws = ws
 
@@ -243,9 +196,8 @@ async def test_supported_l16_sample_rates_are_accepted(sample_rate: int, expecte
     assert transport._negotiated_sample_rate == expected
 
 
-@pytest.mark.asyncio
 async def test_start_without_stream_id_is_rejected() -> None:
-    ws = _DummyTelnyxWebSocket()
+    ws = FakeSocket()
     transport = TelnyxTransport(TelnyxTransportConfig())
     transport._ws = ws
 
@@ -256,12 +208,9 @@ async def test_start_without_stream_id_is_rejected() -> None:
 
 
 # ── Media decoding ────────────────────────────────────────────────
-
-
-@pytest.mark.asyncio
 async def test_l16_media_enqueues_internal_pcm16() -> None:
     transport = TelnyxTransport(TelnyxTransportConfig())
-    transport._ws = _DummyTelnyxWebSocket()
+    transport._ws = FakeSocket()
     await transport._handle_message(_start_msg())
 
     pcm = _pcm_silence(20)
@@ -272,10 +221,9 @@ async def test_l16_media_enqueues_internal_pcm16() -> None:
     assert chunk.format.sample_rate == 16000
 
 
-@pytest.mark.asyncio
 async def test_pcmu_start_media_is_decoded_and_resampled() -> None:
     transport = TelnyxTransport(TelnyxTransportConfig())
-    transport._ws = _DummyTelnyxWebSocket()
+    transport._ws = FakeSocket()
     await transport._handle_message(_start_msg(encoding="PCMU"))
 
     mulaw = _mulaw_encode(_pcm_silence(20, rate=8000))
@@ -285,10 +233,9 @@ async def test_pcmu_start_media_is_decoded_and_resampled() -> None:
     assert len(chunk.data) >= len(mulaw) * 2
 
 
-@pytest.mark.asyncio
 async def test_outbound_track_frames_are_dropped() -> None:
     transport = TelnyxTransport(TelnyxTransportConfig())
-    transport._ws = _DummyTelnyxWebSocket()
+    transport._ws = FakeSocket()
     await transport._handle_message(_start_msg())
 
     await transport._handle_message(_media_msg(_pcm_silence(20), track="outbound"))
@@ -297,13 +244,10 @@ async def test_outbound_track_frames_are_dropped() -> None:
 
 
 # ── Lost audio ────────────────────────────────────────────────────
-
-
-@pytest.mark.asyncio
 async def test_a_skipped_media_chunk_is_reported() -> None:
     bus, collected = make_telnyx_bus()
     transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
-    transport._ws = _DummyTelnyxWebSocket()
+    transport._ws = FakeSocket()
     await transport._handle_message(_start_msg())
 
     await transport._handle_message(_media_msg(_pcm_silence(20), chunk="1"))
@@ -316,12 +260,11 @@ async def test_a_skipped_media_chunk_is_reported() -> None:
     ]
 
 
-@pytest.mark.asyncio
 async def test_a_key_press_or_a_skipped_sequence_number_is_not_lost_audio() -> None:
     """Telnyx says that ``sequence_number`` can skip, so only ``chunk`` counts."""
     bus, collected = make_telnyx_bus()
     transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
-    transport._ws = _DummyTelnyxWebSocket()
+    transport._ws = FakeSocket()
     await transport._handle_message(_start_msg())
 
     await transport._handle_message(_media_msg(_pcm_silence(20), chunk="1", sequence_number="2"))
@@ -334,10 +277,9 @@ async def test_a_key_press_or_a_skipped_sequence_number_is_not_lost_audio() -> N
     assert TransportDegraded not in collected
 
 
-@pytest.mark.asyncio
 async def test_the_stream_id_may_stand_beside_the_event() -> None:
     transport = TelnyxTransport(TelnyxTransportConfig())
-    transport._ws = _DummyTelnyxWebSocket()
+    transport._ws = FakeSocket()
     message = json.loads(_start_msg())
     message["stream_id"] = message["start"].pop("stream_id")
 
@@ -347,13 +289,10 @@ async def test_the_stream_id_may_stand_beside_the_event() -> None:
 
 
 # ── DTMF ──────────────────────────────────────────────────────────
-
-
-@pytest.mark.asyncio
 async def test_dtmf_digit_emits_neutral_event() -> None:
     bus, collected = make_telnyx_bus()
     transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
-    transport._ws = _DummyTelnyxWebSocket()
+    transport._ws = FakeSocket()
     await transport._handle_message(_start_msg())
 
     await transport._handle_message(json.dumps({"event": "dtmf", "dtmf": {"digit": "5"}}))
@@ -363,17 +302,14 @@ async def test_dtmf_digit_emits_neutral_event() -> None:
 
 
 # ── Marks and clear semantics ─────────────────────────────────────
-
-
-@pytest.mark.asyncio
 async def test_mark_ack_and_expire_on_clear() -> None:
     bus, collected = make_telnyx_bus()
-    ws = _DummyTelnyxWebSocket()
+    ws = FakeSocket()
     transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
     transport._ws = ws
     transport._stream_id = "ST1"
 
-    await transport.send_mark("m1")
+    await transport.send_playback_mark("m1")
     assert ws.sent[-1] == json.dumps({"event": "mark", "mark": {"name": "m1"}})
     assert "m1" in transport._pending_marks
 
@@ -382,7 +318,7 @@ async def test_mark_ack_and_expire_on_clear() -> None:
     assert "m1" not in transport._pending_marks
 
     # clear_audio expires outstanding marks locally.
-    await transport.send_mark("m2")
+    await transport.send_playback_mark("m2")
     await transport.clear_audio()
     await drain(transport)
 
@@ -393,19 +329,44 @@ async def test_mark_ack_and_expire_on_clear() -> None:
     assert transport._pending_marks == {}
 
 
-@pytest.mark.asyncio
+async def test_a_mark_is_acknowledged_once() -> None:
+    """Telnyx may answer before the send returns, or after a clear has retired the mark."""
+    bus, collected = make_telnyx_bus()
+    transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
+
+    class _QuickTelnyx(FakeSocket):
+        async def send(self, message: str) -> None:
+            await super().send(message)
+            if json.loads(message)["event"] == "mark":
+                await transport._handle_message(message)
+
+    transport._ws = _QuickTelnyx()
+    await transport._handle_message(_start_msg())
+
+    await transport.send_playback_mark("quick")
+    await transport.clear_audio()
+    transport._ws = FakeSocket()
+    await transport.send_playback_mark("late")
+    await transport.clear_audio()
+    await transport._handle_message(json.dumps({"event": "mark", "mark": {"name": "late"}}))
+    await drain(transport)
+
+    acks = [(event.mark_name, event.retired) for event in collected[PlaybackMarkAck]]
+    assert acks == [("quick", False), ("late", True)]
+
+
 @pytest.mark.parametrize("retire_on", ["clear", "stop"])
 async def test_locally_expired_marks_are_flagged_retired(retire_on: str) -> None:
     """Only a far-end ack is ``retired=False``; a local expiry is not playback proof."""
     bus, collected = make_telnyx_bus()
-    ws = _DummyTelnyxWebSocket()
+    ws = FakeSocket()
     transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
     transport._ws = ws
     await transport._handle_message(_start_msg())
 
-    await transport.send_mark("acked")
+    await transport.send_playback_mark("acked")
     await transport._handle_message(json.dumps({"event": "mark", "mark": {"name": "acked"}}))
-    await transport.send_mark("expired")
+    await transport.send_playback_mark("expired")
     if retire_on == "clear":
         await transport.clear_audio()
     else:
@@ -417,10 +378,9 @@ async def test_locally_expired_marks_are_flagged_retired(retire_on: str) -> None
     assert transport._pending_marks == {}
 
 
-@pytest.mark.asyncio
 async def test_negotiating_pcmu_resizes_outbound_frame_bounds() -> None:
     """A start-frame codec switch must resize send coalescing to the wire codec."""
-    ws = _DummyTelnyxWebSocket()
+    ws = FakeSocket()
     transport = TelnyxTransport(TelnyxTransportConfig())
     transport._ws = ws
     transport._stream_id = "ST1"
@@ -443,13 +403,10 @@ async def test_negotiating_pcmu_resizes_outbound_frame_bounds() -> None:
 
 
 # ── Error events ──────────────────────────────────────────────────
-
-
-@pytest.mark.asyncio
 async def test_rate_limit_error_is_non_fatal() -> None:
     bus, collected = make_telnyx_bus()
     transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
-    transport._ws = _DummyTelnyxWebSocket()
+    transport._ws = FakeSocket()
     transport._stream_id = "ST1"
 
     await transport._handle_message(
@@ -462,11 +419,10 @@ async def test_rate_limit_error_is_non_fatal() -> None:
     assert degraded[0].fatal is False
 
 
-@pytest.mark.asyncio
 async def test_malformed_error_is_fatal() -> None:
     bus, collected = make_telnyx_bus()
     transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
-    transport._ws = _DummyTelnyxWebSocket()
+    transport._ws = FakeSocket()
     transport._stream_id = "ST1"
 
     await transport._handle_message(
@@ -487,13 +443,10 @@ async def test_malformed_error_is_fatal() -> None:
 
 
 # ── Stop / call lifecycle ─────────────────────────────────────────
-
-
-@pytest.mark.asyncio
 async def test_stop_emits_call_ended_once() -> None:
     bus, collected = make_telnyx_bus()
     transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
-    transport._ws = _DummyTelnyxWebSocket()
+    transport._ws = FakeSocket()
     await transport._handle_message(_start_msg())
 
     stop = json.dumps({"event": "stop", "stop": {"stream_id": "ST1"}})
@@ -506,7 +459,7 @@ async def test_stop_emits_call_ended_once() -> None:
     assert ended[0].call_sid == "CC1"
 
 
-# ── Lifecycle direction marker (gh 1157) ──────────────────────────
+# ── Which way the call goes ───────────────────────────────────────
 
 
 def _client_state(fields: dict[str, str]) -> str:
@@ -519,7 +472,7 @@ async def _lifecycle_directions(
     """Drive one start + stop and return the direction on each lifecycle event."""
     bus, collected = make_telnyx_bus()
     transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
-    transport._ws = _DummyTelnyxWebSocket()
+    transport._ws = FakeSocket()
 
     await transport._handle_message(_start_msg(client_state=client_state))
     await transport._handle_message(json.dumps({"event": "stop", "stop": {"stream_id": "ST1"}}))
@@ -535,35 +488,24 @@ async def _lifecycle_directions(
     )
 
 
-@pytest.mark.asyncio
 async def test_outbound_client_state_marks_both_lifecycle_events_outbound() -> None:
-    """An outbound leg must not be labelled inbound (gh 1157).
-
-    Both emits used to hardcode ``direction="inbound"``, so an outbound call
-    whose media stream shares a bus with its ``OutboundCallStateMachine`` never
-    saw its own ``CallAnswered`` / ``CallEnded`` -- both guards drop
-    ``"inbound"`` -- and the machine stayed stuck in ``INITIATING``/``RINGING``.
-    """
     answered, ended = await _lifecycle_directions(_client_state({"direction": "outbound"}))
     assert answered == ["outbound"]
     assert ended == ["outbound"]
 
 
-@pytest.mark.asyncio
 async def test_inbound_client_state_still_marks_both_lifecycle_events_inbound() -> None:
     answered, ended = await _lifecycle_directions(_client_state({"direction": "inbound"}))
     assert answered == ["inbound"]
     assert ended == ["inbound"]
 
 
-@pytest.mark.asyncio
 async def test_start_without_client_state_defaults_to_inbound() -> None:
     answered, ended = await _lifecycle_directions(None)
     assert answered == ["inbound"]
     assert ended == ["inbound"]
 
 
-@pytest.mark.asyncio
 async def test_unknown_direction_leaves_both_lifecycle_events_unmarked() -> None:
     answered, ended = await _lifecycle_directions(_client_state({"direction": "sip-refer"}))
     assert answered == [None]
@@ -571,11 +513,8 @@ async def test_unknown_direction_leaves_both_lifecycle_events_unmarked() -> None
 
 
 # ── Outbound coalescing ───────────────────────────────────────────
-
-
-@pytest.mark.asyncio
 async def test_send_audio_coalesces_into_bounded_frames() -> None:
-    ws = _DummyTelnyxWebSocket()
+    ws = FakeSocket()
     transport = TelnyxTransport(TelnyxTransportConfig())
     transport._ws = ws
     transport._stream_id = "ST1"
@@ -592,24 +531,20 @@ async def test_send_audio_coalesces_into_bounded_frames() -> None:
     assert all(len(base64.b64decode(payload)) <= 3200 for payload in payloads)
 
 
-@pytest.mark.asyncio
 async def test_send_mark_flushes_coalesced_audio_first() -> None:
-    ws = _DummyTelnyxWebSocket()
+    ws = FakeSocket()
     transport = TelnyxTransport(TelnyxTransportConfig())
     transport._ws = ws
     transport._stream_id = "ST1"
 
     await transport.send_audio(AudioChunk(data=_pcm_silence(30), format=PCM16_MONO_16K))
-    await transport.send_mark("flush")
+    await transport.send_playback_mark("flush")
 
     kinds = [json.loads(message)["event"] for message in ws.sent]
     assert kinds.index("media") < kinds.index("mark")
 
 
 # ── Server admission ──────────────────────────────────────────────
-
-
-@pytest.mark.asyncio
 async def test_server_transport_requires_validator_on_public_bind() -> None:
     transport = TelnyxTransport(TelnyxTransportConfig(host="0.0.0.0", unsafe_allow_no_auth=False))
 
@@ -618,13 +553,10 @@ async def test_server_transport_requires_validator_on_public_bind() -> None:
 
 
 # ── Connection transport: token-bound wait_for_start ──────────────
-
-
-@pytest.mark.asyncio
 async def test_wait_for_start_consumes_valid_handshake_token() -> None:
     store = StreamTokenStore()
     token = store.issue()
-    ws = _ScriptedTelnyxWebSocket(_start_msg(), path=f"/?EasyCatStreamToken={token}")
+    ws = FakeSocket(_start_msg(), path=f"/?EasyCatStreamToken={token}")
     config = TelnyxTransportConfig(stream_token_validator=store.consume_start)
     transport = TelnyxConnectionTransport(ws, config=config)
 
@@ -636,10 +568,9 @@ async def test_wait_for_start_consumes_valid_handshake_token() -> None:
     await transport.disconnect()
 
 
-@pytest.mark.asyncio
 async def test_wait_for_start_rejects_invalid_or_missing_token() -> None:
     store = StreamTokenStore()
-    ws = _ScriptedTelnyxWebSocket(_start_msg(), path="/?EasyCatStreamToken=bogus")
+    ws = FakeSocket(_start_msg(), path="/?EasyCatStreamToken=bogus")
     config = TelnyxTransportConfig(stream_token_validator=store.consume_start)
     transport = TelnyxConnectionTransport(ws, config=config)
 
@@ -651,12 +582,11 @@ async def test_wait_for_start_rejects_invalid_or_missing_token() -> None:
     await transport.disconnect()
 
 
-@pytest.mark.asyncio
 async def test_connect_replays_pending_start_and_streams_audio() -> None:
     store = StreamTokenStore()
     token = store.issue()
     media_frame = _media_msg(_pcm_silence(20), sequence_number="2")
-    ws = _ScriptedTelnyxWebSocket(
+    ws = FakeSocket(
         _start_msg(client_state=None),
         media_frame,
         path=f"/?EasyCatStreamToken={token}",
@@ -676,51 +606,15 @@ async def test_connect_replays_pending_start_and_streams_audio() -> None:
     assert not transport.is_connected
 
 
-# ── Reconnect race across the awaited CallEnded emit (gh 1103) ────
+# ── A call that starts while the last one ends ────────────────────
 
 
-class _BlockingTelnyxWebSocket:
-    """Async-iterable fake that suspends in ``__anext__`` until released."""
-
-    def __init__(self) -> None:
-        self.sent: list[str] = []
-        self.fail_sends = False
-        self.closed_with: tuple[object, ...] | None = None
-        self.entered = asyncio.Event()
-        self.release = asyncio.Event()
-
-    def __aiter__(self) -> _BlockingTelnyxWebSocket:
-        return self
-
-    async def __anext__(self) -> str:
-        self.entered.set()
-        await self.release.wait()
-        raise StopAsyncIteration
-
-    async def send(self, message: str) -> None:
-        if self.fail_sends:
-            import websockets
-
-            close_frame = websockets.frames.Close(1006, "abnormal")
-            raise websockets.exceptions.ConnectionClosed(close_frame, None)
-        self.sent.append(message)
-
-    async def close(self, *args: object) -> None:
-        self.closed_with = args
-
-
-@pytest.mark.asyncio
 async def test_telnyx_replacement_survives_a_reconnect_during_the_call_ended_emit() -> None:
-    """The finalizer's ownership guard must be re-checked after the emit (gh 1103).
-
-    Same defect and same fix as the Twilio transport — both live on the single
-    shared protocol mixin.
-    """
     bus = EventBus()
     ended: list[str] = []
     reconnect_done = asyncio.Event()
-    old_ws = _BlockingTelnyxWebSocket()
-    new_ws = _BlockingTelnyxWebSocket()
+    old_ws = FakeSocket()
+    new_ws = FakeSocket()
     transport = TelnyxTransport(event_bus=bus)
 
     async def _slow_call_ended(event: CallEnded) -> None:
@@ -751,13 +645,12 @@ async def test_telnyx_replacement_survives_a_reconnect_during_the_call_ended_emi
     new_ws.release.set()
 
 
-@pytest.mark.asyncio
 async def test_telnyx_send_error_does_not_clear_a_replacement_claimed_mid_emit() -> None:
-    """``_send_media_frames``' slot release has the same re-check (gh 1103)."""
+    """``_send_media_frames`` releases the slot of a closed socket."""
     bus = EventBus()
     reconnect_done = asyncio.Event()
-    old_ws = _BlockingTelnyxWebSocket()
-    new_ws = _BlockingTelnyxWebSocket()
+    old_ws = FakeSocket()
+    new_ws = FakeSocket()
     transport = TelnyxTransport(event_bus=bus)
 
     async def _slow_call_ended(event: CallEnded) -> None:
@@ -784,24 +677,12 @@ async def test_telnyx_send_error_does_not_clear_a_replacement_claimed_mid_emit()
     assert transport.has_client is True
 
 
-@pytest.mark.asyncio
 async def test_telnyx_handle_stop_does_not_clear_a_replacement_claimed_mid_emit() -> None:
-    """``_handle_stop``'s teardown needs the same re-check (gh 1103).
-
-    Unlike ``_finalize_after_receive`` and the send-path error handler,
-    ``_handle_stop`` -- the normal path taken when Telnyx sends an explicit
-    ``stop`` event -- awaited ``_expire_pending_marks()`` and
-    ``_emit_call_ended_once()`` and then unconditionally cleared
-    ``stream_id``/``call_control_id``. If a new ``start`` frame legitimately
-    replaces the stream while either await is suspended, the resumed
-    teardown wiped the *replacement* stream's state instead of the one that
-    actually stopped.
-    """
     bus = EventBus()
     ended: list[str] = []
     reconnect_done = asyncio.Event()
     transport = TelnyxTransport(event_bus=bus)
-    transport._ws = _DummyTelnyxWebSocket()
+    transport._ws = FakeSocket()
 
     async def _slow_call_ended(event: CallEnded) -> None:
         ended.append(event.call_sid)
@@ -829,22 +710,13 @@ async def test_telnyx_handle_stop_does_not_clear_a_replacement_claimed_mid_emit(
     assert ended == ["CC1"]
 
 
-@pytest.mark.asyncio
 async def test_telnyx_handle_stop_reports_the_stopped_call_when_marks_expire_late() -> None:
-    """The ``CallEnded`` must name the stopped call, not the replacement (gh 1141).
-
-    ``_handle_stop`` awaits ``_expire_pending_marks()`` *before* the emit, so a
-    replacement ``start`` can legitimately land in that earlier await too. The
-    stream-id re-check alone protected the replacement's state but not the
-    emit: ``_emit_call_ended_once()`` then read the replacement's
-    ``call_control_id``, losing CC1's ``CallEnded``, firing a bogus one for the
-    live call, and swallowing CC2's real hangup via the once-only flag.
-    """
+    """The next call can start while the old marks expire, which is before the ``CallEnded``."""
     bus = EventBus()
     ended: list[str] = []
     reconnect_done = asyncio.Event()
     transport = TelnyxTransport(event_bus=bus)
-    transport._ws = _DummyTelnyxWebSocket()  # type: ignore[assignment]
+    transport._ws = FakeSocket()  # type: ignore[assignment]
 
     async def _record_call_ended(event: CallEnded) -> None:
         ended.append(event.call_sid)
@@ -872,19 +744,13 @@ async def test_telnyx_handle_stop_reports_the_stopped_call_when_marks_expire_lat
     assert transport._call_ended_emitted is False, "the replacement's hangup would be swallowed"
 
 
-@pytest.mark.asyncio
 async def test_telnyx_finalize_reports_the_closed_call_when_marks_expire_late() -> None:
-    """``_finalize_after_receive`` claims its ``CallEnded`` early too (gh 1141).
-
-    Mirror image of the ``_handle_stop`` case: the finalizer runs the same
-    ``_expire_pending_marks()`` await ahead of the emit, so it needs the same
-    up-front claim to keep reporting the call whose socket closed.
-    """
+    """The same after a socket that closed without a ``stop``."""
     bus = EventBus()
     ended: list[str] = []
     reconnect_done = asyncio.Event()
-    old_ws = _BlockingTelnyxWebSocket()
-    new_ws = _BlockingTelnyxWebSocket()
+    old_ws = FakeSocket()
+    new_ws = FakeSocket()
     transport = TelnyxTransport(event_bus=bus)
 
     async def _record_call_ended(event: CallEnded) -> None:

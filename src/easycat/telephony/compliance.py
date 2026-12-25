@@ -1,12 +1,9 @@
-"""Compliance utilities for outbound calling (TCPA, FCC, DNC).
+"""Whom a bot may call, and when: do-not-call lists and calling hours (TCPA, FCC).
 
-Warning: The area-code-to-timezone mapping in this module covers only a small
-subset of US area codes, and area-code extraction only accepts plausibly-NANP
-numbers (10 digits, or 11 digits with a leading ``1``).  Everything else fails
-closed (``lookup_timezone`` returns ``None``, so the call is blocked).  For
-production use, replace ``_AREA_CODE_TZ`` with a complete database or
-third-party API (e.g. libphonenumber, Twilio Lookup), or always pass
-``timezone_override`` / ``current_hour`` to :func:`check_calling_hours`.
+Warning: the table of area codes covers only a few US codes, and a number that is not
+clearly North American has no timezone, so :func:`check_calling_hours` blocks the call.
+For production, use a complete database or a lookup service, or pass
+``timezone_override`` or ``current_hour``.
 """
 
 from __future__ import annotations
@@ -16,7 +13,6 @@ import inspect
 import logging
 import sqlite3
 import threading
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
@@ -31,8 +27,6 @@ else:
 
 logger = logging.getLogger(__name__)
 
-# US area code to timezone mapping (simplified — covers major codes).
-# In production, use a proper database or API.
 _AREA_CODE_TZ: dict[str, str] = {
     "201": "America/New_York",
     "212": "America/New_York",
@@ -55,38 +49,22 @@ def _strip_to_digits(phone: str) -> str:
 
 
 def _has_non_ascii_digit(phone: str) -> bool:
-    """Return whether *phone* holds a digit character outside ``0-9``.
-
-    ``str.isdigit`` is also true for superscripts and other non-ASCII digits
-    (``²``, Arabic-Indic digits).  No dialable NANP number contains one.
-    """
+    """Whether *phone* holds a digit outside ``0-9``, such as ``²``, which ``isdigit`` accepts."""
     return any(c.isdigit() and not c.isascii() for c in phone)
 
 
 def _extract_area_code(phone: str) -> str | None:
-    """Extract the 3-digit area code from a *plausibly NANP* phone number.
+    """Return the area code of a number that is clearly North American, or ``None``.
 
-    Only numbers that look like North American Numbering Plan (NANP) numbers
-    are accepted:
+    Accepted are 11 digits that start with ``1``, and 10 digits without a ``+``. After a
+    ``+`` comes a country code: ``+20 15 178 128`` is in Egypt, not in area code 201.
 
-    * an 11-digit string with a leading ``1`` country code (``+1NXXNXXXXXX``), or
-    * a bare 10-digit national number (``NXXNXXXXXX``) with no ``+`` prefix.
-
-    A ``+`` prefix means the country code follows, so a ``+`` number is only
-    accepted with country code ``1``: ``+20 15 178 128`` (Egypt) has 10 digits
-    but must not be read as NJ area code ``201`` (gh 1333).
-
-    Anything else (too few/too many digits, or a non-``1`` country code) returns
-    ``None`` rather than guessing ``digits[:3]``.  Guessing would let a
-    malformed or non-US number be misrouted to a US timezone and incorrectly
-    *allowed* through :func:`check_calling_hours`; failing closed is the safer
-    compliance posture.  Production callers should supply ``timezone_override``
-    or a real lookup (e.g. libphonenumber, Twilio Lookup).
+    Never guess from the first three digits. A wrong timezone could allow a call at night;
+    no timezone blocks it.
     """
     if _has_non_ascii_digit(phone):
-        # Neither counting such a character as a digit nor dropping it is
-        # safe: either way a malformed number could come out looking like a
-        # plausible NANP one, so it fails closed (gh 1310).
+        # Counted or dropped, such a character could make a malformed number look
+        # North American.
         return None
     digits = _strip_to_digits(phone)
     if len(digits) == 11 and digits.startswith("1"):
@@ -97,31 +75,15 @@ def _extract_area_code(phone: str) -> str | None:
 
 
 def _normalize_dnc_number(phone: str, *, region: str | None = None) -> str:
-    """Normalize a phone number to a canonical DNC-matching key.
+    """Return the key that a do-not-call list stores a phone number under.
 
-    When the optional ``phonenumbers`` library (Google libphonenumber, pulled in
-    by the ``twilio`` extra via ``phonenumberslite``) is installed, the
-    number is parsed and rendered as **E.164**, so the same physical number
-    matches regardless of formatting or country.  ``region`` (an ISO 3166-1
-    alpha-2 code such as ``"US"``) is used to interpret numbers supplied without
-    a ``+`` country code; E.164 inputs need no region.
+    With the ``phonenumbers`` package (in the ``twilio`` extra) the key is E.164, and
+    *region* (``"US"``) says how to read a number without a ``+``. Without a region, a
+    number that looks North American counts as ``+1``. Without the package, the key is the
+    digits, so a list on disk with numbers of other countries needs the same installation
+    each time.
 
-    Falls back to a digit-only heuristic (see :func:`_normalize_digits_fallback`)
-    when ``phonenumbers`` is unavailable or the number cannot be parsed, so DNC
-    matching still works — just without global canonicalization.  Inputs that
-    cannot produce even one digit are rejected; otherwise unrelated non-number
-    strings would all collapse to the same empty DNC key.
-
-    With ``phonenumbers`` installed and no ``region``, a number without a ``+``
-    cannot be parsed.  If it is NANP-shaped (10 digits, or 11 with a leading
-    ``1``) it is keyed as ``+1`` plus its 10-digit national form, the same
-    assumption the digit-only fallback makes, so an E.164 entry (``+1…``) still
-    blocks a bare national dial of the same number (gh 1357).
-
-    Keep a single deployment consistent: a list written while ``phonenumbers``
-    is installed (E.164 keys) and later read without it (digit keys) will not
-    match.  Bare numbers outside NANP need a ``region`` to canonicalize the
-    same way as their E.164 form.
+    Raises :class:`ValueError` without a digit, because all such inputs would share one key.
     """
     if _phonenumbers is None:
         normalized = _normalize_digits_fallback(phone)
@@ -149,14 +111,10 @@ def _normalize_dnc_lookup_number(phone: str, *, region: str | None = None) -> st
 
 
 def _normalize_digits_fallback(phone: str) -> str:
-    """Digit-only DNC key used when ``phonenumbers`` is unavailable.
+    """Return the digits, without the leading ``1`` of a North American number.
 
-    Strips to digits, then collapses a plausibly-NANP number to its 10-digit
-    national form so ``+1XXXXXXXXXX``, ``1XXXXXXXXXX`` and ``XXXXXXXXXX`` all
-    key to the same entry (mirroring :func:`_extract_area_code`).  Without this
-    a number added from an E.164 caller-id (``+1…``) would not match a bare
-    10-digit ``place_call`` target, silently letting a do-not-call through.
-    Non-NANP numbers keep their stripped-digit form (best effort).
+    ``+15551234567`` and ``5551234567`` are one line. As two keys, a call to the second
+    form would get past a list that holds the first.
     """
     digits = _strip_to_digits(phone)
     if len(digits) == 11 and digits.startswith("1"):
@@ -165,25 +123,19 @@ def _normalize_digits_fallback(phone: str) -> str:
 
 
 def _bare_nanp_national_digits(phone: str) -> str | None:
-    """Return the 10-digit national form of a NANP-shaped number without ``+``.
-
-    Mirrors the NANP collapse in :func:`_normalize_digits_fallback`.  A ``+``
-    prefix means an explicit country code follows, so those inputs (and any
-    holding non-ASCII digits) are not guessed to be NANP.
-    """
+    """Return the 10 digits of a number that looks North American and has no ``+``."""
     if phone.lstrip().startswith("+") or _has_non_ascii_digit(phone):
         return None
     digits = _normalize_digits_fallback(phone)
     return digits if len(digits) == 10 else None
 
 
-def _legacy_nanp_dnc_key(key: str) -> str | None:
-    """Return the 10-digit key a ``+1`` E.164 DNC key may have been stored under.
+def _digit_only_nanp_key(key: str) -> str | None:
+    """Return the 10-digit key that a ``+1`` number may be stored under.
 
-    The digit-only fallback (no ``phonenumbers``), and older releases for bare
-    national numbers, stored NANP numbers as 10 digits.  Persistent stores
-    also match that form so upgrading or installing the ``twilio`` extra
-    does not silently drop existing do-not-call entries.
+    Without the ``phonenumbers`` package, North American numbers are stored as 10
+    digits. A store on disk also matches that form, so that installing the
+    ``twilio`` extra later does not lose do-not-call entries.
     """
     if len(key) == 12 and key.startswith("+1") and key[2:].isdigit():
         return key[2:]
@@ -191,11 +143,7 @@ def _legacy_nanp_dnc_key(key: str) -> str | None:
 
 
 def lookup_timezone(phone: str) -> str | None:
-    """Look up approximate timezone for a US phone number by area code.
-
-    Returns ``None`` (and logs a warning) when the area code is not in the
-    built-in mapping.  Callers should treat ``None`` conservatively.
-    """
+    """Return the timezone of a US number by its area code, or ``None`` when it is unknown."""
     area_code = _extract_area_code(phone)
     if area_code:
         tz = _AREA_CODE_TZ.get(area_code)
@@ -234,8 +182,7 @@ def check_calling_hours(
 
     tz_name = timezone_override or lookup_timezone(phone)
     if tz_name is None:
-        # Conservative: deny the call when we can't determine timezone.
-        # TCPA requires knowledge of the recipient's local time.
+        # The TCPA allows a call only at a decent hour where the phone is.
         logger.warning(
             "Cannot determine timezone for %s, blocking call",
             redacted_phone_number_label(),
@@ -258,30 +205,16 @@ def check_calling_hours(
         return False
 
 
-@dataclass(frozen=True)
-class CallBlocked:
-    """Emitted when a call is blocked by compliance checks."""
-
-    number: str
-    reason: str
-
-
 @runtime_checkable
 class DNCStore(Protocol):
-    """Structural interface for a Do-Not-Call list.
+    """A do-not-call list, for ``TelephonyConfig(dnc_list=...)``.
 
-    The outbound pre-dial check and the ``add_to_dnc`` / ``remove_from_dnc``
-    agent actions depend only on these three methods, so any object that
-    implements them can be passed as ``TelephonyConfig(dnc_list=...)``.  Both the
-    in-memory :class:`DNCList` and the durable :class:`SQLiteDNCList` satisfy
-    it; apps needing a shared/clustered backend (Redis, Postgres, a DNC
-    vendor API) can implement their own.
+    :class:`DNCList` keeps it in memory and :class:`SQLiteDNCList` in a file. Write your own
+    to ask a shared database or a vendor.
 
-    These three methods remain the minimal, backward-compatible surface a
-    custom backend must implement. Async-capable stores can additionally
-    implement :class:`AsyncDNCStore`; EasyCat uses that native contract when
-    available and otherwise offloads these methods with
-    :func:`asyncio.to_thread`.
+    EasyCat calls these methods in a worker thread, so they may block. A store with an
+    asynchronous client can implement :class:`AsyncDNCStore` as well, and is then called on
+    the event loop.
     """
 
     def add(self, phone: str) -> None: ...
@@ -293,12 +226,7 @@ class DNCStore(Protocol):
 
 @runtime_checkable
 class AsyncDNCStore(DNCStore, Protocol):
-    """Typed asynchronous extension to :class:`DNCStore`.
-
-    The separate protocol preserves compatibility for existing sync-only
-    third-party stores while allowing async call sites to use native backend
-    operations without guessing at attributes.
-    """
+    """A :class:`DNCStore` that can also be called on the event loop."""
 
     async def aadd(self, phone: str) -> None: ...
 
@@ -308,13 +236,10 @@ class AsyncDNCStore(DNCStore, Protocol):
 
 
 async def _dispatch_dnc_call(store: DNCStore, async_name: str, sync_fn: Any, phone: str) -> Any:
-    """Prefer the store's native async verb, else offload the sync one.
+    """Await the asynchronous method of *store*, or run *sync_fn* in a thread.
 
-    ``inspect.iscoroutinefunction`` (not ``isinstance`` of the runtime-checkable
-    protocol) decides the branch: ``runtime_checkable`` only verifies attribute
-    *presence*, so a store whose ``a``-named attributes are not actually
-    coroutine functions (a proxy, a test double) must still take the
-    ``to_thread`` path instead of failing at ``await``.
+    ``isinstance(store, AsyncDNCStore)`` would not do: it only asks whether the attributes
+    exist, and a proxy or a mock has every attribute.
     """
     method = getattr(store, async_name, None)
     if inspect.iscoroutinefunction(method):
@@ -338,17 +263,9 @@ async def dnc_is_on_dnc(store: DNCStore, phone: str) -> bool:
 
 
 class DNCList:
-    """In-memory Do Not Call list.
+    """A do-not-call list in memory. A restart empties it.
 
-    Maintains a set of phone numbers that should not be called.  This is the
-    default :class:`DNCStore` and lives only in process memory — it is **not**
-    persisted anywhere, so do-not-call state is lost on restart and is not
-    shared across worker processes.  For durable, cross-restart DNC state use
-    :class:`SQLiteDNCList` (or another :class:`DNCStore` implementation).
-
-    ``default_region`` (an ISO 3166-1 alpha-2 code such as ``"US"``) is used to
-    canonicalize numbers supplied without a ``+`` country code; see
-    :func:`_normalize_dnc_number`.
+    *default_region* (``"US"``) says how to read numbers without a ``+``.
     """
 
     def __init__(self, *, default_region: str | None = None) -> None:
@@ -376,55 +293,19 @@ class DNCList:
         number = self._normalize_lookup(phone)
         return number is not None and number in self._numbers
 
-    async def aadd(self, phone: str) -> None:
-        """Async counterpart to :meth:`add`.
-
-        ``DNCList`` is in-memory (no I/O), so this does not need a thread
-        offload; it exists for API symmetry with :class:`SQLiteDNCList` so
-        callers can treat any :class:`DNCStore` uniformly from async code.
-        """
-        self.add(phone)
-
-    async def aremove(self, phone: str) -> None:
-        """Async counterpart to :meth:`remove`. See :meth:`aadd`."""
-        self.remove(phone)
-
-    async def ais_on_dnc(self, phone: str) -> bool:
-        """Async counterpart to :meth:`is_on_dnc`. See :meth:`aadd`."""
-        return self.is_on_dnc(phone)
-
     def __len__(self) -> int:
         return len(self._numbers)
 
 
 class SQLiteDNCList:
-    """Durable, SQLite-backed Do-Not-Call list.
+    """A do-not-call list in a SQLite file, for every session and process that opens it.
 
-    A drop-in replacement for :class:`DNCList` (same :class:`DNCStore`
-    surface) that persists numbers to a SQLite file, so do-not-call state
-    survives process restarts and is shared by every session/worker that
-    points at the same ``path``.  Numbers are normalized (matching
-    :class:`DNCList`, see :func:`_normalize_dnc_number`) before storage.
+    The file holds personal data, so only its owner may read it (``0o600``). A missing
+    parent directory is created. *default_region* (``"US"``) says how to read numbers
+    without a ``+``.
 
-    Pass the same ``path`` to every session to share one list; pass
-    ``":memory:"`` for an ephemeral instance (e.g. in tests).  The single
-    WAL-mode connection is guarded by a lock so it is safe to share across
-    threads.  :meth:`add`, :meth:`remove`, and :meth:`is_on_dnc` are
-    synchronous and do blocking disk I/O (``sqlite3`` execute + ``commit``),
-    so calling them directly from an event loop blocks it on disk fsync.
-    Async callers (the action executor, the outbound pre-dial check) should
-    use :meth:`aadd`, :meth:`aremove`, and :meth:`ais_on_dnc` instead, which
-    internally wrap the sync core in :func:`asyncio.to_thread`.  The sync
-    methods remain for non-async callers and back-compat.
-
-    Phone numbers tied to do-not-call status are PII, so an on-disk database
-    (and its WAL/SHM sidecars) is created owner-only (``0o600``), matching the
-    SQLite journal's private-file handling.  A missing parent directory is
-    created.
-
-    ``default_region`` (an ISO 3166-1 alpha-2 code such as ``"US"``) is used to
-    canonicalize numbers supplied without a ``+`` country code; see
-    :func:`_normalize_dnc_number`.
+    Every method waits for the disk. Call them through :func:`asyncio.to_thread` in
+    asynchronous code, as EasyCat does.
     """
 
     def __init__(self, path: str | Path, *, default_region: str | None = None) -> None:
@@ -434,8 +315,6 @@ class SQLiteDNCList:
         self._persistent = self._path not in (":memory:", "")
         db_path = Path(self._path)
         if self._persistent:
-            # Create a missing parent (so a fresh first run does not crash) and
-            # the DB file itself owner-only before SQLite opens it.
             db_path.parent.mkdir(parents=True, exist_ok=True)
             from easycat._internal.private_files import touch_private_file
 
@@ -448,7 +327,6 @@ class SQLiteDNCList:
             self._conn.commit()
             self._harden()
         except Exception:
-            # Don't leak the connection if PRAGMA/CREATE fails (read-only DB, etc.).
             self._conn.close()
             raise
 
@@ -475,19 +353,17 @@ class SQLiteDNCList:
             self._harden()
 
     def _lookup_keys(self, phone: str) -> tuple[str, str] | None:
-        """Return the normalized key and the legacy key it may be stored under."""
+        """Return the keys that the number can be stored under."""
         number = self._normalize_lookup(phone)
         if number is None:
             return None
-        return number, _legacy_nanp_dnc_key(number) or number
+        return number, _digit_only_nanp_key(number) or number
 
     def remove(self, phone: str) -> None:
         """Remove a number from the DNC list (no-op if absent).
 
-        Only the number's own key is deleted.  A legacy 10-digit row keeps
-        blocking (see :meth:`is_on_dnc`) because it is ambiguous: the digit-only
-        fallback also stored ``+20 15 178 128`` there, so deleting it for
-        ``+1 201 517 8128`` could unblock a different number.
+        A row of 10 digits stays, and keeps blocking: without ``phonenumbers`` it can stand for
+        ``+1 201 517 8128`` or for ``+20 15 178 128``.
         """
         number = self._normalize_lookup(phone)
         if number is None:
@@ -521,32 +397,3 @@ class SQLiteDNCList:
             except Exception:
                 logger.debug("DNC store WAL checkpoint on close failed", exc_info=True)
             self._conn.close()
-
-    async def aadd(self, phone: str) -> None:
-        """Async counterpart to :meth:`add`.
-
-        Runs the synchronous SQLite insert + commit in a worker thread via
-        :func:`asyncio.to_thread`, so the event loop is not blocked on disk
-        fsync. Prefer this over :meth:`add` from async code.
-        """
-        await asyncio.to_thread(self.add, phone)
-
-    async def aremove(self, phone: str) -> None:
-        """Async counterpart to :meth:`remove`. See :meth:`aadd`."""
-        await asyncio.to_thread(self.remove, phone)
-
-    async def ais_on_dnc(self, phone: str) -> bool:
-        """Async counterpart to :meth:`is_on_dnc`. See :meth:`aadd`."""
-        return await asyncio.to_thread(self.is_on_dnc, phone)
-
-    async def aclose(self) -> None:
-        """Async counterpart to :meth:`close`. See :meth:`aadd`."""
-        await asyncio.to_thread(self.close)
-
-
-@dataclass
-class AIDisclosureConfig:
-    """Configuration for AI disclosure at the start of calls."""
-
-    enabled: bool = True
-    text: str = "This call uses AI assistance."

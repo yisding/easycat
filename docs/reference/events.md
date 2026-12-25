@@ -165,7 +165,7 @@ unrelated event type. Keep the returned subscription and call its idempotent
   static or agent-generated response.
 - `ScreeningTimedOut` — screening exhausted its maximum turns without
   resolving.
-- `IVRAction` — the IVR navigator chose a DTMF, speak, wait, hangup, hold, or
+- `IVRAction` — the IVR navigator chose a DTMF, speak, wait, hangup, or
   human-detected action.
 - `CallStateChanged` — the outbound call controller moved between two call
   states.

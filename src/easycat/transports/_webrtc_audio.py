@@ -169,7 +169,7 @@ class OutboundAudioSource:
 
     @property
     def _emit_tasks(self) -> set[asyncio.Task[Any]]:
-        """Compatibility inspection of scope-owned delivery workers."""
+        """The deliveries that have not finished."""
         return set(self._event_tasks.tasks())
 
     def _bind_event_scope(self, scope: RuntimeScope) -> None:

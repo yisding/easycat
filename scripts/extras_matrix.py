@@ -43,7 +43,7 @@ BACKEND_TESTS: dict[str, str] = {
     "pydantic-ai": f"{_BRIDGE_TESTS}::TestRealPydanticAIBridgeContract",
     "pydantic-ai-v2": f"{_BRIDGE_TESTS}::TestRealPydanticAIBridgeContract",
     "browser": "tests/transports/test_webrtc_outbound_audio.py",
-    "webtransport": "tests/transports/test_webtransport_server_protocol.py",
+    "webtransport": "tests/transports/test_webtransport_server.py",
 }
 
 

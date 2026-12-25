@@ -31,6 +31,8 @@ if TYPE_CHECKING:
 KeyT = TypeVar("KeyT", bound=Hashable)
 logger = logging.getLogger(__name__)
 
+SESSION_LIMIT_MESSAGE = "Server is at the configured session limit"
+
 _CAPACITY_DRAIN_TASK = "capacity_gate_drain"
 _CAPACITY_DRAIN_COHORT = "capacity-gate-drain"
 
@@ -50,19 +52,13 @@ def _validate_max_sessions(value: object) -> None:
 
 
 class CapacityGate(Generic[KeyT]):
-    """Bounded capacity + draining state for one server process.
+    """How many conversations a server has, how many it may have, and whether it is closing.
 
-    Owns the count of reserved slots (at most ``max_sessions``), the set of
-    active connection keys, and the ``draining`` flag:
+    A new conversation takes a slot with :meth:`try_acquire` and is a session once
+    :meth:`track` knows its key. Then come :meth:`untrack` and :meth:`release`. :meth:`reject`
+    counts a conversation that was turned away for another reason than a full server.
 
-    * :meth:`try_acquire` — reserve a slot (``False`` when draining OR full).
-    * :meth:`release` — return a reserved slot.
-    * :meth:`reject` — count a conversation turned away for another reason.
-    * :meth:`track` / :meth:`untrack` — add/remove a connection key from the
-      active set (drives ``active_count`` and the drain wait).
-    * :meth:`start_draining` / :attr:`is_draining` — the draining flag.
-    * :meth:`drain` — wait for the active set to empty up to a timeout, then
-      escalate by force-stopping the remaining sessions.
+    :meth:`start_draining` lets nobody else in, and :meth:`drain` stops the sessions.
     """
 
     def __init__(self, max_sessions: int) -> None:
@@ -181,38 +177,16 @@ class CapacityGate(Generic[KeyT]):
         force_timeout_s: float | None = None,
         stop_for_key: Callable[[KeyT, bool], object] | None = None,
     ) -> float | None:
-        """Drive each active session GRACEFULLY, then force-escalate the stragglers.
+        """Stop every active session gracefully, then by force. Returns the force deadline.
 
-        ``sessions_for_keys`` returns the ``(key, session)`` pairs that are
-        active when called. The gate OWNS the per-session stop here: connection
-        handlers defer their teardown to this method while draining, so this is
-        the single, effective stop. It does NOT route draining through
-        ``SessionManager`` (which has no draining state).
+        While the server drains, a connection handler leaves the stop of its session to
+        this method, so that one place decides when to escalate. A graceful stop that is
+        still running after ``drain_timeout_s`` is cancelled, and ``stop(force=True)``
+        follows once it has unwound. With ``drain_timeout_s=0`` every session is forced
+        at once.
 
-        The drain owns the stop so there is one lifecycle authority per session
-        during server shutdown. :meth:`~easycat.session._session.Session.stop`
-        can now force-preempt an in-progress graceful stop, while session-like
-        integrations with older idempotency-only semantics are still handled by
-        the follow-on task cancellation:
-
-        1. Snapshot the active ``(key, session)`` pairs and launch a graceful
-           ``session.stop()`` task for each.
-        2. Wait up to ``drain_timeout_s`` for every graceful stop to finish; if
-           they all complete in time, the drain stayed graceful (no force).
-        3. For any session whose graceful stop did NOT finish, CANCEL and reap
-           the still-pending graceful task first. This also supports session-like
-           integrations that retain idempotency-only stop semantics.
-        4. Call ``session.stop(force=True)`` after the cancelled graceful task
-           has unwound, so the force path owns backend teardown.
-        5. Untrack every drained key.
-
-        ``drain_timeout_s <= 0`` (the ``force=True`` path) collapses the grace
-        window to zero so every session is force-escalated immediately.
-
-        ``force_timeout_s`` (default ``None`` = unbounded) is one hard deadline
-        for the concurrent forced phase. Work still running at the deadline
-        remains owned in the background rather than making the caller wait for
-        cancellation-resistant teardown.
+        ``force_timeout_s`` is one hard deadline for all the forced stops, or ``None``
+        for no limit. A stop that resists cancellation goes on in the background then.
         """
         _validate_timeout("drain_timeout_s", drain_timeout_s)
         _validate_timeout("force_timeout_s", force_timeout_s, allow_none=True)
@@ -362,16 +336,10 @@ async def _escalate_graceful_stop(
     force_after: bool,
     stop_for_key: Callable[[KeyT, bool], object] | None,
 ) -> None:
-    """Reap, force-escalate, or cancel one session's graceful-stop task.
+    """Cancel a graceful stop that is still running, then force the stop if asked to.
 
-    * Graceful already completed (``task.done()``) — reap it, no escalation.
-    * Still pending and ``force_after`` — cancel and reap the pending graceful
-      task, then call ``stop(force=True)`` after its ``_stopping`` guard clears.
-    * Still pending and NOT ``force_after`` — cancel it rather than block on a
-      teardown that may never complete.
-
-    The containing drain applies one shared hard deadline across every
-    escalation, so session count does not multiply the forced-shutdown bound.
+    The drain puts one deadline around all of these together, so many sessions do not
+    make the shutdown longer.
     """
     if task is not None and task.done():
         await _safe_await(task)
@@ -386,20 +354,10 @@ async def _escalate_graceful_stop(
 
 
 async def _safe_await(awaitable: Awaitable[object], *, timeout_s: float | None = None) -> None:
-    """Await ``awaitable`` swallowing errors so one bad teardown cannot abort drain.
+    """Await a teardown and ignore its errors, so that one failure cannot end the drain.
 
-    When ``timeout_s`` is set, the await uses a hard deadline that does not wait
-    for cancellation-resistant teardown.
-
-    A :class:`asyncio.CancelledError` is swallowed ONLY when it belongs to the
-    teardown awaitable being reaped — e.g. a graceful-stop task
-    :func:`_escalate_graceful_stop` just cancelled, whose ``CancelledError``
-    surfaces here when awaited. The drain's OWN cancellation must NOT be
-    swallowed: if an outer caller cancels the task running
-    :meth:`CapacityGate.drain`, ``current_task().cancelling()`` increases while
-    this await is in progress and the cancellation is re-raised so cooperative
-    cancellation is honored (the same idiom as :mod:`easycat._internal.task_scope` and
-    :mod:`easycat.telephony.wiring`).
+    The cancellation of the teardown is ignored too, but never that of the caller.
+    With ``timeout_s`` a teardown that resists its cancellation is not waited for.
     """
     current_task = asyncio.current_task()
     # Deliver a cancellation already pending at helper entry before recording

@@ -42,9 +42,9 @@ from easycat.telephony import (
     twilio_stream_parameters_from_form,
     twilio_webhook_idempotency_key,
 )
+from easycat.telephony.stream_tokens import StreamTokenStore
 from easycat.transports import (
     TwilioConnectionTransport,
-    TwilioStreamTokenStore,
     TwilioTransportConfig,
     twilio_websocket_signature_process_request,
 )
@@ -61,7 +61,7 @@ def create_app(*, api_key: str | None = None, stream_url: str | None = None):
 
     manager: SessionManager[int] = SessionManager()
     sessions_by_call_sid = CallSessionIndex()
-    stream_tokens = TwilioStreamTokenStore()
+    stream_tokens = StreamTokenStore()
     outbound_bus = EventBus()
     outbound_manager = settings.start_outbound_manager(outbound_bus)
 

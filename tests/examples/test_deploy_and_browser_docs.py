@@ -19,40 +19,6 @@ from tests.examples._examples_helpers import (
 )
 
 
-def test_bundled_browser_playground_page_serves_transcript_and_latency_ui() -> None:
-    """Served-page smoke: the bundled WebRTC client that ``easycat serve`` and
-    ``examples/webrtc_server.py`` serve must ship the playground widgets —
-    live transcript, interruption indicator, latency readout, the server →
-    browser events data channel, and the debugger UI link."""
-    client = (
-        REPO_ROOT / "src" / "easycat" / "transports" / "static" / "webrtc_client.html"
-    ).read_text(encoding="utf-8")
-
-    assert 'pc.createDataChannel("events")' in client
-    assert 'id="transcript"' in client
-    assert 'id="latency"' in client
-    assert 'id="interruption"' in client
-    assert 'id="debuggerLink"' in client
-    for message_type in (
-        "stt_partial",
-        "stt_final",
-        "agent_delta",
-        "agent_final",
-        "turn_started",
-        "interruption",
-        "turn_latency",
-    ):
-        assert f'"{message_type}"' in client, f"client misses {message_type} handling"
-    # Fragment bootstrap avoids sending the bearer token in the initial HTTP
-    # request; a legacy query token is ignored and scrubbed rather than used.
-    assert 'new URLSearchParams(current.hash.replace(/^#/, ""))' in client
-    assert 'current.searchParams.has("token")' in client
-    assert 'current.searchParams.get("token")' not in client
-    assert "Ignoring ?token= bootstrap" in client
-    assert 'history.replaceState(null, "",' in client
-    assert '<meta name="referrer" content="no-referrer">' in client
-
-
 def test_ec2_webrtc_deploy_keeps_browser_turn_credentials_opt_in() -> None:
     deploy = (REPO_ROOT / "examples" / "ec2_webrtc" / "deploy.sh").read_text(encoding="utf-8")
 
@@ -453,34 +419,10 @@ def test_docker_builder_pins_a_supported_uv_binary() -> None:
     assert Version(match.group(1)) in SpecifierSet(required)
 
 
-def test_ws_supervisor_server_example_imports():
+def test_ws_supervisor_server_listens_on_this_computer_only() -> None:
     from examples import ws_supervisor_server
 
-    assert callable(ws_supervisor_server.main)
-
-
-def test_ws_supervisor_server_defaults_to_loopback(monkeypatch: pytest.MonkeyPatch):
-    from examples import ws_supervisor_server
-
-    monkeypatch.delenv("EASYCAT_WS_CALLER_HOST", raising=False)
-    monkeypatch.delenv("EASYCAT_WS_SUPERVISOR_HOST", raising=False)
-
-    settings = ws_supervisor_server._load_settings()
-
-    assert settings.caller_host == "127.0.0.1"
-    assert settings.supervisor_host == "127.0.0.1"
-
-
-def test_ws_supervisor_server_uses_configured_hosts(monkeypatch: pytest.MonkeyPatch):
-    from examples import ws_supervisor_server
-
-    monkeypatch.setenv("EASYCAT_WS_CALLER_HOST", "0.0.0.0")
-    monkeypatch.setenv("EASYCAT_WS_SUPERVISOR_HOST", "127.0.0.1")
-
-    settings = ws_supervisor_server._load_settings()
-
-    assert settings.caller_host == "0.0.0.0"
-    assert settings.supervisor_host == "127.0.0.1"
+    assert ws_supervisor_server.HOST == "127.0.0.1"
 
 
 def test_ws_supervisor_client_supports_optional_token() -> None:

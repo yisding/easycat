@@ -16,8 +16,6 @@ from easycat.transports.local import LocalTransport, LocalTransportConfig
 
 from .conftest import make_chunk
 
-_make_chunk = make_chunk
-
 
 def _sounddevice_available() -> bool:
     if importlib.util.find_spec("sounddevice") is None:
@@ -30,11 +28,9 @@ def _sounddevice_available() -> bool:
 
 
 async def _connect_or_skip(transport: LocalTransport) -> None:
-    """Connect, skipping when sounddevice is installed but no device exists.
+    """Connect, or skip the test on a machine without an audio device.
 
-    ``sounddevice.PortAudioError`` does not subclass ``OSError``, so catch it
-    explicitly (it is importable here because callers gate on
-    ``_sounddevice_available()`` first).
+    ``sounddevice.PortAudioError`` is not an ``OSError``.
     """
     import sounddevice
 
@@ -47,7 +43,6 @@ async def _connect_or_skip(transport: LocalTransport) -> None:
 class TestLocalTransport:
     """Tests for LocalTransport (without requiring audio hardware)."""
 
-    @pytest.mark.asyncio
     async def test_connect_disconnect_without_sounddevice(self):
         """LocalTransport requires sounddevice to connect."""
         transport = LocalTransport()
@@ -61,7 +56,6 @@ class TestLocalTransport:
             await transport.disconnect()
             assert not transport.is_connected
 
-    @pytest.mark.asyncio
     async def test_connect_preflights_numpy_before_starting_streams(self, monkeypatch):
         """The local extra must cover both sounddevice and numpy before audio callbacks run."""
         transport = LocalTransport()
@@ -100,7 +94,6 @@ class TestLocalTransport:
         with pytest.raises(TimeoutError):
             await transport.wait_for_client(timeout=0.01)
 
-    @pytest.mark.asyncio
     async def test_connect_rolls_back_input_when_output_start_fails(self, monkeypatch):
         """A speaker startup failure must not leak the already-started microphone."""
         transport = LocalTransport()
@@ -160,15 +153,8 @@ class TestLocalTransport:
         await transport.disconnect()
         assert events == cleanup_events
 
-    @pytest.mark.asyncio
     async def test_input_callback_clips_overdriven_mic_samples(self, monkeypatch):
-        """Out-of-range float32 mic samples saturate to int16 limits, not wrap.
-
-        sounddevice/PortAudio does not hard-clamp float32 capture, so an
-        overdriven input can exceed [-1, 1].  numpy's int16 cast wraps
-        (sign-flips) rather than saturating, which would inject a harsh
-        opposite-polarity click into AEC/VAD/STT.  The conversion must clip.
-        """
+        """Loud input exceeds 1.0, and a plain cast to int16 would flip its sign."""
         np = pytest.importorskip("numpy")
 
         captured: dict[str, object] = {}
@@ -224,15 +210,8 @@ class TestLocalTransport:
         finally:
             await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_input_callback_rounds_mic_samples_to_nearest(self, monkeypatch):
-        """Float32 mic samples round to the nearest int16, not toward zero.
-
-        ``astype(np.int16)`` truncates toward zero, so a sample at 999.6 LSB
-        became 999 and -999.6 became -999: a sign-dependent bias (crossover
-        distortion) on every captured frame.  Mirror the resampler sites and
-        round with ``np.rint`` before the clip and cast.
-        """
+        """``astype(np.int16)`` alone would cut toward zero, which distorts quiet speech."""
         np = pytest.importorskip("numpy")
 
         captured: dict[str, object] = {}
@@ -286,13 +265,11 @@ class TestLocalTransport:
         finally:
             await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_disconnect_idempotent(self):
         transport = LocalTransport()
         await transport.disconnect()
         assert not transport.is_connected
 
-    @pytest.mark.asyncio
     async def test_disconnect_retains_only_stream_whose_close_failed_for_retry(self):
         class FakeStream:
             def __init__(self, *, close_errors: list[Exception | None]) -> None:
@@ -331,52 +308,14 @@ class TestLocalTransport:
         assert input_stream.close_calls == 2
         assert output_stream.close_calls == 1
 
-    @pytest.mark.asyncio
-    async def test_failed_connect_keeps_startup_error_primary_when_rollback_fails(self):
-        class FailOnceStream:
-            def __init__(self) -> None:
-                self.close_calls = 0
-
-            def stop(self) -> None:
-                pass
-
-            def close(self) -> None:
-                self.close_calls += 1
-                if self.close_calls == 1:
-                    raise RuntimeError("rollback close failed")
-
-        startup_error = RuntimeError("output start failed")
-        input_stream = FailOnceStream()
-        transport = LocalTransport()
-        transport._input_stream = input_stream
-
-        with pytest.raises(RuntimeError, match="output start failed") as exc_info:
-            await transport._raise_failed_connect_after_cleanup(startup_error)
-
-        assert exc_info.value is startup_error
-        assert isinstance(exc_info.value.__cause__, RuntimeError)
-        assert "rollback close failed" in str(exc_info.value.__cause__)
-        assert transport._input_stream is input_stream
-
-        await transport.disconnect()
-        assert transport._input_stream is None
-
-    @pytest.mark.asyncio
     async def test_send_audio_when_not_connected(self):
         """send_audio reports False when the device is not connected."""
         transport = LocalTransport()
-        chunk = _make_chunk()
+        chunk = make_chunk()
         delivered = await transport.send_audio(chunk)
         assert delivered is False
 
-    @pytest.mark.asyncio
     async def test_send_audio_returns_false_when_output_queue_completely_full(self):
-        """send_audio returns False (and enqueues nothing) when no slots are free.
-
-        Marks the transport connected WITHOUT starting sounddevice so no audio
-        thread drains ``_out_queue`` mid-test; ``qsize()`` is then deterministic
-        on any host (no hardware required).
-        """
         transport = LocalTransport(
             LocalTransportConfig(max_pending_out_chunks=1, output_preroll_frames=0)
         )
@@ -384,26 +323,17 @@ class TestLocalTransport:
         sr = transport._audio_format.sample_rate
         frame_bytes = transport._frame_samples * transport._audio_format.frame_size
         # Fill the single slot with one frame.
-        one_frame = _make_chunk(frame_bytes, sample_rate=sr)
+        one_frame = make_chunk(frame_bytes, sample_rate=sr)
         assert await transport.send_audio(one_frame) is True
         assert transport._out_queue.qsize() == 1
         # Queue is now completely full (available == 0); the next send must
         # return False and enqueue nothing.
-        another = _make_chunk(frame_bytes, sample_rate=sr)
+        another = make_chunk(frame_bytes, sample_rate=sr)
         assert await transport.send_audio(another) is False
         assert transport._out_queue.qsize() == 1
 
-    @pytest.mark.asyncio
     async def test_send_audio_partial_fit_when_queue_near_full(self):
-        """send_audio enqueues what fits and drops only the overflow tail.
-
-        The frames that fit are still queued (the bot plays as much as it can),
-        but ``send_audio`` returns ``False`` because the dropped tail was not
-        delivered — so the transport stage records an honest drop.
-
-        No sounddevice stream is started, so nothing drains the queue during the
-        assertions (deterministic on any host).
-        """
+        """What fits is played, but the caller did not hear everything."""
         transport = LocalTransport(
             LocalTransportConfig(max_pending_out_chunks=2, output_preroll_frames=0)
         )
@@ -411,19 +341,13 @@ class TestLocalTransport:
         sr = transport._audio_format.sample_rate
         frame_bytes = transport._frame_samples * transport._audio_format.frame_size
         # A 5-frame chunk with only 2 slots: partial fit → 2 enqueued, False.
-        big_chunk = _make_chunk(5 * frame_bytes, sample_rate=sr)
+        big_chunk = make_chunk(5 * frame_bytes, sample_rate=sr)
         delivered = await transport.send_audio(big_chunk)
         assert delivered is False  # tail dropped → reported as not delivered
         assert transport._out_queue.qsize() == 2  # but what fit is still queued
 
-    @pytest.mark.asyncio
     async def test_send_audio_available_one_keeps_head_slice(self):
-        """available == 1 boundary: exactly the HEAD frame is enqueued.
-
-        Proves ``slices[:available]`` keeps the head of the chunk, not the tail,
-        when only a single slot is free on an empty maxsize=1 queue.  The
-        truncated send reports ``False`` because the tail was dropped.
-        """
+        """The start of the audio is kept, not the end."""
         transport = LocalTransport(
             LocalTransportConfig(max_pending_out_chunks=1, output_preroll_frames=0)
         )
@@ -441,7 +365,6 @@ class TestLocalTransport:
         # The head slice is retained, not the tail.
         assert queued.chunk.data == head
 
-    @pytest.mark.asyncio
     async def test_send_audio_keeps_the_dtmf_tone_flag_on_queued_frames(self):
         """Delivered tone frames stay out of turn accounting (in-band DTMF)."""
         transport = LocalTransport(LocalTransportConfig(output_preroll_frames=0))
@@ -461,7 +384,6 @@ class TestLocalTransport:
         queued = [transport._out_queue.get_nowait() for _ in range(3)]
         assert [item.chunk._easycat_dtmf_tone for item in queued] == [True, True, False]
 
-    @pytest.mark.asyncio
     async def test_complete_dtmf_burst_shorter_than_preroll_starts_playout(self):
         """A short tone burst plays at once; speech still waits for the pre-roll."""
         np = pytest.importorskip("numpy")
@@ -494,7 +416,6 @@ class TestLocalTransport:
         transport._output_callback(np, outdata, frame_samples, None, None)
         assert np.any(outdata)
 
-    @pytest.mark.asyncio
     async def test_long_preroll_lets_a_paced_dtmf_burst_start(self):
         """Tones start inside the router's 500 ms pacing window; speech keeps its pre-roll."""
         np = pytest.importorskip("numpy")
@@ -528,7 +449,6 @@ class TestLocalTransport:
             # 200 ms of queued tones (10 x 20 ms) is below the 500 ms window.
             assert transport._primed is (index == 10)
 
-    @pytest.mark.asyncio
     async def test_aec_reference_frames_keep_the_dtmf_tone_flag(self):
         """Drained references flag frames holding tone audio, mixed frames included."""
         np = pytest.importorskip("numpy")
@@ -557,13 +477,8 @@ class TestLocalTransport:
         assert frames[0].data == tone
         assert frames[1].data == tone[:half] + speech[: frame_bytes - half]
 
-    @pytest.mark.asyncio
     async def test_output_callback_pushes_reference_during_preroll_silence(self):
-        """Pre-roll silence still pushes one full-frame reference per callback.
-
-        Keeps the far-end (reference) stream 1:1 with the near-end (mic) stream
-        even before the jitter buffer primes.
-        """
+        """Echo cancellation needs as many frames from the speaker as from the microphone."""
         np = pytest.importorskip("numpy")
         transport = LocalTransport()
         # A consumer (the session) has attached: the first drain arms capture.
@@ -580,7 +495,6 @@ class TestLocalTransport:
         assert all(len(frame.data) == frame_bytes for frame in frames)
         assert all(frame.format == transport._audio_format for frame in frames)
 
-    @pytest.mark.asyncio
     async def test_output_preroll_depth_is_configurable(self):
         """A one-frame depth begins playback as soon as one frame is queued."""
         np = pytest.importorskip("numpy")
@@ -598,7 +512,6 @@ class TestLocalTransport:
         assert transport._out_queue.empty()
         assert np.any(outdata)
 
-    @pytest.mark.asyncio
     async def test_output_callback_skips_reference_until_consumer_attached(self):
         """The hot output callback does no per-frame reference work when AEC is
         off (no consumer has drained), then begins capturing once one attaches."""
@@ -616,14 +529,8 @@ class TestLocalTransport:
         transport._output_callback(np, outdata.copy(), frame_samples, None, None)
         assert not transport._aec_ref_queue.empty()
 
-    @pytest.mark.asyncio
     async def test_clear_audio_keeps_aec_reference_queue(self):
-        """Barge-in must keep already-played references whose echo still arrives.
-
-        ``clear_audio()`` drops queued playback and re-primes, but it must NOT
-        drain ``_aec_ref_queue`` — the residual echo of the bot's last words is
-        still reaching the mic.
-        """
+        """The echo of the bot's last words still reaches the microphone."""
         np = pytest.importorskip("numpy")
         transport = LocalTransport()
         # A consumer (the session) has attached: the first drain arms capture.
@@ -638,7 +545,6 @@ class TestLocalTransport:
         assert not transport._aec_ref_queue.empty()  # references retained
         assert transport._primed is False  # jitter buffer re-armed
 
-    @pytest.mark.asyncio
     async def test_config_defaults(self):
         config = LocalTransportConfig()
         assert config.audio_format == PCM16_MONO_24K
@@ -685,7 +591,6 @@ class TestLocalTransport:
         )
         assert config.output_preroll_frames == 1_000
 
-    @pytest.mark.asyncio
     async def test_receive_audio_returns_on_disconnect(self):
         """receive_audio iterator ends when transport disconnects."""
         if not _sounddevice_available():
@@ -705,7 +610,6 @@ class TestLocalTransport:
         await asyncio.wait_for(task, timeout=2.0)
         # Should have exited cleanly.
 
-    @pytest.mark.asyncio
     async def test_send_audio_splits_oversized_chunks(self):
         """Chunks larger than one frame are split into frame-sized pieces."""
         if not _sounddevice_available():
@@ -716,7 +620,7 @@ class TestLocalTransport:
         # Default: 24kHz, 20ms frames → 480 samples → 960 bytes per frame.
         # send_audio splits by the transport's own frame size, so feed a chunk
         # at the transport's rate.  Send a 4800-byte chunk (typical TTS size).
-        big_chunk = _make_chunk(4800, sample_rate=24000)
+        big_chunk = make_chunk(4800, sample_rate=24000)
         await transport.send_audio(big_chunk)
 
         pieces: list[bytes] = []
@@ -729,7 +633,6 @@ class TestLocalTransport:
 
         await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_send_audio_drops_whole_chunk_when_out_queue_lacks_capacity(self):
         transport = LocalTransport(
             LocalTransportConfig(
@@ -742,13 +645,12 @@ class TestLocalTransport:
         transport._connected = True
         transport._out_queue.put_nowait(None)
 
-        chunk = _make_chunk(1920, sample_rate=24000)  # needs two 20ms output frames
+        chunk = make_chunk(1920, sample_rate=24000)  # needs two 20ms output frames
         delivered = await transport.send_audio(chunk)
 
         assert delivered is False
         assert transport._out_queue.qsize() == 1
 
-    @pytest.mark.asyncio
     async def test_mic_queue_full_emits_inbound_queue_full(self):
         """Mic-queue overflow surfaces a TransportDegraded like other transports."""
         from easycat.events import TransportDegraded
@@ -760,8 +662,8 @@ class TestLocalTransport:
         bus.subscribe(TransportDegraded, lambda e: received.append(e))
         transport._event_bus = bus
 
-        transport._enqueue_chunk(_make_chunk(), context="mic")  # fills the 1 slot
-        transport._enqueue_chunk(_make_chunk(), context="mic")  # dropped
+        transport._enqueue_chunk(make_chunk(), context="mic")  # fills the 1 slot
+        transport._enqueue_chunk(make_chunk(), context="mic")  # dropped
         for _ in range(5):
             await asyncio.sleep(0)
 
@@ -769,7 +671,6 @@ class TestLocalTransport:
         assert received[0].provider == "local"
         assert "mic" in received[0].detail
 
-    @pytest.mark.asyncio
     async def test_output_callback_buffers_silence_until_primed(self):
         """The jitter buffer emits silence until the pre-roll fills, then audio."""
         np = pytest.importorskip("numpy")
@@ -806,7 +707,6 @@ class TestLocalTransport:
         assert not (outdata == 0).all()  # real audio after prime
         assert transport._out_queue.qsize() == preroll_frames - 1
 
-    @pytest.mark.asyncio
     async def test_output_callback_does_not_reprime_after_ordinary_underrun(self):
         """A transient empty queue within one stream must not add a new pre-roll."""
         np = pytest.importorskip("numpy")
@@ -854,7 +754,6 @@ class TestLocalTransport:
             assert len(frames) < 100
         return frames
 
-    @pytest.mark.asyncio
     async def test_output_callback_packs_unaligned_chunks_without_gaps(self):
         """Chunks that are not frame-aligned are joined, not padded with silence."""
         np = pytest.importorskip("numpy")
@@ -869,7 +768,6 @@ class TestLocalTransport:
         assert sum(int(np.count_nonzero(frame)) for frame in frames) == 5000
         assert all(np.all(frame) for frame in frames[:-1])
 
-    @pytest.mark.asyncio
     async def test_output_callback_reports_each_unaligned_chunk_delivered(self):
         from easycat.events import TransportAudioDelivered
 
@@ -893,7 +791,6 @@ class TestLocalTransport:
         assert queued_slices == 20
         assert len(received) == queued_slices
 
-    @pytest.mark.asyncio
     async def test_output_callback_reports_slice_only_after_it_fully_plays(self):
         from easycat.events import TransportAudioDelivered
 
@@ -922,7 +819,6 @@ class TestLocalTransport:
         await _callback()
         assert len(received) == 2
 
-    @pytest.mark.asyncio
     async def test_clear_audio_discards_partially_played_chunk(self):
         np = pytest.importorskip("numpy")
         transport = self._unaligned_transport()
@@ -943,7 +839,6 @@ class TestLocalTransport:
         assert (outdata == 0).all()
         assert transport._playout_partial is None
 
-    @pytest.mark.asyncio
     async def test_output_callback_aec_reference_matches_packed_frames(self):
         np = pytest.importorskip("numpy")
         transport = self._unaligned_transport()
@@ -962,12 +857,11 @@ class TestLocalTransport:
             emitted = np.frombuffer(ref, dtype="<i2").astype(np.float32) / 32767.0
             assert np.array_equal(emitted, frame)
 
-    @pytest.mark.asyncio
     async def test_clear_audio_re_primes_jitter_buffer(self):
         """clear_audio() drops queued audio and re-arms the pre-roll."""
         transport = LocalTransport()
         transport._primed = True
-        chunk = _make_chunk(640, sample_rate=24000)
+        chunk = make_chunk(640, sample_rate=24000)
         from easycat.transports.local import _QueuedOutputChunk
 
         transport._out_queue.put_nowait(_QueuedOutputChunk(chunk=chunk))
@@ -977,7 +871,6 @@ class TestLocalTransport:
         assert transport._out_queue.empty()
         assert transport._primed is False
 
-    @pytest.mark.asyncio
     async def test_connect_re_primes_jitter_buffer(self):
         """connect() re-arms the pre-roll so each session starts unprimed."""
         if not _sounddevice_available():
@@ -990,7 +883,6 @@ class TestLocalTransport:
         finally:
             await transport.disconnect()
 
-    @pytest.mark.asyncio
     async def test_pending_playout_ms_reflects_queue_depth(self):
         """pending_playout_ms scales with queued frames and per-frame duration."""
         transport = LocalTransport()
@@ -998,13 +890,12 @@ class TestLocalTransport:
 
         from easycat.transports.local import _QueuedOutputChunk
 
-        chunk = _make_chunk(640, sample_rate=24000)
+        chunk = make_chunk(640, sample_rate=24000)
         transport._out_queue.put_nowait(_QueuedOutputChunk(chunk=chunk))
         transport._out_queue.put_nowait(_QueuedOutputChunk(chunk=chunk))
 
         assert transport.pending_playout_ms() == 2 * transport._config.frame_duration_ms
 
-    @pytest.mark.asyncio
     async def test_schedule_audio_delivery_tracks_emit_task(self):
         """The audio-delivery emit task is retained so it isn't GC'd mid-flight."""
         from easycat.events import TransportAudioDelivered
@@ -1017,7 +908,7 @@ class TestLocalTransport:
         transport._event_bus = bus
         transport._loop = asyncio.get_running_loop()
 
-        queued = _QueuedOutputChunk(chunk=_make_chunk(), turn_id="t1")
+        queued = _QueuedOutputChunk(chunk=make_chunk(), turn_id="t1")
         transport._schedule_audio_delivery(queued)
         # call_soon_threadsafe callback runs first, then the emit task.
         for _ in range(5):
@@ -1027,17 +918,11 @@ class TestLocalTransport:
         assert received[0].turn_id == "t1"
         assert transport._emit_tasks == set()  # drained after completion
 
-    @pytest.mark.asyncio
     async def test_late_prior_stream_callbacks_do_not_touch_reconnected_transport(
         self,
         monkeypatch,
     ):
-        """A callback queued before close must not cross into the next session.
-
-        PortAudio callbacks run off-loop and can race stream teardown.  Keep the
-        old fake callbacks callable after ``stop``/``close`` to model that late
-        delivery deterministically without requiring an audio device.
-        """
+        """The audio thread can call back once more after its stream was closed."""
         np = pytest.importorskip("numpy")
         input_callbacks: list[object] = []
         output_callbacks: list[object] = []

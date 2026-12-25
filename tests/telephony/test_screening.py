@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import math
 from dataclasses import FrozenInstanceError
 
 import pytest
@@ -17,13 +16,12 @@ from easycat.events import (
     STTPartial,
     VoicemailDetected,
 )
+from easycat.telephony import screening
 from easycat.telephony.screening import (
     CallScreeningDetector,
     ScreeningPatternSet,
     ScreeningResponse,
     ScreeningState,
-    check_coherence,
-    coherence_score,
     is_conversational,
     match_screening_platform,
     screening_patterns_for_languages,
@@ -182,18 +180,6 @@ class TestScreeningPatterns:
 
 
 class TestCallScreeningDetectorConfig:
-    @pytest.mark.parametrize("agent_timeout_s", [0.0, -0.1])
-    def test_rejects_non_positive_agent_timeout(self, agent_timeout_s: float) -> None:
-        bus = EventBus()
-        with pytest.raises(ValueError, match="agent_timeout_s"):
-            CallScreeningDetector(bus, agent_timeout_s=agent_timeout_s)
-
-    @pytest.mark.parametrize("agent_timeout_s", [math.nan, math.inf])
-    def test_rejects_non_finite_agent_timeout(self, agent_timeout_s: float) -> None:
-        bus = EventBus()
-        with pytest.raises(ValueError, match="agent_timeout_s"):
-            CallScreeningDetector(bus, agent_timeout_s=agent_timeout_s)
-
     @pytest.mark.parametrize("max_screening_turns", [0, -1])
     def test_rejects_non_positive_max_screening_turns(self, max_screening_turns: int) -> None:
         bus = EventBus()
@@ -202,12 +188,11 @@ class TestCallScreeningDetectorConfig:
 
 
 class TestCallScreeningDetector:
-    @pytest.mark.asyncio
     async def test_detects_ios_screening_from_stt_partial(self) -> None:
         bus = EventBus()
         received: list[CallScreening] = []
         bus.subscribe(CallScreening, received.append)
-        detector = CallScreeningDetector(bus, call_sid="CA1", track_filter=None)
+        detector = CallScreeningDetector(bus, track_filter=None)
         detector.start()
         try:
             await bus.emit(CallAnswered(call_sid="CA1"))
@@ -218,12 +203,11 @@ class TestCallScreeningDetector:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_detects_android_screening_from_stt_partial(self) -> None:
         bus = EventBus()
         received: list[CallScreening] = []
         bus.subscribe(CallScreening, received.append)
-        detector = CallScreeningDetector(bus, call_sid="CA2", track_filter=None)
+        detector = CallScreeningDetector(bus, track_filter=None)
         detector.start()
         try:
             await bus.emit(CallAnswered(call_sid="CA2"))
@@ -235,12 +219,11 @@ class TestCallScreeningDetector:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_detects_carrier_screening(self) -> None:
         bus = EventBus()
         received: list[CallScreening] = []
         bus.subscribe(CallScreening, received.append)
-        detector = CallScreeningDetector(bus, call_sid="CA3", track_filter=None)
+        detector = CallScreeningDetector(bus, track_filter=None)
         detector.start()
         try:
             await bus.emit(CallAnswered(call_sid="CA3"))
@@ -256,7 +239,7 @@ class TestCallScreeningDetector:
         bus = EventBus()
         received: list[CallScreening] = []
         bus.subscribe(CallScreening, received.append)
-        detector = CallScreeningDetector(bus, call_sid="CA1", track_filter=None)
+        detector = CallScreeningDetector(bus, track_filter=None)
         detector.start()
         try:
             await bus.emit(STTPartial(text="please record your name and reason for calling"))
@@ -266,7 +249,6 @@ class TestCallScreeningDetector:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_no_false_positive_on_human_greeting(self) -> None:
         bus = EventBus()
         received: list[CallScreening] = []
@@ -280,7 +262,6 @@ class TestCallScreeningDetector:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_no_false_positive_on_voicemail(self) -> None:
         bus = EventBus()
         received: list[CallScreening] = []
@@ -296,7 +277,6 @@ class TestCallScreeningDetector:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_emits_only_once(self) -> None:
         bus = EventBus()
         received: list[CallScreening] = []
@@ -311,7 +291,6 @@ class TestCallScreeningDetector:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_uses_stt_partial_not_final(self) -> None:
         bus = EventBus()
         received: list[CallScreening] = []
@@ -334,7 +313,6 @@ class TestCallScreeningDetector:
         assert detector._started is False
         assert detector.state == ScreeningState.WAITING
 
-    @pytest.mark.asyncio
     async def test_repeated_start_does_not_leave_a_subscription_after_stop(self) -> None:
         bus = EventBus()
         detector = CallScreeningDetector(bus)
@@ -346,7 +324,6 @@ class TestCallScreeningDetector:
 
         assert not detector._call_answered
 
-    @pytest.mark.asyncio
     async def test_reset_allows_re_detection(self) -> None:
         bus = EventBus()
         received: list[CallScreening] = []
@@ -364,21 +341,6 @@ class TestCallScreeningDetector:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
-    async def test_disabled_when_config_false(self) -> None:
-        bus = EventBus()
-        received: list[CallScreening] = []
-        bus.subscribe(CallScreening, received.append)
-        detector = CallScreeningDetector(bus, enabled=False, track_filter=None)
-        detector.start()
-        try:
-            await bus.emit(CallAnswered(call_sid=""))
-            await bus.emit(STTPartial(text="please record your name and reason for calling"))
-            assert len(received) == 0
-        finally:
-            detector.stop()
-
-    @pytest.mark.asyncio
     async def test_filters_inbound_track_only(self) -> None:
         bus = EventBus()
         received: list[CallScreening] = []
@@ -406,16 +368,8 @@ class TestCallScreeningDetector:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_inbound_filter_accepts_track_less_events(self) -> None:
-        """track_filter='inbound' must still accept track-less (None) events.
-
-        Most STT providers do not stamp a track, so the inbound filter
-        mirrors call_state._on_stt_final by accepting ``track is None`` while
-        still dropping an explicit outbound track.  This keeps the
-        ``track_filter='inbound'`` default (wired by config) from silently
-        disabling screening in the common pipeline.
-        """
+        """Most STT providers name no track, and screening must work with them."""
         bus = EventBus()
         received: list[CallScreening] = []
         bus.subscribe(CallScreening, received.append)
@@ -429,7 +383,6 @@ class TestCallScreeningDetector:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_short_partial_without_pattern_ignored(self) -> None:
         """Short partials that don't match a known pattern are ignored."""
         bus = EventBus()
@@ -444,7 +397,6 @@ class TestCallScreeningDetector:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_short_partial_with_known_pattern_triggers(self) -> None:
         """Short partials that match a known screening pattern still trigger."""
         bus = EventBus()
@@ -459,7 +411,6 @@ class TestCallScreeningDetector:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_sliding_window_accumulation_in_detector(self) -> None:
         """Successive partials accumulate; match triggers when length threshold met."""
         bus = EventBus()
@@ -481,7 +432,6 @@ class TestCallScreeningDetector:
 
 
 class TestScreeningResponseStatic:
-    @pytest.mark.asyncio
     async def test_static_response_emitted(self) -> None:
         bus = EventBus()
         responses: list[ScreeningResponse] = []
@@ -499,7 +449,6 @@ class TestScreeningResponseStatic:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_empty_static_response_skipped(self) -> None:
         bus = EventBus()
         responses: list[ScreeningResponse] = []
@@ -515,7 +464,6 @@ class TestScreeningResponseStatic:
 
 
 class TestScreeningResponseAgent:
-    @pytest.mark.asyncio
     async def test_agent_response_requested(self) -> None:
         bus = EventBus()
         responses: list[ScreeningResponse] = []
@@ -530,32 +478,29 @@ class TestScreeningResponseAgent:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_stop_cancels_owned_agent_timeout(self) -> None:
         bus = EventBus()
         detector = CallScreeningDetector(
             bus,
             screening_use_agent=True,
-            agent_timeout_s=5.0,
             track_filter=None,
         )
         detector.start()
         await bus.emit(CallAnswered(call_sid="CA1"))
         await bus.emit(STTPartial(text="please record your name and reason for calling"))
 
-        timeout = detector._agent_timeout_task
-        assert timeout is not None
-        assert detector._timer_tasks.tasks() == (timeout,)
+        (timeout,) = detector._timer_tasks.tasks()
 
         detector.stop()
         await asyncio.sleep(0)
 
         assert timeout.cancelled()
         assert detector._timer_tasks.empty
-        assert detector._agent_timeout_task is None
 
-    @pytest.mark.asyncio
-    async def test_agent_timeout_falls_back_to_static(self) -> None:
+    async def test_agent_timeout_falls_back_to_static(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(screening, "AGENT_RESPONSE_TIMEOUT_S", 0.05)
         bus = EventBus()
         responses: list[ScreeningResponse] = []
         bus.subscribe(ScreeningResponse, responses.append)
@@ -563,7 +508,6 @@ class TestScreeningResponseAgent:
             bus,
             screening_use_agent=True,
             screening_response="Fallback: Hi, this is Sarah",
-            agent_timeout_s=0.05,
             track_filter=None,
         )
         detector.start()
@@ -580,14 +524,15 @@ class TestScreeningResponseAgent:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
-    async def test_agent_response_does_not_cancel_fallback_after_timeout_started(self) -> None:
+    async def test_agent_response_does_not_cancel_fallback_after_timeout_started(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(screening, "AGENT_RESPONSE_TIMEOUT_S", 0.02)
         bus = EventBus()
         detector = CallScreeningDetector(
             bus,
             screening_use_agent=True,
             screening_response="Fallback: Hi, this is Sarah",
-            agent_timeout_s=0.02,
             track_filter=None,
         )
         spoken: list[str] = []
@@ -614,14 +559,15 @@ class TestScreeningResponseAgent:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
-    async def test_stop_cancels_fallback_while_static_subscriber_is_blocked(self) -> None:
+    async def test_stop_cancels_fallback_while_static_subscriber_is_blocked(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(screening, "AGENT_RESPONSE_TIMEOUT_S", 0.01)
         bus = EventBus()
         detector = CallScreeningDetector(
             bus,
             screening_use_agent=True,
             screening_response="Fallback: Hi, this is Sarah",
-            agent_timeout_s=0.01,
             track_filter=None,
         )
         delivery_started = asyncio.Event()
@@ -648,11 +594,9 @@ class TestScreeningResponseAgent:
 
             assert delivered == []
             assert detector._timer_tasks.empty
-            assert detector._agent_timeout_task is None
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_agent_response_includes_callee_context(self) -> None:
         # Agent mode emits with mode="agent"; context is provided at the
         # application layer, not by the detector itself.
@@ -678,7 +622,6 @@ class TestScreeningStateMachine:
         detector = CallScreeningDetector(bus)
         assert detector.state == ScreeningState.WAITING
 
-    @pytest.mark.asyncio
     async def test_screening_detected_transitions(self) -> None:
         bus = EventBus()
         detector = CallScreeningDetector(bus, screening_response="", track_filter=None)
@@ -690,7 +633,6 @@ class TestScreeningStateMachine:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_responding_state(self) -> None:
         bus = EventBus()
         detector = CallScreeningDetector(
@@ -709,7 +651,6 @@ class TestScreeningStateMachine:
         detector = CallScreeningDetector(bus)
         assert isinstance(detector.state, ScreeningState)
 
-    @pytest.mark.asyncio
     async def test_human_answered_outcome(self) -> None:
         bus = EventBus()
         detector = CallScreeningDetector(bus, track_filter=None)
@@ -723,7 +664,6 @@ class TestScreeningStateMachine:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_voicemail_outcome(self) -> None:
         bus = EventBus()
         detector = CallScreeningDetector(bus, track_filter=None)
@@ -737,10 +677,9 @@ class TestScreeningStateMachine:
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_declined_outcome(self) -> None:
         bus = EventBus()
-        detector = CallScreeningDetector(bus, call_sid="CA1", track_filter=None)
+        detector = CallScreeningDetector(bus, track_filter=None)
         detector.start()
         try:
             await bus.emit(CallAnswered(call_sid="CA1"))
@@ -758,7 +697,6 @@ class TestScreeningStateMachine:
 
 
 class TestScreeningMultiTurn:
-    @pytest.mark.asyncio
     async def test_max_screening_turns_enforced(self) -> None:
         bus = EventBus()
         detector = CallScreeningDetector(bus, max_screening_turns=3, track_filter=None)
@@ -775,11 +713,10 @@ class TestScreeningMultiTurn:
             msg3 = "Why are you calling this number, please elaborate?"
             await bus.emit(STTFinal(text=msg3))
             assert detector.state == ScreeningState.SCREENING_TIMEOUT
-            assert detector.screening_turns == 3
+            assert detector._screening_turns == 3
         finally:
             detector.stop()
 
-    @pytest.mark.asyncio
     async def test_android_multi_turn_follow_up(self) -> None:
         bus = EventBus()
         detector = CallScreeningDetector(bus, max_screening_turns=3, track_filter=None)
@@ -792,11 +729,11 @@ class TestScreeningMultiTurn:
             # Pixel AI asks follow-up.
             msg = "Can you tell me more about why you're calling us?"
             await bus.emit(STTFinal(text=msg))
-            assert detector.screening_turns == 1
+            assert detector._screening_turns == 1
             # Second follow-up.
             msg2 = "What is this about exactly, could you explain?"
             await bus.emit(STTFinal(text=msg2))
-            assert detector.screening_turns == 2
+            assert detector._screening_turns == 2
         finally:
             detector.stop()
 
@@ -1057,50 +994,3 @@ class TestScreeningPatternsFactory:
         result = screening_patterns_for_languages(["ja"])
         default = ScreeningPatternSet()
         assert set(result.exclusions) == set(default.exclusions)
-
-
-# ── Coherence scoring ─────────────────────────────────────────────
-
-
-class TestCoherencePunctuation:
-    """Punctuated transcripts (what STT finals look like) score like bare words."""
-
-    BOT_TEXTS = (
-        "What kind of appointment do you need?",
-        "Would Tuesday morning work for the cleaning?",
-        "Great, see you Tuesday.",
-    )
-    CALLEE_TEXTS = (
-        "I need a dental appointment.",
-        "A cleaning, please.",
-        "Tuesday morning is perfect.",
-    )
-
-    @staticmethod
-    def _without_punctuation(texts: tuple[str, ...]) -> list[str]:
-        return [text.translate(str.maketrans("", "", ".,?!")) for text in texts]
-
-    def test_unpunctuated_on_topic_replies_are_coherent(self) -> None:
-        callee = self._without_punctuation(self.CALLEE_TEXTS)
-        bot = self._without_punctuation(self.BOT_TEXTS)
-        assert check_coherence(callee, bot)
-        assert coherence_score(callee, bot) > 0
-
-    def test_punctuated_on_topic_replies_are_coherent(self) -> None:
-        assert check_coherence(list(self.CALLEE_TEXTS), list(self.BOT_TEXTS))
-
-    def test_score_ignores_sentence_punctuation(self) -> None:
-        punctuated = coherence_score(list(self.CALLEE_TEXTS), list(self.BOT_TEXTS))
-        bare = coherence_score(
-            self._without_punctuation(self.CALLEE_TEXTS),
-            self._without_punctuation(self.BOT_TEXTS),
-        )
-        assert punctuated == pytest.approx(bare)
-
-    def test_unpunctuated_stopword_only_replies_are_not_judged(self) -> None:
-        assert check_coherence(["Yes", "Okay"], ["Is this Jordan", "Great"])
-
-    def test_punctuated_stopword_only_replies_are_not_judged(self) -> None:
-        # "Yes." and "Okay." are stopwords; a callee who only confirms gives the
-        # heuristic nothing to compare and must not be flagged as an answer bot.
-        assert check_coherence(["Yes.", "Okay."], ["Is this Jordan?", "Great."])

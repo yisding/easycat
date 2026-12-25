@@ -32,7 +32,7 @@ Prefer the `just` recipes when available; they shell out through `uv`.
   `integration_external`, and `serial` tests are excluded by the default
   `addopts` and require explicit `-m` selection.
 - `uv run pytest tests/tts/test_tts_openai.py`: run a focused test file.
-- `uv run pytest tests/transports/test_webrtc_config.py tests/transports/test_webrtc_lifecycle_server.py tests/transports/test_webrtc_stats_artifacts.py tests/transports/test_webrtc_outbound_audio.py tests/transports/test_webrtc_auth_browser_playground.py`: run focused WebRTC transport tests.
+- `uv run pytest tests/transports/test_webrtc_config.py tests/transports/test_webrtc_transport.py tests/transports/test_webrtc_offers.py tests/transports/test_webrtc_stats_artifacts.py tests/transports/test_webrtc_outbound_audio.py tests/transports/test_browser_page.py`: run focused WebRTC transport tests.
 - `uv run easycat doctor --json`: emit parseable first-run environment checks.
 - `uv run easycat doctor --env-file .env --json`: emit the same checks after
   loading project `.env` keys.

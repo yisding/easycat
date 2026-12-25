@@ -1,10 +1,9 @@
-"""WebTransport server wiring and H3 protocol tests."""
+"""The WebTransport listener: how it starts, takes clients, and stops."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import fields
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, Mock
@@ -13,12 +12,10 @@ import pytest
 
 import easycat.transports._webtransport_h3 as h3_module
 import easycat.transports.webtransport as webtransport_module
-from easycat._internal.auth import BearerTokenAuth
 from easycat._internal.task_scope import RuntimeScope, RuntimeScopeState, RuntimeSupervisor
 from easycat.app import VoiceApp
 from easycat.server import WebTransportServerConfig
 from easycat.transports._webtransport_h3 import (
-    _get_protocol_class,
     _preflight_aioquic_backpressure_api,
 )
 from easycat.transports.webtransport import (
@@ -27,7 +24,12 @@ from easycat.transports.webtransport import (
     WebTransportTransportConfig,
 )
 
-from ._webtransport_helpers import _aioquic_available, _FakeH3, _FakeQuicProtocol
+from ._webtransport_helpers import (
+    _aioquic_available,
+    _build_connection_transport,
+    _FakeH3,
+    _FakeQuicProtocol,
+)
 
 
 class TestWebTransportServerWiring:
@@ -37,27 +39,6 @@ class TestWebTransportServerWiring:
         assert config.auth_token is None
         assert config.allow_query_token is False
         assert config.unsafe_allow_no_auth is False
-
-    def test_auth_fields_preserve_existing_positional_config_order(self) -> None:
-        names = [field.name for field in fields(WebTransportTransportConfig)]
-        assert names[:9] == [
-            "host",
-            "port",
-            "certfile",
-            "keyfile",
-            "audio_format",
-            "max_pending_chunks",
-            "outbound_max_pending",
-            "path",
-            "max_concurrent_sessions",
-        ]
-        assert names[9:] == [
-            "auth_token",
-            "allow_query_token",
-            "unsafe_allow_no_auth",
-            "max_pending_bytes",
-            "force_shutdown_timeout_s",
-        ]
 
     def test_server_keeps_auth_token_out_of_per_session_config(self) -> None:
         async def _noop(transport: WebTransportConnectionTransport) -> None:
@@ -71,7 +52,6 @@ class TestWebTransportServerWiring:
         assert server._auth_policy is not None
         assert server._session_config.auth_token is None
 
-    @pytest.mark.asyncio
     @pytest.mark.skipif(
         not _aioquic_available(),
         reason="aioquic not installed ([webtransport] extra)",
@@ -79,7 +59,6 @@ class TestWebTransportServerWiring:
     async def test_installed_aioquic_passes_backpressure_preflight(self) -> None:
         _preflight_aioquic_backpressure_api()
 
-    @pytest.mark.asyncio
     async def test_backpressure_preflight_rejects_missing_private_buffer(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -120,7 +99,6 @@ class TestWebTransportServerWiring:
         ):
             _preflight_aioquic_backpressure_api()
 
-    @pytest.mark.asyncio
     async def test_start_preflights_before_binding(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -152,7 +130,6 @@ class TestWebTransportServerWiring:
         assert server._server is None
         assert server._started is False
 
-    @pytest.mark.asyncio
     async def test_start_requires_cert(self) -> None:
         async def _noop(transport: WebTransportConnectionTransport) -> None:
             await transport.wait_closed()
@@ -161,7 +138,6 @@ class TestWebTransportServerWiring:
         with pytest.raises(ValueError, match="certfile and keyfile"):
             await server.start()
 
-    @pytest.mark.asyncio
     @pytest.mark.parametrize("auth_token", [None, "   "])
     async def test_start_refuses_public_bind_without_auth_before_tls_setup(
         self,
@@ -184,7 +160,6 @@ class TestWebTransportServerWiring:
         assert "0.0.0.0" in str(exc.value)
         assert "unsafe_allow_no_auth" in str(exc.value)
 
-    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "config",
         [
@@ -202,7 +177,6 @@ class TestWebTransportServerWiring:
         with pytest.raises(ValueError, match="certfile and keyfile"):
             await WebTransportServer(config, _noop).start()
 
-    @pytest.mark.asyncio
     async def test_stop_is_idempotent_before_start(self) -> None:
         async def _noop(transport: WebTransportConnectionTransport) -> None:
             await transport.wait_closed()
@@ -238,7 +212,6 @@ class TestWebTransportServerWiring:
             lambda *_args, **_kwargs: SimpleNamespace(serve=serve),
         )
 
-    @pytest.mark.asyncio
     async def test_start_authorizes_the_backend_capability(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -271,7 +244,6 @@ class TestWebTransportServerWiring:
         assert server._server is None
         assert server._started is False
 
-    @pytest.mark.asyncio
     async def test_start_preserves_exact_backend_exception(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -292,7 +264,6 @@ class TestWebTransportServerWiring:
         assert server._server is None
         assert server._started is False
 
-    @pytest.mark.asyncio
     async def test_concurrent_starts_bind_one_server(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -330,7 +301,6 @@ class TestWebTransportServerWiring:
         bound.close.assert_called_once()
         bound.wait_closed.assert_awaited_once()
 
-    @pytest.mark.asyncio
     async def test_restart_reopens_session_admission(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -362,7 +332,6 @@ class TestWebTransportServerWiring:
         second_bound.close.assert_called_once()
         second_bound.wait_closed.assert_awaited_once()
 
-    @pytest.mark.asyncio
     async def test_stop_during_start_waits_then_closes_published_server(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -396,7 +365,6 @@ class TestWebTransportServerWiring:
         bound.close.assert_called_once()
         bound.wait_closed.assert_awaited_once()
 
-    @pytest.mark.asyncio
     async def test_stop_rejects_late_session_during_wait_closed(self) -> None:
         wait_closed_entered = asyncio.Event()
         release_wait_closed = asyncio.Event()
@@ -423,9 +391,9 @@ class TestWebTransportServerWiring:
 
         late_protocol = _FakeQuicProtocol()
         late_transport = WebTransportConnectionTransport(
-            _h3=_FakeH3(),  # type: ignore[arg-type]
-            _quic_protocol=late_protocol,  # type: ignore[arg-type]
-            _session_id=0,
+            h3=_FakeH3(),  # type: ignore[arg-type]
+            quic_protocol=late_protocol,  # type: ignore[arg-type]
+            session_id=0,
         )
         assert server._can_accept_session() is False
         server._dispatch_session(late_transport)
@@ -442,7 +410,6 @@ class TestWebTransportServerWiring:
         assert server._server is None
         assert server._handler_tasks == set()
 
-    @pytest.mark.asyncio
     async def test_server_cleanup_failures_are_best_effort_and_retryable(self) -> None:
         async def _noop(_transport: WebTransportConnectionTransport) -> None:
             return
@@ -475,7 +442,6 @@ class TestWebTransportServerWiring:
         assert server._server is None
         assert server._cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_server_stop_does_not_hide_attribute_error_from_wait_closed(self) -> None:
         async def _noop(_transport: WebTransportConnectionTransport) -> None:
             return
@@ -498,7 +464,6 @@ class TestWebTransportServerWiring:
         assert server._cleanup_error is wait_error
         assert server._server is bound
 
-    @pytest.mark.asyncio
     async def test_handler_disconnect_failure_is_retained_and_retried_by_stop(self) -> None:
         async def _noop(_transport: WebTransportConnectionTransport) -> None:
             return
@@ -509,7 +474,7 @@ class TestWebTransportServerWiring:
         )
         server._started = True
         server._accepting_sessions = True
-        transport = WebTransportConnectionTransport()
+        transport = _build_connection_transport()
         stop_error = RuntimeError("session stop failed once")
         session = SimpleNamespace(
             start=AsyncMock(),
@@ -532,7 +497,6 @@ class TestWebTransportServerWiring:
         assert server._pending_transport_cleanup == set()
         assert server._cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_handler_does_not_suppress_process_control_from_disconnect(self) -> None:
         async def _noop(_transport: WebTransportConnectionTransport) -> None:
             return
@@ -551,13 +515,12 @@ class TestWebTransportServerWiring:
         assert server._pending_transport_cleanup == set()
         assert server._cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_stop_retains_transport_cleanup_until_a_later_retry_succeeds(self) -> None:
         async def _noop(_transport: WebTransportConnectionTransport) -> None:
             return
 
         server = WebTransportServer(WebTransportTransportConfig(), _noop)
-        transport = WebTransportConnectionTransport()
+        transport = _build_connection_transport()
         first_error = RuntimeError("handler disconnect failed")
         retry_error = RuntimeError("server stop retry failed")
         session = SimpleNamespace(
@@ -581,7 +544,6 @@ class TestWebTransportServerWiring:
         assert server._pending_transport_cleanup == set()
         assert server._cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_cancelled_stop_blocks_restart_until_server_cleanup_retry(self) -> None:
         wait_entered = asyncio.Event()
 
@@ -617,7 +579,6 @@ class TestWebTransportServerWiring:
         assert server._server is None
         assert server._cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_stop_bounds_cancellation_resistant_handler_until_retry(self) -> None:
         handler_started = asyncio.Event()
         release_handler = asyncio.Event()
@@ -661,7 +622,6 @@ class TestWebTransportServerWiring:
         assert server._handler_tasks == set()
         assert server._cleanup_error is None
 
-    @pytest.mark.asyncio
     async def test_stop_bounds_cancellation_resistant_listener_until_retry(self) -> None:
         wait_entered = asyncio.Event()
         release_wait_closed = asyncio.Event()
@@ -720,7 +680,6 @@ class TestWebTransportServerWiring:
         assert bound.wait_closed.await_count == 1
         assert standalone.state is RuntimeScopeState.CLOSED
 
-    @pytest.mark.asyncio
     async def test_listener_close_uses_attached_server_scope(self) -> None:
         wait_entered = asyncio.Event()
         release_wait_closed = asyncio.Event()
@@ -754,7 +713,6 @@ class TestWebTransportServerWiring:
 
         assert not root.tasks("webtransport_listener_close")
 
-    @pytest.mark.asyncio
     async def test_attached_listener_timeout_detaches_waiter_from_root(self) -> None:
         wait_entered = asyncio.Event()
         release_wait_closed = asyncio.Event()
@@ -799,11 +757,9 @@ class TestWebTransportServerWiring:
         await server.stop()
         await root.close()
 
-    @pytest.mark.asyncio
     async def test_stop_safe_when_called_from_within_handler(self) -> None:
         """A handler that triggers ``server.stop()`` mustn't deadlock by
-        gathering its own task (regression for review #3/#8).
-        """
+        gathering its own task."""
         server = WebTransportServer(
             WebTransportTransportConfig(certfile="cert.pem", keyfile="key.pem"),
             lambda transport: asyncio.sleep(0),  # type: ignore[arg-type]
@@ -814,7 +770,7 @@ class TestWebTransportServerWiring:
         # ``asyncio.current_task()`` inside ``stop()`` reliably matches
         # the handler-task registration on every Python version.
         # (3.11's ``asyncio.wait_for`` wraps the inner coro in a new
-        # task, which would otherwise mask the regression we're guarding.)
+        # task, which would otherwise hide a deadlock.)
         async def handler_calls_stop() -> None:
             handler_task = asyncio.current_task()
             assert handler_task is not None
@@ -824,12 +780,8 @@ class TestWebTransportServerWiring:
         await asyncio.wait_for(asyncio.create_task(handler_calls_stop()), timeout=1)
         await server.stop()
 
-    @pytest.mark.asyncio
     async def test_max_concurrent_sessions_force_closes_overflow(self) -> None:
-        """The real dispatch path must accept up to the cap and **force-close**
-        the over-cap connection (regression: ``disconnect()`` was a no-op
-        pre-``connect()`` so the cap wasn't actually enforced).
-        """
+        """``disconnect()`` does nothing before ``connect()``, so it cannot turn one away."""
         cfg = WebTransportTransportConfig(
             certfile="cert.pem",
             keyfile="key.pem",
@@ -853,9 +805,9 @@ class TestWebTransportServerWiring:
         def _make_transport() -> tuple[WebTransportConnectionTransport, _FakeQuicProtocol]:
             proto = _FakeQuicProtocol()
             t = WebTransportConnectionTransport(
-                _h3=_FakeH3(),  # type: ignore[arg-type]
-                _quic_protocol=proto,  # type: ignore[arg-type]
-                _session_id=0,
+                h3=_FakeH3(),  # type: ignore[arg-type]
+                quic_protocol=proto,  # type: ignore[arg-type]
+                session_id=0,
             )
             return t, proto
 
@@ -868,13 +820,12 @@ class TestWebTransportServerWiring:
         # Third session is over the cap → force-closed, handler not invoked.
         overflow, overflow_proto = _make_transport()
         server._dispatch_session(overflow)
-        assert overflow_proto.close_calls == [(0, "session cap reached")]
+        assert overflow_proto.close_calls == [(0, "server not accepting sessions")]
         assert len(server._handler_tasks) == 2
 
         release_handlers.set()
         await asyncio.gather(*server._handler_tasks, return_exceptions=True)
 
-    @pytest.mark.asyncio
     async def test_dispatch_handler_uses_attached_server_scope(self) -> None:
         started = asyncio.Event()
         release = asyncio.Event()
@@ -897,9 +848,9 @@ class TestWebTransportServerWiring:
         server._started = True
         server._accepting_sessions = True
         transport = WebTransportConnectionTransport(
-            _h3=_FakeH3(),  # type: ignore[arg-type]
-            _quic_protocol=_FakeQuicProtocol(),  # type: ignore[arg-type]
-            _session_id=0,
+            h3=_FakeH3(),  # type: ignore[arg-type]
+            quic_protocol=_FakeQuicProtocol(),  # type: ignore[arg-type]
+            session_id=0,
         )
 
         server._dispatch_session(transport)
@@ -916,7 +867,6 @@ class TestWebTransportServerWiring:
         assert not root.tasks("webtransport_handler")
         await server.stop()
 
-    @pytest.mark.asyncio
     async def test_completed_standalone_handler_closes_local_runtime_root(self) -> None:
         release = asyncio.Event()
         server = WebTransportServer(
@@ -926,9 +876,9 @@ class TestWebTransportServerWiring:
         server._started = True
         server._accepting_sessions = True
         transport = WebTransportConnectionTransport(
-            _h3=_FakeH3(),  # type: ignore[arg-type]
-            _quic_protocol=_FakeQuicProtocol(),  # type: ignore[arg-type]
-            _session_id=0,
+            h3=_FakeH3(),  # type: ignore[arg-type]
+            quic_protocol=_FakeQuicProtocol(),  # type: ignore[arg-type]
+            session_id=0,
         )
 
         server._dispatch_session(transport)
@@ -942,7 +892,6 @@ class TestWebTransportServerWiring:
         await server.stop()
         assert standalone.state is RuntimeScopeState.CLOSED
 
-    @pytest.mark.asyncio
     async def test_standalone_handler_remains_visible_through_transport_cleanup(self) -> None:
         disconnect_started = asyncio.Event()
         release_disconnect = asyncio.Event()
@@ -953,9 +902,9 @@ class TestWebTransportServerWiring:
         server._started = True
         server._accepting_sessions = True
         transport = WebTransportConnectionTransport(
-            _h3=_FakeH3(),  # type: ignore[arg-type]
-            _quic_protocol=_FakeQuicProtocol(),  # type: ignore[arg-type]
-            _session_id=0,
+            h3=_FakeH3(),  # type: ignore[arg-type]
+            quic_protocol=_FakeQuicProtocol(),  # type: ignore[arg-type]
+            session_id=0,
         )
         transport.connect = AsyncMock()
 
@@ -977,7 +926,6 @@ class TestWebTransportServerWiring:
         assert not server._handler_tasks
         await server.stop()
 
-    @pytest.mark.asyncio
     async def test_can_accept_session_gate_reflects_cap(self) -> None:
         """``_can_accept_session`` is the pre-200 gate: the protocol consults
         it before sending the 200 so an over-cap CONNECT gets a clean 503
@@ -1036,7 +984,6 @@ class _FakeAcceptedWebTransport:
         await self.closed.wait()
 
 
-@pytest.mark.asyncio
 async def test_the_webtransport_server_manages_session_lifecycle(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1092,7 +1039,6 @@ async def test_the_webtransport_server_manages_session_lifecycle(
             await asyncio.wait_for(task, timeout=1)
 
 
-@pytest.mark.asyncio
 async def test_webtransport_shutdown_surfaces_failed_session_report(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -1122,356 +1068,3 @@ async def test_webtransport_shutdown_surfaces_failed_session_report(
     assert "webtransport teardown failed" in caplog.text
     server.stop.assert_awaited_once()
     manager.stop_all.assert_awaited_once()
-
-
-@pytest.mark.skipif(
-    not _aioquic_available(),
-    reason="aioquic not installed ([webtransport] extra)",
-)
-def test_protocol_rejects_stream_data_for_other_session() -> None:
-    """A QUIC connection accepts exactly one WebTransport session.  Stream
-    data tagged with a *different* ``session_id`` (e.g. a stream opened
-    against a CONNECT we rejected with 409) must never be fed into the one
-    accepted session.
-    """
-    from aioquic.h3.events import WebTransportStreamDataReceived
-
-    class _Recorder:
-        def __init__(self) -> None:
-            self.fed: list[tuple[int, bytes, bool]] = []
-
-        def _feed_stream_data(self, stream_id: int, data: bytes, ended: bool) -> None:
-            self.fed.append((stream_id, data, ended))
-
-    cls = _get_protocol_class()
-    proto = cls.__new__(cls)  # skip QUIC-bound __init__
-    proto._h3 = object()  # only asserted non-None
-    rec = _Recorder()
-    proto._wt_transport = rec  # type: ignore[assignment]
-    proto._accepted_session_id = 5
-
-    proto._handle_h3_event(
-        WebTransportStreamDataReceived(data=b"hi", stream_id=8, stream_ended=False, session_id=5)
-    )
-    proto._handle_h3_event(
-        WebTransportStreamDataReceived(data=b"x", stream_id=12, stream_ended=False, session_id=9)
-    )
-    # Only the matching-session frame was dispatched.
-    assert rec.fed == [(8, b"hi", False)]
-
-
-class _LostRecorder:
-    """Stand-in transport that records ``_mark_connection_lost`` calls."""
-
-    def __init__(self) -> None:
-        self.lost_calls = 0
-
-    def _mark_connection_lost(self) -> None:
-        self.lost_calls += 1
-
-
-@pytest.mark.skipif(
-    not _aioquic_available(),
-    reason="aioquic not installed ([webtransport] extra)",
-)
-def test_quic_connection_terminated_marks_session_lost() -> None:
-    """A peer QUIC CONNECTION_CLOSE / idle timeout arrives as a
-    ``ConnectionTerminated`` QUIC event (never as asyncio
-    ``connection_lost()`` on the per-connection protocol).  It must still mark
-    the transport disconnected so ``wait_closed()`` unblocks.
-    """
-    from aioquic.quic.events import ConnectionTerminated
-
-    cls = _get_protocol_class()
-    proto = cls.__new__(cls)  # skip QUIC-bound __init__
-    rec = _LostRecorder()
-    proto._wt_transport = rec  # type: ignore[assignment]
-
-    proto.quic_event_received(
-        ConnectionTerminated(error_code=0, frame_type=None, reason_phrase="bye")
-    )
-    assert rec.lost_calls == 1
-
-
-@pytest.mark.skipif(
-    not _aioquic_available(),
-    reason="aioquic not installed ([webtransport] extra)",
-)
-def test_connect_stream_fin_marks_session_lost() -> None:
-    """A browser ``transport.close()`` FINs the CONNECT stream; aioquic
-    surfaces that as a ``DataReceived`` with ``stream_ended`` on the accepted
-    session/CONNECT stream id.  That must tear the session down — a FIN on a
-    *different* stream, or a non-final DATA frame, must not.
-    """
-    from aioquic.h3.events import DataReceived
-
-    cls = _get_protocol_class()
-    proto = cls.__new__(cls)  # skip QUIC-bound __init__
-    proto._h3 = object()  # only asserted non-None
-    rec = _LostRecorder()
-    proto._wt_transport = rec  # type: ignore[assignment]
-    proto._accepted_session_id = 5
-
-    # FIN on an unrelated stream id → not our session.
-    proto._handle_h3_event(DataReceived(data=b"", stream_id=9, stream_ended=True))
-    # Non-final data on the CONNECT stream → session still open.
-    proto._handle_h3_event(DataReceived(data=b"x", stream_id=5, stream_ended=False))
-    assert rec.lost_calls == 0
-
-    # Lone FIN on the accepted CONNECT/session stream → session closed.
-    proto._handle_h3_event(DataReceived(data=b"", stream_id=5, stream_ended=True))
-    assert rec.lost_calls == 1
-
-
-@pytest.mark.skipif(
-    not _aioquic_available(),
-    reason="aioquic not installed ([webtransport] extra)",
-)
-def test_termination_paths_are_noop_without_accepted_session() -> None:
-    """Termination events for a connection that never had an accepted session
-    (e.g. a CONNECT rejected with 503) must be safe no-ops."""
-    from aioquic.h3.events import DataReceived
-    from aioquic.quic.events import ConnectionTerminated
-
-    cls = _get_protocol_class()
-    proto = cls.__new__(cls)  # skip QUIC-bound __init__
-    proto._h3 = object()
-    proto._wt_transport = None
-    proto._accepted_session_id = None
-
-    proto.quic_event_received(
-        ConnectionTerminated(error_code=0, frame_type=None, reason_phrase="")
-    )
-    proto._handle_h3_event(DataReceived(data=b"", stream_id=7, stream_ended=True))
-
-
-class _RecordingH3:
-    """Records ``send_headers`` so accept/reject decisions can be asserted."""
-
-    def __init__(self) -> None:
-        self.sent: list[tuple[int, list[tuple[bytes, bytes]], bool]] = []
-
-    def send_headers(
-        self, stream_id: int, headers: list[tuple[bytes, bytes]], end_stream: bool = False
-    ) -> None:
-        self.sent.append((stream_id, headers, end_stream))
-
-
-def _connect_protocol(auth_policy: BearerTokenAuth | None) -> tuple[Any, _RecordingH3, list[Any]]:
-    cls = _get_protocol_class()
-    proto = cls.__new__(cls)  # skip QUIC-bound __init__
-    h3 = _RecordingH3()
-    proto._h3 = h3  # type: ignore[assignment]
-    proto._accept_path = "/easycat"
-    proto._wt_transport = None
-    proto._accepted_session_id = None
-    on_session_calls: list[Any] = []
-    proto._on_session = on_session_calls.append
-    proto._can_accept = lambda: True
-    proto._session_config = WebTransportTransportConfig()
-    proto._auth_policy = auth_policy
-    proto.transmit = lambda: None  # type: ignore[method-assign]
-    return proto, h3, on_session_calls
-
-
-@pytest.mark.skipif(
-    not _aioquic_available(),
-    reason="aioquic not installed ([webtransport] extra)",
-)
-@pytest.mark.parametrize(
-    "authorization",
-    [None, b"Bearer wrong"],
-)
-def test_connect_bearer_auth_rejects_missing_or_invalid_token(
-    authorization: bytes | None,
-) -> None:
-    from aioquic.h3.events import HeadersReceived
-
-    proto, h3, on_session_calls = _connect_protocol(BearerTokenAuth(token="sekrit"))
-    headers = [
-        (b":method", b"CONNECT"),
-        (b":protocol", b"webtransport"),
-        (b":path", b"/easycat"),
-    ]
-    if authorization is not None:
-        headers.append((b"authorization", authorization))
-
-    proto._handle_h3_event(HeadersReceived(headers=headers, stream_id=0, stream_ended=False))
-
-    assert proto._wt_transport is None
-    assert on_session_calls == []
-    assert dict(h3.sent[0][1]).get(b":status") == b"401"
-    assert dict(h3.sent[0][1]).get(b"www-authenticate") == b"Bearer"
-    assert h3.sent[0][2] is True
-
-
-@pytest.mark.skipif(
-    not _aioquic_available(),
-    reason="aioquic not installed ([webtransport] extra)",
-)
-def test_connect_bearer_auth_accepts_correct_header() -> None:
-    from aioquic.h3.events import HeadersReceived
-
-    proto, h3, on_session_calls = _connect_protocol(BearerTokenAuth(token="sekrit"))
-    proto._handle_h3_event(
-        HeadersReceived(
-            headers=[
-                (b":method", b"CONNECT"),
-                (b":protocol", b"webtransport"),
-                (b":path", b"/easycat"),
-                (b"authorization", b"Bearer sekrit"),
-            ],
-            stream_id=0,
-            stream_ended=False,
-        )
-    )
-
-    assert proto._wt_transport is not None
-    assert len(on_session_calls) == 1
-    assert dict(h3.sent[0][1]).get(b":status") == b"200"
-
-
-@pytest.mark.skipif(
-    not _aioquic_available(),
-    reason="aioquic not installed ([webtransport] extra)",
-)
-@pytest.mark.parametrize(
-    ("allow_query_token", "expected_status"),
-    [(False, b"401"), (True, b"200")],
-)
-def test_connect_query_token_requires_explicit_opt_in(
-    allow_query_token: bool,
-    expected_status: bytes,
-) -> None:
-    from aioquic.h3.events import HeadersReceived
-
-    proto, h3, on_session_calls = _connect_protocol(
-        BearerTokenAuth(token="sekrit", allow_query_token=allow_query_token)
-    )
-    proto._handle_h3_event(
-        HeadersReceived(
-            headers=[
-                (b":method", b"CONNECT"),
-                (b":protocol", b"webtransport"),
-                (b":path", b"/easycat?token=sekrit"),
-            ],
-            stream_id=0,
-            stream_ended=False,
-        )
-    )
-
-    assert dict(h3.sent[0][1]).get(b":status") == expected_status
-    assert len(on_session_calls) == (1 if allow_query_token else 0)
-
-
-@pytest.mark.skipif(
-    not _aioquic_available(),
-    reason="aioquic not installed ([webtransport] extra)",
-)
-def test_connect_malformed_path_is_rejected_without_protocol_crash() -> None:
-    from aioquic.h3.events import HeadersReceived
-
-    proto, h3, on_session_calls = _connect_protocol(None)
-    proto._handle_h3_event(
-        HeadersReceived(
-            headers=[
-                (b":method", b"CONNECT"),
-                (b":protocol", b"webtransport"),
-                (b":path", b"//[malformed"),
-            ],
-            stream_id=0,
-            stream_ended=False,
-        )
-    )
-
-    assert dict(h3.sent[0][1]).get(b":status") == b"400"
-    assert on_session_calls == []
-
-
-@pytest.mark.skipif(
-    not _aioquic_available(),
-    reason="aioquic not installed ([webtransport] extra)",
-)
-def test_connect_with_end_stream_is_rejected_without_session() -> None:
-    """A CONNECT whose HEADERS arrive with END_STREAM set is malformed for
-    WebTransport (the CONNECT stream must stay open).  aioquic surfaces that
-    only as ``HeadersReceived(stream_ended=True)`` — no later ``DataReceived``
-    FIN ever fires — so accepting it would create a transport whose
-    ``wait_closed()`` only unblocks at the QUIC idle timeout, pinning a
-    session slot.  It must be rejected (400) with no transport created.
-    """
-    from aioquic.h3.events import HeadersReceived
-
-    cls = _get_protocol_class()
-    proto = cls.__new__(cls)  # skip QUIC-bound __init__
-    h3 = _RecordingH3()
-    proto._h3 = h3  # type: ignore[assignment]
-    proto._accept_path = "/easycat"
-    proto._wt_transport = None
-    proto._accepted_session_id = None
-    on_session_calls: list[Any] = []
-    proto._on_session = on_session_calls.append
-    proto._can_accept = lambda: True
-    proto.transmit = lambda: None  # type: ignore[method-assign]
-
-    proto._handle_h3_event(
-        HeadersReceived(
-            headers=[
-                (b":method", b"CONNECT"),
-                (b":protocol", b"webtransport"),
-                (b":path", b"/easycat"),
-            ],
-            stream_id=0,
-            stream_ended=True,
-        )
-    )
-
-    assert proto._wt_transport is None
-    assert on_session_calls == []  # handler never invoked
-    assert len(h3.sent) == 1
-    sid, hdrs, end = h3.sent[0]
-    assert sid == 0
-    assert dict(hdrs).get(b":status") == b"400"
-    assert end is True
-
-
-@pytest.mark.skipif(
-    not _aioquic_available(),
-    reason="aioquic not installed ([webtransport] extra)",
-)
-def test_connect_without_end_stream_is_accepted() -> None:
-    """Sanity counterpart: a well-formed CONNECT (HEADERS without END_STREAM)
-    is accepted with a 200 and creates the per-session transport.
-    """
-    from aioquic.h3.events import HeadersReceived
-
-    cls = _get_protocol_class()
-    proto = cls.__new__(cls)  # skip QUIC-bound __init__
-    h3 = _RecordingH3()
-    proto._h3 = h3  # type: ignore[assignment]
-    proto._accept_path = "/easycat"
-    proto._wt_transport = None
-    proto._accepted_session_id = None
-    on_session_calls: list[Any] = []
-    proto._on_session = on_session_calls.append
-    proto._can_accept = lambda: True
-    proto._session_config = WebTransportTransportConfig()
-    proto.transmit = lambda: None  # type: ignore[method-assign]
-
-    proto._handle_h3_event(
-        HeadersReceived(
-            headers=[
-                (b":method", b"CONNECT"),
-                (b":protocol", b"webtransport"),
-                (b":path", b"/easycat"),
-            ],
-            stream_id=0,
-            stream_ended=False,
-        )
-    )
-
-    assert proto._wt_transport is not None
-    assert len(on_session_calls) == 1
-    _sid, hdrs, end = h3.sent[0]
-    assert dict(hdrs).get(b":status") == b"200"
-    assert end is False

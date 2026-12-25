@@ -24,15 +24,14 @@ from typing import TYPE_CHECKING
 from easycat._internal.lazy_exports import lazy_exports
 
 if TYPE_CHECKING:
+    from easycat._internal.auth import bearer_token_matches as bearer_token_matches
     from easycat.audio.dtmf_tones import DTMFToneConfig as DTMFToneConfig
     from easycat.audio.dtmf_tones import DTMFTonePlayback as DTMFTonePlayback
     from easycat.audio.dtmf_tones import render_dtmf_mulaw as render_dtmf_mulaw
     from easycat.audio.dtmf_tones import render_dtmf_pcm16 as render_dtmf_pcm16
     from easycat.telephony.call_identity import CallIdentity as CallIdentity
     from easycat.telephony.call_sessions import CallSessionIndex as CallSessionIndex
-    from easycat.telephony.compliance import AIDisclosureConfig as AIDisclosureConfig
     from easycat.telephony.compliance import AsyncDNCStore as AsyncDNCStore
-    from easycat.telephony.compliance import CallBlocked as CallBlocked
     from easycat.telephony.compliance import DNCList as DNCList
     from easycat.telephony.compliance import DNCStore as DNCStore
     from easycat.telephony.compliance import SQLiteDNCList as SQLiteDNCList
@@ -52,7 +51,6 @@ if TYPE_CHECKING:
     from easycat.telephony.ivr import IVRDTMFSender as IVRDTMFSender
     from easycat.telephony.ivr import IVRNavigator as IVRNavigator
     from easycat.telephony.ivr import IVRNavigatorConfig as IVRNavigatorConfig
-    from easycat.telephony.number_health import CallDispositionTracker as CallDispositionTracker
     from easycat.telephony.number_health import NumberHealthMonitor as NumberHealthMonitor
     from easycat.telephony.outbound import OutboundCallManager as OutboundCallManager
     from easycat.telephony.outbound import OutboundCallManagerState as OutboundCallManagerState
@@ -91,7 +89,6 @@ if TYPE_CHECKING:
         verify_telnyx_webhook_signature as verify_telnyx_webhook_signature,
     )
     from easycat.telephony.twilio_app import TwilioAppSettings as TwilioAppSettings
-    from easycat.telephony.twilio_app import bearer_token_matches as bearer_token_matches
     from easycat.telephony.twilio_app import (
         twilio_app_settings_from_env as twilio_app_settings_from_env,
     )
@@ -124,8 +121,6 @@ if TYPE_CHECKING:
     from easycat.telephony.twiml import (
         validate_twilio_webhook_signature as validate_twilio_webhook_signature,
     )
-    from easycat.telephony.voicemail import VoicemailDetector as VoicemailDetector
-    from easycat.telephony.voicemail import VoicemailDetectorConfig as VoicemailDetectorConfig
 else:
     __getattr__, __dir__, __all__ = lazy_exports(
         __name__,
@@ -168,7 +163,7 @@ else:
             "validate_twilio_webhook_signature": "easycat.telephony.twiml",
             # Twilio app settings
             "TwilioAppSettings": "easycat.telephony.twilio_app",
-            "bearer_token_matches": "easycat.telephony.twilio_app",
+            "bearer_token_matches": "easycat._internal.auth",
             "twilio_app_settings_from_env": "easycat.telephony.twilio_app",
             # Telnyx protocol helpers
             "build_answer_payload": "easycat.telephony.telnyx_webhooks",
@@ -182,9 +177,6 @@ else:
             # Telnyx app settings
             "TelnyxAppSettings": "easycat.telephony.telnyx_app",
             "telnyx_app_settings_from_env": "easycat.telephony.telnyx_app",
-            # Voicemail
-            "VoicemailDetector": "easycat.telephony.voicemail",
-            "VoicemailDetectorConfig": "easycat.telephony.voicemail",
             # Outbound calls
             "OutboundCallManager": "easycat.telephony.outbound",
             "OutboundCallManagerState": "easycat.telephony.outbound",
@@ -205,16 +197,13 @@ else:
             "IVRNavigator": "easycat.telephony.ivr",
             "IVRNavigatorConfig": "easycat.telephony.ivr",
             # Compliance / DNC
-            "AIDisclosureConfig": "easycat.telephony.compliance",
             "AsyncDNCStore": "easycat.telephony.compliance",
-            "CallBlocked": "easycat.telephony.compliance",
             "DNCList": "easycat.telephony.compliance",
             "DNCStore": "easycat.telephony.compliance",
             "SQLiteDNCList": "easycat.telephony.compliance",
             "check_calling_hours": "easycat.telephony.compliance",
             "lookup_timezone": "easycat.telephony.compliance",
             # Number health + retries
-            "CallDispositionTracker": "easycat.telephony.number_health",
             "NumberHealthMonitor": "easycat.telephony.number_health",
             "RetryDecision": "easycat.telephony.retry",
             "RetryStrategy": "easycat.telephony.retry",

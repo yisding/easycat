@@ -12,7 +12,7 @@ import logging
 import queue as thread_queue
 from dataclasses import dataclass, field
 from functools import partial
-from typing import Any, ClassVar, NoReturn
+from typing import Any, ClassVar
 
 from easycat._internal.extras import require_module
 from easycat.audio.convert import validate_pcm16_format
@@ -44,6 +44,7 @@ class _QueuedOutputChunk:
 class LocalTransportConfig:
     """Configuration for :class:`LocalTransport`."""
 
+    #: The speaker plays the bot next to the microphone.
     default_echo_cancellation_enabled: ClassVar[bool] = True
 
     audio_format: AudioFormat = field(default_factory=lambda: PCM16_MONO_24K)
@@ -51,13 +52,8 @@ class LocalTransportConfig:
     input_device: int | str | None = None
     output_device: int | str | None = None
     max_pending_in_chunks: int = 200
-    # ~10 s of speaker buffer at 20 ms/frame.  Sized to absorb faster-than-
-    # real-time TTS bursts for typical responses without dropping the tail,
-    # while keeping ``await_drain``'s playout wait (which is proportional to the
-    # queued backlog) bounded to a sane few seconds rather than the ~40 s a much
-    # larger cap would allow.  A genuine overflow now surfaces honestly via the
-    # partial-fit drop in ``send_audio`` instead of being hidden behind a giant
-    # buffer.
+    # About 10 seconds. TTS is faster than speech, so a reply piles up here. A longer
+    # queue would also make the wait for the end of playback longer.
     max_pending_out_chunks: int = 500
     # Output jitter-buffer pre-roll: silence is emitted until this many frames
     # have accumulated so a small burst of late TTS chunks does not underrun
@@ -103,20 +99,15 @@ class LocalTransportConfig:
 
 
 class LocalTransport(AudioQueueMixin):
-    """Transport backed by local microphone and speaker via ``sounddevice``.
+    """The microphone and speaker of this computer, through ``sounddevice``.
 
-    Implements the ``Transport`` protocol from :mod:`easycat.providers`.
-
-    Audio is captured from the default (or specified) input device and played
-    back on the default (or specified) output device.  Capture runs in a
-    background thread managed by ``sounddevice``; chunks are enqueued for the
-    async ``receive_audio`` iterator.  ``send_audio`` writes PCM data to an
-    ``asyncio.Queue`` that feeds the output stream callback.
+    ``sounddevice`` calls back on a thread of its own, so audio crosses to the event loop
+    through queues.
     """
 
     send_audio_is_nonblocking = True
     transport_kind = "local"
-    default_echo_cancellation_enabled = True
+    default_echo_cancellation_enabled = LocalTransportConfig.default_echo_cancellation_enabled
     reports_audio_delivery = True
 
     # Maximum number of AEC reference frames to buffer between mic callbacks.
@@ -138,16 +129,9 @@ class LocalTransport(AudioQueueMixin):
             maxsize=self._config.max_pending_out_chunks,
         )
 
-        # AEC far-end reference drain queue.  The output callback pushes raw
-        # PCM at actual speaker-playback time (not at send_audio enqueue time).
-        # The async ingress pipeline drains this queue in _process_chunk *before*
-        # AudioStage.execute() so feed_reference() is always called before
-        # AEC.process() for the corresponding mic window, which AEC3 requires to
-        # converge.  Uses a plain thread_queue.Queue because the output callback
-        # runs on the sounddevice audio thread while the drain happens on the
-        # asyncio event loop thread.
-        # Each entry carries whether the frame holds in-band DTMF tone audio,
-        # so a drained reference frame can still be masked in debug captures.
+        # What the speaker has played, for echo cancellation. The audio thread fills it
+        # and the event loop empties it. The flag marks key tones, which debug captures
+        # must be able to mask.
         self._aec_ref_queue: thread_queue.Queue[tuple[bytes, bool]] = thread_queue.Queue(
             maxsize=self._AEC_REF_QUEUE_MAX
         )
@@ -175,12 +159,8 @@ class LocalTransport(AudioQueueMixin):
         # does not repeatedly pay the pre-roll delay.
         self._primed: bool = False
 
-        # A queued chunk that is longer than the rest of the current callback
-        # frame is split across callbacks, so frames are packed back-to-back
-        # instead of padding each chunk's short tail with silence.  Only the
-        # audio thread touches ``_playout_partial``; the loop thread asks for it
-        # to be dropped by setting ``_discard_playout_partial`` after draining
-        # the queue (in ``clear_audio``/``_flush_queues``).
+        # The rest of a chunk that did not fit into the last frame. Only the audio thread
+        # touches it; the event loop sets the flag to have it dropped.
         self._playout_partial: tuple[_QueuedOutputChunk, int] | None = None
         self._discard_playout_partial = False
 
@@ -200,11 +180,7 @@ class LocalTransport(AudioQueueMixin):
 
     @property
     def audio_format(self) -> AudioFormat:
-        """PCM format of captured and played audio (the device stream format).
-
-        ``send_audio`` plays every frame at this rate regardless of the
-        chunk's own format, so outbound audio must already match it.
-        """
+        """The format of the devices, which all audio to play must have already."""
         return self._audio_format
 
     # ── Transport protocol ────────────────────────────────────────
@@ -251,26 +227,10 @@ class LocalTransport(AudioQueueMixin):
                 arr = indata
                 if hasattr(arr, "copy"):
                     arr = arr.copy()
-                # Convert float32 [-1, 1] to int16.  Round, then clip before the
-                # cast: ``astype`` truncates toward zero (a sign-dependent bias),
-                # and sounddevice/PortAudio does not hard-clamp float32 capture, so
-                # an overdriven input can exceed 1.0 and numpy's int16 cast wraps
-                # (sign-flips) rather than saturating.  Mirror the resampler sites.
-                # The 32767 scale matches the output callback's ``/= 32767.0``.
+                # Loud input can exceed 1.0, and the cast to int16 would flip its sign.
                 pcm = np.clip(np.rint(arr * 32767.0), -32768, 32767).astype(np.int16).tobytes()
                 chunk = AudioChunk(data=pcm, format=self._audio_format)
-                # ``_enqueue_chunk`` is sync-safe and emits the canonical
-                # ``inbound_queue_full`` TransportDegraded event on overflow, so
-                # local mic drops surface in the journal like every other
-                # transport.  Schedule it onto the loop from the audio thread.
-                # ``call_soon_threadsafe`` takes no kwargs, so bind callback
-                # metadata via ``partial``.
-                #
-                # The sounddevice audio thread can fire one more callback after the
-                # loop has been torn down (e.g. an abrupt Ctrl-C that closes the
-                # loop before the input stream is stopped).  Scheduling onto a
-                # closed loop raises ``RuntimeError: Event loop is closed`` from the
-                # cffi callback; guard + swallow it so shutdown stays quiet.
+                # After Ctrl-C, one more callback can come when the loop is closed.
                 if loop.is_closed():
                     return
                 try:
@@ -337,21 +297,6 @@ class LocalTransport(AudioQueueMixin):
             self._connected = True
             self._client_connected.set()  # The person at the microphone is there already.
 
-    async def _raise_failed_connect_after_cleanup(
-        self,
-        startup_error: BaseException,
-    ) -> NoReturn:
-        """Roll back partial device acquisition without losing the primary failure."""
-        try:
-            await self.disconnect()
-        except asyncio.CancelledError as cancellation:
-            if isinstance(startup_error, asyncio.CancelledError):
-                raise startup_error from cancellation
-            raise cancellation from startup_error
-        except BaseException as cleanup_error:
-            raise startup_error from cleanup_error
-        raise startup_error
-
     def _enqueue_input_chunk(self, chunk: AudioChunk, *, stream_generation: int) -> None:
         """Enqueue mic audio only while its originating stream is still current."""
         if stream_generation != self._stream_generation or not self._connected:
@@ -416,15 +361,10 @@ class LocalTransport(AudioQueueMixin):
         *,
         stream_generation: int | None = None,
     ) -> None:
-        """Speaker callback: play one frame of queued audio behind a pre-roll.
+        """Fill one frame for the speaker.
 
-        ``np`` is bound via ``partial`` at ``connect()`` time so this stays a
-        plain method (testable without ``sounddevice``) while sounddevice still
-        sees the four-argument callback signature it expects.
-
-        Every return path pushes exactly one full-frame far-end reference (real
-        audio, pre-roll silence, or underrun silence) so the AEC reference
-        stream stays 1:1 with the mic stream and AEC3 keeps converging.
+        Every path reports exactly one full frame as played, silence included: echo cancellation
+        needs as many frames from the speaker as from the microphone.
         """
         frame_bytes = self._frame_samples * self._audio_format.frame_size
 
@@ -455,12 +395,6 @@ class LocalTransport(AudioQueueMixin):
         if n < len(out_flat):
             out_flat[n:] = 0
 
-        # Push the far-end reference at actual playback time, padded/trimmed to
-        # one full frame so it matches the bytes actually emitted to the speaker
-        # (and stays 1:1 with the mic frame).  The async ingress pipeline drains
-        # this before processing the mic frame so AEC3 always receives the
-        # far-end reference before the near-end signal.  Skipped (no allocation)
-        # until an AEC consumer has attached.
         if self._aec_reference_enabled:
             if len(pcm) < frame_bytes:
                 ref = pcm + bytes(frame_bytes - len(pcm))
@@ -577,16 +511,10 @@ class LocalTransport(AudioQueueMixin):
                 raise cleanup_errors[0]
 
     async def send_audio(self, chunk: AudioChunk) -> bool:
-        """Queue an audio chunk for speaker playback.
+        """Queue audio for the speaker, in pieces of one callback frame.
 
-        Chunks larger than one callback frame are split so each enqueued
-        piece fits exactly into the output buffer without truncation.
-
-        Returns ``False`` if the device is disconnected or if the playback
-        queue lacks capacity for the full chunk, so callers don't credit the
-        caller with hearing audio that was never scheduled.  A partial fit still
-        enqueues the frames that fit (so the bot plays as much as possible) but
-        also reports ``False``, because the dropped tail was not delivered.
+        Returns ``False`` when the device is closed, or when only a part fits. That part is still
+        played, but the caller did not hear all of it.
         """
         if not self._connected:
             return False
@@ -674,14 +602,8 @@ class LocalTransport(AudioQueueMixin):
             except thread_queue.Empty:
                 break
         self._discard_playout_partial = True
-        # Deliberately do NOT drain ``_aec_ref_queue`` here: the already-played
-        # reference frames describe the bot's last words, whose echo is still
-        # arriving at the mic during the barge-in.  Retaining them lets AEC
-        # cancel that residual echo instead of mistaking it for fresh speech.
-        # The queue stays bounded by the drop-oldest policy in
-        # ``_push_aec_reference``; a full disconnect/_flush_queues clears it.
-        # Re-prime the jitter buffer so the post-barge-in utterance builds up
-        # its own pre-roll before playback resumes.
+        # Keep ``_aec_ref_queue``: the echo of the bot's last words is still arriving at
+        # the microphone, and would sound like the caller without it.
         self._primed = False
 
     def pending_playout_ms(self) -> float:

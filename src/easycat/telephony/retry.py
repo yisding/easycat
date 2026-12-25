@@ -80,14 +80,10 @@ class RetryStrategy:
         return self._states[number]
 
     def record_attempt(self, number: str, reason: str) -> RetryDecision:
-        """Record a failed call attempt and return the retry decision.
+        """Record a failed call, and decide what to do next.
 
-        Returns:
-            ``NO_RETRY`` for permanently non-retryable reasons.
-            ``SMS_FALLBACK`` once ``sms_fallback_after`` attempts are reached
-            (check ``state.exhausted`` to distinguish "retry with SMS" from
-            "exhausted, send SMS instead").
-            ``RETRY`` when a retry is allowed.
+        After ``sms_fallback_after`` attempts the answer is ``SMS_FALLBACK``; ``state.exhausted``
+        then says whether to call again as well.
         """
         state = self.get_state(number)
         state.attempts += 1

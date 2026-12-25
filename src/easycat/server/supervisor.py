@@ -13,7 +13,6 @@ import contextlib
 import inspect
 import json
 import logging
-import os
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, Protocol
@@ -40,7 +39,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SUPERVISOR_TOKEN_ENV = "EASYCAT_SUPERVISOR_TOKEN"
 SupervisorTrack = Literal["caller", "assistant"]
 _SUPERVISOR_EVENT_TASK_NAME = "supervisor_audit_emit"
 _SUPERVISOR_EVENT_COHORT = "supervisor-events"
@@ -70,12 +68,6 @@ class SupervisorWebSocket(Protocol):
     async def recv(self) -> object: ...
     async def close(self, code: int, reason: str) -> None: ...
     def __aiter__(self) -> AsyncIterator[object]: ...
-
-
-def supervisor_auth_token_from_env(name: str = SUPERVISOR_TOKEN_ENV) -> str | None:
-    """Return a trimmed supervisor token from the environment, if configured."""
-    token = os.environ.get(name, "").strip()
-    return token or None
 
 
 def supervisor_message_authorized(
@@ -128,15 +120,11 @@ async def serve_supervisor_websocket(
     subscribe_timeout_s: float = 10.0,
     allow_unauthenticated: bool = False,
 ) -> None:
-    """Serve one passive supervisor WebSocket connection.
+    """Let one supervisor listen to a call, until it ends or they leave.
 
-    The client must send ``{"type": "subscribe", "session_id": "..."}``
-    after the initial hello. The subscribe message must include a ``token``
-    string matching ``expected_token`` unless the caller explicitly opts into
-    unauthenticated mode with ``allow_unauthenticated=True``. Once subscribed, the
-    helper streams serialized audio frames from the requested
-    :class:`SessionAudioBroadcaster` until the caller session closes or the
-    supervisor disconnects.
+    The supervisor first sends ``{"type": "subscribe", "session_id": "...", "token": "..."}``.
+    The token must be ``expected_token``. Without one nobody may listen, unless
+    ``allow_unauthenticated=True`` says so.
     """
     expected_token = normalize_auth_token(expected_token)
     if expected_token is None and not allow_unauthenticated:
@@ -144,7 +132,7 @@ async def serve_supervisor_websocket(
             ws,
             code=4401,
             reason="Unauthorized",
-            message=f"Supervisor token is not configured; set {SUPERVISOR_TOKEN_ENV}.",
+            message="This server has no supervisor token, so nobody may listen.",
         )
         return
 
@@ -400,8 +388,6 @@ class SessionAudioBroadcaster:
         self._next_listener_id = 0
         self._closed = False
         self._dropped_frames = 0
-        self._consent_blocked_frames = 0
-        self._redacted_frames = 0
         self._event_tasks = _supervisor_event_tasks(session)
 
         self._subscriptions = (
@@ -416,19 +402,6 @@ class SessionAudioBroadcaster:
     @property
     def dropped_frames(self) -> int:
         return self._dropped_frames
-
-    @property
-    def consent_blocked_frames(self) -> int:
-        return self._consent_blocked_frames
-
-    @property
-    def redacted_frames(self) -> int:
-        return self._redacted_frames
-
-    @property
-    def dropped_frames_by_listener(self) -> dict[int, int]:
-        """Return dropped frame counts for currently subscribed listeners."""
-        return dict(self._listener_dropped_frames)
 
     def dropped_frames_for(self, listener_id: int) -> int:
         """Return the dropped frame count for one active listener."""
@@ -530,7 +503,6 @@ class SessionAudioBroadcaster:
             try:
                 consented = self._consent_hook(frame)
             except Exception:
-                self._consent_blocked_frames += 1
                 logger.warning(
                     "Supervisor consent hook raised for session %s; suppressing frame",
                     self._session.session_id,
@@ -539,7 +511,6 @@ class SessionAudioBroadcaster:
                 return None
             if inspect.isawaitable(consented):
                 _close_unawaited(consented)
-                self._consent_blocked_frames += 1
                 logger.warning(
                     "Supervisor consent hook returned an awaitable for session %s; "
                     "suppressing frame",
@@ -547,7 +518,6 @@ class SessionAudioBroadcaster:
                 )
                 return None
             if not consented:
-                self._consent_blocked_frames += 1
                 return None
 
         if self._redaction_hook is None:
@@ -556,7 +526,6 @@ class SessionAudioBroadcaster:
         try:
             redacted = self._redaction_hook(frame)
         except Exception:
-            self._redacted_frames += 1
             logger.warning(
                 "Supervisor redaction hook raised for session %s; suppressing frame",
                 self._session.session_id,
@@ -565,18 +534,12 @@ class SessionAudioBroadcaster:
             return None
         if inspect.isawaitable(redacted):
             _close_unawaited(redacted)
-            self._redacted_frames += 1
             logger.warning(
                 "Supervisor redaction hook returned an awaitable for session %s; "
                 "suppressing frame",
                 self._session.session_id,
             )
             return None
-        if redacted is None:
-            self._redacted_frames += 1
-            return None
-        if redacted is not frame:
-            self._redacted_frames += 1
         return redacted
 
     def _broadcast(self, frame: SupervisorAudioFrame) -> None:

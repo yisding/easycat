@@ -3,20 +3,24 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import struct
+from dataclasses import replace
 from typing import Any
 
+from easycat._internal.event_tasks import RuntimeTaskScope
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
-from easycat.transports._webtransport_session import _TAG_AUDIO, _WebTransportSession
+from easycat.transports._webtransport_session import (
+    _TAG_AUDIO,
+    _WEBTRANSPORT_WRITER_COHORT,
+    _WEBTRANSPORT_WRITER_TASK_NAME,
+    _WebTransportSession,
+)
 from easycat.transports.webtransport import WebTransportConnectionTransport
 
 
 def _audio_frame(pcm: bytes, rate: int = 16000) -> bytes:
-    """Client→server audio framing: ``[tag][4-byte BE sample-rate][PCM]``.
-
-    Symmetric with the server→client framing — the mic rate is inline so it
-    can't race a ``config`` control frame on an independent QUIC stream.
-    """
+    """What a client sends on an audio stream: ``[tag][4-byte BE sample-rate][PCM]``."""
     return bytes([_TAG_AUDIO]) + struct.pack(">I", rate) + pcm
 
 
@@ -37,11 +41,7 @@ class _FakeH3:
 
 
 class _FakeQuicConnection:
-    """Records ``reset_stream`` and raw WebTransport stream sends.
-
-    WebTransport stream payload goes out as raw QUIC stream data (not H3
-    ``DATA`` frames), so outbound framing assertions read ``sent`` here.
-    """
+    """Records ``reset_stream`` and the raw bytes of each stream in ``sent``."""
 
     def __init__(self) -> None:
         self.resets: list[tuple[int, int]] = []
@@ -55,11 +55,7 @@ class _FakeQuicConnection:
 
 
 class _FakeStreamSender:
-    """Stand-in for ``aioquic.quic.stream.QuicStreamSender``.
-
-    Only ``_buffer`` (unsent + unacked bytes) is read by the outbound
-    backpressure gate.
-    """
+    """aioquic's ``QuicStreamSender``; the backpressure gate reads only ``_buffer``."""
 
     def __init__(self, buffer: bytearray) -> None:
         self._buffer = buffer
@@ -84,11 +80,7 @@ class _FakeQuicProtocol:
 
 
 class _DegradedRecorder:
-    """Captures ``_WebTransportSession`` degraded-event emissions.
-
-    Matches the :data:`_DegradedEmitter` signature so it can be injected in
-    place of the bound ``WebTransportConnectionTransport._emit_degraded``.
-    """
+    """Records what a session would emit as ``TransportDegraded``."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, bool]] = []
@@ -115,19 +107,26 @@ def _make_session(
         h3=fake_h3,  # type: ignore[arg-type]
         quic_protocol=_FakeQuicProtocol(),  # type: ignore[arg-type]
         session_id=0,
-        target_sample_rate=target_rate,
-        audio_format=PCM16_MONO_16K,
+        audio_format=replace(PCM16_MONO_16K, sample_rate=target_rate),
         in_queue=in_q,
         out_queue=out_q,
         on_close=asyncio.Event(),
-        emit_degraded=emit_degraded,
+        emit_degraded=emit_degraded or _DegradedRecorder(),
+        writer_tasks=RuntimeTaskScope(
+            owner_label="test-writer",
+            member_name=_WEBTRANSPORT_WRITER_TASK_NAME,
+            cohort=_WEBTRANSPORT_WRITER_COHORT,
+            logger=logging.getLogger(__name__),
+            failure_message="writer failed",
+            drop_if_closed=False,
+        ),
     )
     return session, fake_h3, in_q, out_q
 
 
 def _build_connection_transport() -> WebTransportConnectionTransport:
     return WebTransportConnectionTransport(
-        _h3=_FakeH3(),  # type: ignore[arg-type]
-        _quic_protocol=_FakeQuicProtocol(),  # type: ignore[arg-type]
-        _session_id=0,
+        h3=_FakeH3(),  # type: ignore[arg-type]
+        quic_protocol=_FakeQuicProtocol(),  # type: ignore[arg-type]
+        session_id=0,
     )

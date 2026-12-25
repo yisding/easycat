@@ -16,6 +16,7 @@ from easycat.server import (
     WebSocketServerConfig,
     WebTransportServerConfig,
 )
+from easycat.transports import ICEServer
 
 EVERY_SERVER = [
     BrowserServerConfig,
@@ -145,6 +146,34 @@ def test_the_browser_settings_reach_the_signaling_routes() -> None:
     assert (routes.auth_token, routes.allow_query_token) == ("secret", True)
     assert routes.cors_allowed_origins == ("https://app.example.com",)
     assert routes.static_dir is None
+
+
+def test_the_browser_server_uses_the_turn_server_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TURN_SERVER_URL", "turn:turn.example.com:3478")
+    monkeypatch.setenv("TURN_USERNAME", "user")
+    monkeypatch.setenv("TURN_CREDENTIAL", "password")
+    monkeypatch.setenv("WEBRTC_EXPOSE_ICE_CREDENTIALS", "yes")
+
+    routes = BrowserServerConfig().signaling_config()
+    stun, turn = BrowserServerConfig().transport_config().ice_servers
+
+    assert routes.ice_servers == [stun, turn]
+    assert routes.expose_ice_credentials is True
+    assert stun.urls == ["stun:stun.l.google.com:19302"]
+    assert turn == ICEServer("turn:turn.example.com:3478", "user", "password")
+
+    in_code = BrowserServerConfig(ice_servers=[], expose_ice_credentials=False).signaling_config()
+    assert (in_code.ice_servers, in_code.expose_ice_credentials) == ([], False)
+
+
+@pytest.mark.parametrize("typo", ["", "2", "no", "ture"])
+def test_only_a_clear_yes_sends_the_turn_password_to_the_page(
+    typo: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("WEBRTC_EXPOSE_ICE_CREDENTIALS", typo)
+    assert BrowserServerConfig().signaling_config().expose_ice_credentials is False
 
 
 def test_a_caller_never_carries_the_token_of_the_server() -> None:

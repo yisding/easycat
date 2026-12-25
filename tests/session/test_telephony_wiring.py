@@ -7,10 +7,9 @@ from typing import Any
 import pytest
 
 from easycat import TelephonyConfig
-from easycat.events import DTMFAggregated
+from easycat.events import DTMF, DTMFAggregated
 from easycat.session.media_output import SessionMediaOutput
 from easycat.telephony.config import OutboundCallConfig
-from easycat.telephony.dtmf import emit_twilio_dtmf
 from easycat.telephony.ivr import DTMFDelivery, InBandDTMFDelivery, IVRNavigator
 from easycat.telephony.session_actions import (
     TelnyxSessionActionConfig,
@@ -28,7 +27,7 @@ async def test_pressed_digits_are_collected_while_the_session_runs() -> None:
 
     async def press(digits: str) -> None:
         for digit in digits:
-            await emit_twilio_dtmf({"event": "dtmf", "dtmf": {"digit": digit}}, session.event_bus)
+            await session.event_bus.emit(DTMF(digit=digit))
 
     async with session:
         await press("1#")

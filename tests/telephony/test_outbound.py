@@ -1,4 +1,4 @@
-"""Tests for outbound call manager: status callback parsing, emission, and manager lifecycle."""
+"""``OutboundCallManager`` places a call, follows it, and hangs up."""
 
 from __future__ import annotations
 
@@ -15,15 +15,13 @@ from easycat.events import (
     CallFailed,
     CallInitiated,
     CallRinging,
-    Event,
     EventBus,
     VoicemailDetected,
 )
+from easycat.telephony.call_state import OutboundCallState, OutboundCallStateMachine
 from easycat.telephony.outbound import (
     OutboundCallManager,
     OutboundCallManagerState,
-    emit_call_status,
-    parse_call_status_callback,
 )
 
 
@@ -39,211 +37,6 @@ def _make_bare_manager(event_bus: EventBus | None = None, **state: object) -> Ou
     for name, value in state.items():
         setattr(manager, name, value)
     return manager
-
-
-class TestParseCallStatusCallback:
-    @pytest.mark.parametrize(
-        "params",
-        [
-            {"CallStatus": "initiated", "CallSid": "CA123"},
-            {"CallStatus": "ringing", "CallSid": "CA123"},
-            {"CallStatus": "in-progress", "CallSid": "CA123"},
-            {"CallStatus": "completed", "CallSid": "CA123"},
-            {"CallStatus": "failed", "CallSid": "CA123"},
-        ],
-    )
-    def test_stamps_session_correlation_on_every_lifecycle_status(
-        self,
-        params: dict[str, str],
-    ) -> None:
-        result = parse_call_status_callback(params, session_id="session-1")
-
-        assert result is not None
-        assert result.session_id == "session-1"
-
-    def test_initiated_status(self) -> None:
-        result = parse_call_status_callback(
-            {"CallStatus": "initiated", "CallSid": "CA123", "To": "+1555", "From": "+1999"}
-        )
-        assert isinstance(result, CallInitiated)
-        assert result.call_sid == "CA123"
-        assert result.to == "+1555"
-        assert result.from_ == "+1999"
-
-    def test_ringing_status(self) -> None:
-        result = parse_call_status_callback({"CallStatus": "ringing", "CallSid": "CA123"})
-        assert isinstance(result, CallRinging)
-        assert result.call_sid == "CA123"
-
-    def test_answered_status(self) -> None:
-        result = parse_call_status_callback({"CallStatus": "in-progress", "CallSid": "CA123"})
-        assert isinstance(result, CallAnswered)
-        assert result.call_sid == "CA123"
-
-    def test_completed_status(self) -> None:
-        result = parse_call_status_callback(
-            {
-                "CallStatus": "completed",
-                "CallSid": "CA123",
-                "Duration": "45",
-                "To": "+1555",
-                "From": "+1999",
-            }
-        )
-        assert isinstance(result, CallEnded)
-        assert result.duration_s == 45.0
-        assert result.disposition == "completed"
-        assert result.number == "+1999"
-
-    def test_completed_status_reads_call_duration_alias(self) -> None:
-        result = parse_call_status_callback(
-            {"CallStatus": "completed", "CallSid": "CA123", "CallDuration": "45"}
-        )
-        assert isinstance(result, CallEnded)
-        assert result.duration_s == 45.0
-
-    def test_completed_status_prefers_call_duration_alias(self) -> None:
-        result = parse_call_status_callback(
-            {
-                "CallStatus": "completed",
-                "CallSid": "CA123",
-                "Duration": "1",
-                "CallDuration": "45",
-            }
-        )
-        assert isinstance(result, CallEnded)
-        assert result.duration_s == 45.0
-
-    def test_completed_status_uses_call_duration_alias_when_duration_is_malformed(self) -> None:
-        result = parse_call_status_callback(
-            {
-                "CallStatus": "completed",
-                "CallSid": "CA123",
-                "Duration": "not-a-number",
-                "CallDuration": "45",
-            }
-        )
-        assert isinstance(result, CallEnded)
-        assert result.duration_s == 45.0
-
-    def test_completed_status_ignores_malformed_duration(self) -> None:
-        result = parse_call_status_callback(
-            {"CallStatus": "completed", "CallSid": "CA123", "Duration": "not-a-number"}
-        )
-        assert isinstance(result, CallEnded)
-        assert result.duration_s is None
-
-    def test_completed_status_ignores_boolean_duration(self) -> None:
-        result = parse_call_status_callback(
-            {"CallStatus": "completed", "CallSid": "CA123", "Duration": True}
-        )
-        assert isinstance(result, CallEnded)
-        assert result.duration_s is None
-
-    def test_busy_status(self) -> None:
-        result = parse_call_status_callback(
-            {"CallStatus": "busy", "CallSid": "CA123", "To": "+1555", "From": "+1999"}
-        )
-        assert isinstance(result, CallFailed)
-        assert result.reason == "busy"
-        assert result.number == "+1999"
-
-    def test_no_answer_status(self) -> None:
-        result = parse_call_status_callback({"CallStatus": "no-answer", "CallSid": "CA123"})
-        assert isinstance(result, CallFailed)
-        assert result.reason == "no-answer"
-
-    def test_failed_status(self) -> None:
-        result = parse_call_status_callback({"CallStatus": "failed", "CallSid": "CA123"})
-        assert isinstance(result, CallFailed)
-        assert result.reason == "failed"
-
-    def test_canceled_status(self) -> None:
-        result = parse_call_status_callback({"CallStatus": "canceled", "CallSid": "CA123"})
-        assert isinstance(result, CallFailed)
-        assert result.reason == "canceled"
-
-    def test_missing_call_status(self) -> None:
-        result = parse_call_status_callback({"CallSid": "CA123"})
-        assert result is None
-
-    def test_missing_call_sid(self) -> None:
-        result = parse_call_status_callback({"CallStatus": "ringing"})
-        assert result is None
-
-    def test_unknown_status(self) -> None:
-        result = parse_call_status_callback({"CallStatus": "something_new", "CallSid": "CA123"})
-        assert result is None
-
-    def test_sip_response_code_607_blocked(self) -> None:
-        result = parse_call_status_callback(
-            {"CallStatus": "failed", "CallSid": "CA123", "SipResponseCode": "607"}
-        )
-        assert isinstance(result, CallFailed)
-        assert result.reason == "blocked_unwanted"
-        assert result.sip_code == 607
-
-    def test_sip_response_code_608_rejected(self) -> None:
-        result = parse_call_status_callback(
-            {"CallStatus": "failed", "CallSid": "CA123", "SipResponseCode": "608"}
-        )
-        assert isinstance(result, CallFailed)
-        assert result.reason == "blocked_rejected"
-        assert result.sip_code == 608
-
-    def test_sip_response_code_603_declined(self) -> None:
-        result = parse_call_status_callback(
-            {"CallStatus": "failed", "CallSid": "CA123", "SipResponseCode": "603"}
-        )
-        assert isinstance(result, CallFailed)
-        assert result.reason == "declined"
-        assert result.sip_code == 603
-
-    def test_malformed_sip_response_code_falls_back_to_status(self) -> None:
-        result = parse_call_status_callback(
-            {"CallStatus": "failed", "CallSid": "CA123", "SipResponseCode": "nope"}
-        )
-        assert isinstance(result, CallFailed)
-        assert result.reason == "failed"
-        assert result.sip_code is None
-
-
-class TestEmitCallStatus:
-    @pytest.mark.asyncio
-    async def test_emits_to_bus(self) -> None:
-        bus = EventBus()
-        received: list[CallRinging] = []
-        bus.subscribe(CallRinging, received.append)
-        result = await emit_call_status({"CallStatus": "ringing", "CallSid": "CA1"}, bus)
-        assert isinstance(result, CallRinging)
-        assert len(received) == 1
-        assert received[0].call_sid == "CA1"
-
-    @pytest.mark.asyncio
-    async def test_skips_unparseable(self) -> None:
-        bus = EventBus()
-        received: list[object] = []
-        bus.subscribe(Event, received.append)
-        result = await emit_call_status({"invalid": "data"}, bus)
-        assert result is None
-        assert len(received) == 0
-
-    @pytest.mark.asyncio
-    async def test_emits_amd_voicemail_detected(self) -> None:
-        bus = EventBus()
-        received: list[VoicemailDetected] = []
-        bus.subscribe(VoicemailDetected, received.append)
-        result = await emit_call_status(
-            {"CallStatus": "in-progress", "CallSid": "CA1", "AnsweredBy": "machine_start"},
-            bus,
-            session_id="session-1",
-        )
-        assert isinstance(result, CallAnswered)
-        assert result.session_id == "session-1"
-        assert len(received) == 1
-        assert received[0].result == "machine"
-        assert received[0].call_sid == "CA1"
-        assert received[0].session_id == "session-1"
 
 
 class TestOutboundCallManager:
@@ -300,7 +93,6 @@ class TestOutboundCallManagerPlaceCall:
     def _make_manager(self, bus: EventBus) -> OutboundCallManager:
         return _make_bare_manager(bus, _started=True)
 
-    @pytest.mark.asyncio
     async def test_place_call_emits_initiated(self) -> None:
         bus = EventBus()
         received: list[CallInitiated] = []
@@ -319,7 +111,6 @@ class TestOutboundCallManagerPlaceCall:
         assert manager.state == OutboundCallManagerState.ACTIVE
         assert manager.active_call_sid == "CA999"
 
-    @pytest.mark.asyncio
     async def test_initiated_dispatch_failure_completes_activated_provider_call(self) -> None:
         bus = EventBus(handler_error_policy="raise")
         failed: list[CallFailed] = []
@@ -346,7 +137,6 @@ class TestOutboundCallManagerPlaceCall:
         assert manager._pending_cleanup_call_sids == set()
         assert manager._reconciling_call_sids == set()
 
-    @pytest.mark.asyncio
     async def test_cancelled_initiated_dispatch_completes_activated_provider_call(self) -> None:
         bus = EventBus()
         dispatch_started = asyncio.Event()
@@ -379,7 +169,6 @@ class TestOutboundCallManagerPlaceCall:
         assert manager._pending_cleanup_call_sids == set()
         assert manager._reconciling_call_sids == set()
 
-    @pytest.mark.asyncio
     async def test_terminal_callback_during_cancelled_initiated_dispatch_wins_over_hangup_error(
         self,
     ) -> None:
@@ -417,7 +206,6 @@ class TestOutboundCallManagerPlaceCall:
         assert manager._reconciling_call_sids == set()
         assert manager._terminal_reconciliation_call_sids == set()
 
-    @pytest.mark.asyncio
     async def test_place_call_configures_amd(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -429,7 +217,6 @@ class TestOutboundCallManagerPlaceCall:
         assert kwargs["machine_detection"] == "DetectMessageEnd"
         assert kwargs["async_amd"] == "true"
 
-    @pytest.mark.asyncio
     async def test_place_call_configures_transcription(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -441,7 +228,6 @@ class TestOutboundCallManagerPlaceCall:
         assert kwargs["transcription"] is True
         assert kwargs["transcription_track"] == "inbound_track"
 
-    @pytest.mark.asyncio
     async def test_place_call_uses_from_number(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -452,7 +238,6 @@ class TestOutboundCallManagerPlaceCall:
         kwargs = manager._client.calls.create.call_args.kwargs
         assert kwargs["from_"] == "+15559876543"
 
-    @pytest.mark.asyncio
     async def test_place_call_returns_call_sid(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -462,7 +247,6 @@ class TestOutboundCallManagerPlaceCall:
         result = await manager.place_call("+15551234567")
         assert result == "CA999"
 
-    @pytest.mark.asyncio
     async def test_place_call_failure_emits_call_failed(self) -> None:
         bus = EventBus()
         received: list[CallFailed] = []
@@ -476,7 +260,6 @@ class TestOutboundCallManagerPlaceCall:
         assert "network error" in received[0].reason
         assert received[0].session_id == "session-1"
 
-    @pytest.mark.asyncio
     async def test_place_call_blocks_dnc_numbers(self) -> None:
         from easycat.telephony.compliance import DNCList
 
@@ -489,7 +272,6 @@ class TestOutboundCallManagerPlaceCall:
             await manager.place_call("+15551234567")
         manager._client.calls.create.assert_not_called()
 
-    @pytest.mark.asyncio
     async def test_place_call_honors_compliance_check(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -498,7 +280,6 @@ class TestOutboundCallManagerPlaceCall:
             await manager.place_call("+15551234567")
         manager._client.calls.create.assert_not_called()
 
-    @pytest.mark.asyncio
     async def test_place_call_requires_start(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -507,7 +288,6 @@ class TestOutboundCallManagerPlaceCall:
             await manager.place_call("+15551234567")
         manager._client.calls.create.assert_not_called()
 
-    @pytest.mark.asyncio
     async def test_place_call_requires_idle(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -517,7 +297,6 @@ class TestOutboundCallManagerPlaceCall:
             await manager.place_call("+15551234567")
         manager._client.calls.create.assert_not_called()
 
-    @pytest.mark.asyncio
     async def test_concurrent_place_call_originates_only_one_call(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -554,7 +333,6 @@ class TestOutboundCallManagerPlaceCall:
         assert manager.active_call_sid == "CA1"
         assert manager._owned_call_sids == {"CA1"}
 
-    @pytest.mark.asyncio
     async def test_reentrant_place_call_handler_does_not_deadlock(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -582,7 +360,6 @@ class TestOutboundCallManagerPlaceCall:
         assert manager.active_call_sid == "CA1"
         assert manager._owned_call_sids == {"CA1"}
 
-    @pytest.mark.asyncio
     async def test_cancelled_place_call_completes_created_sid_before_reraising(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -636,7 +413,6 @@ class TestOutboundCallManagerPlaceCall:
         assert await manager.place_call("+15552222222") == "CA2"
         assert [event.call_sid for event in initiated] == ["CA2"]
 
-    @pytest.mark.asyncio
     async def test_stop_during_create_completes_stale_call_without_reactivation(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -672,7 +448,6 @@ class TestOutboundCallManagerPlaceCall:
         assert manager.active_call_sid is None
         assert manager._owned_call_sids == set()
 
-    @pytest.mark.asyncio
     async def test_stop_during_initiated_dispatch_completes_stale_call(self) -> None:
         bus = EventBus()
         dispatch_started = asyncio.Event()
@@ -708,7 +483,6 @@ class TestOutboundCallManagerPlaceCall:
         assert manager._pending_cleanup_call_sids == set()
         assert manager._reconciling_call_sids == set()
 
-    @pytest.mark.asyncio
     async def test_cancelled_stop_during_create_cleans_up_then_preserves_cancellation(
         self,
     ) -> None:
@@ -741,7 +515,6 @@ class TestOutboundCallManagerPlaceCall:
         assert manager.state is OutboundCallManagerState.IDLE
         assert manager._owned_call_sids == set()
 
-    @pytest.mark.asyncio
     async def test_stop_then_restart_does_not_adopt_old_placement(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -775,7 +548,6 @@ class TestOutboundCallManagerPlaceCall:
         assert manager.active_call_sid is None
         assert manager._owned_call_sids == set()
 
-    @pytest.mark.asyncio
     async def test_stale_call_cleanup_failure_retains_ownership_for_retry(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -822,7 +594,6 @@ class TestOutboundCallManagerPlaceCall:
         call_resource.update.assert_called_with(status="completed")
         assert manager._pending_cleanup_call_sids == set()
 
-    @pytest.mark.asyncio
     async def test_cancelled_owned_hangup_waits_for_provider_success_then_clears(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -853,7 +624,6 @@ class TestOutboundCallManagerPlaceCall:
         call_resource.update.assert_called_once_with(status="completed")
         assert manager._pending_cleanup_call_sids == set()
 
-    @pytest.mark.asyncio
     async def test_terminal_callback_during_failed_reconciliation_is_authoritative(
         self,
     ) -> None:
@@ -910,12 +680,42 @@ class TestOutboundCallManagerPlaceCall:
 
 
 class TestOutboundCallManagerStatusTracking:
+    async def test_max_call_duration_terminates_call(self) -> None:
+        bus = EventBus()
+        manager = _make_bare_manager(
+            bus,
+            _owned_call_sids={"CA1"},
+        )
+        manager._client = MagicMock()
+        call_resource = MagicMock()
+        manager._client.calls.return_value = call_resource
+        sm = OutboundCallStateMachine(
+            bus,
+            classification_timeout_s=60,
+            max_call_duration_s=0.05,
+        )
+        sm.start()
+        manager.start()
+        sm.set_max_duration_hangup(manager.hangup_call)
+        try:
+            await bus.emit(CallAnswered(call_sid="CA1"))
+            await bus.emit(VoicemailDetected(result="human"))
+            assert sm.state == OutboundCallState.HUMAN
+            await asyncio.sleep(0.3)
+            assert sm.state == OutboundCallState.ENDED
+            manager._client.calls.assert_called_once_with("CA1")
+            call_resource.update.assert_called_once_with(status="completed")
+            assert manager.state == OutboundCallManagerState.IDLE
+            assert manager.active_call_sid is None
+        finally:
+            manager.stop()
+            sm.stop()
+
     def _make_manager(self, bus: EventBus) -> OutboundCallManager:
         manager = _make_bare_manager(bus)
         manager._client = MagicMock()
         return manager
 
-    @pytest.mark.asyncio
     async def test_status_events_track_active_call(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -932,7 +732,6 @@ class TestOutboundCallManagerStatusTracking:
         assert manager.active_call_sid is None
         manager._client.calls.assert_not_called()
 
-    @pytest.mark.asyncio
     async def test_inbound_status_events_are_not_owned_or_hung_up(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -946,7 +745,6 @@ class TestOutboundCallManagerStatusTracking:
         assert manager.state == OutboundCallManagerState.IDLE
         assert manager.active_call_sid is None
 
-    @pytest.mark.asyncio
     async def test_failed_event_clears_active_call(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -957,7 +755,6 @@ class TestOutboundCallManagerStatusTracking:
         assert manager.state == OutboundCallManagerState.IDLE
         assert manager.active_call_sid is None
 
-    @pytest.mark.asyncio
     async def test_ignores_terminal_event_for_different_call(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -968,7 +765,6 @@ class TestOutboundCallManagerStatusTracking:
         assert manager.state == OutboundCallManagerState.ACTIVE
         assert manager.active_call_sid == "CA1"
 
-    @pytest.mark.asyncio
     async def test_stop_unsubscribes_from_status_events(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)
@@ -989,7 +785,6 @@ class TestOutboundCallManagerStatusTracking:
         manager.stop()
         manager._client.calls.assert_not_called()
 
-    @pytest.mark.asyncio
     async def test_hangup_call_uses_twilio_rest_async_api(self) -> None:
         bus = EventBus()
         manager = self._make_manager(bus)

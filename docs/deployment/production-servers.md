@@ -208,7 +208,9 @@ ICE server configuration for the bundled browser client, `POST /stats` accepts
 sanitized WebRTC stats snapshots, and `/health` reports `status`,
 `active_sessions`, and `max_sessions`.
 For public deployments, put the signaling server behind HTTPS so
-`getUserMedia()` works, configure TURN, set `EASYCAT_SERVE_TOKEN` so
+`getUserMedia()` works, set `TURN_SERVER_URL`, `TURN_USERNAME`, and
+`TURN_CREDENTIAL` so callers behind a strict firewall can connect through your
+TURN server, set `EASYCAT_SERVE_TOKEN` so
 `/config`, `/offer`, and `/stats` require a bearer token, and tune
 `WEBRTC_MAX_SESSIONS` from load-test data before raising the default cap. The
 bundled client can read that token from its initial `#token=` fragment, removes
@@ -410,6 +412,6 @@ uv run python examples/webtransport_server.py
 uv run uvicorn examples.twilio_app:create_app --factory --host 0.0.0.0
 uv run pytest tests/transports/test_websocket_session_server.py
 uv run pytest tests/transports/test_webrtc_config.py
-uv run pytest tests/transports/test_webrtc_lifecycle_server.py
+uv run pytest tests/transports/test_webrtc_transport.py
 uv run pytest tests/transports/test_webtransport_session.py
 ```

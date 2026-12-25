@@ -1,13 +1,4 @@
-"""``easycat.transport.disconnects.total`` emission on abnormal disconnects.
-
-The counter is declared in ``_internal/telemetry.METRIC_DEFINITIONS`` and is
-incremented by ``AudioQueueMixin._record_transport_disconnect`` — invoked at
-each transport's abnormal-disconnect detection site (a ``ConnectionClosedError``
-in WebSocket/Twilio, an ICE ``failed``/``disconnected`` transition in WebRTC,
-and any fatal ``_emit_degraded`` that forces the session down). Clean closes
-(``disconnect()``, ``ConnectionClosedOK``, a WebRTC ``closed`` state) are not
-counted.
-"""
+"""A connection that drops is counted, and one that somebody closes is not."""
 
 from __future__ import annotations
 

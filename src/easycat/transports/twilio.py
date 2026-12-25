@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import base64
 import logging
-import warnings
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from http import HTTPStatus
@@ -22,24 +21,14 @@ from websockets.http11 import Request, Response
 from easycat._internal.numeric import is_finite_number
 from easycat.audio.format import PCM16_MONO_8K, PCM16_MONO_16K, AudioChunk, AudioFormat
 from easycat.audio.g711 import (
-    _MULAW_DECODE_LUT,
-    _MULAW_ENCODE_LUT,
     _mulaw_decode,
-    _mulaw_decode_sample,
-    _mulaw_encode,
-    _mulaw_encode_sample,
-    mulaw_to_pcm16,
     pcm16_to_mulaw,
 )
 from easycat.events import (
     EventBus,
 )
 from easycat.telephony.dtmf import parse_twilio_dtmf_message
-from easycat.telephony.stream_tokens import (
-    STREAM_TOKEN_PARAMETER,
-    StreamTokenContext,
-    StreamTokenStore,
-)
+from easycat.telephony.stream_tokens import STREAM_TOKEN_PARAMETER
 from easycat.transports._telephony_lifecycle import (
     TelephonyConnectionTransportBase,
     TelephonyListenerTransportBase,
@@ -58,7 +47,6 @@ from easycat.transports._twilio_dtmf_guard import (
 )
 from easycat.transports._twilio_messages import (
     _accepted_twilio_media,
-    _clean_twilio_parameter,
     _is_active_twilio_stream_event,
     _parse_twilio_start_identity,
     _twilio_start_stream_sid,
@@ -70,32 +58,11 @@ from easycat.transports.base import (
 )
 from easycat.transports.limits import DEFAULT_INBOUND_AUDIO_MAX_BYTES
 
-# Shared telephony codecs and stream tokens moved to ``easycat.audio.g711``
-# and ``easycat.telephony.stream_tokens``; these names stay importable from here.
-__all__ = [
-    "STREAM_TOKEN_PARAMETER",
-    "TWILIO_STREAM_TOKEN_PARAMETER",
-    "_MULAW_DECODE_LUT",
-    "_MULAW_ENCODE_LUT",
-    "StreamTokenContext",
-    "StreamTokenStore",
-    "TwilioStreamTokenStore",
-    "_mulaw_decode",
-    "_mulaw_decode_sample",
-    "_mulaw_encode",
-    "_mulaw_encode_sample",
-    "mulaw_to_pcm16",
-    "pcm16_to_mulaw",
-]
-
 logger = logging.getLogger(__name__)
 
 # Twilio sends/receives mulaw 8 kHz mono.
 MULAW_8K = AudioFormat(sample_rate=8000, channels=1, sample_width=1, encoding="mulaw")
 TWILIO_PREFERRED_TTS_OUTPUT_FORMAT = PCM16_MONO_8K
-TWILIO_STREAM_TOKEN_PARAMETER = STREAM_TOKEN_PARAMETER
-
-TwilioStreamTokenStore = StreamTokenStore
 
 _MAX_DTMF_ECHO_SUPPRESS_TAIL_MS = 5000
 
@@ -111,10 +78,8 @@ class TwilioTransportConfig:
     port: int = 8766
     audio_format: AudioFormat = field(default_factory=lambda: PCM16_MONO_16K)
     max_pending_chunks: int = 200
-    # Legacy validators receive the raw token string. Annotating the accepted
-    # parameter as StreamTokenContext explicitly opts into start-frame context.
     stream_token_validator: StreamTokenValidator | None = None
-    stream_token_parameter: str = TWILIO_STREAM_TOKEN_PARAMETER
+    stream_token_parameter: str = STREAM_TOKEN_PARAMETER
     stream_token_validation_timeout_s: float = 5.0
     unsafe_allow_no_auth: bool = False
     max_pending_bytes: int = DEFAULT_INBOUND_AUDIO_MAX_BYTES
@@ -149,14 +114,11 @@ def twilio_websocket_signature_process_request(
     auth_token: str,
     websocket_url: str,
 ) -> Callable[[ServerConnection, Request], Response | None]:
-    """Build a handshake hook that authenticates Twilio before session setup.
+    """Build a handshake hook that lets in only sockets that Twilio opened.
 
-    Twilio doesn't support query parameters in ``<Stream url>``; custom
-    parameters arrive only after the WebSocket upgrade in the ``start`` frame.
-    Media Streams does sign the initial handshake with ``X-Twilio-Signature``,
-    so validating that header against the exact public ``wss://`` URL is the
-    supported pre-upgrade authentication boundary. The existing one-time
-    start-frame token remains a second, independent check.
+    Twilio signs the handshake with ``X-Twilio-Signature`` for the public ``wss://`` address,
+    so the signature is checked before the socket opens. The one-time token comes later, in
+    the ``start`` message, because Twilio passes on no query parameters.
     """
     from easycat.telephony.twiml import validate_twilio_webhook_signature
 
@@ -268,37 +230,19 @@ class _TwilioProtocolMixin(TwilioProtectedPlaybackMixin, TelephonyProtocolMixin)
 
     def _begin_stream(self, msg: dict[str, Any], start: dict[str, Any], stream_id: str) -> None:
         if self._stream_sid != stream_id:
-            # A replacement stream (gh 1103): the old stream's DTMF guards can
-            # never be acknowledged, and its held audio must not leak here.
+            # Nobody will acknowledge the key tones of the old stream, and the audio
+            # that waits for them must not be heard on this one.
             self._forget_stream()
         self._stream_sid = stream_id
         self._call_sid = start.get("callSid")
         self._diagnostics.start(msg)
 
     def _parse_start_identity(self, start: dict[str, Any]) -> Any:
-        """Read the caller from the ``<Stream>`` parameters.
+        """Read the caller from the ``<Parameter>`` elements inside ``<Stream>``.
 
-        Twilio's Media Streams ``start`` payload carries streamSid /
-        callSid plus anything you pass through as ``<Parameter>``
-        children of the TwiML ``<Stream>``.  The convention — emitted
-        by :func:`twiml_connect_stream` — is to forward actual webhook
-        values for ``Direction``, ``From``, ``To``, ``CallerName`` *and*
-        Twilio's geographic fields (``FromCity``, ``FromState``,
-        ``FromZip``, ``FromCountry``) so the voice pipeline sees who is
-        on the far end without a secondary Lookup API round-trip:
-
-        .. code-block:: xml
-
-            <Stream url="wss://…">
-              <Parameter name="Direction" value="inbound"/>
-              <Parameter name="From" value="+15551234567"/>
-              <Parameter name="To" value="+15557654321"/>
-              <Parameter name="CallerName" value="Alice Example"/>
-              <Parameter name="FromCity" value="SAN FRANCISCO"/>
-              <Parameter name="FromState" value="CA"/>
-              <Parameter name="FromZip" value="94105"/>
-              <Parameter name="FromCountry" value="US"/>
-            </Stream>
+        Twilio itself reports only the call. :func:`twiml_connect_stream` passes on what the
+        webhook knew: ``Direction``, ``From``, ``To``, ``CallerName``, ``FromCity``,
+        ``FromState``, ``FromZip`` and ``FromCountry``.
         """
         return _parse_twilio_start_identity(
             start,
@@ -327,14 +271,11 @@ class _TwilioProtocolMixin(TwilioProtectedPlaybackMixin, TelephonyProtocolMixin)
         mulaw_data = pcm16_to_mulaw(chunk.data, chunk.format.sample_rate)
         return await self._send_frames("send audio", self._media_frame(mulaw_data))
 
-    async def send_mark(self, name: str | None = None) -> str:
-        """Send a ``mark`` message so Twilio acknowledges playback position.
+    async def send_playback_mark(self, name: str | None = None) -> str:
+        """Send a ``mark``, which Twilio reports back once it has played everything before it.
 
-        Returns the mark name used (auto-generated if not provided). Names
-        starting with ``easycat_dtmf_`` are reserved for the in-band DTMF
-        fence and completion marks and raise :class:`ValueError`: Twilio
-        echoes only the name, so such a mark could release a clear guard
-        while protected tones are still queued.
+        Returns the name of the mark. Raises :class:`ValueError` for a name that EasyCat uses to
+        protect key tones.
         """
         if isinstance(name, str) and name.startswith(_RESERVED_MARK_PREFIX):
             raise ValueError(
@@ -354,16 +295,10 @@ class _TwilioProtocolMixin(TwilioProtectedPlaybackMixin, TelephonyProtocolMixin)
         return name
 
     async def clear_audio(self) -> None:
-        """Send a ``clear`` message to discard queued outbound audio on Twilio's side.
+        """Throw away the audio that Twilio has not played yet.
 
-        While in-band DTMF tones are protected the clear is deferred until
-        their mark is acknowledged. A guard that expires first releases the
-        deferred clear at its deadline, and that clear also wipes any tones
-        Twilio has not played yet.
-
-        The request is bound to the stream that was active when it began: if
-        that stream ends or is replaced while an earlier deferred clear is
-        written, the request is dropped instead of clearing the new stream.
+        While key tones are playing, the ``clear`` waits until they have been played or their
+        time is up. It is dropped if another call takes over the stream by then.
         """
         stream_sid = self._stream_sid
         if await self._defer_clear_if_protected():
@@ -443,7 +378,6 @@ class _TwilioProtocolMixin(TwilioProtectedPlaybackMixin, TelephonyProtocolMixin)
         self._diagnostics.observe_sequence(msg)
         if await self._suppress_inbound_dtmf():
             # Likely line echo of EasyCat's own in-band tones.
-            self._suppressed_inbound_dtmf += 1
             logger.debug("Suppressing inbound Twilio DTMF during in-band tone playback")
             return
         event = parse_twilio_dtmf_message(msg)
@@ -464,22 +398,7 @@ class _TwilioProtocolMixin(TwilioProtectedPlaybackMixin, TelephonyProtocolMixin)
 
 
 class TwilioTransport(_TwilioProtocolMixin, TelephonyListenerTransportBase):
-    """Transport for Twilio Media Streams bidirectional WebSocket.
-
-    Implements the ``Transport`` protocol from :mod:`easycat.providers`.
-
-    Twilio message types handled:
-      - ``connected`` — initial connection acknowledgement
-      - ``start``     — stream metadata (streamSid, callSid, tracks, etc.)
-      - ``media``     — base64-encoded mulaw 8 kHz audio
-      - ``stop``      — stream ended
-      - ``mark``      — playback mark acknowledgement
-      - ``dtmf``      — DTMF digit pressed by caller
-
-    DTMF digits are emitted into the provided ``EventBus`` so downstream
-    consumers can handle them.  Audio is converted from mulaw 8 kHz to the internal PCM16
-    format (default 16 kHz) on ingest, and back on egress.
-    """
+    """A media server for one Twilio call at a time. Key presses become ``DTMF`` events."""
 
     _transport_name = "Twilio"
 
@@ -513,69 +432,30 @@ class TwilioConnectionTransport(_TwilioProtocolMixin, TelephonyConnectionTranspo
 # ── TwiML helpers ─────────────────────────────────────────────────
 
 
-# Pre-fix values that are not Twilio track tokens; normalized to inbound_track.
-_LEGACY_CONNECT_STREAM_TRACKS = frozenset({"both", "inbound"})
-
-
 def twiml_connect_stream(
     websocket_url: str,
     *,
-    track: str | None = "inbound_track",
     status_callback_url: str | None = None,
     parameters: dict[str, str] | None = None,
     stream_token: str | None = None,
-    forward_caller_id: bool = False,
 ) -> str:
-    """Generate TwiML ``<Connect><Stream>`` XML for bidirectional streaming.
+    """Answer a call with TwiML that connects its audio to your media server.
 
     Parameters
     ----------
     websocket_url:
         The ``wss://`` URL of the EasyCat Twilio transport server.
-    track:
-        Twilio ``track`` attribute.  Bidirectional ``<Connect><Stream>`` only
-        supports ``inbound_track`` (the default); ``outbound_track`` and
-        ``both_tracks`` are valid only for ``<Start><Stream>`` (see
-        :func:`twiml_stream`) and raise :class:`ValueError` here.  Pass
-        ``None`` to omit the attribute (Twilio then uses ``inbound_track``).
-        The legacy values ``"both"`` and ``"inbound"`` are not Twilio tokens;
-        they are normalized to ``inbound_track`` with a
-        :class:`DeprecationWarning`.
     status_callback_url:
         Optional URL for Twilio to POST call status updates.
     parameters:
-        Extra ``<Parameter>`` children to attach to the stream.  Pass
-        actual values from the Twilio webhook request, e.g.
-        ``{"From": form["From"], "To": form["To"]}``.  Twilio forwards
-        generated TwiML parameter values verbatim, so ``"{{From}}"``
-        placeholders are not substituted for Python-generated XML.
+        Values that the bot receives with the stream, for example
+        ``{"From": form["From"], "To": form["To"]}`` from Twilio's webhook.
+        Twilio passes them on as they are: ``"{{From}}"`` stays that text.
     stream_token:
-        Optional one-time token to pass as
-        ``EasyCatStreamToken``. Pair this with
-        ``TwilioTransportConfig(stream_token_validator=store.consume)``.
-    forward_caller_id:
-        Kept as a compatibility assertion.  When ``True``, at least one
-        caller-ID parameter must be supplied explicitly in ``parameters``;
-        no placeholder values are generated.
+        A token from ``StreamTokenStore.issue()``, for a media server with
+        ``TwilioTransportConfig(stream_token_validator=store.consume_start)``.
     """
     from xml.sax.saxutils import quoteattr
-
-    if track in _LEGACY_CONNECT_STREAM_TRACKS:
-        warnings.warn(
-            f"twiml_connect_stream(track={track!r}) is not a Twilio track value; "
-            "using 'inbound_track', the only track bidirectional <Connect><Stream> "
-            "supports.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        track = "inbound_track"
-    if track is not None and track != "inbound_track":
-        raise ValueError(
-            f"Unsupported track {track!r} for <Connect><Stream>; bidirectional "
-            "Twilio streams only support 'inbound_track' (or None to omit it). "
-            "Use twiml_stream() for <Start><Stream> with outbound_track or both_tracks."
-        )
-    track_attr = "" if track is None else f" track={quoteattr(track)}"
 
     status_attr = ""
     if status_callback_url:
@@ -583,44 +463,16 @@ def twiml_connect_stream(
 
     merged: dict[str, str] = dict(parameters or {})
     if stream_token is not None:
-        merged[TWILIO_STREAM_TOKEN_PARAMETER] = stream_token
-    if forward_caller_id:
-        identity_names = {
-            "From",
-            "To",
-            "CallerName",
-            "FromCity",
-            "FromState",
-            "FromZip",
-            "FromCountry",
-            "from",
-            "to",
-            "caller_name",
-            "from_city",
-            "from_state",
-            "from_zip",
-            "from_country",
-        }
-        if not any(
-            _clean_twilio_parameter(value)
-            for name, value in merged.items()
-            if name in identity_names
-        ):
-            raise ValueError(
-                "forward_caller_id=True requires explicit caller-ID values in "
-                "parameters; Twilio does not substitute {{From}} placeholders "
-                "inside generated TwiML."
-            )
-
+        merged[STREAM_TOKEN_PARAMETER] = stream_token
     if not merged:
-        stream = f"    <Stream url={quoteattr(websocket_url)}{track_attr}{status_attr} />"
+        stream = f"    <Stream url={quoteattr(websocket_url)}{status_attr} />"
     else:
         param_lines = "\n".join(
             f"      <Parameter name={quoteattr(str(name))} value={quoteattr(str(value))}/>"
             for name, value in merged.items()
         )
         stream = (
-            f"    <Stream url={quoteattr(websocket_url)}{track_attr}{status_attr}>\n"
+            f"    <Stream url={quoteattr(websocket_url)}{status_attr}>\n"
             f"{param_lines}\n"
             "    </Stream>"
         )
@@ -631,56 +483,5 @@ def twiml_connect_stream(
         "  <Connect>\n"
         f"{stream}\n"
         "  </Connect>\n"
-        "</Response>"
-    )
-
-
-def twiml_stream(
-    websocket_url: str,
-    *,
-    track: str = "inbound_track",
-    parameters: dict[str, str] | None = None,
-    stream_token: str | None = None,
-) -> str:
-    """Generate TwiML ``<Start><Stream>`` XML for one-way streaming.
-
-    Parameters
-    ----------
-    websocket_url:
-        The ``wss://`` URL of the EasyCat Twilio transport server.
-    track:
-        Which track to stream (``inbound_track``, ``outbound_track``, or
-        ``both_tracks``).
-    parameters:
-        Extra ``<Parameter>`` children to attach to the stream.
-    stream_token:
-        Optional one-time token to pass as
-        ``EasyCatStreamToken``.
-    """
-    from xml.sax.saxutils import quoteattr
-
-    merged: dict[str, str] = dict(parameters or {})
-    if stream_token is not None:
-        merged[TWILIO_STREAM_TOKEN_PARAMETER] = stream_token
-    if not merged:
-        stream = f"    <Stream url={quoteattr(websocket_url)} track={quoteattr(track)} />"
-    else:
-        param_lines = "\n".join(
-            f"      <Parameter name={quoteattr(str(name))} value={quoteattr(str(value))}/>"
-            for name, value in merged.items()
-        )
-        stream = (
-            f"    <Stream url={quoteattr(websocket_url)} track={quoteattr(track)}>\n"
-            f"{param_lines}\n"
-            "    </Stream>"
-        )
-
-    return (
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        "<Response>\n"
-        "  <Start>\n"
-        f"{stream}\n"
-        "  </Start>\n"
-        '  <Pause length="60" />\n'
         "</Response>"
     )

@@ -92,7 +92,6 @@ def _executor(
 
 
 class TestTransferAction:
-    @pytest.mark.asyncio
     async def test_transfer_hits_call_control_command(self) -> None:
         client = _FakeTelnyxControlClient()
         executor = _executor(client)
@@ -109,7 +108,6 @@ class TestTransferAction:
         # When nobody answers there, this tells which call is left without anybody.
         assert client.new_call_state == {"transferred_call": "CC123"}
 
-    @pytest.mark.asyncio
     async def test_transfer_without_caller_id_passes_none(self) -> None:
         client = _FakeTelnyxControlClient()
 
@@ -119,7 +117,6 @@ class TestTransferAction:
 
 
 class TestDTMFAction:
-    @pytest.mark.asyncio
     async def test_send_dtmf_hits_send_dtmf_command(self) -> None:
         client = _FakeTelnyxControlClient()
 
@@ -129,7 +126,6 @@ class TestDTMFAction:
         assert result.metadata == {"call_control_id": "CC123", "digits": "9"}
         assert result.stop_session is False
 
-    @pytest.mark.asyncio
     async def test_send_dtmf_inserts_inter_digit_delays(self) -> None:
         client = _FakeTelnyxControlClient()
 
@@ -140,14 +136,12 @@ class TestDTMFAction:
         assert result.metadata["digits"] == "1W2W3"
         assert client.dtmfs == [("CC123", "1W2W3")]
 
-    @pytest.mark.asyncio
     async def test_send_dtmf_delay_clamped_to_max(self) -> None:
         with pytest.raises(ValueError):
             SendDTMFAction(digits="12", inter_digit_delay_ms=MAX_DTMF_INTER_DIGIT_DELAY_MS + 1)
 
 
 class TestEndCallAction:
-    @pytest.mark.asyncio
     async def test_end_call_hits_hangup_command(self) -> None:
         client = _FakeTelnyxControlClient()
 
@@ -159,7 +153,6 @@ class TestEndCallAction:
 
 
 class TestSMSAction:
-    @pytest.mark.asyncio
     async def test_sms_posts_to_messages_endpoint_payload(self) -> None:
         client = _FakeTelnyxControlClient()
         executor = _executor(client, sms_from_number="+15550001111", connection_id="conn-1")
@@ -179,7 +172,6 @@ class TestSMSAction:
             }
         ]
 
-    @pytest.mark.asyncio
     async def test_sms_requires_configured_from_number(self) -> None:
         executor = _executor(_FakeTelnyxControlClient())
 
@@ -188,7 +180,6 @@ class TestSMSAction:
 
 
 class TestErrorParity:
-    @pytest.mark.asyncio
     async def test_missing_call_identity_raises_runtime_error(self) -> None:
         executor = _executor(_FakeTelnyxControlClient())
 
@@ -197,7 +188,6 @@ class TestErrorParity:
                 _FakeSession(transport=_FakeTransport(None)), SendDTMFAction(digits="1")
             )
 
-    @pytest.mark.asyncio
     async def test_falls_back_to_transport_call_sid(self) -> None:
         client = _FakeTelnyxControlClient()
         transport = _FakeTransport(None)
@@ -213,7 +203,6 @@ class TestErrorParity:
         with pytest.raises(RuntimeError, match="api_key"):
             executor._get_client()
 
-    @pytest.mark.asyncio
     async def test_unsupported_action_raises_runtime_error(self) -> None:
         executor = _executor(_FakeTelnyxControlClient())
 
@@ -229,7 +218,6 @@ class TestErrorParity:
         assert executor.supports(SendSMSAction(to="+1", body="x"))
         assert not executor.supports(AddToDNCAction(number="+15550003333"))
 
-    @pytest.mark.asyncio
     async def test_close_releases_created_client_once(self) -> None:
         client = _FakeTelnyxControlClient()
         executor = _executor(client)

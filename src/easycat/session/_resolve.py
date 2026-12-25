@@ -262,7 +262,7 @@ def _with_audio(
     tts = _with_key(TTS_PROVIDERS, "tts", bot.tts, env, problems)
     smart_turn = _smart_turn(bot.smart_turn, where, stt)
     turn_taking = _turn_taking(bot.turn_taking, smart_turn, problems)
-    stt_ends_turns = _stt_ends_turns(stt, turn_taking, smart_turn, resolved.telephony)
+    stt_ends_turns = _stt_ends_turns(stt, turn_taking, smart_turn)
     return replace(
         resolved,
         stt=stt,
@@ -424,18 +424,13 @@ def _stt_ends_turns(
     stt: Any,
     turn_taking: TurnTakingConfig,
     smart_turn: SmartTurnConfig,
-    telephony: TelephonyConfig | None,
 ) -> bool:
     """Let an STT that can end turns do it, unless the bot's author chose another way.
 
-    Only one side may end a turn, or the bot answers twice. Push-to-talk, smart turn
-    and voicemail detection each need EasyCat's own turn-taking.
+    Only one side may end a turn, or the bot answers twice. Push-to-talk and smart turn
+    each need EasyCat's own turn-taking.
     """
-    chose_another_way = (
-        turn_taking.mode is TurnMode.PUSH_TO_TALK
-        or smart_turn.enabled
-        or (telephony is not None and telephony.enable_voicemail_detector)
-    )
+    chose_another_way = turn_taking.mode is TurnMode.PUSH_TO_TALK or smart_turn.enabled
     return _ends_turns_itself(stt) and not chose_another_way
 
 
@@ -509,11 +504,9 @@ def _telephony(given: Any) -> TelephonyConfig | None:
     given.validate()
     telephony = copy.copy(given)
     telephony.dtmf_aggregator = copy.copy(given.dtmf_aggregator)
-    telephony.voicemail_detector = copy.copy(given.voicemail_detector)
     if given.outbound is not None:
         telephony.outbound = outbound = copy.copy(given.outbound)
         outbound.voicemail_detection = copy.copy(outbound.voicemail_detection)
-        outbound.retry_strategy = copy.copy(outbound.retry_strategy)
     return telephony
 
 

@@ -45,7 +45,7 @@ playground page links there directly.
 
 Both browser transports speak the same JSON event vocabulary; the
 implementation lives in `src/easycat/transports/_browser_events.py` and is
-guarded by `uv run pytest tests/transports/test_webrtc_auth_browser_playground.py`.
+guarded by `uv run pytest tests/transports/test_browser_page.py`.
 
 The maintained WebSocket and WebTransport clients request browser-native echo
 cancellation through `getUserMedia`. Server-side AEC is off by default for

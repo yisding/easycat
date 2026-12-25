@@ -6,11 +6,17 @@ import asyncio
 import importlib
 import importlib.util
 from collections.abc import Callable
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 import easycat.transports._webrtc_audio as webrtc_audio_mod
 import easycat.transports.webrtc as webrtc_mod
+from easycat._internal.auth import BearerTokenAuth
+from easycat.transports.webrtc_config import WebRTCTransportConfig
+from easycat.transports.webrtc_signaling import WebRTCSignalingHandlers
 
 _HAS_AIORTC = importlib.util.find_spec("aiortc") is not None
 _HAS_AIOHTTP = importlib.util.find_spec("aiohttp") is not None
@@ -63,6 +69,28 @@ class _FakeJsonRequest:
         return self._payload
 
 
+class _FakeSameOriginJsonRequest(_FakeJsonRequest):
+    """A POST from the page that the signaling server itself served."""
+
+    scheme = "http"
+    host = "127.0.0.1:8080"
+
+    def __init__(self, payload: object) -> None:
+        super().__init__(payload)
+        self.headers = {"Origin": "http://127.0.0.1:8080"}
+
+
+def _signaling_handlers(
+    *,
+    token: str | None = None,
+    allow_query_token: bool = False,
+    web: type[_FakeWeb] = _FakeWeb,
+    **config: Any,
+) -> WebRTCSignalingHandlers:
+    policy = BearerTokenAuth(token=token, allow_query_token=allow_query_token) if token else None
+    return WebRTCSignalingHandlers(WebRTCTransportConfig(**config), web=web, auth=policy)
+
+
 class _FakeSessionDescription:
     def __init__(self, *, sdp: str, type: str) -> None:
         self.sdp = sdp
@@ -89,12 +117,7 @@ class _FakeMediaStreamError(Exception):
 
 
 class _FakeInboundTrack:
-    """Fake remote audio track delivered via the synchronous ``track`` event.
-
-    ``recv()`` yields each queued frame once, then blocks forever so the
-    consumer task stays alive (mirroring a live RTP stream that has not yet
-    ended).
-    """
+    """A caller's audio track: ``recv()`` yields each frame once, and then waits forever."""
 
     kind = "audio"
 
@@ -230,3 +253,29 @@ class _FakeQueryTokenStatsRequest(_FakeJsonRequest):
     def __init__(self, payload: object, token: str) -> None:
         super().__init__(payload)
         self.query = {"token": token}
+
+
+def _fake_aiohttp_web(
+    *,
+    start_error: Exception | None = None,
+) -> tuple[SimpleNamespace, SimpleNamespace, SimpleNamespace]:
+    """``aiohttp.web`` that opens no socket, with its runner and its site."""
+    router = SimpleNamespace(
+        add_post=Mock(),
+        add_get=Mock(),
+        add_options=Mock(),
+        add_static=Mock(),
+    )
+    app = SimpleNamespace(router=router, middlewares=[])
+    runner = SimpleNamespace(setup=AsyncMock(), cleanup=AsyncMock())
+    site = SimpleNamespace(
+        start=AsyncMock(side_effect=start_error),
+        stop=AsyncMock(),
+    )
+    web = SimpleNamespace(
+        Application=Mock(return_value=app),
+        AppRunner=Mock(return_value=runner),
+        TCPSite=Mock(return_value=site),
+        middleware=lambda handler: handler,
+    )
+    return web, runner, site

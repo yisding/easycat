@@ -328,62 +328,55 @@ class PlaybackAcknowledgements(Protocol):
 
 @runtime_checkable
 class ProtectedPlayback(Protocol):
-    """Transport capability for audio that a barge-in ``clear`` must not cut.
+    """Transport capability for key tones that a barge-in must not cut in half.
 
-    In-band DTMF tones are a key sequence: wiping half of them on the wire
-    turns ``"1234#"`` into ``"12"``. A transport that implements this protocol
-    defers outbound ``clear`` requests while a protected sequence plays, then
-    writes the deferred clear once the far end has played it (so the clear
-    only wipes audio queued *after* the tones).
+    A caller who speaks makes the session call ``clear_audio()``. In the middle of
+    ``"1234#"``, the far end would then hear only ``"12"``. A transport whose far end holds a
+    lot of audio, such as a phone stream, implements this to let the tones finish. Without it
+    the tones are still played, and can be cut.
 
-    The expected call order is::
+    The session calls the methods in this order::
 
-        # True: earlier audio left the buffer (played or discarded by a clear);
-        # False: not confirmed (timed out, no stream is active, the stream
-        # stopped or was replaced during the fence, or the fence mark could
-        # not be sent), so earlier audio may still be queued.
         await t.wait_playout_fence(timeout_s=...)
         token = t.begin_protected_playback(max_duration_s=...)  # no await between
-        ...send frames tagged with ``PROTECTED_PLAYBACK_CHUNK_ATTR = token``...
+        ...send_audio() for each frame, tagged with PROTECTED_PLAYBACK_CHUNK_ATTR = token...
         done = await t.end_protected_playback(token)
-        # done resolves "played" on the far-end ack of the completion mark,
-        # "timeout" when the guard deadline passes first, or "disconnected"
-        # when the mark cannot be sent, the stream ends or is replaced, or
-        # the guard is aborted.
+        outcome = await done
 
-    ``abort_protected_playback`` releases the guard early (a rejected frame, or
-    a forced session stop).
+    From ``begin_protected_playback`` on, the transport must:
 
-    A transport may also implement the OPTIONAL synchronous hook
-    ``protected_playback_stream_id() -> object | None``, which returns the
-    identity of the active stream (``None`` when no stream is active). It is
-    not part of the required hooks checked by :func:`protected_playback`. When
-    present, a burst is cancelled before any fence or frame if the identity
-    changes between submission and arming the guard, so a burst queued behind
-    earlier audio is never pressed on a replacement stream.
+    - defer ``clear_audio()``, and hold back frames without the tag. Frames with the tag
+      always go out.
+    - write the deferred clear before it releases the held frames, once the far end has
+      played the tones or their time is up. After a timeout that clear can still cut them.
+    - abort the guards of a stream that ends, and reject the rest of their frames, so that
+      no key is pressed on the next call.
+
+    Tones come as PCM16 frames of 20 ms, in ``preferred_tts_output_format``, else in
+    ``audio_format``, else in 8 kHz mono. Each has ``AudioChunk._easycat_dtmf_tone=True``. A
+    transport that builds new chunks for ``TransportAudioDelivered`` must copy that field,
+    because it keeps the keys out of recordings that hide personal data. The last frame has
+    ``_easycat_dtmf_burst_end=True``: a transport that collects some audio before it starts to
+    play must start on that frame.
+
+    With the optional ``protected_playback_stream_id() -> object | None``, the session also
+    calls the tones off if another stream takes over while they wait their turn.
     """
 
     async def wait_playout_fence(self, *, timeout_s: float) -> bool:
-        """Send a playout fence and wait until the far end echoes it.
+        """Wait until everything sent so far has left the far end's buffer.
 
-        Returns ``True`` once everything queued before the fence has left the
-        far end's buffer, either played or discarded by a ``clear`` (Twilio
-        echoes pending marks when it clears), so ``True`` means the audio is no
-        longer queued, not that it was heard. Returns ``False`` on timeout,
-        when no stream is active, or when the stream stopped or was replaced
-        during the wait (callers continue). ``clear`` requests issued while
-        waiting are NOT deferred.
+        ``True`` does not mean that it was heard: a ``clear``, which is not deferred here, ends
+        the wait too. ``False`` means that there is no stream, that it ended or was replaced
+        during the wait, or that the time is up. The session goes on in both cases.
         """
         ...
 
     def begin_protected_playback(self, *, max_duration_s: float) -> object:
-        """Arm the clear guard synchronously and return an opaque token.
+        """Arm the guard for at most *max_duration_s*, and return a token for it.
 
-        Raises :class:`RuntimeError` when no stream is active, and when the
-        stream the preceding :meth:`wait_playout_fence` targeted is no longer
-        the active one (it ended or was replaced during the fence), so a guard
-        is never armed, and tones never sent, on a replacement stream. The
-        guard self-expires after *max_duration_s* seconds.
+        Raises :class:`RuntimeError` without a stream, and when the stream is not the one that
+        the last :meth:`wait_playout_fence` waited for.
         """
         ...
 
@@ -391,18 +384,16 @@ class ProtectedPlayback(Protocol):
         self,
         token: object,
     ) -> asyncio.Future[DTMFPlaybackOutcome]:
-        """Mark the end of the sequence and return a future for its outcome.
+        """Mark the end of the tones, and return a future for what became of them.
 
-        The future resolves ``"played"`` once the far end acknowledges the
-        whole sequence. It can also resolve with a non-played outcome:
-        ``"timeout"`` when the guard's *max_duration_s* deadline passes first,
-        or ``"disconnected"`` when the end marker cannot be sent, the stream
-        ends or is replaced, or the guard is aborted.
+        It resolves to ``"played"`` when the far end confirms the mark, to ``"timeout"`` when the
+        time is up first, and to ``"disconnected"`` when the stream ended or the guard was
+        aborted.
         """
         ...
 
     def abort_protected_playback(self, token: object | None) -> None:
-        """Release one guard early, or every guard when *token* is ``None``."""
+        """Release one guard, or every guard and fence for ``None``. Ignore an unknown token."""
         ...
 
 

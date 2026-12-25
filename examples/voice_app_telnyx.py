@@ -39,7 +39,7 @@ from easycat import TelephonyConfig, VoiceApp
 
 app = VoiceApp(
     Agent(name="assistant", instructions="You are a helpful phone assistant."),
-    telephony=TelephonyConfig(enable_dtmf_aggregator=True, enable_voicemail_detector=True),
+    telephony=TelephonyConfig(enable_dtmf_aggregator=True),
 )
 
 if __name__ == "__main__":

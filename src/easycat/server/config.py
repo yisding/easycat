@@ -26,7 +26,12 @@ from easycat._internal.teardown_budgets import (
 from easycat.audio.format import PCM16_MONO_16K, AudioFormat
 from easycat.errors import EasyConfigError
 from easycat.session._resolve import Problem, ProblemKind
-from easycat.transports.webrtc_config import ICEServer, WebRTCTransportConfig
+from easycat.transports.webrtc_config import (
+    ICEServer,
+    WebRTCTransportConfig,
+    ice_credentials_exposed_by_env,
+    webrtc_ice_servers_from_env,
+)
 from easycat.transports.websocket import WebSocketTransportConfig
 from easycat.transports.webtransport_config import WebTransportTransportConfig
 
@@ -140,12 +145,13 @@ class BrowserServerConfig(_TokenServerConfig):
     static_dir: str | Path | None = WebRTCTransportConfig._USE_BUNDLED
     #: Web origins, such as ``"https://example.com"``, whose pages may connect here.
     cors_allowed_origins: Sequence[str] = ()
-    #: Callers behind a strict firewall need a TURN server of yours in this list.
-    ice_servers: Sequence[ICEServer] = field(
-        default_factory=lambda: tuple(WebRTCTransportConfig().ice_servers)
-    )
-    #: Send the TURN username and password to the page. Use short-lived ones.
-    expose_ice_credentials: bool = False
+    #: Callers behind a strict firewall need a TURN server of yours in this list. When it is
+    #: not set here, the server uses a public STUN server, and your TURN server from the
+    #: ``TURN_SERVER_URL``, ``TURN_USERNAME`` and ``TURN_CREDENTIAL`` environment variables.
+    ice_servers: Sequence[ICEServer] | None = None
+    #: Send the TURN username and password to the page. Use short-lived ones. When it is not
+    #: set here, ``WEBRTC_EXPOSE_ICE_CREDENTIALS=1`` allows it.
+    expose_ice_credentials: bool | None = None
     audio_format: AudioFormat = PCM16_MONO_16K
     #: How long a stopping server waits for the bot to finish its sentence in each call.
     drain_timeout_s: float = SERVER_DRAIN_TIMEOUT_S
@@ -153,19 +159,23 @@ class BrowserServerConfig(_TokenServerConfig):
 
     def transport_config(self) -> WebRTCTransportConfig:
         """Return the settings of one caller's connection."""
-        return WebRTCTransportConfig(
-            ice_servers=list(self.ice_servers), audio_format=self.audio_format
-        )
+        ice_servers = self.ice_servers
+        if ice_servers is None:
+            ice_servers = webrtc_ice_servers_from_env()
+        return WebRTCTransportConfig(ice_servers=list(ice_servers), audio_format=self.audio_format)
 
     def signaling_config(self) -> WebRTCTransportConfig:
         """Return the settings of the HTTP routes that connect the callers."""
+        expose_ice_credentials = self.expose_ice_credentials
+        if expose_ice_credentials is None:
+            expose_ice_credentials = ice_credentials_exposed_by_env()
         return replace(
             self.transport_config(),
             host=self.host,
             port=self.port,
             static_dir=None if self.static_dir is None else str(self.static_dir),
             cors_allowed_origins=tuple(self.cors_allowed_origins),
-            expose_ice_credentials=self.expose_ice_credentials,
+            expose_ice_credentials=expose_ice_credentials,
             auth_token=self.token(),
             allow_query_token=self.allow_query_token,
             max_sessions=self.max_sessions,

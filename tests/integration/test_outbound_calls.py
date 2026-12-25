@@ -8,7 +8,6 @@ from easycat import TelephonyConfig
 from easycat.events import AgentFinal, BotStartedSpeaking, TTSAudio
 from easycat.telephony.call_state import OutboundCallStateMachine
 from easycat.telephony.config import OutboundCallConfig
-from easycat.telephony.number_health import CallDispositionTracker, NumberHealthMonitor
 from easycat.telephony.outbound import OutboundCallManager
 
 from .harness import (
@@ -42,8 +41,6 @@ def test_a_session_has_the_outbound_call_helpers() -> None:
 
     telephony = session.telephony
     assert isinstance(telephony.get(OutboundCallStateMachine), OutboundCallStateMachine)
-    assert isinstance(telephony.get(NumberHealthMonitor), NumberHealthMonitor)
-    assert isinstance(telephony.get(CallDispositionTracker), CallDispositionTracker)
     assert telephony.get(OutboundCallManager) is None
 
 
@@ -89,7 +86,7 @@ async def test_gated_audio_is_played_once_a_human_has_answered() -> None:
         assert transport.sent == []
         assert tts.payloads[0].text == agent_final.text
 
-        await outbound_sm.gate.flush_and_release()
+        await outbound_sm.gate.release()
         await transport.wait_for_sent_count(1, timeout=2.0)
         await collector.wait_for(BotStartedSpeaking, timeout=2.0)
 

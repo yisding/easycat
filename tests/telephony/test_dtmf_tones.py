@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from easycat import telephony
@@ -424,10 +424,13 @@ class TestAlphabet:
 # ── Property tests ───────────────────────────────────────────────
 
 _OUTPUT_ALPHABET = "".join(sorted(VALID_DTMF_OUTPUT_CHARS))
+# To make tones and decode them takes 50 ms or more, so these tests try fewer examples.
+_fewer_examples = settings(max_examples=settings.default.max_examples // 4)
 
 
+@_fewer_examples
 @given(
-    digits=st.text(alphabet=_OUTPUT_ALPHABET, min_size=1, max_size=12),
+    digits=st.text(alphabet=_OUTPUT_ALPHABET, min_size=1, max_size=6),
     delay=st.integers(min_value=0, max_value=300),
     tone_ms=st.sampled_from([40, 70, 100, 150]),
     gap_ms=st.sampled_from([40, 60, 100]),
@@ -444,7 +447,8 @@ def test_any_valid_sequence_decodes_to_its_keys(
     assert count_dtmf_keys(digits) == len(keys)
 
 
-@given(digits=st.text(min_size=1, max_size=8).filter(lambda s: set(s) - VALID_DTMF_OUTPUT_CHARS))
+@_fewer_examples
+@given(digits=st.text(min_size=1, max_size=6).filter(lambda s: set(s) - VALID_DTMF_OUTPUT_CHARS))
 def test_any_invalid_sequence_is_rejected(digits: str) -> None:
     with pytest.raises(ValueError):
         render_dtmf_pcm16(digits)

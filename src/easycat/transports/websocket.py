@@ -1,14 +1,7 @@
-"""WebSocket transport: server-side WebSocket for browser/mobile clients.
+"""WebSocket transports, for browsers, apps and devices.
 
-Hosts a WebSocket server on a configurable port. Each client connection maps
-to a single audio session. The wire protocol uses:
-  - **Binary frames** for raw PCM16 audio chunks.
-  - **Text frames** for JSON control messages (``start``, ``stop``, ``config``)
-    and server → browser event messages (transcripts, interruptions, per-turn
-    latency; see ``transports/_browser_events.py``).
-
-The maintained reader-facing description of the wire protocol lives in
-``docs/browser-playground.md``.
+Binary messages are PCM16 audio and text messages are JSON. The messages are listed in
+``docs/reference/browser-protocol.md``.
 """
 
 from __future__ import annotations
@@ -16,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 from dataclasses import dataclass, field
 from typing import Any, ClassVar, cast
 
@@ -24,32 +16,26 @@ import websockets
 from websockets.asyncio.server import ServerConnection
 from websockets.frames import CloseCode
 
-from easycat._internal.auth import EASYCAT_SERVE_TOKEN_ENV
 from easycat._internal.epoch import Epoch, Lease
 from easycat._internal.event_tasks import RuntimeTaskScope
 from easycat._internal.task_scope import BackgroundTaskScope, RuntimeScope
-from easycat._internal.teardown_budgets import (
-    SERVER_DRAIN_TIMEOUT_S,
-    SERVER_FORCE_SHUTDOWN_TIMEOUT_S,
-)
 from easycat.audio.convert import PCM16StreamResampler
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk, AudioFormat
-from easycat.transports.base import AudioQueueMixin, ServerTransportBase, make_version_info
+from easycat.transports.base import (
+    _DEGRADED_CONTROL_DECODE_FAILED,
+    _DEGRADED_EXTRA_CLIENT_REJECTED,
+    _DEGRADED_INVALID_SAMPLE_RATE,
+    AudioQueueMixin,
+    ServerTransportBase,
+    _cancel_receive_task,
+    make_version_info,
+)
 from easycat.transports.limits import DEFAULT_INBOUND_AUDIO_MAX_BYTES
 
 logger = logging.getLogger(__name__)
 _MIN_NEGOTIATED_SAMPLE_RATE = 8000
 _MAX_NEGOTIATED_SAMPLE_RATE = 384000
 
-# WebSocket-specific ``TransportDegraded.reason`` codes emitted on the session
-# event bus (via the inherited ``AudioQueueMixin._emit_degraded``).  These
-# mirror conditions that previously only reached ``logger.warning``; emitting
-# them keeps the journal the single source of truth for observability.  The
-# cross-transport ``inbound_queue_full`` code is emitted by ``_enqueue_chunk``
-# in ``base`` and needs no wiring here.
-_DEGRADED_EXTRA_CLIENT_REJECTED = "extra_client_rejected"
-_DEGRADED_CONTROL_DECODE_FAILED = "control_decode_failed"
-_DEGRADED_INVALID_SAMPLE_RATE = "invalid_sample_rate"
 _WEBSOCKET_RECEIVE_TASK_NAME = "websocket_receive"
 _WEBSOCKET_RECEIVE_COHORT = "transport-receive"
 
@@ -67,9 +53,8 @@ def _valid_config_sample_rate(value: object) -> int | None:
 class WebSocketTransportConfig:
     """Configuration for :class:`WebSocketTransport`."""
 
-    # The server sees socket-write time, not the browser's playout clock, so it
-    # cannot supply the continuous render reference AEC3 requires. Browser
-    # clients should use getUserMedia({audio: {echoCancellation: true}}).
+    # The server cannot know when the browser plays the audio, which echo cancellation
+    # needs. The browser can: getUserMedia({audio: {echoCancellation: true}}).
     default_echo_cancellation_enabled: ClassVar[bool] = False
 
     host: str = "127.0.0.1"
@@ -77,37 +62,6 @@ class WebSocketTransportConfig:
     audio_format: AudioFormat = field(default_factory=lambda: PCM16_MONO_16K)
     max_pending_chunks: int = 200
     max_pending_bytes: int = DEFAULT_INBOUND_AUDIO_MAX_BYTES
-
-
-@dataclass(frozen=True)
-class WebSocketSessionServerConfig:
-    """Settings for :func:`easycat.server.serve_websocket_sessions`."""
-
-    host: str = "127.0.0.1"
-    port: int = 8765
-    auth_token: str | None = field(default=None, repr=False)
-    max_sessions: int = 10
-    drain_timeout_s: float = SERVER_DRAIN_TIMEOUT_S
-    force_shutdown_timeout_s: float = SERVER_FORCE_SHUTDOWN_TIMEOUT_S
-
-
-def websocket_session_server_config_from_env(
-    prefix: str = "EASYCAT_WS",
-) -> WebSocketSessionServerConfig:
-    """Load WebSocket session-server settings from environment variables."""
-    return WebSocketSessionServerConfig(
-        host=os.getenv(f"{prefix}_HOST", "127.0.0.1"),
-        port=int(os.getenv(f"{prefix}_PORT", "8765")),
-        auth_token=os.getenv(EASYCAT_SERVE_TOKEN_ENV),
-        max_sessions=int(os.getenv(f"{prefix}_MAX_SESSIONS", "10")),
-        drain_timeout_s=float(os.getenv(f"{prefix}_DRAIN_TIMEOUT_S", str(SERVER_DRAIN_TIMEOUT_S))),
-        force_shutdown_timeout_s=float(
-            os.getenv(
-                f"{prefix}_FORCE_SHUTDOWN_TIMEOUT_S",
-                str(SERVER_FORCE_SHUTDOWN_TIMEOUT_S),
-            )
-        ),
-    )
 
 
 class _WebSocketProtocolMixin(AudioQueueMixin):
@@ -298,33 +252,10 @@ class _WebSocketProtocolMixin(AudioQueueMixin):
 
 
 class WebSocketTransport(_WebSocketProtocolMixin, ServerTransportBase):
-    """Transport that accepts a single WebSocket client connection.
-
-    Implements the ``Transport`` protocol from :mod:`easycat.providers`.
-
-    Wire protocol
-    -------------
-    **Inbound (client -> server):**
-      - Binary frame: raw PCM16 audio bytes.
-      - Text frame: JSON control message.
-        ``{"type": "start"}``  — client signals session start.
-        ``{"type": "stop"}``   — client signals session end.
-        ``{"type": "config", "sample_rate": 16000, ...}`` — negotiate format.
-
-    **Outbound (server -> client):**
-      - Binary frame: raw PCM16 audio bytes.
-      - Text frame: JSON control message (``{"type": "ready"}``,
-        ``{"type": "clear"}``) or session event message (``stt_partial``,
-        ``stt_final``, ``agent_delta``, ``agent_final``, ``turn_started``,
-        ``interruption``, ``turn_latency``; see
-        :mod:`easycat.transports._browser_events`).
-
-    The maintained reader-facing description of this protocol lives in
-    ``docs/browser-playground.md``.
-    """
+    """A WebSocket server for one client at a time."""
 
     transport_kind = "websocket"
-    default_echo_cancellation_enabled = False
+    default_echo_cancellation_enabled = WebSocketTransportConfig.default_echo_cancellation_enabled
     _transport_name = "WebSocket"
 
     def __init__(self, config: WebSocketTransportConfig | None = None) -> None:
@@ -403,12 +334,8 @@ class WebSocketTransport(_WebSocketProtocolMixin, ServerTransportBase):
         connection = self._connection_epoch.capture()
         self._client_connected.set()
         self._outbound_rate = None
-        # Reset negotiated format so every accepted client starts from the
-        # configured default. The prior connection's ``finally`` cleanup may not
-        # have run (e.g. when ``send_audio`` won the disconnect race and cleared
-        # ``_ws`` first), so reset here rather than relying on teardown. A client
-        # that negotiates its own rate still overrides this via
-        # ``_handle_control_message`` before any of its audio is processed.
+        # Do not leave this to the end of the previous connection: it is skipped when
+        # ``send_audio`` notices first that the client is gone.
         self._audio_format = self._config.audio_format
         logger.info("WebSocket client connected")
 
@@ -430,7 +357,7 @@ class WebSocketConnectionTransport(_WebSocketProtocolMixin):
     """
 
     transport_kind = "websocket"
-    default_echo_cancellation_enabled = False
+    default_echo_cancellation_enabled = WebSocketTransportConfig.default_echo_cancellation_enabled
 
     def __init__(
         self,
@@ -602,7 +529,7 @@ class WebSocketConnectionTransport(_WebSocketProtocolMixin):
         self._receive_task = None
         cleanup_error: Exception | None = None
         try:
-            await self._reap_receive_task_for_disconnect(receive_task)
+            await _cancel_receive_task(receive_task, transport="WebSocket")
             if ws is not None:
                 try:
                     if self._socket_consumed:
@@ -639,30 +566,6 @@ class WebSocketConnectionTransport(_WebSocketProtocolMixin):
         self._disconnect_cleanup_error = cleanup_error
         if cleanup_error is not None:
             raise cleanup_error
-
-    async def _reap_receive_task_for_disconnect(
-        self,
-        receive_task: asyncio.Task[None] | None,
-    ) -> None:
-        """Cancel the receive loop without consuming caller cancellation."""
-        if receive_task is None or receive_task is asyncio.current_task():
-            return
-        current = asyncio.current_task()
-        cancellation_count = current.cancelling() if current is not None else 0
-        if not receive_task.done():
-            receive_task.cancel()
-        try:
-            await receive_task
-        except asyncio.CancelledError:
-            if current is not None and current.cancelling() > cancellation_count:
-                raise
-        except Exception:
-            logger.debug(
-                "WebSocket receive loop failed during disconnect",
-                exc_info=True,
-            )
-        if current is not None and current.cancelling() > cancellation_count:
-            raise asyncio.CancelledError
 
     def _publish_interrupted_disconnect(self, ws: ServerConnection | None) -> None:
         """Retain the accepted socket so a later disconnect can retry cleanup."""

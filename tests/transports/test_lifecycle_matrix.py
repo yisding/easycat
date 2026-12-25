@@ -10,15 +10,14 @@ from tests._lifecycle.transports import (
     TransportLifecycleScenarioSuite,
 )
 from tests.transports import test_lifecycle_scenarios_local_websocket as local_websocket
-from tests.transports import test_lifecycle_scenarios_telnyx as telnyx
-from tests.transports import test_lifecycle_scenarios_twilio as twilio
+from tests.transports import test_lifecycle_scenarios_phone as phone
 from tests.transports import test_lifecycle_scenarios_webrtc as webrtc
 from tests.transports import test_lifecycle_scenarios_webtransport as webtransport
 
 SUITES: dict[str, type[TransportLifecycleScenarioSuite]] = {
     "Local": local_websocket.TestLocalTransportLifecycleScenarios,
-    "Telnyx": telnyx.TestTelnyxTransportLifecycleScenarios,
-    "Twilio": twilio.TestTwilioTransportLifecycleScenarios,
+    "Telnyx": phone.TestTelnyxTransportLifecycleScenarios,
+    "Twilio": phone.TestTwilioTransportLifecycleScenarios,
     "WebRTC": webrtc.TestWebRTCTransportLifecycleScenarios,
     "WebSocket": local_websocket.TestWebSocketTransportLifecycleScenarios,
     "WebTransport": webtransport.TestWebTransportLifecycleScenarios,

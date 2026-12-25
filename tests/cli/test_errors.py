@@ -220,6 +220,16 @@ def test_cli_command_labels_escaped_errors_with_the_envelope_name(
     assert payload["code"] == "EASYCAT_E404"
 
 
+@pytest.mark.parametrize(("value", "shown"), [("1", True), ("true", True), ("0", False)])
+def test_debug_mode_shows_the_traceback(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, value: str, shown: bool
+) -> None:
+    monkeypatch.setenv("EASYCAT_DEBUG", value)
+    with pytest.raises(typer.Exit):
+        cli_command(_raise_e404)()
+    assert ("Traceback" in capsys.readouterr().err) is shown
+
+
 def _hide_module(monkeypatch: pytest.MonkeyPatch, module: str) -> None:
     """Make the REAL ``require_module`` see *module* as not installed.
 

@@ -65,8 +65,7 @@ class WebTransportTransportConfig:
     # arbitrarily many sessions and exhaust process memory.
     max_concurrent_sessions: int = 64
     # Bearer auth is enforced on the HTTP/3 CONNECT request before any session
-    # transport or provider-backed EasyCat session is created. These auth fields
-    # stay after the original positional config fields for compatibility.
+    # transport or provider-backed EasyCat session is created.
     auth_token: str | None = field(default=None, repr=False)
     # Browser WebTransport cannot set arbitrary CONNECT headers. Query-token
     # auth therefore exists as an explicit opt-in and remains off by default.
@@ -133,13 +132,8 @@ def _build_quic_configuration(certfile: str, keyfile: str) -> QuicConfiguration:
         idle_timeout=_IDLE_TIMEOUT_SEC,
     )
     config.load_cert_chain(certfile, keyfile)
-    # aioquic 1.x exposes a single ``max_stream_data`` field that seeds the
-    # bidi-local / bidi-remote / uni per-stream windows; the older
-    # ``max_stream_data_bidi_local`` / ``_remote`` / ``_uni`` names are NOT
-    # ``QuicConfiguration`` attributes, so assigning them only created unused
-    # attributes and left the default 1 MiB window in place.  Set the real
-    # fields so the intended 64 KiB per-stream and bounded connection-wide
-    # windows are actually advertised.
+    # ``max_stream_data`` seeds the window of every kind of stream. Assigning a name that
+    # QuicConfiguration does not have raises no error and leaves the default of 1 MiB.
     config.max_stream_data = _MAX_STREAM_DATA
     config.max_data = _MAX_CONNECTION_DATA
     return config

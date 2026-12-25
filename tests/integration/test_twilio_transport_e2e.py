@@ -10,6 +10,7 @@ from collections.abc import Callable
 import pytest
 import websockets
 
+from easycat.audio.g711 import pcm16_to_mulaw
 from easycat.events import (
     DTMF,
     AgentFinal,
@@ -19,7 +20,6 @@ from easycat.events import (
 )
 from easycat.transports.twilio import (
     TwilioConnectionTransport,
-    pcm16_to_mulaw,
 )
 
 from .harness import (

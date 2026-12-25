@@ -1,17 +1,9 @@
-"""Test-only Goertzel DTMF decoder used to check synthesized tones.
+"""Decode key tones, as the far end of a call would.
 
-Implements a conventional receiver: 205-sample analysis blocks at 8 kHz
-(25.6 ms) evaluated at the eight Q.23 frequencies, sliding by a short hop.
-A block counts as a key when
-
-* the block carries real energy,
-* the strongest low- and high-group components dominate the block energy,
-* each group's strongest component stands clear of the runner-up, and
-* the twist (high minus low group level) is within -8 / +4 dB.
-
-Consecutive blocks with the same key form a segment; segments shorter than
-40 ms are discarded as talk-off. Silence or noise between two segments of the
-same key splits them, so ``"11"`` decodes as two presses.
+This is a usual Goertzel receiver: blocks of 205 samples at 8 kHz, compared at the eight
+frequencies of Q.23. A block counts as a key when one low and one high frequency hold most
+of its energy, stand clear of the others, and differ by -8 to +4 dB. A key lasts at least
+40 ms, and silence between two equal keys makes them two presses.
 """
 
 from __future__ import annotations
@@ -79,11 +71,9 @@ def _pcm16_to_array(pcm: bytes) -> np.ndarray:
 
 
 def tone_powers(samples: np.ndarray, sample_rate: int = DTMF_SAMPLE_RATE) -> np.ndarray:
-    """Return per-block signal energy attributed to each Q.23 frequency.
+    """Return the energy of each block at the four low and four high frequencies.
 
-    Shape ``(blocks, 8)``; columns are the four low then four high frequencies.
-    For a pure sine of amplitude ``A`` the value is ``A**2 * N / 2``, the
-    sine's energy in the block, so it compares directly with ``sum(x**2)``.
+    A pure sine of amplitude ``A`` gives ``A**2 * N / 2``, which compares with ``sum(x**2)``.
     """
     windows = np.lib.stride_tricks.sliding_window_view(samples, BLOCK_SAMPLES)[::HOP_SAMPLES]
     spectrum = windows @ _basis(sample_rate)

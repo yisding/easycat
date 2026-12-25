@@ -7,7 +7,7 @@ import base64
 import json
 from typing import Any
 
-from easycat.transports.twilio import mulaw_to_pcm16
+from easycat.audio.g711 import mulaw_to_pcm16
 
 
 class TwilioSocket:

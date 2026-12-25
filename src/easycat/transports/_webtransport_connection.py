@@ -18,7 +18,9 @@ from easycat.transports._webtransport_session import (
     _WebTransportSession,
 )
 from easycat.transports.base import (
+    _DEGRADED_OUTBOUND_QUEUE_FULL,
     AudioQueueMixin,
+    _put_sentinel,
     _raise_rollback_cancellation,
     make_version_info,
 )
@@ -31,37 +33,26 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-# WebTransport-specific ``TransportDegraded.reason`` codes emitted on the
-# session event bus.  These mirror conditions that previously only reached
-# ``logger.warning``; emitting them keeps the journal the single source of
-# truth for observability (a dropped frame / torn-down session is now visible
-# in an exported debug bundle, not just the process log).  The cross-transport
-# ``inbound_queue_full`` code is shared from ``base`` (imported above).
-_DEGRADED_OUTBOUND_QUEUE_FULL = "outbound_queue_full"
-
-
 class WebTransportConnectionTransport(AudioQueueMixin):
     """Per-session :class:`~easycat.providers.Transport`.
 
-    Normally yielded to your config factory by
-    :func:`easycat.server.run_webtransport_config_server` /
-    :func:`easycat.server.serve_webtransport_config_sessions` or to your lower-level handler
-    by :class:`WebTransportServer`.  You can also construct one directly if
-    you're managing your own aioquic server — pass the H3Connection, the
-    QuicConnectionProtocol, and the CONNECT stream id via the
-    underscore-prefixed kwargs.
+    :class:`WebTransportServer` makes one for each client and gives it to your handler.
+    With an aioquic server of your own, make it yourself for each CONNECT request, whose
+    stream id is the ``session_id``.
     """
 
     transport_kind = "webtransport"
-    default_echo_cancellation_enabled = False
+    default_echo_cancellation_enabled = (
+        WebTransportTransportConfig.default_echo_cancellation_enabled
+    )
 
     def __init__(
         self,
         *,
+        h3: H3Connection,
+        quic_protocol: QuicConnectionProtocol,
+        session_id: int,
         config: WebTransportTransportConfig | None = None,
-        _h3: H3Connection | None = None,
-        _quic_protocol: QuicConnectionProtocol | None = None,
-        _session_id: int | None = None,
     ) -> None:
         self._config = config or WebTransportTransportConfig()
         self._audio_format = self._config.audio_format
@@ -88,28 +79,17 @@ class WebTransportConnectionTransport(AudioQueueMixin):
         self._connection_close_pending = False
         self._disconnect_cleanup_error: Exception | None = None
         self._lifecycle = LifecycleGate(type(self).__name__)
-        # ``_event_bus`` / ``_emit_tasks`` / ``_emit_degraded`` come from
-        # ``AudioQueueMixin`` (initialised by ``_init_audio_queue`` above).
-        # Session attaches the bus post-construction via
-        # ``_maybe_attach_event_bus``; the session built below is handed the
-        # bound ``_emit_degraded`` and reads the bus live at emit time.
-        if _h3 is None or _quic_protocol is None or _session_id is None:
-            self._session: _WebTransportSession | None = None
-            self._needs_external_session = True
-        else:
-            self._session = _WebTransportSession(
-                h3=_h3,
-                quic_protocol=_quic_protocol,
-                session_id=_session_id,
-                target_sample_rate=self._audio_format.sample_rate,
-                audio_format=self._audio_format,
-                in_queue=self._in_queue,
-                out_queue=self._out_queue,
-                on_close=self._on_close,
-                emit_degraded=self._emit_degraded,
-                writer_tasks=self._writer_tasks,
-            )
-            self._needs_external_session = False
+        self._session = _WebTransportSession(
+            h3=h3,
+            quic_protocol=quic_protocol,
+            session_id=session_id,
+            audio_format=self._audio_format,
+            in_queue=self._in_queue,
+            out_queue=self._out_queue,
+            on_close=self._on_close,
+            emit_degraded=self._emit_degraded,
+            writer_tasks=self._writer_tasks,
+        )
 
     def _bind_task_scopes(self, scope: RuntimeScope) -> None:
         self._writer_tasks.bind(scope)
@@ -140,18 +120,8 @@ class WebTransportConnectionTransport(AudioQueueMixin):
                 "WebTransport connection cleanup is incomplete; call disconnect() "
                 "again before reconnecting"
             ) from self._disconnect_cleanup_error
-        if self._session is None:
-            raise RuntimeError(
-                "WebTransportConnectionTransport has no underlying session. "
-                "Use WebTransportServer or pass _h3/_quic_protocol/_session_id."
-            )
-        # Do NOT reset the inbound queue here.  This transport is built
-        # fresh per accepted CONNECT session, and the aioquic protocol can
-        # feed early mic frames via ``_feed_stream_data`` into ``_in_queue``
-        # before this coroutine — scheduled as a task by the server — runs.
-        # Resetting would discard the start of the user's first utterance.
-        # There is no stale per-session state to clear (a fresh queue was
-        # created in ``__init__``; sentinels are only enqueued at teardown).
+        # Do not reset the inbound queue: it can already hold the first words of the
+        # caller, who may send audio before this task runs.
         while not self._out_queue.empty():
             try:
                 self._out_queue.get_nowait()
@@ -206,28 +176,27 @@ class WebTransportConnectionTransport(AudioQueueMixin):
         cleanup_errors: list[Exception] = []
         self._connected = False
         self._client_connected.clear()
-        session = self._session
-        if session is not None and self._session_stop_pending:
+        if self._session_stop_pending:
             try:
-                await session.stop()
+                await self._session.stop()
             except Exception as exc:
                 logger.exception("WebTransport session cleanup failed", exc_info=exc)
                 cleanup_errors.append(exc)
             else:
                 self._session_stop_pending = False
-        if session is not None and self._connection_close_pending:
+        if self._connection_close_pending:
             try:
                 # Actively tear the QUIC connection down so a server-initiated
                 # end-of-session reaches the client immediately rather than
                 # lingering until the idle timeout.
-                session.close_connection(reason="session ended")
+                self._session.close_connection(reason="session ended")
             except Exception as exc:
                 logger.exception("WebTransport connection close failed", exc_info=exc)
                 cleanup_errors.append(exc)
             else:
                 self._connection_close_pending = False
         self._enqueue_sentinel()
-        self._enqueue_out_sentinel()
+        _put_sentinel(self._out_queue)
         self._on_close.set()
         try:
             await self._drain_emit_tasks()
@@ -243,31 +212,25 @@ class WebTransportConnectionTransport(AudioQueueMixin):
         self._connected = False
         self._client_connected.clear()
         self._enqueue_sentinel()
-        self._enqueue_out_sentinel()
+        _put_sentinel(self._out_queue)
         self._on_close.set()
         self._disconnect_cleanup_error = RuntimeError(
             "WebTransport disconnect was interrupted by cancellation"
         )
 
     def force_close(self, *, reason: str = "") -> None:
-        """Actively terminate the QUIC connection, even before ``connect()``.
+        """Close the QUIC connection at once, also of a session that no handler ever got.
 
-        :meth:`disconnect` early-returns when ``_connected`` is False, so it
-        cannot tear down a session that was accepted at the HTTP/3 layer but
-        never handed to a handler (e.g. one rejected by the
-        ``max_concurrent_sessions`` cap).  This sends CONNECTION_CLOSE so the
-        over-cap connection is released immediately instead of lingering
-        until its idle timeout.  Safe to call regardless of connect state and
-        idempotent (the eventual ``connection_lost`` is a no-op once closed).
+        :meth:`disconnect` does nothing before ``connect()``. Without this, the client of a
+        session that was turned away would stay connected until the idle timeout.
         """
         self._connected = False
         self._client_connected.clear()
         try:
-            if self._session is not None:
-                self._session.close_connection(reason=reason)
+            self._session.close_connection(reason=reason)
         finally:
             self._enqueue_sentinel()
-            self._enqueue_out_sentinel()
+            _put_sentinel(self._out_queue)
             self._on_close.set()
 
     async def send_audio(self, chunk: AudioChunk) -> bool:
@@ -324,8 +287,7 @@ class WebTransportConnectionTransport(AudioQueueMixin):
         # Aborting the QUIC audio stream is what actually stops the client
         # from hearing already-handed-off bytes — draining the app queue
         # alone leaves up to ``max_stream_data`` (~2 s @ 16 kHz) buffered.
-        if self._session is not None:
-            self._session.reset_audio_stream()
+        self._session.reset_audio_stream()
         if drained:
             logger.debug("Cleared %d pending WebTransport TTS frames", drained)
 
@@ -339,32 +301,7 @@ class WebTransportConnectionTransport(AudioQueueMixin):
             await asyncio.wait_for(self._on_close.wait(), timeout=timeout)
 
     def _feed_stream_data(self, stream_id: int, data: bytes, ended: bool) -> None:
-        if self._session is not None:
-            self._session.handle_stream_data(stream_id, data, ended)
-
-    def _enqueue_out_sentinel(self) -> None:
-        """Put the ``None`` writer sentinel on the outbound queue, making
-        room if it is full.
-
-        The sentinel is what lets
-        :meth:`_WebTransportSession._outbound_writer` exit; a full
-        ``_out_queue`` (e.g. a stalled client) must not be allowed to
-        swallow it, otherwise the writer wedges.  Mirrors
-        :meth:`AudioQueueMixin._enqueue_sentinel`.
-        """
-        try:
-            self._out_queue.put_nowait(None)
-            return
-        except asyncio.QueueFull:
-            pass
-        try:
-            self._out_queue.get_nowait()
-        except asyncio.QueueEmpty:
-            pass
-        try:
-            self._out_queue.put_nowait(None)
-        except asyncio.QueueFull:
-            logger.debug("Outbound queue full when enqueueing writer sentinel; ignoring")
+        self._session.handle_stream_data(stream_id, data, ended)
 
     def _mark_connection_lost(self) -> None:
         # The QUIC connection is gone: bytes can no longer reach the peer,
@@ -380,10 +317,7 @@ class WebTransportConnectionTransport(AudioQueueMixin):
         self._on_close.set()
         # Unblock receive_audio() and the outbound writer.
         self._enqueue_sentinel()
-        self._enqueue_out_sentinel()
-
-    # ``_emit_degraded`` is inherited from ``AudioQueueMixin`` — it reads
-    # ``self._event_bus`` live and tags events with ``transport_kind``.
+        _put_sentinel(self._out_queue)
 
     def version_info(self) -> dict[str, str]:
         return make_version_info("webtransport-connection", "aioquic", api_version="h3")

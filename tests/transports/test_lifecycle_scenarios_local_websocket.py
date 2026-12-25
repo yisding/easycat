@@ -184,7 +184,7 @@ class _LocalLifecycleDriver:
             self.publications.append(generation)
 
             blocker = asyncio.create_task(asyncio.Event().wait())
-            self.transport._track_emit_task(blocker)
+            self.transport._event_tasks.adopt_task(blocker)
             await asyncio.sleep(0)
             disconnecting = asyncio.create_task(self.transport.disconnect())
             await asyncio.sleep(0)

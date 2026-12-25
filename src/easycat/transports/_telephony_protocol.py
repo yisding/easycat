@@ -49,11 +49,10 @@ class TelephonyMediaConfig(Protocol):
 
 @dataclass(frozen=True, slots=True)
 class ClaimedCallEnd:
-    """What a claimed ``CallEnded`` emit must report for one stopped call.
+    """What the ``CallEnded`` of a stopped call reports.
 
-    Captured synchronously so the emit still describes the call that ended
-    even when a replacement ``start`` lands in an ``await`` that runs before
-    it (gh 1141).
+    It is captured before any ``await``, because a ``start`` frame of the next call can
+    arrive during the wait.
     """
 
     call_id: str
@@ -73,20 +72,15 @@ class TelephonyProtocolMixin:
     _PROVIDER_LABEL: ClassVar[str]
     _MESSAGE_HANDLERS: ClassVar[dict[str, Any]]
 
-    # Telephony policy: leave EasyCat-side echo cancellation off by default.
-    # The PSTN/SIP path handles line echo upstream, and a carrier media stream
-    # has no reliable local reference signal for software AEC. Declared
-    # explicitly so the choice is intentional, not a getattr fallback.
+    # The phone network cancels line echo, and a media stream has no reference signal
+    # that software echo cancellation could trust.
     default_echo_cancellation_enabled = False
     # The start of the media stream is when the caller can hear the bot, and it is
     # reported as ``CallAnswered``. The greeting waits for that.
     reports_call_answered = True
-    # Captured audio is inbound-only: carriers' outbound-track frames are
-    # dropped at ingest before they reach STT, so transcripts derived from a
-    # telephony transport are safely the far end's speech. Session wiring
-    # stamps this label onto STTFinal/STTPartial events that the STT provider
-    # leaves unlabeled, letting telephony classifiers (e.g. the outbound
-    # voicemail-pickup guard) trust the inbound track in production.
+    # Frames of the bot's own track are dropped before STT, so every transcript is what
+    # the far end said. The session puts this label on STT events that have none, and
+    # the voicemail detector relies on it.
     inbound_stt_track = "inbound"
 
     # Supplied by the audio-queue base at runtime.
@@ -134,10 +128,9 @@ class TelephonyProtocolMixin:
         raise NotImplementedError
 
     async def _release_closed_peer(self, ws: ServerConnection) -> None:
-        """Clear live-client state after a send found *ws* closed.
+        """Forget the client after a send found *ws* closed.
 
-        Without it ``has_client`` / ``is_connected`` / ``wait_for_client``
-        would keep reporting a peer until the receive loop notices.
+        The receive loop notices later, and ``is_connected`` would be wrong until then.
         """
         raise NotImplementedError
 
@@ -194,7 +187,7 @@ class TelephonyProtocolMixin:
     async def _expire_pending_marks(self) -> None:
         """Retire marks the carrier may never acknowledge (none by default)."""
 
-    async def send_mark(self, name: str | None = None) -> str:
+    async def send_playback_mark(self, name: str | None = None) -> str:
         """Send a playback-position mark over the wire."""
         raise NotImplementedError
 
@@ -215,13 +208,9 @@ class TelephonyProtocolMixin:
         return "telephony"
 
     def bind_identity_sink(self, sink: Any) -> None:
-        """Register a callback that receives every identity update.
+        """Register a callback that receives every update of the caller's identity.
 
-        Used by the session builder to bridge what the
-        ``start`` frame says about the caller (numbers, Twilio
-        ``customParameters``, Telnyx ``client_state``) onto the session's
-        :attr:`~easycat.session._session.Session.call_identity` without making
-        Session depend on the transport directly.
+        The session passes one in, to fill :attr:`Session.call_identity`.
         """
         self._identity_sink = sink
 
@@ -230,10 +219,8 @@ class TelephonyProtocolMixin:
     def _owns_connection(self, ws: ServerConnection) -> bool:
         """Whether *ws* may still tear down the single connection slot.
 
-        True when *ws* is the active connection, or when the slot is empty (a
-        send-path error already released it and no replacement has claimed
-        it).  Callers must re-evaluate this after every ``await`` that can
-        suspend across a reconnect (gh 1103).
+        An empty slot counts: a send error released it, and no other client took it. Ask
+        again after every ``await``, because the carrier can reconnect in the meantime.
         """
         current = self._current_ws()
         return current is ws or current is None
@@ -254,26 +241,16 @@ class TelephonyProtocolMixin:
             await self._finalize_after_receive(ws)
 
     async def _finalize_after_receive(self, ws: ServerConnection) -> None:
-        """Run the reconnect-race-guarded finally cleanup for a receive driver.
+        """Clean up after a receive loop, unless a newer client owns the slot.
 
-        A newer client owning the slot is left untouched. The guard is
-        re-evaluated *after* the awaited ``CallEnded`` emit, not only before
-        it.  That emit awaits real subscribers — the journal sink, and
-        application ``CallEnded`` handlers that may do network I/O — so a
-        carrier reconnect can complete its ``start`` frame during the
-        suspension and legitimately claim the slot.  Tearing down
-        unconditionally on resume then wiped the *replacement* connection's
-        state and enqueued a sentinel against it: every later media frame was
-        dropped, ``send_audio`` returned ``False``, its ``receive_audio()``
-        ended on a phantom sentinel, and no error was logged.  ``websocket.py``
-        is immune only because it re-checks at execution time; this does the
-        same (gh 1103).
+        The question is asked again after ``CallEnded``: its subscribers may do network I/O,
+        and a call that starts meanwhile must keep its stream and its audio.
         """
         if not self._owns_connection(ws):
-            return  # A newer client owns the connection -> leave it alone.
+            return
         await self._end_call_once()
         if not self._owns_connection(ws):
-            return  # A replacement claimed the slot during the awaits above.
+            return
         self._flush_inbound_tail()
         self._reset_connection_state()
         self._client_connected.clear()
@@ -382,12 +359,8 @@ class TelephonyProtocolMixin:
                 call_sid=call_id,
                 answered_by="human",
                 session_id=self._easycat_session_id,
-                # Marked with the direction parsed from the start frame so the
-                # outbound call-state machine does not adopt an inbound call:
-                # it would close its classification gate and start its
-                # max-duration timer for a call it never placed (gh 1098). An
-                # outbound leg streamed here keeps its own lifecycle, and an
-                # unknown direction stays None (gh 1157).
+                # The state machine of outbound calls needs this mark: for a call that it
+                # did not place it would hold back the bot's audio and start its timers.
                 direction=call_event_direction(identity),
             )
         )
@@ -408,10 +381,7 @@ class TelephonyProtocolMixin:
     async def _stop_stream(self) -> None:
         """End the active stream after the carrier's ``stop`` message.
 
-        Mirrors the outbound call manager lifecycle for inbound calls. The
-        awaits can suspend long enough for a new start frame to legitimately
-        replace this stream (gh 1103), so the stream id is re-checked before
-        tearing down instead of wiping the replacement's state.
+        The next call can start during the awaits, and must keep its state.
         """
         stopped = self._active_stream()
         self._flush_inbound_tail()
@@ -436,27 +406,16 @@ class TelephonyProtocolMixin:
         self._inbound_resampler.reset()
 
     async def _end_call_once(self) -> None:
-        """Retire outstanding marks, then emit the once-only ``CallEnded``.
-
-        The ``CallEnded`` is claimed up front so it still reports *this* call
-        even when a replacement lands during the mark expiry (gh 1141).
-        """
+        """Retire outstanding marks, then emit the once-only ``CallEnded``."""
         claimed = self._claim_call_ended()
         await self._expire_pending_marks()
         await self._emit_claimed_call_ended(claimed)
 
     def _claim_call_ended(self) -> ClaimedCallEnd | None:
-        """Claim the once-only ``CallEnded`` and snapshot what it must report.
+        """Claim the once-only ``CallEnded``, and snapshot what it must report.
 
-        Returns ``None`` when this call already emitted, or when no call id is
-        known.
-
-        The claim is synchronous on purpose. Callers that ``await`` before
-        emitting would otherwise read a *replacement* call's id on resume, so
-        the stopped call's ``CallEnded`` was lost, a bogus one fired for the
-        live replacement, and the once-only flag ``_accept_start`` had just
-        reset was clobbered, swallowing the replacement's own hangup
-        (gh 1141).
+        Returns ``None`` when this call already emitted one, or when no call id is known.
+        There is no ``await`` here on purpose: after one, the id could be the next call's.
         """
         call_id = self._active_call()
         if self._call_ended_emitted or call_id is None:
@@ -478,10 +437,6 @@ class TelephonyProtocolMixin:
             answered_at=claimed.answered_at,
             call_identity=claimed.call_identity,
             session_id=self._easycat_session_id,
-            # Same parsed marker as the CallAnswered emit, taken from the
-            # identity captured with the claim so a replacement call cannot
-            # relabel it; the outbound machine adopts this hangup only when the
-            # start frame did not prove the call inbound (gh 1153, gh 1157).
             direction=call_event_direction(claimed.call_identity),
         )
 
@@ -496,10 +451,6 @@ class TelephonyProtocolMixin:
                     retired=retired,
                 )
             )
-
-    async def send_playback_mark(self, name: str | None = None) -> str:
-        """Compatibility wrapper for generic playback-mark capability."""
-        return await self.send_mark(name=name)
 
     def _require_stream_for_mark(self) -> None:
         if self._current_ws() is None or self._active_stream() is None:

@@ -7,8 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import ClassVar
 
-from easycat._internal.auth import EASYCAT_SERVE_TOKEN_ENV
-from easycat._internal.net import normalize_auth_token
+from easycat._internal.env import is_truthy
 from easycat.audio.convert import validate_pcm16_format
 from easycat.audio.format import PCM16_MONO_16K, AudioFormat
 from easycat.transports.limits import DEFAULT_INBOUND_AUDIO_MAX_BYTES
@@ -33,48 +32,37 @@ class ICEServer:
 
 @dataclass
 class WebRTCTransportConfig:
-    """Configuration for the WebRTC transport and signaling surfaces.
+    """Settings for :class:`WebRTCTransport` and its signaling server.
 
     Parameters
     ----------
-    host:
-        Bind address for the HTTP signaling server.
-    port:
-        Listen port for the HTTP signaling server.
     ice_servers:
-        STUN/TURN servers for ICE negotiation. Defaults to Google's public
-        STUN server. Add a TURN server for NAT traversal when needed.
+        STUN and TURN servers. The default is a public STUN server; callers behind a strict
+        firewall need a TURN server as well.
     audio_format:
-        Target audio format for the pipeline side (default 16 kHz PCM16 mono).
-    max_pending_chunks:
-        Maximum number of inbound audio chunks to buffer before dropping.
+        The format of the audio in the pipeline.
+    max_pending_chunks, max_pending_bytes:
+        How much incoming audio to keep before chunks are dropped.
     static_dir:
-        Directory to serve static files from the signaling server. Defaults to
-        the bundled demo client; set to ``None`` to disable static files.
+        The directory with the web page. The default is the page in EasyCat, and ``None``
+        serves none.
     expose_ice_credentials:
-        Include TURN entries that have both a username and credential in the
-        public ``/config`` response. Without this opt-in, browser config
-        contains STUN URLs only. Prefer short-lived credentials when enabling
-        it.
+        Give the TURN credentials to every page that asks for ``/config``. Without this, the
+        page learns about STUN servers only. Use short-lived credentials.
     cors_allowed_origins:
-        Exact cross-origin browser origins allowed to call the signaling API.
-        The bundled browser client is same-origin and needs no CORS opt-in.
+        Other origins whose pages may call the signaling server.
     stats_path:
-        Optional JSONL destination for sanitized browser WebRTC stats. Defaults
-        to ``EASYCAT_WEBRTC_STATS_PATH`` when that environment variable is set.
+        A JSONL file for the connection statistics of the browsers. The default is
+        ``EASYCAT_WEBRTC_STATS_PATH``.
     auth_token:
-        Shared secret required by ``/config``, ``/offer``, and ``/stats``.
-        Clients present it as an ``Authorization: Bearer`` token.
+        The token that ``/config``, ``/offer`` and ``/stats`` ask for, as
+        ``Authorization: Bearer``.
     allow_query_token:
-        Also accept a ``?token=`` query parameter. Disabled by default.
+        Accept the token as ``?token=`` too. Addresses end up in logs.
     max_sessions:
-        Maximum concurrent browser offers accepted by the multi-session server.
-    stats_max_records:
-        Maximum JSONL records written to ``stats_path`` by this process.
-    stats_max_file_bytes:
-        Maximum artifact size before new snapshots are rejected.
-    stats_max_requests_per_minute:
-        In-memory rate limit for accepted ``/stats`` snapshots.
+        How many offers may be open at once.
+    stats_max_records, stats_max_file_bytes, stats_max_requests_per_minute:
+        Limits for ``stats_path``.
     """
 
     _BUNDLED_STATIC_DIR: ClassVar[str] = str(Path(__file__).parent / "static")
@@ -111,10 +99,6 @@ class WebRTCTransportConfig:
             )
 
 
-def _env_flag(name: str) -> bool:
-    return os.getenv(name, "").strip().lower() in {"1", "true", "yes", "on"}
-
-
 def sanitize_webrtc_base(raw: str) -> str:
     """Return a safe same-origin path prefix from an untrusted base value."""
     if not raw or not raw.startswith("/"):
@@ -126,45 +110,21 @@ def sanitize_webrtc_base(raw: str) -> str:
     return raw.rstrip("/")
 
 
-def webrtc_ice_servers_from_env(
-    *,
-    turn_url_env: str = "TURN_SERVER_URL",
-    turn_username_env: str = "TURN_USERNAME",
-    turn_credential_env: str = "TURN_CREDENTIAL",
-    include_public_stun: bool = True,
-) -> list[ICEServer]:
-    """Build STUN/TURN servers from the standard WebRTC environment."""
-    servers: list[ICEServer] = []
-    if include_public_stun:
-        servers.append(ICEServer(urls="stun:stun.l.google.com:19302"))
-
-    turn_url = os.getenv(turn_url_env, "").strip()
+def webrtc_ice_servers_from_env() -> list[ICEServer]:
+    """Return a public STUN server, and the TURN server that the environment describes."""
+    servers = [ICEServer(urls="stun:stun.l.google.com:19302")]
+    turn_url = os.getenv("TURN_SERVER_URL", "").strip()
     if turn_url:
         servers.append(
             ICEServer(
                 urls=turn_url,
-                username=os.getenv(turn_username_env),
-                credential=os.getenv(turn_credential_env),
+                username=os.getenv("TURN_USERNAME"),
+                credential=os.getenv("TURN_CREDENTIAL"),
             )
         )
     return servers
 
 
-def webrtc_transport_config_from_env(
-    *,
-    host_env: str = "SIGNALING_HOST",
-    port_env: str = "SIGNALING_PORT",
-    max_sessions_env: str = "WEBRTC_MAX_SESSIONS",
-    expose_ice_credentials_env: str = "WEBRTC_EXPOSE_ICE_CREDENTIALS",
-    static_dir: str | None = WebRTCTransportConfig._USE_BUNDLED,
-) -> WebRTCTransportConfig:
-    """Build browser WebRTC transport config from deployment environment."""
-    return WebRTCTransportConfig(
-        host=os.getenv(host_env, "127.0.0.1"),
-        port=int(os.getenv(port_env, "8080")),
-        ice_servers=webrtc_ice_servers_from_env(),
-        static_dir=static_dir,
-        auth_token=normalize_auth_token(os.getenv(EASYCAT_SERVE_TOKEN_ENV)),
-        max_sessions=int(os.getenv(max_sessions_env, "64")),
-        expose_ice_credentials=_env_flag(expose_ice_credentials_env),
-    )
+def ice_credentials_exposed_by_env() -> bool:
+    """Whether the environment allows the browser page to read the TURN credentials."""
+    return is_truthy(os.getenv("WEBRTC_EXPOSE_ICE_CREDENTIALS"))

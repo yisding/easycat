@@ -24,7 +24,7 @@ from easycat._internal.task_scope import BackgroundTaskScope, RuntimeScope
 from easycat.events import EventBus
 from easycat.transports._telephony_media import decode_telephony_raw, parse_telephony_message
 from easycat.transports._telephony_protocol import TelephonyMediaConfig, TelephonyProtocolMixin
-from easycat.transports.base import AudioQueueMixin, ServerTransportBase
+from easycat.transports.base import AudioQueueMixin, ServerTransportBase, _cancel_receive_task
 
 _TELEPHONY_RECEIVE_COHORT = "transport-receive"
 
@@ -86,17 +86,12 @@ class TelephonyListenerTransportBase(TelephonyProtocolMixin, ServerTransportBase
         self._ws = None
 
     async def _release_closed_peer(self, ws: ServerConnection) -> None:
-        # Emit the dead call's ``CallEnded`` BEFORE releasing the slot: once
-        # ``self._ws`` is cleared a replacement connection can claim it, and
-        # the old receive handler's reconnect-race-guarded finally
-        # (``_finalize_after_receive``) then skips its emit — a later ``start``
-        # would overwrite the old call ids and observers would never see the
-        # previous call end. The once-only flag makes the finally's emit a
-        # no-op afterwards.
+        # Emit before releasing the slot. Once another client takes it,
+        # ``_finalize_after_receive`` leaves everything alone, and nobody would
+        # hear that this call ended.
         await self._emit_claimed_call_ended(self._claim_call_ended())
-        # Re-checked after the emit: it awaits real subscribers, so a
-        # reconnect can claim the slot during that suspension and this clear
-        # would otherwise destroy the replacement's state (gh 1103).
+        # The subscribers of that event can take a while, and the carrier can
+        # reconnect meanwhile.
         if self._owns_connection(ws):
             self._ws = None
             self._client_connected.clear()
@@ -104,14 +99,11 @@ class TelephonyListenerTransportBase(TelephonyProtocolMixin, ServerTransportBase
 
 
 class TelephonyConnectionTransportBase(TelephonyProtocolMixin, AudioQueueMixin):
-    """Accepted-socket telephony media transport: one shared lifecycle machine.
+    """One call on a WebSocket that is already open, for every phone provider.
 
-    Wraps exactly one injected WebSocket connection and owns everything that
-    is identical across carriers: single-flight :meth:`connect` transactions
-    with startup rollback, serialized disconnect with an interrupted-cleanup
-    retry ledger, receive-task reaping that never consumes caller
-    cancellation, reconnect-race-guarded cleanup, and ``wait_for_start``
-    preflight so invalid media sockets never compile provider configuration.
+    Several callers of :meth:`connect` share one attempt, and a :meth:`disconnect` that was
+    cancelled can be repeated until it is complete. ``wait_for_start`` reads the ``start``
+    message first, so that a socket without a call never builds a session.
     """
 
     def __init__(
@@ -368,7 +360,7 @@ class TelephonyConnectionTransportBase(TelephonyProtocolMixin, AudioQueueMixin):
         receive_task = self._receive_task
         self._receive_task = None
         cleanup_errors: list[Exception] = []
-        await self._reap_receive_task_for_disconnect(receive_task)
+        await _cancel_receive_task(receive_task, transport=self._PROVIDER_LABEL)
         self._clear_connection_metadata()
         if self._socket_close_pending:
             try:
@@ -387,31 +379,6 @@ class TelephonyConnectionTransportBase(TelephonyProtocolMixin, AudioQueueMixin):
         self._disconnect_cleanup_error = cleanup_errors[0] if cleanup_errors else None
         if cleanup_errors:
             raise cleanup_errors[0]
-
-    async def _reap_receive_task_for_disconnect(
-        self,
-        receive_task: asyncio.Task[None] | None,
-    ) -> None:
-        """Cancel the receive loop without consuming caller cancellation."""
-        if receive_task is None or receive_task is asyncio.current_task():
-            return
-        current = asyncio.current_task()
-        cancellation_count = current.cancelling() if current is not None else 0
-        if not receive_task.done():
-            receive_task.cancel()
-        try:
-            await receive_task
-        except asyncio.CancelledError:
-            if current is not None and current.cancelling() > cancellation_count:
-                raise
-        except Exception:
-            logger.debug(
-                "%s receive loop failed during disconnect",
-                self._PROVIDER_LABEL,
-                exc_info=True,
-            )
-        if current is not None and current.cancelling() > cancellation_count:
-            raise asyncio.CancelledError
 
     async def _close_socket_for_disconnect(self) -> None:
         """Close the accepted socket and clear its retry ledger on success."""

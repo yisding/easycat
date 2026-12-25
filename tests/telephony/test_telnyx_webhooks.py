@@ -8,6 +8,9 @@ from typing import Any
 
 import pytest
 
+from easycat.events import EventBus
+from easycat.telephony.outbound import emit_telnyx_call_event
+
 pytest.importorskip("cryptography")
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import (
@@ -523,3 +526,42 @@ class TestParseTelnyxCallEvent:
 
     def test_hangup_without_call_control_id_returns_none(self) -> None:
         assert parse_telnyx_call_event(envelope("call.hangup", {"hangup_cause": "busy"})) is None
+
+
+class TestEmitTelnyxCallEvent:
+    async def test_answered_envelope_emits_neutral_event(self) -> None:
+        bus = EventBus()
+        emitted: list[Any] = []
+        bus.subscribe(CallAnswered, emitted.append)
+
+        event = await emit_telnyx_call_event(
+            {"event_type": "call.answered", "payload": {"call_control_id": "CC9"}},
+            bus,
+        )
+
+        assert isinstance(event, CallAnswered)
+        assert event.call_sid == "CC9"
+        assert len(emitted) == 1
+
+    async def test_initiated_envelope_carries_parties(self) -> None:
+        bus = EventBus()
+        emitted: list[Any] = []
+        bus.subscribe(CallInitiated, emitted.append)
+
+        event = await emit_telnyx_call_event(
+            {
+                "event_type": "call.initiated",
+                "payload": {"call_control_id": "CC1", "to": "+1555", "from": "+1999"},
+            },
+            bus,
+        )
+
+        assert isinstance(event, CallInitiated)
+        assert (event.to, event.from_) == ("+1555", "+1999")
+
+    async def test_unsupported_event_emits_nothing(self) -> None:
+        bus = EventBus()
+
+        event = await emit_telnyx_call_event({"event_type": "other.thing"}, bus)
+
+        assert event is None

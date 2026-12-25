@@ -530,7 +530,7 @@ async def test_telnyx_reports(event_type: str, result: str, expected: Any) -> No
 
 
 def test_telnyx_listens_to_a_long_greeting_until_its_end() -> None:
-    from easycat.telephony.outbound import telnyx_dial_payload_from_create_kwargs
+    from easycat.telephony.outbound_clients import telnyx_dial_payload_from_create_kwargs
 
     dial = telnyx_dial_payload_from_create_kwargs(
         {

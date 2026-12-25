@@ -1,14 +1,12 @@
-"""WebSocket voice chat with passive supervisor listen-only sockets.
+"""WebSocket voice chat that a supervisor can listen to.
 
-This example keeps EasyCat's existing "one session per caller connection"
-model.  A second WebSocket endpoint fans session audio out to passive
-supervisors that subscribe by ``session_id``.
+Each caller has a session of their own. A supervisor connects to a second WebSocket
+endpoint, names the ``session_id`` to hear, and gets the audio of the caller and of the
+bot. The supervisor cannot speak.
 
-The supervisor endpoint streams live caller and assistant audio, so the example
-requires ``EASYCAT_SUPERVISOR_TOKEN`` and checks it on every supervisor
-subscribe request. WebSocket listeners default to loopback; set
-``EASYCAT_WS_CALLER_HOST`` or ``EASYCAT_WS_SUPERVISOR_HOST`` explicitly only
-when you intentionally expose them beyond the local machine.
+This is live audio of other people, so the endpoint asks every supervisor for
+``EASYCAT_SUPERVISOR_TOKEN``. The servers listen on this computer only: change ``HOST``
+to let other computers in.
 
 Setup:
     export OPENAI_API_KEY="..."
@@ -28,153 +26,70 @@ Open:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import json
-import logging
-import os
 import threading
-from dataclasses import dataclass
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 
 import websockets
 from websockets.asyncio.server import ServerConnection
 
-from easycat import SessionManager, require_env
-from easycat.config import EasyConfig, create_session
-from easycat.helpers import create_shutdown_event
+from easycat import SessionManager, VoiceApp, require_env
 from easycat.server import SessionAudioBroadcaster
-from easycat.server.session_manager import log_session_stop_failures as log_stop_failures
-from easycat.server.supervisor import (
-    SUPERVISOR_TOKEN_ENV,
-    serve_supervisor_websocket,
-    supervisor_auth_token_from_env,
-)
+from easycat.server.supervisor import serve_supervisor_websocket
 from easycat.transports import WebSocketConnectionTransport
 from easycat.transports.limits import MAX_WEBSOCKET_MESSAGE_BYTES
 
-logger = logging.getLogger(__name__)
-
+HOST = "127.0.0.1"
 HTTP_PORT = 8080
 CALLER_WS_PORT = 8765
 SUPERVISOR_WS_PORT = 8766
-DEFAULT_WS_HOST = "127.0.0.1"
-_STATIC_DIR = str(Path(__file__).parent)
 
 
-@dataclass(frozen=True)
-class SupervisorSettings:
-    caller_host: str
-    supervisor_host: str
-
-
-def _load_settings() -> SupervisorSettings:
-    return SupervisorSettings(
-        caller_host=os.environ.get("EASYCAT_WS_CALLER_HOST", DEFAULT_WS_HOST),
-        supervisor_host=os.environ.get("EASYCAT_WS_SUPERVISOR_HOST", DEFAULT_WS_HOST),
-    )
-
-
-def _run_http_server() -> None:
-    handler = functools.partial(SimpleHTTPRequestHandler, directory=_STATIC_DIR)
-    httpd = HTTPServer(("0.0.0.0", HTTP_PORT), handler)
-    httpd.serve_forever()
+def serve_pages() -> None:
+    pages = functools.partial(SimpleHTTPRequestHandler, directory=str(Path(__file__).parent))
+    HTTPServer((HOST, HTTP_PORT), pages).serve_forever()
 
 
 async def main() -> None:
     require_env("OPENAI_API_KEY")
-    settings = _load_settings()
+    supervisor_token = require_env("EASYCAT_SUPERVISOR_TOKEN")
     from agents import Agent  # type: ignore[import-untyped]
 
-    manager: SessionManager[str] = SessionManager()
+    bot = VoiceApp(Agent(name="assistant", instructions="You are a helpful voice assistant."))
+    manager = SessionManager()
     broadcasters: dict[str, SessionAudioBroadcaster] = {}
-    require_env(SUPERVISOR_TOKEN_ENV)
-    supervisor_token = supervisor_auth_token_from_env()
-    if supervisor_token is None:
-        raise RuntimeError(f"{SUPERVISOR_TOKEN_ENV} must not be empty")
-    logger.info("Supervisor token auth is enabled.")
-
-    http_thread = threading.Thread(target=_run_http_server, daemon=True)
-    http_thread.start()
 
     async def handle_caller(ws: ServerConnection) -> None:
-        agent = Agent(name="assistant", instructions="You are a helpful voice assistant.")
-        transport = WebSocketConnectionTransport(ws)
-        session = create_session(
-            EasyConfig(
-                transport=transport,
-                agent=agent,
-            )
-        )
-
+        session = bot.session(WebSocketConnectionTransport(ws))
         broadcaster = SessionAudioBroadcaster(session)
-        session_id = session.session_id
-        broadcasters[session_id] = broadcaster
-        logger.info("Caller session created: %s", session_id)
-
+        broadcasters[session.session_id] = broadcaster
         try:
-            async with manager.connection(session_id, session, show_transcript=True):
-                await ws.send(
-                    json.dumps(
-                        {
-                            "type": "session",
-                            "session_id": session_id,
-                            "supervisor_ws_url": (
-                                f"ws://{settings.supervisor_host}:{SUPERVISOR_WS_PORT}"
-                            ),
-                        }
-                    )
-                )
+            async with manager.connection(session.session_id, session, show_transcript=True):
+                # The caller's page shows the id to give to the supervisor.
+                await ws.send(json.dumps({"type": "session", "session_id": session.session_id}))
                 await ws.wait_closed()
         finally:
-            broadcasters.pop(session_id, None)
+            del broadcasters[session.session_id]
             broadcaster.close()
-            logger.info("Caller session closed: %s", session_id)
 
     async def handle_supervisor(ws: ServerConnection) -> None:
-        await serve_supervisor_websocket(
-            ws,
-            broadcasters,
-            expected_token=supervisor_token,
-        )
+        await serve_supervisor_websocket(ws, broadcasters, expected_token=supervisor_token)
 
-    caller_server = await websockets.serve(
-        handle_caller,
-        settings.caller_host,
-        CALLER_WS_PORT,
-        max_size=MAX_WEBSOCKET_MESSAGE_BYTES,
-    )
-    supervisor_server = await websockets.serve(
-        handle_supervisor,
-        settings.supervisor_host,
-        SUPERVISOR_WS_PORT,
-        max_size=MAX_WEBSOCKET_MESSAGE_BYTES,
-    )
-
-    print(f"Caller UI:     http://localhost:{HTTP_PORT}/ws_browser_client.html")
-    print(f"Supervisor UI: http://localhost:{HTTP_PORT}/ws_supervisor_client.html")
-    print(f"Caller WS:     ws://{settings.caller_host}:{CALLER_WS_PORT}")
-    print(f"Supervisor WS: ws://{settings.supervisor_host}:{SUPERVISOR_WS_PORT}")
-    print("Press Ctrl+C to stop.")
-
-    stop_event = create_shutdown_event()
-
-    try:
-        await stop_event.wait()
-    finally:
-        caller_server.close()
-        supervisor_server.close()
-        await caller_server.wait_closed()
-        await supervisor_server.wait_closed()
-        for broadcaster in list(broadcasters.values()):
-            broadcaster.close()
-        broadcasters.clear()
-        log_stop_failures(await manager.stop_all(), context="Supervisor shutdown", log=logger)
+    threading.Thread(target=serve_pages, daemon=True).start()
+    limit = MAX_WEBSOCKET_MESSAGE_BYTES
+    async with (
+        websockets.serve(handle_caller, HOST, CALLER_WS_PORT, max_size=limit),
+        websockets.serve(handle_supervisor, HOST, SUPERVISOR_WS_PORT, max_size=limit),
+    ):
+        print(f"Caller UI:     http://localhost:{HTTP_PORT}/ws_browser_client.html")
+        print(f"Supervisor UI: http://localhost:{HTTP_PORT}/ws_supervisor_client.html")
+        print("Press Ctrl+C to stop.")
+        await asyncio.Future()
 
 
 if __name__ == "__main__":
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
-    )
-    asyncio.run(main())
+    with contextlib.suppress(KeyboardInterrupt):
+        asyncio.run(main())

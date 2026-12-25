@@ -1,8 +1,6 @@
-"""Construction boundary for outbound telephony runtime helpers.
+"""Build the helpers of outbound calling, in the order that they need.
 
-This module is imported only when outbound calling is enabled. Keeping the
-runtime imports here keeps ``import easycat`` cheap while
-making helper ordering and callback ownership explicit.
+Imported only when outbound calling is on, which keeps ``import easycat`` fast.
 """
 
 from __future__ import annotations
@@ -24,9 +22,8 @@ from easycat.telephony.ivr import (
     IVRNavigator,
     _await_ivr_sender_call,
 )
-from easycat.telephony.number_health import CallDispositionTracker, NumberHealthMonitor
 from easycat.telephony.outbound import OutboundCallManager
-from easycat.telephony.retry import RetryStrategy
+from easycat.telephony.outbound_clients import TelnyxOutboundClient
 from easycat.telephony.screening import (
     CallScreeningDetector,
     ScreeningPatternSet,
@@ -165,9 +162,7 @@ class _OutboundHelperBuilder:
         self._helpers.append(state_machine)
         screening_detector = self._add_screening_detector(patterns, state_machine)
         self._add_ivr(state_machine)
-        self._add_number_health()
         manager = self._add_manager()
-        self._add_retry_strategy(manager)
         return BuiltOutboundHelpers(
             helpers=tuple(self._helpers),
             state_machine=state_machine,
@@ -177,8 +172,7 @@ class _OutboundHelperBuilder:
         )
 
     def _add_preclassification_helpers(self, state_machine: OutboundCallStateMachine) -> None:
-        # Fusion must run before the state machine, and disposition tracking
-        # must record a failure reason before the terminal ENDED transition.
+        # Fusion must hear each event before the state machine does.
         self._helpers.append(
             STTAMDFusionClassifier(
                 self._event_bus,
@@ -191,8 +185,6 @@ class _OutboundHelperBuilder:
                 call_boundary_acceptor=state_machine.accepts_call_initiation,
             )
         )
-        if self._config.enable_disposition_tracker:
-            self._helpers.append(CallDispositionTracker(self._event_bus))
 
     def _screening_patterns(self) -> ScreeningPatternSet:
         languages = ["en"]
@@ -223,7 +215,6 @@ class _OutboundHelperBuilder:
             return None
         detector = CallScreeningDetector(
             self._event_bus,
-            enabled=True,
             screening_response=self._config.screening_response,
             screening_use_agent=self._config.screening_use_agent,
             max_screening_turns=self._config.max_screening_turns,
@@ -257,29 +248,17 @@ class _OutboundHelperBuilder:
             )
         )
 
-    def _add_number_health(self) -> None:
-        if self._config.enable_number_health:
-            self._helpers.append(NumberHealthMonitor(self._event_bus))
-
     def _add_manager(self) -> OutboundCallManager | None:
         if self._config.provider == "telnyx":
             if not (self._config.telnyx_api_key and self._config.telnyx_connection_id):
                 self._warn_that_no_call_can_be_placed("telnyx_api_key and telnyx_connection_id")
                 return None
-            try:
-                from easycat.telephony.outbound import TelnyxOutboundClient
-
-                client = TelnyxOutboundClient(
-                    self._config.telnyx_api_key,
-                    connection_id=self._config.telnyx_connection_id,
-                    stream_url=self._config.telnyx_stream_url,
-                    webhook_url=self._config.telnyx_webhook_url,
-                )
-            except ImportError:
-                logger.warning(
-                    "cryptography/aiohttp missing — Telnyx OutboundCallManager disabled"
-                )
-                return None
+            client = TelnyxOutboundClient(
+                self._config.telnyx_api_key,
+                connection_id=self._config.telnyx_connection_id,
+                stream_url=self._config.telnyx_stream_url,
+                webhook_url=self._config.telnyx_webhook_url,
+            )
             manager = self._manager_cls(
                 self._event_bus,
                 from_number=self._config.from_number,
@@ -320,30 +299,20 @@ class _OutboundHelperBuilder:
         if self._config.from_number:
             logger.warning("This session cannot place calls: set %s to do that.", missing)
 
-    def _add_retry_strategy(self, manager: OutboundCallManager | None) -> None:
-        if self._config.enable_retry_strategy and manager is not None:
-            manager.retry_strategy = RetryStrategy(self._config.retry_strategy)
-
 
 # Process-wide one-time notices (the auto in-band swap logs once, not per call).
 _logged_notices: set[str] = set()
 
 
 def resolve_ivr_dtmf_delivery(config: OutboundCallConfig) -> IVRDTMFSender | None:
-    """Pick the IVR key sender for one session from ``ivr_dtmf_mode``.
+    """Pick what presses the keys of one session.
 
-    * ``"rest"``: the configured ``DTMFDelivery`` (REST, ends the stream).
-    * ``"in_band"``: a new :class:`InBandDTMFDelivery`, one per session.
-    * ``"auto"``: ``None`` stays ``None`` (emit-only); a custom sender,
-      including a ``DTMFDelivery`` subclass, is used as-is; a stock
-      ``DTMFDelivery`` on Twilio becomes a per-session
-      :class:`InBandDTMFDelivery`; anything else is unchanged.
+    ``"rest"`` keeps the configured ``DTMFDelivery``, and ``"in_band"`` makes an
+    :class:`InBandDTMFDelivery`. ``"auto"`` does the same in place of a plain ``DTMFDelivery``
+    on Twilio, and leaves ``None`` and a sender of your own alone.
 
-    A configured :class:`InBandDTMFDelivery` (in ``"auto"`` or ``"in_band"``)
-    is a settings template: every session gets its own :meth:`clone
-    <InBandDTMFDelivery.clone>`, because the sender is bound to one session's
-    media output and sharing it would play one call's keys on another's
-    stream. ``config.validate()`` already rejected the ambiguous combinations.
+    A configured :class:`InBandDTMFDelivery` is cloned for each session, because it plays its
+    tones on one call.
     """
     delivery = config.ivr_dtmf_delivery
     mode = config.ivr_dtmf_mode

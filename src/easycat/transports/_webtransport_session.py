@@ -12,7 +12,11 @@ from typing import TYPE_CHECKING, Any
 from easycat._internal.event_tasks import RuntimeTaskScope
 from easycat.audio.convert import PCM16StreamResampler
 from easycat.audio.format import AudioChunk, AudioFormat
-from easycat.transports.base import _enqueue_inbound_chunk
+from easycat.transports.base import (
+    _DEGRADED_CONTROL_DECODE_FAILED,
+    _DEGRADED_INVALID_SAMPLE_RATE,
+    _enqueue_inbound_chunk,
+)
 from easycat.transports.websocket import _valid_config_sample_rate
 from easycat.transports.webtransport_config import _MAX_STREAM_DATA
 
@@ -27,14 +31,9 @@ logger = logging.getLogger(__name__)
 _TAG_AUDIO = 0x01
 _TAG_CONTROL = 0x02
 
-# High-water mark (bytes) on aioquic's *unsent + unacked* per-stream send
-# buffer for the server→client audio stream.  ``send_stream_data`` only
-# appends to that buffer; bytes leave only as QUIC flow control / congestion
-# permit.  A stalled or slow-reading client lets the buffer grow without
-# bound, so the outbound writer pauses draining ``_out_queue`` once it crosses
-# this mark — restoring ``outbound_max_pending`` as the real memory bound.
-# Four windows tolerates a healthy bandwidth-delay product while still capping
-# a stalled client at ~256 KiB of buffered TTS.
+# How many bytes aioquic may hold for the audio stream before the writer waits (see
+# ``_await_outbound_capacity``). Four windows are enough for a fast connection with a
+# long round trip, and cap a client that stopped reading at 256 KiB.
 _OUTBOUND_SEND_BUFFER_HIGH_WATER = 4 * _MAX_STREAM_DATA
 # Limit each write handed to aioquic to one stream window.  The writer reserves
 # this full amount before dequeuing a fragment, so even an unexpectedly large
@@ -54,23 +53,12 @@ _MAX_CONTROL_FRAME_BYTES = 64 * 1024
 _WEBTRANSPORT_WRITER_TASK_NAME = "webtransport_writer"
 _WEBTRANSPORT_WRITER_COHORT = "transport-write"
 
-# Cap on the number of streams whose purpose tag has not yet arrived.  A
-# malicious client can open many bidi streams and never write the first byte;
-# this bounds ``_pending_tags``.  No per-stream byte cap is needed — the tag
-# is byte 0, so a stream is dispatched (and forgotten) the instant any byte
-# arrives, and a single delivery is already bounded by the QUIC flow-control
-# window (``_MAX_STREAM_DATA``).
+# How many streams may be open without having sent their first byte, which says what the
+# stream is for. A hostile client could open any number of them.
 _MAX_PENDING_TAG_STREAMS = 4
 
-# Cap on the number of classified-but-rejected client streams tracked at
-# once (duplicate audio/control streams, or streams with an unknown tag).  A
-# rejected id must stay ignored until its QUIC stream FINs — see
-# ``_reject_stream`` — so a misbehaving client that opens and abandons many
-# such streams could otherwise grow this set without bound.  A legitimate
-# client never produces a single rejected stream; a flood is a malicious-peer
-# signal, so the session is torn down past this cap (mirrors the poisoned
-# control-codec path) rather than silently dropping tracking and reopening
-# the misroute the set exists to prevent.
+# How many rejected streams a session remembers (see ``_reject_stream``). A proper client
+# has none, so past this number the session is closed.
 _MAX_REJECTED_STREAMS = 32
 
 # Truncation cap for user-controlled values that end up in log messages.
@@ -122,11 +110,6 @@ def _read_aioquic_send_buffer(
     return raw_buffer, None
 
 
-def _noop_degraded(reason: str, detail: str = "", *, fatal: bool = False) -> None:
-    """Default :data:`_DegradedEmitter` — used when no event bus is wired
-    (e.g. a directly-constructed session in a unit test)."""
-
-
 def _trunc_for_log(value: object) -> str:
     """``repr(value)`` truncated to keep adversarial inputs out of large log
     lines.  ``repr`` already escapes control characters, so this only bounds
@@ -144,7 +127,8 @@ class _ControlCodec:
     inbound control stream.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, on_malformed: Callable[[str], None] = lambda problem: None) -> None:
+        self._on_malformed = on_malformed
         self._buf = bytearray()
         self._poisoned = False
 
@@ -178,9 +162,13 @@ class _ControlCodec:
                 msg = json.loads(payload.decode("utf-8"))
             except (RecursionError, ValueError):
                 logger.warning("Ignoring malformed WebTransport control frame")
+                self._on_malformed("control frame is not valid JSON")
                 continue
             if isinstance(msg, dict):
                 out.append(msg)
+            else:
+                logger.warning("Ignoring non-object WebTransport control frame")
+                self._on_malformed("control frame is not a JSON object")
         return out
 
     @staticmethod
@@ -203,35 +191,25 @@ class _WebTransportSession:
         h3: H3Connection,
         quic_protocol: QuicConnectionProtocol,
         session_id: int,
-        target_sample_rate: int,
         audio_format: AudioFormat,
         in_queue: asyncio.Queue[AudioChunk | None],
         out_queue: asyncio.Queue[AudioChunk | None],
         on_close: asyncio.Event,
-        emit_degraded: _DegradedEmitter | None = None,
-        writer_tasks: RuntimeTaskScope | None = None,
+        emit_degraded: _DegradedEmitter,
+        writer_tasks: RuntimeTaskScope,
     ) -> None:
         self._h3 = h3
-        # Surfaces drop / poison / abort conditions on the session event bus
-        # so they land in the journal (see ``_DEGRADED_*``).  No-op until a
-        # bus is wired, so a directly-constructed session stays inert.
-        self._emit_degraded: _DegradedEmitter = emit_degraded or _noop_degraded
+        self._emit_degraded = emit_degraded
         self._quic_protocol = quic_protocol
         self._session_id = session_id
-        self._target_rate = target_sample_rate
         self._audio_format = audio_format
         # Placeholder until the inline mic-rate header is parsed; never used
         # to wrap audio before then (see ``_handle_audio_bytes``).
         self._inbound_format = audio_format
-        # Inbound (mic) audio streams are self-describing: each carries a
-        # 4-byte BE sample-rate header right after its tag byte, mirroring
-        # the server→client framing.  This removes the cross-stream race
-        # where mic PCM overtakes a ``config`` control frame and gets
-        # wrapped at the wrong rate.  Parsed once per inbound audio stream;
-        # reset when that stream ends so a re-opened one re-reads its header.
+        # Each audio stream starts with its sample rate, so these are reset when one ends.
         self._inbound_rate: int | None = None
         self._inbound_rate_hdr = bytearray()
-        self._inbound_resampler = PCM16StreamResampler(target_sample_rate)
+        self._inbound_resampler = PCM16StreamResampler(audio_format.sample_rate)
         # Sample rate of the currently-open server→client audio stream, or
         # None when no audio stream is open.  A change opens a fresh stream
         # (see ``_outbound_writer`` / ``_end_audio_stream``).
@@ -239,14 +217,7 @@ class _WebTransportSession:
         self._in_queue = in_queue
         self._out_queue = out_queue
         self._on_close = on_close
-        self._writer_tasks = writer_tasks or RuntimeTaskScope(
-            owner_label="webtransport-session-writer",
-            member_name=_WEBTRANSPORT_WRITER_TASK_NAME,
-            cohort=_WEBTRANSPORT_WRITER_COHORT,
-            logger=logger,
-            failure_message="WebTransport outbound writer failed",
-            drop_if_closed=False,
-        )
+        self._writer_tasks = writer_tasks
 
         # Client-opened stream ids (server reads from these halves).
         self._inbound_audio_stream_id: int | None = None
@@ -255,7 +226,7 @@ class _WebTransportSession:
         # client demultiplexes via its ``incomingBidirectionalStreams``).
         self._outbound_audio_stream_id: int | None = None
         self._outbound_control_stream_id: int | None = None
-        self._control_codec = _ControlCodec()
+        self._control_codec = self._new_control_codec()
         # Streams that opened without delivering their tag byte yet.
         self._pending_tags: set[int] = set()
         # Client stream ids we classified and rejected (duplicate
@@ -270,9 +241,12 @@ class _WebTransportSession:
         # ``_await_outbound_capacity`` / ``_DEGRADED_OUTBOUND_BACKPRESSURE_BLIND``).
         self._backpressure_blind_reported = False
 
-    @property
-    def session_id(self) -> int:
-        return self._session_id
+    def _new_control_codec(self) -> _ControlCodec:
+        return _ControlCodec(
+            on_malformed=lambda problem: self._emit_degraded(
+                _DEGRADED_CONTROL_DECODE_FAILED, problem
+            )
+        )
 
     async def start(self) -> None:
         writer_task = self._writer_tasks.create_task(
@@ -301,12 +275,7 @@ class _WebTransportSession:
 
     def handle_stream_data(self, stream_id: int, data: bytes, ended: bool) -> None:
         if stream_id in self._rejected_stream_ids:
-            # Already classified and rejected (duplicate audio/control
-            # stream, or an unknown tag).  The rejecting dispatch consumed
-            # this stream's leading tag/header byte, so routing the
-            # remainder back through ``_dispatch_untagged_stream`` could
-            # misread a PCM byte that happens to equal 0x01/0x02 as a fresh
-            # audio/control header.  Keep ignoring every chunk until FIN.
+            # Rejected, so ignored until it ends (see ``_reject_stream``).
             pass
         elif stream_id == self._inbound_audio_stream_id:
             self._handle_audio_bytes(data)
@@ -316,15 +285,8 @@ class _WebTransportSession:
             self._dispatch_untagged_stream(stream_id, data)
 
         if ended:
-            # A single data stream closing does NOT end the WebTransport
-            # session — the session lives as long as the QUIC connection /
-            # CONNECT stream.  Tearing the whole session down here would let
-            # a client that half-closes just its audio (or control) stream
-            # kill an otherwise healthy session.  Session teardown happens in
-            # ``connection_lost`` -> ``_mark_connection_lost``.  Here we only
-            # release per-stream bookkeeping: drop any pending tag buffer (so
-            # a half-tagged client can't pin ``_pending_tags`` entries) and
-            # forget the inbound stream id so a re-opened stream is accepted.
+            # The end of one stream does not end the session: the client may open
+            # another one, which needs a clean start.
             self._pending_tags.discard(stream_id)
             self._rejected_stream_ids.discard(stream_id)
             if stream_id == self._inbound_audio_stream_id:
@@ -343,32 +305,16 @@ class _WebTransportSession:
                 self._inbound_rate_hdr.clear()
             elif stream_id == self._inbound_control_stream_id:
                 self._inbound_control_stream_id = None
-                # A control stream that closes mid-frame leaves a partial
-                # length/payload in the codec.  A re-opened control stream
-                # must start from clean framing state, or its first frame is
-                # parsed against the previous stream's stale bytes — silently
-                # dropped, or (if the stale prefix decodes to an oversized
-                # length) poisoning the codec and tearing the session down.
-                self._control_codec = _ControlCodec()
+                # Half a frame can be left in the codec. The next control stream must
+                # not be read as its second half.
+                self._control_codec = self._new_control_codec()
 
     def _dispatch_untagged_stream(self, stream_id: int, data: bytes) -> None:
-        """Identify a stream by its leading tag byte and route it.
+        """Route a stream by its first byte.
 
-        The purpose tag is always byte 0, so nothing is ever buffered while
-        waiting for it — ``_pending_tags`` exists only to count streams whose
-        deliveries so far were empty.  As soon as any byte is present the
-        stream is dispatched (tag + however much payload arrived in the same
-        event) and forgotten.
-
-        The ``_MAX_PENDING_TAG_STREAMS`` cap is applied **only** to zero-byte
-        pending streams — exactly the unbounded-growth vector (a client that
-        opens many bidi streams and never writes).  A *non-empty* first
-        delivery is always dispatched immediately and never refused, so the
-        tag byte can never be dropped for a well-behaved client (a per-stream
-        byte cap, or refusing a non-empty delivery here, would discard the
-        tag with the payload and leave the stream permanently mis-routed).
-        A single delivery is itself bounded by the QUIC per-stream
-        flow-control window (``_MAX_STREAM_DATA``).
+        A stream without a byte yet waits in ``_pending_tags``, and only those count against
+        ``_MAX_PENDING_TAG_STREAMS``. Never refuse a delivery that has bytes: without its first
+        byte, the rest of the stream could not be routed any more.
         """
         if not data:
             if (
@@ -413,19 +359,10 @@ class _WebTransportSession:
             self._reject_stream(stream_id)
 
     def _reject_stream(self, stream_id: int) -> None:
-        """Remember a classified-but-unusable stream so every later chunk on
-        it is ignored until it FINs.
+        """Ignore every later chunk of a stream that nobody can use, until it ends.
 
-        The rejecting branch in :meth:`_dispatch_untagged_stream` has already
-        consumed (and discarded) this stream's leading tag/header byte.  Left
-        untracked, a later chunk would re-enter ``_dispatch_untagged_stream``
-        with the tag gone, so a PCM byte that happens to equal
-        ``0x01``/``0x02`` could be misread as a fresh audio/control header —
-        accepted as a real stream once the original one has ended.  A
-        legitimate client never produces a rejected stream; a flood is a
-        malicious-peer signal, so the session is torn down past
-        ``_MAX_REJECTED_STREAMS`` (mirrors the poisoned control-codec path)
-        rather than silently dropping tracking and reopening that misroute.
+        Its first byte is gone, so a chunk that happens to begin with ``0x01`` or ``0x02`` would
+        otherwise be taken for a new audio or control stream.
         """
         self._rejected_stream_ids.add(stream_id)
         if len(self._rejected_stream_ids) > _MAX_REJECTED_STREAMS and not self._on_close.is_set():
@@ -459,12 +396,16 @@ class _WebTransportSession:
             self._inbound_rate_hdr.clear()
             valid = _valid_config_sample_rate(rate)
             if valid is None:
+                valid = self._audio_format.sample_rate
                 logger.warning(
                     "Invalid WebTransport inbound sample rate %s — assuming %d",
                     _trunc_for_log(rate),
-                    self._target_rate,
+                    valid,
                 )
-                valid = self._target_rate
+                self._emit_degraded(
+                    _DEGRADED_INVALID_SAMPLE_RATE,
+                    f"invalid inbound sample_rate {rate}; assuming {valid}",
+                )
             self._inbound_rate = valid
             self._inbound_format = AudioFormat(
                 sample_rate=valid,
@@ -513,13 +454,7 @@ class _WebTransportSession:
 
     def _handle_control_message(self, msg: dict[str, Any]) -> None:
         msg_type = msg.get("type")
-        if msg_type == "config":
-            # The mic sample rate now travels inline on the audio stream
-            # (see ``_handle_audio_bytes``) so it can't race this frame on
-            # an independent QUIC stream.  ``config`` is still accepted for
-            # backward tolerance but no longer drives inbound resampling.
-            logger.debug("Client sent WebTransport config: %s", _trunc_for_log(msg))
-        elif msg_type in ("start", "stop"):
+        if msg_type in ("start", "stop"):
             logger.debug("Client sent WebTransport %s signal", msg_type)
         else:
             logger.debug("Unknown WebTransport control message type: %s", _trunc_for_log(msg_type))
@@ -527,13 +462,8 @@ class _WebTransportSession:
     def _send_stream_bytes(self, stream_id: int, data: bytes) -> None:
         """Write raw bytes onto a WebTransport stream.
 
-        ``H3Connection.create_webtransport_stream`` emits the
-        ``WEBTRANSPORT_STREAM`` frame header; everything after it is opaque
-        payload that must go out as plain QUIC stream data.  Using
-        ``H3Connection.send_data`` here would wrap the bytes in an HTTP/3
-        ``DATA`` frame, which the peer rejects with ``FrameUnexpected`` ("DATA
-        frame is not allowed in this state") because no response headers were
-        sent on a WebTransport stream.
+        They must be plain QUIC data. ``H3Connection.send_data`` would wrap them in an HTTP/3
+        ``DATA`` frame, and the client closes the connection on one of those here.
         """
         quic = getattr(self._quic_protocol, "_quic", None)
         if quic is None:
@@ -571,16 +501,10 @@ class _WebTransportSession:
         self._outbound_rate = None
 
     def reset_audio_stream(self) -> None:
-        """Abort the server→client audio stream so already-buffered bytes are
-        discarded (barge-in semantics).
+        """Throw away the audio that aioquic has not sent yet, for a barge-in.
 
-        ``QuicConnection.send_stream_data`` writes into aioquic's per-stream
-        buffer immediately; once handed off, bytes are transmitted as flow
-        control permits — draining the application queue alone is not
-        sufficient to stop the client from hearing the next ~2 s of TTS (the
-        ``max_stream_data`` window).  Resetting the stream via the underlying
-        :class:`QuicConnection` aborts in-flight bytes and frees the slot;
-        the next outbound chunk opens a fresh stream.
+        Emptying the application's queue is not enough: about two seconds of speech can wait in
+        aioquic. The next chunk opens a new stream.
         """
         if self._outbound_audio_stream_id is None:
             return
@@ -614,29 +538,16 @@ class _WebTransportSession:
         self._quic_protocol.close(error_code=0, reason_phrase=reason)
 
     async def _await_outbound_capacity(self) -> None:
-        """Reserve room for one bounded write in the current audio stream.
+        """Wait until aioquic can take one more write of the audio stream.
 
-        ``QuicConnection.send_stream_data`` only appends to that buffer; the
-        bytes leave the process only as QUIC flow control / congestion
-        permit.  When a client stops reading (or its flow-control window
-        closes), nothing drains it, so without this gate the writer would
-        keep pulling from ``_out_queue`` and aioquic's unsent buffer — and
-        process memory — would grow without bound, defeating
-        ``outbound_max_pending``.
+        aioquic accepts any number of bytes, and a client that stops reading would make it fill
+        the memory. While this waits, ``_out_queue`` fills up and ``send_audio`` returns
+        ``False``.
 
-        Polling happens here, *before* the queue ``get()`` in
-        :meth:`_outbound_writer`, so the documented no-await invariant
-        between ``get()`` and ``transmit()`` stays intact: a barge-in
-        (:meth:`reset_audio_stream`) still can't race a half-written chunk
-        because the writer is parked here, not suspended mid-send.  While we
-        wait, ``_out_queue`` fills and ``send_audio`` starts returning False
-        — i.e. TTS is dropped under sustained backpressure, which is the
-        documented behaviour. There is no public aioquic accessor for
-        per-stream buffered bytes, so server startup preflights the private
-        ``_quic`` / ``_streams`` / ``sender._buffer`` path before binding. The
-        defensive checks here still emit
-        ``_DEGRADED_OUTBOUND_BACKPRESSURE_BLIND`` for directly-constructed
-        sessions or unexpected runtime mutation.
+        It waits before the queue ``get()`` in :meth:`_outbound_writer`, so that a barge-in never
+        interrupts a half-written chunk. aioquic has no public way to ask for the number of
+        bytes; server startup checks that the private one exists, and if it goes missing later
+        this reports ``outbound_backpressure_blind`` and lets everything through.
         """
         while not self._on_close.is_set():
             sid = self._outbound_audio_stream_id
@@ -654,13 +565,7 @@ class _WebTransportSession:
             if raw_buffer is None:
                 # Stream not yet registered or already finished — legitimate.
                 return
-            # Each queued fragment is at most ``_OUTBOUND_SEND_WRITE_MAX_BYTES``.
-            # Leave room for that complete write rather than merely checking
-            # whether the buffer has already crossed the high-water mark.  A
-            # producer is free to emit arbitrarily large ``AudioChunk``
-            # objects, so without this reservation one giant chunk could add
-            # megabytes to aioquic in a single call before the next loop gets
-            # a chance to apply backpressure.
+            # Leave room for one whole write, which is at most this large.
             if len(raw_buffer) <= (
                 _OUTBOUND_SEND_BUFFER_HIGH_WATER - _OUTBOUND_SEND_WRITE_MAX_BYTES
             ):
@@ -699,12 +604,9 @@ class _WebTransportSession:
                 chunk = await self._out_queue.get()
                 if chunk is None:
                     return
-                # INVARIANT: there must be no ``await`` between the queue
-                # ``get()`` above and the ``transmit()`` below.  ``clear_audio``
-                # / ``reset_audio_stream`` run synchronously (no await) and rely
-                # on this task always being parked at ``get()`` (or in the
-                # capacity gate above) — never suspended mid-send — so a
-                # barge-in can't race a half-written audio chunk onto the wire.
+                # No ``await`` from here to ``transmit()``. A barge-in resets the audio
+                # stream synchronously, and must never find this task in the middle of
+                # a chunk.
                 rate = chunk.format.sample_rate
                 if self._outbound_audio_stream_id is not None and rate != self._outbound_rate:
                     # TTS sample rate changed mid-session: FIN the current

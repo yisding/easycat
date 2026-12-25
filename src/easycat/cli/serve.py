@@ -8,6 +8,7 @@ from typing import Any, NoReturn
 
 import typer
 
+from easycat._internal.env import is_truthy
 from easycat.cli._bot_file import DEFAULT_ATTRIBUTE, NoSuchBot, Place, load_voice_app
 from easycat.cli._errors import cli_command
 from easycat.cli._output import emit_command_error
@@ -55,7 +56,7 @@ def serve(
     try:
         app.run(where, **options)
     except OSError as error:
-        if error.errno != errno.EADDRINUSE or os.environ.get("EASYCAT_DEBUG") == "1":
+        if error.errno != errno.EADDRINUSE or is_truthy(os.getenv("EASYCAT_DEBUG")):
             raise
         _fail(
             f"Cannot start: {error.strerror}. Stop the program that uses this port, "

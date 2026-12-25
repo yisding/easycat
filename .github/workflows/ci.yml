@@ -184,6 +184,7 @@ jobs:
           tests/agents/test_langchain_bridge_stream_config.py
           tests/agents/test_langchain_bridge_interruption.py
           tests/agents/test_langchain_bridge_invoke.py
+          tests/transports/test_websocket_connection.py
           tests/transports/test_websocket_transport.py
           tests/core/test_reconnecting_ws.py
           tests/stt/test_stt_openai.py

@@ -11,9 +11,8 @@ Covered here:
   * ``DTMFAggregator`` — accumulates individual DTMF digits and emits a
     single ``DTMFAggregated`` event on terminator, max length, or idle
     timeout.
-  * ``VoicemailDetector`` — heuristic detector that flags a call as
-    voicemail when VAD reports one continuous monologue longer than a
-    threshold.
+  * ``classify_greeting`` — tells an answering machine from a person by the
+    words of the greeting.
   * ``IVRNavigator.classify_ivr_prompt`` / ``detect_human_after_ivr`` —
     pure text classifiers used by the navigator to decide whether an
     incoming STT transcript is an IVR prompt or a human greeting.
@@ -29,17 +28,10 @@ from __future__ import annotations
 
 import asyncio
 
-from easycat.events import (
-    DTMF,
-    DTMFAggregated,
-    EventBus,
-    VADStartSpeaking,
-    VADStopSpeaking,
-    VoicemailDetected,
-)
+from easycat.events import DTMF, DTMFAggregated, EventBus
 from easycat.telephony.dtmf import DTMFAggregator, DTMFAggregatorConfig
 from easycat.telephony.ivr import classify_ivr_prompt, detect_human_after_ivr
-from easycat.telephony.voicemail import VoicemailDetector, VoicemailDetectorConfig
+from easycat.telephony.voicemail import classify_greeting
 
 
 async def demo_dtmf() -> None:
@@ -73,28 +65,11 @@ async def demo_dtmf() -> None:
     print(f"  sequences: {emitted}\n")
 
 
-async def demo_voicemail() -> None:
-    print("── VoicemailDetector ──")
-    bus = EventBus()
+def demo_greetings() -> None:
+    print("── Who answered? ──")
 
-    flagged: list[VoicemailDetected] = []
-
-    async def on_detected(event: VoicemailDetected) -> None:
-        flagged.append(event)
-        print(f"  detected: result={event.result!r} source={event.source!r}")
-
-    bus.subscribe(VoicemailDetected, on_detected)
-
-    detector = VoicemailDetector(bus, VoicemailDetectorConfig(monologue_threshold_s=2.0))
-    detector.start()
-
-    # Simulate a 3-second monologue (longer than the 2 s threshold).
-    await bus.emit(VADStartSpeaking(timestamp=0.0))
-    await bus.emit(VADStopSpeaking(timestamp=3.0))
-
-    detector.stop()
-    if not flagged or flagged[0].result != "machine":
-        print(f"  FAIL: expected one 'machine' detection, got {flagged}")
+    for text in ["Hello?", "You've reached Alex. Please leave a message after the tone."]:
+        print(f"  {text!r} -> {classify_greeting(text)}")
     print()
 
 
@@ -115,7 +90,7 @@ def demo_ivr_text_classifiers() -> None:
 
 async def main() -> None:
     await demo_dtmf()
-    await demo_voicemail()
+    demo_greetings()
     demo_ivr_text_classifiers()
 
 

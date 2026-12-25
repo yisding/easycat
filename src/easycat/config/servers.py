@@ -6,13 +6,16 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
+from easycat._internal.auth import EASYCAT_SERVE_TOKEN_ENV
 from easycat._internal.signals import create_shutdown_event
 from easycat._internal.teardown_budgets import (
     SERVER_DRAIN_TIMEOUT_S,
+    SERVER_FORCE_SHUTDOWN_TIMEOUT_S,
     STANDALONE_WEBRTC_FORCE_SHUTDOWN_TIMEOUT_S,
 )
 from easycat.app import VoiceApp
@@ -23,12 +26,40 @@ from easycat.server.config import (
     WebTransportServerConfig,
 )
 from easycat.transports.webrtc_config import WebRTCTransportConfig
-from easycat.transports.websocket import (
-    WebSocketSessionServerConfig,
-    WebSocketTransportConfig,
-    websocket_session_server_config_from_env,
-)
+from easycat.transports.websocket import WebSocketTransportConfig
 from easycat.transports.webtransport_config import WebTransportTransportConfig
+
+
+@dataclass(frozen=True)
+class WebSocketSessionServerConfig:
+    """Settings for :func:`easycat.server.serve_websocket_sessions`."""
+
+    host: str = "127.0.0.1"
+    port: int = 8765
+    auth_token: str | None = field(default=None, repr=False)
+    max_sessions: int = 10
+    drain_timeout_s: float = SERVER_DRAIN_TIMEOUT_S
+    force_shutdown_timeout_s: float = SERVER_FORCE_SHUTDOWN_TIMEOUT_S
+
+
+def websocket_session_server_config_from_env(
+    prefix: str = "EASYCAT_WS",
+) -> WebSocketSessionServerConfig:
+    """Load WebSocket session-server settings from environment variables."""
+    return WebSocketSessionServerConfig(
+        host=os.getenv(f"{prefix}_HOST", "127.0.0.1"),
+        port=int(os.getenv(f"{prefix}_PORT", "8765")),
+        auth_token=os.getenv(EASYCAT_SERVE_TOKEN_ENV),
+        max_sessions=int(os.getenv(f"{prefix}_MAX_SESSIONS", "10")),
+        drain_timeout_s=float(os.getenv(f"{prefix}_DRAIN_TIMEOUT_S", str(SERVER_DRAIN_TIMEOUT_S))),
+        force_shutdown_timeout_s=float(
+            os.getenv(
+                f"{prefix}_FORCE_SHUTDOWN_TIMEOUT_S",
+                str(SERVER_FORCE_SHUTDOWN_TIMEOUT_S),
+            )
+        ),
+    )
+
 
 ConfigFactory = Callable[[Any], Any]
 

@@ -16,9 +16,9 @@ from easycat.telephony import (
     twilio_webhook_idempotency_key,
     validate_twilio_webhook_signature,
 )
+from easycat.telephony.stream_tokens import StreamTokenStore
 from easycat.transports import (
     TwilioConnectionTransport,
-    TwilioStreamTokenStore,
     TwilioTransportConfig,
     twilio_websocket_signature_process_request,
 )
@@ -72,7 +72,7 @@ def create_app() -> FastAPI:
     force_shutdown_timeout_s = float(os.getenv("TWILIO_FORCE_SHUTDOWN_TIMEOUT_S", "10"))
     public_twiml_url = os.getenv("TWILIO_PUBLIC_TWIML_URL", "").strip()
     manager: SessionManager[int] = SessionManager()
-    stream_tokens = TwilioStreamTokenStore()
+    stream_tokens = StreamTokenStore()
 
     async def build_session(ws: ServerConnection) -> Session | None:
         transport = TwilioConnectionTransport(
@@ -85,7 +85,6 @@ def create_app() -> FastAPI:
             transport=transport,
             telephony=TelephonyConfig(
                 enable_dtmf_aggregator=True,
-                enable_voicemail_detector=True,
             ),
             agent=make_agent(),
             **__EASYCAT_CONFIG_EXTRA__,  # noqa: F821

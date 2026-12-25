@@ -10,13 +10,11 @@ from typing import TYPE_CHECKING, Any, Literal
 from easycat._internal.numeric import is_finite_number
 from easycat.errors import EasyConfigError
 from easycat.telephony.dtmf import DTMFAggregatorConfig
-from easycat.telephony.voicemail import VoicemailDetectorConfig
 
 if TYPE_CHECKING:
     from easycat.audio.dtmf_tones import DTMFToneConfig
     from easycat.telephony.compliance import DNCStore
     from easycat.telephony.ivr import AgentCallback, IVRDTMFSender
-    from easycat.telephony.retry import RetryStrategyConfig
     from easycat.telephony.session_actions import (
         TelnyxSessionActionConfig,
         TwilioSessionActionConfig,
@@ -59,26 +57,15 @@ def _require_boolean(name: str, value: object) -> None:
 
 @dataclass
 class VoicemailDetectionConfig:
-    """Provider-neutral voicemail / answering machine detection knobs.
+    """How the phone provider finds out whether a person or a machine answers.
 
-    The shape mirrors Twilio's AMD parameters today because Twilio
-    is the only supported outbound provider, but the names are
-    provider-neutral so future Telnyx / Plivo / SIP backends can
-    honor the same config without renaming.
+    ``mode="detect_end_of_greeting"`` waits until the greeting is over, so that the bot can
+    leave a message. ``"detect"`` answers sooner. After ``detection_timeout_s`` the call goes
+    on with what is known by then.
 
-    ``mode`` selects how aggressively the provider tries to classify:
-
-    - ``"detect"``: classify answered-by (human/machine) as fast as possible
-    - ``"detect_end_of_greeting"``: wait for the voicemail greeting to
-      finish so the bot can leave a message (Twilio's
-      ``DetectMessageEnd``). This is the default.
-
-    ``detection_timeout_s`` is the ceiling for the classifier; after
-    that the pipeline proceeds with whatever signal it has.
-    ``speech_threshold_ms`` and ``speech_end_threshold_ms`` tune the
-    provider's internal voice-onset / end detectors.
-    ``silence_timeout_ms`` bounds how long the provider waits for any
-    audio before giving up.
+    ``speech_threshold_ms``, ``speech_end_threshold_ms`` and ``silence_timeout_ms`` tune the
+    provider: how much speech makes a machine, how much silence ends a greeting, and how long
+    to wait for a first sound.
     """
 
     mode: Literal["detect", "detect_end_of_greeting"] = "detect_end_of_greeting"
@@ -109,7 +96,7 @@ class VoicemailDetectionConfig:
         _require_non_negative_integer("silence_timeout_ms", self.silence_timeout_ms)
 
     def to_twilio_params(self) -> dict[str, Any]:
-        """Render as the kwargs :class:`OutboundCallManager` expects today."""
+        """Render as the arguments of :class:`~easycat.telephony.outbound.OutboundCallManager`."""
         # A caller may change a field after construction. Validate again here, so
         # that a typo cannot fall through to Twilio's more aggressive ``Enable`` mode.
         self.validate()
@@ -122,14 +109,6 @@ class VoicemailDetectionConfig:
             "speech_end_threshold": self.speech_end_threshold_ms,
             "silence_timeout": self.silence_timeout_ms,
         }
-
-    def to_telnyx_params(self) -> dict[str, Any]:
-        """Render as Telnyx ``answering_machine_detection`` dial parameters."""
-        # Revalidate at this external-policy boundary, mirroring
-        # ``to_twilio_params``.
-        self.validate()
-        telnyx_mode = "greeting_end" if self.mode == "detect_end_of_greeting" else "detect"
-        return {"answering_machine_detection": telnyx_mode}
 
 
 def _accepts_ivr_sender_calls(delivery: object) -> bool:
@@ -186,12 +165,7 @@ class OutboundCallConfig:
     #: ``None`` lets the agent go on talking, for an app that acts on
     #: :class:`~easycat.events.CallStateChanged` to ``OutboundCallState.VOICEMAIL`` itself.
     on_voicemail: Literal["hang_up"] | LeaveMessage | None = field(default="hang_up", kw_only=True)
-    # Voicemail / answering-machine detection.  Defaults are Twilio's
-    # ``DetectMessageEnd`` posture — wait for the greeting to finish
-    # so the bot can leave a message.  Pre-release code accepted the
-    # flat Twilio fields directly; use
-    # ``VoicemailDetectionConfig(...).to_twilio_params()`` when
-    # migrating.
+    #: How the phone provider tells a machine from a person.
     voicemail_detection: VoicemailDetectionConfig = field(default_factory=VoicemailDetectionConfig)
     enable_screening_detection: bool = True
     screening_response: str = ""
@@ -220,26 +194,13 @@ class OutboundCallConfig:
     twiml_url: str = ""
     status_callback_url: str = ""
     ivr_agent_callback: AgentCallback | None = None
-    # How the IVR navigator presses keys. ``"auto"`` (default) plays in-band
-    # tones on the live media stream when a stock Twilio ``DTMFDelivery`` is
-    # supplied (one ``InBandDTMFDelivery`` per session), keeps a custom sender
-    # as-is, and leaves ``None`` as emit-only. ``"in_band"`` always uses
-    # in-band tones (Twilio only). ``"rest"`` keeps the supplied
-    # ``DTMFDelivery``, whose REST ``<Play digits>`` update ends the stream.
-    # The two new fields are keyword-only so positional arguments written for
-    # the fields below (``enable_number_health`` onward) keep their meaning.
+    # What presses the keys of a phone menu. ``"in_band"`` plays tones on the live call
+    # (Twilio only), and ``"rest"`` uses the ``DTMFDelivery``, which ends the stream.
+    # ``"auto"`` replaces a ``DTMFDelivery`` by tones and keeps a sender of your own.
+    # Without a sender, the bot only reports which keys it would press.
     ivr_dtmf_delivery: IVRDTMFSender | None = None
-    ivr_dtmf_mode: Literal["auto", "in_band", "rest"] = field(default="auto", kw_only=True)
-    ivr_dtmf_tones: DTMFToneConfig | None = field(default=None, kw_only=True)
-
-    # Observability / reliability extras.  All default to on — they're
-    # pure event-bus listeners with no external dependencies and give
-    # the caller per-number answer rates, disposition breakdowns, and
-    # a ready-to-use retry policy for failed Twilio attempts.
-    enable_number_health: bool = True
-    enable_disposition_tracker: bool = True
-    enable_retry_strategy: bool = True
-    retry_strategy: RetryStrategyConfig | None = None
+    ivr_dtmf_mode: Literal["auto", "in_band", "rest"] = "auto"
+    ivr_dtmf_tones: DTMFToneConfig | None = None
 
     def __post_init__(self) -> None:
         self.validate()
@@ -258,25 +219,11 @@ class OutboundCallConfig:
             )
         if self.provider == "telnyx":
             self._validate_telnyx()
-        if self.retry_strategy is not None:
-            from easycat.telephony.retry import RetryStrategyConfig
-
-            if not isinstance(self.retry_strategy, RetryStrategyConfig):
-                raise EasyConfigError(
-                    "retry_strategy must be a RetryStrategyConfig instance or None."
-                )
-            try:
-                self.retry_strategy.validate()
-            except ValueError as exc:
-                raise EasyConfigError(f"Invalid retry_strategy: {exc}") from exc
         for name in (
             "enable_screening_detection",
             "screening_use_agent",
             "enable_realtime_transcription",
             "classification_gate",
-            "enable_number_health",
-            "enable_disposition_tracker",
-            "enable_retry_strategy",
         ):
             _require_boolean(name, getattr(self, name))
         places_calls = bool(self.twilio_account_sid or self.telnyx_api_key)
@@ -398,9 +345,7 @@ class TelephonyConfig:
     """
 
     enable_dtmf_aggregator: bool = False
-    enable_voicemail_detector: bool = False
     dtmf_aggregator: DTMFAggregatorConfig = field(default_factory=DTMFAggregatorConfig)
-    voicemail_detector: VoicemailDetectorConfig = field(default_factory=VoicemailDetectorConfig)
     outbound: OutboundCallConfig | None = None
     twilio_actions: TwilioSessionActionConfig | None = None
     telnyx_actions: TelnyxSessionActionConfig | None = None
@@ -417,8 +362,7 @@ class TelephonyConfig:
                 f"Invalid caller_id_exposure={self.caller_id_exposure!r}. "
                 f"Must be one of {', '.join(repr(e) for e in _VALID_CALLER_ID_EXPOSURES)}."
             )
-        for name in ("enable_dtmf_aggregator", "enable_voicemail_detector"):
-            _require_boolean(name, getattr(self, name))
+        _require_boolean("enable_dtmf_aggregator", self.enable_dtmf_aggregator)
         if self.telnyx_actions is not None:
             from easycat.telephony.session_actions import TelnyxSessionActionConfig
 

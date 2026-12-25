@@ -9,7 +9,14 @@ import pytest
 
 pytest.importorskip("aiohttp")
 
-from easycat.events import CallAnswered, CallEnded, Event, EventBus, VoicemailDetected
+from easycat.events import (
+    CallAnswered,
+    CallEnded,
+    CallFailed,
+    Event,
+    EventBus,
+    VoicemailDetected,
+)
 from easycat.telephony import CallSessionIndex
 from easycat.telephony.telnyx_webhooks import transfer_client_state
 from tests.telephony._fake_telnyx import CALL, report
@@ -155,3 +162,26 @@ async def test_a_failure_to_hang_up_is_logged(caplog: pytest.LogCaptureFixture) 
     await CallSessionIndex(fail).end(CALL)
 
     assert f"Could not end call {CALL}, so it may still be open" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "over",
+    [CallEnded(call_sid="CA123"), CallFailed(call_sid="CA123", reason="busy")],
+    ids=lambda event: type(event).__name__,
+)
+async def test_a_session_is_found_while_its_call_runs(
+    over: CallEnded | CallFailed,
+) -> None:
+    bus = EventBus()
+    session = SimpleNamespace(event_bus=bus)
+    index = CallSessionIndex()  # a server that never hangs up
+    cleanup = index.track(session)
+
+    await bus.emit(CallAnswered(call_sid="CA123"))
+    assert index.get("CA123") is session
+    await bus.emit(over)
+    assert index.get("CA123") is None
+
+    cleanup()
+    await bus.emit(CallAnswered(call_sid="CA-LATE"))
+    assert index.get("CA-LATE") is None

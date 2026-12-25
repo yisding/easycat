@@ -1,4 +1,4 @@
-"""Tests for outbound call state machine."""
+"""The gate that holds back the opener until EasyCat knows who answered the call."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import asyncio
 
 import pytest
 
+from easycat.audio.format import AudioChunk, AudioFormat
 from easycat.events import (
     CallAnswered,
     EventBus,
@@ -19,32 +20,28 @@ from easycat.telephony.call_state import (
 )
 
 
-class TestClassificationGate:
-    @pytest.mark.asyncio
-    async def test_gate_buffers_agent_tts_during_classifying(self) -> None:
-        from easycat.audio.format import AudioChunk, AudioFormat
+def _speech(data: bytes = b"\x00" * 100) -> TTSAudio:
+    return TTSAudio(
+        chunk=AudioChunk(
+            data=data, format=AudioFormat(sample_rate=16000, channels=1, sample_width=2)
+        )
+    )
 
+
+class TestClassificationGate:
+    async def test_gate_buffers_agent_tts_during_classifying(self) -> None:
         bus = EventBus()
         gate = ClassificationGate(bus, enabled=True, timeout_s=5.0)
         gate.start()
         try:
             gate.close()
-            ev = TTSAudio(
-                chunk=AudioChunk(
-                    data=b"\x00" * 100,
-                    format=AudioFormat(sample_rate=16000, channels=1, sample_width=2),
-                )
-            )
-            await bus.emit(ev)
+            await bus.emit(_speech())
             assert len(gate.buffer) == 1
             assert gate.is_buffering
         finally:
             gate.stop()
 
-    @pytest.mark.asyncio
     async def test_stale_timeout_cannot_mutate_reopened_gate(self) -> None:
-        from easycat.audio.format import AudioChunk, AudioFormat
-
         bus = EventBus()
         replay_started = asyncio.Event()
         release_replay = asyncio.Event()
@@ -63,15 +60,14 @@ class TestClassificationGate:
             gate.close()
             old_timeout = gate._timeout_task
             assert old_timeout is not None
-            fmt = AudioFormat(sample_rate=16000, channels=1, sample_width=2)
-            await bus.emit(TTSAudio(chunk=AudioChunk(data=b"old", format=fmt)))
+            await bus.emit(_speech(b"old"))
             await asyncio.wait_for(replay_started.wait(), timeout=1)
 
             gate.stop()
             gate._timeout_s = 60
             gate.start()
             gate.close()
-            new_event = TTSAudio(chunk=AudioChunk(data=b"new", format=fmt))
+            new_event = _speech(b"new")
             await bus.emit(new_event)
 
             release_replay.set()
@@ -88,10 +84,7 @@ class TestClassificationGate:
             if old_timeout is not None:
                 await asyncio.gather(old_timeout, return_exceptions=True)
 
-    @pytest.mark.asyncio
     async def test_gate_overflow_drops_newest_preserving_opener_start(self) -> None:
-        from easycat.audio.format import AudioChunk, AudioFormat
-
         bus = EventBus()
         # Small timeout -> small buffer cap (50 frames/s * 1s floor = 50).
         gate = ClassificationGate(bus, enabled=True, timeout_s=0.5)
@@ -99,82 +92,44 @@ class TestClassificationGate:
         try:
             gate.close()
             cap = gate._buffer_max
-            fmt = AudioFormat(sample_rate=16000, channels=1, sample_width=2)
             # Emit one extra frame beyond capacity.
             for i in range(cap + 5):
-                await bus.emit(TTSAudio(chunk=AudioChunk(data=bytes([i % 256]) * 100, format=fmt)))
+                await bus.emit(_speech(bytes([i % 256]) * 100))
             buf = gate.buffer
             assert len(buf) == cap
             # The first (oldest) frame survives so the opener start is intact.
             assert buf[0].chunk.data[0] == 0
-            # Newest frames were dropped, surfaced as a metric.
-            assert gate.dropped_frames == 5
         finally:
             gate.stop()
 
-    @pytest.mark.asyncio
-    async def test_gate_releases_on_amd_result(self) -> None:
-        from easycat.audio.format import AudioChunk, AudioFormat
-
+    async def test_release_flushes_the_buffer_and_opens_the_gate(self) -> None:
         bus = EventBus()
         flushed: list[list[TTSAudio]] = []
-        gate = ClassificationGate(bus, enabled=True, timeout_s=5.0, on_flush=flushed.append)
+
+        async def flush(events: list[TTSAudio]) -> None:
+            flushed.append(events)
+
+        gate = ClassificationGate(bus, enabled=True, timeout_s=5.0)
+        gate.set_flush_async_callback(flush)
         gate.start()
         try:
             gate.close()
-            ev = TTSAudio(
-                chunk=AudioChunk(
-                    data=b"\x00" * 100,
-                    format=AudioFormat(sample_rate=16000, channels=1, sample_width=2),
-                )
-            )
-            await bus.emit(ev)
+            await bus.emit(_speech())
             assert len(gate.buffer) == 1
-            released = gate.release()
+            released = await gate.release()
             assert len(released) == 1
             assert not gate.is_buffering
             assert len(flushed) == 1
         finally:
             gate.stop()
 
-    @pytest.mark.asyncio
-    async def test_gate_releases_on_stt_classification(self) -> None:
-        from easycat.audio.format import AudioChunk, AudioFormat
-
-        bus = EventBus()
-        gate = ClassificationGate(bus, enabled=True, timeout_s=5.0)
-        gate.start()
-        try:
-            gate.close()
-            ev = TTSAudio(
-                chunk=AudioChunk(
-                    data=b"\x00" * 100,
-                    format=AudioFormat(sample_rate=16000, channels=1, sample_width=2),
-                )
-            )
-            await bus.emit(ev)
-            released = gate.release()
-            assert len(released) == 1
-            assert not gate.is_buffering
-        finally:
-            gate.stop()
-
-    @pytest.mark.asyncio
     async def test_gate_releases_on_timeout(self) -> None:
-        from easycat.audio.format import AudioChunk, AudioFormat
-
         bus = EventBus()
         gate = ClassificationGate(bus, enabled=True, timeout_s=0.05)
         gate.start()
         try:
             gate.close()
-            ev = TTSAudio(
-                chunk=AudioChunk(
-                    data=b"\x00" * 100,
-                    format=AudioFormat(sample_rate=16000, channels=1, sample_width=2),
-                )
-            )
-            await bus.emit(ev)
+            await bus.emit(_speech())
             assert gate.is_buffering
             await asyncio.sleep(0.3)
             assert not gate.is_buffering
@@ -182,10 +137,7 @@ class TestClassificationGate:
         finally:
             gate.stop()
 
-    @pytest.mark.asyncio
     async def test_timeout_replay_survives_concurrent_gate_release(self) -> None:
-        from easycat.audio.format import AudioChunk, AudioFormat
-
         bus = EventBus()
         replay_started = asyncio.Event()
         release_replay = asyncio.Event()
@@ -205,23 +157,20 @@ class TestClassificationGate:
         try:
             gate.close()
             timeout_task = gate._tasks.tasks()[0]
-            event = TTSAudio(
-                chunk=AudioChunk(
-                    data=b"\x00" * 100,
-                    format=AudioFormat(sample_rate=16000, channels=1, sample_width=2),
-                )
-            )
+            event = _speech()
             await bus.emit(event)
             await asyncio.wait_for(replay_started.wait(), timeout=1)
 
             # A classification signal arriving during replay opens the gate.
             # It must not cancel the timeout task after that task dequeued the
             # only copy of the opener audio.
-            gate.release()
+            releasing = asyncio.create_task(gate.release())
+            await asyncio.sleep(0)
             release_replay.set()
             await asyncio.wait_for(replay_finished.wait(), timeout=1)
+            await releasing
 
-            assert replayed == [[event]]
+            assert [batch for batch in replayed if batch] == [[event]]
             assert not timeout_task.cancelled()
         finally:
             release_replay.set()
@@ -229,7 +178,6 @@ class TestClassificationGate:
             if timeout_task is not None:
                 await asyncio.gather(timeout_task, return_exceptions=True)
 
-    @pytest.mark.asyncio
     async def test_reclosing_gate_replaces_existing_timeout(self) -> None:
         bus = EventBus()
         gate = ClassificationGate(bus, enabled=True, timeout_s=5.0)
@@ -254,44 +202,34 @@ class TestClassificationGate:
 
         assert gate._tasks.empty
 
-    @pytest.mark.asyncio
-    async def test_gate_releases_on_first_signal(self) -> None:
-        from easycat.audio.format import AudioChunk, AudioFormat
-
+    async def test_the_second_release_has_nothing_left(self) -> None:
         bus = EventBus()
         gate = ClassificationGate(bus, enabled=True, timeout_s=5.0)
         gate.start()
         try:
             gate.close()
-            ev = TTSAudio(
-                chunk=AudioChunk(
-                    data=b"\x00" * 100,
-                    format=AudioFormat(sample_rate=16000, channels=1, sample_width=2),
-                )
-            )
-            await bus.emit(ev)
-            gate.release()
+            await bus.emit(_speech())
+            await gate.release()
             assert not gate.is_buffering
             # Second release is a no-op.
-            second = gate.release()
+            second = await gate.release()
             assert len(second) == 0
         finally:
             gate.stop()
 
-    @pytest.mark.asyncio
     async def test_gate_hold_audio_plays(self) -> None:
         bus = EventBus()
         gate = ClassificationGate(bus, enabled=True, timeout_s=5.0, hold_audio="hold.wav")
+        played: list[str] = []
+        gate.set_hold_audio_callback(played.append)
         gate.start()
         try:
+            assert played == []
             gate.close()
-            assert gate._hold_audio_playing
-            gate.release()
-            assert not gate._hold_audio_playing
+            assert played == ["hold.wav"]
         finally:
             gate.stop()
 
-    @pytest.mark.asyncio
     async def test_gate_flushes_empty_buffer_to_stop_hold_audio(self) -> None:
         """An early classification still needs the flush callback's cleanup."""
         bus = EventBus()
@@ -305,7 +243,7 @@ class TestClassificationGate:
         gate.start()
         try:
             gate.close()
-            await gate.flush_and_release()
+            await gate.release()
 
             assert flushed == [[]]
             assert not gate.is_buffering
@@ -313,13 +251,10 @@ class TestClassificationGate:
             gate.stop()
 
     @pytest.mark.parametrize("failure_type", [RuntimeError, asyncio.CancelledError])
-    @pytest.mark.asyncio
     async def test_gate_opens_when_async_flush_fails(
         self,
         failure_type: type[BaseException],
     ) -> None:
-        from easycat.audio.format import AudioChunk, AudioFormat
-
         bus = EventBus()
         gate = ClassificationGate(bus, enabled=True, timeout_s=60)
 
@@ -330,21 +265,19 @@ class TestClassificationGate:
         gate.start()
         try:
             gate.close()
-            fmt = AudioFormat(sample_rate=16000, channels=1, sample_width=2)
-            await bus.emit(TTSAudio(chunk=AudioChunk(data=b"buffered", format=fmt)))
+            await bus.emit(_speech(b"buffered"))
 
             with pytest.raises(failure_type, match="flush failed"):
-                await gate.flush_and_release()
+                await gate.release()
 
             assert not gate.is_buffering
             assert not gate._started
             assert gate.buffer == []
-            await bus.emit(TTSAudio(chunk=AudioChunk(data=b"future", format=fmt)))
+            await bus.emit(_speech(b"future"))
             assert gate.buffer == []
         finally:
             gate.stop()
 
-    @pytest.mark.asyncio
     async def test_timeout_failure_still_opens_gate_and_releases_ownership(self) -> None:
         bus = EventBus()
         gate = ClassificationGate(bus, enabled=True, timeout_s=0)
@@ -370,61 +303,34 @@ class TestClassificationGate:
         finally:
             gate.stop()
 
-    @pytest.mark.asyncio
     async def test_gate_disabled_no_buffering(self) -> None:
-        from easycat.audio.format import AudioChunk, AudioFormat
-
         bus = EventBus()
         gate = ClassificationGate(bus, enabled=False)
         gate.start()
         try:
             gate.close()
-            ev = TTSAudio(
-                chunk=AudioChunk(
-                    data=b"\x00" * 100,
-                    format=AudioFormat(sample_rate=16000, channels=1, sample_width=2),
-                )
-            )
-            await bus.emit(ev)
+            await bus.emit(_speech())
             assert len(gate.buffer) == 0
             assert not gate.is_buffering
         finally:
             gate.stop()
 
-    @pytest.mark.asyncio
     async def test_gate_no_buffering_after_classifying(self) -> None:
-        from easycat.audio.format import AudioChunk, AudioFormat
-
         bus = EventBus()
         gate = ClassificationGate(bus, enabled=True, timeout_s=5.0)
         gate.start()
         try:
             gate.close()
-            gate.release()
+            await gate.release()
             assert not gate.is_buffering
             # After release, new TTS passes through (not buffered).
-            ev = TTSAudio(
-                chunk=AudioChunk(
-                    data=b"\x00" * 100,
-                    format=AudioFormat(sample_rate=16000, channels=1, sample_width=2),
-                )
-            )
-            await bus.emit(ev)
+            await bus.emit(_speech())
             assert len(gate.buffer) == 0
         finally:
             gate.stop()
 
-    @pytest.mark.asyncio
     async def test_gate_opens_on_classifying_to_voicemail_so_leave_message_plays(self) -> None:
-        """CLASSIFYING -> VOICEMAIL fully opens the gate (regression).
-
-        ``discard()`` must drop the buffered opener *and* open the gate.  If
-        it left the gate closed, a subsequent leave-message voicemail drop
-        would be buffered forever (no timeout in VOICEMAIL) and silently
-        dropped on overflow, leaving an empty voicemail.
-        """
-        from easycat.audio.format import AudioChunk, AudioFormat
-
+        """A gate left closed would swallow the message, because VOICEMAIL has no timeout."""
         bus = EventBus()
         sm = OutboundCallStateMachine(
             bus,
@@ -432,25 +338,42 @@ class TestClassificationGate:
             classification_gate=True,
         )
         sm.start()
-        fmt = AudioFormat(sample_rate=16000, channels=1, sample_width=2)
         try:
             await bus.emit(CallAnswered(call_sid="CA1"))
             assert sm.state == OutboundCallState.CLASSIFYING
             assert sm.gate.is_buffering
-            # Opener TTS is buffered while classifying.
-            await bus.emit(TTSAudio(chunk=AudioChunk(data=b"\x00" * 100, format=fmt)))
+            await bus.emit(_speech())
             assert len(sm.gate.buffer) == 1
 
-            # Machine detected -> VOICEMAIL.  The opener is discarded and the
-            # gate fully opens.
             await bus.emit(VoicemailDetected(result="machine"))
             assert sm.state == OutboundCallState.VOICEMAIL
             assert not sm.gate.is_buffering
             assert len(sm.gate.buffer) == 0
 
-            # A leave-message TTS drop now reaches the transport instead of
-            # being buffered and silently dropped.
-            await bus.emit(TTSAudio(chunk=AudioChunk(data=b"\x01" * 100, format=fmt)))
+            await bus.emit(_speech(b"\x01" * 100))
             assert len(sm.gate.buffer) == 0
+        finally:
+            sm.stop()
+
+    async def test_a_human_opens_the_gate_of_the_state_machine(self) -> None:
+        bus = EventBus()
+        sm = OutboundCallStateMachine(
+            bus,
+            classification_timeout_s=60,
+            classification_gate=True,
+            classification_gate_timeout_s=5.0,
+        )
+        sm.start()
+        try:
+            await bus.emit(CallAnswered(call_sid="CA1"))
+            assert sm.state == OutboundCallState.CLASSIFYING
+            assert sm.gate.is_buffering
+
+            await bus.emit(_speech())
+            assert len(sm.gate.buffer) == 1
+
+            await bus.emit(VoicemailDetected(result="human"))
+            assert sm.state == OutboundCallState.HUMAN
+            assert not sm.gate.is_buffering
         finally:
             sm.stop()
