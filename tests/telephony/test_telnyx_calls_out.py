@@ -239,7 +239,7 @@ async def test_the_next_call_can_follow_one_that_nobody_answered(
 
 
 async def test_a_call_that_nobody_reports_on_counts_as_unanswered(
-    dial: Any, monkeypatch: pytest.MonkeyPatch
+    telnyx: FakeTelnyx, dial: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("easycat.telephony.outbound.LONGEST_RINGING_S", 0.05)
     session = await dial()
@@ -249,6 +249,8 @@ async def test_a_call_that_nobody_reports_on_counts_as_unanswered(
     await until(lambda: failed)
 
     assert (failed[0].call_sid, failed[0].reason) == (CALL, "no-answer")
+    # Somebody may have answered, and wait for a bot that never got the news.
+    assert telnyx.commands == ["hangup"]
 
 
 async def test_a_session_that_is_over_places_no_more_calls(telnyx: FakeTelnyx, dial: Any) -> None:

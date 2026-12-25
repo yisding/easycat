@@ -421,8 +421,9 @@ def call_left_behind(envelope: Mapping[str, Any]) -> str | None:
         return _call_sid_from(envelope, payload)
     if envelope.get("event_type") == "call.hangup":
         event = _parse_hangup_event(payload, envelope, session_id=None)
+        failed = isinstance(event, CallFailed) or payload.get("hangup_cause") == "unspecified"
         transferred = decode_client_state(payload.get("client_state")).get(_TRANSFERRED_CALL)
-        if isinstance(event, CallFailed) and isinstance(transferred, str) and transferred:
+        if failed and isinstance(transferred, str) and transferred:
             return transferred
     return None
 
