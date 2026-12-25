@@ -63,7 +63,7 @@ uv run python docs/using-easycat/11-production-ops/main.py
 ```
 
 ```text
-PASS policy: public bind has auth, capacity, and bounded drain windows
+PASS policy: a public server has a token, a limit of callers, and time to drain
 PASS health: draining fails readiness and raw metric paths are rejected
 PASS durability: clean SQLite journal reopened as a read-only postmortem
 ```

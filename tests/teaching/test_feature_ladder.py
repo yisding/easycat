@@ -549,7 +549,8 @@ def test_production_ops_checkpoint_runs_and_can_persist_a_clean_journal(tmp_path
     )
 
     assert (
-        "PASS policy: public bind has auth, capacity, and bounded drain windows" in result.stdout
+        "PASS policy: a public server has a token, a limit of callers, and time to drain"
+        in result.stdout
     )
     assert (
         "PASS health: draining fails readiness and raw metric paths are rejected" in result.stdout
