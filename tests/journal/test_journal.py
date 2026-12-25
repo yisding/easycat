@@ -5,27 +5,20 @@ from __future__ import annotations
 import asyncio
 import collections
 import logging
-import sqlite3
 import threading
-from typing import Protocol
+from pathlib import Path
 
 import pytest
 
-from easycat.journal import ExecutionJournal, InMemoryRingBuffer, JournalView
+import easycat.journal.base as journal_base
+from easycat.journal import (
+    InMemoryRingBuffer,
+    JournalView,
+    ReadonlySqliteJournal,
+    SqliteJournal,
+)
 from easycat.journal.records import ErrorInfo, JournalRecord, JournalRecordKind
 from easycat.redaction import REDACTED_PHONE, REDACTED_SECRET
-
-
-class _JournalQuery(Protocol):
-    def read(self, start: int = 0, limit: int | None = None) -> list[JournalRecord]: ...
-
-    def slice(
-        self,
-        *,
-        turn_id: str | None = None,
-        name: str | None = None,
-        tags: frozenset[str] | None = None,
-    ) -> list[JournalRecord]: ...
 
 
 async def _yield_to_scheduled_tasks() -> None:
@@ -132,53 +125,6 @@ class TestInMemoryRingBuffer:
             j.read(limit=-1)
         with pytest.raises(ValueError, match="limit"):
             j.snapshot().read(limit=-1)
-
-    def test_slice_by_kind(self):
-        j = InMemoryRingBuffer(capacity=100)
-        j.append(kind=JournalRecordKind.EVENT, name="e1", session_id="s1")
-        j.append(kind=JournalRecordKind.METRIC, name="m1", session_id="s1")
-        j.append(kind=JournalRecordKind.EVENT, name="e2", session_id="s1")
-        events = j.slice(kind=JournalRecordKind.EVENT)
-        assert len(events) == 2
-        metrics = j.slice(kind=JournalRecordKind.METRIC)
-        assert len(metrics) == 1
-
-    def test_slice_by_session_id(self):
-        j = InMemoryRingBuffer(capacity=100)
-        j.append(kind=JournalRecordKind.EVENT, name="e1", session_id="s1")
-        j.append(kind=JournalRecordKind.EVENT, name="e2", session_id="s2")
-        assert len(j.slice(session_id="s1")) == 1
-        assert len(j.slice(session_id="s2")) == 1
-
-    def test_slice_by_turn_id(self):
-        j = InMemoryRingBuffer(capacity=100)
-        j.append(kind=JournalRecordKind.EVENT, name="e1", session_id="s1", turn_id="t1")
-        j.append(kind=JournalRecordKind.EVENT, name="e2", session_id="s1", turn_id="t2")
-        assert [r.name for r in j.slice(turn_id="t1")] == ["e1"]
-
-    def test_slice_by_name(self):
-        j = InMemoryRingBuffer(capacity=100)
-        j.append(kind=JournalRecordKind.EVENT, name="stt_final", session_id="s1")
-        j.append(kind=JournalRecordKind.EVENT, name="tts_frame", session_id="s1")
-        assert [r.name for r in j.slice(name="stt_final")] == ["stt_final"]
-
-    def test_slice_by_tags_subset(self):
-        j = InMemoryRingBuffer(capacity=100)
-        j.append(
-            kind=JournalRecordKind.EVENT,
-            name="e1",
-            session_id="s1",
-            tags=frozenset({"a", "b"}),
-        )
-        j.append(
-            kind=JournalRecordKind.EVENT,
-            name="e2",
-            session_id="s1",
-            tags=frozenset({"a"}),
-        )
-        # ``a`` is a subset of both; ``a+b`` only matches the first record.
-        assert {r.name for r in j.slice(tags=frozenset({"a"}))} == {"e1", "e2"}
-        assert [r.name for r in j.slice(tags=frozenset({"a", "b"}))] == ["e1"]
 
     def test_overflow_drops_oldest(self):
         j = InMemoryRingBuffer(capacity=5)
@@ -528,14 +474,6 @@ class TestDegradedMode:
 
 
 class TestJournalView:
-    def test_slice_delegates(self):
-        j = InMemoryRingBuffer(capacity=100)
-        j.append(kind=JournalRecordKind.EVENT, name="e1", session_id="s1")
-        j.append(kind=JournalRecordKind.METRIC, name="m1", session_id="s1")
-        view = JournalView(j)
-        events = view.slice(kind=JournalRecordKind.EVENT)
-        assert len(events) == 1
-
     def test_degraded(self):
         j = InMemoryRingBuffer(capacity=10)
         view = JournalView(j)
@@ -688,143 +626,70 @@ class TestReadonlySqliteFollow:
             writer.close()
 
 
-class TestReadonlyStageSlices:
-    """``slice_by_stage`` on the postmortem read-only journal implementations."""
+@pytest.mark.parametrize("backend", ["memory", "frozen", "sqlite", "read-only sqlite"])
+def test_every_journal_answers_the_same_queries(backend: str, tmp_path: Path) -> None:
+    memory = backend in {"memory", "frozen"}
+    live = InMemoryRingBuffer(capacity=10) if memory else SqliteJournal("s", data_dir=tmp_path)
+    live.append(JournalRecordKind.EVENT, "stt_final", "s", turn_id="t1")
+    live.append(JournalRecordKind.METRIC, "latency", "s", turn_id="t1")
+    live.append(JournalRecordKind.EVENT, "tts_frame", "s", turn_id="t2")
+    live.append(JournalRecordKind.EVENT, "stopped", "s")
+    live.flush()
+    journals = {
+        "frozen": lambda: live.snapshot(),
+        "read-only sqlite": lambda: ReadonlySqliteJournal(live.db_path),
+    }
+    journal = journals.get(backend, lambda: live)()
 
-    @staticmethod
-    def _seed(tmp_path):
-        from easycat.journal import SqliteJournal
+    def names(records: list[JournalRecord]) -> list[str]:
+        return [record.name for record in records]
 
-        writer = SqliteJournal("stage-sess", data_dir=str(tmp_path))
-        try:
-            writer.append(
-                kind=JournalRecordKind.EVENT,
-                name="direct",
-                session_id="stage-sess",
-                data={"stage": "stt"},
-            )
-            writer.append(
-                kind=JournalRecordKind.EVENT,
-                name="direct-again",
-                session_id="stage-sess",
-                data={"stage": "stt"},
-            )
-            writer.append(
-                kind=JournalRecordKind.EVENT,
-                name="other",
-                session_id="stage-sess",
-                data={"stage": "tts"},
-            )
-            writer.append(kind=JournalRecordKind.EVENT, name="bare", session_id="stage-sess")
-        finally:
-            writer.close()
-        return tmp_path / "journals" / "stage-sess.sqlite"
-
-    def test_readonly_sqlite_uses_the_indexed_stage_column(self, tmp_path):
-        from easycat.journal.views import ReadonlySqliteJournal
-
-        db_path = self._seed(tmp_path)
-        view = ReadonlySqliteJournal(db_path)
-
-        assert [r.name for r in view.slice_by_stage("stt")] == ["direct", "direct-again"]
-        assert [r.name for r in view.slice_by_stage("tts")] == ["other"]
-        assert view.slice_by_stage("missing") == []
-
-    def test_readonly_sqlite_propagates_unrelated_operational_errors(self, tmp_path, monkeypatch):
-        from easycat.journal.views import ReadonlySqliteJournal
-
-        db_path = self._seed(tmp_path)
-        view = ReadonlySqliteJournal(db_path)
-
-        def locked(sql, params):
-            raise sqlite3.OperationalError("database is locked")
-
-        monkeypatch.setattr(view, "_query", locked)
-
-        with pytest.raises(sqlite3.OperationalError, match="locked"):
-            view.slice_by_stage("stt")
-
-    def test_frozen_snapshot_matches_stage(self):
-        from easycat.journal.views import FrozenJournalSnapshot
-
-        def _rec(seq: int, name: str, data: object) -> JournalRecord:
-            return JournalRecord(
-                sequence=seq,
-                session_id="s",
-                name=name,
-                data=data,  # type: ignore[arg-type]
-            )
-
-        snapshot = FrozenJournalSnapshot(
-            [
-                _rec(1, "direct", {"stage": "stt"}),
-                _rec(2, "direct-again", {"stage": "stt"}),
-                _rec(3, "other", {"stage": "tts"}),
-                _rec(4, "not-a-dict", ["stt"]),
-            ]
-        )
-
-        assert [r.name for r in snapshot.slice_by_stage("stt")] == ["direct", "direct-again"]
-        assert snapshot.slice_by_stage("missing") == []
-        # Results are copies; mutating them cannot alter the frozen snapshot.
-        snapshot.slice_by_stage("stt")[0].data["stage"] = "tts"
-        assert [r.name for r in snapshot.slice_by_stage("stt")] == ["direct", "direct-again"]
+    everything = ["stt_final", "latency", "tts_frame", "stopped"]
+    assert names(journal.read()) == names(journal.slice()) == everything
+    assert names(journal.read(start=2, limit=2)) == ["latency", "tts_frame"]
+    assert names(journal.read(limit=0)) == []
+    assert names(journal.slice(kind=JournalRecordKind.METRIC)) == ["latency"]
+    assert names(journal.slice(turn_id="t2")) == ["tts_frame"]
+    assert names(journal.slice(kind=JournalRecordKind.EVENT, turn_id="t1")) == ["stt_final"]
+    assert names(JournalView(journal).filter_by_turn("t1")) == ["stt_final", "latency"]
+    with pytest.raises(ValueError, match="limit"):
+        journal.read(limit=-1)
+    live.close()
 
 
-class TestSliceFiltersAcrossBackends:
-    """``slice(turn_id=/name=/tags=)`` must WHERE-match on every backend."""
+@pytest.mark.parametrize("backend", ["frozen", "read-only sqlite"])
+def test_a_finished_journal_takes_no_more_records(backend: str, tmp_path: Path) -> None:
+    if backend == "frozen":
+        journal = InMemoryRingBuffer(capacity=10).snapshot()
+    else:
+        SqliteJournal("s", data_dir=tmp_path).close()
+        journal = ReadonlySqliteJournal(tmp_path / "journals" / "s.sqlite")
 
-    def _seed(self, j: ExecutionJournal) -> None:
-        j.append(
-            kind=JournalRecordKind.EVENT,
-            name="stt_final",
-            session_id="sess",
-            turn_id="t1",
-            tags=frozenset({"slow", "stt"}),
-        )
-        j.append(
-            kind=JournalRecordKind.EVENT,
-            name="tts_frame",
-            session_id="sess",
-            turn_id="t2",
-            tags=frozenset({"stt"}),
-        )
+    assert journal.append(JournalRecordKind.EVENT, "late", "s") == -1
+    journal.flush()
+    journal.finalize()
+    journal.close()
 
-    @staticmethod
-    def _assert_in_memory_queries(j: _JournalQuery) -> None:
-        assert [r.name for r in j.read(start=2, limit=1)] == ["tts_frame"]
-        assert [r.name for r in j.slice(turn_id="t1")] == ["stt_final"]
-        assert [r.name for r in j.slice(name="tts_frame")] == ["tts_frame"]
-        assert {r.name for r in j.slice(tags=frozenset({"stt"}))} == {
-            "stt_final",
-            "tts_frame",
-        }
-        assert [r.name for r in j.slice(tags=frozenset({"slow"}))] == ["stt_final"]
-        with pytest.raises(ValueError, match="limit"):
-            j.read(limit=-1)
+    assert journal.read() == []
 
-    def test_live_and_frozen_in_memory_queries_match(self) -> None:
-        live = InMemoryRingBuffer(capacity=10)
-        self._seed(live)
-        frozen = live.snapshot()
 
-        self._assert_in_memory_queries(live)
-        self._assert_in_memory_queries(frozen)
-        assert live.read() == frozen.read()
+@pytest.mark.parametrize("backend", ["memory", "sqlite"])
+def test_an_append_reports_how_long_it_took_and_whether_it_worked(
+    backend: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    measured: list[tuple[str, dict[str, str]]] = []
+    monkeypatch.setattr(
+        journal_base, "record_histogram", lambda name, _value, tags: measured.append((name, tags))
+    )
+    memory = backend == "memory"
+    journal = InMemoryRingBuffer(capacity=10) if memory else SqliteJournal("s", data_dir=tmp_path)
 
-    def test_sqlite_slice_filters(self, tmp_path):
-        from easycat.journal import SqliteJournal
+    journal.append(JournalRecordKind.EVENT, "written", "s")
+    journal._enter_degraded("s", OSError("disk full"))
+    journal.append(JournalRecordKind.EVENT, "dropped", "s")
+    journal.close()
 
-        j = SqliteJournal("sess", data_dir=tmp_path)
-        try:
-            self._seed(j)
-            assert [r.name for r in j.slice(turn_id="t1")] == ["stt_final"]
-            assert [r.name for r in j.slice(name="tts_frame")] == ["tts_frame"]
-            # ``stt`` tags both rows; ``slow`` is unique to the first.
-            assert {r.name for r in j.slice(tags=frozenset({"stt"}))} == {
-                "stt_final",
-                "tts_frame",
-            }
-            assert [r.name for r in j.slice(tags=frozenset({"slow"}))] == ["stt_final"]
-        finally:
-            j.close()
+    assert measured == [
+        ("easycat.journal.append.latency", {"easycat.result": "pass"}),
+        ("easycat.journal.append.latency", {"easycat.result": "fail"}),
+    ]

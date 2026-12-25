@@ -1,7 +1,6 @@
 """SQL schema and record encode/decode helpers for the SQLite journal.
 
-The schema, the INSERT statement, the value-tuple builder and the row decoder
-live together so the writer
+The schema and everything that writes or reads a row live together, so the writer
 (:class:`~easycat.journal.sqlite.SqliteJournal`) and the read-only view
 (:class:`~easycat.journal.views.ReadonlySqliteJournal`) cannot diverge.
 """
@@ -11,10 +10,10 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
-import time
 from pathlib import Path
 from typing import Any
 
+from easycat.journal.base import _validate_read_limit
 from easycat.journal.records import (
     BufferOverflow,
     ErrorInfo,
@@ -24,15 +23,13 @@ from easycat.journal.records import (
     RecoveredSessionMarker,
     TimingInfo,
 )
-from easycat.journal.sanitize import apply_write_filter
-from easycat.redaction import RedactionPolicy
 
 logger = logging.getLogger(__name__)
 
 
 # Bump this when the tables below change. A file with another version is refused,
 # not converted.
-JOURNAL_SCHEMA_VERSION = 3
+JOURNAL_SCHEMA_VERSION = 4
 
 # One transaction, so a file has all of the schema or none of it.
 _SQLITE_SCHEMA = f"""\
@@ -51,19 +48,11 @@ CREATE TABLE journal (
     error_msg    TEXT,
     error_tb     TEXT,
     error_notes  TEXT,
-    input_ref    TEXT,
-    output_ref   TEXT,
-    tags         TEXT    NOT NULL DEFAULT '',
     error_children TEXT,
-    stage        TEXT
+    input_ref    TEXT,
+    output_ref   TEXT
 );
 CREATE INDEX idx_journal_turn_id ON journal(turn_id);
-CREATE INDEX idx_journal_stage ON journal(stage);
-CREATE TABLE journal_tags (
-    tag      TEXT    NOT NULL,
-    sequence INTEGER NOT NULL,
-    PRIMARY KEY (tag, sequence)
-);
 CREATE TABLE session_state (
     key   TEXT PRIMARY KEY,
     value TEXT
@@ -103,125 +92,41 @@ def has_current_journal(conn: sqlite3.Connection, path: str | Path) -> bool:
     return True
 
 
-# The fields of a record, in the order ``_row_to_record`` unpacks them. ``stage``
-# is not listed: it is a search column copied out of ``data``.
+# The fields of a record, in the order in which rows are written and read.
 _RECORD_COLUMNS = (
     "sequence, session_id, kind, name, wall_ns, mono_ns, cpu_ns, "
     "turn_id, data, error_type, error_msg, error_tb, error_notes, "
-    "input_ref, output_ref, tags, error_children"
-)
-
-# ``_encode_journal_row`` builds the values in this column order.
-_JOURNAL_INSERT_SQL = (
-    f"INSERT INTO journal ({_RECORD_COLUMNS}, stage) "
-    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    "error_children, input_ref, output_ref"
 )
 
 
-def _stage_of(data: dict[str, Any] | None) -> str | None:
-    """Return the non-empty ``stage`` string from record data, else ``None``."""
-    stage = data.get("stage") if isinstance(data, dict) else None
-    return stage if isinstance(stage, str) and stage else None
-
-
-def _insert_tag_index_rows(conn: Any, sequence: int, tags: frozenset[str]) -> None:
-    """Populate the ``journal_tags`` junction for one record's tags.
-
-    Runs inside the caller's open transaction (no extra COMMIT), so tag-index
-    rows land atomically with the ``journal`` row itself.  Records without tags
-    (the common case) do zero work.
-    """
-    for tag in tags:
-        conn.execute(
-            "INSERT OR IGNORE INTO journal_tags (tag, sequence) VALUES (?, ?)",
-            (tag, sequence),
-        )
-
-
-def _build_slice_where(
-    *,
-    kind: JournalRecordKind | None = None,
-    session_id: str | None = None,
-    turn_id: str | None = None,
-    name: str | None = None,
-    tags: frozenset[str] | None = None,
-) -> tuple[str, list[Any]]:
-    """Build the ``WHERE`` clause + params for ``slice``.
-
-    ``kind``/``session_id``/``turn_id``/``name`` map to indexed equality
-    predicates (``turn_id`` is backed by ``idx_journal_turn_id``).
-
-    ``tags`` uses subset semantics — a record matches when every requested tag
-    is present — matching the in-memory backend (``requested <= record.tags``).
-    The primary key of ``journal_tags`` serves each tag, so there is no
-    full-table scan.
-    """
-    clauses: list[str] = []
-    params: list[Any] = []
-    if kind is not None:
-        clauses.append("kind = ?")
-        params.append(kind.value)
-    if session_id is not None:
-        clauses.append("session_id = ?")
-        params.append(session_id)
-    if turn_id is not None:
-        clauses.append("turn_id = ?")
-        params.append(turn_id)
-    if name is not None:
-        clauses.append("name = ?")
-        params.append(name)
-    if tags:
-        for tag in sorted(tags):
-            clauses.append("sequence IN (SELECT sequence FROM journal_tags WHERE tag = ?)")
-            params.append(tag)
-    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-    return where, params
-
-
-def _encode_journal_row(
-    *,
-    sequence: int,
-    session_id: str,
-    kind: JournalRecordKind,
-    name: str,
-    wall_ns: int,
-    mono_ns: int,
-    cpu_ns: int,
-    turn_id: str | None,
-    data: dict[str, Any] | None,
-    error: ErrorInfo | None,
-    tags: frozenset[str],
-    input_ref: str | None,
-    output_ref: str | None,
-) -> tuple[Any, ...]:
-    """Build the column-order value tuple for ``_JOURNAL_INSERT_SQL``."""
-    if tags and any("," in tag for tag in tags):
-        offending = next(tag for tag in tags if "," in tag)
-        raise ValueError(f"tag {offending!r} contains ',' — commas are not allowed")
-    error_children = (
-        json.dumps([_error_info_to_dict(child) for child in error.children], default=str)
-        if error is not None and error.children
-        else None
-    )
-    return (
-        sequence,
-        session_id,
-        kind.value,
-        name,
-        wall_ns,
-        mono_ns,
-        cpu_ns,
-        turn_id,
-        json.dumps(data or {}, default=str),
-        error.type if error else None,
-        error.message if error else None,
-        error.traceback if error else None,
-        error.notes if error else None,
-        input_ref,
-        output_ref,
-        ",".join(sorted(tags)) if tags else "",
-        error_children,
-        _stage_of(data),
+def insert_record(
+    conn: sqlite3.Connection, record: JournalRecord, *, replace: bool = False
+) -> None:
+    """Write one row. *replace* is for the markers, which have a fixed number."""
+    error = record.error
+    children = [_error_info_to_dict(child) for child in error.children] if error else []
+    conn.execute(
+        f"INSERT {'OR REPLACE ' if replace else ''}INTO journal ({_RECORD_COLUMNS}) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            record.sequence,
+            record.session_id,
+            record.kind.value,
+            record.name,
+            record.timing.wall_ns,
+            record.timing.mono_ns,
+            record.timing.cpu_ns,
+            record.turn_id,
+            json.dumps(record.data, default=str),
+            error.type if error else None,
+            error.message if error else None,
+            error.traceback if error else None,
+            error.notes if error else None,
+            json.dumps(children, default=str) if children else None,
+            record.input_ref,
+            record.output_ref,
+        ),
     )
 
 
@@ -254,91 +159,23 @@ def _error_info_from_dict(value: Any) -> ErrorInfo | None:
     )
 
 
-def _journal_record_for_append(
-    *,
-    sequence: int,
-    session_id: str,
-    kind: JournalRecordKind,
-    name: str,
-    timing: TimingInfo,
-    turn_id: str | None,
-    data: dict[str, Any] | None,
-    error: ErrorInfo | None,
-    tags: frozenset[str],
-    input_ref: str | None,
-    output_ref: str | None,
-    redaction: RedactionPolicy,
-) -> JournalRecord:
-    return apply_write_filter(
-        JournalRecord(
-            sequence=sequence,
-            session_id=session_id,
-            kind=kind,
-            name=name,
-            timing=timing,
-            turn_id=turn_id,
-            data=data or {},
-            error=error,
-            input_ref=input_ref,
-            output_ref=output_ref,
-            tags=tags,
-        ),
-        redaction=redaction,
-    )
+def persist_degraded_marker(conn: sqlite3.Connection, session_id: str, exc: Exception) -> None:
+    """Leave a note in the file that records are missing from here on, if that still works.
 
-
-def _persist_degraded_marker(conn: Any, session_id: str, exc: Exception) -> None:
-    """Best-effort: record that the journal entered degraded mode.
-
-    Makes degradation recoverable from the persisted file itself (so a bundle
-    loaded fresh from disk can tell the journal silently dropped records), to
-    match the in-memory backend which appends a ``JournalDegraded`` marker.
-
-    Two complementary signals are written, both best-effort because the very
-    write failure that triggered degraded mode may also block these:
-
-    * a ``degraded`` key in ``session_state`` — a cheap durable flag that
-      ``ReadonlySqliteJournal`` / bundle loading surface without scanning
-      records;
-    * a ``JournalDegraded`` row in the ``journal`` table at ``sequence=-1``
-      (mirroring ``InMemoryRingBuffer``), so ``slice(kind=DEGRADED)`` and
-      ``read(start=-1)`` return it.
-
-    The journal table has a ``sequence INTEGER PRIMARY KEY`` so a second
-    failure is idempotent via ``INSERT OR REPLACE``.
+    It is written twice, because each write can fail for the same reason as the record did: as
+    ``degraded`` in ``session_state``, which a reader finds without a search, and as a
+    :class:`JournalDegraded` record with number -1, as the in-memory journal has it.
     """
-    now_wall = time.time_ns()
-    now_mono = time.monotonic_ns()
-    now_cpu = time.process_time_ns()
-    data = json.dumps(
-        {"error_type": type(exc).__name__, "error_message": str(exc)},
-        default=str,
-    )
+    marker = JournalDegraded.from_exception(session_id, exc)
     try:
         conn.execute("INSERT OR REPLACE INTO session_state (key, value) VALUES ('degraded', '1')")
     except Exception:
         logger.debug("Failed to persist degraded session_state marker", exc_info=True)
     try:
-        conn.execute(
-            "INSERT OR REPLACE INTO journal "
-            "(sequence, session_id, kind, name, wall_ns, mono_ns, cpu_ns, data, tags) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                -1,
-                session_id,
-                JournalRecordKind.DEGRADED.value,
-                "journal_degraded",
-                now_wall,
-                now_mono,
-                now_cpu,
-                data,
-                "",
-            ),
-        )
+        insert_record(conn, marker, replace=True)
     except Exception:
         logger.debug("Failed to persist degraded journal marker", exc_info=True)
-    # Commit so the markers and any preceding open batch survive process death.
-    # No later append can reach a normal batch boundary after degraded mode.
+    # Nothing else will commit from now on, neither these markers nor the records before them.
     try:
         conn.commit()
     except Exception:
@@ -360,10 +197,9 @@ def _row_to_record(row: tuple[Any, ...]) -> JournalRecord:
         error_msg,
         error_tb,
         error_notes,
+        error_children_str,
         input_ref,
         output_ref,
-        tags_str,
-        error_children_str,
     ) = row
     data = json.loads(data_str) if data_str else {}
     error_children: list[ErrorInfo] = []
@@ -382,7 +218,6 @@ def _row_to_record(row: tuple[Any, ...]) -> JournalRecord:
             notes=error_notes,
             children=tuple(error_children),
         )
-    tag_set = frozenset(tags_str.split(",")) if tags_str else frozenset()
     kind = JournalRecordKind(kind_str)
     common = {
         "sequence": sequence,
@@ -395,7 +230,6 @@ def _row_to_record(row: tuple[Any, ...]) -> JournalRecord:
         "error": error,
         "input_ref": input_ref,
         "output_ref": output_ref,
-        "tags": tag_set,
     }
     # Reconstruct typed subclasses so their schema-declared fields are
     # populated on SQLite round-trip rather than collapsing to the base
@@ -411,3 +245,27 @@ def _row_to_record(row: tuple[Any, ...]) -> JournalRecord:
     if kind is JournalRecordKind.DEGRADED and name == "journal_degraded":
         return JournalDegraded(**common)
     return JournalRecord(**common)
+
+
+class SqlJournalQueries:
+    """``read`` and ``slice`` on the journal table. A subclass runs the query."""
+
+    def _rows(self, sql: str, params: list[Any]) -> list[tuple[Any, ...]]:
+        raise NotImplementedError
+
+    def read(self, start: int = 0, limit: int | None = None) -> list[JournalRecord]:
+        _validate_read_limit(limit)
+        # SQLite reads a negative limit as none at all.
+        return self._select("sequence >= ?", [start], limit=-1 if limit is None else limit)
+
+    def slice(
+        self, *, kind: JournalRecordKind | None = None, turn_id: str | None = None
+    ) -> list[JournalRecord]:
+        wanted = {"kind": kind.value if kind else None, "turn_id": turn_id}
+        wanted = {column: value for column, value in wanted.items() if value is not None}
+        where = " AND ".join(f"{column} = ?" for column in wanted)
+        return self._select(where or "TRUE", list(wanted.values()))
+
+    def _select(self, where: str, params: list[Any], *, limit: int = -1) -> list[JournalRecord]:
+        sql = f"SELECT {_RECORD_COLUMNS} FROM journal WHERE {where} ORDER BY sequence LIMIT ?"
+        return [_row_to_record(row) for row in self._rows(sql, [*params, limit])]

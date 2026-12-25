@@ -312,19 +312,13 @@ def apply_write_filter(
     numbers, URLs, request IDs, home paths, and unsafe text fields. Neither
     mode makes a raw journal safe to share without export-time redaction.
     """
-    redacted_data = redact_value(record.data, policy=redaction)
-    if not isinstance(redacted_data, dict):
-        redacted_data = {}
-    redacted_error = _redact_error(record.error, redaction=redaction)
-    if (
-        not record.name.startswith("app.")
-        and redacted_data == record.data
-        and redacted_error == record.error
-    ):
-        return record
-    # Application records retain the rebuilt snapshot even when equal to the
-    # input so later caller mutations cannot rewrite an in-memory fact.
-    return replace(record, data=redacted_data, error=redacted_error)
+    # ``redact_value`` copies the data, so the caller cannot change a record afterwards.
+    data = redact_value(record.data, policy=redaction)
+    return replace(
+        record,
+        data=data if isinstance(data, dict) else {},
+        error=_redact_error(record.error, redaction=redaction),
+    )
 
 
 def _redact_error(

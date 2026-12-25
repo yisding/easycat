@@ -41,9 +41,6 @@ class ArtifactEntry:
     size_bytes: int = 0
 
 
-_CHECKPOINT_ID_PREFIX = "cp_"
-
-
 def checkpoint_id(sequence: int) -> str:
     """Convert a monotonic journal sequence to its public checkpoint id.
 
@@ -52,21 +49,7 @@ def checkpoint_id(sequence: int) -> str:
     """
     if sequence < 0:
         raise ValueError(f"checkpoint sequence must be non-negative, got {sequence}")
-    return f"{_CHECKPOINT_ID_PREFIX}{sequence}"
-
-
-def parse_checkpoint_id(value: str) -> int:
-    """Inverse of :func:`checkpoint_id`. Raise ``ValueError`` on a bad id."""
-    if not isinstance(value, str) or not value.startswith(_CHECKPOINT_ID_PREFIX):
-        raise ValueError(f"Invalid checkpoint id {value!r}: expected 'cp_<int>'")
-    raw = value[len(_CHECKPOINT_ID_PREFIX) :]
-    try:
-        sequence = int(raw)
-    except ValueError as exc:
-        raise ValueError(f"Invalid checkpoint id {value!r}: not an integer") from exc
-    if sequence < 0:
-        raise ValueError(f"Invalid checkpoint id {value!r}: negative sequence")
-    return sequence
+    return f"cp_{sequence}"
 
 
 @dataclass(frozen=True)

@@ -196,12 +196,6 @@ def _project_references(record: Mapping[str, Any]) -> dict[str, Any]:
     return {"refs": refs} if refs else {}
 
 
-def _project_tags(tags: object) -> dict[str, Any]:
-    if not isinstance(tags, list | tuple | set | frozenset) or not tags:
-        return {}
-    return {"tags": redact_value(sorted(tags, key=str), "tags")}
-
-
 def project_context_record(record: Mapping[str, Any]) -> dict[str, Any]:
     """Return the allowlisted, redacted representation of one journal record."""
     projected = {
@@ -230,7 +224,6 @@ def project_context_record(record: Mapping[str, Any]) -> dict[str, Any]:
     )
     if error:
         projected["error"] = error
-    projected.update(_project_tags(record.get("tags")))
     return projected
 
 

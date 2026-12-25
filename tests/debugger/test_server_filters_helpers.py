@@ -357,15 +357,7 @@ class _DualSession:
         return _ListJournal(self._records)
 
 
-def test_live_and_bundle_serialization_agree_with_tags_and_subclass_fields(tmp_path):
-    """The live debugger view and the exported bundle must serialize the *same*
-    record identically — including ``tags`` and record-subclass fields.
-
-    Regression for #28: the server used to walk a hardcoded attribute tuple that
-    dropped ``tags`` and the extra fields of record subclasses, so a record
-    looked narrower live than in a bundle. Both paths now share
-    :func:`easycat.bundles.serialize.record_to_dict`, so they must agree.
-    """
+def test_live_and_exported_records_have_the_same_fields(tmp_path):
     records = [
         JournalRecord(
             sequence=1,
@@ -375,37 +367,29 @@ def test_live_and_bundle_serialization_agree_with_tags_and_subclass_fields(tmp_p
             timing=TimingInfo(wall_ns=1, mono_ns=2, cpu_ns=3),
             turn_id="turn-1",
             data={"text": "hello"},
-            tags=frozenset({"debug", "runtime"}),
         ),
         RecoveredSessionMarker(
             sequence=2,
             session_id="sess-agree",
             timing=TimingInfo(wall_ns=4, mono_ns=5, cpu_ns=6),
             turn_id="turn-1",
-            tags=frozenset({"agent"}),
             recovered_record_count=3,
             original_session_id="sess-crashed",
         ),
     ]
     session = _DualSession(records)
 
-    # Live debugger serialization (what the /api/records + WS ticks emit).
     live = _session_source(session).records()
 
-    # Export bundle serialization (journal.ndjson lines).
     path = tmp_path / "export.zip"
     export_debug_bundle(session, path)
     with zipfile.ZipFile(path, "r") as zf:
         lines = zf.read("journal.ndjson").decode("utf-8").splitlines()
     bundle = [json.loads(line) for line in lines]
 
-    # The whole point of #28: identical shape live vs. bundle.
     assert live == bundle
 
-    # The server now GAINS the fields it used to drop.
-    base, marker = live
-    assert base["tags"] == ["debug", "runtime"]
-    assert marker["tags"] == ["agent"]
+    marker = live[1]
     assert marker["recovered_record_count"] == 3
     assert marker["original_session_id"] == "sess-crashed"
 

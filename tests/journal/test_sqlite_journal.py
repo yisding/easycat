@@ -29,6 +29,7 @@ from easycat.journal.artifacts import FilesystemArtifactStore
 from easycat.journal.base import append_journal_record_async
 from easycat.journal.codec import (
     _SQLITE_SCHEMA,
+    JOURNAL_SCHEMA_VERSION,
     JournalVersionError,
     has_current_journal,
 )
@@ -225,35 +226,6 @@ class TestSqliteJournalBasics:
         with pytest.raises(ValueError, match="limit"):
             ReadonlySqliteJournal(journal.db_path).read(limit=-1)
 
-    def test_slice_by_kind(self, journal):
-        journal.append(
-            kind=JournalRecordKind.EVENT,
-            name="ev",
-            session_id="test-session",
-        )
-        journal.append(
-            kind=JournalRecordKind.METRIC,
-            name="met",
-            session_id="test-session",
-        )
-        events = journal.slice(kind=JournalRecordKind.EVENT)
-        assert len(events) == 1
-        assert events[0].name == "ev"
-
-    def test_slice_by_session(self, journal):
-        journal.append(
-            kind=JournalRecordKind.EVENT,
-            name="ev",
-            session_id="test-session",
-        )
-        journal.append(
-            kind=JournalRecordKind.EVENT,
-            name="ev2",
-            session_id="other-session",
-        )
-        records = journal.slice(session_id="test-session")
-        assert len(records) == 1
-
     def test_error_info_roundtrip(self, journal):
         journal.append(
             kind=JournalRecordKind.EVENT,
@@ -290,76 +262,6 @@ class TestSqliteJournalBasics:
         assert [child.type for child in rec.error.children] == ["ValueError", "RuntimeError"]
         assert rec.error.children[0].notes == "stage=stt"
         assert rec.error.children[1].message == "provider failed"
-
-    def test_tags_roundtrip(self, journal):
-        journal.append(
-            kind=JournalRecordKind.EVENT,
-            name="tagged",
-            session_id="test-session",
-            tags=frozenset({"a", "b"}),
-        )
-        rec = journal.read()[0]
-        assert rec.tags == frozenset({"a", "b"})
-
-    def test_slice_by_tags_exact_not_substring(self, journal):
-        # SQL tag filtering must match whole tags, not substrings, so it agrees
-        # with the in-memory backend's ``requested <= record.tags`` contract.
-        journal.append(
-            kind=JournalRecordKind.EVENT,
-            name="hit",
-            session_id="test-session",
-            tags=frozenset({"stt"}),
-        )
-        journal.append(
-            kind=JournalRecordKind.EVENT,
-            name="miss",
-            session_id="test-session",
-            tags=frozenset({"not_stt"}),
-        )
-        journal.append(
-            kind=JournalRecordKind.EVENT,
-            name="multi",
-            session_id="test-session",
-            tags=frozenset({"stt", "vad"}),
-        )
-        # ``stt`` matches the exact-tag records, never the ``not_stt`` substring.
-        assert {r.name for r in journal.slice(tags=frozenset({"stt"}))} == {"hit", "multi"}
-        # Subset semantics: ``stt+vad`` only matches the record carrying both.
-        assert [r.name for r in journal.slice(tags=frozenset({"stt", "vad"}))] == ["multi"]
-
-    def test_slice_by_tags_escapes_like_wildcards(self, journal):
-        # ``_`` / ``%`` in a requested tag are literal, not SQL LIKE wildcards.
-        journal.append(
-            kind=JournalRecordKind.EVENT,
-            name="literal",
-            session_id="test-session",
-            tags=frozenset({"a_b"}),
-        )
-        journal.append(
-            kind=JournalRecordKind.EVENT,
-            name="anychar",
-            session_id="test-session",
-            tags=frozenset({"axb"}),
-        )
-        assert [r.name for r in journal.slice(tags=frozenset({"a_b"}))] == ["literal"]
-
-    def test_readonly_slice_by_tags_is_case_sensitive(self, journal):
-        # The live journal (``journal_tags.tag = ?``) and the in-memory backend
-        # (``requested <= record.tags``) compare tags case-sensitively, so the
-        # postmortem read-only view must too.
-        for name, tag in (("upper_first", "Alpha"), ("exact", "alpha"), ("upper", "ALPHA")):
-            journal.append(
-                kind=JournalRecordKind.EVENT,
-                name=name,
-                session_id="test-session",
-                tags=frozenset({tag}),
-            )
-        wanted = frozenset({"alpha"})
-        assert [r.name for r in journal.slice(tags=wanted)] == ["exact"]
-
-        journal.flush()
-        readonly = ReadonlySqliteJournal(journal.db_path)
-        assert [r.name for r in readonly.slice(tags=wanted)] == ["exact"]
 
     def test_timing_populated(self, journal):
         journal.append(
@@ -571,10 +473,9 @@ class TestSqliteJournalLifecycle:
         view = ReadonlySqliteJournal(tmp_path / "journals" / "sess.sqlite")
         assert len(view.read()) == 1
         assert len(view.slice()) == 1
-        assert view.slice_by_stage("x") == []
         assert view.latest_sequence == 1
         assert view.degraded is False
-        assert len(opened) == 5
+        assert len(opened) == 4
         for conn in opened:
             with pytest.raises(sqlite3.ProgrammingError):
                 conn.execute("SELECT 1")
@@ -1914,159 +1815,15 @@ class TestSqliteHotPathBehavior:
         )
 
 
-# ── Indexed stage/turn/tag queries and the format version ───────
+def test_the_records_of_a_turn_are_found_with_an_index(journal: SqliteJournal) -> None:
+    plan = journal._conn.execute(
+        "EXPLAIN QUERY PLAN SELECT * FROM journal WHERE turn_id = 't1' ORDER BY sequence"
+    ).fetchall()
+
+    assert "idx_journal_turn_id" in str(plan)
 
 
-class TestIndexedStageTurnTagQueries:
-    def test_filter_by_stage_returns_the_records_of_that_stage(
-        self,
-        journal: SqliteJournal,
-    ) -> None:
-        journal.append(
-            kind=JournalRecordKind.EVENT,
-            name="stage_start",
-            session_id="test-session",
-            data={"stage": "stt"},
-        )
-        journal.append(
-            kind=JournalRecordKind.EVENT,
-            name="stage_complete",
-            session_id="test-session",
-            data={"stage": "stt"},
-        )
-        journal.append(
-            kind=JournalRecordKind.EVENT,
-            name="other",
-            session_id="test-session",
-            data={"stage": "tts"},
-        )
-        journal.append(kind=JournalRecordKind.CONTROL, name="no_stage", session_id="test-session")
-        view = JournalView(journal)
-        assert [r.name for r in view.filter_by_stage("stt")] == ["stage_start", "stage_complete"]
-        assert [r.name for r in view.filter_by_stage("tts")] == ["other"]
-        assert view.filter_by_stage("agent") == []
-
-    def test_filter_by_stage_uses_indexed_column_not_full_scan(
-        self,
-        journal: SqliteJournal,
-    ) -> None:
-        journal.append(
-            kind=JournalRecordKind.EVENT,
-            name="s",
-            session_id="test-session",
-            data={"stage": "vad"},
-        )
-        # The dedicated index exists and the query path is an index lookup.
-        assert hasattr(journal, "slice_by_stage")
-        names = {row[1] for row in journal._conn.execute("PRAGMA index_list(journal)").fetchall()}
-        assert "idx_journal_stage" in names
-        plan = journal._conn.execute(
-            "EXPLAIN QUERY PLAN SELECT * FROM journal WHERE stage = ?",
-            ["vad"],
-        ).fetchall()
-        plan_text = " ".join(str(column) for step in plan for column in step)
-        assert "idx_journal_stage" in plan_text
-
-    def test_filter_by_turn_uses_indexed_turn_column(self, journal: SqliteJournal) -> None:
-        journal.append(
-            kind=JournalRecordKind.EVENT, name="a", session_id="test-session", turn_id="t1"
-        )
-        journal.append(
-            kind=JournalRecordKind.EVENT, name="b", session_id="test-session", turn_id="t2"
-        )
-        journal.append(
-            kind=JournalRecordKind.EVENT, name="c", session_id="test-session", turn_id="t1"
-        )
-        view = JournalView(journal)
-        assert [r.name for r in view.filter_by_turn("t1")] == ["a", "c"]
-        assert [r.name for r in view.filter_by_turn("t2")] == ["b"]
-
-        names = {row[1] for row in journal._conn.execute("PRAGMA index_list(journal)").fetchall()}
-        assert "idx_journal_turn_id" in names
-
-    def test_slice_by_tags_uses_junction_table(self, journal: SqliteJournal) -> None:
-        journal.append(
-            kind=JournalRecordKind.EVENT,
-            name="hit",
-            session_id="test-session",
-            tags=frozenset({"stt"}),
-        )
-        journal.append(
-            kind=JournalRecordKind.EVENT,
-            name="multi",
-            session_id="test-session",
-            tags=frozenset({"stt", "vad"}),
-        )
-        journal.append(
-            kind=JournalRecordKind.EVENT,
-            name="miss",
-            session_id="test-session",
-            tags=frozenset({"not_stt"}),
-        )
-        # Correct subset semantics, served by the junction.
-        assert {r.name for r in journal.slice(tags=frozenset({"stt"}))} == {"hit", "multi"}
-        assert [r.name for r in journal.slice(tags=frozenset({"stt", "vad"}))] == ["multi"]
-
-        # The junction is populated and the query references it (not a LIKE scan
-        # over the comma string).
-        junction = {
-            (row[0], row[1])
-            for row in journal._conn.execute("SELECT tag, sequence FROM journal_tags").fetchall()
-        }
-        assert ("stt", 1) in junction and ("vad", 2) in junction and ("not_stt", 3) in junction
-        plan_text = " ".join(
-            str(c)
-            for step in journal._conn.execute(
-                "EXPLAIN QUERY PLAN SELECT * FROM journal WHERE "
-                "sequence IN (SELECT sequence FROM journal_tags WHERE tag = ?)",
-                ["stt"],
-            ).fetchall()
-            for c in step
-        )
-        assert "journal_tags" in plan_text
-
-    def test_append_rolls_back_row_and_sequence_when_tag_index_fails(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-
-        journal = SqliteJournal("atomic", data_dir=tmp_path)
-
-        def fail_after_first_tag(
-            conn: sqlite3.Connection,
-            sequence: int,
-            tags: frozenset[str],
-        ) -> None:
-            conn.execute(
-                "INSERT INTO journal_tags (tag, sequence) VALUES (?, ?)",
-                (next(iter(tags)), sequence),
-            )
-            raise RuntimeError("tag index failed")
-
-        monkeypatch.setattr(journal_sqlite, "_insert_tag_index_rows", fail_after_first_tag)
-
-        assert (
-            journal.append(
-                kind=JournalRecordKind.EVENT,
-                name="partial",
-                session_id="atomic",
-                tags=frozenset({"tagged"}),
-            )
-            == -1
-        )
-        assert journal.latest_sequence == 0
-        assert (
-            journal._conn.execute("SELECT COUNT(*) FROM journal WHERE sequence > 0").fetchone()[0]
-            == 0
-        )
-        assert (
-            journal._conn.execute(
-                "SELECT COUNT(*) FROM journal_tags WHERE sequence > 0"
-            ).fetchone()[0]
-            == 0
-        )
-        journal.close()
+OTHER_VERSIONS = [JOURNAL_SCHEMA_VERSION - 1, JOURNAL_SCHEMA_VERSION + 1]
 
 
 class TestJournalFormatVersion:
@@ -2076,7 +1833,7 @@ class TestJournalFormatVersion:
         conn = sqlite3.connect(tmp_path / "journals" / "sess.sqlite")
         versions = conn.execute("SELECT version FROM schema_version").fetchall()
         conn.close()
-        assert versions == [(3,)]
+        assert versions == [(JOURNAL_SCHEMA_VERSION,)]
 
     def test_a_reader_never_sees_part_of_a_new_schema(self, tmp_path: Path) -> None:
         """A tail may open the file while a session is still creating its tables."""
@@ -2116,7 +1873,7 @@ class TestJournalFormatVersion:
         conn.close()
         return db_path
 
-    @pytest.mark.parametrize("version", [2, 4])
+    @pytest.mark.parametrize("version", OTHER_VERSIONS)
     def test_writer_refuses_another_version_and_keeps_the_file(
         self, tmp_path: Path, version: int
     ) -> None:
@@ -2132,23 +1889,9 @@ class TestJournalFormatVersion:
         conn.close()
         assert not (tmp_path / "crash-dumps").exists()
 
-    @pytest.mark.parametrize("version", [2, 4])
+    @pytest.mark.parametrize("version", OTHER_VERSIONS)
     def test_readonly_view_refuses_another_version(self, tmp_path: Path, version: int) -> None:
         view = ReadonlySqliteJournal(self._write_other_version(tmp_path, version))
 
         with pytest.raises(JournalVersionError, match=f"journal format version {version}"):
             view.read()
-
-
-def test_readonly_view_slices_by_tag(tmp_path: Path) -> None:
-    journal = SqliteJournal("sess", data_dir=tmp_path)
-    for name, tags in (("hit", {"stt", "slow"}), ("miss", {"not_stt"})):
-        journal.append(
-            kind=JournalRecordKind.EVENT, name=name, session_id="sess", tags=frozenset(tags)
-        )
-    journal.close()
-
-    view = ReadonlySqliteJournal(tmp_path / "journals" / "sess.sqlite")
-
-    assert [r.name for r in view.slice(tags=frozenset({"stt"}))] == ["hit"]
-    assert [r.name for r in view.slice(tags=frozenset({"stt", "slow"}))] == ["hit"]

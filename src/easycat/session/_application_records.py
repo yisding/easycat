@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
-from typing import Any, cast
+from typing import Any
 
 from easycat.journal.record_contracts import BUILTIN_JOURNAL_RECORD_CONTRACTS
 
@@ -16,21 +15,6 @@ def validate_application_record_name(name: str) -> None:
         raise ValueError(f"Journal record name {name!r} is reserved by EasyCat")
     if not name.startswith("app.") or not name.removeprefix("app.").strip():
         raise ValueError("Application journal record names must use the 'app.<name>' namespace")
-
-
-def application_record_tags(tags: object) -> frozenset[str]:
-    if isinstance(tags, (str, bytes)) or tags is None:
-        raise ValueError("Application journal record tags must be an iterable of strings")
-    try:
-        frozen = frozenset(cast(Iterable[object], tags))
-    except TypeError as exc:
-        raise ValueError("Application journal record tags must be an iterable of strings") from exc
-    for tag in frozen:
-        if not isinstance(tag, str) or not tag:
-            raise ValueError("Application journal record tags must be non-empty strings")
-        if "," in tag:
-            raise ValueError("Application journal record tags must not contain commas")
-    return cast(frozenset[str], frozen)
 
 
 def application_record_data(data: object) -> dict[str, Any]:

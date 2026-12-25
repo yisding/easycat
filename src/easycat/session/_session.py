@@ -87,7 +87,6 @@ from easycat.providers import (
 )
 from easycat.session._application_records import (
     application_record_data,
-    application_record_tags,
     validate_application_record_name,
 )
 from easycat.session._caller_id import CallerIdState
@@ -910,7 +909,6 @@ class Session:
         *,
         data: dict[str, Any],
         turn_id: str | None = _APPLICATION_TURN_ID_OMITTED,  # type: ignore[assignment]
-        tags: object = frozenset(),
     ) -> None:
         """Append an application event to the live session journal.
 
@@ -923,7 +921,6 @@ class Session:
             raise RuntimeError("Session is stopping or has been stopped")
         validate_application_record_name(name)
         snapshot = application_record_data(data)
-        frozen_tags = application_record_tags(tags)
         inherit_turn_id = turn_id is _APPLICATION_TURN_ID_OMITTED
         if not inherit_turn_id and turn_id is not None:  # noqa: SIM102 nested branches preserve decision context
             if not isinstance(turn_id, str) or not turn_id.strip():
@@ -933,7 +930,6 @@ class Session:
             kind=JournalRecordKind.EVENT,
             turn_id=None if inherit_turn_id else turn_id,
             data=snapshot,
-            tags=frozen_tags,
             inherit_turn_id=inherit_turn_id,
         )
         if sequence is not None and sequence < 0:

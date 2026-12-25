@@ -323,9 +323,13 @@ class TestBoundedSafeRendering:
 
 
 class TestApplyWriteFilter:
-    def test_noop_returns_record_unchanged(self):
-        rec = JournalRecord(sequence=1, session_id="s1")
-        assert apply_write_filter(rec) is rec
+    def test_the_caller_cannot_change_a_record_afterwards(self):
+        data = {"tool": {"name": "lookup"}}
+
+        record = apply_write_filter(JournalRecord(sequence=1, session_id="s1", data=data))
+        data["tool"]["name"] = "changed"
+
+        assert record.data == {"tool": {"name": "lookup"}}
 
     def test_redacts_secret_like_data_without_dropping_replay_text(self):
         rec = JournalRecord(

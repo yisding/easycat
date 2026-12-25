@@ -366,7 +366,6 @@ class SessionJournalSink:
         kind: JournalRecordKind = JournalRecordKind.EVENT,
         turn_id: str | None = None,
         data: dict[str, Any] | None = None,
-        tags: frozenset[str] = frozenset(),
         inherit_turn_id: bool = True,
     ) -> int | None:
         if self.journal is None:
@@ -378,7 +377,6 @@ class SessionJournalSink:
             session_id=self.session_id,
             turn_id=self.current_turn_id(turn_id) if inherit_turn_id else turn_id,
             data=data,
-            tags=tags,
         )
 
     async def append_record_async(
@@ -388,7 +386,6 @@ class SessionJournalSink:
         kind: JournalRecordKind = JournalRecordKind.EVENT,
         turn_id: str | None = None,
         data: dict[str, Any] | None = None,
-        tags: frozenset[str] = frozenset(),
     ) -> None:
         """Async event-bus write path for persistent journal backends."""
         if self.journal is None:
@@ -401,7 +398,6 @@ class SessionJournalSink:
             session_id=self.session_id,
             turn_id=self.current_turn_id(turn_id),
             data=data,
-            tags=tags,
         )
 
     def _subscribe(self, event_type: type[Event], handler: EventHandler) -> None:

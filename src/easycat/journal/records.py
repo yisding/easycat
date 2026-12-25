@@ -8,6 +8,7 @@ from __future__ import annotations
 import enum
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -43,8 +44,6 @@ class JournalRecordKind(enum.Enum):
     """Discriminator for journal record filtering."""
 
     EVENT = "event"
-    SPAN_START = "span_start"
-    SPAN_END = "span_end"
     METRIC = "metric"
     CONTROL = "control"  # what bent the normal flow (interruption, degraded transport, ...)
     FRAMEWORK_TRANSITION = "framework_transition"  # agent bridge boundaries
@@ -59,6 +58,14 @@ class TimingInfo:
     wall_ns: int = 0  # time.time_ns()
     mono_ns: int = 0  # time.monotonic_ns()
     cpu_ns: int = 0  # time.process_time_ns() — CPU time spent in process
+
+    @staticmethod
+    def now() -> TimingInfo:
+        return TimingInfo(
+            wall_ns=time.time_ns(),
+            mono_ns=time.monotonic_ns(),
+            cpu_ns=time.process_time_ns(),
+        )
 
 
 @dataclass(frozen=True)
@@ -227,7 +234,6 @@ class JournalRecord:
     error: ErrorInfo | None = None
     input_ref: str | None = None
     output_ref: str | None = None
-    tags: frozenset[str] = frozenset()
 
 
 # ── Recovery and health markers ─────────────────────────────────
@@ -265,3 +271,18 @@ class JournalDegraded(JournalRecord):
 
     kind: JournalRecordKind = JournalRecordKind.DEGRADED
     name: str = "journal_degraded"
+
+    @classmethod
+    def from_exception(cls, session_id: str, exc: Exception) -> JournalDegraded:
+        """Return the marker for a write that failed with *exc*.
+
+        Its number is -1, so it uses up no number of a real record. ``read()`` and ``follow()``
+        start at 0 and do not return it: readers ask ``degraded``, and ``read(start=-1)`` shows
+        why.
+        """
+        return cls(
+            sequence=-1,
+            session_id=session_id,
+            timing=TimingInfo.now(),
+            data={"error_type": type(exc).__name__, "error_message": str(exc)},
+        )

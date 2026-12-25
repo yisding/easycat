@@ -175,7 +175,6 @@ class TrackingJournal:
         turn_id: str | None = None,
         data: dict[str, object] | None = None,
         error: object | None = None,
-        tags: frozenset[str] = frozenset(),
         input_ref: str | None = None,
         output_ref: str | None = None,
     ) -> int:
@@ -188,7 +187,7 @@ class TrackingJournal:
         self,
         *,
         kind: JournalRecordKind | None = None,
-        session_id: str | None = None,
+        turn_id: str | None = None,
     ) -> list[object]:
         return []
 

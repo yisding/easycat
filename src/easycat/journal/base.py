@@ -13,15 +13,20 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import time
 from collections.abc import Iterable
 from typing import Any, Protocol, runtime_checkable
 
+from easycat._internal.telemetry import record_histogram
 from easycat.journal.records import (
     BufferOverflow,
     ErrorInfo,
     JournalRecord,
     JournalRecordKind,
+    TimingInfo,
 )
+from easycat.journal.sanitize import apply_write_filter
+from easycat.redaction import RedactionPolicy
 
 __all__ = [
     "ExecutionJournal",
@@ -53,24 +58,14 @@ def _slice_records(
     records: Iterable[JournalRecord],
     *,
     kind: JournalRecordKind | None = None,
-    session_id: str | None = None,
     turn_id: str | None = None,
-    name: str | None = None,
-    tags: frozenset[str] | None = None,
 ) -> list[JournalRecord]:
-    """Apply the in-memory journal filter contract to a record snapshot."""
-    out = list(records)
-    if kind is not None:
-        out = [record for record in out if record.kind == kind]
-    if session_id is not None:
-        out = [record for record in out if record.session_id == session_id]
-    if turn_id is not None:
-        out = [record for record in out if record.turn_id == turn_id]
-    if name is not None:
-        out = [record for record in out if record.name == name]
-    if tags:
-        out = [record for record in out if tags <= record.tags]
-    return out
+    """Return the records of *kind* and of the turn. None means all of them."""
+    return [
+        record
+        for record in records
+        if (kind is None or record.kind == kind) and (turn_id is None or record.turn_id == turn_id)
+    ]
 
 
 # ── Protocol ──────────────────────────────────────────────────────
@@ -88,7 +83,6 @@ class ExecutionJournal(Protocol):
         turn_id: str | None = None,
         data: dict[str, Any] | None = None,
         error: ErrorInfo | None = None,
-        tags: frozenset[str] = frozenset(),
         input_ref: str | None = None,
         output_ref: str | None = None,
     ) -> int:
@@ -108,23 +102,9 @@ class ExecutionJournal(Protocol):
         ...
 
     def slice(
-        self,
-        *,
-        kind: JournalRecordKind | None = None,
-        session_id: str | None = None,
-        turn_id: str | None = None,
-        name: str | None = None,
-        tags: frozenset[str] | None = None,
+        self, *, kind: JournalRecordKind | None = None, turn_id: str | None = None
     ) -> list[JournalRecord]:
-        """Return records matching the given filters.
-
-        *kind*/*session_id*/*turn_id*/*name* are exact-match (indexed on the
-        SQL backends; ``turn_id`` is backed by ``idx_journal_turn_id``).
-        *tags* is a **subset** match — a record matches when every requested
-        tag is present in its tag set.  The live SQL backends resolve tags
-        through the indexed ``journal_tags`` junction table; the in-memory
-        backends do an exact subset test.
-        """
+        """Return the records of *kind* and of the turn. None means all of them."""
         ...
 
     def close(self) -> None: ...
@@ -149,6 +129,78 @@ class ExecutionJournal(Protocol):
     def degraded(self) -> bool: ...
 
 
+class WritableJournal:
+    """The part of ``append`` that the backends share. A backend writes the record."""
+
+    _degraded: bool
+    _redaction: RedactionPolicy
+
+    def append(
+        self,
+        kind: JournalRecordKind,
+        name: str,
+        session_id: str,
+        turn_id: str | None = None,
+        data: dict[str, Any] | None = None,
+        error: ErrorInfo | None = None,
+        input_ref: str | None = None,
+        output_ref: str | None = None,
+    ) -> int:
+        started = time.perf_counter()
+        sequence = -1
+        try:
+            if not self._degraded:
+                record = JournalRecord(
+                    sequence=-1,
+                    session_id=session_id,
+                    kind=kind,
+                    name=name,
+                    timing=TimingInfo.now(),
+                    turn_id=turn_id,
+                    data=data or {},
+                    error=error,
+                    input_ref=input_ref,
+                    output_ref=output_ref,
+                )
+                sequence = self._do_append(apply_write_filter(record, redaction=self._redaction))
+        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+            self._enter_degraded(session_id, exc)
+        finally:
+            record_histogram(
+                "easycat.journal.append.latency",
+                time.perf_counter() - started,
+                {"easycat.result": "pass" if sequence >= 0 else "fail"},
+            )
+        return sequence
+
+    def _do_append(self, record: JournalRecord) -> int:
+        """Give the record its number and store it.
+
+        Returns the number, or -1 when the journal was closed or failed in the meantime.
+        """
+        raise NotImplementedError
+
+    def _enter_degraded(self, session_id: str, exc: Exception) -> None:
+        """Stop writing, and leave a note about *exc* if that is possible."""
+        raise NotImplementedError
+
+
+class ReadOnlyJournal:
+    """A journal that takes no more records."""
+
+    def append(self, *_args: Any, **_kwargs: Any) -> int:
+        return -1
+
+    def close(self) -> None:
+        pass
+
+    def flush(self) -> None:
+        pass
+
+    def finalize(self) -> None:
+        pass
+
+
 async def append_journal_record_async(
     journal: ExecutionJournal,
     *,
@@ -158,7 +210,6 @@ async def append_journal_record_async(
     turn_id: str | None = None,
     data: dict[str, Any] | None = None,
     error: ErrorInfo | None = None,
-    tags: frozenset[str] = frozenset(),
     input_ref: str | None = None,
     output_ref: str | None = None,
 ) -> int:
@@ -178,7 +229,6 @@ async def append_journal_record_async(
             turn_id=turn_id,
             data=data,
             error=error,
-            tags=tags,
             input_ref=input_ref,
             output_ref=output_ref,
         )
@@ -220,53 +270,16 @@ class JournalView:
         return self._journal.read(start=start, limit=limit)
 
     def slice(
-        self,
-        *,
-        kind: JournalRecordKind | None = None,
-        session_id: str | None = None,
-        turn_id: str | None = None,
-        name: str | None = None,
-        tags: frozenset[str] | None = None,
+        self, *, kind: JournalRecordKind | None = None, turn_id: str | None = None
     ) -> list[JournalRecord]:
-        return self._journal.slice(
-            kind=kind,
-            session_id=session_id,
-            turn_id=turn_id,
-            name=name,
-            tags=tags,
-        )
-
-    def filter_by_stage(self, stage_name: str) -> list[JournalRecord]:
-        """Return records whose ``data['stage']`` matches *stage_name*.
-
-        Mirrors :meth:`RunBundle.filter_by_stage`. A SQLite journal answers
-        from its indexed ``stage`` column through ``slice_by_stage``. A journal
-        without that method is scanned.
-        """
-        indexed = getattr(self._journal, "slice_by_stage", None)
-        if indexed is not None:
-            return indexed(stage_name)
-        return [r for r in self._journal.read() if r.data.get("stage") == stage_name]
+        """Return the records of *kind* and of the turn. None means all of them."""
+        return self._journal.slice(kind=kind, turn_id=turn_id)
 
     def filter_by_turn(self, turn_id: str) -> list[JournalRecord]:
-        """Return records whose ``turn_id`` matches.  Mirrors
-        :meth:`RunBundle.filter_by_turn`.
+        """Return the records of a turn, as :meth:`RunBundle.filter_by_turn` does."""
+        return self.slice(turn_id=turn_id)
 
-        Delegates to :meth:`slice`, so on the SQL backends this is an indexed
-        ``WHERE turn_id = ?`` lookup (``idx_journal_turn_id``) rather than a
-        deserialize-every-record scan."""
-        return self._journal.slice(turn_id=turn_id)
-
-    def lookup_by_sequence(self, seq: int) -> JournalRecord | None:
-        """Return the record with the given sequence number, or ``None``.
-        Mirrors :meth:`RunBundle.lookup_by_sequence`.
-
-        ``sequence`` is the primary key, so this is a bounded ``read(start, 1)``
-        lookup rather than a full-table scan."""
-        recs = self._journal.read(start=seq, limit=1)
-        return recs[0] if recs and recs[0].sequence == seq else None
-
-    async def follow(  # noqa: C901
+    async def follow(
         self,
         *,
         from_sequence: int | None = None,
@@ -308,29 +321,18 @@ class JournalView:
             # in every backend, so we won't miss records that were appended
             # between the previous iteration's yield and this call.
             records = self._journal.read(start=cursor)
-            # Real sequences start at 1 (the ring buffer's ``_seq`` and the
-            # SQLite counter both pre-increment from 0).  ``from_sequence=0`` is
-            # the documented "replay full history then live-tail" cursor — it
-            # points below the first real sequence, so first record at 1 is not
-            # a gap, but any first record >1 means history was evicted (gh 1046).
-            if records and records[0].sequence > cursor:
-                if cursor == 0:
-                    if records[0].sequence > 1:
-                        gap = records[0].sequence - 1
-                        yield BufferOverflow(
-                            sequence=1,
-                            session_id=records[0].session_id,
-                            timing=records[0].timing,
-                            data={"dropped_from": "follow_gap", "gap": gap},
-                        )
-                elif records[0].sequence > cursor:
-                    gap = records[0].sequence - cursor
-                    yield BufferOverflow(
-                        sequence=cursor,
-                        session_id=records[0].session_id,
-                        timing=records[0].timing,
-                        data={"dropped_from": "follow_gap", "gap": gap},
-                    )
+            # The first record has number 1, so a reader that starts at 0 has not missed anything.
+            expected = max(cursor, 1)
+            if records and records[0].sequence > expected:
+                yield BufferOverflow(
+                    sequence=expected,
+                    session_id=records[0].session_id,
+                    timing=records[0].timing,
+                    data={
+                        "dropped_from": "follow_gap",
+                        "gap": records[0].sequence - expected,
+                    },
+                )
             for rec in records:
                 yield rec
                 # Advance cursor past the yielded record so we never

@@ -25,7 +25,7 @@ from easycat.bundles.bundle import (
 )
 from easycat.bundles.export import export_debug_bundle
 from easycat.journal.artifacts import FilesystemArtifactStore, InMemoryArtifactStore
-from easycat.journal.codec import _SQLITE_SCHEMA
+from easycat.journal.codec import _SQLITE_SCHEMA, JOURNAL_SCHEMA_VERSION
 from easycat.journal.memory import InMemoryRingBuffer
 from easycat.journal.records import ErrorInfo, JournalRecord, JournalRecordKind, TimingInfo
 from easycat.testing.turns import load_bundle
@@ -818,7 +818,6 @@ class TestBundleExport:
                 message="boom",
                 children=(ErrorInfo(type="ValueError", message="bad input"),),
             ),
-            tags=frozenset({"debug", "runtime"}),
         )
         session = _FakeSession(debug="light", journal=_FakeJournal([record]))
         path = tmp_path / "export.zip"
@@ -848,7 +847,6 @@ class TestBundleExport:
                 }
             ],
         }
-        assert exported["tags"] == ["debug", "runtime"]
 
 
 # ── TestBundleSafeDefaults ──────────────────────────────────────
@@ -1293,37 +1291,11 @@ class TestBundlePartialJournal:
         assert recovered[0]["sequence"] == sequence
         assert recovered[0]["data"] == expected
 
-    def test_from_partial_current_journal_ignores_non_string_tags(
-        self,
-        tmp_path,
-    ) -> None:
-        from easycat.journal import SqliteJournal
-
-        journal = SqliteJournal("corrupt-tags", data_dir=tmp_path)
-        sequence = journal.append(
-            kind=JournalRecordKind.EVENT,
-            name="partial_write",
-            session_id="corrupt-tags",
-        )
-        journal.close()
-        db_path = tmp_path / "journals" / "corrupt-tags.sqlite"
-        conn = sqlite3.connect(db_path)
-        conn.execute(
-            "UPDATE journal SET tags = ? WHERE sequence = ?",
-            (sqlite3.Binary(b"blob"), sequence),
-        )
-        conn.commit()
-        conn.close()
-
-        recovered = next(iter(RunBundle.from_partial_journal(db_path).records()))
-
-        assert "tags" not in recovered
-
     @pytest.mark.parametrize(
         ("version", "found"),
         [
-            (2, "journal format version 2"),
-            (4, "journal format version 4"),
+            (1, "journal format version 1"),
+            (99, "journal format version 99"),
             (None, "no journal format version"),
         ],
     )
@@ -1342,7 +1314,7 @@ class TestBundlePartialJournal:
 
         assert str(exc_info.value) == (
             f"{db_path} has {found}, and this easycat reads only "
-            "version 3. Open it with the easycat that wrote it."
+            f"version {JOURNAL_SCHEMA_VERSION}. Open it with the easycat that wrote it."
         )
 
     def test_from_partial_journal_refuses_a_database_without_a_journal(self, tmp_path):

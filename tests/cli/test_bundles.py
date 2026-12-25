@@ -27,7 +27,7 @@ from easycat.cli.debug.follow import (
     _stream_follow,
 )
 from easycat.errors import EasyCatError
-from easycat.journal.codec import _SQLITE_SCHEMA
+from easycat.journal.codec import _SQLITE_SCHEMA, JOURNAL_SCHEMA_VERSION
 from easycat.journal.records import ErrorInfo, JournalRecord, TimingInfo
 
 
@@ -2112,7 +2112,10 @@ def test_journal_from_another_format_version_is_refused(
     payload = json.loads(result.stdout)
     assert result.exit_code == 5
     assert payload["command"] == command
-    refusal = "has journal format version 1, and this easycat reads only version 3"
+    refusal = (
+        "has journal format version 1, and this easycat reads only "
+        f"version {JOURNAL_SCHEMA_VERSION}"
+    )
     assert refusal in payload["message"]
 
     human = cli.invoke(app, [*argv, str(journal)])

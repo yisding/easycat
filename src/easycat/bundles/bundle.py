@@ -44,7 +44,6 @@ from easycat.bundles._models import (
     DebugCaptureDisabledError,
     Manifest,
     checkpoint_id,
-    parse_checkpoint_id,
 )
 from easycat.journal.codec import (
     _RECORD_COLUMNS,
@@ -67,7 +66,6 @@ __all__ = [
     "checkpoint_id",
     "discover_bundles",
     "discover_bundles_with_status",
-    "parse_checkpoint_id",
 ]
 
 if TYPE_CHECKING:
@@ -104,15 +102,6 @@ class RunBundle:
             if r.get("sequence") == seq:
                 return r
         return None
-
-    def lookup_by_checkpoint_id(self, cid: str) -> dict[str, Any] | None:
-        """Resolve a ``cp_<sequence>`` id to its journal record.
-
-        Thin sugar over :meth:`lookup_by_sequence` that accepts the
-        user-facing vocabulary without forcing callers to parse the
-        prefix themselves.
-        """
-        return self.lookup_by_sequence(parse_checkpoint_id(cid))
 
     # ── Replay ────────────────────────────────────────────────
 
@@ -346,34 +335,27 @@ def _read_journal_ndjson(conn: sqlite3.Connection, path: Path) -> bytes:
 
     lines: list[str] = []
     for row in conn.execute(f"SELECT {_RECORD_COLUMNS} FROM journal ORDER BY sequence"):
+        sequence, session_id, kind, name, wall_ns, mono_ns, cpu_ns, turn_id, data = row[:9]
+        *error_fields, input_ref, output_ref = row[9:]
         record: dict[str, Any] = {
-            "sequence": row[0],
-            "session_id": row[1],
-            "kind": row[2],
-            "name": row[3],
-            "wall_ns": row[4],
-            "mono_ns": row[5],
-            "cpu_ns": row[6],
-            "turn_id": row[7],
+            "sequence": sequence,
+            "session_id": session_id,
+            "kind": kind,
+            "name": name,
+            "wall_ns": wall_ns,
+            "mono_ns": mono_ns,
+            "cpu_ns": cpu_ns,
+            "turn_id": turn_id,
         }
-        _add_partial_journal_data(record, row[8])
-        error = _partial_journal_error(
-            row[0],
-            row[9],
-            row[10],
-            row[11],
-            row[12],
-            row[16],
-        )
+        _add_partial_journal_data(record, data)
+        error = _partial_journal_error(sequence, *error_fields)
         if error is not None:
             record["error"] = error
-        if row[13]:
-            record["input_ref"] = row[13]
-        if row[14]:
-            record["output_ref"] = row[14]
-        if isinstance(row[15], str) and row[15]:
-            record["tags"] = row[15].split(",")
-        lines.append(_serialize_partial_record(record, sequence=row[0]))
+        if input_ref:
+            record["input_ref"] = input_ref
+        if output_ref:
+            record["output_ref"] = output_ref
+        lines.append(_serialize_partial_record(record, sequence=sequence))
     return "\n".join(lines).encode("utf-8")
 
 

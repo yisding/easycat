@@ -6,16 +6,13 @@ import collections
 import copy
 import logging
 import threading
-import time
 from dataclasses import replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
-from easycat._internal.telemetry import observe_gauge, record_histogram
-from easycat.journal.base import _read_records, _slice_records
-from easycat.journal.codec import _journal_record_for_append
+from easycat._internal.telemetry import observe_gauge
+from easycat.journal.base import WritableJournal, _read_records, _slice_records
 from easycat.journal.records import (
     BufferOverflow,
-    ErrorInfo,
     JournalDegraded,
     JournalRecord,
     JournalRecordKind,
@@ -33,7 +30,7 @@ logger = logging.getLogger(__name__)
 # ── InMemoryRingBuffer backend ───────────────────────────────────
 
 
-class InMemoryRingBuffer:
+class InMemoryRingBuffer(WritableJournal):
     """Bounded in-memory journal backend.
 
     Safe for concurrent sync writes (``threading.Lock``).  Drops the oldest
@@ -63,53 +60,6 @@ class InMemoryRingBuffer:
 
     # ── ExecutionJournal interface ────────────────────────────────
 
-    def append(
-        self,
-        kind: JournalRecordKind,
-        name: str,
-        session_id: str,
-        turn_id: str | None = None,
-        data: dict[str, Any] | None = None,
-        error: ErrorInfo | None = None,
-        tags: frozenset[str] = frozenset(),
-        input_ref: str | None = None,
-        output_ref: str | None = None,
-    ) -> int:
-        started = time.perf_counter()
-        result = "fail"
-        if self._degraded:
-            record_histogram(
-                "easycat.journal.append.latency",
-                time.perf_counter() - started,
-                {"easycat.result": result},
-            )
-            return -1
-        try:
-            sequence = self._do_append(
-                kind,
-                name,
-                session_id,
-                turn_id,
-                data,
-                error,
-                tags,
-                input_ref,
-                output_ref,
-            )
-            if sequence == -1:
-                return -1
-            result = "pass"
-            return sequence
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
-            self._enter_degraded(session_id, exc)
-            return -1
-        finally:
-            record_histogram(
-                "easycat.journal.append.latency",
-                time.perf_counter() - started,
-                {"easycat.result": result},
-            )
-
     def read(self, start: int = 0, limit: int | None = None) -> list[JournalRecord]:
         with self._lock:
             records = self._records_with_current_overflow_count()
@@ -119,23 +69,11 @@ class InMemoryRingBuffer:
         self,
         *,
         kind: JournalRecordKind | None = None,
-        session_id: str | None = None,
         turn_id: str | None = None,
-        name: str | None = None,
-        tags: frozenset[str] | None = None,
     ) -> list[JournalRecord]:
         with self._lock:
             records = self._records_with_current_overflow_count()
-        return copy.deepcopy(
-            _slice_records(
-                records,
-                kind=kind,
-                session_id=session_id,
-                turn_id=turn_id,
-                name=name,
-                tags=tags,
-            )
-        )
+        return copy.deepcopy(_slice_records(records, kind=kind, turn_id=turn_id))
 
     def close(self) -> None:
         pass
@@ -173,56 +111,17 @@ class InMemoryRingBuffer:
 
     # ── Internals ─────────────────────────────────────────────────
 
-    def _do_append(
-        self,
-        kind: JournalRecordKind,
-        name: str,
-        session_id: str,
-        turn_id: str | None,
-        data: dict[str, Any] | None,
-        error: ErrorInfo | None,
-        tags: frozenset[str],
-        input_ref: str | None = None,
-        output_ref: str | None = None,
-    ) -> int:
-        now_timing = TimingInfo(
-            wall_ns=time.time_ns(),
-            mono_ns=time.monotonic_ns(),
-            cpu_ns=time.process_time_ns(),
-        )
+    def _do_append(self, record: JournalRecord) -> int:
+        input_ref, output_ref = record.input_ref, record.output_ref
         with self._lock:
-            # ``append`` performs a fast degraded-state check before calling
-            # this helper.  Recheck under the write lock so an append which
-            # crossed that check cannot publish a normal record after another
-            # thread transitions the journal to degraded mode.
+            # Another thread can have failed since ``append`` looked.
             if self._degraded:
                 return -1
             was_full = len(self._buf) == self._capacity
             evicted_sequence = self._buf[0].sequence if was_full else None
-
-            # Collect artifact refs from the record about to be evicted.
             evicted_refs = self._refs_of_next_eviction() if was_full else []
-
-            # Build the record before committing any state: the redaction write
-            # filter can raise, and a failed append must not consume a sequence
-            # number (matching the SQL backends, which restore ``_seq``).
-            seq = self._seq + 1
-            record = _journal_record_for_append(
-                sequence=seq,
-                session_id=session_id,
-                kind=kind,
-                name=name,
-                timing=now_timing,
-                turn_id=turn_id,
-                data=data or {},
-                error=error,
-                input_ref=input_ref,
-                output_ref=output_ref,
-                tags=tags,
-                redaction=self._redaction,
-            )
-            self._seq = seq
-            self._buf.append(record)
+            self._seq = seq = self._seq + 1
+            self._buf.append(replace(record, sequence=seq))
 
             # Reference counts exist solely to release artifacts when their
             # records age out.  Without an artifact store there is nothing to
@@ -242,7 +141,7 @@ class InMemoryRingBuffer:
                     self._overflow_marker_sequence = None
 
             if was_full and self._overflow_marker_sequence is None:
-                self._insert_overflow_marker(session_id, now_timing)
+                self._insert_overflow_marker(record.session_id, record.timing)
         return seq
 
     def _insert_overflow_marker(self, session_id: str, timing: TimingInfo) -> None:
@@ -320,32 +219,6 @@ class InMemoryRingBuffer:
                 return
             self._degraded = True
         observe_gauge("easycat.journal.degraded", 1)
-        # Build the marker once with sequence=-1 so it does not consume a live
-        # sequence number.  ``append`` returns -1 in degraded mode, and keeping
-        # the marker at -1 means ``latest_sequence`` does not advance past a
-        # sequence that no ``append`` return value corresponds to.
-        #
-        # The -1 marker is a deliberate *out-of-band* signal.  Because
-        # ``read(start)`` filters ``sequence >= start`` and ``follow()`` always
-        # uses a cursor ``>= 0``, this marker is intentionally NOT delivered
-        # through the normal ``read()``/``follow()`` record stream.  Consumers
-        # MUST consult the ``degraded`` property (kept in sync below and on
-        # ``JournalView``) to detect degradation, not scan the record stream.
-        # The marker is still recoverable for forensic inspection via
-        # ``read(start=-1)`` / ``slice()``.
-        marker = JournalDegraded(
-            sequence=-1,
-            session_id=session_id,
-            timing=TimingInfo(
-                wall_ns=time.time_ns(),
-                mono_ns=time.monotonic_ns(),
-                cpu_ns=time.process_time_ns(),
-            ),
-            data={
-                "error_type": type(exc).__name__,
-                "error_message": str(exc),
-            },
-        )
         logger.warning("Journal entered degraded mode: %s: %s", type(exc).__name__, exc)
         # Try to write the marker — best-effort.
         try:
@@ -353,7 +226,7 @@ class InMemoryRingBuffer:
                 was_full = len(self._buf) == self._capacity
                 evicted_sequence = self._buf[0].sequence if was_full else None
                 evicted_refs = self._refs_of_next_eviction() if was_full else []
-                self._buf.append(marker)
+                self._buf.append(JournalDegraded.from_exception(session_id, exc))
                 if was_full:
                     self._dropped_records += 1
                     self._decrement_and_evict_refs(evicted_refs)
