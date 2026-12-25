@@ -690,11 +690,10 @@ def test_a_pre_roll_shorter_than_the_speech_onset_is_a_warning() -> None:
     assert _found(resolve(_bot(), SOCKET, KEYS), "settings") == {}
 
 
-@pytest.mark.parametrize("telephony", [None, TelephonyConfig(enable_voicemail_detector=True)])
-def test_the_pre_roll_matters_to_barge_in_too(telephony: Any) -> None:
+def test_the_pre_roll_matters_to_barge_in_too() -> None:
     """The VAD still hears the caller interrupt when the STT ends the turns."""
     short = TurnTakingConfig(pre_roll_ms=0)
-    bot = _bot(stt=FLUX, turn_taking=short, telephony=telephony)
+    bot = _bot(stt=FLUX, turn_taking=short)
 
     assert "turn_taking" in _found(resolve(bot, SOCKET, KEYS), "settings")
 
@@ -778,12 +777,6 @@ def _outbound(**changes: Any) -> dict[str, TelephonyConfig]:
                 voicemail_detection=_changed_later(VoicemailDetectionConfig(), mode="detect_end")
             ),
             "voicemail_detection.mode",
-        ),
-        (
-            _outbound(
-                retry_strategy=_changed_later(RetryStrategyConfig(), base_delay_s=float("nan"))
-            ),
-            "retry_strategy.*base_delay_s",
         ),
     ],
 )

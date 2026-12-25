@@ -3,38 +3,32 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+import pytest
 
 from easycat.audio.format import PCM16_MONO_24K, AudioChunk
 from easycat.cancel import CancelToken
-from easycat.events import (
-    AudioOut,
-    Error,
-    TransportDegraded,
-)
+from easycat.events import AudioOut, Error, TransportDegraded
 from easycat.journal import InMemoryRingBuffer
+from easycat.journal.artifacts import InMemoryArtifactStore
+from easycat.journal.records import AEC_REFERENCE_FRAME_NAME, JournalRecord
+from easycat.session._echo_reference import _CAPTURE_EVERY_N_FRAMES
+from easycat.session._session import Session
 from easycat.session._turn_context import TurnContext
-from tests.session._audio_helpers import (
-    _FakeTransport,
-    _make_chunk,
-    make_audio,
-)
+from tests._sessions import EchoAgent
+from tests.session._audio_helpers import _FakeTransport, _make_chunk, make_audio
+from tests.session._session_streaming_helpers import make_voice_session
+from tests.session._tones import RecordingAEC
 
 
-class _RaisingAEC:
-    """AEC whose feed_reference rejects a far/near sample-rate mismatch."""
-
-    def __init__(self) -> None:
-        self.feed_calls = 0
-
-    async def process(self, chunk: AudioChunk) -> AudioChunk:
-        return chunk
+class _RaisingAEC(RecordingAEC):
+    """Refuses every chunk, as a canceller does whose two sides differ in sample rate."""
 
     def feed_reference(self, chunk: AudioChunk) -> None:
-        self.feed_calls += 1
+        super().feed_reference(chunk)
         raise ValueError("AEC near-end and far-end sample rates must match")
-
-    def configure(self, **kwargs) -> None:
-        pass
 
 
 async def test_aec_reference_failure_does_not_abort_delivery():
@@ -62,7 +56,7 @@ async def test_aec_reference_failure_does_not_abort_delivery():
     assert not [evt for evt in state["emitted"] if isinstance(evt, Error)]
     # The reference feed latches off after the first failure.
     assert audio.echo._failed is True
-    assert aec.feed_calls == 1
+    assert len(aec.references) == 1
 
 
 class _DrainRefTransport(_FakeTransport):
@@ -87,63 +81,23 @@ class _DrainRefTransport(_FakeTransport):
         return list(self._ref_frames)
 
 
-async def test_drain_path_journals_reference_and_feeds_before_near_end():
-    """Played audio reaches the canceller before the mic frame, and is captured once."""
-    import dataclasses
-
-    from easycat.journal.artifacts import InMemoryArtifactStore
-    from easycat.journal.records import AEC_REFERENCE_FRAME_NAME
-
-    ref_frames = [_make_chunk(byte_value=1), _make_chunk(byte_value=3)]
-    transport = _DrainRefTransport(ref_frames)
-    turn = TurnContext(turn_id="t", cancel_token=CancelToken())
-    journal = InMemoryRingBuffer(capacity=64)
-    audio, state = make_audio(
-        transport=transport,
-        enable_aec=True,
-        current_turn=turn,
-        journal=journal,
-    )
-    # A capture needs both the setting and a store.
-    audio.echo._capture = True
-    audio.echo._run_ctx = dataclasses.replace(
-        audio.echo._run_ctx,
-        journal=journal,
-        artifact_store=InMemoryArtifactStore(),
-    )
-
-    # Record relative ordering of the far-end feed vs. the near-end audio stage.
-    order: list[str] = []
-    aec = audio.echo._echo_canceller
-    orig_feed = aec.feed_reference
-
-    def _spy_feed(chunk):
-        order.append("feed")
-        orig_feed(chunk)
-
-    aec.feed_reference = _spy_feed
-
+async def test_played_audio_is_fed_before_the_next_microphone_frame():
+    played = [_make_chunk(byte_value=1), _make_chunk(byte_value=3)]
+    audio, state = make_audio(transport=_DrainRefTransport(played), enable_aec=True)
+    audio.echo._echo_canceller = aec = RecordingAEC()
+    fed_before_the_frame: list[AudioChunk] = []
     audio_stage = state["audio_stage"]
-    orig_execute = audio_stage.execute
+    execute = audio_stage.execute
 
-    async def _spy_execute(chunk, ctx, t):
-        order.append("execute")
-        return await orig_execute(chunk, ctx, t)
+    async def spy_execute(chunk, ctx, turn):
+        fed_before_the_frame.extend(aec.references)
+        return await execute(chunk, ctx, turn)
 
-    audio_stage.execute = _spy_execute
+    audio_stage.execute = spy_execute
 
     await audio.input._process_chunk(_make_chunk())
 
-    # Both drained reference frames were fed, and every feed landed before the
-    # near-end mic frame reached AudioStage.execute.
-    assert order.count("feed") == len(ref_frames)
-    assert order.count("execute") == 1
-    assert order[-1] == "execute"
-    assert all(marker == "feed" for marker in order[:-1])
-
-    # Only every ``_CAPTURE_EVERY_N_FRAMES``th frame is captured.
-    ref_records = [r for r in journal.read() if r.name == AEC_REFERENCE_FRAME_NAME]
-    assert len(ref_records) == 1
+    assert fed_before_the_frame == aec.references == played
 
 
 async def test_drain_path_preserves_reference_format_instead_of_using_mic_format():
@@ -222,3 +176,71 @@ async def test_slow_degraded_handler_does_not_stall_audio_delivery() -> None:
 
     handler_release.set()
     await state["runtime_scope"].drain("aec_reference_degraded_emit")
+
+
+# ── Capture ──────────────────────────────────────────────────────
+
+
+@asynccontextmanager
+async def _capturing_session(
+    transport: _FakeTransport | None = None, **parts: object
+) -> AsyncIterator[tuple[Session, InMemoryArtifactStore]]:
+    store = InMemoryArtifactStore()
+    async with make_voice_session(
+        EchoAgent(),
+        transport=transport or _FakeTransport(),
+        journal=InMemoryRingBuffer(capacity=2048, artifact_store=store),
+        artifact_store=store,
+        **parts,
+    ) as session:
+        yield session, store
+
+
+def _captures(session: Session) -> list[JournalRecord]:
+    assert session.journal is not None
+    return [record for record in session.journal.read() if record.name == AEC_REFERENCE_FRAME_NAME]
+
+
+@pytest.mark.parametrize("capture", [False, True])
+async def test_the_reference_is_captured_only_when_asked(capture: bool) -> None:
+    aec = RecordingAEC()
+    async with _capturing_session(echo_canceller=aec, capture_aec_reference=capture) as (
+        session,
+        store,
+    ):
+        await session.synthesize_bypass("Hello")
+        await session.await_playout()
+
+        [fed] = aec.references
+        captures = _captures(session)
+        if capture:
+            [record] = captures
+            assert record.output_ref is not None
+            assert store.get(record.output_ref) == fed.data
+            assert record.data["stage"] == "audio"
+            assert record.data["audio_bytes"] == len(fed.data)
+        else:
+            assert captures == []
+
+
+async def test_one_frame_in_fifty_is_captured() -> None:
+    async with _capturing_session(echo_canceller=RecordingAEC(), capture_aec_reference=True) as (
+        session,
+        _store,
+    ):
+        for _ in range(_CAPTURE_EVERY_N_FRAMES + 1):
+            await session._echo_reference.feed_sent(_make_chunk(), None)
+
+        assert len(_captures(session)) == 2
+
+
+async def test_a_frame_that_the_canceller_refused_is_not_captured() -> None:
+    transport = _FakeTransport()
+    async with _capturing_session(
+        transport, echo_canceller=_RaisingAEC(), capture_aec_reference=True
+    ) as (session, _store):
+        await session.synthesize_bypass("Hello")
+        await session.await_playout()
+
+        assert _captures(session) == []
+        assert transport.sent
