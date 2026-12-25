@@ -33,8 +33,12 @@ def _tts(spec: str) -> Callable[[], Any]:
 
 
 def _unbuilt(provider_class: type) -> Callable[[], Any]:
-    """Return the provider without running ``__init__``, which needs an extra or a socket."""
-    return lambda: provider_class.__new__(provider_class)
+    """Return the provider without running ``__init__``, which needs an extra or a socket.
+
+    ``__del__`` goes too: RNNoise frees there what ``__init__`` made.
+    """
+    bare = type(provider_class.__name__, (provider_class,), {"__del__": lambda self: None})
+    return lambda: bare.__new__(bare)
 
 
 _WEBSOCKETS = get_package_version("websockets")

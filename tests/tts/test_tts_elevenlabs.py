@@ -11,7 +11,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from easycat._internal.extras import get_package_version
 from easycat.events import Error, EventBus, TTSEventType
 from easycat.tts import create_tts
 from easycat.tts.elevenlabs import (
@@ -127,12 +126,6 @@ async def test_http_request_carries_the_settings() -> None:
     assert str(tts._client.base_url) == "https://api.elevenlabs.io/v1/"
     assert tts._client.headers["xi-api-key"] == "secret"
     assert tts._warmup_path == "/voices/voice-1"
-    assert tts.version_info() == {
-        "provider": "elevenlabs",
-        "model": "eleven_v3",
-        "api_version": "v1",
-        "sdk_version": get_package_version("httpx"),
-    }
     await tts.close()
 
 
@@ -784,10 +777,6 @@ class TestElevenLabsPersistent:
 
         assert fake.closed
         assert any(json.loads(s).get("close_socket") for s in fake.sent)
-
-    def test_version_info_still_websockets(self):
-        provider = self._make_provider()
-        assert provider.version_info()["sdk_version"] == get_package_version("websockets")
 
 
 class TestElevenLabsTTSGeneral:

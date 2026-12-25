@@ -721,16 +721,6 @@ async def test_every_kind_of_server_error_is_reported(message_type):
     assert f"code={message_type}" in error.exception.__notes__
 
 
-# ── version_info ─────────────────────────────────────────────────
-
-
-def test_elevenlabs_version_info_reports_the_websocket_library():
-    from easycat._internal.extras import get_package_version
-
-    stt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k"))
-    assert stt.version_info()["sdk_version"] == get_package_version("websockets")
-
-
 # ── Live integration ─────────────────────────────────────────────
 
 
