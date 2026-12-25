@@ -131,7 +131,6 @@ class WebRTCTransport(AudioQueueMixin):
         # HTTP signaling server (aiohttp).
         # Set by connect(), or by the server that owns this peer.
         self._signaling: WebRTCSignalingHandlers
-        self._app: Any | None = None
         self._runner: Any | None = None
         self._site: Any | None = None
 
@@ -254,7 +253,6 @@ class WebRTCTransport(AudioQueueMixin):
         except BaseException as startup_error:
             # Publish the partial stack before protected rollback so cleanup
             # failures and repeated caller cancellation remain retryable.
-            self._app = app
             self._runner = runner
             self._site = site
             settlement = await shielded_cleanup(
@@ -272,7 +270,6 @@ class WebRTCTransport(AudioQueueMixin):
                 raise startup_error from cleanup_error
             raise
 
-        self._app = app
         self._runner = runner
         self._site = site
         self._connected = True
@@ -594,8 +591,6 @@ class WebRTCTransport(AudioQueueMixin):
             )
             if succeeded and self._runner is runner:
                 self._runner = None
-        if self._runner is None:
-            self._app = None
 
     def _has_disconnect_work(self) -> bool:
         return any(
