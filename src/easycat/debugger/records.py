@@ -3,7 +3,7 @@
 Pure, aiohttp-free projections split out of :mod:`easycat.debugger.server`
 (QS3): record filtering/pagination for ``/api/records``, the bounded
 grep-style regex compiler with its catastrophic-backtracking analyzer, the
-full-text search scan shared with ``easycat journal grep``, and the transcript
+full-text search scan shared with ``easycat grep``, and the transcript
 projection.
 
 JournalRecord → JSON-dict coercion lives in the canonical generic dataclass
@@ -22,7 +22,7 @@ from typing import Any
 from easycat.bundles.turn_timeline import extract_turn_transcripts
 
 # Hard cap on records scanned by full-text search (``/api/records?q=`` and
-# ``easycat journal grep``) so a pathological journal can't pin the event
+# ``easycat grep``) so a pathological journal can't pin the event
 # loop / CLI on a single request. Past this many records the scan stops and
 # callers see ``scan_truncated`` so the cap is visible rather than silent.
 _SEARCH_SCAN_LIMIT = 50000

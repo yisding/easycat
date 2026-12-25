@@ -13,9 +13,8 @@ from typer.testing import CliRunner
 from easycat import VoiceApp
 from easycat.agents.base import AgentBridgeEvent
 from easycat.cli._app import app
-from easycat.cli.debug._common import hide_words
+from easycat.cli.recordings._records import without_words
 from easycat.events import BotStoppedSpeaking, TTSEvent, TTSEventType
-from easycat.journal import JournalView
 from easycat.testing import ScriptedTTS, scripted_session
 from tests._bridge_helpers import _TestBridgeBase
 
@@ -74,11 +73,11 @@ async def journal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 @pytest.mark.parametrize(
     "command",
     [
-        ("journal", "grep", "--regex", "--query", "."),
-        ("journal", "follow", "--from-sequence", "0"),
+        ("grep", "--regex", "--query", "."),
+        ("tail", "--from-sequence", "0"),
         ("replay",),
         ("latency",),
-        ("bundles", "export", "--output", "pack"),
+        ("export", "--output", "pack"),
     ],
     ids=["grep", "tail", "replay", "latency", "export"],
 )
@@ -89,15 +88,14 @@ def test_no_command_prints_what_was_said(
     cli: CliRunner,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    async def follow_to_the_end(view: JournalView, **_: Any) -> AsyncIterator[Any]:
-        for record in view.read():
-            yield record
+    def ctrl_c(_: float) -> None:
+        raise KeyboardInterrupt
 
-    monkeypatch.setattr(JournalView, "follow", follow_to_the_end)
+    monkeypatch.setattr("easycat.cli.recordings.tail.time.sleep", ctrl_c)
 
     result = cli.invoke(app, [*command, *flags, str(journal)])
 
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == (130 if command[0] == "tail" else 0), result.output
     written = "".join(p.read_text() for p in Path("pack").rglob("*") if p.is_file())
     shown = result.output + written
     assert shown.count("tool_call_result") or command[0] in {"replay", "latency"}
@@ -107,9 +105,32 @@ def test_no_command_prints_what_was_said(
 def test_what_the_bot_said_before_an_interruption_stays_private() -> None:
     data = {"text_spoken": "It is", "note": "It is", "stripped_text": "It is", "stage": "tts"}
 
-    assert hide_words(data) == {
+    assert without_words({"data": data})["data"] == {
         "text_spoken": "[REDACTED_TRANSCRIPT]",
         "note": "[REDACTED_TRANSCRIPT]",
         "stripped_text": "[REDACTED_TRANSCRIPT]",
         "stage": "tts",
+    }
+
+
+def test_secrets_stay_private_and_an_error_keeps_its_type() -> None:
+    record = {
+        "turn_id": "turn-+1 (415) 555-0199",
+        "data": {"api_key": "sk-abcdefghijklmnop", "provider_request_id": "req_sensitive123"},
+        "error": {
+            "type": "ProviderError",
+            "message": "Authorization: Bearer tok-abcdefghijklmnop",
+        },
+    }
+
+    shown = without_words(record)
+
+    assert shown["turn_id"] == "turn-[REDACTED_PHONE]"
+    assert shown["data"] == {
+        "api_key": "[REDACTED_SECRET]",
+        "provider_request_id": "[REDACTED_REQUEST_ID]",
+    }
+    assert shown["error"] == {
+        "type": "ProviderError",
+        "message": "Authorization: [REDACTED_SECRET]",
     }

@@ -1,7 +1,7 @@
 """Shared per-turn timing rollups for the debugger UI and the journal CLI.
 
 Extracted from ``debugger/server.py`` so the debugger waterfall and the
-``easycat bundles show`` / ``easycat inspect`` commands compute per-turn
+``easycat show``, ``latency`` and ``diff`` commands compute per-turn
 stage spans from one implementation.  Everything here operates on plain
 journal-record dicts (as yielded by ``RunBundle.records()`` or a live
 ``JournalView``), so it works for ZIP bundles, crash-dump SQLite
@@ -16,7 +16,7 @@ Three public entry points:
 - :func:`turn_waterfall` — :func:`build_timeline` plus the milestone
   deltas (VAD endpoint → STT final → agent request → agent first token
   → TTS first byte) the CLI surfaces as the ``turns`` array in
-  ``bundles show --json`` / ``inspect --json``.
+  ``easycat show --json`` and ``easycat latency --json``.
 """
 
 from __future__ import annotations
@@ -462,8 +462,8 @@ def _barge_in_walls(pairs: list[tuple[int, str]]) -> tuple[int | None, int | Non
 def turn_waterfall(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Per-turn waterfall: stage spans plus milestone deltas.
 
-    This is the ``turns`` array surfaced by ``easycat bundles show
-    --json`` / ``easycat inspect --json``.  Each entry carries the
+    This is the ``turns`` array of ``easycat show --json`` and
+    ``easycat latency --json``.  Each entry carries the
     turn's wall-clock duration, its per-stage spans (offset + duration
     relative to the turn start), and the milestone deltas answering
     "where did the time go?" without opening the debugger UI.  Records written

@@ -1,6 +1,8 @@
+"""``easycat export`` copies only fields that are on a list. This is that list."""
+
 from __future__ import annotations
 
-from easycat.cli.debug._context_projection import project_context_record
+from easycat.cli.recordings._context_projection import project_context_record
 
 
 def test_context_projection_keeps_only_allowlisted_diagnostics() -> None:

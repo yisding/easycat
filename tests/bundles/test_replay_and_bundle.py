@@ -1436,7 +1436,6 @@ class TestBundlePartialJournal:
         assert "currently in use" in message
         assert "Stop the session before inspecting it" in message
         assert "session.export_debug_bundle(...)" in message
-        assert "bundles list" not in message
 
     def test_from_partial_journal_surfaces_degradation(self, tmp_path):
         """A bundle loaded from a degraded SQLite file must expose the

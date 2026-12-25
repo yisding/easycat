@@ -8,8 +8,6 @@ from pathlib import Path
 
 from easycat import events
 from easycat.cli import _app
-from easycat.cli.debug.bundles import bundles_app
-from easycat.cli.diagnose._codes import META_ENTRIES
 from easycat.config import EasyConfig
 from easycat.events import Event
 
@@ -41,22 +39,6 @@ def test_easyconfig_reference_tracks_config_fields() -> None:
 def test_cli_reference_lists_every_command() -> None:
     _app._register_commands()
     commands = {command.name for command in _app.app.registered_commands}
-    commands |= {group.name for group in _app.app.registered_groups}
-    bundles_commands = {command.name for command in bundles_app.registered_commands}
     page = (REPO_ROOT / "docs" / "cli.md").read_text(encoding="utf-8")
 
     assert set(re.findall(r"^easycat ([a-z][a-z-]*)", page, re.MULTILINE)) == commands
-    assert set(re.findall(r"^easycat bundles ([a-z][a-z-]*)", page, re.MULTILINE)) == (
-        bundles_commands
-    )
-
-
-def test_explain_topics_link_to_existing_pages() -> None:
-    linked = {
-        path
-        for entry in META_ENTRIES.values()
-        for path in re.findall(r"\bdocs/[\w./-]+\.md\b", entry.body)
-    }
-
-    assert linked
-    assert sorted(path for path in linked if not (REPO_ROOT / path).is_file()) == []

@@ -1,122 +1,88 @@
-"""Bridge ``EasyCatError`` → CLI exit code + formatted output.
-
-Every CLI command is wrapped with :func:`cli_command`, which catches
-any ``EasyCatError`` raised during the command body and converts it
-to a ``typer.Exit`` with the mapped exit code.  That makes the
-behavior consistent across two invocation paths:
-
-* ``main()`` → ``app()`` → Typer translates ``typer.Exit`` to
-  ``sys.exit(code)``.
-* ``typer.testing.CliRunner().invoke(app, [...])`` → the runner
-  captures ``typer.Exit`` and exposes its code as
-  ``result.exit_code``.
-"""
+"""What a command does when it cannot go on: a message, or JSON, and an exit code."""
 
 from __future__ import annotations
 
 import functools
 import os
 from collections.abc import Callable
-from typing import Any, TypeVar, overload
+from typing import Any
 
 import typer
 
-from easycat.cli._output import emit_json, error, json_envelope, stderr_console
+from easycat._internal.env import is_truthy
+from easycat.cli._output import emit_json, error, stderr_console
 from easycat.errors import EasyCatError
 
-# ``EASYCAT_Exxx`` → CLI exit code.  Unlisted codes default to 1.
-_CODE_TO_EXIT: dict[str, int] = {
+# ``easycat explain exit-codes`` says what the numbers mean. A code that is not here is 1.
+_EXIT_CODES: dict[str, int] = {
     "EASYCAT_E101": 101,
     "EASYCAT_E102": 4,
     "EASYCAT_E103": 2,
     "EASYCAT_E104": 2,
     "EASYCAT_E105": 2,
-    "EASYCAT_E201": 1,
     "EASYCAT_E202": 4,
     "EASYCAT_E203": 3,
-    "EASYCAT_E204": 1,
     "EASYCAT_E205": 4,
-    "EASYCAT_E206": 1,
-    "EASYCAT_E207": 1,
-    "EASYCAT_E208": 1,
-    "EASYCAT_E209": 1,
+    "EASYCAT_E210": 3,
     "EASYCAT_E404": 5,
     "EASYCAT_E501": 2,
 }
 
 
+class CommandError(Exception):
+    """What was asked cannot be done, and no ``EASYCAT_Exxx`` code describes why.
+
+    The message says what to do instead. ``fields`` are added to the JSON output.
+    """
+
+    def __init__(self, message: str, *, exit_code: int = 2, **fields: Any) -> None:
+        super().__init__(message)
+        self.exit_code = exit_code
+        self.fields = fields
+
+
 def exit_code_for(code: str) -> int:
-    """Return the mapped CLI exit code for an ``EASYCAT_Exxx``."""
-    return _CODE_TO_EXIT.get(code, 1)
+    """Return the exit code for an ``EASYCAT_Exxx``."""
+    return _EXIT_CODES.get(code, 1)
 
 
-def handle_easycat_error(
-    err: EasyCatError, *, json_mode: bool = False, command: str = "unknown"
-) -> int:
-    """Render ``err`` and return the CLI exit code.
+def report_errors(command: str, function: Callable[..., None]) -> Callable[..., None]:
+    """Wrap ``function``, so that an error becomes a message, or JSON, and an exit code."""
 
-    Respects ``EASYCAT_DEBUG=1`` by printing the full Rich traceback
-    after the formatted error; otherwise only the headline is shown.
-    """
-    code_exit = exit_code_for(err.code)
-    fix = err.rendered_fix()
-    if json_mode:
-        emit_json(
-            json_envelope(
-                command,
-                status="error",
-                code=err.code,
-                message=err.message,
-                fix=fix,
-                context=err.context,
-                exit_code=code_exit,
-            )
-        )
-    else:
-        error(err.code, err.message, fix=fix)
-    if os.getenv("EASYCAT_DEBUG") == "1":
-        stderr_console.print_exception(show_locals=False)
-    return code_exit
-
-
-F = TypeVar("F", bound=Callable[..., Any])
-
-
-@overload
-def cli_command(fn: F, /) -> F: ...
-
-
-@overload
-def cli_command(name: str, /) -> Callable[[F], F]: ...
-
-
-def cli_command(fn_or_name: F | str, /) -> F | Callable[[F], F]:
-    """Wrap a CLI command so ``EasyCatError`` renders and exits cleanly.
-
-    Converts any :class:`~easycat.errors.EasyCatError` raised inside
-    the wrapped command into a :class:`typer.Exit` with the mapped
-    exit code, after rendering the error (human or JSON based on the
-    ``json_output`` kwarg).
-
-    Use the bare ``@cli_command`` form when the function name is already
-    the command's JSON envelope name (``init``, ``doctor``, ...).  Pass
-    the envelope name explicitly, ``@cli_command("journal_follow")``,
-    when they differ, so an escaped error carries the same ``command``
-    value as the command's own success and error envelopes.
-    """
-    if isinstance(fn_or_name, str):
-        return functools.partial(_wrap_cli_command, command=fn_or_name)
-    return _wrap_cli_command(fn_or_name, command=fn_or_name.__name__)
-
-
-def _wrap_cli_command(fn: F, *, command: str) -> F:
-    @functools.wraps(fn)
-    def wrapper(*args: Any, **kwargs: Any) -> Any:
+    @functools.wraps(function)
+    def run(*args: Any, **options: Any) -> None:
         try:
-            return fn(*args, **kwargs)
-        except EasyCatError as err:
-            json_mode = bool(kwargs.get("json_output"))
-            code = handle_easycat_error(err, json_mode=json_mode, command=command)
-            raise typer.Exit(code) from None
+            function(*args, **options)
+        except (EasyCatError, CommandError) as problem:
+            if is_truthy(os.getenv("EASYCAT_DEBUG")):
+                stderr_console.print_exception()
+            report = _print_json if options.get("json_output") else _print_text
+            raise typer.Exit(report(command, problem)) from problem
+        except KeyboardInterrupt:
+            raise typer.Exit(130) from None
 
-    return wrapper  # type: ignore[return-value]
+    return run
+
+
+def _print_text(command: str, problem: EasyCatError | CommandError) -> int:
+    if isinstance(problem, CommandError):
+        error(str(problem))
+        return problem.exit_code
+    error(problem.message, code=problem.code, fix=problem.rendered_fix())
+    return exit_code_for(problem.code)
+
+
+def _print_json(command: str, problem: EasyCatError | CommandError) -> int:
+    if isinstance(problem, CommandError):
+        exit_code = problem.exit_code
+        fields = {"message": str(problem), **problem.fields}
+    else:
+        exit_code = exit_code_for(problem.code)
+        fields = {
+            "code": problem.code,
+            "message": problem.message,
+            "fix": problem.rendered_fix(),
+            "context": problem.context,
+        }
+    emit_json(command, status="error", exit_code=exit_code, **fields)
+    return exit_code

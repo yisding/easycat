@@ -1,58 +1,69 @@
-"""Doctor checks on one bot: what ``easycat serve`` would say before it runs it."""
+"""Checks on one bot: what ``easycat serve`` would stop at."""
 
 from __future__ import annotations
 
 from collections.abc import Iterator
 
-from easycat._internal.auth import EASYCAT_SERVE_TOKEN_ENV
 from easycat._launch.check import credentials_used
 from easycat._launch.places import find_place
-from easycat._provider_registry import credential_env_vars
-from easycat.app import VoiceApp
-from easycat.cli._bot_file import Place
-from easycat.cli.diagnose._env_checks import check_provider_reachability
-from easycat.cli.diagnose._results import CheckResult
+from easycat.cli._bot_file import Bot, load_voice_app
+from easycat.cli._errors import CommandError
+from easycat.cli.diagnose._env_checks import check_reachability, check_variable
+from easycat.cli.diagnose._results import CheckResult, Status
 from easycat.errors import EasyConfigError
+from easycat.redaction import redact_text
 from easycat.session._resolve import Problem
-from easycat.telephony.telnyx_server import TelnyxServerConfig
-from easycat.telephony.twilio_server import TwilioServerConfig
-
-#: The variables, besides the API keys, that ``--env-file`` may set for a bot.
-SERVER_VARIABLES = {
-    EASYCAT_SERVE_TOKEN_ENV,
-    *TwilioServerConfig._variables.values(),
-    *TelnyxServerConfig._variables.values(),
-}
 
 
-def check_bot(app: VoiceApp, where: Place) -> Iterator[CheckResult]:
-    """Yield a row for each part of the bot, and for each thing that it lacks."""
-    check = app.check(where)
-    wrong = {problem.setting for problem in (*check.problems, *check.warnings)}
+def check_bot(bot: Bot) -> Iterator[CheckResult]:
+    """Yield a row for each part of the bot, for its variables, and for each thing it lacks."""
+    try:
+        app = load_voice_app(bot.target, command="doctor")
+        check = app.check(bot.where)
+    except CommandError:
+        raise
+    except (Exception, SystemExit) as error:  # noqa: BLE001 the bot's own code can raise anything
+        yield CheckResult(
+            "bot",
+            "fail",
+            f"{bot.target} cannot start: {type(error).__name__}: {redact_text(str(error))}",
+            fix=f"`easycat serve {bot.target} {bot.where}` stops there too, and shows the line.",
+        )
+        for variable in bot.required_env:
+            yield check_variable(variable, required=True)
+        return
+
+    # Without parts, a setting is so wrong that nobody can tell which providers there are.
+    keys = credentials_used(app, find_place(bot.where, {})) if check.parts else set()
+    variables = dict.fromkeys([*bot.required_env, *sorted(keys)])
+    problems = [
+        problem
+        for problem in (*check.problems, *check.warnings)
+        # A missing key gets one row, however many providers use it.
+        if problem.error.context.get("var") not in variables
+    ]
+    wrong = {problem.setting for problem in problems}
     for name, part in check.parts.items():
         if name not in wrong and part != "off":
-            yield CheckResult(name=name, status="ok", detail=part)
-    for problem in check.problems:
-        yield _problem_row(problem, where, status="fail")
-    for warning in check.warnings:
-        yield _problem_row(warning, where, status="skip")
-    if check.parts:
-        variables = credentials_used(app, find_place(where, {}))
-        for provider, variable in credential_env_vars().items():
-            if variable in variables:
-                yield from check_provider_reachability(provider)
+            yield CheckResult(name, "ok", part)
+    for variable in variables:
+        # A problem that names the variable says more about it.
+        if not any(variable in str(problem) for problem in problems):
+            yield check_variable(variable, required=True)
+    for problem in problems:
+        yield _problem_row(problem, bot, status="skip" if problem.is_warning else "fail")
+    yield from check_reachability(variables, required=True)
 
 
-def _problem_row(problem: Problem, where: Place, *, status: str) -> CheckResult:
+def _problem_row(problem: Problem, bot: Bot, *, status: Status) -> CheckResult:
     error = problem.error
-    # A settings error says in its message what to do.
-    fix = "" if isinstance(error, EasyConfigError) else error.rendered_fix()
     return CheckResult(
-        name=where if problem.setting == "where" else problem.setting,
+        name=bot.where if problem.setting == "where" else problem.setting,
         status=status,
         detail=str(problem),
         requirement="optional" if problem.is_warning else "required",
         code="" if problem.is_warning else error.code,
-        fix=fix or "",
+        # A settings error says in its message what to do.
+        fix="" if isinstance(error, EasyConfigError) else error.rendered_fix() or "",
         field=error.context.get("var", ""),
     )

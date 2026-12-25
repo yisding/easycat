@@ -4,7 +4,7 @@
 by :meth:`RunBundle.records` or a live ``JournalView``) and returns a
 severity-ranked rollup answering "what went wrong, and where?" without
 opening the debugger UI.  It powers the debugger ``/api/issues`` tab and the
-``easycat bundles show --issues`` / ``easycat inspect --issues`` CLI surface.
+``easycat show`` command.
 
 Two kinds of finding are produced:
 

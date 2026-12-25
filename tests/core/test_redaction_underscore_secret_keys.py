@@ -56,7 +56,7 @@ def test_redact_text_covers_bare_hyphenated_key_in_same_text(template: str, poli
 
 @pytest.mark.parametrize("key", [_CARTESIA_KEY, _ELEVENLABS_KEY], ids=["cartesia", "elevenlabs"])
 def test_sensitive_text_detector_flags_bare_underscore_provider_keys(key: str) -> None:
-    # ``bundles export`` uses this detector as its last check before writing a
+    # ``easycat export`` uses this detector as its last check before writing a
     # context pack, so a key it cannot see is published.
     assert contains_unredacted_sensitive_text(f"invalid API key {key}")
 

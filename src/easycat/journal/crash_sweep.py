@@ -7,7 +7,7 @@ the in-session crash-recovery path (which only fires when the *same*
 will never promote it.  :func:`sweep_crashed_journals` closes that gap: it
 runs once at every ``SqliteJournal`` open and scans ``journals/`` for
 crashed-but-unswept files, promoting each to ``crash-dumps/`` so it surfaces
-in ``easycat bundles list`` and stops accumulating in the live directory.
+in ``easycat list`` and stops accumulating in the live directory.
 
 The sweep is strictly best-effort: it skips locked (live) databases and any
 file it cannot read, and never raises into journal startup.

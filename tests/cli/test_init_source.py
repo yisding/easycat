@@ -10,7 +10,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from typer.testing import CliRunner
 
+from easycat.cli._app import app
 from easycat.cli.scaffold import _source, init
 from easycat.cli.scaffold._source import EasyCatSource, choose_source, editable_checkout
 from easycat.errors import EasyCatError
@@ -158,8 +160,7 @@ _GIT = {"easycat_git": "a", "easycat_git_rev": "1"}
     ],
 )
 def test_an_option_wins_over_the_config(
-    cli: Any,
-    typer_app: Any,
+    cli: CliRunner,
     chosen: list[tuple[str | None, ...]],
     config: dict[str, str],
     flags: list[str],
@@ -167,22 +168,22 @@ def test_an_option_wins_over_the_config(
 ) -> None:
     raw = json.dumps({"schema_version": 1, "template": "text-chat", **config})
 
-    result = cli.invoke(typer_app, ["init", "demo", "--no-git", "--config", raw, *flags])
+    result = cli.invoke(app, ["init", "demo", "--no-git", "--config", raw, *flags])
 
     assert result.exit_code == 0, result.stderr
     assert chosen == [expected]
 
 
 def test_the_report_names_the_source(
-    cli: Any, typer_app: Any, checkout: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    cli: CliRunner, checkout: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.chdir(tmp_path)
     command = ["init", "--template", "text-chat", "--no-git"]
     git = ["--easycat-git", _URL, "--easycat-git-rev", "feature/[beta]"]
 
-    folder_text = cli.invoke(typer_app, [*command, "one", "--easycat-source", str(checkout)])
-    git_text = cli.invoke(typer_app, [*command, "two", *git])
-    git_json = json.loads(cli.invoke(typer_app, [*command, "three", *git, "--json"]).stdout)
+    folder_text = cli.invoke(app, [*command, "one", "--easycat-source", str(checkout)])
+    git_text = cli.invoke(app, [*command, "two", *git])
+    git_json = json.loads(cli.invoke(app, [*command, "three", *git, "--json"]).stdout)
 
     assert f"It uses the EasyCat in {checkout}\n" in folder_text.stderr
     assert f"It uses the EasyCat in {_URL} at feature/[beta]\n" in git_text.stderr

@@ -28,7 +28,7 @@ def test_every_registered_code_is_documented_once() -> None:
     for code, entry in REGISTRY.items():
         assert rendered.count(f"### {code}\n") == 1, f"{code} is not documented exactly once"
         assert entry.cause in rendered, f"{code} cause is missing"
-        assert entry.fix in rendered, f"{code} fix is missing"
+        assert entry.readable().fix in rendered, f"{code} fix is missing"
 
 
 def test_every_range_has_a_documented_heading() -> None:

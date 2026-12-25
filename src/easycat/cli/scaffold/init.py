@@ -5,18 +5,17 @@ from __future__ import annotations
 import shlex
 import subprocess
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import typer
 from rich.markup import escape
 from rich.prompt import Prompt
 
-from easycat.cli._errors import cli_command
+from easycat.cli._errors import CommandError
 from easycat.cli._output import (
-    emit_command_error,
+    JsonOutput,
     emit_json,
     info,
-    json_envelope,
     stderr_console,
     stdout_console,
     success,
@@ -35,36 +34,47 @@ from easycat.errors import EASYCAT_E101, EASYCAT_E102, EASYCAT_E103, EasyConfigE
 DEFAULT_TEMPLATE = "openai-agents"
 
 
-@cli_command
 def init(
-    name: str | None = typer.Argument(None, metavar="NAME", help="The folder to create."),
-    template: str | None = typer.Option(
-        None,
-        "--template",
-        "-t",
-        help=f"What to start from. The default is {DEFAULT_TEMPLATE}.",
-    ),
-    list_templates: bool = typer.Option(False, "--list-templates", help="Show every template."),
-    config: str | None = typer.Option(
-        None,
-        "--config",
-        "-c",
-        help="All choices as JSON, for a program. See: easycat explain init-schema.",
-    ),
-    easycat_source: str | None = typer.Option(
-        None,
-        "--easycat-source",
-        help="Folder with a checkout of EasyCat, for the project to use.",
-    ),
-    easycat_git: str | None = typer.Option(
-        None, "--easycat-git", help="Git address of EasyCat, for the project to use."
-    ),
-    easycat_git_rev: str | None = typer.Option(
-        None, "--easycat-git-rev", help="Branch, tag or commit of --easycat-git."
-    ),
-    force: bool = typer.Option(False, "--force", help="Write into a folder that has files."),
-    no_git: bool = typer.Option(False, "--no-git", help="Do not run `git init`."),
-    json_output: bool = typer.Option(False, "--json", help="Print JSON, for a program."),
+    name: Annotated[
+        str | None,
+        typer.Argument(metavar="NAME", help="The folder to create.", show_default=False),
+    ] = None,
+    template: Annotated[
+        str | None,
+        typer.Option(
+            "--template", "-t", help=f"What to start from. The default is {DEFAULT_TEMPLATE}."
+        ),
+    ] = None,
+    list_templates: Annotated[
+        bool, typer.Option("--list-templates", help="Show every template.")
+    ] = False,
+    config: Annotated[
+        str | None,
+        typer.Option(
+            "--config",
+            "-c",
+            help="All choices as JSON, for a program. See: easycat explain init-schema.",
+        ),
+    ] = None,
+    easycat_source: Annotated[
+        str | None,
+        typer.Option(
+            "--easycat-source", help="Folder with a checkout of EasyCat, for the project to use."
+        ),
+    ] = None,
+    easycat_git: Annotated[
+        str | None,
+        typer.Option("--easycat-git", help="Git address of EasyCat, for the project to use."),
+    ] = None,
+    easycat_git_rev: Annotated[
+        str | None,
+        typer.Option("--easycat-git-rev", help="Branch, tag or commit of --easycat-git."),
+    ] = None,
+    force: Annotated[
+        bool, typer.Option("--force", help="Write into a folder that has files.")
+    ] = False,
+    no_git: Annotated[bool, typer.Option("--no-git", help="Do not run `git init`.")] = False,
+    json_output: JsonOutput = False,
 ) -> None:
     """Create a project with a bot, its tests and its settings.
 
@@ -78,13 +88,10 @@ def init(
         _list_templates(json_output)
         return
     if name is None:
-        emit_command_error(
-            "init",
+        raise CommandError(
             "Missing argument 'NAME'. Usage: easycat init NAME. "
-            "See the templates with: easycat init --list-templates",
-            json_output=json_output,
+            "See the templates with: easycat init --list-templates"
         )
-        raise typer.Exit(2)
 
     if config is not None:
         cfg = parse_config(config)
@@ -110,17 +117,15 @@ def init(
 
     if json_output:
         emit_json(
-            json_envelope(
-                "init",
-                path=str(target),
-                template=cfg.template,
-                files=list(files),
-                easycat_source=str(source.local_path) if source.local_path else None,
-                easycat_git=source.git_url,
-                easycat_git_rev=source.git_rev,
-                git=has_git,
-                next_step_commands=_next_steps(str(target), cfg.template),
-            )
+            "init",
+            path=str(target),
+            template=cfg.template,
+            files=list(files),
+            easycat_source=str(source.local_path) if source.local_path else None,
+            easycat_git=source.git_url,
+            easycat_git_rev=source.git_rev,
+            git=has_git,
+            next_step_commands=_next_steps(str(target), cfg.template),
         )
         return
     _report(name, cfg.template, files, source)
@@ -131,12 +136,7 @@ def init(
 
 def _list_templates(json_output: bool) -> None:
     if json_output:
-        emit_json(
-            json_envelope(
-                "init",
-                templates=[_catalog_entry(name) for name in TEMPLATES],
-            )
-        )
+        emit_json("init", templates=[_catalog_entry(name) for name in TEMPLATES])
         return
     width = max(map(len, TEMPLATES))
     for name, template in TEMPLATES.items():

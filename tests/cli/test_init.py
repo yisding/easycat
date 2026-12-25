@@ -11,9 +11,9 @@ from typing import Any
 import pytest
 from click.testing import Result
 from rich.console import Console
-from typer import Typer
 from typer.testing import CliRunner
 
+from easycat.cli._app import app
 from easycat.cli.scaffold import init as init_module
 from easycat.cli.scaffold._templates import TEMPLATES, template_files
 from tests._release_artifacts import release_artifact_offenders
@@ -22,16 +22,14 @@ Init = Callable[..., Result]
 
 
 @pytest.fixture
-def init(
-    cli: CliRunner, typer_app: Typer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> Init:
+def init(cli: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Init:
     """Run ``easycat init`` in an empty folder. Keyword arguments become ``--config``."""
     monkeypatch.chdir(tmp_path)
 
     def run(*args: str, **config: Any) -> Result:
         if config:
             args = (*args, "--config", json.dumps({"schema_version": 1, **config}))
-        return cli.invoke(typer_app, ["init", *args])
+        return cli.invoke(app, ["init", *args])
 
     return run
 

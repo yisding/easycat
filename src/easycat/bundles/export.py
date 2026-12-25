@@ -494,7 +494,7 @@ def export_turn_bundle(source: RunBundle, turn_id: str, path: str | Path) -> Non
     """Write a single-turn, self-contained bundle ZIP to *path*.
 
     Shared by the debugger's ``POST /api/export?turn=`` route and the
-    ``easycat journal promote`` CLI: both need a portable slice of one turn.
+    ``easycat promote`` command: both need a portable slice of one turn.
     ``source`` is the full :class:`RunBundle`; the slice is built by
     :func:`slice_bundle_by_turn` and written via :meth:`RunBundle.save`, so the
     output round-trips through :meth:`RunBundle.load`.

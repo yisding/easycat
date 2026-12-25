@@ -471,7 +471,7 @@ def test_session_source_progress_is_cheap_and_tracks_growth():
 async def test_timeline_helpers_are_shared_with_cli(tmp_path):
     """The waterfall math lives once in ``bundles/turn_timeline``.
 
-    The debugger endpoints and ``easycat bundles show`` / ``inspect``
+    The debugger endpoints and ``easycat latency``
     must compute identical per-turn spans, and ``turn_waterfall`` decorates
     the shared timeline with milestone deltas for the CLI.
     """
