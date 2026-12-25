@@ -143,7 +143,7 @@ stateDiagram-v2
     [*] --> IDLE
     IDLE --> USER_SPEAKING: confirmed speech / manual start
     IDLE --> PROCESSING: application prompt turn
-    IDLE --> BOT_SPEAKING: greeting / say() while idle
+    IDLE --> BOT_SPEAKING: replay of audio that a call gate held back
     USER_SPEAKING --> USER_PAUSED: VAD silence
     USER_SPEAKING --> PROCESSING: manual end_turn()
     USER_PAUSED --> USER_SPEAKING: speech resumes
@@ -154,7 +154,9 @@ stateDiagram-v2
     BOT_SPEAKING --> USER_SPEAKING: barge-in
 ```
 
-(`reset()` additionally returns to `IDLE` from any state.)
+(`reset()` additionally returns to `IDLE` from any state. The greeting is not in
+the diagram: it plays outside any turn, and `TurnCancellation.cut_off_greeting`
+stops it when the caller speaks.)
 
 The public `TurnState` collapses both speaking and paused user states into
 `LISTENING`; the more detailed `TurnManagerState` remains the internal source
@@ -280,7 +282,7 @@ and then hands the open stream to the committer's event consumer.
 event-consumer task, commit timing, and stream teardown:
 
 1. On turn start, run the event consumer (`start_event_loop`) over the stream
-   that `TurnRunner` opened and primed.
+   that `TurnStart` opened and primed.
 2. On pause, schedule or immediately request a segment commit.
 3. Map provider partial/final events to correlated session events.
 4. Append normalized final segments to the captured `TurnContext`.

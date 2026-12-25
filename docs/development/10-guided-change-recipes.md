@@ -227,9 +227,9 @@ Classify the change:
 | pre-roll and user/bot state | `TurnManager` |
 | segment finalization | `STTCommitter` |
 | semantic endpoint scoring | smart-turn provider + `TurnStage` |
-| transcript-to-agent transition | `TurnRunner` |
+| transcript-to-agent transition | `TurnRunner`, then `SpokenReply` |
 | barge-in cutoff | `TurnCancellation.begin_barge_in` |
-| interruption mode, history application, and journaling | `TurnRunner` via `session/interruption.py` |
+| interruption mode, history application, and journaling | `SpokenReply` via `session/interruption.py` |
 
 ### Required evidence
 
@@ -327,7 +327,7 @@ Inspect:
 - [`session/_audio_output.py`](../../src/easycat/session/_audio_output.py)
 - [`session/_turn_context.py`](../../src/easycat/session/_turn_context.py)
 - [`session/interruption.py`](../../src/easycat/session/interruption.py)
-- [`session/_turn_runner.py`](../../src/easycat/session/_turn_runner.py)
+- [`session/_spoken_reply.py`](../../src/easycat/session/_spoken_reply.py)
 - [`session/_cancellation.py`](../../src/easycat/session/_cancellation.py)
 
 Test direct transports, delivery-reporting buffered transports, fresh and

@@ -180,13 +180,6 @@ Rules:
 - Do not use untracked `asyncio.create_task()` in production or test helpers.
 - Await cancellation and inspect terminal exceptions.
 
-In the workspace sandbox, a focused async test that calls
-`asyncio.to_thread` may pass its assertions and then hang in
-`asyncio.Runner.close()` while the default executor shuts down. When the stack
-matches that exact pattern with an idle executor worker, rerun the prescribed
-focused `uv run pytest ...` command outside the sandbox before treating it as
-a product failure.
-
 ## 8.7 Common Command Sets
 
 During implementation:
@@ -293,7 +286,7 @@ simple import smoke test will not prove.
 | Change | Focused evidence | Broader evidence |
 | --- | --- | --- |
 | turn timing/state | `tests/session/test_turn_manager.py`, committer/runner tests | `just test-fast`; stress if saturation-sensitive |
-| audio format/resampling/AEC | `tests/audio/`, router tests | `just test-fast`; relevant external/live tests |
+| audio format/resampling/AEC | `tests/audio/`, `tests/session/test_audio_output.py` | `just test-fast`; relevant external/live tests |
 | bridge behavior | bridge-specific tests + agent contract | `just test-contracts` |
 | provider adapter | unit + cassette + contract | `just test-contracts`; explicit live canary |
 | session lifecycle | lifecycle teardown + integration lifecycle | `just test-fast`; `just test-socket` if server-connected |
