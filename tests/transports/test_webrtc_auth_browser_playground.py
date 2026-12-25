@@ -134,8 +134,6 @@ def test_bundled_client_renders_playground_ui():
         "turn_latency",
     ):
         assert f'"{message_type}"' in html
-    # Debugger UI link and token forwarding.
-    assert 'id="debuggerLink"' in html
     assert 'new URLSearchParams(current.hash.replace(/^#/, ""))' in html
     assert 'current.searchParams.has("token")' in html
     assert 'current.searchParams.get("token")' not in html
@@ -166,7 +164,6 @@ class TestWebRTCServedPlaygroundPage(_UsesPytestTcpPortFactory):
         assert 'id="transcript"' in html
         assert 'id="latency"' in html
         assert 'id="interruption"' in html
-        assert 'id="debuggerLink"' in html
 
     async def test_connect_wires_browser_event_forwarder_to_session_bus(self):
         from easycat.events import STTFinal

@@ -22,8 +22,8 @@ from tests.examples._examples_helpers import (
 def test_bundled_browser_playground_page_serves_transcript_and_latency_ui() -> None:
     """Served-page smoke: the bundled WebRTC client that ``easycat serve`` and
     ``examples/webrtc_server.py`` serve must ship the playground widgets —
-    live transcript, interruption indicator, latency readout, the server →
-    browser events data channel, and the debugger UI link."""
+    live transcript, interruption indicator, latency readout and the server →
+    browser events data channel."""
     client = (
         REPO_ROOT / "src" / "easycat" / "transports" / "static" / "webrtc_client.html"
     ).read_text(encoding="utf-8")
@@ -32,7 +32,6 @@ def test_bundled_browser_playground_page_serves_transcript_and_latency_ui() -> N
     assert 'id="transcript"' in client
     assert 'id="latency"' in client
     assert 'id="interruption"' in client
-    assert 'id="debuggerLink"' in client
     for message_type in (
         "stt_partial",
         "stt_final",

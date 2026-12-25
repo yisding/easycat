@@ -85,9 +85,6 @@
     .line-bot::before { content: "Bot: "; font-weight: 600; color: #1565c0; }
     .line-partial { color: #888; font-style: italic; }
     .line-interrupted::after { content: " (interrupted)"; color: #c62828; font-size: 12px; }
-    .links { margin-top: 14px; font-size: 12px; }
-    .links a { color: #1565c0; text-decoration: none; }
-    .links a:hover { text-decoration: underline; }
     button {
       padding: 12px 36px;
       font-size: 16px;
@@ -146,12 +143,6 @@
       <button id="stopBtn" disabled>Stop</button>
     </div>
     <p class="info" id="connInfo"></p>
-    <p class="links">
-      <a id="debuggerLink" href="http://localhost:8765" target="_blank" rel="noopener"
-         title="Run serve_session(session) from easycat.debugger (uv sync --extra debugger --group dev)">
-        Open the EasyCat debugger UI</a>
-      to replay this session from its journal.
-    </p>
   </div>
 
 <script>
@@ -167,9 +158,8 @@ var statsSequence = 0;
 var firstReceivedAudioStatsSent = false;
 var eventsChannel = null;
 
-// Optional shared secret: easycat serve puts it in the URL fragment so it is
-// never sent in the initial HTTP request. Query-token bootstraps are ignored
-// because they can leak through request logs; scrub a legacy query if present.
+// The optional shared secret comes in the URL fragment, which a browser never sends.
+// A token in the query is ignored and removed, because addresses end up in logs.
 function readBootstrapToken() {
   var current = new URL(location.href);
   var fragment = new URLSearchParams(current.hash.replace(/^#/, ""));
@@ -294,9 +284,7 @@ function resetConversationUI() {
   botLineText = "";
 }
 
-// JSON event messages from the server (see docs/browser-playground.md):
-// stt_partial / stt_final / agent_delta / agent_final / turn_started /
-// interruption / turn_latency.
+// JSON messages from the server, listed in docs/reference/browser-protocol.md.
 function handleServerEvent(raw) {
   var event;
   try { event = JSON.parse(raw); } catch (err) { return; }
