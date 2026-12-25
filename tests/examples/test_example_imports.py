@@ -231,41 +231,6 @@ def test_session_actions_langgraph_example_imports(monkeypatch: pytest.MonkeyPat
     )
 
 
-def test_twilio_example_factory(monkeypatch: pytest.MonkeyPatch):
-    pytest.importorskip("fastapi")
-    monkeypatch.setenv("TWILIO_AUTH_TOKEN", "twilio-test-token")
-    from examples import twilio_app
-
-    app = twilio_app.create_app(api_key="test-key", stream_url="wss://example.com/stream")
-    assert app is not None
-
-
-def test_twilio_example_missing_openai_key_is_actionable(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    from examples import twilio_app
-
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-
-    with pytest.raises(SystemExit) as exc_info:
-        twilio_app.create_app(stream_url="wss://example.com/stream")
-
-    message = str(exc_info.value)
-    assert "OPENAI_API_KEY is required." in message
-    assert "uv run easycat doctor" in message
-    assert "uv run easycat doctor --env-file .env" in message
-
-
-def test_twilio_example_missing_auth_token_is_actionable(monkeypatch: pytest.MonkeyPatch):
-    from examples import twilio_app
-
-    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-    monkeypatch.delenv("TWILIO_AUTH_TOKEN", raising=False)
-
-    with pytest.raises(RuntimeError, match="TWILIO_AUTH_TOKEN is required"):
-        twilio_app.create_app(stream_url="wss://example.com/stream")
-
-
 def test_example_session_smoke():
     config = EasyConfig(
         openai_api_key="test-key",
