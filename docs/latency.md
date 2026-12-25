@@ -31,6 +31,9 @@ not happen is `-`, or `null`.
 | `vad->tts` | `vad_endpoint_to_tts_first_byte_ms` | The user has stopped speaking. | the first sound: the whole wait. The caller waits a little longer, because the VAD needs a moment to notice silence, and the sound has to travel. |
 | `barge-in` | `user_speech_start_to_bot_stopped_ms` | The user interrupts. | The bot is silent. |
 
+`easycat show` starts with `whole turn`, from the first record of the turn to the last, and that includes the time the
+bot speaks.
+
 If your STT provider decides when the user has finished, as Deepgram Flux does, its wait is part of the first number. The
 settings for silence below then do nothing.
 

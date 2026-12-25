@@ -12,7 +12,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from dataclasses import dataclass, field
+import time
+from dataclasses import dataclass
 from typing import Any, NoReturn
 
 from easycat._internal.auth import (
@@ -66,15 +67,8 @@ _WEBRTC_RECEIVE_COHORT = "transport-receive"
 # Browser-created data channel carrying session events to the playground.
 _EVENTS_CHANNEL_LABEL = "events"
 
-
-async def _wait_for_ice_gathering(pc: Any, completed: asyncio.Event) -> None:
-    """Wait briefly for a candidate-complete SDP without polling the loop."""
-    if pc.iceGatheringState == "complete":
-        return
-    try:
-        await asyncio.wait_for(completed.wait(), timeout=2.0)
-    except TimeoutError:
-        pass
+# aiortc waits five seconds for a STUN or TURN server that does not answer.
+_SLOW_ANSWER_S = 3.0
 
 
 @dataclass
@@ -84,7 +78,6 @@ class _Candidate:
     pc: Any
     outbound: OutboundAudioSource
     outbound_track: Any
-    ice_gathered: asyncio.Event = field(default_factory=asyncio.Event)
     #: What the caller says. aiortc reports it during ``setRemoteDescription``; it is read
     #: only once this is the current peer.
     inbound_track: Any | None = None
@@ -859,9 +852,16 @@ class WebRTCTransport(AudioQueueMixin):
             pc = aiortc.RTCPeerConnection(rtc_config)
             candidate = self._prepare_candidate(pc)
             await pc.setRemoteDescription(aiortc.RTCSessionDescription(sdp=sdp, type=sdp_type))
+            started = time.monotonic()
+            # Returns when the answer has every ICE candidate, which a caller behind a NAT needs.
             await pc.setLocalDescription(await pc.createAnswer())
-            # The answer carries every ICE candidate, which a caller behind a NAT needs.
-            await _wait_for_ice_gathering(pc, candidate.ice_gathered)
+            waited = time.monotonic() - started
+            if waited > _SLOW_ANSWER_S:
+                logger.warning(
+                    "The caller waited %.0f s for a STUN or TURN server that did not answer. "
+                    "If browser and server share a network, turn them off with ice_servers=[].",
+                    waited,
+                )
         except asyncio.CancelledError as cancellation:
             await self._raise_cancelled_offer_after_peer_close(pc, cancellation)
         except Exception as error:  # whatever failed, the caller gets an answer
@@ -875,11 +875,6 @@ class WebRTCTransport(AudioQueueMixin):
             outbound._bind_event_scope(self._emit_scope)
         candidate = _Candidate(pc, outbound, outbound.create_track())
         pc.addTrack(candidate.outbound_track)
-
-        @pc.on("icegatheringstatechange")
-        def on_ice_gathering_state_change() -> None:
-            if pc.iceGatheringState == "complete":
-                candidate.ice_gathered.set()
 
         @pc.on("track")
         def on_track(track: Any) -> None:

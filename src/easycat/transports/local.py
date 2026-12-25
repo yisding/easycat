@@ -565,7 +565,7 @@ class LocalTransport(AudioQueueMixin):
             or self._out_queue.qsize() >= self._tone_preroll_frames
         ):
             # A complete in-band DTMF burst may be shorter than the pre-roll,
-            # and a long one is paced by the router to a window that may be
+            # and a long one is paced by the session to a window that may be
             # shorter too: start playout now instead of waiting for unrelated
             # later audio (or stalling the burst's pacing).
             self._primed = True
@@ -587,7 +587,7 @@ class LocalTransport(AudioQueueMixin):
                 data, dtmf_tone = self._aec_ref_queue.get_nowait()
             except thread_queue.Empty:
                 break
-            # The tone flag lets the router mask the journaled copy of the
+            # The tone flag lets the session mask the journaled copy of the
             # frame however late it is drained; AEC still gets the real PCM.
             frames.append(
                 AudioChunk(data=data, format=self._audio_format, _easycat_dtmf_tone=dtmf_tone)

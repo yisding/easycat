@@ -13,13 +13,18 @@ PORTAUDIO_INSTALL_FIX = (
 )
 
 
-def _extra_install_hint(extra: str | None) -> str:
-    if extra is None:
-        return ""
+def install_hint(*extras: str) -> str:
+    """Say how to install ``extras``, next to those that are there already."""
+    options = " ".join(f"--extra {extra}" for extra in extras)
+    # Without ``--inexact``, ``uv sync`` removes every extra that it does not name.
     return (
-        f" Install with: uv add 'easycat[{extra}]'. "
-        f"From the EasyCat repo, use: uv sync --extra {extra} --group dev."
+        f"Install with: uv add 'easycat[{','.join(extras)}]'. "
+        f"From the EasyCat repo, use: uv sync --inexact {options}."
     )
+
+
+def _extra_install_hint(extra: str | None) -> str:
+    return "" if extra is None else f" {install_hint(extra)}"
 
 
 def _coded_extra_error(exc: ImportError, extra: str | None) -> ImportError:

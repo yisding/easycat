@@ -53,6 +53,18 @@ class TestOffer:
         assert received is new_chunk
         await audio_iter.aclose()
 
+    async def test_the_log_says_why_a_caller_waited_for_a_stun_server(self, monkeypatch, caplog):
+        _install_fake_webrtc_modules(monkeypatch)
+        transport = WebRTCTransport()
+        transport._prepare_external_signaling(_FakeWeb)
+
+        assert (await transport._handle_offer(_FakeOfferRequest())).status == 200
+        assert "STUN" not in caplog.text
+
+        monkeypatch.setattr("easycat.transports.webrtc._SLOW_ANSWER_S", 0.0)
+        assert (await transport._handle_offer(_FakeOfferRequest())).status == 200
+        assert "turn them off with ice_servers=[]" in caplog.text
+
     async def test_repeated_offer_drains_stale_audio_without_replacing_queue(self, monkeypatch):
         _install_fake_webrtc_modules(monkeypatch)
         transport = WebRTCTransport()

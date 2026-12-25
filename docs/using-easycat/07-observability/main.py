@@ -8,7 +8,7 @@ No mode needs a key, a microphone, or a network.
 
 Dependencies:
     uv sync --group dev
-    uv sync --extra debugger --group dev  # browser UI only
+    uv sync --inexact --extra debugger  # browser UI only
 
 Run:
     uv run python docs/using-easycat/07-observability/main.py incidents OUTPUT_DIR

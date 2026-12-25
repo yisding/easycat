@@ -8,6 +8,7 @@ token in the TwiML ties the connection to the call.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -25,6 +26,8 @@ if TYPE_CHECKING:
 __all__ = ["TwilioServerConfig", "serve"]
 
 _WEBHOOK_PATH = "/twiml"
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -123,6 +126,11 @@ async def _handle_twiml_request(
         params=form_items,
         signature=signature,
     ):
+        logger.warning(
+            "Refused a webhook: its signature does not match the auth token and the address "
+            "%s. If Twilio calls another address, set public_twiml_url to that one.",
+            public_url,
+        )
         return web.Response(status=403, text="Twilio signature validation failed")
     if line_is_busy():
         return web.Response(text=twiml_reject("busy"), content_type="application/xml")

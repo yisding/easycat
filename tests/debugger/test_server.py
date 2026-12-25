@@ -157,4 +157,4 @@ def test_without_aiohttp_the_error_says_what_to_install(monkeypatch: Any) -> Non
     with pytest.raises(RuntimeError) as error:
         serve_session(make_text_session())
     assert "uv add 'easycat[debugger]'" in str(error.value)
-    assert "uv sync --extra debugger --group dev" in str(error.value)
+    assert "uv sync --inexact --extra debugger" in str(error.value)

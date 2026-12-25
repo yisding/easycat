@@ -28,11 +28,7 @@ TURN_AUDIO_LOG_MAXLEN = 10_000
 
 @runtime_checkable
 class TurnHandle(Protocol):
-    """The contract between Session and turn-running collaborators.
-
-    Session is the single authority on the active turn.  Collaborators read
-    and write through this handle rather than holding ``Session`` refs.
-    """
+    """How the parts of a session read and change the current turn, which the session keeps."""
 
     @property
     def current(self) -> TurnContext | None: ...

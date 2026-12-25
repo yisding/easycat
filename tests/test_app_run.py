@@ -139,6 +139,42 @@ def test_an_empty_line_ends_a_text_chat(
     assert capsys.readouterr().out.splitlines() == ["You said hello"]
 
 
+class _FailsOnce:
+    """An agent that cannot answer the first time."""
+
+    def __init__(self) -> None:
+        self.asked = 0
+
+    async def run(self, text: str) -> str:
+        self.asked += 1
+        if self.asked == 1:
+            raise RuntimeError("the API key is missing")
+        return f"You said {text}"
+
+
+def test_somebody_who_types_sees_why_an_answer_failed_and_can_go_on(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _type(monkeypatch, "hello\nhello again\n")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+
+    make_app(agent=_FailsOnce).run("text")
+
+    output = capsys.readouterr()
+    assert "The bot could not answer. RuntimeError: the API key is missing" in output.err
+    assert "bot: You said hello again" in output.out
+    assert [record for record in caplog.records if record.levelno >= logging.WARNING] == []
+
+
+def test_a_failed_answer_ends_a_script(monkeypatch: pytest.MonkeyPatch) -> None:
+    _type(monkeypatch, "hello\nhello again\n")
+
+    with pytest.raises(RuntimeError, match="the API key is missing"):
+        make_app(agent=_FailsOnce).run("text")
+
+
 async def test_push_to_talk_listens_to_the_keyboard(
     microphone: type[Microphone], monkeypatch: pytest.MonkeyPatch
 ) -> None:

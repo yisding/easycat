@@ -1,9 +1,9 @@
-"""Leaf concurrency primitives with explicit survivor ownership.
+"""Limited waits for tasks, and a place for the tasks that do not end in time.
 
-This module intentionally has no intra-package imports. It is the low-level
-home for cancellation bookkeeping and for work that may outlive a bounded
-teardown wait. Higher-level lifecycle scopes add policy; these types only
-provide ownership, admission, and settlement mechanics.
+A provider's cleanup can ignore its cancellation. The waits here give up at a deadline
+and *park* such a task: a registry keeps a reference to it until it ends, and allows only
+so many of them. :mod:`easycat._internal.task_scope` builds on this and decides who waits
+for how long. This module imports nothing from the rest of the package.
 """
 
 from __future__ import annotations

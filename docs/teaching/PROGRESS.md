@@ -17,7 +17,7 @@ own `main.py` scripts usually need both; each chapter lists its prerequisites.
 - [ ] **Predict:** You halve the rate of a 6,000 Hz tone, from 16,000 to 8,000 samples a second, by
   throwing away every second sample. What do you hear? And how long does one second of 24,000 Hz
   audio last if you play it as 16,000 Hz?
-- [ ] **Check:** `uv run python docs/teaching/00-hello-audio/pcm_lab.py`.
+- [ ] **Check:** `uv run python docs/teaching/00-hello-audio/pcm_lab.py`
 - [ ] **Explain:** Say why the filter has to come before the skipping, and why no program can tell
   from the bytes alone that the rate is wrong.
 - [ ] **Practice:** [the exercises](./00-hello-audio/EXERCISES.md), then all 6
@@ -29,7 +29,7 @@ own `main.py` scripts usually need both; each chapter lists its prerequisites.
 
 - [ ] **Predict:** Chunks are 20 ms long, and now and then one arrives up to 48 ms late. How many
   should the speaker collect before it starts, so that you never hear a gap? What does that cost?
-- [ ] **Check:** `uv run python docs/teaching/01-echo/buffer_probe.py`.
+- [ ] **Check:** `uv run python docs/teaching/01-echo/buffer_probe.py`
 - [ ] **Explain:** Say why the run that started at once ends up just as late, and why you would
   rather wait before the first word.
 - [ ] **Practice:** [the exercises](./01-echo/EXERCISES.md), then all 5
@@ -41,7 +41,7 @@ own `main.py` scripts usually need both; each chapter lists its prerequisites.
 
 - [ ] **Predict:** A caller says "Set a timer for fifty minutes", takes a breath, and adds "and
   call it pasta". What is the agent asked to do if you act on every partial? On every final?
-- [ ] **Check:** `uv run python docs/teaching/02-transcribe/partial_policy_probe.py`.
+- [ ] **Check:** `uv run python docs/teaching/02-transcribe/partial_policy_probe.py`
 - [ ] **Explain:** Name one thing you can safely do with a partial, and one that has to wait until
   the caller has finished.
 - [ ] **Practice:** [the exercises](./02-transcribe/EXERCISES.md), then all 6
@@ -54,7 +54,7 @@ own `main.py` scripts usually need both; each chapter lists its prerequisites.
 - [ ] **Predict:** A bot replies when it has heard nothing new for 500 ms. Ten people each take one
   ordinary turn. How many get cut off? How long would the bot have to wait before nobody is, and
   who pays for that?
-- [ ] **Check:** `uv run python docs/teaching/03-parrot-naive/timeout_policy_probe.py`.
+- [ ] **Check:** `uv run python docs/teaching/03-parrot-naive/timeout_policy_probe.py`
 - [ ] **Explain:** Say which of the two mistakes you would rather make on a support line, and why
   no number avoids both.
 - [ ] **Practice:** [the exercises](./03-parrot-naive/EXERCISES.md), then all 6
@@ -67,7 +67,7 @@ own `main.py` scripts usually need both; each chapter lists its prerequisites.
 - [ ] **Predict:** Someone says "hello". The VAD wants 250 ms of speech before it is sure, and only
   then does sound go to STT. Which part of the word gets through? How much of the past must you
   keep to save all of it: 250 ms, 300 ms, or more?
-- [ ] **Check:** `uv run python docs/teaching/04-vad-preroll/preroll_probe.py`.
+- [ ] **Check:** `uv run python docs/teaching/04-vad-preroll/preroll_probe.py`
 - [ ] **Explain:** Say why the VAD was sure later than 250 ms after the word began, and what that
   means for the size of the pre-roll.
 - [ ] **Practice:** [the exercises](./04-vad-preroll/EXERCISES.md), then all 6
@@ -80,7 +80,7 @@ own `main.py` scripts usually need both; each chapter lists its prerequisites.
 - [ ] **Predict:** End silence and STT take 650 ms. The model starts writing after 400 ms and then
   writes 50 tokens a second. The voice needs 250 ms to start. If the bot waits for the whole reply,
   how long is the silence for a 5-token reply, and for a 150-token one?
-- [ ] **Check:** `uv run python docs/teaching/05-blocking-agent/gap_decomposition_probe.py`.
+- [ ] **Check:** `uv run python docs/teaching/05-blocking-agent/gap_decomposition_probe.py`
 - [ ] **Explain:** Say which part of the LLM step the user has to wait for in any design, and which
   part only this bot makes them wait for.
 - [ ] **Practice:** [the exercises](./05-blocking-agent/EXERCISES.md), then all 6
@@ -93,7 +93,7 @@ own `main.py` scripts usually need both; each chapter lists its prerequisites.
 - [ ] **Predict:** Four replies are spoken whole and then sentence by sentence: one short sentence,
   five sentences, `Sure!` plus a long sentence, and one long sentence. Which of them start sooner
   by sentence, and which one has a hole in the middle?
-- [ ] **Check:** `uv run python docs/teaching/06-streaming-agent/overlap_probe.py`.
+- [ ] **Check:** `uv run python docs/teaching/06-streaming-agent/overlap_probe.py`
 - [ ] **Explain:** Say what has to be true of a reply before streaming can help it, and what the
   voice was doing during the hole.
 - [ ] **Practice:** [the exercises](./06-streaming-agent/EXERCISES.md), then all 6
@@ -106,7 +106,7 @@ own `main.py` scripts usually need both; each chapter lists its prerequisites.
 - [ ] **Predict:** A tool takes 50, 500, 1,500 or 4,000 ms, and the bot says `Let me check.` if it
   has waited 300 ms. In which cases does the answer itself come sooner? When is the user still left
   in silence for seconds?
-- [ ] **Check:** `uv run python docs/teaching/07-tools/tool_timeline_probe.py`.
+- [ ] **Check:** `uv run python docs/teaching/07-tools/tool_timeline_probe.py`
 - [ ] **Explain:** The 50 ms tool still leaves 1,420 ms of silence. Say where that time goes.
 - [ ] **Practice:** [the exercises](./07-tools/EXERCISES.md), then all 6
   [self-check](./07-tools/EXERCISES.md#self-check) questions from memory.
@@ -118,7 +118,7 @@ own `main.py` scripts usually need both; each chapter lists its prerequisites.
 - [ ] **Predict:** Twelve pauses are judged by silence alone (200, 500 and 800 ms) and by
   smart-turn. Which silence length avoids both cutting people off and making them wait? How long
   does smart-turn take when it says done, and when it says not done?
-- [ ] **Check:** `uv run python docs/teaching/08-smart-turn/endpoint_wait_probe.py`.
+- [ ] **Check:** `uv run python docs/teaching/08-smart-turn/endpoint_wait_probe.py`
 - [ ] **Explain:** Smart-turn's slow case is slower than plain 800 ms silence. Say why it is still
   quicker on average, and when it would not be.
 - [ ] **Practice:** [the exercises](./08-smart-turn/EXERCISES.md), then all 6
@@ -131,7 +131,7 @@ own `main.py` scripts usually need both; each chapter lists its prerequisites.
 - [ ] **Predict:** A model writes a recipe of six sentences. The voice makes sound five times
   faster than it plays, and the program holds back while two seconds are waiting. You interrupt
   after four seconds of sound. How much was written, how much was sent, and how much did you hear?
-- [ ] **Check:** `uv run python docs/teaching/09-interruption/heard_probe.py`.
+- [ ] **Check:** `uv run python docs/teaching/09-interruption/heard_probe.py`
 - [ ] **Explain:** Say what goes wrong in the next turn if the history keeps the written text, and
   what still goes wrong if it keeps the sent text.
 - [ ] **Practice:** [the exercises](./09-interruption/EXERCISES.md), then all 6
@@ -157,7 +157,7 @@ Your answer is ready when it covers all four of these:
 - [ ] **Predict:** An echo canceller is told what the speaker plays, and has to find out by itself
   that the sound comes back 30 ms later. How long does it need? What if it is told 20 ms too early,
   or half a second too early?
-- [ ] **Check:** `uv run python docs/teaching/10-cleaning-signal/echo_canceller_probe.py`.
+- [ ] **Check:** `uv run python docs/teaching/10-cleaning-signal/echo_canceller_probe.py`
 - [ ] **Explain:** Say why 20 ms does no harm and half a second does, although the canceller is not
   told about either.
 - [ ] **Practice:** [the exercises](./10-cleaning-signal/EXERCISES.md), then all 6
@@ -169,7 +169,7 @@ Your answer is ready when it covers all four of these:
 
 - [ ] **Predict:** The transcript is ready about 200 ms after the user goes quiet, and the agent is
   asked about 300 ms later. What is EasyCat doing in between, and which record says so?
-- [ ] **Check:** `uv run python docs/teaching/11-journal/real_turn.py`.
+- [ ] **Check:** `uv run python docs/teaching/11-journal/real_turn.py`
 - [ ] **Explain:** Name the largest part of the time before the first `tts_audio`, and what would
   go wrong more often if you shortened it.
 - [ ] **Practice:** [the exercises](./11-journal/EXERCISES.md), then all 6
@@ -181,7 +181,7 @@ Your answer is ready when it covers all four of these:
 
 - [ ] **Predict:** You can take 200 ms off the agent, or 200 ms off the wait at the end of the
   turn. What does each do to the dashboard's number, and what does it do for the caller?
-- [ ] **Check:** `uv run python docs/teaching/12-evals-and-latency/where_is_the_wait.py`.
+- [ ] **Check:** `uv run python docs/teaching/12-evals-and-latency/where_is_the_wait.py`
 - [ ] **Explain:** Say which of the two changes can make the bot worse in another way, and what you
   would count to notice it.
 - [ ] **Practice:** [the exercises](./12-evals-and-latency/EXERCISES.md), then all 6
@@ -207,7 +207,6 @@ Your answer is ready when it covers all four of these:
   final text after 300 ms. If you buy an STT that needs only 30 ms, how much sooner does the bot
   answer?
 - [ ] **Check:** `uv run python docs/teaching/13-swap-providers-and-transports/critical_path_probe.py`
-  .
 - [ ] **Explain:** Say which two waits run side by side, and which waits always add up.
 - [ ] **Practice:** [the exercises](./13-swap-providers-and-transports/EXERCISES.md), then all 6
   [self-check](./13-swap-providers-and-transports/EXERCISES.md#self-check) questions from memory.
@@ -218,7 +217,7 @@ Your answer is ready when it covers all four of these:
 
 - [ ] **Predict:** The caller interrupts half a second into a seven-sentence forecast. What does
   each agent believe it has told the caller?
-- [ ] **Check:** `uv run python docs/teaching/14-bring-your-own-agent/barge_in_probe.py`.
+- [ ] **Check:** `uv run python docs/teaching/14-bring-your-own-agent/barge_in_probe.py`
 - [ ] **Explain:** Describe what the caller would notice on the next question if the history were
   left as it is.
 - [ ] **Practice:** [the exercises](./14-bring-your-own-agent/EXERCISES.md), then all 6
@@ -242,7 +241,7 @@ Your answer is ready when it covers all four of these:
 
 - [ ] **Predict:** Caller B's agent waits 1.2 seconds for a database. Under which of the three ways
   of writing that wait does caller A's call freeze too?
-- [ ] **Check:** `uv run python docs/teaching/15-operate-in-production/neighbour_stall_probe.py`.
+- [ ] **Check:** `uv run python docs/teaching/15-operate-in-production/neighbour_stall_probe.py`
 - [ ] **Explain:** Explain why caller A suffers although nothing in caller A's code is slow.
 - [ ] **Practice:** [the exercises](./15-operate-in-production/EXERCISES.md), then all 6
   [self-check](./15-operate-in-production/EXERCISES.md#self-check) questions from memory.

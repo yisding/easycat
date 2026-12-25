@@ -140,8 +140,8 @@ class PhoneServerConfig(ServerConfig):
         """Return who may read ``GET /metrics``.
 
         The webhook server must be public, and it starts without a token because the provider
-        signs its requests. The numbers are not public: without a token they can be read on this
-        computer only. A blank token refuses everybody.
+        signs its requests. The numbers are not public. Without a token, a server that others
+        can reach refuses everybody: that is what a blank token does.
         """
         auth = self.auth()
         if auth is None and not is_loopback_host(self.host):

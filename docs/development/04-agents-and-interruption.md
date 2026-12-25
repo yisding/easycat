@@ -49,7 +49,7 @@ flowchart LR
     BRIDGES["framework bridges"]
     GRAMMAR["AgentBridgeEvent grammar"]
     STAGE["AgentStage"]
-    SESSION["TurnRunner + session events"]
+    SESSION["SpokenReply + session events"]
 
     FRAMEWORKS --> BRIDGES --> GRAMMAR --> STAGE --> SESSION
 ```
@@ -70,22 +70,22 @@ so LangGraph detection must happen first.
 ```mermaid
 flowchart TD
     INPUT["agent input"]
-    URL{"URL string?"}
     RUNNER{"AgentRunner?"}
     BRIDGE{"already AgentBridge?"}
+    URL{"URL string?"}
     CUSTOM{"custom detector?"}
     BUILTIN{"ordered built-in adapter?"}
     PLAIN["plain async run(text)"]
     ERROR["reject unsupported/realtime shape"]
     DONE["use bridge"]
 
-    INPUT --> URL
-    URL -->|yes| DONE
-    URL -->|no| RUNNER
-    RUNNER -->|yes| INPUT
+    INPUT --> RUNNER
+    RUNNER -->|yes: adapt what is inside| INPUT
     RUNNER -->|no| BRIDGE
     BRIDGE -->|yes| DONE
-    BRIDGE -->|no| CUSTOM
+    BRIDGE -->|no| URL
+    URL -->|yes| ERROR
+    URL -->|no| CUSTOM
     CUSTOM -->|yes| DONE
     CUSTOM -->|no| BUILTIN
     BUILTIN -->|match| DONE
@@ -93,10 +93,10 @@ flowchart TD
     BUILTIN -->|no match| PLAIN
 ```
 
-The URL check runs before everything else, including registered custom
-detectors: a URL string resolves to `RemoteResponsesAPIBridge` immediately, so
-a detector predicate never sees URL-shaped input. Custom detectors take
-precedence over the built-in framework adapters only.
+A URL string is refused before any detector sees it, because a URL does not say
+which model to use. The error names `RemoteResponsesAPIBridge(base_url=...,
+model=...)`, which the user constructs. Custom detectors take precedence over the
+built-in framework adapters.
 
 Plain `async run(text) -> str` objects are wrapped by
 [`AgentRunner`](../../src/easycat/agents/runner.py), which
@@ -140,16 +140,18 @@ wrapped history; raw bridges may receive stage-owned shadow history. Tracking
 both would double-add messages. A caller-id system prefix is transient context
 for the current turn and must not be folded into persistent history.
 
-## 4.4 TurnRunner: Transcript to Concurrent Agent and TTS
+## 4.4 From a Transcript to Concurrent Agent and TTS
 
-[`TurnRunner`](../../src/easycat/session/_turn_runner.py) connects the control
-plane to the agent and speech data planes:
+[`TurnRunner`](../../src/easycat/session/_turn_runner.py) gets the transcript of a
+turn that has ended, and [`SpokenReply`](../../src/easycat/session/_spoken_reply.py)
+answers it:
 
 ```mermaid
 sequenceDiagram
     participant TM as TurnManager
     participant C as STTCommitter
     participant R as TurnRunner
+    participant S as SpokenReply
     participant A as AgentStage
     participant B as stream buffer
     participant T as TTS consumer
@@ -158,14 +160,15 @@ sequenceDiagram
     TM-->>R: TurnEnded
     R->>C: settle/end STT
     C-->>R: committed transcript
+    R->>S: run(transcript)
     par agent producer
-        R->>A: execute_streaming(transcript)
+        S->>A: execute_streaming(transcript)
         A-->>B: text/tool/done events
     and TTS consumer
         B-->>T: bounded TTSInput queue
         T->>O: synthesized audio chunks
     end
-    R->>R: settle final text, errors, history, state
+    S->>S: settle final text, errors, history, state
 ```
 
 `SpokenReply.run()` launches two owned tasks:
@@ -208,10 +211,9 @@ Two of the wrappers are more than `asyncio.wait_for`:
   the original deadline, so a provider that emits markers promptly and audio
   never does still times out.
 
-Consumers are `session/_stt_committer.py`, `_turn_runner.py`,
-`_tts_scheduler.py`, `session/_tts_synthesizer.py`, and
-`agents/runner.py`. Users set them with `VoiceApp(timeouts=...)`. These are *stage*
-budgets and are distinct from
+Their consumers are `_stt_committer.py`, `_spoken_reply.py`, `_preemptive.py` and
+`_tts_synthesizer.py` in `session/`, and `agents/runner.py`. Users set them with
+`VoiceApp(timeouts=...)`. These are *stage* budgets and are distinct from
 the teardown budgets in
 [`_internal/teardown_budgets.py`](../../src/easycat/_internal/teardown_budgets.py) discussed in
 §2.6 — one bounds how long a stage may take to answer, the other bounds how
@@ -303,7 +305,7 @@ flowchart LR
     TOOL["agent tool"]
     API["SessionActions API"]
     QUEUE["session-owned action queue"]
-    RUNNER["TurnRunner drain point"]
+    RUNNER["SessionActionRunner\nafter the reply"]
     EXEC["matching SessionActionExecutor"]
     EVENTS["requested / started /\ncompleted / failed events"]
 
@@ -338,7 +340,7 @@ sequenceDiagram
     participant TTS as TTS + outbound queue
     participant X as Transport
     participant E as EventBus
-    participant R as TurnRunner
+    participant R as SpokenReply
     participant A as Agent bridge
 
     TM->>S: begin barge-in
@@ -353,7 +355,7 @@ sequenceDiagram
 
 The first responsibility is audible cutoff. Model generation and tool cleanup
 can be slower. `TurnCancellation.begin_barge_in` does the cutoff and emits the
-`Interruption` event, which the journal records once. `TurnRunner` holds the
+`Interruption` event, which the journal records once. `SpokenReply` holds the
 interruption-mode policy: it applies the history change through
 [`session/interruption.py`](../../src/easycat/session/interruption.py) when the
 cancelled streaming turn unwinds, and journals the outcome.

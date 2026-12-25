@@ -12,7 +12,7 @@ import asyncio
 from collections.abc import Callable
 from typing import Any, Protocol, runtime_checkable
 
-from easycat.telephony._install import TELEPHONY_INSTALL_HINT
+from easycat._internal.extras import install_hint
 
 
 class OutboundCallUpdater(Protocol):
@@ -59,7 +59,7 @@ class TwilioRestOutboundClient:
         except ImportError:
             raise ImportError(
                 "The 'twilio' package is required for OutboundCallManager. "
-                + TELEPHONY_INSTALL_HINT
+                + install_hint("twilio")
             ) from None
         # Validate before handing the credentials to the SDK: an empty pair
         # makes the Twilio client raise its own opaque error, which would mask

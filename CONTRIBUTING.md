@@ -33,9 +33,9 @@ your package manager, or copy the commands out of the short [`justfile`](justfil
 
 CI runs the same commands, and also other Python versions, the oldest supported dependencies, and the finished package.
 
-To work on a part that needs an extra, install it, for example with
-`uv sync --group dev --extra browser --extra twilio --extra telnyx` for the servers. Tests for extras that you do not have
-are skipped. If you see strange warnings after a merge, run `uv sync --group dev` again.
+To work on a part that needs an extra, add it to what you have, for example with
+`uv sync --inexact --extra browser --extra twilio --extra telnyx` for the servers. Tests for extras that you do not have
+are skipped. If you see strange warnings after a merge, run your `uv sync` command again.
 
 Some files are generated. After a change to an error code in [`src/easycat/errors.py`](src/easycat/errors.py), run
 `uv run python scripts/regen_error_codes.py`. After a change to a script in `docs/teaching/`, run
@@ -75,15 +75,26 @@ throw away, remove keys, account ids and times, and update the file and the orde
 A provider can live in a package of its own, and [Extending EasyCat](docs/extending/README.md) says how. For one that
 belongs into EasyCat:
 
-1. Write one file in `src/easycat/stt/` or `src/easycat/tts/`, with the provider and a config dataclass. Use the names that
-   the others use: `api_key`, `model`, `voice`, `language`, `base_url`, `sample_rate`.
-2. Add one `ProviderSpec` to `_CATALOG` in `factory.py` next to it. `easycat doctor`, `easycat init` and the removal of
-   secrets read it too.
-3. If it needs a package, add an extra to `pyproject.toml`, and to `all`.
-4. For a VAD, a transport or an agent framework, add a row with its adapter and its extra to
-   `tests/contracts/provider_surface_matrix.py`.
-5. Test it with the contract suite from `easycat.testing`, in `tests/contracts/`, and test what is special about it in
-   `tests/stt/` or `tests/tts/`. The [list of contract tests](tests/contracts/README.md) says what is checked where.
+1. Write one file in `src/easycat/stt/` or `src/easycat/tts/`, with the provider and a config dataclass. The docstring of
+   the package says which class to start from. Over HTTP, a voice takes less than 100 lines, as in
+   [`tts/openai.py`](src/easycat/tts/openai.py). Use the names that the others use: `api_key`, `model`, `voice`,
+   `language`, `base_url`, `sample_rate`.
+2. Add one `ProviderSpec` to `_CATALOG` in `factory.py` next to it. `easycat doctor` and `easycat init` read it too. Add
+   the domain of its API to `_internal/provider_domains.py`, so that addresses are taken out of recordings.
+3. Export both classes in `__init__.py`, once for type checkers and once for the import.
+4. If it needs a package, add an extra to `pyproject.toml`, and to `all`.
+5. Add it to the contract tests in `tests/contracts/test_stt_provider_contracts.py` or `test_tts_provider_contracts.py`,
+   and test what is special about it in `tests/stt/` or `tests/tts/`. The
+   [list of contract tests](tests/contracts/README.md) says what is checked where.
+6. Name it in [`docs/reference/voice-app.md`](docs/reference/voice-app.md), and in [chapter 2 of the
+   tutorial](docs/using-easycat/02-providers-and-voices/README.md) with its options.
+
+If you forget the table, the domain, the export or the contract tests, `just test` fails and says what is missing.
+
+## Adding something else
+
+The textbook has a [recipe](docs/development/10-guided-change-recipes.md) for an event, a journal record, a transport, a
+documentation page and more. Each names the files to change and the tests to run.
 
 ## A pull request
 

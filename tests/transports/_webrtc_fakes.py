@@ -161,7 +161,6 @@ class _FakeRTCPeerConnection:
     def __init__(self, config: _FakeRTCConfiguration) -> None:
         self.config = config
         self.connectionState = "new"
-        self.iceGatheringState = "complete"
         self.localDescription: _FakeSessionDescription | None = None
         self.remoteDescription: _FakeSessionDescription | None = None
         self.closed = False

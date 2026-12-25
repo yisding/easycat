@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 from easycat._internal.env import data_root
-from easycat._internal.extras import get_package_version, is_installed
+from easycat._internal.extras import get_package_version
 from easycat.cli.diagnose._results import CheckResult, Status, fix_for
 
 _MIN_FREE_MB = 500
@@ -26,18 +26,8 @@ def check_python_version() -> CheckResult:
 
 
 def check_easycat_version() -> CheckResult:
-    """The version of EasyCat, and which of its larger extras are there."""
-    extras = {
-        "openai-agents": "agents",
-        "pydantic-ai": "pydantic_ai",
-        "local": "sounddevice",
-        "smart-turn": "onnxruntime",
-    }
-    installed = [extra for extra, module in extras.items() if is_installed(module)]
-    detail = f"easycat {get_package_version('easycat')}"
-    if installed:
-        detail += f" (extras: {', '.join(installed)})"
-    return CheckResult("easycat_version", "ok", detail)
+    """The version of EasyCat."""
+    return CheckResult("easycat_version", "ok", f"easycat {get_package_version('easycat')}")
 
 
 def check_onnxruntime() -> CheckResult:
@@ -46,9 +36,9 @@ def check_onnxruntime() -> CheckResult:
     try:
         import onnxruntime  # noqa: F401
     except ImportError:
-        status, detail = "skip", "onnxruntime not installed (smart-turn extra is optional)"
+        status, detail = "skip", "not installed; the extras silero-vad and smart-turn have it"
     else:
-        status, detail = "ok", "onnxruntime importable"
+        status, detail = "ok", "works"
     return CheckResult("onnxruntime", status, detail, "optional", probe="import")
 
 

@@ -47,4 +47,4 @@ class LoudnessVAD(_VADBase):
 
 def assert_extra_hint(message: str, extra: str) -> None:
     assert f"uv add 'easycat[{extra}]'" in message
-    assert f"uv sync --extra {extra} --group dev" in message
+    assert f"uv sync --inexact --extra {extra}" in message

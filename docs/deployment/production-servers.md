@@ -78,8 +78,11 @@ phone servers have it too. For the browser server it is `transport.offer_request
 A browser gives a page the microphone only on `localhost` or over HTTPS. Put nginx, Caddy or a load balancer with a
 certificate in front of the server.
 
-The sound itself does not go through that proxy. It uses WebRTC, over UDP, directly between browser and server. If one of
-them is behind a strict firewall, they need a TURN server, which passes the sound on:
+The sound itself does not go through that proxy. It uses WebRTC, over UDP, directly between browser and server. To find a
+way through a router, both ask a public STUN server of Google for their address. If that server is out of reach, a caller
+waits about seven seconds. Browser and server in the same network do not need it: use `BrowserServerConfig(ice_servers=[])`.
+
+If one of them is behind a strict firewall, they need a TURN server, which passes the sound on:
 
 | Variable | What it is |
 |---|---|
@@ -141,7 +144,9 @@ web = FastAPI()
 @web.websocket("/talk")
 async def talk(socket: WebSocket) -> None:
     given = socket.headers.get("authorization", "")
-    if not secrets.compare_digest(given, f"Bearer {os.environ['TALK_TOKEN']}"):
+    expected = f"Bearer {os.environ['TALK_TOKEN']}"
+    # As bytes, because the comparison raises on text that is not ASCII.
+    if not secrets.compare_digest(given.encode(), expected.encode()):
         await socket.close()
         return
     await calls.run(bot.session(WebSocketTransport.from_starlette(socket)))
@@ -187,7 +192,7 @@ healthy, so do not restart it.
 | `requests_total` | HTTP requests, without WebSocket connections |
 | `sessions_rejected_total` | callers who were turned away because the server was full, was shutting down, or did not like their token |
 
-On a phone server, set `EASYCAT_SERVE_TOKEN` to read `/metrics` from another machine.
+A phone server starts without `EASYCAT_SERVE_TOKEN`, but then it refuses everybody who asks for `/metrics`.
 [Observability](../observability.md#metrics-and-traces) has the metrics for OpenTelemetry.
 
 ## Behind a load balancer

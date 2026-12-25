@@ -118,7 +118,8 @@ the middle of a call:
   TTS.
 
 Frameworks differ in how they name things, and the bridge takes care of that. This LlamaIndex
-workflow needs no model, so it is a good first test after `uv sync --extra llama-agents`:
+workflow needs no model, so it is a good first test. Install the framework with
+`uv sync --inexact --extra llama-agents`:
 
 ```python
 from workflows import Workflow, step

@@ -31,7 +31,7 @@ Mode = Literal["latency", "matrix", "run"]
 class BridgeChoice:
     input_surface: str
     adapter: str
-    install: str
+    extra: str
 
 
 BRIDGE_CHOICES = (
@@ -40,9 +40,9 @@ BRIDGE_CHOICES = (
     BridgeChoice("LangChain Runnable", "LangChainBridge", "langchain + model package"),
     BridgeChoice("compiled LangGraph", "LangGraphBridge", "langgraph + model package"),
     BridgeChoice("LlamaIndex Workflow", "LlamaAgentsBridge", "llama-agents"),
-    BridgeChoice("Responses API URL", "RemoteResponsesAPIBridge", "core HTTP client"),
-    BridgeChoice("on_user_turn workflow", "GenericWorkflowBridge", "no framework extra"),
-    BridgeChoice("async run agent", "AgentRunner", "no framework extra"),
+    BridgeChoice("agent server at a URL", "RemoteResponsesAPIBridge, made by you", "none"),
+    BridgeChoice("on_user_turn workflow", "GenericWorkflowBridge", "none"),
+    BridgeChoice("async run agent", "AgentRunner", "none"),
 )
 
 
@@ -105,9 +105,9 @@ def parse_mode() -> Mode:
 
 
 def print_matrix() -> None:
-    print("Agent input -> EasyCat adapter [install]")
+    print("Agent input -> EasyCat adapter [extra]")
     for choice in BRIDGE_CHOICES:
-        print(f"- {choice.input_surface} -> {choice.adapter} [{choice.install}]")
+        print(f"- {choice.input_surface} -> {choice.adapter} [{choice.extra}]")
 
     workflow = SupportWorkflow()
     adapted_workflow = auto_adapt_agent(workflow)

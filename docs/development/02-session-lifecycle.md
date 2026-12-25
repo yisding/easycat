@@ -123,13 +123,13 @@ frozen `SessionWiringContext` of typed getters and callbacks:
 flowchart LR
     SESSION["Session\nmutable live state"]
     WIRING["SessionWiringContext\nlate-binding callables"]
-    ROUTER["AudioInput\nAudioOutput"]
+    AUDIO["AudioInput\nAudioOutput"]
     COMMIT["STTCommitter"]
     SCHED["TTSScheduler"]
-    RUNNER["TurnRunner"]
+    RUNNER["TurnRunner\nSpokenReply"]
 
     SESSION --> WIRING
-    WIRING --> ROUTER
+    WIRING --> AUDIO
     WIRING --> COMMIT
     WIRING --> SCHED
     WIRING --> RUNNER
@@ -246,9 +246,9 @@ terminal journal records. It owns runtime work such as:
 Session constructs an explicit lifecycle root backed by one
 `RuntimeSupervisor`/`SurvivorRegistry`. Named child scopes register beneath
 that root and share both quotas; a parent drain recursively includes child
-work. The audio router's cancellable first-frame transport write is the first
-adopted child cohort, so a cancellation-resistant inline send remains anchored
-without broadening ownership to unrelated runtime tasks.
+work. `AudioOutput`, for example, writes the first chunk of a reply straight to the
+transport, in a child scope with its own cohort and deadline. A write that ignores
+its cancel then stays owned, and holds up nothing else.
 
 Each member declares what a graceful and what a forced teardown do with it: a
 named cohort, a `finish` or `cancel` action, and optional grace/hard budgets.

@@ -26,6 +26,7 @@ import time
 from collections.abc import Mapping
 from typing import Any, Literal
 
+from easycat._internal.extras import install_hint
 from easycat.events import (
     CallAnswered,
     CallEnded,
@@ -36,7 +37,6 @@ from easycat.events import (
     TransportDegraded,
     VoicemailDetected,
 )
-from easycat.telephony._install import TELNYX_INSTALL_HINT
 from easycat.telephony.outbound import SIP_BLOCK_REASONS
 
 logger = logging.getLogger(__name__)
@@ -88,7 +88,10 @@ def _ed25519_public_key_type() -> Any:
     try:
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
     except ImportError as exc:  # pragma: no cover - exercised via hint text
-        raise ImportError(TELNYX_INSTALL_HINT) from exc
+        raise ImportError(
+            "The 'cryptography' package is required to check the signature of a Telnyx "
+            "webhook. " + install_hint("telnyx")
+        ) from exc
     return Ed25519PublicKey
 
 

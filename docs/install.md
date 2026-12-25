@@ -12,8 +12,8 @@ uv sync --group dev          # enough for `uv run easycat demo`, which needs no 
 uv sync --extra quickstart --group dev
 ```
 
-`uv sync` installs exactly what you name and removes the rest. To add a part, name the others again:
-`uv sync --extra quickstart --extra browser --group dev`.
+`uv sync` installs exactly what you name and removes the rest. To add a part and keep what you have, use `--inexact`:
+`uv sync --inexact --extra browser`.
 
 The `quickstart` extra is everything for a bot on your laptop: sound, the OpenAI providers, the OpenAI Agents SDK,
 voice detection, smart turn and echo cancellation.

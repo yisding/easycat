@@ -118,10 +118,13 @@ async def test_journal_sink_preserves_reconnect_and_playback_identifiers() -> No
 
     await bus.emit(ReconnectAttempt(provider="deepgram", attempt=2))
     await bus.emit(PlaybackMarkAck(mark_name="tts-17"))
+    await bus.emit(PlaybackMarkAck(mark_name="tts-18", retired=True))
 
     records = journal.read()
     assert records[0].data == {"provider": "deepgram", "attempt": 2}
     assert records[1].data == {"mark_name": "tts-17"}
+    # Without this, a recording would show a mark that nobody confirmed as played.
+    assert records[2].data == {"mark_name": "tts-18", "retired": True}
 
 
 async def test_journal_sink_uses_selected_redaction_for_tool_results() -> None:
@@ -166,7 +169,7 @@ async def test_journal_sink_records_telephony_lifecycle_events() -> None:
     )
     sink.subscribe()
 
-    await bus.emit(CallAnswered(call_sid="CA1", answered_by="human"))
+    await bus.emit(CallAnswered(call_sid="CA1", answered_by="human", direction="outbound"))
     await bus.emit(CallScreening(call_sid="CA1", platform="ios"))
     await bus.emit(CallFailed(call_sid="CA1", reason="busy", sip_code=486, number="+15551234567"))
     await bus.emit(
@@ -175,6 +178,7 @@ async def test_journal_sink_records_telephony_lifecycle_events() -> None:
             duration_s=42.5,
             disposition="completed",
             number="+15551234567",
+            direction="outbound",
         )
     )
 
@@ -185,7 +189,11 @@ async def test_journal_sink_records_telephony_lifecycle_events() -> None:
         "call_failed",
         "call_ended",
     ]
-    assert records[0].data == {"call_sid": "CA1", "answered_by": "human"}
+    assert records[0].data == {
+        "call_sid": "CA1",
+        "answered_by": "human",
+        "direction": "outbound",
+    }
     assert records[1].data == {"call_sid": "CA1", "platform": "ios"}
     assert records[2].data == {
         "call_sid": "CA1",
@@ -198,6 +206,7 @@ async def test_journal_sink_records_telephony_lifecycle_events() -> None:
         "duration_s": 42.5,
         "disposition": "completed",
         "number": "[REDACTED_PHONE]",
+        "direction": "outbound",
     }
 
 

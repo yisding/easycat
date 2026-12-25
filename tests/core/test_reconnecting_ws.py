@@ -290,7 +290,7 @@ async def test_a_server_that_accepts_and_drops_is_not_tried_forever() -> None:
 
     assert ws.died_abnormally
     assert ws.reconnect_attempts_exhausted == 1
-    assert ws.reconnect_exhaustion_reason == "successful reconnect cycle budget"
+    assert ws.reconnect_exhaustion_reason == "it dropped again after every reconnect"
 
 
 @pytest.mark.parametrize("error_policy", ["continue", "raise"])
@@ -314,7 +314,7 @@ async def test_after_the_last_failed_attempt_the_messages_end_and_a_send_fails_a
 
     assert ws.died_abnormally
     assert ws.reconnect_attempts_exhausted == 2
-    assert ws.reconnect_exhaustion_reason == "failed reconnect attempts"
+    assert ws.reconnect_exhaustion_reason == "no attempt succeeded"
     async with asyncio.timeout(1):
         with pytest.raises(RuntimeError, match="not connected"):
             await ws.send("hello")
@@ -345,7 +345,7 @@ async def test_a_server_that_closes_normally_counts_as_a_drop() -> None:
     dropped.assert_awaited_once()
     assert ws.died_abnormally
     assert ws.reconnect_attempts_exhausted == 0
-    assert ws.reconnect_exhaustion_reason == "successful reconnect cycle budget"
+    assert ws.reconnect_exhaustion_reason == "it dropped again after every reconnect"
 
 
 @pytest.mark.parametrize(
@@ -370,7 +370,8 @@ async def test_without_a_hook_to_prepare_a_new_connection_the_drop_is_raised(
     assert not ws.is_connected
     assert ws.died_abnormally is abnormal
     assert ws.reconnect_attempts_exhausted == (0 if abnormal else None)
-    assert ws.reconnect_exhaustion_reason == ("no on_reconnect callback" if abnormal else None)
+    reason = "this connection does not reconnect" if abnormal else None
+    assert ws.reconnect_exhaustion_reason == reason
 
 
 @pytest.mark.parametrize("hooks", [{}, {"on_reconnect": AsyncMock()}])

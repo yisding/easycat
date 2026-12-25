@@ -1,8 +1,4 @@
-"""Turn-taking state machine for managing conversation turns.
-
-The TurnManager consumes both VAD events and raw audio frames to manage
-turn state transitions. It maintains a rolling pre-roll buffer so that
-audio before the VAD trigger can be prepended to the STT capture stream.
+"""Decides when a turn starts and ends, from the VAD, the clock and the transcript.
 
 States:
   - Idle: waiting for speech
@@ -11,9 +7,7 @@ States:
   - Processing: user turn complete, waiting for agent + TTS
   - BotSpeaking: TTS audio playing back
 
-Supports two modes:
-  - VAD mode (default): automatic turn detection via VAD events
-  - Push-to-talk mode: manual turn start/end via end_turn()
+With push-to-talk, ``start_turn()`` and ``end_turn()`` decide in place of the VAD.
 """
 
 from __future__ import annotations
@@ -74,7 +68,7 @@ class TurnManagerState(enum.Enum):
 
 @dataclass(frozen=True, slots=True)
 class TurnPublication:
-    """Private handoff from a turn producer to Session lifecycle ownership."""
+    """A turn that wants to start, on its way to ``TurnStart``, which opens or rejects it."""
 
     source: Literal["voice", "application", "text", "hand_built"]
     session_id: str | None
@@ -168,18 +162,12 @@ class TurnTakingConfig:
 
 
 class TurnManager:
-    """Manages conversation turn state based on VAD events and raw audio frames.
+    """The state of the conversation, and the last moments of the caller's audio.
 
-    The TurnManager subscribes to VAD events (via on_vad_event) and receives
-    raw audio frames (via on_audio_frame) to:
-      - Maintain a rolling pre-roll buffer of recent audio
-      - Track turn state transitions
-      - Emit TurnStarted/TurnEnded events via the EventBus
-      - Handle barge-in when speech is detected during bot playback
-      - Support push-to-talk mode for manual turn control
-
-    Responsibility boundary: TurnManager emits turn.ended, NOT stt.final.
-    The Session handles calling end_stream() on the STT provider.
+    ``AudioInput`` gives it every frame and every VAD event. It emits ``TurnStarted`` and
+    ``TurnEnded``, and stops the bot when the caller speaks over it. The audio it keeps
+    is for the STT, which needs the first word from before the VAD noticed it, and for
+    the smart-turn model. It never calls the STT itself.
     """
 
     # Trailing audio window (ms) handed to the endpoint detector.  Smart-turn

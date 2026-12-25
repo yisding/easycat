@@ -49,8 +49,9 @@ On your own machine, use a tunnel program instead, with one tunnel for each port
    uv run easycat serve bot.py twilio
    ```
 
-Twilio signs each request with your auth token, over the address that it called. A 403 for every call
-means that EasyCat sees another address than Twilio did. Set `TWILIO_PUBLIC_TWIML_URL` to the exact
+Twilio signs each request with your auth token, over the address that it called. If the bot refuses every
+call with a 403, the token is wrong, or EasyCat sees another address than Twilio did. The warning in the
+terminal says which address it sees. Set `TWILIO_PUBLIC_TWIML_URL` to the exact
 address from step 2, or set `TRUST_PROXY_HEADERS=true` if every request comes through a proxy of yours
 that overwrites the `X-Forwarded-*` headers. Caddy does.
 
@@ -89,7 +90,7 @@ Pass a setting to `run`, `serve` or `TwilioServerConfig(...)`/`TelnyxServerConfi
 | `start_timeout_s` | `TWILIO_START_TIMEOUT_S` | `TELNYX_START_TIMEOUT_S` | 10 |
 | `drain_timeout_s` | `TWILIO_DRAIN_TIMEOUT_S` | `TELNYX_DRAIN_TIMEOUT_S` | 30 |
 | `force_shutdown_timeout_s` | `TWILIO_FORCE_SHUTDOWN_TIMEOUT_S` | `TELNYX_FORCE_SHUTDOWN_TIMEOUT_S` | 10 |
-| `serve_token` | `EASYCAT_SERVE_TOKEN` | `EASYCAT_SERVE_TOKEN` | none; `/metrics` then refuses strangers |
+| `serve_token` | `EASYCAT_SERVE_TOKEN` | `EASYCAT_SERVE_TOKEN` | none; `/metrics` then refuses everybody |
 | `host`, `port`, `media_port` | | | `0.0.0.0`, 8000, 8766 |
 | `max_sessions` | | | 64; one more caller hears a busy signal |
 | `unsafe_allow_unsigned_webhooks` | | | off; for a test on your own machine only |

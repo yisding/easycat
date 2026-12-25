@@ -14,7 +14,7 @@ from easycat.agents.base import NULL_RECORDER, AgentTurnInput
 
 def _assert_bridge_install_hint(message: str, extra: str) -> None:
     assert f"uv add 'easycat[{extra}]'" in message
-    assert f"From the EasyCat repo, use: uv sync --extra {extra} --group dev" in message
+    assert f"From the EasyCat repo, use: uv sync --inexact --extra {extra}" in message
 
 
 async def test_openai_agents_bridge_missing_sdk_install_hint(monkeypatch):
