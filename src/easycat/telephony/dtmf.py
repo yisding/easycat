@@ -71,23 +71,6 @@ def parse_twilio_dtmf_message(message: str | dict[str, Any]) -> DTMF | None:
     return DTMF(digit=digit)
 
 
-async def emit_twilio_dtmf(
-    message: str | dict[str, Any],
-    event_bus: EventBus,
-) -> DTMF | None:
-    """Parse a Twilio WebSocket message and emit a DTMF event if present.
-
-    Convenience wrapper that combines parsing and emission.
-
-    Returns:
-        The emitted ``DTMF`` event, or ``None`` if the message was not DTMF.
-    """
-    event = parse_twilio_dtmf_message(message)
-    if event is not None:
-        await event_bus.emit(event)
-    return event
-
-
 # ── DTMF Aggregator ──────────────────────────────────────────────
 
 

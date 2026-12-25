@@ -236,14 +236,11 @@ class TestEmitCallStatus:
         result = await emit_call_status(
             {"CallStatus": "in-progress", "CallSid": "CA1", "AnsweredBy": "machine_start"},
             bus,
-            session_id="session-1",
         )
         assert isinstance(result, CallAnswered)
-        assert result.session_id == "session-1"
         assert len(received) == 1
         assert received[0].result == "machine"
         assert received[0].call_sid == "CA1"
-        assert received[0].session_id == "session-1"
 
 
 class TestOutboundCallManager:

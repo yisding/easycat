@@ -297,8 +297,8 @@ class TestInboundCallIsNotAdoptedByOutboundMachine:
         ``CallAnswered``), and ``_matches_active_call`` accepts any SID while
         ``_call_sid`` is empty -- which it always is for a machine that never
         placed a call. Unguarded, the outbound machine would adopt the inbound
-        hangup and transition to ENDED, corrupting anything downstream that
-        consumes ``CallStateChanged`` (e.g. ``CallDispositionTracker``).
+        hangup and transition to ENDED, misleading everything that consumes
+        ``CallStateChanged``.
         ``CallEnded.direction`` (mirroring ``CallAnswered``'s gh-1098 field)
         and the matching guard in ``_on_ended`` close that gap.
 

@@ -64,13 +64,11 @@ def test_builder_preserves_default_helper_order_and_shared_patterns() -> None:
     assert tuple(type(helper).__name__ for helper in built.helpers) == (
         "STTAMDFusionClassifier",
         "PostScreeningVoicemailDetector",
-        "CallDispositionTracker",
         "OutboundCallStateMachine",
         "CallScreeningDetector",
-        "NumberHealthMonitor",
     )
-    assert built.state_machine is built.helpers[3]
-    assert built.screening_detector is built.helpers[4]
+    assert built.state_machine is built.helpers[2]
+    assert built.screening_detector is built.helpers[3]
     assert built.state_machine._screening_patterns is built.screening_detector._patterns
 
 
@@ -105,22 +103,18 @@ def _telnyx_dial_payload(voicemail_detection: VoicemailDetectionConfig) -> dict[
     return dials[0]
 
 
-@pytest.mark.parametrize("mode", ["detect", "detect_end_of_greeting"])
-def test_telnyx_manager_honors_configured_voicemail_detection_mode(mode: str) -> None:
-    """Telnyx outbound dials carry the configured AMD mode.
-
-    The Telnyx branch of the builder used to drop ``voicemail_detection``,
-    so the manager kept its ``DetectMessageEnd`` default and every Telnyx
-    dial asked for ``greeting_end`` even when ``mode="detect"`` was set.
-    """
+@pytest.mark.parametrize(
+    ("mode", "telnyx_mode"),
+    [("detect", "detect"), ("detect_end_of_greeting", "greeting_end")],
+)
+def test_telnyx_dials_carry_the_configured_voicemail_detection_mode(
+    mode: str, telnyx_mode: str
+) -> None:
     voicemail_detection = VoicemailDetectionConfig(mode=mode, detection_timeout_s=10)
 
     payload = _telnyx_dial_payload(voicemail_detection)
 
-    assert (
-        payload["answering_machine_detection"]
-        == voicemail_detection.to_telnyx_params()["answering_machine_detection"]
-    )
+    assert payload["answering_machine_detection"] == telnyx_mode
 
 
 def test_telnyx_manager_receives_voicemail_detection_tuning() -> None:
@@ -147,8 +141,6 @@ def test_builder_omits_disabled_optional_helpers() -> None:
         OutboundCallConfig(
             from_number="+15551234567",
             enable_screening_detection=False,
-            enable_disposition_tracker=False,
-            enable_number_health=False,
         ),
         manager_cls=OutboundCallManager,
     )
@@ -329,24 +321,20 @@ async def test_ivr_call_boundary_resets_navigation_without_dtmf_delivery() -> No
         await bus.emit(CallInitiated(call_sid="CA1", to="+15550000001", from_="+15550000002"))
         navigator.activate()
         await bus.emit(STTFinal(text="Press 1 for sales"))
-        navigator.notify_silence(11.0)
 
         assert navigator.menu_depth == 1
         assert len(navigator.history) == 1
-        assert navigator.in_hold is True
 
         # Repeated activation within one call must retain its traversal state.
         navigator.activate()
         assert navigator.menu_depth == 1
         assert len(navigator.history) == 1
-        assert navigator.in_hold is True
 
         await built.state_machine.transition(OutboundCallState.ENDED)
         await bus.emit(CallInitiated(call_sid="CA2", to="+15550000003", from_="+15550000002"))
 
         assert navigator.menu_depth == 0
         assert navigator.history == []
-        assert navigator.in_hold is False
 
         navigator.activate()
         await bus.emit(STTFinal(text="Press 1 for support"))

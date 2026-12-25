@@ -11,7 +11,6 @@ from easycat.events import DTMF, DTMFAggregated, EventBus
 from easycat.telephony.dtmf import (
     DTMFAggregator,
     DTMFAggregatorConfig,
-    emit_twilio_dtmf,
     is_valid_dtmf_output,
     parse_twilio_dtmf_message,
 )
@@ -92,32 +91,6 @@ class TestParseTwilioDtmfMessage:
     def test_dtmf_payload_not_dict_returns_none(self) -> None:
         msg = {"event": "dtmf", "dtmf": "5"}
         assert parse_twilio_dtmf_message(msg) is None
-
-
-class TestEmitTwilioDtmf:
-    """Tests for emit_twilio_dtmf convenience function."""
-
-    async def test_emits_valid_dtmf(self) -> None:
-        bus = EventBus()
-        received: list[DTMF] = []
-        bus.subscribe(DTMF, lambda e: received.append(e))
-
-        msg = {"event": "dtmf", "dtmf": {"digit": "7"}}
-        result = await emit_twilio_dtmf(msg, bus)
-        assert result is not None
-        assert result.digit == "7"
-        assert len(received) == 1
-        assert received[0].digit == "7"
-
-    async def test_skips_non_dtmf(self) -> None:
-        bus = EventBus()
-        received: list[DTMF] = []
-        bus.subscribe(DTMF, lambda e: received.append(e))
-
-        msg = {"event": "media"}
-        result = await emit_twilio_dtmf(msg, bus)
-        assert result is None
-        assert len(received) == 0
 
 
 # ── Task 6.3: DTMF Aggregator ────────────────────────────────────

@@ -31,9 +31,7 @@ if TYPE_CHECKING:
     from easycat.audio.dtmf_tones import render_dtmf_pcm16 as render_dtmf_pcm16
     from easycat.telephony.call_identity import CallIdentity as CallIdentity
     from easycat.telephony.call_sessions import CallSessionIndex as CallSessionIndex
-    from easycat.telephony.compliance import AIDisclosureConfig as AIDisclosureConfig
     from easycat.telephony.compliance import AsyncDNCStore as AsyncDNCStore
-    from easycat.telephony.compliance import CallBlocked as CallBlocked
     from easycat.telephony.compliance import DNCList as DNCList
     from easycat.telephony.compliance import DNCStore as DNCStore
     from easycat.telephony.compliance import SQLiteDNCList as SQLiteDNCList
@@ -53,7 +51,6 @@ if TYPE_CHECKING:
     from easycat.telephony.ivr import IVRDTMFSender as IVRDTMFSender
     from easycat.telephony.ivr import IVRNavigator as IVRNavigator
     from easycat.telephony.ivr import IVRNavigatorConfig as IVRNavigatorConfig
-    from easycat.telephony.number_health import CallDispositionTracker as CallDispositionTracker
     from easycat.telephony.number_health import NumberHealthMonitor as NumberHealthMonitor
     from easycat.telephony.outbound import OutboundCallManager as OutboundCallManager
     from easycat.telephony.outbound import OutboundCallManagerState as OutboundCallManagerState
@@ -201,16 +198,13 @@ else:
             "IVRNavigator": "easycat.telephony.ivr",
             "IVRNavigatorConfig": "easycat.telephony.ivr",
             # Compliance / DNC
-            "AIDisclosureConfig": "easycat.telephony.compliance",
             "AsyncDNCStore": "easycat.telephony.compliance",
-            "CallBlocked": "easycat.telephony.compliance",
             "DNCList": "easycat.telephony.compliance",
             "DNCStore": "easycat.telephony.compliance",
             "SQLiteDNCList": "easycat.telephony.compliance",
             "check_calling_hours": "easycat.telephony.compliance",
             "lookup_timezone": "easycat.telephony.compliance",
             # Number health + retries
-            "CallDispositionTracker": "easycat.telephony.number_health",
             "NumberHealthMonitor": "easycat.telephony.number_health",
             "RetryDecision": "easycat.telephony.retry",
             "RetryStrategy": "easycat.telephony.retry",

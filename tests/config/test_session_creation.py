@@ -26,7 +26,6 @@ from easycat.stt.deepgram import DeepgramSTTConfig
 from easycat.stt.factory import create_stt
 from easycat.stt.openai import OpenAISTT, OpenAISTTConfig
 from easycat.telephony.call_identity import CallIdentity
-from easycat.telephony.retry import RetryStrategyConfig
 from easycat.timeouts import TimeoutConfig
 from easycat.transports.twilio import TwilioConnectionTransport
 from easycat.tts.deepgram import DeepgramTTSConfig
@@ -845,27 +844,6 @@ def test_create_session_copies_timeout_policy_for_runtime() -> None:
     assert session._timeout_config.agent_timeout == 12.0
 
 
-def test_resolving_copies_nested_retry_policy() -> None:
-    retry = RetryStrategyConfig(max_retries=4)
-    outbound = OutboundCallConfig(from_number="+15551234567", retry_strategy=retry)
-    config = EasyConfig(
-        stt=_ProviderShapeSTT(),
-        tts=_ProviderShapeTTS(),
-        vad=_ProviderShapeVAD(),
-        transport=_IdentitySinkTransport(),
-        agent=_DummyAgent(),
-        telephony=TelephonyConfig(outbound=outbound),
-    )
-
-    runtime = config._resolve()
-    runtime_retry = runtime.telephony.outbound.retry_strategy  # type: ignore[union-attr]
-    retry.max_retries = 1
-
-    assert runtime_retry is not retry
-    assert runtime_retry is not None
-    assert runtime_retry.max_retries == 4
-
-
 def test_resolving_keeps_telephony_config_subclasses() -> None:
     class _PolicyTelephony(TelephonyConfig):
         pass
@@ -888,31 +866,6 @@ def test_resolving_keeps_telephony_config_subclasses() -> None:
     assert type(runtime.telephony) is _PolicyTelephony
     assert type(runtime.telephony.outbound) is _PolicyOutbound  # type: ignore[union-attr]
     assert runtime.telephony is not telephony
-
-
-def test_create_session_revalidates_mutated_retry_policy_before_resources(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    retry = RetryStrategyConfig()
-    config = EasyConfig(
-        stt=_ProviderShapeSTT(),
-        tts=_ProviderShapeTTS(),
-        vad=_ProviderShapeVAD(),
-        transport=_IdentitySinkTransport(),
-        agent=_DummyAgent(),
-        telephony=TelephonyConfig(
-            outbound=OutboundCallConfig(from_number="+15551234567", retry_strategy=retry)
-        ),
-    )
-    retry.base_delay_s = float("nan")
-    monkeypatch.setattr(
-        _build,
-        "_artifact_store",
-        lambda *_args, **_kwargs: pytest.fail("resources allocated before retry validation"),
-    )
-
-    with pytest.raises(EasyConfigError, match="retry_strategy.*base_delay_s"):
-        create_session(config)
 
 
 def test_create_session_accepts_policy_only_custom_tts(

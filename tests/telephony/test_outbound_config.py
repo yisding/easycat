@@ -16,15 +16,12 @@ from easycat.config import (
 )
 from easycat.errors import EasyConfigError
 from easycat.events import (
-    CallFailed,
     EventBus,
     ScreeningResponse,
 )
 from easycat.session.media_output import SessionMediaOutput
-from easycat.telephony.call_state import OutboundCallStateMachine
 from easycat.telephony.compliance import DNCList
 from easycat.telephony.ivr import DTMFDelivery, InBandDTMFDelivery
-from easycat.telephony.number_health import CallDispositionTracker
 from easycat.telephony.screening import CallScreeningDetector
 from easycat.telephony.wiring import create_telephony_helpers
 
@@ -72,42 +69,6 @@ class TestVoicemailDetectionConfig:
 
         with pytest.raises(ValueError, match="voicemail_detection.mode"):
             cfg.to_twilio_params()
-
-    def test_defaults_map_to_telnyx_greeting_end(self) -> None:
-        params = VoicemailDetectionConfig().to_telnyx_params()
-        assert params == {"answering_machine_detection": "greeting_end"}
-
-    def test_detect_mode_maps_to_telnyx_detect(self) -> None:
-        params = VoicemailDetectionConfig(mode="detect").to_telnyx_params()
-        assert params == {"answering_machine_detection": "detect"}
-
-    @pytest.mark.parametrize(
-        ("mode", "expected"),
-        [
-            ("detect", "detect"),
-            ("detect_end_of_greeting", "greeting_end"),
-        ],
-    )
-    def test_telnyx_params_are_valid_amd_tokens(self, mode: str, expected: str) -> None:
-        value = VoicemailDetectionConfig(mode=mode).to_telnyx_params()[
-            "answering_machine_detection"
-        ]
-        assert value == expected
-        assert value in {
-            "premium",
-            "detect",
-            "detect_beep",
-            "detect_words",
-            "greeting_end",
-            "disabled",
-        }
-
-    def test_mutated_invalid_mode_rejected_before_telnyx_mapping(self) -> None:
-        cfg = VoicemailDetectionConfig()
-        cfg.mode = "detect_end"  # type: ignore[assignment]
-
-        with pytest.raises(ValueError, match="voicemail_detection.mode"):
-            cfg.to_telnyx_params()
 
     @pytest.mark.parametrize("bad", [0, -1, 1.5, True, float("nan"), float("inf")])
     def test_invalid_detection_timeout_rejected(self, bad: object) -> None:
@@ -184,9 +145,6 @@ class TestOutboundCallConfig:
             "screening_use_agent",
             "enable_realtime_transcription",
             "classification_gate",
-            "enable_number_health",
-            "enable_disposition_tracker",
-            "enable_retry_strategy",
         ],
     )
     def test_boolean_policy_rejects_wrong_type(self, field_name: str) -> None:
@@ -283,30 +241,6 @@ class TestTelephonyConfigExtension:
         assert cfg.outbound is outbound
         assert cfg.outbound.from_number == "+15559876543"
 
-    def test_backwards_compatible(self) -> None:
-        cfg = TelephonyConfig(enable_dtmf_aggregator=True)
-        assert cfg.enable_dtmf_aggregator is True
-        assert cfg.outbound is None
-
-    def test_outbound_helpers_start_disposition_tracker_before_state_machine(self) -> None:
-        bus = EventBus()
-        result = create_telephony_helpers(
-            bus,
-            TelephonyConfig(
-                outbound=OutboundCallConfig(from_number="+15559876543"),
-            ),
-        )
-        helpers = result.helpers
-        tracker_index = next(
-            i for i, helper in enumerate(helpers) if isinstance(helper, CallDispositionTracker)
-        )
-        sm_index = next(
-            i for i, helper in enumerate(helpers) if isinstance(helper, OutboundCallStateMachine)
-        )
-        assert tracker_index < sm_index
-        # The typed result surfaces the state machine by name, no isinstance scan.
-        assert result.state_machine is helpers[sm_index]
-
     def test_outbound_helpers_wire_inbound_track_filter_on_screening(self) -> None:
         """Screening detector defaults to the inbound track filter.
 
@@ -324,27 +258,6 @@ class TestTelephonyConfigExtension:
         screening = result.screening_detector
         assert isinstance(screening, CallScreeningDetector)
         assert screening._track_filter == "inbound"
-
-    @pytest.mark.asyncio
-    async def test_outbound_helpers_record_specific_failed_disposition(self) -> None:
-        bus = EventBus()
-        helpers = create_telephony_helpers(
-            bus,
-            TelephonyConfig(
-                outbound=OutboundCallConfig(from_number="+15559876543"),
-            ),
-        ).helpers
-        tracker = next(helper for helper in helpers if isinstance(helper, CallDispositionTracker))
-
-        for helper in helpers:
-            helper.start()
-        try:
-            await bus.emit(CallFailed(call_sid="CA1", reason="busy"))
-            assert tracker._dispositions
-            assert tracker._dispositions[0][1] == "busy"
-        finally:
-            for helper in helpers:
-                helper.stop()
 
     def test_shared_dnc_list_is_wired_to_outbound_manager(
         self, monkeypatch: pytest.MonkeyPatch

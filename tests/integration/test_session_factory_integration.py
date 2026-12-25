@@ -6,7 +6,6 @@ from easycat import TelephonyConfig
 from easycat.config import OutboundCallConfig, create_session
 from easycat.events import AgentFinal, BotStartedSpeaking, TTSAudio
 from easycat.telephony.call_state import OutboundCallStateMachine
-from easycat.telephony.number_health import CallDispositionTracker, NumberHealthMonitor
 from easycat.telephony.outbound import OutboundCallManager
 
 from .harness import (
@@ -46,8 +45,6 @@ def test_create_session_exposes_outbound_helpers(monkeypatch: pytest.MonkeyPatch
 
     telephony = session.telephony
     assert isinstance(telephony.get(OutboundCallStateMachine), OutboundCallStateMachine)
-    assert isinstance(telephony.get(NumberHealthMonitor), NumberHealthMonitor)
-    assert isinstance(telephony.get(CallDispositionTracker), CallDispositionTracker)
     assert telephony.get(OutboundCallManager) is None
 
 

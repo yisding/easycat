@@ -3,8 +3,7 @@ from __future__ import annotations
 import pytest
 
 from easycat.config import EasyConfig, TelephonyConfig, create_session
-from easycat.events import DTMFAggregated
-from easycat.telephony.dtmf import emit_twilio_dtmf
+from easycat.events import DTMF, DTMFAggregated
 from easycat.telephony.session_actions import (
     TelnyxSessionActionConfig,
     TelnyxSessionActionExecutor,
@@ -40,16 +39,16 @@ async def test_telephony_helpers_are_managed_by_session_lifecycle():
     for helper in session.telephony.helpers:
         helper.start()
 
-    await emit_twilio_dtmf({"event": "dtmf", "dtmf": {"digit": "1"}}, bus)
-    await emit_twilio_dtmf({"event": "dtmf", "dtmf": {"digit": "#"}}, bus)
+    await bus.emit(DTMF(digit="1"))
+    await bus.emit(DTMF(digit="#"))
     assert aggregated
 
     for helper in session.telephony.helpers:
         helper.stop()
 
     aggregated.clear()
-    await emit_twilio_dtmf({"event": "dtmf", "dtmf": {"digit": "1"}}, bus)
-    await emit_twilio_dtmf({"event": "dtmf", "dtmf": {"digit": "#"}}, bus)
+    await bus.emit(DTMF(digit="1"))
+    await bus.emit(DTMF(digit="#"))
     assert not aggregated
 
 

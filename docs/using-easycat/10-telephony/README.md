@@ -422,7 +422,8 @@ and method first. If a run fails or is interrupted, check that the number no lon
 `/loopback/answer`, and restore it by hand if it does. If the digits are not heard, stay with
 `"rest"`, or use Elastic SIP Trunking, which can carry keys as signals.
 
-**Number health.** `NumberHealthMonitor.can_place_call(from_number)` answers no when your number makes too
+**Number health.** Start one `NumberHealthMonitor(event_bus)` for your app, on the event bus where your
+calls are reported. Its `can_place_call(from_number)` answers no when your number makes too
 many calls at once or too quickly, when carriers have blocked it `block_count_threshold` times (SIP 607
 and 608), or when too few people answer: a rate below `answer_rate_threshold` over at least
 `answer_rate_min_calls` calls. It looks only at calls within `record_ttl_s`.

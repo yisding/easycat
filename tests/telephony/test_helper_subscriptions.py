@@ -12,7 +12,7 @@ from easycat.events import EventBus
 from easycat.telephony.call_state import OutboundCallStateMachine
 from easycat.telephony.dtmf import DTMFAggregator
 from easycat.telephony.ivr import IVRNavigator
-from easycat.telephony.number_health import CallDispositionTracker, NumberHealthMonitor
+from easycat.telephony.number_health import NumberHealthMonitor
 from easycat.telephony.outbound import OutboundCallManager
 from easycat.telephony.screening import CallScreeningDetector
 from easycat.telephony.voicemail import (
@@ -28,7 +28,6 @@ def _call_manager(bus: EventBus) -> OutboundCallManager:
 @pytest.mark.parametrize(
     "make_helper",
     [
-        CallDispositionTracker,
         CallScreeningDetector,
         DTMFAggregator,
         IVRNavigator,

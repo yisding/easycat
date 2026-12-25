@@ -418,7 +418,6 @@ class IVRActionType(enum.Enum):
     SPEAK = "speak"
     WAIT = "wait"
     HANGUP = "hangup"
-    HOLD = "hold"
     HUMAN_DETECTED = "human_detected"
 
 

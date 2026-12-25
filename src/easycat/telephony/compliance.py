@@ -16,7 +16,6 @@ import inspect
 import logging
 import sqlite3
 import threading
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
@@ -178,12 +177,11 @@ def _bare_nanp_national_digits(phone: str) -> str | None:
 
 
 def _legacy_nanp_dnc_key(key: str) -> str | None:
-    """Return the 10-digit key a ``+1`` E.164 DNC key may have been stored under.
+    """Return the 10-digit key that a ``+1`` number may be stored under.
 
-    The digit-only fallback (no ``phonenumbers``), and older releases for bare
-    national numbers, stored NANP numbers as 10 digits.  Persistent stores
-    also match that form so upgrading or installing the ``twilio`` extra
-    does not silently drop existing do-not-call entries.
+    Without the ``phonenumbers`` package, North American numbers are stored as 10
+    digits. A store on disk also matches that form, so that installing the
+    ``twilio`` extra later does not lose do-not-call entries.
     """
     if len(key) == 12 and key.startswith("+1") and key[2:].isdigit():
         return key[2:]
@@ -258,14 +256,6 @@ def check_calling_hours(
         return False
 
 
-@dataclass(frozen=True)
-class CallBlocked:
-    """Emitted when a call is blocked by compliance checks."""
-
-    number: str
-    reason: str
-
-
 @runtime_checkable
 class DNCStore(Protocol):
     """Structural interface for a Do-Not-Call list.
@@ -277,11 +267,9 @@ class DNCStore(Protocol):
     it; apps needing a shared/clustered backend (Redis, Postgres, a DNC
     vendor API) can implement their own.
 
-    These three methods remain the minimal, backward-compatible surface a
-    custom backend must implement. Async-capable stores can additionally
-    implement :class:`AsyncDNCStore`; EasyCat uses that native contract when
-    available and otherwise offloads these methods with
-    :func:`asyncio.to_thread`.
+    EasyCat calls them in a worker thread, so they may block. A store with an
+    asynchronous client can implement :class:`AsyncDNCStore` as well, and is
+    then called on the event loop.
     """
 
     def add(self, phone: str) -> None: ...
@@ -293,12 +281,7 @@ class DNCStore(Protocol):
 
 @runtime_checkable
 class AsyncDNCStore(DNCStore, Protocol):
-    """Typed asynchronous extension to :class:`DNCStore`.
-
-    The separate protocol preserves compatibility for existing sync-only
-    third-party stores while allowing async call sites to use native backend
-    operations without guessing at attributes.
-    """
+    """A :class:`DNCStore` that can also be called on the event loop."""
 
     async def aadd(self, phone: str) -> None: ...
 
@@ -376,23 +359,6 @@ class DNCList:
         number = self._normalize_lookup(phone)
         return number is not None and number in self._numbers
 
-    async def aadd(self, phone: str) -> None:
-        """Async counterpart to :meth:`add`.
-
-        ``DNCList`` is in-memory (no I/O), so this does not need a thread
-        offload; it exists for API symmetry with :class:`SQLiteDNCList` so
-        callers can treat any :class:`DNCStore` uniformly from async code.
-        """
-        self.add(phone)
-
-    async def aremove(self, phone: str) -> None:
-        """Async counterpart to :meth:`remove`. See :meth:`aadd`."""
-        self.remove(phone)
-
-    async def ais_on_dnc(self, phone: str) -> bool:
-        """Async counterpart to :meth:`is_on_dnc`. See :meth:`aadd`."""
-        return self.is_on_dnc(phone)
-
     def __len__(self) -> int:
         return len(self._numbers)
 
@@ -409,13 +375,8 @@ class SQLiteDNCList:
     Pass the same ``path`` to every session to share one list; pass
     ``":memory:"`` for an ephemeral instance (e.g. in tests).  The single
     WAL-mode connection is guarded by a lock so it is safe to share across
-    threads.  :meth:`add`, :meth:`remove`, and :meth:`is_on_dnc` are
-    synchronous and do blocking disk I/O (``sqlite3`` execute + ``commit``),
-    so calling them directly from an event loop blocks it on disk fsync.
-    Async callers (the action executor, the outbound pre-dial check) should
-    use :meth:`aadd`, :meth:`aremove`, and :meth:`ais_on_dnc` instead, which
-    internally wrap the sync core in :func:`asyncio.to_thread`.  The sync
-    methods remain for non-async callers and back-compat.
+    threads.  Every method waits for the disk, so call it through
+    :func:`asyncio.to_thread` from asynchronous code, as EasyCat does.
 
     Phone numbers tied to do-not-call status are PII, so an on-disk database
     (and its WAL/SHM sidecars) is created owner-only (``0o600``), matching the
@@ -521,32 +482,3 @@ class SQLiteDNCList:
             except Exception:
                 logger.debug("DNC store WAL checkpoint on close failed", exc_info=True)
             self._conn.close()
-
-    async def aadd(self, phone: str) -> None:
-        """Async counterpart to :meth:`add`.
-
-        Runs the synchronous SQLite insert + commit in a worker thread via
-        :func:`asyncio.to_thread`, so the event loop is not blocked on disk
-        fsync. Prefer this over :meth:`add` from async code.
-        """
-        await asyncio.to_thread(self.add, phone)
-
-    async def aremove(self, phone: str) -> None:
-        """Async counterpart to :meth:`remove`. See :meth:`aadd`."""
-        await asyncio.to_thread(self.remove, phone)
-
-    async def ais_on_dnc(self, phone: str) -> bool:
-        """Async counterpart to :meth:`is_on_dnc`. See :meth:`aadd`."""
-        return await asyncio.to_thread(self.is_on_dnc, phone)
-
-    async def aclose(self) -> None:
-        """Async counterpart to :meth:`close`. See :meth:`aadd`."""
-        await asyncio.to_thread(self.close)
-
-
-@dataclass
-class AIDisclosureConfig:
-    """Configuration for AI disclosure at the start of calls."""
-
-    enabled: bool = True
-    text: str = "This call uses AI assistance."

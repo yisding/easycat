@@ -24,9 +24,7 @@ from easycat.telephony.ivr import (
     IVRNavigator,
     _await_ivr_sender_call,
 )
-from easycat.telephony.number_health import CallDispositionTracker, NumberHealthMonitor
 from easycat.telephony.outbound import OutboundCallManager
-from easycat.telephony.retry import RetryStrategy
 from easycat.telephony.screening import (
     CallScreeningDetector,
     ScreeningPatternSet,
@@ -165,9 +163,7 @@ class _OutboundHelperBuilder:
         self._helpers.append(state_machine)
         screening_detector = self._add_screening_detector(patterns, state_machine)
         self._add_ivr(state_machine)
-        self._add_number_health()
         manager = self._add_manager()
-        self._add_retry_strategy(manager)
         return BuiltOutboundHelpers(
             helpers=tuple(self._helpers),
             state_machine=state_machine,
@@ -177,8 +173,7 @@ class _OutboundHelperBuilder:
         )
 
     def _add_preclassification_helpers(self, state_machine: OutboundCallStateMachine) -> None:
-        # Fusion must run before the state machine, and disposition tracking
-        # must record a failure reason before the terminal ENDED transition.
+        # Fusion must hear each event before the state machine does.
         self._helpers.append(
             STTAMDFusionClassifier(
                 self._event_bus,
@@ -191,8 +186,6 @@ class _OutboundHelperBuilder:
                 call_boundary_acceptor=state_machine.accepts_call_initiation,
             )
         )
-        if self._config.enable_disposition_tracker:
-            self._helpers.append(CallDispositionTracker(self._event_bus))
 
     def _screening_patterns(self) -> ScreeningPatternSet:
         languages = ["en"]
@@ -257,10 +250,6 @@ class _OutboundHelperBuilder:
             )
         )
 
-    def _add_number_health(self) -> None:
-        if self._config.enable_number_health:
-            self._helpers.append(NumberHealthMonitor(self._event_bus))
-
     def _add_manager(self) -> OutboundCallManager | None:
         if self._config.provider == "telnyx":
             if not (self._config.telnyx_api_key and self._config.telnyx_connection_id):
@@ -319,10 +308,6 @@ class _OutboundHelperBuilder:
         # Without a number to call from, the session joins calls that are placed elsewhere.
         if self._config.from_number:
             logger.warning("This session cannot place calls: set %s to do that.", missing)
-
-    def _add_retry_strategy(self, manager: OutboundCallManager | None) -> None:
-        if self._config.enable_retry_strategy and manager is not None:
-            manager.retry_strategy = RetryStrategy(self._config.retry_strategy)
 
 
 # Process-wide one-time notices (the auto in-band swap logs once, not per call).

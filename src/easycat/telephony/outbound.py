@@ -170,23 +170,18 @@ def parse_call_status_callback(
     return None
 
 
-async def emit_call_status(
-    params: dict[str, Any],
-    event_bus: EventBus,
-    *,
-    session_id: str | None = None,
-) -> Event | None:
+async def emit_call_status(params: dict[str, Any], event_bus: EventBus) -> Event | None:
     """Emit what Twilio reports about a call, and return the event.
 
     Give it every request to your ``status_callback_url``. Twilio sends two kinds there:
     the state of the call (``CallStatus``), and who answered (``AnsweredBy``).
     """
-    event = parse_call_status_callback(params, session_id=session_id)
+    event = parse_call_status_callback(params)
     if event is not None:
         await event_bus.emit(event)
     if "CallStatus" in params and not isinstance(event, CallAnswered):
         return event
-    answered_by = parse_twilio_amd_webhook(params, session_id=session_id)
+    answered_by = parse_twilio_amd_webhook(params)
     if answered_by is not None:
         await event_bus.emit(answered_by)
     return event or answered_by
@@ -478,12 +473,7 @@ def _in_running_loop() -> bool:
     return True
 
 
-async def emit_telnyx_call_event(
-    envelope: dict[str, Any],
-    event_bus: EventBus,
-    *,
-    session_id: str | None = None,
-) -> Event | None:
+async def emit_telnyx_call_event(envelope: dict[str, Any], event_bus: EventBus) -> Event | None:
     """Parse a Telnyx webhook envelope and emit the resulting neutral event.
 
     Returns the emitted event, or ``None`` when the envelope carries no
@@ -492,7 +482,7 @@ async def emit_telnyx_call_event(
     """
     from easycat.telephony.telnyx_webhooks import parse_telnyx_call_event
 
-    event = parse_telnyx_call_event(envelope, session_id=session_id)
+    event = parse_telnyx_call_event(envelope)
     if event is not None:
         await event_bus.emit(event)
     return event
@@ -513,9 +503,6 @@ class OutboundCallManager:
       ``False`` when the call should be blocked (e.g. calling hours).
     - ``session_is_over`` — a callable that returns ``True`` once the session that
       talks on the calls has ended, so that no more of them are placed.
-    - ``retry_strategy`` — a :class:`~easycat.telephony.retry.RetryStrategy`
-      used by app code to decide whether to retry after a
-      :class:`CallFailed`.
     """
 
     def __init__(
@@ -603,7 +590,6 @@ class OutboundCallManager:
         # Optional plug-ins assigned after construction (see docstring).
         self.dnc_list: DNCStore | None = None
         self.compliance_check: Callable[[str], bool] | None = None
-        self.retry_strategy: Any | None = None
         self.session_is_over: Callable[[], bool] | None = None
         self._client_closed = False
 

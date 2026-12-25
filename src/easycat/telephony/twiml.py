@@ -11,7 +11,7 @@ from typing import Any, Literal
 from urllib.parse import parse_qsl
 from xml.sax.saxutils import escape, quoteattr
 
-from easycat.events import DTMF, EventBus
+from easycat.events import DTMF
 from easycat.telephony.dtmf import VALID_DTMF_OUTPUT_CHARS
 
 logger = logging.getLogger(__name__)
@@ -346,23 +346,6 @@ def parse_gather_webhook(params: dict[str, Any]) -> list[DTMF]:
         ch = ch.upper()
         if ch in "0123456789*#ABCD":
             events.append(DTMF(digit=ch))
-    return events
-
-
-async def emit_gather_digits(
-    params: dict[str, Any],
-    event_bus: EventBus,
-) -> list[DTMF]:
-    """Parse a Gather webhook and emit individual DTMF events.
-
-    Convenience wrapper around :func:`parse_gather_webhook`.
-
-    Returns:
-        The list of emitted ``DTMF`` events.
-    """
-    events = parse_gather_webhook(params)
-    for event in events:
-        await event_bus.emit(event)
     return events
 
 

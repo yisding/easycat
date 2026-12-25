@@ -507,7 +507,6 @@ def _telephony(given: Any) -> TelephonyConfig | None:
     if given.outbound is not None:
         telephony.outbound = outbound = copy.copy(given.outbound)
         outbound.voicemail_detection = copy.copy(outbound.voicemail_detection)
-        outbound.retry_strategy = copy.copy(outbound.retry_strategy)
     return telephony
 
 

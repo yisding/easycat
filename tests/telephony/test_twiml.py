@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from easycat.events import DTMF, CallAnswered, CallEnded, CallFailed, EventBus
+from easycat.events import CallAnswered, CallEnded, CallFailed, EventBus
 from easycat.telephony import (
     CallSessionIndex,
     TwilioWebhookSignatureError,
@@ -420,22 +420,6 @@ class TestParseGatherWebhook:
         events = parse_gather_webhook(payload)
         assert len(events) == 5
         assert [e.digit for e in events] == ["1", "9", "2", "8", "#"]
-
-
-class TestEmitGatherDigits:
-    """Tests for emit_gather_digits convenience function."""
-
-    async def test_emits_all_digits(self) -> None:
-        from easycat.telephony.twiml import emit_gather_digits
-
-        bus = EventBus()
-        received: list[DTMF] = []
-        bus.subscribe(DTMF, lambda e: received.append(e))
-
-        events = await emit_gather_digits({"Digits": "123"}, bus)
-        assert len(events) == 3
-        assert len(received) == 3
-        assert [r.digit for r in received] == ["1", "2", "3"]
 
 
 # ── Task 6.4: DTMF output TwiML ─────────────────────────────────

@@ -35,7 +35,6 @@ from easycat.smart_turn import SmartTurnConfig
 from easycat.stt.deepgram import DeepgramSTTConfig
 from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
 from easycat.telephony.config import OutboundCallConfig, TelephonyConfig
-from easycat.telephony.retry import RetryStrategyConfig
 from easycat.timeouts import TimeoutConfig
 from easycat.transports.local import LocalTransportConfig
 from easycat.transports.telnyx import TelnyxTransportConfig
@@ -334,8 +333,7 @@ def test_the_smart_turn_threshold_reaches_turn_taking_unless_that_sets_one() -> 
 
 
 def test_a_later_change_does_not_reach_the_resolved_settings() -> None:
-    retry = RetryStrategyConfig(max_retries=4)
-    outbound = OutboundCallConfig(from_number="+15551234567", retry_strategy=retry)
+    outbound = OutboundCallConfig(from_number="+15551234567")
     turn_taking, timeouts, servers = (
         TurnTakingConfig(),
         TimeoutConfig(),
@@ -352,13 +350,11 @@ def test_a_later_change_does_not_reach_the_resolved_settings() -> None:
         KEYS,
     )
 
-    retry.max_retries = 1
     outbound.from_number = "+15550000000"
     turn_taking.pre_roll_ms = 1
     timeouts.agent_timeout = 1.0
     servers.clear()
 
-    assert resolved.telephony.outbound.retry_strategy.max_retries == 4
     assert resolved.telephony.outbound.from_number == "+15551234567"
     assert resolved.turn_taking.pre_roll_ms == TurnTakingConfig().pre_roll_ms
     assert resolved.timeouts.agent_timeout == TimeoutConfig().agent_timeout

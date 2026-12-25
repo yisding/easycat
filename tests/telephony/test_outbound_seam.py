@@ -535,12 +535,10 @@ class TestEmitTelnyxCallEvent:
         event = await emit_telnyx_call_event(
             {"event_type": "call.answered", "payload": {"call_control_id": "CC9"}},
             bus,
-            session_id="session-1",
         )
 
         assert isinstance(event, CallAnswered)
         assert event.call_sid == "CC9"
-        assert event.session_id == "session-1"
         assert len(emitted) == 1
 
     @pytest.mark.asyncio

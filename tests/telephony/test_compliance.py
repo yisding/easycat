@@ -9,6 +9,7 @@ import os
 import sqlite3
 import stat
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -19,6 +20,9 @@ from easycat.telephony.compliance import (
     DNCStore,
     SQLiteDNCList,
     check_calling_hours,
+    dnc_add,
+    dnc_is_on_dnc,
+    dnc_remove,
     lookup_timezone,
 )
 
@@ -104,16 +108,9 @@ class TestCallingHoursEnforcement:
         assert lookup_timezone("2125551234") == "America/New_York"
 
 
-class TestDNCStoreProtocol:
-    def test_dnclist_satisfies_protocol(self) -> None:
-        assert isinstance(DNCList(), DNCStore)
-        assert isinstance(DNCList(), AsyncDNCStore)
-
-    def test_sqlite_dnclist_satisfies_protocol(self) -> None:
-        store = SQLiteDNCList(":memory:")
-        assert isinstance(store, DNCStore)
-        assert isinstance(store, AsyncDNCStore)
-        store.close()
+def test_both_lists_are_dnc_stores() -> None:
+    assert isinstance(DNCList(), DNCStore)
+    assert isinstance(SQLiteDNCList(":memory:"), DNCStore)
 
 
 class TestSQLiteDNCList:
@@ -299,50 +296,41 @@ class TestDNCNormalization:
         store.close()
 
 
-class TestDNCListAsyncAPI:
-    """DNCList's async wrappers should behave identically to the sync methods."""
+class TestDNCCallsFromTheEventLoop:
+    """EasyCat runs the blocking methods of a store in a worker thread."""
 
-    async def test_aadd_aremove_ais_on_dnc(self) -> None:
-        dnc = DNCList()
-        assert not await dnc.ais_on_dnc("+15551234567")
-        await dnc.aadd("+15551234567")
-        assert await dnc.ais_on_dnc("+15551234567")
-        assert len(dnc) == 1
-        await dnc.aremove("+15551234567")
-        assert not await dnc.ais_on_dnc("+15551234567")
-        assert len(dnc) == 0
-
-    async def test_async_and_sync_share_state(self) -> None:
-        dnc = DNCList()
-        await dnc.aadd("+15551234567")
-        assert dnc.is_on_dnc("+15551234567")
-        dnc.remove("+15551234567")
-        assert not await dnc.ais_on_dnc("+15551234567")
-
-
-class TestSQLiteDNCListAsyncAPI:
-    """SQLiteDNCList's async wrappers should offload the sync core to a thread."""
-
-    async def test_aadd_aremove_ais_on_dnc(self) -> None:
-        store = SQLiteDNCList(":memory:")
-        assert not await store.ais_on_dnc("+15551234567")
-        await store.aadd("+15551234567")
-        assert await store.ais_on_dnc("+15551234567")
-        assert len(store) == 1
-        await store.aremove("+15551234567")
-        assert not await store.ais_on_dnc("+15551234567")
-        assert len(store) == 0
-        await store.aclose()
-
-    async def test_async_and_sync_share_state(self) -> None:
-        store = SQLiteDNCList(":memory:")
-        await store.aadd("+15551234567")
+    @pytest.mark.parametrize("make_store", [DNCList, lambda: SQLiteDNCList(":memory:")])
+    async def test_add_remove_and_check(self, make_store: Callable[[], DNCStore]) -> None:
+        store = make_store()
+        assert not await dnc_is_on_dnc(store, "+15551234567")
+        await dnc_add(store, "+15551234567")
+        assert await dnc_is_on_dnc(store, "+15551234567")
         assert store.is_on_dnc("+15551234567")
-        store.remove("+15551234567")
-        assert not await store.ais_on_dnc("+15551234567")
-        store.close()
+        await dnc_remove(store, "+15551234567")
+        assert not await dnc_is_on_dnc(store, "+15551234567")
 
-    async def test_async_does_not_block_event_loop(
+    async def test_an_async_store_is_called_on_the_event_loop(self) -> None:
+        class AsyncStore(DNCList):
+            async def aadd(self, phone: str) -> None:
+                calls.append(threading.current_thread())
+                self.add(phone)
+
+            async def aremove(self, phone: str) -> None:
+                self.remove(phone)
+
+            async def ais_on_dnc(self, phone: str) -> bool:
+                return self.is_on_dnc(phone)
+
+        calls: list[threading.Thread] = []
+        store = AsyncStore()
+        assert isinstance(store, AsyncDNCStore)
+        await dnc_add(store, "+15551234567")
+        assert calls == [threading.current_thread()]
+        assert await dnc_is_on_dnc(store, "+15551234567")
+        await dnc_remove(store, "+15551234567")
+        assert not await dnc_is_on_dnc(store, "+15551234567")
+
+    async def test_a_slow_store_does_not_block_the_event_loop(
         self,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
@@ -365,7 +353,7 @@ class TestSQLiteDNCListAsyncAPI:
                 ticks += 1
 
         monkeypatch.setattr(store, "add", controlled_add)
-        add_task = asyncio.create_task(store.aadd("+15551234567"))
+        add_task = asyncio.create_task(dnc_add(store, "+15551234567"))
         try:
             assert await asyncio.to_thread(started.wait, 1.0)
             await ticker()
@@ -374,19 +362,19 @@ class TestSQLiteDNCListAsyncAPI:
         finally:
             release.set()
         await add_task
-        assert await store.ais_on_dnc("+15551234567")
-        await store.aclose()
+        assert store.is_on_dnc("+15551234567")
+        store.close()
 
-    async def test_aadd_normalizes_and_rejects_invalid_numbers(self) -> None:
+    async def test_an_invalid_number_raises_from_the_worker_thread(self) -> None:
         store = SQLiteDNCList(":memory:", default_region="US")
-        await store.aadd("+1 (555) 123-4567")
-        await store.aadd("15551234567")
+        await dnc_add(store, "+1 (555) 123-4567")
+        await dnc_add(store, "15551234567")
         assert len(store) == 1
 
         with pytest.raises(ValueError, match="at least one digit"):
-            await store.aadd("not a phone")
+            await dnc_add(store, "not a phone")
 
-        await store.aclose()
+        store.close()
 
 
 class TestNonAsciiDigitsFailClosed:

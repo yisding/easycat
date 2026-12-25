@@ -98,7 +98,6 @@ class IVRNavigatorConfig:
     prompt_timeout_s: float = 15.0
     agent_timeout_s: float = 10.0
     agent_retry_delay_s: float = 2.0
-    hold_silence_threshold_s: float = 10.0
 
     def __post_init__(self) -> None:
         if isinstance(self.max_depth, bool) or not isinstance(self.max_depth, int):
@@ -108,7 +107,6 @@ class IVRNavigatorConfig:
         require_positive_number("prompt_timeout_s", self.prompt_timeout_s)
         require_positive_number("agent_timeout_s", self.agent_timeout_s)
         require_non_negative_number("agent_retry_delay_s", self.agent_retry_delay_s)
-        require_non_negative_number("hold_silence_threshold_s", self.hold_silence_threshold_s)
 
 
 async def _await_ivr_sender_call(result: object, method: str) -> Any:
@@ -169,12 +167,10 @@ class DTMFDelivery:
         twilio_client: Any = None,
         call_sid: str = "",
         inter_digit_delay: bool = True,
-        verify: bool = False,
     ) -> None:
         self._client = twilio_client
         self._call_sid = call_sid
         self._inter_digit_delay = inter_digit_delay
-        self._verify = verify
 
     @property
     def call_sid(self) -> str:
@@ -445,7 +441,6 @@ class IVRNavigator:
         self._history: list[tuple[str, dict[str, str]]] = []
         self._timer_tasks = BackgroundTaskScope(name="ivr-navigator")
         self._prompt_timeout_task: asyncio.Task[None] | None = None
-        self._in_hold = False
 
     @property
     def menu_depth(self) -> int:
@@ -454,10 +449,6 @@ class IVRNavigator:
     @property
     def history(self) -> list[tuple[str, dict[str, str]]]:
         return list(self._history)
-
-    @property
-    def in_hold(self) -> bool:
-        return self._in_hold
 
     @property
     def _active(self) -> bool:
@@ -503,7 +494,6 @@ class IVRNavigator:
         self._cancel_prompt_timeout()
         self._menu_depth = 0
         self._history.clear()
-        self._in_hold = False
 
     @staticmethod
     def _is_current_activation(activation: Lease[bool]) -> bool:
@@ -517,7 +507,6 @@ class IVRNavigator:
             return
 
         self._cancel_prompt_timeout()
-        self._in_hold = False
 
         # Check if a human answered after IVR navigation.  A human can pick up
         # even when no digits were sent (e.g. agent chose "wait"), so this check
@@ -702,16 +691,6 @@ class IVRNavigator:
         menu_depth = self._menu_depth
         self.deactivate()
         await self._event_bus.emit(IVRAction(type=IVRActionType.HANGUP, menu_depth=menu_depth))
-
-    # ── Hold detection ─────────────────────────────────────────────
-
-    def notify_silence(self, duration_s: float) -> None:
-        """Called by the session when extended silence is detected.
-
-        If silence exceeds the threshold while active, transition to hold state.
-        """
-        if self._active and duration_s >= self._config.hold_silence_threshold_s:
-            self._in_hold = True
 
     # ── Timeout ───────────────────────────────────────────────────
 

@@ -59,12 +59,12 @@ class TestIVRNavigatorConfig:
         with pytest.raises(ValueError, match=field):
             IVRNavigatorConfig(**{field: value})
 
-    @pytest.mark.parametrize("field", ["agent_retry_delay_s", "hold_silence_threshold_s"])
+    @pytest.mark.parametrize("field", ["agent_retry_delay_s"])
     def test_rejects_negative_duration_knobs(self, field: str) -> None:
         with pytest.raises(ValueError, match=field):
             IVRNavigatorConfig(**{field: -0.1})
 
-    @pytest.mark.parametrize("field", ["agent_retry_delay_s", "hold_silence_threshold_s"])
+    @pytest.mark.parametrize("field", ["agent_retry_delay_s"])
     @pytest.mark.parametrize("value", [math.nan, math.inf])
     def test_rejects_non_finite_duration_knobs(self, field: str, value: float) -> None:
         with pytest.raises(ValueError, match=field):
@@ -76,7 +76,6 @@ class TestIVRNavigatorConfig:
             "prompt_timeout_s",
             "agent_timeout_s",
             "agent_retry_delay_s",
-            "hold_silence_threshold_s",
         ],
     )
     def test_rejects_integers_too_large_for_float_with_value_error(self, field: str) -> None:
@@ -694,26 +693,9 @@ class TestIVRDetection:
         # of "Express" / "Xpress" / "redial" followed by an unrelated number.
         assert classify_ivr_prompt(text) is False
 
-    def test_hold_music_detection(self) -> None:
-        bus = EventBus()
-        nav = IVRNavigator(bus, config=IVRNavigatorConfig(hold_silence_threshold_s=5.0))
-        nav.activate()
-        assert not nav.in_hold
-        nav.notify_silence(6.0)
-        assert nav.in_hold
-
     def test_transfer_to_human_detected(self) -> None:
         assert detect_human_after_ivr("Hi, this is John, how can I help you?") is True
         assert detect_human_after_ivr("Press 1 for sales") is False
-
-    def test_hunt_group_variable_ring_time(self) -> None:
-        """Long ring time through hunt group should not prematurely classify."""
-        bus = EventBus()
-        nav = IVRNavigator(bus, config=IVRNavigatorConfig(hold_silence_threshold_s=30.0))
-        nav.activate()
-        # 25 seconds of silence is below the 30s threshold.
-        nav.notify_silence(25.0)
-        assert not nav.in_hold
 
 
 # ── DTMF delivery ────────────────────────────────────────────────
@@ -742,12 +724,6 @@ class TestIVRDTMFDelivery:
         assert result is True
         twiml_arg = mock_client.calls("CA123").update.call_args.kwargs["twiml"]
         assert '<Play digits="1W2W3"/>' in twiml_arg
-
-    @pytest.mark.asyncio
-    async def test_dtmf_verify_option(self) -> None:
-        """Verify option exists on DTMFDelivery config."""
-        delivery = DTMFDelivery(verify=True, call_sid="CA123")
-        assert delivery._verify is True
 
     @pytest.mark.asyncio
     async def test_dtmf_rejects_invalid_characters(self) -> None:
