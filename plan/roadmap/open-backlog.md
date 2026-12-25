@@ -28,25 +28,23 @@ brackets are its numbers.
    level. Record it in the journal.
 5. **`require_env` raises `SystemExit`** (4.4), which `except Exception` does not catch. Decide whether
    a library function may do that.
-6. **A bundle leaves out the artifacts of a store you wrote** (4.5). `_iter_artifacts` in
-   `src/easycat/bundles/export.py` reads private attributes of the two built-in stores.
-7. **A listener's "mm-hmm" interrupts the bot.** Nothing filters such words before turn taking.
+6. **A listener's "mm-hmm" interrupts the bot.** Nothing filters such words before turn taking.
 
 ## Phone calls
 
-8. **A blocked call says little about why** (5.8). `OutboundCallManager` raises a plain `ValueError`,
+7. **A blocked call says little about why** (5.8). `OutboundCallManager` raises a plain `ValueError`,
    with no rule, place, local time or list. This matters most to people who must prove that they
    followed the rules.
-9. **Phone audio is converted more often than needed.** Deepgram and Cartesia can send the 8 kHz μ-law
+8. **Phone audio is converted more often than needed.** Deepgram and Cartesia can send the 8 kHz μ-law
     that Twilio and Telnyx carry. Today EasyCat receives PCM and converts it, and does the reverse for
     speech recognition. Let a provider say which format it returns, and let the transport pass it on.
 
 ## Tests and measurements
 
-10. **Only OpenAI has recorded exchanges to test against** (6.1): three files in `tests/cassettes/`.
-11. **Nothing stops a shipped file from naming a document in `plan/`** (6.6), which users do not have.
-12. **No benchmark covers resampling** (4.11). `just perf` runs the others.
-13. **No latency numbers are published** (4.12). [latency.md](../../docs/latency.md) says how to
+9. **Only OpenAI has recorded exchanges to test against** (6.1): three files in `tests/cassettes/`.
+10. **Nothing stops a shipped file from naming a document in `plan/`** (6.6), which users do not have.
+11. **No benchmark covers resampling** (4.11). `just perf` runs the others.
+12. **No latency numbers are published** (4.12). [latency.md](../../docs/latency.md) says how to
     measure, and compares nothing.
 
 ## Larger ideas from the developer-experience plan
@@ -54,7 +52,7 @@ brackets are its numbers.
 The [plan](../archive/2026-09-05-next-level-developer-experience.md) has the details. DX1 to DX3 are done.
 
 - DX4: give each part of a session only what it uses, and not the whole `SessionWiringContext`.
-- DX5: turn a failed call into a test of your current code. Needs items 1, 2 and 6.
+- DX5: turn a failed call into a test of your current code. Needs items 1 and 2.
 - DX6: prove with one external package that a provider outside this repository needs no change in it.
 - DX7: measure how long the checks of a contributor take, and name the smallest useful one.
 
