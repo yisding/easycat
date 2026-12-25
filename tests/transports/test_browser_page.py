@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -123,6 +126,27 @@ def test_the_page_reports_its_statistics_at_four_moments() -> None:
         "teardown",
     ):
         assert f'postStatsSnapshot("{label}"' in PAGE
+
+
+def test_the_page_connects_when_the_stun_server_does_not_answer() -> None:
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    source = re.search(r"var ICE_GATHERING_LIMIT_MS = .*?\n}\n", PAGE, re.DOTALL)
+    assert source is not None
+    # This peer never stops looking for addresses.
+    script = (
+        source[0]
+        + """
+      ICE_GATHERING_LIMIT_MS = 20;
+      const peer = { iceGatheringState: "gathering", addEventListener() {} };
+      iceGathered(peer).then(() => process.stdout.write("offered"));
+    """
+    )
+    done = subprocess.run(
+        [node, "-e", script], capture_output=True, text=True, check=True, timeout=30
+    )
+    assert done.stdout == "offered"
 
 
 @pytest.mark.integration_socket
