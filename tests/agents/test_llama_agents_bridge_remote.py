@@ -10,17 +10,17 @@ from ._llama_agents_bridge_support import (
     AsyncIterator,
     CancelToken,
     InMemoryRingBuffer,
+    InputRequiredEvent,
     LlamaAgentsBridge,
+    StopEvent,
     _AdvanceThenBlockStream,
     _BlockingRemoteStream,
     _HandlerData,
-    _InputRequiredEvent,
     _RawStream,
     _RemoteClient,
     _RemoteEnvelope,
     _RemoteHitlClient,
     _RemoteStream,
-    _StopEvent,
     _TextEvent,
     asyncio,
     pytest,
@@ -226,7 +226,7 @@ class TestRemoteLlamaAgentsBridge:
                 self.stream_calls.append({"handler_id": handler_id, **kwargs})
                 if len(self.stream_calls) == 1:
                     return failing_stream
-                return _RemoteStream([_TextEvent("second turn"), _StopEvent("done")])
+                return _RemoteStream([_TextEvent("second turn"), StopEvent("done")])
 
         client = _FailingStreamClient()
         bridge = LlamaAgentsBridge(client=client, workflow_name="greet")
@@ -269,7 +269,7 @@ class TestRemoteLlamaAgentsBridge:
                 self.stream_calls.append({"handler_id": handler_id, **kwargs})
                 if len(self.stream_calls) == 1:
                     return first_stream
-                return _RemoteStream([_TextEvent("second turn"), _StopEvent("done")])
+                return _RemoteStream([_TextEvent("second turn"), StopEvent("done")])
 
         client = _CancelThenResumeClient()
         bridge = LlamaAgentsBridge(client=client, workflow_name="greet")
@@ -315,7 +315,7 @@ class TestRemoteLlamaAgentsBridge:
                 self.stream_calls.append({"handler_id": handler_id, **kwargs})
                 if len(self.stream_calls) == 1:
                     return first_stream
-                return _RemoteStream([_TextEvent("second turn"), _StopEvent("done")])
+                return _RemoteStream([_TextEvent("second turn"), StopEvent("done")])
 
         client = _CancelThenResumeClient()
         bridge = LlamaAgentsBridge(client=client, workflow_name="greet")
@@ -376,7 +376,7 @@ class TestRemoteLlamaAgentsBridge:
         class _NestedClient(_RemoteClient):
             def get_workflow_events(self, handler_id: str, **kwargs: Any) -> _RemoteStream:
                 self.stream_calls.append({"handler_id": handler_id, **kwargs})
-                return _RemoteStream([_StopEvent("ignored")])
+                return _RemoteStream([StopEvent("ignored")])
 
             async def get_handler(self, handler_id: str) -> _HandlerData:
                 envelope = {"value": {"result": {"message": "Hello from envelope"}}}
@@ -411,7 +411,7 @@ class TestRemoteLlamaAgentsBridge:
             def get_workflow_events(self, handler_id: str, **kwargs: Any) -> _RemoteStream:
                 self.stream_calls.append({"handler_id": handler_id, **kwargs})
                 n = len(self.stream_calls)
-                return _RemoteStream([_TextEvent(f"turn {n}"), _StopEvent(f"r{n}")])
+                return _RemoteStream([_TextEvent(f"turn {n}"), StopEvent(f"r{n}")])
 
             async def get_handler(self, handler_id: str) -> _HandlerData:
                 return _HandlerData(handler_id, result="ok", context={"saved": True})
@@ -439,7 +439,7 @@ class TestRemoteLlamaAgentsBridge:
         class _PausingClient(_RemoteClient):
             def get_workflow_events(self, handler_id: str, **kwargs: Any) -> _RemoteStream:
                 self.stream_calls.append({"handler_id": handler_id, **kwargs})
-                stream = _RemoteStream([_InputRequiredEvent(prefix="name?")])
+                stream = _RemoteStream([InputRequiredEvent(prefix="name?")])
                 streams.append(stream)
                 return stream
 
@@ -498,12 +498,12 @@ class TestRemoteLlamaAgentsBridge:
             qualified_name = "workflows.events.StopEvent"
 
             def load_event(self) -> Any:
-                return _StopEvent()
+                return StopEvent()
 
         class _SilentClient(_RemoteClient):
             def get_workflow_events(self, handler_id: str, **kwargs: Any) -> _RemoteStream:
                 self.stream_calls.append({"handler_id": handler_id, **kwargs})
-                return _RemoteStream([_StopEvent()])
+                return _RemoteStream([StopEvent()])
 
             async def get_handler(self, handler_id: str) -> _HandlerData:
                 return _HandlerData(handler_id, result=_EmptyEnvelope())
@@ -546,7 +546,7 @@ class TestRemoteLlamaAgentsBridge:
                 if len(self.stream_calls) == 1:
                     return _RawStream([_OpaqueInputEnvelope()])
                 return _RemoteStream(
-                    [_TextEvent("Remote "), _TextEvent("done"), _StopEvent("done")]
+                    [_TextEvent("Remote "), _TextEvent("done"), StopEvent("done")]
                 )
 
         client = _OpaqueInputClient()
@@ -586,10 +586,10 @@ class TestRemoteLlamaAgentsBridge:
         class _StructuredClient(_RemoteClient):
             def get_workflow_events(self, handler_id: str, **kwargs: Any) -> _RemoteStream:
                 self.stream_calls.append({"handler_id": handler_id, **kwargs})
-                return _RemoteStream([_StopEvent("ignored")])
+                return _RemoteStream([StopEvent("ignored")])
 
             async def get_handler(self, handler_id: str) -> _HandlerData:
-                envelope = _RemoteEnvelope(_StopEvent(result={"score": 0.9}))
+                envelope = _RemoteEnvelope(StopEvent(result={"score": 0.9}))
                 return _HandlerData(handler_id, result=envelope)
 
         client = _StructuredClient()
@@ -628,7 +628,7 @@ class TestRemoteLlamaAgentsBridge:
         class _OpaqueResultClient(_RemoteClient):
             def get_workflow_events(self, handler_id: str, **kwargs: Any) -> _RemoteStream:
                 self.stream_calls.append({"handler_id": handler_id, **kwargs})
-                return _RemoteStream([_StopEvent("ignored")])
+                return _RemoteStream([StopEvent("ignored")])
 
             async def get_handler(self, handler_id: str) -> _HandlerData:
                 return _HandlerData(handler_id, result=_OpaqueStopEnvelope())

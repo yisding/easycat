@@ -65,7 +65,7 @@ class TurnCursorMixin:
             self.safe_exit_cursor(cursor)
             raise
         else:
-            self.record_unit_exited(cursor.with_committable(True), reason=None)
+            self.record_unit_exited(cursor.as_committable(), reason=None)
 
 
 class JournalAgentRecorder(TurnCursorMixin):
@@ -159,29 +159,12 @@ class JournalAgentRecorder(TurnCursorMixin):
         except Exception:
             logger.debug("Failed to close cursor %r during cleanup", cursor.unit_id, exc_info=True)
 
-    @contextmanager
-    def unit(
-        self, cursor: ExecutionCursor, *, commit_on_exit: bool = True
-    ) -> Iterator[ExecutionCursor]:
-        """Context manager wrapping enter/exit with guaranteed cleanup."""
-        self.record_unit_entered(cursor)
-        try:
-            yield cursor
-        except BaseException as exc:
-            self.record_unit_exited(cursor, reason=f"exception:{type(exc).__name__}")
-            raise
-        else:
-            final = cursor.with_committable(True) if commit_on_exit else cursor
-            self.record_unit_exited(final, reason=None)
-
     # ── Tool calls ───────────────────────────────────────────────
 
     def record_tool_call(
         self,
         phase: Literal["start", "delta", "result", "error"],
         name: str,
-        args_ref: str | None = None,
-        result_ref: str | None = None,
         call_id: str | None = None,
     ) -> None:
         self._append(
@@ -190,8 +173,6 @@ class JournalAgentRecorder(TurnCursorMixin):
             data={
                 "phase": phase,
                 "tool_name": name,
-                "args_ref": args_ref,
-                "result_ref": result_ref,
                 "call_id": call_id,
             },
         )

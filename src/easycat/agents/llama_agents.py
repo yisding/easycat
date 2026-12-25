@@ -10,7 +10,6 @@ import asyncio
 import contextlib
 import inspect
 import logging
-import time
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
 from typing import Any, Literal
 from uuid import uuid4
@@ -145,10 +144,8 @@ class LlamaAgentsBridge:
         self._include_internal_events = include_internal_events
 
         self._ctx: Any = None
-        self._remote_context: Any = None
         self._remote_handler_id: str | None = None
         self._remote_event_sequence: int | Literal["now"] = -1
-        self._active_handler: Any = None
         self._active_handler_id: str | None = None
         self._pending_local_handler: Any = None
         self._pending_local_stream: AsyncIterator[Any] | None = None
@@ -186,7 +183,6 @@ class LlamaAgentsBridge:
             unit_id=f"llama-workflow-{uuid4().hex[:8]}",
             unit_kind=UnitKind.WORKFLOW_NODE,
             display_name=self._display_name,
-            entered_at=time.monotonic_ns(),
             committable=False,
         )
         accumulated = ""
@@ -238,7 +234,7 @@ class LlamaAgentsBridge:
             "active_handler_id": self._active_handler_id,
             "remote_handler_id": self._remote_handler_id,
             "remote_event_sequence": self._remote_event_sequence,
-            "has_context": self._ctx is not None or self._remote_context is not None,
+            "has_context": self._ctx is not None,
             "waiting_for_input": (
                 self._pending_local_handler is not None
                 or self._pending_remote_handler_id is not None
@@ -292,10 +288,8 @@ class LlamaAgentsBridge:
                 except Exception:
                     logger.debug("LlamaAgents reset delegate failed", exc_info=True)
         self._ctx = None
-        self._remote_context = None
         self._remote_handler_id = None
         self._remote_event_sequence = -1
-        self._active_handler = None
         self._active_handler_id = None
         self._pending_local_handler = None
         self._pending_local_stream = None
@@ -385,9 +379,7 @@ class LlamaAgentsBridge:
                 except Exception:
                     logger.debug("LlamaAgents aclose delegate failed", exc_info=True)
         self._ctx = None
-        self._remote_context = None
         self._remote_handler_id = None
-        self._active_handler = None
         self._active_handler_id = None
         self._pending_local_handler = None
         self._pending_local_stream = None
@@ -468,7 +460,6 @@ class LlamaAgentsBridge:
             handler = self._workflow.run(**kwargs)
             self._consume_start_interruption_note(start_payload)
             events = self._stream_local_events(handler)
-        self._active_handler = handler
         self._active_handler_id = _string_or_none(getattr(handler, "run_id", None))
 
         streamed_text = False
@@ -592,20 +583,13 @@ class LlamaAgentsBridge:
                     # carry into a fresh workflow.run(ctx=...) call.
                     self._pending_local_handler = None
                     self._pending_local_stream = None
-            self._active_handler = None
             self._active_handler_id = None
 
     def _stream_local_events(self, handler: Any) -> AsyncIterator[Any] | None:
         stream_events = getattr(handler, "stream_events", None)
         if not callable(stream_events):
             return None
-        try:
-            params: Mapping[str, inspect.Parameter] = inspect.signature(stream_events).parameters
-        except (TypeError, ValueError):
-            params = {}
-        if "expose_internal" in params:
-            return stream_events(expose_internal=self._include_internal_events)
-        return stream_events()
+        return stream_events(expose_internal=self._include_internal_events)
 
     def _send_local_human_response(self, handler: Any, turn_input: AgentTurnInput) -> None:
         ctx = getattr(handler, "ctx", None)
@@ -723,7 +707,6 @@ class LlamaAgentsBridge:
                 self._workflow_name,
                 handler_id=self._remote_handler_id if self._preserve_context else None,
                 start_event=start_event,
-                context=self._remote_context if self._preserve_context else None,
             )
             self._consume_start_interruption_note(start_payload)
             handler_id = _string_or_none(getattr(handler_data, "handler_id", None))
@@ -796,11 +779,9 @@ class LlamaAgentsBridge:
                 # (cancel_handler defaults to purge=False), so the next
                 # preserve_context turn continues from it via handler_id --
                 # exactly like a completed handler. This is the only
-                # server-side state reference we have: the pinned
-                # llama-agents-client HandlerData model exposes no context
-                # field, so _remote_context never populates from get_handler,
-                # and dropping the handler id here would silently lose all
-                # conversation state after every barge-in.
+                # server-side state reference we have, because HandlerData has
+                # no context field: dropping the handler id here would silently
+                # lose all conversation state after every barge-in.
         except (asyncio.CancelledError, GeneratorExit):
             # Hard task cancellation (asyncio.CancelledError) or an early
             # consumer close of invoke() (GeneratorExit) -- the turn is torn
@@ -873,10 +854,6 @@ class LlamaAgentsBridge:
         # before re-raising and never reaches this tail.)
         try:
             result_data = await self._client.get_handler(handler_id)
-            # Best-effort: the real HandlerData carries no context field, so
-            # this is a no-op there and continuity rides on handler_id reuse.
-            # It only populates with clients/fakes that do expose a context.
-            self._remote_context = getattr(result_data, "context", self._remote_context)
             self._last_output = _unwrap_remote_result(getattr(result_data, "result", None))
             if not self._preserve_context:
                 # With preserve_context the handler (and its event log)
@@ -947,7 +924,6 @@ class LlamaAgentsBridge:
             ),
             "last_output_text": self._last_output_text,
             "context": _jsonable_context(self._ctx),
-            "remote_context": _jsonable_context(self._remote_context),
         }
         return serialize_framework_state(state)
 
@@ -1229,18 +1205,9 @@ def _raise_if_remote_failed(handler_data: Any, workflow_name: str | None) -> Non
 
 
 def _start_event_from_payload(payload: dict[str, Any]) -> Any:
-    try:
-        from workflows.events import StartEvent as WorkflowStartEvent
+    from workflows.events import StartEvent
 
-        return WorkflowStartEvent(**payload)
-    except ImportError:
-        pass
-    try:
-        from llama_index.core.workflow import StartEvent as LlamaStartEvent
-
-        return LlamaStartEvent(**payload)
-    except ImportError:
-        return payload
+    return StartEvent(**payload)
 
 
 def _load_remote_event(envelope: Any) -> Any:
@@ -1264,80 +1231,34 @@ _TERMINAL_EVENT_NAMES = frozenset(
 )
 
 
-def _is_stop_event(event: Any) -> bool:
-    for path in (
-        ("workflows.events", "StopEvent"),
-        ("llama_index.core.workflow", "StopEvent"),
-    ):
-        try:
-            module = __import__(path[0], fromlist=[path[1]])
-            stop_event = getattr(module, path[1])
-            if isinstance(event, stop_event):
-                return True
-        except ImportError:
-            pass
+def _event_names(event: Any) -> set[str]:
+    """Name the event's class and its base classes.
 
-    if type(event).__name__ in _TERMINAL_EVENT_NAMES:
-        return True
+    The envelope of a remote event names the class in ``type``. When only the server
+    knows that class, ``types`` lists the base classes that a client can recognise.
+    """
+    names = [base.__name__ for base in type(event).__mro__]
     event_type = getattr(event, "type", None)
-    if isinstance(event_type, str) and event_type.rsplit(".", 1)[-1] in _TERMINAL_EVENT_NAMES:
-        return True
-    # A remote envelope wrapping a server-only StopEvent subclass keeps
-    # ``type`` set to the subclass (not in the set above) but lists the
-    # serializable base classes in ``types``; treat the base StopEvent as
-    # terminal so the final result isn't re-streamed as a text delta.
+    if isinstance(event_type, str):
+        names.append(event_type)
     types = getattr(event, "types", None)
     if isinstance(types, list):
-        leaves = {str(t).rsplit(".", 1)[-1] for t in types}
-        if leaves & _TERMINAL_EVENT_NAMES:
-            return True
-    return False
+        names += map(str, types)
+    return {name.rsplit(".", 1)[-1] for name in names}
+
+
+def _is_stop_event(event: Any) -> bool:
+    return bool(_event_names(event) & _TERMINAL_EVENT_NAMES)
 
 
 def _is_input_required_event(event: Any) -> bool:
-    for path in (
-        ("workflows.events", "InputRequiredEvent"),
-        ("llama_index.core.workflow", "InputRequiredEvent"),
-    ):
-        try:
-            module = __import__(path[0], fromlist=[path[1]])
-            input_required_event = getattr(module, path[1])
-            if isinstance(event, input_required_event):
-                return True
-        except ImportError:
-            pass
-
-    cls_name = type(event).__name__
-    if cls_name == "InputRequiredEvent":
-        return True
-    event_type = getattr(event, "type", None)
-    if isinstance(event_type, str) and event_type.rsplit(".", 1)[-1] == "InputRequiredEvent":
-        return True
-        # A remote envelope wrapping a server-only InputRequiredEvent
-        # subclass keeps ``type`` set to the subclass name (which won't
-        # match above) but lists the serializable base classes in
-        # ``types``; fall through to that check so the HITL prompt is still
-        # recognised and the next user turn is sent back as a
-        # HumanResponseEvent instead of being treated as plain text.
-    types = getattr(event, "types", None)
-    if isinstance(types, list):
-        return "InputRequiredEvent" in {str(t).rsplit(".", 1)[-1] for t in types}
-    return False
+    return "InputRequiredEvent" in _event_names(event)
 
 
 def _human_response_event(payload: dict[str, Any]) -> Any:
-    try:
-        from workflows.events import HumanResponseEvent as WorkflowHumanResponseEvent
+    from workflows.events import HumanResponseEvent
 
-        return WorkflowHumanResponseEvent(**payload)
-    except ImportError:
-        pass
-    try:
-        from llama_index.core.workflow import HumanResponseEvent as LlamaHumanResponseEvent
-
-        return LlamaHumanResponseEvent(**payload)
-    except ImportError:
-        return payload
+    return HumanResponseEvent(**payload)
 
 
 def _extract_text_field(value: Any) -> str | None:

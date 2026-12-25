@@ -12,7 +12,6 @@ import asyncio
 import contextlib
 import logging
 import os
-import time
 from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping
 from typing import Any, ClassVar
 from urllib.parse import urlparse
@@ -327,7 +326,6 @@ class RemoteResponsesAPIBridge:
             unit_id=f"remote-{uuid4().hex[:8]}",
             unit_kind=UnitKind.AGENT,
             display_name=f"ResponsesAPI({self._model})",
-            entered_at=time.monotonic_ns(),
             committable=False,
         )
         self._last_user_text = turn_input.text

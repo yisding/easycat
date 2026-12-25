@@ -23,32 +23,36 @@ from ._langgraph_bridge_support import (
 
 
 class TestLangGraphBridgeState:
-    def test_snapshot_includes_checkpoint_id(self):
+    async def test_snapshot_includes_checkpoint_id(self):
         graph = _MockCompiledGraph(state=_MockState(checkpoint_id="cp-snap"))
         bridge = LangGraphBridge(graph)
+        async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
+            pass
         snap = bridge.snapshot_state()
         assert snap.fields["framework"] == "langgraph"
         assert snap.fields["checkpoint_id"] == "cp-snap"
         assert snap.fields["thread_id"] == bridge._thread_id
 
-    def test_apply_interruption_rewrites_last_ai_via_update_state(self):
+    async def test_apply_interruption_rewrites_last_ai_via_update_state(self):
         ai_msg = _MockMessage("assistant", "the full reply", message_id="m-ai-1")
         state = _MockState(values={"messages": [_MockMessage("user", "hi"), ai_msg]})
         graph = _MockCompiledGraph(state=state)
         bridge = LangGraphBridge(graph)
 
         bridge.apply_interruption("the full")
+        await bridge.aclose()  # Writes the staged change.
         assert graph.update_state_calls
         _cfg, values = graph.update_state_calls[0]
         assert "messages" in values
         # Last AI message in state now truncated.
         assert state.values["messages"][-1].content == "the full..."
 
-    def test_apply_interruption_no_ai_message_is_noop(self):
+    async def test_apply_interruption_no_ai_message_is_noop(self):
         state = _MockState(values={"messages": [_MockMessage("user", "hi")]})
         graph = _MockCompiledGraph(state=state)
         bridge = LangGraphBridge(graph)
         bridge.apply_interruption("something")
+        await bridge.aclose()  # Writes the staged change.
         assert not graph.update_state_calls
 
     def test_reset_rotates_thread_id(self):
@@ -58,10 +62,11 @@ class TestLangGraphBridgeState:
         bridge.reset()
         assert bridge._thread_id != "original"
 
-    def test_interruption_note(self):
+    async def test_interruption_note(self):
         graph = _MockCompiledGraph(state=_MockState(values={"messages": []}))
         bridge = LangGraphBridge(graph)
         bridge.apply_interruption("", note="user interrupted")
+        await bridge.aclose()  # Writes the staged change.
         assert graph.update_state_calls
 
     @pytest.mark.asyncio

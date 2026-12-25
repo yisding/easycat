@@ -427,13 +427,10 @@ class TestLangGraphBridgeInvoke:
         consumed: list[str] = []
 
         class _LazyHistoryGraph(_MockCompiledGraph):
-            def get_state_history(self, config: dict[str, Any]) -> Any:
-                def _gen() -> Any:
-                    for st in self.state_history or []:
-                        consumed.append(st.config["configurable"]["checkpoint_id"])
-                        yield st
-
-                return _gen()
+            async def aget_state_history(self, config: dict[str, Any]) -> AsyncIterator[Any]:
+                for st in self.state_history or []:
+                    consumed.append(st.config["configurable"]["checkpoint_id"])
+                    yield st
 
         # newest → oldest: this turn's 2 new checkpoints, the prior-turn
         # baseline, then a long tail that must never be fetched.
@@ -609,7 +606,7 @@ class TestLangGraphBridgeInvoke:
                 super().__init__(scripted, state=state)
                 self._get_state_calls = 0
 
-            def get_state(self, config: dict[str, Any]) -> _MockState:
+            async def aget_state(self, config: dict[str, Any]) -> _MockState:
                 self._get_state_calls += 1
                 if self._get_state_calls >= 2:
                     raise RuntimeError("checkpointer unavailable")

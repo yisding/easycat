@@ -42,16 +42,14 @@ class _ContractBridge:
         cursor = ExecutionCursor(unit_id="agent-1", unit_kind=UnitKind.AGENT)
         tool_cursor = ExecutionCursor(
             unit_id="tool-1",
-            unit_kind=UnitKind.TOOL_CALL,
+            unit_kind=UnitKind.WORKFLOW_NODE,
             parent_unit_id="agent-1",
         )
         recorder.record_unit_entered(cursor)
         recorder.record_unit_entered(tool_cursor)
         try:
             recorder.record_tool_call("start", "lookup", call_id="call-1")
-            recorder.record_tool_call(
-                "result", "lookup", result_ref="result-ref", call_id="call-1"
-            )
+            recorder.record_tool_call("result", "lookup", call_id="call-1")
             recorder.record_framework_handoff("agent-1", "agent-2", reason="handoff")
             recorder.record_state_snapshot("snapshot-ref", payload=b'{"history_len":0}')
             self.history.append(turn_input.text)
@@ -68,8 +66,8 @@ class _ContractBridge:
             )
             yield AgentBridgeEvent(kind="done", text="hello")
         finally:
-            recorder.record_unit_exited(tool_cursor.with_committable(True), reason=None)
-            recorder.record_unit_exited(cursor.with_committable(True), reason=None)
+            recorder.record_unit_exited(tool_cursor.as_committable(), reason=None)
+            recorder.record_unit_exited(cursor.as_committable(), reason=None)
 
     def snapshot_state(self) -> FrameworkStateSnapshot:
         return FrameworkStateSnapshot(fields={"history": list(self.history)}, kind="fake")

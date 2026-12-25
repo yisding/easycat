@@ -60,7 +60,6 @@ in-tree reference implementation.
 
 from __future__ import annotations
 
-import time
 from collections.abc import AsyncIterator
 from typing import Any, ClassVar
 from uuid import uuid4
@@ -179,7 +178,6 @@ class BridgeTemplate:
             unit_id=f"{self.TURN_UNIT_ID_PREFIX}-{uuid4().hex[:8]}",
             unit_kind=self.TURN_UNIT_KIND,
             display_name=self._display_name,
-            entered_at=time.monotonic_ns(),
             committable=False,
         )
         accumulated = AgentTextStream()

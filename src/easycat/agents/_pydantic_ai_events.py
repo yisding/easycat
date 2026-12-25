@@ -99,27 +99,12 @@ def _translate_tool_result(
     )
 
 
-def _translate_final_result(
-    event: Any,
-    _recorder: AgentRecorder | None,
-) -> AgentBridgeEvent | None:
-    # PydanticAI v2's FinalResultEvent only identifies the output tool, so
-    # callers emit done later when the agent run exposes its result.
-    output = getattr(event, "result", None)
-    if output is None:
-        output = getattr(event, "output", None)
-    if output is None:
-        return None
-    return AgentBridgeEvent(kind="done", text=str(output), structured_output=output)
-
-
 _EVENT_TRANSLATORS: dict[str, _EventTranslator] = {
     "PartStartEvent": _translate_part_start,
     "FunctionToolCallEvent": _translate_tool_started,
     "FunctionToolResultEvent": _translate_tool_result,
     "OutputToolCallEvent": _translate_tool_started,
     "OutputToolResultEvent": _translate_tool_result,
-    "FinalResultEvent": _translate_final_result,
 }
 
 

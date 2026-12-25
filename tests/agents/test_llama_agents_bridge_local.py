@@ -15,12 +15,12 @@ from ._llama_agents_bridge_support import (
     JournalAgentRecorder,
     LlamaAgentsBridge,
     RecorderContext,
+    StopEvent,
     _BlockingWorkflow,
     _CancelTrackingHitlWorkflow,
     _HitlWorkflow,
     _LocalWorkflow,
     _SecretContext,
-    _StopEvent,
     _TextEvent,
     asyncio,
     gc,
@@ -31,9 +31,7 @@ from ._llama_agents_bridge_support import (
 class TestLocalLlamaAgentsBridge:
     @pytest.mark.asyncio
     async def test_streams_workflow_events_and_records_cursor(self, fake_workflows_modules):
-        workflow = _LocalWorkflow(
-            events=[_TextEvent("Hel"), _TextEvent("lo"), _StopEvent("Hello")]
-        )
+        workflow = _LocalWorkflow(events=[_TextEvent("Hel"), _TextEvent("lo"), StopEvent("Hello")])
         bridge = LlamaAgentsBridge(workflow=workflow)
         journal = InMemoryRingBuffer(capacity=1000)
 
@@ -49,7 +47,7 @@ class TestLocalLlamaAgentsBridge:
 
     @pytest.mark.asyncio
     async def test_uses_final_result_when_stream_has_no_text(self, fake_workflows_modules):
-        workflow = _LocalWorkflow(events=[_StopEvent("ignored")], result={"result": "Final text"})
+        workflow = _LocalWorkflow(events=[StopEvent("ignored")], result={"result": "Final text"})
         bridge = LlamaAgentsBridge(workflow=workflow)
 
         events = []
@@ -393,7 +391,7 @@ class TestLocalLlamaAgentsBridge:
     async def test_interruption_snapshot_scrubs_context_secrets(self, fake_workflows_modules):
         """An interrupted workflow's Context must not leak credentials into
         the debug-bundle artifact written by record_state_snapshot()."""
-        workflow = _LocalWorkflow(events=[_TextEvent("hi"), _StopEvent("hi")])
+        workflow = _LocalWorkflow(events=[_TextEvent("hi"), StopEvent("hi")])
         bridge = LlamaAgentsBridge(workflow=workflow)
         async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             pass

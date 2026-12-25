@@ -111,7 +111,7 @@ class _MockCompiledGraph:
         self._scripted = scripted or []
         self.checkpointer = _MockCheckpointer()
         self._state = state or _MockState(values={"messages": []})
-        # ``get_state_history`` payload, newest→oldest (as real
+        # ``aget_state_history`` payload, newest→oldest (as real
         # LangGraph yields).  Mutable so multi-turn tests can grow it
         # between invocations.  Defaults to just the final state.
         self.state_history = state_history
@@ -128,14 +128,17 @@ class _MockCompiledGraph:
 
         return _gen()
 
-    def get_state(self, config: dict[str, Any]) -> _MockState:
+    async def aget_state(self, config: dict[str, Any]) -> _MockState:
         return self._state
 
-    def get_state_history(self, config: dict[str, Any]) -> Any:
+    async def aget_state_history(self, config: dict[str, Any]) -> AsyncIterator[_MockState]:
         history = self.state_history if self.state_history is not None else [self._state]
-        return iter(list(history))
+        for snapshot in list(history):
+            yield snapshot
 
-    def update_state(self, config: dict[str, Any], values: dict[str, Any]) -> dict[str, Any]:
+    async def aupdate_state(
+        self, config: dict[str, Any], values: dict[str, Any]
+    ) -> dict[str, Any]:
         self.update_state_calls.append((config, values))
         # Simulate ``add_messages``: dedupe by id when present.
         key = "messages"
@@ -290,7 +293,7 @@ class _ConfigRecordingGraph(_MockCompiledGraph):
     """Duck-types a graph bound via ``graph.with_config(configurable=
     {"thread_id": ..., "checkpoint_id": ...})`` — LangGraph's resume /
     time-travel config.  Records the ``checkpoint_id`` seen on every
-    ``get_state`` and ``astream_events`` call."""
+    ``aget_state`` and ``astream_events`` call."""
 
     def __init__(self, thread_id: str, checkpoint_id: str, **kwargs: Any) -> None:
         super().__init__([], **kwargs)
@@ -302,9 +305,9 @@ class _ConfigRecordingGraph(_MockCompiledGraph):
     def _cp(config: dict[str, Any]) -> Any:
         return (config.get("configurable") or {}).get("checkpoint_id")
 
-    def get_state(self, config: dict[str, Any]) -> _MockState:
+    async def aget_state(self, config: dict[str, Any]) -> _MockState:
         self.get_state_cps.append(self._cp(config))
-        return super().get_state(config)
+        return await super().aget_state(config)
 
     def astream_events(self, input: Any, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
         self.astream_cps.append(self._cp(kwargs.get("config") or {}))

@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import inspect
 import logging
-import time
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -259,7 +258,6 @@ class LangChainBridge:
             unit_id=f"agent-{uuid4().hex[:8]}",
             unit_kind=UnitKind.AGENT,
             display_name=self._display_name,
-            entered_at=time.monotonic_ns(),
             committable=False,
         )
         recorder.record_unit_entered(agent_cursor)
@@ -286,7 +284,7 @@ class LangChainBridge:
             await aclose_quietly(drive)
 
         for cursor in reversed(list(open_cursors.values())):
-            recorder.record_unit_exited(cursor.with_committable(True), reason=None)
+            recorder.record_unit_exited(cursor.as_committable(), reason=None)
         open_cursors.clear()
 
         finalize = self._finalize_done(turn_input, recorder, agent_cursor, acc)
@@ -512,7 +510,7 @@ class LangChainBridge:
             # a normally-completed turn already persisted via the
             # wrapper's listener so it is intentionally not mirrored.
             self._mirror_partial_turn_to_store(turn_input.text, final_text)
-        recorder.record_unit_exited(agent_cursor.with_committable(True), reason=None)
+        recorder.record_unit_exited(agent_cursor.as_committable(), reason=None)
         yield AgentBridgeEvent(
             kind="done",
             text=final_text,
@@ -884,7 +882,6 @@ class LangChainBridge:
                 unit_kind=UnitKind.MODEL_NODE,
                 display_name=str(event.get("name") or "model"),
                 parent_unit_id=agent_cursor.unit_id,
-                entered_at=time.monotonic_ns(),
                 committable=False,
             )
             recorder.record_unit_entered(cursor)

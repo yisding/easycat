@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any, Self
 
 import pytest
 
+from easycat.agents import pydantic_ai
 from easycat.agents._pydantic_ai_events import translate_event
 from easycat.agents.base import (
     AgentBridgeEvent,
@@ -85,6 +87,10 @@ class PartDeltaEvent:
     def __init__(self, delta: Any, *, index: int = 0) -> None:
         self.delta = delta
         self.index = index
+
+
+async def _text_events(text: str) -> AsyncIterator[PartDeltaEvent]:
+    yield PartDeltaEvent(TextPartDelta(text))
 
 
 class _ToolCallPart:
@@ -171,22 +177,12 @@ class _UsageAgent:
         return _UsageAgentRun()
 
 
-class _LegacyMCPAgent:
-    name = "legacy"
-
+class _ToolsetAgent:
     def __init__(self) -> None:
-        self.mcp_servers = ["original"]
-        self.seen_mcp_servers: list[Any] | None = None
+        self.toolsets: list[Any] | None = None
 
-    def iter(
-        self,
-        text: str,
-        *,
-        message_history: list[Any] | None = None,
-        deps: Any = None,
-        model_settings: Any = None,
-    ) -> _EmptyAgentRun:
-        self.seen_mcp_servers = list(self.mcp_servers)
+    def iter(self, text: str, *, toolsets: list[Any] | None = None, **_: Any) -> _EmptyAgentRun:
+        self.toolsets = toolsets
         return _EmptyAgentRun()
 
 
@@ -549,43 +545,6 @@ async def test_graph_event_handler_reserves_unique_indexes_for_concurrent_stream
     assert handler.accumulated_text == "first onesecond two"
 
 
-@pytest.mark.asyncio
-async def test_graph_event_handler_v1_events_append_new_parts_per_start() -> None:
-    handler = _GraphEventHandler(make_recorder())
-
-    # v1 single events carry no stream identity, so a repeated local index 0
-    # from a second agent must claim a fresh part instead of replacing the
-    # first agent's text; deltas follow their local index's latest part.
-    await handler(PartStartEvent(TextPart("first"), index=0))
-    await handler(PartDeltaEvent(TextPartDelta(" one"), index=0))
-    await handler(PartStartEvent(TextPart("second"), index=0))
-    await handler(PartDeltaEvent(TextPartDelta(" two"), index=0))
-
-    events = handler.drain()
-    assert [(event.kind, event.text, event.part_index) for event in events] == [
-        ("text_replace", "first", 0),
-        ("text_delta", " one", 0),
-        ("text_replace", "second", 1),
-        ("text_delta", " two", 1),
-    ]
-    assert handler.accumulated_text == "first onesecond two"
-
-
-@pytest.mark.asyncio
-async def test_graph_event_handler_v1_and_v2_events_share_one_part_allocator() -> None:
-    handler = _GraphEventHandler(make_recorder())
-
-    async def v2_stream():
-        yield PartStartEvent(TextPart("v2"), index=0)
-
-    await handler(object(), v2_stream())
-    await handler(PartStartEvent(TextPart("v1"), index=0))
-
-    events = handler.drain()
-    assert [(event.text, event.part_index) for event in events] == [("v2", 0), ("v1", 1)]
-    assert handler.accumulated_text == "v2v1"
-
-
 class _NodeEventStream:
     def __init__(self, events: list[Any]) -> None:
         self._events = list(events)
@@ -743,33 +702,6 @@ def test_bridge_converts_mcp_server_uri_strings_to_v2_toolsets() -> None:
 
 
 @pytest.mark.asyncio
-async def test_bridge_assigns_raw_mcp_servers_to_legacy_agent_attribute() -> None:
-    agent = _LegacyMCPAgent()
-    bridge = PydanticAIBridge(agent=agent, mcp_servers=["sse://legacy-server"])
-
-    events = [
-        event async for event in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder())
-    ]
-
-    assert agent.seen_mcp_servers == ["sse://legacy-server"]
-    assert agent.mcp_servers == ["original"]
-    assert events[-1].kind == "done"
-    assert events[-1].structured_output == "done"
-
-
-@pytest.mark.asyncio
-async def test_explicit_toolsets_replace_the_sessions_mcp_servers_on_a_legacy_agent() -> None:
-    agent = _LegacyMCPAgent()
-    bridge = PydanticAIBridge(agent=agent, toolsets=[object()])
-    bridge.configure_runtime(mcp_servers=["sse://session-server"])
-
-    async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
-        pass
-
-    assert agent.seen_mcp_servers == ["original"]
-
-
-@pytest.mark.asyncio
 async def test_bridge_speaks_structured_output_when_no_text_parts_stream() -> None:
     bridge = PydanticAIBridge(agent=_StructuredOutputAgent())
 
@@ -880,9 +812,9 @@ def test_graph_iter_prefers_inputs_keyword_when_state_is_positional_capable() ->
     assert graph.seen_inputs is initial_input
 
 
-@pytest.mark.asyncio
-async def test_session_mcp_servers_join_the_constructors() -> None:
-    agent = _LegacyMCPAgent()
+async def test_session_mcp_servers_join_the_constructors(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pydantic_ai, "_mcp_servers_to_toolsets", list)
+    agent = _ToolsetAgent()
     bridge = PydanticAIBridge(agent=agent, mcp_servers=["stdio://mine"])
     seen: list[list[Any] | None] = []
 
@@ -890,9 +822,21 @@ async def test_session_mcp_servers_join_the_constructors() -> None:
         inject_agent_runtime(bridge, mcp_servers=session_servers)
         async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
             pass
-        seen.append(agent.seen_mcp_servers)
+        seen.append(agent.toolsets)
 
     assert seen == [["stdio://mine"], ["stdio://mine", "stdio://session"], ["stdio://mine"]]
+
+
+async def test_explicit_toolsets_replace_the_sessions_mcp_servers() -> None:
+    agent = _ToolsetAgent()
+    toolset = object()
+    bridge = PydanticAIBridge(agent=agent, toolsets=[toolset])
+    inject_agent_runtime(bridge, mcp_servers=["sse://session-server"])
+
+    async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
+        pass
+
+    assert agent.toolsets == [toolset]
 
 
 @pytest.mark.asyncio
@@ -962,13 +906,13 @@ async def test_bridge_invokes_real_v2_graph_keyword_iter_and_drains_final_node_e
     class Start(BaseNode[State, None, str]):
         async def run(self, ctx: GraphRunContext[State, None]) -> Any:
             ctx.state.seen.append("start")
-            await ctx.state._easycat_event_handler(PartDeltaEvent(TextPartDelta("start ")))
+            await ctx.state._easycat_event_handler(ctx, _text_events("start "))
             return Finish()
 
     class Finish(BaseNode[State, None, str]):
         async def run(self, ctx: GraphRunContext[State, None]) -> Any:
             ctx.state.seen.append("finish")
-            await ctx.state._easycat_event_handler(PartDeltaEvent(TextPartDelta("finish")))
+            await ctx.state._easycat_event_handler(ctx, _text_events("finish"))
             return End("graph-output")
 
     builder = GraphBuilder(

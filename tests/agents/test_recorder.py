@@ -163,37 +163,6 @@ class TestRecorderContext:
         assert recorder.context.mcp_servers == ()
 
 
-class TestUnitContextManager:
-    """AC2.13b — unit() guarantees paired enter/exit."""
-
-    def test_normal_exit(self, recorder, journal):
-        c = _cursor()
-        with recorder.unit(c) as yielded:
-            assert yielded.unit_id == "u1"
-        records = journal.read()
-        assert records[0].name == "unit_entered"
-        assert records[1].name == "unit_exited"
-        # Exit should have committable=True (commit_on_exit default).
-        assert records[1].data["committable"] is True
-
-    def test_exception_exit(self, recorder, journal):
-        c = _cursor()
-        with pytest.raises(ValueError), recorder.unit(c):
-            raise ValueError("boom")
-
-        records = journal.read()
-        assert len(records) == 2
-        assert records[1].name == "unit_exited"
-        assert records[1].data["exit_reason"] == "exception:ValueError"
-
-    def test_no_commit_on_exit(self, recorder, journal):
-        c = _cursor()
-        with recorder.unit(c, commit_on_exit=False):
-            pass
-        records = journal.read()
-        assert records[1].data["committable"] is False
-
-
 class TestSafeExitCursor:
     """safe_exit_cursor() closes cursors defensively, swallowing failures."""
 
@@ -215,7 +184,7 @@ class TestSafeExitCursor:
     def test_honors_explicit_reason(self, recorder, journal):
         c = _cursor()
         recorder.record_unit_entered(c)
-        recorder.safe_exit_cursor(c.with_committable(True), reason=None)
+        recorder.safe_exit_cursor(c.as_committable(), reason=None)
         records = journal.read()
         assert records[1].data["exit_reason"] is None
         assert records[1].data["committable"] is True

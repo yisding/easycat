@@ -135,7 +135,7 @@ Every bridge record includes `run_id: str` in `data`.
 | `interruption_apply_failed` | `FRAMEWORK_TRANSITION` | `run_id: str`, `mutation_kind: str`, `pre_state_ref: str or null`, `post_state_ref: str or null` | Top-level `error` can be present. |
 | `state_committed` | `FRAMEWORK_TRANSITION` | `run_id: str`, `mutation_kind: str`, `pre_state_ref: str or null`, `post_state_ref: str or null`, `direction: str` | - |
 | `state_snapshot` | `FRAMEWORK_TRANSITION` | `run_id: str`, `state_ref: str` | `output_ref` points at captured snapshot bytes when stored. |
-| `tool_phase_changed` | `FRAMEWORK_TRANSITION` | `run_id: str`, `phase: str`, `tool_name: str`, `args_ref: str or null`, `result_ref: str or null`, `call_id: str or null` | - |
+| `tool_phase_changed` | `FRAMEWORK_TRANSITION` | `run_id: str`, `phase: str`, `tool_name: str`, `call_id: str or null` | - |
 | `unit_entered` | `FRAMEWORK_TRANSITION` | `run_id: str`, `unit_id: str`, `unit_kind: str`, `display_name: str`, `parent_unit_id: str or null`, `committable: bool`, `direction: str` | - |
 | `unit_exited` | `FRAMEWORK_TRANSITION` | `run_id: str`, `unit_id: str`, `unit_kind: str`, `display_name: str`, `committable: bool`, `exit_reason: str or null`, `direction: str` | - |
 

@@ -31,8 +31,6 @@ class UnitKind(enum.Enum):
     SPECIALIST = "specialist"
     WORKFLOW_NODE = "workflow_node"
     MODEL_NODE = "model_node"
-    TOOL_CALL = "tool_call"
-    USER_PROMPT = "user_prompt"
 
 
 # ── Data classes ─────────────────────────────────────────────────
@@ -46,12 +44,11 @@ class ExecutionCursor:
     unit_kind: UnitKind | str
     display_name: str = ""
     parent_unit_id: str | None = None
-    entered_at: int = 0  # monotonic_ns
     committable: bool = False
 
-    def with_committable(self, committable: bool) -> ExecutionCursor:
-        """Return a copy with a different ``committable`` flag."""
-        return replace(self, committable=committable)
+    def as_committable(self) -> ExecutionCursor:
+        """Return a copy that history may keep."""
+        return replace(self, committable=True)
 
 
 @dataclass(frozen=True)
@@ -170,13 +167,6 @@ class AgentRecorder(Protocol):
         ...
 
     @contextmanager
-    def unit(
-        self, cursor: ExecutionCursor, *, commit_on_exit: bool = True
-    ) -> Iterator[ExecutionCursor]:
-        """Context manager wrapping enter/exit with guaranteed cleanup."""
-        ...
-
-    @contextmanager
     def turn_cursor(self, cursor: ExecutionCursor) -> Iterator[ExecutionCursor]:
         """Per-turn cursor lifecycle: enter, error/cancel cleanup, clean commit."""
         ...
@@ -185,8 +175,6 @@ class AgentRecorder(Protocol):
         self,
         phase: Literal["start", "delta", "result", "error"],
         name: str,
-        args_ref: str | None = None,
-        result_ref: str | None = None,
         call_id: str | None = None,
     ) -> None: ...
 
@@ -244,12 +232,6 @@ class NullAgentRecorder:
         pass
 
     @contextmanager
-    def unit(
-        self, cursor: ExecutionCursor, *, commit_on_exit: bool = True
-    ) -> Iterator[ExecutionCursor]:
-        yield cursor
-
-    @contextmanager
     def turn_cursor(self, cursor: ExecutionCursor) -> Iterator[ExecutionCursor]:
         yield cursor
 
@@ -257,8 +239,6 @@ class NullAgentRecorder:
         self,
         phase: Literal["start", "delta", "result", "error"],
         name: str,
-        args_ref: str | None = None,
-        result_ref: str | None = None,
         call_id: str | None = None,
     ) -> None:
         pass

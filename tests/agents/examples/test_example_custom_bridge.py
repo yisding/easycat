@@ -9,7 +9,6 @@ This fixture runs end-to-end without any third-party SDK.
 
 from __future__ import annotations
 
-import time
 from collections.abc import AsyncIterator
 
 from easycat.agents.base import (
@@ -45,7 +44,6 @@ class DirectChatBridge:
             unit_kind=UnitKind.AGENT,
             display_name="DirectChat",
             parent_unit_id=None,
-            entered_at=time.monotonic_ns(),
             committable=False,
         )
         recorder.record_unit_entered(cursor)
@@ -61,7 +59,7 @@ class DirectChatBridge:
                 yield AgentBridgeEvent(kind="text_delta", text=word + " ")
 
             self._history.append({"role": "assistant", "content": response_text})
-            recorder.record_unit_exited(cursor.with_committable(True), reason="stream_complete")
+            recorder.record_unit_exited(cursor.as_committable(), reason="stream_complete")
             yield AgentBridgeEvent(kind="done", text=response_text)
         except Exception as exc:
             recorder.record_framework_error(ErrorInfo.from_exception(exc))

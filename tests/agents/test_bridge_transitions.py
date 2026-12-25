@@ -285,10 +285,15 @@ class _MockGraph:
         nodes: list[_MockGraphNode],
         result: Any = None,
         history: list[Any] | None = None,
+        *,
+        calls_handler: bool = True,
     ) -> None:
         self._run = _MockGraphRun(nodes, result=result, history=history)
+        self._calls_handler = calls_handler
 
     def iter(self, initial_node: Any, *, state: Any = None) -> _MockGraphRun:
+        # A graph that never calls the handler raises ConventionViolationError.
+        state._easycat_event_handler._was_called = self._calls_handler
         return self._run
 
 
@@ -713,55 +718,14 @@ class TestPydanticAIGraphModeTransitions:
             history=[node_a, node_b],
         )
 
-        # The handler must be marked as called to avoid ConventionViolationError.
-        state_holder: list[_GraphState] = []
-
-        def state_factory() -> _GraphState:
-            s = _GraphState()
-            state_holder.append(s)
-            return s
-
-        def initial_node_factory(text: str, state: Any) -> _MockGraphNode:
-            # Simulate the handler being called by graph node execution.
-            if state._easycat_event_handler is not None:
-                import asyncio
-
-                asyncio.get_event_loop().run_until_complete(
-                    state._easycat_event_handler(PartDeltaEvent(TextPartDelta("response")))
-                )
-            return node_a
-
         bridge = PydanticAIBridge(
             graph=graph,
-            state_factory=state_factory,
-            initial_node_factory=initial_node_factory,
+            state_factory=_GraphState,
+            initial_node_factory=lambda text, state: node_a,
         )
 
         journal = InMemoryRingBuffer(capacity=1000)
         rec = _make_recorder(journal)
-
-        # We need the handler to be "called" during graph execution.
-        # Patch the graph iter to trigger the handler.
-        original_invoke_graph = bridge._invoke_graph
-
-        async def patched_invoke_graph(
-            turn_input: Any, recorder: Any, cancel_token: Any
-        ) -> AsyncIterator:
-            async for ev in original_invoke_graph(turn_input, recorder, cancel_token):
-                yield ev
-
-        # Instead of complex patching, let's directly mark the handler as called
-        # during graph iteration by hooking into the graph run.
-        _original_iter = graph.iter
-
-        def _patched_iter(initial_node: Any, *, state: Any = None) -> _MockGraphRun:
-            # Mark handler as called.
-            handler = getattr(state, "_easycat_event_handler", None)
-            if handler is not None:
-                handler._was_called = True
-            return _original_iter(initial_node, state=state)
-
-        graph.iter = _patched_iter
 
         async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
             pass
@@ -808,31 +772,14 @@ class TestPydanticAIGraphModeTransitions:
 
         graph = _MockGraph([node_a], history=history_nodes)
 
-        def state_factory() -> _GraphState:
-            return _GraphState()
-
-        def initial_node_factory(text: str, state: Any) -> _MockGraphNode:
-            return node_a
-
         bridge = PydanticAIBridge(
             graph=graph,
-            state_factory=state_factory,
-            initial_node_factory=initial_node_factory,
+            state_factory=_GraphState,
+            initial_node_factory=lambda text, state: node_a,
         )
 
         journal = InMemoryRingBuffer(capacity=1000)
         rec = _make_recorder(journal)
-
-        # Patch graph.iter to mark handler as called.
-        _original_iter = graph.iter
-
-        def _patched_iter(initial_node: Any, *, state: Any = None) -> _MockGraphRun:
-            handler = getattr(state, "_easycat_event_handler", None)
-            if handler is not None:
-                handler._was_called = True
-            return _original_iter(initial_node, state=state)
-
-        graph.iter = _patched_iter
 
         async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
             pass
@@ -852,28 +799,11 @@ class TestPydanticAIGraphModeTransitions:
 
         graph = _MockGraph([node_a, node_b], history=[node_a, node_b])
 
-        def state_factory() -> _GraphState:
-            return _GraphState()
-
-        def initial_node_factory(text: str, state: Any) -> _MockGraphNode:
-            return node_a
-
         bridge = PydanticAIBridge(
             graph=graph,
-            state_factory=state_factory,
-            initial_node_factory=initial_node_factory,
+            state_factory=_GraphState,
+            initial_node_factory=lambda text, state: node_a,
         )
-
-        # Patch to avoid convention error.
-        _original_iter = graph.iter
-
-        def _patched_iter(initial_node: Any, *, state: Any = None) -> _MockGraphRun:
-            handler = getattr(state, "_easycat_event_handler", None)
-            if handler is not None:
-                handler._was_called = True
-            return _original_iter(initial_node, state=state)
-
-        graph.iter = _patched_iter
 
         rec = _make_recorder()
         async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
@@ -904,16 +834,6 @@ class TestPydanticAIGraphModeTransitions:
             state_factory=state_factory,
             initial_node_factory=initial_node_factory,
         )
-
-        _original_iter = graph.iter
-
-        def _patched_iter(initial_node: Any, *, state: Any = None) -> _MockGraphRun:
-            handler = getattr(state, "_easycat_event_handler", None)
-            if handler is not None:
-                handler._was_called = True
-            return _original_iter(initial_node, state=state)
-
-        graph.iter = _patched_iter
 
         rec_s1 = _make_recorder(session_id="s1")
         rec_s2 = _make_recorder(run_id="r2", session_id="s2", turn_id="t2")
@@ -948,16 +868,10 @@ class TestPydanticAISnapshotOverflow:
         node = _MockGraphNode("Node")
         graph = _MockGraph([node])
 
-        def state_factory() -> _LargeGraphState:
-            return _LargeGraphState()
-
-        def initial_node_factory(text: str, state: Any) -> _MockGraphNode:
-            return node
-
         bridge = PydanticAIBridge(
             graph=graph,
-            state_factory=state_factory,
-            initial_node_factory=initial_node_factory,
+            state_factory=_LargeGraphState,
+            initial_node_factory=lambda text, state: node,
         )
 
         # Simulate a large state (500KB) being set during a turn.
@@ -977,16 +891,10 @@ class TestPydanticAISnapshotOverflow:
         node = _MockGraphNode("Node")
         graph = _MockGraph([node])
 
-        def state_factory() -> _LargeGraphState:
-            return _LargeGraphState()
-
-        def initial_node_factory(text: str, state: Any) -> _MockGraphNode:
-            return node
-
         bridge = PydanticAIBridge(
             graph=graph,
-            state_factory=state_factory,
-            initial_node_factory=initial_node_factory,
+            state_factory=_LargeGraphState,
+            initial_node_factory=lambda text, state: node,
         )
 
         bridge._state = _LargeGraphState(big_field="small")
@@ -1008,18 +916,12 @@ class TestPydanticAIGraphConventionEnforcement:
         from easycat.agents.pydantic_ai import PydanticAIBridge
 
         node = _MockGraphNode("SomeNode")
-        graph = _MockGraph([node])
-
-        def state_factory() -> _GraphState:
-            return _GraphState()
-
-        def initial_node_factory(text: str, state: Any) -> _MockGraphNode:
-            return node
+        graph = _MockGraph([node], calls_handler=False)
 
         bridge = PydanticAIBridge(
             graph=graph,
-            state_factory=state_factory,
-            initial_node_factory=initial_node_factory,
+            state_factory=_GraphState,
+            initial_node_factory=lambda text, state: node,
         )
 
         rec = _make_recorder()
@@ -1036,28 +938,11 @@ class TestPydanticAIGraphConventionEnforcement:
         node = _MockGraphNode("SomeNode")
         graph = _MockGraph([node])
 
-        def state_factory() -> _GraphState:
-            return _GraphState()
-
-        def initial_node_factory(text: str, state: Any) -> _MockGraphNode:
-            return node
-
         bridge = PydanticAIBridge(
             graph=graph,
-            state_factory=state_factory,
-            initial_node_factory=initial_node_factory,
+            state_factory=_GraphState,
+            initial_node_factory=lambda text, state: node,
         )
-
-        # Patch graph.iter to mark handler as called.
-        _original_iter = graph.iter
-
-        def _patched_iter(initial_node: Any, *, state: Any = None) -> _MockGraphRun:
-            handler = getattr(state, "_easycat_event_handler", None)
-            if handler is not None:
-                handler._was_called = True
-            return _original_iter(initial_node, state=state)
-
-        graph.iter = _patched_iter
 
         rec = _make_recorder()
 

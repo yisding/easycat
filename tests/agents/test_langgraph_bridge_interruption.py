@@ -112,6 +112,7 @@ class TestLangGraphBridgeAclosePropagation:
 
         # apply_interruption truncates *this* turn; the prior turn is intact.
         bridge.apply_interruption("Hello world")
+        await bridge.aclose()  # Writes the staged change.
         msgs = graph._state.values["messages"]
         assert _content(msgs[-1]) == "Hello world..."
         assert _content(msgs[0]) == "previous turn"

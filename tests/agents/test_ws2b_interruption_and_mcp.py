@@ -67,6 +67,10 @@ def _openai_bridge():
     return bridge
 
 
+def _pydantic_ai_history(bridge):
+    return bridge._history_for_key(bridge._last_history_key)
+
+
 def _pydantic_ai_bridge_agent():
     """Create a PydanticAIBridge in agent mode with mock agent."""
     try:
@@ -76,7 +80,8 @@ def _pydantic_ai_bridge_agent():
         agent = MagicMock(spec=Agent)
         agent.name = "TestPydanticAgent"
         bridge = PydanticAIBridge(agent=agent)
-        bridge._message_history = [ModelResponse(parts=[TextPart(content="Full response text.")])]
+        reply = ModelResponse(parts=[TextPart(content="Full response text.")])
+        bridge._set_history_for_key(bridge._last_history_key, [reply])
         return bridge
     except ImportError:
         pytest.skip("pydantic_ai not installed")
@@ -99,7 +104,8 @@ def _pydantic_ai_bridge_graph():
             initial_node_factory=lambda text, state: None,
         )
         bridge._state = _MockState()
-        bridge._message_history = [ModelResponse(parts=[TextPart(content="Graph response.")])]
+        reply = ModelResponse(parts=[TextPart(content="Graph response.")])
+        bridge._set_history_for_key(bridge._last_history_key, [reply])
         return bridge
     except ImportError:
         pytest.skip("pydantic_ai not installed")
@@ -690,19 +696,19 @@ class TestPydanticAIBridgeHistoryPostProcessing:
         bridge.replace_last_assistant_text("cleaned")
         from pydantic_ai.messages import ModelResponse
 
-        last = bridge._message_history[-1]
+        last = _pydantic_ai_history(bridge)[-1]
         assert isinstance(last, ModelResponse)
         text_part = next(p for p in last.parts if type(p).__name__ == "TextPart")
         assert text_part.content == "cleaned"
 
     def test_interruption_note(self):
         bridge = _pydantic_ai_bridge_agent()
-        original_len = len(bridge._message_history)
+        original_len = len(_pydantic_ai_history(bridge))
         bridge.apply_interruption("", note="interrupted")
         from pydantic_ai.messages import ModelRequest, SystemPromptPart
 
-        assert len(bridge._message_history) == original_len + 1
-        appended = bridge._message_history[-1]
+        assert len(_pydantic_ai_history(bridge)) == original_len + 1
+        appended = _pydantic_ai_history(bridge)[-1]
         assert isinstance(appended, ModelRequest)
         system_part = next(p for p in appended.parts if isinstance(p, SystemPromptPart))
         assert system_part.content == "interrupted"

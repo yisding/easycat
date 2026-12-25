@@ -141,39 +141,9 @@ class _IterAgent:
         return self._run
 
 
-class _RunStreamResult:
-    def __init__(self, messages: list[Any]) -> None:
-        self._messages = messages
-        self.output = "partial"
-
-    async def __aenter__(self) -> Self:
-        return self
-
-    async def __aexit__(self, *_args: object) -> None:
-        return None
-
-    async def stream_text(self):
-        yield "partial"
-
-    def new_messages(self) -> list[Any]:
-        return self._messages
-
-
-class _RunStreamAgent:
-    name = "run-stream-agent"
-
-    def __init__(self, messages: list[Any]) -> None:
-        self._result = _RunStreamResult(messages)
-
-    def run_stream(self, _text: str, **_kwargs: Any) -> _RunStreamResult:
-        return self._result
-
-
 @pytest.mark.asyncio
-@pytest.mark.parametrize("agent_cls", [_IterAgent, _RunStreamAgent])
 async def test_aclose_commits_current_turn_before_interruption_rewrite(
     pydantic_messages: SimpleNamespace,
-    agent_cls: type[_IterAgent | _RunStreamAgent],
 ) -> None:
     prior_user = pydantic_messages.ModelRequest(
         parts=[pydantic_messages.UserPromptPart("previous")]
@@ -189,7 +159,7 @@ async def test_aclose_commits_current_turn_before_interruption_rewrite(
     )
     current_messages = [current_user, current_response]
     committed = [prior_user, prior_response, *current_messages]
-    bridge = PydanticAIBridge(agent=agent_cls(current_messages))
+    bridge = PydanticAIBridge(agent=_IterAgent(current_messages))
     bridge._set_history_for_key("session-1", [prior_user, prior_response])
     recorder = _recorder()
 
@@ -206,10 +176,8 @@ async def test_aclose_commits_current_turn_before_interruption_rewrite(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("agent_cls", [_IterAgent, _RunStreamAgent])
 async def test_completed_run_appends_sdk_new_messages_to_existing_history(
     pydantic_messages: SimpleNamespace,
-    agent_cls: type[_IterAgent | _RunStreamAgent],
 ) -> None:
     prior_user = pydantic_messages.ModelRequest(
         parts=[pydantic_messages.UserPromptPart("previous")]
@@ -223,7 +191,7 @@ async def test_completed_run_appends_sdk_new_messages_to_existing_history(
     current_response = pydantic_messages.ModelResponse(
         parts=[pydantic_messages.TextPart("current complete")]
     )
-    bridge = PydanticAIBridge(agent=agent_cls([current_user, current_response]))
+    bridge = PydanticAIBridge(agent=_IterAgent([current_user, current_response]))
     bridge._set_history_for_key("session-1", [prior_user, prior_response])
 
     events = [
@@ -324,12 +292,12 @@ def test_interruption_synthesizes_response_at_current_user_boundary(
         parts=[pydantic_messages.UserPromptPart("current")]
     )
     bridge = PydanticAIBridge(agent=object())
-    bridge._message_history = [prior_response, current_user]
+    bridge._set_history_for_key(bridge._last_history_key, [prior_response, current_user])
 
     bridge.apply_interruption("wrong turn")
     bridge.replace_last_assistant_text("also wrong")
 
     assert prior_response.parts[0].content == "previous complete"
-    current_response = bridge._message_history[-1]
+    current_response = bridge._history_for_key(bridge._last_history_key)[-1]
     assert isinstance(current_response, pydantic_messages.ModelResponse)
     assert current_response.parts[0].content == "also wrong"

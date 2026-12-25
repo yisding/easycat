@@ -8,11 +8,11 @@ import types
 import pytest
 
 from ._llama_agents_bridge_support import (
+    HumanResponseEvent,
+    InputRequiredEvent,
+    StartEvent,
+    StopEvent,
     _FakeWorkflowBase,
-    _HumanResponseEvent,
-    _InputRequiredEvent,
-    _StartEvent,
-    _StopEvent,
 )
 
 
@@ -20,14 +20,14 @@ from ._llama_agents_bridge_support import (
 def fake_workflows_modules(monkeypatch):
     workflows = types.ModuleType("workflows")
     workflows.Workflow = _FakeWorkflowBase
-    workflows.StartEvent = _StartEvent
-    workflows.StopEvent = _StopEvent
-    workflows.InputRequiredEvent = _InputRequiredEvent
-    workflows.HumanResponseEvent = _HumanResponseEvent
+    workflows.StartEvent = StartEvent
+    workflows.StopEvent = StopEvent
+    workflows.InputRequiredEvent = InputRequiredEvent
+    workflows.HumanResponseEvent = HumanResponseEvent
     events = types.ModuleType("workflows.events")
-    events.StartEvent = _StartEvent
-    events.StopEvent = _StopEvent
-    events.InputRequiredEvent = _InputRequiredEvent
-    events.HumanResponseEvent = _HumanResponseEvent
+    events.StartEvent = StartEvent
+    events.StopEvent = StopEvent
+    events.InputRequiredEvent = InputRequiredEvent
+    events.HumanResponseEvent = HumanResponseEvent
     monkeypatch.setitem(sys.modules, "workflows", workflows)
     monkeypatch.setitem(sys.modules, "workflows.events", events)

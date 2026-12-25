@@ -62,6 +62,7 @@ class TestLangGraphBridgePartialTurnOnCancel:
         # The interruption rewrite now targets *this* turn, not the
         # previous one.
         bridge.apply_interruption("partial reply")
+        await bridge.aclose()  # Writes the staged change.
         msgs = graph._state.values["messages"]
         assert _content(msgs[-1]) == "partial reply..."
         assert _content(msgs[0]) == "previous turn"  # prior turn untouched
@@ -115,6 +116,7 @@ class TestLangGraphBridgePartialTurnOnCancel:
                 pass
 
         bridge.apply_interruption("")
+        await bridge.aclose()  # Writes the staged change.
 
         # The prior turn's reply is untouched and no rewrite was issued.
         assert _content(graph._state.values["messages"][-1]) == "previous turn"
@@ -153,6 +155,7 @@ class TestLangGraphBridgePartialCommitOnCancelToken:
         # apply_interruption() therefore truncates *this* turn; the
         # previous turn's AI message stays intact.
         bridge.apply_interruption("Hello partial")
+        await bridge.aclose()  # Writes the staged change.
         assert _content(graph._state.values["messages"][-1]) == "Hello partial..."
         assert _content(prior_ai) == "prior reply"
 
@@ -203,6 +206,7 @@ class TestLangGraphBridgeNoAiMessageThisTurn:
         assert [e.text for e in events if e.kind == "text_delta"] == ["**progress**"]
 
         bridge.replace_last_assistant_text("progress")
+        await bridge.aclose()  # Writes the staged change.
 
         # Prior turn's reply is untouched and no rewrite was issued.
         assert _content(prior_ai) == "prior reply"
@@ -217,6 +221,7 @@ class TestLangGraphBridgeNoAiMessageThisTurn:
             pass
 
         bridge.apply_interruption("**progress**")
+        await bridge.aclose()  # Writes the staged change.
 
         assert _content(prior_ai) == "prior reply"
         assert graph.update_state_calls == []

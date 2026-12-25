@@ -8,9 +8,7 @@
 from __future__ import annotations
 
 import asyncio
-import time
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
@@ -337,21 +335,6 @@ async def test_preemptive_generation_is_opt_in():
         await runner.prepare_response(AgentTurnInput.from_text("hello"))
 
     assert _preemptive_runner(EchoAgent()).supports_preemptive_generation
-
-
-@pytest.mark.asyncio
-async def test_prepared_cursor_uses_actual_generation_start_time():
-    runner = _preemptive_runner(EchoAgent())
-    before = time.monotonic_ns()
-    prepared = await runner.prepare_response(AgentTurnInput.from_text("hello"))
-    recorder = MagicMock()
-
-    events = [event async for event in runner.invoke_prepared(prepared, recorder)]
-
-    cursor = recorder.record_unit_entered.call_args.args[0]
-    assert prepared.started_at_ns >= before
-    assert cursor.entered_at == prepared.started_at_ns
-    assert [event.kind for event in events] == ["text_delta", "done"]
 
 
 @pytest.mark.asyncio

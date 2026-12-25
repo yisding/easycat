@@ -250,7 +250,6 @@ class PreparedAgentResponse:
 
     input_text: str
     response: str
-    started_at_ns: int = 0
     committed: bool = False
 
 
@@ -315,11 +314,6 @@ class AgentRunner:
         self._session_timeout = timeout
 
     @property
-    def is_passthrough_provider(self) -> bool:
-        """Whether the wrapped agent explicitly marks itself as passthrough."""
-        return bool(getattr(self._agent, "is_passthrough_provider", False))
-
-    @property
     def supports_preemptive_generation(self) -> bool:
         """Whether this runner can prepare a response without mutating history."""
         return self._config.preemptive_generation and not self._is_bridge
@@ -364,7 +358,6 @@ class AgentRunner:
             raise RuntimeError("agent does not support preemptive generation")
         self._validate_plain_turn_input(turn_input)
 
-        started_at_ns = time.monotonic_ns()
         timeout = self._timeout
         try:
             if timeout is not None:
@@ -381,7 +374,6 @@ class AgentRunner:
         return PreparedAgentResponse(
             input_text=turn_input.text,
             response=response,
-            started_at_ns=started_at_ns,
         )
 
     async def invoke_prepared(
@@ -407,7 +399,6 @@ class AgentRunner:
             unit_id=f"runner-{uuid4().hex[:8]}",
             unit_kind=UnitKind.AGENT,
             display_name=type(self._agent).__name__,
-            entered_at=prepared.started_at_ns or time.monotonic_ns(),
             committable=False,
         )
         recorder.record_unit_entered(cursor)
@@ -415,7 +406,7 @@ class AgentRunner:
         self._history.append({"role": "user", "content": prepared.input_text})
         self._history.append({"role": "assistant", "content": response})
         self._current_turn_mirrored = True
-        recorder.record_unit_exited(cursor.with_committable(True), reason=None)
+        recorder.record_unit_exited(cursor.as_committable(), reason=None)
 
         yield AgentBridgeEvent(kind="text_delta", text=response)
         yield AgentBridgeEvent(kind="done", text=response)
@@ -560,7 +551,6 @@ class AgentRunner:
                 unit_id=f"runner-{uuid4().hex[:8]}",
                 unit_kind=UnitKind.AGENT,
                 display_name=type(self._agent).__name__,
-                entered_at=time.monotonic_ns(),
                 committable=False,
             )
             recorder.record_unit_entered(cursor)
@@ -624,7 +614,7 @@ class AgentRunner:
         if safe:
             recorder.safe_exit_cursor(cursor)
             return
-        final_cursor = cursor.with_committable(True) if committable else cursor
+        final_cursor = cursor.as_committable() if committable else cursor
         recorder.record_unit_exited(final_cursor, reason=reason)
 
     def snapshot_state(self) -> FrameworkStateSnapshot:

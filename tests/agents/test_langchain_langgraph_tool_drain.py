@@ -152,5 +152,6 @@ async def test_langgraph_cancel_drains_pending_tool_result_before_done() -> None
     assert events.closed
     assert _content(graph._state.values["messages"][-1]) == delivered
     bridge.apply_interruption(delivered)
+    await bridge.aclose()  # Writes the staged change.
     assert _content(prior) == "prior answer"
     assert _content(graph._state.values["messages"][-1]) == delivered + "..."

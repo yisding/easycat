@@ -15,9 +15,9 @@ from easycat.agents.text_stream import AgentTextStream
 class TestProtocolTypes:
     """AC2.2 — all protocol types importable and constructible."""
 
-    def test_cursor_with_committable(self):
+    def test_cursor_as_committable(self):
         c = ExecutionCursor(unit_id="u1", unit_kind=UnitKind.AGENT)
-        c2 = c.with_committable(True)
+        c2 = c.as_committable()
         assert c.committable is False
         assert c2.committable is True
         assert c.unit_id == c2.unit_id

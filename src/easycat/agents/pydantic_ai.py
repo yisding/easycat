@@ -10,7 +10,6 @@ import asyncio
 import inspect
 import json
 import logging
-import time
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import replace
@@ -74,9 +73,7 @@ class _RunPartIndexAllocator:
         self._next_index += 1
         return index
 
-    def remap_scoped(
-        self, event: AgentBridgeEvent, stream_map: dict[int, int]
-    ) -> AgentBridgeEvent:
+    def remap(self, event: AgentBridgeEvent, stream_map: dict[int, int]) -> AgentBridgeEvent:
         """Remap within one response stream via first-sight allocation.
 
         Allocation is synchronous on the event loop, so concurrent streams
@@ -90,25 +87,6 @@ class _RunPartIndexAllocator:
         if global_index is None:
             global_index = self._allocate()
             stream_map[local] = global_index
-        return event if global_index == local else replace(event, part_index=global_index)
-
-    def remap_unscoped(
-        self, event: AgentBridgeEvent, sticky_map: dict[int, int]
-    ) -> AgentBridgeEvent:
-        """Remap events whose stream boundaries are not observable.
-
-        The v1 one-arg handler convention delivers bare events, so a part
-        start at an already-seen local index is indistinguishable from a new
-        response's first part. Every start therefore claims a fresh global
-        part — degrading a true same-index restart to an appended part — and
-        later deltas follow their local index's most recent allocation.
-        """
-        local = event.part_index
-        if local is None:
-            return event
-        if event.kind == "text_replace" or local not in sticky_map:
-            sticky_map[local] = self._allocate()
-        global_index = sticky_map[local]
         return event if global_index == local else replace(event, part_index=global_index)
 
 
@@ -315,16 +293,6 @@ class PydanticAIBridge:
                     "PydanticAI agent context close failed",
                     exc_info=True,
                 )
-
-    @property
-    def _message_history(self) -> list[Any]:
-        """Backward-compatible default-session message history view."""
-        return self._history_for_key(_DEFAULT_HISTORY_KEY)
-
-    @_message_history.setter
-    def _message_history(self, value: list[Any]) -> None:
-        self._set_history_for_key(_DEFAULT_HISTORY_KEY, value)
-        self._last_history_key = _DEFAULT_HISTORY_KEY
 
     def _history_key_for_recorder(self, recorder: AgentRecorder | None) -> str:
         if recorder is None:
@@ -603,60 +571,33 @@ class PydanticAIBridge:
             unit_id=f"agent-{uuid4().hex[:8]}",
             unit_kind=UnitKind.AGENT,
             display_name=_agent_name(agent),
-            entered_at=time.monotonic_ns(),
             committable=False,
         )
         accumulated = AgentTextStream()
         raw_output: Any = None
-        done_emitted = False
 
         # ``turn_cursor`` centralizes enter → error → BaseException → clean
         # exit; the inner bare ``try/finally`` restores the agent's mcp_servers
         # on every path (including cancellation) before the cm records the exit.
         with recorder.turn_cursor(agent_cursor):
-            saved_mcp_servers = _UNSET
-            inner = None
+            inner = self._stream_via_iter(turn_input, recorder, cancel_token, history_key)
             try:
-                mcp_servers = self._runtime_mcp_servers()
-                if mcp_servers and hasattr(agent, "mcp_servers"):
-                    saved_mcp_servers = getattr(agent, "mcp_servers", None)
-                    agent.mcp_servers = mcp_servers
-                if hasattr(agent, "iter"):
-                    inner = self._stream_via_iter(turn_input, recorder, cancel_token, history_key)
-                    async for ev in inner:
-                        if ev.kind == "done":
-                            done_emitted = True
-                        else:
-                            accumulated.apply(ev)
-                        yield ev
-                    raw_output = self._last_output
-                else:
-                    inner = self._stream_via_run_stream(
-                        turn_input,
-                        recorder,
-                        cancel_token,
-                        history_key,
-                    )
-                    async for ev in inner:
-                        accumulated.apply(ev)
-                        yield ev
-                    raw_output = self._last_output
+                async for ev in inner:
+                    accumulated.apply(ev)
+                    yield ev
+                raw_output = self._last_output
             finally:
                 # Close the delegated stream first: ``_stream_via_iter`` holds
                 # the ``agent.iter()`` context open, and ``async for`` does not
                 # forward a barge-in ``GeneratorExit`` into it — without this
                 # its teardown would only run at GC time.
-                if inner is not None:
-                    await aclose_quietly(inner)
-                if saved_mcp_servers is not _UNSET:
-                    agent.mcp_servers = saved_mcp_servers
+                await aclose_quietly(inner)
 
-        if not done_emitted:
-            yield AgentBridgeEvent(
-                kind="done",
-                text=_completion_text(accumulated.text, raw_output),
-                structured_output=raw_output,
-            )
+        yield AgentBridgeEvent(
+            kind="done",
+            text=_completion_text(accumulated.text, raw_output),
+            structured_output=raw_output,
+        )
 
     async def _stream_via_iter(
         self,
@@ -704,7 +645,7 @@ class PydanticAIBridge:
                             if mapped is not None:
                                 if interrupted and is_text_event(mapped):
                                     continue
-                                mapped = part_indexes.remap_scoped(mapped, node_part_index_map)
+                                mapped = part_indexes.remap(mapped, node_part_index_map)
                                 yield mapped
 
             except GeneratorExit:
@@ -734,45 +675,6 @@ class PydanticAIBridge:
                     model=self._model_name(),
                 )
 
-    async def _stream_via_run_stream(
-        self,
-        turn_input: AgentTurnInput,
-        recorder: AgentRecorder,
-        cancel_token: CancelToken | None,
-        history_key: str,
-    ) -> AsyncIterator[AgentBridgeEvent]:
-        """Fallback: stream text-only via ``agent.run_stream()``."""
-        agent = self._require_agent()
-        async with agent.run_stream(
-            turn_input.text,
-            **self._agent_run_kwargs(agent.run_stream, turn_input, history_key),
-        ) as result:
-            try:
-                accumulated = ""
-                async for full_text in result.stream_text():
-                    if cancel_token and cancel_token.is_cancelled:
-                        break
-                    delta = full_text[len(accumulated) :]
-                    if delta:
-                        yield AgentBridgeEvent(kind="text_delta", text=delta)
-                    accumulated = full_text
-
-            except GeneratorExit:
-                await self._commit_interrupted_agent_run(history_key, result)
-                return
-            except BaseException:
-                await self._commit_interrupted_agent_run(history_key, result)
-                raise
-            else:
-                await self._commit_agent_run(history_key, result)
-            finally:
-                await record_usage_from_result(
-                    recorder,
-                    result,
-                    provider="pydantic_ai",
-                    model=self._model_name(),
-                )
-
     async def _commit_interrupted_agent_run(self, history_key: str, run: Any) -> None:
         """Best-effort history snapshot while cancellation is already active."""
         try:
@@ -788,10 +690,10 @@ class PydanticAIBridge:
 
     async def _commit_agent_run(self, history_key: str, run: Any) -> None:
         """Append the SDK's current-turn messages to bridge-owned history."""
-        new_messages = await _run_new_messages(run)
+        new_messages = list(run.new_messages())
         history = self._history_for_key(history_key)
         self._set_history_for_key(history_key, [*history, *new_messages])
-        self._last_output = await _run_output(run)
+        self._last_output = _run_output(run)
 
     def _runtime_mcp_servers(self) -> list[Any]:
         """The constructor's and the session's MCP servers, without repeats.
@@ -856,8 +758,6 @@ class PydanticAIBridge:
             kwargs["deps"] = deps
         if _supports_kwarg(graph_iter, "inputs"):
             kwargs["inputs"] = initial_input
-        elif _supports_kwarg(graph_iter, "input"):
-            kwargs["input"] = initial_input
         elif _supports_positional_arg(graph_iter):
             return graph_iter(initial_input, state=state)
         else:
@@ -895,19 +795,14 @@ class PydanticAIBridge:
         prev_cursor: ExecutionCursor | None = None
 
         # Inject MCP servers/toolsets into graph agents (same save/restore pattern).
-        saved_mcp: list[tuple[Any, Any]] = []
         graph_agent_overrides = ExitStack()
         observed_history: list[Any] = []
 
         try:
             if self._agents:
-                mcp_servers = self._runtime_mcp_servers()
                 runtime_toolsets: list[Any] | None = None
                 for ag in self._agents:
-                    if mcp_servers and hasattr(ag, "mcp_servers"):
-                        saved_mcp.append((ag, getattr(ag, "mcp_servers", None)))
-                        ag.mcp_servers = list(mcp_servers)
-                    elif hasattr(ag, "override") and _supports_kwarg(ag.override, "toolsets"):
+                    if hasattr(ag, "override") and _supports_kwarg(ag.override, "toolsets"):
                         if runtime_toolsets is None:
                             runtime_toolsets = self._runtime_toolsets()
                         if runtime_toolsets is not None:
@@ -941,7 +836,7 @@ class PydanticAIBridge:
                                     yield ev
                                 if prev_cursor is not None:
                                     recorder.record_unit_exited(
-                                        prev_cursor.with_committable(True), reason=None
+                                        prev_cursor.as_committable(), reason=None
                                     )
                                 recorder.record_framework_handoff(
                                     from_unit=prev_node_name,
@@ -953,7 +848,6 @@ class PydanticAIBridge:
                                 unit_id=f"node-{uuid4().hex[:8]}",
                                 unit_kind=UnitKind.WORKFLOW_NODE,
                                 display_name=node_name,
-                                entered_at=time.monotonic_ns(),
                                 committable=False,
                             )
                             recorder.record_unit_entered(cursor)
@@ -972,14 +866,14 @@ class PydanticAIBridge:
 
             # Close the last cursor.
             if prev_cursor is not None:
-                recorder.record_unit_exited(prev_cursor.with_committable(True), reason=None)
+                recorder.record_unit_exited(prev_cursor.as_committable(), reason=None)
                 prev_cursor = None
 
             # Collect any text from the handler.
             accumulated = _handler.accumulated_text
 
             # Capture result.
-            output = await _run_output(graph_run)
+            output = _run_output(graph_run)
             if output is not None:
                 graph_output = output
                 self._last_output = output
@@ -1053,8 +947,6 @@ class PydanticAIBridge:
             raise
         finally:
             graph_agent_overrides.close()
-            for ag, original in saved_mcp:
-                ag.mcp_servers = original
 
         yield AgentBridgeEvent(
             kind="done",
@@ -1078,11 +970,7 @@ class _GraphEventHandler:
         self._text_stream = AgentTextStream()
         self._was_called = False
         self._pending: list[AgentBridgeEvent] = []
-        self._tool_call_ids: dict[int, str] = {}
         self._part_indexes = _RunPartIndexAllocator()
-        # v1 single events carry no stream identity; this sticky map routes
-        # each local index's deltas to its most recent part allocation.
-        self._v1_part_index_map: dict[int, int] = {}
 
     @property
     def accumulated_text(self) -> str:
@@ -1097,52 +985,25 @@ class _GraphEventHandler:
         self._pending = []
         return events
 
-    async def _handle_event(
-        self,
-        event: Any,
-        *,
-        part_index_map: dict[int, int] | None = None,
-        tool_call_ids: dict[int, str] | None = None,
-    ) -> None:
-        mapped = translate_event(
-            event,
-            self._recorder,
-            tool_call_ids=self._tool_call_ids if tool_call_ids is None else tool_call_ids,
-        )
-        if mapped is not None:
-            if part_index_map is not None:
-                mapped = self._part_indexes.remap_scoped(mapped, part_index_map)
-            else:
-                mapped = self._part_indexes.remap_unscoped(mapped, self._v1_part_index_map)
-            self._text_stream.apply(mapped)
-            self._pending.append(mapped)
-
-    async def __call__(self, *args: Any) -> None:
-        """Handle PydanticAI v1 single events and v2 ``(ctx, events)`` streams."""
+    async def __call__(self, ctx: Any, events: AsyncIterator[Any]) -> None:
+        """Take one agent's stream of events, as ``event_stream_handler`` gets it."""
         self._was_called = True
-        if len(args) == 1:
-            await self._handle_event(args[0])
-            return
-        if len(args) == 2:
-            ctx, events = args
-            part_index_map: dict[int, int] = {}
-            tool_call_ids: dict[int, str] = {}
-            try:
-                async for event in events:
-                    await self._handle_event(
-                        event,
-                        part_index_map=part_index_map,
-                        tool_call_ids=tool_call_ids,
-                    )
-            finally:
-                await record_usage_from_result(
-                    self._recorder,
-                    ctx,
-                    provider="pydantic_ai",
-                    model=resolve_model_name(getattr(ctx, "model", None)),
-                )
-            return
-        raise TypeError("_GraphEventHandler expects event or (ctx, events)")
+        part_index_map: dict[int, int] = {}
+        tool_call_ids: dict[int, str] = {}
+        try:
+            async for event in events:
+                mapped = translate_event(event, self._recorder, tool_call_ids=tool_call_ids)
+                if mapped is not None:
+                    mapped = self._part_indexes.remap(mapped, part_index_map)
+                    self._text_stream.apply(mapped)
+                    self._pending.append(mapped)
+        finally:
+            await record_usage_from_result(
+                self._recorder,
+                ctx,
+                provider="pydantic_ai",
+                model=resolve_model_name(getattr(ctx, "model", None)),
+            )
 
 
 _UNSET = object()
@@ -1252,49 +1113,12 @@ def _graph_item_display_name(item: Any) -> str:
     return type(item).__name__
 
 
-async def _maybe_await(value: Any) -> Any:
-    if inspect.isawaitable(value):
-        return await value
-    return value
-
-
-async def _run_output(run: Any) -> Any:
+def _run_output(run: Any) -> Any:
+    """Read the output of an agent run, which is on its result, or of a graph run."""
     output = getattr(run, "output", None)
-    output = await _maybe_await(output)
-    if output is not None:
-        return output
-
-    result = getattr(run, "result", None)
-    result = await _maybe_await(result)
-    if result is not None:
-        output = getattr(result, "output", None)
-        output = await _maybe_await(output)
-        if output is not None:
-            return output
-
-    get_output = getattr(run, "get_output", None)
-    if callable(get_output):
-        try:
-            return await _maybe_await(get_output())
-        except Exception:
-            logger.debug("Failed to read PydanticAI run output", exc_info=True)
-    return None
-
-
-async def _run_new_messages(run: Any) -> list[Any]:
-    new_messages = getattr(run, "new_messages", None)
-    if callable(new_messages):
-        return list(await _maybe_await(new_messages()))
-
-    result = getattr(run, "result", None)
-    result = await _maybe_await(result)
-    if result is not None:
-        result_new_messages = getattr(result, "new_messages", None)
-        if callable(result_new_messages):
-            return list(await _maybe_await(result_new_messages()))
-
-    logger.debug("PydanticAI run object does not expose new_messages()")
-    return []
+    if output is None:
+        output = getattr(getattr(run, "result", None), "output", None)
+    return output
 
 
 # ── Helpers ──────────────────────────────────────────────────────

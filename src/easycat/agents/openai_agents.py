@@ -9,7 +9,6 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
-import time
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
@@ -292,7 +291,6 @@ class OpenAIAgentsBridge:
             unit_id=f"agent-{uuid4().hex[:8]}",
             unit_kind=UnitKind.AGENT,
             display_name=getattr(self._agent, "name", "OpenAIAgent"),
-            entered_at=time.monotonic_ns(),
             committable=False,
         )
         # NOTE: this bridge deliberately does NOT wrap the turn in
@@ -476,7 +474,7 @@ class OpenAIAgentsBridge:
                 # Record handoff.
                 old_name = getattr(self._agent, "name", "unknown")
                 new_name = getattr(last_agent, "name", "unknown")
-                recorder.record_unit_exited(agent_cursor.with_committable(True), reason="handoff")
+                recorder.record_unit_exited(agent_cursor.as_committable(), reason="handoff")
                 recorder.record_framework_handoff(
                     from_unit=old_name,
                     to_unit=new_name,
@@ -488,13 +486,12 @@ class OpenAIAgentsBridge:
                     unit_id=f"agent-{uuid4().hex[:8]}",
                     unit_kind=UnitKind.AGENT,
                     display_name=new_name,
-                    entered_at=time.monotonic_ns(),
                     committable=True,
                 )
                 recorder.record_unit_entered(new_cursor)
-                recorder.record_unit_exited(new_cursor.with_committable(True), reason=None)
+                recorder.record_unit_exited(new_cursor.as_committable(), reason=None)
             else:
-                recorder.safe_exit_cursor(agent_cursor.with_committable(True), reason=None)
+                recorder.safe_exit_cursor(agent_cursor.as_committable(), reason=None)
 
         self._last_output = getattr(result, "final_output", None)
         yield AgentBridgeEvent(
@@ -648,7 +645,7 @@ class OpenAIAgentsBridge:
         if self._use_previous_response_id and self._previous_response_id is not None:
             self._unsent_messages.append(user_message)
         self._message_history = [user_message] if isinstance(input_data, str) else input_data
-        recorder.safe_exit_cursor(cursor.with_committable(True), reason=None)
+        recorder.safe_exit_cursor(cursor.as_committable(), reason=None)
 
     async def _connect_mcp_servers(self) -> list[MCPServer]:
         return await self._mcp_connections.connect([*self._mcp_specs, *self._session_mcp_specs])

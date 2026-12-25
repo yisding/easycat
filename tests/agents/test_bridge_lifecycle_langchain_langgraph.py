@@ -229,7 +229,7 @@ class _LangChainFamilyLifecycleDriver:
         after_cancel.extend([event async for event in stream])
         phases = tuple(recorder.tool_phases())
         committed_assistant_text = self._last_assistant_text()
-        self.bridge.apply_interruption(delivered_text, recorder=recorder)
+        await self._interrupt(delivered_text, recorder)
 
         return ToolCancellationObservation(
             events_before_cancel=tuple(before_cancel),
@@ -317,11 +317,16 @@ class _LangChainFamilyLifecycleDriver:
         with contextlib.suppress(asyncio.CancelledError):
             await pending_event
         await stream.aclose()
-        self.bridge.apply_interruption("", recorder=recorder)
+        await self._interrupt("", recorder)
         return HistoryIsolationObservation(
             prior_history_before=before,
             prior_history_after=self._project_prior_history(),
         )
+
+    async def _interrupt(self, delivered_text: str, recorder: RecordingAgentRecorder) -> None:
+        self.bridge.apply_interruption(delivered_text, recorder=recorder)
+        if isinstance(self.bridge, LangGraphBridge):
+            await self.bridge.aclose()  # Writes the staged change.
 
     def _seed_prior_turn(self, user_text: str, assistant_text: str) -> None:
         if self.family == "langchain":

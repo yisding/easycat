@@ -160,7 +160,7 @@ _REQUIRED_KEYS = {
     "interruption_apply_failed": "run_id mutation_kind pre_state_ref post_state_ref",
     "state_committed": "run_id mutation_kind pre_state_ref post_state_ref direction",
     "state_snapshot": "run_id state_ref",
-    "tool_phase_changed": "run_id phase tool_name args_ref result_ref call_id",
+    "tool_phase_changed": "run_id phase tool_name call_id",
     "unit_entered": ("run_id unit_id unit_kind display_name parent_unit_id committable direction"),
     "unit_exited": ("run_id unit_id unit_kind display_name committable exit_reason direction"),
     "buffer_overflow": "dropped_from",

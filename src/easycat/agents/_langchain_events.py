@@ -216,7 +216,7 @@ def close_top_ended_cursors(
             break
         cursor = open_cursors.pop(last_run_id)
         ended_runs.discard(last_run_id)
-        recorder.record_unit_exited(cursor.with_committable(True), reason=None)
+        recorder.record_unit_exited(cursor.as_committable(), reason=None)
 
 
 _PENDING_TOOL_CALLS_KEY = "easycat_pending_tool_call_counts"

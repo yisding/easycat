@@ -31,9 +31,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import functools
-import inspect
 import logging
-import time
 import uuid
 from collections.abc import AsyncIterator, Iterator, Sequence
 from dataclasses import dataclass, field, replace
@@ -267,13 +265,6 @@ class LangGraphBridge:
         self._last_checkpoint_id: str | None = None
         self._last_state_snapshot: Any = None
         self._pending_state_mutations: list[_PendingStateMutation] = []
-        # Real compiled graphs expose async state methods even when their
-        # saver is synchronous. Use that surface to keep sync protocol hooks
-        # I/O-free; duck-typed graphs without it retain their immediate
-        # in-memory behaviour for compatibility.
-        self._async_state_surface = callable(getattr(graph, "aget_state", None)) and callable(
-            getattr(graph, "aupdate_state", None)
-        )
         # A caller can bind ``configurable.checkpoint_id`` onto the graph
         # via ``graph.with_config(...)`` (a LangGraph resume / time-travel
         # config: "run from this checkpoint").  It is a *one-shot* resume
@@ -301,20 +292,6 @@ class LangGraphBridge:
         # the round-trip would be wasted.  A graph-bound thread id is a
         # resume just like an explicit one, so seed its baseline too.
         self._checkpoint_baseline_needs_seed = thread_id is not None or bound_thread_id is not None
-        if self._checkpoint_baseline_needs_seed and not self._async_state_surface:
-            try:
-                # Seed against the resume cursor (if any) so a time-travel
-                # resume baselines at the pinned checkpoint — otherwise the
-                # first turn's trail walk re-records the forked-from history.
-                existing_state = self._graph.get_state(self._resume_config())
-                self._last_checkpoint_id = _get_checkpoint_id(existing_state)
-                self._last_state_snapshot = existing_state
-                self._checkpoint_baseline_needs_seed = False
-            except Exception:
-                logger.debug(
-                    "Failed to seed checkpoint baseline for resumed thread",
-                    exc_info=True,
-                )
         # Message ids of the transient per-turn context (caller-id /
         # system-prefix) injected for the *current* turn.  Tracked so it
         # can be deleted from checkpointed graph state once the turn
@@ -442,7 +419,6 @@ class LangGraphBridge:
             unit_id=f"agent-{uuid4().hex[:8]}",
             unit_kind=UnitKind.AGENT,
             display_name=self._display_name,
-            entered_at=time.monotonic_ns(),
             committable=False,
         )
         recorder.record_unit_entered(agent_cursor)
@@ -510,7 +486,7 @@ class LangGraphBridge:
             await aclose_quietly(drive)
 
         for cursor in reversed(list(open_cursors.values())):
-            recorder.record_unit_exited(cursor.with_committable(True), reason=None)
+            recorder.record_unit_exited(cursor.as_committable(), reason=None)
         open_cursors.clear()
         # Drop this turn's transient context from checkpointed state
         # before the checkpoint trail is read so the recorded post-turn
@@ -812,7 +788,7 @@ class LangGraphBridge:
                 spoken_text = final_text
         else:
             spoken_text = accumulated
-        recorder.record_unit_exited(agent_cursor.with_committable(True), reason=None)
+        recorder.record_unit_exited(agent_cursor.as_committable(), reason=None)
         yield AgentBridgeEvent(
             kind="done",
             text=spoken_text,
@@ -827,8 +803,6 @@ class LangGraphBridge:
         }
         try:
             state = self._last_state_snapshot
-            if state is None and not self._async_state_surface:
-                state = self._graph.get_state(self._config())
             if state is not None:
                 fields["checkpoint_id"] = _get_checkpoint_id(state)
                 next_nodes = getattr(state, "next", None)
@@ -902,20 +876,17 @@ class LangGraphBridge:
 
     def replace_last_assistant_text(self, text: str) -> None:
         """Rewrite the last AI message in graph state to ``text``."""
-        if self._async_state_surface:
-            state = self._last_state_snapshot
-            if state is None:
-                self._pending_state_mutations.append(
-                    _PendingStateMutation("rewrite", text, self._config())
-                )
-                return
-            update = self._rewrite_update_for_state(state, text)
-            if update is not None:
-                self._pending_state_mutations.append(
-                    _PendingStateMutation("state_update", update, self._config())
-                )
-        else:
-            self._rewrite_last_ai_message(text)
+        state = self._last_state_snapshot
+        if state is None:
+            self._pending_state_mutations.append(
+                _PendingStateMutation("rewrite", text, self._config())
+            )
+            return
+        update = self._rewrite_update_for_state(state, text)
+        if update is not None:
+            self._pending_state_mutations.append(
+                _PendingStateMutation("state_update", update, self._config())
+            )
 
     def _append_note(self, note: str) -> None:
         """Append an interruption note to graph history so the next turn sees it."""
@@ -924,32 +895,9 @@ class LangGraphBridge:
         # conversation; only append when the channel accumulates.
         if not self._messages_key_uses_add_messages():
             return
-        if self._async_state_surface:
-            self._pending_state_mutations.append(
-                _PendingStateMutation("append_note", note, self._config())
-            )
-            return
-        try:
-            from langchain_core.messages import SystemMessage
-
-            new_msg = SystemMessage(content=note)
-            updated = self._graph.update_state(
-                self._config(), {self._messages_key or "messages": [new_msg]}
-            )
-            self._advance_checkpoint_baseline(updated)
-        except ImportError:
-            # Fallback — use a plain dict message; LangGraph accepts these
-            # for the ``add_messages`` reducer too.
-            try:
-                updated = self._graph.update_state(
-                    self._config(),
-                    {self._messages_key or "messages": [{"role": "system", "content": note}]},
-                )
-                self._advance_checkpoint_baseline(updated)
-            except Exception:
-                logger.debug("Failed to append interruption note via update_state", exc_info=True)
-        except Exception:
-            logger.debug("Failed to append interruption note to LangGraph", exc_info=True)
+        self._pending_state_mutations.append(
+            _PendingStateMutation("append_note", note, self._config())
+        )
 
     async def aclose(self) -> None:
         """Persist staged history mutations before bridge teardown."""
@@ -957,52 +905,37 @@ class LangGraphBridge:
 
     # ── Internal ─────────────────────────────────────────────────
 
+    # A compiled graph always has the async state methods, but they raise
+    # NotImplementedError when its checkpointer is synchronous, as SqliteSaver is.
+
     async def _get_state(self, config: dict[str, Any]) -> Any:
-        async_get = getattr(self._graph, "aget_state", None)
-        if callable(async_get):
-            try:
-                result = async_get(config)
-                return await result if inspect.isawaitable(result) else result
-            except NotImplementedError:
-                pass
-        return await asyncio.to_thread(self._graph.get_state, config)
+        try:
+            return await self._graph.aget_state(config)
+        except NotImplementedError:
+            return await asyncio.to_thread(self._graph.get_state, config)
 
     async def _update_state(self, config: dict[str, Any], values: dict[str, Any]) -> Any:
-        async_update = getattr(self._graph, "aupdate_state", None)
-        if callable(async_update):
-            try:
-                result = async_update(config, values)
-                return await result if inspect.isawaitable(result) else result
-            except NotImplementedError:
-                pass
-        return await asyncio.to_thread(self._graph.update_state, config, values)
+        try:
+            return await self._graph.aupdate_state(config, values)
+        except NotImplementedError:
+            return await asyncio.to_thread(self._graph.update_state, config, values)
 
     async def _checkpoint_ids_since(
         self, config: dict[str, Any], baseline_checkpoint_id: str | None
     ) -> list[str]:
-        async_history = getattr(self._graph, "aget_state_history", None)
-        if callable(async_history):
-            turn_ids: list[str] = []
-            try:
-                result = async_history(config)
-                if inspect.isawaitable(result):
-                    result = await result
-                async for snapshot in result:
-                    checkpoint_id = _get_checkpoint_id(snapshot)
-                    if not checkpoint_id or checkpoint_id == baseline_checkpoint_id:
-                        break
-                    turn_ids.append(checkpoint_id)
-                return turn_ids
-            except NotImplementedError:
-                if turn_ids:
-                    raise
-
-        return await asyncio.to_thread(
-            _sync_checkpoint_ids_since,
-            self._graph,
-            config,
-            baseline_checkpoint_id,
-        )
+        """Read the history newest first, and stop at the baseline."""
+        turn_ids: list[str] = []
+        try:
+            async for snapshot in self._graph.aget_state_history(config):
+                checkpoint_id = _get_checkpoint_id(snapshot)
+                if not checkpoint_id or checkpoint_id == baseline_checkpoint_id:
+                    break
+                turn_ids.append(checkpoint_id)
+            return turn_ids
+        except NotImplementedError:
+            return await asyncio.to_thread(
+                _sync_checkpoint_ids_since, self._graph, config, baseline_checkpoint_id
+            )
 
     async def _seed_checkpoint_baseline(self, recorder: AgentRecorder) -> None:
         if not self._checkpoint_baseline_needs_seed:
@@ -1067,7 +1000,7 @@ class LangGraphBridge:
 
             try:
                 if _config_thread_id(mutation.config) == self._thread_id:
-                    await self._advance_checkpoint_baseline_async(updated)
+                    await self._advance_checkpoint_baseline(updated)
             except Exception as exc:
                 # The state write already succeeded. Do not retry it (an
                 # append would duplicate); only the trail baseline is
@@ -1391,7 +1324,6 @@ class LangGraphBridge:
                     parent_unit_id=self._nearest_parent_id(
                         open_cursors, event.get("parent_ids") or (), agent_cursor.unit_id
                     ),
-                    entered_at=time.monotonic_ns(),
                     committable=False,
                 )
                 recorder.record_unit_entered(cursor)
@@ -1409,7 +1341,6 @@ class LangGraphBridge:
                 parent_unit_id=self._nearest_parent_id(
                     open_cursors, event.get("parent_ids") or (), agent_cursor.unit_id
                 ),
-                entered_at=time.monotonic_ns(),
                 committable=False,
             )
             recorder.record_unit_entered(cursor)
@@ -1491,61 +1422,9 @@ class LangGraphBridge:
 
     def _serialize_framework_state(self) -> bytes:
         state = self._last_state_snapshot
-        if state is None and not self._async_state_surface:
-            try:
-                state = self._graph.get_state(self._config())
-            except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
-                return b"{}"
         if state is None:
             return b"{}"
         return _serialize_state_values(state)
-
-    def _rewrite_last_ai_message(self, replacement: str) -> None:
-        """Replace the last AI message in graph state with ``replacement``.
-
-        LangGraph's ``add_messages`` reducer dedupes by message ``id``,
-        so re-sending the same AI message with an edited ``content``
-        field replaces it in place instead of appending.  If no AI
-        message exists yet (e.g. the graph hasn't produced one), this
-        is a no-op.
-
-        Skipped on a plain ``LastValue`` channel: re-sending ``[msg]``
-        there would *replace* the whole messages list (dropping every
-        other turn) instead of dedupe-replacing by id.
-
-        Also skipped when the most recent turn produced no assistant
-        output at all (cancelled before its first token): the checkpoint
-        holds no current-turn AI message, so the backward walk below
-        would otherwise truncate the *previous* turn's already-delivered
-        reply and corrupt prior conversation state.
-
-        As a further guard the backward walk stops at the most recent
-        human message: a *successful* turn can also leave no AI message
-        in the checkpoint (a router branch that only emits custom
-        ``get_stream_writer`` text or returns ``{}``), which the
-        cancelled-turn flag above does not cover.  Bounding the scan at
-        the latest user turn keeps the rewrite from reaching back into a
-        prior turn's reply in that case too.
-        """
-        if self._turn_produced_no_assistant:
-            logger.debug(
-                "rewrite_last_ai: last turn produced no assistant output; "
-                "skipping so the prior turn's reply isn't corrupted"
-            )
-            return
-        if not self._messages_key_uses_add_messages():
-            logger.debug("rewrite_last_ai: messages channel has no reducer; skipping")
-            return
-        try:
-            state = self._graph.get_state(self._config())
-        except Exception:
-            logger.debug("rewrite_last_ai: get_state failed", exc_info=True)
-            return
-        update = self._rewrite_update_for_state(state, replacement)
-        if update is None:
-            return
-        updated = self._graph.update_state(self._config(), update)
-        self._advance_checkpoint_baseline(updated)
 
     def _rewrite_update_for_state(self, state: Any, replacement: str) -> dict[str, Any] | None:
         """Return a state update without mutating the cached snapshot."""
@@ -1585,40 +1464,12 @@ class LangGraphBridge:
                 return {key: [msg]}
         return None
 
-    def _advance_checkpoint_baseline(self, updated_config: Any) -> None:
-        """Move the checkpoint-trail baseline past a between-turn write.
+    async def _advance_checkpoint_baseline(self, updated_config: Any) -> None:
+        """Move the checkpoint-trail baseline past a write between turns.
 
-        ``replace_last_assistant_text`` and ``apply_interruption``
-        call ``update_state`` *between* turns, which creates a fresh
-        checkpoint.  ``_last_checkpoint_id`` still points at the prior
-        turn's final checkpoint, so the next turn's
-        :meth:`_record_checkpoint_trail` walk — which stops at that
-        baseline — would re-emit this rewrite/interruption checkpoint as
-        a ``state_snapshot`` belonging to the *following* user turn (and
-        the interruption already recorded its own snapshot via the
-        recorder, so it would be a duplicate).  Advancing the baseline to
-        the just-created checkpoint keeps the trail correctly attributed.
-
-        ``update_state`` returns the new ``RunnableConfig`` carrying the
-        new ``checkpoint_id``; prefer it to avoid an extra checkpointer
-        round-trip, fall back to a ``get_state`` probe for duck-typed
-        graphs, and leave the baseline untouched on any failure (degrades
-        to the pre-fix behaviour, never a hard error).
+        A history rewrite creates a checkpoint. Without this, the walk of
+        :meth:`_record_checkpoint_trail` would report it as part of the next turn.
         """
-        cid = _checkpoint_id_from_config(updated_config)
-        if cid is None:
-            try:
-                cid = _get_checkpoint_id(self._graph.get_state(self._config()))
-            except Exception:
-                logger.debug(
-                    "Failed to refresh checkpoint baseline after state write",
-                    exc_info=True,
-                )
-                return
-        if cid:
-            self._last_checkpoint_id = cid
-
-    async def _advance_checkpoint_baseline_async(self, updated_config: Any) -> None:
         cid = _checkpoint_id_from_config(updated_config)
         if cid is None:
             state = await self._get_state(self._config())
