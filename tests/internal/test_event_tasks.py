@@ -8,12 +8,8 @@ import logging
 import pytest
 
 from easycat._internal.event_tasks import RuntimeTaskScope, wait_for_owned_future
-from easycat._internal.task_scope import (
-    RuntimeScope,
-    RuntimeScopeState,
-    RuntimeSupervisor,
-    RuntimeTaskAction,
-)
+from easycat._internal.task_cohort import RuntimeTaskAction
+from easycat._internal.task_scope import RuntimeScope, RuntimeScopeState, RuntimeSupervisor
 
 
 def _task_scope(

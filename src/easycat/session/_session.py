@@ -24,12 +24,8 @@ from easycat._internal.concurrency import RuntimeSupervisor
 from easycat._internal.log_context import bind_session, bind_turn, reset_session
 from easycat._internal.numeric import is_finite_number
 from easycat._internal.provider_errors import ProviderErrorEmitter
-from easycat._internal.task_scope import (
-    BackgroundTaskScope,
-    RuntimeCohortSignal,
-    RuntimeScope,
-    RuntimeTaskAction,
-)
+from easycat._internal.task_cohort import RuntimeCohortSignal, RuntimeTaskAction
+from easycat._internal.task_scope import BackgroundTaskScope, RuntimeScope
 from easycat._internal.teardown_budgets import (
     SESSION_BARGE_IN_CUTOFF_TIMEOUT_S as _BARGE_IN_CUTOFF_TIMEOUT_S,
 )

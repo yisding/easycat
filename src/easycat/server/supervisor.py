@@ -23,7 +23,8 @@ from websockets.exceptions import ConnectionClosed
 from easycat._internal.event_tasks import RuntimeEventTaskScope, RuntimeTaskScope
 from easycat._internal.json import decode_json_object
 from easycat._internal.net import constant_time_strings_equal, normalize_auth_token
-from easycat._internal.task_scope import RuntimeScope, RuntimeTaskAction
+from easycat._internal.task_cohort import RuntimeTaskAction
+from easycat._internal.task_scope import RuntimeScope
 from easycat.audio.format import AudioChunk
 from easycat.events import (
     AudioIn,

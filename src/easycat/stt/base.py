@@ -12,12 +12,8 @@ from typing import Any, TypeVar
 import httpx
 
 from easycat._internal.concurrency import shielded_cleanup
-from easycat._internal.task_scope import (
-    RuntimeMemberPolicy,
-    RuntimeScope,
-    RuntimeTaskAction,
-    RuntimeTaskPolicy,
-)
+from easycat._internal.task_cohort import RuntimeMemberPolicy, RuntimeTaskAction, RuntimeTaskPolicy
+from easycat._internal.task_scope import RuntimeScope
 from easycat.audio.convert import pcm_to_wav
 from easycat.audio.format import AudioChunk, AudioFormat
 from easycat.events import STTEvent, WordTimestamp

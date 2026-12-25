@@ -7,14 +7,8 @@ import logging
 from collections.abc import Awaitable, Coroutine
 from typing import Any
 
-from easycat._internal.task_scope import (
-    BackgroundTaskScope,
-    RuntimeMemberPolicy,
-    RuntimeScope,
-    RuntimeScopeState,
-    RuntimeTaskAction,
-    RuntimeTaskPolicy,
-)
+from easycat._internal.task_cohort import RuntimeMemberPolicy, RuntimeTaskAction, RuntimeTaskPolicy
+from easycat._internal.task_scope import BackgroundTaskScope, RuntimeScope, RuntimeScopeState
 
 
 async def wait_for_owned_future(

@@ -6,15 +6,13 @@ from collections.abc import Coroutine
 import pytest
 
 from easycat._internal.concurrency import RuntimeSupervisor, SurvivorCapacityError
+from easycat._internal.task_cohort import RuntimeMemberPolicy, RuntimeTaskAction, RuntimeTaskPolicy
 from easycat._internal.task_scope import (
     BackgroundTaskScope,
     JournalSink,
-    RuntimeMemberPolicy,
     RuntimeResultStatus,
     RuntimeScope,
     RuntimeScopeState,
-    RuntimeTaskAction,
-    RuntimeTaskPolicy,
 )
 
 

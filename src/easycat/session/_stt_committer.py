@@ -31,12 +31,8 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from easycat._internal.concurrency import RuntimeSupervisor, SurvivorCapacityError
-from easycat._internal.task_scope import (
-    RuntimeMemberPolicy,
-    RuntimeScope,
-    RuntimeTaskAction,
-    RuntimeTaskPolicy,
-)
+from easycat._internal.task_cohort import RuntimeMemberPolicy, RuntimeTaskAction, RuntimeTaskPolicy
+from easycat._internal.task_scope import RuntimeScope, journal_task
 from easycat.events import (
     Error,
     ErrorStage,
@@ -347,40 +343,17 @@ class STTCommitter:
         )
         self._segment_commit_task = task
         try:
-            resolved_turn = self._journal_sink.current_turn_id(turn.id)
-            self._journal_sink.append_record(
-                name="task_scheduled",
-                turn_id=resolved_turn,
-                data={"task_name": self.SEGMENT_COMMIT_TASK_NAME},
+            journal_task(
+                task,
+                name=self.SEGMENT_COMMIT_TASK_NAME,
+                journal_sink=self._journal_sink,
+                turn_id=turn.id,
             )
         except BaseException:
             task.cancel()
             start_gate.set()
             task.add_done_callback(self._runtime_scope.log_task_exception)
             raise
-
-        def _journal_terminal(completed: asyncio.Task[None]) -> None:
-            if completed.cancelled():
-                record_name = "task_cancelled"
-                data = {"task_name": self.SEGMENT_COMMIT_TASK_NAME}
-            else:
-                try:
-                    exc = completed.exception()
-                except asyncio.CancelledError:
-                    record_name = "task_cancelled"
-                    data = {"task_name": self.SEGMENT_COMMIT_TASK_NAME}
-                else:
-                    record_name = "task_completed" if exc is None else "task_raised"
-                    data = {"task_name": self.SEGMENT_COMMIT_TASK_NAME}
-                    if exc is not None:
-                        data["exc_type"] = type(exc).__name__
-            self._journal_sink.append_record(
-                name=record_name,
-                turn_id=resolved_turn,
-                data=data,
-            )
-
-        task.add_done_callback(_journal_terminal)
         task.add_done_callback(self._runtime_scope.log_task_exception)
         start_gate.set()
 

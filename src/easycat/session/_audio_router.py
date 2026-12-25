@@ -31,12 +31,8 @@ from typing import TYPE_CHECKING, Any, Final
 from easycat._internal import telemetry
 from easycat._internal.concurrency import SurvivorCapacityError
 from easycat._internal.log_context import bind_turn
-from easycat._internal.task_scope import (
-    RuntimeMemberPolicy,
-    RuntimeScope,
-    RuntimeTaskAction,
-    RuntimeTaskPolicy,
-)
+from easycat._internal.task_cohort import RuntimeMemberPolicy, RuntimeTaskAction, RuntimeTaskPolicy
+from easycat._internal.task_scope import RuntimeScope
 from easycat._internal.teardown_budgets import (
     SESSION_AUDIO_DRAIN_TIMEOUT_S as _AUDIO_DRAIN_TIMEOUT_S,
 )

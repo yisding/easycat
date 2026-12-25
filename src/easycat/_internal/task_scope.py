@@ -1,4 +1,9 @@
-"""Runtime-owned background task scope."""
+"""Who owns each background task, and how it ends when its owner stops.
+
+:class:`BackgroundTaskScope` is for a component with a plain ``stop()``: it cancels.
+:class:`RuntimeScope` is for a session or a server: a tree of scopes with an async
+``close()`` that lets each group of tasks finish, cancels it, or gives up on it in time.
+"""
 
 from __future__ import annotations
 
@@ -13,13 +18,19 @@ from threading import Lock
 from typing import Any, Protocol, Self, TypeVar, runtime_checkable
 
 from easycat._internal.concurrency import (
-    HardTimeoutStatus,
     OwnedTask,
     RuntimeSupervisor,
     SurvivorRegistry,
     checkpoint_pending_cancellation,
-    hard_timeout,
     start_owned,
+)
+from easycat._internal.task_cohort import (
+    DEFAULT_RUNTIME_TASK_POLICY,
+    CohortDrain,
+    RuntimeCohortSignal,
+    RuntimeTaskAction,
+    RuntimeTaskPolicy,
+    TaskMember,
 )
 
 logger = logging.getLogger(__name__)
@@ -53,12 +64,9 @@ class RuntimeTerminalResult:
 
 
 class BackgroundTaskScope:
-    """Own self-pruning, fire-and-forget tasks for synchronous components.
+    """Hold the background tasks of a component whose ``stop()`` is not async.
 
-    Unlike :class:`RuntimeScope`, this scope has no async drain boundary. It
-    retains each task until completion, consumes its terminal result, and
-    removes it automatically. Named tasks can be replaced or cancelled while
-    the owning component keeps a synchronous ``stop()`` contract.
+    A task that ends leaves the scope by itself, and its error is logged.
     """
 
     def __init__(self, *, name: str = "background") -> None:
@@ -75,11 +83,9 @@ class BackgroundTaskScope:
         replace: bool = False,
         log_errors: bool = True,
     ) -> asyncio.Task[_T]:
-        """Create a named task, optionally cancelling an active predecessor.
+        """Start a named task; ``replace=True`` cancels the one that has the name.
 
-        ``log_errors=False`` still consumes the terminal exception; use it
-        when a synchronous done callback or an ordinary awaiter applies the
-        owner's error policy instead.
+        Pass ``log_errors=False`` when the caller handles the error of the task itself.
         """
         if not name:
             coro.close()
@@ -116,11 +122,9 @@ class BackgroundTaskScope:
         return not self.tasks()
 
     def cancel(self, name: str | None = None) -> tuple[asyncio.Task[Any], ...]:
-        """Detach and cancel one named task or every task in the scope.
+        """Cancel one named task, or every task, and let go of it.
 
-        The calling task is detached but not cancelled when it belongs to this
-        scope, allowing event callbacks triggered by that task to tear down the
-        owner without interrupting their own cleanup.
+        The task that calls this is not cancelled: it may be stopping its own owner.
         """
         if name is None:
             tasks = tuple(self._tasks.values())
@@ -157,12 +161,7 @@ class BackgroundTaskScope:
 
 @runtime_checkable
 class JournalSink(Protocol):
-    """Minimal structural sink that :meth:`RuntimeScope.create_journaled_task` needs.
-
-    Defined in the runtime layer so task plumbing depends only on its own
-    abstractions. Concrete sinks (e.g. the session package's
-    ``SessionJournalSink``) satisfy this protocol structurally.
-    """
+    """What :func:`journal_task` writes to: the session's ``SessionJournalSink``."""
 
     def current_turn_id(self, turn_id: str | None = ...) -> str | None:
         """Resolve the turn id to record, defaulting to the active turn."""
@@ -179,6 +178,34 @@ class JournalSink(Protocol):
         ...
 
 
+def journal_task(
+    task: asyncio.Task[Any],
+    *,
+    name: str,
+    journal_sink: JournalSink,
+    turn_id: str | None = None,
+) -> None:
+    """Record that *task* is scheduled, and later whether it completed, was cancelled or raised.
+
+    *name* must mean the same in every session: a bundle reader follows the task by it.
+    """
+    # The task may end after the next turn has started, so take the turn id now.
+    turn_id = journal_sink.current_turn_id(turn_id)
+    journal_sink.append_record(name="task_scheduled", turn_id=turn_id, data={"task_name": name})
+
+    def _record_end(ended: asyncio.Task[Any]) -> None:
+        data = {"task_name": name}
+        if ended.cancelled():
+            journal_sink.append_record(name="task_cancelled", turn_id=turn_id, data=data)
+        elif (error := ended.exception()) is None:
+            journal_sink.append_record(name="task_completed", turn_id=turn_id, data=data)
+        else:
+            data["exc_type"] = type(error).__name__
+            journal_sink.append_record(name="task_raised", turn_id=turn_id, data=data)
+
+    task.add_done_callback(_record_end)
+
+
 class RuntimeScopeState(StrEnum):
     """Observable lifecycle state for a runtime scope."""
 
@@ -186,79 +213,6 @@ class RuntimeScopeState(StrEnum):
     CLOSING = "closing"
     CLOSED_WITH_SURVIVORS = "closed_with_survivors"
     CLOSED = "closed"
-
-
-class RuntimeTaskAction(StrEnum):
-    """Task action selected when a teardown cohort is signalled."""
-
-    FINISH = "finish"
-    CANCEL = "cancel"
-
-
-@dataclass(frozen=True, slots=True)
-class RuntimeMemberPolicy:
-    """One mode's orthogonal teardown policy for a runtime member.
-
-    ``grace_deadline`` and ``hard_deadline`` are loop-time budgets in
-    seconds measured from the cohort's synchronous signal barrier. At the
-    grace deadline, unfinished ``finish`` work is cancelled. At the hard
-    deadline, unfinished owned work is parked in its survivor registry.
-    """
-
-    cohort: str
-    task_action: RuntimeTaskAction
-    grace_deadline: float | None = None
-    hard_deadline: float | None = None
-
-    def __post_init__(self) -> None:
-        if not self.cohort:
-            raise ValueError("Runtime member cohort must be non-empty")
-        for label, value in (
-            ("grace_deadline", self.grace_deadline),
-            ("hard_deadline", self.hard_deadline),
-        ):
-            if value is not None and value < 0:
-                raise ValueError(f"{label} must be non-negative")
-        if (
-            self.grace_deadline is not None
-            and self.hard_deadline is not None
-            and self.grace_deadline > self.hard_deadline
-        ):
-            raise ValueError("grace_deadline cannot exceed hard_deadline")
-
-
-@dataclass(frozen=True, slots=True)
-class RuntimeTaskPolicy:
-    """Graceful and force policies for one runtime task member."""
-
-    graceful: RuntimeMemberPolicy
-    force: RuntimeMemberPolicy
-
-    def for_mode(self, *, force: bool) -> RuntimeMemberPolicy:
-        """Select the policy for the requested close mode."""
-        return self.force if force else self.graceful
-
-
-DEFAULT_RUNTIME_TASK_POLICY = RuntimeTaskPolicy(
-    graceful=RuntimeMemberPolicy(
-        cohort="default",
-        task_action=RuntimeTaskAction.FINISH,
-    ),
-    force=RuntimeMemberPolicy(
-        cohort="default",
-        task_action=RuntimeTaskAction.CANCEL,
-    ),
-)
-
-
-@dataclass(slots=True)
-class _RuntimeTaskMember:
-    scope: RuntimeScope
-    name: str
-    task: asyncio.Task[Any]
-    policy: RuntimeTaskPolicy
-    owned: OwnedTask[Any] | None
-    parked: bool = False
 
 
 @dataclass(slots=True)
@@ -289,33 +243,12 @@ def _finalizer_result(
     )
 
 
-@dataclass(frozen=True, slots=True)
-class RuntimeCohortSignal:
-    """Snapshot produced by a synchronous cohort signal barrier."""
-
-    cohort: str
-    force: bool
-    tasks: tuple[asyncio.Task[Any], ...]
-    _root: RuntimeScope
-    _started_at: float
-    _members: tuple[_RuntimeTaskMember, ...]
-
-    def includes_action(self, action: RuntimeTaskAction) -> bool:
-        """Whether any snapshotted member selected ``action`` for this mode."""
-        return any(
-            member.policy.for_mode(force=self.force).task_action is action
-            for member in self._members
-        )
-
-
 class RuntimeScope:
-    """Track named runtime tasks in an explicit lifecycle hierarchy.
+    """A tree of named tasks that closes as one.
 
-    Legacy standalone scopes may still be constructed with ``RuntimeScope()``.
-    A lifecycle root that needs parkable ownership uses :meth:`create_root`,
-    and descendants are registered through :meth:`create_child`. Every child
-    shares the root's :class:`SurvivorRegistry`, so reservations charge both
-    the lifecycle-root quota and its runtime-wide supervisor quota.
+    :meth:`create_root` makes a root that can leave a stuck task behind (see
+    :meth:`start_owned_task`), and :meth:`create_child` a branch that shares the root's
+    :class:`SurvivorRegistry`. A plain ``RuntimeScope()`` only tracks and drains tasks.
     """
 
     def __init__(
@@ -338,7 +271,7 @@ class RuntimeScope:
         self._owner_id = name if parent is None else f"{parent.owner_id}/{name}"
         self._children: dict[str, RuntimeScope] = {}
         self._tasks: dict[str, set[asyncio.Task[Any]]] = {}
-        self._members: dict[asyncio.Task[Any], _RuntimeTaskMember] = {}
+        self._members: dict[asyncio.Task[Any], TaskMember] = {}
         self._finalizers: dict[str, _RuntimeFinalizerNode] = {}
         self._terminal_results: list[RuntimeTerminalResult] = []
         self._state = RuntimeScopeState.OPEN
@@ -447,11 +380,10 @@ class RuntimeScope:
         target._finalizers[name] = node
 
     async def run_finalizer(self, name: str) -> None:
-        """Run one registered finalizer without closing ordinary admission.
+        """Run one finalizer now, while the scope stays open.
 
-        Concurrent callers join the same attempt. A successful attempt is not
-        repeated by a later caller or :meth:`close`; a failed attempt retains
-        its terminal result and the next call retries the registered factory.
+        Callers at the same time join one attempt. After a success nothing runs it again;
+        after a failure the next call, or :meth:`close`, tries again.
         """
         if not name:
             raise ValueError("RuntimeScope finalizer name must be non-empty")
@@ -495,12 +427,10 @@ class RuntimeScope:
         return child
 
     def prune_empty_child(self, child: RuntimeScope) -> bool:
-        """Close admission and unlink one settled direct child when empty.
+        """Close *child* and unlink it if nothing is left in it.
 
-        A ``False`` result can still leave the child subtree in ``CLOSING``:
-        admission is closed before emptiness is checked so no new member can
-        race the prune. Callers must not use this method as a side-effect-free
-        emptiness probe.
+        On ``False`` the child stays linked but closed to new tasks, so this is not a way
+        to ask whether it is empty.
         """
         if child.parent is not self:
             raise ValueError("RuntimeScope child does not belong to this parent")
@@ -551,9 +481,8 @@ class RuntimeScope:
                 task_name=label,
             )
         except BaseException:
-            # ``start_owned`` may receive caller cancellation after creating
-            # and parking the child but before returning its handle. Recover
-            # that exact registry-owned task into this scope's drain cohort.
+            # A cancellation can arrive after the task was created and parked but before
+            # its handle came back, so take the task over from the registry.
             self._adopt_registry_tasks(
                 name,
                 task_name=label,
@@ -601,13 +530,9 @@ class RuntimeScope:
         task_name: str | None = None,
         policy: RuntimeTaskPolicy | None = None,
     ) -> asyncio.Task[_T]:
-        """Create and track a task for an SDK awaitable that is not a coroutine.
+        """Create and track a task for an awaitable that is not a coroutine.
 
-        Async-iterator ``__anext__`` implementations may return specialized
-        awaitables such as ``async_generator_asend``. ``asyncio.create_task``
-        rejects those even though ``ensure_future`` can schedule them. Keep
-        that compatibility start centralized in the runtime scope rather than
-        forcing callers to create a raw task before adoption.
+        ``__anext__`` of an async generator returns one: ``asyncio.create_task`` refuses it.
         """
         close = getattr(awaitable, "close", None)
         if not name:
@@ -647,104 +572,33 @@ class RuntimeScope:
         turn_id: str | None = None,
         policy: RuntimeTaskPolicy | None = None,
     ) -> asyncio.Task[_T]:
-        """Create a tracked task that journals scheduled/completed/cancelled/raised.
-
-        Emits ``task_scheduled`` at creation, then one of
-        ``task_completed`` / ``task_cancelled`` / ``task_raised`` when
-        the task finishes.  A bundle reader can reconstruct a Gantt
-        chart of concurrent awaits — enough to diagnose races like the
-        plan-7 STT-commit-vs-end-stream interleave without re-running
-        the live providers.
-
-        *name* is the stable label that survives replay (e.g.
-        ``"stt_pause_commit"``, ``"tts_synth"``, ``"on_turn_ended"``).
-        Use one per logical task — don't baseline it on Python object
-        ids, which don't survive serialisation.
-        """
-        self._validate_new_task_name(name, coro)
-        selected_policy = policy or self._default_policy
-
+        """Create a tracked task whose life the journal records, see :func:`journal_task`."""
         try:
-            self._bind_running_loop()
-            self._validate_policy_cohorts(selected_policy)
-            self._validate_raw_task_policy(selected_policy)
-            self._require_open()
-            task = asyncio.create_task(coro, name=name)
+            task = self.create_task(name, coro, policy=policy)
         except BaseException:
-            coro.close()
             if self.state is not RuntimeScopeState.OPEN:
                 try:
-                    self._journal_rejected_task(journal_sink, name=name, turn_id=turn_id)
+                    journal_sink.append_record(
+                        name="task_rejected",
+                        turn_id=journal_sink.current_turn_id(turn_id),
+                        data={"task_name": name, "reason": "scope_closed"},
+                    )
                 except Exception:
                     logger.exception("Failed to journal rejected runtime task %r", name)
             raise
-
-        # Resolve the turn id once at scheduling time so the terminal
-        # record carries the same id even if a new turn has started by
-        # the time the task completes.  The task cannot run before this
-        # synchronous setup finishes, but creating it first avoids recording
-        # a phantom scheduled task when no event loop is available.
         try:
-            resolved_turn = journal_sink.current_turn_id(turn_id)
-            journal_sink.append_record(
-                name="task_scheduled",
-                turn_id=resolved_turn,
-                data={"task_name": name},
-            )
+            journal_task(task, name=name, journal_sink=journal_sink, turn_id=turn_id)
         except BaseException:
-            # The caller never receives the task when journaling setup fails.
-            # Cancel and observe it here instead of leaving an unowned task
-            # running after the synchronous failure.
+            # The caller never gets this task, so end it here.
+            self._discard_task(task)
             task.cancel()
             task.add_done_callback(self.log_task_exception)
             raise
-
-        def _on_done(
-            t: asyncio.Task[Any],
-            label: str = name,
-            tid: str | None = resolved_turn,
-        ) -> None:
-            # Pick the right terminal record kind.  A cancelled task is
-            # reported as ``task_cancelled`` even if it also raised during
-            # finally-cleanup: ``t.cancelled()`` is checked first and
-            # short-circuits before ``t.exception()`` is consulted.
-            try:
-                if t.cancelled():
-                    journal_sink.append_record(
-                        name="task_cancelled", turn_id=tid, data={"task_name": label}
-                    )
-                    return
-                exc = t.exception()
-            except asyncio.CancelledError:
-                journal_sink.append_record(
-                    name="task_cancelled", turn_id=tid, data={"task_name": label}
-                )
-                return
-            if exc is not None:
-                journal_sink.append_record(
-                    name="task_raised",
-                    turn_id=tid,
-                    data={"task_name": label, "exc_type": type(exc).__name__},
-                )
-            else:
-                journal_sink.append_record(
-                    name="task_completed", turn_id=tid, data={"task_name": label}
-                )
-
-        task.add_done_callback(_on_done)
-        return self._track_task(
-            name,
-            task,
-            policy=selected_policy,
-        )
+        return task
 
     @staticmethod
     def log_task_exception(task: asyncio.Task[object]) -> None:
-        """Done-callback that logs an unhandled task exception.
-
-        Pair with :meth:`create_journaled_task`: the journal records the
-        terminal record for bundles; this surfaces the traceback in logs.
-        """
+        """Done-callback that logs the traceback of a task that nobody awaits."""
         try:
             task.result()
         except asyncio.CancelledError:
@@ -759,14 +613,7 @@ class RuntimeScope:
         *,
         policy: RuntimeTaskPolicy | None = None,
     ) -> asyncio.Task[_T]:
-        """Track an existing task under *name*.
-
-        Adding under a name purges previously-tracked tasks for that
-        same name that have already completed, so reusing a name
-        (e.g. per-segment commit tasks) does not accumulate dead
-        entries between drains. Pending tasks are left in place —
-        call :meth:`drain` to observe their results and clear them.
-        """
+        """Track a task that exists already under *name*, which other tasks may share."""
         if not name:
             raise ValueError("RuntimeScope task name must be non-empty")
         self._bind_running_loop()
@@ -844,16 +691,14 @@ class RuntimeScope:
         *,
         force: bool = False,
     ) -> None:
-        """Drain one cohort snapshot with its selected escalation policy.
+        """Wait for the tasks of a cohort to end, with the deadlines of their policies.
 
-        Passing the ticket returned by :meth:`signal_cohort` preserves a
-        visible broadcast-before-await barrier. Passing a name is shorthand
-        for signalling and immediately draining that cohort.
+        Pass what :meth:`signal_cohort` returned, or a name to signal and drain in one step.
         """
         signal = self.signal_cohort(cohort, force=force) if isinstance(cohort, str) else cohort
         if signal._root is not self:
             raise ValueError("Runtime cohort signal belongs to a different scope")
-        await self._drain_cohort_signal(signal)
+        await CohortDrain(signal).run()
 
     async def close(
         self,
@@ -862,12 +707,10 @@ class RuntimeScope:
         phases: tuple[str, ...] | None = None,
         supersede_timeout: float | None = None,
     ) -> RuntimeScopeState:
-        """Close admission and drain policy cohorts in explicit phase order.
+        """Refuse new tasks, then end cohorts and run finalizers in the order of *phases*.
 
-        A force caller replaces an active graceful close. The superseded
-        controller is cancelled and given ``supersede_timeout`` seconds to
-        unwind before the force controller proceeds; ``None`` waits for its
-        cancellation to settle without a deadline.
+        A forced close takes over from a graceful one that is still running, and gives it
+        ``supersede_timeout`` seconds to unwind (``None``: as long as it needs).
         """
         if supersede_timeout is not None and supersede_timeout < 0:
             raise ValueError("supersede_timeout must be non-negative")
@@ -900,8 +743,7 @@ class RuntimeScope:
                         cancellation_requests=cancellation_requests,
                         error=exc,
                     )
-                    # A force caller cancelled the controller this caller had
-                    # joined. Re-read ownership and join its replacement.
+                    # A forced close replaced the one this caller waited for: join it.
                     continue
         finally:
             self._close_joiners.discard(current)
@@ -917,8 +759,7 @@ class RuntimeScope:
         if current.cancelling() > cancellation_requests:
             raise error
         if active is self._close_task:
-            # The active controller propagated a member cancellation. Only a
-            # controller replaced by a force close is retried.
+            # A member was cancelled, no forced close took over: there is none to join.
             raise error
 
     def _select_close_controller(
@@ -962,13 +803,10 @@ class RuntimeScope:
         return replacement
 
     def cancel(self, name: str | None = None) -> tuple[asyncio.Task[Any], ...]:
-        """Cancel pending tasks and return the tasks that were targeted.
+        """Cancel the unfinished tasks and return all tasks of *name*, or of the scope.
 
-        When the caller itself belongs to this scope, detach it without
-        cancelling it.  Runtime-owned event callbacks may legitimately tear
-        down their owner; self-cancellation would otherwise interrupt that
-        teardown at its next suspension point.  Sibling tasks are still
-        cancelled normally.
+        The task that calls this is let go, not cancelled: an event callback may be
+        stopping its own owner.
         """
         tasks = self.tasks(name)
         try:
@@ -989,16 +827,10 @@ class RuntimeScope:
         cancel: bool = False,
         suppress_errors: bool = False,
     ) -> None:
-        """Wait for pending tasks to finish, optionally cancelling them first.
+        """Wait for every task to end, then raise the first error, if any.
 
-        Every snapshotted task is awaited and discarded even if one of
-        them fails; the first observed exception (if any) is re-raised
-        once the drain completes, so callers cannot silently leave
-        sibling tasks pending. When *cancel* is True, expected
-        cancellation/exception teardown is swallowed. ``suppress_errors``
-        preserves task execution while letting an owning emitter keep its
-        reviewed log-and-drop result policy. Caller cancellation always
-        propagates.
+        ``cancel=True`` cancels them first and ignores how they end; ``suppress_errors=True``
+        only ignores how they end. A cancellation of the caller always comes through.
         """
         tasks = self.cancel(name) if cancel else self.tasks(name)
         current = asyncio.current_task()
@@ -1007,10 +839,8 @@ class RuntimeScope:
         for task in tasks:
             if task is current:
                 continue
-            # Deliver a cancellation that was already pending when drain()
-            # was entered before sampling the stale-request baseline below.
-            # A previously caught request leaves cancelling() non-zero but
-            # does not raise at this checkpoint.
+            # A cancellation that is pending raises here; one that was caught before does
+            # not, but it still counts in cancelling(), so take that count as the baseline.
             await checkpoint_pending_cancellation(current)
             cancellation_requests = current.cancelling() if current is not None else 0
             try:
@@ -1035,13 +865,7 @@ class RuntimeScope:
         await self.drain(name, cancel=True)
 
     def discard(self, task: asyncio.Task[Any]) -> None:
-        """Stop tracking *task* without awaiting it.
-
-        Use this only when the current task is performing its own teardown
-        and cannot safely await itself. The task's own done callbacks still
-        run when it exits; this only removes the task from the scope's drain
-        bookkeeping.
-        """
+        """Stop tracking *task*, for a task that stops its own owner and cannot await itself."""
         self._discard_task(task)
 
     def _discard_task(self, task: asyncio.Task[Any]) -> None:
@@ -1079,7 +903,7 @@ class RuntimeScope:
                 )
                 if owned.state.value == "parked":
                     tracked_member = self._members[member]
-                    self._retain_parked_member(tracked_member)
+                    tracked_member.park()
 
     async def _run_close(
         self,
@@ -1168,11 +992,8 @@ class RuntimeScope:
             if current is not None and current.cancelling() > cancellation_requests:
                 task.add_done_callback(partial(node.scope._on_detached_finalizer_done, node))
                 raise
-            # The finalizer itself ended as cancelled; retain and propagate it
-            # as a terminal result rather than treating it as close takeover.
+            # The finalizer itself was cancelled, not this caller: keep that as its result.
         except BaseException:  # noqa: BLE001, S110 - retained and re-raised below
-            # Inspect and retain the settled task below so the result model,
-            # not the await expression, chooses propagation.
             pass
 
         if not task.done():  # pragma: no cover - shield only returns at settlement
@@ -1213,193 +1034,6 @@ class RuntimeScope:
         if isinstance(coroutine, asyncio.Future) or not inspect.iscoroutine(coroutine):
             raise TypeError("RuntimeScope finalizer factory must return a coroutine")
         return await coroutine
-
-    async def _drain_cohort_signal(self, signal: RuntimeCohortSignal) -> None:
-        pending = {
-            member.task: member
-            for member in signal._members
-            if member.scope._members.get(member.task) is member
-        }
-        escalated: set[asyncio.Task[Any]] = set()
-        errors: list[BaseException] = []
-        current = asyncio.current_task()
-        loop = asyncio.get_running_loop()
-
-        while pending:
-            errors.extend(
-                self._settle_done_members(
-                    pending,
-                    force=signal.force,
-                    escalated=escalated,
-                )
-            )
-            if not pending:
-                break
-
-            now = loop.time()
-            self._apply_grace_deadlines(
-                pending,
-                force=signal.force,
-                started_at=signal._started_at,
-                now=now,
-                escalated=escalated,
-            )
-            errors.extend(
-                await self._apply_hard_deadlines(
-                    pending,
-                    force=signal.force,
-                    started_at=signal._started_at,
-                    now=now,
-                    escalated=escalated,
-                )
-            )
-            if not pending:
-                break
-
-            await checkpoint_pending_cancellation(current)
-            cancellation_requests = current.cancelling() if current is not None else 0
-            try:
-                await asyncio.wait(
-                    set(pending),
-                    timeout=self._next_cohort_timeout(
-                        pending,
-                        force=signal.force,
-                        started_at=signal._started_at,
-                        now=loop.time(),
-                        escalated=escalated,
-                    ),
-                    return_when=asyncio.FIRST_COMPLETED,
-                )
-            except asyncio.CancelledError:
-                if current is None or current.cancelling() > cancellation_requests:
-                    raise
-
-        if errors:
-            raise errors[0]
-
-    def _settle_done_members(
-        self,
-        pending: dict[asyncio.Task[Any], _RuntimeTaskMember],
-        *,
-        force: bool,
-        escalated: set[asyncio.Task[Any]],
-    ) -> list[BaseException]:
-        errors: list[BaseException] = []
-        for task in tuple(pending):
-            if not task.done():
-                continue
-            member = pending.pop(task)
-            error = self._settle_cohort_member(
-                member,
-                force=force,
-                escalated=task in escalated,
-            )
-            if error is not None:
-                errors.append(error)
-        return errors
-
-    @staticmethod
-    def _apply_grace_deadlines(
-        pending: dict[asyncio.Task[Any], _RuntimeTaskMember],
-        *,
-        force: bool,
-        started_at: float,
-        now: float,
-        escalated: set[asyncio.Task[Any]],
-    ) -> None:
-        for task, member in pending.items():
-            selected = member.policy.for_mode(force=force)
-            if selected.task_action is not RuntimeTaskAction.FINISH:
-                continue
-            grace_at = (
-                None if selected.grace_deadline is None else started_at + selected.grace_deadline
-            )
-            if grace_at is not None and task not in escalated and now >= grace_at:
-                task.cancel()
-                escalated.add(task)
-
-    async def _apply_hard_deadlines(
-        self,
-        pending: dict[asyncio.Task[Any], _RuntimeTaskMember],
-        *,
-        force: bool,
-        started_at: float,
-        now: float,
-        escalated: set[asyncio.Task[Any]],
-    ) -> list[BaseException]:
-        errors: list[BaseException] = []
-        for task, member in tuple(pending.items()):
-            selected = member.policy.for_mode(force=force)
-            if selected.hard_deadline is None:
-                continue
-            hard_at = started_at + selected.hard_deadline
-            if now < hard_at:
-                continue
-            assert member.owned is not None
-            escalated.add(task)
-            outcome = await hard_timeout(member.owned, hard_at)
-            pending.pop(task)
-            if outcome.status is HardTimeoutStatus.TIMED_OUT_PARKED:
-                self._retain_parked_member(member)
-                continue
-            error = self._settle_cohort_member(member, force=force, escalated=True)
-            if error is None:
-                error = outcome.error
-            if error is not None:
-                errors.append(error)
-        return errors
-
-    @staticmethod
-    def _next_cohort_timeout(
-        pending: dict[asyncio.Task[Any], _RuntimeTaskMember],
-        *,
-        force: bool,
-        started_at: float,
-        now: float,
-        escalated: set[asyncio.Task[Any]],
-    ) -> float | None:
-        deadlines: list[float] = []
-        for task, member in pending.items():
-            selected = member.policy.for_mode(force=force)
-            if (
-                selected.task_action is RuntimeTaskAction.FINISH
-                and selected.grace_deadline is not None
-                and task not in escalated
-            ):
-                deadlines.append(started_at + selected.grace_deadline)
-            if selected.hard_deadline is not None:
-                deadlines.append(started_at + selected.hard_deadline)
-        return None if not deadlines else max(min(deadlines) - now, 0.0)
-
-    def _settle_cohort_member(
-        self,
-        member: _RuntimeTaskMember,
-        *,
-        force: bool,
-        escalated: bool,
-    ) -> BaseException | None:
-        task = member.task
-        selected = member.policy.for_mode(force=force)
-        # The action only controls error suppression after policy cancellation;
-        # a naturally failing finish-member still propagates its result.
-        suppress = escalated or selected.task_action is RuntimeTaskAction.CANCEL
-        error: BaseException | None = None
-        try:
-            task.result()
-        except asyncio.CancelledError as exc:
-            if not suppress:
-                error = exc
-        except BaseException as exc:  # noqa: BLE001 - close caller selects precedence
-            if not suppress:
-                error = exc
-        member.scope._discard_task(task)
-        return error
-
-    def _retain_parked_member(self, member: _RuntimeTaskMember) -> None:
-        if member.parked:
-            return
-        member.parked = True
-        member.task.add_done_callback(member.scope._on_parked_member_done)
 
     def _on_parked_member_done(self, task: asyncio.Task[Any]) -> None:
         self._discard_task(task)
@@ -1455,7 +1089,7 @@ class RuntimeScope:
         descendants = (scope for child in self._children.values() for scope in child._scope_tree())
         return (self, *descendants)
 
-    def _task_members(self) -> tuple[_RuntimeTaskMember, ...]:
+    def _task_members(self) -> tuple[TaskMember, ...]:
         return tuple(member for scope in self._scope_tree() for member in scope._members.values())
 
     def _pending_finalizer_names(self) -> tuple[str, ...]:
@@ -1505,7 +1139,7 @@ class RuntimeScope:
                 self._discard_task(existing)
         bucket = self._tasks.setdefault(name, set())
         bucket.add(task)
-        self._members[task] = _RuntimeTaskMember(
+        self._members[task] = TaskMember(
             scope=self,
             name=name,
             task=task,
@@ -1514,7 +1148,7 @@ class RuntimeScope:
         )
         return task
 
-    def _member_for_task(self, task: asyncio.Task[Any]) -> _RuntimeTaskMember | None:
+    def _member_for_task(self, task: asyncio.Task[Any]) -> TaskMember | None:
         for scope in self._scope_tree():
             member = scope._members.get(task)
             if member is not None:
@@ -1549,20 +1183,6 @@ class RuntimeScope:
     def _validate_raw_task_policy(policy: RuntimeTaskPolicy) -> None:
         if policy.graceful.hard_deadline is not None or policy.force.hard_deadline is not None:
             raise ValueError("Hard-deadline runtime members must start as owned tasks")
-
-    @staticmethod
-    def _journal_rejected_task(
-        journal_sink: JournalSink,
-        *,
-        name: str,
-        turn_id: str | None,
-    ) -> None:
-        resolved_turn = journal_sink.current_turn_id(turn_id)
-        journal_sink.append_record(
-            name="task_rejected",
-            turn_id=resolved_turn,
-            data={"task_name": name, "reason": "scope_closed"},
-        )
 
     @staticmethod
     def _validate_new_task_name(name: str, coro: Coroutine[Any, Any, Any]) -> None:
