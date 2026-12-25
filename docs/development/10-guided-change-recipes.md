@@ -117,7 +117,9 @@ Implementation files:
 - [`events.py`](../../src/easycat/events.py)
 - the owning emitter, usually a session collaborator or transport;
 - [`session/_journal_sink.py`](../../src/easycat/session/_journal_sink.py)
-  when durable mirroring is required;
+  when durable mirroring is required. One row in `_SIMPLE_EVENT_RECORDS` writes
+  every field of the event, so check what may not be kept, and follow §10.8 for
+  the name of the record;
 - [`docs/reference/events.md`](../reference/events.md); and
 - `ALL_EVENTS` in the same file, usually through the tuple of its group. Every
   `Event` subclass in `events.py` is public and belongs there. A signal that
@@ -131,7 +133,11 @@ Tests:
 - `tests/docs/test_reference_sync.py::test_events_reference_tracks_public_event_types`
 - one behavior test at the actual emitter.
 
-Finish with `uv run pytest tests/docs tests/events`.
+Finish with these tests:
+
+```bash
+uv run pytest tests/docs tests/events tests/journal tests/session/test_journal_sink.py
+```
 
 Give added dataclass fields a default.
 Provider normal streams should add `STTEvent`/`TTSEvent` metadata rather than

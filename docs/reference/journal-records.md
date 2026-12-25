@@ -54,13 +54,13 @@ Most of the [events](events.md) of a session are also records.
 | `agent_request_started` | `EVENT` | - | - |
 | `bot_started_speaking` | `EVENT` | - | - |
 | `bot_stopped_speaking` | `EVENT` | - | - |
-| `call_answered` | `EVENT` | `call_sid: str` | `answered_by: str` |
-| `call_ended` | `EVENT` | `call_sid: str` | `duration_s: number`, `disposition: str`, `number: str` |
+| `call_answered` | `EVENT` | `call_sid: str` | `answered_by: str`, `direction: str` |
+| `call_ended` | `EVENT` | `call_sid: str` | `duration_s: number`, `disposition: str`, `number: str`, `direction: str` |
 | `call_failed` | `EVENT` | `call_sid: str`, `reason: str` | `sip_code: int`, `number: str` |
 | `call_screening` | `EVENT` | `call_sid: str`, `platform: str` | - |
 | `error` | `EVENT` | `stage: str`; top-level `error` is present | `provider: str`, `code: str`, `elapsed_ms: number`, `sequence: int`, `record_ref: str` |
 | `interruption` | `CONTROL` | - | - |
-| `playback_mark_ack` | `EVENT` | - | `mark_name: str` |
+| `playback_mark_ack` | `EVENT` | - | `mark_name: str`, and `retired: true` if EasyCat gave up on the mark |
 | `session_action_completed` | `EVENT` | `action: object`, `executor: str`, `result: object` | Sensitive action/result values can be redacted. |
 | `session_action_failed` | `EVENT` | `action: object`, `error: str` | `executor: str`; sensitive action values can be redacted. |
 | `session_action_requested` | `EVENT` | `action: object` | Sensitive action values can be redacted. |
