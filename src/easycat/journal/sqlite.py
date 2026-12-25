@@ -114,8 +114,13 @@ class _SqliteBatchCommitCoordinator:
                     heapq.heappop(cls._deadlines)
                     break
             journal = journal_ref()
-            if journal is not None:
+            if journal is None:
+                continue
+            try:
                 cls._executor.submit(journal._commit_scheduled_batch, generation)
+            except RuntimeError:
+                # The program is ending, and a pool takes no more work then.
+                journal._commit_scheduled_batch(generation)
 
 
 class SqliteJournal(SqlJournalQueries, WritableJournal):

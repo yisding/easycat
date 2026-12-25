@@ -195,6 +195,26 @@ def test_a_slow_commit_does_not_hold_up_another_journal(open_journal: OpenJourna
         release_slow.set()
 
 
+def test_a_batch_is_committed_while_the_program_ends(tmp_path: Path) -> None:
+    """An exit handler can take longer than a batch waits, and by then no pool takes work."""
+    script = textwrap.dedent(f"""\
+        import atexit, time
+        from easycat.journal import SqliteJournal
+        from easycat.journal.records import JournalRecordKind
+
+        atexit.register(time.sleep, 0.5)
+        journal = SqliteJournal("exiting", data_dir={str(tmp_path)!r})
+        journal.append(kind=JournalRecordKind.EVENT, name="last", session_id="exiting")
+        print(journal.db_path)
+    """)
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, text=True, check=True, timeout=60
+    )
+
+    assert result.stderr == ""
+    assert committed_names(Path(result.stdout.strip())) == ["last"]
+
+
 def test_the_write_ahead_log_is_used_and_bounded(journal: SqliteJournal) -> None:
     assert query(journal.db_path, "PRAGMA journal_mode") == [("wal",)]
     assert journal._conn.execute("PRAGMA wal_autocheckpoint").fetchone() == (1000,)
