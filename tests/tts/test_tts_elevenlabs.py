@@ -641,7 +641,7 @@ class TestElevenLabsPersistent:
                     await self._queue.put(None)  # end recv_iter mid-utterance
 
         with patch.object(provider, "_build_multi_ws", return_value=DyingWS()):  # noqa: SIM117 nested scopes clarify setup and cleanup
-            with pytest.raises(Exception):
+            with pytest.raises(ConnectionError):
                 await asyncio.wait_for(_drain(provider.synthesize("hi")), timeout=2.0)
         await asyncio.sleep(0)
         assert errors  # a provider Error was emitted

@@ -28,7 +28,7 @@ class CannotStart(HalfASecond):
 
 async def until(condition: Callable[[], object]) -> None:
     async with asyncio.timeout(5):
-        while not condition():  # noqa: ASYNC110 - looks at state that has no event
+        while not condition():
             await asyncio.sleep(0.005)
 
 

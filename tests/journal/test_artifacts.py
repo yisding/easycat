@@ -1374,7 +1374,7 @@ print(store.put(b"cross-process token"), flush=True)
         assert stale._current_bytes == 4
         assert stale.put(b"c" * 7) == ""
 
-    def test_concurrent_processes_share_one_byte_cap(self, tmp_path):  # noqa: C901
+    def test_concurrent_processes_share_one_byte_cap(self, tmp_path):
         script = """
 import sys
 from easycat.journal.artifacts import FilesystemArtifactStore

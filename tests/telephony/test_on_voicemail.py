@@ -162,7 +162,7 @@ class Call:
 
     async def until(self, condition: Any) -> None:
         async with asyncio.timeout(5):
-            while not condition():  # noqa: ASYNC110 - looks at state that has no event
+            while not condition():
                 await asyncio.sleep(0.005)
 
     async def nothing_more_happens(self) -> None:
@@ -308,12 +308,12 @@ async def test_the_message_is_played_on_a_twilio_stream() -> None:
         machine = session.telephony.get(OutboundCallStateMachine)
         assert machine is not None
         async with asyncio.timeout(5):
-            while machine.state is not OutboundCallState.CLASSIFYING:  # noqa: ASYNC110
+            while machine.state is not OutboundCallState.CLASSIFYING:
                 await asyncio.sleep(0.005)
             await emit_call_status(
                 {"CallSid": CALL, "AnsweredBy": "machine_end_beep"}, session.event_bus
             )
-            while not phone.closed:  # noqa: ASYNC110
+            while not phone.closed:
                 await asyncio.sleep(0.005)
 
     half_a_second_at_8_khz = 8_000

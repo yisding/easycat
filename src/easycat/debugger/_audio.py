@@ -49,7 +49,7 @@ def _np_pcm_dtype(width: int) -> Any:
     spec = _dtypes.get(width)
     if spec is None:
         raise ValueError(f"unsupported sample width {width}")
-    return _np.dtype(spec)  # type: ignore[union-attr]
+    return _np.dtype(spec)
 
 
 def _np_tomono(data: bytes, width: int) -> bytes:
@@ -61,16 +61,16 @@ def _np_tomono(data: bytes, width: int) -> bytes:
     ``easycat.debugger._waveform.decode_pcm_peaks``.
     """
     dt = _np_pcm_dtype(width)
-    arr = _np.frombuffer(data, dtype=dt)  # type: ignore[union-attr]
-    stereo = arr.reshape(-1, 2).astype(_np.int64)  # type: ignore[union-attr]
-    mono = _np.round((stereo[:, 0] + stereo[:, 1]) / 2).astype(dt)  # type: ignore[union-attr]
+    arr = _np.frombuffer(data, dtype=dt)
+    stereo = arr.reshape(-1, 2).astype(_np.int64)
+    mono = _np.round((stereo[:, 0] + stereo[:, 1]) / 2).astype(dt)
     return mono.tobytes()
 
 
 def _np_ratecv(data: bytes, width: int, nchannels: int, inrate: int, outrate: int) -> bytes:
     """Linearly interpolate PCM from *inrate* to *outrate* using numpy."""
     dt = _np_pcm_dtype(width)
-    arr = _np.frombuffer(data, dtype=dt).astype(_np.float64)  # type: ignore[union-attr]
+    arr = _np.frombuffer(data, dtype=dt).astype(_np.float64)
     n_frames = len(arr) // nchannels
     if n_frames == 0:
         return b""
@@ -78,17 +78,17 @@ def _np_ratecv(data: bytes, width: int, nchannels: int, inrate: int, outrate: in
     out_bytes = n_out * nchannels * width
     if out_bytes > _AUDIO_MAX_CONVERTED_FRAME_BYTES:
         raise ValueError("resampled audio frame exceeds debugger size limit")
-    x_in = _np.arange(n_frames)  # type: ignore[union-attr]
-    x_out = _np.linspace(0, n_frames - 1, n_out)  # type: ignore[union-attr]
+    x_in = _np.arange(n_frames)
+    x_out = _np.linspace(0, n_frames - 1, n_out)
     if nchannels == 1:
-        out = _np.interp(x_out, x_in, arr)  # type: ignore[union-attr]
+        out = _np.interp(x_out, x_in, arr)
     else:
         frames = arr.reshape(n_frames, nchannels)
-        out = _np.column_stack(  # type: ignore[union-attr]
-            [_np.interp(x_out, x_in, frames[:, ch]) for ch in range(nchannels)]  # type: ignore[union-attr]
+        out = _np.column_stack(
+            [_np.interp(x_out, x_in, frames[:, ch]) for ch in range(nchannels)]
         ).ravel()
-    info = _np.iinfo(dt)  # type: ignore[union-attr]
-    return _np.clip(out, info.min, info.max).astype(dt).tobytes()  # type: ignore[union-attr]
+    info = _np.iinfo(dt)
+    return _np.clip(out, info.min, info.max).astype(dt).tobytes()
 
 
 def _project_converted_pcm_bytes(

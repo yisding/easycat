@@ -218,7 +218,7 @@ def _advance_resume(view: Any, cursor: list[int | None], resume: int | None) -> 
     # The first attempt never reached view.follow's internal cursor
     # computation, so re-capture it here (gh 1045).
     try:
-        cursor[0] = view._journal.latest_sequence  # type: ignore[attr-defined]
+        cursor[0] = view._journal.latest_sequence
     except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
         return resume
     return (cursor[0] or 0) + 1
@@ -252,7 +252,7 @@ async def _follow_with_retry(
     # Capture initial cursor so a retry that fails before first yield still resumes correctly (gh 1045).  # noqa: E501
     if resume is None:
         try:
-            cursor[0] = view._journal.latest_sequence  # type: ignore[attr-defined]
+            cursor[0] = view._journal.latest_sequence
         except Exception:  # noqa: BLE001, S110
             pass
     schema_budget = _SchemaWaitBudget(path, announce=not json_output)

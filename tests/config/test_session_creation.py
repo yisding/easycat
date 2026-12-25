@@ -486,7 +486,7 @@ def test_named_provider_configs_preserve_easycat_errors(
     assert exc_info.value is expected
 
 
-def test_create_session_accepts_custom_provider_instances_without_sessionconfig(  # noqa: C901
+def test_create_session_accepts_custom_provider_instances_without_sessionconfig(
     monkeypatch: pytest.MonkeyPatch,
 ):
     class _CustomSTT:

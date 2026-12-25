@@ -294,7 +294,7 @@ async def running_telnyx_app(
 
 async def _until(condition: Callable[[], object]) -> None:
     async with asyncio.timeout(10):
-        while not condition():  # noqa: ASYNC110 - looks at state that has no event
+        while not condition():
             await asyncio.sleep(0.01)
 
 

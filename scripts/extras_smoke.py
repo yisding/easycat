@@ -61,55 +61,44 @@ def distribution_modules(distribution_names: Iterable[str]) -> list[str]:
     return sorted(modules)
 
 
-def _import_adapter(target: str) -> None:
-    module_name, _, class_name = target.rpartition(".")
-    module = importlib.import_module(module_name)
-    getattr(module, class_name)
+def missing_packages(requirements: Iterable[Requirement]) -> list[str]:
+    missing: list[str] = []
+    for requirement in requirements:
+        try:
+            print(f"installed {requirement.name} {importlib.metadata.version(requirement.name)}")
+        except importlib.metadata.PackageNotFoundError:
+            missing.append(f"{requirement.name} is not installed")
+    return missing
+
+
+def import_failures(modules: Iterable[str], adapters: Iterable[str]) -> list[str]:
+    targets = [(module, "") for module in modules]
+    targets += [(module, name) for module, _, name in (path.rpartition(".") for path in adapters)]
+    failures: list[str] = []
+    for module, class_name in targets:
+        try:
+            imported = importlib.import_module(module)
+            if class_name:
+                getattr(imported, class_name)
+        except Exception as error:  # noqa: BLE001 report every failure, not only the first
+            failures.append(f"{module} {class_name}: {error!r}")
+        else:
+            print(f"imported {module} {class_name}")
+    return failures
 
 
 def main(argv: list[str]) -> int:
     if len(argv) != 1:
         print("usage: extras_smoke.py <extra>", file=sys.stderr)
         return 2
-    extra = argv[0]
-    requirements = extra_requirements(extra)
-
-    missing: list[str] = []
-    for requirement in requirements:
-        try:
-            version = importlib.metadata.version(requirement.name)
-        except importlib.metadata.PackageNotFoundError:
-            missing.append(requirement.name)
-        else:
-            print(f"installed: {requirement.name}=={version}")
-    if missing:
-        print(f"extras-smoke[{extra}]: requirements not installed: {missing}", file=sys.stderr)
-        return 1
-
-    failures: list[str] = []
-    modules = ["easycat", *distribution_modules(req.name for req in requirements)]
-    for module_name in dict.fromkeys(modules):
-        try:
-            importlib.import_module(module_name)
-        except Exception as error:  # noqa: BLE001 report every failure, not only the first
-            failures.append(f"{module_name}: {error!r}")
-        else:
-            print(f"imported: {module_name}")
-    for target in adapter_targets(extra):
-        try:
-            _import_adapter(target)
-        except Exception as error:  # noqa: BLE001 report every failure, not only the first
-            failures.append(f"{target}: {error!r}")
-        else:
-            print(f"imported adapter: {target}")
-
-    if failures:
-        print(f"extras-smoke[{extra}]: import failures:", file=sys.stderr)
-        for failure in failures:
-            print(f"  - {failure}", file=sys.stderr)
-        return 1
-    print(f"extras-smoke[{extra}]: OK")
-    return 0
+    requirements = extra_requirements(argv[0])
+    problems = missing_packages(requirements) or import_failures(
+        ["easycat", *distribution_modules(req.name for req in requirements)],
+        adapter_targets(argv[0]),
+    )
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":

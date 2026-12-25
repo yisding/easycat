@@ -485,7 +485,7 @@ def _missed_barge_in_cards(
     """
     issues: list[dict[str, Any]] = []
     bot_speaking = False
-    for index, (wall, name, is_interruption) in enumerate(ordered):
+    for index, (wall, name, _is_interruption) in enumerate(ordered):
         if name == _BOT_STARTED_SPEAKING:
             bot_speaking = True
             continue

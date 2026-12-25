@@ -8,6 +8,7 @@ import sys
 import tomllib
 from pathlib import Path
 
+import coverage
 import pytest
 
 from tests.conftest import _MAX_AUTO_XDIST_WORKERS, _xdist_auto_worker_count
@@ -88,3 +89,13 @@ def test_sync_tests_do_not_start_an_asyncio_runner(request: pytest.FixtureReques
 async def test_async_tests_enable_task_leak_check(request: pytest.FixtureRequest) -> None:
     assert "_function_scoped_runner" in request.fixturenames
     assert "fail_on_leaked_asyncio_tasks" in request.fixturenames
+
+
+def test_coverage_counts_a_function_with_an_ellipsis_in_its_signature(tmp_path: Path) -> None:
+    module = tmp_path / "module.py"
+    module.write_text("def first(items: tuple[int, ...]) -> int:\n    return items[0]\n")
+    report = coverage.Coverage(config_file=str(REPO_ROOT / "pyproject.toml"), data_file=None)
+
+    _, statements, excluded, _, _ = report.analysis2(str(module))
+
+    assert (statements, excluded) == ([1, 2], [])

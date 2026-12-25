@@ -146,7 +146,7 @@ def diff_command(
                 json_output=json_output,
                 exit_code=2,
             )
-            raise typer.Exit(2)
+            raise typer.Exit(2) from None
 
     bundle_a = _load_bundle_or_journal(path_a, command="diff", json_output=json_output)
     bundle_b = _load_bundle_or_journal(path_b, command="diff", json_output=json_output)

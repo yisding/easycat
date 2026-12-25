@@ -456,7 +456,7 @@ def test_resample_roundtrip_quality():
     orig = list(struct.unpack(f"<{orig_samples}h", data_16k))
     n = min(orig_samples, back_samples)
     back = list(struct.unpack(f"<{n}h", data_back[: n * 2]))
-    errors = [abs(a - b) for a, b in zip(orig[:n], back)]
+    errors = [abs(a - b) for a, b in zip(orig[:n], back, strict=True)]
     avg_error = sum(errors) / len(errors)
     # Average error should be small relative to signal
     assert avg_error < 200, f"Average round-trip error too high: {avg_error}"

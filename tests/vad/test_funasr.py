@@ -94,7 +94,7 @@ def test_funasr_vad_initializes_in_tree_runtime(monkeypatch: pytest.MonkeyPatch)
 
 
 @pytest.mark.asyncio
-async def test_funasr_vad_process_streaming_segments(monkeypatch: pytest.MonkeyPatch):  # noqa: C901
+async def test_funasr_vad_process_streaming_segments(monkeypatch: pytest.MonkeyPatch):
     """FunASR boundaries should map to EasyCat start/stop events."""
 
     class _FakeWaveform:

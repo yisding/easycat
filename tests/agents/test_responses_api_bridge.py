@@ -1124,7 +1124,7 @@ class TestGracefulDegradation:
         rec = make_recorder(journal)
 
         with pytest.raises(RuntimeError, match="Responses API failed"):
-            async for ev in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
+            async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), rec):
                 pass
 
         # Journal should have a framework error.

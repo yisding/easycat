@@ -1497,15 +1497,12 @@ all = [
     { name = "livekit" },
     { name = "llama-agents-client" },
     { name = "llama-index-workflows" },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15' and extra != 'extra-7-easycat-langchain-v0' or (extra == 'extra-7-easycat-all' or extra == 'extra-7-easycat-langchain') and extra == 'extra-7-easycat-langchain-v0' or extra == 'extra-7-easycat-langchain-v0' and extra == 'extra-7-easycat-langgraph' or extra == 'extra-7-easycat-pydantic-ai' and extra == 'extra-7-easycat-pydantic-ai-v2'" },
-    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.15' and extra != 'extra-7-easycat-langchain-v0' or (extra == 'extra-7-easycat-all' or extra == 'extra-7-easycat-langchain') and extra == 'extra-7-easycat-langchain-v0' or extra == 'extra-7-easycat-langchain-v0' and extra == 'extra-7-easycat-langgraph' or extra == 'extra-7-easycat-pydantic-ai' and extra == 'extra-7-easycat-pydantic-ai-v2'" },
     { name = "onnxruntime" },
     { name = "openai" },
     { name = "openai-agents" },
     { name = "phonenumberslite" },
     { name = "pyrnnoise" },
     { name = "python-multipart" },
-    { name = "requests" },
     { name = "sounddevice" },
     { name = "twilio" },
     { name = "uvicorn" },
@@ -1519,8 +1516,6 @@ debugger = [
 ]
 funasr-vad = [
     { name = "kaldi-native-fbank" },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15'" },
-    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.15'" },
     { name = "onnxruntime" },
 ]
 langchain = [
@@ -1542,8 +1537,6 @@ llama-agents = [
     { name = "llama-index-workflows" },
 ]
 local = [
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15'" },
-    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.15'" },
     { name = "sounddevice" },
 ]
 openai = [
@@ -1560,8 +1553,6 @@ pydantic-ai-v2 = [
 ]
 quickstart = [
     { name = "livekit" },
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15'" },
-    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.15'" },
     { name = "onnxruntime" },
     { name = "openai" },
     { name = "openai-agents" },
@@ -1569,16 +1560,11 @@ quickstart = [
 ]
 rnnoise = [
     { name = "pyrnnoise" },
-    { name = "requests" },
 ]
 silero-vad = [
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15'" },
-    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.15'" },
     { name = "onnxruntime" },
 ]
 smart-turn = [
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15'" },
-    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.15'" },
     { name = "onnxruntime" },
 ]
 telnyx = [
@@ -1589,8 +1575,6 @@ telnyx = [
     { name = "uvicorn" },
 ]
 ten-vad = [
-    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15'" },
-    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.15'" },
     { name = "onnxruntime" },
     { name = "ten-vad" },
 ]
@@ -1667,13 +1651,6 @@ requires-dist = [
     { name = "llama-index-workflows", marker = "extra == 'all'", specifier = ">=2.23.0,<3.0.0" },
     { name = "llama-index-workflows", marker = "extra == 'llama-agents'", specifier = ">=2.23.0,<3.0.0" },
     { name = "numpy", specifier = ">=1.24.0" },
-    { name = "numpy", marker = "extra == 'all'", specifier = ">=1.24.0" },
-    { name = "numpy", marker = "extra == 'funasr-vad'", specifier = ">=1.24.0" },
-    { name = "numpy", marker = "extra == 'local'", specifier = ">=1.24.0" },
-    { name = "numpy", marker = "extra == 'quickstart'", specifier = ">=1.24.0" },
-    { name = "numpy", marker = "extra == 'silero-vad'", specifier = ">=1.24.0" },
-    { name = "numpy", marker = "extra == 'smart-turn'", specifier = ">=1.24.0" },
-    { name = "numpy", marker = "extra == 'ten-vad'", specifier = ">=1.24.0" },
     { name = "onnxruntime", marker = "extra == 'all'", specifier = ">=1.28.0" },
     { name = "onnxruntime", marker = "extra == 'funasr-vad'", specifier = ">=1.28.0" },
     { name = "onnxruntime", marker = "extra == 'quickstart'", specifier = ">=1.28.0" },
@@ -1695,8 +1672,6 @@ requires-dist = [
     { name = "pyrnnoise", marker = "extra == 'rnnoise'", specifier = ">=0.3.0" },
     { name = "python-multipart", marker = "extra == 'all'", specifier = ">=0.0.29" },
     { name = "python-multipart", marker = "extra == 'twilio'", specifier = ">=0.0.29" },
-    { name = "requests", marker = "extra == 'all'", specifier = ">=2.33.0" },
-    { name = "requests", marker = "extra == 'rnnoise'", specifier = ">=2.33.0" },
     { name = "rich", specifier = ">=13.8" },
     { name = "sentencesplit", specifier = ">=0.1.0" },
     { name = "sounddevice", marker = "extra == 'all'", specifier = ">=0.4.6" },

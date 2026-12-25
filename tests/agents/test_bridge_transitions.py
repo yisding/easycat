@@ -166,7 +166,7 @@ class _MockNodeStream:
         try:
             return next(self._iter)
         except StopIteration:
-            raise StopAsyncIteration
+            raise StopAsyncIteration from None
 
 
 def _MockNode(name: str, stream_events: list[Any] | None = None) -> Any:
@@ -215,7 +215,7 @@ class _MockAgentRun:
         try:
             return next(self._iter)
         except StopIteration:
-            raise StopAsyncIteration
+            raise StopAsyncIteration from None
 
     def new_messages(self) -> list[Any]:
         return self._messages
@@ -276,7 +276,7 @@ class _MockGraphRun:
         try:
             return next(self._iter)
         except StopIteration:
-            raise StopAsyncIteration
+            raise StopAsyncIteration from None
 
 
 class _MockGraph:
