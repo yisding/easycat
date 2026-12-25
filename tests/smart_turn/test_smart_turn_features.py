@@ -1,55 +1,33 @@
-"""Regression tests for Smart Turn's NumPy Whisper feature port."""
+"""The NumPy port of Whisper's features, against values from Transformers 5.13.1."""
 
 from __future__ import annotations
 
 import hashlib
 
+import numpy as np
 import pytest
 
 from easycat.smart_turn._features import (
+    SAMPLE_RATE,
+    WINDOW_SAMPLES,
+    WhisperFeatures,
     _hertz_to_mel,
+    _log_mel_spectrogram,
     _mel_filter_bank,
-    _spectrogram,
-    _WhisperFeatureExtractorNP,
-    _window_function,
+    _mel_to_hertz,
 )
-
-np = pytest.importorskip("numpy")
 
 
 @pytest.mark.parametrize(
-    ("frequency", "expected_mels"),
-    [
-        (0.0, 0.0),
-        (500.0, 7.5),
-        (1000.0, 15.0),
-        (6400.0, 42.0),
-    ],
+    ("hertz", "mels"), [(0.0, 0.0), (500.0, 7.5), (1000.0, 15.0), (6400.0, 42.0)]
 )
-def test_hertz_to_mel_scalar_branches(frequency: float, expected_mels: float) -> None:
-    assert _hertz_to_mel(frequency, np=np) == pytest.approx(expected_mels)
+def test_the_mel_scale_goes_both_ways(hertz: float, mels: float) -> None:
+    assert _hertz_to_mel(hertz) == pytest.approx(mels)
+    assert _mel_to_hertz(np.array([mels])) == pytest.approx([hertz])
 
 
-def test_hertz_to_mel_array_branches() -> None:
-    frequencies = np.array([0.0, 500.0, 1000.0, 6400.0], dtype=np.float64)
-
-    actual = _hertz_to_mel(frequencies, np=np)
-
-    np.testing.assert_allclose(actual, [0.0, 7.5, 15.0, 42.0], rtol=1e-12, atol=1e-12)
-
-
-def test_mel_filter_bank_matches_transformers_reference() -> None:
-    actual = _mel_filter_bank(
-        np=np,
-        num_frequency_bins=9,
-        num_mel_filters=4,
-        min_frequency=0.0,
-        max_frequency=8000.0,
-        sampling_rate=16000,
-    )
-
-    # Generated with transformers 5.13.1 audio_utils.mel_filter_bank using
-    # norm="slaney" and mel_scale="slaney".
+def test_the_mel_filters_match_transformers() -> None:
+    # audio_utils.mel_filter_bank with norm="slaney" and mel_scale="slaney".
     expected = np.array(
         [
             [0.0, 0.0, 0.0, 0.0],
@@ -61,73 +39,44 @@ def test_mel_filter_bank_matches_transformers_reference() -> None:
             [0.0, 0.0, 0.0, 0.0001895455708597932],
             [0.0, 0.0, 0.0, 0.00009477278542989652],
             [0.0, 0.0, 0.0, 0.0],
-        ],
-        dtype=np.float64,
+        ]
     )
 
-    assert actual.shape == (9, 4)
-    np.testing.assert_allclose(actual, expected, rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(_mel_filter_bank(bins=9, bands=4), expected, rtol=1e-12, atol=1e-12)
 
 
-@pytest.mark.parametrize(
-    ("waveform", "expected"),
-    [
-        pytest.param(
-            [1.0],
-            [[0.60206002], [0.0], [-10.0]],
-            id="one-sample-edge-padding",
-        ),
-        pytest.param(
-            [0.0, 1.0, 0.0, -1.0],
-            [[0.0, -10.0, -10.0], [-10.0, 0.0, 0.0], [0.0, -10.0, -10.0]],
-            id="normal-reflect-padding",
-        ),
-    ],
-)
-def test_spectrogram_padding_modes(
-    waveform: list[float],
-    expected: list[list[float]],
-) -> None:
-    actual = _spectrogram(
-        np.asarray(waveform, dtype=np.float32),
-        np=np,
-        window=_window_function(4, np=np),
-        frame_length=4,
-        hop_length=2,
-        mel_filters=np.eye(3, dtype=np.float64),
-    )
+def test_the_spectrogram_matches_one_computed_frame_by_frame() -> None:
+    rng = np.random.default_rng(11)
+    audio = rng.normal(size=1600).astype(np.float32)
+    window = np.hanning(400)
+    mel_filters = np.abs(rng.normal(size=(201, 80)))
 
+    actual = _log_mel_spectrogram(audio, window=window, hop_samples=160, mel_filters=mel_filters)
+
+    padded = np.pad(audio, 200, mode="reflect").astype(np.float64)
+    energy = [
+        np.abs(np.fft.rfft(padded[start : start + 400] * window)) ** 2
+        for start in range(0, padded.size - 400 + 1, 160)
+    ]
+    expected = np.log10(np.maximum(1e-10, np.dot(mel_filters.T, np.array(energy).T)))
     assert actual.dtype == np.float32
-    np.testing.assert_allclose(actual, expected, rtol=1e-6, atol=1e-7)
+    np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=1e-5)
 
 
-def test_whisper_feature_extractor_matches_transformers_reference() -> None:
-    sampling_rate = 16000
-    time = np.arange(8 * sampling_rate, dtype=np.float64) / sampling_rate
-    waveform = (
+def test_the_features_match_transformers() -> None:
+    time = np.arange(WINDOW_SAMPLES, dtype=np.float64) / SAMPLE_RATE
+    audio = (
         0.37 * np.sin(2 * np.pi * (180 * time + 90 * time**2))
         + 0.13 * np.cos(2 * np.pi * 53 * time)
     ).astype(np.float32)
 
-    actual = _WhisperFeatureExtractorNP(np=np)(
-        waveform,
-        sampling_rate=sampling_rate,
-        do_normalize=True,
-    )
-
-    # Full production shape generated with transformers 5.13.1
-    # WhisperFeatureExtractor using the same waveform and default 80-filter,
-    # eight-second configuration. Quantization keeps the digest stable across
-    # equivalent BLAS/FFT implementations while covering every tensor value.
-    quantized = np.round(actual, decimals=5).astype("<f4")
-    digest = hashlib.sha256(quantized.tobytes()).hexdigest()
+    actual = WhisperFeatures()(audio)
 
     assert actual.shape == (1, 80, 800)
     assert actual.dtype == np.float32
-    assert np.isfinite(actual).all()
-    # NumPy's supported floor and current release produce two equivalent,
-    # quantized FFT results. Keep full-tensor coverage for both dependency
-    # lanes instead of making the compatibility job depend on one FFT build.
+    # WhisperFeatureExtractor with 80 bands and 8 seconds. Even rounded, the oldest supported
+    # NumPy and the current one give two results.
+    digest = hashlib.sha256(np.round(actual, decimals=5).astype("<f4").tobytes()).hexdigest()
     assert digest in {
         "22f9490892ec2009dba6649ec4ddf727d7b4fcf0282cf4d582ba1817ac901d5f",
         "b8bc50559c9052ddb9d4bf3c7f2b7893c2e7b2251812ee7c87cec6bbe00ec967",
