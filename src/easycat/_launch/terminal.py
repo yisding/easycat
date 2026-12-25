@@ -25,6 +25,8 @@ from easycat.events import AgentFinal, BotStoppedSpeaking, Interruption, STTFina
 if TYPE_CHECKING:
     from easycat.session import Session
 
+logger = logging.getLogger(__name__)
+
 #: Whether ``run`` prints what is said: ``"auto"`` does in an interactive terminal.
 Feedback = Literal["auto", "on", "off"]
 
@@ -70,7 +72,11 @@ def print_transcript(session: Session) -> None:
 
 
 async def chat(session: Session, *, greeting: str | None = None) -> None:
-    """Type to the bot and read its answers, until an empty line or the end of the input."""
+    """Type to the bot and read its answers, until an empty line or the end of the input.
+
+    Somebody who types can try again after a failed answer. With input from a file or a
+    pipe the error ends the program, so that a script notices it.
+    """
     stdin = sys.stdin
     reader = create_line_reader(stdin, asyncio.get_running_loop())
     show_prompts = stdin.isatty()
@@ -83,7 +89,15 @@ async def chat(session: Session, *, greeting: str | None = None) -> None:
             line = await reader.read_line()
             if not (line and line.strip()):
                 return
-            _print_answer(await session.send_text(line), show_prompts)
+            try:
+                answer = await session.send_text(line)
+            except Exception as exc:
+                if not show_prompts:
+                    raise
+                say(f"The bot could not answer. {type(exc).__name__}: {exc}")
+                logger.debug("The agent failed", exc_info=True)
+                continue
+            _print_answer(answer, show_prompts)
     finally:
         reader.close()
 

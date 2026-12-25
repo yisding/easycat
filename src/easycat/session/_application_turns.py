@@ -130,7 +130,6 @@ class ApplicationTurns:
                 journal_sink=self._journal_sink,
                 turn_id=turn_id,
             )
-            task.add_done_callback(self._runtime_scope.log_task_exception)
             self._active_text_turn = task
         try:
             return await task
@@ -201,7 +200,6 @@ class ApplicationTurns:
                 journal_sink=self._journal_sink,
                 turn_id=turn_id,
             )
-            task.add_done_callback(self._runtime_scope.log_task_exception)
             self._active_application_prompt = task
         try:
             return await task
@@ -414,7 +412,6 @@ class ApplicationTurns:
             result_attr = "pass"
         except Exception as exc:
             elapsed_ms = (time.monotonic() - t0) * 1000
-            logger.exception("Agent error in text_session send_text")
             telemetry.increment_counter(
                 "easycat.session.errors.total",
                 attributes={

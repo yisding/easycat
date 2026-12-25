@@ -17,6 +17,8 @@ app = typer.Typer(
     help=f"Make a voice bot, run it, and look at its calls.\n\nDocs: {SITE}",
     epilog="Start with 'easycat demo'. 'easycat COMMAND --help' shows examples and options.",
     add_completion=False,
+    # An unexpected error is mostly in the bot's own code. Python shows that in fewer lines.
+    pretty_exceptions_enable=False,
     context_settings={"help_option_names": ["-h", "--help"]},
 )
 
