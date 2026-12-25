@@ -141,7 +141,9 @@ web = FastAPI()
 @web.websocket("/talk")
 async def talk(socket: WebSocket) -> None:
     given = socket.headers.get("authorization", "")
-    if not secrets.compare_digest(given, f"Bearer {os.environ['TALK_TOKEN']}"):
+    expected = f"Bearer {os.environ['TALK_TOKEN']}"
+    # As bytes, because the comparison raises on text that is not ASCII.
+    if not secrets.compare_digest(given.encode(), expected.encode()):
         await socket.close()
         return
     await calls.run(bot.session(WebSocketTransport.from_starlette(socket)))
