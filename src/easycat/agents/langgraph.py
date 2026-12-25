@@ -40,7 +40,7 @@ from uuid import uuid4
 
 from easycat._internal.concurrency import aclose_quietly
 from easycat.agents._context import normalize_context_messages
-from easycat.agents._helpers import truncated_reply
+from easycat.agents._helpers import merge_runnable_configs, truncated_reply
 from easycat.agents._interruption import InterruptionJournal
 from easycat.agents._langchain_events import (
     _custom_event_text,
@@ -1603,39 +1603,21 @@ def _bound_thread_id(graph: Any) -> str | None:
 
 
 def _bound_config(graph: Any) -> dict[str, Any]:
-    """Full config bound onto the graph via ``graph.with_config(...)``.
+    """Return everything that ``with_config()`` bound to the graph, as a fresh dict.
 
-    The sibling of :func:`_bound_thread_id`, but returns the *entire*
-    bound config (tags, recursion_limit, and every ``configurable`` key —
-    tenant ids, auth tokens, feature flags read by nodes) rather than
-    just the thread id.  Walks the same bounded ``RunnableBinding``
-    chain; configs are merged inner→outer so an outer wrapper's value
-    wins (matching the outer-first precedence of :func:`_bound_thread_id`
-    and LangChain ``with_config`` merge order), and the ``configurable``
-    sub-dicts are deep-merged rather than replaced.  Returns a fresh,
-    independently-mutable ``{}`` when nothing is bound.
+    That is more than the thread id: tags, ``recursion_limit``, and each
+    ``configurable`` key that the nodes read, such as a tenant id.
     """
     layers: list[dict[str, Any]] = []
     obj = graph
-    for _ in range(5):  # bounded walk through nested RunnableBinding wrappers
+    for _ in range(5):  # The wrappers can nest, and each keeps its own config.
         if obj is None:
             break
         config = getattr(obj, "config", None)
         if isinstance(config, dict):
             layers.append(config)
         obj = getattr(obj, "bound", None)
-    merged: dict[str, Any] = {}
-    configurable: dict[str, Any] = {}
-    # Innermost first so an outer wrapper's value overrides an inner one.
-    for config in reversed(layers):
-        for key, value in config.items():
-            if key == "configurable" and isinstance(value, dict):
-                configurable.update(value)
-            else:
-                merged[key] = value
-    if configurable:
-        merged["configurable"] = configurable
-    return merged
+    return merge_runnable_configs(layers)
 
 
 def _config_thread_id(config: dict[str, Any]) -> str | None:
