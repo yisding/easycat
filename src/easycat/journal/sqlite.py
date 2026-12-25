@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, ClassVar, get_args
 
 from easycat._internal.choices import require_choice
+from easycat._internal.env import data_root
 from easycat._internal.private_files import harden_sqlite_files, mkdir_private, touch_private_file
 from easycat._internal.session_id import validate_session_id
 from easycat._internal.telemetry import observe_gauge
@@ -139,7 +140,7 @@ class SqliteJournal(SqlJournalQueries, WritableJournal):
         # Not only in run_retention: ``close`` only logs what fails there.
         require_choice("retention_mode", retention_mode, get_args(RetentionMode))
         self._retention_mode = retention_mode
-        root = Path(data_dir) if data_dir else Path(os.environ.get("EASYCAT_DATA_DIR", ".easycat"))
+        root = data_root(data_dir)
         self._root = root
         journals_dir = root / "journals"
         mkdir_private(journals_dir)

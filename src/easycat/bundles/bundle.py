@@ -8,7 +8,6 @@ a running or crashed session leaves. :func:`discover_bundles` finds both.
 from __future__ import annotations
 
 import json
-import os
 import sqlite3
 import zipfile
 from collections.abc import Collection
@@ -16,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from easycat._internal.env import data_root
 from easycat._internal.private_files import replace_file, sqlite_readonly_uri
 from easycat.bundles._loader import (
     _ArtifactAccumulator,
@@ -331,9 +331,7 @@ _BUNDLE_SUFFIXES = (".zip", ".bundle", ".easycat-bundle", ".sqlite")
 
 def discover_bundles(data_dir: str | None = None) -> list[Path]:
     """Return the bundles and the journals of sessions below the data folder."""
-    if data_dir is None:
-        data_dir = os.environ.get("EASYCAT_DATA_DIR", ".easycat")
-    data_path = Path(data_dir)
+    data_path = data_root(data_dir)
     bundles: list[Path] = []
     for subdir in ("recordings", "crash-dumps", "journals"):
         search = data_path / subdir
@@ -351,7 +349,8 @@ def discover_bundles(data_dir: str | None = None) -> list[Path]:
 def discover_bundles_with_status(data_dir: str | None = None) -> list[tuple[Path, str]]:
     """Return what :func:`discover_bundles` finds, with a word for each path.
 
-    - ``"bundle"``: an exported bundle, or the journal of a session that ended as it should.
+    - ``"bundle"``: an exported bundle.
+    - ``"ended"``: the journal of a session that ended as it should.
     - ``"crash-dump"``: a journal in ``crash-dumps/``.
     - ``"crashed (uncommitted)"``: the journal of a crashed session that has not been moved there.
     - ``"live"``: a journal that a session uses, or that cannot be read.
@@ -374,5 +373,5 @@ def _bundle_status(path: Path) -> str:
     if state == "crashed":
         return "crashed (uncommitted)"
     if state == "clean":
-        return "bundle"
+        return "ended"
     return "live"

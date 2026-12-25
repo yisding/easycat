@@ -81,7 +81,7 @@ def test_the_status_tells_how_the_call_ended(cli: CliRunner, tmp_path: Path) -> 
 
     assert listed == {
         "saved.zip": "bundle",
-        "ended.sqlite": "bundle",
+        "ended.sqlite": "ended",
         "running.sqlite": "live",
         "crashed.sqlite": "crashed (uncommitted)",
         "swept.sqlite": "crash-dump",

@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, runtime_checkable
 
+from easycat._internal.env import data_root
 from easycat._internal.private_files import mkdir_private, path_is_link_or_reparse
 from easycat._internal.session_id import validate_session_id
 from easycat.journal._artifact_files import bytes_below, delete_file, open_file, write_file
@@ -255,7 +256,7 @@ class FilesystemArtifactStore(_CappedStore):
         max_bytes: int = 512_000_000,
     ) -> None:
         super().__init__(max_bytes)
-        root = Path(data_dir) if data_dir else Path(os.environ.get("EASYCAT_DATA_DIR", ".easycat"))
+        root = data_root(data_dir)
         self._dir = root / "artifacts" / validate_session_id(session_id)
 
     def _path(self, ref: str) -> Path:
