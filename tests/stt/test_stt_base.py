@@ -12,6 +12,7 @@ from easycat.audio.format import PCM16_MONO_16K, AudioChunk, AudioFormat
 from easycat.events import STTEvent, STTEventType
 from easycat.stt._websocket_base import WebSocketSTTBase
 from easycat.stt.base import STTBase
+from tests.stt._fake_socket import ReplaySocket
 from tests.stt.helpers import (
     collect_stt_events,
     generate_pcm_sine,
@@ -37,41 +38,17 @@ class EchoSTT(STTBase):
             self._emit_event(STTEvent(type=STTEventType.FINAL, text=self.transcript))
 
 
-class MockWebSocket:
-    def __init__(self, messages: list[str | bytes]) -> None:
-        self.messages = messages
-        self.sent: list[str | bytes] = []
-        self.closed = False
-        self._iter_index = 0
-
-    async def send(self, data: str | bytes) -> None:
-        self.sent.append(data)
-
-    async def close(self) -> None:
-        self.closed = True
-
-    def __aiter__(self):
-        return self
-
-    async def __anext__(self) -> str | bytes:
-        if self._iter_index >= len(self.messages):
-            raise StopAsyncIteration
-        message = self.messages[self._iter_index]
-        self._iter_index += 1
-        return message
-
-
 class JsonWebSocketSTT(WebSocketSTTBase):
     _provider_error_name = "test"
     _provider_log_label = "Test"
     _provider_name = "test_stt"
 
-    def __init__(self, ws: MockWebSocket) -> None:
+    def __init__(self, ws: ReplaySocket) -> None:
         super().__init__()
         self._mock_ws = ws
 
     async def _on_start(self) -> None:
-        async def connect(_url: str, **_kwargs: object) -> MockWebSocket:
+        async def connect(_url: str, **_kwargs: object) -> ReplaySocket:
             return self._mock_ws
 
         async def configure() -> None: ...
@@ -782,7 +759,7 @@ async def test_base_fresh_queue_per_stream():
 
 
 async def test_websocket_base_ignores_binary_and_invalid_json_messages():
-    ws = MockWebSocket([b"\x00\x01", "{not json", "[]", '{"text": "hello"}'])
+    ws = ReplaySocket([b"\x00\x01", "{not json", "[]", '{"text": "hello"}'])
     stt = JsonWebSocketSTT(ws)
 
     events = await collect_stt_events(stt, make_audio_chunks(generate_pcm_sine(duration_ms=100)))

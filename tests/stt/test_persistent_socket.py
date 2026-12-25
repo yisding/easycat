@@ -3,64 +3,19 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from typing import Any
 
 import pytest
 
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import Error, EventBus, STTEventType
-from easycat.reconnecting_ws import ReconnectConfig
 from easycat.stt._persistent_base import PersistentWebSocketSTT
 from easycat.stt.deepgram import DeepgramSTT, DeepgramSTTConfig
 from easycat.stt.openai_realtime import OpenAIRealtimeSTT, OpenAIRealtimeSTTConfig
-from tests.stt._fake_socket import FakeServer, FakeSocket, Message, until
+from tests.stt._fake_socket import FakeServer, NovaSocket, RealtimeSocket, until
 
 AUDIO = AudioChunk(data=b"\x01\x00" * 1600, format=PCM16_MONO_16K)
-
-
-class NovaSocket(FakeSocket):
-    """Deepgram answers "Finalize" with the final transcript."""
-
-    error = '{"type": "Error", "description": "late error"}'
-
-    def __init__(self) -> None:
-        super().__init__(answer=self._reply)
-        self.commits = 0
-        self.answers = True
-
-    def final(self, text: str) -> Message:
-        channel = {"alternatives": [{"transcript": text}]}
-        return {"type": "Results", "is_final": True, "from_finalize": True, "channel": channel}
-
-    def _reply(self, message: Any) -> Iterable[Message]:
-        if message == {"type": "Finalize"}:
-            self.commits += 1
-            if self.answers:
-                yield self.final(f"turn {self.commits}")
-
-
-class RealtimeSocket(FakeSocket):
-    """OpenAI answers a commit with the final transcript."""
-
-    error = '{"type": "error", "error": {"message": "late error"}}'
-
-    def __init__(self) -> None:
-        super().__init__(answer=self._reply)
-        self.commits = 0
-        self.answers = True
-
-    def final(self, text: str) -> Message:
-        kind = "conversation.item.input_audio_transcription.completed"
-        return {"type": kind, "transcript": text}
-
-    def _reply(self, message: Any) -> Iterable[Message]:
-        if message["type"] == "session.update":
-            yield {"type": "session.updated"}
-        if message["type"] == "input_audio_buffer.commit":
-            self.commits += 1
-            if self.answers:
-                yield self.final(f"turn {self.commits}")
 
 
 def _nova(server: FakeServer, bus: EventBus | None = None) -> DeepgramSTT:
@@ -110,13 +65,8 @@ async def test_one_socket_serves_all_turns(build: Build, socket_type: type[Socke
 
 
 @both
-async def test_a_dead_socket_is_replaced(
-    build: Build, socket_type: type[Socket], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    def no_retries(**settings: Any) -> ReconnectConfig:
-        return ReconnectConfig(max_retries=0, **settings)
-
-    monkeypatch.setattr("easycat.stt._websocket_base.ReconnectConfig", no_retries)
+@pytest.mark.usefixtures("no_reconnects")
+async def test_a_dead_socket_is_replaced(build: Build, socket_type: type[Socket]) -> None:
     dead, alive = socket_type(), socket_type()
     server = FakeServer(dead)
     stt = build(server)
@@ -181,8 +131,7 @@ async def test_closing_an_idle_provider_commits_nothing(
 async def test_a_stream_cannot_start_on_the_closing_socket(
     build: Build, socket_type: type[Socket]
 ) -> None:
-    socket, next_socket = socket_type(), socket_type()
-    socket.answers = False
+    socket, next_socket = socket_type(answers=False), socket_type()
     stt = build(server := FakeServer(socket, next_socket))
     await stt.start_stream()
     await stt.send_audio(AUDIO)

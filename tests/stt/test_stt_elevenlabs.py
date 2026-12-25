@@ -11,34 +11,8 @@ import pytest
 from easycat.events import Error, EventBus, STTEventType
 from easycat.stt import elevenlabs as elevenlabs_provider
 from easycat.stt.elevenlabs import ElevenLabsSTT, ElevenLabsSTTConfig
-from tests.stt._fake_socket import FakeServer, FakeSocket
+from tests.stt._fake_socket import FakeServer, FakeSocket, ReplaySocket
 from tests.stt.helpers import collect_stt_events, generate_pcm_sine, make_audio_chunks
-
-
-class MockWebSocket:
-    """Mock WebSocket connection for ElevenLabs tests."""
-
-    def __init__(self, messages: list[str] | None = None) -> None:
-        self.messages = messages or []
-        self.sent: list[str] = []
-        self._closed = False
-        self._iter_index = 0
-
-    async def send(self, data: str) -> None:
-        self.sent.append(data)
-
-    async def close(self) -> None:
-        self._closed = True
-
-    def __aiter__(self):
-        return self
-
-    async def __anext__(self) -> str:
-        if self._iter_index >= len(self.messages):
-            raise StopAsyncIteration
-        msg = self.messages[self._iter_index]
-        self._iter_index += 1
-        return msg
 
 
 def _el_transcript(
@@ -63,12 +37,12 @@ def _el_transcript(
 
 def _make_el_stt_realtime(
     messages: list[str] | None = None,
-) -> tuple[ElevenLabsSTT, MockWebSocket, dict[str, str]]:
+) -> tuple[ElevenLabsSTT, ReplaySocket, dict[str, str]]:
     """Create an ElevenLabs realtime STT with a mocked WebSocket."""
-    ws = MockWebSocket(messages or [])
+    ws = ReplaySocket(messages or [])
     connect_meta: dict[str, str] = {}
 
-    async def mock_connect(url: str, **kwargs) -> MockWebSocket:
+    async def mock_connect(url: str, **kwargs) -> ReplaySocket:
         connect_meta["url"] = url
         return ws
 
@@ -113,10 +87,10 @@ async def test_elevenlabs_realtime_connects_with_query_params():
 
 
 async def test_elevenlabs_realtime_vad_tuning_in_query_params():
-    ws = MockWebSocket([])
+    ws = ReplaySocket([])
     connect_meta: dict[str, str] = {}
 
-    async def mock_connect(url: str, **kwargs) -> MockWebSocket:
+    async def mock_connect(url: str, **kwargs) -> ReplaySocket:
         connect_meta["url"] = url
         return ws
 
@@ -142,10 +116,10 @@ async def test_elevenlabs_realtime_vad_tuning_in_query_params():
 
 
 async def test_elevenlabs_realtime_manual_strategy_omits_vad_params():
-    ws = MockWebSocket([])
+    ws = ReplaySocket([])
     connect_meta: dict[str, str] = {}
 
-    async def mock_connect(url: str, **kwargs) -> MockWebSocket:
+    async def mock_connect(url: str, **kwargs) -> ReplaySocket:
         connect_meta["url"] = url
         return ws
 
@@ -376,7 +350,7 @@ async def test_elevenlabs_realtime_vad_commit_clears_pending_no_redundant_commit
     # In VAD mode (the realtime default) the server emits committed_transcript
     # on its own. end_stream must then not commit once more and wait for a final
     # that came already.
-    ws = MockWebSocket([])
+    ws = ReplaySocket([])
 
     async def mock_connect(url, **kwargs):
         return ws
@@ -413,7 +387,7 @@ async def test_elevenlabs_realtime_vad_commit_without_partial_clears_pending():
     # ElevenLabs can emit a server-driven final without first sending a
     # partial_transcript. The final itself must acknowledge the current audio
     # epoch so end_stream does not send a redundant manual commit.
-    ws = MockWebSocket([])
+    ws = ReplaySocket([])
 
     async def mock_connect(url, **kwargs):
         return ws
@@ -449,7 +423,7 @@ async def test_elevenlabs_realtime_vad_commit_without_partial_keeps_newer_audio_
     # processed, the final must not acknowledge that trailing audio.
     config = ElevenLabsSTTConfig(api_key="k")
     stt = ElevenLabsSTT(config)
-    stt._ws = MockWebSocket([])
+    stt._ws = ReplaySocket([])
     chunk = make_audio_chunks(generate_pcm_sine(duration_ms=100), chunk_duration_ms=100)[0]
 
     await stt._on_audio(chunk)
@@ -563,7 +537,7 @@ async def test_elevenlabs_realtime_vad_commit_keeps_pending_for_trailing_audio()
     # still commits it — even if no later partial re-arms the flag first.
     config = ElevenLabsSTTConfig(api_key="k")
     stt = ElevenLabsSTT(config)
-    stt._ws = MockWebSocket([])  # let _on_audio stream + bump the epoch
+    stt._ws = ReplaySocket([])  # let _on_audio stream + bump the epoch
     chunk = make_audio_chunks(generate_pcm_sine(duration_ms=100), chunk_duration_ms=100)[0]
 
     assert not stt._pending_manual_commits  # no manual commit in flight (pure VAD)

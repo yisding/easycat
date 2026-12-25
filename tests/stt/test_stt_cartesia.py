@@ -6,97 +6,11 @@ import asyncio
 import json
 
 import pytest
-import websockets
 
 from easycat.events import Error, ErrorStage, EventBus, STTEventType
 from easycat.stt.cartesia import CartesiaSTT, CartesiaSTTConfig
+from tests.stt._fake_socket import FakeServer, FakeSocket, ReplaySocket
 from tests.stt.helpers import collect_stt_events, generate_pcm_sine, make_audio_chunks
-
-
-class MockWebSocket:
-    """Mock WebSocket connection for Cartesia STT tests."""
-
-    def __init__(self, messages: list[str | bytes] | None = None) -> None:
-        self.messages = messages or []
-        self.sent: list[bytes | str] = []
-        self._closed = False
-        self._iter_index = 0
-
-    async def send(self, data: bytes | str) -> None:
-        self.sent.append(data)
-
-    async def close(self) -> None:
-        self._closed = True
-
-    def __aiter__(self):
-        return self
-
-    async def __anext__(self) -> str | bytes:
-        if self._iter_index >= len(self.messages):
-            raise StopAsyncIteration
-        msg = self.messages[self._iter_index]
-        self._iter_index += 1
-        return msg
-
-
-class PersistentMockWebSocket:
-    """Queue-backed socket used to exercise reconnect behavior."""
-
-    _STOP = object()
-
-    def __init__(self) -> None:
-        self.sent: list[bytes | str] = []
-        self.close_code: int | None = None
-        self._queue: asyncio.Queue[str | bytes | object] = asyncio.Queue()
-
-    async def send(self, data: bytes | str) -> None:
-        self.sent.append(data)
-
-    async def push(self, message: str | bytes) -> None:
-        await self._queue.put(message)
-
-    async def close(self) -> None:
-        if self.close_code is not None:
-            return
-        self.close_code = 1000
-        await self._queue.put(self._STOP)
-
-    def __aiter__(self):
-        return self
-
-    async def __anext__(self) -> str | bytes:
-        message = await self._queue.get()
-        if message is self._STOP:
-            raise StopAsyncIteration
-        assert isinstance(message, str | bytes)
-        return message
-
-
-class DropAfterAudioWebSocket(PersistentMockWebSocket):
-    """Socket that drops after accepting one audio frame."""
-
-    _DROP = object()
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._dropped = False
-
-    async def send(self, data: bytes | str) -> None:
-        await super().send(data)
-        if self._dropped or not isinstance(data, bytes):
-            return
-        self._dropped = True
-        await self._queue.put(self._DROP)
-
-    async def __anext__(self) -> str | bytes:
-        message = await self._queue.get()
-        if message is self._DROP:
-            close_frame = websockets.frames.Close(1006, "abnormal")
-            raise websockets.exceptions.ConnectionClosed(close_frame, None)
-        if message is self._STOP:
-            raise StopAsyncIteration
-        assert isinstance(message, str | bytes)
-        return message
 
 
 def _transcript_msg(
@@ -136,55 +50,15 @@ def _error_msg(code: str = "invalid_input", status_code: int = 400) -> str:
     )
 
 
-async def _no_reconnect_backoff(delay: float) -> None:
-    """Fail a test that reaches the reconnect backoff instead of waiting it out."""
-    raise AssertionError(f"unexpected reconnect backoff of {delay}s")
-
-
-class ServerClosingMockWebSocket:
-    """Socket that closes itself after ``close``, as Cartesia does, with a real close code."""
-
-    _STOP = object()
-
-    def __init__(self, messages: list[str | bytes] | None = None) -> None:
-        self.sent: list[bytes | str] = []
-        self.close_code: int | None = None
-        self.close_reason: str | None = None
-        self._queue: asyncio.Queue[str | bytes | object] = asyncio.Queue()
-        for message in messages or []:
-            self._queue.put_nowait(message)
-
-    async def send(self, data: bytes | str) -> None:
-        self.sent.append(data)
-        if data == "close":
-            self._queue.put_nowait(json.dumps({"type": "done"}))
-            self._queue.put_nowait(self._STOP)
-
-    async def close(self) -> None:
-        self._queue.put_nowait(self._STOP)
-
-    def __aiter__(self):
-        return self
-
-    async def __anext__(self) -> str | bytes:
-        message = await self._queue.get()
-        if message is self._STOP:
-            self.close_code = 1000
-            self.close_reason = "server closed after close"
-            raise StopAsyncIteration
-        assert isinstance(message, (str, bytes))
-        return message
-
-
 def _make_cartesia_stt(
     messages: list[str | bytes] | None = None,
     *,
     event_bus=None,
     language: str = "en",
-) -> tuple[CartesiaSTT, MockWebSocket]:
-    ws = MockWebSocket(messages or [])
+) -> tuple[CartesiaSTT, ReplaySocket]:
+    ws = ReplaySocket(messages or [])
 
-    async def mock_connect(url: str, **kwargs) -> MockWebSocket:
+    async def mock_connect(url: str, **kwargs) -> ReplaySocket:
         return ws
 
     config = CartesiaSTTConfig(
@@ -265,20 +139,17 @@ async def test_cartesia_finalize_sends_finalize_text():
     await stt.end_stream()
 
 
-async def test_cartesia_close_does_not_reconnect_or_stall(monkeypatch):
+async def test_cartesia_close_does_not_reconnect_or_stall():
     """The server closes the socket after ``close``, and that is not a lost connection."""
-    connects = 0
-
-    async def mock_connect(url: str, **kwargs) -> ServerClosingMockWebSocket:
-        nonlocal connects
-        connects += 1
-        return ServerClosingMockWebSocket([_transcript_msg("hello", is_final=True)])
-
+    socket = FakeSocket(
+        _transcript_msg("hello", is_final=True),
+        answer=lambda message: [{"type": "done"}] if message == "close" else [],
+    )
+    server = FakeServer(socket)
     errors: list[Error] = []
     bus = EventBus()
     bus.subscribe(Error, errors.append)
-    stt = CartesiaSTT(CartesiaSTTConfig(api_key="k", ws_connect=mock_connect, event_bus=bus))
-    monkeypatch.setattr("easycat.reconnecting_ws.asyncio.sleep", _no_reconnect_backoff)
+    stt = CartesiaSTT(CartesiaSTTConfig(api_key="k", ws_connect=server, event_bus=bus))
 
     events = await asyncio.wait_for(
         collect_stt_events(stt, make_audio_chunks(generate_pcm_sine(duration_ms=100))),
@@ -286,7 +157,7 @@ async def test_cartesia_close_does_not_reconnect_or_stall(monkeypatch):
     )
 
     assert [e.text for e in events] == ["hello"]
-    assert connects == 1, "the expected close must not open a replacement socket"
+    assert len(server.urls) == 1, "the expected close is no reason to connect again"
     assert errors == [], f"no provider error is warranted here: {errors}"
 
 

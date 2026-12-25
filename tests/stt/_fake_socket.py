@@ -1,4 +1,4 @@
-"""A WebSocket whose server side is played by the test."""
+"""WebSockets whose server side is played by the test."""
 
 from __future__ import annotations
 
@@ -20,6 +20,29 @@ async def until(condition: Callable[[], bool]) -> None:
     async with asyncio.timeout(2):
         while not condition():  # noqa: ASYNC110 - the condition can be anything
             await asyncio.sleep(0)
+
+
+class ReplaySocket:
+    """Gives its messages and ends. It does not wait for the provider to say anything."""
+
+    def __init__(self, messages: Iterable[str | bytes] = ()) -> None:
+        self.sent: list[str | bytes] = []
+        self.closed = False
+        self._messages = list(messages)
+
+    async def send(self, data: str | bytes) -> None:
+        self.sent.append(data)
+
+    async def close(self) -> None:
+        self.closed = True
+
+    def __aiter__(self) -> ReplaySocket:
+        return self
+
+    async def __anext__(self) -> str | bytes:
+        if not self._messages:
+            raise StopAsyncIteration
+        return self._messages.pop(0)
 
 
 class FakeSocket:
@@ -68,6 +91,8 @@ class FakeSocket:
             self.push(reply)
         if message in _GOODBYES:
             self.hang_up()
+        # The provider can read the answer before this call has returned.
+        await asyncio.sleep(0)
 
     async def close(self) -> None:
         if self.close_code is None:
@@ -89,15 +114,68 @@ class FakeSocket:
         return message
 
 
+class NovaSocket(FakeSocket):
+    """Deepgram Nova answers "Finalize" with the final transcript."""
+
+    error = '{"type": "Error", "description": "late error"}'
+
+    def __init__(self, *, answers: bool = True) -> None:
+        super().__init__(answer=self._reply)
+        self.commits = 0
+        self._answers = answers
+
+    def result(self, text: str, **fields: bool) -> Message:
+        return {"type": "Results", "channel": {"alternatives": [{"transcript": text}]}, **fields}
+
+    def final(self, text: str) -> Message:
+        return self.result(text, is_final=True, from_finalize=True)
+
+    def _reply(self, message: Any) -> Iterable[Message]:
+        if message == {"type": "Finalize"}:
+            self.commits += 1
+            if self._answers:
+                yield self.final(f"turn {self.commits}")
+
+
+class RealtimeSocket(FakeSocket):
+    """OpenAI Realtime answers a commit with the final transcript."""
+
+    error = '{"type": "error", "error": {"message": "late error"}}'
+
+    def __init__(self, *, answers: bool = True) -> None:
+        super().__init__(answer=self._reply)
+        self.commits = 0
+        self._answers = answers
+
+    def partial(self, text: str) -> Message:
+        return {"type": "conversation.item.input_audio_transcription.delta", "delta": text}
+
+    def final(self, text: str) -> Message:
+        kind = "conversation.item.input_audio_transcription.completed"
+        return {"type": kind, "transcript": text}
+
+    def _reply(self, message: Any) -> Iterable[Message]:
+        if message["type"] == "session.update":
+            yield {"type": "session.updated"}
+        if message["type"] == "input_audio_buffer.commit":
+            self.commits += 1
+            if self._answers:
+                yield self.final(f"turn {self.commits}")
+
+
 class FakeServer:
     """Hands out ``sockets`` one by one. Use it as ``ws_connect``."""
 
     def __init__(self, *sockets: FakeSocket) -> None:
         self.sockets = sockets
         self.urls: list[str] = []
+        self.headers: dict[str, str] = {}
 
-    async def __call__(self, url: str, **_kwargs: Any) -> FakeSocket:
-        if len(self.urls) == len(self.sockets):
-            raise ConnectionError("the server is gone")
+    async def __call__(
+        self, url: str, *, additional_headers: dict[str, str], **_settings: Any
+    ) -> FakeSocket:
         self.urls.append(url)
+        self.headers = additional_headers
+        if len(self.urls) > len(self.sockets):
+            raise ConnectionError("the server is gone")
         return self.sockets[len(self.urls) - 1]
