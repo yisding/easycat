@@ -48,7 +48,12 @@ from easycat._internal.teardown_budgets import (
     SESSION_INLINE_SEND_TIMEOUT_S,
 )
 from easycat.audio.convert import resample_chunk
-from easycat.audio.dtmf_tones import DTMFPlaybackCancelled, DTMFPlaybackOutcome, DTMFTonePlayback
+from easycat.audio.dtmf_tones import (
+    DTMF_MARK_PREFIX,
+    DTMFPlaybackCancelled,
+    DTMFPlaybackOutcome,
+    DTMFTonePlayback,
+)
 from easycat.audio.format import AudioChunk
 from easycat.audio.queue import BoundedAudioQueue
 from easycat.events import (
@@ -120,7 +125,6 @@ Buffering transports (``LocalTransport``) start playout on it even below their
 jitter-buffer pre-roll, so a burst shorter than the pre-roll still plays.
 """
 
-_DTMF_MARK_PREFIX = "easycat_dtmf_"
 # A burst on a transport that cannot name its active stream is not bound to one.
 _NO_STREAM_BINDING: Final = object()
 # The transport's stream-identity hook raised: the stream is unknown, so a
@@ -429,10 +433,6 @@ class AudioRouter:
 
     # ── Public API ──────────────────────────────────────────────
 
-    @property
-    def outbound_queue(self) -> BoundedAudioQueue:
-        return self._outbound_queue
-
     def replace_outbound_queue(self, queue: BoundedAudioQueue) -> None:
         """Swap the outbound queue (used by Session.start when re-creating it)."""
         self._outbound_queue = queue
@@ -513,7 +513,7 @@ class AudioRouter:
             self._runtime_scope.discard(task)
         else:
             await self._runtime_scope.cancel_and_drain(self._OUTBOUND_TASK_NAME)
-        self._settle_pending_dtmf("disconnected")
+        self._disconnect_pending_dtmf()
         await self._runtime_scope.cancel_and_drain(self._AEC_DEGRADED_EMIT_TASK_NAME)
         await self._runtime_scope.cancel_and_drain(self._REPLAY_PLAYOUT_TASK_NAME)
         # Graceful shutdown joins the transport write before reporting idle.
@@ -1271,7 +1271,7 @@ class AudioRouter:
         ack_transport = self._playback_ack_transport
         if ack_transport is not None:
             self._dtmf_mark_seq += 1
-            requested = f"{_DTMF_MARK_PREFIX}{self._dtmf_mark_seq}"
+            requested = f"{DTMF_MARK_PREFIX}{self._dtmf_mark_seq}"
             self._dtmf_mark_waiters[requested] = done
             self._dtmf_pending[done] = None
             try:
@@ -1319,11 +1319,11 @@ class AudioRouter:
         if not done.done():
             done.set_result(outcome)
 
-    def _settle_pending_dtmf(self, outcome: DTMFPlaybackOutcome) -> None:
-        """Resolve every outstanding DTMF playback handle (teardown)."""
+    def _disconnect_pending_dtmf(self) -> None:
+        """Resolve every DTMF playback handle that is still waiting (teardown)."""
         self._dtmf_mark_waiters.clear()
         for done in list(self._dtmf_pending):
-            self._resolve_dtmf(done, outcome)
+            self._resolve_dtmf(done, "disconnected")
 
     def _abort_protected_playback(self) -> None:
         """Release every transport clear guard (force stop), best-effort."""
@@ -1639,18 +1639,9 @@ class AudioRouter:
         frames = drain_aec_reference_frames(self._transport)
         if not frames:
             return
-        for reference in frames:
+        for ref_chunk in frames:
             if self._aec_reference_failed:
                 break
-            # Typed reference frames preserve the actual far-end format.
-            # Legacy third-party transports may still return raw bytes from
-            # the original optional hook; retain the prior mic-format fallback
-            # for compatibility, while built-in transports never need to guess.
-            ref_chunk = (
-                reference
-                if isinstance(reference, AudioChunk)
-                else AudioChunk(data=reference, format=mic_chunk.format)
-            )
             # AEC always gets the real far-end audio; only the journaled copy
             # of an in-band DTMF frame is silenced under "pii" redaction.
             capture = (

@@ -20,6 +20,7 @@ from easycat.audio.dtmf_tones import (
     DTMF_SAMPLE_RATE,
     MAX_DTMF_DIGITS,
     MAX_DTMF_INTER_DIGIT_DELAY_MS,
+    VALID_DTMF_OUTPUT_CHARS,
     DTMFPlaybackOutcome,
     DTMFToneConfig,
     DTMFTonePlayback,
@@ -30,8 +31,6 @@ from easycat.audio.dtmf_tones import (
     render_dtmf_pcm16_async,
 )
 from easycat.audio.g711 import mulaw_to_pcm16, pcm16_to_mulaw
-from easycat.session import actions as session_actions
-from easycat.telephony.dtmf import VALID_DTMF_DIGITS, VALID_DTMF_OUTPUT_CHARS
 from tests.telephony._dtmf_decoder import EXPECTED_Q23_PAIRS, decode_dtmf, decode_segments
 
 ALL_KEYS = "123A456B789C*0#D"
@@ -392,23 +391,12 @@ class TestToneConfig:
         assert hash(config) == hash(DTMFToneConfig())
 
 
-# ── Drift guards ─────────────────────────────────────────────────
+# ── Keys and pauses ─────────────────────────────────────────────────
 
 
-class TestDrift:
-    def test_keys_match_telephony_alphabet(self) -> None:
-        assert set(DTMF_FREQUENCIES) == VALID_DTMF_DIGITS
-        assert set(DTMF_FREQUENCIES) | set(DTMF_PAUSES_MS) == VALID_DTMF_OUTPUT_CHARS
-
+class TestAlphabet:
     def test_pause_markers(self) -> None:
         assert dict(DTMF_PAUSES_MS) == {"w": 500, "W": 1000}
-
-    def test_limits_match_session_actions(self) -> None:
-        assert MAX_DTMF_DIGITS == session_actions.MAX_DTMF_DIGITS
-        assert MAX_DTMF_INTER_DIGIT_DELAY_MS == session_actions.MAX_DTMF_INTER_DIGIT_DELAY_MS
-        assert set(DTMF_FREQUENCIES) | set(DTMF_PAUSES_MS) == (
-            session_actions._VALID_DTMF_OUTPUT_CHARS
-        )
 
     def test_q23_frequency_table(self) -> None:
         assert DTMF_FREQUENCIES["1"] == (697, 1209)

@@ -586,7 +586,6 @@ def test_session_markdown_strip_delegates_to_journal_sink() -> None:
     session._turn = TurnContext("turn-markdown", CancelToken())
 
     session._tts_scheduler._record_markdown_strip(
-        phase="streaming_final",
         original_text="Go to **Settings**.",
         stripped_text="Go to Settings.",
         turn_id=session._turn.id,
@@ -596,7 +595,6 @@ def test_session_markdown_strip_delegates_to_journal_sink() -> None:
     assert record.name == "markdown_stripped"
     assert record.turn_id == "turn-markdown"
     assert record.data == {
-        "phase": "streaming_final",
         "changed": True,
         "original_text": "Go to **Settings**.",
         "stripped_text": "Go to Settings.",

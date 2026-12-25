@@ -43,7 +43,6 @@ from easycat.events import (
     STTEventType,
     STTFinal,
     STTPartial,
-    VADStartSpeaking,
     VADStopSpeaking,
 )
 from easycat.providers import PendingCommitReporter, STTProvider, close_if_supported
@@ -104,7 +103,6 @@ class STTCommitter:
         self._timeout_config = timeout_config
         self._segment_silence_ms = segment_silence_ms
         self._no_turn = no_turn
-        self._current_turn = wiring.current_turn
         self._capture_identity = wiring.capture_identity
         self._turn_manager = turn_manager
         self._emit = wiring.emit
@@ -165,7 +163,6 @@ class STTCommitter:
         self._provider_end_scope_generation = 0
         self._provider_end_lock = asyncio.Lock()
         self._provider_close_pending = False
-        self._provider_close_error: Exception | None = None
         self._provider_close_scope: RuntimeScope | None = None
         self._provider_close_scope_retired = False
         self._provider_close_scope_generation = 0
@@ -263,11 +260,7 @@ class STTCommitter:
 
     # ── Scheduling API ────────────────────────────────────────────
 
-    def cancel_scheduled(
-        self,
-        _event: VADStartSpeaking | None = None,
-        turn: TurnContext | None = None,
-    ) -> None:
+    def cancel_scheduled(self) -> None:
         task = self._pause_commit_task
         if task is not None and not task.done():
             task.cancel()
@@ -288,26 +281,17 @@ class STTCommitter:
             if not future.done():
                 future.set_result(value)
 
-    def schedule(
-        self,
-        _event: VADStopSpeaking,
-        turn: TurnContext | None = None,
-    ) -> None:
+    def schedule(self, _event: VADStopSpeaking) -> None:
         """Finalize the current STT segment on a shorter pause than turn end."""
-        if turn is None:
-            turn = self._current_turn()
-        if not self._active or turn is None or self._auto_turn_from_stt_final():
+        identity = self._capture_identity()
+        if not self._active or identity.value is None or self._auto_turn_from_stt_final():
             return
         self.cancel_scheduled()
-        delay_s = self._segment_silence_ms / 1000.0
-        identity = self._capture_turn_identity(turn)
-        pause = self._turn_manager.capture_pause()
         self._pause_commit_task = self._runtime_scope.create_journaled_task(
             self._commit_segment_after(
-                delay_s,
-                turn=turn,
+                self._segment_silence_ms / 1000.0,
                 identity=identity,
-                pause=pause,
+                pause=self._turn_manager.capture_pause(),
             ),
             name="stt_pause_commit",
             journal_sink=self._journal_sink,
@@ -317,47 +301,38 @@ class STTCommitter:
     async def _commit_segment_after(
         self,
         delay_s: float,
-        turn: TurnContext | None,
         *,
-        identity: Lease[TurnContext | None] | None = None,
+        identity: Lease[TurnContext | None],
         pause: Lease[None],
     ) -> None:
         if delay_s > 0:
             await asyncio.sleep(delay_s)
         activity = self._turn_manager.capture_activity()
         if (
-            not self._identity_is_current(identity, turn)
-            or not self._activity_is_current(activity, TurnManagerState.USER_PAUSED)
+            not identity.guard()
+            or not activity.holds(TurnManagerState.USER_PAUSED)
             or not pause.guard()
         ):
             return
-        await self._start_segment_commit(
-            turn=turn,
-            pause=pause,
-            activity=activity,
-            identity=identity,
-        )
+        await self._start_segment_commit(identity, pause=pause, activity=activity)
 
     async def _start_segment_commit(
         self,
-        turn: TurnContext | None = None,
+        identity: Lease[TurnContext | None],
         *,
         pause: Lease[None] | None = None,
         activity: Lease[TurnManagerState] | None = None,
-        identity: Lease[TurnContext | None] | None = None,
     ) -> None:
+        turn = identity.value
         if (
             turn is None
             or turn is self._no_turn
-            or not self._identity_is_current(identity, turn)
+            or not identity.guard()
             or turn.cancel_token.is_cancelled
             or not self._active
             or not turn.stt_has_uncommitted_audio
             or (pause is not None and not pause.guard())
-            or (
-                activity is not None
-                and not self._activity_is_current(activity, TurnManagerState.USER_PAUSED)
-            )
+            or (activity is not None and not activity.holds(TurnManagerState.USER_PAUSED))
         ):
             return
         if self._segment_commit_task is not None and not self._segment_commit_task.done():
@@ -367,12 +342,7 @@ class STTCommitter:
         async def _commit() -> None:
             try:
                 await start_gate.wait()
-                await self.commit_now(
-                    turn=turn,
-                    pause=pause,
-                    activity=activity,
-                    identity=identity,
-                )
+                await self.commit_now(identity, pause=pause, activity=activity)
             finally:
                 await self._finish_transferred_provider_close()
 
@@ -422,26 +392,23 @@ class STTCommitter:
 
     async def commit_now(
         self,
-        turn: TurnContext | None,
+        identity: Lease[TurnContext | None],
         *,
         pause: Lease[None] | None = None,
         activity: Lease[TurnManagerState] | None = None,
-        identity: Lease[TurnContext | None] | None = None,
     ) -> None:
+        turn = identity.value
         owner_task = asyncio.current_task()
         commit_segment = getattr(self._stt_getter(), "commit_segment", None)
         if (
             turn is None
             or turn is self._no_turn
-            or not self._identity_is_current(identity, turn)
+            or not identity.guard()
             or not callable(commit_segment)
             or turn.cancel_token.is_cancelled
             or not turn.stt_has_uncommitted_audio
             or (pause is not None and not pause.guard())
-            or (
-                activity is not None
-                and not self._activity_is_current(activity, TurnManagerState.USER_PAUSED)
-            )
+            or (activity is not None and not activity.holds(TurnManagerState.USER_PAUSED))
         ):
             return
 
@@ -487,11 +454,8 @@ class STTCommitter:
             )
             if not committed:
                 if (
-                    self._identity_is_current(identity, turn)
-                    and (
-                        activity is None
-                        or self._activity_is_current(activity, TurnManagerState.USER_PAUSED)
-                    )
+                    identity.guard()
+                    and (activity is None or activity.holds(TurnManagerState.USER_PAUSED))
                     and (pause is None or pause.guard())
                 ):
                     turn.stt_has_uncommitted_audio = True
@@ -502,38 +466,6 @@ class STTCommitter:
                     future.set_result("")
             if self._segment_commit_task is owner_task:
                 self._segment_commit_task = None
-
-    @staticmethod
-    def _activity_is_current(
-        activity: Lease[TurnManagerState],
-        state: TurnManagerState,
-    ) -> bool:
-        """Whether a delayed segment commit still owns the pause activity."""
-        return activity.value is state and activity.guard()
-
-    def _capture_turn_identity(
-        self,
-        turn: TurnContext | None,
-    ) -> Lease[TurnContext | None] | None:
-        """Capture identity when ``turn`` comes from live Session wiring.
-
-        Direct-construction compatibility harnesses historically pass detached
-        turns while their wiring has no Session identity owner. Those calls
-        retain their local-object semantics; production turns always match the
-        live pointer and therefore carry an exact lease.
-        """
-        identity = self._capture_identity()
-        if identity.value is turn:
-            return identity
-        return None
-
-    @staticmethod
-    def _identity_is_current(
-        identity: Lease[TurnContext | None] | None,
-        turn: TurnContext | None,
-    ) -> bool:
-        """Whether a Session-owned STT effect still belongs to ``turn``."""
-        return identity is None or (identity.value is turn and identity.guard())
 
     async def await_pending(self, turn: TurnContext | None) -> bool:
         if turn is None or turn is self._no_turn:
@@ -860,22 +792,17 @@ class STTCommitter:
 
     # ── Background STT event consumer ─────────────────────────────
 
-    def start_event_loop(
-        self,
-        turn: TurnContext | None = None,
-        *,
-        identity: Lease[TurnContext | None] | None = None,
-    ) -> None:
+    def start_event_loop(self, identity: Lease[TurnContext | None]) -> None:
         """Start background consumption of provider-scoped STT events."""
+        turn = identity.value
         if self._stt_task and not self._stt_task.done():
             self._stt_task.cancel()
-        identity = identity or self._capture_turn_identity(turn)
 
         async def _consume() -> None:
             my_task = asyncio.current_task()
             try:
                 async for stt_event in self._stt_getter().events():
-                    if not self._identity_is_current(identity, turn):
+                    if not identity.guard():
                         break
                     if turn and turn.cancel_token.is_cancelled:
                         break
@@ -892,7 +819,7 @@ class STTCommitter:
                         if turn and turn is not self._no_turn:
                             if not turn.pending_stt_segment_futures:
                                 turn.stt_has_uncommitted_audio = False
-                            turn.append_stt_segment(stt_event.text, track=track)
+                            turn.append_stt_segment(stt_event.text)
                             data: dict[str, Any] = {
                                 "segment_index": len(turn.stt_segments),
                                 "text": stt_event.text,
@@ -916,7 +843,7 @@ class STTCommitter:
                                 data=data,
                             )
                         await self._deliver(STTFinal(text=stt_event.text, track=track))
-                        if not self._identity_is_current(identity, turn):
+                        if not identity.guard():
                             break
                         if turn and turn is not self._no_turn and turn.pending_stt_segment_futures:
                             future = turn.pending_stt_segment_futures.pop(0)
@@ -1030,9 +957,8 @@ class STTCommitter:
                     # fresh cancellation during close is reserved for loop /
                     # process shutdown and must still be allowed to unwind.
                     raise
-                except Exception as exc:
+                except Exception:
                     attempt += 1
-                    self._provider_close_error = exc
                     if attempt >= _PROVIDER_CLOSE_RETRY_ATTEMPTS:
                         logger.warning(
                             "Deferred STT provider close failed after %d attempts; "
@@ -1051,7 +977,6 @@ class STTCommitter:
                     )
                 else:
                     self._provider_close_pending = False
-                    self._provider_close_error = None
                     return
             await asyncio.sleep(retry_delay)
             retry_delay = min(retry_delay * 2, _PROVIDER_CLOSE_RETRY_MAX_S)

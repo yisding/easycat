@@ -10,6 +10,7 @@ from collections import deque
 from typing import TYPE_CHECKING, Any
 
 from easycat._internal.numeric import is_finite_number
+from easycat.audio.dtmf_tones import DTMF_MARK_PREFIX
 from easycat.audio.format import AudioChunk
 from easycat.providers import PROTECTED_PLAYBACK_CHUNK_ATTR
 
@@ -22,8 +23,8 @@ logger = logging.getLogger(__name__)
 
 # Mark-name prefixes for in-band DTMF protected playback (see
 # ``easycat.providers.ProtectedPlayback``).
-_DTMF_FENCE_MARK_PREFIX = "easycat_dtmf_fence_"
-_DTMF_GUARD_MARK_PREFIX = "easycat_dtmf_"
+_DTMF_FENCE_MARK_PREFIX = f"{DTMF_MARK_PREFIX}fence_"
+_DTMF_GUARD_MARK_PREFIX = DTMF_MARK_PREFIX
 # Twilio echoes only the mark name, so a caller-supplied mark in this
 # namespace could resolve a fence or guard; ``send_mark`` rejects it.
 _RESERVED_MARK_PREFIX = _DTMF_GUARD_MARK_PREFIX

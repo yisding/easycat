@@ -242,9 +242,9 @@ class TTSScheduler:
             if actions is not None:
                 actions.clear_no_interrupt()
         if (
-            self._turn_is_current(turn, identity)
+            identity.holds(turn)
             and settled_activity is not None
-            and self._activity_is_current(settled_activity, TurnManagerState.IDLE)
+            and settled_activity.holds(TurnManagerState.IDLE)
         ):
             self._clear_turn()
         return should_stop
@@ -256,25 +256,7 @@ class TTSScheduler:
         activity: Lease[TurnManagerState],
     ) -> bool:
         """Whether ``turn`` is still the one the bot is speaking for."""
-        return self._turn_is_current(turn, identity) and self._activity_is_current(
-            activity, TurnManagerState.BOT_SPEAKING
-        )
-
-    def _turn_is_current(
-        self,
-        turn: TurnContext | None,
-        identity: Lease[TurnContext | None],
-    ) -> bool:
-        """Whether a finalizer's captured identity still owns ``turn``."""
-        return identity.value is turn and identity.guard()
-
-    @staticmethod
-    def _activity_is_current(
-        activity: Lease[TurnManagerState],
-        state: TurnManagerState,
-    ) -> bool:
-        """Whether a finalizer still owns the expected manager activity."""
-        return activity.value is state and activity.guard()
+        return identity.holds(turn) and activity.holds(TurnManagerState.BOT_SPEAKING)
 
     async def synthesize_bypass(self, text: str) -> None:
         """Synthesize text via TTS, bypassing the classification gate.
@@ -428,7 +410,6 @@ class TTSScheduler:
     def _record_markdown_strip(
         self,
         *,
-        phase: str,
         original_text: str,
         stripped_text: str,
         turn_id: str | None = None,
@@ -438,7 +419,6 @@ class TTSScheduler:
             name="markdown_stripped",
             turn_id=turn_id,
             data={
-                "phase": phase,
                 "changed": original_text != stripped_text,
                 "original_text": original_text,
                 "stripped_text": stripped_text,

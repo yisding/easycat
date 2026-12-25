@@ -332,8 +332,9 @@ class TurnRunner:
 
         cancel_token = publication.cancel_token or CancelToken()
         turn = self._turn.begin(publication.turn_id, cancel_token)
-        publication = replace(publication, identity=self._turn.capture_identity())
-        self._preemptive_identity = publication.identity
+        identity = self._turn.capture_identity()
+        publication = replace(publication, identity=identity)
+        self._preemptive_identity = identity
         self._preemptive_attempts = 0
         # Tag startup records for this turn without leaving the EventBus task
         # pinned to the turn after this handler returns.
@@ -368,7 +369,7 @@ class TurnRunner:
                     return replace(publication, admission_rejected=True)
                 turn.stt_has_uncommitted_audio = True
 
-            self._stt.start_event_loop(turn, identity=publication.identity)
+            self._stt.start_event_loop(identity)
         except asyncio.CancelledError:
             if not startup_cleanup_joined:
                 await self._cleanup_rejected_stt_start(publication, turn)
@@ -536,7 +537,7 @@ class TurnRunner:
         """Whether private publication work still owns identity and activity."""
         return bool(
             publication.identity is not None
-            and self._identity_owns_turn(publication.identity, turn)
+            and publication.identity.holds(turn)
             and publication.activity is not None
             and publication.activity.guard()
         )
@@ -560,11 +561,9 @@ class TurnRunner:
         if self._preemptive_take_passed(turn):
             return
         identity = self._turn.capture_identity()
-        if not self._identity_owns_turn(identity, turn):
+        if not identity.holds(turn):
             return
-        if self._preemptive_identity is None or not self._identity_owns_turn(
-            self._preemptive_identity, turn
-        ):
+        if self._preemptive_identity is None or not self._preemptive_identity.holds(turn):
             self._preemptive_identity = identity
             self._preemptive_attempts = 0
         if self._preemptive_attempts >= self._agent_stage.preemptive_max_retries:
@@ -589,7 +588,7 @@ class TurnRunner:
     ) -> _PreemptiveAgentResult:
         """Invoke speculative provider work only before this turn's take point."""
         try:
-            if not self._identity_owns_turn(identity, turn) or self._preemptive_take_passed(turn):
+            if not identity.holds(turn) or self._preemptive_take_passed(turn):
                 return _PreemptiveAgentResult()
             response = await self._agent_stage.prepare_preemptive(transcript, turn)
             return _PreemptiveAgentResult(response=response)
@@ -624,7 +623,7 @@ class TurnRunner:
         return bool(
             self._preemptive_task is not None
             and self._preemptive_identity is not None
-            and self._identity_owns_turn(self._preemptive_identity, turn)
+            and self._preemptive_identity.holds(turn)
             and self._preemptive_transcript == transcript
         )
 
@@ -695,9 +694,7 @@ class TurnRunner:
         try:
             if predecessors:
                 await self._drain_superseded_turn_tasks(predecessors)
-            if not identity.guard() or not self._activity_is_current(
-                activity, TurnManagerState.PROCESSING
-            ):
+            if not identity.guard() or not activity.holds(TurnManagerState.PROCESSING):
                 return
             turn = identity.value
             if turn and turn.cancel_token.is_cancelled:
@@ -796,7 +793,7 @@ class TurnRunner:
 
         if not transcript or (token and token.is_cancelled) or self._agent_on_hold():
             await self.cancel_preemptive_generation()
-            if self._identity_owns_turn(identity, turn) and activity.guard():
+            if identity.holds(turn) and activity.guard():
                 self._reset_turn_state()
             if stt_close_task is not None:
                 await asyncio.shield(stt_close_task)
@@ -875,25 +872,9 @@ class TurnRunner:
         return bool(
             turn is not None
             and not (token and token.is_cancelled)
-            and self._identity_owns_turn(identity, turn)
+            and identity.holds(turn)
             and activity.guard()
         )
-
-    @staticmethod
-    def _identity_owns_turn(
-        identity: Lease[TurnContext | None],
-        turn: TurnContext | None,
-    ) -> bool:
-        """Guard one atomically captured identity against its turn payload."""
-        return identity.value is turn and identity.guard()
-
-    @staticmethod
-    def _activity_is_current(
-        activity: Lease[TurnManagerState],
-        state: TurnManagerState,
-    ) -> bool:
-        """Guard one atomically captured manager activity and expected state."""
-        return activity.value is state and activity.guard()
 
     async def cancel_preemptive_generation(self) -> None:
         """Cancel and drain the current preemptive task, if any."""
@@ -943,7 +924,7 @@ class TurnRunner:
             task is None
             or turn is None
             or self._preemptive_identity is None
-            or not self._identity_owns_turn(self._preemptive_identity, turn)
+            or not self._preemptive_identity.holds(turn)
             or self._preemptive_transcript != transcript
         ):
             await self.cancel_preemptive_generation()
@@ -1025,17 +1006,7 @@ class TurnRunner:
             await self._stt.cancel(turn)
             return ""
 
-        transcript = ""
-        if turn is not None:
-            transcript = turn.transcript_text
-
-        if (
-            transcript
-            and turn
-            and self._is_active_voice_turn(turn, token=None, identity=identity, activity=activity)
-        ):
-            turn.stt_final_time = time.monotonic()
-        return transcript
+        return turn.transcript_text if turn is not None else ""
 
     async def _end_stt_stream_if_owned(
         self,
@@ -1096,7 +1067,7 @@ class TurnRunner:
         if turn is None:
             turn = identity.value
         assert turn is not None
-        if not self._identity_owns_turn(identity, turn) or not activity.guard():
+        if not identity.holds(turn) or not activity.guard():
             return ""
         st = _StreamingTtsState(
             turn=turn,
@@ -1212,7 +1183,7 @@ class TurnRunner:
 
         # If a newer turn started (e.g. barge-in), avoid clobbering its state.
         if (
-            self._identity_owns_turn(st.identity, turn)
+            st.identity.holds(turn)
             and st.activity.guard()
             and st.activity.value is not TurnManagerState.IDLE
         ):
@@ -1234,8 +1205,8 @@ class TurnRunner:
             or not st.queue.empty()
             or (st.token and st.token.is_cancelled)
             or self._tts.is_playback_suppressed
-            or not self._identity_owns_turn(st.identity, st.turn)
-            or not self._activity_is_current(st.activity, TurnManagerState.PROCESSING)
+            or not st.identity.holds(st.turn)
+            or not st.activity.holds(TurnManagerState.PROCESSING)
         ):
             return
         await self._speak_agent_failure_fallback(st, error)
@@ -1470,8 +1441,8 @@ class TurnRunner:
                 if self._is_gated()
                 else lambda: (
                     not self._tts.is_playback_suppressed
-                    and self._identity_owns_turn(st.identity, st.turn)
-                    and self._activity_is_current(st.activity, TurnManagerState.BOT_SPEAKING)
+                    and st.identity.holds(st.turn)
+                    and st.activity.holds(TurnManagerState.BOT_SPEAKING)
                 )
             ),
             progress=progress,
@@ -1514,12 +1485,12 @@ class TurnRunner:
         )
         if lifecycle_started is not None:
             lifecycle_started.set()
-        st.playback_started = self._activity_is_current(st.activity, TurnManagerState.BOT_SPEAKING)
+        st.playback_started = st.activity.holds(TurnManagerState.BOT_SPEAKING)
         return await self._await_owned_first_synthesis(task)
 
     def _streaming_turn_is_current(self, st: _StreamingTtsState) -> bool:
         """Re-guard streaming identity and activity at one commit boundary."""
-        return self._identity_owns_turn(st.identity, st.turn) and st.activity.guard()
+        return st.identity.holds(st.turn) and st.activity.guard()
 
     @staticmethod
     async def _await_owned_first_synthesis(
@@ -1542,11 +1513,9 @@ class TurnRunner:
         # Cancellation can unwind this old consumer while barge-in has already
         # installed a successor turn. Never finalize or reset shared turn state
         # on behalf of a stale generation.
-        if not self._identity_owns_turn(st.identity, st.turn) or not st.activity.guard():
+        if not st.identity.holds(st.turn) or not st.activity.guard():
             return
-        if st.synth_started and self._activity_is_current(
-            st.activity, TurnManagerState.BOT_SPEAKING
-        ):
+        if st.synth_started and st.activity.holds(TurnManagerState.BOT_SPEAKING):
             st.should_stop = await self._tts.finalize_speaking_turn(
                 st.turn,
                 identity=st.identity,
@@ -1720,7 +1689,6 @@ class TurnRunner:
         original_text = accumulated_text
         stripped = strip_markdown(accumulated_text, normalize_code_spans=True)
         self._tts._record_markdown_strip(
-            phase="streaming_final",
             original_text=original_text,
             stripped_text=stripped,
             turn_id=turn.id,

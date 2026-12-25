@@ -256,7 +256,7 @@ class Transport(Protocol):
     # - ``drain_aec_reference_frames() -> list[AudioChunk]`` — typed far-end
     #   (speaker) reference frames captured at playback time and fed to the echo
     #   canceller before the matching near-end mic frame (LocalTransport +
-    #   WebRTC). The runtime still accepts legacy raw-byte frames.
+    #   WebRTC).
     # - ``send_playback_mark(...)`` — see :class:`PlaybackAcknowledgements`.
     # - ``send_audio_is_nonblocking: bool`` — opt in only when every
     #   ``send_audio`` path completes without suspending. AudioRouter combines
@@ -496,7 +496,7 @@ def _warn_playout_hook_failed(transport_name: str, error: str) -> None:
     )
 
 
-def drain_aec_reference_frames(provider: Any) -> list[AudioChunk | bytes] | None:
+def drain_aec_reference_frames(provider: Any) -> list[AudioChunk] | None:
     """Drain the transport's playback-time far-end (speaker) reference frames.
 
     Transports that capture a far-end reference at playback time (e.g.
@@ -504,12 +504,8 @@ def drain_aec_reference_frames(provider: Any) -> list[AudioChunk | bytes] | None
     ``drain_aec_reference_frames()`` returning and draining typed
     :class:`AudioChunk` reference frames accumulated since the last call.
     ``AudioRouter`` drains them before the near-end mic frame so the echo
-    canceller sees far-end audio before the matching near-end audio.
-
-    Raw ``bytes`` remain accepted for backward compatibility with third-party
-    transports that implemented the original optional hook; the router must
-    infer their format from the near-end stream. Returns ``None`` for
-    transports that lack the hook, keeping the check a strict no-op for them.
+    canceller sees far-end audio before the matching near-end audio. Returns
+    ``None`` for transports that lack the hook.
     """
     hook = getattr(provider, "drain_aec_reference_frames", None)
     if callable(hook):

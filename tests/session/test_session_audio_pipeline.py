@@ -118,7 +118,7 @@ async def test_schedule_turn_ended_cancels_inflight_stt_commit():
 
     session.stt = _RaceSTT()
 
-    session._stt_committer.schedule(VADStopSpeaking(), turn=session._turn)
+    session._stt_committer.schedule(VADStopSpeaking())
     await asyncio.wait_for(commit_started.wait(), timeout=1.0)
     commit_task = session._stt_committer._segment_commit_task
     assert commit_task is not None
@@ -279,10 +279,10 @@ async def test_pause_commit_keeps_turn_open_but_collects_segment_final():
     session._turn.stt_has_uncommitted_audio = True
     session._stt_committer.mark_active()
     session._turn_manager._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
-    session._stt_committer.start_event_loop(session._turn)
+    session._stt_committer.start_event_loop(session._turn_lifecycle.capture_identity())
 
     try:
-        session._stt_committer.schedule(VADStopSpeaking(), turn=session._turn)
+        session._stt_committer.schedule(VADStopSpeaking())
         pause_task = session._stt_committer._pause_commit_task
         assert pause_task is not None
         await pause_task

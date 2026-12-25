@@ -57,10 +57,6 @@ class _SessionTurnHandle:
     def current(self) -> TurnContext | None:
         return self._session._turn
 
-    @property
-    def no_turn(self) -> TurnContext:
-        return self._session._no_turn
-
     def begin(
         self,
         turn_id: str,

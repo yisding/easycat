@@ -173,7 +173,6 @@ async def test_streaming_strip_markdown_writes_journal_record():
     assert len(records) == 1
     assert records[0].turn_id == "turn-stream-markdown"
     assert records[0].data == {
-        "phase": "streaming_final",
         "changed": True,
         "original_text": "Go to **Settings** first.",
         "stripped_text": "Go to Settings first.",

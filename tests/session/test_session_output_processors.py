@@ -57,12 +57,9 @@ async def test_streaming_agent_strip_markdown_writes_journal_record():
 
     await session._turn_runner.run_streaming_agent("help", token=None)
 
-    records = [record for record in journal.read() if record.name == "markdown_stripped"]
-    assert records, "expected a markdown_stripped record"
-    final_record = next(r for r in records if r.data.get("phase") == "streaming_final")
-    assert final_record.turn_id == "turn-markdown"
-    assert final_record.data == {
-        "phase": "streaming_final",
+    [record] = [record for record in journal.read() if record.name == "markdown_stripped"]
+    assert record.turn_id == "turn-markdown"
+    assert record.data == {
         "changed": True,
         "original_text": "Go to **Settings** first.",
         "stripped_text": "Go to Settings first.",

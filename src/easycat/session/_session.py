@@ -110,6 +110,7 @@ from easycat.session._turn_context import TurnContext
 from easycat.session._turn_lifecycle import TurnLifecycle
 from easycat.session._types import (
     _TM_TO_TURN_STATE,
+    SUPERVISOR_STREAM_COHORT,
     Agent,
     CallerIdExposure,
     SessionParts,
@@ -128,7 +129,6 @@ from easycat.telephony.call_identity import CallIdentity
 
 logger = logging.getLogger(__name__)
 _BARGE_IN_CLEANUP_TASK = "barge_in_cleanup"
-_SUPERVISOR_STREAM_COHORT = "supervisor-streams"
 # How often a graceful stop checks whether the reply is still worth waiting for.
 _REPLY_POLL_S = 0.02
 _HANG_UP_TIMEOUT_S = 10.0
@@ -312,7 +312,6 @@ class Session:
         self._lifecycle_cleanup_error: Exception | None = None
         self._observability_active = False
         self._ended = asyncio.Event()
-        self._heartbeat_task: asyncio.Task[None] | None = None
         self._session_log_token: Token[str | None] | None = None
         self._event_subscriptions: list[EventSubscription] = []
         # Owns which turn is the current one; ``_turn`` below reads it.
@@ -1262,7 +1261,7 @@ class Session:
             # gap between heartbeats widens — ``loop_lag_ns`` in the
             # record makes that visible in a bundle without requiring
             # live tracing.
-            self._heartbeat_task = self._runtime_scope.create_task(
+            self._runtime_scope.create_task(
                 "pipeline_heartbeat",
                 self._emit_heartbeats(),
             )
@@ -1339,7 +1338,6 @@ class Session:
         await self._audio_router.stop_ingress()
         await self._audio_router.stop_outbound()
         await self._runtime_scope.cancel_and_drain("pipeline_heartbeat")
-        self._heartbeat_task = None
 
         self._stop_helpers()
         self._reset_turn_state()
@@ -1592,7 +1590,6 @@ class Session:
                     )
                 self._stt_committer.clear_task_handles()
                 self._greeting.clear_task()
-                self._heartbeat_task = None
             else:
                 # Graceful path: always perform cleanup — even when the
                 # ingress loop already flipped ``_is_running`` to False
@@ -1631,7 +1628,7 @@ class Session:
             await self._audio_router.stop_ingress()
             if not force:
                 await self._runtime_scope.drain_cohort(
-                    _SUPERVISOR_STREAM_COHORT,
+                    SUPERVISOR_STREAM_COHORT,
                     force=False,
                 )
             self._stop_helpers()
@@ -1643,7 +1640,6 @@ class Session:
             # cancelled it above; stop_outbound is idempotent.)
             await self._audio_router.stop_outbound(force=force)
             await self._runtime_scope.cancel_and_drain("pipeline_heartbeat")
-            self._heartbeat_task = None
             await self._leave_call()
             await self.transport.disconnect()
             await self._turn_manager.shutdown()

@@ -49,6 +49,10 @@ class SessionHelper(Protocol):
     def stop(self) -> None: ...
 
 
+SUPERVISOR_STREAM_COHORT = "supervisor-streams"
+"""Task cohort of the supervisor listeners, which a graceful stop lets finish first."""
+
+
 # ── Turn state ─────────────────────────────────────────────────────
 
 

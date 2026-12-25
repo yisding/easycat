@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
+from easycat._internal.env import data_root
 from easycat.session._session import Session
 
 logger = logging.getLogger(__name__)
@@ -108,7 +108,6 @@ def install_emergency_export(session: Session) -> Callable[[], None]:
     A session asks for this with ``DebugConfig.emergency_export``. Never raises; the
     export is wrapped best-effort.
     """
-    import os
     from datetime import UTC, datetime
 
     key = id(session)
@@ -125,10 +124,7 @@ def install_emergency_export(session: Session) -> Callable[[], None]:
             return
         state["done"] = True
         try:
-            data_dir = getattr(session, "_data_dir", None) or os.environ.get(
-                "EASYCAT_DATA_DIR", ".easycat"
-            )
-            crash_dir = Path(data_dir) / "crash-dumps"
+            crash_dir = data_root(getattr(session, "_data_dir", None)) / "crash-dumps"
             crash_dir.mkdir(parents=True, exist_ok=True)
             stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
             path = crash_dir / f"{session.session_id}-emergency-{stamp}.zip"

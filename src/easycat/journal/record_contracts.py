@@ -104,7 +104,7 @@ _KIND_NAMES = {
 _REQUIRED_KEYS = {
     "aec_reference_frame": "stage audio_bytes",
     "interruption_note": "stage note",
-    "markdown_stripped": "phase changed original_text stripped_text",
+    "markdown_stripped": "changed original_text stripped_text",
     "replace_last_assistant_text": "stage text",
     "stage_complete": "stage",
     "stage_error": "stage error elapsed_ms",

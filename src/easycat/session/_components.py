@@ -213,7 +213,7 @@ def build_components(session: Session, cfg: SessionParts) -> SessionComponents:
         on_speech_detection_reset=audio_router.reset_speech_detection,
     )
     session._subscribe_owned(VADStopSpeaking, stt_committer.schedule)
-    session._subscribe_owned(VADStartSpeaking, stt_committer.cancel_scheduled)
+    session._subscribe_owned(VADStartSpeaking, lambda _event: stt_committer.cancel_scheduled())
 
     # ── TTSScheduler ─────────────────────────────────────────────
     tts_scheduler = TTSScheduler(

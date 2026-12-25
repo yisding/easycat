@@ -289,10 +289,12 @@ async def test_pause_commit_journals_segment_commit_and_final():
     session._turn.stt_has_uncommitted_audio = True
     session._stt_committer.mark_active()
     session._turn_manager._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
-    session._stt_committer.start_event_loop(session._turn)
+    session._stt_committer.start_event_loop(session._turn_lifecycle.capture_identity())
 
     try:
-        await session._stt_committer._start_segment_commit(turn=session._turn)
+        await session._stt_committer._start_segment_commit(
+            session._turn_lifecycle.capture_identity()
+        )
         await session._stt_committer.await_inflight_commit()
         await session._stt_committer.await_pending(session._turn)
 
@@ -341,7 +343,7 @@ async def test_force_stop_cancels_runtime_scoped_stt_pause_commit() -> None:
     session._stt_committer.mark_active()
     session._turn_manager._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
 
-    session._stt_committer.schedule(VADStopSpeaking(), turn=session._turn)
+    session._stt_committer.schedule(VADStopSpeaking())
     task = session._stt_committer._pause_commit_task
     assert task is not None
     assert session._runtime_scope.tasks("stt_pause_commit") == (task,)
@@ -375,7 +377,7 @@ async def test_stop_cancels_runtime_scoped_stt_pause_commit() -> None:
     session._stt_committer.mark_active()
     session._turn_manager._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
 
-    session._stt_committer.schedule(VADStopSpeaking(), turn=session._turn)
+    session._stt_committer.schedule(VADStopSpeaking())
     task = session._stt_committer._pause_commit_task
     assert task is not None
 

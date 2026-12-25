@@ -50,7 +50,7 @@ reader may inspect.
 | `agent_failure_fallback` | `EVENT` | `text: str`, `error_type: str` | - |
 | `agent_usage` | `EVENT` | `run_id: str`; at least one token-count key | `provider: str`, `model: str`, `input_tokens: int`, `output_tokens: int`, `cached_input_tokens: int` |
 | `interruption_note` | `EVENT` | `stage: str`, `note: str` | - |
-| `markdown_stripped` | `EVENT` | `phase: str`, `changed: bool`, `original_text: str`, `stripped_text: str` | - |
+| `markdown_stripped` | `EVENT` | `changed: bool`, `original_text: str`, `stripped_text: str` | - |
 | `provider_versions` | `EVENT` | - | Dynamic provider-role keys such as `stt`, `tts`, `transport`, `vad`, `noise_reducer`, `echo_canceller`, and `agent`; each value is a version-info mapping. |
 | `replace_last_assistant_text` | `EVENT` | `stage: str`, `text: str` | - |
 | `stage_complete` | `EVENT` | `stage: str` | `elapsed_ms: number`, `response: str`, `audio_bytes: int`, audio-format keys, `delivered: bool`, `events: list`, `prediction: Any`, `probability: number`, `frame_count: int`, `total_bytes: int` |

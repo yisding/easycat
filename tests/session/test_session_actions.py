@@ -205,12 +205,6 @@ class TestSessionActionsQueue:
         assert TransferPlan().post_dial_digits == ""
         assert TransferPlan(post_dial_digits="ww42#").post_dial_digits == "ww42#"
 
-    def test_dtmf_alphabet_matches_telephony(self) -> None:
-        from easycat.session import actions as session_actions
-        from easycat.telephony.dtmf import VALID_DTMF_OUTPUT_CHARS
-
-        assert session_actions._VALID_DTMF_OUTPUT_CHARS == VALID_DTMF_OUTPUT_CHARS
-
     def test_transfer_plan_rejects_excessive_post_dial_digits(self) -> None:
         with pytest.raises(ValueError, match="DTMF digits"):
             TransferPlan(post_dial_digits="w" * (MAX_DTMF_DIGITS + 1))

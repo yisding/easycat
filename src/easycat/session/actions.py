@@ -24,17 +24,14 @@ from dataclasses import dataclass, field
 from typing import Any, ClassVar, Protocol
 from uuid import uuid4
 
+from easycat.audio.dtmf_tones import (
+    MAX_DTMF_DIGITS,
+    MAX_DTMF_INTER_DIGIT_DELAY_MS,
+    VALID_DTMF_OUTPUT_CHARS,
+)
 from easycat.events import SessionActionResult
 
 logger = logging.getLogger(__name__)
-
-MAX_DTMF_DIGITS = 128
-MAX_DTMF_INTER_DIGIT_DELAY_MS = 10_000
-
-
-# A copy of ``easycat.telephony.dtmf.VALID_DTMF_OUTPUT_CHARS``, so that this module
-# does not load telephony.  A test compares the two.
-_VALID_DTMF_OUTPUT_CHARS = frozenset("0123456789*#ABCDwW")
 
 
 def _validate_dtmf_digits(digits: str, *, field_name: str) -> None:
@@ -42,7 +39,7 @@ def _validate_dtmf_digits(digits: str, *, field_name: str) -> None:
         raise TypeError(f"{field_name} must be a str")
     if len(digits) > MAX_DTMF_DIGITS:
         raise ValueError(f"DTMF digits must be {MAX_DTMF_DIGITS} characters or fewer")
-    invalid = sorted(set(digits) - _VALID_DTMF_OUTPUT_CHARS)
+    invalid = sorted(set(digits) - VALID_DTMF_OUTPUT_CHARS)
     if invalid:
         raise ValueError(
             f"DTMF digits for {field_name} contain unsupported characters {invalid!r}; "
@@ -363,11 +360,6 @@ class SessionActions:
     def no_interrupt(self) -> bool:
         with self._lock:
             return self._no_interrupt
-
-    def clear(self) -> None:
-        with self._lock:
-            self._queue.clear()
-            self._no_interrupt = False
 
 
 def _current_caller_number(session: Any) -> str:

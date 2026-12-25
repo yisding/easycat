@@ -32,6 +32,7 @@ from easycat.events import (
     SupervisorListenerAttached,
     SupervisorListenerDetached,
 )
+from easycat.session._types import SUPERVISOR_STREAM_COHORT
 
 if TYPE_CHECKING:
     from easycat.session._session import Session
@@ -43,7 +44,6 @@ SupervisorTrack = Literal["caller", "assistant"]
 _SUPERVISOR_EVENT_TASK_NAME = "supervisor_audit_emit"
 _SUPERVISOR_EVENT_COHORT = "supervisor-events"
 _SUPERVISOR_EVENT_OWNER_ATTR = "_supervisor_event_tasks"
-_SUPERVISOR_STREAM_COHORT = "supervisor-streams"
 _SUPERVISOR_STREAM_COUNTER_ATTR = "_supervisor_stream_counter"
 
 
@@ -312,7 +312,7 @@ def _supervisor_stream_tasks(session: Session) -> RuntimeTaskScope:
     tasks = RuntimeTaskScope(
         owner_label="supervisor-stream",
         member_name=f"supervisor_stream_{counter}",
-        cohort=_SUPERVISOR_STREAM_COHORT,
+        cohort=SUPERVISOR_STREAM_COHORT,
         logger=logger,
         failure_message="Supervisor stream worker failed",
         graceful_action=RuntimeTaskAction.CANCEL,

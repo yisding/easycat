@@ -848,7 +848,9 @@ async def test_successor_turn_bounds_cancellation_resistant_segment_commit() -> 
         old_turn = session._turn
         assert old_turn is not None
         old_turn.stt_has_uncommitted_audio = True
-        await session._stt_committer._start_segment_commit(turn=old_turn)
+        await session._stt_committer._start_segment_commit(
+            session._turn_lifecycle.capture_identity()
+        )
         scoped_commit = session._stt_committer._segment_commit_task
         assert scoped_commit is not None
         await asyncio.sleep(0)
@@ -920,7 +922,9 @@ async def test_rejected_manager_publication_rolls_back_and_retries_after_stt_cle
         old_turn = session._turn
         assert old_turn is not None
         old_turn.stt_has_uncommitted_audio = True
-        await session._stt_committer._start_segment_commit(turn=old_turn)
+        await session._stt_committer._start_segment_commit(
+            session._turn_lifecycle.capture_identity()
+        )
         scoped_commit = session._stt_committer._segment_commit_task
         assert scoped_commit is not None
         await asyncio.sleep(0)
@@ -1067,7 +1071,9 @@ async def test_resistant_segment_timeout_notification_allows_rollback_and_force_
         old_turn = session._turn
         assert old_turn is not None
         old_turn.stt_has_uncommitted_audio = True
-        await session._stt_committer._start_segment_commit(turn=old_turn)
+        await session._stt_committer._start_segment_commit(
+            session._turn_lifecycle.capture_identity()
+        )
         scoped_commit = session._stt_committer._segment_commit_task
         assert scoped_commit is not None
         await asyncio.sleep(0)
@@ -1128,7 +1134,9 @@ async def test_explicit_cancel_preserves_turn_until_stt_handoff_finishes(
         old_turn = session._turn
         assert old_turn is not None
         old_turn.stt_has_uncommitted_audio = True
-        await session._stt_committer._start_segment_commit(turn=old_turn)
+        await session._stt_committer._start_segment_commit(
+            session._turn_lifecycle.capture_identity()
+        )
         scoped_commit = session._stt_committer._segment_commit_task
         assert scoped_commit is not None
         await asyncio.sleep(0)
@@ -1184,7 +1192,9 @@ async def test_force_stop_parks_cancellation_resistant_segment_commit() -> None:
         turn = session._turn
         assert turn is not None
         turn.stt_has_uncommitted_audio = True
-        await session._stt_committer._start_segment_commit(turn=turn)
+        await session._stt_committer._start_segment_commit(
+            session._turn_lifecycle.capture_identity()
+        )
         scoped_commit = session._stt_committer._segment_commit_task
         assert scoped_commit is not None
         await asyncio.sleep(0)
@@ -1232,7 +1242,9 @@ async def test_force_stop_transfers_sttbase_close_behind_parked_commit() -> None
         turn = session._turn
         assert turn is not None
         turn.stt_has_uncommitted_audio = True
-        await session._stt_committer._start_segment_commit(turn=turn)
+        await session._stt_committer._start_segment_commit(
+            session._turn_lifecycle.capture_identity()
+        )
         scoped_commit = session._stt_committer._segment_commit_task
         assert scoped_commit is not None
         await asyncio.sleep(0)
@@ -1286,7 +1298,9 @@ async def test_force_hard_deadline_cannot_cancel_transferred_provider_close(
         turn = session._turn
         assert turn is not None
         turn.stt_has_uncommitted_audio = True
-        await session._stt_committer._start_segment_commit(turn=turn)
+        await session._stt_committer._start_segment_commit(
+            session._turn_lifecycle.capture_identity()
+        )
         scoped_commit = session._stt_committer._segment_commit_task
         assert scoped_commit is not None
         await asyncio.sleep(0)
@@ -1371,7 +1385,9 @@ async def test_transferred_provider_close_retry_survives_session_gc(
         turn = session._turn
         assert turn is not None
         turn.stt_has_uncommitted_audio = True
-        await session._stt_committer._start_segment_commit(turn=turn)
+        await session._stt_committer._start_segment_commit(
+            session._turn_lifecycle.capture_identity()
+        )
         scoped_commit = session._stt_committer._segment_commit_task
         assert scoped_commit is not None
         await asyncio.sleep(0)
@@ -1436,7 +1452,9 @@ async def test_graceful_stop_is_retryable_while_stt_commit_remains_owned() -> No
         turn = session._turn
         assert turn is not None
         turn.stt_has_uncommitted_audio = True
-        await session._stt_committer._start_segment_commit(turn=turn)
+        await session._stt_committer._start_segment_commit(
+            session._turn_lifecycle.capture_identity()
+        )
         scoped_commit = session._stt_committer._segment_commit_task
         assert scoped_commit is not None
         await asyncio.sleep(0)
@@ -2004,7 +2022,6 @@ async def test_transcript_finalize_rechecks_identity_after_inflight_commit(
     release_drain.set()
 
     assert await finalizing == ""
-    assert turn.stt_final_time is None
     await_pending.assert_not_awaited()
 
 

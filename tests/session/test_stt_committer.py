@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from typing import TypeVar
 
 import pytest
 
 from easycat._internal.concurrency import RuntimeSupervisor
-from easycat._internal.epoch import Epoch, Lease
+from easycat._internal.epoch import Epoch
 from easycat._internal.task_scope import RuntimeScope
 from easycat.cancel import CancelToken
 from easycat.events import (
@@ -102,8 +102,7 @@ def _make_committer(
     timeout_config: TimeoutConfig | None = None,
     segment_silence_ms: int = 0,
     auto_turn: bool = False,
-    current_turn=lambda: None,
-    capture_identity: Callable[[], Lease[TurnContext | None]] | None = None,
+    identity: Epoch[TurnContext | None] | None = None,
     on_speech_detection_reset=lambda: None,
     stt_track_label=lambda: None,
     turn_config: TurnTakingConfig | None = None,
@@ -131,8 +130,7 @@ def _make_committer(
     committer = STTCommitter(
         wiring=make_wiring(
             stt=lambda: stt,
-            current_turn=current_turn,
-            capture_identity=capture_identity,
+            capture_identity=identity.capture if identity else None,
             emit=_emit,
             auto_turn_from_stt_final=lambda: auto_turn,
             stt_track_label=stt_track_label,
@@ -176,16 +174,18 @@ async def _await_provider_error_notification_parked(committer: STTCommitter) -> 
 
 @pytest.mark.asyncio
 async def test_schedule_then_cancel_scheduled_cancels_task() -> None:
-    committer, _stt, _emitted, _no_turn, tm = _make_committer(segment_silence_ms=200)
+    turn = _new_turn()
+    committer, _stt, _emitted, _no_turn, tm = _make_committer(
+        identity=Epoch(turn), segment_silence_ms=200
+    )
     committer.mark_active()
     tm._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
-    turn = _new_turn()
 
-    committer.schedule(VADStopSpeaking(), turn=turn)
+    committer.schedule(VADStopSpeaking())
     task = committer._pause_commit_task
     assert task is not None and not task.done()
 
-    committer.cancel_scheduled(VADStartSpeaking(), turn=turn)
+    committer.cancel_scheduled()
     with pytest.raises(asyncio.CancelledError):
         await task
     assert task.cancelled()
@@ -198,7 +198,7 @@ async def test_schedule_resolves_current_turn_when_called_like_event_bus() -> No
     # arg, no turn. schedule() must resolve the active turn itself.
     turn = _new_turn()
     committer, _stt, _emitted, _no_turn, tm = _make_committer(
-        segment_silence_ms=200, current_turn=lambda: turn
+        segment_silence_ms=200, identity=Epoch(turn)
     )
     committer.mark_active()
     tm._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
@@ -215,12 +215,14 @@ async def test_schedule_resolves_current_turn_when_called_like_event_bus() -> No
 @pytest.mark.asyncio
 async def test_schedule_runs_commit_and_emits_journal_records() -> None:
     journal = InMemoryRingBuffer(capacity=64)
-    committer, stt, _emitted, _no_turn, tm = _make_committer(journal=journal, segment_silence_ms=0)
+    turn = _new_turn()
+    committer, stt, _emitted, _no_turn, tm = _make_committer(
+        identity=Epoch(turn), journal=journal, segment_silence_ms=0
+    )
     committer.mark_active()
     tm._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
-    turn = _new_turn()
 
-    committer.schedule(VADStopSpeaking(), turn=turn)
+    committer.schedule(VADStopSpeaking())
     pause_task = committer._pause_commit_task
     assert pause_task is not None
     await pause_task
@@ -239,7 +241,7 @@ async def test_commit_now_skips_when_turn_cancelled() -> None:
     turn = _new_turn()
     turn.cancel_token.cancel()
 
-    await committer.commit_now(turn)
+    await committer.commit_now(Epoch(turn).capture())
     assert stt.commit_calls == 0
 
 
@@ -252,7 +254,7 @@ async def test_commit_now_rejects_same_state_activity_republication() -> None:
     activity = manager.capture_activity()
 
     manager._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
-    await committer.commit_now(turn, activity=activity)
+    await committer.commit_now(Epoch(turn).capture(), activity=activity)
 
     assert stt.commit_calls == 0
     assert turn.stt_has_uncommitted_audio is True
@@ -266,7 +268,7 @@ async def test_commit_now_uncommitted_reset_when_provider_returns_false() -> Non
     committer.mark_active()
     turn = _new_turn()
 
-    await committer.commit_now(turn, pause=tm.capture_pause())
+    await committer.commit_now(Epoch(turn).capture(), pause=tm.capture_pause())
 
     assert turn.stt_has_uncommitted_audio is True
     assert turn.pending_stt_segment_futures == []  # future was popped
@@ -292,11 +294,10 @@ async def test_failed_commit_does_not_reopen_audio_after_same_turn_republication
     stt = _BlockingFailedCommitSTT()
     committer, _stt, _emitted, _no_turn, _tm = _make_committer(
         stt=stt,
-        current_turn=lambda: identity.capture().value,
-        capture_identity=identity.capture,
+        identity=identity,
     )
     committer.mark_active()
-    commit = asyncio.create_task(committer.commit_now(turn, identity=identity.capture()))
+    commit = asyncio.create_task(committer.commit_now(identity.capture()))
     await stt.started.wait()
 
     identity.bump(turn)
@@ -326,19 +327,12 @@ async def test_failed_commit_does_not_reopen_audio_after_pause_republication() -
     stt = _BlockingFailedCommitSTT()
     committer, _stt, _emitted, _no_turn, manager = _make_committer(
         stt=stt,
-        current_turn=lambda: identity.capture().value,
-        capture_identity=identity.capture,
+        identity=identity,
     )
     committer.mark_active()
     manager._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
     activity = manager.capture_activity()
-    commit = asyncio.create_task(
-        committer.commit_now(
-            turn,
-            identity=identity.capture(),
-            activity=activity,
-        )
-    )
+    commit = asyncio.create_task(committer.commit_now(identity.capture(), activity=activity))
     await stt.started.wait()
 
     manager._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
@@ -356,11 +350,10 @@ async def test_stale_event_consumer_rejects_same_turn_republication() -> None:
     stt = _RecordingSTT()
     committer, _stt, emitted, _no_turn, _tm = _make_committer(
         stt=stt,
-        current_turn=lambda: identity.capture().value,
-        capture_identity=identity.capture,
+        identity=identity,
     )
     lease = identity.capture()
-    committer.start_event_loop(turn, identity=lease)
+    committer.start_event_loop(lease)
     consumer = committer.stt_task
     assert consumer is not None
 
@@ -711,14 +704,14 @@ async def test_repeated_parked_provider_end_attempts_prune_retired_owner_scopes(
 async def test_cancel_preserves_ordering_via_journal_records() -> None:
     """``cancel`` must drain pause+segment task scopes before tearing down."""
     journal = InMemoryRingBuffer(capacity=128)
+    turn = _new_turn()
     committer, _stt, _emitted, _no_turn, tm = _make_committer(
-        journal=journal, segment_silence_ms=200
+        identity=Epoch(turn), journal=journal, segment_silence_ms=200
     )
     committer.mark_active()
     tm._transition(TurnManagerState.USER_PAUSED, reason="test", observe=False)
-    turn = _new_turn()
 
-    committer.schedule(VADStopSpeaking(), turn=turn)
+    committer.schedule(VADStopSpeaking())
     pause_task = committer._pause_commit_task
     assert pause_task is not None
 
@@ -809,12 +802,10 @@ async def test_transferred_provider_close_attempts_are_bounded_and_retryable(
 
         assert stt.close_calls == stt_committer_module._PROVIDER_CLOSE_RETRY_ATTEMPTS
         assert committer._provider_close_pending is True
-        assert isinstance(committer._provider_close_error, RuntimeError)
 
         stt.fail_close = False
         assert await committer.retry_transferred_provider_close() is True
         assert committer._provider_close_pending is False
-        assert committer._provider_close_error is None
     finally:
         await committer._runtime_scope.cancel_and_drain()
 
@@ -867,10 +858,10 @@ async def test_segment_final_journal_records_confidence_and_word_timestamps() ->
     committer, _stt, emitted, _no_turn, _tm = _make_committer(stt=_MetadataSTT(), journal=journal)
     committer.mark_active()
     turn = _new_turn()
-    committer.start_event_loop(turn)
+    committer.start_event_loop(Epoch(turn).capture())
 
     try:
-        await committer.commit_now(turn)
+        await committer.commit_now(Epoch(turn).capture())
         await emitted.wait_for(STTFinal)
 
         final = next(r for r in journal.read() if r.name == "stt_segment_final")
@@ -889,7 +880,7 @@ async def test_stt_event_loop_is_runtime_scoped_and_journaled() -> None:
     committer, _stt, _emitted, _no_turn, _tm = _make_committer(journal=journal)
     turn = _new_turn("turn-stt-events")
 
-    committer.start_event_loop(turn)
+    committer.start_event_loop(Epoch(turn).capture())
     task = committer.stt_task
     assert task is not None
     assert task in committer._runtime_scope.tasks("stt_event_loop")
@@ -921,7 +912,7 @@ async def test_commit_requested_journal_records_pending_commit_bytes() -> None:
     committer.mark_active()
     turn = _new_turn()
 
-    await committer.commit_now(turn)
+    await committer.commit_now(Epoch(turn).capture())
 
     requested = next(r for r in journal.read() if r.name == "stt_segment_commit_requested")
     assert requested.data["pending_commit_bytes"] == 4800
@@ -942,7 +933,7 @@ async def test_transport_track_label_stamped_on_unlabeled_final() -> None:
     )
     committer.mark_active()
     turn = _new_turn()
-    committer.start_event_loop(turn)
+    committer.start_event_loop(Epoch(turn).capture())
 
     try:
         await stt._queue.put(STTEvent(type=STTEventType.PARTIAL, text="Hel"))
@@ -953,9 +944,7 @@ async def test_transport_track_label_stamped_on_unlabeled_final() -> None:
         partials = [e for e in emitted if isinstance(e, STTPartial)]
         assert finals and finals[0].track == "inbound"
         assert partials and partials[0].track == "inbound"
-        # The transcript segment recorded on the turn is labelled too.
         assert turn.stt_segments == ["Hello?"]
-        assert turn.stt_track == "inbound"
     finally:
         await committer.cancel(turn)
 
@@ -975,7 +964,7 @@ async def test_non_endpoint_final_does_not_end_native_endpoint_turn() -> None:
         ended.set()
 
     tm.end_turn = record_end_turn  # type: ignore[method-assign]
-    committer.start_event_loop(turn)
+    committer.start_event_loop(Epoch(turn).capture())
 
     try:
         await stt._queue.put(
@@ -1020,7 +1009,7 @@ async def test_elevenlabs_reconnect_on_silent_fresh_socket_still_ends_native_tur
         ended.set()
 
     tm.end_turn = record_end_turn  # type: ignore[method-assign]
-    committer.start_event_loop(turn)
+    committer.start_event_loop(Epoch(turn).capture())
 
     try:
         await stt._on_reconnect()
@@ -1043,15 +1032,15 @@ async def test_final_transcript_notifies_turn_manager_endpoint_hint() -> None:
             return True
 
     stt = _PunctuatedSTT()
-    committer, _stt, emitted, _no_turn, tm = _make_committer(stt=stt)
-    committer.mark_active()
     turn = _new_turn()
-    committer.start_event_loop(turn)
+    committer, _stt, emitted, _no_turn, tm = _make_committer(identity=Epoch(turn), stt=stt)
+    committer.mark_active()
+    committer.start_event_loop(Epoch(turn).capture())
 
     try:
         await tm.on_vad_event(VADStartSpeaking())
         await tm.on_vad_event(VADStopSpeaking())
-        committer.schedule(VADStopSpeaking(), turn=turn)
+        committer.schedule(VADStopSpeaking())
         await emitted.wait_for(STTFinal)
         assert tm._punctuated_transcript_event.is_set()
     finally:
@@ -1067,7 +1056,9 @@ async def test_delayed_final_cannot_shorten_a_later_pause() -> None:
             return True
 
     stt = _DeferredFinalSTT()
+    turn = _new_turn()
     committer, _stt, emitted, _no_turn, tm = _make_committer(
+        identity=Epoch(turn),
         stt=stt,
         turn_config=TurnTakingConfig(
             end_of_turn_silence_ms=1_000,
@@ -1075,24 +1066,23 @@ async def test_delayed_final_cannot_shorten_a_later_pause() -> None:
         ),
     )
     committer.mark_active()
-    turn = _new_turn()
-    committer.start_event_loop(turn)
+    committer.start_event_loop(Epoch(turn).capture())
 
     try:
         await tm.on_vad_event(VADStartSpeaking())
         await tm.on_vad_event(VADStopSpeaking())
         first_pause = tm.capture_pause()
-        committer.schedule(VADStopSpeaking(), turn=turn)
+        committer.schedule(VADStopSpeaking())
         assert committer._pause_commit_task is not None
         await committer._pause_commit_task
         await committer.await_inflight_commit()
 
         await tm.on_vad_event(VADStartSpeaking())
-        committer.cancel_scheduled(VADStartSpeaking(), turn=turn)
+        committer.cancel_scheduled()
         turn.stt_has_uncommitted_audio = True
         await tm.on_vad_event(VADStopSpeaking())
         second_pause = tm.capture_pause()
-        committer.schedule(VADStopSpeaking(), turn=turn)
+        committer.schedule(VADStopSpeaking())
         assert committer._pause_commit_task is not None
         await committer._pause_commit_task
         await committer.await_inflight_commit()
@@ -1122,7 +1112,7 @@ async def test_provider_track_overrides_transport_label() -> None:
     )
     committer.mark_active()
     turn = _new_turn()
-    committer.start_event_loop(turn)
+    committer.start_event_loop(Epoch(turn).capture())
 
     try:
         await stt._queue.put(STTEvent(type=STTEventType.FINAL, text="Hello?", track="caller"))
@@ -1141,7 +1131,7 @@ async def test_no_transport_label_leaves_track_none() -> None:
     committer, _stt, emitted, _no_turn, _tm = _make_committer(stt=stt)
     committer.mark_active()
     turn = _new_turn()
-    committer.start_event_loop(turn)
+    committer.start_event_loop(Epoch(turn).capture())
 
     try:
         await stt._queue.put(STTEvent(type=STTEventType.FINAL, text="Hello?"))

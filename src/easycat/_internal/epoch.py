@@ -96,3 +96,7 @@ class Lease(Generic[_T]):
         except RuntimeError as exc:
             raise RuntimeError("Lease.guard() requires a running event loop") from exc
         return self.is_current()
+
+    def holds(self, value: object) -> bool:
+        """Whether the epoch still publishes *value*, on the event loop like :meth:`guard`."""
+        return self.value is value and self.guard()
