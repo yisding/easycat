@@ -1,14 +1,18 @@
-"""How the state machine of an outbound call decides that a machine answered."""
+"""An outbound call changes between a machine and a person after it was classified."""
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
 
 import pytest
 
 from easycat.events import (
     CallAnswered,
     CallEnded,
+    Event,
     EventBus,
     STTFinal,
     VoicemailDetected,
@@ -19,385 +23,166 @@ from easycat.telephony.call_state import (
     OutboundCallStateMachine,
 )
 
+HUMAN = OutboundCallState.HUMAN
+VOICEMAIL = OutboundCallState.VOICEMAIL
 
-class TestLateVoicemailDetection:
-    async def test_human_to_voicemail_on_late_beep(self) -> None:
-        """A VoicemailDetected(machine) during the late window transitions HUMAN → VOICEMAIL."""
-        bus = EventBus()
-        sm = OutboundCallStateMachine(
-            bus, classification_timeout_s=60, late_voicemail_window_s=5.0
-        )
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="human"))
-            assert sm.state == OutboundCallState.HUMAN
-            # Late beep detected while still within window.
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-        finally:
-            sm.stop()
-
-    async def test_late_voicemail_ignored_after_window_expires(self) -> None:
-        """After the late voicemail window closes, machine events stay in HUMAN."""
-        bus = EventBus()
-        sm = OutboundCallStateMachine(
-            bus, classification_timeout_s=60, late_voicemail_window_s=0.05
-        )
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="human"))
-            assert sm.state == OutboundCallState.HUMAN
-            # Wait for window to expire.
-            await asyncio.sleep(0.3)
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert sm.state == OutboundCallState.HUMAN
-        finally:
-            sm.stop()
-
-    async def test_late_voicemail_disabled_by_default(self) -> None:
-        """With late_voicemail_window_s=0, HUMAN ignores late machine events."""
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="human"))
-            assert sm.state == OutboundCallState.HUMAN
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert sm.state == OutboundCallState.HUMAN
-        finally:
-            sm.stop()
-
-    async def test_late_voicemail_emits_state_change(self) -> None:
-        """HUMAN → VOICEMAIL transition emits CallStateChanged."""
-        bus = EventBus()
-        changes: list[CallStateChanged] = []
-        bus.subscribe(CallStateChanged, changes.append)
-        sm = OutboundCallStateMachine(
-            bus, call_sid="CA1", classification_timeout_s=60, late_voicemail_window_s=5.0
-        )
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="human"))
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-            # Find the HUMAN → VOICEMAIL transition.
-            late = [c for c in changes if c.old == OutboundCallState.HUMAN]
-            assert len(late) == 1
-            assert late[0].new == OutboundCallState.VOICEMAIL
-        finally:
-            sm.stop()
-
-    async def test_late_voicemail_window_cancelled_on_call_end(self) -> None:
-        """CallEnded cancels the late voicemail window."""
-        bus = EventBus()
-        sm = OutboundCallStateMachine(
-            bus, classification_timeout_s=60, late_voicemail_window_s=60.0
-        )
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="human"))
-            assert sm.state == OutboundCallState.HUMAN
-            assert sm._timers.active("late_voicemail_window")
-            await bus.emit(CallEnded(call_sid="CA1"))
-            assert sm.state == OutboundCallState.ENDED
-            assert not sm._timers.active("late_voicemail_window")
-        finally:
-            sm.stop()
-
-    async def test_late_voicemail_respects_fused_voicemail(self) -> None:
-        """With expect_fused_voicemail=True, raw AMD events are still ignored."""
-        bus = EventBus()
-        sm = OutboundCallStateMachine(
-            bus,
-            classification_timeout_s=60,
-            late_voicemail_window_s=5.0,
-            expect_fused_voicemail=True,
-        )
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="human", source="fusion"))
-            assert sm.state == OutboundCallState.HUMAN
-            # Raw AMD event should be ignored.
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert sm.state == OutboundCallState.HUMAN
-            # Fused event should trigger late voicemail.
-            await bus.emit(VoicemailDetected(result="machine", source="fusion"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-        finally:
-            sm.stop()
+PERSON = VoicemailDetected(result="human")
+MACHINE = VoicemailDetected(result="machine")
+FUSED_PERSON = VoicemailDetected(result="human", source="fusion")
+FUSED_MACHINE = VoicemailDetected(result="machine", source="fusion")
 
 
-class TestVoicemailPickupDetection:
-    async def test_voicemail_to_human_on_conversational_stt(self) -> None:
-        """Conversational STTFinal during VOICEMAIL transitions to HUMAN."""
-        bus = EventBus()
-        sm = OutboundCallStateMachine(
-            bus, classification_timeout_s=60, voicemail_pickup_window_s=5.0
-        )
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-            await bus.emit(STTFinal(text="Hello?", track="inbound"))
-            assert sm.state == OutboundCallState.HUMAN
-        finally:
-            sm.stop()
+def heard(text: str, track: str | None = "inbound") -> STTFinal:
+    return STTFinal(text=text, track=track)
 
-    async def test_voicemail_pickup_ignored_after_window_expires(self) -> None:
-        """After the pickup window closes, conversational STT stays in VOICEMAIL."""
-        bus = EventBus()
-        sm = OutboundCallStateMachine(
-            bus, classification_timeout_s=60, voicemail_pickup_window_s=0.05
-        )
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-            await asyncio.sleep(0.3)
-            await bus.emit(STTFinal(text="Hello?"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-        finally:
-            sm.stop()
 
-    async def test_voicemail_pickup_disabled_by_default(self) -> None:
-        """With voicemail_pickup_window_s=0 (default), VOICEMAIL ignores pickup signals."""
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-            await bus.emit(STTFinal(text="Hello?"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-        finally:
-            sm.stop()
+@asynccontextmanager
+async def answered_call(bus: EventBus, **settings: Any) -> AsyncIterator[OutboundCallStateMachine]:
+    machine = OutboundCallStateMachine(bus, classification_timeout_s=60, **settings)
+    machine.start()
+    try:
+        await bus.emit(CallAnswered(call_sid="CA1"))
+        yield machine
+    finally:
+        machine.stop()
 
-    async def test_voicemail_system_prompt_does_not_trigger_pickup(self) -> None:
-        """Voicemail system prompts do not trigger VOICEMAIL → HUMAN."""
-        bus = EventBus()
-        sm = OutboundCallStateMachine(
-            bus, classification_timeout_s=60, voicemail_pickup_window_s=5.0
-        )
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-            await bus.emit(STTFinal(text="Please leave a message after the beep", track="inbound"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-        finally:
-            sm.stop()
 
-    @pytest.mark.parametrize(
-        "text",
-        [
-            pytest.param("You've reached Sarah.", id="ascii-youve"),
-            pytest.param("Sorry, I can't come to the phone.", id="ascii-cant"),
-            pytest.param(
-                "You\u2019ve reached Sarah.",
-                id="typographic-youve",
-            ),
-            pytest.param(
-                "Sorry, I can\u2019t come to the phone.",
-                id="typographic-cant",
-            ),
-        ],
-    )
-    async def test_voicemail_greeting_contraction_does_not_trigger_pickup(self, text: str) -> None:
-        """A greeting line is not a pickup, whichever apostrophe STT emits."""
-        bus = EventBus()
-        sm = OutboundCallStateMachine(
-            bus, classification_timeout_s=60, voicemail_pickup_window_s=5.0
-        )
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-            await bus.emit(STTFinal(text=text, track="inbound"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-        finally:
-            sm.stop()
+LATE = {"late_voicemail_window_s": 5.0}
+PICKUP = {"voicemail_pickup_window_s": 5.0}
+FUSED = {"expect_fused_voicemail": True}
 
-    async def test_missing_track_stt_ignored_during_voicemail(self) -> None:
-        """Untracked STTFinal events do not trigger VOICEMAIL → HUMAN."""
-        bus = EventBus()
-        sm = OutboundCallStateMachine(
-            bus, classification_timeout_s=60, voicemail_pickup_window_s=5.0
-        )
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-            await bus.emit(STTFinal(text="Hello?"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-        finally:
-            sm.stop()
 
-    async def test_outbound_track_stt_ignored_during_voicemail(self) -> None:
-        """Bot's own speech (outbound track) does not trigger pickup."""
-        bus = EventBus()
-        sm = OutboundCallStateMachine(
-            bus, classification_timeout_s=60, voicemail_pickup_window_s=5.0
-        )
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-            ev = STTFinal(text="Hello?", track="outbound")
-            await bus.emit(ev)
-            assert sm.state == OutboundCallState.VOICEMAIL
-        finally:
-            sm.stop()
+@pytest.mark.parametrize(
+    ("settings", "steps"),
+    [
+        pytest.param(LATE, [(PERSON, HUMAN), (MACHINE, VOICEMAIL)], id="a late beep"),
+        pytest.param({}, [(PERSON, HUMAN), (MACHINE, HUMAN)], id="a late beep, no window"),
+        pytest.param(
+            {**LATE, **FUSED},
+            [(FUSED_PERSON, HUMAN), (MACHINE, HUMAN), (FUSED_MACHINE, VOICEMAIL)],
+            id="a late beep, only the fused verdict counts",
+        ),
+        pytest.param(PICKUP, [(MACHINE, VOICEMAIL), (heard("Hello?"), HUMAN)], id="a pickup"),
+        pytest.param(
+            {}, [(MACHINE, VOICEMAIL), (heard("Hello?"), VOICEMAIL)], id="a pickup, no window"
+        ),
+        pytest.param(
+            PICKUP, [(MACHINE, VOICEMAIL), (FUSED_PERSON, HUMAN)], id="a verdict of a pickup"
+        ),
+        pytest.param(
+            {**PICKUP, **FUSED},
+            [(FUSED_MACHINE, VOICEMAIL), (PERSON, VOICEMAIL)],
+            id="a pickup, only the fused verdict counts",
+        ),
+        pytest.param(
+            {**LATE, **PICKUP},
+            [(PERSON, HUMAN), (MACHINE, VOICEMAIL), (heard("Yeah?"), HUMAN)],
+            id="there and back",
+        ),
+    ],
+)
+async def test_the_state_after_each_event(
+    settings: dict[str, Any], steps: list[tuple[Event, OutboundCallState]]
+) -> None:
+    bus = EventBus()
+    changes: list[OutboundCallState] = []
+    async with answered_call(bus, **settings) as machine:
+        states = [machine.state]
+        bus.subscribe(CallStateChanged, lambda change: changes.append(change.new))
+        for event, state in steps:
+            await bus.emit(event)
+            assert machine.state == state, event
+            if state != states[-1]:
+                states.append(state)
 
-    @pytest.mark.parametrize("track", ["inbound", "inbound_track", "caller", "INBOUND"])
-    async def test_whitelisted_inbound_tracks_trigger_pickup(self, track: str) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(
-            bus, classification_timeout_s=60, voicemail_pickup_window_s=5.0
-        )
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-            await bus.emit(STTFinal(text="Hello?", track=track))
-            assert sm.state == OutboundCallState.HUMAN
-        finally:
-            sm.stop()
+    assert changes == states[1:]
 
-    async def test_voicemail_pickup_emits_state_change(self) -> None:
-        """VOICEMAIL → HUMAN transition emits CallStateChanged."""
-        bus = EventBus()
-        changes: list[CallStateChanged] = []
-        bus.subscribe(CallStateChanged, changes.append)
-        sm = OutboundCallStateMachine(
-            bus,
-            call_sid="CA1",
-            classification_timeout_s=60,
-            voicemail_pickup_window_s=5.0,
-        )
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="machine"))
-            await bus.emit(STTFinal(text="Hello?", track="inbound"))
-            assert sm.state == OutboundCallState.HUMAN
-            pickup = [c for c in changes if c.old == OutboundCallState.VOICEMAIL]
-            assert len(pickup) == 1
-            assert pickup[0].new == OutboundCallState.HUMAN
-        finally:
-            sm.stop()
 
-    async def test_gate_reopens_on_voicemail_to_human(self) -> None:
-        """Classification gate reopens when VOICEMAIL transitions to HUMAN."""
-        bus = EventBus()
-        sm = OutboundCallStateMachine(
-            bus,
-            classification_timeout_s=60,
-            classification_gate=True,
-            voicemail_pickup_window_s=5.0,
-        )
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            assert sm.gate.is_buffering
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-            # Gate fully opens after discard: the opener is dropped but later
-            # TTS (e.g. a leave-message drop, or agent speech on pickup) must
-            # reach the transport rather than buffer with no timeout to flush.
-            assert not sm.gate.is_buffering
-            await bus.emit(STTFinal(text="Hello?", track="inbound"))
-            assert sm.state == OutboundCallState.HUMAN
-            assert not sm.gate.is_buffering
-        finally:
-            sm.stop()
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Please leave a message after the beep",
+        "You've reached Sarah.",
+        "Sorry, I can't come to the phone.",
+        "You\u2019ve reached Sarah.",
+        "Sorry, I can\u2019t come to the phone.",
+    ],
+)
+async def test_the_greeting_of_a_machine_is_not_a_pickup(text: str) -> None:
+    bus = EventBus()
+    async with answered_call(bus, **PICKUP) as machine:
+        await bus.emit(MACHINE)
+        await bus.emit(heard(text))
 
-    async def test_voicemail_to_human_via_voicemail_detected_event(self) -> None:
-        """VoicemailDetected(result='human') during VOICEMAIL transitions to HUMAN."""
-        bus = EventBus()
-        sm = OutboundCallStateMachine(
-            bus, classification_timeout_s=60, voicemail_pickup_window_s=5.0
-        )
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-            await bus.emit(VoicemailDetected(result="human", source="fusion"))
-            assert sm.state == OutboundCallState.HUMAN
-        finally:
-            sm.stop()
+        assert machine.state == VOICEMAIL
 
-    async def test_voicemail_pickup_raw_amd_ignored_with_fusion(self) -> None:
-        """With expect_fused_voicemail=True, raw AMD human events are ignored."""
-        bus = EventBus()
-        sm = OutboundCallStateMachine(
-            bus,
-            classification_timeout_s=60,
-            voicemail_pickup_window_s=5.0,
-            expect_fused_voicemail=True,
-        )
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="machine", source="fusion"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-            # Raw AMD human event (no source) should be filtered.
-            await bus.emit(VoicemailDetected(result="human"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-        finally:
-            sm.stop()
 
-    async def test_voicemail_pickup_window_cancelled_on_call_end(self) -> None:
-        """CallEnded cancels the voicemail pickup window."""
-        bus = EventBus()
-        sm = OutboundCallStateMachine(
-            bus, classification_timeout_s=60, voicemail_pickup_window_s=60.0
-        )
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-            assert sm._timers.active("voicemail_pickup_window")
-            await bus.emit(CallEnded(call_sid="CA1"))
-            assert sm.state == OutboundCallState.ENDED
-            assert not sm._timers.active("voicemail_pickup_window")
-        finally:
-            sm.stop()
+@pytest.mark.parametrize(
+    ("track", "state"),
+    [
+        ("inbound", HUMAN),
+        ("inbound_track", HUMAN),
+        ("caller", HUMAN),
+        ("INBOUND", HUMAN),
+        ("outbound", VOICEMAIL),
+        (None, VOICEMAIL),
+    ],
+)
+async def test_only_the_other_side_can_pick_up(
+    track: str | None, state: OutboundCallState
+) -> None:
+    bus = EventBus()
+    async with answered_call(bus, **PICKUP) as machine:
+        await bus.emit(MACHINE)
+        await bus.emit(heard("Hello?", track))
 
-    async def test_roundtrip_human_voicemail_human(self) -> None:
-        """HUMAN → VOICEMAIL (late) → HUMAN (pickup) roundtrip works."""
-        bus = EventBus()
-        sm = OutboundCallStateMachine(
-            bus,
-            classification_timeout_s=60,
-            late_voicemail_window_s=5.0,
-            voicemail_pickup_window_s=5.0,
-        )
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="human"))
-            assert sm.state == OutboundCallState.HUMAN
-            # Late voicemail reclassification.
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-            # Human picks up during voicemail.
-            await bus.emit(STTFinal(text="Yeah?", track="inbound"))
-            assert sm.state == OutboundCallState.HUMAN
-        finally:
-            sm.stop()
+        assert machine.state == state
+
+
+@pytest.mark.parametrize(
+    ("window", "first", "late"),
+    [
+        ("late_voicemail_window_s", PERSON, MACHINE),
+        ("voicemail_pickup_window_s", MACHINE, heard("Hello?")),
+    ],
+)
+async def test_a_window_closes(window: str, first: Event, late: Event) -> None:
+    bus = EventBus()
+    async with answered_call(bus, **{window: 0.05}) as machine:
+        await bus.emit(first)
+        state = machine.state
+        await asyncio.sleep(0.3)
+
+        await bus.emit(late)
+
+        assert machine.state == state
+
+
+@pytest.mark.parametrize(
+    ("window", "verdict"),
+    [("late_voicemail_window", PERSON), ("voicemail_pickup_window", MACHINE)],
+)
+async def test_the_end_of_the_call_closes_a_window(window: str, verdict: Event) -> None:
+    bus = EventBus()
+    async with answered_call(bus, **{f"{window}_s": 60.0}) as machine:
+        await bus.emit(verdict)
+        assert machine._timers.active(window)
+
+        await bus.emit(CallEnded(call_sid="CA1"))
+
+        assert machine.state == OutboundCallState.ENDED
+        assert not machine._timers.active(window)
+
+
+async def test_a_machine_opens_the_gate_and_drops_the_opener() -> None:
+    """A message to leave, or the answer to a pickup, would wait forever otherwise."""
+    bus = EventBus()
+    async with answered_call(bus, classification_gate=True, **PICKUP) as machine:
+        assert machine.gate.is_buffering
+
+        await bus.emit(MACHINE)
+        assert not machine.gate.is_buffering
+
+        await bus.emit(heard("Hello?"))
+        assert machine.state == HUMAN
+        assert not machine.gate.is_buffering
