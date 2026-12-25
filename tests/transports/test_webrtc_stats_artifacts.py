@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
-from pathlib import Path
 
 import pytest
 
-import easycat.transports.webrtc as webrtc_mod
 from easycat.transports.webrtc_stats import append_webrtc_stats_record
 
 from ._webrtc_fakes import _FakeSameOriginJsonRequest, _signaling_handlers
@@ -167,19 +165,3 @@ class TestWebRTCStatsArtifact:
             append_webrtc_stats_record(stats_path, {"sequence": float("-inf")})
 
         assert not stats_path.exists()
-
-    def test_bundled_client_posts_webrtc_stats_milestones(self):
-        html_path = Path(webrtc_mod.__file__).with_name("static") / "webrtc_client.html"
-        html = html_path.read_text(encoding="utf-8")
-
-        # The client prefixes its requests with the ``?webrtc=`` base, so the page
-        # also works behind a proxy that serves this app under a path.
-        assert 'fetch(baseUrl + WEBRTC_BASE + "/stats"' in html
-        assert 'safeWebRTCBase(new URLSearchParams(location.search).get("webrtc") || "")' in html
-        for label in (
-            "before_speech",
-            "client_speech_end",
-            "first_received_audio",
-            "teardown",
-        ):
-            assert f'postStatsSnapshot("{label}"' in html

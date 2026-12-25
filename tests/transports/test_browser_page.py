@@ -1,4 +1,4 @@
-"""WebRTC auth, browser event channel, and playground tests."""
+"""The page of the browser mode, and the messages that it gets from the server."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from easycat.transports.webrtc import WebRTCTransport, WebRTCTransportConfig
 
 from ._webrtc_fakes import (
     _HAS_WEBRTC_DEPS,
-    _FakeAuthorizedOfferRequest,
     _FakeEventsChannel,
     _FakeOfferRequest,
     _FakeRTCPeerConnection,
@@ -22,6 +21,8 @@ from ._webrtc_fakes import (
     _install_fake_webrtc_modules,
     _UsesPytestTcpPortFactory,
 )
+
+PAGE = (Path(webrtc_mod.__file__).parent / "static" / "webrtc_client.html").read_text("utf-8")
 
 
 class TestWebRTCBrowserEventChannel:
@@ -85,45 +86,12 @@ class TestWebRTCBrowserEventChannel:
         assert closed.sent == []
 
 
-class TestWebRTCAuthToken:
-    """Optional shared-token auth mirroring the WebSocket/docker defaults."""
-
-    async def test_offer_rejects_missing_token(self):
-        transport = WebRTCTransport(WebRTCTransportConfig(auth_token="sekrit"))
-        transport._prepare_external_signaling(_FakeWeb)
-
-        response = await transport._handle_offer(_FakeOfferRequest())
-
-        assert response.status == 401
-
-    async def test_offer_accepts_bearer_token(self, monkeypatch):
-        _install_fake_webrtc_modules(monkeypatch)
-        transport = WebRTCTransport(WebRTCTransportConfig(auth_token="sekrit"))
-        transport._prepare_external_signaling(_FakeWeb)
-
-        response = await transport._handle_offer(_FakeAuthorizedOfferRequest("sekrit"))
-
-        assert response.status == 200
-
-    async def test_offer_rejects_wrong_bearer_token(self):
-        transport = WebRTCTransport(WebRTCTransportConfig(auth_token="sekrit"))
-        transport._prepare_external_signaling(_FakeWeb)
-
-        response = await transport._handle_offer(_FakeAuthorizedOfferRequest("wrong"))
-
-        assert response.status == 401
-
-
-def test_bundled_client_renders_playground_ui():
-    """Served-page smoke: transcript, interruption, latency, events channel."""
-    html_path = Path(webrtc_mod.__file__).with_name("static") / "webrtc_client.html"
-    html = html_path.read_text(encoding="utf-8")
-
-    assert 'pc.createDataChannel("events")' in html
-    assert 'id="transcript"' in html
-    assert 'id="latency"' in html
-    assert 'id="interruption"' in html
-    assert "handleServerEvent" in html
+def test_the_page_shows_the_conversation_and_hides_the_token() -> None:
+    assert 'pc.createDataChannel("events")' in PAGE
+    assert 'id="transcript"' in PAGE
+    assert 'id="latency"' in PAGE
+    assert 'id="interruption"' in PAGE
+    assert "handleServerEvent" in PAGE
     for message_type in (
         "stt_partial",
         "stt_final",
@@ -133,19 +101,34 @@ def test_bundled_client_renders_playground_ui():
         "interruption",
         "turn_latency",
     ):
-        assert f'"{message_type}"' in html
-    assert 'new URLSearchParams(current.hash.replace(/^#/, ""))' in html
-    assert 'current.searchParams.has("token")' in html
-    assert 'current.searchParams.get("token")' not in html
-    assert "Ignoring ?token= bootstrap" in html
-    assert 'history.replaceState(null, "",' in html
-    assert "authHeaders(" in html
+        assert f'"{message_type}"' in PAGE
+    assert 'new URLSearchParams(current.hash.replace(/^#/, ""))' in PAGE
+    assert 'current.searchParams.has("token")' in PAGE
+    assert 'current.searchParams.get("token")' not in PAGE
+    assert "Ignoring ?token= bootstrap" in PAGE
+    assert 'history.replaceState(null, "",' in PAGE
+    assert '<meta name="referrer" content="no-referrer">' in PAGE
+    assert "authHeaders(" in PAGE
+
+
+def test_the_page_reports_its_statistics_at_four_moments() -> None:
+    # The client prefixes its requests with the ``?webrtc=`` base, so the page
+    # also works behind a proxy that serves this app under a path.
+    assert 'fetch(baseUrl + WEBRTC_BASE + "/stats"' in PAGE
+    assert 'safeWebRTCBase(new URLSearchParams(location.search).get("webrtc") || "")' in PAGE
+    for label in (
+        "before_speech",
+        "client_speech_end",
+        "first_received_audio",
+        "teardown",
+    ):
+        assert f'postStatsSnapshot("{label}"' in PAGE
 
 
 @pytest.mark.integration_socket
 @pytest.mark.skipif(not _HAS_WEBRTC_DEPS, reason="aiortc/aiohttp not installed")
-class TestWebRTCServedPlaygroundPage(_UsesPytestTcpPortFactory):
-    async def test_bundled_client_served_with_playground_widgets(self):
+class TestServedPage(_UsesPytestTcpPortFactory):
+    async def test_the_transport_serves_the_page(self):
         import aiohttp
 
         port = self._unused_port()
@@ -160,10 +143,7 @@ class TestWebRTCServedPlaygroundPage(_UsesPytestTcpPortFactory):
         finally:
             await transport.disconnect()
 
-        assert 'pc.createDataChannel("events")' in html
-        assert 'id="transcript"' in html
-        assert 'id="latency"' in html
-        assert 'id="interruption"' in html
+        assert html == PAGE
 
     async def test_connect_wires_browser_event_forwarder_to_session_bus(self):
         from easycat.events import STTFinal

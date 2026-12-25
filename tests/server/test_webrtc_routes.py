@@ -322,6 +322,49 @@ async def test_an_offer_over_the_limit_is_refused(
 
 
 @pytest.mark.integration_socket
+async def test_a_wrong_offer_starts_no_session(
+    fake_webrtc: None, client: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with (
+        running_server("browser", monkeypatch) as server,
+        client.post(f"{server.http_url}/offer", json={"sdp": "", "type": "offer"}) as resp,
+    ):
+        assert resp.status == 400
+        assert server.sessions == []
+
+
+@pytest.mark.integration_socket
+async def test_health_reports_the_capacity(
+    client: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with (
+        running_server("browser", monkeypatch, max_sessions=7) as server,
+        client.get(f"{server.http_url}/health") as resp,
+    ):
+        assert resp.status == 200
+        assert await resp.json() == {"status": "ok", "active_sessions": 0, "max_sessions": 7}
+
+
+@pytest.mark.integration_socket
+async def test_a_page_of_an_allowed_origin_may_send_the_token(
+    client: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    origin = "https://app.example.com"
+    async with (
+        running_server(
+            "browser", monkeypatch, token="sekrit", cors_allowed_origins=(origin,)
+        ) as server,
+        client.options(
+            f"{server.http_url}/config",
+            headers={"Origin": origin, "Access-Control-Request-Headers": "authorization"},
+        ) as resp,
+    ):
+        assert resp.status == 200
+        assert resp.headers["Access-Control-Allow-Origin"] == origin
+        assert "authorization" in resp.headers["Access-Control-Allow-Headers"].lower()
+
+
+@pytest.mark.integration_socket
 async def test_draining_rejects_new_offers(
     fake_webrtc: None, client: object, monkeypatch: pytest.MonkeyPatch
 ) -> None:

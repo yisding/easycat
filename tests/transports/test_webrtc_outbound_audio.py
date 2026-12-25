@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import struct
 import time
 
 import pytest
 
 from easycat._internal.task_scope import RuntimeScope, RuntimeSupervisor
-from easycat.audio.format import PCM16_MONO_16K, AudioChunk
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk, AudioFormat
 from easycat.events import EventBus, TransportAudioDelivered
 from easycat.transports._webrtc_audio import OutboundAudioSource, _background_emit_scope
 from easycat.transports.webrtc import WebRTCTransport
@@ -599,3 +600,62 @@ class TestOutboundAudioAecReference:
         frames = transport.drain_aec_reference_frames()
         assert [frame.data for frame in frames] == [played]
         assert [frame.format for frame in frames] == [PCM16_MONO_16K]
+
+
+class TestWebRTCOutboundNormalization:
+    async def test_send_audio_downmixes_stereo_before_webrtc_enqueue(self) -> None:
+        transport = WebRTCTransport()
+        transport._pc = object()  # type: ignore[assignment]
+        transport._outbound_track = object()
+        source_format = AudioFormat(sample_rate=48_000, channels=2, sample_width=2)
+        stereo = struct.pack("<1920h", *([1_000, 3_000] * 960))
+        chunk = AudioChunk(data=stereo, format=source_format)
+
+        assert await transport.send_audio(chunk) is True
+
+        queued = transport._outbound._queue.get_nowait()
+        assert len(queued.transport_data) == 960 * 2
+        assert struct.unpack("<960h", queued.transport_data) == (2_000,) * 960
+        assert queued.original_chunk is chunk
+
+    async def test_send_audio_resamples_mono_before_webrtc_enqueue(self) -> None:
+        transport = WebRTCTransport()
+        transport._pc = object()  # type: ignore[assignment]
+        transport._outbound_track = object()
+        source_format = AudioFormat(sample_rate=24_000, channels=1, sample_width=2)
+        chunk = AudioChunk(
+            data=struct.pack("<480h", *([1_000] * 480)),
+            format=source_format,
+        )
+
+        assert await transport.send_audio(chunk) is True
+
+        queued = transport._outbound._queue.get_nowait()
+        assert len(queued.transport_data) == 960 * 2
+        assert queued.original_chunk is chunk
+
+    async def test_send_audio_rejects_non_pcm16_input(self) -> None:
+        transport = WebRTCTransport()
+        transport._pc = object()  # type: ignore[assignment]
+        transport._outbound_track = object()
+        chunk = AudioChunk(
+            data=b"\x80" * 960,
+            format=AudioFormat(sample_rate=48_000, channels=1, sample_width=1),
+        )
+
+        with pytest.raises(ValueError, match="chunk.format must be PCM16"):
+            await transport.send_audio(chunk)
+
+    async def test_send_audio_rejects_partial_stereo_frames(self) -> None:
+        transport = WebRTCTransport()
+        transport._pc = object()  # type: ignore[assignment]
+        transport._outbound_track = object()
+        chunk = AudioChunk(
+            data=b"\x00\x01\x02\x03\x04\x05",
+            format=AudioFormat(sample_rate=48_000, channels=2, sample_width=2),
+        )
+
+        with pytest.raises(ValueError, match="complete PCM frames"):
+            await transport.send_audio(chunk)
+
+        assert transport._outbound._queue.empty()

@@ -2,7 +2,7 @@
 
 ``WebRTCTransport`` and ``WebRTCRoutes`` hold one ``WebRTCSignalingHandlers`` each, so
 the header, permission and quota rules are stated once here. The HTTP tests in
-``test_webrtc_lifecycle_server.py`` check that the routes are connected to them.
+``test_webrtc_transport.py`` check that the routes are connected to them.
 """
 
 from __future__ import annotations

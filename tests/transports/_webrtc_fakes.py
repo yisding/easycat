@@ -6,7 +6,9 @@ import asyncio
 import importlib
 import importlib.util
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -251,3 +253,29 @@ class _FakeQueryTokenStatsRequest(_FakeJsonRequest):
     def __init__(self, payload: object, token: str) -> None:
         super().__init__(payload)
         self.query = {"token": token}
+
+
+def _fake_aiohttp_web(
+    *,
+    start_error: Exception | None = None,
+) -> tuple[SimpleNamespace, SimpleNamespace, SimpleNamespace]:
+    """``aiohttp.web`` that opens no socket, with its runner and its site."""
+    router = SimpleNamespace(
+        add_post=Mock(),
+        add_get=Mock(),
+        add_options=Mock(),
+        add_static=Mock(),
+    )
+    app = SimpleNamespace(router=router, middlewares=[])
+    runner = SimpleNamespace(setup=AsyncMock(), cleanup=AsyncMock())
+    site = SimpleNamespace(
+        start=AsyncMock(side_effect=start_error),
+        stop=AsyncMock(),
+    )
+    web = SimpleNamespace(
+        Application=Mock(return_value=app),
+        AppRunner=Mock(return_value=runner),
+        TCPSite=Mock(return_value=site),
+        middleware=lambda handler: handler,
+    )
+    return web, runner, site

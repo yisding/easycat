@@ -19,39 +19,6 @@ from tests.examples._examples_helpers import (
 )
 
 
-def test_bundled_browser_playground_page_serves_transcript_and_latency_ui() -> None:
-    """Served-page smoke: the bundled WebRTC client that ``easycat serve`` and
-    ``examples/webrtc_server.py`` serve must ship the playground widgets —
-    live transcript, interruption indicator, latency readout and the server →
-    browser events data channel."""
-    client = (
-        REPO_ROOT / "src" / "easycat" / "transports" / "static" / "webrtc_client.html"
-    ).read_text(encoding="utf-8")
-
-    assert 'pc.createDataChannel("events")' in client
-    assert 'id="transcript"' in client
-    assert 'id="latency"' in client
-    assert 'id="interruption"' in client
-    for message_type in (
-        "stt_partial",
-        "stt_final",
-        "agent_delta",
-        "agent_final",
-        "turn_started",
-        "interruption",
-        "turn_latency",
-    ):
-        assert f'"{message_type}"' in client, f"client misses {message_type} handling"
-    # Fragment bootstrap avoids sending the bearer token in the initial HTTP
-    # request; a legacy query token is ignored and scrubbed rather than used.
-    assert 'new URLSearchParams(current.hash.replace(/^#/, ""))' in client
-    assert 'current.searchParams.has("token")' in client
-    assert 'current.searchParams.get("token")' not in client
-    assert "Ignoring ?token= bootstrap" in client
-    assert 'history.replaceState(null, "",' in client
-    assert '<meta name="referrer" content="no-referrer">' in client
-
-
 def test_ec2_webrtc_deploy_keeps_browser_turn_credentials_opt_in() -> None:
     deploy = (REPO_ROOT / "examples" / "ec2_webrtc" / "deploy.sh").read_text(encoding="utf-8")
 
