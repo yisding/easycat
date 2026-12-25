@@ -188,8 +188,8 @@ The other choices are `"system_message"` and `"off"`.
 
 ## Status callbacks drive call lifecycle
 
-Twilio reports the progress of a call to an address you choose. `parse_call_status_callback` turns each
-report into an event:
+Twilio reports the progress of a call to an address you choose. `emit_call_status` turns each report into
+an event:
 
 | Twilio says | EasyCat event |
 |---|---|
@@ -198,6 +198,7 @@ report into an event:
 | `in-progress` | `CallAnswered` |
 | `completed` | `CallEnded` |
 | `busy`, `no-answer`, `failed`, `canceled` | `CallFailed` |
+| who answered a call that you placed (`AnsweredBy`) | `VoicemailDetected` |
 
 These requests can arrive twice or out of order. Write handlers that can run twice without harm, such
 as "set the status of this `CallSid`", and never "add one to the counter".
@@ -251,15 +252,40 @@ out and a real person hears nothing, and hangs up. EasyCat waits, but not for lo
 dial -> ringing -> answered. Who is it?  (the bot's voice is held back)
                      a person                  speak
                      a screening service       give a name and a reason
-                     voicemail                 leave a message, or hang up
+                     voicemail                 hang up, or leave a message first
                      a menu                    press a key
                      still unknown after 5 s   speak anyway
 ```
 
-The 5 seconds are `classification_gate_timeout_s`. The clues come from Twilio's answering machine detection
-(AMD), from the words that are heard, and from timing. All of them make mistakes, so plan for both:
-an opening line that also makes sense as a voicemail message is the cheapest protection. `greeting=`
-does not wait for the answer to this question, so leave it out for outbound calls.
+Switch this on with `outbound`, and say what to do when a machine answers:
+
+```python
+from easycat import TelephonyConfig
+from easycat.telephony import LeaveMessage, OutboundCallConfig
+
+telephony = TelephonyConfig(
+    outbound=OutboundCallConfig(
+        on_voicemail=LeaveMessage("Hi, this is the clinic. Please call us back."),
+    ),
+)
+```
+
+The bot stops talking, waits for the end of the greeting, speaks the message and hangs up. Without
+`on_voicemail` it hangs up at once. With `on_voicemail=None` the agent goes on talking and your app decides,
+for example in a handler for `VoicemailDetected`.
+
+The clues come from the phone provider's answering machine detection, from the words that are heard, and
+from timing. Give the provider's reports to the session, or only the words are left: for Twilio, pass every
+request to your `status_callback_url` to `emit_call_status`, as
+[`examples/twilio_app.py`](../../../examples/twilio_app.py) does.
+
+All clues can be wrong, so plan for both mistakes. Taking a person for a machine means hanging up on them,
+or reading them the message. Taking a machine for a person puts your agent's first words on the recording,
+so choose an opening line that also makes sense there. The 5 seconds are `classification_gate_timeout_s`.
+`greeting=` does not wait for the answer to this question, so leave it out for outbound calls.
+
+Nobody has tested this against a real voicemail system yet. Call your own voicemail before you call a
+customer's.
 
 `IVRNavigator` recognises menus and asks your code what to press. It decides only: give it a sender, or
 set `ivr_dtmf_mode="in_band"`, before it presses anything.

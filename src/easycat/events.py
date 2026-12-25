@@ -349,6 +349,9 @@ class VoicemailDetected(Event):
     result: Literal["human", "machine", "unknown"]
     source: Literal["", "fusion", "detector"] = ""
     call_sid: str = ""
+    #: The phone provider heard the machine's greeting to its end, so a message left now
+    #: is recorded.
+    greeting_ended: bool = False
 
 
 # Outbound call lifecycle

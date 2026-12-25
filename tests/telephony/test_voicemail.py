@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import math
 import struct
 import time
@@ -12,21 +11,15 @@ import pytest
 from easycat.events import (
     CallAnswered,
     CallInitiated,
-    CallStateChanged,
     EventBus,
     VADStartSpeaking,
     VADStopSpeaking,
     VoicemailDetected,
 )
-from easycat.telephony.call_state import OutboundCallState
 from easycat.telephony.voicemail import (
     BeepDetectorConfig,
     VoicemailDetector,
     VoicemailDetectorConfig,
-    VoicemailPolicy,
-    VoicemailPolicyConfig,
-    VoicemailPolicyHandler,
-    emit_twilio_amd,
     parse_twilio_amd_webhook,
 )
 
@@ -109,29 +102,6 @@ class TestParseTwilioAmdWebhook:
         assert event is not None
         assert event.result == "machine"
         assert event.call_sid == "CA456"
-
-
-class TestEmitTwilioAmd:
-    """Tests for emit_twilio_amd convenience function."""
-
-    async def test_emits_valid_amd(self) -> None:
-        bus = EventBus()
-        received: list[VoicemailDetected] = []
-        bus.subscribe(VoicemailDetected, lambda e: received.append(e))
-
-        result = await emit_twilio_amd({"AnsweredBy": "machine_start"}, bus)
-        assert result is not None
-        assert result.result == "machine"
-        assert len(received) == 1
-
-    async def test_skips_non_amd(self) -> None:
-        bus = EventBus()
-        received: list[VoicemailDetected] = []
-        bus.subscribe(VoicemailDetected, lambda e: received.append(e))
-
-        result = await emit_twilio_amd({"CallSid": "CA123"}, bus)
-        assert result is None
-        assert len(received) == 0
 
 
 # ── Task 6.6: Heuristic voicemail detection ──────────────────────
@@ -406,209 +376,6 @@ class TestVoicemailDetectorBeep:
             assert result is False
         finally:
             detector.stop()
-
-
-# ── Task 6.7: Voicemail policy handler ───────────────────────────
-
-
-class TestVoicemailPolicyHandler:
-    """Tests for VoicemailPolicyHandler."""
-
-    async def test_hang_up_policy(self) -> None:
-        bus = EventBus()
-        config = VoicemailPolicyConfig(policy=VoicemailPolicy.HANG_UP)
-        handler = VoicemailPolicyHandler(bus, config)
-        handler.start()
-
-        try:
-            await bus.emit(VoicemailDetected(result="machine"))
-
-            assert handler.last_action is not None
-            assert handler.last_action["type"] == "hang_up"
-            assert "<Hangup/>" in handler.last_action["twiml"]
-        finally:
-            handler.stop()
-
-    async def test_leave_message_policy(self) -> None:
-        bus = EventBus()
-        config = VoicemailPolicyConfig(
-            policy=VoicemailPolicy.LEAVE_MESSAGE,
-            message_text="Hi, please call us back.",
-            wait_for_beep=True,
-        )
-        handler = VoicemailPolicyHandler(bus, config)
-        handler.start()
-
-        try:
-            await bus.emit(VoicemailDetected(result="machine"))
-
-            assert handler.last_action is not None
-            assert handler.last_action["type"] == "leave_message"
-            assert handler.last_action["message_text"] == "Hi, please call us back."
-            assert handler.last_action["wait_for_beep"] is True
-        finally:
-            handler.stop()
-
-    async def test_transfer_policy(self, caplog: pytest.LogCaptureFixture) -> None:
-        phone = "+15551234567"
-        bus = EventBus()
-        config = VoicemailPolicyConfig(
-            policy=VoicemailPolicy.TRANSFER,
-            transfer_number=phone,
-        )
-        handler = VoicemailPolicyHandler(bus, config)
-        handler.start()
-
-        try:
-            with caplog.at_level(logging.INFO, logger="easycat.telephony.voicemail"):
-                await bus.emit(VoicemailDetected(result="machine"))
-
-            assert handler.last_action is not None
-            assert handler.last_action["type"] == "transfer"
-            assert handler.last_action["transfer_number"] == phone
-            assert "<Dial>" in handler.last_action["twiml"]
-            assert phone not in caplog.text
-            assert "redacted phone number" in caplog.text.lower()
-        finally:
-            handler.stop()
-
-    async def test_human_detection_ignored(self) -> None:
-        bus = EventBus()
-        config = VoicemailPolicyConfig(policy=VoicemailPolicy.HANG_UP)
-        handler = VoicemailPolicyHandler(bus, config)
-        handler.start()
-
-        try:
-            await bus.emit(VoicemailDetected(result="human"))
-            assert handler.last_action is None
-        finally:
-            handler.stop()
-
-    async def test_unknown_detection_ignored(self) -> None:
-        bus = EventBus()
-        config = VoicemailPolicyConfig(policy=VoicemailPolicy.HANG_UP)
-        handler = VoicemailPolicyHandler(bus, config)
-        handler.start()
-
-        try:
-            await bus.emit(VoicemailDetected(result="unknown"))
-            assert handler.last_action is None
-        finally:
-            handler.stop()
-
-    async def test_only_acts_once(self) -> None:
-        bus = EventBus()
-        config = VoicemailPolicyConfig(policy=VoicemailPolicy.HANG_UP)
-        handler = VoicemailPolicyHandler(bus, config)
-        handler.start()
-
-        try:
-            await bus.emit(VoicemailDetected(result="machine"))
-            first_action = handler.last_action
-
-            await bus.emit(VoicemailDetected(result="machine"))
-            # Action should not have changed (still the same object)
-            assert handler.last_action is first_action
-        finally:
-            handler.stop()
-
-    async def test_rearms_on_voicemail_pickup_then_late_voicemail(self) -> None:
-        # Regression: a voicemail pickup (VOICEMAIL -> HUMAN) must re-arm the
-        # handler so a subsequent late-voicemail re-entry is handled again
-        # instead of being dropped as a duplicate machine detection.
-        bus = EventBus()
-        config = VoicemailPolicyConfig(policy=VoicemailPolicy.HANG_UP)
-        handler = VoicemailPolicyHandler(bus, config)
-        handler.start()
-
-        try:
-            await bus.emit(VoicemailDetected(result="machine"))
-            first_action = handler.last_action
-            assert first_action is not None
-            assert handler._action_taken is True
-
-            # Human picks up during the greeting — state machine reports the
-            # authoritative VOICEMAIL -> HUMAN transition.
-            await bus.emit(
-                CallStateChanged(
-                    old=OutboundCallState.VOICEMAIL,
-                    new=OutboundCallState.HUMAN,
-                )
-            )
-            assert handler._action_taken is False
-
-            # Late voicemail re-entry: a new machine detection is handled again.
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert handler.last_action is not None
-            assert handler.last_action is not first_action
-        finally:
-            handler.stop()
-
-    async def test_stale_call_state_change_does_not_rearm_active_call(self) -> None:
-        bus = EventBus()
-        handler = VoicemailPolicyHandler(
-            bus,
-            VoicemailPolicyConfig(policy=VoicemailPolicy.HANG_UP),
-        )
-        handler.start()
-
-        try:
-            await bus.emit(CallInitiated(call_sid="CA-current", to="+1", from_="+2"))
-            await bus.emit(VoicemailDetected(result="machine", call_sid="CA-current"))
-            first_action = handler.last_action
-            assert first_action is not None
-
-            await bus.emit(
-                CallStateChanged(
-                    old=OutboundCallState.VOICEMAIL,
-                    new=OutboundCallState.HUMAN,
-                    call_sid="CA-stale",
-                )
-            )
-
-            assert handler._action_taken is True
-            await bus.emit(VoicemailDetected(result="machine", call_sid="CA-current"))
-            assert handler.last_action is first_action
-        finally:
-            handler.stop()
-
-    async def test_non_pickup_state_change_does_not_rearm(self) -> None:
-        # A transition that does not leave VOICEMAIL must not re-arm.
-        bus = EventBus()
-        config = VoicemailPolicyConfig(policy=VoicemailPolicy.HANG_UP)
-        handler = VoicemailPolicyHandler(bus, config)
-        handler.start()
-
-        try:
-            await bus.emit(VoicemailDetected(result="machine"))
-            first_action = handler.last_action
-            assert first_action is not None
-
-            # Unrelated transition (not leaving VOICEMAIL) keeps the handler armed-off.
-            await bus.emit(
-                CallStateChanged(
-                    old=OutboundCallState.CLASSIFYING,
-                    new=OutboundCallState.VOICEMAIL,
-                )
-            )
-            assert handler._action_taken is True
-
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert handler.last_action is first_action
-        finally:
-            handler.stop()
-
-    async def test_stop_resets_state(self) -> None:
-        bus = EventBus()
-        config = VoicemailPolicyConfig(policy=VoicemailPolicy.HANG_UP)
-        handler = VoicemailPolicyHandler(bus, config)
-        handler.start()
-
-        await bus.emit(VoicemailDetected(result="machine"))
-        assert handler.last_action is not None
-
-        handler.stop()
-        assert handler.last_action is None
 
 
 class TestTelnyxAmdMap:

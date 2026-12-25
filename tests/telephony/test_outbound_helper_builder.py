@@ -67,7 +67,6 @@ def test_builder_preserves_default_helper_order_and_shared_patterns() -> None:
         "CallDispositionTracker",
         "OutboundCallStateMachine",
         "CallScreeningDetector",
-        "VoicemailPolicyHandler",
         "NumberHealthMonitor",
     )
     assert built.state_machine is built.helpers[3]
@@ -157,7 +156,6 @@ def test_builder_omits_disabled_optional_helpers() -> None:
         "STTAMDFusionClassifier",
         "PostScreeningVoicemailDetector",
         "OutboundCallStateMachine",
-        "VoicemailPolicyHandler",
     )
     assert built.screening_detector is None
 

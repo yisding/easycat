@@ -783,7 +783,7 @@ def test_create_session_revalidates_mutated_telephony_boolean_before_resources(
         agent=_DummyAgent(),
         telephony=telephony,
     )
-    telephony.enable_outbound_call_manager = "false"  # type: ignore[assignment]
+    telephony.enable_dtmf_aggregator = "false"  # type: ignore[assignment]
     monkeypatch.setattr(
         _build,
         "_artifact_store",
@@ -792,7 +792,7 @@ def test_create_session_revalidates_mutated_telephony_boolean_before_resources(
         ),
     )
 
-    with pytest.raises(EasyConfigError, match="enable_outbound_call_manager must be a boolean"):
+    with pytest.raises(EasyConfigError, match="enable_dtmf_aggregator must be a boolean"):
         create_session(config)
 
 

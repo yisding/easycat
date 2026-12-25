@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import enum
 import logging
 import math
 import struct
@@ -16,13 +15,11 @@ from easycat._internal.numeric import (
     require_positive_int,
     require_positive_number,
 )
-from easycat._internal.privacy import redacted_phone_number_label
 from easycat._internal.task_scope import BackgroundTaskScope
 from easycat.events import (
     CallAnswered,
     CallInitiated,
     CallScreening,
-    CallStateChanged,
     EventBus,
     EventSubscription,
     STTFinal,
@@ -34,6 +31,8 @@ from easycat.events import (
 logger = logging.getLogger(__name__)
 _POST_SCREENING_TIMER_MEMBER = "post_screening_voicemail_timeout"
 _STT_AMD_TIMEOUT_TASK = "stt_amd_timeout"
+# Once the greeting is over, its last words are a moment away.
+_LAST_WORDS_TIMEOUT_S = 1.5
 _CallBoundaryAcceptor = Callable[[str, str], bool]
 
 
@@ -91,41 +90,29 @@ TELNYX_AMD_MAP: dict[str, VoicemailResult] = {
 }
 
 
-def parse_twilio_amd_webhook(params: dict[str, Any]) -> VoicemailDetected | None:
-    """Parse a Twilio AMD status callback into a ``VoicemailDetected`` event.
+def parse_twilio_amd_webhook(
+    params: dict[str, Any], *, session_id: str | None = None
+) -> VoicemailDetected | None:
+    """Read Twilio's report on who answered, or return ``None`` when it holds none.
 
-    Twilio Answering Machine Detection results are delivered via HTTP status
-    callbacks (POST form data), **not** the Media Streams WebSocket. The
-    relevant field is ``AnsweredBy``.
-
-    Args:
-        params: POST form parameters from Twilio's AMD callback.
-
-    Returns:
-        A ``VoicemailDetected`` event, or ``None`` if the payload lacks AMD data.
+    Twilio posts it as form data to ``AsyncAmdStatusCallback``, with the verdict in
+    ``AnsweredBy``. It is not part of the media stream.
     """
     answered_by = params.get("AnsweredBy", "")
     if not isinstance(answered_by, str) or not answered_by:
         return None
 
-    result: VoicemailResult = TWILIO_AMD_MAP.get(answered_by.lower(), "unknown")
+    verdict = answered_by.lower()
     call_sid = params.get("CallSid", "")
-    return VoicemailDetected(result=result, call_sid=call_sid if isinstance(call_sid, str) else "")
-
-
-async def emit_twilio_amd(
-    params: dict[str, Any],
-    event_bus: EventBus,
-) -> VoicemailDetected | None:
-    """Parse a Twilio AMD callback and emit a ``VoicemailDetected`` event.
-
-    Returns:
-        The emitted event, or ``None`` if the payload was not an AMD callback.
-    """
-    event = parse_twilio_amd_webhook(params)
-    if event is not None:
-        await event_bus.emit(event)
-    return event
+    return VoicemailDetected(
+        result=TWILIO_AMD_MAP.get(verdict, "unknown"),
+        # Twilio takes some people for machines, so its verdict is weighed against the
+        # words that are heard. A beep is proof.
+        source="detector" if verdict == "machine_end_beep" else "",
+        call_sid=call_sid if isinstance(call_sid, str) else "",
+        greeting_ended=verdict.startswith("machine_end_"),
+        session_id=session_id,
+    )
 
 
 @dataclass
@@ -184,10 +171,9 @@ class VoicemailDetector:
 
     It also subscribes to :class:`CallInitiated` / :class:`CallAnswered` so
     that, like its peer detectors (``STTAMDFusionClassifier``,
-    ``CallScreeningDetector``, ``VoicemailPolicyHandler``), it resets its
-    per-call state for each new outbound call in a multi-call session and
-    stamps emitted events with the active ``call_sid`` (so the state machine
-    can enforce its stale-event guard).
+    ``CallScreeningDetector``), it resets its per-call state for each new
+    outbound call in a multi-call session and stamps emitted events with the
+    active ``call_sid`` (so the state machine can enforce its stale-event guard).
 
     Also provides :meth:`process_audio` for beep detection on raw audio chunks.
     """
@@ -326,189 +312,6 @@ class VoicemailDetector:
             self._tone_duration_s = 0.0
 
         return False
-
-
-class VoicemailPolicy(enum.Enum):
-    """Actions to take when voicemail is detected."""
-
-    HANG_UP = "hang_up"
-    LEAVE_MESSAGE = "leave_message"
-    TRANSFER = "transfer"
-
-
-@dataclass
-class VoicemailPolicyConfig:
-    """Configuration for the voicemail policy handler."""
-
-    policy: VoicemailPolicy = VoicemailPolicy.HANG_UP
-    """Default policy action."""
-
-    message_text: str = ""
-    """Text to speak when leaving a message (used with LEAVE_MESSAGE policy)."""
-
-    transfer_number: str = ""
-    """Number to transfer to (used with TRANSFER policy)."""
-
-    wait_for_beep: bool = True
-    """Whether to wait for beep detection before leaving a message."""
-
-
-class VoicemailPolicyHandler:
-    """Applies a configurable policy when voicemail is detected.
-
-    Subscribes to ``VoicemailDetected`` events and generates the appropriate
-    action. Rather than calling Twilio APIs directly (which would couple this
-    to a specific transport), it produces action descriptors that the
-    application layer can execute.
-
-    It also subscribes to :class:`CallStateChanged` so it stays consistent
-    with the authoritative reclassification model owned by
-    :class:`~easycat.telephony.call_state.OutboundCallStateMachine`. When the
-    call leaves ``VOICEMAIL`` (e.g. a human picks up during the greeting —
-    ``VOICEMAIL`` -> ``HUMAN``), the handler re-arms so that a subsequent
-    re-entry into ``VOICEMAIL`` (late voicemail after the pickup) is handled
-    again instead of being silently dropped.
-
-    Supported policies:
-      - ``HANG_UP``: Generate TwiML ``<Hangup>`` or call REST API.
-      - ``LEAVE_MESSAGE``: Wait for beep, then trigger TTS for a message.
-      - ``TRANSFER``: Generate TwiML ``<Dial>`` to transfer the call.
-    """
-
-    def __init__(
-        self,
-        event_bus: EventBus,
-        config: VoicemailPolicyConfig | None = None,
-        *,
-        expect_fused: bool = False,
-        call_boundary_acceptor: _CallBoundaryAcceptor | None = None,
-    ) -> None:
-        self._event_bus = event_bus
-        self._config = config or VoicemailPolicyConfig()
-        self._expect_fused = expect_fused
-        self._call_boundary_acceptor = call_boundary_acceptor
-        self._started = False
-        self._subscriptions: list[EventSubscription] = []
-        self._call_sid = ""
-        self._action_taken = False
-        self._last_action: dict[str, Any] | None = None
-
-    @property
-    def last_action(self) -> dict[str, Any] | None:
-        """The most recent action descriptor produced by the handler."""
-        return self._last_action
-
-    def start(self) -> None:
-        """Subscribe to VoicemailDetected and CallStateChanged events."""
-        if not self._started:
-            self._subscriptions = [
-                self._event_bus.subscribe(CallInitiated, self._on_call_initiated),
-                self._event_bus.subscribe(VoicemailDetected, self._on_voicemail_detected),
-                self._event_bus.subscribe(CallStateChanged, self._on_state_changed),
-            ]
-            self._started = True
-
-    def stop(self) -> None:
-        """Unsubscribe and reset state."""
-        if self._started:
-            for subscription in self._subscriptions:
-                subscription.unsubscribe()
-        self._started = False
-        self._call_sid = ""
-        self._action_taken = False
-        self._last_action = None
-
-    async def _on_call_initiated(self, event: CallInitiated) -> None:
-        """Reset policy state for a new outbound call."""
-        if not event.call_sid or event.call_sid == self._call_sid:
-            return
-        if self._call_boundary_acceptor is not None and not self._call_boundary_acceptor(
-            event.call_sid, self._call_sid
-        ):
-            return
-        self._call_sid = event.call_sid
-        self._action_taken = False
-        self._last_action = None
-
-    async def _on_state_changed(self, event: CallStateChanged) -> None:
-        """Re-arm the policy when the call leaves the VOICEMAIL state.
-
-        The state machine supports ``VOICEMAIL`` -> ``HUMAN`` (voicemail
-        pickup). Once a human grabs the phone, an already-taken action no
-        longer reflects the live disposition, so re-arm. A subsequent
-        ``HUMAN`` -> ``VOICEMAIL`` (late voicemail) re-entry is then handled
-        again rather than being dropped as a duplicate.
-        """
-        from easycat.telephony.call_state import OutboundCallState
-
-        if event.call_sid and self._call_sid and event.call_sid != self._call_sid:
-            return
-        if event.old == OutboundCallState.VOICEMAIL and event.new != OutboundCallState.VOICEMAIL:
-            self._action_taken = False
-
-    async def _on_voicemail_detected(self, event: VoicemailDetected) -> None:
-        """Apply policy based on detection result."""
-        if self._action_taken:
-            return
-        if event.call_sid and self._call_sid and event.call_sid != self._call_sid:
-            return
-
-        # When fusion is active, ignore raw AMD events.
-        if self._expect_fused and not event.source:
-            return
-
-        # Only act on machine detections
-        if event.result != "machine":
-            return
-
-        self._action_taken = True
-        policy = self._config.policy
-
-        if policy == VoicemailPolicy.HANG_UP:
-            await self._handle_hang_up()
-        elif policy == VoicemailPolicy.LEAVE_MESSAGE:
-            await self._handle_leave_message()
-        elif policy == VoicemailPolicy.TRANSFER:
-            await self._handle_transfer()
-
-    async def _handle_hang_up(self) -> None:
-        """Generate a hang-up action."""
-        from easycat.telephony.twiml import twiml_hangup
-
-        self._last_action = {
-            "type": "hang_up",
-            "twiml": twiml_hangup(),
-        }
-        logger.info("Voicemail policy: hanging up")
-
-    async def _handle_leave_message(self) -> None:
-        """Generate a leave-message action.
-
-        The action descriptor includes the message text for the application
-        layer to feed to TTS. If ``wait_for_beep`` is configured, the action
-        indicates the caller should wait for beep detection first.
-        """
-        self._last_action = {
-            "type": "leave_message",
-            "message_text": self._config.message_text,
-            "wait_for_beep": self._config.wait_for_beep,
-        }
-        logger.info("Voicemail policy: leaving message")
-
-    async def _handle_transfer(self) -> None:
-        """Generate a transfer action."""
-        from easycat.telephony.twiml import twiml_dial_send_digits
-
-        twiml = twiml_dial_send_digits(self._config.transfer_number, "")
-        self._last_action = {
-            "type": "transfer",
-            "transfer_number": self._config.transfer_number,
-            "twiml": twiml,
-        }
-        logger.info(
-            "Voicemail policy: transferring to %s",
-            redacted_phone_number_label(),
-        )
 
 
 # ── STT-based greeting classification ──────────────────────────────
@@ -864,7 +667,7 @@ class PostScreeningVoicemailDetector:
         self._active = False
         self._cancel_timeout()
         # Emit with source="fusion" so downstream consumers that filter on
-        # expect_fused (e.g. OutboundCallStateMachine, VoicemailPolicyHandler)
+        # expect_fused (OutboundCallStateMachine)
         # accept the event without waiting for the AMD fallback timer.
         await self._event_bus.emit(
             VoicemailDetected(result=result, source="fusion", call_sid=self._call_sid)
@@ -894,6 +697,7 @@ class STTAMDFusionClassifier:
         self._event_bus = event_bus
         self._prefer_stt = prefer_stt
         self._stt_timeout_s = stt_timeout_s
+        self._words_timeout_s = stt_timeout_s
         self._call_boundary_acceptor = call_boundary_acceptor
 
         self._amd_result: VoicemailResult | None = None
@@ -938,6 +742,7 @@ class STTAMDFusionClassifier:
         self._emitted = False
         self._call_answered = False
         self._screening_active = False
+        self._words_timeout_s = self._stt_timeout_s
         self._call_sid = ""
 
     async def _on_call_initiated(self, event: CallInitiated) -> None:
@@ -954,6 +759,7 @@ class STTAMDFusionClassifier:
         self._emitted = False
         self._call_answered = False
         self._screening_active = False
+        self._words_timeout_s = self._stt_timeout_s
         self._call_sid = event.call_sid
 
     def _cancel_timeout(self, *, detach_current: bool = False) -> None:
@@ -1010,6 +816,8 @@ class STTAMDFusionClassifier:
         if event.call_sid:
             self._call_sid = event.call_sid
         self._amd_result = event.result
+        if event.greeting_ended:
+            self._words_timeout_s = min(self._stt_timeout_s, _LAST_WORDS_TIMEOUT_S)
         await self._try_fuse()
 
     async def _on_stt_final(self, event: STTFinal) -> None:
@@ -1086,14 +894,11 @@ class STTAMDFusionClassifier:
     async def _timeout_coro(self) -> None:
         """Timeout waiting for STT — use AMD result alone."""
         try:
-            await asyncio.sleep(self._stt_timeout_s)
+            await asyncio.sleep(self._words_timeout_s)
             if self._emitted or self._amd_result is None:
                 return
-            # An "unknown" AMD verdict bounds the wait but is not actionable:
-            # both VoicemailPolicyHandler and OutboundCallStateMachine only act
-            # on human/machine. Publish it without latching so a decisive STT
-            # final arriving after the window can still fuse; a decisive AMD
-            # result keeps the single-emission contract.
+            # "unknown" ends the wait but decides nothing, so it is published without
+            # latching: words that arrive later can still settle the matter.
             await self._emit(self._amd_result, latch=self._amd_result != "unknown")
         except asyncio.CancelledError:
             pass

@@ -379,17 +379,20 @@ def _parse_amd_event(
     envelope: Mapping[str, Any],
     *,
     session_id: str | None,
-) -> VoicemailDetected:
-    call_control_id = _call_sid_from(envelope, payload)
-    result = (
-        _amd_result(str(payload.get("result", "")))
-        if event_type in _AMD_DETECTION_EVENT_TYPES
-        else "machine"
-    )
+) -> VoicemailDetected | None:
+    verdict = str(payload.get("result", "")).strip().lower()
+    greeting_ended = event_type in _AMD_GREETING_EVENT_TYPES
+    if greeting_ended and verdict == "prompt_ended":
+        # A phone asked who is calling. That is call screening, not a machine.
+        return None
+    result = "machine" if greeting_ended else _amd_result(verdict)
     return VoicemailDetected(
         result=result,
-        source="detector",
-        call_sid=call_control_id or "",
+        # Telnyx takes some people for machines, so that verdict is weighed against the
+        # words that are heard. A beep is proof.
+        source="" if result == "machine" and verdict != "beep_detected" else "detector",
+        call_sid=_call_sid_from(envelope, payload) or "",
+        greeting_ended=greeting_ended,
         session_id=session_id,
     )
 

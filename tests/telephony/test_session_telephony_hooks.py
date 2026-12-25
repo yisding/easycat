@@ -131,6 +131,8 @@ async def test_session_stop_cancels_outbound_hold_audio_helper() -> None:
         def set_gate_flush_callback(self, callback: Any) -> None:
             self.flush_callback = callback
 
+        def set_max_duration_hangup(self, _callback: Any) -> None: ...
+
     bus = EventBus()
     session = Session(_full_config(event_bus=bus))
     hold_started = asyncio.Event()
@@ -292,6 +294,8 @@ async def test_agent_screening_prompt_does_not_include_untrusted_transcript() ->
 
         def set_gate_flush_callback(self, callback: Any) -> None:
             self.flush_callback = callback
+
+        def set_max_duration_hangup(self, _callback: Any) -> None: ...
 
     class FakeScreeningDetector:
         accumulated_text = (

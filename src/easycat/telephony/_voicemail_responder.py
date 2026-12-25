@@ -1,0 +1,169 @@
+"""What the bot does when a machine answers a call that it placed.
+
+:class:`VoicemailResponder` carries out ``OutboundCallConfig.on_voicemail``. The call
+state machine decides who answered, and this module acts on it:
+
+1. The bot stops talking, and what the machine says no longer reaches the agent.
+2. A :class:`~easycat.telephony.config.LeaveMessage` waits for the end of the greeting
+   and is spoken. ``"hang_up"`` skips this step.
+3. The call ends.
+
+If a person picks up before that, the rest is called off and the agent takes over.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from typing import Literal, Protocol
+
+from easycat.events import (
+    CallStateChanged,
+    EventBus,
+    EventSubscription,
+    STTFinal,
+    STTPartial,
+    VADStartSpeaking,
+    VADStopSpeaking,
+    VoicemailDetected,
+)
+from easycat.telephony.call_state import OutboundCallState
+from easycat.telephony.config import LeaveMessage
+
+logger = logging.getLogger(__name__)
+
+# The phone provider reports the end of a greeting after about a second of silence. When
+# it reports nothing, a silence this long is taken for the end.
+_QUIET_LINE_S = 3.0
+
+# A phone line plays the last word a little later than EasyCat reckons.
+_LAST_WORD_S = 1.0
+
+
+class CallLine(Protocol):
+    """What the responder needs from the session and the phone provider."""
+
+    def hold_agent(self) -> None: ...
+    def release_agent(self) -> None: ...
+    async def silence_bot(self) -> None: ...
+    async def say(self, text: str) -> None: ...
+    async def hang_up(self, call_sid: str) -> None: ...
+
+
+class VoicemailResponder:
+    """Hangs up on an answering machine, or leaves it a message first."""
+
+    def __init__(
+        self,
+        event_bus: EventBus,
+        response: Literal["hang_up"] | LeaveMessage,
+        *,
+        line: CallLine,
+        max_greeting_s: float,
+    ) -> None:
+        self._event_bus = event_bus
+        self._response = response
+        self._line = line
+        self._max_greeting_s = max_greeting_s
+        self._subscriptions: list[EventSubscription] = []
+        self._task: asyncio.Task[None] | None = None
+        self._hanging_up = False
+
+        # What is heard on the line, to notice the end of the greeting.
+        self._greeting_over_on: str | None = None
+        self._machine_is_speaking = False
+        self._last_heard = 0.0
+        self._line_changed = asyncio.Event()
+
+    def start(self) -> None:
+        if self._subscriptions:
+            return
+        subscribe = self._event_bus.subscribe
+        self._subscriptions = [
+            subscribe(CallStateChanged, self._on_state_changed),
+            subscribe(VoicemailDetected, self._on_provider_report),
+            subscribe(VADStartSpeaking, self._on_speech),
+            subscribe(VADStopSpeaking, self._on_speech),
+            subscribe(STTPartial, self._on_speech),
+            subscribe(STTFinal, self._on_speech),
+        ]
+
+    def stop(self) -> None:
+        for subscription in self._subscriptions:
+            subscription.unsubscribe()
+        self._subscriptions = []
+        self._call_off()
+
+    # ── Who answered ─────────────────────────────────────────────
+
+    def _on_state_changed(self, event: CallStateChanged) -> None:
+        if event.new == OutboundCallState.VOICEMAIL:
+            self._call_off()
+            self._line.hold_agent()
+            # A task of its own, so that whoever reported the machine does not wait for
+            # the message to be spoken.
+            self._task = asyncio.create_task(self._respond(event.call_sid), name="voicemail")
+        elif event.old == OutboundCallState.VOICEMAIL:
+            self._call_off()
+
+    def _call_off(self) -> None:
+        """Let the agent talk again, unless the call is already being ended."""
+        if self._hanging_up:
+            return
+        if self._task is not None:
+            self._task.cancel()
+            self._task = None
+        self._line.release_agent()
+
+    async def _respond(self, call_sid: str) -> None:
+        try:
+            await self._line.silence_bot()
+            if isinstance(self._response, LeaveMessage):
+                await self._wait_for_end_of_greeting(call_sid)
+                logger.info("Voicemail: leaving a message")
+                await self._line.say(self._response.text)
+                await asyncio.sleep(_LAST_WORD_S)
+        except Exception:
+            # An open line costs money, so the call ends in any case.
+            logger.exception("Voicemail: hanging up without having left the message")
+        self._hanging_up = True
+        try:
+            logger.info("Voicemail: hanging up")
+            await self._line.hang_up(call_sid)
+        finally:
+            self._hanging_up = False
+
+    # ── The end of the greeting ──────────────────────────────────
+
+    def _on_provider_report(self, event: VoicemailDetected) -> None:
+        if event.greeting_ended:
+            self._greeting_over_on = event.call_sid
+            self._line_changed.set()
+
+    def _on_speech(
+        self, event: VADStartSpeaking | VADStopSpeaking | STTPartial | STTFinal
+    ) -> None:
+        if isinstance(event, VADStartSpeaking | VADStopSpeaking):
+            self._machine_is_speaking = isinstance(event, VADStartSpeaking)
+        self._last_heard = time.monotonic()
+        self._line_changed.set()
+
+    async def _wait_for_end_of_greeting(self, call_sid: str) -> None:
+        """Wait until the provider reports the end, or until the line has gone quiet."""
+        started = time.monotonic()
+        give_up_at = started + self._max_greeting_s
+        while self._greeting_over_on != call_sid:
+            quiet_at = max(started, self._last_heard) + _QUIET_LINE_S
+            wake_at = give_up_at if self._machine_is_speaking else min(quiet_at, give_up_at)
+            wait_s = wake_at - time.monotonic()
+            if wait_s <= 0:
+                return
+            self._line_changed.clear()
+            try:
+                await asyncio.wait_for(self._line_changed.wait(), wait_s)
+            except TimeoutError:
+                pass
+
+
+__all__ = ["CallLine", "VoicemailResponder"]

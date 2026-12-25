@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING
 _LAZY_ATTR: dict[str, str] = {
     # Settings, and who is calling
     "CallIdentity": "easycat.telephony.call_identity",
+    "LeaveMessage": "easycat.telephony.config",
     "OutboundCallConfig": "easycat.telephony.config",
     "TelephonyConfig": "easycat.telephony.config",
     "VoicemailDetectionConfig": "easycat.telephony.config",
@@ -50,7 +51,6 @@ _LAZY_ATTR: dict[str, str] = {
     "twilio_webhook_idempotency_key": "easycat.telephony.twiml",
     "TwilioWebhookSignatureError": "easycat.telephony.twiml",
     "twiml_dial_number": "easycat.telephony.twiml",
-    "twiml_dial_send_digits": "easycat.telephony.twiml",
     "twiml_gather": "easycat.telephony.twiml",
     "twiml_hangup": "easycat.telephony.twiml",
     "twiml_play_digits": "easycat.telephony.twiml",
@@ -79,9 +79,6 @@ _LAZY_ATTR: dict[str, str] = {
     # Voicemail
     "VoicemailDetector": "easycat.telephony.voicemail",
     "VoicemailDetectorConfig": "easycat.telephony.voicemail",
-    "VoicemailPolicy": "easycat.telephony.voicemail",
-    "VoicemailPolicyConfig": "easycat.telephony.voicemail",
-    "VoicemailPolicyHandler": "easycat.telephony.voicemail",
     # Outbound calls
     "OutboundCallManager": "easycat.telephony.outbound",
     "OutboundCallManagerState": "easycat.telephony.outbound",
@@ -214,7 +211,6 @@ if TYPE_CHECKING:
         twilio_stream_parameters_from_form,
         twilio_webhook_idempotency_key,
         twiml_dial_number,
-        twiml_dial_send_digits,
         twiml_gather,
         twiml_hangup,
         twiml_play_digits,
@@ -226,9 +222,6 @@ if TYPE_CHECKING:
     from easycat.telephony.voicemail import (
         VoicemailDetector,
         VoicemailDetectorConfig,
-        VoicemailPolicy,
-        VoicemailPolicyConfig,
-        VoicemailPolicyHandler,
     )
 
 

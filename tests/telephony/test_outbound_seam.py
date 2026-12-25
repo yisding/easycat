@@ -139,7 +139,6 @@ class TestOutboundClientCleanupLifecycle:
         result = create_telephony_helpers(
             EventBus(),
             TelephonyConfig(
-                enable_outbound_call_manager=True,
                 outbound=OutboundCallConfig(
                     provider="telnyx",
                     from_number="+15550000000",

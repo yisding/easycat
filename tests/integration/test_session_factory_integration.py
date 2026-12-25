@@ -36,7 +36,6 @@ def test_create_session_exposes_outbound_helpers(monkeypatch: pytest.MonkeyPatch
             transport=transport,
             agent=UpperAgent(),
             telephony=TelephonyConfig(
-                enable_outbound_call_manager=True,
                 outbound=OutboundCallConfig(
                     from_number="+15551234567",
                     enable_screening_detection=False,
@@ -67,7 +66,6 @@ async def test_create_session_replays_gated_audio_after_human_classification(
         transport=transport,
         agent=UpperAgent(),
         telephony=TelephonyConfig(
-            enable_outbound_call_manager=True,
             outbound=OutboundCallConfig(
                 from_number="+15551234567",
                 classification_gate=True,

@@ -96,31 +96,6 @@ class TestLateVoicemailDetection:
             sm.stop()
 
     @pytest.mark.asyncio
-    async def test_late_voicemail_triggers_policy_handler(self) -> None:
-        """VoicemailPolicyHandler fires on late HUMAN → VOICEMAIL."""
-        from easycat.telephony.voicemail import VoicemailPolicyConfig, VoicemailPolicyHandler
-
-        bus = EventBus()
-        sm = OutboundCallStateMachine(
-            bus, classification_timeout_s=60, late_voicemail_window_s=5.0
-        )
-        policy = VoicemailPolicyHandler(bus, VoicemailPolicyConfig())
-        sm.start()
-        policy.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="human"))
-            assert sm.state == OutboundCallState.HUMAN
-            assert policy._action_taken is False
-            # Late voicemail detection.
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-            assert policy._action_taken is True
-        finally:
-            sm.stop()
-            policy.stop()
-
-    @pytest.mark.asyncio
     async def test_late_voicemail_window_cancelled_on_call_end(self) -> None:
         """CallEnded cancels the late voicemail window."""
         bus = EventBus()

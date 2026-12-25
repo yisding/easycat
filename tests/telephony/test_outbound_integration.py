@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import json
 import math
 import struct
 from typing import Any
@@ -46,13 +45,10 @@ from easycat.telephony.screening import (
 )
 from easycat.telephony.voicemail import (
     VoicemailDetector,
-    VoicemailPolicy,
-    VoicemailPolicyConfig,
-    VoicemailPolicyHandler,
     classify_greeting,
 )
-from easycat.transports.twilio import mulaw_to_pcm16
 from tests.telephony._dtmf_decoder import decode_dtmf
+from tests.telephony._twilio_socket import CALL_START, TwilioSocket
 from tests.telephony.test_outbound import _make_bare_manager
 
 
@@ -81,47 +77,6 @@ class TestOutboundCallFullFlow:
             await bus.emit(VoicemailDetected(result="human"))
             assert sm.state == OutboundCallState.HUMAN
         finally:
-            sm.stop()
-
-    @pytest.mark.asyncio
-    async def test_outbound_to_voicemail_hangup(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        handler = VoicemailPolicyHandler(
-            bus, VoicemailPolicyConfig(policy=VoicemailPolicy.HANG_UP)
-        )
-        sm.start()
-        handler.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-            assert handler.last_action is not None
-            assert handler.last_action["type"] == "hang_up"
-        finally:
-            handler.stop()
-            sm.stop()
-
-    @pytest.mark.asyncio
-    async def test_outbound_to_voicemail_leave_message(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        handler = VoicemailPolicyHandler(
-            bus,
-            VoicemailPolicyConfig(
-                policy=VoicemailPolicy.LEAVE_MESSAGE,
-                message_text="Hi, returning your call",
-            ),
-        )
-        sm.start()
-        handler.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-            assert handler.last_action["type"] == "leave_message"
-        finally:
-            handler.stop()
             sm.stop()
 
     @pytest.mark.asyncio
@@ -254,15 +209,11 @@ class TestOutboundCallFullFlow:
         sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
         detector = CallScreeningDetector(bus, call_sid="CA1", track_filter=None)
         vm_detector = VoicemailDetector(bus)
-        handler = VoicemailPolicyHandler(
-            bus, VoicemailPolicyConfig(policy=VoicemailPolicy.HANG_UP)
-        )
         dtmf_agg = DTMFAggregator(bus)
 
         sm.start()
         detector.start()
         vm_detector.start()
-        handler.start()
         dtmf_agg.start()
         try:
             # All running, no interference.
@@ -278,7 +229,6 @@ class TestOutboundCallFullFlow:
             assert len(dtmf_received) >= 1
         finally:
             dtmf_agg.stop()
-            handler.stop()
             vm_detector.stop()
             detector.stop()
             sm.stop()
@@ -631,7 +581,7 @@ class TestBotToBotDetection:
         )
         sm.start()
         manager.start()
-        sm.set_max_duration_hangup(manager.hangup_owned_call)
+        sm.set_max_duration_hangup(manager.hangup_call)
         try:
             await bus.emit(CallAnswered(call_sid="CA1"))
             await bus.emit(VoicemailDetected(result="human"))
@@ -677,72 +627,6 @@ class TestBotToBotDetection:
 # ── In-band IVR on a live Twilio stream (regression for PR #1347) ─────────
 
 
-class _LiveTwilioSocket:
-    """Accepted Twilio socket fed from a queue; echoes marks like Twilio."""
-
-    def __init__(self) -> None:
-        self.inbox: asyncio.Queue[str | None] = asyncio.Queue()
-        self.sent: list[dict[str, Any]] = []
-        self.closed = False
-
-    def __aiter__(self) -> _LiveTwilioSocket:
-        return self
-
-    async def __anext__(self) -> str:
-        message = await self.inbox.get()
-        if message is None:
-            raise StopAsyncIteration
-        return message
-
-    async def send(self, message: str) -> None:
-        frame = json.loads(message)
-        self.sent.append(frame)
-        if frame["event"] == "mark":
-            # Twilio echoes a mark once the audio queued before it has played.
-            self.inbox.put_nowait(
-                json.dumps(
-                    {
-                        "event": "mark",
-                        "streamSid": frame["streamSid"],
-                        "mark": {"name": frame["mark"]["name"]},
-                    }
-                )
-            )
-
-    async def close(self, *_args: object) -> None:
-        self.closed = True
-        self.inbox.put_nowait(None)
-
-    def push(self, payload: dict[str, Any]) -> None:
-        self.inbox.put_nowait(json.dumps(payload))
-
-    def events(self) -> list[str]:
-        return [
-            f"mark:{frame['mark']['name']}" if frame["event"] == "mark" else frame["event"]
-            for frame in self.sent
-        ]
-
-    def media_pcm(self, frames: list[dict[str, Any]] | None = None) -> bytes:
-        source = self.sent if frames is None else frames
-        payload = b"".join(
-            base64.b64decode(frame["media"]["payload"])
-            for frame in source
-            if frame["event"] == "media"
-        )
-        return mulaw_to_pcm16(payload, target_rate=8000)
-
-    def stream_sids(self) -> set[str]:
-        return {frame["streamSid"] for frame in self.sent}
-
-
-_START = {
-    "event": "start",
-    "sequenceNumber": "1",
-    "streamSid": "MZ1",
-    "start": {"streamSid": "MZ1", "callSid": "CA1", "tracks": ["inbound"]},
-}
-
-
 def _inbound_media(sequence: int) -> dict[str, Any]:
     payload = base64.b64encode(b"\xff" * 160).decode("ascii")
     return {
@@ -778,7 +662,7 @@ class TestInBandIVROnTwilioStream:
         self,
         agent: Any,
         rest_client: MagicMock,
-    ) -> tuple[Any, _LiveTwilioSocket, EventBus, IVRNavigator, list[object]]:
+    ) -> tuple[Any, TwilioSocket, EventBus, IVRNavigator, list[object]]:
         from easycat.session._session import Session
         from easycat.telephony._outbound_helpers import build_outbound_helpers
         from easycat.telephony.config import OutboundCallConfig
@@ -789,7 +673,7 @@ class TestInBandIVROnTwilioStream:
         from tests.session._session_core_helpers import _full_config
 
         bus = EventBus()
-        ws = _LiveTwilioSocket()
+        ws = TwilioSocket()
         transport = TwilioConnectionTransport(ws, event_bus=bus)  # type: ignore[arg-type]
         session = Session(_full_config(transport=transport, event_bus=bus, enable_vad=False))
         built = build_outbound_helpers(
@@ -814,7 +698,7 @@ class TestInBandIVROnTwilioStream:
                 start = getattr(helper, "start", None)
                 if start is not None:
                     start()
-            ws.push(_START)
+            ws.push(CALL_START)
             await session.start()
             await _wait_for(lambda: transport.stream_sid == "MZ1")
         except BaseException:

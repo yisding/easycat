@@ -301,13 +301,11 @@ class ClassificationGate:
         Used when leaving CLASSIFYING for non-human states (VOICEMAIL,
         SCREENING, IVR): the opener must not play, so its buffered chunks are
         dropped.  The gate is then fully opened (``_closed = False`` and the
-        TTSAudio subscription removed) so that any later TTS — e.g. a
-        ``VoicemailPolicy.LEAVE_MESSAGE`` voicemail drop, or the agent's
-        speech once a non-human state resolves to HUMAN — reaches the
-        transport instead of being silently buffered with no timeout to
-        release it.  Also invokes the async flush callback (with an empty
-        list) so that hold audio is cancelled even when no opener audio was
-        buffered.
+        TTSAudio subscription removed) so that any later TTS, such as a message left on
+        the voicemail or the agent's speech once a person takes the call, reaches the
+        transport instead of being silently buffered with no timeout to release it.
+        Also invokes the async flush callback (with an empty list) so that hold audio is
+        cancelled even when no opener audio was buffered.
         """
         self._timeout_epoch.bump(None)
         self._cancel_timeout()

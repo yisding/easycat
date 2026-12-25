@@ -19,7 +19,6 @@ from easycat.telephony.voicemail import (
     PostScreeningVoicemailDetector,
     STTAMDFusionClassifier,
     VoicemailDetector,
-    VoicemailPolicyHandler,
 )
 
 
@@ -39,7 +38,6 @@ def _call_manager(bus: EventBus) -> OutboundCallManager:
         PostScreeningVoicemailDetector,
         STTAMDFusionClassifier,
         VoicemailDetector,
-        VoicemailPolicyHandler,
         _call_manager,
     ],
 )

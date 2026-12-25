@@ -85,7 +85,6 @@ async def test_it_waits_until_a_client_is_connected() -> None:
 
 
 OUTBOUND = TelephonyConfig(
-    enable_outbound_call_manager=True,
     outbound=OutboundCallConfig(from_number="+15550100"),
 )
 

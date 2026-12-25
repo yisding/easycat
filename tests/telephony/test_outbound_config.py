@@ -382,7 +382,6 @@ class TestTelephonyConfigExtension:
         [
             "enable_dtmf_aggregator",
             "enable_voicemail_detector",
-            "enable_outbound_call_manager",
         ],
     )
     def test_enable_flags_require_booleans(self, field_name: str) -> None:
@@ -392,17 +391,6 @@ class TestTelephonyConfigExtension:
     def test_outbound_requires_outbound_config(self) -> None:
         with pytest.raises(ValueError, match="telephony.outbound must be an OutboundCallConfig"):
             TelephonyConfig(outbound=object())  # type: ignore[arg-type]
-
-    def test_enable_outbound_flag(self) -> None:
-        cfg = TelephonyConfig(
-            enable_outbound_call_manager=True,
-            outbound=OutboundCallConfig(from_number="+15559876543"),
-        )
-        assert cfg.enable_outbound_call_manager is True
-
-    def test_enable_outbound_requires_outbound_config(self) -> None:
-        with pytest.raises(ValueError, match="telephony.outbound is required"):
-            TelephonyConfig(enable_outbound_call_manager=True)
 
     def test_outbound_config_nested(self) -> None:
         outbound = OutboundCallConfig(from_number="+15559876543")
@@ -414,7 +402,6 @@ class TestTelephonyConfigExtension:
         cfg = TelephonyConfig(enable_dtmf_aggregator=True)
         assert cfg.enable_dtmf_aggregator is True
         assert cfg.enable_voicemail_detector is False
-        assert cfg.enable_outbound_call_manager is False
         assert cfg.outbound is None
 
     def test_outbound_helpers_start_disposition_tracker_before_state_machine(self) -> None:
@@ -422,7 +409,6 @@ class TestTelephonyConfigExtension:
         result = create_telephony_helpers(
             bus,
             TelephonyConfig(
-                enable_outbound_call_manager=True,
                 outbound=OutboundCallConfig(from_number="+15559876543"),
             ),
         )
@@ -448,7 +434,6 @@ class TestTelephonyConfigExtension:
         result = create_telephony_helpers(
             bus,
             TelephonyConfig(
-                enable_outbound_call_manager=True,
                 outbound=OutboundCallConfig(from_number="+15559876543"),
             ),
         )
@@ -463,7 +448,6 @@ class TestTelephonyConfigExtension:
             bus,
             TelephonyConfig(
                 enable_voicemail_detector=True,
-                enable_outbound_call_manager=True,
                 outbound=OutboundCallConfig(from_number="+15559876543"),
             ),
         )
@@ -504,7 +488,6 @@ class TestTelephonyConfigExtension:
         helpers = create_telephony_helpers(
             bus,
             TelephonyConfig(
-                enable_outbound_call_manager=True,
                 outbound=OutboundCallConfig(from_number="+15559876543"),
             ),
         ).helpers
@@ -533,16 +516,12 @@ class TestTelephonyConfigExtension:
             def stop(self) -> None:
                 pass
 
-            async def hangup_owned_call(self, _call_sid: str) -> None:
-                pass
-
         monkeypatch.setattr("easycat.telephony.outbound.OutboundCallManager", _Manager)
 
         dnc = DNCList()
         helpers = create_telephony_helpers(
             EventBus(),
             TelephonyConfig(
-                enable_outbound_call_manager=True,
                 outbound=OutboundCallConfig(
                     from_number="+15559876543",
                     twilio_account_sid="AC123",
@@ -555,59 +534,10 @@ class TestTelephonyConfigExtension:
         manager = next(helper for helper in helpers if isinstance(helper, _Manager))
         assert manager.dnc_list is dnc
 
-    @pytest.mark.asyncio
-    async def test_max_duration_hangup_is_wired_to_outbound_manager(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        hangups: list[str] = []
-        hung_up = asyncio.Event()
-
-        class _Manager:
-            def __init__(self, *_args, **_kwargs) -> None:
-                self.dnc_list = None
-
-            def start(self) -> None:
-                pass
-
-            def stop(self) -> None:
-                pass
-
-            async def hangup_owned_call(self, call_sid: str) -> None:
-                hangups.append(call_sid)
-                hung_up.set()
-
-        monkeypatch.setattr("easycat.telephony.outbound.OutboundCallManager", _Manager)
-
-        bus = EventBus()
-        result = create_telephony_helpers(
-            bus,
-            TelephonyConfig(
-                enable_outbound_call_manager=True,
-                outbound=OutboundCallConfig(
-                    from_number="+15559876543",
-                    twilio_account_sid="AC123",
-                    twilio_auth_token="secret",
-                    max_call_duration_s=0.01,
-                ),
-            ),
-        )
-
-        result.state_machine.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await asyncio.wait_for(hung_up.wait(), timeout=0.2)
-            assert hangups == ["CA1"]
-        finally:
-            result.state_machine.stop()
-
     def test_outbound_manager_warns_on_blank_twilio_creds(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """Blank Twilio creds surface a loud warning, not a silent skip.
-
-        Regression: manager-enabled + blank creds used to skip the manager
-        with no log, so the app failed later with a NoneType AttributeError.
-        """
+        """A number to call from means that the session is to place calls."""
         import logging
 
         bus = EventBus()
@@ -615,7 +545,6 @@ class TestTelephonyConfigExtension:
             result = create_telephony_helpers(
                 bus,
                 TelephonyConfig(
-                    enable_outbound_call_manager=True,
                     outbound=OutboundCallConfig(from_number="+15559876543"),
                 ),
             )
@@ -625,6 +554,13 @@ class TestTelephonyConfigExtension:
             "twilio" in rec.message.lower() and rec.levelno == logging.WARNING
             for rec in caplog.records
         )
+
+    def test_joining_calls_that_are_placed_elsewhere_needs_no_credentials(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        create_telephony_helpers(EventBus(), TelephonyConfig(outbound=OutboundCallConfig()))
+
+        assert not caplog.records
 
 
 class TestOutboundPipelineWiring:
@@ -938,7 +874,6 @@ class TestInBandIVRWiring:
         helpers = create_telephony_helpers(
             bus,
             TelephonyConfig(
-                enable_outbound_call_manager=True,
                 outbound=OutboundCallConfig(
                     from_number="+1555",
                     ivr_agent_callback=_press_one,
@@ -983,7 +918,6 @@ class TestInBandIVRWiring:
         tones = DTMFToneConfig(tone_ms=120)
         template = InBandDTMFDelivery(tone_config=tones, inter_digit_delay_ms=250)
         config = TelephonyConfig(
-            enable_outbound_call_manager=True,
             outbound=OutboundCallConfig(
                 from_number="+1555",
                 ivr_agent_callback=_press_one,
@@ -1017,7 +951,6 @@ class TestInBandIVRWiring:
         helpers = create_telephony_helpers(
             bus,
             TelephonyConfig(
-                enable_outbound_call_manager=True,
                 outbound=OutboundCallConfig(
                     from_number="+1555",
                     ivr_agent_callback=_press_one,

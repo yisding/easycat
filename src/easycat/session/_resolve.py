@@ -506,7 +506,7 @@ def _telephony(given: Any) -> TelephonyConfig | None:
 
 def _greet_on_start(telephony: Any, where: Any) -> bool:
     """Greet at once, except on a phone, where nobody listens until the call is answered."""
-    dials_out = isinstance(telephony, TelephonyConfig) and telephony.enable_outbound_call_manager
+    dials_out = isinstance(telephony, TelephonyConfig) and telephony.outbound is not None
     return not reports_call_answered(where) and not dials_out
 
 

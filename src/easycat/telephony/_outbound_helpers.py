@@ -35,7 +35,6 @@ from easycat.telephony.screening import (
 from easycat.telephony.voicemail import (
     PostScreeningVoicemailDetector,
     STTAMDFusionClassifier,
-    VoicemailPolicyHandler,
 )
 
 logger = logging.getLogger(__name__)
@@ -52,6 +51,7 @@ class BuiltOutboundHelpers:
     # resolution). An ``InBandDTMFDelivery`` here is per-session and is bound
     # to that session's output by ``wire_outbound_pipeline``.
     ivr_delivery: IVRDTMFSender | None = None
+    manager: OutboundCallManager | None = None
 
 
 class _IVRCallbackCoordinator:
@@ -162,16 +162,15 @@ class _OutboundHelperBuilder:
         self._helpers.append(state_machine)
         screening_detector = self._add_screening_detector(patterns, state_machine)
         self._add_ivr(state_machine)
-        self._add_policy_helpers(state_machine)
+        self._add_number_health()
         manager = self._add_manager()
-        if manager is not None:
-            state_machine.set_max_duration_hangup(manager.hangup_owned_call)
         self._add_retry_strategy(manager)
         return BuiltOutboundHelpers(
             helpers=tuple(self._helpers),
             state_machine=state_machine,
             screening_detector=screening_detector,
             ivr_delivery=self._ivr_delivery,
+            manager=manager,
         )
 
     def _add_preclassification_helpers(self, state_machine: OutboundCallStateMachine) -> None:
@@ -255,24 +254,14 @@ class _OutboundHelperBuilder:
             )
         )
 
-    def _add_policy_helpers(self, state_machine: OutboundCallStateMachine) -> None:
-        self._helpers.append(
-            VoicemailPolicyHandler(
-                self._event_bus,
-                expect_fused=True,
-                call_boundary_acceptor=state_machine.accepts_call_initiation,
-            )
-        )
+    def _add_number_health(self) -> None:
         if self._config.enable_number_health:
             self._helpers.append(NumberHealthMonitor(self._event_bus))
 
     def _add_manager(self) -> OutboundCallManager | None:
         if self._config.provider == "telnyx":
             if not (self._config.telnyx_api_key and self._config.telnyx_connection_id):
-                logger.warning(
-                    "OutboundCallManager enabled with provider='telnyx' but telnyx_api_key / "
-                    "telnyx_connection_id are blank — outbound calling is disabled."
-                )
+                self._warn_that_no_call_can_be_placed("telnyx_api_key and telnyx_connection_id")
                 return None
             try:
                 from easycat.telephony.outbound import TelnyxOutboundClient
@@ -300,10 +289,7 @@ class _OutboundHelperBuilder:
             self._helpers.append(manager)
             return manager
         if not (self._config.twilio_account_sid and self._config.twilio_auth_token):
-            logger.warning(
-                "OutboundCallManager enabled but twilio_account_sid / twilio_auth_token "
-                "are blank — outbound calling is disabled. Set both credentials to place calls."
-            )
+            self._warn_that_no_call_can_be_placed("twilio_account_sid and twilio_auth_token")
             return None
         try:
             manager = self._manager_cls(
@@ -322,6 +308,11 @@ class _OutboundHelperBuilder:
         manager.dnc_list = self._dnc_list
         self._helpers.append(manager)
         return manager
+
+    def _warn_that_no_call_can_be_placed(self, missing: str) -> None:
+        # Without a number to call from, the session joins calls that are placed elsewhere.
+        if self._config.from_number:
+            logger.warning("This session cannot place calls: set %s to do that.", missing)
 
     def _add_retry_strategy(self, manager: OutboundCallManager | None) -> None:
         if self._config.enable_retry_strategy and manager is not None:

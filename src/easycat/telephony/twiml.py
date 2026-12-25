@@ -389,38 +389,6 @@ def twiml_play_digits(digits: str) -> str:
     return f'<?xml version="1.0" encoding="UTF-8"?><Response><Play digits={safe}/></Response>'
 
 
-def twiml_dial_send_digits(
-    phone_number: str,
-    send_digits: str,
-    *,
-    caller_id: str | None = None,
-) -> str:
-    """Generate TwiML to dial a number and send DTMF digits after connect.
-
-    Useful for navigating IVR menus or dialing extensions.
-
-    Args:
-        phone_number: The number to dial (E.164 format recommended).
-        send_digits: Digits to send after the call connects.
-            Use ``w`` for a 0.5 s pause (e.g. ``"wwww1928#"``).
-        caller_id: Optional caller ID for the outbound leg.
-
-    Returns:
-        Complete TwiML ``<Response>`` document as a string.
-    """
-    safe_digits = quoteattr(sanitize_dtmf_digits(send_digits))
-    safe_number = escape(phone_number)
-    dial_attrs = ""
-    if caller_id:
-        dial_attrs = f" callerId={quoteattr(caller_id)}"
-    return (
-        '<?xml version="1.0" encoding="UTF-8"?>'
-        f"<Response><Dial{dial_attrs}>"
-        f"<Number sendDigits={safe_digits}>{safe_number}</Number>"
-        "</Dial></Response>"
-    )
-
-
 def twiml_dial_number(
     phone_number: str,
     *,
