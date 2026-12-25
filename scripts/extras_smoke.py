@@ -1,22 +1,12 @@
 #!/usr/bin/env python3
-"""Import-smoke one optional extra inside a freshly synced environment.
+"""Check that one extra works in an environment that holds nothing else.
 
-Usage::
+It checks that the packages of the extra are installed, that their modules import, and that
+EasyCat's adapters which need the extra import too. ``provider_surface_matrix.py`` in
+``tests/contracts/`` lists the adapters::
 
-    uv run --no-sync python scripts/extras_smoke.py <extra>
-
-For the extra named on the command line this script checks that:
-
-1. every requirement of the extra whose environment marker matches the
-   running interpreter is actually installed,
-2. the top-level modules of those directly required distributions import,
-3. the EasyCat provider adapters that declare ``required_extra == <extra>``
-   in ``tests/contracts/provider_surface_matrix.py`` import and expose their
-   adapter class.
-
-Provider import targets are derived from the existing ``required_extra``
-mapping in the provider surface matrix — never from a parallel list — so a
-new provider row is smoke-covered automatically.
+    uv sync --group dev --extra langgraph
+    uv run --no-sync python scripts/extras_smoke.py langgraph
 """
 
 from __future__ import annotations
@@ -28,22 +18,20 @@ import tomllib
 from collections.abc import Iterable
 from pathlib import Path
 
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
-# Versioned extras install different majors of the same bridge SDK. The provider
-# surface matrix uses the unsuffixed adapter row; every nightly cell installs
-# exactly one extra into a fresh environment.
+# These extras install another major version for an adapter that is listed once.
 MATRIX_EXTRA_ALIASES: dict[str, str] = {
     "langchain-v0": "langchain",
     "pydantic-ai-v2": "pydantic-ai",
 }
 
 
-def extra_requirements(extra: str) -> list:
-    """Marker-filtered ``packaging`` requirements declared by ``extra``."""
-    # packaging ships with the dev group (pytest depends on it).
-    from packaging.requirements import Requirement
-
+def extra_requirements(extra: str) -> list[Requirement]:
+    """The packages that ``extra`` installs on this platform and Python version."""
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     extras = pyproject["project"]["optional-dependencies"]
     if extra not in extras:
@@ -53,7 +41,6 @@ def extra_requirements(extra: str) -> list:
 
 
 def adapter_targets(extra: str) -> list[str]:
-    """Dotted EasyCat adapter class paths whose provider row requires ``extra``."""
     if str(REPO_ROOT) not in sys.path:
         sys.path.insert(0, str(REPO_ROOT))
     from tests.contracts.provider_surface_matrix import PROVIDER_SURFACE_CONTRACTS
@@ -65,9 +52,7 @@ def adapter_targets(extra: str) -> list[str]:
 
 
 def distribution_modules(distribution_names: Iterable[str]) -> list[str]:
-    """Top-level modules provided by the named installed distributions."""
-    from packaging.utils import canonicalize_name
-
+    """The top-level modules in these installed packages."""
     wanted = {canonicalize_name(name) for name in distribution_names}
     modules: set[str] = set()
     for module, dists in importlib.metadata.packages_distributions().items():
@@ -106,15 +91,14 @@ def main(argv: list[str]) -> int:
     for module_name in dict.fromkeys(modules):
         try:
             importlib.import_module(module_name)
-        # Surface any import-time breakage loudly.
-        except Exception as error:  # noqa: BLE001 boundary
+        except Exception as error:  # noqa: BLE001 report every failure, not only the first
             failures.append(f"{module_name}: {error!r}")
         else:
             print(f"imported: {module_name}")
     for target in adapter_targets(extra):
         try:
             _import_adapter(target)
-        except Exception as error:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as error:  # noqa: BLE001 report every failure, not only the first
             failures.append(f"{target}: {error!r}")
         else:
             print(f"imported adapter: {target}")

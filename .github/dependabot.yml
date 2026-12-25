@@ -38,9 +38,8 @@ updates:
           - "*"
         update-types:
           - "major"
-    # Both compatibility extras use the same PyPI distribution. Dependabot
-    # cannot address one occurrence independently, so keep the v1 extra on its
-    # documented compatibility line until its dated removal window.
+    # EasyCat supports PydanticAI 1 and 2, each with its own extra. Dependabot would
+    # move both of them to the newest major version.
     ignore:
       - dependency-name: "pydantic-ai"
         update-types: ["version-update:semver-major"]
@@ -48,7 +47,7 @@ updates:
   # rewrites the trailing `# vX.Y.Z` comment, so pins never silently rot.
   # Note: github-actions ecosystem supports only default-days for cooldown.
   - package-ecosystem: "github-actions"
-    directory: "/"
+    directories: ["/", "/.github/actions/setup"]
     schedule:
       interval: "weekly"
       day: "monday"
