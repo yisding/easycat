@@ -434,7 +434,7 @@ class TestReconnectingWebSocket:
         assert ws.reconnect_attempts_exhausted is None
 
     async def test_no_reconnect_hook_abnormal_drop_marks_abnormal_death(self):
-        """A mid-stream drop without a hook is a terminal death."""
+        """A mid-stream drop without a hook is a terminal death (gh 994)."""
         close_frame = websockets.frames.Close(1006, "abnormal")
 
         class DroppingConnection(FakeWSConnection):
