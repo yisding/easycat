@@ -66,7 +66,15 @@ _CATALOGS = {
     "echo_cancellation": ECHO_CANCELLERS,
 }
 
-_BUILTIN_CONFIGS = (VADConfig, NoiseReducerConfig, EchoCancellationConfig)
+#: What a provider setting takes besides a name, a config from its catalog, or a
+#: provider the caller built.
+_OTHER_VALUES: dict[str, tuple[type, ...]] = {
+    "stt": (),
+    "tts": (),
+    "vad": (VADConfig,),
+    "noise_reduction": (bool, NoiseReducerConfig),
+    "echo_cancellation": (bool, EchoCancellationConfig),
+}
 
 #: Speech is confirmed only after ``vad.min_speech_duration_ms``, and its first
 #: sound starts a little earlier than the VAD's first loud frame.
@@ -227,7 +235,7 @@ def resolve(
     problems: list[Problem] = []
     if where != "text":
         problems += _missing_agent(bot.agent)
-        resolved = replace(resolved, **_voice(bot, where, resolved.telephony, env, problems))
+        resolved = _with_audio(resolved, bot, env, problems)
     problems += _missing_extras(resolved)
     problems += _unsafe_bind(where)
     problems += _pre_roll_too_short(resolved)
@@ -236,29 +244,27 @@ def resolve(
     return replace(resolved, problems=tuple(problems))
 
 
-def _voice(
-    bot: Description,
-    where: Any,
-    telephony: TelephonyConfig | None,
-    env: Mapping[str, str],
-    problems: list[Problem],
-) -> dict[str, Any]:
+def _with_audio(
+    resolved: Resolved, bot: Description, env: Mapping[str, str], problems: list[Problem]
+) -> Resolved:
     """Make the choices that only a session with audio has."""
+    where = resolved.where
     stt = _with_key(STT_PROVIDERS, "stt", bot.stt, env, problems)
     tts = _with_key(TTS_PROVIDERS, "tts", bot.tts, env, problems)
     smart_turn = _smart_turn(bot.smart_turn, where, stt)
     turn_taking = _turn_taking(bot.turn_taking, smart_turn, problems)
-    stt_ends_turns = _stt_ends_turns(stt, turn_taking, smart_turn, telephony)
-    return {
-        "stt": stt,
-        "tts": _match_transport(tts, where) if bot.align_tts_to_transport else tts,
-        "smart_turn": smart_turn,
-        "turn_taking": turn_taking,
-        "stt_ends_turns": stt_ends_turns,
-        "vad": _vad(bot.vad, stt_ends_turns, env, problems),
-        "noise_reduction": _noise_reduction(bot.noise_reduction, env, problems),
-        "echo_cancellation": _echo_cancellation(bot.echo_cancellation, where, env, problems),
-    }
+    stt_ends_turns = _stt_ends_turns(stt, turn_taking, smart_turn, resolved.telephony)
+    return replace(
+        resolved,
+        stt=stt,
+        tts=_match_transport(tts, where) if bot.align_tts_to_transport else tts,
+        smart_turn=smart_turn,
+        turn_taking=turn_taking,
+        stt_ends_turns=stt_ends_turns,
+        vad=_vad(bot.vad, stt_ends_turns, env, problems),
+        noise_reduction=_noise_reduction(bot.noise_reduction, env, problems),
+        echo_cancellation=_echo_cancellation(bot.echo_cancellation, where, env, problems),
+    )
 
 
 # ── Providers ────────────────────────────────────────────────────────
@@ -629,9 +635,12 @@ def unshareable_settings(bot: Description) -> list[str]:
         settings.append("agent")
     for setting, catalog in _CATALOGS.items():
         value = getattr(bot, setting)
-        is_switch = isinstance(value, bool) and setting in ("noise_reduction", "echo_cancellation")
-        is_config = isinstance(value, _BUILTIN_CONFIGS) or catalog.is_config_instance(value)
-        if not (value is None or isinstance(value, str) or is_switch or is_config):
+        is_provider = not (
+            value is None
+            or isinstance(value, (str, *_OTHER_VALUES[setting]))
+            or catalog.is_config_instance(value)
+        )
+        if is_provider:
             settings.append(setting)
     return settings
 
@@ -666,7 +675,7 @@ def serve_token(
     ``unsafe_allow_no_auth`` opens a server that other machines can reach.
     """
     env = os.environ if environ is None else environ
-    token = normalize_auth_token(given or env.get(EASYCAT_SERVE_TOKEN_ENV))
+    token = normalize_auth_token(given) or normalize_auth_token(env.get(EASYCAT_SERVE_TOKEN_ENV))
     if token is None and not is_loopback_host(host) and not unsafe_allow_no_auth:
         raise EasyConfigError(
             f"Refusing to bind {host!r} without a token. Pass serve_token= "

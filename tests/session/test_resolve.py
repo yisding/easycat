@@ -506,9 +506,12 @@ def test_objects_that_belong_to_one_call_cannot_be_shared() -> None:
     assert _found(resolve(bot, SOCKET, KEYS), "not-shareable") == {}
 
 
-@pytest.mark.parametrize("setting", ["agent", "stt", "vad"])
-def test_a_stray_switch_is_not_shareable(setting: str) -> None:
-    assert unshareable_settings(Description(**{setting: True})) == [setting]
+@pytest.mark.parametrize(
+    ("setting", "value"),
+    [("agent", True), ("stt", True), ("vad", True), ("stt", VADConfig())],
+)
+def test_a_value_for_another_setting_is_not_shareable(setting: str, value: Any) -> None:
+    assert unshareable_settings(Description(**{setting: value})) == [setting]
 
 
 def test_raise_first_skips_warnings_and_other_kinds() -> None:
@@ -551,6 +554,7 @@ def test_a_wrong_value_raises(where: Any, settings: dict[str, Any], message: str
     [
         ("mine", {"EASYCAT_SERVE_TOKEN": "env"}, "mine"),
         (None, {"EASYCAT_SERVE_TOKEN": "env"}, "env"),
+        ("  ", {"EASYCAT_SERVE_TOKEN": "env"}, "env"),
         (None, {"EASYCAT_SERVE_TOKEN": "  "}, None),
         (None, {}, None),
     ],
