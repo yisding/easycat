@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 pytest.importorskip("aiohttp")
+pytest.importorskip("cryptography")
 
 import aiohttp
 
