@@ -293,12 +293,8 @@ class _TwilioProtocolMixin(TwilioProtectedPlaybackMixin, TelephonyProtocolMixin)
         While key tones are playing, the ``clear`` waits until they have been played or their
         time is up. It is dropped if another call takes over the stream by then.
         """
-        stream_sid = self._stream_sid
-        if await self._defer_clear_if_protected():
-            return
-        if self._stream_sid != stream_sid:
-            return
-        await self._send_clear_frame()
+        if not await self._defer_clear_if_protected():
+            await self._send_clear_frame()
 
     # ── Inbound handlers ──────────────────────────────────────────
 
