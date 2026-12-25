@@ -136,10 +136,6 @@ async def test_force_stop_finishes_provider_error_emission_before_close() -> Non
         def __init__(self) -> None:
             FakeSTT.__init__(self)
             self._init_emit_tasks()
-            self._event_bus: EventBus | None = None
-
-        def _resolve_event_bus(self) -> EventBus | None:
-            return self._event_bus
 
         async def close(self) -> None:
             await self._drain_emit_tasks()

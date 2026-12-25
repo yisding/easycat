@@ -65,6 +65,11 @@ class TestSTTProviderVersionInfo:
         assert set(info.keys()) == EXPECTED_KEYS
         assert info["provider"] == "deepgram"
         assert info["model"] == "nova-2"
+        assert info["api_version"] == "v1"
+
+    def test_deepgram_flux_uses_the_second_api(self):
+        config = DeepgramSTTConfig(api_key="test", model="flux-general-en")
+        assert DeepgramSTT(config).version_info()["api_version"] == "v2"
 
     def test_elevenlabs_stt(self):
         config = ElevenLabsSTTConfig(api_key="test")

@@ -14,7 +14,6 @@ from easycat._internal.concurrency import RuntimeSupervisor
 from easycat._internal.task_scope import RuntimeScope
 from easycat.audio.format import AudioChunk
 from easycat.events import STTEvent, STTEventType
-from easycat.stt import openai_realtime as realtime_provider
 from easycat.stt.openai_realtime import OpenAIRealtimeSTT, OpenAIRealtimeSTTConfig
 from tests.stt.helpers import (
     collect_stt_events as _collect_stt_events,
@@ -78,6 +77,18 @@ class _MockWSConnection:
         # Block until close, like a real long-lived WebSocket connection.
         while not self._closed:
             await asyncio.sleep(0.01)
+
+
+class _RecordingWS:
+    """In place of ``ReconnectingWebSocket``, for a test without a receive loop."""
+
+    died_abnormally = False
+
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+
+    async def send(self, data: str) -> None:
+        self.sent.append(data)
 
 
 class _MockWSFactory:
@@ -622,16 +633,9 @@ def test_openai_realtime_config_rejects_invalid_final_timeout(timeout: object) -
 
 @pytest.mark.asyncio
 async def test_openai_realtime_reconnect_promotes_partial_and_releases_final_waiter() -> None:
-    class _StubWS:
-        def __init__(self) -> None:
-            self.sent: list[str] = []
-
-        async def send(self, data: str) -> None:
-            self.sent.append(data)
-
     stt = OpenAIRealtimeSTT(OpenAIRealtimeSTTConfig(api_key="sk-test"))
-    stt._ws = _StubWS()  # type: ignore[assignment]
-    stt._partial_text = "before reconnect"
+    stt._ws = _RecordingWS()  # type: ignore[assignment]
+    stt._latest_partial = STTEvent(type=STTEventType.PARTIAL, text="before reconnect")
     stt._audio_pending_commit = True
     stt._bytes_since_last_commit = stt._COMMIT_MIN_BYTES
     stt._commit_pending = True
@@ -655,54 +659,18 @@ async def test_openai_realtime_reconnect_promotes_partial_and_releases_final_wai
 
 
 @pytest.mark.asyncio
-async def test_openai_realtime_promotes_partial_on_final_timeout_via_config_field() -> None:
-    """The config field — not just the module constant — drives the wait."""
-    config = OpenAIRealtimeSTTConfig(api_key="sk-test", final_transcript_timeout_s=0.05)
-
-    class _StubWS:
-        def __init__(self) -> None:
-            self.sent: list[str] = []
-
-        async def send(self, data: str) -> None:
-            self.sent.append(data)
-
-    stt = OpenAIRealtimeSTT(config)
-    stt._ws = _StubWS()  # type: ignore[assignment]
-    stt._audio_pending_commit = True
-    stt._bytes_since_last_commit = stt._COMMIT_MIN_BYTES
-    stt._partial_text = "hello"
-    emitted: list[STTEvent] = []
-    stt._emit_event = emitted.append  # type: ignore[method-assign]
-
-    result = await stt._send_commit(wait_for_final=True)
-
-    assert result is True
-    finals = [e for e in emitted if e.type == STTEventType.FINAL]
-    assert [f.text for f in finals] == ["hello"]
-    assert stt._dropping_pending_final is True
-
-
-@pytest.mark.asyncio
-async def test_openai_realtime_promotes_partial_on_final_timeout(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_openai_realtime_promotes_partial_on_final_timeout() -> None:
     """If ``.completed`` stalls past the timeout, the accumulated
     partial is promoted to ``STTFinal`` so the session can drive the
     LLM without waiting on OpenAI's long-tail response."""
-    monkeypatch.setattr(realtime_provider, "_FINAL_TRANSCRIPT_TIMEOUT_S", 0.05)
 
-    class _StubWS:
-        def __init__(self) -> None:
-            self.sent: list[str] = []
-
-        async def send(self, data: str) -> None:
-            self.sent.append(data)
-
-    stt = OpenAIRealtimeSTT(OpenAIRealtimeSTTConfig(api_key="sk-test"))
-    stt._ws = _StubWS()  # type: ignore[assignment]
+    stt = OpenAIRealtimeSTT(
+        OpenAIRealtimeSTTConfig(api_key="sk-test", final_transcript_timeout_s=0.05)
+    )
+    stt._ws = _RecordingWS()  # type: ignore[assignment]
     stt._audio_pending_commit = True
     stt._bytes_since_last_commit = stt._COMMIT_MIN_BYTES
-    stt._partial_text = "hello"
+    stt._latest_partial = STTEvent(type=STTEventType.PARTIAL, text="hello")
     emitted: list[STTEvent] = []
     stt._emit_event = emitted.append  # type: ignore[method-assign]
 
@@ -720,25 +688,16 @@ async def test_openai_realtime_promotes_partial_on_final_timeout(
 
 
 @pytest.mark.asyncio
-async def test_openai_realtime_allows_late_completed_when_timeout_had_no_partial(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_openai_realtime_allows_late_completed_when_timeout_had_no_partial() -> None:
     """If no partial was available to promote on timeout, the delayed
     ``.completed`` transcript is still the only final and must be emitted."""
-    monkeypatch.setattr(realtime_provider, "_FINAL_TRANSCRIPT_TIMEOUT_S", 0.05)
 
-    class _StubWS:
-        def __init__(self) -> None:
-            self.sent: list[str] = []
-
-        async def send(self, data: str) -> None:
-            self.sent.append(data)
-
-    stt = OpenAIRealtimeSTT(OpenAIRealtimeSTTConfig(api_key="sk-test"))
-    stt._ws = _StubWS()  # type: ignore[assignment]
+    stt = OpenAIRealtimeSTT(
+        OpenAIRealtimeSTTConfig(api_key="sk-test", final_transcript_timeout_s=0.05)
+    )
+    stt._ws = _RecordingWS()  # type: ignore[assignment]
     stt._audio_pending_commit = True
     stt._bytes_since_last_commit = stt._COMMIT_MIN_BYTES
-    stt._partial_text = ""
     emitted: list[STTEvent] = []
     stt._emit_event = emitted.append  # type: ignore[method-assign]
 
@@ -768,7 +727,7 @@ async def test_openai_realtime_drops_late_completed_after_timeout() -> None:
     producing a second ``STTFinal`` for the turn."""
     stt = OpenAIRealtimeSTT(OpenAIRealtimeSTTConfig(api_key="sk-test"))
     stt._dropping_pending_final = True
-    stt._partial_text = "lingering partial"
+    stt._latest_partial = STTEvent(type=STTEventType.PARTIAL, text="lingering partial")
     emitted: list[STTEvent] = []
     stt._emit_event = emitted.append  # type: ignore[method-assign]
 

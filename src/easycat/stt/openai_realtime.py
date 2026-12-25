@@ -35,19 +35,6 @@ from easycat.stt.base import _STT_RUNTIME_FINISH_POLICY
 # OpenAI Realtime API expects 24 kHz PCM16 mono input by default.
 _REALTIME_SAMPLE_RATE = 24000
 
-# Default wait for ``...transcription.completed`` after an end-of-turn
-# commit before we give up and fall back to the most recent
-# delta-accumulated partial.  OpenAI occasionally stalls for several
-# seconds on this event; waiting it out shows up as a multi-second
-# user-visible pause, so we'd rather ship slightly-less-corrected text
-# quickly than sit on a perfect transcript.  The ``.completed`` message
-# for this commit is still expected to arrive; we discard it so the
-# session doesn't see two ``STTFinal`` events for one turn.  Surfaced as
-# ``OpenAIRealtimeSTTConfig.final_transcript_timeout_s`` for tuning; this
-# module constant is the field's default and remains the monkeypatch
-# seam used by the provider tests.
-_FINAL_TRANSCRIPT_TIMEOUT_S = 0.9
-
 logger = logging.getLogger(__name__)
 
 _BACKGROUND_CLOSE_TASK = "openai_realtime_close"
@@ -74,13 +61,10 @@ class OpenAIRealtimeSTTConfig:
     # Supported by OpenAI: minimal, low, medium, high, xhigh.
     delay: str | None = None
     base_url: str = "wss://api.openai.com/v1/realtime"
-    # Bounded wait (seconds) for OpenAI's end-of-turn
-    # ``...transcription.completed`` before promoting the
-    # delta-accumulated partial to FINAL.  Lower trims the worst-case
-    # end-of-turn pause; see ``_FINAL_TRANSCRIPT_TIMEOUT_S`` above for the
-    # tradeoff.  Defaults to that module constant so the provider tests can
-    # still monkeypatch it.
-    final_transcript_timeout_s: float = field(default_factory=lambda: _FINAL_TRANSCRIPT_TIMEOUT_S)
+    # How long to wait for the final of the turn before the partial takes its place. OpenAI
+    # sometimes needs seconds for it, and callers notice a slow answer more than a word
+    # that is slightly wrong.
+    final_transcript_timeout_s: float = 0.9
     # Optional WebSocket factory override for testing.
     # Signature: async (url, **kwargs) -> connection
     ws_connect: Any = field(default=None, repr=False)
@@ -121,7 +105,6 @@ class OpenAIRealtimeSTT(WebSocketSTTBase):
         )
         self._config = config
         self._close_task: asyncio.Task[None] | None = None
-        self._partial_text: str = ""
         self._final_received: asyncio.Event | None = None
         self._audio_pending_commit: bool = False
         # Bytes appended to the server's input_audio_buffer since the
@@ -194,7 +177,7 @@ class OpenAIRealtimeSTT(WebSocketSTTBase):
 
     def _reset_logical_turn_state(self) -> None:
         """Reset state that belongs to one EasyCat voice turn."""
-        self._partial_text = ""
+        self._reset_transcript()
         self._audio_pending_commit = False
         self._bytes_since_last_commit = 0
         self._final_received = None
@@ -231,7 +214,6 @@ class OpenAIRealtimeSTT(WebSocketSTTBase):
         await self._connect_websocket(
             url=url,
             headers=headers,
-            event_bus=self._config.event_bus,
             connect_fn=self._config.ws_connect,
             on_reconnect=self._on_reconnect,
         )
@@ -334,8 +316,7 @@ class OpenAIRealtimeSTT(WebSocketSTTBase):
 
     async def _on_reconnect(self) -> None:
         """Contain the dropped socket's turn before configuring its replacement."""
-        if self._partial_text:
-            self._emit_event(STTEvent(type=STTEventType.FINAL, text=self._partial_text))
+        self._keep_words_after_drop(server_ends_turn=False)
         if self._final_received is not None:
             self._final_received.set()
         self._reset_logical_turn_state()
@@ -378,7 +359,7 @@ class OpenAIRealtimeSTT(WebSocketSTTBase):
         self._final_received = None
         self._session_ready = None
         if not self._final_wait_timed_out:
-            self._partial_text = ""
+            self._reset_transcript()
             return
         try:
             # OpenAI keeps the realtime socket open after delivering the
@@ -405,7 +386,8 @@ class OpenAIRealtimeSTT(WebSocketSTTBase):
         self._bytes_since_last_commit += len(data)
 
     async def _flush_audio_resampler(self) -> None:
-        await self._append_audio(self._audio_resampler.finish())
+        if not self._connection_is_lost:
+            await self._append_audio(self._audio_resampler.finish())
 
     async def _clear_input_buffer(self) -> bool:
         """Discard an uncommittable short tail before reusing the session."""
@@ -506,9 +488,7 @@ class OpenAIRealtimeSTT(WebSocketSTTBase):
                 timeout_s,
                 len(self._partial_text),
             )
-            if self._partial_text:
-                self._emit_event(STTEvent(type=STTEventType.FINAL, text=self._partial_text))
-                self._partial_text = ""
+            if self._promote_partial():
                 self._dropping_pending_final = True
 
     def _on_receive_loop_end(self) -> None:
@@ -531,8 +511,9 @@ class OpenAIRealtimeSTT(WebSocketSTTBase):
         if msg_type == "conversation.item.input_audio_transcription.delta":
             delta = msg.get("delta", "")
             if delta:
-                self._partial_text += delta
-                self._emit_event(STTEvent(type=STTEventType.PARTIAL, text=self._partial_text))
+                self._report_partial(
+                    STTEvent(type=STTEventType.PARTIAL, text=self._partial_text + delta)
+                )
 
         elif msg_type == "conversation.item.input_audio_transcription.completed":
             self._commit_pending = False
@@ -543,18 +524,13 @@ class OpenAIRealtimeSTT(WebSocketSTTBase):
                 # avoid emitting a second STTFinal for the same turn.
                 logger.debug("Dropping late OpenAI Realtime .completed (already promoted partial)")
                 self._dropping_pending_final = False
-                self._partial_text = ""
-                if self._final_received is not None:
-                    self._final_received.set()
+                self._reset_transcript()
+            elif transcript := msg.get("transcript", ""):
+                self._report_final(STTEvent(type=STTEventType.FINAL, text=transcript))
             else:
-                transcript = msg.get("transcript", "")
-                if transcript:
-                    self._emit_event(STTEvent(type=STTEventType.FINAL, text=transcript))
-                elif self._partial_text:
-                    self._emit_event(STTEvent(type=STTEventType.FINAL, text=self._partial_text))
-                self._partial_text = ""
-                if self._final_received is not None:
-                    self._final_received.set()
+                self._promote_partial()
+            if self._final_received is not None:
+                self._final_received.set()
 
         elif msg_type == "error":
             error = msg.get("error", {})

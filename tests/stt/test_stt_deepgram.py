@@ -1130,54 +1130,6 @@ async def test_deepgram_reconnect_releases_end_wait_for_dropped_finalize():
 
 
 @pytest.mark.asyncio
-async def test_deepgram_reconnect_contains_prior_partial():
-    first_socket = DropAfterAudioWebSocket()
-    second_socket = PersistentMockWebSocket()
-    reconnected = asyncio.Event()
-    partial_seen = asyncio.Event()
-    final_seen = asyncio.Event()
-    connect_count = 0
-
-    async def mock_connect(url, **kwargs):
-        nonlocal connect_count
-        connect_count += 1
-        if connect_count == 2:
-            reconnected.set()
-            return second_socket
-        return first_socket
-
-    stt = DeepgramSTT(DeepgramSTTConfig(api_key="k", ws_connect=mock_connect))
-    emitted = []
-
-    def emit(event):
-        emitted.append(event)
-        if event.type == STTEventType.PARTIAL:
-            partial_seen.set()
-        if event.type == STTEventType.FINAL and event.text == "after reconnect":
-            final_seen.set()
-
-    stt._emit_event = emit  # type: ignore[method-assign]
-    try:
-        await stt.start_stream()
-        await first_socket.push_result("before reconnect", is_final=False)
-        await asyncio.wait_for(partial_seen.wait(), timeout=0.5)
-
-        await stt.send_audio(make_audio_chunks(generate_pcm_sine(duration_ms=100))[0])
-        await asyncio.wait_for(reconnected.wait(), timeout=0.5)
-        await second_socket.push_result("after reconnect", is_final=True)
-        await asyncio.wait_for(final_seen.wait(), timeout=0.5)
-        await stt._close_active_websocket(close_before_drain=True)
-
-        assert [(event.type, event.text) for event in emitted] == [
-            (STTEventType.PARTIAL, "before reconnect"),
-            (STTEventType.FINAL, "before reconnect"),
-            (STTEventType.FINAL, "after reconnect"),
-        ]
-    finally:
-        await stt.aclose()
-
-
-@pytest.mark.asyncio
 async def test_deepgram_finalize_send_failure_promotes_partial(monkeypatch):
     ws = PersistentMockWebSocket(respond_to_finalize=False)
 

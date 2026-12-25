@@ -14,7 +14,7 @@ from easycat._internal.task_scope import RuntimeScope
 from easycat.audio.format import AudioChunk, AudioFormat
 from easycat.events import Error, ErrorStage, EventBus
 from easycat.reconnecting_ws import ReconnectConfig
-from easycat.stt._websocket_base import WebSocketSTTBase, _noop_reconnect
+from easycat.stt._websocket_base import WebSocketSTTBase
 
 
 class _Probe(WebSocketSTTBase):
@@ -22,6 +22,13 @@ class _Probe(WebSocketSTTBase):
 
     def __init__(self) -> None:
         super().__init__(provider_name="probe_stt", provider_error_name="probe")
+
+    async def connect(self, *, url: str = "wss://probe.invalid", connect_fn: Any = None) -> Any:
+        async def configure() -> None: ...
+
+        return await self._connect_websocket(
+            url=url, headers={}, connect_fn=connect_fn, on_reconnect=configure
+        )
 
     def _handle_json_message(self, msg: dict[str, Any]) -> None:  # pragma: no cover
         pass
@@ -123,7 +130,7 @@ async def test_failed_partial_connect_closes_published_socket_before_retry(monke
 
     class _ConnectingProbe(_Probe):
         async def _on_start(self) -> None:
-            await self._connect_websocket(url="wss://probe.invalid", headers={})
+            await self.connect()
 
         async def _on_end(self) -> None:
             await self._close_active_websocket(close_before_drain=True)
@@ -186,7 +193,7 @@ async def test_failed_start_retains_socket_when_close_fails_then_retries(monkeyp
 
         async def _on_start(self) -> None:
             self.start_calls += 1
-            await self._connect_websocket(url="wss://probe.invalid", headers={})
+            await self.connect()
             if self.start_calls == 1:
                 raise RuntimeError("provider startup failed")
 
@@ -253,7 +260,7 @@ async def test_failed_end_retains_exact_socket_and_retries_without_refinalizing(
             self.finalize_calls = 0
 
         async def _on_start(self) -> None:
-            await self._connect_websocket(url="wss://probe.invalid", headers={})
+            await self.connect()
 
         async def _on_end(self) -> None:
             self.finalize_calls += 1
@@ -305,7 +312,7 @@ async def test_failed_start_error_observer_can_close_after_resource_cleanup() ->
 
     class _FailedStartProbe(_Probe):
         async def _on_start(self) -> None:
-            self._provider_event_bus = bus
+            self.set_event_bus(bus)
             self._ws = socket  # type: ignore[assignment]
             self._emit_provider_error(startup_error)
             raise startup_error
@@ -355,7 +362,7 @@ async def test_failed_end_error_observer_can_close_and_retry_exact_cleanup() -> 
             self.finalize_calls = 0
 
         async def _on_start(self) -> None:
-            self._provider_event_bus = bus
+            self.set_event_bus(bus)
             self._ws = socket  # type: ignore[assignment]
 
         async def _on_end(self) -> None:
@@ -489,7 +496,7 @@ async def test_receive_loop_emits_error_on_abnormal_death():
 
     probe = _Probe()
     bus = _RecordingBus()
-    probe._provider_event_bus = bus
+    probe.set_event_bus(bus)
     probe._ws = _FakeAbnormalWS(died_abnormally=True, attempts=3)  # type: ignore[assignment]
 
     await probe._receive_loop()
@@ -527,12 +534,8 @@ async def test_connect_websocket_emits_e304_when_real_drop_reconnects():
         connect_calls += 1
         return next(connections)
 
-    ws = await probe._connect_websocket(
-        url="wss://probe.invalid",
-        headers={},
-        event_bus=bus,
-        connect_fn=connect_fn,
-    )
+    probe.set_event_bus(bus)
+    ws = await probe.connect(connect_fn=connect_fn)
     assert probe._receive_task is not None
     assert probe._receive_task in root.tasks("stt_receive_loop")
     assert "stt-receive" in root.cohorts(force=False)
@@ -589,12 +592,8 @@ async def test_connect_websocket_emits_e304_then_e305_when_retries_exhausted(mon
             return _DroppingConnection()
         raise ConnectionError("provider unavailable")
 
-    ws = await probe._connect_websocket(
-        url="wss://probe.invalid",
-        headers={},
-        event_bus=bus,
-        connect_fn=connect_fn,
-    )
+    probe.set_event_bus(bus)
+    ws = await probe.connect(connect_fn=connect_fn)
     assert probe._receive_task is not None
     await probe._receive_task
     await probe._drain_emit_tasks()
@@ -615,7 +614,7 @@ async def test_receive_loop_no_error_on_clean_end():
     """A graceful end-of-stream must not emit a spurious Error."""
     probe = _Probe()
     bus = _RecordingBus()
-    probe._provider_event_bus = bus
+    probe.set_event_bus(bus)
     probe._ws = _FakeAbnormalWS(died_abnormally=False)  # type: ignore[assignment]
 
     await probe._receive_loop()
@@ -650,7 +649,7 @@ async def test_receive_loop_reports_bad_frame_and_continues_to_later_messages():
 
     probe = _FailOneFrameProbe()
     bus = _RecordingBus()
-    probe._provider_event_bus = bus
+    probe.set_event_bus(bus)
     probe._ws = _MessageWS()  # type: ignore[assignment]
 
     await probe._receive_loop()
@@ -669,39 +668,11 @@ async def test_receive_loop_reports_bad_frame_and_continues_to_later_messages():
 
 
 @pytest.mark.asyncio
-async def test_connect_websocket_defaults_to_present_on_reconnect(monkeypatch):
-    """Query-param providers get a present on_reconnect so recv_iter reconnects."""
-    captured: dict[str, Any] = {}
-
-    class _FakeWS:
-        def __init__(self, *args, **kwargs):
-            captured["on_reconnect"] = kwargs.get("on_reconnect")
-            captured["on_disconnect"] = kwargs.get("on_disconnect")
-
-        async def connect(self) -> None:
-            pass
-
-    monkeypatch.setattr("easycat.stt._websocket_base.ReconnectingWebSocket", _FakeWS)
-
-    probe = _Probe()
-
-    async def _noop_loop() -> None:
-        pass
-
-    monkeypatch.setattr(probe, "_receive_loop", _noop_loop)
-
-    await probe._connect_websocket(url="wss://x", headers={})
-
-    assert captured["on_reconnect"] is _noop_reconnect
-    assert captured["on_disconnect"] == probe._on_websocket_disconnect
-
-
-@pytest.mark.asyncio
 async def test_emit_provider_error_tracks_task_until_complete():
     """The fire-and-forget emit task is strongly referenced until it finishes."""
     probe = _Probe()
     bus = _RecordingBus()
-    probe._provider_event_bus = bus
+    probe.set_event_bus(bus)
 
     probe._emit_provider_error(RuntimeError("boom"), code=42)
 
@@ -717,7 +688,6 @@ async def test_emit_provider_error_tracks_task_until_complete():
 @pytest.mark.asyncio
 async def test_emit_provider_error_noop_without_bus():
     probe = _Probe()
-    probe._provider_event_bus = None
     probe._emit_provider_error(RuntimeError("boom"))
     assert not probe._event_tasks.tasks()
 
@@ -741,7 +711,7 @@ async def test_close_drains_pending_emit_tasks_after_websocket_cleanup():
     bus = _RecordingBus()
     socket = _FakeWS()
     await probe.start_stream()
-    probe._provider_event_bus = bus
+    probe.set_event_bus(bus)
     probe._ws = socket  # type: ignore[assignment]
     probe._receive_task = None
 

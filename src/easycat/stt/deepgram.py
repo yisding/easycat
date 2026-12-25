@@ -79,8 +79,13 @@ class DeepgramSTTConfig:
 
     @property
     def is_flux(self) -> bool:
-        """Whether this config uses a Flux model with provider-side endpointing."""
+        """Whether this is a Flux model, which speaks another protocol than Nova."""
         return self.model.lower().startswith("flux")
+
+    @property
+    def ends_turns(self) -> bool:
+        """Whether the server decides when the caller's turn is over."""
+        return self.is_flux
 
 
 class DeepgramSTT(WebSocketSTTBase):
@@ -102,7 +107,6 @@ class DeepgramSTT(WebSocketSTTBase):
         self._config = config
         self._keepalive_task: asyncio.Task[None] | None = None
         self._final_received: asyncio.Event | None = None
-        self._partial_text = ""
         self._audio_epoch = 0
         self._finalize_seq = 0
         self._pending_finalizes: deque[tuple[int, int]] = deque()
@@ -183,7 +187,7 @@ class DeepgramSTT(WebSocketSTTBase):
 
     async def _on_start(self) -> None:
         self._audio_resampler.reset()
-        self._partial_text = ""
+        self._reset_transcript()
         self._final_received = None
         self._final_wait_sequence = None
         self._bare_finalize_ack_pending = False
@@ -199,7 +203,6 @@ class DeepgramSTT(WebSocketSTTBase):
         await self._connect_websocket(
             url=url,
             headers=headers,
-            event_bus=self._config.event_bus,
             connect_fn=self._config.ws_connect,
             on_reconnect=self._on_persistent_reconnect,
         )
@@ -211,8 +214,7 @@ class DeepgramSTT(WebSocketSTTBase):
         are scoped to one physical WebSocket.  A Finalize sent before a drop
         can therefore never acknowledge audio on the replacement connection.
         Do not let that stale ledger suppress the replacement connection's
-        next Finalize; close the old audio epoch locally and promote its last
-        partial, if any, into a boundary final.
+        next Finalize; close the old audio epoch locally.
         """
         had_unfinalized_audio = (
             self._audio_epoch > self._finalized_epoch
@@ -230,7 +232,9 @@ class DeepgramSTT(WebSocketSTTBase):
                 "Deepgram reconnected with unfinalized audio; containing the "
                 "prior socket epoch before continuing"
             )
-            self._promote_partial_to_final()
+        self._keep_words_after_drop(
+            server_ends_turn=self._config.is_flux, wait_s=self._config.final_transcript_timeout_s
+        )
 
         # ``end_stream`` may be waiting on a Finalize sent through the dead
         # socket.  Wake it after the ledger reset so it can either complete
@@ -300,16 +304,7 @@ class DeepgramSTT(WebSocketSTTBase):
     async def _discard_connection(self) -> None:
         self._audio_resampler.reset()
         await self._cancel_keepalive()
-        # Frames already buffered on the closing socket are still parsed while
-        # the receive loop drains, so a late Finalize-triggered final is
-        # emitted into the current turn's queue. Suppress the loop's terminal
-        # sentinel during this deliberate discard so an event emitted after
-        # the drain (e.g. a promoted interim) cannot land behind it.
-        self._suppress_terminal_sentinel = True
-        try:
-            await self._close_active_websocket(close_before_drain=True)
-        finally:
-            self._suppress_terminal_sentinel = False
+        await self._close_active_websocket(close_before_drain=True)
         self._pending_finalizes.clear()
         self._bare_finalize_ack_pending = False
         # A discarded socket cannot deliver any more results. Treat its audio
@@ -329,7 +324,8 @@ class DeepgramSTT(WebSocketSTTBase):
         self._audio_epoch += 1
 
     async def _flush_audio_resampler(self) -> None:
-        await self._append_audio(self._audio_resampler.finish())
+        if not self._connection_is_lost:
+            await self._append_audio(self._audio_resampler.finish())
 
     async def _on_commit_segment(self) -> bool:
         # Flux uses provider-side EndOfTurn endpointing, so an explicit
@@ -393,7 +389,7 @@ class DeepgramSTT(WebSocketSTTBase):
             wait_sequence = await self._send_finalize(wait_for_ack=True)
             if wait_sequence is None:
                 self._final_received = None
-                await self._contain_unflushed_turn()
+                await self._discard_connection()
                 return
             try:
                 await asyncio.wait_for(
@@ -405,7 +401,7 @@ class DeepgramSTT(WebSocketSTTBase):
                     "draining the stale socket and reconnecting next turn",
                     self._config.final_transcript_timeout_s,
                 )
-                await self._contain_unflushed_turn()
+                await self._discard_connection()
                 return
             finally:
                 if self._final_received is final_received:
@@ -416,40 +412,13 @@ class DeepgramSTT(WebSocketSTTBase):
             # audio without carrying its transcript, and Deepgram acks have no
             # request id. A warm socket could deliver that transcript into the
             # next turn's queue (or into this turn's closed queue, silently
-            # losing it). Contain it exactly like a Finalize timeout.
+            # losing it).
             logger.warning(
                 "Deepgram acknowledged Finalize without a transcript; draining "
                 "the socket and reconnecting so the late final cannot cross "
                 "the turn boundary"
             )
-            await self._contain_unflushed_turn()
-
-    async def _contain_unflushed_turn(self) -> None:
-        """Discard the socket first, then emit whichever transcript survived.
-
-        Frames already buffered on the closing socket are parsed while
-        ``_discard_connection`` drains the receive loop (with the terminal
-        sentinel suppressed), so a Finalize-triggered final that arrives
-        inside the close window is emitted normally into this turn's queue
-        and clears the interim. Promoting afterwards therefore yields exactly
-        one FINAL for the turn: the real drained final when it made it, the
-        latest interim otherwise — never both.
-        """
-        await self._discard_connection()
-        self._promote_partial_to_final()
-
-    def _promote_partial_to_final(self) -> None:
-        """Emit the latest interim transcript when Finalize cannot complete."""
-        if not self._partial_text:
-            return
-        self._emit_event(
-            STTEvent(
-                type=STTEventType.FINAL,
-                text=self._partial_text,
-                language=self._config.language,
-            )
-        )
-        self._partial_text = ""
+            await self._discard_connection()
 
     async def aclose(self) -> None:
         """End any logical stream, then release the persistent socket."""
@@ -477,15 +446,7 @@ class DeepgramSTT(WebSocketSTTBase):
             self._handle_finalize_ack(results_shaped=msg.get("type") == "Results")
         msg_type = msg.get("type", "")
         if msg_type == "Error":
-            # Deepgram error frames carry the human-readable text under
-            # ``description`` (and sometimes ``message``); the ``description``
-            # is the more descriptive field, so surface it via
-            # ``override_message`` so it wins over the generic ``message``.
-            self._emit_provider_error_from_message(
-                msg,
-                override_message=msg.get("description"),
-                default_message="Deepgram STT error",
-            )
+            self._emit_provider_error_from_message(msg, detail=msg.get("description"))
             return
         if self._config.is_flux:
             self._handle_flux_message(msg_type, msg)
@@ -529,30 +490,19 @@ class DeepgramSTT(WebSocketSTTBase):
         best = alternatives[0]
         transcript = best.get("transcript", "")
         is_final = bool(msg.get("is_final", False))
-        if is_final:
-            self._partial_text = ""
-        elif transcript:
-            # Deepgram interim Results replace the current hypothesis rather
-            # than append a delta; keep the latest for timeout degradation.
-            self._partial_text = transcript
-
         if not transcript:
+            if is_final:
+                self._latest_partial = None  # The provider took the words back.
             return
 
-        # ``confidence`` and ``word_timestamps`` are provider-captured metadata
-        # carried on STTEvent. They are not yet consumed by the pipeline (the
-        # session reads only ``text``/``track``); populate them so the data is
-        # available to future observability/journal wiring.
-        confidence = best.get("confidence")
-        word_timestamps = word_timestamps_from_words(best.get("words"))
-        event_type = STTEventType.FINAL if is_final else STTEventType.PARTIAL
-        self._emit_event(
+        report = self._report_final if is_final else self._report_partial
+        report(
             STTEvent(
-                type=event_type,
+                type=STTEventType.FINAL if is_final else STTEventType.PARTIAL,
                 text=transcript,
-                confidence=confidence,
+                confidence=best.get("confidence"),
                 language=self._config.language,
-                word_timestamps=word_timestamps,
+                word_timestamps=word_timestamps_from_words(best.get("words")),
             )
         )
 
@@ -564,19 +514,13 @@ class DeepgramSTT(WebSocketSTTBase):
         if not transcript:
             return
 
-        turn_event = msg.get("event", "")
-        if turn_event == "EndOfTurn":
-            event_type = STTEventType.FINAL
-            confidence = msg.get("end_of_turn_confidence")
-        else:
-            event_type = STTEventType.PARTIAL
-            confidence = None
-
-        self._emit_event(
+        is_final = msg.get("event") == "EndOfTurn"
+        report = self._report_final if is_final else self._report_partial
+        report(
             STTEvent(
-                type=event_type,
+                type=STTEventType.FINAL if is_final else STTEventType.PARTIAL,
                 text=transcript,
-                confidence=confidence,
+                confidence=msg.get("end_of_turn_confidence") if is_final else None,
                 language=self._config.language,
                 word_timestamps=word_timestamps_from_words(msg.get("words")),
             )
@@ -608,7 +552,7 @@ class DeepgramSTT(WebSocketSTTBase):
         return {
             "provider": "deepgram",
             "model": self._config.model,
-            "api_version": "v1",
+            "api_version": "v2" if self._config.is_flux else "v1",
             "sdk_version": get_package_version("websockets"),
         }
 

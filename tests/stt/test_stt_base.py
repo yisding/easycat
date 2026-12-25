@@ -100,7 +100,11 @@ class JsonWebSocketSTT(WebSocketSTTBase):
         async def connect(_url: str, **_kwargs: object) -> MockWebSocket:
             return self._mock_ws
 
-        await self._connect_websocket(url="wss://example.test", headers={}, connect_fn=connect)
+        async def configure() -> None: ...
+
+        await self._connect_websocket(
+            url="wss://example.test", headers={}, connect_fn=connect, on_reconnect=configure
+        )
 
     async def _on_audio(self, chunk: AudioChunk) -> None:
         await self._send_ws(chunk.data)

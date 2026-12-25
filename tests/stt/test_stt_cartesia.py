@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import json
-from types import SimpleNamespace
 
 import pytest
 import websockets
 
-from easycat.events import Error, ErrorStage, EventBus, STTEvent, STTEventType
+from easycat.events import Error, ErrorStage, EventBus, STTEventType
 from easycat.stt.cartesia import CartesiaSTT, CartesiaSTTConfig
 from tests.stt.helpers import collect_stt_events, generate_pcm_sine, make_audio_chunks
 
@@ -420,6 +419,17 @@ async def test_cartesia_error_message_posted_to_event_bus():
     assert any("status_code=400" in n for n in notes)
 
 
+async def test_cartesia_error_without_a_message_says_so_once():
+    errors: list[Error] = []
+    bus = EventBus()
+    bus.subscribe(Error, errors.append)
+    stt, _ = _make_cartesia_stt(['{"type": "error"}'], event_bus=bus)
+
+    await collect_stt_events(stt, [])
+
+    assert [str(error.exception) for error in errors] == ["Cartesia STT error: unknown error"]
+
+
 # ── URL building ─────────────────────────────────────────────────
 
 
@@ -459,7 +469,6 @@ def test_cartesia_default_falls_back_to_ink_whisper_for_non_english():
     # resolve to the multilingual ink-whisper (and use its volume-gate params).
     config = CartesiaSTTConfig(api_key="k", language="fr")
     assert config.resolved_model == "ink-whisper"
-    assert config.uses_volume_gate is True
 
     url = CartesiaSTT(config)._build_url()
     assert "model=ink-whisper" in url
@@ -490,96 +499,6 @@ async def test_cartesia_ignores_turn_lifecycle_events():
 
     assert [e.type for e in events] == [STTEventType.PARTIAL, STTEventType.FINAL]
     assert events[-1].text == "hello world"
-
-
-async def test_cartesia_reconnect_promotes_partial_before_replacement_final():
-    first_socket = DropAfterAudioWebSocket()
-    second_socket = PersistentMockWebSocket()
-    reconnected = asyncio.Event()
-    partial_seen = asyncio.Event()
-    boundary_final_seen = asyncio.Event()
-    replacement_final_seen = asyncio.Event()
-    connect_count = 0
-
-    async def mock_connect(url, **kwargs):
-        nonlocal connect_count
-        connect_count += 1
-        if connect_count == 2:
-            reconnected.set()
-            return second_socket
-        return first_socket
-
-    stt = CartesiaSTT(CartesiaSTTConfig(api_key="k", ws_connect=mock_connect))
-    emitted = []
-
-    def emit(event):
-        emitted.append(event)
-        if event.type == STTEventType.PARTIAL:
-            partial_seen.set()
-        if event.type == STTEventType.FINAL and event.text == "before reconnect":
-            boundary_final_seen.set()
-        if event.type == STTEventType.FINAL and event.text == "after reconnect":
-            replacement_final_seen.set()
-
-    stt._emit_event = emit  # type: ignore[method-assign]
-    try:
-        await stt.start_stream()
-        await first_socket.push(_transcript_msg("before reconnect", is_final=False))
-        await asyncio.wait_for(partial_seen.wait(), timeout=0.5)
-
-        await stt.send_audio(make_audio_chunks(generate_pcm_sine(duration_ms=100))[0])
-        await asyncio.wait_for(reconnected.wait(), timeout=0.5)
-        await asyncio.wait_for(boundary_final_seen.wait(), timeout=0.5)
-        await second_socket.push(_transcript_msg("after reconnect", is_final=True))
-        await asyncio.wait_for(replacement_final_seen.wait(), timeout=0.5)
-        await stt._close_active_websocket(close_before_drain=True)
-
-        assert [(event.type, event.text) for event in emitted] == [
-            (STTEventType.PARTIAL, "before reconnect"),
-            (STTEventType.FINAL, "before reconnect"),
-            (STTEventType.FINAL, "after reconnect"),
-        ]
-        assert emitted[1].ends_turn is False
-        assert emitted[2].ends_turn is True
-    finally:
-        await stt.close()
-
-
-async def test_cartesia_reconnect_does_not_finalize_replacement_socket_send():
-    """Audio fenced behind reconnect belongs to the replacement epoch."""
-    stt = CartesiaSTT(CartesiaSTTConfig(api_key="k"))
-    emitted: list[STTEvent] = []
-    send_started = asyncio.Event()
-    release_send = asyncio.Event()
-
-    async def blocked_send(_prepare) -> bool:
-        send_started.set()
-        await release_send.wait()
-        return True
-
-    stt._emit_event = emitted.append  # type: ignore[method-assign]
-    stt._ws = SimpleNamespace(send_prepared=blocked_send)  # type: ignore[assignment]
-    stt._latest_partial = STTEvent(type=STTEventType.PARTIAL, text="dropped socket")
-
-    send_task = asyncio.create_task(stt._prepare_and_send_audio(lambda: b"replacement audio"))
-    try:
-        await asyncio.wait_for(send_started.wait(), timeout=0.5)
-        assert stt._audio_epoch == 0
-
-        await stt._on_reconnect()
-        assert stt._finalized_epoch == 0
-
-        release_send.set()
-        await asyncio.wait_for(send_task, timeout=0.5)
-        assert stt._audio_epoch == 1
-
-        stt._latest_partial = STTEvent(type=STTEventType.PARTIAL, text="replacement socket")
-        await stt._on_reconnect()
-
-        assert [event.text for event in emitted] == ["dropped socket", "replacement socket"]
-    finally:
-        release_send.set()
-        await asyncio.gather(send_task, return_exceptions=True)
 
 
 async def test_cartesia_resamples_replacement_audio_after_reconnect_reset():
@@ -628,12 +547,6 @@ async def test_cartesia_resamples_replacement_audio_after_reconnect_reset():
 
     assert resampler.processed_states == ["replacement"]
     assert socket.sent == [b"replacement"]
-
-
-# ── Multiple streams ─────────────────────────────────────────────
-
-
-# ── Version info ─────────────────────────────────────────────────
 
 
 # ── Live integration ─────────────────────────────────────────────

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from easycat._internal.provider_catalog import ProviderCatalog, ProviderSpec
@@ -14,33 +15,15 @@ from easycat.stt.openai import OpenAISTT, OpenAISTTConfig
 from easycat.stt.openai_realtime import OpenAIRealtimeSTT, OpenAIRealtimeSTTConfig
 
 
-def _deepgram_capabilities(config: Any, model: str | None) -> frozenset[str]:
-    selected_model = config.model if isinstance(config, DeepgramSTTConfig) else model
-    selected_model = selected_model or DeepgramSTTConfig.model
-    if selected_model.lower().startswith("flux"):
-        return frozenset({"native_endpointing"})
-    return frozenset()
+def _native_endpointing(config_type: type) -> Callable[[Any, str | None], frozenset[str]]:
+    """Look up whether the server decides when the caller's turn is over."""
 
+    def capabilities(config: Any, model: str | None) -> frozenset[str]:
+        if not isinstance(config, config_type):
+            config = config_type(model=model) if model else config_type()
+        return frozenset({"native_endpointing"}) if config.ends_turns else frozenset()
 
-def _cartesia_capabilities(config: Any, model: str | None) -> frozenset[str]:
-    if isinstance(config, CartesiaSTTConfig):
-        selected_model = config.resolved_model
-    else:
-        selected_model = model or CartesiaSTTConfig().resolved_model
-    if selected_model == "ink-2":
-        return frozenset({"native_endpointing"})
-    return frozenset()
-
-
-def _elevenlabs_capabilities(config: Any, model: str | None) -> frozenset[str]:
-    del model
-    if isinstance(config, ElevenLabsSTTConfig):
-        commit_strategy = config.commit_strategy
-    else:
-        commit_strategy = ElevenLabsSTTConfig.commit_strategy
-    if commit_strategy == "vad":
-        return frozenset({"native_endpointing"})
-    return frozenset()
+    return capabilities
 
 
 _CATALOG = ProviderCatalog(
@@ -71,7 +54,7 @@ _CATALOG = ProviderCatalog(
             extra="deepgram",
             api_domains=("deepgram.com",),
             probe_url="https://api.deepgram.com",
-            capability_resolver=_deepgram_capabilities,
+            capability_resolver=_native_endpointing(DeepgramSTTConfig),
         ),
         "elevenlabs": ProviderSpec(
             ElevenLabsSTT,
@@ -80,7 +63,7 @@ _CATALOG = ProviderCatalog(
             extra="elevenlabs",
             api_domains=("elevenlabs.io",),
             probe_url="https://api.elevenlabs.io/v1",
-            capability_resolver=_elevenlabs_capabilities,
+            capability_resolver=_native_endpointing(ElevenLabsSTTConfig),
         ),
         "cartesia": ProviderSpec(
             CartesiaSTT,
@@ -89,7 +72,7 @@ _CATALOG = ProviderCatalog(
             extra="cartesia",
             api_domains=("cartesia.ai",),
             probe_url="https://api.cartesia.ai",
-            capability_resolver=_cartesia_capabilities,
+            capability_resolver=_native_endpointing(CartesiaSTTConfig),
         ),
     },
 )

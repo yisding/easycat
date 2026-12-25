@@ -131,7 +131,7 @@ class DeepgramTTS(_WSTTSBase):
                 base_delay=self._config.reconnect_base_delay,
                 max_delay=self._config.reconnect_max_delay,
             ),
-            event_bus=self._config.event_bus,
+            event_bus=self._resolve_event_bus(),
             provider_name="deepgram_tts",
             on_reconnect=self._replay_request,
         )

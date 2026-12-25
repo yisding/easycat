@@ -51,20 +51,6 @@ class _ConfigProbe(ProviderErrorEmitter):
         self._init_emit_tasks()
 
 
-class _PerConnectionProbe(ProviderErrorEmitter):
-    """Resolves the bus from a per-connection reference (the STT pattern)."""
-
-    _error_stage = ErrorStage.STT
-    _provider_error_name = "probe-stt"
-
-    def __init__(self) -> None:
-        self._provider_event_bus: object | None = None
-        self._init_emit_tasks()
-
-    def _resolve_event_bus(self) -> Any | None:
-        return self._provider_event_bus
-
-
 @pytest.mark.asyncio
 async def test_emit_uses_config_bus_and_tts_stage():
     bus = _RecordingBus()
@@ -86,17 +72,30 @@ async def test_emit_uses_config_bus_and_tts_stage():
 
 
 @pytest.mark.asyncio
-async def test_resolve_event_bus_override_and_stt_stage():
+async def test_the_bus_of_the_session_counts_when_the_config_names_none():
     bus = _RecordingBus()
-    probe = _PerConnectionProbe()
-    probe._provider_event_bus = bus
+    config = _Config()
+    probe = _ConfigProbe(config)
+    probe.set_event_bus(bus)
 
     probe._emit_provider_error(RuntimeError("boom"))
     await asyncio.gather(*probe._event_tasks.tasks())
 
     assert len(bus.events) == 1
-    assert bus.events[0].stage is ErrorStage.STT
-    assert bus.events[0].provider == "probe-stt"
+    assert config.event_bus is None  # Another session can use the same config.
+
+
+@pytest.mark.asyncio
+async def test_the_bus_of_the_config_wins():
+    own, sessions = _RecordingBus(), _RecordingBus()
+    probe = _ConfigProbe(_Config(event_bus=own))
+    probe.set_event_bus(sessions)
+
+    probe._emit_provider_error(RuntimeError("boom"))
+    await asyncio.gather(*probe._event_tasks.tasks())
+
+    assert len(own.events) == 1
+    assert sessions.events == []
 
 
 @pytest.mark.asyncio
@@ -104,10 +103,6 @@ async def test_emit_is_noop_without_bus():
     probe = _ConfigProbe(_Config(event_bus=None))
     probe._emit_provider_error(RuntimeError("boom"))
     assert not probe._event_tasks.tasks()
-
-    per_conn = _PerConnectionProbe()  # _provider_event_bus left None
-    per_conn._emit_provider_error(RuntimeError("boom"))
-    assert not per_conn._event_tasks.tasks()
 
 
 def test_emit_with_bus_outside_running_loop_does_not_leak_a_coroutine(

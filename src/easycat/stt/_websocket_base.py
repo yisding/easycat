@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from dataclasses import replace
 from typing import Any
 
@@ -15,7 +16,7 @@ from easycat._internal.provider_errors import ProviderErrorEmitter
 from easycat.audio.convert import to_mono_chunk, validate_pcm16_format
 from easycat.audio.format import AudioChunk, AudioFormat
 from easycat.errors import EASYCAT_E304
-from easycat.events import ErrorStage
+from easycat.events import ErrorStage, STTEvent, STTEventType
 from easycat.reconnecting_ws import ReconnectCallback, ReconnectConfig, ReconnectingWebSocket
 from easycat.stt.base import _STT_RECEIVE_FINISH_POLICY, STTBase
 
@@ -24,20 +25,14 @@ logger = logging.getLogger(__name__)
 _RECEIVE_TASK = "stt_receive_loop"
 
 
-async def _noop_reconnect() -> None:
-    """Present-but-empty reconnect hook.
-
-    Passed to :class:`ReconnectingWebSocket` for providers whose entire
-    session config travels in the connection URL (query params), so no
-    re-configuration is needed after a transparent reconnect.  Its mere
-    presence flips ``recv_iter`` from "re-raise on drop" to "reconnect and
-    keep yielding"; without it those providers would silently die on any
-    transient disconnect.
-    """
-
-
 class WebSocketSTTBase(ProviderErrorEmitter, STTBase):
-    """Base class for STT providers backed by a streaming WebSocket."""
+    """Base class for STT providers backed by a streaming WebSocket.
+
+    It owns the socket and the task that reads it, and it makes sure that no words get
+    lost. A provider reports what it hears with :meth:`_report_partial` and
+    :meth:`_report_final`. When the connection drops or ends before the final arrives,
+    the last partial takes its place.
+    """
 
     _error_stage = ErrorStage.STT
 
@@ -56,16 +51,14 @@ class WebSocketSTTBase(ProviderErrorEmitter, STTBase):
         self._dynamic_event_queue = dynamic_event_queue
         self._ws: ReconnectingWebSocket | None = None
         self._receive_task: asyncio.Task[None] | None = None
-        self._provider_event_bus: Any | None = None
+        # What was heard and is not final yet.
+        self._latest_partial: STTEvent | None = None
+        # A partial whose connection dropped, until we know whether the caller goes on.
+        self._cut_off_partial: STTEvent | None = None
+        self._cut_off_timer: asyncio.TimerHandle | None = None
         self._source_frame_carry = b""
         self._source_frame_carry_format: AudioFormat | None = None
         self._source_frame_generation = -1
-        # Persistent providers set this while deliberately discarding a socket
-        # whose drained frames must still reach the current turn's queue: the
-        # receive loop then skips its terminal sentinel so events emitted after
-        # the drain (e.g. a promoted interim transcript) are not stranded
-        # behind it in a queue the consumer has already stopped reading.
-        self._suppress_terminal_sentinel = False
         self._init_emit_tasks()
 
     def _validate_audio(self, chunk: AudioChunk) -> None:
@@ -91,41 +84,103 @@ class WebSocketSTTBase(ProviderErrorEmitter, STTBase):
             self._source_frame_carry = b""
         return to_mono_chunk(replace(chunk, data=source_data))
 
-    def _resolve_event_bus(self) -> Any | None:
-        # Providers still source the bus from their own static config object
-        # (e.g. Deepgram passes ``self._config.event_bus`` into
-        # ``_connect_websocket``), same as the TTS providers. Only the
-        # resolution timing differs: this base class doesn't know each
-        # subclass's config type, so it caches the bus on the instance when
-        # ``_connect_websocket`` runs (``self._provider_event_bus``) instead
-        # of reading a config attribute directly here.
-        return self._provider_event_bus
+    # ── Words that are not final yet ─────────────────────────────────
+
+    def _reset_transcript(self) -> None:
+        """Forget the words of the turn before. Every ``_on_start`` calls it."""
+        self._latest_partial = None
+        self._take_cut_off_partial()
+
+    @property
+    def _partial_text(self) -> str:
+        return self._latest_partial.text if self._latest_partial is not None else ""
+
+    def _report_partial(self, event: STTEvent) -> None:
+        self._release_cut_off_partial(ends_turn=False)
+        self._latest_partial = event
+        self._emit_event(event)
+
+    def _report_final(self, event: STTEvent) -> None:
+        self._release_cut_off_partial(ends_turn=False)
+        self._latest_partial = None
+        self._emit_event(event)
+
+    def _promote_partial(self, *, ends_turn: bool = True) -> bool:
+        """Emit the last partial as the final that did not come. Tell whether there was one."""
+        partial, self._latest_partial = self._latest_partial, None
+        if partial is None:
+            return False
+        self._emit_event(_as_final(partial, ends_turn=ends_turn))
+        return True
+
+    def _keep_words_after_drop(self, *, server_ends_turn: bool, wait_s: float = 5.0) -> None:
+        """Save the last partial of a dropped connection. Every reconnect hook calls it.
+
+        When EasyCat ends the turn, the words are a finished segment. When the server ends
+        it, we first have to see what the new connection hears. More speech means that the
+        words were the first part of the turn. Silence means that the caller had already
+        stopped, and because the new server never heard them, no one else would end the
+        turn. So after ``wait_s`` the words do.
+        """
+        if not server_ends_turn:
+            self._promote_partial(ends_turn=False)
+            return
+        if self._latest_partial is None:
+            return
+        self._release_cut_off_partial(ends_turn=False)
+        self._cut_off_partial, self._latest_partial = self._latest_partial, None
+        self._cut_off_timer = asyncio.get_running_loop().call_later(
+            wait_s, self._end_turn_after_silence, wait_s
+        )
+
+    def _end_turn_after_silence(self, waited_s: float) -> None:
+        if not self._running:
+            return  # The stream is ending, and the end of the receive loop emits the words.
+        logger.warning(
+            "%s heard nothing in the %.1fs after it reconnected; ending the turn with what "
+            "was said before the connection dropped",
+            self._provider_log_label,
+            waited_s,
+        )
+        self._release_cut_off_partial(ends_turn=True)
+
+    def _release_cut_off_partial(self, *, ends_turn: bool) -> None:
+        partial = self._take_cut_off_partial()
+        if partial is not None:
+            self._emit_event(_as_final(partial, ends_turn=ends_turn))
+
+    def _take_cut_off_partial(self) -> STTEvent | None:
+        if self._cut_off_timer is not None:
+            self._cut_off_timer.cancel()
+            self._cut_off_timer = None
+        partial, self._cut_off_partial = self._cut_off_partial, None
+        return partial
+
+    # ── The socket ───────────────────────────────────────────────────
 
     async def _connect_websocket(
         self,
         *,
         url: str,
         headers: dict[str, str],
-        event_bus: Any | None = None,
         connect_fn: Any | None = None,
-        on_reconnect: ReconnectCallback | None = None,
+        on_reconnect: ReconnectCallback,
     ) -> ReconnectingWebSocket:
-        # Query-param-configured providers (e.g. Deepgram, Cartesia) carry
-        # their entire session config in the URL, so they need no re-config
-        # callback — but ``recv_iter`` only reconnects when *some* hook is
-        # present.  Default to a no-op so transient drops reconnect instead
-        # of ending the receive loop and silently killing the stream.
+        """Open the socket and start reading it.
+
+        ``on_reconnect`` runs when a dropped connection has been replaced, before audio
+        goes to the new one. It has to keep the words of the old one.
+        """
         ws = ReconnectingWebSocket(
             url=url,
             config=ReconnectConfig(extra_headers=headers),
-            event_bus=event_bus,
+            event_bus=self._resolve_event_bus(),
             provider_name=self._provider_name,
             connect_fn=connect_fn,
-            on_reconnect=on_reconnect or _noop_reconnect,
+            on_reconnect=on_reconnect,
             on_disconnect=self._on_websocket_disconnect,
         )
         self._ws = ws
-        self._provider_event_bus = event_bus
         await ws.connect()
         scope = self._ensure_runtime_scope()
         self._receive_task = scope.create_task(
@@ -135,6 +190,11 @@ class WebSocketSTTBase(ProviderErrorEmitter, STTBase):
             policy=_STT_RECEIVE_FINISH_POLICY,
         )
         return ws
+
+    @property
+    def _connection_is_lost(self) -> bool:
+        """Whether nothing can be sent any more. The receive loop has reported the reason."""
+        return self._ws is None or self._ws.died_abnormally
 
     async def _send_ws(self, message: str | bytes) -> None:
         if self._ws is not None:
@@ -200,7 +260,6 @@ class WebSocketSTTBase(ProviderErrorEmitter, STTBase):
             self._receive_task = None
         if receive_task is not None and receive_task.done() and self._runtime_scope is not None:
             self._runtime_scope.discard(receive_task)
-        self._provider_event_bus = None
 
     async def _on_start_failed(self) -> None:
         """Close a socket published before its initial connect completed."""
@@ -264,6 +323,9 @@ class WebSocketSTTBase(ProviderErrorEmitter, STTBase):
             self._emit_provider_error(exc, phase="receive_loop")
         finally:
             self._on_receive_loop_end()
+            # Nothing more will come, so these words are the best we have.
+            self._release_cut_off_partial(ends_turn=True)
+            self._promote_partial()
             if ws.died_abnormally:
                 from easycat.errors import EASYCAT_E305
 
@@ -281,8 +343,7 @@ class WebSocketSTTBase(ProviderErrorEmitter, STTBase):
             # providers with a socket per turn keep that turn's queue so a late old
             # receive loop cannot terminate a newly opened stream.
             terminal_queue = self._event_queue if self._dynamic_event_queue else queue
-            if not self._suppress_terminal_sentinel:
-                terminal_queue.put_nowait(None)
+            terminal_queue.put_nowait(None)
 
     async def _handle_incoming_message(self, raw_message: Any) -> None:
         """Parse and dispatch one frame without letting it kill reception."""
@@ -337,26 +398,27 @@ class WebSocketSTTBase(ProviderErrorEmitter, STTBase):
         self,
         msg: dict[str, Any],
         *,
-        default_message: str | None = None,
-        override_message: str | None = None,
+        detail: Any = None,
+        code: Any = None,
     ) -> None:
-        # ``override_message`` lets a provider surface a field it considers
-        # more descriptive (e.g. Deepgram's ``description``) ahead of the
-        # generic ``message``/``title`` fallbacks.
-        message = (
-            override_message
-            or msg.get("message")
-            or msg.get("title")
-            or default_message
-            or "unknown error"
-        )
-        exc = RuntimeError(f"{self._provider_log_label} STT error: {message}")
+        """Report an error that the server sent.
+
+        ``detail`` and ``code`` are for a provider that keeps them somewhere else than in
+        ``message`` and ``code``.
+        """
+        message = detail or msg.get("message") or msg.get("title") or "unknown error"
         self._emit_provider_error(
-            exc,
-            code=msg.get("code"),
+            RuntimeError(f"{self._provider_log_label} STT error: {message}"),
+            code=code or msg.get("code"),
             status_code=msg.get("status_code"),
         )
 
     @property
     def _provider_log_label(self) -> str:
         return self._provider_error_name.replace("-", " ").title()
+
+
+def _as_final(partial: STTEvent, *, ends_turn: bool) -> STTEvent:
+    return replace(
+        partial, type=STTEventType.FINAL, ends_turn=ends_turn, timestamp=time.monotonic()
+    )
