@@ -7,9 +7,11 @@ from typing import Annotated
 import typer
 from rich.markup import escape
 
-from easycat.cli._errors import CommandError
+from easycat._internal.extras import is_installed
+from easycat.cli._errors import CommandError, explain_port_in_use
 from easycat.cli._output import stderr_console
 from easycat.cli.recordings._recording import RecordingPath, open_recording
+from easycat.errors import EASYCAT_E202
 
 
 def debug(
@@ -32,23 +34,25 @@ def debug(
     Ctrl+C stops the server.
     """
     recording = open_recording(path)
+    if not is_installed("aiohttp"):
+        raise EASYCAT_E202(extra="debugger")
     from easycat.debugger import serve_run_bundle
 
     stderr_console.print(
-        f"[bold]EasyCat debugger[/] shows [cyan]{escape(str(path))}[/] at "
-        f"[cyan]http://{escape(host)}:{port}[/]\n"
+        f"Opening [cyan]{escape(str(path))}[/] at [cyan]http://{escape(host)}:{port}[/]\n"
         "[yellow]Everybody who can open this address can hear and read the call.[/]"
     )
     try:
-        serve_run_bundle(
-            recording,
-            label=path.name,
-            # A reviewer's verdicts are saved next to a bundle. A journal has no such file.
-            annotate_path=path if path.suffix != ".sqlite" else None,
-            host=host,
-            port=port,
-            open_browser=open_browser,
-            allow_remote=allow_remote,
-        )
+        with explain_port_in_use():
+            serve_run_bundle(
+                recording,
+                label=path.name,
+                # A reviewer's verdicts are saved next to a bundle. A journal has no such file.
+                annotate_path=path if path.suffix != ".sqlite" else None,
+                host=host,
+                port=port,
+                open_browser=open_browser,
+                allow_remote=allow_remote,
+            )
     except RuntimeError as error:
         raise CommandError(str(error), path=str(path)) from error

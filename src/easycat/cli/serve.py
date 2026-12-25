@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import errno
 import os
 from typing import Annotated, Any
 
@@ -12,7 +11,7 @@ from easycat._internal.credentials import has_usable_credential
 from easycat._internal.env import temporary_environ
 from easycat.cli._bot_file import DEFAULT_ATTRIBUTE, Place, find_bot, load_voice_app
 from easycat.cli._env_file import EnvFile, read_env_file
-from easycat.cli._errors import CommandError
+from easycat.cli._errors import CommandError, explain_port_in_use
 from easycat.errors import EASYCAT_E210
 
 
@@ -77,12 +76,5 @@ def serve(
         if missing:
             raise EASYCAT_E210(var=", ".join(missing))
         app = load_voice_app(bot.target, command="serve")
-        try:
+        with explain_port_in_use():
             app.run(bot.where, **options)
-        except OSError as error:
-            if error.errno != errno.EADDRINUSE:
-                raise
-            raise CommandError(
-                f"Cannot start: {error.strerror}. Stop the program that uses this port, "
-                "or pass another --port."
-            ) from error

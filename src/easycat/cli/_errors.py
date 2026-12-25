@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import errno
 import functools
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import typer
@@ -39,6 +41,20 @@ class CommandError(Exception):
         super().__init__(message)
         self.exit_code = exit_code
         self.fields = fields
+
+
+@contextmanager
+def explain_port_in_use() -> Iterator[None]:
+    """Turn the error of a server whose port is taken into a :class:`CommandError`."""
+    try:
+        yield
+    except OSError as error:
+        if error.errno != errno.EADDRINUSE:
+            raise
+        raise CommandError(
+            f"Cannot start: {error.strerror}. Stop the program that uses this port, "
+            "or pass another --port."
+        ) from error
 
 
 def exit_code_for(code: str) -> int:
