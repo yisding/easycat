@@ -464,12 +464,7 @@ class TestDeepgramTTS:
             assert not provider.is_active
 
     async def test_replay_disarmed_during_initial_connect(self):
-        """on_reconnect fires for retries during the *initial* connect too.
-
-        Replay must stay a no-op until the Speak/Flush frames have actually
-        been sent on a connected stream; otherwise a retry mid-connect would
-        send them before synthesize() does, duplicating the utterance.
-        """
+        """A retry of the first connect must not send the text: ``synthesize`` still will."""
         provider = self._make_provider()
         fake_ws = FakeReconnectingWS()
         provider._ws = fake_ws
@@ -506,12 +501,7 @@ class TestDeepgramTTS:
         ]
 
     async def test_replay_request_resends_frames_mid_stream(self):
-        """A mid-stream recv_iter-driven reconnect replays the Speak/Flush frames.
-
-        Drives the on_reconnect hook after the first audio chunk and asserts
-        the Speak + Flush frames are re-sent on the (fake) socket, restarting
-        the utterance from the top.
-        """
+        """After a drop, the utterance starts again from the top."""
         provider = self._make_provider()
         flushed = json.dumps({"type": "Flushed"})
         fake_ws = FakeReconnectingWS(
@@ -547,12 +537,7 @@ class TestDeepgramTTS:
         assert fake_ws._sent == []
 
     async def test_replay_request_resets_sample_carry(self):
-        """A held sub-sample byte is dropped before the utterance restarts.
-
-        Without this reset, an odd-byte remainder left in the sample carry
-        when the socket dropped would be prepended to the restarted-from-top
-        stream's first chunk, shifting every replayed sample by one byte.
-        """
+        """Half a sample of the lost connection would shift every sample of the new one."""
         provider = self._make_provider()
         fake_ws = FakeReconnectingWS()
         provider._ws = fake_ws

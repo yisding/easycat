@@ -103,11 +103,9 @@ class PersistentMockWebSocket:
 
 
 class BufferedFinalOnCloseWebSocket(PersistentMockWebSocket):
-    """Socket holding one Finalize-triggered final that surfaces during close.
+    """Socket that gives out one more final transcript while it closes.
 
-    Models the websockets library delivering a frame that was already received
-    before ``close()`` completes: the buffered Results frame is queued ahead of
-    the close marker, so the provider's discard-drain still parses it.
+    The websockets library also delivers a frame that arrived before ``close()`` was done.
     """
 
     def __init__(self, buffered_final: str, **kwargs) -> None:
@@ -221,15 +219,7 @@ async def _no_reconnect_backoff(delay: float) -> None:
 
 
 class ServerClosingMockWebSocket:
-    """Socket that terminates itself after ``CloseStream``, as Deepgram does.
-
-    Deepgram's docs say the server answers ``CloseStream`` with the remaining
-    results and metadata "and then terminate[s] the WebSocket connection".
-    ``MockWebSocket`` raises ``StopAsyncIteration`` without setting
-    ``close_code``, so ``recv_iter`` returns cleanly and the reconnect path is
-    never exercised — the real ``websockets`` client sets ``close_code`` on a
-    server close (gh 1066).
-    """
+    """Socket that closes itself after ``CloseStream`` with a real close code, as Deepgram does."""
 
     _STOP = object()
 
@@ -519,16 +509,9 @@ def test_deepgram_flux_build_url_uses_v2_without_legacy_params():
 
 @pytest.mark.asyncio
 async def test_flux_close_does_not_reconnect_or_stall(monkeypatch):
-    """Deepgram's expected end-of-stream close must be terminal (gh 1066).
+    """The server closes the socket after ``CloseStream``, and that is not a lost connection.
 
-    ``_connect_new_websocket`` wires ``on_reconnect`` unconditionally, and
-    ``recv_iter`` treated *any* ``ConnectionClosed`` — a graceful code-1000
-    close included — as a transient drop whenever such a hook exists.  So the
-    server's documented post-``CloseStream`` shutdown opened a replacement
-    connection just to tear it down, emitted a spurious provider error, and
-    left the receive task alive until the whole ``close_timeout`` expired:
-    about five seconds of dead latency at the end of every turn, since
-    ``end_stream()`` is awaited by the STT committer.
+    A reconnect here would make the caller wait five seconds at the end of every turn.
     """
     connects = 0
     sockets: list[ServerClosingMockWebSocket] = []
@@ -570,12 +553,6 @@ async def test_flux_close_does_not_reconnect_or_stall(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_flux_close_records_an_abnormal_server_death():
-    """An abnormal close during the expected shutdown is still an abnormality.
-
-    Skipping the reconnect must not turn a server that dies mid-drain into a
-    silent clean finish.
-    """
-
     class _AbnormalClose(ServerClosingMockWebSocket):
         async def __anext__(self) -> str | bytes:
             message = await self._queue.get()
@@ -835,8 +812,7 @@ async def test_deepgram_persistent_end_accepts_bare_finalize_ack():
 async def test_deepgram_bare_finalize_ack_delivers_drained_final_to_ending_turn():
     # Bare ack, with the real Finalize-triggered Results frame already
     # buffered in the close window: the containment drain must deliver it to
-    # the ending turn exactly once (previously it was lost behind the dead
-    # queue's sentinel or bled into the next turn).
+    # the ending turn exactly once, and not to the next turn.
     ws = BufferedFinalOnCloseWebSocket("real final tail", respond_to_finalize=False)
 
     async def mock_connect(url, **kwargs):

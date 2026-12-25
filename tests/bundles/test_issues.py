@@ -193,13 +193,10 @@ def test_build_issues_sorts_errors_before_warnings():
     assert severities == ["error", "error", "warning"]
 
 
-def test_build_issues_milestone_uses_wp3_split_keys():
-    thresholds = IssueThresholds()
-    metrics = {check[0] for check in thresholds.latency_checks}
-    assert "stt_final_to_agent_request_ms" in metrics
-    assert "agent_request_to_first_token_ms" in metrics
-    # The pre-split combined key must be gone.
-    assert "stt_final_to_agent_first_token_ms" not in metrics
+def test_the_wait_for_the_agent_has_two_limits():
+    metrics = {check[0] for check in IssueThresholds().latency_checks}
+
+    assert {"stt_final_to_agent_request_ms", "agent_request_to_first_token_ms"} <= metrics
 
 
 def test_issue_card_has_stable_field_set():

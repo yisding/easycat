@@ -237,14 +237,7 @@ class TestDeferredIdentityAgentBridgeContractSuite(AgentBridgeContractSuite):
 
 
 def test_journal_interruption_swallows_a_failure_after_the_change() -> None:
-    """A journal failure after the change must not escape or undo it.
-
-    Once ``record_state_committed`` has succeeded and the mutation has been
-    applied, a degraded journal raising on the post-snapshot /
-    ``record_cancellation_boundary`` write must be logged and swallowed —
-    the mutation already stands, so re-raising would surface a spurious
-    error for a barge-in that actually completed.
-    """
+    """The change stands already, so an error would report a barge-in as failed that was not."""
 
     class _FailingBoundaryRecorder(RecordingAgentRecorder):
         def record_cancellation_boundary(self, reason: str | None = None) -> None:

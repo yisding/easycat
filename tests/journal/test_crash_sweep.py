@@ -11,6 +11,8 @@ import sys
 import threading
 import time
 from contextlib import contextmanager
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -30,9 +32,8 @@ from easycat.journal.crash_sweep import (
     self_birth_identity,
     snapshot_crash_dump_artifacts,
 )
-from easycat.journal.records import JournalRecordKind
 
-from ._helpers import forget_sweeps
+from ._helpers import add, crash, forget_sweeps
 
 
 @pytest.fixture(autouse=True)
@@ -49,51 +50,11 @@ def _dead_pid() -> int:
     return proc.pid
 
 
-def _crash_one(
-    session_id: str,
-    tmp_path,
-    *,
-    name: str = "ev",
-    input_ref: str | None = None,
-) -> None:
-    """Write a journal with rows and abandon it as a dead foreign process.
+def _die(journal: SqliteJournal) -> None:
+    """Leave the journal as another process does that was killed after a commit.
 
-    Stamps the ``live_pid`` marker with an exited PID so the sweep's
-    liveness check treats it like a genuinely-crashed process (the test
-    runs in a live process whose own PID would otherwise read as alive).
+    The mark of this process, which still runs, would tell the sweep that the journal is live.
     """
-    j = SqliteJournal(session_id, data_dir=tmp_path)
-    j.append(
-        kind=JournalRecordKind.EVENT,
-        name=name,
-        session_id=session_id,
-        input_ref=input_ref,
-    )
-    # Invalidate any scheduled batch while holding the journal lock, then
-    # stamp a dead owner and drop the connection without a clean-close marker.
-    with j._lock:
-        j._commit_transaction_locked(reopen=False)
-        j._conn.execute(
-            "INSERT OR REPLACE INTO session_state (key, value) VALUES ('live_pid', ?)",
-            (str(_dead_pid()),),
-        )
-        j._conn.commit()
-        j._conn.close()
-        j._closed = True
-    j._release_live_journal()
-
-
-def _crash_with_artifacts(session_id: str, data_dir) -> tuple[str, str]:
-    journal = SqliteJournal(session_id, data_dir=data_dir)
-    store = FilesystemArtifactStore(session_id, data_dir=data_dir)
-    committed_ref = store.put(b"committed crash artifact")
-    journal.append(
-        kind=JournalRecordKind.EVENT,
-        name="ev",
-        session_id=session_id,
-        input_ref=committed_ref,
-    )
-    orphan_ref = store.put(b"uncommitted crash artifact")
     with journal._lock:
         journal._commit_transaction_locked(reopen=False)
         journal._conn.execute(
@@ -101,35 +62,38 @@ def _crash_with_artifacts(session_id: str, data_dir) -> tuple[str, str]:
             (str(_dead_pid()),),
         )
         journal._conn.commit()
-        journal._conn.close()
-        journal._closed = True
+        crash(journal)
     journal._release_live_journal()
+
+
+def _crash_one(
+    session_id: str, data_dir: Path, *, name: str = "ev", input_ref: str | None = None
+) -> None:
+    journal = SqliteJournal(session_id, data_dir=data_dir)
+    add(journal, name, input_ref=input_ref)
+    _die(journal)
+
+
+def _crash_with_artifacts(session_id: str, data_dir: Path) -> tuple[str, str]:
+    """Crash with one artifact that a record names, and one that was only stored."""
+    journal = SqliteJournal(session_id, data_dir=data_dir)
+    store = FilesystemArtifactStore(session_id, data_dir=data_dir)
+    committed_ref = store.put(b"committed crash artifact")
+    add(journal, input_ref=committed_ref)
+    orphan_ref = store.put(b"uncommitted crash artifact")
+    _die(journal)
     store.close()
     return committed_ref, orphan_ref
 
 
-def _crash_with_incomplete_artifact_snapshot(session_id: str, data_dir) -> tuple[str, str]:
+def _crash_with_a_missing_artifact(session_id: str, data_dir: Path) -> tuple[str, str]:
+    """Crash with two artifacts that a record names, of which the first is gone."""
     journal = SqliteJournal(session_id, data_dir=data_dir)
     store = FilesystemArtifactStore(session_id, data_dir=data_dir)
     missing_ref = store.put(b"missing before sweep")
     available_ref = store.put(b"must remain available")
-    journal.append(
-        kind=JournalRecordKind.EVENT,
-        name="ev",
-        session_id=session_id,
-        input_ref=missing_ref,
-        output_ref=available_ref,
-    )
-    with journal._lock:
-        journal._commit_transaction_locked(reopen=False)
-        journal._conn.execute(
-            "INSERT OR REPLACE INTO session_state (key, value) VALUES ('live_pid', ?)",
-            (str(_dead_pid()),),
-        )
-        journal._conn.commit()
-        journal._conn.close()
-        journal._closed = True
-    journal._release_live_journal()
+    add(journal, input_ref=missing_ref, output_ref=available_ref)
+    _die(journal)
     store.delete(missing_ref)
     return missing_ref, available_ref
 
@@ -275,7 +239,7 @@ def test_artifact_snapshot_rejects_symlinked_source_ancestor(tmp_path) -> None:
 
 def test_incomplete_artifact_snapshot_keeps_source_and_remaining_live_blobs(tmp_path) -> None:
     session_id = "partial-snapshot"
-    _, available_ref = _crash_with_incomplete_artifact_snapshot(session_id, tmp_path)
+    _, available_ref = _crash_with_a_missing_artifact(session_id, tmp_path)
 
     assert sweep_crashed_journals(tmp_path) == 0
     assert (tmp_path / "journals" / f"{session_id}.sqlite").exists()
@@ -286,7 +250,7 @@ def test_incomplete_artifact_snapshot_keeps_source_and_remaining_live_blobs(tmp_
 
 def test_same_id_reopen_refuses_incomplete_artifact_snapshot(tmp_path) -> None:
     session_id = "partial-same-id"
-    _, available_ref = _crash_with_incomplete_artifact_snapshot(session_id, tmp_path)
+    _, available_ref = _crash_with_a_missing_artifact(session_id, tmp_path)
 
     with pytest.raises(RuntimeError, match="snapshot was incomplete"):
         SqliteJournal(session_id, data_dir=tmp_path)
@@ -323,7 +287,10 @@ def test_crash_copy_rejects_symlinked_wal_sidecar(
         def close(self) -> None:
             pass
 
-    monkeypatch.setattr(crash_sweep_module.sqlite3, "connect", lambda *_a, **_k: _Connection())
+    no_checkpoint = SimpleNamespace(
+        **{**vars(sqlite3), "connect": lambda *_a, **_k: _Connection()}
+    )
+    monkeypatch.setattr(crash_sweep_module, "sqlite3", no_checkpoint)
     target = tmp_path / "target.sqlite"
 
     with pytest.raises(OSError):
@@ -549,7 +516,7 @@ def test_pid_reuse_does_not_keep_stale_owner_live(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     journal = SqliteJournal("reused", data_dir=tmp_path)
-    journal.append(kind=JournalRecordKind.EVENT, name="ev", session_id="reused")
+    add(journal, "ev")
     journal._conn.execute("COMMIT")
     journal._conn.execute(
         "INSERT OR REPLACE INTO session_state (key, value) VALUES ('live_pid', ?)",
@@ -572,7 +539,7 @@ def test_pid_reuse_does_not_keep_stale_owner_live(
     assert is_journal_live(db_path) is False
 
 
-# ── Off-Linux process birth identity (gh 1067) ───────────────────
+# ── Process birth identity without /proc ────────────────
 
 
 @pytest.fixture
@@ -583,20 +550,11 @@ def _no_proc_stat(monkeypatch: pytest.MonkeyPatch):
 
 
 def test_birth_identity_falls_back_to_wall_clock_start_without_proc(_no_proc_stat) -> None:
-    """Off-Linux the identity comes from ``ps -o lstart=`` (gh 1067).
-
-    ``_process_start_token`` reads ``/proc/<pid>/stat``, which does not exist
-    on macOS, so ``_process_birth_identity`` returned ``None`` there — and a
-    missing birth marker makes ``_has_live_pid`` read *any* live PID as the
-    original owner.
-    """
+    """Without an identity, any process that has the PID now would pass as the owner."""
     identity = _process_birth_identity(os.getpid())
 
     assert identity is not None
     assert identity.startswith("lstart:")
-    # The two forms are tagged, so a Linux marker can never be compared
-    # against a wall-clock one as if they were the same scheme.
-    assert ":" in identity
 
 
 def test_wall_clock_start_is_none_for_a_dead_pid() -> None:
@@ -620,19 +578,11 @@ def test_self_birth_identity_is_computed_once(monkeypatch: pytest.MonkeyPatch) -
 
 
 def test_recycled_pid_is_not_live_without_proc(tmp_path, _no_proc_stat) -> None:
-    """A stale marker plus a recycled PID must not read as live off-Linux.
-
-    Before the wall-clock fallback the marker was deleted rather than written
-    on these hosts, so ``_has_live_pid`` saw "PID alive, no birth row" and
-    answered True forever: reopening the session id raised
-    ``Journal is active in process N``, and the sweep skipped the crashed file.
-    """
     journal = SqliteJournal("recycled", data_dir=tmp_path)
-    journal.append(kind=JournalRecordKind.EVENT, name="ev", session_id="recycled")
+    add(journal, "ev")
     birth_row = journal._conn.execute(
         "SELECT value FROM session_state WHERE key = 'live_pid_start'"
     ).fetchone()
-    # The marker is written off-Linux now, instead of being deleted.
     assert birth_row is not None and str(birth_row[0]).startswith("lstart:")
 
     journal._conn.execute("COMMIT")
@@ -651,9 +601,8 @@ def test_recycled_pid_is_not_live_without_proc(tmp_path, _no_proc_stat) -> None:
 
 
 def test_recycled_pid_does_not_block_reopening_the_session_id(tmp_path, _no_proc_stat) -> None:
-    """The claim gate must let the same session id be reopened (gh 1067)."""
     journal = SqliteJournal("reopen-me", data_dir=tmp_path)
-    journal.append(kind=JournalRecordKind.EVENT, name="ev", session_id="reopen-me")
+    add(journal, "ev")
     journal._conn.execute("COMMIT")
     journal._conn.execute(
         "INSERT OR REPLACE INTO session_state (key, value) VALUES ('live_pid', ?)",
@@ -721,7 +670,7 @@ def test_sweep_rechecks_liveness_after_acquiring_journal_claim(
         assert not sweep_thread.is_alive()
         assert promoted == [0]
         assert db_path.exists()
-        live.append(kind=JournalRecordKind.EVENT, name="live", session_id="victim")
+        add(live, "live")
     finally:
         release_claim.set()
         sweep_thread.join(2)
@@ -757,7 +706,7 @@ def test_sweep_promotes_orphan_when_pid_was_reused(tmp_path) -> None:
         pytest.skip("process start identity requires readable Linux /proc")
 
     journal = SqliteJournal("reused", data_dir=tmp_path)
-    journal.append(kind=JournalRecordKind.EVENT, name="ev", session_id="reused")
+    add(journal, "ev")
     journal._conn.execute("COMMIT")
     journal._conn.execute(
         "INSERT OR REPLACE INTO session_state (key, value) VALUES ('live_pid', ?)",
@@ -810,7 +759,7 @@ def test_sweep_promotes_orphan_when_boot_identity_changed(tmp_path) -> None:
         pytest.skip("full process identity requires readable Linux /proc")
 
     journal = SqliteJournal("prior-boot", data_dir=tmp_path)
-    journal.append(kind=JournalRecordKind.EVENT, name="ev", session_id="prior-boot")
+    add(journal, "ev")
     journal._conn.execute("COMMIT")
     journal._conn.execute(
         "INSERT OR REPLACE INTO session_state (key, value) VALUES ('live_pid', ?)",
@@ -833,7 +782,7 @@ def test_sweep_promotes_orphan_when_boot_identity_changed(tmp_path) -> None:
 
 def test_sweep_leaves_clean_closed_journal(tmp_path) -> None:
     j = SqliteJournal("clean", data_dir=tmp_path)
-    j.append(kind=JournalRecordKind.EVENT, name="ev", session_id="clean")
+    add(j, "ev")
     j.close()  # writes the clean_close marker
 
     promoted = sweep_crashed_journals(tmp_path)
@@ -869,7 +818,7 @@ def test_sweep_skips_locked_live_journal_without_raising(tmp_path) -> None:
     # A separate session id forces the orphan-sweep path (not same-id
     # recovery) so we exercise the liveness probe directly.
     live = SqliteJournal("live", data_dir=tmp_path)
-    live.append(kind=JournalRecordKind.EVENT, name="ev", session_id="live")
+    add(live, "ev")
     try:
         promoted = sweep_crashed_journals(tmp_path)
     finally:
@@ -1038,7 +987,7 @@ def test_crashed_state_classification(tmp_path) -> None:
 
     # clean: clean_close marker present
     j = SqliteJournal("ok", data_dir=tmp_path)
-    j.append(kind=JournalRecordKind.EVENT, name="ev", session_id="ok")
+    add(j, "ev")
     j.close()
     assert _crashed_state(tmp_path / "journals" / "ok.sqlite") == "clean"
 

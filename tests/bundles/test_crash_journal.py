@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -176,7 +177,8 @@ def test_a_locked_journal_says_how_to_get_a_readable_file(
     def connect(*_args: object, **_options: object) -> None:
         raise sqlite3.OperationalError("database is locked")
 
-    monkeypatch.setattr(bundle_module.sqlite3, "connect", connect)
+    locked = SimpleNamespace(**{**vars(sqlite3), "connect": connect})
+    monkeypatch.setattr(bundle_module, "sqlite3", locked)
 
     with pytest.raises(BundleInUseError) as raised:
         RunBundle.from_partial_journal(path)

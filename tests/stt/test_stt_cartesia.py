@@ -142,13 +142,7 @@ async def _no_reconnect_backoff(delay: float) -> None:
 
 
 class ServerClosingMockWebSocket:
-    """Socket that terminates itself after ``close``, as Cartesia does.
-
-    ``MockWebSocket`` raises ``StopAsyncIteration`` without setting
-    ``close_code``, so ``recv_iter`` returns cleanly and the reconnect path is
-    never exercised — the real ``websockets`` client sets ``close_code`` on a
-    server close (gh 1066).
-    """
+    """Socket that closes itself after ``close``, as Cartesia does, with a real close code."""
 
     _STOP = object()
 
@@ -244,12 +238,7 @@ def _is_json_object(message: str) -> bool:
 
 
 async def test_cartesia_sends_close_text_on_end_stream():
-    """``close`` is the client's end-of-session command (gh 1065).
-
-    It flushes remaining audio and is acked with ``{"type": "done"}``.
-    ``done`` is the server's ack keyword, so sending it back left the
-    utterance tail untranscribed and the drain waiting out its full timeout.
-    """
+    """``close`` ends a session. ``done`` is what the server says when it has sent everything."""
     stt, ws = _make_cartesia_stt([])
 
     await stt.start_stream()
@@ -262,11 +251,7 @@ async def test_cartesia_sends_close_text_on_end_stream():
 
 
 async def test_cartesia_finalize_sends_finalize_text():
-    """``finalize`` is a raw text message, not ``{"type": "finalize"}``.
-
-    The JSON form is not a command Cartesia recognizes, so the server never
-    flushed while ``commit_segment()`` still reported success (gh 1065).
-    """
+    """Cartesia ignores ``{"type": "finalize"}``: its commands are plain text messages."""
     stt, ws = _make_cartesia_stt([])
     await stt.start_stream()
 
@@ -281,15 +266,7 @@ async def test_cartesia_finalize_sends_finalize_text():
 
 
 async def test_cartesia_close_does_not_reconnect_or_stall(monkeypatch):
-    """Cartesia's expected end-of-session close must be terminal (gh 1066).
-
-    ``_connect_websocket`` defaults to a no-op ``on_reconnect`` hook so a
-    transient drop reconnects, and ``recv_iter`` treated *any*
-    ``ConnectionClosed`` — a graceful code-1000 close included — as such a
-    drop. The server closing after acking ``close`` therefore opened a
-    replacement socket just to tear it down and left the receive task alive
-    until the whole close timeout expired, on every turn.
-    """
+    """The server closes the socket after ``close``, and that is not a lost connection."""
     connects = 0
 
     async def mock_connect(url: str, **kwargs) -> ServerClosingMockWebSocket:

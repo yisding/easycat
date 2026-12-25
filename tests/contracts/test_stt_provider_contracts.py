@@ -165,9 +165,8 @@ def _elevenlabs_response(message: str | bytes) -> tuple[str | None, bool]:
 
 
 def _cartesia_response(message: str | bytes) -> tuple[str | None, bool]:
-    # Cartesia's client commands are raw text messages, not JSON envelopes
-    # (gh 1065); audio arrives as binary frames. ``finalize`` flushes the
-    # buffered audio and leaves the session open; ``close`` ends it.
+    # The commands to Cartesia are plain text, and audio is binary. ``finalize`` asks for
+    # the transcript of what was sent, and ``close`` ends the session.
     if not isinstance(message, str):
         return (None, False)
     if message == "close":

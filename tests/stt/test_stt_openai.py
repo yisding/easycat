@@ -15,14 +15,7 @@ from tests.stt.helpers import collect_stt_events, generate_pcm_sine, make_audio_
 
 
 class _MockStreamingResponse:
-    """Mock streaming response feeding raw bytes via ``aiter_bytes``.
-
-    The provider parses lines off the raw byte stream itself (so the byte
-    caps fire incrementally on network chunks), so this mock joins the
-    supplied lines with newlines and yields them as one or more byte
-    chunks. ``byte_chunks`` lets a test feed an explicit chunk sequence
-    (e.g. a single huge no-newline body) instead.
-    """
+    """A streaming response: *lines* joined with newlines, or exactly *byte_chunks*."""
 
     def __init__(
         self,
@@ -131,13 +124,7 @@ async def test_openai_stt_rejects_oversized_audio_chunk_before_buffering():
 
 @pytest.mark.asyncio
 async def test_openai_stt_finalizes_utterance_when_buffer_cap_hit():
-    """A cumulative byte cap finalizes the current utterance, not an error.
-
-    A long-talking caller hitting the buffer cap should have their speech so
-    far transcribed (FINAL emitted) and a fresh buffer started with the chunk
-    that tripped the cap — never an exception that the pipeline would treat as
-    a fatal per-chunk error.
-    """
+    """Who talks longer than the buffer allows gets a transcript of it, and is heard further."""
     mock_client = _make_mock_client()
     config = OpenAISTTConfig(
         api_key="test-key",
@@ -161,12 +148,7 @@ async def test_openai_stt_finalizes_utterance_when_buffer_cap_hit():
 
 @pytest.mark.asyncio
 async def test_openai_stt_end_stream_waits_for_cap_flush_before_closing_queue():
-    """A cap-triggered flush must complete before the stream queue closes.
-
-    Regression coverage for a lifecycle race where ``end_stream`` could close
-    the old turn queue while ``send_audio`` was awaiting the provider request,
-    allowing the late FINAL event to be emitted into a later stream.
-    """
+    """Otherwise the transcript of a full buffer would arrive in the next turn."""
 
     class PausingOpenAISTT(OpenAISTT):
         def __init__(self, config: OpenAISTTConfig) -> None:
@@ -447,13 +429,7 @@ async def test_openai_stt_raises_on_api_error():
 
 @pytest.mark.asyncio
 async def test_openai_stt_reuses_one_client_across_retries(monkeypatch):
-    """Retries must reuse the connection pool, not re-handshake (gh 1001).
-
-    Building the client inside the retried attempt paid a fresh DNS+TCP+TLS
-    setup on every retry — exactly when the provider is already slow or rate
-    limited. The ElevenLabs provider documents the shared-client rule; this
-    pins the same behaviour here.
-    """
+    """A new client would connect again just when the provider is slow already."""
     constructed: list[AsyncMock] = []
     ok_response = _MockStreamingResponse(
         lines=['data: {"text": "hi", "is_final": true}', "data: [DONE]"]
@@ -491,12 +467,6 @@ async def test_openai_stt_reuses_one_client_across_retries(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_openai_stt_reports_client_construction_failure(monkeypatch):
-    """A failed ``AsyncClient(...)`` is still a provider error.
-
-    Construction used to happen inside the retried attempt, so it reached the
-    provider-error handler. Hoisting it for connection reuse must not move it
-    outside that reporting path.
-    """
     from easycat.events import Error, ErrorStage, EventBus
 
     errors: list[Error] = []
@@ -676,13 +646,7 @@ async def test_openai_stt_transcript_limit_aborts_oversized_delta():
 
 @pytest.mark.asyncio
 async def test_openai_stt_line_byte_limit_aborts_unbounded_no_newline_body():
-    """A no-newline body must trip the line cap incrementally, not after buffering it all.
-
-    Each chunk has no newline, so the pending fragment keeps growing. The
-    provider must raise once the pending fragment crosses
-    ``max_stream_line_bytes`` rather than waiting for the (never-arriving)
-    newline and materializing the whole multi-megabyte body.
-    """
+    """The limit counts what has arrived of a line, and does not wait for its end."""
     chunk = b"x" * 1024
 
     consumed = 0

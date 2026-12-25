@@ -419,12 +419,9 @@ async def test_openai_realtime_close_failure_blocks_restart_until_cleanup_retry(
 
 @pytest.mark.asyncio
 async def test_openai_realtime_skips_commit_on_short_tail():
-    """OpenAI Realtime refuses commits with <100ms of buffered audio
-    (1008 policy violation).  The provider must skip the send locally
-    rather than surface that as a spurious warning — but must keep
-    ``_audio_pending_commit`` / ``_bytes_since_last_commit`` intact so
-    a later commit that sees more audio still reflects the true server
-    buffer.
+    """OpenAI closes the connection for a commit of less than 100 ms of audio.
+
+    The provider keeps count of that audio, because the server has it too.
     """
     factory = _MockWSFactory()
     config = OpenAIRealtimeSTTConfig(api_key="sk-test", ws_connect=factory)
@@ -859,10 +856,7 @@ async def test_openai_realtime_close_cancels_stuck_receive_loop() -> None:
 
 @pytest.mark.asyncio
 async def test_openai_realtime_receive_loop_end_fails_pending_handshake() -> None:
-    """When the socket drops before ``session.updated`` arrives, the
-    base receive-loop-end hook rejects the pending ``_session_ready``
-    future so ``_on_start`` surfaces the close instead of waiting out
-    its full timeout."""
+    """A socket that drops before ``session.updated`` fails the start at once."""
     stt = OpenAIRealtimeSTT(OpenAIRealtimeSTTConfig(api_key="sk-test"))
     loop = asyncio.get_running_loop()
     stt._session_ready = loop.create_future()

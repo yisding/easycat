@@ -64,14 +64,7 @@ def test_barge_in_milestone_ignores_user_speech_before_bot_started() -> None:
 
 
 def test_barge_in_milestone_ignores_second_window_after_clean_stop() -> None:
-    """A second playback window's real barge-in must not be shadowed by the first.
-
-    ``bot_stopped_speaking`` closes the playback window it ends. Without that
-    reset, a window that ended cleanly (the user never spoke during it) leaves
-    ``bot_speaking`` latched ``True``, and any later, unrelated
-    ``vad_start_speaking`` while the bot is quiet is wrongly captured as "the"
-    barge-in, shadowing the real one in the next window.
-    """
+    """A first reply that nobody interrupted must not hide the barge-in into the second."""
     records = [
         _rec(1, "bot_started_speaking", wall_ms=0),
         _rec(2, "bot_stopped_speaking", wall_ms=1000),  # window 1 ends cleanly
@@ -98,13 +91,7 @@ def test_barge_in_milestone_ignores_second_window_without_barge_in() -> None:
 
 
 def test_barge_in_milestone_survives_mark_acks_during_playback() -> None:
-    """Playback mark acks are mid-window progress, not the end of the window.
-
-    Transports with playback acknowledgements emit a ``playback_mark_ack``
-    every ``_playback_mark_bytes_interval`` bytes (~125ms) while the bot is
-    still talking. Treating one as a window close would drop every barge-in
-    that happens after the first ack.
-    """
+    """A transport confirms played audio about every 125 ms, while the bot still talks."""
     records = [
         _rec(1, "bot_started_speaking", wall_ms=0),
         _rec(2, "playback_mark_ack", wall_ms=125),
@@ -236,14 +223,7 @@ def test_missed_barge_in_reports_the_actual_delay_when_the_bot_did_stop() -> Non
 
 
 def test_missed_barge_in_keeps_scanning_past_a_late_interruption_for_the_real_stop() -> None:
-    """An ``interruption`` record isn't proof the bot's audio actually stopped.
-
-    Interruption is journaled before playback is actually cleared, so a card
-    that used the interruption's own (late) timestamp as "when the bot
-    stopped" would misreport how long the bot's audio kept playing. The card
-    must keep scanning past the interruption for the ``bot_stopped_speaking``
-    that actually proves the bot went quiet, and report that delay instead.
-    """
+    """The interruption is recorded before the audio stops, so it is not the time of silence."""
     thresholds = IssueThresholds()
     interrupt_ms = 500 + thresholds.missed_barge_in_window_ms + 50
     stop_ms = interrupt_ms + 400
@@ -310,14 +290,7 @@ def test_missed_barge_in_does_not_fire_outside_playback_window() -> None:
 
 
 def test_missed_barge_in_survives_mark_acks_during_playback() -> None:
-    """Mid-playback mark acks must not close the window the user barges into.
-
-    Transports with playback acknowledgements emit a ``playback_mark_ack``
-    every ``_playback_mark_bytes_interval`` bytes (~125ms) while the bot is
-    still talking. Treating one as the end of the playback window would leave
-    ``bot_speaking`` False for the rest of it and silently drop every missed
-    barge-in that happens after the first ack.
-    """
+    """A confirmation of played audio does not mean that the bot has stopped."""
     records = [
         _rec(1, "bot_started_speaking", wall_ms=0),
         _rec(2, "playback_mark_ack", wall_ms=125),
@@ -412,13 +385,7 @@ def test_drain_ack_indices_ignores_journals_without_acks() -> None:
 
 
 def test_missed_barge_in_fires_while_the_ack_stream_keeps_running() -> None:
-    """The shape issue #1156 describes: acks keep arriving past the barge-in.
-
-    A missed barge-in means the bot never stopped, so an ack-emitting transport
-    keeps acknowledging marks every ~125ms for the whole utterance. Accepting
-    any of those progress acks as "the bot went quiet" resolves the candidate
-    ~125ms after the user spoke and the card can never fire.
-    """
+    """The bot talks on for three seconds, and each confirmation on the way looks like progress."""
     records = [
         _rec(1, "bot_started_speaking", wall_ms=0),
         *_ack_stream(2, first_ms=125, last_ms=5000),

@@ -34,11 +34,7 @@ def test_phonetic_replacement_processor_does_not_rewrite_its_own_output() -> Non
 
 
 def test_phonetic_replacement_does_not_rewrite_already_spoken_terms() -> None:
-    """Each source term must be replaced once, against the original text.
-
-    ``"Dr"`` is spoken as ``"Doctor"``, and ``"Doctor"`` has its own entry. The
-    output of the first rule must not be fed back through the second rule.
-    """
+    """``"Dr"`` becomes ``"Doctor"``, and the rule for ``"Doctor"`` must not change that again."""
     processor = PhoneticReplacementProcessor({"Dr": "Doctor", "Doctor": "Dok-tur"})
     payload = processor.process(
         TTSInput("Dr Smith asked the Doctor."),
@@ -126,16 +122,9 @@ def test_default_pronunciation_helper_phone_regex_behavior() -> None:
     ],
 )
 def test_default_phone_pauses_leave_non_phone_numbers_unchanged(text: str) -> None:
-    """Dates, decimals, ranges, and runs of short numbers are not phone numbers.
+    """Dates, decimals, ranges and runs of short numbers are not phone numbers.
 
-    A bare dash-joined 3+4 digit pair is paced only after a phone cue such as
-    "call" or "tel:", and the tail of a longer token (after ``)``, ``/``, or
-    ``:``) is never paced on its own.
-
-    The default pattern used to match any run of seven or more digits joined by
-    spaces, dots, dashes, or parentheses (including across newlines), so an ISO
-    date became ``"2 ... 0 ... 2 ... 4 ..."`` and ``"2023 (12.5%)"`` lost its
-    decimal point and opening parenthesis.
+    Three and four digits with a dash need a word such as "call" or "tel:" before them.
     """
     processors = default_pronunciation_processors()
     payload = TTSInput(text)
@@ -228,14 +217,6 @@ def test_default_phone_pauses_pace_phone_number_shapes(text: str, expected: str)
 def test_default_phone_pauses_pace_international_numbers_with_long_groups(
     text: str, expected: str
 ) -> None:
-    """A "+" number is paced when a separated group has five or more digits.
-
-    The same numbers are paced when written unseparated ("+447911123456") or
-    with groups of at most four digits ("+44 20 7946 0958"). The pattern used
-    to cap each separated group at four digits, so these common written forms
-    reached the TTS provider unpaced and were read as large cardinals. The
-    E.164 15-digit lookahead still bounds the total length.
-    """
     processors = default_pronunciation_processors()
 
     result = processors[-1].process(TTSInput(text), is_final=True, is_streaming=False)

@@ -378,12 +378,7 @@ async def test_run_scripted_audio_turn_leaves_no_owned_tasks_behind():
 async def test_run_scripted_audio_turn_fallback_latency_times_the_turn_only(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The wall-clock fallback must not bill session setup, drain or teardown.
-
-    A run whose journal carries no latency metric (an agent that replies but
-    whose TTS emits nothing) would otherwise report the whole session lifetime
-    as the turn latency, which then feeds a user's ``assert_latency``.
-    """
+    """Without a metric in the journal the clock decides, and it must not count the setup."""
     from easycat.testing import turns as testing_module
 
     seen: list[float] = []

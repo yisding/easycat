@@ -62,12 +62,7 @@ class TestMarkdownDelimiters:
 
 
 class TestInlineCodeRunPairing:
-    """Inline code spans pair backtick runs of equal length (CommonMark).
-
-    A run of N backticks closes only at the next run of exactly N; runs of
-    other lengths inside are content.  Odd/even backtick parity got both
-    directions wrong for multi-backtick spans.
-    """
+    """A run of N backticks closes only at the next run of exactly N, as in CommonMark."""
 
     @pytest.mark.parametrize(
         "text",
@@ -108,12 +103,7 @@ class TestInlineCodeRunPairing:
 
 
 class TestEscapedBacktickPairing:
-    """An escaped backtick (``\\` ``) is literal text, matching ``strip_markdown``.
-
-    It must neither open a run that holds the streaming window open nor close
-    or pair with a real run, while a backslash inside a code span stays literal
-    and never escapes that span's closing backtick.
-    """
+    """A backtick after a backslash is text, but a backslash inside a code span is one too."""
 
     @pytest.mark.parametrize(
         "text",
@@ -146,11 +136,7 @@ class TestEscapedBacktickPairing:
 
 
 class TestFenceRunsInsideInlineSpans:
-    """Fences and inline spans share ``strip_markdown``'s left-to-right scan.
-
-    A triple-backtick run inside an already-open inline span is span content,
-    so the span's closer, not the inner run, decides whether it is closed.
-    """
+    """Three backticks inside an inline span that is open belong to the span."""
 
     @pytest.mark.parametrize(
         "text",
@@ -211,12 +197,7 @@ class TestBackToBackAndLongFences:
 
 
 class TestInlineSpanClosingRunAtTextEnd:
-    """A span whose closing run ends the text stays open: the run may still grow.
-
-    ``It`s ... ```f()` `` read as one span until the next delta made the
-    trailing tick a ```` ``` ```` that closes ```` ```f()``` ```` as a fence,
-    so the sentence already split off inside the span was rewritten.
-    """
+    """A span whose closing run ends the text stays open, because the run may still grow."""
 
     @pytest.mark.parametrize(
         "text",
@@ -244,11 +225,7 @@ class TestInlineSpanClosingRunAtTextEnd:
 
 
 def test_unclosed_fence_stops_the_code_scan(monkeypatch: pytest.MonkeyPatch) -> None:
-    """An unpaired fence opener ends the scan, so a streaming block rechecks cheaply.
-
-    Nothing after it can change the answer, yet every inline span in the code
-    after it used to be matched on each recheck of the growing block.
-    """
+    """Nothing after a fence without an end can change the answer, so a long block stays cheap."""
     from easycat.text import open_markdown
 
     real = open_markdown._scan_code
@@ -267,12 +244,7 @@ def test_unclosed_fence_stops_the_code_scan(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 class TestEscapedBacktickFences:
-    """An escaped backtick never opens or closes a fence, as in ``strip_markdown``.
-
-    The fence scan consumes escapes in document order, so the backtick run
-    after ``\\` `` is judged on its own: ``\\``` `` is a literal tick then a
-    two-backtick inline run, never a fence delimiter.
-    """
+    r"""An escaped backtick is not part of a fence: ``\``` `` is a tick, and then a run of two."""
 
     @pytest.mark.parametrize(
         "text",

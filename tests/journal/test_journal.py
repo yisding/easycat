@@ -377,13 +377,7 @@ class TestDegradedMode:
 
     @pytest.mark.parametrize("backend", ["memory", "sqlite"])
     def test_failed_record_build_does_not_consume_sequence(self, backend, tmp_path):
-        """A real write-filter failure must not advance ``latest_sequence``.
-
-        ``InMemoryRingBuffer`` used to bump ``_seq`` before building the record,
-        so when the redaction write filter raised (here: a self-referential
-        ``data`` dict) the counter pointed at a sequence no record carried and
-        no ``append()`` returned, unlike the SQL backends which restore it.
-        """
+        """A sequence that no record has would look like a lost record to a follower."""
         from easycat.journal import SqliteJournal
 
         j: InMemoryRingBuffer | SqliteJournal
