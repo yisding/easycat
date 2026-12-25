@@ -176,8 +176,10 @@ pretending idle work belongs to a real turn.
 
 ## 2.5 Starting a Session
 
-`Session.start()` is serialized by a lock and is idempotent while already
-running. It rejects text sessions and stopped sessions.
+`Session.start()` and `stop()` hand over to `SessionLifecycle` in
+`session/_lifecycle.py`, which keeps the order of both. `start()` is serialized
+by a lock and is idempotent while already running. It rejects text sessions and
+stopped sessions.
 
 The startup order is purposeful:
 

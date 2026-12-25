@@ -285,7 +285,7 @@ Silero comes with the `quickstart` extra, and RNNoise with `--extra rnnoise`. Th
 [VoiceApp reference](../../reference/voice-app.md) lists every setting.
 
 In the source, `session/turn_manager.py` makes the decisions in this chapter, `smart_turn/` runs
-the model, and `session/_session.py` stops everything after an interruption.
+the model, and `session/_cancellation.py` stops everything after an interruption.
 
 Continue with [the exercises](./EXERCISES.md).
 

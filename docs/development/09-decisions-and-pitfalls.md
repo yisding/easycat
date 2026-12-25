@@ -56,7 +56,7 @@ flowchart LR
 - returning while cancellation-resistant tasks still own resources; and
 - making `async with` graceful, which can hang a test/script exit.
 
-**Evidence.** [`session/_session.py`](../../src/easycat/session/_session.py),
+**Evidence.** `session/_lifecycle.py`,
 [`tests/session/test_session_lifecycle_teardown.py`](../../tests/session/test_session_lifecycle_teardown.py),
 and
 [`tests/integration/test_session_lifecycle_e2e.py`](../../tests/integration/test_session_lifecycle_e2e.py).
@@ -94,7 +94,7 @@ flowchart TD
 - detaching cleanup to improve apparent cutoff latency.
 
 **Evidence.**
-[`session/_session.py`](../../src/easycat/session/_session.py),
+`session/_cancellation.py`,
 [`session/interruption.py`](../../src/easycat/session/interruption.py),
 [`tests/session/test_session_streaming_barge_in.py`](../../tests/session/test_session_streaming_barge_in.py),
 and bridge cancellation suites under

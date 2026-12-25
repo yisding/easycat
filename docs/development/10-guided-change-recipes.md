@@ -328,7 +328,7 @@ Inspect:
 - [`session/_turn_context.py`](../../src/easycat/session/_turn_context.py)
 - [`session/interruption.py`](../../src/easycat/session/interruption.py)
 - [`session/_turn_runner.py`](../../src/easycat/session/_turn_runner.py)
-- [`session/_session.py`](../../src/easycat/session/_session.py)
+- `session/_cancellation.py`
 
 Test direct transports, delivery-reporting buffered transports, fresh and
 stale marks, no-mark fallback, queue flush, bounded send-log eviction, and
