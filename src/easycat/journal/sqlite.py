@@ -485,7 +485,7 @@ class SqliteJournal:
                 return -1
             result = "pass"
             return sequence
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             self._enter_degraded(session_id, exc)
             return -1
         finally:
@@ -817,7 +817,7 @@ class SqliteJournal:
                 return
             try:
                 self._commit_transaction_locked(recover_failed_batch=True)
-            except Exception as commit_exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+            except Exception as commit_exc:
                 exc = commit_exc
         if exc is not None:
             self._enter_degraded(self._session_id, exc)

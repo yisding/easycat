@@ -170,7 +170,7 @@ class DeepgramTTS(_WSTTSBase):
                     self._ensure_ws(),
                     timeout=self._config.warmup_timeout_s,
                 )
-            except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+            except Exception as exc:
                 # Warmup is a latency optimization, not an availability gate. Drop
                 # the failed wrapper so the first synthesis gets a clean retry.
                 logger.debug("Deepgram TTS warmup skipped: %s", exc)

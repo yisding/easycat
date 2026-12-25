@@ -432,7 +432,7 @@ class TurnRunner:
                     cancellation = cancellation or exc
                     break
                 continue
-            except Exception:  # noqa: BLE001 - inspect cleanup task result below
+            except Exception:  # inspect cleanup task result below
                 break
 
         if cancellation is not None and not cleanup.done():
@@ -595,7 +595,7 @@ class TurnRunner:
             return _PreemptiveAgentResult(response=response)
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             return _PreemptiveAgentResult(error=exc)
 
     def _preemptive_candidate(

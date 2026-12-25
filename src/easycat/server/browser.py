@@ -535,11 +535,11 @@ async def _shutdown_standalone_webrtc(  # noqa: C901 - independent cleanup stage
 
     try:
         await site.stop()
-    except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+    except BaseException as exc:
         record_error(exc)
     try:
         await runner.cleanup()
-    except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+    except BaseException as exc:
         record_error(exc)
     try:
         await gate.drain(
@@ -549,12 +549,12 @@ async def _shutdown_standalone_webrtc(  # noqa: C901 - independent cleanup stage
             force_timeout_s=max(force_shutdown_timeout_s, 0.0),
             stop_for_key=routes._stop_managed_session,
         )
-    except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+    except BaseException as exc:
         if body_error is None:
             body_error = exc
     try:
         await routes.cancel_cleanup_tasks(timeout_s=max(force_shutdown_timeout_s, 0.0))
-    except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+    except BaseException as exc:
         if body_error is None:
             body_error = exc
     sweep_scope = RuntimeTaskScope(
@@ -585,7 +585,7 @@ async def _shutdown_standalone_webrtc(  # noqa: C901 - independent cleanup stage
             body_error = body_error or report_error
         finally:
             await sweep_scope.release_standalone_if_empty()
-    except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+    except BaseException as exc:
         if body_error is None:
             body_error = exc
 

@@ -342,7 +342,7 @@ async def shutdown_voice_app(
     async def guarded(stage: str, cleanup: Awaitable[Any]) -> None:
         try:
             await cleanup
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             record_listener_error(stage, exc)
 
     # Nest the stages so a cancellation during either listener await still runs
@@ -356,7 +356,7 @@ async def shutdown_voice_app(
         # skip the independent HTTP cleanup or the runtime's session drain.
         try:
             runtime.start_draining(media_server)
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             record_listener_error("media listener close", exc)
         await guarded("HTTP site stop", site.stop())
     finally:

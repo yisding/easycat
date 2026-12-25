@@ -132,7 +132,7 @@ class _MultiContextTTSBase(_WSTTSBase):
                 self._get_mgr().connect(),
                 timeout=self._config.warmup_timeout_s,
             )
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             # Startup warmup is an optimization, not a new availability gate.
             # The manager clears a failed socket so synthesize() can retry.
             logger.debug("%s TTS warmup skipped: %s", self._provider_log_label, exc)

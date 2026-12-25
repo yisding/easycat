@@ -112,7 +112,7 @@ def _write_and_check_slice(sliced: RunBundle, tmp_path: Path) -> tuple[int, str 
     try:
         sliced.save(tmp_path)
         return len(RunBundle.load(tmp_path).replay()), None
-    except Exception as exc:  # noqa: BLE001 - never leave a temp behind
+    except Exception as exc:  # never leave a temp behind
         tmp_path.unlink(missing_ok=True)
         return 0, f"Promoted turn does not load: {exc}"
 

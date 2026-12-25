@@ -791,7 +791,7 @@ Compared with chapter 14's `main.py`:
 -                print(f"  {json_command}")
 -                print("See the exact text the TTS was given with:")
 -                print(f"  {pronunciation_command(path)}")
--            except Exception as exc:  # noqa: BLE001 — teaching script
+-            except Exception as exc:
 -                print(f"(no bundle written: {exc})")
 +    # The live resources are closed, but the journal stays readable.
 +    assert session.journal is not None

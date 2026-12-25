@@ -329,7 +329,7 @@ def _add_partial_journal_data(record: dict[str, Any], raw_data: Any) -> None:
         return
     try:
         record["data"] = json.loads(raw_data)
-    except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+    except Exception:
         # Partially-written journal data has historically been retained as raw
         # evidence. JSON parsing can also raise UnicodeDecodeError, ValueError
         # (for over-large integer literals), or RecursionError, so keep every

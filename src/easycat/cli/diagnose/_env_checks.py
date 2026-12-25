@@ -522,7 +522,7 @@ def check_provider_reachability(
                     probe="network",
                 )
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             results.append(
                 CheckResult(
                     name=f"reach_{provider}",

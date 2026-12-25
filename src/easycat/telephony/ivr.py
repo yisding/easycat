@@ -355,7 +355,7 @@ class InBandDTMFDelivery:
         except DTMFPlaybackCancelled:
             logger.debug("In-band DTMF delivery called off before any tone was sent")
             return False
-        except Exception as exc:  # noqa: BLE001 intentional boundary: report failure
+        except Exception as exc:
             logger.warning("In-band DTMF delivery failed (%s)", type(exc).__name__)
             return False
         if outcome == "disconnected":
@@ -392,7 +392,7 @@ class InBandDTMFDelivery:
             return False
         try:
             await output.synthesize_bypass(text)
-        except Exception as exc:  # noqa: BLE001 intentional boundary: report failure
+        except Exception as exc:
             logger.warning("In-band IVR speech failed (%s)", type(exc).__name__)
             return False
         return True
@@ -689,7 +689,7 @@ class IVRNavigator:
             )
         except TimeoutError:
             result = _AGENT_CALL_TIMED_OUT
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             result = _AgentCallbackRaised(exc)
         if not self._is_current_activation(activation):
             return _AGENT_CALL_FAILED

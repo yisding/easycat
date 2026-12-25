@@ -211,7 +211,7 @@ class SessionManager(Generic[TKey]):
         """
         try:
             await self.remove(key)
-        except Exception:  # noqa: BLE001 logged with its cause where the stop failed
+        except Exception:  # logged with its cause where the stop failed
             logger.warning("Session %s is stopped by force", key)
             await self.remove(key, force=True)
 

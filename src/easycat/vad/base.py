@@ -155,7 +155,7 @@ class _VADBase:
         if callable(inner_close):
             try:
                 inner_close()
-            except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+            except Exception:  # noqa: S110 intentional boundary or best-effort cleanup
                 pass
         if hasattr(self, "_model"):
             self._model = None

@@ -389,7 +389,7 @@ class _TwilioProtocolMixin(TwilioProtectedPlaybackMixin, TelephonyProtocolMixin)
 
         try:
             mulaw_data = base64.b64decode(payload, validate=True)
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception:
             logger.warning("Ignoring Twilio media frame with invalid base64 payload")
             return
         self._diagnostics.observe_media_timestamp(

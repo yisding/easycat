@@ -263,7 +263,7 @@ class ClassificationGate:
         if include_sync_callback and self._on_flush and buffered:
             try:
                 self._on_flush(buffered)
-            except Exception as exc:  # noqa: BLE001 - callback invariant boundary
+            except Exception as exc:
                 errors.append(exc)
         # Replay while the gate is still closed. Invoke the async callback even
         # for an empty explicit flush: session wiring uses it to cancel hold
@@ -271,7 +271,7 @@ class ClassificationGate:
         try:
             if self._on_flush_async:
                 await self._on_flush_async(buffered)
-        except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 - gate invariant
+        except (Exception, asyncio.CancelledError) as exc:
             errors.append(exc)
         if timeout is not None and not timeout.guard():
             if errors:
@@ -289,7 +289,7 @@ class ClassificationGate:
         if self._on_flush_async and late:
             try:
                 await self._on_flush_async(late)
-            except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 - gate invariant
+            except (Exception, asyncio.CancelledError) as exc:
                 errors.append(exc)
         if errors:
             _raise_prefer_cancellation(errors)
@@ -619,7 +619,7 @@ class OutboundCallStateMachine:
             await self._event_bus.emit(
                 CallStateChanged(old=old, new=new_state, call_sid=self._call_sid)
             )
-        except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 - invariant boundary
+        except (Exception, asyncio.CancelledError) as exc:
             dispatch_error = exc
 
         invariant_errors = (
@@ -639,15 +639,15 @@ class OutboundCallStateMachine:
         invariant_errors: list[BaseException] = []
         try:
             self._update_smart_turn_suppression()
-        except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 - invariant boundary
+        except (Exception, asyncio.CancelledError) as exc:
             invariant_errors.append(exc)
         try:
             await self._settle_transition_gate(new_state)
-        except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 - invariant boundary
+        except (Exception, asyncio.CancelledError) as exc:
             invariant_errors.append(exc)
         try:
             self._start_transition_windows(new_state)
-        except (Exception, asyncio.CancelledError) as exc:  # noqa: BLE001 - invariant boundary
+        except (Exception, asyncio.CancelledError) as exc:
             invariant_errors.append(exc)
         return invariant_errors
 

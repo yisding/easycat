@@ -95,7 +95,7 @@ def _decode_client_state(raw: Any) -> dict[str, str]:
         return {}
     try:
         decoded = json.loads(base64.b64decode(raw, validate=True).decode("utf-8"))
-    except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+    except Exception:
         return {}
     if not isinstance(decoded, dict):
         return {}

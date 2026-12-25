@@ -753,7 +753,7 @@ Compared with chapter 13's `main.py`:
 +                print(f"  {json_command}")
 +                print("See the exact text the TTS was given with:")
 +                print(f"  {pronunciation_command(path)}")
-+            except Exception as exc:  # noqa: BLE001 — teaching script
++            except Exception as exc:
 +                print(f"(no bundle written: {exc})")
 +
 +
@@ -773,7 +773,7 @@ Compared with chapter 13's `main.py`:
 -            print("Measure it with:")
 -            print(f"  {human_command}")
 -            print(f"  {json_command}")
--        except Exception as exc:  # noqa: BLE001 — teaching script
+-        except Exception as exc:
 -            print(f"(no bundle written: {exc})")
 -
 -

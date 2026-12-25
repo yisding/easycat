@@ -112,7 +112,7 @@ def _print_journal_summary(session: Session) -> None:
         return
     try:
         records = journal.read()
-    except Exception:  # noqa: BLE001 — recap only; the bundle is the payoff
+    except Exception:  # recap only; the bundle is the payoff
         return
     stderr_console.print(f"  Journal captured {len(records)} records.")
 

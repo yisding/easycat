@@ -225,7 +225,7 @@ async def main() -> None:
                 print(f"  {json_command}")
                 print("See the exact text the TTS was given with:")
                 print(f"  {pronunciation_command(path)}")
-            except Exception as exc:  # noqa: BLE001 — teaching script
+            except Exception as exc:
                 print(f"(no bundle written: {exc})")
 
 

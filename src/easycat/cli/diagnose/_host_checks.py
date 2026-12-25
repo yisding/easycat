@@ -116,7 +116,7 @@ def check_microphone() -> CheckResult:
         try:
             info = sd.query_devices(default_input, "input")
             name = info.get("name", "unknown") if isinstance(info, dict) else "unknown"
-        except Exception:  # noqa: BLE001
+        except Exception:
             name = "available"
         return CheckResult(
             name="microphone",
@@ -125,7 +125,7 @@ def check_microphone() -> CheckResult:
             requirement="optional",
             probe="hardware",
         )
-    except Exception as exc:  # noqa: BLE001
+    except Exception as exc:
         # Unexpected sounddevice errors (portaudio missing, etc.) are
         # reported as a skip because they don't invalidate the rest of
         # the doctor output — the user still has a working machine for

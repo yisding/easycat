@@ -116,7 +116,7 @@ async def close_stream_after_done(stream: AsyncIterator[Any]) -> None:
         pass
     except asyncio.CancelledError:
         raise
-    except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+    except Exception:  # noqa: S110 intentional boundary or best-effort cleanup
         pass
 
     aclose = getattr(stream, "aclose", None)

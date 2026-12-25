@@ -196,7 +196,7 @@ class LiveKitAEC:
             from importlib.metadata import version
 
             sdk_ver = version("livekit")
-        except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+        except Exception:  # noqa: S110 intentional boundary or best-effort cleanup
             pass
         return {
             "provider": "livekit",

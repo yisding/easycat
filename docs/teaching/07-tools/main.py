@@ -218,7 +218,7 @@ async def call_tool(call: dict, journal: InMemoryRingBuffer) -> str:
         arguments = json.loads(call["arguments"] or "{}")
         async with asyncio.timeout(TOOL_TIMEOUT_S):
             result = str(await TOOL_IMPLS[call["name"]](**arguments))
-    except Exception as exc:  # noqa: BLE001 - unknown tool, bad arguments, crash, timeout
+    except Exception as exc:  # unknown tool, bad arguments, crash, timeout
         error = f"{type(exc).__name__}: {exc}"
         result = "This tool did not work. Tell the user you could not do it."
     elapsed_ms = (time.monotonic() - started_t) * 1000

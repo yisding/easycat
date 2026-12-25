@@ -201,7 +201,7 @@ class DevRoutes(RouteGroup):
         """
         try:
             body = await request.json()
-        except Exception:  # noqa: BLE001 - malformed body → 400, never 500
+        except Exception:  # malformed body → 400, never 500
             return self._bad_request("request body must be JSON")
         if not isinstance(body, dict):
             return self._bad_request("body must be a JSON object")

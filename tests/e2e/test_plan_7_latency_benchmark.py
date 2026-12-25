@@ -865,7 +865,7 @@ async def test_latency_benchmark_by_pipeline_flags(
                     )
                     last_error = None
                     break
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:
                     last_error = exc
                     if attempt < _SAMPLE_ATTEMPTS:
                         print(

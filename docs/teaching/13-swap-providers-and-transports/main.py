@@ -172,7 +172,7 @@ async def main() -> None:
             print("Measure it with:")
             print(f"  {human_command}")
             print(f"  {json_command}")
-        except Exception as exc:  # noqa: BLE001 — teaching script
+        except Exception as exc:
             print(f"(no bundle written: {exc})")
 
 

@@ -111,7 +111,7 @@ async def connect_until_stopped(  # noqa: C901 - race cleanup preserves exceptio
     async def capture_connect() -> BaseException | None:
         try:
             await ws.connect()
-        except BaseException as exc:  # noqa: BLE001 - returned after child settlement
+        except BaseException as exc:  # returned after child settlement
             return exc
         return None
 
@@ -132,12 +132,12 @@ async def connect_until_stopped(  # noqa: C901 - race cleanup preserves exceptio
                 {connect_task, stop_task},
                 return_when=asyncio.FIRST_COMPLETED,
             )
-        except BaseException as exc:  # noqa: BLE001 - cleanup then re-raise primary
+        except BaseException as exc:  # cleanup then re-raise primary
             wait_error = exc
             connect_task.cancel()
             try:
                 await ws.close()
-            except BaseException as close_error:  # noqa: BLE001 cleanup note on primary
+            except BaseException as close_error:  # cleanup note on primary
                 wait_error.add_note(
                     f"WebSocket cleanup after interrupted connect failed: {close_error!r}"
                 )
@@ -147,7 +147,7 @@ async def connect_until_stopped(  # noqa: C901 - race cleanup preserves exceptio
                 connect_task.cancel()
                 try:
                     await ws.close()
-                except BaseException as close_error:  # noqa: BLE001 - re-raised after settle
+                except BaseException as close_error:  # re-raised after settle
                     stop_close_error = close_error
         finally:
             if not stop_task.done():
@@ -423,7 +423,7 @@ class ReconnectingWebSocket:
             self._retain_connection_for_close(candidate)
             try:
                 await self._close_retained_connection(candidate)
-            except BaseException as close_error:  # noqa: BLE001 intentional boundary or best-effort cleanup
+            except BaseException as close_error:
                 install_error.add_note(f"candidate rollback close failed: {close_error!r}")
             raise
 
@@ -543,7 +543,7 @@ class ReconnectingWebSocket:
             return
         try:
             connection = task.result()
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception:
             return
         self._retain_connection_for_close(connection)
         self._background_tasks.create_task(
@@ -776,7 +776,7 @@ class ReconnectingWebSocket:
         try:
             async with self._connect_lock:
                 await self._connect_with_retry(notify_reconnect=True)
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception:
             if self._closed:
                 return False
             # Reconnect is exhausted and the socket is terminally dead.

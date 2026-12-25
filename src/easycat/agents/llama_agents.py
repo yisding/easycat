@@ -644,7 +644,7 @@ class LlamaAgentsBridge:
             if task.cancelled() and (caller is None or caller.cancelling() == cancellation_count):
                 return
             raise
-        except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+        except Exception:  # noqa: S110 intentional boundary or best-effort cleanup
             pass
         finally:
             await self._cancel_cleanup_task_scope.release_standalone_if_empty()
@@ -667,7 +667,7 @@ class LlamaAgentsBridge:
         if callable(is_done):
             try:
                 cancellation_completed = bool(is_done())
-            except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+            except Exception:
                 cancellation_completed = True
             if not cancellation_completed:
                 # cancel_run() returned on its own timeout while the
@@ -681,7 +681,7 @@ class LlamaAgentsBridge:
 
         try:
             return await asyncio.wait_for(_await(), timeout=_POST_CANCEL_AWAIT_TIMEOUT)
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception:
             return None
 
     # ── Remote WorkflowClient mode ────────────────────────────────
@@ -1378,7 +1378,7 @@ def _event_mapping(event: Any) -> dict[str, Any]:
                 if isinstance(extra, dict):
                     data.update(extra)
                 return data
-        except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+        except Exception:  # noqa: S110 intentional boundary or best-effort cleanup
             pass
 
     data = {}
@@ -1386,7 +1386,7 @@ def _event_mapping(event: Any) -> dict[str, Any]:
         try:
             if hasattr(event, key):
                 data[key] = getattr(event, key)
-        except Exception:  # noqa: BLE001, S112 invalid remote item is skipped
+        except Exception:  # noqa: S112 invalid remote item is skipped
             continue
     return data
 
@@ -1498,7 +1498,7 @@ def _jsonable_context(ctx: Any) -> Any:
     if callable(to_dict):
         try:
             return _scrub_secret_keys(to_dict())
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception:
             return type(ctx).__name__
     return _scrub_secret_keys(ctx)
 

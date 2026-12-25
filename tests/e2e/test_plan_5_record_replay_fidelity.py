@@ -146,7 +146,7 @@ async def test_recover_from_partial_journal(tmp_path: pathlib.Path) -> None:
     # Do NOT call finalize() / close() — simulate crash.
     try:
         journal._conn.commit()  # type: ignore[attr-defined]
-    except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+    except Exception:  # noqa: S110 intentional boundary or best-effort cleanup
         pass
 
     # Try to locate the SQLite file.
@@ -157,7 +157,7 @@ async def test_recover_from_partial_journal(tmp_path: pathlib.Path) -> None:
 
     try:
         bundle = RunBundle.from_partial_journal(path, artifact_root=data_dir / "artifacts")
-    except Exception as exc:  # noqa: BLE001 - module may not be fully wired
+    except Exception as exc:  # module may not be fully wired
         pytest.skip(f"from_partial_journal not fully available: {exc}")
 
     # The bundle should contain at least the three records we wrote.

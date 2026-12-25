@@ -714,7 +714,7 @@ class TestSqliteJournalLifecycle:
                         session_id="close-race",
                     )
                 )
-            except BaseException as exc:  # noqa: BLE001  # pragma: no cover - assertion
+            except BaseException as exc:  # pragma: no cover - assertion
                 errors.append(exc)
 
         journal._do_append = _paused_do_append

@@ -157,7 +157,7 @@ class OpenAIRealtimeSTT(WebSocketSTTBase):
         try:
             async with self._lifecycle_lock:
                 await self._ensure_connection()
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             logger.debug("OpenAI Realtime warmup skipped: %s", exc)
             try:
                 await self._discard_connection()

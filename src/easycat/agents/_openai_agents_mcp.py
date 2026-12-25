@@ -163,7 +163,7 @@ class _Connection:
             async with manager:
                 self._settle(None)
                 await self._close_requested.wait()
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             if not self._settle(exc):
                 logger.warning(
                     "MCP server %s did not close cleanly: %s", self._spec.label, _describe(exc)

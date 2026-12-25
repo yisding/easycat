@@ -436,7 +436,7 @@ async def reply_once(transport: Any, reply: asyncio.Future[str]) -> None:
         final = await collector.wait_for(AgentFinal, timeout=3.0)
         if not reply.done():
             reply.set_result(final.text)
-    except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+    except BaseException as exc:
         if not reply.done():
             reply.set_exception(exc)
     finally:

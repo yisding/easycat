@@ -118,5 +118,5 @@ def get_package_version(package: str) -> str:
 
     try:
         return version(package)
-    except Exception:  # noqa: BLE001 a broken install must not break version reporting
+    except Exception:  # a broken install must not break version reporting
         return "unknown"

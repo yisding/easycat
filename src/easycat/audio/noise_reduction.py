@@ -261,7 +261,7 @@ class RNNoiseReducer:
         if self._state and self._rnnoise:
             try:
                 self._rnnoise.destroy(self._state)
-            except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+            except Exception:  # noqa: S110 intentional boundary or best-effort cleanup
                 pass
             self._state = None
 

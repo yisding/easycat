@@ -316,7 +316,7 @@ def _preflight_aioquic_backpressure_api() -> None:
             )
     except _AioquicBackpressureCompatibilityError:
         raise
-    except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+    except Exception as exc:
         _raise_aioquic_backpressure_incompatible(
             f"compatibility probe raised {type(exc).__name__}"
         )

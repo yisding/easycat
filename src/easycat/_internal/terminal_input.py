@@ -179,7 +179,7 @@ class SelectorLineReader:
             # Spurious readability on a non-blocking fd, or a signal raced the
             # read; the reader stays armed for the next callback.
             return
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             self.close()
             self._publish(exc)
             return
@@ -245,7 +245,7 @@ class ThreadLineReader:
             try:
                 text = self._stream.readline()
                 result = text.rstrip("\r\n") if text else None
-            except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+            except Exception as exc:
                 try:
                     self._loop.call_soon_threadsafe(_fail, exc)
                 except RuntimeError:

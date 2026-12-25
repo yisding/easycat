@@ -522,6 +522,6 @@ def _collect_provider_versions(session: object) -> dict[str, Any]:
         if provider is not None:
             try:
                 versions[attr] = provider_version_info(provider)
-            except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+            except Exception:  # noqa: S110 intentional boundary or best-effort cleanup
                 pass
     return versions

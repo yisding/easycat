@@ -80,7 +80,7 @@ def _terminal_result_from_task(
             task_name=task.get_name(),
             error=exc,
         )
-    except BaseException as exc:  # noqa: BLE001 - the result is retained for caller policy
+    except BaseException as exc:  # the result is retained for caller policy
         return RuntimeTerminalResult(
             owner_id=owner_id,
             name=name,
@@ -785,7 +785,7 @@ class RuntimeScope:
                 token_signal,
                 retain_result,
             )
-        except Exception as exc:  # noqa: BLE001 - cross-thread Future carries failure
+        except Exception as exc:  # cross-thread Future carries failure
             result.set_exception(exc)
         return result
 
@@ -992,7 +992,7 @@ class RuntimeScope:
                 assert member.token_signal is not None
                 try:
                     member.token_signal()
-                except BaseException as exc:  # noqa: BLE001 - finish the broadcast barrier
+                except BaseException as exc:  # finish the broadcast barrier
                     if first_error is None:
                         first_error = exc
             if selected.task_action is RuntimeTaskAction.CANCEL and not member.task.done():
@@ -1190,7 +1190,7 @@ class RuntimeScope:
                     raise
                 if not cancel and not suppress_errors and pending is None:
                     pending = exc
-            except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+            except Exception as exc:
                 if not cancel and not suppress_errors and pending is None:
                     pending = exc
             finally:
@@ -1272,7 +1272,7 @@ class RuntimeScope:
             if done:
                 try:
                     superseded.result()
-                except (asyncio.CancelledError, Exception):  # noqa: BLE001, S110
+                except (asyncio.CancelledError, Exception):  # noqa: S110
                     pass
             else:
                 logger.warning(
@@ -1320,7 +1320,7 @@ class RuntimeScope:
             if controller is not None and controller.cancelling():
                 raise
             return exc
-        except BaseException as exc:  # noqa: BLE001 - settle every close phase first
+        except BaseException as exc:  # settle every close phase first
             return exc
         return None
 
@@ -1345,7 +1345,7 @@ class RuntimeScope:
                 raise
             # The finalizer itself ended as cancelled; retain and propagate it
             # as a terminal result rather than treating it as close takeover.
-        except BaseException:  # noqa: BLE001, S110 - retained and re-raised below
+        except BaseException:  # noqa: S110 - retained and re-raised below
             # Inspect and retain the settled task below so the result model,
             # not the await expression, chooses propagation.
             pass
@@ -1569,7 +1569,7 @@ class RuntimeScope:
         except asyncio.CancelledError as exc:
             if not suppress:
                 error = exc
-        except BaseException as exc:  # noqa: BLE001 - close caller selects precedence
+        except BaseException as exc:  # close caller selects precedence
             if not suppress:
                 error = exc
         member.scope._retain_task_result(task, member=member)
@@ -1752,7 +1752,7 @@ class RuntimeScope:
                 token_signal=token_signal,
                 retain_result=retain_result,
             )
-        except BaseException as exc:  # noqa: BLE001 - cross-thread Future carries failure
+        except BaseException as exc:  # cross-thread Future carries failure
             try:
                 result.set_exception(exc)
             except concurrent.futures.InvalidStateError:

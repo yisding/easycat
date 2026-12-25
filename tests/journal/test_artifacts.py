@@ -231,7 +231,7 @@ class TestFilesystemArtifactStore:
                 with store._write_claim():
                     if entered is not None:
                         entered.set()
-            except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+            except BaseException as exc:
                 errors.append(exc)
 
         first = threading.Thread(target=take_claim)

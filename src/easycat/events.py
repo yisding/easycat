@@ -540,7 +540,7 @@ def _add_exception_notes(exc: BaseException, **context: Any) -> None:
             continue
         try:
             exc.add_note(note)
-        except Exception:  # noqa: BLE001  # pragma: no cover - defensive
+        except Exception:  # pragma: no cover - defensive
             return
 
 

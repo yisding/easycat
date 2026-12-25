@@ -219,7 +219,7 @@ def _advance_resume(view: Any, cursor: list[int | None], resume: int | None) -> 
     # computation, so re-capture it here (gh 1045).
     try:
         cursor[0] = view._journal.latest_sequence
-    except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+    except Exception:
         return resume
     return (cursor[0] or 0) + 1
 
@@ -253,7 +253,7 @@ async def _follow_with_retry(
     if resume is None:
         try:
             cursor[0] = view._journal.latest_sequence
-        except Exception:  # noqa: BLE001, S110
+        except Exception:  # noqa: S110
             pass
     schema_budget = _SchemaWaitBudget(path, announce=not json_output)
     while True:

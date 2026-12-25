@@ -853,7 +853,7 @@ class LangChainBridge:
     def _serialize_framework_state(self) -> bytes:
         try:
             payload = [message_summary(m) for m in self._message_history]
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception:
             return b"[]"
         return serialize_framework_state(payload, fallback=b"[]")
 

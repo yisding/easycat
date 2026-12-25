@@ -1322,15 +1322,15 @@ class Session:
                 # start(). Preserve it by re-raising the original cancellation
                 # only after the independent cleanup task has completed.
                 continue
-            except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+            except Exception:
                 # The owned task has settled with an error. Read it below so
                 # the startup exception remains the primary caller outcome.
                 break
         try:
             cleanup_task.result()
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             return exc
-        except BaseException:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except BaseException:
             return RuntimeError("Session startup rollback was interrupted")
         return None
 
@@ -1349,7 +1349,7 @@ class Session:
         if transport_connected:
             try:
                 await self.transport.disconnect()
-            except Exception as exc:  # noqa: BLE001 aggregate independent rollback failures
+            except Exception as exc:  # aggregate independent rollback failures
                 transport_error = exc
 
         try:
@@ -1467,7 +1467,7 @@ class Session:
                 if done:
                     try:
                         superseded_task.result()
-                    except (asyncio.CancelledError, Exception):  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+                    except (asyncio.CancelledError, Exception):  # noqa: S110 intentional boundary or best-effort cleanup
                         pass
                 else:
                     logger.warning(
@@ -1511,7 +1511,7 @@ class Session:
                 text_task.cancel()
                 try:
                     await text_task
-                except (asyncio.CancelledError, Exception):  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+                except (asyncio.CancelledError, Exception):  # noqa: S110 intentional boundary or best-effort cleanup
                     pass
             if force and not prompt_is_current:
                 await self._turn_runner.cancel_application_prompt()
@@ -1570,7 +1570,7 @@ class Session:
                 for task in tasks:
                     try:
                         await task
-                    except (asyncio.CancelledError, Exception):  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+                    except (asyncio.CancelledError, Exception):  # noqa: S110 intentional boundary or best-effort cleanup
                         pass
                 stt_cleanup_complete = await self._stt_committer.cancel(turn)
                 # RuntimeScope-owned work currently covers heartbeat,
@@ -2329,7 +2329,7 @@ class Session:
             except asyncio.CancelledError:
                 if current is not None and current.cancelling():
                     raise
-            except Exception:  # noqa: BLE001, S110 - preserve best-effort force drain
+            except Exception:  # noqa: S110 - preserve best-effort force drain
                 # Preserve the legacy force drain's best-effort settlement.
                 pass
 

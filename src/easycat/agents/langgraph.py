@@ -1292,7 +1292,7 @@ class LangGraphBridge:
             for it in interrupts:
                 value = getattr(it, "value", it)
                 previews.append(repr(value)[:120])
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception:
             previews = [repr(interrupts)[:200]]
         raise BridgeInputError(
             "LangGraph graph paused on interrupt() — voice runtimes cannot "
@@ -1490,7 +1490,7 @@ class LangGraphBridge:
         if state is None and not self._async_state_surface:
             try:
                 state = self._graph.get_state(self._config())
-            except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+            except Exception:
                 return b"{}"
         if state is None:
             return b"{}"
@@ -1687,7 +1687,7 @@ def _is_add_messages_reducer(operator: Any) -> bool:
 
         if operator is add_messages:
             return True
-    except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+    except Exception:  # noqa: S110 intentional boundary or best-effort cleanup
         pass
     if getattr(operator, "__module__", "") == "langgraph.graph.message":
         return True
@@ -1714,7 +1714,7 @@ def _pending_interrupts(state: Any) -> tuple[Any, ...]:
         for task in tasks:
             for interrupt in getattr(task, "interrupts", ()) or ():
                 collected.append(interrupt)  # noqa: PERF402 flatten nested interrupt collections
-    except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+    except Exception:
         return ()
     return tuple(collected)
 
