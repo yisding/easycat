@@ -37,6 +37,7 @@ from easycat.telephony.config import (
 from easycat.telephony.session_actions import TelnyxSessionActionConfig, TwilioSessionActionConfig
 from easycat.timeouts import TimeoutConfig
 from easycat.transports.local import LocalTransportConfig
+from easycat.transports.telnyx import TelnyxTransportConfig
 from easycat.transports.webrtc_config import ICEServer, WebRTCTransportConfig
 from easycat.transports.websocket import WebSocketTransportConfig
 from easycat.transports.webtransport import WebTransportTransportConfig
@@ -69,6 +70,7 @@ _SECRET_FIELD_INVENTORY = frozenset(
         "telephony/session_actions.py:TelnyxSessionActionConfig.api_key",
         "telephony/session_actions.py:TwilioSessionActionConfig.auth_token",
         "telephony/telnyx_server.py:TelnyxServerConfig.telnyx_api_key",
+        "transports/telnyx.py:TelnyxTransportConfig.telnyx_api_key",
         "transports/webrtc_config.py:ICEServer.credential",
         "transports/webrtc_config.py:WebRTCTransportConfig.auth_token",
         "transports/webtransport_config.py:WebTransportTransportConfig.auth_token",
@@ -298,6 +300,11 @@ def test_registered_provider_config_repr_omits_api_key(
                 stream_url="wss://example.test/media",
                 telnyx_api_key=_SENTINEL,
             ),
+        ),
+        (
+            TelnyxTransportConfig,
+            ("telnyx_api_key",),
+            lambda: TelnyxTransportConfig(telnyx_api_key=_SENTINEL),
         ),
         (
             TwilioServerConfig,
