@@ -59,7 +59,7 @@ flowchart LR
 **Evidence.** [`session/_session.py`](../../src/easycat/session/_session.py),
 [`tests/session/test_session_lifecycle_teardown.py`](../../tests/session/test_session_lifecycle_teardown.py),
 and
-[`tests/integration/test_session_lifecycle_e2e.py`](../../tests/integration/test_session_lifecycle_e2e.py).
+[`tests/integration/test_hang_up.py`](../../tests/integration/test_hang_up.py).
 
 ## 9.3 Decision: Audible Cutoff Is Independent
 

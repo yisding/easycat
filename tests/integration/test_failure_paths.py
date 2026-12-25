@@ -1,8 +1,10 @@
-"""Tests for production error-handling paths using enhanced harness fakes."""
+"""One part of a session fails, and the session goes on."""
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
+from typing import Any
 
 import pytest
 
@@ -31,29 +33,6 @@ from .harness import (
 pytestmark = pytest.mark.integration_local
 
 FAST_TURN = TurnTakingConfig(end_of_turn_silence_ms=1)
-
-
-# ── Test agents ──────────────────────────────────────────────────────
-
-
-class FailingAgent:
-    """Agent that always raises."""
-
-    async def run(self, text: str) -> str:
-        raise RuntimeError("agent exploded")
-
-
-class InterruptibleAgent:
-    """Agent with a notify_interruption method that raises."""
-
-    async def run(self, text: str) -> str:
-        return text.upper()
-
-    def notify_interruption(self, text_spoken: str, *, mode: str = "truncate") -> None:
-        raise RuntimeError("notify boom")
-
-
-# ── STT start failure ────────────────────────────────────────────────
 
 
 async def test_stt_start_failure_allows_next_turn() -> None:
@@ -95,9 +74,6 @@ async def test_stt_start_failure_allows_next_turn() -> None:
         await session.stop()
 
 
-# ── Transport send failure ───────────────────────────────────────────
-
-
 async def test_transport_send_failure_continues() -> None:
     """When transport.send_audio raises, the turn should still complete
     (AgentFinal fires) and the session should not crash."""
@@ -121,51 +97,26 @@ async def test_transport_send_failure_continues() -> None:
         await session.stop()
 
 
-# ── Noise reducer failure ────────────────────────────────────────────
-
-
-async def test_noise_reducer_failure_stops_pipeline() -> None:
-    """When noise reduction raises on the first chunk, the pipeline should
-    emit an Error event with context 'pipeline' and the session can be stopped."""
+@pytest.mark.parametrize(
+    ("broken", "message"),
+    [
+        (lambda: {"noise_reduction": FailingNoiseReducer()}, "noise reduction"),
+        (lambda: {"vad": ScriptedVAD(["start"], fail_on_chunk=1)}, "VAD"),
+    ],
+    ids=["noise-reducer", "vad"],
+)
+async def test_a_failure_before_the_stt_is_reported(
+    broken: Callable[[], dict[str, Any]], message: str
+) -> None:
     transport = QueueTransport()
-    stt = ScriptedSTT(["hello"])
-    tts = RecordingTTS(chunk_sizes=(640,))
-    vad = ScriptedVAD(["start", "stop"])
-    noise_reducer = FailingNoiseReducer(fail_on_chunk=0)
-
+    parts = {"vad": ScriptedVAD(["start", "stop"]), **broken()}
     session = voice_session(
-        transport, UpperAgent(), stt=stt, tts=tts, vad=vad, noise_reduction=noise_reducer
+        transport,
+        UpperAgent(),
+        stt=ScriptedSTT(["hello"]),
+        tts=RecordingTTS(chunk_sizes=(640,)),
+        **parts,
     )
-    collector = EventCollector(session.event_bus)
-    collector.subscribe(Error)
-
-    await session.start()
-    try:
-        await transport.push_audio(make_chunk())
-        error_event = await collector.wait_for(Error, timeout=3.0)
-        assert error_event.stage == ErrorStage.PIPELINE
-        assert isinstance(error_event.exception, RuntimeError)
-    finally:
-        await transport.finish_input()
-        await asyncio.wait_for(session.stop(), timeout=5.0)
-
-
-# ── VAD failure ──────────────────────────────────────────────────────
-
-
-async def test_vad_failure_stops_pipeline() -> None:
-    """When VAD raises on the second chunk, the pipeline should emit an
-    Error event and the session can be stopped."""
-    transport = QueueTransport()
-    stt = ScriptedSTT(["hello"])
-    tts = RecordingTTS(chunk_sizes=(640,))
-    vad = ScriptedVAD(
-        ["start"],
-        fail_on_chunk=1,
-        fail_with=RuntimeError("vad crash"),
-    )
-
-    session = voice_session(transport, UpperAgent(), stt=stt, tts=tts, vad=vad)
     collector = EventCollector(session.event_bus)
     collector.subscribe(Error)
 
@@ -175,16 +126,10 @@ async def test_vad_failure_stops_pipeline() -> None:
         error_event = await collector.wait_for(Error, timeout=3.0)
         assert error_event.stage == ErrorStage.PIPELINE
         assert isinstance(error_event.exception, RuntimeError)
-        assert "vad crash" in str(error_event.exception)
+        assert message in str(error_event.exception)
     finally:
         await transport.finish_input()
         await asyncio.wait_for(session.stop(), timeout=5.0)
-
-
-# ── TTS failure ──────────────────────────────────────────────────────
-
-
-# ── TTS cancel failure on barge-in ───────────────────────────────────
 
 
 async def test_tts_cancel_failure_on_barge_in() -> None:
@@ -223,9 +168,3 @@ async def test_tts_cancel_failure_on_barge_in() -> None:
     finally:
         await transport.finish_input()
         await asyncio.wait_for(session.stop(), timeout=5.0)
-
-
-# ── Agent notify_interruption failure ────────────────────────────────
-
-
-# ── Multiple error types ─────────────────────────────────────────────

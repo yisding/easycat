@@ -10,7 +10,14 @@ from typing import Any
 from easycat import Session, TurnTakingConfig, VoiceApp
 from easycat.audio.echo_cancellation import PassthroughAEC
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
-from easycat.events import STTEvent, STTEventType, TTSEvent, TTSEventType
+from easycat.events import (
+    STTEvent,
+    STTEventType,
+    TTSEvent,
+    TTSEventType,
+    VADStartSpeaking,
+    VADStopSpeaking,
+)
 from easycat.tts.input import TTSInput, coerce_tts_input
 
 FAST_TURN_CONFIG = TurnTakingConfig(end_of_turn_silence_ms=1)
@@ -131,7 +138,6 @@ class QueueTransport:
         self,
         *,
         fail_on_send: Exception | None = None,
-        fail_after_n_sends: int | None = None,
     ) -> None:
         self._incoming: asyncio.Queue[AudioChunk | None] = asyncio.Queue()
         self.sent: list[AudioChunk] = []
@@ -139,10 +145,7 @@ class QueueTransport:
         self.connected = False
         self.disconnected = False
         self._fail_on_send = fail_on_send
-        self._fail_after_n_sends = fail_after_n_sends
-        self._send_count = 0
         self._sent_changed = asyncio.Event()
-        self._clear_changed = asyncio.Event()
 
     async def connect(self) -> None:
         self.connected = True
@@ -161,17 +164,13 @@ class QueueTransport:
             yield chunk
 
     async def send_audio(self, chunk: AudioChunk) -> None:
-        if self._fail_on_send is not None:  # noqa: SIM102 nested branches preserve decision context
-            if self._fail_after_n_sends is None or self._send_count >= self._fail_after_n_sends:
-                self._send_count += 1
-                raise self._fail_on_send
-        self._send_count += 1
+        if self._fail_on_send is not None:
+            raise self._fail_on_send
         self.sent.append(chunk)
         self._sent_changed.set()
 
     async def clear_audio(self) -> None:
         self.clear_calls += 1
-        self._clear_changed.set()
 
     def version_info(self) -> dict[str, str]:
         return {
@@ -196,14 +195,6 @@ class QueueTransport:
             message=f"timed out waiting for {count} sent audio chunks",
         )
 
-    async def wait_for_clear_count(self, count: int, *, timeout: float = 2.0) -> None:
-        await _wait_for_change(
-            lambda: self.clear_calls >= count,
-            self._clear_changed,
-            timeout=timeout,
-            message=f"timed out waiting for {count} clear_audio calls",
-        )
-
 
 class ScriptedVAD:
     def __init__(
@@ -211,20 +202,18 @@ class ScriptedVAD:
         script: Sequence[str | Sequence[str]],
         *,
         fail_on_chunk: int | None = None,
-        fail_with: Exception | None = None,
     ) -> None:
         self._script = list(script)
         self._index = 0
         self._chunk_count = 0
         self._fail_on_chunk = fail_on_chunk
-        self._fail_with = fail_with or RuntimeError("scripted VAD failure")
 
     async def process(self, chunk: AudioChunk) -> AsyncIterator[Any]:
         current_chunk = self._chunk_count
         self._chunk_count += 1
 
         if self._fail_on_chunk is not None and current_chunk == self._fail_on_chunk:
-            raise self._fail_with
+            raise RuntimeError("scripted VAD failure")
 
         if self._index >= len(self._script):
             return
@@ -235,12 +224,8 @@ class ScriptedVAD:
 
         for action in actions:
             if action == "start":
-                from easycat.events import VADStartSpeaking
-
                 yield VADStartSpeaking()
             elif action == "stop":
-                from easycat.events import VADStopSpeaking
-
                 yield VADStopSpeaking()
 
     def configure(self, **kwargs: object) -> None:
@@ -310,20 +295,16 @@ class RecordingTTS:
         *,
         chunk_sizes: Sequence[int] = (640,),
         chunk_delay_s: float = 0.0,
-        fail_on_synthesize: Exception | None = None,
         fail_on_cancel: Exception | None = None,
     ) -> None:
         self.chunk_sizes = tuple(chunk_sizes)
         self.chunk_delay_s = chunk_delay_s
         self.payloads: list[TTSInput] = []
-        self._fail_on_synthesize = fail_on_synthesize
         self._fail_on_cancel = fail_on_cancel
 
     async def synthesize(self, payload: TTSInput | str) -> AsyncIterator[TTSEvent]:
         coerced = coerce_tts_input(payload)
         self.payloads.append(coerced)
-        if self._fail_on_synthesize is not None:
-            raise self._fail_on_synthesize
         for size in self.chunk_sizes:
             if self.chunk_delay_s > 0:
                 await asyncio.sleep(self.chunk_delay_s)
@@ -343,15 +324,15 @@ class IdentityNoiseReducer:
 
 
 class FailingNoiseReducer:
-    def __init__(self, fail_on_chunk: int = 0) -> None:
-        self._fail_on_chunk = fail_on_chunk
-        self._call_count = 0
+    """Fails on its first chunk."""
+
+    def __init__(self) -> None:
+        self._failed = False
 
     async def process(self, chunk: AudioChunk) -> AudioChunk:
-        if self._call_count == self._fail_on_chunk:
-            self._call_count += 1
+        if not self._failed:
+            self._failed = True
             raise RuntimeError("noise reduction failed")
-        self._call_count += 1
         return chunk
 
 

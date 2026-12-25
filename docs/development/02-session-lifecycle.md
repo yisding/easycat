@@ -228,7 +228,7 @@ not permission to leak partially opened resources.
 Read the ordering tests in
 [`tests/session/test_session_lifecycle_teardown.py`](../../tests/session/test_session_lifecycle_teardown.py)
 and the broader lifecycle scenarios in
-[`tests/integration/test_session_lifecycle_e2e.py`](../../tests/integration/test_session_lifecycle_e2e.py).
+[`tests/integration/test_hang_up.py`](../../tests/integration/test_hang_up.py).
 
 ## 2.6 Background Task Ownership
 
