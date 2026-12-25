@@ -219,12 +219,6 @@ class WebRTCRoutes:
             "max_sessions": self._config.max_sessions,
         }
 
-    # ── Auth (unified) ───────────────────────────────────────────────
-
-    def _authorized(self, request: Any) -> bool:
-        """Authorize ``request`` through the UNIFIED :class:`AuthPolicy` (bool shim)."""
-        return self._signaling().authorized(request)
-
     def _cors_headers(self, request: Any) -> dict[str, str]:
         """Build CORS headers for ``request`` via the shared signaling surface."""
         return self._signaling().cors_headers(request)
@@ -491,11 +485,6 @@ class WebRTCRoutes:
         await self._manager.remove(key, force=force)
 
     # ── Config / stats / health / root / cors (shared, stateless) ─────
-    # These handlers and their CORS / auth / stats helpers are byte-identical to
-    # the singleton transport's, so they live ONCE in
-    # ``easycat.transports.webrtc_signaling.WebRTCSignalingHandlers``. These thin
-    # delegators keep the routes' public handler names (registered in
-    # :meth:`register`) and the private helper names the parity test pins.
 
     async def handle_config(self, request: Any) -> Any:
         """``GET /config`` — STUN-only unless complete TURN auth is opted in."""
@@ -504,18 +493,6 @@ class WebRTCRoutes:
     async def handle_stats(self, request: Any) -> Any:
         """``POST /stats`` — sanitize + (optionally) persist a stats snapshot."""
         return await self._signaling().handle_stats(request)
-
-    def _stats_write_permitted(self, request: Any) -> bool:
-        return self._signaling().stats_write_permitted(request)
-
-    def _stats_forbidden_response(self, request: Any) -> Any:
-        return self._signaling().stats_forbidden_response(request)
-
-    def _stats_quota_response(self, request: Any, message: str) -> Any:
-        return self._signaling().stats_quota_response(request, message)
-
-    def _stats_quota_error(self, stats_path: Path, snapshot: dict[str, object]) -> str | None:
-        return self._signaling().stats_quota_error(stats_path, snapshot)
 
     async def handle_health(self, request: Any) -> Any:
         """``GET /health`` — capacity JSON spanning the shared gate."""

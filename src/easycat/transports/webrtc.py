@@ -257,29 +257,8 @@ class WebRTCTransport(AudioQueueMixin):
         if self._is_current_peer(peer):
             self._enqueue_sentinel()
 
-    # The stateless signaling surface (CORS, auth, stats permission/quota/deque)
-    # lives ONCE in ``easycat.transports.webrtc_signaling.WebRTCSignalingHandlers``;
-    # these thin delegators keep the transport's private names for the offer path
-    # and the transport unit tests. ``_request_authorized`` is retained (rather
-    # than inlined) because the offer path and the auth tests call it by name.
-
     def _cors_headers(self, request: Any) -> dict[str, str]:
         return self._signaling().cors_headers(request)
-
-    def _request_authorized(self, request: Any) -> bool:
-        return self._signaling().authorized(request)
-
-    def _stats_write_permitted(self, request: Any) -> bool:
-        return self._signaling().stats_write_permitted(request)
-
-    def _stats_forbidden_response(self, request: Any) -> Any:
-        return self._signaling().stats_forbidden_response(request)
-
-    def _stats_quota_response(self, request: Any, message: str) -> Any:
-        return self._signaling().stats_quota_response(request, message)
-
-    def _stats_quota_error(self, stats_path: Path, snapshot: dict[str, object]) -> str | None:
-        return self._signaling().stats_quota_error(stats_path, snapshot)
 
     # ── Transport protocol ────────────────────────────────────────
 
@@ -1233,10 +1212,6 @@ class WebRTCTransport(AudioQueueMixin):
         return response, published_peer
 
     # ── Stateless signaling handlers (shared) ─────────────────────
-    # ``/config``, ``/stats``, ``/health``, ``/`` (root), and the CORS preflight
-    # are the byte-identical stateless surface lifted into
-    # ``WebRTCSignalingHandlers``; the singleton transport serves the FLAT
-    # ``status: ok`` health payload.
 
     async def _handle_config(self, request: Any) -> Any:
         return await self._signaling().handle_config(request)

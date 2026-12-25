@@ -217,18 +217,20 @@ class TestWebRTCAuthToken:
 
     def test_query_token_rejected_by_default_but_accepted_when_opted_in(self):
         rejecting = WebRTCTransport(WebRTCTransportConfig(auth_token="sekrit"))
-        assert rejecting._request_authorized(_FakeQueryTokenStatsRequest({}, "sekrit")) is False
+        assert (
+            rejecting._signaling().authorized(_FakeQueryTokenStatsRequest({}, "sekrit")) is False
+        )
 
         accepting = WebRTCTransport(
             WebRTCTransportConfig(auth_token="sekrit", allow_query_token=True)
         )
-        assert accepting._request_authorized(_FakeQueryTokenStatsRequest({}, "sekrit")) is True
+        assert accepting._signaling().authorized(_FakeQueryTokenStatsRequest({}, "sekrit")) is True
         # A wrong query token is still rejected even when opted in.
-        assert accepting._request_authorized(_FakeQueryTokenStatsRequest({}, "wrong")) is False
+        assert accepting._signaling().authorized(_FakeQueryTokenStatsRequest({}, "wrong")) is False
 
     def test_no_token_means_open_access(self):
         transport = WebRTCTransport()
-        assert transport._request_authorized(_FakeOfferRequest()) is True
+        assert transport._signaling().authorized(_FakeOfferRequest()) is True
 
     @pytest.mark.asyncio
     async def test_root_redirect_drops_token_query_for_bundled_client(self):

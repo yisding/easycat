@@ -1,29 +1,13 @@
-"""Parity net between the two WebRTC signaling surfaces (QS6 PR1 safety net).
+"""The browser server and a single-peer ``WebRTCTransport`` answer signaling alike.
 
-The stateless WebRTC signaling surface — CORS headers, the stats
-forbidden/quota responses, the stats rate-limit/size/record quota deque logic,
-the stats-write permission, and request authorization — exists twice today: on
-the singleton :class:`~easycat.transports.webrtc.WebRTCTransport`
-(``transports/webrtc.py``) and on the multi-session
-:class:`~easycat.server.browser.WebRTCRoutes` (``server/browser.py``).
-The two copies are kept "byte-identical" by docstring promise only, with no test
-enforcing it.
+:class:`~easycat.server.browser.WebRTCRoutes` and
+:class:`~easycat.transports.webrtc.WebRTCTransport` each build a
+``WebRTCSignalingHandlers`` from their own state. These tests compare the two across
+origins, tokens and stats limits, so a setting that one of them forgets to pass on
+fails here.
 
-This is the QS6 PR1 safety net: it pins the two copies to AGREE across an
-origin/token/quota matrix BEFORE PR2 changes the transport's auth and PR3 lifts
-both onto the shared ``transports/webrtc_signaling.py`` unit. Any drift in either
-copy fails here.
-
-The non-ASCII-credential auth case is pinned to the CORRECTED 401 (deny)
-behavior. Today ``WebRTCTransport._request_authorized`` calls a raw
-``hmac.compare_digest`` with no non-ASCII guard, so a non-ASCII credential
-raises ``TypeError`` -> HTTP 500 (a latent DoS). PR2 swaps it to
-``server.auth.BearerTokenAuth`` (which guards ``credential.isascii()``), turning
-that into a clean deny -> 401. The routes already delegate to ``BearerTokenAuth``
-and deny cleanly, so only the transport half xfails until PR2 lands.
-
-These are pure-logic parity checks: no socket bind and no aiortc/aiohttp needed
-(``_FakeWeb`` stands in for ``aiohttp.web``).
+They bind no socket and need no aiortc or aiohttp: ``_FakeWeb`` stands in for
+``aiohttp.web``.
 """
 
 from __future__ import annotations
@@ -125,7 +109,7 @@ def test_cors_headers_parity(config: WebRTCTransportConfig, request_obj: _Req) -
     assert transport._cors_headers(request_obj) == routes._cors_headers(request_obj)
 
 
-# ── Auth parity (ASCII credentials agree today) ───────────────────────────
+# ── Auth parity ───────────────────────────
 
 _AUTH_CASES = [
     (WebRTCTransportConfig(), _Req(), True),
@@ -151,25 +135,21 @@ def test_request_authorization_parity(
     config: WebRTCTransportConfig, request_obj: _Req, expected: bool
 ) -> None:
     transport, routes = _make_pair(config)
-    assert transport._request_authorized(request_obj) is expected
-    assert routes._authorized(request_obj) is expected
+    assert transport._signaling().authorized(request_obj) is expected
+    assert routes._signaling().authorized(request_obj) is expected
 
 
 def test_non_ascii_credential_denied_by_routes() -> None:
-    # The routes already delegate to ``BearerTokenAuth``, which guards
-    # ``credential.isascii()`` and returns a clean deny (-> 401) — never a raise.
+    # ``compare_digest`` raises on non-ASCII text, which would be a 500.
     _, routes = _make_pair(WebRTCTransportConfig(auth_token="sekrit"))
     request_obj = _Req(authorization="Bearer nön-ascii-töken")
-    assert routes._authorized(request_obj) is False
+    assert routes._signaling().authorized(request_obj) is False
 
 
 def test_non_ascii_credential_denied_by_transport() -> None:
-    # Since QS6 PR2 the transport delegates to ``BearerTokenAuth``, which guards
-    # ``credential.isascii()`` and returns a clean deny (-> 401) for a non-ASCII
-    # credential instead of the old raw ``compare_digest`` TypeError (-> 500).
     transport, _ = _make_pair(WebRTCTransportConfig(auth_token="sekrit"))
     request_obj = _Req(authorization="Bearer nön-ascii-töken")
-    assert transport._request_authorized(request_obj) is False
+    assert transport._signaling().authorized(request_obj) is False
 
 
 # ── Stats write-permission parity ─────────────────────────────────────────
@@ -198,8 +178,8 @@ def test_stats_write_permitted_parity(
     config: WebRTCTransportConfig, request_obj: _Req, expected: bool
 ) -> None:
     transport, routes = _make_pair(config)
-    assert transport._stats_write_permitted(request_obj) is expected
-    assert routes._stats_write_permitted(request_obj) is expected
+    assert transport._signaling().stats_write_permitted(request_obj) is expected
+    assert routes._signaling().stats_write_permitted(request_obj) is expected
 
 
 # ── Stats forbidden/quota response parity ─────────────────────────────────
@@ -208,18 +188,18 @@ def test_stats_write_permitted_parity(
 def test_stats_forbidden_response_parity() -> None:
     transport, routes = _make_pair(WebRTCTransportConfig(cors_allowed_origins=("*",)))
     request_obj = _Req(origin="https://client.example.com")
-    assert _resp_tuple(transport._stats_forbidden_response(request_obj)) == _resp_tuple(
-        routes._stats_forbidden_response(request_obj)
-    )
+    assert _resp_tuple(
+        transport._signaling().stats_forbidden_response(request_obj)
+    ) == _resp_tuple(routes._signaling().stats_forbidden_response(request_obj))
 
 
 def test_stats_quota_response_parity() -> None:
     transport, routes = _make_pair(WebRTCTransportConfig(cors_allowed_origins=("*",)))
     request_obj = _Req(origin="https://client.example.com")
     message = "WebRTC stats rate limit exceeded"
-    assert _resp_tuple(transport._stats_quota_response(request_obj, message)) == _resp_tuple(
-        routes._stats_quota_response(request_obj, message)
-    )
+    assert _resp_tuple(
+        transport._signaling().stats_quota_response(request_obj, message)
+    ) == _resp_tuple(routes._signaling().stats_quota_response(request_obj, message))
 
 
 # ── Stats quota deque/size/record parity ──────────────────────────────────
@@ -233,14 +213,14 @@ def test_stats_quota_error_rate_limit_parity(tmp_path: Path) -> None:
     transport, routes = _make_pair(config)
 
     for _ in range(3):
-        assert transport._stats_quota_error(stats_path, _SNAPSHOT) is None
-        assert routes._stats_quota_error(stats_path, _SNAPSHOT) is None
+        assert transport._signaling().stats_quota_error(stats_path, _SNAPSHOT) is None
+        assert routes._signaling().stats_quota_error(stats_path, _SNAPSHOT) is None
         stamp = time.monotonic()
         transport._stats_state.request_times.append(stamp)
         routes._stats_state.request_times.append(stamp)
 
-    transport_error = transport._stats_quota_error(stats_path, _SNAPSHOT)
-    routes_error = routes._stats_quota_error(stats_path, _SNAPSHOT)
+    transport_error = transport._signaling().stats_quota_error(stats_path, _SNAPSHOT)
+    routes_error = routes._signaling().stats_quota_error(stats_path, _SNAPSHOT)
     assert transport_error == routes_error == "WebRTC stats rate limit exceeded"
 
 
@@ -250,8 +230,8 @@ def test_stats_quota_error_record_limit_parity(tmp_path: Path) -> None:
     config = WebRTCTransportConfig(stats_max_records=2, stats_path=str(stats_path))
     transport, routes = _make_pair(config)
 
-    transport_error = transport._stats_quota_error(stats_path, _SNAPSHOT)
-    routes_error = routes._stats_quota_error(stats_path, _SNAPSHOT)
+    transport_error = transport._signaling().stats_quota_error(stats_path, _SNAPSHOT)
+    routes_error = routes._signaling().stats_quota_error(stats_path, _SNAPSHOT)
     assert transport_error == routes_error == "WebRTC stats artifact record limit exceeded"
 
 
@@ -261,6 +241,6 @@ def test_stats_quota_error_size_limit_parity(tmp_path: Path) -> None:
     config = WebRTCTransportConfig(stats_max_file_bytes=110, stats_path=str(stats_path))
     transport, routes = _make_pair(config)
 
-    transport_error = transport._stats_quota_error(stats_path, _SNAPSHOT)
-    routes_error = routes._stats_quota_error(stats_path, _SNAPSHOT)
+    transport_error = transport._signaling().stats_quota_error(stats_path, _SNAPSHOT)
+    routes_error = routes._signaling().stats_quota_error(stats_path, _SNAPSHOT)
     assert transport_error == routes_error == "WebRTC stats artifact size limit exceeded"
