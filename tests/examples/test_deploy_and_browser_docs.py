@@ -453,34 +453,10 @@ def test_docker_builder_pins_a_supported_uv_binary() -> None:
     assert Version(match.group(1)) in SpecifierSet(required)
 
 
-def test_ws_supervisor_server_example_imports():
+def test_ws_supervisor_server_listens_on_this_computer_only() -> None:
     from examples import ws_supervisor_server
 
-    assert callable(ws_supervisor_server.main)
-
-
-def test_ws_supervisor_server_defaults_to_loopback(monkeypatch: pytest.MonkeyPatch):
-    from examples import ws_supervisor_server
-
-    monkeypatch.delenv("EASYCAT_WS_CALLER_HOST", raising=False)
-    monkeypatch.delenv("EASYCAT_WS_SUPERVISOR_HOST", raising=False)
-
-    settings = ws_supervisor_server._load_settings()
-
-    assert settings.caller_host == "127.0.0.1"
-    assert settings.supervisor_host == "127.0.0.1"
-
-
-def test_ws_supervisor_server_uses_configured_hosts(monkeypatch: pytest.MonkeyPatch):
-    from examples import ws_supervisor_server
-
-    monkeypatch.setenv("EASYCAT_WS_CALLER_HOST", "0.0.0.0")
-    monkeypatch.setenv("EASYCAT_WS_SUPERVISOR_HOST", "127.0.0.1")
-
-    settings = ws_supervisor_server._load_settings()
-
-    assert settings.caller_host == "0.0.0.0"
-    assert settings.supervisor_host == "127.0.0.1"
+    assert ws_supervisor_server.HOST == "127.0.0.1"
 
 
 def test_ws_supervisor_client_supports_optional_token() -> None:

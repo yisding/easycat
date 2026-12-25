@@ -153,10 +153,7 @@ class TestInjectedClientPlacement:
 
 class TestOutboundClientCleanupLifecycle:
     async def test_manager_closes_built_telnyx_client_exactly_once(self) -> None:
-        from easycat.config import (
-            OutboundCallConfig,
-            TelephonyConfig,
-        )
+        from easycat.telephony.config import OutboundCallConfig, TelephonyConfig
         from easycat.telephony.wiring import create_telephony_helpers
 
         result = create_telephony_helpers(

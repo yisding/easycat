@@ -5,8 +5,7 @@ Covers:
 - ``TwilioTransport._handle_start`` parses ``<Stream>`` customParameters
   and pushes them into the bound identity sink.
 - ``OutboundCallManager.place_call`` flows through ``CallInitiated`` so
-  ``create_session`` stamps ``session.call_identity`` with
-  direction="outbound".
+  ``session.call_identity`` gets direction="outbound".
 - ``CallerIdState.system_message`` respects the exposure policy.
 - ``AgentStage.execute_streaming`` prepends the system prefix to the
   bridge's ``turn_input.context``.
@@ -32,6 +31,7 @@ from easycat.session._turn_context import TurnContext
 from easycat.telephony.call_identity import CallIdentity
 from easycat.telephony.compliance import DNCList
 from easycat.transports.twilio import TwilioTransport, TwilioTransportConfig
+from tests._sessions import make_session
 
 
 class _CaptureBridge:
@@ -187,84 +187,32 @@ async def test_twilio_handle_start_ignores_unsubstituted_template_parameters() -
     assert transport.call_identity.display_name is None
 
 
-# ── create_session wires OutboundCallManager → session.call_identity ─
+# ── A placed call names the number that was dialled ────────────────
 
 
-@pytest.mark.asyncio
-async def test_outbound_call_initiated_populates_session_call_identity() -> None:
-    """A :class:`CallInitiated` event emitted by the outbound manager
-    should stamp ``session.call_identity`` with direction="outbound".
+@pytest.mark.parametrize("known", [None, "inbound"])
+async def test_a_placed_call_identifies_the_line_unless_someone_called_in(
+    known: str | None,
+) -> None:
+    session = make_session()
+    if known is not None:
+        # A call that came in, and places another one to transfer the caller.
+        session.call_identity = CallIdentity(caller_number="+15550000000", direction="inbound")
 
-    The wiring lives in :func:`easycat.config.create_session`; this
-    test rebuilds the handler directly to keep the assertion scoped."""
-    from easycat import Session
-    from easycat.events import EventBus as _EventBus
-    from easycat.session._silent import NoopAgent
-    from easycat.session._types import SessionParts
-
-    bus = _EventBus()
-    session = Session(
-        SessionParts(
-            agent=NoopAgent(),
-            event_bus=bus,
-            runtime_mode="text_session",
-            caller_id_exposure="system_message",
-        )
+    await session.event_bus.emit(
+        CallInitiated(call_sid="CA99", to="+15551112222", from_="+15559876543")
     )
 
-    # Subscribe the same handler that create_session wires.
-    def _on_initiated(event: CallInitiated) -> None:
-        if session.call_identity is not None and session.call_identity.direction == "inbound":
-            return
-        session.call_identity = CallIdentity(
-            caller_number=event.to,
-            called_number=event.from_,
+    if known is None:
+        assert session.call_identity == CallIdentity(
+            caller_number="+15551112222",
+            called_number="+15559876543",
             direction="outbound",
-            call_sid=event.call_sid,
+            call_sid="CA99",
         )
-
-    bus.subscribe(CallInitiated, _on_initiated)
-
-    await bus.emit(CallInitiated(call_sid="CA99", to="+15551112222", from_="+15559876543"))
-    assert session.call_identity is not None
-    assert session.call_identity.caller_number == "+15551112222"
-    assert session.call_identity.called_number == "+15559876543"
-    assert session.call_identity.direction == "outbound"
-    assert session.call_identity.call_sid == "CA99"
-
-
-@pytest.mark.asyncio
-async def test_outbound_initiated_does_not_clobber_inbound_identity() -> None:
-    """If an inbound identity is already set, don't overwrite it with
-    an outbound stamp — covers the corner case of a session that
-    places a warm-transfer call mid-conversation."""
-    from easycat import Session
-    from easycat.events import EventBus as _EventBus
-    from easycat.session._silent import NoopAgent
-    from easycat.session._types import SessionParts
-
-    bus = _EventBus()
-    session = Session(
-        SessionParts(
-            agent=NoopAgent(),
-            event_bus=bus,
-            runtime_mode="text_session",
-            call_identity=CallIdentity(caller_number="+15550000000", direction="inbound"),
-        )
-    )
-
-    def _on_initiated(event: CallInitiated) -> None:
-        if session.call_identity is not None and session.call_identity.direction == "inbound":
-            return
-        session.call_identity = CallIdentity(
-            caller_number=event.to, direction="outbound", call_sid=event.call_sid
-        )
-
-    bus.subscribe(CallInitiated, _on_initiated)
-    await bus.emit(CallInitiated(call_sid="CA10", to="+15552223333", from_="+15559876543"))
-    assert session.call_identity is not None
-    assert session.call_identity.direction == "inbound"
-    assert session.call_identity.caller_number == "+15550000000"
+    else:
+        assert session.call_identity.caller_number == "+15550000000"
+        assert session.call_identity.direction == "inbound"
 
 
 # ── Session exposure policy ────────────────────────────────────────

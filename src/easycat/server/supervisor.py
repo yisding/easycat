@@ -13,7 +13,6 @@ import contextlib
 import inspect
 import json
 import logging
-import os
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal, Protocol
@@ -38,7 +37,6 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SUPERVISOR_TOKEN_ENV = "EASYCAT_SUPERVISOR_TOKEN"
 SupervisorTrack = Literal["caller", "assistant"]
 _SUPERVISOR_EVENT_TASK_NAME = "supervisor_audit_emit"
 _SUPERVISOR_EVENT_COHORT = "supervisor-events"
@@ -69,12 +67,6 @@ class SupervisorWebSocket(Protocol):
     async def recv(self) -> object: ...
     async def close(self, code: int, reason: str) -> None: ...
     def __aiter__(self) -> AsyncIterator[object]: ...
-
-
-def supervisor_auth_token_from_env(name: str = SUPERVISOR_TOKEN_ENV) -> str | None:
-    """Return a trimmed supervisor token from the environment, if configured."""
-    token = os.environ.get(name, "").strip()
-    return token or None
 
 
 def supervisor_message_authorized(
@@ -143,7 +135,7 @@ async def serve_supervisor_websocket(
             ws,
             code=4401,
             reason="Unauthorized",
-            message=f"Supervisor token is not configured; set {SUPERVISOR_TOKEN_ENV}.",
+            message="This server has no supervisor token, so nobody may listen.",
         )
         return
 

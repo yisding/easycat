@@ -9,11 +9,6 @@ from typing import Any
 import pytest
 
 from easycat.audio.dtmf_tones import DTMFToneConfig, DTMFTonePlayback
-from easycat.config import (
-    OutboundCallConfig,
-    TelephonyConfig,
-    VoicemailDetectionConfig,
-)
 from easycat.errors import EasyConfigError
 from easycat.events import (
     EventBus,
@@ -21,6 +16,11 @@ from easycat.events import (
 )
 from easycat.session.media_output import SessionMediaOutput
 from easycat.telephony.compliance import DNCList
+from easycat.telephony.config import (
+    OutboundCallConfig,
+    TelephonyConfig,
+    VoicemailDetectionConfig,
+)
 from easycat.telephony.ivr import DTMFDelivery, InBandDTMFDelivery
 from easycat.telephony.screening import CallScreeningDetector
 from easycat.telephony.wiring import create_telephony_helpers
@@ -573,7 +573,7 @@ class TestIVRDTMFModeConfig:
 
         code = (
             "import json, sys\n"
-            "from easycat.config import OutboundCallConfig\n"
+            "from easycat.telephony import OutboundCallConfig\n"
             "OutboundCallConfig(from_number='+1555')\n"
             "print(json.dumps('easycat.telephony.ivr' in sys.modules))\n"
         )

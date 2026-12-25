@@ -2,7 +2,7 @@
 
 Covers the feature wires added alongside the caller-ID support:
 
-- ``EasyConfig.greeting`` is spoken on the first ``CallAnswered`` event, and
+- The greeting is spoken on the first ``CallAnswered`` event, and
   not again on a second one.
 - ``session.transport.transport_kind`` labels the transport for tool-side
   branching.

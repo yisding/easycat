@@ -25,7 +25,6 @@ from easycat.server.supervisor import (
     _format_timeout_seconds,
     serve_supervisor_websocket,
     supervisor_audio_frame_to_json,
-    supervisor_auth_token_from_env,
     supervisor_message_authorized,
 )
 from easycat.session._session import Session
@@ -350,11 +349,7 @@ async def test_session_audio_broadcaster_emits_listener_audit_events() -> None:
     assert queue.get_nowait() is None
 
 
-def test_supervisor_auth_token_from_env_and_message_authorization(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.delenv("EASYCAT_SUPERVISOR_TOKEN", raising=False)
-    assert supervisor_auth_token_from_env() is None
+def test_supervisor_message_authorization() -> None:
     assert not supervisor_message_authorized({"type": "subscribe"}, None)
     assert supervisor_message_authorized(
         {"type": "subscribe"},
@@ -362,8 +357,6 @@ def test_supervisor_auth_token_from_env_and_message_authorization(
         allow_unauthenticated=True,
     )
 
-    monkeypatch.setenv("EASYCAT_SUPERVISOR_TOKEN", " secret ")
-    assert supervisor_auth_token_from_env() == "secret"
     assert supervisor_message_authorized({"token": "secret"}, "secret")
     assert not supervisor_message_authorized({"token": "wrong"}, "secret")
     assert not supervisor_message_authorized({"token": 123}, "secret")
@@ -576,7 +569,7 @@ async def test_serve_supervisor_websocket_fails_closed_without_token() -> None:
     await serve_supervisor_websocket(ws, {}, expected_token=None)
 
     error = await _wait_for_sent_type(ws, "error")
-    assert error["message"] == "Supervisor token is not configured; set EASYCAT_SUPERVISOR_TOKEN."
+    assert error["message"] == "This server has no supervisor token, so nobody may listen."
     assert ws.close_code == 4401
     assert ws.close_reason == "Unauthorized"
 

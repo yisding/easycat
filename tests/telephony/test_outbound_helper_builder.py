@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock, Mock, call, patch
 import pytest
 
 from easycat.audio.dtmf_tones import DTMFToneConfig
-from easycat.config import OutboundCallConfig
 from easycat.events import (
     CallAnswered,
     CallEnded,
@@ -29,7 +28,7 @@ from easycat.telephony._outbound_helpers import (
     resolve_ivr_dtmf_delivery,
 )
 from easycat.telephony.call_state import OutboundCallState
-from easycat.telephony.config import VoicemailDetectionConfig
+from easycat.telephony.config import OutboundCallConfig, VoicemailDetectionConfig
 from easycat.telephony.ivr import DTMFDelivery, InBandDTMFDelivery, IVRNavigator
 from easycat.telephony.outbound import OutboundCallManager, TelnyxOutboundClient
 from easycat.telephony.screening import CallScreeningDetector, ScreeningState

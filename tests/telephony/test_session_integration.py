@@ -1,8 +1,4 @@
-"""Tests for session integration with outbound calling features.
-
-Verifies that create_session() wires outbound helpers correctly and that
-the helpers respond to events within the session lifecycle.
-"""
+"""The telephony helpers that a session gets, and how they work together on one bus."""
 
 from __future__ import annotations
 
@@ -12,7 +8,6 @@ from dataclasses import replace
 
 import pytest
 
-from easycat.config import OutboundCallConfig, TelephonyConfig
 from easycat.events import (
     CallAnswered,
     CallEnded,
@@ -27,6 +22,7 @@ from easycat.telephony.call_state import (
     OutboundCallState,
     OutboundCallStateMachine,
 )
+from easycat.telephony.config import OutboundCallConfig, TelephonyConfig
 from easycat.telephony.ivr import IVRAction, IVRNavigator
 
 # ── Helper factory tests ──────────────────────────────────────────
