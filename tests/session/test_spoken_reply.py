@@ -71,7 +71,7 @@ class _QuietStreamingAgent(_TestBridgeBase):
         yield AgentBridgeEvent(kind="done", text="")
 
 
-async def test_run_streaming_agent_happy_path_emits_final_and_synthesizes() -> None:
+async def test_happy_path_emits_final_and_synthesizes() -> None:
     tts = FakeTTS()
     session = Session(_config(tts=tts))
     finals: list[AgentFinal] = []
@@ -108,7 +108,7 @@ async def test_done_only_agent_releases_first_tts_payload_gate() -> None:
     assert tts.synthesized_texts == ["Done only."]
 
 
-async def test_run_streaming_agent_ignores_independently_cancelled_tts_task(
+async def test_ignores_independently_cancelled_tts_task(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     session = Session(_config())
@@ -240,7 +240,7 @@ async def test_tts_result_does_not_stamp_republished_turn(
     assert turn.first_tts_audio_time is None
 
 
-async def test_run_streaming_agent_action_drain_triggers_stop() -> None:
+async def test_action_drain_triggers_stop() -> None:
     """A drained EndCallAction must call ``session.stop()`` once."""
     actions = SessionActions()
     actions.end_call(reason="done")
@@ -258,7 +258,7 @@ async def test_run_streaming_agent_action_drain_triggers_stop() -> None:
     assert not actions.no_interrupt
 
 
-async def test_run_streaming_agent_quiet_turn_still_drains_actions() -> None:
+async def test_quiet_turn_still_drains_actions() -> None:
     """An action that a tool queued runs even when the agent says nothing.
 
     No audio of the turn drains then, so the settling of the turn itself has to run the action
@@ -278,7 +278,7 @@ async def test_run_streaming_agent_quiet_turn_still_drains_actions() -> None:
     assert not actions.no_interrupt
 
 
-async def test_run_streaming_agent_quiet_turn_drains_transfer_call() -> None:
+async def test_quiet_turn_drains_transfer_call() -> None:
     """The quiet-turn drain is not ``end_call``-specific."""
     actions = SessionActions()
     actions.transfer_call("+15550001111", reason="escalate")
@@ -291,7 +291,7 @@ async def test_run_streaming_agent_quiet_turn_drains_transfer_call() -> None:
     assert not actions.no_interrupt
 
 
-async def test_run_streaming_agent_cancelled_quiet_turn_fences_actions() -> None:
+async def test_cancelled_quiet_turn_fences_actions() -> None:
     """A caller who interrupts must not be hung up on by the turn that they interrupted.
 
     Each queued action leaves a ``SessionActionFailed``, and the barge-in guard is lifted.
@@ -316,7 +316,7 @@ async def test_run_streaming_agent_cancelled_quiet_turn_fences_actions() -> None
     ]
 
 
-async def test_run_streaming_agent_suppressed_playback_still_drains_actions() -> None:
+async def test_suppressed_playback_still_drains_actions() -> None:
     """A spoken turn whose playback was suppressed still settles its actions.
 
     Suppression is not cancellation, so the action runs, as it does after a
@@ -910,7 +910,7 @@ async def test_first_synthesis_is_cancelled_and_drained_with_consumer(
     assert provider_tasks[0].cancelled()
 
 
-async def test_run_streaming_agent_emits_bot_stopped_after_drain() -> None:
+async def test_emits_bot_stopped_after_drain() -> None:
     """``bot_stopped_speaking`` must be emitted after drain when not stopping."""
     stopped: list[BotStoppedSpeaking] = []
     order: list[str] = []
@@ -1003,7 +1003,7 @@ async def test_agent_final_cancellation_drains_tts_consumer(
     assert tts_consumer_finalized.is_set()
 
 
-async def test_run_streaming_agent_records_total_latency_metric() -> None:
+async def test_records_total_latency_metric() -> None:
     journal = InMemoryRingBuffer(capacity=64)
     session = Session(
         _config(
