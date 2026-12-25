@@ -90,5 +90,5 @@ def test_latency_percentile_stats_one_tail_spike_pulls_p95_high() -> None:
 
 @pytest.mark.parametrize("value", [True, -1.0, float("nan"), float("inf")])
 def test_latency_percentiles_reject_invalid_values(value: object) -> None:
-    with pytest.raises(ValueError, match="latency percentile value"):
+    with pytest.raises(ValueError, match="latency must be a non-negative number"):
         LatencyPercentileStats.from_values([value])  # type: ignore[list-item]

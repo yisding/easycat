@@ -1,12 +1,8 @@
-"""Markdown stripping for voice output.
+"""Takes the Markdown out of a reply, so that the bot does not say "star star".
 
-LLMs sometimes produce Markdown-formatted text even when the output is
-destined for TTS. Markdown artefacts (``**``, ``#``, backticks, etc.)
-cause TTS engines to literally speak the formatting characters, degrading
-voice quality.
-
-This module strips common Markdown formatting with lightweight regular
-expressions and keeps the readable text.
+:func:`strip_markdown` runs one regular expression after the other over the text, most of them
+defined at the top. Code and link addresses are taken out first and put back at the end, because
+a ``*`` or ``_`` in them is no markup. The rules follow the CommonMark specification.
 """
 
 from __future__ import annotations
@@ -18,12 +14,8 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import partial
 
-# A setext level-1 heading underline: a line of ``=`` (up to three spaces of
-# indent, trailing spaces allowed) straight after a non-blank line.  The level-2
-# ``---`` form is already a horizontal rule.  Requiring text on the line before
-# keeps a lone ``===`` paragraph, and prose such as ``a == b``, as text.  The
-# match starts at the last non-space character of that line, so the scan stays
-# linear without a variable-length lookbehind.
+# A heading with a line of ``=`` under it. (With ``---`` it is a horizontal rule already.)
+# It starts at the last letter of the line above, so that a lone ``===`` stays as it is.
 _SETEXT_H1_UNDERLINE_RE = re.compile(r"(\S[ \t]*\r?\n) {0,3}=+[ \t]*(?=\r?$)", re.MULTILINE)
 
 
@@ -37,44 +29,17 @@ def _extract_fenced_code(match: re.Match[str]) -> str:
     return body.strip()
 
 
-# Fenced blocks, inline code spans and backslash escapes are found in one
-# left-to-right scan, so whichever construct opens first owns the backticks
-# after it, as in CommonMark:
+# Finds code: ```` ``` ```` blocks, ``~~~`` blocks and `inline` code. One pattern for all of
+# them, read from left to right, because whichever starts first owns the backticks inside it.
 #
-# - A backslash escape (``\\`` or ``\` ``) is consumed whole, so an escaped
-#   backtick can neither open nor close a span, while a backslash inside a span
-#   stays literal and never escapes its closing backtick.
-# - A fence (``fence`` group) is tried before an inline span at the same offset.
-#   Its closer starts at the next run of three or more backticks.  It takes
-#   the whole run when the run ends the line, so a four-backtick fence closes
-#   on its four-backtick line.  A run with text after it on the line takes
-#   exactly three backticks when three or more would be left, which open the
-#   next block (six backticks then ``js`` close one block and open another),
-#   and otherwise the whole run, leaving no stray tick that could pair with a
-#   later one.
-# - A tilde fence opens with a run of three or more ``~`` at the start of a
-#   line (up to three spaces of indent; ``tildes`` group) and closes on a line
-#   holding only a run at least as long.  Backticks inside it are code, and an
-#   opener with no closing line is left as literal text.  The pattern matches
-#   only the opener: ``_scan_code`` pairs it with its closing line from an
-#   index of closer lines, since a lazy scan per opener would be quadratic.
-# - An inline span (``code`` group) is a run of N backticks closed by the next
-#   run of exactly N, so a double-backtick span can carry a literal backtick,
-#   and a triple-backtick run inside it is content rather than a nested fence.
-#   It may wrap across line endings but not across a blank line or a code
-#   fence line (up to three spaces, then a run of three or more backticks with
-#   no backtick after it on the line): both end the paragraph, and pairing
-#   stray backticks across them would swallow the prose or the fenced block
-#   between them.  Only runs of one or two backticks open a span: a longer
-#   run reaches this alternative only when its fence found no closer, so no
-#   run of three or more follows it to close a span either, and trying would
-#   rescan the rest of the paragraph for nothing.
-# - A run with no matching closer is consumed whole by the last alternative
-#   and left as literal text, so the scan never restarts in the middle of it.
-#
-# Separate fence and inline passes stashed a fence first and then wrapped its
-# placeholder inside a surrounding inline span, where the restore pass never
-# expanded it and the stash index leaked into the spoken text.
+# - ``escape``: a backslash and the next character, so that an escaped backtick starts nothing.
+# - ``fence``: a block of three or more backticks. When text follows the closing backticks on the
+#   same line, exactly three close it and the rest may open the next block.
+# - ``tildes``: only the first line of a ``~~~`` block. :func:`_scan_code` finds its last line,
+#   because a search from every such line would be quadratic.
+# - ``code``: one or two backticks up to the next run of the same length, but not across a blank
+#   line or the start of a block.
+# - Backticks that nothing closes are taken as a whole, so no search starts in their middle.
 _CODE_SPAN_RE = re.compile(
     r"(?P<escape>\\[\\`])"
     r"|```(?P<fence>[\s\S]*?)```(?:`*(?=[ \t]*(?:\r?\n|$))|(?=```)|`*)"
@@ -87,62 +52,39 @@ _CODE_SPAN_RE = re.compile(
 _TILDE_FENCE_CLOSER_RE = re.compile(r"^ {0,3}(~{3,})[ \t]*(?=\r?$)", re.MULTILINE)
 _CODE_SPAN_LINE_ENDING_RE = re.compile(r"\r\n|\r|\n")
 _BOLD_ASTERISK_RE = re.compile(r"\*\*(?=\S)([\s\S]+?)(?<=\S)\*\*")
-# Underscore runs inside a word never open or close emphasis (CommonMark), so
-# ``foo__bar__baz`` and ``test__one.py`` keep their underscores.
+# Not inside a word: ``foo__bar__baz`` keeps its underscores.
 _BOLD_UNDERSCORE_RE = re.compile(r"(?<!\w)__(?=\S)([\s\S]+?)(?<=\S)__(?!\w)")
-# An italic delimiter is a lone ``*``: one that is part of a longer run (the
-# spaced ``**`` in ``2 ** 3 ** 4``) neither opens nor closes emphasis.
+# One ``*`` alone. The ``**`` in ``2 ** 3 ** 4`` is not italic.
 _ITALIC_ASTERISK_RE = re.compile(r"(?<![\w*])\*(?![\s*])(.+?)(?<![\s*])\*(?![\w*])")
 _ITALIC_UNDERSCORE_RE = re.compile(r"(?<!\w)_(?=\S)(.+?)(?<=\S)_(?!\w)")
 _STRIKETHROUGH_RE = re.compile(r"~~(.+?)~~")
-# Blockquote markers before a block (``> # Title``), as ``_BLOCKQUOTE_RE``
-# strips them.  The heading passes run before the blockquote pass, so they look
-# past these markers (and keep them for that pass) to reach a quoted heading.
+# A heading may be inside a quote (``> # Title``). The quote marks are removed later.
 _QUOTE_PREFIX = r"(?:>[ \t]*)*"
-# The opener, plus a leading ``1.`` section number of the heading text (see
-# ``_strip_heading_opener``).
+# The start of a heading, with the number of a title such as ``## 1. Setup``.
 _HEADING_RE = re.compile(
     rf"^({_QUOTE_PREFIX})#{{1,6}}(\s+)(?:(\d{{1,3}})\.(?=[ \t]))?", re.MULTILINE
 )
-# A whole ATX heading line, split into its opener and the rest of the line, so
-# the optional closing ``#`` run (``# Title #``) can be dropped before the
-# opener pass.  The closer is located with ``str.rstrip`` in the callback
-# rather than a backtracking pattern, keeping the pass linear on long lines.
+# A whole heading line, to remove the ``#`` at its end (``# Title #``) as well.
 _HEADING_LINE_RE = re.compile(rf"^({_QUOTE_PREFIX}#{{1,6}}[ \t])([^\r\n]*)", re.MULTILINE)
 _BLOCKQUOTE_RE = re.compile(r"^(?:>[ \t]*)+", re.MULTILINE)
-# A GFM task-list checkbox (``[ ]``, ``[x]`` or ``[X]`` then whitespace) right
-# after a list marker on the same line is decoration like the marker itself, so
-# the list passes drop it too.  Any other bracket (``- [1] source``) is text.
+# ``[ ]`` or ``[x]`` after the mark of a list item. ``- [1] source`` is text.
 _TASK_CHECKBOX = r"\[[ \txX]\][ \t]+"
 _UNORDERED_LIST_RE = re.compile(rf"^(\s*)[-*+](?:[ \t]+{_TASK_CHECKBOX}|\s+)", re.MULTILINE)
-# Ordered lists: cap to 1–3 digits (mirrors the detect pattern) to avoid
-# stripping leading year-like numeric sentences (e.g. "2026. We launched").
-# Only horizontal whitespace may follow the marker: a number alone on its line
-# (``42.``) is paragraph text, and ``\s+`` would also eat the line ending.
+# At most three digits, because "2026. We launched" is a sentence. No line break may follow,
+# because ``42.`` alone on a line is text.
 _ORDERED_LIST_RE = re.compile(rf"^(\s*)\d{{1,3}}\.[ \t]+(?:{_TASK_CHECKBOX})?", re.MULTILINE)
-# Horizontal rules: three or more of one of ``-``, ``*`` or ``_`` alone on a
-# line, optionally spaced (``* * *``) and indented up to three spaces.
+# Three or more ``-``, ``*`` or ``_`` alone on a line, also with spaces between them.
 _HR_RE = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}\s*$", re.MULTILINE)
 _EXCESS_BLANK_LINES_RE = re.compile(r"\n{3,}")
 _WS_RE = re.compile(r"\s+")
 _DUNDER_NAME_RE = re.compile(r"^__([A-Za-z][A-Za-z0-9_]*)__$")
-# Code spans are stashed behind a sentinel while the markdown passes run.  The
-# delimiters are private-use code points chosen so a placeholder cannot collide
-# with the caller's own text: no markdown pass matches them, and any occurrence
-# already present in the input is dropped before stashing.  A plaintext
-# sentinel ("EASYCATCODETOKEN<n>X") could collide, and a literal one in model
-# output was silently replaced with an unrelated stashed code span (gh 1069).
+# What stands in the text for code that was taken out: a number between two characters that
+# have no meaning anywhere. They are removed from the input, so a reply cannot fake one.
 _CODE_TOKEN_OPEN = "\ue002"
 _CODE_TOKEN_CLOSE = "\ue003"
 _CODE_TOKEN_RE = re.compile(rf"{_CODE_TOKEN_OPEN}(\d+){_CODE_TOKEN_CLOSE}")
-# A backslash before ASCII punctuation is a CommonMark escape: the character
-# is literal text, not a delimiter, and the backslash is not rendered.  Each
-# escaped character is swapped for a private-use stand-in before the markdown
-# passes run and restored as the bare character afterwards, so ``\*x\*`` reads
-# as ``*x*`` and ``1\. foo`` as ``1. foo`` instead of a pass eating the marker
-# or TTS speaking "backslash".  A ``\\`` pair is consumed as a unit (and reads
-# as one backslash), so the character after an escaped backslash is still
-# treated as markdown.  A backslash before anything else (``C:\Users``) stays.
+# ``\*`` means a plain ``*``. Each escaped character is replaced by one from this private range
+# while the patterns run, and comes back at the end without its backslash.
 _ESCAPED_STANDIN_BASE = 0xE100
 _ESCAPED_STANDINS = {char: chr(_ESCAPED_STANDIN_BASE + ord(char)) for char in string.punctuation}
 _ESCAPED_BACKTICK = _ESCAPED_STANDINS["`"]
@@ -157,9 +99,7 @@ _SENTINEL_CHARS_RE = re.compile(
 
 _SHORT_CODE_MAX_CHARS = 24
 
-# Applied in order as plain replacements, so an operator must come before any
-# shorter one it contains: ``!==`` before ``==`` (which would otherwise take its
-# tail and leave a bare, unspoken ``!``) and ``===`` before ``==``.
+# In this order, because ``!==`` contains ``==``.
 _MULTI_CHAR_CODE_SPEECH: tuple[tuple[str, str], ...] = (
     ("!==", "not equals equals"),
     ("===", "triple equals"),
@@ -205,12 +145,7 @@ def _stash_code_spans(
     fenced_extractor: Callable[[re.Match[str]], str],
     inline_extractor: Callable[[re.Match[str]], str],
 ) -> Callable[[re.Match[str]], str]:
-    """Protect code text from markdown passes, restoring it at the end.
-
-    Each ``_CODE_SPAN_RE`` match is stashed with the extractor for its kind.
-    An escaped backtick becomes its literal stand-in; any other escape or an
-    unpaired backtick run outside a code span is left as text.
-    """
+    """Take the code out of *text* and keep it in *code_spans*, with a placeholder in its place."""
 
     def _replace(match: re.Match[str]) -> str:
         if match.group("fence") is not None:
@@ -228,19 +163,17 @@ def _stash_code_spans(
 
 
 def _scan_code(text: str) -> Iterator[tuple[re.Match[str], tuple[int, int] | None]]:
-    """Yield each ``_CODE_SPAN_RE`` match of *text* in left-to-right order.
+    """Yield what :data:`_CODE_SPAN_RE` finds, from left to right.
 
-    A tilde fence opener that has a closing line comes with that line's
-    ``(start, end)`` span, and the scan resumes after it; every other match
-    comes with ``None``.
+    With a ``~~~`` line that has a closing line comes the ``(start, end)`` of that line, and the
+    search goes on after it. With everything else comes None.
     """
     closers = [
         (match.start(), match.end(), len(match.group(1)))
         for match in _TILDE_FENCE_CLOSER_RE.finditer(text)
     ]
     closer_starts = [start for start, _, _ in closers]
-    # Longest closer run from each index on: an opener longer than that has no
-    # closing line ahead, which is answered without rescanning the closers.
+    # The longest closing line after each point, so that a longer opening line is no search.
     longest_ahead = [0] * (len(closers) + 1)
     for index in range(len(closers) - 1, -1, -1):
         longest_ahead[index] = max(closers[index][2], longest_ahead[index + 1])
@@ -289,26 +222,19 @@ def _stash_code(
 
 
 def _extract_inline_code(match: re.Match[str]) -> str:
-    # CommonMark turns each line ending inside a code span into a space before
-    # the padding rule below, so a wrapped span reads as one line.
+    # A line break inside code counts as a space.
     code = _CODE_SPAN_LINE_ENDING_RE.sub(" ", match.group("code"))
-    # CommonMark strips one space from each side when both are present and the
-    # span is not all spaces; the padding lets a span start or end with a
-    # backtick (a double-backtick span around " `a` " reads as "`a`").
+    # One space on each side does not count. It lets code start with a backtick.
     if code.startswith(" ") and code.endswith(" ") and code.strip(" "):
         return code[1:-1]
     return code
 
 
 def _strip_heading_closing_sequence(match: re.Match[str], *, allow_at_text_end: bool) -> str:
-    """Drop the optional closing ``#`` run of an ATX heading line.
+    """Remove the ``#`` at the end of a heading line, as in ``# Title #``.
 
-    The run only counts as a closer when it is preceded by a space or tab and
-    followed by nothing but spaces/tabs to the end of the line, so
-    ``# I love C#``, ``# Title#`` and an escaped ``\\#`` keep their ``#``.
-    When *allow_at_text_end* is ``False`` (streaming windows), a line that
-    runs to the end of the text may still be continued by the next chunk, so
-    it is left alone until its newline arrives.
+    Only after a space: ``# I love C#`` keeps its ``#``. With *allow_at_text_end* off, a line that
+    ends with the text stays as it is, because more of it may follow.
     """
     if not allow_at_text_end and match.end() == len(match.string):
         return match.group(0)
@@ -333,13 +259,9 @@ def _protect_escaped_punctuation(match: re.Match[str]) -> str:
 
 
 def _strip_heading_opener(match: re.Match[str]) -> str:
-    """Drop an ATX heading opener, keeping any blockquote markers before it.
+    """Remove the ``#`` at the start of a heading, but not the quote marks before it.
 
-    A heading's text is inline content, never a list item (CommonMark 4.2),
-    so a section number it starts with (``## 1. Setup``) is protected like an
-    escaped ``1\\.`` from the ordered-list pass that would otherwise read the
-    exposed ``1. `` as a list marker.  When the opener's whitespace runs onto
-    the next line (an empty heading), that line's number is a real list marker.
+    A number after it (``## 1. Setup``) is hidden from the list pattern: it is no list item.
     """
     quote, space, number = match.groups()
     if number is None:
@@ -354,10 +276,7 @@ def _restore_code_spans(text: str, code_spans: list[str]) -> str:
     if not code_spans:
         return text
 
-    # A real placeholder index never has more digits than the largest stashed
-    # index. Token-shaped substrings with an oversized digit run are left
-    # unchanged, which also avoids parsing arbitrarily long ints (Python caps
-    # int(str) at sys.set_int_max_str_digits and raises ValueError otherwise).
+    # A longer number is not ours. ``int()`` also refuses very long ones with a ValueError.
     max_width = len(str(len(code_spans) - 1))
 
     def _replace(match: re.Match[str]) -> str:
@@ -460,9 +379,7 @@ class _DelimiterScanner:
         next_closes: dict[int, int | None] = {}
         next_close: int | None = None
         for i in range(len(text) - 1, -1, -1):
-            # Malformed-reference recovery historically advanced to the next
-            # literal closer, including an escaped one. Keep that policy while
-            # balanced matching above continues to honor escapes.
+            # Also an escaped one: this is where the search goes on after a link that is not one.
             if text[i] == closer:
                 next_close = i
             if i in self._matches:
@@ -480,8 +397,7 @@ class _DelimiterScanner:
         return self._next_closes.get(start)
 
 
-# CommonMark backslash escapes apply only to ASCII punctuation: ``\ `` is a
-# literal backslash followed by a (still significant) space.
+# A backslash before anything else is a plain backslash.
 _ESCAPABLE = frozenset(string.punctuation)
 
 
@@ -518,16 +434,13 @@ def _extract_markdown_destination_url(destination: str) -> str:
     return token[: _find_unescaped(token, 0, str.isspace)].strip()
 
 
-# A link title after the destination: one ``"..."``, ``'...'`` or ``(...)``
-# group (backslash escapes allowed) that must run to the end of the
-# destination text.
+# The title in ``[label](address "title")``. It must be the last thing.
 _LINK_TITLE_RE = re.compile(
     r'"(?:[^"\\]|\\.)*+"' r"|'(?:[^'\\]|\\.)*+'" r"|\((?:[^()\\]|\\.)*+\)",
     re.DOTALL,
 )
 
-# Characters ``str.splitlines`` treats as line breaks. A link destination never
-# crosses one: not between ``]`` and ``(``, and not inside ``<...>``.
+# A link address never goes over the end of a line.
 _LINE_BREAKS = frozenset("\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029")
 
 
@@ -548,13 +461,11 @@ class _MarkdownReferenceScanner:
         self._length = len(text)
         self._labels = _DelimiterScanner(text, "[", "]")
         self._destinations = _DelimiterScanner(text, "(", ")", track_recovery=True)
-        # Lookup tables for destination validation, built on first use by
-        # ``_build_destination_index``.
+        # Tables for :meth:`_is_destination`. ``_build_destination_index`` makes them when needed.
         self._next_space: list[int] | None = None
         self._next_non_space: list[int] = []
         self._next_angle_stop: list[int] = []
-        # End of the title match starting at each position (-1 when none),
-        # so nested candidates sharing one long title scan it only once.
+        # Where the title that starts at a point ends, or -1. Nested links ask more than once.
         self._title_ends: dict[int, int] = {}
 
     def __iter__(self) -> Iterator[_MarkdownReference]:
@@ -611,9 +522,7 @@ class _MarkdownReferenceScanner:
             return None, recovery_close + 1 if recovery_close is not None else None
 
         if not self._is_destination(destination_start + 1, destination_end):
-            # Bracketed prose followed by a parenthetical, such as
-            # ``[Enter] (the big key on the right)``, is not a link. Leave it
-            # intact rather than keeping only its first word as a "URL".
+            # ``[Enter] (the big key on the right)`` is text and no link.
             return None, start + 1
 
         label = self._text[label_start + 1 : label_end].strip()
@@ -630,8 +539,7 @@ class _MarkdownReferenceScanner:
         )
 
     def _destination_start(self, index: int) -> int | None:
-        # Spaces between ``]`` and ``(`` are tolerated, but never a line
-        # break: a parenthetical on the next line is prose, not a destination.
+        # Spaces may come before the ``(``, but no line break.
         while index < self._length and self._text[index].isspace():
             if self._text[index] in _LINE_BREAKS:
                 return None
@@ -641,14 +549,10 @@ class _MarkdownReferenceScanner:
         return index
 
     def _is_destination(self, start: int, end: int) -> bool:
-        """Return True when ``text[start:end]`` is a link destination.
+        """Whether ``text[start:end]`` can be the address of a link.
 
-        Valid destinations (after trimming whitespace) are empty, ``<...>``
-        without a line break, or one token without whitespace, each
-        optionally followed by whitespace and a single title (see
-        ``_LINK_TITLE_RE``) that runs to the end. Anything else is prose. The
-        lookup tables keep each check cheap, so nested invalid candidates such
-        as ``[a]([a]([a](x y)))`` still scan in linear time overall.
+        It can be empty, ``<...>`` on one line, or one word, with a title after it. The tables keep
+        this fast for many links inside each other.
         """
         text = self._text
         while start < end and text[start].isspace():
@@ -675,14 +579,7 @@ class _MarkdownReferenceScanner:
         return self._title_end(self._next_non_space[token_end]) == end
 
     def _title_end(self, title_start: int) -> int:
-        """Return where the title starting at ``title_start`` ends, or -1.
-
-        The title pattern cannot extend past its first unescaped closing
-        delimiter, so the unbounded match end is the only ``end`` for which a
-        bounded full match can succeed. Caching it per start keeps nested
-        candidates that share one title linear instead of rescanning it at
-        every nesting level.
-        """
+        """Return where the title that starts at ``title_start`` ends, or -1."""
         title_end = self._title_ends.get(title_start)
         if title_end is None:
             match = _LINK_TITLE_RE.match(self._text, title_start)
@@ -695,9 +592,7 @@ class _MarkdownReferenceScanner:
         unescaped ``>`` or line break for every position, in linear time."""
         text = self._text
         length = self._length
-        # ``escaped[i]``: ``text[i]`` is ASCII punctuation escaped by an
-        # unescaped backslash. Whitespace is never escapable, so a backslash
-        # before it does not stop it ending the destination token.
+        # Which characters are escaped. A space never is, so it always ends the address.
         escaped = [False] * length
         for i in range(1, length):
             escaped[i] = text[i - 1] == "\\" and not escaped[i - 1] and text[i] in _ESCAPABLE
@@ -719,9 +614,8 @@ class _MarkdownReferenceScanner:
         return next_space
 
 
-# Deepest label nesting rendered recursively. Real Markdown nests a level or
-# two (a badge image inside a link); the cap keeps adversarial ``[[[...](u)](u)``
-# input from exhausting the stack or going quadratic. Deeper labels stay literal.
+# How deep links in links are read. Real text needs two (an image in a link). Without a limit,
+# ``[[[...](u)](u)`` could fill the stack. Deeper ones stay as they are.
 _MAX_LABEL_NESTING = 4
 
 
@@ -731,11 +625,9 @@ def _replace_markdown_links_and_images(
     *,
     depth: int = 0,
 ) -> str:
-    """Render links as label+URL and images as alt text for voice output.
+    """Write a link as its label and address, and an image as its description.
 
-    *protect_destination*, when given, maps a rendered link URL to the text
-    spliced in its place, so ``strip_markdown`` can stash the URL behind a
-    placeholder and keep the later emphasis passes away from it.
+    *protect_destination* gets each address and returns what to write for it.
     """
     if "[" not in text:
         return text
@@ -760,12 +652,7 @@ def _render_markdown_reference(
     *,
     depth: int = 0,
 ) -> str:
-    # The label may itself hold inline links/images (for example a README badge
-    # ``[![build](img.svg)](https://ci)``). The scanner resumes after the outer
-    # destination, so render the label here or the nested markup reaches TTS
-    # verbatim. Each call scans a strict substring of the label. Nested link
-    # URLs go through *protect_destination* too; nested image alt text and the
-    # rest of the label stay prose.
+    # A label can contain an image or a link: ``[![build](img.svg)](https://ci)``.
     label = reference.label
     if depth < _MAX_LABEL_NESTING:
         label = _replace_markdown_links_and_images(label, protect_destination, depth=depth + 1)
@@ -773,9 +660,7 @@ def _render_markdown_reference(
         return label
     url = reference.destination_url
     if url and protect_destination is not None:
-        # A label that repeats the destination (``[https://x/_a_](https://x/_a_)``,
-        # common in LLM output) is a URL too, so it gets the same protection;
-        # every other label stays prose.
+        # A label that is the address itself is no text either.
         if reference.label == url:
             label = protect_destination(url)
         url = protect_destination(url)
@@ -783,13 +668,9 @@ def _render_markdown_reference(
 
 
 def _stash_link_destination(code_spans: list[str]) -> Callable[[str], str]:
-    """Protect a rendered link URL from markdown passes, restoring it at the end.
+    """Return a function that takes an address out of the text, like code.
 
-    The URL is spoken verbatim, so ``_`` / ``*`` / ``~~`` inside it (Next.js
-    ``/_next_/`` paths) must not be read as emphasis.  It shares the code-span
-    stash; because the final restore is a single pass, the URL is resolved to
-    its final text here: escaped-emphasis stand-ins become their characters
-    and any code-span placeholder already inside it is expanded.
+    The end result is put into *code_spans*, because everything there is put back in one go.
     """
 
     def _replace(url: str) -> str:
@@ -801,41 +682,22 @@ def _stash_link_destination(code_spans: list[str]) -> Callable[[str], str]:
 
 
 def strip_markdown(text: str, *, trim: bool = True, normalize_code_spans: bool = False) -> str:
-    """Remove Markdown formatting from *text*, preserving readable content.
+    """Return *text* without Markdown.
 
-    Handles fenced code blocks, inline code, images, links, bold, italic,
-    strikethrough, headings, blockquotes, lists, and horizontal rules.
+    ``[Docs](https://x)`` becomes ``Docs https://x``, and ``![diagram](https://img)`` becomes
+    ``diagram``. More than one blank line in a row becomes one.
 
-    Link handling preserves both label and URL (for example ``[Docs](https://x)``
-    becomes ``Docs https://x``). Image handling preserves alt text and removes
-    destination URLs (for example ``![diagram](https://img)`` becomes
-    ``diagram``).
-
-    Returns the cleaned text with extra blank lines collapsed.
-
-    Parameters
-    ----------
-    trim:
-        When ``True`` (default), trims leading/trailing whitespace on the
-        final result. Set to ``False`` for incremental/streaming use cases
-        that must preserve chunk-boundary spaces.
-    normalize_code_spans:
-        When ``True``, converts short inline/fenced code snippets to
-        speech-friendly text (e.g. ``print()`` -> ``print open paren close
-        paren``), while leaving longer code unchanged.
+    ``trim=False`` keeps spaces at both ends, for a part of a longer text. With
+    ``normalize_code_spans``, short code is written the way one says it: ``print()`` becomes
+    "print open paren close paren".
     """
     if not text:
         return text
 
-    # Drop any sentinel character the input already carries, so a stashed
-    # placeholder cannot be confused with the caller's own text.  These are
-    # unassigned private-use code points with no spoken form, so removing them
-    # costs nothing downstream (gh 1069).
     result = _SENTINEL_CHARS_RE.sub("", text)
     code_spans: list[str] = []
 
-    # 1. Fenced and inline code: remove markdown wrappers, then protect
-    # extracted text from later markdown regex passes.
+    # Take out the code.
     fenced_extractor: Callable[[re.Match[str]], str] = _extract_fenced_code
     inline_extractor: Callable[[re.Match[str]], str] = _extract_inline_code
     tilde_code: Callable[[str], str] = str
@@ -845,72 +707,40 @@ def strip_markdown(text: str, *, trim: bool = True, normalize_code_spans: bool =
         tilde_code = _normalize_short_code_for_tts
     result = _stash_code(result, code_spans, fenced_extractor, inline_extractor, tilde_code)
 
-    # 2a. Backslash-escaped emphasis markers are literal text: hide them from
-    # the bold/italic/list/rule passes (code spans keep their escapes).
+    # Hide escaped marks. Then remove the lines, or bold takes a part of a ``****``.
     result = _ESCAPED_EMPHASIS_RE.sub(_protect_escaped_emphasis, result)
-
-    # 2b. Horizontal rules (---, ***, ___) before the emphasis and list passes,
-    # which would otherwise eat part of a ``___`` / ``****`` / ``* * *`` rule
-    # and leave stray characters for TTS to speak.
     result = _HR_RE.sub("", result)
-    # Setext level-1 underlines (``Title`` over ``=====``) likewise; the heading
-    # text stays and the underline becomes a blank line, as a ``---`` one does.
     result = _SETEXT_H1_UNDERLINE_RE.sub(r"\1", result)
 
-    # 2c. ATX heading closers (``# Title #``) while the heading line is still
-    # intact: a ``#`` that only ends the line once emphasis, strikethrough or
-    # link markup has been stripped (``# **C #**``) is content, not a closer.
+    # The ``#`` at the end of a heading, before bold is gone: in ``# **C #**`` it is text.
     result = _HEADING_LINE_RE.sub(
         partial(_strip_heading_closing_sequence, allow_at_text_end=trim), result
     )
 
-    # 3/4. Links/images with balanced destination parsing.  A rendered link
-    # URL is stashed like a code span so the emphasis, strikethrough, heading
-    # and list passes below never rewrite it (``/_next_/`` keeps its ``_``).
-    # Labels and image alt text stay in the text: they are prose.
+    # Links and images. The addresses are taken out like code.
     result = _replace_markdown_links_and_images(result, _stash_link_destination(code_spans))
 
-    # 4b. Every other backslash-escaped punctuation character is literal text
-    # too (``1\.`` is not a list marker, ``\#`` not a heading).  This runs after
-    # the link pass, which reads backslash escapes in the raw text itself.
+    # Hide all other escaped marks. The links above needed them as they were.
     result = _ESCAPED_PUNCTUATION_RE.sub(_protect_escaped_punctuation, result)
 
-    # 5. Bold (before italic so ** is matched before *).  ``__`` goes first:
-    # its intraword guard reads the character beside the run, and stripping
-    # ``**`` first would turn the punctuation CommonMark sees there into a
-    # word character (``**left**__right__`` would keep ``__right__``).
+    # Bold before italic. ``__`` goes first, because ``**left**__right__`` without its ``**``
+    # would look like one word.
     result = _BOLD_UNDERSCORE_RE.sub(r"\1", result)
     result = _BOLD_ASTERISK_RE.sub(r"\1", result)
-
-    # 6. Italic
     result = _ITALIC_ASTERISK_RE.sub(r"\1", result)
     result = _ITALIC_UNDERSCORE_RE.sub(r"\1", result)
-
-    # 7. Strikethrough
     result = _STRIKETHROUGH_RE.sub(r"\1", result)
-
-    # 8. Headings: the opener (the closing ``#`` run went in step 2c).
     result = _HEADING_RE.sub(_strip_heading_opener, result)
-
-    # 9. Blockquotes
     result = _BLOCKQUOTE_RE.sub("", result)
-
-    # 10. Unordered list markers (preserve indentation)
     result = _UNORDERED_LIST_RE.sub(r"\1", result)
-
-    # 11. Ordered list markers (preserve indentation)
     result = _ORDERED_LIST_RE.sub(r"\1", result)
 
-    # 12. Horizontal rules exposed by stripping blockquote/list markers
-    # (e.g. ``> ---``).
+    # A rule can also be left after a quote or list mark is gone (``> ---``).
     result = _HR_RE.sub("", result)
 
-    # 13. Restore escaped punctuation as the bare literal characters,
-    # then the protected code spans and link URLs in one substitution pass.
+    # Put back what was hidden and taken out.
     result = result.translate(_RESTORE_ESCAPED_EMPHASIS)
     result = _restore_code_spans(result, code_spans)
-
-    # 14. Collapse runs of blank lines
     result = _EXCESS_BLANK_LINES_RE.sub("\n\n", result)
 
     return result.strip() if trim else result

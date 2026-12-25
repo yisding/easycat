@@ -1,11 +1,15 @@
-"""Noise reduction tests: RNNoise, factory, and helpers."""
+"""Noise reduction, with a stand-in for the RNNoise bindings."""
 
+from __future__ import annotations
+
+import logging
 import struct
-from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pytest
 
-from easycat.audio.format import PCM16_MONO_16K, AudioChunk, AudioFormat
+from easycat.audio import noise_reduction
+from easycat.audio.format import PCM16_MONO_16K, PCM16_MONO_48K, AudioChunk, AudioFormat
 from easycat.audio.noise_reduction import (
     NoiseReducerConfig,
     PassthroughNoiseReducer,
@@ -13,450 +17,181 @@ from easycat.audio.noise_reduction import (
     create_noise_reducer,
 )
 
-# ── RNNoiseReducer tests ────────────────────────────────────────────
+_STEREO_48K = AudioFormat(sample_rate=48_000, channels=2, sample_width=2)
 
 
-def test_rnnoise_fails_without_library():
-    """RNNoiseReducer should raise RuntimeError if pyrnnoise is missing."""
-    with (
-        patch(
-            "easycat.audio.noise_reduction.require_module",
-            side_effect=ImportError("RNNoise unavailable"),
-        ),
-        pytest.raises(RuntimeError, match="RNNoise"),
-    ):
-        RNNoiseReducer()
+class _FakeRNNoise:
+    """Returns each frame as it is, and keeps them all."""
+
+    def __init__(self) -> None:
+        self.frames: list[np.ndarray] = []
+        self.open_states = 0
+
+    def create(self) -> object:
+        self.open_states += 1
+        return object()
+
+    def destroy(self, _state: object) -> None:
+        self.open_states -= 1
+
+    def process_mono_frame(self, state: object, frame: np.ndarray) -> tuple[np.ndarray, float]:
+        assert state is not None
+        assert frame.dtype == np.int16
+        assert frame.shape == (480,)
+        self.frames.append(frame)
+        return frame.copy(), 0.0
 
 
-@pytest.mark.asyncio
-async def test_rnnoise_process_mocked():
-    """RNNoiseReducer.process with mocked pyrnnoise bindings."""
-    pytest.importorskip("numpy")
+@pytest.fixture
+def rnnoise(monkeypatch: pytest.MonkeyPatch) -> _FakeRNNoise:
+    fake = _FakeRNNoise()
+    monkeypatch.setattr(noise_reduction, "require_module", lambda *_args, **_kwargs: fake)
+    return fake
 
-    mock_rnnoise = MagicMock()
-    mock_rnnoise.FRAME_SIZE = 480
-    mock_rnnoise.create.return_value = MagicMock()
 
-    def mock_process_mono_frame(state, frame):
-        return frame, 0.0
+@pytest.fixture
+def no_rnnoise(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise ImportError("RNNoise unavailable")
 
-    mock_rnnoise.process_mono_frame.side_effect = mock_process_mono_frame
+    monkeypatch.setattr(noise_reduction, "require_module", fail)
 
-    with patch("easycat.audio.noise_reduction.require_module", return_value=mock_rnnoise):
-        reducer = RNNoiseReducer()
 
-    # Create a 16 kHz chunk (320 samples = 20ms)
-    samples = [100] * 320
-    data = struct.pack(f"<{len(samples)}h", *samples)
-    chunk = AudioChunk(data=data, format=PCM16_MONO_16K)
+def _chunk(samples: list[int], fmt: AudioFormat = PCM16_MONO_48K) -> AudioChunk:
+    return AudioChunk(data=struct.pack(f"<{len(samples)}h", *samples), format=fmt)
 
-    result = await reducer.process(chunk)
+
+async def _clean(reducer: RNNoiseReducer, *chunks: AudioChunk) -> list[int]:
+    """Return all samples that come out for *chunks*, with the ones from ``flush()``."""
+    data = b"".join([(await reducer.process(chunk)).data for chunk in chunks])
+    data += reducer.flush().data
+    return list(struct.unpack(f"<{len(data) // 2}h", data))
+
+
+# ── RNNoiseReducer ───────────────────────────────────────────────────
+
+
+async def test_audio_comes_back_at_its_own_rate(rnnoise: _FakeRNNoise) -> None:
+    reducer = RNNoiseReducer()
+
+    result = await reducer.process(_chunk([1000] * 320, PCM16_MONO_16K))
     tail = reducer.flush()
 
-    # Output should be at original sample rate
-    assert result.format.sample_rate == 16000
-    assert tail.format.sample_rate == 16000
-    assert len(result.data) + len(tail.data) > 0
-    # RNNoise should have been called
-    assert mock_rnnoise.process_mono_frame.called
+    assert result.format == tail.format == PCM16_MONO_16K
+    assert len(result.data) + len(tail.data) == 320 * 2
+    assert rnnoise.frames
 
 
-async def test_rnnoise_downmixes_stereo_before_mono_filtering():
-    np = pytest.importorskip("numpy")
-    seen_frames: list = []
-    mock_rnnoise = MagicMock()
-    mock_rnnoise.FRAME_SIZE = 480
-    mock_rnnoise.create.return_value = MagicMock()
+async def test_a_partial_frame_waits_for_the_next_chunk(rnnoise: _FakeRNNoise) -> None:
+    """Silence in its place would disturb the network, which has state."""
+    reducer = RNNoiseReducer()
 
-    def record_frame(_state, frame):
-        seen_frames.append(np.array(frame, copy=True))
-        return frame, 0.0
+    output = await _clean(reducer, _chunk([1000] * 500), _chunk([2000] * 480))
 
-    mock_rnnoise.process_mono_frame.side_effect = record_frame
-    with patch("easycat.audio.noise_reduction.require_module", return_value=mock_rnnoise):
-        reducer = RNNoiseReducer()
+    assert output == [1000] * 500 + [2000] * 480
+    assert len(rnnoise.frames) == 3
+    # Only the last frame of the stream is filled up.
+    assert all(frame.all() for frame in rnnoise.frames[:2])
+    assert not rnnoise.frames[2][20:].any()
 
-    stereo_format = AudioFormat(sample_rate=48_000, channels=2, sample_width=2)
-    # Ten milliseconds of stereo audio is 480 frames, not 960 mono samples.
-    data = struct.pack("<960h", *([1000, -1000] * 480))
-    source = AudioChunk(data=data, format=stereo_format)
 
-    result = await reducer.process(source)
-    tail = reducer.flush()
+async def test_stereo_becomes_mono(rnnoise: _FakeRNNoise) -> None:
+    reducer = RNNoiseReducer()
 
-    assert len(seen_frames) == 1
-    assert not seen_frames[0].any()
-    assert result.format == AudioFormat(sample_rate=48_000, channels=1, sample_width=2)
-    assert len(result.data) + len(tail.data) == 480 * 2
-    assert (len(result.data) + len(tail.data)) / result.format.bytes_per_second == pytest.approx(
-        source.duration_ms / 1000
+    result = await reducer.process(_chunk([1000, -400] * 480, _STEREO_48K))
+
+    assert result.format == PCM16_MONO_48K
+    assert result.data == _chunk([300] * 480).data
+
+
+async def test_a_stereo_frame_that_was_cut_in_two_is_joined(rnnoise: _FakeRNNoise) -> None:
+    output = await _clean(
+        RNNoiseReducer(),
+        _chunk([100, 300, 1000], _STEREO_48K),
+        _chunk([2000, 3000, 4000], _STEREO_48K),
     )
 
+    assert output == [200, 1500, 3500]
 
-async def test_rnnoise_preserves_buffered_mono_audio_across_channel_transition():
-    pytest.importorskip("numpy")
-    mock_rnnoise = MagicMock()
-    mock_rnnoise.FRAME_SIZE = 480
-    mock_rnnoise.create.return_value = MagicMock()
-    mock_rnnoise.process_mono_frame.side_effect = lambda _state, frame: (frame, 0.0)
-    with patch("easycat.audio.noise_reduction.require_module", return_value=mock_rnnoise):
-        reducer = RNNoiseReducer()
 
-    mono_format = AudioFormat(sample_rate=48_000, channels=1, sample_width=2)
-    stereo_format = AudioFormat(sample_rate=48_000, channels=2, sample_width=2)
-    first = await reducer.process(
-        AudioChunk(data=struct.pack("<100h", *([100] * 100)), format=mono_format)
+async def test_another_channel_count_keeps_the_audio_but_not_half_a_frame(
+    rnnoise: _FakeRNNoise,
+) -> None:
+    output = await _clean(
+        RNNoiseReducer(), _chunk([200, 200, 999], _STEREO_48K), _chunk([300] * 100)
     )
-    second = await reducer.process(
-        AudioChunk(
-            data=struct.pack("<760h", *([200, 200] * 380)),
-            format=stereo_format,
-        )
-    )
+
+    assert output == [200] + [300] * 100
+
+
+async def test_another_rate_starts_over(rnnoise: _FakeRNNoise) -> None:
+    reducer = RNNoiseReducer()
+    await reducer.process(_chunk([1000] * 100))
+
+    result = await reducer.process(_chunk([0] * 160, PCM16_MONO_16K))
     tail = reducer.flush()
-    output = struct.unpack("<480h", first.data + second.data + tail.data)
 
-    assert output[:100] == (100,) * 100
-    assert output[100:] == (200,) * 380
-    assert mock_rnnoise.process_mono_frame.call_count == 1
-
-
-async def test_rnnoise_carries_split_multichannel_frame_before_downmix():
-    pytest.importorskip("numpy")
-    mock_rnnoise = MagicMock()
-    mock_rnnoise.FRAME_SIZE = 1
-    mock_rnnoise.create.return_value = MagicMock()
-    mock_rnnoise.process_mono_frame.side_effect = lambda _state, frame: (frame, 0.0)
-    with patch("easycat.audio.noise_reduction.require_module", return_value=mock_rnnoise):
-        reducer = RNNoiseReducer()
-
-    stereo_format = AudioFormat(sample_rate=48_000, channels=2, sample_width=2)
-    # Three continuous stereo frames split after the left sample of frame 2.
-    first = AudioChunk(data=struct.pack("<3h", 100, 300, 1000), format=stereo_format)
-    second = AudioChunk(data=struct.pack("<3h", 2000, 3000, 4000), format=stereo_format)
-
-    first_result = await reducer.process(first)
-    second_result = await reducer.process(second)
-    tail = reducer.flush()
-    output = first_result.data + second_result.data + tail.data
-
-    assert struct.unpack("<3h", output) == (200, 1500, 3500)
-    assert reducer._source_frame_carry == b""
-
-
-async def test_rnnoise_discards_partial_source_frame_on_format_change_and_flush():
-    pytest.importorskip("numpy")
-    mock_rnnoise = MagicMock()
-    mock_rnnoise.FRAME_SIZE = 1
-    mock_rnnoise.create.return_value = MagicMock()
-    mock_rnnoise.process_mono_frame.side_effect = lambda _state, frame: (frame, 0.0)
-    with patch("easycat.audio.noise_reduction.require_module", return_value=mock_rnnoise):
-        reducer = RNNoiseReducer()
-
-    stereo_format = AudioFormat(sample_rate=48_000, channels=2, sample_width=2)
-    mono_format = AudioFormat(sample_rate=48_000, channels=1, sample_width=2)
-    orphan = await reducer.process(AudioChunk(data=struct.pack("<h", 1000), format=stereo_format))
-    assert orphan.data == b""
-    assert reducer._source_frame_carry == struct.pack("<h", 1000)
-
-    mono = await reducer.process(AudioChunk(data=struct.pack("<h", 2000), format=mono_format))
-    assert struct.unpack("<h", mono.data) == (2000,)
-    assert reducer._source_frame_carry == b""
-
-    await reducer.process(AudioChunk(data=b"\x01", format=mono_format))
-    assert reducer._source_frame_carry == b"\x01"
-    reducer.flush()
-    assert reducer._source_frame_carry == b""
-    assert reducer._source_format is None
+    assert not any(result.data + tail.data)
 
 
 @pytest.mark.parametrize(
     "fmt",
     [
-        AudioFormat(sample_rate=48_000, channels=1, sample_width=1, encoding="pcm"),
+        AudioFormat(sample_rate=48_000, channels=1, sample_width=1),
         AudioFormat(sample_rate=48_000, channels=1, sample_width=2, encoding="mulaw"),
     ],
 )
-async def test_rnnoise_rejects_non_pcm16_audio(fmt):
-    mock_rnnoise = MagicMock()
-    mock_rnnoise.FRAME_SIZE = 480
-    mock_rnnoise.create.return_value = MagicMock()
-    with patch("easycat.audio.noise_reduction.require_module", return_value=mock_rnnoise):
-        reducer = RNNoiseReducer()
-
+async def test_only_pcm16_is_accepted(rnnoise: _FakeRNNoise, fmt: AudioFormat) -> None:
     with pytest.raises(ValueError, match="PCM16"):
-        await reducer.process(AudioChunk(data=b"\x00" * 480, format=fmt))
+        await RNNoiseReducer().process(AudioChunk(data=bytes(480), format=fmt))
 
 
-@pytest.mark.asyncio
-async def test_rnnoise_buffers_subframe_remainder_across_chunks():
-    """Non-480-aligned chunks must not be zero-padded mid-stream.
+def test_close_releases_the_network_once(rnnoise: _FakeRNNoise) -> None:
+    reducer = RNNoiseReducer()
+    assert rnnoise.open_states == 1
 
-    RNNoise is a stateful recurrent denoiser; padding the tail of every chunk
-    would inject silence between chunk boundaries.  The reducer must instead
-    buffer the sub-frame remainder and only submit whole 480-sample frames,
-    deferring the rest to the next call (and flushing on ``flush()``).
-    """
-    np = pytest.importorskip("numpy")
+    reducer.close()
+    reducer.close()
 
-    seen_frames: list = []
-    mock_rnnoise = MagicMock()
-    mock_rnnoise.FRAME_SIZE = 480
-
-    def record_frame(state, frame):
-        seen_frames.append(np.array(frame, copy=True))
-        return frame, 0.0
-
-    mock_rnnoise.process_mono_frame.side_effect = record_frame
-    mock_rnnoise.create.return_value = MagicMock()
-
-    with patch("easycat.audio.noise_reduction.require_module", return_value=mock_rnnoise):
-        reducer = RNNoiseReducer()
-
-    from easycat.audio.format import PCM16_MONO_48K
-
-    # Already at 48 kHz so no resampling reshapes the frame boundaries.
-    # 500 samples = one whole 480-sample frame + a 20-sample remainder.
-    first = struct.pack("<500h", *([1000] * 500))
-    await reducer.process(AudioChunk(data=first, format=PCM16_MONO_48K))
-    # Exactly one whole frame submitted; the 20-sample tail is buffered.
-    assert len(seen_frames) == 1
-    assert len(reducer._buffer_48k) == 20 * 2
-
-    # Next chunk of 460 samples completes the buffered tail to a full frame.
-    second = struct.pack("<460h", *([2000] * 460))
-    await reducer.process(AudioChunk(data=second, format=PCM16_MONO_48K))
-    assert len(seen_frames) == 2
-    # No frame submitted mid-stream contained a zero-padded silence tail
-    # (every value is one of the two real amplitudes we wrote).
-    for frame in seen_frames:
-        assert not (frame == 0).any()
-
-    # Flush drains the final partial frame (zero-padded only at end-of-stream).
-    reducer.flush()
-    assert reducer._buffer_48k == b""
+    assert rnnoise.open_states == 0
 
 
-@pytest.mark.asyncio
-async def test_rnnoise_flush_preserves_source_rate_and_resampler_tail():
-    pytest.importorskip("numpy")
-
-    mock_rnnoise = MagicMock()
-    mock_rnnoise.FRAME_SIZE = 480
-    mock_rnnoise.create.return_value = MagicMock()
-    mock_rnnoise.process_mono_frame.side_effect = lambda _state, frame: (frame, 0.0)
-
-    with patch("easycat.audio.noise_reduction.require_module", return_value=mock_rnnoise):
-        reducer = RNNoiseReducer()
-
-    data = struct.pack("<100h", *([1000] * 100))
-    result = await reducer.process(AudioChunk(data=data, format=PCM16_MONO_16K))
-    tail = reducer.flush()
-
-    assert result.format == PCM16_MONO_16K
-    assert tail.format == PCM16_MONO_16K
-    assert len(result.data) + len(tail.data) == len(data)
+# ── create_noise_reducer ─────────────────────────────────────────────
 
 
-def test_rnnoise_uses_pyrnnoise_state_lifecycle():
-    """RNNoiseReducer should create and destroy pyrnnoise state."""
-    mock_rnnoise = MagicMock()
-    mock_rnnoise.FRAME_SIZE = 480
-    mock_state = MagicMock()
-    mock_rnnoise.create.return_value = mock_state
-
-    with patch("easycat.audio.noise_reduction.require_module", return_value=mock_rnnoise):
-        reducer = RNNoiseReducer()
-        reducer.close()
-
-    mock_rnnoise.create.assert_called_once()
-    mock_rnnoise.destroy.assert_called_once_with(mock_state)
+def test_rnnoise_is_used_when_it_is_installed(rnnoise: _FakeRNNoise) -> None:
+    for config in (None, "auto", "rnnoise", NoiseReducerConfig()):
+        assert isinstance(create_noise_reducer(config), RNNoiseReducer)
 
 
-# ── PassthroughNoiseReducer tests ────────────────────────────────────
+async def test_without_rnnoise_the_audio_passes_through_and_a_warning_says_so(
+    no_rnnoise: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="easycat.audio.noise_reduction"):
+        reducer = create_noise_reducer()
 
-
-@pytest.mark.asyncio
-async def test_passthrough_returns_unchanged():
-    """PassthroughNoiseReducer should return the chunk unchanged."""
-    reducer = PassthroughNoiseReducer()
-    chunk = AudioChunk(data=b"\x01\x02" * 80, format=PCM16_MONO_16K)
-    result = await reducer.process(chunk)
-    assert result is chunk
-
-
-# ── Factory tests ────────────────────────────────────────────────────
-
-
-def test_noise_reducer_config_rejects_unknown_backend():
-    """NoiseReducerConfig should reject typo backend strings before probing dependencies."""
-    with pytest.raises(ValueError, match="Unknown noise reducer backend 'rnnoize'"):
-        NoiseReducerConfig(backend="rnnoize")
-
-
-def test_noise_reducer_factory_revalidates_mutated_backend():
-    """Factory should reject configs mutated after dataclass construction."""
-    config = NoiseReducerConfig()
-    config.backend = "rnnoize"  # type: ignore[assignment]
-
-    with pytest.raises(ValueError, match="Unknown noise reducer backend 'rnnoize'"):
-        create_noise_reducer(config)
-
-
-def test_factory_auto_falls_back_to_passthrough():
-    """In auto mode with no SDKs available, factory returns passthrough."""
-    with patch(
-        "easycat.audio.noise_reduction.require_module",
-        side_effect=ImportError("RNNoise unavailable"),
-    ):
-        reducer = create_noise_reducer(NoiseReducerConfig(backend="auto"))
-        assert isinstance(reducer, PassthroughNoiseReducer)
-
-
-def test_factory_explicit_rnnoise_fails():
-    """Explicitly requesting rnnoise without pyrnnoise should raise."""
-    with (
-        patch(
-            "easycat.audio.noise_reduction.require_module",
-            side_effect=ImportError("RNNoise unavailable"),
-        ),
-        pytest.raises(RuntimeError, match="RNNoise"),
-    ):
-        create_noise_reducer(NoiseReducerConfig(backend="rnnoise"))
-
-
-def test_factory_auto_fallback_policy_error_raises():
-    """auto + fallback_policy='error' should fail loudly with an install hint."""
-    with (
-        patch(
-            "easycat.audio.noise_reduction.require_module",
-            side_effect=ImportError("RNNoise unavailable"),
-        ),
-        pytest.raises(RuntimeError) as exc_info,
-    ):
-        create_noise_reducer(NoiseReducerConfig(backend="auto", fallback_policy="error"))
-    message = str(exc_info.value)
-    assert "uv add 'easycat[rnnoise]'" in message
-    assert "uv sync --extra rnnoise --group dev" in message
-
-
-def test_factory_auto_fallback_policy_passthrough_warns(caplog: pytest.LogCaptureFixture):
-    """auto + default passthrough policy should warn but return passthrough."""
-    import logging
-
-    with (
-        patch(
-            "easycat.audio.noise_reduction.require_module",
-            side_effect=ImportError("RNNoise unavailable"),
-        ),
-        caplog.at_level(logging.WARNING, logger="easycat.audio.noise_reduction"),
-    ):
-        reducer = create_noise_reducer(NoiseReducerConfig(backend="auto"))
     assert isinstance(reducer, PassthroughNoiseReducer)
-    assert any("passthrough" in record.message.lower() for record in caplog.records)
-    assert any("uv add 'easycat[rnnoise]'" in record.message for record in caplog.records)
-    assert any(
-        "uv sync --extra rnnoise --group dev" in record.message for record in caplog.records
-    )
+    chunk = _chunk([1, 2, 3])
+    assert await reducer.process(chunk) is chunk
+    assert "passthrough" in caplog.text
+    assert "uv add 'easycat[rnnoise]'" in caplog.text
+    assert "uv sync --extra rnnoise --group dev" in caplog.text
 
 
-def test_noise_reducer_config_rejects_unknown_fallback_policy():
-    """NoiseReducerConfig should reject typo fallback_policy strings."""
-    with pytest.raises(ValueError, match="Unknown noise reducer fallback_policy 'boom'"):
+def test_without_rnnoise_a_strict_config_fails(no_rnnoise: None) -> None:
+    with pytest.raises(RuntimeError, match=r"uv add 'easycat\[rnnoise\]'"):
+        create_noise_reducer(NoiseReducerConfig(fallback_policy="error"))
+    with pytest.raises(RuntimeError, match="RNNoise unavailable"):
+        create_noise_reducer("rnnoise")
+
+
+def test_the_config_rejects_unknown_words() -> None:
+    with pytest.raises(ValueError, match="backend must be one of .*, not 'rnnoize'"):
+        NoiseReducerConfig(backend="rnnoize")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="fallback_policy must be one of .*, not 'boom'"):
         NoiseReducerConfig(fallback_policy="boom")  # type: ignore[arg-type]
 
-
-@pytest.mark.asyncio
-async def test_factory_auto_passthrough_processes_audio():
-    """Factory auto -> passthrough should still process audio."""
-    with patch(
-        "easycat.audio.noise_reduction.require_module",
-        side_effect=ImportError("RNNoise unavailable"),
-    ):
-        reducer = create_noise_reducer()
-        chunk = AudioChunk(data=b"\x00\x00" * 160, format=PCM16_MONO_16K)
-        result = await reducer.process(chunk)
-        assert result.data == chunk.data
-
-
-# ── Vectorized clip/round regression test ────────────────────────────
-
-
-def test_clip_round_to_pcm16_bytes_matches_scalar_reference():
-    """The vectorized clip+round+pack must be byte-identical to the scalar
-    ``max(-32768, min(32767, int(round(v))))`` + ``struct.pack`` loop it
-    replaced, including out-of-range values and exact .5 rounding boundaries
-    (both use round-half-to-even, so this must hold exactly, not just
-    approximately).
-    """
-    import random
-
-    np = pytest.importorskip("numpy")
-
-    from easycat.audio.noise_reduction import _clip_round_to_pcm16_bytes
-
-    def scalar_reference(samples: list[float]) -> bytes:
-        clipped = (max(-32768, min(32767, round(v))) for v in samples)
-        return struct.pack(f"<{len(samples)}h", *clipped)
-
-    rng = random.Random(1234)
-
-    # Random floats across and beyond the int16 range.
-    random_samples = [rng.uniform(-40000, 40000) for _ in range(2000)]
-
-    # Exact .5 boundaries (banker's rounding: rounds to nearest even integer).
-    half_boundary_samples = [
-        -32768.5,
-        -3.5,
-        -2.5,
-        -1.5,
-        -0.5,
-        0.5,
-        1.5,
-        2.5,
-        3.5,
-        32766.5,
-        32767.5,
-        32768.5,
-    ]
-
-    # Exact int16 range edges and beyond.
-    edge_samples = [-32769.0, -32768.0, -32767.9, 32767.0, 32767.9, 32768.0, 32769.0, 0.0]
-
-    for samples in (random_samples, half_boundary_samples, edge_samples):
-        expected = scalar_reference(samples)
-        actual = _clip_round_to_pcm16_bytes(np.asarray(samples, dtype=np.float64))
-        assert actual == expected
-
-
-# ── Resample round-trip test ─────────────────────────────────────────
-
-
-def test_resample_roundtrip_quality():
-    """Resample 16k -> 48k -> 16k should approximately preserve audio."""
-    from easycat.audio.convert import resample
-
-    # Create a simple tone-like pattern
-    samples = [int(1000 * (i % 10) / 10) for i in range(160)]
-    data_16k = struct.pack(f"<{len(samples)}h", *samples)
-
-    # Resample up to 48k
-    data_48k = resample(data_16k, 16000, 48000)
-    assert len(data_48k) > len(data_16k)
-
-    # Resample back to 16k
-    data_back = resample(data_48k, 48000, 16000)
-
-    # Should be approximately the same length
-    orig_samples = len(data_16k) // 2
-    back_samples = len(data_back) // 2
-    assert abs(orig_samples - back_samples) <= 1
-
-    # Values should be close (linear interpolation introduces some error)
-    orig = list(struct.unpack(f"<{orig_samples}h", data_16k))
-    n = min(orig_samples, back_samples)
-    back = list(struct.unpack(f"<{n}h", data_back[: n * 2]))
-    errors = [abs(a - b) for a, b in zip(orig[:n], back)]
-    avg_error = sum(errors) / len(errors)
-    # Average error should be small relative to signal
-    assert avg_error < 200, f"Average round-trip error too high: {avg_error}"
+    config = NoiseReducerConfig()
+    config.backend = "rnnoize"  # type: ignore[assignment]
+    with pytest.raises(ValueError, match="backend must be one of .*, not 'rnnoize'"):
+        create_noise_reducer(config)

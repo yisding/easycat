@@ -1,15 +1,8 @@
-"""RunBundle: portable debug bundle for replay and sharing.
+"""A recorded call: its journal, its artifacts and a manifest.
 
-An exported bundle packages the execution journal, artifact blobs, and
-manifest metadata into a single ZIP archive (``.zip``, ``.bundle``, or
-``.easycat-bundle``) that :meth:`RunBundle.load` opens for replay or
-sharing with teammates.
-
-A :class:`RunBundle` can also be reconstructed from a raw SQLite journal
-(``.sqlite``) plus its artifact directory via
-:meth:`RunBundle.from_partial_journal`.  Exported bundles and crash-dump
-journals are surfaced by :func:`discover_bundles`, so callers must
-dispatch on the suffix.
+:meth:`RunBundle.load` reads an exported bundle (``.zip``, ``.bundle`` or
+``.easycat-bundle``). :meth:`RunBundle.from_partial_journal` reads the ``.sqlite`` journal that
+a running or crashed session leaves. :func:`discover_bundles` finds both.
 """
 
 from __future__ import annotations
@@ -17,14 +10,13 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-import tempfile
 import zipfile
 from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from easycat._internal.private_files import sqlite_readonly_uri
+from easycat._internal.private_files import replace_file, sqlite_readonly_uri
 from easycat.bundles._loader import (
     _ArtifactAccumulator,
     _iter_journal_records,
@@ -33,7 +25,6 @@ from easycat.bundles._loader import (
     load_bundle,
 )
 from easycat.bundles._models import (
-    _SHA256_REF,
     FORMAT_VERSION,
     ArtifactEntry,
     BundleError,
@@ -45,13 +36,14 @@ from easycat.bundles._models import (
     DebugCaptureDisabledError,
     Manifest,
     checkpoint_id,
-    parse_checkpoint_id,
 )
+from easycat.journal.artifacts import is_artifact_ref
 from easycat.journal.codec import (
     _RECORD_COLUMNS,
     JournalVersionError,
     has_current_journal,
 )
+from easycat.journal.record_fields import record_stage
 
 __all__ = [
     "FORMAT_VERSION",
@@ -68,7 +60,6 @@ __all__ = [
     "checkpoint_id",
     "discover_bundles",
     "discover_bundles_with_status",
-    "parse_checkpoint_id",
 ]
 
 if TYPE_CHECKING:
@@ -89,13 +80,7 @@ class RunBundle:
         yield from _iter_journal_records(self.journal_ndjson)
 
     def filter_by_stage(self, stage_name: str) -> list[dict[str, Any]]:
-        """Filter journal records by stage name."""
-        results: list[dict[str, Any]] = []
-        for r in self.records():
-            data = r.get("data") or {}
-            if isinstance(data, dict) and data.get("stage") == stage_name:
-                results.append(r)
-        return results
+        return [r for r in self.records() if record_stage(r) == stage_name]
 
     def filter_by_turn(self, turn_id: str) -> list[dict[str, Any]]:
         return [r for r in self.records() if r.get("turn_id") == turn_id]
@@ -105,15 +90,6 @@ class RunBundle:
             if r.get("sequence") == seq:
                 return r
         return None
-
-    def lookup_by_checkpoint_id(self, cid: str) -> dict[str, Any] | None:
-        """Resolve a ``cp_<sequence>`` id to its journal record.
-
-        Thin sugar over :meth:`lookup_by_sequence` that accepts the
-        user-facing vocabulary without forcing callers to parse the
-        prefix themselves.
-        """
-        return self.lookup_by_sequence(parse_checkpoint_id(cid))
 
     # ── Replay ────────────────────────────────────────────────
 
@@ -154,21 +130,10 @@ class RunBundle:
         return replay_stt_audio(self, turn_id=turn_id)
 
     def save(self, path: str | Path) -> None:
-        """Write this bundle to ``path`` as a portable ``.zip`` archive.
+        """Write this bundle to ``path`` as a ``.zip`` archive that :meth:`load` reads.
 
-        Mirrors :func:`easycat.bundles.export.export_debug_bundle`'s member
-        layout exactly (``manifest.json``, ``journal.ndjson``,
-        ``artifacts/<sha256>.bin``) so a saved bundle round-trips through
-        :meth:`load` with equal records and artifacts.  Unlike the session
-        exporter, ``save`` is the in-memory writer: it serialises whatever
-        is already on this :class:`RunBundle`.
-
-        Every artifact ref, digest, and aggregate size is validated before a
-        single byte is written, and every archive member name is checked by
-        :func:`_reject_traversal`.  A tampered in-memory bundle therefore
-        cannot emit a traversal path or a non-content-addressed artifact.
-        The write is atomic: a sibling temp file is renamed into place only
-        on success.
+        The bundle is checked first, so a damaged one writes nothing.  When the write
+        fails, an older bundle at *path* stays as it was.
         """
         path = Path(path)
 
@@ -181,8 +146,6 @@ class RunBundle:
             "sharing_banner": self.manifest.sharing_banner or self.sharing_banner,
         }
 
-        # Validate artifact refs and member names before opening the archive
-        # so a malformed in-memory bundle fails fast and writes nothing.
         validated_artifacts = _ArtifactAccumulator()
         for ref, data in self.artifact_blobs.items():
             validated_artifacts.add(ref, data)
@@ -192,30 +155,18 @@ class RunBundle:
             artifact_refs=set(validated_artifacts.index),
         )
 
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp_name: str | None = None
-        try:
-            with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".tmp", delete=False) as tmp:
-                tmp_name = tmp.name
-            with zipfile.ZipFile(tmp_name, "w", zipfile.ZIP_DEFLATED) as zf:
-                zf.writestr("manifest.json", json.dumps(manifest_dict, indent=2))
-                zf.writestr("journal.ndjson", self.journal_ndjson)
-                for ref, data in validated_artifacts.blobs.items():
-                    zf.writestr(f"artifacts/{ref}.bin", data)
-            Path(tmp_name).rename(path)
-        except Exception:
-            if tmp_name and Path(tmp_name).exists():
-                Path(tmp_name).unlink()
-            raise
+        with (
+            replace_file(path) as temporary,
+            zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as zf,
+        ):
+            zf.writestr("manifest.json", json.dumps(manifest_dict, indent=2))
+            zf.writestr("journal.ndjson", self.journal_ndjson)
+            for ref, data in validated_artifacts.blobs.items():
+                zf.writestr(f"artifacts/{ref}.bin", data)
 
     @staticmethod
     def load(path: str | Path) -> RunBundle:
-        """Load a bundle from disk.
-
-        Bundles are not tamper-evident: we trust the contents of the
-        ZIP we're handed. Use filesystem ACLs or a signing layer on
-        top if you need integrity guarantees.
-        """
+        """Open a bundle. Nothing in it says whether somebody has changed it."""
         loaded = load_bundle(path)
         return RunBundle(
             format_version=loaded.manifest.format_version,
@@ -282,7 +233,7 @@ def _read_artifact_directory(artifact_root: str | Path | None) -> _ArtifactAccum
         if f.is_symlink() or not f.is_file():
             continue
         ref = f.stem
-        if f.parent.name != ref[:2] or not _SHA256_REF.fullmatch(ref):
+        if f.parent.name != ref[:2] or not is_artifact_ref(ref):
             continue
         artifacts.ensure_capacity(f.stat().st_size)
         artifacts.add(ref, f.read_bytes())
@@ -330,10 +281,8 @@ def _add_partial_journal_data(record: dict[str, Any], raw_data: Any) -> None:
     try:
         record["data"] = json.loads(raw_data)
     except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
-        # Partially-written journal data has historically been retained as raw
-        # evidence. JSON parsing can also raise UnicodeDecodeError, ValueError
-        # (for over-large integer literals), or RecursionError, so keep every
-        # ordinary parser failure on that same recovery path.
+        # Damaged JSON is kept as it is. It can raise more than ValueError: also
+        # RecursionError, for example.
         record["data"] = raw_data
 
 
@@ -355,44 +304,33 @@ def _read_journal_ndjson(conn: sqlite3.Connection, path: Path) -> bytes:
 
     lines: list[str] = []
     for row in conn.execute(f"SELECT {_RECORD_COLUMNS} FROM journal ORDER BY sequence"):
+        sequence, session_id, kind, name, wall_ns, mono_ns, cpu_ns, turn_id, data = row[:9]
+        *error_fields, input_ref, output_ref = row[9:]
         record: dict[str, Any] = {
-            "sequence": row[0],
-            "session_id": row[1],
-            "kind": row[2],
-            "name": row[3],
-            "wall_ns": row[4],
-            "mono_ns": row[5],
-            "cpu_ns": row[6],
-            "turn_id": row[7],
+            "sequence": sequence,
+            "session_id": session_id,
+            "kind": kind,
+            "name": name,
+            "timing": {"wall_ns": wall_ns, "mono_ns": mono_ns, "cpu_ns": cpu_ns},
+            "turn_id": turn_id,
         }
-        _add_partial_journal_data(record, row[8])
-        error = _partial_journal_error(
-            row[0],
-            row[9],
-            row[10],
-            row[11],
-            row[12],
-            row[16],
-        )
+        _add_partial_journal_data(record, data)
+        error = _partial_journal_error(sequence, *error_fields)
         if error is not None:
             record["error"] = error
-        if row[13]:
-            record["input_ref"] = row[13]
-        if row[14]:
-            record["output_ref"] = row[14]
-        if isinstance(row[15], str) and row[15]:
-            record["tags"] = row[15].split(",")
-        lines.append(_serialize_partial_record(record, sequence=row[0]))
+        if input_ref:
+            record["input_ref"] = input_ref
+        if output_ref:
+            record["output_ref"] = output_ref
+        lines.append(_serialize_partial_record(record, sequence=sequence))
     return "\n".join(lines).encode("utf-8")
 
 
-def discover_bundles(data_dir: str | None = None) -> list[Path]:
-    """Discover bundles in standard directories.
+_BUNDLE_SUFFIXES = (".zip", ".bundle", ".easycat-bundle", ".sqlite")
 
-    Scans ``recordings/``, ``crash-dumps/``, and ``journals/`` so live and
-    crashed SQLite journals show up alongside exported ZIP bundles. Callers
-    that need a per-path status use :func:`discover_bundles_with_status`.
-    """
+
+def discover_bundles(data_dir: str | None = None) -> list[Path]:
+    """Return the bundles and the journals of sessions below the data folder."""
     if data_dir is None:
         data_dir = os.environ.get("EASYCAT_DATA_DIR", ".easycat")
     data_path = Path(data_dir)
@@ -401,22 +339,9 @@ def discover_bundles(data_dir: str | None = None) -> list[Path]:
         search = data_path / subdir
         if search.exists():
             for f in search.iterdir():
-                if not (
-                    f.suffix
-                    in (
-                        ".zip",
-                        ".bundle",
-                        ".easycat-bundle",
-                        ".sqlite",
-                    )
-                    or f.name.endswith(".easycat-bundle")
-                ):
+                if f.suffix not in _BUNDLE_SUFFIXES:
                     continue
-                # A dangling symlink, or a file the crash sweep promoted
-                # between this ``iterdir`` and the caller's ``stat()``, is not
-                # a bundle anyone can open. Dropping it here keeps every
-                # consumer from crashing on an entry that no longer resolves
-                # (gh 1107).
+                # A link to nothing, or a file that a crash sweep has just moved.
                 if not f.exists():
                     continue
                 bundles.append(f)
@@ -424,19 +349,12 @@ def discover_bundles(data_dir: str | None = None) -> list[Path]:
 
 
 def discover_bundles_with_status(data_dir: str | None = None) -> list[tuple[Path, str]]:
-    """Discover bundles with a coarse status for each path.
+    """Return what :func:`discover_bundles` finds, with a word for each path.
 
-    Status values:
-
-    - ``"bundle"`` — an exported ZIP bundle under ``recordings/``, or a
-      cleanly-closed ``journals/`` SQLite file (an inspectable recording).
-    - ``"crash-dump"`` — a promoted crash dump under ``crash-dumps/``.
-    - ``"crashed (uncommitted)"`` — a ``journals/`` SQLite file with rows
-      but no ``clean_close`` marker whose owning process is gone (a crash
-      not yet swept to ``crash-dumps/``).
-    - ``"live"`` — a ``journals/`` SQLite file held open by a running
-      session (live ``live_pid`` marker or write-locked), or whose state is
-      otherwise unreadable.
+    - ``"bundle"``: an exported bundle, or the journal of a session that ended as it should.
+    - ``"crash-dump"``: a journal in ``crash-dumps/``.
+    - ``"crashed (uncommitted)"``: the journal of a crashed session that has not been moved there.
+    - ``"live"``: a journal that a session uses, or that cannot be read.
     """
     results: list[tuple[Path, str]] = []
     for path in discover_bundles(data_dir):
@@ -450,8 +368,6 @@ def _bundle_status(path: Path) -> str:
         return "crash-dump"
     if parent != "journals" or path.suffix != ".sqlite":
         return "bundle"
-    # Reuse the crash-sweep classifier so liveness detection (live_pid marker
-    # + write-lock probe) stays a single source of truth.
     from easycat.journal.crash_sweep import _read_only_state
 
     state = _read_only_state(path)
@@ -459,5 +375,4 @@ def _bundle_status(path: Path) -> str:
         return "crashed (uncommitted)"
     if state == "clean":
         return "bundle"
-    # "skip" (live/locked/unreadable) and "empty" (just-opened) -> live.
     return "live"

@@ -26,14 +26,9 @@ class SmartTurnConfig:
 
     enabled: bool = True
     model_path: str = field(default_factory=lambda: _BUNDLED_MODEL)
-    # Decision threshold for the provider's prediction.  A turn is classified
-    # "complete" only when the model's probability is *strictly greater* than
-    # this value, so probability == threshold (e.g. exactly 0.5 by default)
-    # stays "incomplete".
-    #
-    # ``TurnTakingConfig.endpoint_threshold`` is the same setting for the turn
-    # manager. Leave it unset (``None``) and it follows this one. When both are set
-    # and differ, that one wins and a warning is logged.
+    # The turn is over when the model's probability is greater than this.
+    # ``TurnTakingConfig.endpoint_threshold`` means the same. Unset, it follows this one, and
+    # when both are set it wins, with a warning.
     threshold: float = 0.5
     # Maximum time spent waiting to start or finish one endpoint detection.
     # Timeouts fall back to the normal silence timer.

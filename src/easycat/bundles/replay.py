@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from easycat.bundles.turn_timeline import safe_turn_id
-from easycat.journal.record_fields import record_sequence
+from easycat.journal.record_fields import record_data, record_stage
 
 if TYPE_CHECKING:
     from easycat.bundles.bundle import RunBundle
@@ -22,11 +22,6 @@ if TYPE_CHECKING:
 
 class ReplayError(RuntimeError):
     """A recording refers to audio that its bundle does not contain."""
-
-    def __init__(self, message: str, *, requested_sequence: int, stage: str) -> None:
-        super().__init__(message)
-        self.requested_sequence = requested_sequence
-        self.stage = stage
 
 
 # ── Records ──────────────────────────────────────────────────────
@@ -64,20 +59,17 @@ def replay_frames(
     """Return the records of *bundle* in recorded order.
 
     ``from_sequence`` and ``to_sequence`` are inclusive.  ``stages`` keeps only
-    records of the named stages; empty or ``None`` keeps every record.  A record
-    without a valid sequence has no place in the order and is left out.
+    records of the named stages; empty or ``None`` keeps every record.
     """
     blobs = bundle.artifact_blobs
     frames: list[ReplayFrame] = []
     for record in bundle.records():
-        sequence = record_sequence(record)
-        if sequence is None:
-            continue
+        sequence = record["sequence"]
         if from_sequence is not None and sequence < from_sequence:
             continue
         if to_sequence is not None and sequence > to_sequence:
             continue
-        stage = _record_stage(record)
+        stage = record_stage(record)
         if stages and stage not in stages:
             continue
         input_ref = record.get("input_ref")
@@ -90,7 +82,7 @@ def replay_frames(
                 kind=str(record.get("kind") or ""),
                 name=record.get("name") or "",
                 turn_id=safe_turn_id(record.get("turn_id")),
-                data=record.get("data") or {},
+                data=record_data(record),
                 input_blob=blobs.get(input_ref) if input_ref else None,
                 output_blob=blobs.get(output_ref) if output_ref else None,
                 input_ref=input_ref,
@@ -99,13 +91,6 @@ def replay_frames(
             )
         )
     return frames
-
-
-def _record_stage(record: dict[str, Any]) -> str:
-    """Return the stage that wrote *record*, or ``""`` if no stage did."""
-    data = record.get("data")
-    stage = data.get("stage") if isinstance(data, dict) else None
-    return stage if isinstance(stage, str) else ""
 
 
 # ── Audio ────────────────────────────────────────────────────────
@@ -155,28 +140,23 @@ def _recorded_audio(
 ) -> list[ReplayAudioChunk]:
     chunks: list[ReplayAudioChunk] = []
     for record in bundle.records():
-        if record.get("name") != record_name:
-            continue
-        data = record.get("data")
-        if not isinstance(data, dict) or data.get("stage") != stage:
+        if record.get("name") != record_name or record_stage(record) != stage:
             continue
         if turn_id is not None and record.get("turn_id") != turn_id:
             continue
         ref = record.get(ref_key)
         if not ref:
             continue
-        sequence = int(record.get("sequence") or 0)
         blob = bundle.artifact_blobs.get(ref)
         if blob is None:
             raise ReplayError(
-                f"{record_name} {ref_key} {ref!r} at sequence {sequence} "
-                "is missing from bundle artifacts",
-                requested_sequence=sequence,
-                stage=stage,
+                f"{record_name} {ref_key} {ref!r} at sequence {record['sequence']} "
+                "is missing from bundle artifacts"
             )
+        data = record_data(record)
         chunks.append(
             ReplayAudioChunk(
-                sequence=sequence,
+                sequence=record["sequence"],
                 data=blob,
                 sample_rate=int(_number(data, "sample_rate")),
                 channels=int(_number(data, "channels")),

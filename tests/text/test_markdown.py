@@ -8,22 +8,14 @@ from collections.abc import Callable
 
 import pytest
 
-from easycat.text.markdown import _MarkdownReferenceScanner, strip_markdown
-
-# ── Adversarial DoS payloads ───────────────────────────────────────
-#
-# Unbalanced brackets, where a naive scan looks for the partner of every opener
-# up to the end of the string. The builders cover these malformed shapes
-# without wall-clock assertions.
-_ADVERSARIAL_PAYLOADS: tuple[tuple[str, Callable[[int], str]], ...] = (
-    ("open_brackets", lambda n: "[" * n),
-    ("open_brackets_then_paren", lambda n: "[" * n + ")"),
-    ("open_brackets_then_close", lambda n: "[" * n + "]"),
+from easycat.text.markdown import (
+    _CODE_TOKEN_CLOSE,
+    _CODE_TOKEN_OPEN,
+    _SENTINEL_CHARS_RE,
+    _MarkdownReferenceScanner,
+    _restore_code_spans,
+    strip_markdown,
 )
-
-
-def _malformed_destinations(count: int) -> str:
-    return " ".join("[label](()" for _ in range(count))
 
 
 class TestMarkdownReferenceScanner:
@@ -75,13 +67,7 @@ class TestMarkdownReferenceScanner:
         ],
     )
     def test_bracketed_prose_before_parenthetical_is_kept_verbatim(self, text: str) -> None:
-        """A parenthetical that is not a valid link destination is prose.
-
-        The scanner used to treat any ``[x] (...)`` as a link and keep only the
-        first word inside the parentheses as its "URL", so ``Press [Enter]
-        (the big key on the right)`` was spoken as ``Press Enter the``. A line
-        break between ``]`` and ``(`` also made one.
-        """
+        """``Press [Enter] (the big key on the right)`` has no link in it."""
         assert strip_markdown(text) == text
 
     @pytest.mark.parametrize(
@@ -147,11 +133,7 @@ class TestMarkdownReferenceScanner:
     def test_nested_candidates_sharing_one_title_scan_it_once(
         self, monkeypatch: pytest.MonkeyPatch, prefix: str, inner: str
     ) -> None:
-        """Every nesting level resolves to the same title start; only the
-        innermost level's destination ends with the title, so it alone is a
-        link. Each title start must be matched once, not once per level, or
-        the scan turns quadratic in the nesting depth times the title length.
-        """
+        """Every level of nesting ends at the same title. To read it once per level is slow."""
         import easycat.text.markdown as module
 
         title_pattern = module._LINK_TITLE_RE
@@ -191,353 +173,198 @@ class TestMarkdownReferenceScanner:
 # ── strip_markdown ─────────────────────────────────────────────────
 
 
-class TestStripMarkdown:
-    def test_empty_string(self) -> None:
-        assert strip_markdown("") == ""
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("", ""),
+        # Emphasis
+        ("This is **bold** text", "This is bold text"),
+        ("This is __bold__ text", "This is bold text"),
+        ("This is *italic* text", "This is italic text"),
+        ("This is _italic_ text", "This is italic text"),
+        ("This is ***bold italic*** text", "This is bold italic text"),
+        ("This is ~~deleted~~ text", "This is deleted text"),
+        # Inline code
+        ("Use `print()` for output", "Use print() for output"),
+        ("Use `__init__` and `*args*` literally", "Use __init__ and *args* literally"),
+        # Links and images
+        (
+            "Visit [Google](https://google.com) for search",
+            "Visit Google https://google.com for search",
+        ),
+        (
+            "See [Function](https://en.wikipedia.org/wiki/Function_(mathematics)).",
+            "See Function https://en.wikipedia.org/wiki/Function_(mathematics).",
+        ),
+        ("Look at this: ![photo](image.jpg)", "Look at this: photo"),
+        ("Diagram: ![plot](https://example.com/a(b)).", "Diagram: plot."),
+        # Blocks
+        ("# Main Title", "Main Title"),
+        ("### Sub Title", "Sub Title"),
+        ("> Important note", "Important note"),
+        (">> Nested quote", "Nested quote"),
+        ("- First item\n- Second item", "First item\nSecond item"),
+        ("* First item\n* Second item", "First item\nSecond item"),
+        ("1. First\n2. Second\n3. Third", "First\nSecond\nThird"),
+        ("100. First\n101. Second", "First\nSecond"),
+        ("Code:\n```python\nprint('hello')\n```", "Code:\nprint('hello')"),
+        ("```\nsome code\n```", "some code"),
+        ("Line one\n\n\n\nLine two", "Line one\n\nLine two"),
+        # Together
+        (
+            "# Welcome\n\nThis is **bold** and *italic* with a [link](http://x.com).",
+            "Welcome\n\nThis is bold and italic with a link http://x.com.",
+        ),
+        (
+            "1. Go to the **Settings** page\n2. Click on *Security*\n3. Select `Reset`\n\nDone.",
+            "Go to the Settings page\nClick on Security\nSelect Reset\n\nDone.",
+        ),
+    ],
+)
+def test_markup_is_removed_and_its_text_stays(text: str, expected: str) -> None:
+    assert strip_markdown(text) == expected
 
-    def test_plain_text_unchanged(self) -> None:
-        text = "Hello, how can I help you today?"
-        assert strip_markdown(text) == text
 
-    def test_bold_asterisks(self) -> None:
-        assert strip_markdown("This is **bold** text") == "This is bold text"
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Hello, how can I help you today?",
+        "2026. We launched globally.",
+        "Set my_variable to 5",
+        "foo__bar__baz",
+        "Files test__one.py and test__two.py",
+        "a__b c__d",
+        "a__b\nc__d",
+    ],
+)
+def test_text_that_only_looks_like_markup_stays(text: str) -> None:
+    assert strip_markdown(text) == text
 
-    def test_bold_underscores(self) -> None:
-        assert strip_markdown("This is __bold__ text") == "This is bold text"
 
-    def test_italic_asterisk(self) -> None:
-        assert strip_markdown("This is *italic* text") == "This is italic text"
+def test_the_space_at_the_end_stays_without_trim() -> None:
+    assert strip_markdown("Then ") == "Then"
+    assert strip_markdown("Then ", trim=False) == "Then "
 
-    def test_italic_underscore(self) -> None:
-        assert strip_markdown("This is _italic_ text") == "This is italic text"
 
-    def test_bold_italic(self) -> None:
-        assert strip_markdown("This is ***bold italic*** text") == "This is bold italic text"
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Run my__script and __real bold__ ok", "Run my__script and real bold ok"),
+        ("(__bold__)", "(bold)"),
+        ("__bold__.", "bold."),
+        ("__init__", "init"),
+        ("call obj.__init__() now", "call obj.init() now"),
+        ("a**b**c", "abc"),
+        # Without its ``**``, the first one would look like ``left__right__``.
+        ("**left**__right__", "leftright"),
+        ("__left__**right**", "leftright"),
+        ("**__x__**", "x"),
+        ("__**x**__", "x"),
+        ("**__init__**", "init"),
+        ("[__x__](u)", "x u"),
+    ],
+)
+def test_underscores_are_bold_only_around_a_word(text: str, expected: str) -> None:
+    assert strip_markdown(text) == expected
+    assert strip_markdown(text, trim=False) == expected
 
-    def test_strikethrough(self) -> None:
-        assert strip_markdown("This is ~~deleted~~ text") == "This is deleted text"
 
-    def test_inline_code(self) -> None:
-        assert strip_markdown("Use `print()` for output") == "Use print() for output"
+@pytest.mark.parametrize("rule", ["---", "___", "_____", "_ _ _", "***", "****", "* * *"])
+def test_a_horizontal_rule_is_removed(rule: str) -> None:
+    """It goes before the emphasis, which would take a part of it and leave a ``**`` to speak."""
+    assert strip_markdown(f"Above\n{rule}\nBelow").split() == ["Above", "Below"]
+    assert strip_markdown(f"A\n\n{rule}\n\nB\n\n{rule}\n\nC") == "A\n\nB\n\nC"
 
-    def test_inline_code_preserves_literal_markdown_chars(self) -> None:
-        text = "Use `__init__` and `*args*` literally"
-        assert strip_markdown(text) == "Use __init__ and *args* literally"
 
-    def test_inline_code_tts_normalization(self) -> None:
-        text = "Use `print()` and `__init__`."
-        assert (
-            strip_markdown(text, normalize_code_spans=True)
-            == "Use print open paren close paren and dunder init."
-        )
+# ── Inline code, written or spoken ─────────────────────────────────
 
-    @pytest.mark.parametrize(
-        "text",
-        ["Use `a !== b` here.", "The `!==` operator.", "```js\nx !== y\n```"],
-    )
-    def test_strict_inequality_code_tts_normalization_keeps_negation(self, text: str) -> None:
-        # ``!=`` reads "not equals" and ``===`` reads "triple equals"; ``!==``
-        # must not degrade to an unspeakable ``!`` followed by "equals equals",
-        # which a TTS engine voices as plain equality.
-        spoken = strip_markdown(text, normalize_code_spans=True)
-        equality = strip_markdown(text.replace("!==", "=="), normalize_code_spans=True)
 
-        assert "!" not in spoken
-        assert spoken != equality
+@pytest.mark.parametrize(
+    ("text", "spoken"),
+    [
+        ("Use `print()` and `__init__`.", "Use print open paren close paren and dunder init."),
+        ("Use `quite_a_long_identifier_name_for_it`.", "Use quite_a_long_identifier_name_for_it."),
+        *((f"say `hello{space}world` now", "say hello world now") for space in ("  ", "\t", "\v")),
+        ("say `hello\N{NO-BREAK SPACE}world` now", "say hello world now"),
+    ],
+)
+def test_short_code_is_written_the_way_it_is_spoken(text: str, spoken: str) -> None:
+    assert strip_markdown(text, normalize_code_spans=True) == spoken
 
-    @pytest.mark.parametrize("whitespace", ["  ", "\t", "\v", "\N{NO-BREAK SPACE}"])
-    def test_plain_inline_code_still_collapses_whitespace(self, whitespace: str) -> None:
-        text = f"say `hello{whitespace}world` now"
 
-        assert strip_markdown(text, normalize_code_spans=True) == "say hello world now"
+@pytest.mark.parametrize(
+    "text", ["Use `a !== b` here.", "The `!==` operator.", "```js\nx !== y\n```"]
+)
+def test_strict_inequality_does_not_sound_like_equality(text: str) -> None:
+    spoken = strip_markdown(text, normalize_code_spans=True)
 
-    def test_long_inline_code_not_tts_normalized(self) -> None:
-        text = "Use `very_long_identifier_name_for_internal_config`."
-        assert (
-            strip_markdown(text, normalize_code_spans=True)
-            == "Use very_long_identifier_name_for_internal_config."
-        )
+    assert "!" not in spoken
+    assert spoken != strip_markdown(text.replace("!==", "=="), normalize_code_spans=True)
 
-    def test_many_inline_code_spans_are_restored(self) -> None:
-        text = " ".join("`x`" for _ in range(1_000))
-        result = strip_markdown(text, normalize_code_spans=True)
 
-        assert result == " ".join("x" for _ in range(1_000))
+def test_many_code_spans_are_all_restored() -> None:
+    text = " ".join(["`x`"] * 1_000)
+    assert strip_markdown(text, normalize_code_spans=True) == " ".join(["x"] * 1_000)
 
-    def test_oversized_token_shaped_digits_left_unchanged(self) -> None:
-        # A real code span stashes one placeholder (index 0), then the input
-        # carries a token-shaped substring with a 5000-digit run. The digit run
-        # exceeds the largest stashed index width, so restoration must leave it
-        # untouched without raising (int() caps very long digit strings).
-        #
-        # The sentinel delimiters are stripped from the input before stashing,
-        # so this shape can only arise from the restore pass itself; the guard
-        # is asserted directly on ``_restore_code_spans`` (gh 1069).
-        from easycat.text.markdown import (
-            _CODE_TOKEN_CLOSE,
-            _CODE_TOKEN_OPEN,
-            _restore_code_spans,
-        )
 
-        oversized_token = _CODE_TOKEN_OPEN + ("1" * 5000) + _CODE_TOKEN_CLOSE
-        placeholder = f"{_CODE_TOKEN_OPEN}0{_CODE_TOKEN_CLOSE}"
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("EASYCATCODETOKEN0X literal plus `code`", "EASYCATCODETOKEN0X literal plus code"),
+        # The characters around a placeholder are dropped from the input.
+        (f"{_CODE_TOKEN_OPEN}0{_CODE_TOKEN_CLOSE} literal plus `code`", "0 literal plus code"),
+    ],
+)
+def test_the_input_cannot_name_a_code_span(text: str, expected: str) -> None:
+    assert strip_markdown(text) == expected
 
-        result = _restore_code_spans(f"{placeholder} {oversized_token}", ["code"])
 
-        assert result == f"code {oversized_token}"
+def test_a_placeholder_with_too_many_digits_is_left_alone() -> None:
+    """``int()`` refuses that many. Only a direct call can show it, see the test above."""
+    oversized = _CODE_TOKEN_OPEN + "1" * 5000 + _CODE_TOKEN_CLOSE
+    placeholder = f"{_CODE_TOKEN_OPEN}0{_CODE_TOKEN_CLOSE}"
 
-    def test_literal_plaintext_token_text_is_preserved(self) -> None:
-        # The sentinel used to be plaintext, so a literal occurrence in model
-        # output was replaced with an unrelated stashed code span: this input
-        # returned "code literal plus code" (gh 1069).
-        text = "EASYCATCODETOKEN0X literal plus `code`"
+    assert _restore_code_spans(f"{placeholder} {oversized}", ["code"]) == f"code {oversized}"
 
-        assert strip_markdown(text) == "EASYCATCODETOKEN0X literal plus code"
 
-    def test_preexisting_sentinel_delimiters_cannot_collide(self) -> None:
-        # A private-use delimiter arriving in the input is dropped before
-        # stashing, so it can never be read back as a placeholder index.
-        from easycat.text.markdown import _CODE_TOKEN_CLOSE, _CODE_TOKEN_OPEN
+# ── Links and images inside each other ─────────────────────────────
 
-        injected = f"{_CODE_TOKEN_OPEN}0{_CODE_TOKEN_CLOSE}"
 
-        assert strip_markdown(f"{injected} literal plus `code`") == "0 literal plus code"
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "[![build](https://img.shields.io/b.svg)](https://ci.example.com)",
+            "build https://ci.example.com",
+        ),
+        ("See [![logo](a.png)](https://x.com) here", "See logo https://x.com here"),
+        ("[![moon](moon.jpg)](/uri)", "moon /uri"),
+        ("[a ![b](c) d](e)", "a b d e"),
+        ("[a [b](c) d](e)", "a b c d e"),
+        ("![alt [x](y)](img.png)", "alt x y"),
+        ("[outer [inner]](url)", "outer [inner] url"),
+    ],
+)
+def test_a_label_can_hold_links_and_images(text: str, expected: str) -> None:
+    assert strip_markdown(text) == expected
 
-    def test_link(self) -> None:
-        assert (
-            strip_markdown("Visit [Google](https://google.com) for search")
-            == "Visit Google https://google.com for search"
-        )
 
-    def test_image_removed(self) -> None:
-        assert strip_markdown("Look at this: ![photo](image.jpg)") == "Look at this: photo"
+def test_deeply_nested_link_labels_do_not_exhaust_the_stack() -> None:
+    """Only the outer levels are read as links. What is deeper stays as it is written."""
+    depth = 2000
+    result = strip_markdown("[" * depth + "x" + "](u)" * depth)
+    assert result.endswith(")](u) u u u u u")
+    assert result.count("u") == depth
 
-    def test_link_with_parenthesized_url(self) -> None:
-        text = "See [Function](https://en.wikipedia.org/wiki/Function_(mathematics))."
-        assert (
-            strip_markdown(text)
-            == "See Function https://en.wikipedia.org/wiki/Function_(mathematics)."
-        )
 
-    def test_image_with_parenthesized_url(self) -> None:
-        text = "Diagram: ![plot](https://example.com/a(b))."
-        assert strip_markdown(text) == "Diagram: plot."
-
-    @pytest.mark.parametrize(
-        ("text", "expected"),
-        [
-            (
-                "[![build](https://img.shields.io/b.svg)](https://ci.example.com)",
-                "build https://ci.example.com",
-            ),
-            ("See [![logo](a.png)](https://x.com) here", "See logo https://x.com here"),
-            ("[![moon](moon.jpg)](/uri)", "moon /uri"),
-            ("[a ![b](c) d](e)", "a b d e"),
-        ],
-        ids=["badge", "badge-in-sentence", "commonmark-moon", "image-mid-label"],
-    )
-    def test_image_nested_in_link_label_renders_as_alt_text(
-        self, text: str, expected: str
-    ) -> None:
-        """A badge-style ``[![alt](img)](url)`` speaks the alt text and link URL.
-
-        The scanner resumed after the outer destination without rendering the
-        label, so the inner image markup and its URL reached TTS verbatim.
-        """
-        assert strip_markdown(text) == expected
-
-    @pytest.mark.parametrize(
-        ("text", "expected"),
-        [
-            ("[a [b](c) d](e)", "a b c d e"),
-            ("![alt [x](y)](img.png)", "alt x y"),
-            ("[outer [inner]](url)", "outer [inner] url"),
-        ],
-        ids=["link-in-link-label", "link-in-image-alt", "bare-brackets-in-label"],
-    )
-    def test_nested_references_in_labels_are_rendered(self, text: str, expected: str) -> None:
-        """Links nested in labels render too; bracket pairs without a destination stay."""
-        assert strip_markdown(text) == expected
-
-    def test_deeply_nested_link_labels_do_not_exhaust_the_stack(self) -> None:
-        """Adversarial ``[[[...x](u)](u)`` nesting must not raise RecursionError.
-
-        Label rendering recurses once per nesting level, so it is depth-capped:
-        the outer levels render and the deepest label is left literal.
-        """
-        depth = 2000
-        payload = "[" * depth + "x" + "](u)" * depth
-        result = strip_markdown(payload)
-        assert result.endswith(")](u) u u u u u")
-        assert result.count("u") == depth
-
-    @pytest.mark.parametrize(
-        "build", [b for _, b in _ADVERSARIAL_PAYLOADS], ids=[n for n, _ in _ADVERSARIAL_PAYLOADS]
-    )
-    def test_adversarial_brackets_left_intact(self, build: Callable[[int], str]) -> None:
-        payload = build(2000)
-        assert strip_markdown(payload) == payload
-
-    def test_malformed_destinations_are_left_intact(self) -> None:
-        payload = _malformed_destinations(100)
-        assert strip_markdown(payload) == payload
-
-    def test_heading_h1(self) -> None:
-        assert strip_markdown("# Main Title") == "Main Title"
-
-    def test_heading_h3(self) -> None:
-        assert strip_markdown("### Sub Title") == "Sub Title"
-
-    def test_blockquote(self) -> None:
-        assert strip_markdown("> Important note") == "Important note"
-
-    def test_nested_blockquote(self) -> None:
-        assert strip_markdown(">> Nested quote") == "Nested quote"
-
-    def test_unordered_list_dash(self) -> None:
-        text = "- First item\n- Second item"
-        expected = "First item\nSecond item"
-        assert strip_markdown(text) == expected
-
-    def test_unordered_list_asterisk(self) -> None:
-        text = "* First item\n* Second item"
-        expected = "First item\nSecond item"
-        assert strip_markdown(text) == expected
-
-    def test_ordered_list(self) -> None:
-        text = "1. First\n2. Second\n3. Third"
-        expected = "First\nSecond\nThird"
-        assert strip_markdown(text) == expected
-
-    def test_ordered_list_up_to_three_digits(self) -> None:
-        text = "100. First\n101. Second"
-        expected = "First\nSecond"
-        assert strip_markdown(text) == expected
-
-    def test_numeric_sentence_with_year_preserved(self) -> None:
-        text = "2026. We launched globally."
-        assert strip_markdown(text) == text
-
-    def test_horizontal_rule_dashes(self) -> None:
-        text = "Above\n---\nBelow"
-        result = strip_markdown(text)
-        assert "---" not in result
-        assert "Above" in result
-        assert "Below" in result
-
-    def test_multiple_underscore_horizontal_rules_are_removed(self) -> None:
-        text = "A\n\n___\n\nB\n\n___\n\nC"
-        assert strip_markdown(text) == "A\n\nB\n\nC"
-
-    @pytest.mark.parametrize("rule", ["___", "_____", "_ _ _", "***", "****", "* * *"])
-    def test_horizontal_rule_underscores_and_asterisks_removed(self, rule: str) -> None:
-        # HR lines are stripped before the emphasis passes, which would otherwise
-        # eat part of the rule and leave a stray "_" / "**" that TTS would speak.
-        result = strip_markdown(f"Above\n{rule}\nBelow")
-        assert "_" not in result
-        assert "*" not in result
-        assert result.split() == ["Above", "Below"]
-
-    def test_fenced_code_block(self) -> None:
-        text = "Here is code:\n```python\nprint('hello')\n```"
-        result = strip_markdown(text)
-        assert "```" not in result
-        assert "print('hello')" in result
-
-    def test_fenced_code_block_no_language(self) -> None:
-        text = "```\nsome code\n```"
-        result = strip_markdown(text)
-        assert "```" not in result
-        assert "some code" in result
-
-    def test_snake_case_preserved(self) -> None:
-        """Underscores inside words (snake_case) should not be stripped."""
-        text = "Set my_variable to 5"
-        assert strip_markdown(text) == "Set my_variable to 5"
-
-    @pytest.mark.parametrize(
-        "text",
-        ["foo__bar__baz", "Files test__one.py and test__two.py", "a__b c__d", "a__b\nc__d"],
-    )
-    def test_intraword_double_underscores_preserved(self, text: str) -> None:
-        """Intraword ``__`` runs are literal text, not bold delimiters.
-
-        The bold-underscore pass previously had no word-boundary guards, so any
-        two intraword ``__`` runs were deleted (``foo__bar__baz`` -> ``foobarbaz``).
-        """
-        assert strip_markdown(text) == text
-
-    @pytest.mark.parametrize(
-        ("text", "expected"),
-        [
-            ("Run my__script and __real bold__ ok", "Run my__script and real bold ok"),
-            ("(__bold__)", "(bold)"),
-            ("__bold__.", "bold."),
-            ("__init__", "init"),
-            ("call obj.__init__() now", "call obj.init() now"),
-            ("a**b**c", "abc"),
-        ],
-    )
-    def test_word_bounded_bold_still_stripped(self, text: str, expected: str) -> None:
-        """Bold delimiters at word boundaries (and intraword ``**``) still strip."""
-        assert strip_markdown(text) == expected
-
-    @pytest.mark.parametrize(
-        ("text", "expected"),
-        [
-            ("**left**__right__", "leftright"),
-            ("__left__**right**", "leftright"),
-            ("**__x__**", "x"),
-            ("__**x**__", "x"),
-            ("**__init__**", "init"),
-            ("[__x__](u)", "x u"),
-        ],
-    )
-    def test_bold_underscore_beside_other_markup_still_stripped(
-        self, text: str, expected: str
-    ) -> None:
-        """``__`` touching ``**`` is judged by the ``*`` CommonMark sees there.
-
-        Stripping ``**`` first exposed the word character inside it to the
-        intraword guard, so ``**left**__right__`` kept ``__right__`` for TTS.
-        """
-        assert strip_markdown(text) == expected
-        assert strip_markdown(text, trim=False) == expected
-
-    def test_multiple_formatting_combined(self) -> None:
-        text = "# Welcome\n\nThis is **bold** and *italic* with a [link](http://x.com)."
-        result = strip_markdown(text)
-        assert result == "Welcome\n\nThis is bold and italic with a link http://x.com."
-
-    def test_blank_lines_collapsed(self) -> None:
-        text = "Line one\n\n\n\nLine two"
-        assert strip_markdown(text) == "Line one\n\nLine two"
-
-    def test_trim_false_preserves_boundary_whitespace(self) -> None:
-        text = "Then "
-        assert strip_markdown(text, trim=False) == "Then "
-
-    def test_typical_llm_response(self) -> None:
-        """Simulate a typical LLM markdown response for voice output."""
-        text = (
-            "## How to Reset Your Password\n\n"
-            "Here are the steps:\n\n"
-            "1. Go to the **Settings** page\n"
-            "2. Click on *Security*\n"
-            "3. Select `Reset Password`\n\n"
-            "For more info, visit [our help page](https://example.com/help)."
-        )
-        result = strip_markdown(text)
-        assert "##" not in result
-        assert "**" not in result
-        assert "*Security*" not in result
-        assert "`" not in result
-        assert "[our help page]" not in result
-        assert "Settings" in result
-        assert "Security" in result
-        assert "Reset Password" in result
-        assert "our help page" in result
-        assert "https://example.com/help" in result
+@pytest.mark.parametrize(
+    "text",
+    ["[" * 2000, "[" * 2000 + ")", "[" * 2000 + "]", " ".join(["[label](()"] * 100)],
+    ids=["open", "open and a parenthesis", "open and one closed", "destinations"],
+)
+def test_brackets_without_a_partner_stay(text: str) -> None:
+    """A scan that looks for the partner of each one to the end of the text would take minutes."""
+    assert strip_markdown(text) == text
 
 
 # ── GFM task-list items ────────────────────────────────────────────
@@ -554,11 +381,7 @@ class TestStripMarkdown:
     ],
 )
 def test_strip_markdown_removes_task_list_checkboxes(text: str, expected: str) -> None:
-    """A GFM task-list checkbox is list decoration, like the bullet before it.
-
-    Leaving it in hands TTS ``[x]`` / ``[ ]`` to read aloud ("bracket x
-    bracket"), which is the artefact ``strip_markdown`` exists to remove.
-    """
+    """Otherwise TTS reads "bracket x bracket"."""
     assert strip_markdown(text) == expected
 
 
@@ -591,13 +414,7 @@ def test_strip_markdown_keeps_brackets_that_are_not_task_checkboxes(
 def test_strip_markdown_does_not_treat_escaped_asterisks_as_emphasis(
     text: str, acceptable: set[str]
 ) -> None:
-    """``\\*x\\*`` is literal text in Markdown, not italic.
-
-    The italic regex used to consume the ``*`` between the backslash and the
-    word, so ``\\*literal\\*`` became ``\\literal\\`` and TTS spoke
-    "backslash". The result must be either the untouched escape sequence or
-    the unescaped literal marker.
-    """
+    """The result is the escape itself or the bare marker. TTS must not say "backslash"."""
     assert strip_markdown(text) in acceptable
 
 
@@ -618,13 +435,6 @@ def test_strip_markdown_does_not_treat_escaped_asterisks_as_emphasis(
 def test_strip_markdown_does_not_treat_escaped_backticks_as_code_spans(
     text: str, expected: str, normalize_code_spans: bool
 ) -> None:
-    """``\\`x\\``` is literal text in Markdown, not an inline code span.
-
-    The inline-code regex used to open a span at the escaped backtick and take
-    the closing backslash into the code body, so ``\\`ls\\``` became
-    ``\\ls\\`` and TTS spoke "backslash" twice. The escaping backslash must be
-    dropped and the backtick kept, exactly as ``\\*`` becomes ``*``.
-    """
     assert strip_markdown(text, normalize_code_spans=normalize_code_spans) == expected
 
 
@@ -650,12 +460,7 @@ def test_strip_markdown_keeps_code_span_backslashes_literal(
 
 
 def test_strip_markdown_keeps_paragraph_break_inside_multi_paragraph_blockquote() -> None:
-    """A bare ``>`` line separates quoted paragraphs and must stay a paragraph break.
-
-    ``_BLOCKQUOTE_RE`` must only consume horizontal whitespace after ``>``; matching
-    the newline would swallow the marker-only line together with the next line's
-    marker and run the two quoted paragraphs together.
-    """
+    """A line with only ``>`` separates two quoted paragraphs."""
     assert strip_markdown("> Quote one.\n>\n> Quote two.") == "Quote one.\n\nQuote two."
 
 
@@ -668,12 +473,6 @@ def test_strip_markdown_keeps_paragraph_break_inside_multi_paragraph_blockquote(
     ],
 )
 def test_strip_markdown_strips_heading_inside_blockquote(text: str, expected: str) -> None:
-    """A quoted heading (``> # Title``) must lose its ``#`` marker like a bare one.
-
-    Stripping the ``>`` marker exposes the heading at the start of the line, the
-    same way it exposes a quoted horizontal rule (``> ---``), which already gets a
-    second pass.
-    """
     assert strip_markdown(text) == expected
 
 
@@ -695,11 +494,7 @@ def test_strip_markdown_strips_heading_inside_blockquote(text: str, expected: st
     ],
 )
 def test_strip_markdown_removes_atx_heading_closing_sequence(text: str, expected: str) -> None:
-    """``# Title #`` is an ATX heading whose trailing ``#`` run is only decoration.
-
-    ``_HEADING_RE`` strips the opening marker but used to leave the closing
-    sequence, so TTS spoke a stray "hash"/"pound" after the heading text.
-    """
+    """The ``#`` run after a heading is decoration too, and TTS would say "hash"."""
     assert strip_markdown(text) == expected
 
 
@@ -750,12 +545,7 @@ def test_strip_markdown_heading_closer_scan_handles_long_lines() -> None:
     ],
 )
 def test_strip_markdown_handles_multi_backtick_inline_code_spans(text: str, expected: str) -> None:
-    """A CommonMark code span delimited by N backticks must lose its delimiters.
-
-    ``_INLINE_CODE_RE`` only matched single-backtick spans, leaving stray
-    backticks in the TTS text. Double-backtick spans are the standard way to
-    embed a literal backtick in inline code.
-    """
+    """Two backticks are the usual way to put one backtick into inline code."""
     assert strip_markdown(text) == expected
 
 
@@ -838,11 +628,6 @@ def test_strip_markdown_inline_code_span_crosses_line_endings(text: str, expecte
     ],
 )
 def test_strip_markdown_inline_code_span_does_not_cross_blank_line(text: str) -> None:
-    """Backticks in different paragraphs must not pair into one code span.
-
-    A blank line ends the paragraph, so the opener and closer are literal
-    text; pairing them would hide the prose between them inside a span.
-    """
     assert strip_markdown(text) == text
 
 
@@ -863,13 +648,7 @@ def test_strip_markdown_fenced_code_wins_over_wrapped_inline_span() -> None:
 def test_strip_markdown_fence_run_inside_inline_span_is_span_content(
     normalize_code_spans: bool,
 ) -> None:
-    """A triple-backtick run inside a double-backtick span is code content.
-
-    The fenced pass used to stash ```` ```b``` ```` first; the inline pass then
-    wrapped that placeholder in the surrounding span, so the restore pass
-    never expanded it and ``a <sentinel>0<sentinel> c`` reached TTS.
-    CommonMark reads one span: the triple run cannot close a double-run span.
-    """
+    """Only a run of the same length closes a span, so there is one span here and no fence."""
     text = "``a ```b``` c``"
 
     assert strip_markdown(text, normalize_code_spans=normalize_code_spans) == "a ```b``` c"
@@ -911,12 +690,7 @@ def test_strip_markdown_fence_closer_takes_whole_backtick_run() -> None:
 def test_strip_markdown_fence_closer_leaves_the_next_fence_opener(
     text: str, expected: str, normalize_code_spans: bool
 ) -> None:
-    """A closer run with text after it on the line keeps a following opener.
-
-    Taking the whole run as the closer swallowed the next block's opening
-    backticks, so its info string and code were spoken with the fence after
-    them (``xjs y ```...``) and the streaming window stayed open.
-    """
+    """A fence that takes too many backticks as its end would open the next block early."""
     assert strip_markdown(text, normalize_code_spans=normalize_code_spans) == expected
 
 
@@ -936,22 +710,12 @@ def test_strip_markdown_fence_closer_leaves_the_next_fence_opener(
 def test_strip_markdown_stray_tick_never_pairs_across_long_fence_line(
     text: str, expected: str
 ) -> None:
-    """A fence line of four or more backticks ends the paragraph too.
-
-    Only exactly-three-backtick lines stopped an inline span, so a stray tick
-    before a ```` ```` ```` fence paired with a tick after the block, read the
-    block as one wrapped span and spoke its fence markers.
-    """
+    """A fence line of four or more backticks ends the paragraph too."""
     assert strip_markdown(text) == expected
 
 
 def test_strip_markdown_code_scan_stays_fast_on_fence_runs_after_ticks() -> None:
-    """Ticks left mid-run by a fence closer would rescan the paragraph each time.
-
-    With a closer that stopped after three backticks, every leftover tick
-    searched to the end of the text for a single-tick closer, so this input
-    took quadratic time.
-    """
+    """Every tick that is left over would search the rest of the text again."""
     text = "`a ```" * 20_000
 
     assert strip_markdown(text) == "`a " + "`aa " * 9_999 + "`a"
@@ -974,8 +738,6 @@ def test_strip_markdown_code_scan_stays_fast_on_fence_runs_after_ticks() -> None
 def test_strip_markdown_nested_backtick_runs_never_leak_placeholders(
     text: str, expected: str, normalize_code_spans: bool
 ) -> None:
-    from easycat.text.markdown import _SENTINEL_CHARS_RE
-
     result = strip_markdown(text, normalize_code_spans=normalize_code_spans)
 
     assert _SENTINEL_CHARS_RE.search(result) is None
@@ -1004,12 +766,7 @@ def test_strip_markdown_nested_backtick_runs_never_leak_placeholders(
 def test_strip_markdown_link_destination_is_not_treated_as_emphasis(
     text: str, expected: str
 ) -> None:
-    """Link rendering promises ``label URL``; the URL must survive verbatim.
-
-    The URL used to be spliced into the text before the emphasis passes ran,
-    so ``/_foo_`` (underscores after a non-word ``/``) was read as italic and
-    the spoken URL lost its underscores (gh 1209).
-    """
+    """The underscores in ``/_foo_`` belong to the address."""
     assert strip_markdown(text) == expected
     assert strip_markdown(text, trim=False) == expected
     assert strip_markdown(text, normalize_code_spans=True) == expected
@@ -1101,11 +858,6 @@ def test_strip_markdown_link_label_repeating_destination_is_kept_verbatim(
 def test_strip_markdown_nested_link_destinations_are_kept_verbatim(
     text: str, expected: str
 ) -> None:
-    """URLs of links nested in a label are stashed like the outer destination.
-
-    Label rendering recurses into nested links (gh 1209 follow-up); the inner
-    URL must get the same protection or its ``_`` / ``*`` read as emphasis.
-    """
     assert strip_markdown(text) == expected
     assert strip_markdown(text, trim=False, normalize_code_spans=True) == expected
 
@@ -1119,23 +871,12 @@ def test_strip_markdown_nested_link_destinations_are_kept_verbatim(
     ids=["number-line-before-paragraph", "number-line-before-text"],
 )
 def test_strip_markdown_keeps_lone_marker_line_content(text: str, expected: str) -> None:
-    """A line holding only ``42.`` after a paragraph line is prose, not a list item.
-
-    The ordered-list pass matches ``\\s+`` after the marker, which
-    spans the line ending, so the number is dropped from the spoken text and the
-    following line (or paragraph break) is glued on.
-    """
+    """A line with only ``42.`` below a line of text is prose, not a list item."""
     assert strip_markdown(text) == expected
 
 
 def test_strip_markdown_keeps_spaced_double_asterisk_operators() -> None:
-    """Whitespace-flanked ``**`` is not emphasis and must survive verbatim.
-
-    ``2 ** 10`` is already preserved, but with two operators the italic regex
-    treats the first ``*`` of the first ``**`` (left-flanked by ``**``) as an
-    opener and the last ``*`` of the second ``**`` as its closer, rewriting
-    the text to ``2 * 3 * 4``.
-    """
+    """With two operators, their inner asterisks could pass for a pair around "``* 3 *``"."""
     assert strip_markdown("2 ** 3 ** 4") == "2 ** 3 ** 4"
 
 
@@ -1163,11 +904,7 @@ def test_strip_markdown_keeps_spaced_double_asterisk_operators() -> None:
     ],
 )
 def test_strip_markdown_unescapes_punctuation_backslash_escapes(text: str, expected: str) -> None:
-    """CommonMark ``\\.``, ``\\!`` and ``\\(`` render as the bare punctuation.
-
-    Left in place, the backslash reaches a TTS provider, which reads
-    "five backslash dot zero zero".
-    """
+    """Otherwise TTS reads "five backslash dot zero zero"."""
     assert strip_markdown(text) == expected
 
 
@@ -1222,13 +959,7 @@ def test_strip_markdown_tilde_runs_that_are_not_fences(text: str) -> None:
     ids=["h2-numbered", "h1-numbered-with-body", "h3-two-digit", "h2-bold", "heading-then-list"],
 )
 def test_strip_markdown_keeps_section_number_of_numbered_heading(text: str, expected: str) -> None:
-    """``## 1. Getting started`` is a heading whose text is ``1. Getting started``.
-
-    An ATX heading's content is inline text (CommonMark 4.2), never a list
-    item, so the section number is part of what TTS should speak.  Stripping
-    the ``#`` opener leaves the number at the start of the line, where the
-    ordered-list pass then deletes it.
-    """
+    """The text of ``## 1. Getting started`` is not a list item, so the number is spoken."""
     assert strip_markdown(text) == expected
     assert strip_markdown(text, trim=False, normalize_code_spans=True) == expected
 
@@ -1261,11 +992,7 @@ def test_strip_markdown_removes_setext_level_two_underline(text: str) -> None:
     ],
 )
 def test_strip_markdown_removes_setext_level_one_underline(text: str) -> None:
-    """``Title`` over a ``=`` run is a CommonMark level-1 heading.
-
-    Only the heading text should reach TTS; the underline is decoration,
-    just like the ``---`` underline of a level-2 setext heading.
-    """
+    """A line of ``=`` makes the line above it a heading, as ``---`` does."""
     stripped = strip_markdown(text)
     assert "=" not in stripped
     assert "Summary" in stripped

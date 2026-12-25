@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from easycat.tts.cartesia import CartesiaTTSConfig as CartesiaTTSConfig
     from easycat.tts.deepgram import DeepgramTTS as DeepgramTTS
     from easycat.tts.deepgram import DeepgramTTSConfig as DeepgramTTSConfig
+    from easycat.tts.elevenlabs import ElevenLabsHTTPTTS as ElevenLabsHTTPTTS
     from easycat.tts.elevenlabs import ElevenLabsTTS as ElevenLabsTTS
     from easycat.tts.elevenlabs import ElevenLabsTTSConfig as ElevenLabsTTSConfig
     from easycat.tts.factory import available_tts_providers as available_tts_providers
@@ -35,6 +36,7 @@ else:
             "CartesiaTTSConfig": "easycat.tts.cartesia",
             "DeepgramTTS": "easycat.tts.deepgram",
             "DeepgramTTSConfig": "easycat.tts.deepgram",
+            "ElevenLabsHTTPTTS": "easycat.tts.elevenlabs",
             "ElevenLabsTTS": "easycat.tts.elevenlabs",
             "ElevenLabsTTSConfig": "easycat.tts.elevenlabs",
             "OpenAITTS": "easycat.tts.openai",

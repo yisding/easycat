@@ -1,295 +1,144 @@
-"""AEC (acoustic echo cancellation) diagnostics — pure-stdlib analysis.
+"""How well the echo canceller worked in one turn.
 
-The debugger aligns three audio tracks for one turn — the captured mic-in
-(near-end), the bot playback fed to the echo canceller as the far-end
-*reference*, and the *post-AEC* residual — and derives whether the canceller
-is actually subtracting the bot's own voice from the mic.
-
-All three tracks come from the journal:
-
-- **mic-in** — the audio stage's ``stage_start`` ``input_ref`` (raw mic bytes
-  before NR/AEC).
-- **reference** — the ``aec_reference_frame`` ``output_ref`` captured by
-  :meth:`easycat.session._stages.audio.AudioStage.record_reference` (the bot playback
-  handed to ``feed_reference``).
-- **post-AEC** — the audio stage's ``stage_complete`` ``output_ref`` (the
-  residual after NR + AEC).
-
-Diagnostics computed here:
-
-- **ERLE** (Echo Return Loss Enhancement): per-frame
-  ``10*log10(near_power / residual_power)`` in dB.  Higher is better — it is
-  how much echo the canceller removed.
-- **double-talk**: frames where both the reference (bot) and the mic (caller)
-  carry energy at once, where AEC is hardest and ERLE is least trustworthy.
-- **self-echo**: residual energy spikes in the post-AEC track that do NOT
-  coincide with a recorded interruption — i.e. the bot hearing itself, which
-  can trip a false barge-in.
-
-DEPENDENCY CONSTRAINT: ``numpy`` is NOT available to the debugger (the extra
-ships only ``aiohttp``).  Everything here is pure stdlib (``array``,
-``math``) so it works in a bare install.
+It compares three recorded tracks in windows of 20 ms: what came from the microphone
+(``raw_mic``), what the bot played (``reference``), and what the echo canceller left of the
+microphone (``post_aec``).
 """
 
 from __future__ import annotations
 
-import math
 from typing import Any
 
-from easycat.bundles.pcm import decode_pcm_mono
+import numpy as np
+import numpy.typing as npt
+
+from easycat.bundles.pcm import decode_pcm_mono, is_supported_width
 from easycat.bundles.turn_timeline import record_mono_ns
-from easycat.journal.record_fields import record_sequence
-from easycat.journal.records import AEC_REFERENCE_FRAME_NAME
+from easycat.debugger._audio import TurnAudio, turn_audio
+from easycat.debugger._sources import DebuggerSource
+from easycat.journal.record_fields import record_data
 
-# Track keys in the aligned view returned by :func:`align_tracks`.
-_MIC_IN = "mic_in"
-_REFERENCE = "reference"
-_POST_AEC = "post_aec"
+Levels = npt.NDArray[np.float64]
+
+FRAME_MS = 20
+
+# Loudness (RMS) of 16-bit samples.
+_SILENCE = 1.0
+_SPEECH = 200.0
+_LOUD = 1500.0
+
+# An interruption is logged a little before or after the caller gets loud.
+_INTERRUPTION_MARGIN = 5
 
 
-def _record_mono_ns(record: dict[str, Any]) -> int:
-    """Best-effort monotonic timestamp for ordering aligned frames.
+def loudness(audio: TurnAudio | None) -> Levels:
+    """Return the loudness (RMS) of each window."""
+    if audio is None:
+        return np.zeros(0)
+    fmt = audio.format
+    samples = decode_pcm_mono(audio.pcm, sample_width=fmt.sample_width, channels=fmt.channels)
+    starts = np.arange(0, len(samples), fmt.sample_rate * FRAME_MS // 1000)
+    if not len(starts):
+        return np.zeros(0)
+    power = np.add.reduceat(np.square(samples, dtype=np.float64), starts)
+    return np.sqrt(power / np.diff(starts, append=len(samples)))
 
-    Reads nested ``timing.mono_ns`` or a flat top-level ``mono_ns`` (SQLite /
-    crash-dump journals), falling back to the sequence number.
+
+def echo_reduction(raw_mic: Levels, post_aec: Levels) -> list[float | None]:
+    """Return by how many dB the echo canceller made each window quieter (ERLE).
+
+    A window in which the microphone was silent has None: there was no echo to remove.
     """
-    value = record_mono_ns(record)
-    if value is not None:
-        return value
-    seq = record_sequence(record)
-    return seq if seq is not None else 0
+    n = min(len(raw_mic), len(post_aec))
+    # Nothing at all can be left of a window, and that would be infinitely quieter.
+    quieter = np.maximum(raw_mic[:n], _SILENCE) / np.maximum(post_aec[:n], 1e-6)
+    decibels = 20 * np.log10(quieter)
+    return [
+        value if level > _SILENCE else None
+        for value, level in zip(decibels.tolist(), raw_mic.tolist(), strict=False)
+    ]
 
 
-def align_tracks(
-    records: list[dict[str, Any]],
-    *,
-    source: Any,
-    turn_id: str | None,
-) -> dict[str, list[dict[str, Any]]]:
-    """Group one turn's AEC tracks, ordered by ``timing.mono_ns``.
+def double_talk(reference: Levels, raw_mic: Levels) -> list[dict[str, int]]:
+    """Return the stretches in which the bot and the caller spoke at the same time.
 
-    Returns ``{"mic_in": [...], "reference": [...], "post_aec": [...]}`` where
-    each entry is ``{"sequence", "mono_ns", "ref", "pcm", "data"}``.  ``source``
-    must expose an ``artifact(ref) -> bytes | None`` resolver; frames whose
-    artifact cannot be resolved are dropped (the diagnostics degrade rather
-    than raise).  ``turn_id`` of ``None`` matches every turn.
+    An echo canceller has a hard time there, so a low echo reduction says less.
     """
-    tracks: dict[str, list[dict[str, Any]]] = {_MIC_IN: [], _REFERENCE: [], _POST_AEC: []}
-    resolve = getattr(source, "artifact", None)
+    n = min(len(reference), len(raw_mic))
+    both = (reference[:n] > _SPEECH) & (raw_mic[:n] > _SPEECH)
+    edges = np.flatnonzero(np.diff(both, prepend=False, append=False)).tolist()
+    return [
+        {"start": start, "end": end} for start, end in zip(edges[::2], edges[1::2], strict=True)
+    ]
+
+
+def self_echo(post_aec: Levels, interruptions: list[int]) -> list[dict[str, int]]:
+    """Return the windows in which the bot probably heard itself.
+
+    The echo canceller left them loud, although the caller did not interrupt there.
+    """
+    return [
+        {"frame": frame, "rms": int(level)}
+        for frame, level in enumerate(post_aec.tolist())
+        if level > _LOUD and all(abs(frame - i) > _INTERRUPTION_MARGIN for i in interruptions)
+    ]
+
+
+def _interruptions(
+    records: list[dict[str, Any]], turn_id: str, start_ns: int, frames: int
+) -> list[int]:
+    """Return the windows in which the caller interrupted the bot."""
+    found = []
     for record in records:
-        if turn_id is not None and record.get("turn_id") != turn_id:
-            continue
-        name = record.get("name")
-        data = record.get("data")
-        data = data if isinstance(data, dict) else {}
-        track: str | None = None
-        ref: Any = None
-        if name == AEC_REFERENCE_FRAME_NAME:
-            track = _REFERENCE
-            ref = record.get("output_ref")
-        elif data.get("stage") == "audio" and name == "stage_start":
-            track = _MIC_IN
-            ref = record.get("input_ref")
-        elif data.get("stage") == "audio" and name == "stage_complete":
-            track = _POST_AEC
-            ref = record.get("output_ref")
-        if track is None or not ref:
-            continue
-        pcm = resolve(ref) if callable(resolve) else None
-        if not pcm:
-            continue
-        sequence = record_sequence(record)
-        if sequence is None:
-            continue
-        tracks[track].append(
-            {
-                "sequence": sequence,
-                "mono_ns": _record_mono_ns(record),
-                "ref": ref,
-                "pcm": pcm,
-                "data": data,
-            }
+        started_speaking = (
+            record.get("name") == "turn_state_changed"
+            and record_data(record).get("to") == "user_speaking"
         )
-    for entries in tracks.values():
-        entries.sort(key=lambda item: (item["mono_ns"], item["sequence"]))
-    return tracks
-
-
-def _frame_rms(samples: list[int], start: int, end: int) -> float:
-    """Root-mean-square magnitude of ``samples[start:end]`` (0.0 when empty)."""
-    if end <= start:
-        return 0.0
-    acc = 0.0
-    for i in range(start, end):
-        s = samples[i]
-        acc += s * s
-    return math.sqrt(acc / (end - start))
-
-
-def frame_rms_series(
-    pcm: bytes,
-    *,
-    sample_width: int = 2,
-    channels: int = 1,
-    sample_rate: int = 16000,
-    frame_ms: int = 20,
-) -> list[float]:
-    """Per-frame RMS magnitudes for ``pcm`` at a fixed ``frame_ms`` window.
-
-    Unsupported widths (notably 8-bit mu-law) decode to an empty sample list
-    and therefore yield no frames, so the caller never sees mis-decoded
-    garbage.
-    """
-    samples = decode_pcm_mono(pcm, sample_width=sample_width, channels=channels)
-    if not samples:
-        return []
-    frame_len = max(1, int(sample_rate * frame_ms / 1000))
-    out: list[float] = []
-    for start in range(0, len(samples), frame_len):
-        out.append(_frame_rms(samples, start, min(start + frame_len, len(samples))))
-    return out
-
-
-def compute_erle(
-    mic_in_pcm: bytes,
-    post_aec_pcm: bytes,
-    *,
-    sample_width: int = 2,
-    channels: int = 1,
-    sample_rate: int = 16000,
-    frame_ms: int = 20,
-) -> dict[str, Any]:
-    """Per-frame Echo Return Loss Enhancement (ERLE) in dB.
-
-    For each aligned ``frame_ms`` window ERLE is
-    ``10*log10(near_power / residual_power)`` where *near* is the mic-in frame
-    and *residual* is the post-AEC frame.  A frame whose mic power is below a
-    tiny floor (near-silence) is skipped — ERLE is undefined when there is no
-    echo to cancel.  A near-zero residual is clamped to a small floor so a
-    perfect cancellation reports a large finite dB value instead of ``inf``.
-
-    Returns ``{"frame_ms", "frames": [<dB | None>...], "mean_db", "min_db",
-    "max_db"}`` where per-frame ``None`` marks a skipped (silent) frame and the
-    summary stats are computed over the measured frames only (``None`` when no
-    frame qualified).
-    """
-    near = frame_rms_series(
-        mic_in_pcm,
-        sample_width=sample_width,
-        channels=channels,
-        sample_rate=sample_rate,
-        frame_ms=frame_ms,
-    )
-    residual = frame_rms_series(
-        post_aec_pcm,
-        sample_width=sample_width,
-        channels=channels,
-        sample_rate=sample_rate,
-        frame_ms=frame_ms,
-    )
-    n = min(len(near), len(residual))
-    # Near-silence floor (below this the mic frame carries no echo to enhance).
-    silence_floor = 1.0
-    frames: list[float | None] = []
-    measured: list[float] = []
-    for i in range(n):
-        near_rms = near[i]
-        if near_rms <= silence_floor:
-            frames.append(None)
+        if record.get("turn_id") != turn_id or not (
+            started_speaking or record.get("name") == "assistant_interruption_notified"
+        ):
             continue
-        # Clamp the residual away from zero so a perfect null reports a finite,
-        # large positive dB rather than dividing by zero.
-        residual_rms = max(residual[i], 1e-6)
-        erle_db = 20.0 * math.log10(near_rms / residual_rms)
-        frames.append(erle_db)
-        measured.append(erle_db)
-    summary: dict[str, Any] = {
-        "frame_ms": frame_ms,
-        "frames": frames,
-        "mean_db": (sum(measured) / len(measured)) if measured else None,
-        "min_db": min(measured) if measured else None,
-        "max_db": max(measured) if measured else None,
-        "measured_frames": len(measured),
+        at_ns = record_mono_ns(record)
+        if at_ns is not None:
+            frame = (at_ns - start_ns) // (FRAME_MS * 1_000_000)
+            found.append(min(max(0, frame), frames - 1))
+    return found
+
+
+def aec_diagnostics(source: DebuggerSource, turn_id: str) -> dict[str, Any]:
+    """Return the checks of one turn, for ``/api/aec``. Without a reference they are empty."""
+    tracks = {
+        track: turn_audio(source, turn_id, track) for track in ("raw_mic", "reference", "post_aec")
     }
-    return summary
+    result: dict[str, Any] = {
+        "turn_id": turn_id,
+        "has_reference": tracks["reference"] is not None,
+        "tracks": {
+            track: {"frame_count": len(audio.frames) if audio else 0}
+            for track, audio in tracks.items()
+        },
+    }
+    widths = {audio.format.sample_width for audio in tracks.values() if audio}
+    if not all(map(is_supported_width, widths)):
+        reason = f"Echo checks need 16-bit audio, not samples of {min(widths)} byte"
+        return {**result, "unsupported": True, "reason": reason}
 
-
-def detect_double_talk(
-    reference_rms: list[float],
-    mic_rms: list[float],
-    *,
-    thresh: float = 200.0,
-) -> list[dict[str, int]]:
-    """Find contiguous frame bands where reference AND mic both carry energy.
-
-    Double-talk is when the bot (reference/far-end) and the caller (mic/near-end)
-    speak simultaneously — the regime where AEC struggles and ERLE is least
-    trustworthy.  A frame counts as double-talk when both per-frame RMS series
-    exceed ``thresh``.  Returns a list of ``{"start": <frame>, "end": <frame>}``
-    half-open bands (``end`` exclusive) so the UI can shade them.
-    """
-    n = min(len(reference_rms), len(mic_rms))
-    bands: list[dict[str, int]] = []
-    run_start: int | None = None
-    for i in range(n):
-        both = reference_rms[i] > thresh and mic_rms[i] > thresh
-        if both and run_start is None:
-            run_start = i
-        elif not both and run_start is not None:
-            bands.append({"start": run_start, "end": i})
-            run_start = None
-    if run_start is not None:
-        bands.append({"start": run_start, "end": n})
-    return bands
-
-
-def detect_self_echo(
-    post_aec_pcm: bytes,
-    interruption_frames: list[int],
-    *,
-    sample_width: int = 2,
-    channels: int = 1,
-    sample_rate: int = 16000,
-    frame_ms: int = 20,
-    spike_thresh: float = 1500.0,
-    guard_frames: int = 5,
-) -> list[dict[str, int]]:
-    """Find post-AEC energy spikes that do NOT coincide with an interruption.
-
-    A residual spike in the post-AEC track means the canceller failed to remove
-    the bot's own voice — *unless* the caller really did speak there (a genuine
-    barge-in), in which case a ``turn_state_changed``/interruption record sits
-    nearby.  ``interruption_frames`` is the list of frame indices at which an
-    interruption was recorded; a spike within ``guard_frames`` of any of them is
-    treated as a real barge-in and NOT flagged.  Spikes with no coincident
-    interruption are returned as ``{"frame": <i>, "rms": <int>}`` self-echo hits.
-    """
-    rms = frame_rms_series(
-        post_aec_pcm,
-        sample_width=sample_width,
-        channels=channels,
-        sample_rate=sample_rate,
-        frame_ms=frame_ms,
-    )
-    interruptions = sorted({int(f) for f in interruption_frames})
-
-    def _near_interruption(frame: int) -> bool:
-        return any(abs(frame - it) <= guard_frames for it in interruptions)
-
-    hits: list[dict[str, int]] = []
-    for i, value in enumerate(rms):
-        if value <= spike_thresh:
-            continue
-        if _near_interruption(i):
-            continue
-        hits.append({"frame": i, "rms": int(value)})
-    return hits
-
-
-__all__ = [
-    "align_tracks",
-    "compute_erle",
-    "detect_double_talk",
-    "detect_self_echo",
-    "frame_rms_series",
-]
+    raw_mic, reference, post_aec = map(loudness, tracks.values())
+    reduction = echo_reduction(raw_mic, post_aec)
+    measured = [value for value in reduction if value is not None]
+    interruptions: list[int] = []
+    if (cleaned := tracks["post_aec"]) and cleaned.start_ns is not None and len(post_aec):
+        interruptions = _interruptions(
+            source.records(), turn_id, cleaned.start_ns, frames=len(post_aec)
+        )
+    return {
+        **result,
+        "frame_ms": FRAME_MS,
+        "erle": {
+            "frames": reduction,
+            "mean_db": sum(measured) / len(measured) if measured else None,
+        },
+        "double_talk": double_talk(reference, raw_mic),
+        "self_echo": self_echo(post_aec, interruptions),
+        "interruption_frames": interruptions,
+    }

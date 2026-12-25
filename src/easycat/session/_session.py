@@ -33,7 +33,6 @@ from easycat.providers import (
 from easycat.session._action_runner import SessionActionRunner
 from easycat.session._application_records import (
     application_record_data,
-    application_record_tags,
     validate_application_record_name,
 )
 from easycat.session._caller_id import CallerIdState
@@ -646,7 +645,6 @@ class Session:
         *,
         data: dict[str, Any],
         turn_id: str | None = _APPLICATION_TURN_ID_OMITTED,  # type: ignore[assignment]
-        tags: object = frozenset(),
     ) -> None:
         """Append an application event to the live session journal.
 
@@ -656,7 +654,6 @@ class Session:
         self._raise_if_stopped()
         validate_application_record_name(name)
         snapshot = application_record_data(data)
-        frozen_tags = application_record_tags(tags)
         inherit_turn_id = turn_id is _APPLICATION_TURN_ID_OMITTED
         names_a_turn = isinstance(turn_id, str) and turn_id.strip()
         if not (inherit_turn_id or turn_id is None or names_a_turn):
@@ -666,7 +663,6 @@ class Session:
             kind=JournalRecordKind.EVENT,
             turn_id=None if inherit_turn_id else turn_id,
             data=snapshot,
-            tags=frozen_tags,
             inherit_turn_id=inherit_turn_id,
         )
         if sequence is not None and sequence < 0:

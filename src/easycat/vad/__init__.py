@@ -1,16 +1,7 @@
-"""Voice Activity Detection implementations: Silero, FunASR and TEN.
+"""Voice activity detection: when the caller starts and stops speaking.
 
-Each backend implements the ``VADProvider`` protocol from
-``easycat.providers``:
-
-    async def process(self, chunk: AudioChunk) -> AsyncIterator[Event]
-    def configure(self, ...) -> None
-
-The factory function :func:`create_vad` selects the best available backend
-with automatic fallback from Silero -> FunASR -> TEN.  TEN VAD is
-installed via the ``ten-vad`` optional extra; its binaries are not bundled
-because the upstream license is incompatible with this project's
-redistribution terms.
+:func:`create_vad` builds the first of Silero, FunASR and TEN that can run here. Your own VAD
+is any class with the two methods of :class:`easycat.providers.VADProvider`.
 """
 
 from __future__ import annotations
@@ -20,8 +11,6 @@ from easycat.vad.factory import (
     VADConfig,
     available_vad_providers,
     create_vad,
-    is_vad_config,
-    parse_vad_string,
     register_vad_provider,
 )
 from easycat.vad.funasr import FunASROnnxVAD
@@ -36,7 +25,5 @@ __all__ = [
     "VADConfig",
     "available_vad_providers",
     "create_vad",
-    "is_vad_config",
-    "parse_vad_string",
     "register_vad_provider",
 ]

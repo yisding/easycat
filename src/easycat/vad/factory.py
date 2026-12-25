@@ -3,101 +3,59 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Literal, TypeAlias
+from typing import Any, get_args
 
-from easycat._internal.numeric import require_positive_int, require_probability
+from easycat._internal.choices import require_choice
+from easycat._internal.numeric import (
+    require_non_negative_number,
+    require_positive_int,
+    require_probability,
+)
 from easycat._internal.provider_catalog import ProviderCatalog
 from easycat._internal.provider_instances import VAD_INSTANCE_METHODS
 from easycat.providers import VADProvider
 from easycat.vad.base import (
-    _DEFAULT_VAD_SENSITIVITY,
-    _VALID_VAD_BACKENDS,
+    DEFAULT_MIN_SILENCE_MS,
+    DEFAULT_MIN_SPEECH_MS,
+    DEFAULT_SENSITIVITY,
     VADBackend,
-    _validate_non_negative_ms,
-    _validate_vad_backend,
 )
-from easycat.vad.funasr import _FUNASR_DEFAULT_CHUNK_MS, _FUNASR_DEFAULT_MODEL, FunASROnnxVAD
+from easycat.vad.funasr import FUNASR_DEFAULT_CHUNK_MS, FUNASR_DEFAULT_MODEL, FunASROnnxVAD
 from easycat.vad.silero import SileroVAD
-from easycat.vad.ten import _TEN_DEFAULT_SENSITIVITY, TenVAD
+from easycat.vad.ten import TEN_DEFAULT_SENSITIVITY, TenVAD
 
 logger = logging.getLogger(__name__)
 
-_ConcreteVADBackend: TypeAlias = Literal["silero", "funasr", "ten"]
+_BACKENDS: tuple[VADBackend, ...] = get_args(VADBackend)
 
 
 @dataclass(slots=True)
 class VADConfig:
-    """Configuration for VAD factory."""
+    """Which model listens for speech, and when it reports a start and a stop."""
 
-    # "silero", "funasr", "ten", or "auto" (tries them in that order)
+    # "auto" takes the first of silero, funasr and ten that can run here.
     backend: VADBackend = "auto"
-    # FunASR-specific
-    funasr_model_dir: str = _FUNASR_DEFAULT_MODEL
-    funasr_chunk_size_ms: int = _FUNASR_DEFAULT_CHUNK_MS
+    funasr_model_dir: str = FUNASR_DEFAULT_MODEL
+    funasr_chunk_size_ms: int = FUNASR_DEFAULT_CHUNK_MS
     funasr_device_id: str | int = "-1"
     funasr_quantize: bool = False
     funasr_intra_op_num_threads: int = 4
-    # Shared VAD settings
-    # min_speech_duration_ms doubles as the only barge-in debounce: a
-    # confirmed VADStartSpeaking during bot playback cancels in-flight
-    # TTS/agent work, so keep it high enough to reject residual echo,
-    # coughs, and brief background noise.
-    min_speech_duration_ms: int = 250
-    min_silence_duration_ms: int = 50
+    # Speech of this length also interrupts the bot, and nothing else filters it. Keep it
+    # long enough that a cough or some echo does not count.
+    min_speech_duration_ms: float = DEFAULT_MIN_SPEECH_MS
+    min_silence_duration_ms: float = DEFAULT_MIN_SILENCE_MS
+    # ``None`` is the default of the backend.
     sensitivity: float | None = None
 
     def __post_init__(self) -> None:
-        self.backend = _validate_vad_backend(self.backend)
+        require_choice("VADConfig.backend", self.backend, _BACKENDS)
         require_positive_int("funasr_chunk_size_ms", self.funasr_chunk_size_ms)
         require_positive_int("funasr_intra_op_num_threads", self.funasr_intra_op_num_threads)
-        _validate_non_negative_ms("min_speech_duration_ms", self.min_speech_duration_ms)
-        _validate_non_negative_ms("min_silence_duration_ms", self.min_silence_duration_ms)
+        require_non_negative_number("min_speech_duration_ms", self.min_speech_duration_ms)
+        require_non_negative_number("min_silence_duration_ms", self.min_silence_duration_ms)
         if self.sensitivity is not None:
             require_probability("sensitivity", self.sensitivity)
-
-
-@dataclass(frozen=True, slots=True)
-class _VADBackendSpec:
-    name: _ConcreteVADBackend
-    label: str
-    factory: Callable[[VADConfig], VADProvider]
-    default_sensitivity: float = _DEFAULT_VAD_SENSITIVITY
-
-
-@dataclass(frozen=True, slots=True)
-class _VADBackendFailure:
-    backend: _VADBackendSpec
-    error: RuntimeError | ImportError
-
-
-def _build_silero(_config: VADConfig) -> VADProvider:
-    return SileroVAD()
-
-
-def _build_funasr(config: VADConfig) -> VADProvider:
-    return FunASROnnxVAD(
-        model_dir=config.funasr_model_dir,
-        chunk_size_ms=config.funasr_chunk_size_ms,
-        device_id=config.funasr_device_id,
-        quantize=config.funasr_quantize,
-        intra_op_num_threads=config.funasr_intra_op_num_threads,
-    )
-
-
-def _build_ten(_config: VADConfig) -> VADProvider:
-    return TenVAD()
-
-
-_AUTO_BACKENDS: tuple[_VADBackendSpec, ...] = (
-    _VADBackendSpec("silero", "Silero", _build_silero),
-    _VADBackendSpec("funasr", "FunASR", _build_funasr),
-    _VADBackendSpec("ten", "TEN", _build_ten, _TEN_DEFAULT_SENSITIVITY),
-)
-_BACKEND_BY_NAME: dict[_ConcreteVADBackend, _VADBackendSpec] = {
-    backend.name: backend for backend in _AUTO_BACKENDS
-}
 
 
 # The built-in backends share ``VADConfig``, so they are names here rather than
@@ -106,81 +64,65 @@ _CATALOG = ProviderCatalog(
     "VAD",
     instance_methods=VAD_INSTANCE_METHODS,
     entry_point_group="easycat.vad_providers",
-    builtin_names=_VALID_VAD_BACKENDS,
-    builtin_config=lambda name: VADConfig(backend=_validate_vad_backend(name)),
+    builtin_names=_BACKENDS,
+    builtin_config=lambda name: VADConfig(backend=name),  # type: ignore[arg-type]
 )
 
 register_vad_provider = _CATALOG.register
 available_vad_providers = _CATALOG.available_names
-parse_vad_string = _CATALOG.parse_string
-
-
-def is_vad_config(value: object) -> bool:
-    """True when ``value`` is a built-in or registered VAD config."""
-    return isinstance(value, VADConfig) or _CATALOG.is_config_instance(value)
 
 
 def create_vad(config: Any = None) -> VADProvider:
-    """Create the best available VAD provider.
+    """Build a VAD from a backend name, a config, or nothing for the best one installed.
 
-    Selection order:
-      1. If config.backend == "silero": use Silero (fail if unavailable)
-      2. If config.backend == "ten": use TEN VAD (fail if unavailable)
-      3. If config.backend == "funasr": use FunASR ONNX VAD (fail if unavailable)
-      4. If config.backend == "auto" (default):
-         - Try Silero first (permissively-licensed, bundled ONNX model)
-         - Fall back to FunASR ONNX VAD
-         - Fall back to TEN VAD (PyPI ``ten-vad`` if user installed it)
-
-    Returns an object satisfying the VADProvider protocol.
+    ``"auto"`` tries Silero, then FunASR, then TEN. Naming a backend raises
+    ``RuntimeError`` when that one cannot run here.
     """
     if isinstance(config, str):
-        config = parse_vad_string(config)
+        config = _CATALOG.parse_string(config)
     if config is None:
         config = VADConfig()
     if not isinstance(config, VADConfig):
         return _CATALOG.create(config)
-    backend = _validate_vad_backend(config.backend)
-    if backend == "auto":
-        return _create_first_available(config)
-    return _create_backend(_BACKEND_BY_NAME[backend], config)
+    require_choice("VADConfig.backend", config.backend, _BACKENDS)
+    if config.backend != "auto":
+        return _create_backend(config.backend, config)
 
-
-def _create_backend(backend: _VADBackendSpec, config: VADConfig) -> VADProvider:
-    provider = backend.factory(config)
-    sensitivity = (
-        config.sensitivity if config.sensitivity is not None else backend.default_sensitivity
-    )
-    provider.configure(
-        min_speech_duration_ms=config.min_speech_duration_ms,
-        min_silence_duration_ms=config.min_silence_duration_ms,
-        sensitivity=sensitivity,
-    )
-    return provider
-
-
-def _create_first_available(config: VADConfig) -> VADProvider:
-    failures: list[_VADBackendFailure] = []
-    for index, backend in enumerate(_AUTO_BACKENDS):
+    failures: dict[str, Exception] = {}
+    for backend in ("silero", "funasr", "ten"):
         try:
             return _create_backend(backend, config)
         except (RuntimeError, ImportError) as exc:
-            failures.append(_VADBackendFailure(backend, exc))
-            next_backend = _AUTO_BACKENDS[index + 1] if index + 1 < len(_AUTO_BACKENDS) else None
-            if next_backend is None:
-                logger.info("%s VAD not available either", backend.label)
-            else:
-                logger.info(
-                    "%s VAD not available, trying %s fallback",
-                    backend.label,
-                    next_backend.label,
-                )
-
-    cause = failures[-1].error if failures else None
-    raise _no_backend_available(failures) from cause
+            logger.info("The %s VAD cannot run here: %s", backend, exc)
+            failures[backend] = exc
+    raise _no_backend_available(failures) from failures["ten"]
 
 
-def _no_backend_available(failures: list[_VADBackendFailure]) -> RuntimeError:
+def _create_backend(backend: str, config: VADConfig) -> VADProvider:
+    default_sensitivity = DEFAULT_SENSITIVITY
+    vad: VADProvider
+    if backend == "funasr":
+        vad = FunASROnnxVAD(
+            model_dir=config.funasr_model_dir,
+            chunk_size_ms=config.funasr_chunk_size_ms,
+            device_id=config.funasr_device_id,
+            quantize=config.funasr_quantize,
+            intra_op_num_threads=config.funasr_intra_op_num_threads,
+        )
+    elif backend == "ten":
+        vad = TenVAD()
+        default_sensitivity = TEN_DEFAULT_SENSITIVITY
+    else:
+        vad = SileroVAD()
+    vad.configure(
+        min_speech_duration_ms=config.min_speech_duration_ms,
+        min_silence_duration_ms=config.min_silence_duration_ms,
+        sensitivity=default_sensitivity if config.sensitivity is None else config.sensitivity,
+    )
+    return vad
+
+
+def _no_backend_available(failures: dict[str, Exception]) -> RuntimeError:
     error = RuntimeError(
         "No VAD backend available. Install Silero VAD with: "
         "uv add 'easycat[silero-vad]' (repo: uv sync --extra silero-vad --group dev), "
@@ -189,6 +131,6 @@ def _no_backend_available(failures: list[_VADBackendFailure]) -> RuntimeError:
         "backend='funasr' and uv add 'easycat[funasr-vad]' "
         "(repo: uv sync --extra funasr-vad --group dev)."
     )
-    for failure in failures:
-        error.add_note(f"{failure.backend.label}: {type(failure.error).__name__}: {failure.error}")
+    for backend, exc in failures.items():
+        error.add_note(f"{backend}: {type(exc).__name__}: {exc}")
     return error

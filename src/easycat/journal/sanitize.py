@@ -1,10 +1,8 @@
-"""Config and journal safety defaults.
+"""Keep secrets out of journals and bundles.
 
-A hard-coded allowlist keeps obvious credentials out of the config snapshot in
-a bundle. The journal write filter always scrubs secrets and can
-optionally scrub PII, while its default deliberately preserves normal
-transcript, agent-output, and tool-result text so replay remains useful.
-Journal records and exported bundles therefore remain sensitive.
+A bundle shows only the settings on an allowlist. The journal write filter always removes
+secrets, and personal data on request. What was said and what tools returned stays in both,
+because a replay needs it, so they remain sensitive.
 """
 
 from __future__ import annotations
@@ -32,14 +30,12 @@ SAFE_CONFIG_FIELDS: frozenset[str] = frozenset(
         # Turn/pipeline policy
         "turn_taking",
         "smart_turn",
-        "smart_turn_sensitivity",
         "timeouts",
         "debug",
         "warmup",
         # Pipeline flags
         "capture_audio",
         "enable_noise_reduction",
-        "enable_echo_cancellation",
         "enable_vad",
         "auto_turn_from_stt_final",
         "strip_markdown",
@@ -52,9 +48,7 @@ SAFE_CONFIG_FIELDS: frozenset[str] = frozenset(
     }
 )
 
-# Secret-adjacent field name fragments — any config field whose name
-# contains one of these is unconditionally excluded, even if someone
-# accidentally adds it to the allowlist above.
+# A field with one of these in its name is left out, also when it is on the list above.
 _SECRET_FRAGMENTS: frozenset[str] = frozenset(
     {
         "key",
@@ -66,8 +60,7 @@ _SECRET_FRAGMENTS: frozenset[str] = frozenset(
     }
 )
 
-# A reprlib-style policy with an additional global node/output budget. Values
-# are diagnostics, so omission is preferable to recursive or unbounded export.
+# How much of a setting is shown.
 _SAFE_REPR_MAX_DEPTH = 6
 _SAFE_REPR_MAX_ITEMS = 16
 _SAFE_REPR_MAX_NODES = 128
@@ -88,12 +81,9 @@ def _is_secret_name(name: str) -> bool:
 
 
 def _safe_repr(val: Any) -> str:
-    """Render a bounded, redacted config representation.
+    """Show a setting without its secrets, whatever its size or shape.
 
-    Structured values are traversed without invoking arbitrary ``__repr__``
-    methods. The renderer bounds recursion depth, collection items, visited
-    nodes, scalar size, and final output size so cyclic or attacker-sized config
-    objects cannot exhaust snapshot and debug-export paths.
+    The ``__repr__`` of an object is never called: it may show a key.
     """
     rendered = _SafeRenderer().render(val)
     return _truncate_middle(rendered, _SAFE_REPR_MAX_OUTPUT_CHARS)
@@ -278,10 +268,8 @@ def _truncate_middle(value: str, max_chars: int) -> str:
 def safe_config_snapshot(config: object) -> dict[str, Any]:
     """Return a dict containing only allowlisted, non-secret config fields.
 
-    Accepts any object (typically ``EasyConfig`` or ``SessionParts``).
-    Fields are serialised via :func:`_safe_repr` which redacts secret
-    fields in nested dataclass values (e.g. provider configs that contain
-    ``api_key``) and avoids calling arbitrary object reprs.
+    *config* is any object with settings as attributes.  A provider config in it
+    keeps its place, with ``'***'`` for its key.
     """
     result: dict[str, Any] = {}
     for name in SAFE_CONFIG_FIELDS:
@@ -307,24 +295,16 @@ def apply_write_filter(
 ) -> JournalRecord:
     """Journal write-filter hook.
 
-    The default ``"secrets"`` policy scrubs credentials while preserving
-    replay-relevant customer content. ``"pii"`` additionally removes phone
-    numbers, URLs, request IDs, home paths, and unsafe text fields. Neither
-    mode makes a raw journal safe to share without export-time redaction.
+    ``"secrets"`` removes credentials.  ``"pii"`` also removes phone numbers, URLs,
+    request ids, home paths and text fields.  A journal is not safe to share with either.
     """
-    redacted_data = redact_value(record.data, policy=redaction)
-    if not isinstance(redacted_data, dict):
-        redacted_data = {}
-    redacted_error = _redact_error(record.error, redaction=redaction)
-    if (
-        not record.name.startswith("app.")
-        and redacted_data == record.data
-        and redacted_error == record.error
-    ):
-        return record
-    # Application records retain the rebuilt snapshot even when equal to the
-    # input so later caller mutations cannot rewrite an in-memory fact.
-    return replace(record, data=redacted_data, error=redacted_error)
+    # ``redact_value`` copies the data, so the caller cannot change a record afterwards.
+    data = redact_value(record.data, policy=redaction)
+    return replace(
+        record,
+        data=data if isinstance(data, dict) else {},
+        error=_redact_error(record.error, redaction=redaction),
+    )
 
 
 def _redact_error(

@@ -6,6 +6,8 @@ import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from easycat._internal.numeric import require_positive_int
+
 if TYPE_CHECKING:
     from easycat.session._turn_context import TurnContext
 
@@ -21,9 +23,7 @@ class AudioFormat:
 
     def __post_init__(self) -> None:
         for name in ("sample_rate", "channels", "sample_width"):
-            value = getattr(self, name)
-            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-                raise ValueError(f"{name} must be a positive integer")
+            require_positive_int(name, getattr(self, name))
 
     @property
     def frame_size(self) -> int:
@@ -64,9 +64,8 @@ class AudioChunk:
     # re-chunk outbound audio copy it onto delivered chunks so the session can
     # keep tones out of turn accounting and mask them under PII redaction.
     _easycat_dtmf_tone: bool = field(default=False, repr=False, compare=False)
-    # Last frame of an in-band DTMF burst: a buffering transport may start
-    # playout below its jitter-buffer pre-roll so a short burst is not held
-    # until unrelated later audio arrives.
+    # The last frame of a series of key tones. A transport that waits for more audio before
+    # it starts to play can start now.
     _easycat_dtmf_burst_end: bool = field(default=False, repr=False, compare=False)
 
     @property

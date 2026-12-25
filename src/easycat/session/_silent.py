@@ -79,7 +79,7 @@ class NoopVAD:
         self,
         *,
         min_speech_duration_ms: int = 250,
-        min_silence_duration_ms: int = 150,
+        min_silence_duration_ms: int = 50,
         sensitivity: float = 0.5,
     ) -> None:
         pass

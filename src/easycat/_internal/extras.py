@@ -120,3 +120,22 @@ def get_package_version(package: str) -> str:
         return version(package)
     except Exception:  # noqa: BLE001 a broken install must not break version reporting
         return "unknown"
+
+
+def make_version_info(
+    provider: str,
+    *,
+    model: str = "unknown",
+    api_version: str = "unknown",
+    package: str | None = None,
+) -> dict[str, str]:
+    """Build what ``version_info()`` of a provider returns.
+
+    *package* is the client library, and its installed version goes into the record.
+    """
+    return {
+        "provider": provider,
+        "model": model,
+        "api_version": api_version,
+        "sdk_version": get_package_version(package) if package else "unknown",
+    }

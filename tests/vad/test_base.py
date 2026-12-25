@@ -1,34 +1,56 @@
-"""Shared VAD state-machine (``_VADBase``) debounce tests."""
+"""The rules and the frame loop that every VAD backend shares."""
 
 from __future__ import annotations
 
+import asyncio
 import math
+import struct
 from fractions import Fraction
 from typing import Literal
 
 import pytest
 
+from easycat.audio.format import AudioChunk, AudioFormat
 from easycat.events import VADStartSpeaking, VADStopSpeaking
-from easycat.vad.base import _VADBase
+from tests.vad._helpers import LoudnessVAD, events_of, make_chunk, silence
 
 _LEAD_OFFSETS = range(0, 400, 7)
-_RATE_16K = 16_000
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"min_speech_duration_ms": -1}, "min_speech_duration_ms must be a non-negative number"),
+        ({"min_silence_duration_ms": -1}, "min_silence_duration_ms must be a non-negative number"),
+        ({"min_speech_duration_ms": float("nan")}, "min_speech_duration_ms"),
+        ({"min_silence_duration_ms": float("inf")}, "min_silence_duration_ms"),
+        ({"sensitivity": -0.1}, "sensitivity must be between 0 and 1"),
+        ({"sensitivity": 1.1}, "sensitivity must be between 0 and 1"),
+        ({"sensitivity": float("nan")}, "sensitivity must be a number between 0 and 1"),
+    ],
+)
+def test_configure_rejects_impossible_values(kwargs: dict[str, float], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        LoudnessVAD().configure(**kwargs)
+
+
+# ── Start and stop rules ─────────────────────────────────────────────
 
 
 def _frames_to_fire(
     *,
     frame_samples: int,
-    sample_rate: int = _RATE_16K,
+    sample_rate: int,
     min_ms: float,
     lead_frames: int,
     gate: Literal["start", "stop"],
 ) -> int:
-    """Return how many gate frames it takes to emit the gate's event.
+    """Return how many frames it takes until the event of *gate* comes.
 
-    ``lead_frames`` frames of the opposite state are consumed first so the gate
-    starts at a different absolute stream position.
+    ``lead_frames`` frames of the opposite come first, so that the count starts at another
+    position in the stream.
     """
-    vad = _VADBase()
+    vad = LoudnessVAD()
     vad.configure(min_speech_duration_ms=min_ms, min_silence_duration_ms=min_ms)
     if gate == "stop":
         vad._is_speaking = True
@@ -51,110 +73,27 @@ def _frames_to_fire(
 
 @pytest.mark.parametrize("gate", ["start", "stop"])
 @pytest.mark.parametrize(
-    ("frame_samples", "min_ms"),
-    [
-        (800, 250),  # FunASR default 50 ms chunk and min_speech_duration_ms
-        (512, 256),  # Silero 512 samples (32 ms) @ 16 kHz
-        (512, 320),
-        (512, 64),
-        (256, 160),  # TEN 256-sample (16 ms) hop @ 16 kHz
-        (160, 250),  # 10 ms chunks
-        (320, 150),  # 20 ms chunks, default min_silence_duration_ms
-    ],
-)
-def test_vad_debounce_frame_count_is_independent_of_stream_position(
-    frame_samples: int, min_ms: float, gate: Literal["start", "stop"]
-) -> None:
-    """Debounce must not depend on how much audio preceded the speech/silence.
-
-    The consumed-audio clock used to be a running float sum of frame durations,
-    so ``(now - start) * 1000`` could land just below a threshold that is an
-    exact multiple of the frame duration (e.g. 249.99999999999997 < 250) and
-    fire one frame late at some stream offsets only.
-    """
-    counts = {
-        _frames_to_fire(frame_samples=frame_samples, min_ms=min_ms, lead_frames=lead, gate=gate)
-        for lead in _LEAD_OFFSETS
-    }
-
-    # Start timestamp is the end of the first gate frame; fire when elapsed >= min.
-    frame_ms = frame_samples * 1000 // _RATE_16K
-    assert counts == {math.ceil(min_ms / frame_ms) + 1}
-
-
-@pytest.mark.parametrize("gate", ["start", "stop"])
-@pytest.mark.parametrize(
-    ("frame_samples", "min_ms", "expected"),
-    [
-        (512, 0, 1),  # zero threshold still fires on the first frame
-        (800, 260, 7),  # non-multiple threshold rounds up to the next frame
-        (800, 249.5, 6),  # fractional thresholds are honoured
-        (800, 250.5, 7),
-    ],
-)
-def test_vad_debounce_edge_thresholds_are_position_independent(
-    frame_samples: int, min_ms: float, expected: int, gate: Literal["start", "stop"]
-) -> None:
-    """Zero and non-multiple thresholds keep their nominal frame counts everywhere."""
-    counts = {
-        _frames_to_fire(frame_samples=frame_samples, min_ms=min_ms, lead_frames=lead, gate=gate)
-        for lead in _LEAD_OFFSETS
-    }
-
-    assert counts == {expected}
-
-
-@pytest.mark.parametrize("gate", ["start", "stop"])
-@pytest.mark.parametrize(
-    ("frame_samples", "sample_rate", "min_ms", "expected"),
-    [
-        # 7.8125 ms frames: 32 frames after the start frame are exactly 250 ms.
-        # Rounding each frame to 7812 us used to fire one frame late (34th).
-        (125, 16_000, 250, 33),
-        # 3.333... ms frames: 48 frames after the start frame are exactly
-        # 160 ms. Rounding each frame to 3333 us used to fire on the 50th frame.
-        (160, 48_000, 160, 49),
-    ],
-)
-def test_vad_debounce_is_exact_for_sub_microsecond_frame_durations(
-    frame_samples: int,
-    sample_rate: int,
-    min_ms: float,
-    expected: int,
-    gate: Literal["start", "stop"],
-) -> None:
-    """Frame durations that are not whole microseconds must not drift the gate."""
-    counts = {
-        _frames_to_fire(
-            frame_samples=frame_samples,
-            sample_rate=sample_rate,
-            min_ms=min_ms,
-            lead_frames=lead,
-            gate=gate,
-        )
-        for lead in _LEAD_OFFSETS
-    }
-
-    assert counts == {expected}
-
-
-@pytest.mark.parametrize("gate", ["start", "stop"])
-@pytest.mark.parametrize(
     ("frame_samples", "sample_rate", "min_ms"),
     [
-        # 9.1875 ms frames round *up* to 9188 us, which used to fire one frame
-        # early (1222 ms reached after 133 rounded frames vs 134 exact ones).
+        (800, 16_000, 250),  # FunASR, 50 ms
+        (512, 16_000, 256),  # Silero, 32 ms
+        (512, 16_000, 64),
+        (256, 16_000, 160),  # TEN, 16 ms
+        (512, 16_000, 0),  # the first frame is enough
+        (800, 16_000, 260),  # not a whole number of frames
+        (800, 16_000, 249.5),
+        (800, 16_000, 250.5),
+        # Frames that are not a whole number of microseconds, where a rounded sum drifts.
+        (125, 16_000, 250),
+        (160, 48_000, 160),
         (441, 48_000, 1222),
-        # 11.609977... ms frames round up to 11610 us: early at 1161 ms.
         (512, 44_100, 1161),
-        # 3.628117... ms frames round down to 3628 us: late at 439 ms.
         (160, 44_100, 439),
     ],
 )
-def test_vad_debounce_integer_ms_gate_is_exact_at_fractional_frame_duration(
-    frame_samples: int, sample_rate: int, min_ms: int, gate: Literal["start", "stop"]
+def test_the_wait_does_not_depend_on_the_position_in_the_stream(
+    frame_samples: int, sample_rate: int, min_ms: float, gate: Literal["start", "stop"]
 ) -> None:
-    """An integer-ms gate fires on the first frame whose exact elapsed time reaches it."""
     counts = {
         _frames_to_fire(
             frame_samples=frame_samples,
@@ -166,22 +105,91 @@ def test_vad_debounce_integer_ms_gate_is_exact_at_fractional_frame_duration(
         for lead in _LEAD_OFFSETS
     }
 
-    frames_after_start = math.ceil(Fraction(min_ms * sample_rate, 1000 * frame_samples))
-    assert counts == {frames_after_start + 1}
+    # The wait starts at the end of the first frame.
+    frames_after_first = math.ceil(Fraction(min_ms) * sample_rate / (1000 * frame_samples))
+    assert counts == {frames_after_first + 1}
 
 
-def test_vad_audio_clock_tracks_consumed_seconds_and_resets() -> None:
-    """The exact clock still exposes consumed audio in seconds and resets to zero."""
-    vad = _VADBase()
+async def test_a_burst_of_audio_is_measured_in_audio_and_not_in_clock_time() -> None:
+    vad = LoudnessVAD()
+    vad.configure(min_speech_duration_ms=250, min_silence_duration_ms=150)
 
-    for _ in range(3000):
-        now = vad._advance_audio_time(160, 48_000)
+    events = await events_of(vad, make_chunk(1000, n_samples=16_000), make_chunk(0, 16_000))
 
-    assert now == 10
-    assert float(vad._audio_time) == 10.0
+    assert events == [VADStartSpeaking, VADStopSpeaking]
+    assert vad._audio_time == Fraction(125 * 256, 16_000)
+
+
+# ── Frame loop ───────────────────────────────────────────────────────
+
+
+async def test_a_stereo_frame_that_was_cut_in_two_is_joined_before_the_downmix() -> None:
+    vad = LoudnessVAD()
+    fmt = AudioFormat(sample_rate=16_000, channels=2, sample_width=2)
+    data = struct.pack("<6h", 100, 300, 1_000, 2_000, 3_000, 4_000)
+
+    await events_of(vad, AudioChunk(data[:6], fmt), AudioChunk(data[6:], fmt))
+
+    assert vad._buffer == struct.pack("<3h", 200, 1_500, 3_500)
+
+
+async def test_a_long_chunk_lets_other_tasks_run_between_its_frames() -> None:
+    """Otherwise a cancelled turn waits for all the audio that came in before it."""
+    vad = LoudnessVAD()
+    frames_before_the_task: list[int] = []
+
+    async def note() -> None:
+        frames_before_the_task.append(len(vad.frames))
+
+    task = asyncio.create_task(note())
+    await events_of(vad, make_chunk(n_samples=256 * 3))
+    await task
+
+    assert frames_before_the_task == [1]
+    assert len(vad.frames) == 3
+
+
+@pytest.mark.parametrize(
+    ("first_rate", "second_rate"),
+    [(48_000, 16_000), (24_000, 16_000), (8_000, 16_000), (48_000, 24_000), (16_000, 48_000)],
+)
+async def test_no_audio_is_lost_when_the_source_rate_changes(
+    first_rate: int, second_rate: int
+) -> None:
+    vad = LoudnessVAD()
+
+    await events_of(
+        vad,
+        *(silence(15, first_rate) for _ in range(2)),
+        *(silence(15, second_rate) for _ in range(10)),
+    )
+
+    waiting = (len(vad._buffer) + vad._audio_resampler.pending_output_bytes) // 2
+    fed = 12 * 240
+    assert abs(len(vad.frames) * 256 + waiting - fed) <= 1
+    assert vad._audio_time == Fraction(len(vad.frames) * 256, 16_000)
+
+
+# ── Lifecycle ────────────────────────────────────────────────────────
+
+
+async def test_reset_forgets_the_audio_and_the_speech() -> None:
+    vad = LoudnessVAD()
+    vad.configure(min_speech_duration_ms=0)
+    assert await events_of(vad, make_chunk(1000, n_samples=300)) == [VADStartSpeaking]
 
     vad.reset()
 
-    assert float(vad._audio_time) == 0.0
-    assert vad._advance_audio_time(512, 16_000) == Fraction(32, 1000)
-    assert float(vad._audio_time) == 0.032
+    assert vad._buffer == b""
+    assert vad._audio_time == 0
+    assert await events_of(vad, make_chunk(1000, n_samples=300)) == [VADStartSpeaking]
+
+
+async def test_a_closed_vad_loads_its_model_again() -> None:
+    vad = LoudnessVAD()
+    vad.close()
+    assert vad._model is None
+
+    await events_of(vad, make_chunk())
+
+    assert vad._model is not None

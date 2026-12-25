@@ -33,7 +33,6 @@ def test_context_projection_keeps_only_allowlisted_diagnostics() -> None:
                     "sequence=42\nrecord_key=cp_42"
                 ),
             },
-            "tags": {"provider", "retry"},
         }
     )
 
@@ -63,7 +62,6 @@ def test_context_projection_keeps_only_allowlisted_diagnostics() -> None:
             "type": "ProviderError",
             "omitted_error_fields": 2,
         },
-        "tags": ["provider", "retry"],
     }
 
 

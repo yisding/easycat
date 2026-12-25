@@ -6,7 +6,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from easycat.session.interruption import _truncate_partial_text_to_boundary
-from easycat.text.open_markdown import has_unclosed_markdown_delimiters
+from easycat.text.open_markdown import markdown_open_state
 from easycat.text.sentences import split_at_sentence_boundaries
 
 
@@ -30,11 +30,10 @@ def test_truncate_partial_text_is_bounded_prefix(text: str, chars: int) -> None:
 
 
 @given(text=st.text(max_size=120))
-def test_has_unclosed_markdown_returns_bool_and_never_crashes(text: str) -> None:
-    assert isinstance(has_unclosed_markdown_delimiters(text), bool)
+def test_markdown_open_state_takes_any_text(text: str) -> None:
+    markdown_open_state(text)
 
 
 @given(text=st.text(alphabet=st.sampled_from(list("ab `*_~[]()\\")), max_size=40))
-def test_has_unclosed_markdown_stable_on_delimiter_soup(text: str) -> None:
-    # Focused on delimiter characters: must still return a bool, not raise.
-    assert isinstance(has_unclosed_markdown_delimiters(text), bool)
+def test_markdown_open_state_takes_any_mix_of_marks(text: str) -> None:
+    markdown_open_state(text)

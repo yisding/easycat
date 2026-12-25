@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Literal, Protocol
 
+from easycat._internal.numeric import require_positive_int
 from easycat.text.markdown import strip_markdown
 from easycat.tts.input import TTSInput, _map_ssml_text
 
@@ -18,8 +19,7 @@ PauseStyle = Literal["ssml", "ellipsis", "emdash"]
 MAX_SSML_BREAK_MS = 5_000
 _PAUSE_STYLES: frozenset[str] = frozenset({"ssml", "ellipsis", "emdash"})
 
-# Words that make a bare 7-digit "555-0100" clearly a phone number. Without
-# one, a dash-joined 3+4 digit pair is more often a range ("pages 100-2000").
+# Only after one of these is "555-0100" a phone number. Else it is more likely "pages 100-2000".
 _LOCAL_PHONE_CUES = (
     "call",
     "dial",
@@ -49,31 +49,22 @@ _LOCAL_PHONE_CUE_LOOKBEHIND = "|".join(
     for sep in (" ", ": ", ". ")
 )
 
-# Phone-number shapes paced by ``default_pronunciation_processors``. Explicit
-# groupings keep ISO dates, decimals, version strings, numeric ranges, and runs
-# of short numbers out of the match; separators are a single space, dot, or
-# dash, so a match never crosses a newline. The boundaries stop a match from
-# starting or ending inside a word, decimal, path, time, or longer
-# dash/dot-joined number, so the tail of a longer token is never paced alone.
+# Phone numbers. The groups are fixed, so that dates, decimals, versions and ranges do not
+# match. Neither does a part of a longer number, or a number over two lines.
 _DEFAULT_PHONE_PATTERN = (
     r"(?<![\w.+\-)/\\:])"
     r"(?:"
-    # Optional country code, then a 10-digit NANP number: "(415) 555-2671",
-    # "1(415)555-2671", "415-555-2671", "415 555 0142", "415.555.2671".
-    # A bare "1" prefix may touch only the parenthesised area code, so an
-    # 11-digit ID such as "12345678901" is not read as 1 + a 10-digit number.
+    # "(415) 555-2671", "415.555.2671". A bare 1 may only come before the ``(``, or an id of
+    # 11 digits would match.
     r"(?:\+\d{1,3}[ .-]?|1[ .-]?)?\(\d{3}\) ?\d{3}[ .-]?\d{4}"
     r"|(?:\+\d{1,3}[ .-]?|1[ .-])?(?:\d{3}[ .-]\d{3}[ .-]\d{4}|\d{10})"
     # 7-digit local number, only after a phone cue: "Call 555-0100".
     rf"|(?:{_LOCAL_PHONE_CUE_LOOKBEHIND})\d{{3}}-\d{{4}}"
-    # International numbers with a leading "+": "+44 20 7946 0958",
-    # "+44 7911 123456", "+91 98765 43210". The lookahead caps the total at
-    # the E.164 maximum of 15 digits, so groups need no width cap of their own.
+    # "+44 20 7946 0958". At most 15 digits, which is the limit of the standard.
     r"|\+(?=(?:\d[ .-]?){7,15}(?![ .-]?\d))\d{1,3}(?:[ .-]\d{1,12}){2,5}"
     r"|\+\d{7,15}"
     r")"
-    # A number may touch an attached extension ("2671x22", "2671ext22"); any
-    # other word character still marks a longer token.
+    # An extension may follow directly ("2671x22"), but no other letter.
     r"(?!(?!(?i:x|ext\.?)\d)\w|[.\-/:]\d)"
 )
 
@@ -101,11 +92,7 @@ def _to_ssml_payload(parts: list[str | _SSMLBreak]) -> TTSInput:
 def _map_ssml_payload(
     payload: TTSInput, transform: Callable[[str, str, str], str | None]
 ) -> TTSInput:
-    """Transform only the text of an SSML payload, keeping its markup.
-
-    Processors run as a serial chain, so earlier ``<break>`` tags and
-    wrappers such as ``<prosody>`` must survive a later processor's match.
-    """
+    """Change the text of an SSML payload, and leave its tags alone."""
     rendered = _map_ssml_text(payload.text, transform)
     if rendered is None:
         return payload
@@ -115,12 +102,10 @@ def _map_ssml_payload(
 def _matches_within(
     pattern: re.Pattern[str], run: str, before: str, after: str
 ) -> Iterator[tuple[int, int, re.Match[str]]]:
-    """Yield *pattern* matches inside *run*, judging lookarounds with its neighbours.
+    """Yield the matches of *pattern* in *run*, with their start and end.
 
-    *before* and *after* are the visible characters around an SSML text run,
-    so a whole-word term is not matched where a tag splits a longer word
-    (``Mc<emphasis>Donald</emphasis>``). A match must lie inside *run*; each
-    is yielded with its start and end offsets within *run*.
+    *before* and *after* are the characters around it, so that a word with a tag in the middle
+    (``Mc<emphasis>Donald</emphasis>``) is still one word.
     """
     text = f"{before}{run}{after}"
     offset = len(before)
@@ -179,17 +164,11 @@ class MarkdownStripProcessor:
 
 @dataclass(frozen=True)
 class PauseProcessor:
-    """Apply pause-insertion to text spans matched by a user regex.
+    """Adds pauses inside everything that matches ``pattern``, such as a phone number.
 
-    ``pattern`` finds spans to transform. Within each match, ``unit_pattern``
-    selects the units that should be separated by pauses (defaults to non-space
-    characters).
-
-    The default ``style="ellipsis"`` remains audible with the bundled
-    plain-text TTS providers. Use ``style="ssml"`` for exact ``pause_ms``
-    breaks only when the provider advertises native SSML support. For
-    ellipsis style, ``ellipsis_count`` controls single vs double cues
-    (``1`` => ``...``, ``2`` => ``... ...``).
+    A pause goes between each two things that match ``unit_pattern``; without one, between any two
+    characters. ``style="ellipsis"`` works with every voice; ``ellipsis_count`` makes it longer.
+    ``style="ssml"`` waits exactly ``pause_ms``, for a provider that reads SSML.
     """
 
     pattern: str
@@ -205,18 +184,9 @@ class PauseProcessor:
     def __post_init__(self) -> None:
         if self.style not in _PAUSE_STYLES:
             raise ValueError(f"unsupported pause style: {self.style!r}")
-        if (
-            isinstance(self.minimum_units, bool)
-            or not isinstance(self.minimum_units, int)
-            or self.minimum_units < 1
-        ):
-            raise ValueError("minimum_units must be a positive integer")
-        if self.style == "ellipsis" and (
-            isinstance(self.ellipsis_count, bool)
-            or not isinstance(self.ellipsis_count, int)
-            or self.ellipsis_count < 1
-        ):
-            raise ValueError("ellipsis_count must be a positive integer")
+        require_positive_int("minimum_units", self.minimum_units)
+        if self.style == "ellipsis":
+            require_positive_int("ellipsis_count", self.ellipsis_count)
         object.__setattr__(
             self, "_pattern_re", _compile_regex(self.pattern, self.flags, "pattern")
         )
@@ -228,9 +198,7 @@ class PauseProcessor:
 
     def process(self, payload: TTSInput, *, is_final: bool, is_streaming: bool) -> TTSInput:
         if payload.format == "ssml":
-            # Match only text between tags so earlier breaks and wrappers stay;
-            # the visible text around each run still bounds a match, so digits
-            # split by an inline tag are not paced as a shorter number.
+            # Only the text between the tags. A tag in the middle of a number does not split it.
             if self.style == "ssml":
                 return _map_ssml_payload(payload, self._render_ssml_run)
             return _map_ssml_payload(payload, self._render_plain_run)
@@ -299,15 +267,11 @@ def _compile_regex(pattern: str, flags: int, name: str) -> re.Pattern[str]:
 
 @dataclass(frozen=True)
 class PhoneticReplacementProcessor:
-    """Replace names/terms with pronunciation-friendly text before TTS.
+    """Writes names and terms the way they are pronounced.
 
-    The mapping is applied case-insensitively with whole-word boundaries to
-    avoid replacing partial substrings inside larger words.
-
-    All terms are replaced in a single pass over the original text, so a
-    spoken form is never rewritten by another entry (``{"Dr": "Doctor",
-    "Doctor": "Dok-tur"}`` speaks ``"Dr"`` as ``"Doctor"``). Where terms
-    overlap at the same position, the longest term wins.
+    Only whole words are replaced, in capitals or not, and each once: with
+    ``{"Dr": "Doctor", "Doctor": "Dok-tur"}``, "Dr" is spoken as "Doctor". When two terms start
+    at the same place, the longer one wins.
     """
 
     replacements: dict[str, str]
@@ -316,11 +280,7 @@ class PhoneticReplacementProcessor:
         if not self.replacements:
             return payload
 
-        # Longest terms first so "New York" wins over "York" at the same
-        # position; ``sorted`` is stable, so equal-length terms (including
-        # case-only duplicates) keep insertion order and the first one wins.
-        # An empty term matches at every non-word boundary and would inject
-        # its spoken form throughout the text, so it is ignored.
+        # The longest first, so that "New York" wins over "New". An empty term matches anywhere.
         entries = sorted(
             ((term, spoken) for term, spoken in self.replacements.items() if term),
             key=lambda item: len(item[0]),
@@ -329,21 +289,11 @@ class PhoneticReplacementProcessor:
         if not entries:
             return payload
         spoken_terms = [spoken for _term, spoken in entries]
-        # One capture group per term identifies which entry matched without
-        # re-deriving it from the matched text's case. Word boundaries are
-        # retained for all terms, including punctuation like "C++" (gh 1004).
+        # One group for each term, which tells below which one it was.
         alternation = "|".join(f"({re.escape(term)})" for term, _spoken in entries)
         pattern = re.compile(rf"(?<!\w)(?:{alternation})(?!\w)", flags=re.IGNORECASE)
 
-        # The spoken term is substituted through a callable so ``re`` never
-        # reads it as a replacement *template*.  Passing it directly made a
-        # backslash in a pronunciation — natural in this domain, for unit
-        # symbols and technical names — either corrupt speech or disable
-        # every pronunciation: ``"\alpha"`` emitted a BEL control character,
-        # ``"\1"`` injected the matched text, and ``"\d"`` raised a
-        # ``PatternError`` that ``apply_output_processors`` fails open on,
-        # silently dropping this processor for the rest of the session
-        # (gh 1101).
+        # As a function, because ``re`` gives backslashes in a replacement text a meaning.
         def _literal_replacement(match: re.Match[str]) -> str:
             assert match.lastindex is not None
             return spoken_terms[match.lastindex - 1]

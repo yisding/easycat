@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 import time
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -28,7 +28,6 @@ from easycat.session.debug import DebugConfig
 
 if TYPE_CHECKING:
     from easycat.app import VoiceApp
-    from easycat.session import Session
 
 __all__ = [
     "JUDGE_RUBRIC",
@@ -52,31 +51,16 @@ __all__ = [
 ]
 
 
-# ── Record sources ───────────────────────────────────────────────
-
-
 @runtime_checkable
 class RecordSource(Protocol):
-    """Anything that yields journal records as dicts.
-
-    Both :class:`~easycat.bundles.bundle.RunBundle` (loaded from a
-    ``.zip``) and :class:`TurnResult` (captured live by
-    :func:`run_text_turn`) satisfy this, so every ``assert_*`` helper
-    below works on either without conversion.
-    """
+    """Something with journal records: a :class:`RunBundle` or a :class:`TurnResult`."""
 
     def records(self) -> Iterable[dict[str, Any]]: ...
 
 
 @dataclass(frozen=True)
 class TurnResult:
-    """Journal-backed result of one text turn run by :func:`run_text_turn`.
-
-    Shares vocabulary with the bundle helpers: ``records()`` yields the
-    same dict shape as ``RunBundle.records()``, so ``assert_no_error``,
-    ``assert_turn_completed``, ``assert_regex`` etc. accept a
-    ``TurnResult`` directly.
-    """
+    """One turn that :func:`run_text_turn` ran, with its journal records."""
 
     turn_id: str
     user_input: str
@@ -89,20 +73,12 @@ class TurnResult:
         return iter(self.journal_records)
 
 
-# ── Loading ──────────────────────────────────────────────────────
-
-
 def load_bundle(path: str | Path) -> RunBundle:
-    """Load a :class:`RunBundle` from a ``.zip`` path.
-
-    Works equally well with bundles captured via
-    ``session.export_debug_bundle(...)`` and with the fixture bundles
-    checked into ``tests/fixtures/``.
-    """
+    """Open a recording that you saved with ``session.export_debug_bundle(...)``."""
     return RunBundle.load(Path(path))
 
 
-# ── Live text turns ──────────────────────────────────────────────
+# ── Running a turn ───────────────────────────────────────────────
 
 
 async def run_text_turn(bot: Any, user_input: str) -> TurnResult:
@@ -143,7 +119,7 @@ async def run_text_turns(bot: Any, user_inputs: Sequence[str]) -> list[TurnResul
     if isinstance(bot, Session):
         return [await _run_turn_on_session(bot, text) for text in inputs]
 
-    session = _text_session(bot)
+    session = _with_journal(bot).session("text")
     try:
         return [await _run_turn_on_session(session, text) for text in inputs]
     finally:
@@ -231,17 +207,6 @@ def _with_journal(bot: Any) -> VoiceApp:
     return app
 
 
-def _text_session(bot: Any) -> Session:
-    from easycat.config import EasyConfig, TextSessionConfig, create_text_session
-
-    if isinstance(bot, EasyConfig):
-        shared = {field.name for field in fields(TextSessionConfig)}
-        bot = TextSessionConfig(**{name: getattr(bot, name) for name in shared})
-    if isinstance(bot, TextSessionConfig):
-        return create_text_session(replace(bot, debug="light") if bot.debug == "off" else bot)
-    return _with_journal(bot).session("text")
-
-
 async def _run_turn_on_session(session: Any, user_input: str) -> TurnResult:
     from easycat.bundles.serialize import record_to_dict
 
@@ -269,17 +234,13 @@ async def _run_turn_on_session(session: Any, user_input: str) -> TurnResult:
     )
 
 
-# Name priority, NOT record order: scan for the first name, and only if no
-# record carries it fall through to the next.  A text turn's latency must keep
-# coming from text_turn_latency_ms even if a future release also emits
-# turn_total_latency_ms on the text path — the two measure different intervals.
+# The first of these that the turn has: a text turn writes the first, a voice turn the second.
 _LATENCY_METRIC_NAMES = ("text_turn_latency_ms", "turn_total_latency_ms")
 
 
 def _latency_ms(records: Sequence[dict[str, Any]], *, fallback: float) -> float:
-    """Return the first journal latency metric by name priority."""
-    for name in _LATENCY_METRIC_NAMES:  # outer loop = the priority
-        for record in records:  # inner loop = record order
+    for name in _LATENCY_METRIC_NAMES:
+        for record in records:
             if record.get("name") != name:
                 continue
             data = record.get("data")
@@ -288,56 +249,37 @@ def _latency_ms(records: Sequence[dict[str, Any]], *, fallback: float) -> float:
     return fallback
 
 
-# ── Iteration helpers ────────────────────────────────────────────
+# ── Reading records ──────────────────────────────────────────────
 
 
 def iter_records(source: RecordSource, *, name: str | None = None) -> Iterable[dict[str, Any]]:
-    """Iterate journal records, optionally filtering by event name.
-
-    Names match the :data:`JournalRecord.name` field emitted at record
-    creation.  The session's journal sink writes snake_case names
-    (``"turn_started"``, ``"stt_final"``, ``"agent_final"``,
-    ``"tool_call_started"``) — pass those here.
-    """
+    """Yield the records, or only those with *name*, such as ``"tool_call_started"``."""
     for record in source.records():
         if name is None or record.get("name") == name:
             yield record
 
 
 def turn_records(source: RecordSource, turn_id: str) -> list[dict[str, Any]]:
-    """Return every record that carries the given ``turn_id``."""
+    """Return the records of one turn."""
     return [r for r in source.records() if r.get("turn_id") == turn_id]
 
 
 def find_record(source: RecordSource, *, name: str) -> dict[str, Any] | None:
-    """Return the first record whose ``name`` matches, or ``None``."""
+    """Return the first record with *name*, or None."""
     for record in iter_records(source, name=name):
         return record
     return None
 
 
-# ── Assertion helpers ────────────────────────────────────────────
-#
-# Each helper raises ``AssertionError`` with a pytest-friendly message
-# so failing tests surface the offending record payload, not just a
-# boolean.  They stay deliberately independent of pytest so callers
-# outside a test context (e.g. a CLI `replay --fail-on-regression`
-# integration) can use them too.
+def _text_of_first(source: RecordSource, name: str) -> str:
+    record = find_record(source, name=name)
+    if record is None:
+        raise AssertionError(f"no {name!r} record in bundle")
+    data = record.get("data")
+    return str(data.get("text", "")) if isinstance(data, dict) else ""
 
 
-def _assistant_text(record: dict[str, Any]) -> str:
-    """Best-effort extraction of the assistant-reply text from a record.
-
-    Prefers ``data.text`` (what the session journal sink writes for
-    ``agent_final`` / ``stt_final``) and falls back to a top-level
-    ``text`` key for bundle variants that flatten it.
-    """
-    data = record.get("data") or {}
-    if isinstance(data, dict) and "text" in data:
-        return str(data["text"])
-    if "text" in record:
-        return str(record["text"])
-    return ""
+# ── Checks ───────────────────────────────────────────────────────
 
 
 def assert_exact_match(
@@ -346,17 +288,11 @@ def assert_exact_match(
     expected: str,
     event: str = "agent_final",
 ) -> None:
-    """Assert an event's text field equals ``expected`` exactly.
+    """Check that the bot said exactly *expected*.
 
-    Matches Vapi Evals' "exact match" method: deterministic content
-    checks are the baseline for non-semantic regressions.  Defaults to
-    ``agent_final`` — the name the session journal sink emits for
-    :class:`~easycat.events.AgentFinal`.
+    ``event="stt_final"`` checks the words of the caller instead.
     """
-    record = find_record(source, name=event)
-    if record is None:
-        raise AssertionError(f"no {event!r} record in bundle")
-    actual = _assistant_text(record)
+    actual = _text_of_first(source, event)
     if actual != expected:
         raise AssertionError(
             f"{event} text mismatch\n  expected: {expected!r}\n  actual:   {actual!r}"
@@ -370,26 +306,16 @@ def assert_regex(
     event: str = "agent_final",
     flags: int = 0,
 ) -> None:
-    """Assert an event's text field matches a regex pattern.
-
-    Complement to :func:`assert_exact_match` for flexible checks like
-    "mentions the user's name" or "ends with a question mark".
-    """
-    compiled = re.compile(pattern, flags)
-    record = find_record(source, name=event)
-    if record is None:
-        raise AssertionError(f"no {event!r} record in bundle")
-    actual = _assistant_text(record)
-    if not compiled.search(actual):
+    r"""Check that what the bot said matches *pattern*, such as ``r"\?$"`` for a question."""
+    actual = _text_of_first(source, event)
+    if not re.search(pattern, actual, flags):
         raise AssertionError(f"{event} text did not match /{pattern}/\n  actual: {actual!r}")
 
 
 def assert_turn_completed(source: RecordSource, turn_id: str | None = None) -> None:
-    """Assert the given turn emitted both ``turn_started`` and ``turn_ended``.
+    """Check that the turn started and also ended.
 
-    Catches pipeline hangs where a turn starts but never resolves —
-    the single most common "sessions feel broken" symptom. A :class:`TurnResult`
-    knows its turn, and for a bundle you say which one.
+    A :class:`TurnResult` knows its turn. For a bundle, say which one.
     """
     if turn_id is None:
         if not isinstance(source, TurnResult):
@@ -404,12 +330,7 @@ def assert_turn_completed(source: RecordSource, turn_id: str | None = None) -> N
 
 
 def assert_no_error(source: RecordSource, *, turn_id: str | None = None) -> None:
-    """Assert no journal record carries an ``error`` payload.
-
-    Scopes to a single turn when ``turn_id`` is provided so fixture
-    bundles that deliberately include a neighbouring failed turn still
-    exercise the happy-path assertion.
-    """
+    """Check that no record has an error, in one turn or in the whole recording."""
     iterator = turn_records(source, turn_id) if turn_id else source.records()
     for record in iterator:
         err = record.get("error")
@@ -428,12 +349,7 @@ def assert_tool_called(
     tool_name: str,
     event: str = "tool_call_started",
 ) -> None:
-    """Assert the agent invoked a specific tool at least once.
-
-    Reads the ``tool_name`` field that the session journal sink writes
-    from :class:`~easycat.events.ToolCallStarted` (see
-    ``_JOURNAL_ATTRS`` in ``session/_session.py``).
-    """
+    """Check that the agent called this tool at least once."""
     for record in iter_records(source, name=event):
         data = record.get("data") or {}
         if isinstance(data, dict) and data.get("tool_name") == tool_name:
@@ -441,9 +357,6 @@ def assert_tool_called(
     raise AssertionError(
         f"tool {tool_name!r} was never invoked (no {event} record with tool_name={tool_name!r})"
     )
-
-
-# ── Latency assertion ────────────────────────────────────────────
 
 
 _LATENCY_PERCENTILES = ("p50", "p90", "p95", "p99")
@@ -455,13 +368,10 @@ def assert_latency(
     max_ms: float,
     percentile: str = "p95",
 ) -> None:
-    """Assert turn latency stays under ``max_ms`` at the given percentile.
+    """Check that *percentile* of the turns took no longer than ``max_ms``.
 
-    Accepts one :class:`TurnResult`, one raw millisecond value, or any
-    iterable mixing the two.  Percentiles come from the same
-    :class:`~easycat.bundles.percentiles.LatencyPercentileStats` that
-    ``easycat latency`` prints, so a budget asserted here means the same
-    thing as the number read off a recorded call.
+    Give it one or more results, or times in milliseconds. ``easycat latency`` computes the
+    percentiles the same way.
     """
     from easycat.bundles.percentiles import LatencyPercentileStats
 
@@ -485,8 +395,6 @@ def assert_latency(
         )
 
 
-# ── LLM-as-judge ─────────────────────────────────────────────────
-
 _DEFAULT_LLM_JUDGE_MODEL = "gpt-5.6-luna"
 
 
@@ -503,13 +411,10 @@ Return JSON with keys {relevance, fluency, appropriate_length, reasoning}.
 
 
 def extract_transcript(source: RecordSource | TurnResult) -> str:
-    """Render a ``User: ... / Bot: ...`` transcript from a record source.
+    """Return the conversation as ``User: ...`` and ``Bot: ...``.
 
-    For a :class:`TurnResult` the captured input/response pair is used
-    directly.  For bundles, user lines come from ``stt_final`` (session
-    sink) or ``stt.final`` (stage-level) records and bot lines from
-    ``agent_final`` with a ``stage.tts.execute`` fallback — the same
-    vocabulary the teaching chapter 12 bundles use.
+    It also knows the record names ``stt.final`` and ``stage.tts.execute``, which the small journal
+    of the teaching chapters writes.
     """
     if isinstance(source, TurnResult):
         return f"User: {source.user_input}\nBot: {source.response}"
@@ -538,18 +443,13 @@ async def assert_llm_judge(
     model: str = _DEFAULT_LLM_JUDGE_MODEL,
     judge: Callable[[str, str], Awaitable[Mapping[str, Any]]] | None = None,
 ) -> dict[str, Any]:
-    """Judge a turn's transcript with an LLM rubric; assert every score.
+    """Let a model score the conversation, and check that each score is at least ``min_score``.
 
-    Promoted from teaching chapter 12 (``llm_judge.py``).  The default
-    judge calls OpenAI (requires ``OPENAI_API_KEY`` and the ``openai``
-    package); pass ``judge=`` — any ``async (transcript, rubric) ->
-    mapping`` — to substitute a stub in offline tests or another
-    provider in CI.
+    It asks OpenAI and needs ``OPENAI_API_KEY``. Pass your own ``judge``, an async function of
+    ``(transcript, rubric)`` that returns a dict, to ask another model, or none at all.
 
-    Every numeric dimension in the verdict must be ``>= min_score``.
-    Returns the full verdict dict (including ``reasoning``) so tests
-    can log or further inspect it.  Not a replacement for human evals:
-    LLM-as-judge is a fast triage layer, nothing more.
+    Returns the answer of the judge with its ``reasoning``. A model does not replace people who
+    listen.
     """
     transcript = extract_transcript(source)
     if judge is None:
@@ -570,7 +470,6 @@ async def assert_llm_judge(
 
 
 def _openai_judge(model: str) -> Callable[[str, str], Awaitable[Mapping[str, Any]]]:
-    """Build the default OpenAI-backed judge callable."""
     import json
     import os
 

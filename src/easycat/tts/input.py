@@ -18,13 +18,7 @@ TTSMarkerSupport = Literal["none", "provider_native"]
 
 @dataclass(frozen=True)
 class TTSInput:
-    """Input payload for TTS providers.
-
-    Attributes:
-        text: Text (or SSML markup) to synthesize.
-        format: Input format indicator. ``plain`` is raw text;
-            ``ssml`` indicates XML SSML markup.
-    """
+    """What a voice should say. ``format`` is ``"plain"``, or ``"ssml"`` for SSML markup."""
 
     text: str
     format: TTSInputFormat = "plain"
@@ -32,12 +26,9 @@ class TTSInput:
 
 @dataclass(frozen=True)
 class TTSInputPolicy:
-    """Provider-facing TTS input contract.
+    """Which kinds of :class:`TTSInput` a provider can take.
 
-    ``accepted_formats`` describes what the provider can receive natively.
-    EasyCat currently falls back by stripping unsupported SSML before calling
-    provider ``synthesize`` methods, which is represented by
-    ``unsupported_ssml="strip"``.
+    Before it calls one that does not list ``"ssml"``, EasyCat takes the tags out.
     """
 
     accepted_formats: Sequence[TTSInputFormat] = ("plain",)
@@ -121,11 +112,8 @@ class TTSInputPolicy:
 _SSML_INLINE_TAGS = frozenset({"emphasis", "say-as", "prosody", "sub", "phoneme", "lang", "w"})
 
 
-# One SSML tag.  A bare ``>`` is legal inside a quoted attribute value, so a
-# quoted value is matched as a unit rather than ending the tag at the first
-# ``>``.  ``<`` is not legal there, which bounds each attempt at the next tag
-# and keeps the scan linear.  The second alternative is the lenient fallback
-# for a tag whose quotes do not pair up.
+# A tag. A quoted value may contain a ``>``. The second half takes a tag whose quotes do not
+# match.
 _SSML_TAG_RE = re.compile(
     r"<(?=[^>])(?:/?\s*(?P<name>[A-Za-z][\w:-]*))?(?:\"[^\"<]*+\"|'[^'<]*+'|[^'\"<>]++)*+>"
     r"|<(?=[^>])(?:/?\s*(?P<loose_name>[A-Za-z][\w:-]*))?[^>]*>"
@@ -191,11 +179,10 @@ def _ssml_tag_effect(tag: re.Match[str] | None) -> tuple[bool, int]:
 
 
 def _split_ssml_pieces(text: str) -> list[tuple[str, str | None, bool]]:
-    """Split SSML into ``(raw, visible, transformable)`` text and markup pieces.
+    """Split SSML into ``(raw, visible, transformable)`` pieces of text and markup.
 
-    Markup has no visible text, except a word-breaking tag, which reads as a
-    space. Text inside ``say-as``, ``sub`` and ``phoneme`` is not
-    transformable.
+    Markup is not visible, except that a tag between two words reads as a space. The text inside
+    ``say-as``, ``sub`` and ``phoneme`` must stay as it is.
     """
     import html
 
@@ -218,16 +205,11 @@ def _split_ssml_pieces(text: str) -> list[tuple[str, str | None, bool]]:
 
 
 def _map_ssml_text(text: str, transform: Callable[[str, str, str], str | None]) -> str | None:
-    """Rewrite the text runs of SSML *text*, keeping all markup verbatim.
+    """Change the text between the tags, and leave the tags alone. None when nothing changes.
 
-    *transform* receives each run between tags, entity-unescaped, plus the
-    visible text before and after it in the whole document (``""`` at either
-    end, a space across a ``<break>`` or block tag), and returns replacement
-    SSML markup (escaped by the caller) or ``None`` to keep the run unchanged.
-    Inline tags are transparent for that context, so a whole-word check sees
-    ``Mc`` before ``<emphasis>Donald``, and a lookbehind sees ``Call`` before
-    ``<emphasis>555-0100``. Runs inside ``say-as``, ``sub``, and ``phoneme``
-    elements are never transformed. Returns ``None`` when no run changed.
+    *transform* gets a piece of text, and the visible text before and after it in the document, so
+    that it sees ``Mc`` before ``<emphasis>Donald``. It returns escaped SSML, or None for no
+    change.
     """
     pieces = _split_ssml_pieces(text)
     visible_text = "".join(visible or "" for _raw, visible, _transformable in pieces)
@@ -265,7 +247,7 @@ def strip_ssml_tags(text: str) -> str:
 
 
 def coerce_tts_input(payload: TTSInput | str) -> TTSInput:
-    """Accept legacy string input and normalize to ``TTSInput``."""
+    """Return *payload* as a :class:`TTSInput`. A string is plain text."""
     if isinstance(payload, TTSInput):
         return payload
     return TTSInput(text=payload, format="plain")

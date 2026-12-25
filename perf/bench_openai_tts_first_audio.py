@@ -16,10 +16,7 @@ import math
 from pathlib import Path
 from typing import TypedDict
 
-from easycat.tts.openai import (
-    _FIRST_AUDIO_CHUNK_BYTES,
-    _STEADY_AUDIO_CHUNK_BYTES,
-)
+from easycat.tts._http_base import FIRST_AUDIO_CHUNK_BYTES, STEADY_AUDIO_CHUNK_BYTES
 
 
 class DispatchMetrics(TypedDict):
@@ -61,12 +58,12 @@ def compare(
         raise ValueError("interval_ms must be non-negative")
 
     legacy = _first_dispatch(
-        target_bytes=_STEADY_AUDIO_CHUNK_BYTES,
+        target_bytes=STEADY_AUDIO_CHUNK_BYTES,
         network_chunk_bytes=network_chunk_bytes,
         interval_ms=interval_ms,
     )
     low_latency = _first_dispatch(
-        target_bytes=_FIRST_AUDIO_CHUNK_BYTES,
+        target_bytes=FIRST_AUDIO_CHUNK_BYTES,
         network_chunk_bytes=network_chunk_bytes,
         interval_ms=interval_ms,
     )
@@ -78,7 +75,7 @@ def compare(
         "network_interval_ms": interval_ms,
         "legacy_fixed_chunk": legacy,
         "low_latency_first_chunk": low_latency,
-        "steady_state_chunk_bytes": _STEADY_AUDIO_CHUNK_BYTES,
+        "steady_state_chunk_bytes": STEADY_AUDIO_CHUNK_BYTES,
         "saved_ms": saved_ms,
         "reduction_percent": (
             saved_ms / legacy["latency_ms"] * 100.0 if legacy["latency_ms"] else 0.0

@@ -939,9 +939,7 @@ async def test_elevenlabs_reconnect_on_silent_fresh_socket_still_ends_native_tur
 
     stt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k", final_transcript_timeout_s=0.05))
     stt._running = True
-    stt._audio_pending_commit = True
-    stt._audio_epoch = 1
-    stt._partial_text = "what time is it"
+    stt._handle_json_message({"message_type": "partial_transcript", "text": "what time is it"})
     committer, _stt, emitted, _no_turn, tm = _make_committer(
         stt=stt,  # type: ignore[arg-type]
         auto_turn=True,

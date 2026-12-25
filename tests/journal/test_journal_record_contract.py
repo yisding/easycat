@@ -227,6 +227,6 @@ def test_runtime_contract_rejects_wrong_kind_and_missing_keys() -> None:
         )
     validate_builtin_record(
         name="application_defined",
-        kind=JournalRecordKind.SPAN_START,
+        kind=JournalRecordKind.EVENT,
         data=None,
     )

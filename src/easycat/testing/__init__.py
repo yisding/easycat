@@ -48,7 +48,6 @@ if TYPE_CHECKING:
     from easycat.testing.scripted import ScriptedTurnProviders as ScriptedTurnProviders
     from easycat.testing.scripted import ScriptedVAD as ScriptedVAD
     from easycat.testing.scripted import scripted_session as scripted_session
-    from easycat.testing.scripted import scripted_turn_config as scripted_turn_config
     from easycat.testing.scripted import scripted_turn_providers as scripted_turn_providers
     from easycat.testing.scripted import silent_pcm16_chunk as silent_pcm16_chunk
     from easycat.testing.turns import JUDGE_RUBRIC as JUDGE_RUBRIC
@@ -107,7 +106,6 @@ else:
             "run_text_turn": "easycat.testing.turns",
             "run_text_turns": "easycat.testing.turns",
             "scripted_session": "easycat.testing.scripted",
-            "scripted_turn_config": "easycat.testing.scripted",
             "scripted_turn_providers": "easycat.testing.scripted",
             "silent_pcm16_chunk": "easycat.testing.scripted",
             "turn_records": "easycat.testing.turns",

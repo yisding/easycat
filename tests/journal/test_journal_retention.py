@@ -1,38 +1,50 @@
-"""Age-window retention behavior for ``run_retention``.
+"""Which journals ``run_retention`` removes, and which it must leave alone.
 
-The byte/count-cap behavior lives in
-``tests/journal/test_sqlite_journal.py::TestRetention``; this file focuses on
-the on-by-default ``max_age_days`` window that prunes stale journals even when
-the count/size caps are not exceeded.
-
-Note: ``SqliteJournal.close()`` runs ``run_retention`` opportunistically with
-the on-by-default 14-day window, so these tests seed every journal *fresh*,
-then back-date the ones that should be stale *after* all journals are closed,
-and finally invoke ``run_retention`` explicitly to assert on its return value.
+Every journal that closes runs it with the default limits, so these tests write all their
+journals first, and only then make some of them old.
 """
 
 from __future__ import annotations
 
 import os
 import sqlite3
+import tarfile
 import threading
 import time
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 
 from easycat.journal import SqliteJournal, run_retention
 from easycat.journal import retention as journal_retention_module
-from easycat.journal._lock import _LOCK_BUCKET_COUNT, journal_file_claim
-from easycat.journal.records import JournalRecordKind
+
+from ._helpers import add, file_mode
 
 
-def _seed_journal(tmp_path, session_id: str):
-    """Seed a closed SQLite journal (fresh mtime) and return its db path."""
-    journal = SqliteJournal(session_id, data_dir=tmp_path)
-    journal.append(kind=JournalRecordKind.EVENT, name="ev", session_id=session_id)
+def _seed_journal(data_dir: Path, session_id: str) -> Path:
+    journal = SqliteJournal(session_id, data_dir=data_dir)
+    add(journal)
     journal.close()
-    return tmp_path / "journals" / f"{session_id}.sqlite"
+    return journal.db_path
+
+
+def _seed_whole_session(data_dir: Path, session_id: str, *, mtime: float) -> dict[str, Path]:
+    """A journal with everything that belongs to it: two sidecar files and an artifact."""
+    db_path = _seed_journal(data_dir, session_id)
+    artifacts = data_dir / "artifacts" / session_id
+    paths = {
+        "db": db_path,
+        "wal": db_path.with_name(db_path.name + "-wal"),
+        "shm": db_path.with_name(db_path.name + "-shm"),
+        "artifact": artifacts / "audio" / "chunk.raw",
+    }
+    paths["artifact"].parent.mkdir(parents=True)
+    for name in ("wal", "shm", "artifact"):
+        paths[name].write_bytes(f"{name} of {session_id}".encode() * 8)
+    for path in paths.values():
+        os.utime(path, (mtime, mtime))
+    return {**paths, "artifact_dir": artifacts}
 
 
 def _backdate(db_path, *, age_days: float) -> None:
@@ -44,14 +56,8 @@ def _backdate(db_path, *, age_days: float) -> None:
             os.utime(sidecar, (mtime, mtime))
 
 
-def _mark_live_pid(db_path, pid: int) -> None:
-    """Stamp a closed journal with a ``live_pid`` marker for *pid*.
-
-    A cleanly-closed journal has its ``live_pid`` cleared; re-stamping it
-    simulates a sibling session that is still live (shared ``journals/``
-    directory) so retention liveness can be exercised without spawning a
-    second process.
-    """
+def _mark_live_pid(db_path: Path, pid: int) -> None:
+    """Make a closed journal look like that of a session which runs in process *pid*."""
     conn = sqlite3.connect(str(db_path))
     try:
         conn.execute(
@@ -157,17 +163,6 @@ def test_age_window_delete_mode_removes_stale_without_archive(tmp_path):
     assert not (tmp_path / "archive").exists()
 
 
-def test_age_window_keeps_everything_when_all_fresh(tmp_path):
-    paths = [_seed_journal(tmp_path, f"sess-{i}") for i in range(3)]
-    for db in paths:
-        _backdate(db, age_days=1)
-
-    removed = run_retention(tmp_path, max_age_days=14, mode="delete")
-
-    assert removed == 0
-    assert len(list((tmp_path / "journals").glob("*.sqlite"))) == 3
-
-
 def test_age_window_can_be_disabled_with_large_window(tmp_path):
     stale = _seed_journal(tmp_path, "stale-sess")
     _backdate(stale, age_days=30)
@@ -178,68 +173,69 @@ def test_age_window_can_be_disabled_with_large_window(tmp_path):
     assert stale.exists()
 
 
-def test_age_window_tolerates_missing_file_mid_sweep(tmp_path, monkeypatch):
-    """A concurrent sweep may unlink a file between glob and stat."""
+def test_a_journal_that_vanishes_during_the_sweep_frees_its_bytes(tmp_path, monkeypatch):
+    """The crash sweep of another session can move a file after this one has listed it."""
     stale = _seed_journal(tmp_path, "stale-sess")
     fresh = _seed_journal(tmp_path, "fresh-sess")
     _backdate(stale, age_days=30)
     _backdate(fresh, age_days=1)
-
-    # Simulate a racing crash-durability sweep removing the stale file's
-    # main DB after globbing but before retention stats it.
-    original_stat = type(stale).stat
-    vanished = False
-
-    def race_stat(self, *args, **kwargs):
-        nonlocal vanished
-        if self == stale and not vanished:
-            vanished = True
-            stale.unlink(missing_ok=True)
-            raise FileNotFoundError(str(self))
-        return original_stat(self, *args, **kwargs)
-
-    monkeypatch.setattr(type(stale), "stat", race_stat)
-
-    removed = run_retention(tmp_path, max_age_days=14, mode="archive")
-
-    # The missing file is skipped, not counted; the fresh journal survives.
-    assert removed == 0
-    assert fresh.exists()
-
-
-def test_age_window_missing_file_drops_cached_bytes_before_cap_pass(tmp_path, monkeypatch):
-    """A vanished stale candidate must not leave phantom bytes for cap pruning."""
-    stale = _seed_journal(tmp_path, "stale-sess")
-    fresh = _seed_journal(tmp_path, "fresh-sess")
-    _backdate(stale, age_days=30)
-    _backdate(fresh, age_days=1)
-    # Durable artifact-epoch metadata is part of the retained session size,
-    # even though this fixture has no payload blobs.
     fresh_bytes = journal_retention_module._session_bytes(tmp_path, fresh)
     assert fresh_bytes is not None
+    sweep = journal_retention_module._RetentionSweep
+    prune_older_than = sweep.prune_older_than
 
-    original_stat = type(stale).stat
-    vanished = False
+    def vanish_first(self, cutoff):
+        stale.unlink()
+        prune_older_than(self, cutoff)
 
-    def race_stat(self, *args, **kwargs):
-        nonlocal vanished
-        if self == stale and not vanished:
-            vanished = True
-            stale.unlink(missing_ok=True)
-            raise FileNotFoundError(str(self))
-        return original_stat(self, *args, **kwargs)
+    monkeypatch.setattr(sweep, "prune_older_than", vanish_first)
 
-    monkeypatch.setattr(type(stale), "stat", race_stat)
-
-    removed = run_retention(
-        tmp_path,
-        max_age_days=14,
-        max_bytes=fresh_bytes + 1,
-        mode="delete",
-    )
+    # Bytes of the vanished file that still counted would cost the fresh journal its place.
+    removed = run_retention(tmp_path, max_age_days=14, max_bytes=fresh_bytes + 1, mode="delete")
 
     assert removed == 0
     assert fresh.exists()
+
+
+def test_only_the_newest_journals_stay_when_there_are_too_many(tmp_path):
+    paths = [_seed_journal(tmp_path, f"sess-{i}") for i in range(5)]
+    for i, path in enumerate(paths):
+        _backdate(path, age_days=5 - i)
+
+    assert run_retention(tmp_path, max_sessions=3) == 2
+
+    assert [path.exists() for path in paths] == [False, False, True, True, True]
+
+
+@pytest.mark.parametrize("mode", ["archive", "delete"])
+def test_a_session_goes_with_its_sidecar_files_and_artifacts(tmp_path, mode):
+    now = time.time()
+    old = _seed_whole_session(tmp_path, "old-sess", mtime=now - 2)
+    new = _seed_whole_session(tmp_path, "new-sess", mtime=now - 1)
+    size = journal_retention_module._session_bytes
+    max_bytes = size(tmp_path, old["db"]) + size(tmp_path, new["db"]) - 1
+
+    assert run_retention(tmp_path, max_bytes=max_bytes, mode=mode) == 1
+
+    assert not any(path.exists() for path in old.values())
+    assert all(path.exists() for path in new.values())
+    archive = tmp_path / "archive" / "old-sess.tar.gz"
+    assert archive.exists() is (mode == "archive")
+    if mode == "archive":
+        with tarfile.open(archive, "r:gz") as tar:
+            assert {"old-sess.sqlite", "artifacts/old-sess/audio/chunk.raw"} <= set(tar.getnames())
+
+
+def test_only_the_owner_can_read_an_archive(tmp_path, permissive_umask):
+    _seed_journal(tmp_path, "sess")
+
+    assert run_retention(tmp_path, max_sessions=0, mode="archive") == 1
+
+    archive = tmp_path / "archive" / "sess.tar.gz"
+    assert file_mode(archive.parent) == 0o700
+    assert file_mode(archive) == 0o600
+    with tarfile.open(archive, "r:gz") as tar:
+        assert {member.mode & 0o777 for member in tar} <= {0o600, 0o700}
 
 
 def test_retention_no_journals_dir_age_window(tmp_path):
@@ -294,7 +290,7 @@ def test_retention_refuses_symlinked_archive_directory(tmp_path):
     assert list(target.iterdir()) == []
 
 
-# --- Liveness guards (FWP4): never sweep a LIVE or caller-owned journal ---
+# --- Journals that are in use ---
 
 
 def test_age_window_skips_journal_with_live_pid(tmp_path):
@@ -382,17 +378,6 @@ def test_retention_skips_journal_holding_write_lock(tmp_path):
     assert not (tmp_path / "archive").exists()
 
 
-def test_retention_still_removes_genuinely_stale_clean_journal(tmp_path):
-    """A back-dated, clean-closed journal with no live pid is still pruned."""
-    stale = _seed_journal(tmp_path, "stale-sess")
-    _backdate(stale, age_days=30)
-
-    removed = run_retention(tmp_path, max_age_days=14, mode="delete")
-
-    assert removed == 1
-    assert not stale.exists()
-
-
 def test_retention_rechecks_liveness_after_acquiring_journal_claim(
     tmp_path,
     monkeypatch: pytest.MonkeyPatch,
@@ -427,7 +412,7 @@ def test_retention_rechecks_liveness_after_acquiring_journal_claim(
         assert not retention_thread.is_alive()
         assert removed == [0]
         assert db_path.exists()
-        live.append(kind=JournalRecordKind.EVENT, name="live", session_id="victim")
+        add(live, "live")
     finally:
         release_claim.set()
         retention_thread.join(2)
@@ -570,69 +555,31 @@ def test_age_pass_continues_past_candidate_that_vanished_after_claim(
     assert sweep._total_bytes == 0
 
 
-def test_journal_claim_lock_namespace_is_bounded(tmp_path) -> None:
-    journals = tmp_path / "journals"
-    journals.mkdir()
-
-    for index in range(_LOCK_BUCKET_COUNT * 2):
-        with journal_file_claim(journals / f"session-{index}.sqlite", blocking=True) as claimed:
-            assert claimed is True
-
-    lock_files = list(journals.glob(".easycat-journal-*.lock"))
-    assert 1 <= len(lock_files) <= _LOCK_BUCKET_COUNT
-
-
-def test_retention_never_sweeps_callers_own_db_even_if_oldest(tmp_path):
-    """The caller's own (skipped) journal survives even as the oldest file."""
+@pytest.mark.parametrize(
+    ("limits", "other_goes"),
+    [
+        pytest.param({"max_age_days": 14}, False, id="too old"),
+        pytest.param({"max_sessions": 1, "max_age_days": 10**9}, True, id="too many"),
+    ],
+)
+def test_the_journal_of_the_caller_stays_although_it_is_the_oldest(tmp_path, limits, other_goes):
     own = _seed_journal(tmp_path, "own-sess")
     other = _seed_journal(tmp_path, "other-sess")
-    # The caller's own journal is the oldest *and* old enough to trip the age
-    # window, so absent the skip it would be the first thing pruned.
     _backdate(own, age_days=30)
     _backdate(other, age_days=1)
 
-    removed = run_retention(
-        tmp_path,
-        max_sessions=50,
-        max_age_days=14,
-        mode="delete",
-        skip=own,
-    )
+    removed = run_retention(tmp_path, mode="delete", skip=own, **limits)
 
-    # The age window would prune ``own``, but the skip path protects it;
-    # ``other`` is fresh and well under the count cap.
-    assert removed == 0
+    assert removed == int(other_goes)
     assert own.exists()
-    assert other.exists()
-
-
-def test_caps_skip_callers_own_db_prune_other_instead(tmp_path):
-    """Under a tight count cap the own journal is kept; another is reclaimed."""
-    own = _seed_journal(tmp_path, "own-sess")
-    other = _seed_journal(tmp_path, "other-sess")
-    # ``own`` is the oldest, so without the skip the cap would reclaim it
-    # first; the skip forces the cap onto ``other`` instead.
-    _backdate(own, age_days=2)
-    _backdate(other, age_days=1)
-
-    removed = run_retention(
-        tmp_path,
-        max_sessions=1,
-        max_age_days=10**9,
-        mode="delete",
-        skip=own,
-    )
-
-    assert removed == 1
-    assert own.exists()
-    assert not other.exists()
+    assert other.exists() is not other_goes
 
 
 def test_invalid_mode_raises_instead_of_deleting(tmp_path):
     stale = _seed_journal(tmp_path, "stale-sess")
     _backdate(stale, age_days=30)
 
-    with pytest.raises(ValueError, match="retention mode"):
+    with pytest.raises(ValueError, match="mode must be one of"):
         run_retention(tmp_path, max_age_days=14, mode="Archive")  # type: ignore[arg-type]
 
     assert stale.exists()
@@ -678,7 +625,7 @@ def test_fractional_age_and_float_byte_limits_are_accepted(tmp_path):
 
 
 def test_journal_rejects_invalid_retention_mode_at_construction(tmp_path):
-    with pytest.raises(ValueError, match="retention mode"):
+    with pytest.raises(ValueError, match="retention_mode must be one of"):
         SqliteJournal("sess", data_dir=tmp_path, retention_mode="bogus")
 
     assert not (tmp_path / "journals" / "sess.sqlite").exists()

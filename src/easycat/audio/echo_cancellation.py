@@ -1,29 +1,21 @@
-"""Echo cancellation using LiveKit's AudioProcessingModule (WebRTC AEC3).
+"""Echo cancellation with LiveKit's AudioProcessingModule (WebRTC AEC3).
 
-Provides an optional AEC pipeline stage that processes the raw near-end
-(microphone) signal before noise reduction and VAD. The far-end (speaker)
-signal is fed as a reference via ``feed_reference``.
-
-LiveKit APM requires 10 ms int16 PCM frames — the same encoding as EasyCat's
-``AudioChunk``. Stateful per-direction buffers submit only complete frames and
-carry partial input into the next chunk without injecting padding silence.
-
-Requires the ``livekit`` package (``uv add 'easycat[aec]'``). From the
-EasyCat repo, use ``uv sync --extra aec --group dev``.
+It takes the bot's own voice out of the microphone audio, before noise reduction and VAD.
+``feed_reference`` gets what the speaker plays. Needs ``easycat[aec]``.
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Any, Literal, TypeAlias
+from typing import Any, get_args
 
-from easycat._internal.extras import require_module
+from easycat._internal.choices import FallbackPolicy, require_choice
+from easycat._internal.extras import make_version_info, require_module
 from easycat._internal.logging import warn_once
 from easycat._internal.provider_catalog import ProviderCatalog
-from easycat._internal.provider_instances import (
-    ECHO_CANCELLER_INSTANCE_METHODS,
-)
+from easycat._internal.provider_instances import ECHO_CANCELLER_INSTANCE_METHODS
 from easycat.audio.format import AudioChunk, AudioFormat
 
 logger = logging.getLogger(__name__)
@@ -35,30 +27,10 @@ _FRAME_SAMPLES_BY_RATE: dict[int, int] = {
     24000: 240,
     48000: 480,
 }
-EchoCancellationFallbackPolicy: TypeAlias = Literal["passthrough", "error"]
-_VALID_AEC_FALLBACK_POLICIES: tuple[EchoCancellationFallbackPolicy, ...] = (
-    "passthrough",
-    "error",
-)
-
-
-def _validate_aec_fallback_policy(policy: str) -> EchoCancellationFallbackPolicy:
-    if policy not in _VALID_AEC_FALLBACK_POLICIES:
-        allowed = ", ".join(_VALID_AEC_FALLBACK_POLICIES)
-        raise ValueError(
-            f"Unknown echo cancellation fallback_policy '{policy}'. Expected one of: {allowed}."
-        )
-    return policy
 
 
 def _frame_samples_for_rate(sample_rate: int) -> int:
-    """Return the number of samples in a 10 ms frame at the given rate.
-
-    WebRTC's AudioProcessingModule (AEC3) only supports a fixed set of sample
-    rates. Feeding it an ``AudioFrame`` at an arbitrary rate either errors
-    inside LiveKit or silently degrades cancellation, so unsupported rates are
-    rejected here rather than fed through with a best-effort ``//100`` frame.
-    """
+    """Return the samples in 10 ms, or raise for a rate that WebRTC does not support."""
     samples = _FRAME_SAMPLES_BY_RATE.get(sample_rate)
     if samples is None:
         supported = ", ".join(str(r) for r in sorted(_FRAME_SAMPLES_BY_RATE))
@@ -74,35 +46,62 @@ def _frame_samples_for_rate(sample_rate: int) -> int:
 
 
 class LiveKitAEC:
-    """Echo canceller using LiveKit's AudioProcessingModule (WebRTC AEC3).
-
-    Requires the ``livekit`` package.
-    """
+    """Echo canceller using LiveKit's AudioProcessingModule (WebRTC AEC3)."""
 
     def __init__(self) -> None:
         self._rtc = require_module("livekit.rtc", extra="aec", purpose="Echo cancellation")
         self._apm: Any = self._rtc.AudioProcessingModule(echo_cancellation=True)
-        # AEC requires the near-end (process) and far-end (feed_reference)
-        # streams to share a sample rate. We capture the first rate seen on
-        # either side and reject any later mismatch.
+        # Both streams must have one rate, and the first chunk of either sets it.
         self._stream_rate: int | None = None
-        # Per-stream remainder buffers. AEC3 advances its adaptive filter a
-        # whole 10 ms frame at a time, so chunks that are not exact multiples
-        # of a frame must not be zero-padded mid-stream (that injects silence
-        # into the filter and desyncs near-end/far-end alignment). Instead we
-        # accumulate raw PCM per direction and only submit whole frames,
-        # retaining the sub-frame remainder for the next call.
-        self._near_buffer: bytes = b""
-        self._far_buffer: bytes = b""
-        # Format each buffer's remainder was captured in. A remainder from a
-        # different channel count or sample width would misalign every later
-        # frame (e.g. swap L/R), so it is dropped on a format change.
-        self._near_format: AudioFormat | None = None
-        self._far_format: AudioFormat | None = None
+        self._near = _FrameBuffer()
+        self._far = _FrameBuffer()
         logger.info("LiveKit AEC initialized")
 
+    async def process(self, chunk: AudioChunk) -> AudioChunk:
+        """Take the echo out of microphone audio.
+
+        The result covers the 10 ms frames that are complete, so it can be up to one frame
+        shorter or longer than *chunk*.
+        """
+        # The module writes its result into the frame that it gets.
+        cleaned = [
+            bytes(frame.data) for frame in self._run_frames(chunk, self._near, "process_stream")
+        ]
+        return AudioChunk(data=b"".join(cleaned), format=chunk.format, timestamp=chunk.timestamp)
+
+    def feed_reference(self, chunk: AudioChunk) -> None:
+        """Take in audio that the speaker plays, which is what the echo consists of."""
+        for _frame in self._run_frames(chunk, self._far, "process_reverse_stream"):
+            pass
+
+    def _run_frames(self, chunk: AudioChunk, buffer: _FrameBuffer, method: str) -> Iterator[Any]:
+        """Give each complete 10 ms frame to *method* of the module, and yield it after that.
+
+        A partial frame waits in *buffer* for the next chunk. Silence in its place would go
+        into the filter and move the two streams apart.
+        """
+        fmt = chunk.format
+        frame_samples = _frame_samples_for_rate(fmt.sample_rate)
+        self._check_stream_rate(fmt.sample_rate)
+        frame_bytes = frame_samples * fmt.frame_size
+
+        if buffer.format != fmt:
+            buffer.data = b""
+            buffer.format = fmt
+        buffer.data += chunk.data
+        while len(buffer.data) >= frame_bytes:
+            # Shorten the buffer before the call, so that a frame that fails is not tried again.
+            data, buffer.data = buffer.data[:frame_bytes], buffer.data[frame_bytes:]
+            frame = self._rtc.AudioFrame(
+                data=data,
+                sample_rate=fmt.sample_rate,
+                num_channels=fmt.channels,
+                samples_per_channel=frame_samples,
+            )
+            getattr(self._apm, method)(frame)
+            yield frame
+
     def _check_stream_rate(self, sample_rate: int) -> None:
-        """Ensure near-end and far-end streams use the same sample rate."""
         if self._stream_rate is None:
             self._stream_rate = sample_rate
         elif sample_rate != self._stream_rate:
@@ -113,97 +112,21 @@ class LiveKitAEC:
             )
 
     def close(self) -> None:
-        """Release AudioProcessingModule resources."""
+        """Release the module."""
         self._apm = None
-        self._near_buffer = b""
-        self._far_buffer = b""
-        self._near_format = None
-        self._far_format = None
-
-    def __del__(self) -> None:
-        self.close()
-
-    async def process(self, chunk: AudioChunk) -> AudioChunk:
-        """Process a near-end (microphone) audio chunk through AEC.
-
-        LiveKit's APM modifies the ``AudioFrame`` in place, so we wrap
-        each whole 10 ms slice, invoke ``process_stream``, then reassemble
-        from the frame's (now-processed) data buffer.
-
-        AEC3 advances its adaptive filter a full 10 ms per frame, so a
-        chunk that does not end on a frame boundary leaves a sub-frame
-        remainder buffered for the next call rather than being zero-padded
-        into the filter. The returned chunk therefore covers exactly the
-        whole frames processed this call, which may differ in length from
-        the input by less than one 10 ms frame.
-        """
-        fmt = chunk.format
-        frame_samples = _frame_samples_for_rate(fmt.sample_rate)
-        self._check_stream_rate(fmt.sample_rate)
-        frame_bytes = frame_samples * fmt.frame_size
-
-        if self._near_format != fmt:
-            self._near_buffer = b""
-            self._near_format = fmt
-        self._near_buffer += chunk.data
-        processed_parts: list[bytes] = []
-        while len(self._near_buffer) >= frame_bytes:
-            frame_data = self._near_buffer[:frame_bytes]
-            self._near_buffer = self._near_buffer[frame_bytes:]
-            af = self._rtc.AudioFrame(
-                data=frame_data,
-                sample_rate=fmt.sample_rate,
-                num_channels=fmt.channels,
-                samples_per_channel=frame_samples,
-            )
-            self._apm.process_stream(af)
-            processed_parts.append(bytes(af.data))
-
-        joined = b"".join(processed_parts)
-        return AudioChunk(data=joined, format=fmt, timestamp=chunk.timestamp)
-
-    def feed_reference(self, chunk: AudioChunk) -> None:
-        """Feed a far-end (speaker) audio chunk as the AEC reference signal.
-
-        Mirrors ``process``: only whole 10 ms frames are submitted to
-        ``process_reverse_stream`` and the sub-frame remainder is buffered
-        for the next call so the reverse stream stays frame-aligned with the
-        near-end stream rather than being zero-padded mid-stream.
-        """
-        fmt = chunk.format
-        frame_samples = _frame_samples_for_rate(fmt.sample_rate)
-        self._check_stream_rate(fmt.sample_rate)
-        frame_bytes = frame_samples * fmt.frame_size
-
-        if self._far_format != fmt:
-            self._far_buffer = b""
-            self._far_format = fmt
-        self._far_buffer += chunk.data
-        while len(self._far_buffer) >= frame_bytes:
-            frame_data = self._far_buffer[:frame_bytes]
-            self._far_buffer = self._far_buffer[frame_bytes:]
-            af = self._rtc.AudioFrame(
-                data=frame_data,
-                sample_rate=fmt.sample_rate,
-                num_channels=fmt.channels,
-                samples_per_channel=frame_samples,
-            )
-            self._apm.process_reverse_stream(af)
+        self._near = _FrameBuffer()
+        self._far = _FrameBuffer()
 
     def version_info(self) -> dict[str, str]:
-        sdk_ver = "unknown"
-        try:
-            from importlib.metadata import version
+        return make_version_info("livekit", model="webrtc-aec3", package="livekit")
 
-            sdk_ver = version("livekit")
-        except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
-            pass
-        return {
-            "provider": "livekit",
-            "model": "webrtc-aec3",
-            "api_version": "unknown",
-            "sdk_version": sdk_ver,
-        }
+
+@dataclass
+class _FrameBuffer:
+    """The audio of one direction that does not fill a frame yet, and its format."""
+
+    data: bytes = b""
+    format: AudioFormat | None = None
 
 
 # ── Passthrough (no-op) ──────────────────────────────────────────
@@ -221,12 +144,7 @@ class PassthroughAEC:
         pass
 
     def version_info(self) -> dict[str, str]:
-        return {
-            "provider": "passthrough",
-            "model": "unknown",
-            "api_version": "unknown",
-            "sdk_version": "unknown",
-        }
+        return make_version_info("passthrough")
 
 
 # ── Config & factory ─────────────────────────────────────────────
@@ -241,10 +159,14 @@ class EchoCancellationConfig:
     """
 
     enabled: bool = True
-    fallback_policy: EchoCancellationFallbackPolicy = "passthrough"
+    fallback_policy: FallbackPolicy = "passthrough"
 
     def __post_init__(self) -> None:
-        self.fallback_policy = _validate_aec_fallback_policy(self.fallback_policy)
+        require_choice(
+            "EchoCancellationConfig.fallback_policy",
+            self.fallback_policy,
+            get_args(FallbackPolicy),
+        )
 
 
 _CATALOG = ProviderCatalog(
@@ -257,36 +179,27 @@ _CATALOG = ProviderCatalog(
 
 register_echo_canceller_provider = _CATALOG.register
 available_echo_canceller_providers = _CATALOG.available_names
-parse_echo_canceller_string = _CATALOG.parse_string
-
-
-def is_echo_canceller_config(value: object) -> bool:
-    """True when ``value`` is a built-in or registered echo-canceller config."""
-    return isinstance(value, EchoCancellationConfig) or _CATALOG.is_config_instance(value)
 
 
 def create_echo_canceller(config: Any = None) -> Any:
-    """Create an echo canceller based on configuration. ``None`` cancels nothing.
+    """Build an echo canceller from a name or a config. ``None`` cancels nothing.
 
-    Returns LiveKitAEC when enabled and the livekit package is available.
-    Missing LiveKit falls back to PassthroughAEC when fallback_policy is
-    "passthrough", or raises RuntimeError when fallback_policy is "error".
+    Without LiveKit the ``fallback_policy`` of the config decides between audio that passes
+    through and ``RuntimeError``.
     """
     if isinstance(config, str):
-        config = parse_echo_canceller_string(config)
+        config = _CATALOG.parse_string(config)
     if config is None:
         return PassthroughAEC()
     if not isinstance(config, EchoCancellationConfig):
         return _CATALOG.create(config)
-    fallback_policy = _validate_aec_fallback_policy(config.fallback_policy)
-
     if not config.enabled:
         return PassthroughAEC()
 
     try:
         return LiveKitAEC()
     except (ImportError, RuntimeError) as exc:
-        if fallback_policy == "error":
+        if config.fallback_policy == "error":
             raise RuntimeError(
                 f"Echo cancellation requested but LiveKit AEC is unavailable: {exc}"
             ) from exc

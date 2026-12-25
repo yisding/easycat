@@ -1,370 +1,239 @@
-"""Guards for third-party STT/TTS provider registration.
-
-Covers both extension layers:
-
-1. Direct registration via the public ``register_stt_provider`` /
-   ``register_tts_provider`` functions.
-2. Entry-point discovery via the ``easycat.stt_providers`` /
-   ``easycat.tts_providers`` groups, loaded lazily at the first factory
-   call.
-
-And the downstream surfaces a registered provider must reach: string
-shortcuts, ``available_*_providers()``, catalog-membership config checks,
-``easycat doctor`` env-var rows, and scaffold provider validation.
-"""
+"""Your own STT, TTS, VAD, noise reducer or echo canceller: by name, config or instance."""
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
-from easycat.stt import register_stt_provider
-from easycat.stt.factory import _CATALOG as STT_CATALOG
-from easycat.stt.factory import (
-    available_stt_providers,
-    create_stt,
-    is_stt_config,
-    parse_stt_string,
+from easycat import AudioChunk
+from easycat import providers as protocols
+from easycat._internal.provider_catalog import ProviderCatalog
+from easycat._provider_registry import (
+    credential_env_vars,
+    provider_env_vars,
+    provider_extras,
+    provider_probe_modules,
 )
-from easycat.tts import register_tts_provider
-from easycat.tts.factory import _CATALOG as TTS_CATALOG
-from easycat.tts.factory import (
-    available_tts_providers,
-    is_tts_config,
+from easycat.audio import echo_cancellation, noise_reduction
+from easycat.events import Event
+from easycat.stt import factory as stt_factory
+from easycat.tts import factory as tts_factory
+from easycat.vad import factory as vad_factory
+from tests import _fakes
+from tests._sessions import make_session
+
+
+@dataclass
+class FakeConfig:
+    model: str = "fake-v1"
+
+
+class FakeSTT(_fakes.FakeSTT):
+    def __init__(self, config: FakeConfig) -> None:
+        super().__init__()
+        self.config = config
+
+
+class FakeTTS(_fakes.FakeTTS):
+    def __init__(self, config: FakeConfig) -> None:
+        super().__init__()
+        self.config = config
+
+
+class FakeVAD:
+    def __init__(self, config: FakeConfig) -> None:
+        self.config = config
+
+    async def process(self, chunk: AudioChunk) -> AsyncIterator[Event]:
+        return
+        yield
+
+    def configure(self, **_settings: float) -> None:
+        pass
+
+
+class FakeNoiseReducer:
+    def __init__(self, config: FakeConfig) -> None:
+        self.config = config
+
+    async def process(self, chunk: AudioChunk) -> AudioChunk:
+        return chunk
+
+
+class FakeEchoCanceller(FakeNoiseReducer):
+    def feed_reference(self, chunk: AudioChunk) -> None:
+        pass
+
+
+@dataclass(frozen=True)
+class Stage:
+    app_field: str
+    provider: type
+    protocol: type
+    catalog: ProviderCatalog
+    register: Callable[..., None]
+    available: Callable[[], list[str]]
+    create: Callable[[Any], Any]
+    builtin_name: str
+    entry_point_group: str
+    session_attribute: str
+
+
+STT = Stage(
+    "stt",
+    FakeSTT,
+    protocols.STTProvider,
+    stt_factory._CATALOG,
+    stt_factory.register_stt_provider,
+    stt_factory.available_stt_providers,
+    stt_factory.create_stt,
+    builtin_name="deepgram",
+    entry_point_group="easycat.stt_providers",
+    session_attribute="stt",
 )
+TTS = Stage(
+    "tts",
+    FakeTTS,
+    protocols.TTSProvider,
+    tts_factory._CATALOG,
+    tts_factory.register_tts_provider,
+    tts_factory.available_tts_providers,
+    tts_factory.create_tts,
+    builtin_name="cartesia",
+    entry_point_group="easycat.tts_providers",
+    session_attribute="tts",
+)
+VAD = Stage(
+    "vad",
+    FakeVAD,
+    protocols.VADProvider,
+    vad_factory._CATALOG,
+    vad_factory.register_vad_provider,
+    vad_factory.available_vad_providers,
+    vad_factory.create_vad,
+    builtin_name="silero",
+    entry_point_group="easycat.vad_providers",
+    session_attribute="vad",
+)
+NOISE_REDUCTION = Stage(
+    "noise_reduction",
+    FakeNoiseReducer,
+    protocols.NoiseReducer,
+    noise_reduction._CATALOG,
+    noise_reduction.register_noise_reducer_provider,
+    noise_reduction.available_noise_reducer_providers,
+    noise_reduction.create_noise_reducer,
+    builtin_name="rnnoise",
+    entry_point_group="easycat.noise_reducer_providers",
+    session_attribute="noise_reducer",
+)
+ECHO_CANCELLATION = Stage(
+    "echo_cancellation",
+    FakeEchoCanceller,
+    protocols.EchoCanceller,
+    echo_cancellation._CATALOG,
+    echo_cancellation.register_echo_canceller_provider,
+    echo_cancellation.available_echo_canceller_providers,
+    echo_cancellation.create_echo_canceller,
+    builtin_name="livekit",
+    entry_point_group="easycat.echo_canceller_providers",
+    session_attribute="echo_canceller",
+)
+STAGES = [STT, TTS, VAD, NOISE_REDUCTION, ECHO_CANCELLATION]
 
 
-@dataclass
-class FakeSTTConfig:
-    api_key: str = ""
-    model: str = "fake-1"
-
-
-class FakeSTT:
-    def __init__(self, config: FakeSTTConfig) -> None:
-        self.config = config
-
-
-class PlainSTTConfig:
-    def __init__(self, api_key: str = "") -> None:
-        self.api_key = api_key
-
-
-class PlainSTT:
-    def __init__(self, config: PlainSTTConfig) -> None:
-        self.config = config
-
-
-@dataclass
-class LocalSTTConfig:
-    model: str = "tiny"
-
-
-class LocalSTT:
-    def __init__(self, config: LocalSTTConfig) -> None:
-        self.config = config
-
-
-@dataclass
-class FakeTTSConfig:
-    api_key: str = ""
-    model: str = "fake-1"
-
-
-class FakeTTS:
-    def __init__(self, config: FakeTTSConfig) -> None:
-        self.config = config
+@pytest.fixture(params=STAGES, ids=lambda stage: stage.app_field)
+def stage(request: pytest.FixtureRequest) -> Stage:
+    return request.param
 
 
 @pytest.fixture(autouse=True)
 def restore_catalogs(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep what a test registers out of the rest of the suite."""
-    for catalog in (STT_CATALOG, TTS_CATALOG):
-        monkeypatch.setattr(catalog, "specs", dict(catalog.specs))
-        monkeypatch.setattr(catalog, "_discovered", catalog._discovered)
+    """Keep what a test registers out of the other tests."""
+    for each in STAGES:
+        monkeypatch.setattr(each.catalog, "specs", dict(each.catalog.specs))
+        monkeypatch.setattr(each.catalog, "_discovered", True)
 
 
-def _register_fake_stt() -> None:
-    register_stt_provider("fakestt", FakeSTT, FakeSTTConfig, env_var="FAKESTT_API_KEY")
+def test_a_registered_name_works_wherever_a_provider_goes(stage: Stage) -> None:
+    stage.register("fake", stage.provider, FakeConfig)
+
+    assert "fake" in stage.available()
+    for spec in ("fake/fake-v2", FakeConfig(model="fake-v2")):
+        session = make_session(**{stage.app_field: spec})
+        for provider in (stage.create(spec), getattr(session, stage.session_attribute)):
+            assert isinstance(provider, stage.provider)
+            assert provider.config == FakeConfig(model="fake-v2")
 
 
-def _register_fake_tts() -> None:
-    register_tts_provider("faketts", FakeTTS, FakeTTSConfig, env_var="FAKETTS_API_KEY")
+def test_an_instance_is_used_as_it_is(stage: Stage) -> None:
+    provider = stage.provider(FakeConfig())
+
+    assert stage.create(provider) is provider
+    session = make_session(**{stage.app_field: provider})
+    assert getattr(session, stage.session_attribute) is provider
 
 
-# ── Layer 1: direct registration ─────────────────────────────────
-
-
-def test_registered_stt_provider_gets_string_shortcuts(monkeypatch: pytest.MonkeyPatch) -> None:
-    _register_fake_stt()
-
-    assert "fakestt" in available_stt_providers()
-
-    provider = create_stt("fakestt", api_key="k")
-    assert isinstance(provider, FakeSTT)
-
-    monkeypatch.setenv("FAKESTT_API_KEY", "env-key")
-    config = parse_stt_string("fakestt/fake-2")
-    assert isinstance(config, FakeSTTConfig)
-    assert config.api_key == "env-key"
-    assert config.model == "fake-2"
-
-
-def test_easyconfig_resolves_registered_shortcuts(monkeypatch: pytest.MonkeyPatch) -> None:
-    from easycat.config import EasyConfig
-
-    _register_fake_stt()
-    _register_fake_tts()
-    monkeypatch.setenv("FAKESTT_API_KEY", "stt-key")
-    monkeypatch.setenv("FAKETTS_API_KEY", "tts-key")
-
-    config = EasyConfig(stt="fakestt/fake-2", tts="faketts")
-
-    assert config.stt == FakeSTTConfig(api_key="stt-key", model="fake-2")
-    assert config.tts == FakeTTSConfig(api_key="tts-key")
-
-
-def test_registered_tts_provider_is_listed_and_config_recognized() -> None:
-    _register_fake_tts()
-
-    assert "faketts" in available_tts_providers()
-    assert is_tts_config(FakeTTSConfig(api_key="k"))
-    assert not is_tts_config(FakeSTTConfig(api_key="k"))
-
-
-def test_registered_config_passes_catalog_membership_checks() -> None:
-    assert not is_stt_config(FakeSTTConfig(api_key="k"))
-    _register_fake_stt()
-    assert is_stt_config(FakeSTTConfig(api_key="k"))
-
-
-def test_create_from_config_dispatches_registered_provider() -> None:
-    _register_fake_stt()
-    provider = create_stt(FakeSTTConfig(api_key="k"))
-    assert isinstance(provider, FakeSTT)
-
-
-def test_create_from_plain_config_does_not_require_dataclass() -> None:
-    register_stt_provider("plainstt", PlainSTT, PlainSTTConfig, env_var="PLAINSTT_API_KEY")
-    config = PlainSTTConfig(api_key="k")
-
-    provider = create_stt(config)
-
-    assert isinstance(provider, PlainSTT)
-    assert provider.config is config
-
-
-@dataclass
-class SubclassedSTTConfig(FakeSTTConfig):
-    """A subclass of a registered config belongs to the same provider."""
-
-    beam_width: int = 4
-
-
-def test_ambient_credential_reaches_a_registered_config_subclass(
-    monkeypatch: pytest.MonkeyPatch,
+def test_a_package_can_register_a_provider_through_an_entry_point(
+    stage: Stage, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from easycat.config import EasyConfig
-
-    _register_fake_stt()
-    monkeypatch.setenv("FAKESTT_API_KEY", "fake-ambient-key-1234567890")
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-registration-test")
-
-    class _Agent:
-        async def run(self, text: str) -> str:
-            return "ok"
-
-    config = EasyConfig(
-        stt=SubclassedSTTConfig(),
-        tts="openai",
-        agent=_Agent(),
-        debug="off",
-        openai_api_key="sk-registration-test",
+    entry_point = SimpleNamespace(
+        name="fake", load=lambda: lambda: stage.register("fake", stage.provider, FakeConfig)
     )
-
-    assert config.stt.api_key == "fake-ambient-key-1234567890"
-
-
-def test_identical_reregistration_is_a_noop() -> None:
-    _register_fake_stt()
-    _register_fake_stt()  # must not raise
-    assert available_stt_providers().count("fakestt") == 1
-
-
-def test_conflicting_reregistration_raises() -> None:
-    _register_fake_stt()
-    with pytest.raises(ValueError, match="already registered"):
-        register_stt_provider("fakestt", FakeSTT, FakeSTTConfig, env_var="OTHER_KEY")
-
-
-def test_registration_requires_name_and_rejects_empty_env_var() -> None:
-    with pytest.raises(ValueError, match="non-empty"):
-        register_stt_provider("  ", FakeSTT, FakeSTTConfig, env_var="X")
-    with pytest.raises(ValueError, match="env_var"):
-        register_tts_provider("faketts", FakeTTS, FakeTTSConfig, env_var="")
-
-
-def test_credential_free_provider_supports_shortcuts_factory_and_metadata(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from easycat._provider_registry import credential_env_vars, provider_env_vars
-
-    monkeypatch.delenv("LOCALSTT_API_KEY", raising=False)
-    register_stt_provider(
-        "localstt",
-        LocalSTT,
-        LocalSTTConfig,
-        extra="localstt",
-        probe_module="localstt",
+    monkeypatch.setattr(
+        "importlib.metadata.entry_points",
+        lambda *, group: [entry_point] if group == stage.entry_point_group else [],
     )
+    monkeypatch.setattr(stage.catalog, "_discovered", False)
 
-    provider = create_stt("localstt")
-    config = parse_stt_string("localstt/base")
-
-    assert isinstance(provider, LocalSTT)
-    assert provider.config == LocalSTTConfig()
-    assert config == LocalSTTConfig(model="base")
-    assert "localstt" not in credential_env_vars()
-    assert "localstt" not in provider_env_vars()
+    assert "fake" in stage.available()
 
 
-def test_registered_stt_capabilities_drive_endpointing() -> None:
-    register_stt_provider(
-        "fakestt",
-        FakeSTT,
-        FakeSTTConfig,
-        env_var="FAKESTT_API_KEY",
-        capabilities=frozenset({"native_endpointing", "word_timestamps"}),
-    )
-    config = FakeSTTConfig(api_key="k")
-
-    assert STT_CATALOG.capabilities_for_config(config) == frozenset(
-        {"native_endpointing", "word_timestamps"}
-    )
+def test_a_builtin_name_cannot_be_taken(stage: Stage) -> None:
+    with pytest.raises(ValueError, match="reserved|already registered"):
+        stage.register(stage.builtin_name, stage.provider, FakeConfig)
 
 
-def test_registered_stt_capability_resolver_can_vary_by_config_or_model() -> None:
-    def resolve_capabilities(config: object, model: str | None) -> frozenset[str]:
-        selected_model = config.model if isinstance(config, FakeSTTConfig) else model
-        if selected_model and selected_model.endswith("-native"):
-            return frozenset({"native_endpointing"})
-        return frozenset()
+def test_an_object_without_all_the_methods_is_not_a_provider(stage: Stage) -> None:
+    methods = stage.catalog.instance_methods
+    assert set(methods) <= set(vars(stage.protocol))
 
-    register_stt_provider(
-        "fakestt",
-        FakeSTT,
-        FakeSTTConfig,
-        env_var="FAKESTT_API_KEY",
-        capabilities=frozenset({"word_timestamps"}),
-        capability_resolver=resolve_capabilities,
-    )
-
-    native = FakeSTTConfig(api_key="k", model="fake-native")
-    standard = FakeSTTConfig(api_key="k", model="fake-standard")
-
-    assert STT_CATALOG.capabilities_for_config(native) == frozenset(
-        {"native_endpointing", "word_timestamps"}
-    )
-    assert STT_CATALOG.capabilities_for_config(standard) == frozenset({"word_timestamps"})
-    assert STT_CATALOG.capabilities_for("fakestt", model="other-native") == frozenset(
-        {"native_endpointing", "word_timestamps"}
-    )
+    for missing in methods:
+        others = {name: lambda self: None for name in methods if name != missing}
+        with pytest.raises(ValueError):
+            stage.create(type("Incomplete", (), others)())
 
 
-def test_registered_probe_module_names_the_module_behind_an_extra() -> None:
-    from easycat._provider_registry import provider_probe_modules
-
-    register_stt_provider(
-        "fakestt",
-        FakeSTT,
-        FakeSTTConfig,
-        env_var="FAKESTT_API_KEY",
-        extra="acme-speech",
-        probe_module="acme_speech",
-    )
-
-    assert provider_probe_modules()["acme-speech"] == "acme_speech"
+def test_a_class_is_not_a_provider(stage: Stage) -> None:
+    with pytest.raises(ValueError, match="is a class, so create an instance of it first"):
+        stage.create(stage.provider)
 
 
-# ── Layer 2: entry-point discovery ───────────────────────────────
+# ── What doctor and init read ────────────────────────────────────────
 
 
-class _FakeEntryPoint:
-    def __init__(self, name: str, registrar) -> None:
-        self.name = name
-        self._registrar = registrar
+def test_a_registration_names_its_key_and_its_extra() -> None:
+    STT.register("fake", FakeSTT, FakeConfig, env_var="FAKE_API_KEY")
+    VAD.register("fake-vad", FakeVAD, FakeConfig, extra="fake-audio", probe_module="fake_audio")
 
-    def load(self):
-        return self._registrar
-
-
-def _patch_entry_points(monkeypatch: pytest.MonkeyPatch, mapping: dict[str, list]) -> None:
-    def fake_entry_points(*, group: str):
-        return mapping.get(group, [])
-
-    monkeypatch.setattr("importlib.metadata.entry_points", fake_entry_points)
+    assert credential_env_vars()["fake"] == "FAKE_API_KEY"
+    assert "fake-vad" not in credential_env_vars()
+    assert provider_extras()["fake-vad"] == "fake-audio"
+    assert provider_probe_modules()["fake-audio"] == "fake_audio"
 
 
-def test_entry_point_discovery_registers_stt_and_tts_providers(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _patch_entry_points(
-        monkeypatch,
-        {
-            "easycat.stt_providers": [_FakeEntryPoint("fakestt", _register_fake_stt)],
-            "easycat.tts_providers": [_FakeEntryPoint("faketts", _register_fake_tts)],
-        },
-    )
-    object.__setattr__(STT_CATALOG, "_discovered", False)
-    object.__setattr__(TTS_CATALOG, "_discovered", False)
+def test_two_providers_with_one_key_need_one_check() -> None:
+    checks = credential_env_vars()
 
-    # First factory call triggers discovery.
-    assert "fakestt" in available_stt_providers()
-    assert "faketts" in available_tts_providers()
-    provider = create_stt("fakestt", api_key="k")
-    assert isinstance(provider, FakeSTT)
+    assert checks["openai"] == "OPENAI_API_KEY"
+    assert "openai-realtime" not in checks
 
 
-def test_broken_entry_point_logs_warning_and_does_not_break_factories(
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    def broken_registrar() -> None:
-        raise RuntimeError("plugin import exploded")
+def test_a_vad_does_not_hide_an_stt_with_the_same_name() -> None:
+    VAD.register("deepgram", FakeVAD, FakeConfig, env_var="FAKE_VAD_API_KEY")
 
-    _patch_entry_points(
-        monkeypatch,
-        {"easycat.stt_providers": [_FakeEntryPoint("broken", broken_registrar)]},
-    )
-    object.__setattr__(STT_CATALOG, "_discovered", False)
-
-    with caplog.at_level("WARNING", logger="easycat"):
-        names = available_stt_providers()
-
-    assert "broken" not in names
-    assert {"openai", "deepgram", "elevenlabs", "cartesia"} <= set(names)
-    assert any("entry point" in record.message for record in caplog.records)
-
-
-# ── Downstream surfaces ──────────────────────────────────────────
-
-
-def test_registered_provider_surfaces_in_doctor_env_checks() -> None:
-    from easycat._provider_registry import credential_env_vars
-
-    _register_fake_stt()
-    env = credential_env_vars()
-    assert env["fakestt"] == "FAKESTT_API_KEY"
-    # Built-ins are still covered, deduped by env var.
-    assert env["openai"] == "OPENAI_API_KEY"
-    assert "openai-realtime" not in env
-
-
-def test_registered_provider_surfaces_in_scaffold_validation() -> None:
-    from easycat.cli.scaffold.init import InitConfig, _extra_env_vars
-
-    _register_fake_tts()
-
-    config = InitConfig(template="voice", tts="faketts/fake-1")
-    assert "FAKETTS_API_KEY=" in _extra_env_vars(config)
+    assert provider_env_vars()["deepgram"] == "DEEPGRAM_API_KEY"

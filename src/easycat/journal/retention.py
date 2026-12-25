@@ -4,44 +4,27 @@ from __future__ import annotations
 
 import logging
 import os
-import shutil
 import sqlite3
 import tarfile
 import time
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypeAlias, get_args
 
-from easycat._internal.numeric import is_finite_number
-from easycat._internal.private_files import mkdir_private, private_tar_filter
+from easycat._internal.choices import require_choice
+from easycat._internal.numeric import require_non_negative_int, require_non_negative_number
+from easycat._internal.private_files import (
+    SQLITE_SIDECAR_SUFFIXES,
+    mkdir_private,
+    private_tar_filter,
+)
 from easycat.journal._lock import journal_file_claim
+from easycat.journal.artifacts import remove_session_artifacts
 from easycat.journal.crash_sweep import is_journal_live
 
 logger = logging.getLogger(__name__)
 
-_VALID_RETENTION_MODES = frozenset({"archive", "delete"})
-
-
-def validate_retention_mode(mode: object) -> Literal["archive", "delete"]:
-    """Return *mode* if it is a known retention mode, else raise ``ValueError``.
-
-    Any unknown string would otherwise fall through to the delete path.
-    """
-    if not isinstance(mode, str) or mode not in _VALID_RETENTION_MODES:
-        raise ValueError(
-            f"Invalid retention mode {mode!r}. Must be one of {sorted(_VALID_RETENTION_MODES)}."
-        )
-    return mode  # type: ignore[return-value]
-
-
-def _validate_retention_count(name: str, value: object) -> None:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise ValueError(f"{name} must be a non-negative integer, got {value!r}")
-
-
-def _validate_retention_limit(name: str, value: object) -> None:
-    """Accept any finite non-negative number: half a day or ``1.5 * 1024**3`` bytes."""
-    if not is_finite_number(value) or value < 0:
-        raise ValueError(f"{name} must be a finite non-negative number, got {value!r}")
+# What to do with a journal that is too old or too much: pack it into ``archive/``, or lose it.
+RetentionMode: TypeAlias = Literal["archive", "delete"]
 
 
 def run_retention(
@@ -50,29 +33,19 @@ def run_retention(
     max_sessions: int = 50,
     max_bytes: float = 2 * 1024 * 1024 * 1024,  # 2 GB
     max_age_days: float = 14,
-    mode: Literal["archive", "delete"] = "archive",
+    mode: RetentionMode = "archive",
     skip: str | Path | None = None,
 ) -> int:
-    """Enforce retention policy on journal files.  Returns number removed.
+    """Remove the oldest journals until the rest keeps to all three limits.
 
-    Runs opportunistically on session close — never blocks a turn.
-    Keeps the most recent *max_sessions* journals **or** *max_bytes* total,
-    whichever is tighter, and additionally prunes any journal older than
-    *max_age_days* (an age window that is on by default) so a long-lived
-    project's ``.easycat/journals/`` directory does not accumulate stale
-    recordings indefinitely.
-
-    A **live** journal (one currently owned by a running session — common on
-    a shared ``journals/`` directory such as telephony, where many sessions
-    write concurrently) is never archived or removed by any pass; archiving
-    or unlinking an in-flight database would lose or corrupt it.  *skip* names
-    the caller's own journal path (threaded in by ``SqliteJournal.close()``)
-    and is likewise never swept, even when it is the oldest file.
+    Returns how many it removed. Each session does this when it closes, for the whole
+    ``.easycat/journals/`` folder. The journal of a session that still runs is never removed,
+    and neither is *skip*, the journal of the caller.
     """
-    validate_retention_mode(mode)
-    _validate_retention_count("max_sessions", max_sessions)
-    _validate_retention_limit("max_bytes", max_bytes)
-    _validate_retention_limit("max_age_days", max_age_days)
+    require_choice("mode", mode, get_args(RetentionMode))
+    require_non_negative_int("max_sessions", max_sessions)
+    require_non_negative_number("max_bytes", max_bytes)
+    require_non_negative_number("max_age_days", max_age_days)
     root = Path(data_dir)
     journals_dir = root / "journals"
     if not journals_dir.is_dir():
@@ -86,9 +59,6 @@ def run_retention(
         except OSError:
             skip_resolved = skip_path
 
-    # Gather journal files sorted oldest-first by mtime.  A concurrent crash
-    # sweep may unlink a file after globbing but before we stat it; skip that
-    # vanished path instead of failing the close-time retention pass.
     files = _journal_files_oldest_first(journals_dir)
     if not files:
         return 0
@@ -101,14 +71,10 @@ def run_retention(
 
 
 class _RetentionSweep:
-    """Mutable retention state shared by the age-window and cap passes.
+    """One pass over the journals: first the old ones, then as many as are too much.
 
-    Files are oldest-first.  ``_files`` holds only **prunable** candidates —
-    live journals (owned by a running session) and the caller's own journal
-    are filtered out up front and never archived or removed by either pass.
-    Their bytes still count toward ``_total_bytes`` (they occupy space that
-    cannot be reclaimed), but they never block the cap pass from making
-    progress on the remaining removable journals.
+    ``_files`` has only the journals that may go, the oldest first. The others still count
+    for the limits, because they take a place and space too.
     """
 
     def __init__(
@@ -130,20 +96,14 @@ class _RetentionSweep:
             size = _session_bytes(root, file)
             if size is None:
                 continue
-            # Total bytes includes protected journals — they cannot be
-            # reclaimed, so the cap pass must account for the space they hold.
             self._total_bytes += size
             if self._is_protected(file):
-                # Missing files can present as unreadable/protected if they
-                # vanish between size accounting and liveness classification.
-                # They no longer occupy a session slot, so do not count them.
+                # Another process may have removed it since we asked for its size.
                 if not file.exists():
                     self._total_bytes -= size
                     continue
                 self._protected_count += 1
                 continue
-            # Candidate list excludes protected journals so neither pass can
-            # ever archive/checkpoint/unlink a live or caller-owned database.
             self._files.append(file)
             self._sizes[file] = size
         self.removed = 0
@@ -206,16 +166,11 @@ class _RetentionSweep:
             return True
         with journal_file_claim(oldest, blocking=False) as claimed:
             if not claimed:
-                # Another retention/crash sweep may be acting on this same
-                # snapshot. Stop this pass instead of treating the transient
-                # contention as one permanently protected session and
-                # deleting a different candidate to satisfy the stale caps.
+                # Another process works on it right now. Stop here, because our numbers are no
+                # longer right, and we would remove one journal too many.
                 self._claim_contended = True
                 _restore()
                 return False
-            # Recheck existence before liveness: a file that vanished under a
-            # concurrent sweep is unreadable, and the liveness probe would
-            # otherwise report it as protected and keep counting its bytes.
             try:
                 unavailable = oldest.is_symlink() or not oldest.exists()
             except OSError:
@@ -244,9 +199,8 @@ class _RetentionSweep:
         if _remove_session(self._root, oldest):
             return True
 
-        # If the source DB remains, the archive is only a duplicate. Remove it
-        # so repeated sweeps cannot reserve unbounded suffixes. Retain it when
-        # only sidecar cleanup failed: it is then the sole durable DB copy.
+        # The archive is a copy of a journal that we cannot remove, so the next sweep would make
+        # one more. When only a file next to the journal is left, the archive is all there is.
         if archive_path is not None and oldest.exists():
             try:
                 archive_path.unlink(missing_ok=True)
@@ -281,7 +235,7 @@ def _session_bytes(root: Path, db_path: Path) -> int | None:
         size = db_path.stat().st_size
     except OSError:
         return None
-    for suffix in ("-wal", "-shm"):
+    for suffix in SQLITE_SIDECAR_SUFFIXES:
         sidecar = Path(str(db_path) + suffix)
         try:
             size += sidecar.stat().st_size
@@ -326,7 +280,7 @@ def _archive_session(root: Path, oldest: Path) -> Path | None:
         with tarfile.open(str(archive_path), "w:gz") as tar:
             tar.add(str(oldest), arcname=oldest.name, filter=private_tar_filter)
             if checkpoint_incomplete:
-                for suffix in ("-wal", "-shm"):
+                for suffix in SQLITE_SIDECAR_SUFFIXES:
                     sidecar = Path(str(oldest) + suffix)
                     if sidecar.exists():
                         tar.add(
@@ -352,11 +306,9 @@ def _archive_session(root: Path, oldest: Path) -> Path | None:
 
 
 def _reserve_archive_path(archive_dir: Path, session_id: str) -> Path:
-    """Create and return an exclusive, collision-free archive path.
+    """Create an empty archive with a name that no other has, and return its path.
 
-    Session ids can be reused after retention has removed their prior live
-    journal.  Keep the first archive's historic name and suffix later
-    archives so a later session cannot replace an earlier post-mortem.
+    A later session can have the same id, and must not replace the archive of the first one.
     """
     suffix = 0
     while True:
@@ -378,16 +330,9 @@ def _remove_session(root: Path, oldest: Path) -> bool:
         if oldest.is_symlink():
             return False
         oldest.unlink()
-        # Also remove the WAL/SHM sidecars if present.
-        for suffix in (".sqlite-wal", ".sqlite-shm"):
-            sidecar = oldest.with_suffix(suffix)
-            if sidecar.exists():
-                sidecar.unlink()
-        # Remove corresponding artifacts.
-        session_id = oldest.stem
-        artifact_dir = root / "artifacts" / session_id
-        if artifact_dir.is_dir():
-            shutil.rmtree(str(artifact_dir), ignore_errors=True)
+        for suffix in SQLITE_SIDECAR_SUFFIXES:
+            Path(str(oldest) + suffix).unlink(missing_ok=True)
+        remove_session_artifacts(root, oldest.stem)
     except OSError:
         logger.warning("Failed to remove %s", oldest, exc_info=True)
         return False

@@ -5,8 +5,6 @@ from __future__ import annotations
 import logging
 import struct
 from collections.abc import AsyncIterator
-from dataclasses import replace
-from typing import Any, TypeVar
 
 from easycat.audio.convert import PCM16StreamResampler, to_mono, validate_pcm16_format
 from easycat.audio.format import PCM16_MONO_24K, AudioChunk, AudioFormat
@@ -14,8 +12,6 @@ from easycat.events import TTSEvent, TTSEventType
 from easycat.tts.input import TTSInput, TTSInputPolicy
 
 logger = logging.getLogger(__name__)
-
-ConfigT = TypeVar("ConfigT")
 
 
 class _AudioConversionState:
@@ -32,27 +28,11 @@ class _AudioConversionState:
         self.resampler.reset()
 
 
-def retarget_pcm_config(config: ConfigT, target: AudioFormat, *, sample_rate: int) -> ConfigT:
-    """Return ``config`` speaking ``target``, requesting ``sample_rate`` on the wire.
-
-    Shared by the configs whose ``sample_rate`` and ``output_format`` both
-    default to 24 kHz. A config that no longer holds those defaults was set on
-    purpose, so it is returned unchanged.
-    """
-    held: Any = config
-    if held.sample_rate != PCM16_MONO_24K.sample_rate or held.output_format != PCM16_MONO_24K:
-        return config
-    return replace(held, sample_rate=sample_rate, output_format=target)
-
-
 class TTSBase:
-    """Concrete base class for TTS providers.
+    """Start here to write a TTS provider.
 
-    Provides shared functionality: audio format normalization to PCM16,
-    TTSEvent construction helpers, and cancellation state tracking.
-
-    Subclasses implement `synthesize` to produce TTSEvent objects and
-    override `stop`/`cancel` with provider-specific cleanup.
+    It turns audio of the provider into the format that the session wants, and knows whether
+    the utterance is active or cancelled. A subclass adds ``synthesize``.
     """
 
     def __init__(self, output_format: AudioFormat = PCM16_MONO_24K) -> None:
@@ -70,6 +50,10 @@ class TTSBase:
         return self._default_audio_state if state is None else state
 
     def _reset_audio_state(self, state: _AudioConversionState | None = None) -> None:
+        """Forget half a sample and delayed audio, before an utterance starts or starts again.
+
+        Half a sample of a lost connection would shift every sample of the new one.
+        """
         self._audio_state(state).reset()
 
     @staticmethod
@@ -100,36 +84,9 @@ class TTSBase:
         self._reset_audio_state()
 
     def _end_synthesis(self) -> None:
-        """Mark synthesis as complete and discard unfinished conversion state.
-
-        A non-empty sample carry here is a sub-frame remainder (less
-        than one complete sample across all source channels) that no following
-        frame ever completed. It is intentionally dropped rather than
-        zero-padded and emitted: a fabricated partial frame would inject a
-        click far more audible than the sub-frame silence lost, and emitting
-        from here would force a return-value contract onto every subclass's
-        synthesis loop. Successful
-        synthesis paths call :meth:`_finish_audio_event` before this teardown;
-        error, cancellation, and early-generator-close paths intentionally
-        discard any delayed resampler output here.
-        """
+        """Mark the end of an utterance. Half a sample that is left over is dropped, not played."""
         self._reset_audio_state()
         self._active = False
-
-    def _reset_audio_alignment(self, *, state: _AudioConversionState | None = None) -> None:
-        """Discard any held sub-sample remainder so the next chunk re-aligns.
-
-        WebSocket providers replay the request on a mid-stream reconnect,
-        restarting the utterance from the top on a fresh stream. The first
-        chunk of that restarted stream is sample-aligned in its own right, so
-        a stale carried byte left over from before the drop would prepend a
-        spurious half-sample and shift every subsequent sample by one byte for
-        the entire replayed utterance (turning the accepted audible repetition
-        into full-duration static). Providers call this first in their
-        reconnect hook, mirroring the carry reset
-        ``_start_synthesis``/``_end_synthesis`` perform around a synthesis run.
-        """
-        self._reset_audio_state(state)
 
     def _make_audio_event(
         self,
@@ -138,16 +95,9 @@ class TTSBase:
         *,
         state: _AudioConversionState | None = None,
     ) -> TTSEvent | None:
-        """Create a non-empty TTSEvent with AUDIO type.
+        """Return an event with the audio in the output format, or None when there is none yet.
 
-        Streaming sources (WebSocket / chunked HTTP) can split a single
-        interleaved PCM frame across two messages, so an individual ``data``
-        buffer may not be a whole number of frames. A sub-frame remainder is
-        carried across calls so every emitted :class:`AudioChunk` is aligned,
-        but is discarded if the source format changes before it is completed.
-
-        If `fmt` differs from the target output format, the data is
-        resampled and/or downmixed to match `self._output_format`.
+        A message can end in the middle of a sample. The rest waits for the next call.
         """
         source_format = fmt if fmt is not None else self._output_format
         self._validate_pcm16_format("source_format", source_format)
@@ -168,9 +118,7 @@ class TTSBase:
                 audio_state.sample_carry = b""
                 audio_state.sample_carry_format = None
         data = self._normalize_audio(data, source_format, state=audio_state)
-        # Quality streaming resamplers can retain an initial filter window.
-        # Do not let that implementation detail masquerade as first audio to
-        # timeout, observability, or playback accounting downstream.
+        # A resampler can hold the first samples back. An empty event would count as first audio.
         if not data:
             return None
         chunk = AudioChunk(data=data, format=self._output_format)
@@ -182,7 +130,7 @@ class TTSBase:
         emit: bool = True,
         state: _AudioConversionState | None = None,
     ) -> TTSEvent | None:
-        """Flush delayed output after success, or discard it after cancellation."""
+        """Return the audio that the resampler still holds, or None after a cancellation."""
         audio_state = self._audio_state(state)
         audio_state.sample_carry = b""
         audio_state.sample_carry_format = None
@@ -196,14 +144,7 @@ class TTSBase:
         return TTSEvent(type=TTSEventType.AUDIO, audio=chunk)
 
     def _make_markers_event(self, markers: list[dict]) -> TTSEvent:
-        """Create a TTSEvent with MARKERS type.
-
-        ``markers`` carries the provider's *native* alignment payload as-is
-        (Cartesia word timestamps vs. ElevenLabs char alignment): this is a
-        best-effort, debug-only event with no normalized cross-provider shape,
-        so the journal records it opaquely and no pipeline code interprets it.
-        See :class:`~easycat.events.TTSMarkers` for the documented contract.
-        """
+        """Pass the timestamps of the provider on as they are (see ``TTSMarkers``)."""
         return TTSEvent(type=TTSEventType.MARKERS, markers=markers)
 
     def _normalize_audio(
@@ -213,29 +154,17 @@ class TTSBase:
         *,
         state: _AudioConversionState | None = None,
     ) -> bytes:
-        """Convert audio data to match the target output format.
-
-        Preserves exact-format PCM16 data unchanged. Other channel layouts are
-        downmixed before sample-rate conversion, then upmixed to the requested
-        output layout. The streaming resampler therefore receives mono PCM16
-        only and never interprets interleaved channels as a mono stream.
-        Assumes PCM16 encoding throughout.
-        """
+        """Convert whole PCM16 frames to the output format."""
         self._validate_pcm16_format("source_format", source_format)
         audio_state = self._audio_state(state)
         if source_format == self._output_format:
-            # A previous non-exact segment may still have delayed resampler
-            # output. Emit that tail before the first direct-format samples so
-            # a source-format transition cannot reorder audio.
+            # After audio in another format, its last samples come first.
             return self._upmix_to_output_channels(audio_state.resampler.finish()) + data
 
         if source_format.channels > 1:
             data = to_mono(data, source_format.channels)
 
-        # ``data`` is mono and sample-aligned: _make_audio_event held back any
-        # incomplete source frame before calling here. Route same-rate chunks
-        # through the stream converter too so a mid-stream source-rate change
-        # flushes the prior segment before pass-through.
+        # Also for audio at the same rate, so that the last samples of another rate come first.
         data = audio_state.resampler.process(data, source_format.sample_rate)
 
         return self._upmix_to_output_channels(data)
@@ -246,12 +175,10 @@ class TTSBase:
         return TTSInputPolicy.plain_text()
 
     def synthesize(self, payload: TTSInput | str) -> AsyncIterator[TTSEvent]:
-        """Synthesize text into streaming TTSEvent objects.
+        """Yield the audio of *payload* as events.
 
-        Subclasses must override this method. Unless a subclass advertises an
-        :attr:`input_policy` that accepts SSML, the scheduler guarantees the
-        payload is already plain text, so implementations only need
-        ``payload.text``.
+        ``payload.text`` is plain text, unless :attr:`input_policy` says that the provider
+        takes SSML.
         """
         raise NotImplementedError
 
@@ -263,16 +190,3 @@ class TTSBase:
         """Immediately cancel synthesis and discard pending output."""
         self._cancelled = True
         self._active = False
-
-    def version_info(self) -> dict[str, str]:
-        """Return stable-shape dict identifying this provider.
-
-        Keys: ``provider``, ``model``, ``api_version``, ``sdk_version``.
-        Unknown fields are ``"unknown"`` rather than omitted.
-        """
-        return {
-            "provider": type(self).__name__,
-            "model": "unknown",
-            "api_version": "unknown",
-            "sdk_version": "unknown",
-        }

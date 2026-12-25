@@ -1,10 +1,6 @@
-"""Minimal one-call helpers for teaching examples and quick one-offs.
+"""Two short cuts for scripts: write down a WAV file, and speak one sentence.
 
-These helpers intentionally wrap only the most common teaching-chapter
-cases (``batch transcribe a WAV``, ``speak a string through a transport``)
-so example code can stay at 5 lines instead of 25. For production use,
-reach for :func:`easycat.stt.create_stt`, :func:`easycat.tts.create_tts` or
-:class:`easycat.VoiceApp`.
+A bot that talks with people is a :class:`easycat.VoiceApp`.
 """
 
 from __future__ import annotations
@@ -28,15 +24,10 @@ __all__ = ["speak", "transcribe_file"]
 
 
 async def transcribe_file(path: str | Path, *, stt: object = "openai") -> str:
-    """Transcribe a 16-bit PCM WAV file and return the final transcript.
+    """Return what is said in a 16-bit PCM WAV file.
 
-    ``stt`` is anything :func:`easycat.stt.create_stt` takes: a provider name, a
-    config, or a built provider. A provider that this helper builds is closed
-    before it returns; one that you pass in stays open, so you can reuse it.
-
-    Streams the file through the provider in one segment and joins every
-    ``FINAL`` event's text with spaces. Raises ``ValueError`` if the file is
-    not 16-bit PCM.
+    ``stt`` is anything that :func:`easycat.stt.create_stt` takes. A provider that you built
+    yourself stays open.
     """
     provider = create_stt(stt)
     try:
@@ -71,16 +62,12 @@ async def transcribe_file(path: str | Path, *, stt: object = "openai") -> str:
 
 
 async def speak(transport: Transport, text: str, *, tts: object = "openai") -> tuple[int, int]:
-    """Synthesize *text* via TTS and stream audio chunks to *transport*.
+    """Say *text* through a transport that is connected.
 
-    The transport must already be connected. ``tts`` is anything
-    :func:`easycat.tts.create_tts` takes: a provider name, a config, or a built
-    provider. A provider that this helper builds is closed before it returns;
-    one that you pass in stays open, so you can reuse it.
+    ``tts`` is anything that :func:`easycat.tts.create_tts` takes. A provider that you built
+    yourself stays open.
 
-    Returns ``(accepted_chunks, rejected_chunks)`` from the transport's
-    ``send_audio`` results. Acceptance means scheduled for delivery, not
-    confirmed speaker playback.
+    Returns how many pieces of audio the transport took, and how many it refused.
     """
     provider = create_tts(tts)
     accepted_chunks = rejected_chunks = 0

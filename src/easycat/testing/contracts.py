@@ -1,26 +1,17 @@
-"""Factory-parametrized contract suites for EasyCat provider Protocols.
+"""Tests that every provider must pass, for you to run on your own.
 
-Subclass the suite for your surface, point ``provider_factory`` at a
-zero-argument callable (usually the provider class itself), and pytest
-collects the protocol-semantics tests against your implementation::
+Subclass the suite for what you wrote and run pytest::
 
     from easycat.testing import STTProviderContractSuite
 
     class TestAcmeSTT(STTProviderContractSuite):
         provider_factory = AcmeSTT
 
-Suites are **offline by default**: the factory should build a provider that
-can complete one scripted exchange without the network (a replay/fake
-backend is fine — EasyCat's own contract tests run both the real built-in
-providers over scripted backends and small reference fakes). For an optional **live mode**,
-set ``live = True`` and ``credential_env_var`` on the subclass; the
-``provider`` fixture then skips when the credential is missing. In EasyCat's
-own repo, live subclasses should additionally carry
-``pytest.mark.integration_live``.
+The provider should work without a network here, for example with recorded answers. To test
+against the real service, set ``live = True`` and ``credential_env_var``: without that key, the
+tests are skipped.
 
-The suites require ``pytest-asyncio`` (``asyncio_mode = "auto"`` is the
-configuration EasyCat itself uses). Every suite test is marked
-``pytest.mark.contract`` via the base class.
+You need ``pytest-asyncio`` with ``asyncio_mode = "auto"``. Every test has the mark ``contract``.
 """
 
 from __future__ import annotations
@@ -77,19 +68,12 @@ _REQUIRED_VERSION_INFO_KEYS = ("provider", "model", "api_version", "sdk_version"
 
 
 class ContractSuite:
-    """Shared plumbing for every contract suite: factory, live mode, timeouts.
+    """What all suites share. A subclass can set:
 
-    Class attributes subclasses may override:
-
-    - ``provider_factory`` — zero-argument callable building the object under
-      test. A provider class, a plain function, or a ``staticmethod`` all
-      work.
-    - ``live`` — when ``True``, the ``provider`` fixture skips unless
-      ``credential_env_var`` is set in the environment.
-    - ``credential_env_var`` — credential gate for live mode (e.g.
-      ``"ACME_API_KEY"``).
-    - ``event_timeout`` — seconds before a non-terminating provider stream
-      fails the test instead of hanging it.
+    - ``provider_factory``: a function without arguments that makes what to test, or its class;
+    - ``live``: whether it talks to the real service;
+    - ``credential_env_var``: the key it needs then, such as ``"ACME_API_KEY"``;
+    - ``event_timeout``: how many seconds a stream may take before the test fails.
     """
 
     pytestmark: ClassVar[list[Any]] = [pytest.mark.contract]
@@ -101,7 +85,7 @@ class ContractSuite:
 
     @pytest.fixture
     def provider(self) -> Any:
-        """A fresh provider per test; skips live runs missing credentials."""
+        """A new provider for each test."""
         self.require_live_credentials()
         return self.build_provider()
 
@@ -155,12 +139,7 @@ def _fail_version_info_contract(message: str) -> None:
 
 
 class ProviderContractSuite(ContractSuite):
-    """Adds the cross-surface ``version_info()`` contract shared by all providers.
-
-    ``version_info()`` is optional. A provider that has it must report the
-    four-field shape documented by :class:`easycat.providers.VersionedProvider`;
-    use ``"unknown"`` when a field does not apply rather than omitting it.
-    """
+    """Checks ``version_info()``, which a provider may have (see ``VersionedProvider``)."""
 
     async def test_version_info_is_a_redacted_string_mapping(self, provider: Any) -> None:
         """``version_info()``, if present, returns str→str metadata free of secrets."""
@@ -206,11 +185,10 @@ class ProviderContractSuite(ContractSuite):
 
 
 class STTProviderContractSuite(ProviderContractSuite):
-    """Protocol-semantics contract for :class:`easycat.providers.STTProvider`.
+    """What a speech-to-text provider must do.
 
-    Override ``expects_final_transcript = False`` when the offline factory
-    cannot produce a transcript for the sample audio (e.g. a passthrough
-    stub), and ``sample_audio_chunks()`` to feed provider-specific audio.
+    When the provider cannot find words in the sample audio, give it other audio with
+    ``sample_audio_chunks()``, or set ``expects_final_transcript = False``.
     """
 
     sample_audio_format: ClassVar[AudioFormat] = PCM16_MONO_16K
@@ -298,7 +276,7 @@ class STTProviderContractSuite(ProviderContractSuite):
 
 
 class TTSProviderContractSuite(ProviderContractSuite):
-    """Protocol-semantics contract for :class:`easycat.providers.TTSProvider`."""
+    """What a text-to-speech provider must do."""
 
     sample_text: ClassVar[str] = "Hello from the EasyCat contract kit."
     expects_audio: ClassVar[bool] = True
@@ -342,7 +320,7 @@ class TTSProviderContractSuite(ProviderContractSuite):
 
 
 class VADProviderContractSuite(ProviderContractSuite):
-    """Protocol-semantics contract for :class:`easycat.providers.VADProvider`."""
+    """What a voice activity detector must do."""
 
     sample_audio_format: ClassVar[AudioFormat] = PCM16_MONO_16K
 
@@ -381,13 +359,10 @@ class VADProviderContractSuite(ProviderContractSuite):
 
 
 class TransportContractSuite(ProviderContractSuite):
-    """Protocol-semantics contract for :class:`easycat.providers.Transport`.
+    """What a transport must do.
 
-    Override ``expects_send_accepted_after_connect = False`` for transports
-    whose offline factory connects without a peer (so ``send_audio`` legally
-    drops chunks even after ``connect()``). The factory needs no lifecycle
-    injection hooks: the portable rows observe only public connect,
-    disconnect, receive, and send behavior.
+    Set ``expects_send_accepted_after_connect = False`` when nobody is on the other side in the
+    test, so that ``send_audio`` drops the audio.
     """
 
     sample_audio_format: ClassVar[AudioFormat] = PCM16_MONO_16K
@@ -476,12 +451,9 @@ class TransportContractSuite(ProviderContractSuite):
 
 
 class AgentBridgeContractSuite(ContractSuite):
-    """Event-grammar and journal contract for ``AgentBridge`` implementations.
+    """What an agent bridge must do.
 
-    ``provider_factory`` builds the bridge under test. Override
-    ``expects_interruption_journal = False`` for bridges whose
-    ``apply_interruption`` is a documented no-op (nothing to truncate, so no
-    commit protocol records are journaled).
+    Set ``expects_interruption_journal = False`` when ``apply_interruption`` has nothing to do.
     """
 
     sample_user_text: ClassVar[str] = "hello there"
@@ -503,13 +475,7 @@ class AgentBridgeContractSuite(ContractSuite):
         )
 
     async def settle_interruption(self, provider: Any) -> None:
-        """Wait for framework-specific deferred persistence, when required.
-
-        Synchronous bridges need no override. A bridge whose public
-        ``apply_interruption()`` queues an async state write can override this
-        hook in its contract-suite subclass and wait for that write through a
-        public lifecycle boundary such as ``aclose()``.
-        """
+        """Override this when ``apply_interruption()`` ends its work later, and wait for it."""
         del provider
 
     async def test_satisfies_agent_bridge_protocol(self, provider: Any) -> None:

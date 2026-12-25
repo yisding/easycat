@@ -9,94 +9,28 @@ from pathlib import Path
 from typing import Any
 
 from easycat._internal.private_files import sqlite_readonly_uri
-from easycat.journal.base import _read_records, _slice_records, _validate_read_limit
-from easycat.journal.codec import (
-    _RECORD_COLUMNS,
-    _build_slice_where,
-    _row_to_record,
-    has_current_journal,
-)
-from easycat.journal.records import ErrorInfo, JournalRecord, JournalRecordKind
+from easycat.journal.base import ReadOnlyJournal, _read_records, _slice_records
+from easycat.journal.codec import SqlJournalQueries, has_current_journal
+from easycat.journal.records import JournalRecord, JournalRecordKind
 
 
-class ReadonlySqliteJournal:
-    """Read-only wrapper over a persisted SQLite journal file.
-
-    Used after session teardown so callers can still inspect or export
-    the final journal after the live backend connection has been closed.
-    """
+class ReadonlySqliteJournal(SqlJournalQueries, ReadOnlyJournal):
+    """The journal file of a session that has ended."""
 
     def __init__(self, db_path: str | Path, *, degraded: bool = False) -> None:
         self._db_path = Path(db_path)
         self._degraded = degraded
 
-    def append(
-        self,
-        kind: JournalRecordKind,
-        name: str,
-        session_id: str,
-        turn_id: str | None = None,
-        data: dict[str, Any] | None = None,
-        error: ErrorInfo | None = None,
-        tags: frozenset[str] = frozenset(),
-        input_ref: str | None = None,
-        output_ref: str | None = None,
-    ) -> int:
-        return -1
-
-    def read(self, start: int = 0, limit: int | None = None) -> list[JournalRecord]:
-        _validate_read_limit(limit)
-        sql = f"SELECT {_RECORD_COLUMNS} FROM journal WHERE sequence >= ? ORDER BY sequence"
-        params: list[Any] = [start]
-        if limit is not None:
-            sql += " LIMIT ?"
-            params.append(limit)
-        return self._query(sql, params)
-
-    def slice(
-        self,
-        *,
-        kind: JournalRecordKind | None = None,
-        session_id: str | None = None,
-        turn_id: str | None = None,
-        name: str | None = None,
-        tags: frozenset[str] | None = None,
-    ) -> list[JournalRecord]:
-        where, params = _build_slice_where(
-            kind=kind, session_id=session_id, turn_id=turn_id, name=name, tags=tags
-        )
-        return self._query(
-            f"SELECT {_RECORD_COLUMNS} FROM journal{where} ORDER BY sequence", params
-        )
-
-    def slice_by_stage(self, stage_name: str) -> list[JournalRecord]:
-        return self._query(
-            f"SELECT {_RECORD_COLUMNS} FROM journal WHERE stage = ? ORDER BY sequence",
-            [stage_name],
-        )
-
-    def close(self) -> None:
-        pass
-
-    def flush(self) -> None:
-        pass
-
-    def finalize(self) -> None:
-        pass
-
     @property
     def latest_sequence(self) -> int:
-        # Exclude the out-of-band degraded marker (sequence -1) so the
-        # postmortem view matches the live journal's "0 when empty".
+        # The marker of a failed journal has number -1, and an empty journal is at 0.
         with closing(self._connect()) as conn:
             row = conn.execute("SELECT MAX(sequence) FROM journal WHERE sequence >= 0").fetchone()
         return row[0] if row and row[0] is not None else 0
 
     @property
     def degraded(self) -> bool:
-        # Honor an explicit flag from the live backend, but also surface the
-        # persisted ``degraded`` session_state marker so a bundle loaded fresh
-        # from the .sqlite file (no live signal) still reports degradation.
+        # The live journal can know of a failure that it could not write into the file.
         if self._degraded:
             return True
         try:
@@ -121,17 +55,13 @@ class ReadonlySqliteJournal:
             raise
         return conn
 
-    def _query(self, sql: str, params: list[Any]) -> list[JournalRecord]:
+    def _rows(self, sql: str, params: list[Any]) -> list[tuple[Any, ...]]:
         with closing(self._connect()) as conn:
-            rows = conn.execute(sql, params).fetchall()
-        return [_row_to_record(r) for r in rows]
+            return conn.execute(sql, params).fetchall()
 
 
-# ── Frozen snapshot (read-only in-memory journal) ────────────────
-
-
-class FrozenJournalSnapshot:
-    """Immutable point-in-time copy of an in-memory journal."""
+class FrozenJournalSnapshot(ReadOnlyJournal):
+    """What an in-memory journal held at one moment."""
 
     def __init__(
         self,
@@ -150,57 +80,13 @@ class FrozenJournalSnapshot:
             else max((record.sequence for record in records if record.sequence >= 0), default=0)
         )
 
-    def append(
-        self,
-        kind: JournalRecordKind,
-        name: str,
-        session_id: str,
-        turn_id: str | None = None,
-        data: dict[str, Any] | None = None,
-        error: ErrorInfo | None = None,
-        tags: frozenset[str] = frozenset(),
-        input_ref: str | None = None,
-        output_ref: str | None = None,
-    ) -> int:
-        return -1
-
     def read(self, start: int = 0, limit: int | None = None) -> list[JournalRecord]:
         return copy.deepcopy(_read_records(self._records, start=start, limit=limit))
 
     def slice(
-        self,
-        *,
-        kind: JournalRecordKind | None = None,
-        session_id: str | None = None,
-        turn_id: str | None = None,
-        name: str | None = None,
-        tags: frozenset[str] | None = None,
+        self, *, kind: JournalRecordKind | None = None, turn_id: str | None = None
     ) -> list[JournalRecord]:
-        return copy.deepcopy(
-            _slice_records(
-                self._records,
-                kind=kind,
-                session_id=session_id,
-                turn_id=turn_id,
-                name=name,
-                tags=tags,
-            )
-        )
-
-    def slice_by_stage(self, stage_name: str) -> list[JournalRecord]:
-        def _matches(record: JournalRecord) -> bool:
-            return isinstance(record.data, dict) and record.data.get("stage") == stage_name
-
-        return copy.deepcopy([r for r in self._records if _matches(r)])
-
-    def close(self) -> None:
-        pass
-
-    def flush(self) -> None:
-        pass
-
-    def finalize(self) -> None:
-        pass
+        return copy.deepcopy(_slice_records(self._records, kind=kind, turn_id=turn_id))
 
     @property
     def latest_sequence(self) -> int:

@@ -29,7 +29,7 @@ from easycat.transports.twilio import TwilioTransportConfig
 from easycat.tts.cartesia import CartesiaTTSConfig
 from easycat.tts.deepgram import DeepgramTTSConfig
 from easycat.tts.elevenlabs import ElevenLabsTTSConfig
-from easycat.vad.base import _validate_non_negative_ms
+from easycat.vad import VADConfig
 
 HUGE = 10**400
 
@@ -49,7 +49,7 @@ HUGE = 10**400
         lambda: TwilioServerConfig(start_timeout_s=HUGE),
         lambda: require_probability("x", HUGE),
         lambda: _validate_non_negative_finite_number("x", HUGE),
-        lambda: _validate_non_negative_ms("x", HUGE),
+        lambda: VADConfig(min_speech_duration_ms=HUGE),
     ],
 )
 def test_oversized_int_is_a_value_error(build: Callable[[], object]) -> None:

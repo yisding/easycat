@@ -15,12 +15,10 @@ from easycat.redaction import REDACTED_PHONE, REDACTED_SECRET
 
 @dataclass
 class _FakeConfig:
-    """Mimics EasyConfig with a mix of safe and secret fields."""
-
     debug: str = "full"
     stt: str = "openai"
     tts: str = "openai"
-    smart_turn_sensitivity: float = 0.8
+    smart_turn: bool = True
     warmup: bool = False
     openai_api_key: str = "sk-secret-12345"
     secret_token: str = "tok-9999"
@@ -39,7 +37,7 @@ class TestSafeConfigSnapshot:
         assert "debug" in snap
         assert "stt" in snap
         assert "tts" in snap
-        assert "smart_turn_sensitivity" in snap
+        assert "smart_turn" in snap
         assert "warmup" in snap
         assert "timeouts" in snap
 
@@ -323,9 +321,13 @@ class TestBoundedSafeRendering:
 
 
 class TestApplyWriteFilter:
-    def test_noop_returns_record_unchanged(self):
-        rec = JournalRecord(sequence=1, session_id="s1")
-        assert apply_write_filter(rec) is rec
+    def test_the_caller_cannot_change_a_record_afterwards(self):
+        data = {"tool": {"name": "lookup"}}
+
+        record = apply_write_filter(JournalRecord(sequence=1, session_id="s1", data=data))
+        data["tool"]["name"] = "changed"
+
+        assert record.data == {"tool": {"name": "lookup"}}
 
     def test_redacts_secret_like_data_without_dropping_replay_text(self):
         rec = JournalRecord(

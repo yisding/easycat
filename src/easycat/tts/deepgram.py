@@ -12,76 +12,40 @@ from collections.abc import AsyncGenerator, AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
 
-from easycat._internal.extras import get_package_version
-from easycat._internal.numeric import is_finite_number
-from easycat.audio.format import PCM16_MONO_24K, AudioFormat
+from easycat._internal.extras import make_version_info
+from easycat._internal.numeric import require_positive_number
 from easycat.events import TTSEvent
-from easycat.reconnecting_ws import ReconnectConfig, ReconnectingWebSocket
-from easycat.tts._websocket_base import _WSTTSBase
-from easycat.tts.base import retarget_pcm_config
+from easycat.reconnecting_ws import ReconnectingWebSocket
+from easycat.tts._websocket_base import WebSocketTTSConfig, _WSTTSBase
 from easycat.tts.input import TTSInput, coerce_tts_input
 
 logger = logging.getLogger(__name__)
 
-# Internal sentinel returned by ``_handle_control`` for a Deepgram flush-rate
-# advisory. It is not a real Deepgram control type; it signals the recv loop
-# that the current flush was throttled and no ``Flushed`` frame will arrive.
+# Our own name for a warning of Deepgram: it ignored the Flush, and no more audio will come.
 _FLUSH_RATE_LIMITED = "__flush_rate_limited__"
 
 
 @dataclass
-class DeepgramTTSConfig:
-    """Configuration for the Deepgram TTS provider."""
+class DeepgramTTSConfig(WebSocketTTSConfig):
+    """Settings for Deepgram's Aura voices. The model name is also the voice."""
 
     api_key: str = field(default="", repr=False)
     model: str = "aura-asteria-en"
-    sample_rate: int = 24000
     base_url: str = "wss://api.deepgram.com/v1/speak"
-    output_format: AudioFormat = field(default_factory=lambda: PCM16_MONO_24K)
-    event_bus: object | None = None
-    # Reconnect tuning for the synthesis WebSocket. Defaults match
-    # ReconnectConfig; lower max_retries to fail fast and defer to
-    # turn-level retry, or raise it for flaky links.
-    reconnect_max_retries: int = 3
-    reconnect_base_delay: float = 1.0
-    reconnect_max_delay: float = 30.0
-    # Maximum time to preserve a persistent socket while waiting for Deepgram
-    # to acknowledge Clear. A missing boundary leaves the stream ambiguous, so
-    # timeout recovery closes it before the next synthesis cycle.
+    # How long an interruption waits for Deepgram to confirm that the old speech is over.
+    # After that the connection is closed, because old audio could still come in.
     clear_timeout_s: float = 1.0
-    # Keep best-effort session startup bounded even when synthesis itself uses
-    # unlimited reconnects. A timed-out attempt is discarded and first use
-    # retries with the normal synthesis policy.
-    warmup_timeout_s: float = 5.0
 
     def __post_init__(self) -> None:
-        if (
-            isinstance(self.sample_rate, bool)
-            or not isinstance(self.sample_rate, int)
-            or self.sample_rate <= 0
-        ):
-            raise ValueError("Deepgram sample_rate must be a positive integer")
-        for name in ("clear_timeout_s", "warmup_timeout_s"):
-            value = getattr(self, name)
-            if not is_finite_number(value) or value <= 0:
-                raise ValueError(f"Deepgram {name} must be a finite number > 0")
-
-    def with_output_format(self, target: AudioFormat) -> DeepgramTTSConfig:
-        """Emit ``target`` unless a rate or format was already chosen."""
-        rate = target.sample_rate if target.sample_rate in (8000, 16000, 24000) else 24000
-        return retarget_pcm_config(self, target, sample_rate=rate)
+        super().__post_init__()
+        require_positive_number("DeepgramTTSConfig.clear_timeout_s", self.clear_timeout_s)
 
 
 class DeepgramTTS(_WSTTSBase):
-    """TTS provider using Deepgram's Aura WebSocket API.
+    """Speaks with Deepgram's Aura WebSocket.
 
-    Warms one WebSocket at session startup and reuses it for sequential
-    Speak/Flush cycles, which keeps DNS/TLS/WebSocket setup off the reply path.
-    Deepgram has no context IDs, so synthesis calls are serialized on the shared
-    socket and barge-in uses the context-free Clear frame.
-
-    Requests linear16 (PCM16) encoding directly from Deepgram to avoid
-    needing audio decoding dependencies.
+    One socket opens when the session starts and serves one utterance after the other. An
+    interruption sends ``Clear``, and the socket stays open when Deepgram confirms it.
     """
 
     _provider_error_name = "deepgram"
@@ -90,8 +54,7 @@ class DeepgramTTS(_WSTTSBase):
     _flush_window_s = 60.0
 
     def __init__(self, config: DeepgramTTSConfig) -> None:
-        super().__init__(output_format=config.output_format)
-        self._config = config
+        super().__init__(config)
         self._stream_lock = asyncio.Lock()
         # Serializes every outbound control frame on the context-free persistent
         # socket. In particular, Clear must never overtake an admitted Speak.
@@ -99,18 +62,8 @@ class DeepgramTTS(_WSTTSBase):
         self._synthesis_owner: asyncio.Task[Any] | None = None
         self._cycle_done: asyncio.Event | None = None
         self._flush_times: deque[float] = deque()
-        # Text of the in-flight utterance, replayed by the on_reconnect hook
-        # so a mid-stream drop restarts the utterance from the top instead of
-        # aborting it. Known tradeoff: Deepgram synthesizes an utterance from
-        # one request, so any audio already emitted before the drop is re-emitted
-        # after the restart (audible repetition), not a seamless resume.
+        # What to send again after a reconnect. Set only while the utterance is on its way.
         self._pending_text: str | None = None
-        # Build the source format based on what Deepgram returns
-        self._source_format = AudioFormat(
-            sample_rate=config.sample_rate,
-            channels=1,
-            sample_width=2,
-        )
 
     def _build_url(self) -> str:
         """Build the Deepgram TTS WebSocket URL with query parameters."""
@@ -122,19 +75,8 @@ class DeepgramTTS(_WSTTSBase):
         )
 
     def _create_ws(self) -> ReconnectingWebSocket:
-        """Create a new ReconnectingWebSocket with auth headers."""
-        return ReconnectingWebSocket(
-            url=self._build_url(),
-            config=ReconnectConfig(
-                extra_headers={"Authorization": f"Token {self._config.api_key}"},
-                max_retries=self._config.reconnect_max_retries,
-                base_delay=self._config.reconnect_base_delay,
-                max_delay=self._config.reconnect_max_delay,
-            ),
-            event_bus=self._config.event_bus,
-            provider_name="deepgram_tts",
-            on_reconnect=self._replay_request,
-        )
+        headers = {"Authorization": f"Token {self._config.api_key}"}
+        return self._make_ws(self._build_url(), headers, self._replay_request)
 
     async def _ensure_ws(self) -> ReconnectingWebSocket:
         """Return a live socket, connecting or reconnecting when necessary."""
@@ -149,7 +91,7 @@ class DeepgramTTS(_WSTTSBase):
         return ws
 
     async def _ensure_flush_capacity(self) -> ReconnectingWebSocket:
-        """Rotate the socket before it would exceed Deepgram's Flush limit."""
+        """Take a new socket before Deepgram's limit for ``Flush`` on the old one is reached."""
         now = time.monotonic()
         cutoff = now - self._flush_window_s
         while self._flush_times and self._flush_times[0] <= cutoff:
@@ -159,7 +101,6 @@ class DeepgramTTS(_WSTTSBase):
         return await self._ensure_ws()
 
     def _record_flush(self) -> None:
-        """Record a Flush sent on the current physical connection."""
         self._flush_times.append(time.monotonic())
 
     async def warmup(self) -> None:
@@ -171,74 +112,43 @@ class DeepgramTTS(_WSTTSBase):
                     timeout=self._config.warmup_timeout_s,
                 )
             except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
-                # Warmup is a latency optimization, not an availability gate. Drop
-                # the failed wrapper so the first synthesis gets a clean retry.
+                # Not an error: the first utterance connects again.
                 logger.debug("Deepgram TTS warmup skipped: %s", exc)
                 await self._close_ws()
 
     async def _replay_request(self) -> None:
-        """Re-send the Speak + Flush frames after a reconnect.
+        """Send the utterance again after a reconnect. It starts from the top.
 
-        Deepgram synthesizes an utterance from one request, so replaying the
-        text and flush restarts it from the top on the fresh socket — it does NOT
-        resume from the drop point. Any audio already emitted before the drop
-        is re-emitted, producing audible repetition; this is an accepted
-        tradeoff of stateless replay in exchange for not aborting the
-        utterance entirely. Without this hook a transient drop would re-raise
-        out of recv_iter and abort synthesis.
+        The caller hears some words twice, which is better than half a sentence.
         """
         ws = self._ws
         text = self._pending_text
         if ws is None or text is None or self._cancelled:
             return
-        # A reconnect creates a new physical connection and therefore a new
-        # provider-side Flush window. Count the replayed Flush on that socket.
+        # The limit counts per connection.
         self._flush_times.clear()
-        # The replayed stream restarts from the top and is sample-aligned in
-        # its own right, so drop any sub-sample byte held from before the drop
-        # to avoid shifting every replayed sample by one byte.
-        self._reset_audio_alignment()
-        # The reconnecting socket calls its primer while the send that found
-        # the drop may still own ``_send_lock``. Connection installation is
-        # already fenced, so replay must not reacquire that outer lock.
+        self._reset_audio_state()
+        # Without the lock: the send that found the drop still holds it, and it waits for this
+        # callback.
         await self._send_speak_and_flush_unlocked(ws, text)
 
     def _handle_control(self, message: str) -> str | None:
-        """Handle one Deepgram control frame and return its type."""
+        """Report what a control message says, and return its type."""
         ctrl = self._parse_frame(message)
         if ctrl is None:
             return None
         ctrl_type = ctrl.get("type")
         if ctrl_type == "Error":
-            # Deepgram surfaces invalid model / rate-limit / quota rejections
-            # as Error frames. Emit the journal-visible provider error and end
-            # this cycle instead of silently waiting for a socket close.
-            self._emit_provider_error_from_msg(ctrl)
+            self._report_error_message(ctrl)
         elif ctrl_type == "Warning":
             description = ctrl.get("description") or ctrl.get("message") or ctrl.get("reason")
             logger.info("Deepgram TTS warning: %s", description or ctrl)
-            # Most warnings (e.g. TEXT_LENGTH_WARNING) are non-fatal advisories.
-            # A flush-rate warning is different: once the per-connection Flush
-            # limit is exceeded Deepgram stops processing flushes and will not
-            # emit ``Flushed`` for this utterance. Signal the recv loop so it
-            # stops waiting on audio that will never arrive and rotates the
-            # socket, rather than blocking the turn and holding ``_stream_lock``.
             if isinstance(description, str) and "flush" in description.lower():
                 return _FLUSH_RATE_LIMITED
         return str(ctrl_type) if ctrl_type is not None else None
 
     def _terminal_cycle_state(self, ctrl_type: str | None) -> bool | None:
-        """Classify a control frame for the recv loop.
-
-        Returns ``None`` when the cycle should keep receiving, otherwise the
-        ``cycle_completed`` value to break with: ``True`` for a clean boundary
-        (``Flushed``/``Error``) that keeps the warm socket, or ``False`` for a
-        throttled flush. Proactive rotation (``_ensure_flush_capacity``) normally
-        keeps us under Deepgram's limit, but if a flush is throttled anyway we
-        surface a provider error and leave ``cycle_completed`` False so the
-        finally block rotates the socket, giving the next reply a fresh window
-        instead of blocking on a ``Flushed`` that will never arrive.
-        """
+        """Return None to go on reading. True ends the utterance, False also ends the socket."""
         if ctrl_type in {"Flushed", "Error"}:
             return True
         if ctrl_type == _FLUSH_RATE_LIMITED:
@@ -249,21 +159,10 @@ class DeepgramTTS(_WSTTSBase):
         return None
 
     async def synthesize(self, payload: TTSInput | str) -> AsyncIterator[TTSEvent]:
-        """Synthesize text using Deepgram's WebSocket TTS API.
-
-        Sends the text and a flush message on the shared socket, and yields
-        audio chunks as they arrive.
-
-        The default input policy makes the scheduler deliver plain text here.
-        """
         text = coerce_tts_input(payload).text
-        # Deepgram's stream has no context IDs. Serializing guarantees exactly
-        # one recv_iter consumer and one outstanding Flush cycle on the shared
-        # connection, matching the provider's sequential streaming contract.
+        # One utterance at a time: the messages do not say which one they belong to.
         async with self._stream_lock:  # noqa: SIM117 nested scopes clarify setup and cleanup
-            # async-for does not close a delegated async generator when this
-            # outer generator is closed. Own it explicitly so caller early
-            # exit deterministically runs the socket/cycle cleanup below.
+            # Who stops reading early closes this generator, and then the inner one cleans up.
             async with contextlib.aclosing(self._synthesize_locked(text)) as stream:
                 async for event in stream:
                     yield event
@@ -281,17 +180,14 @@ class DeepgramTTS(_WSTTSBase):
         return None, self._terminal_cycle_state(self._handle_control(message))
 
     async def _synthesize_locked(self, text: str) -> AsyncGenerator[TTSEvent, None]:
-        """Run one serialized Speak/Flush cycle."""
         self._start_synthesis()
         self._synthesis_owner = asyncio.current_task()
         cycle_done = asyncio.Event()
         self._cycle_done = cycle_done
         cycle_completed = False
         terminal_received = False
-        # Leave replay disarmed until the request has actually been sent on a
-        # connected stream. ``on_reconnect`` fires for retries during the
-        # *initial* connect too, and arming earlier would replay the Speak/
-        # Flush frames before the sends below, duplicating the utterance.
+        # Not set before the text is sent: a retry of the first connect also calls
+        # ``_replay_request``, which would send it twice.
         self._pending_text = None
 
         try:
@@ -299,18 +195,11 @@ class DeepgramTTS(_WSTTSBase):
 
             await self._send_speak_and_flush(ws, text)
 
-            # Request is now live on a connected stream: arm replay so a
-            # *mid-stream* reconnect re-sends these frames and restarts the
-            # utterance from the top (see ``_replay_request`` for the
-            # duplicate-audio tradeoff).
             self._pending_text = text
 
-            # Receive audio chunks
             async for message in ws.recv_iter():
                 if self._cancelled:
-                    # Clear is acknowledged with Cleared. Drain and discard all
-                    # old audio/control frames until that boundary so no tail
-                    # from the cancelled utterance can leak into the next turn.
+                    # What comes before Cleared belongs to the utterance that was cancelled.
                     if self._cancelled_cycle_finished(message):
                         cycle_completed = True
                         break
@@ -326,26 +215,20 @@ class DeepgramTTS(_WSTTSBase):
             if not self._cancelled and not terminal_received:
                 raise ConnectionError(
                     "Deepgram TTS stream ended before a terminal Flushed/Error response"
-                )
+                ) from ws.last_drop
             tail = self._finish_audio_event(emit=cycle_completed)
             if tail is not None:
                 yield tail
 
         except Exception as exc:
             if not self._cancelled:
-                logger.error("Deepgram TTS error: %s", exc)
-                self._emit_provider_error(exc, ws_close_code=getattr(exc, "code", None))
+                self._report_failure(exc)
                 raise
         finally:
             await self._finish_cycle(cycle_done, completed=cycle_completed)
 
     async def _send_speak_and_flush(self, ws: ReconnectingWebSocket, text: str) -> None:
-        """Send one utterance atomically with respect to Clear and replay.
-
-        A cancellation that arrives while ``Speak`` is suspended closes the
-        socket rather than allowing ``Clear`` to overtake it. Recheck after
-        Speak so the old cycle can never append Flush after that containment.
-        """
+        """Send one utterance, without a ``Clear`` or a second utterance in between."""
         async with self._send_lock:
             await self._send_speak_and_flush_unlocked(ws, text)
 
@@ -365,11 +248,9 @@ class DeepgramTTS(_WSTTSBase):
         self._record_flush()
 
     async def _finish_cycle(self, cycle_done: asyncio.Event, *, completed: bool) -> None:
-        """Publish cycle completion after protocol or socket cleanup finishes."""
+        """End the utterance, and wake ``cancel`` when all is cleaned up."""
         try:
-            # An abandoned/cancelled cycle without its protocol boundary would
-            # leave unscoped frames queued on the context-free socket. Closing
-            # is the only safe recovery in that case.
+            # Old audio may still come on this socket, and the next utterance could not tell.
             if not completed:
                 await self._close_ws()
         finally:
@@ -378,25 +259,20 @@ class DeepgramTTS(_WSTTSBase):
                 self._cycle_done = None
             self._synthesis_owner = None
             self._end_synthesis()
-            # Wake cancel() only after protocol completion or dirty-socket
-            # recovery and all provider state teardown have finished.
             cycle_done.set()
 
     async def cancel(self) -> None:
-        """Cancel synthesis with Clear while preserving a healthy warm socket."""
+        """Stop the utterance with ``Clear``, or by closing the socket when that is not safe."""
         was_active = self.is_active
         await super().cancel()
         ws = self._ws
-        # Session resets may cancel every provider even when TTS is idle.
-        # Preserve an already-warmed socket when there is no active cycle.
+        # A session also cancels when nothing is spoken. That must not cost the warm socket.
         if not was_active or ws is None:
             return
         owner = self._synthesis_owner
         cycle_done = self._cycle_done
-        # A Speak/Flush or reconnect replay is already in flight. Sending
-        # Clear concurrently can make it overtake Speak, leaving old audio
-        # queued for the next unscoped cycle. Discard this exact socket
-        # instead; the next synthesis opens a fresh, unambiguous stream.
+        # The text is being sent right now. A Clear could arrive before it, and the audio would
+        # play in the next utterance.
         if self._send_lock.locked():
             await self._close_ws()
             return
@@ -409,10 +285,7 @@ class DeepgramTTS(_WSTTSBase):
             logger.debug("Error sending Deepgram Clear; closing socket", exc_info=True)
             await self._close_ws()
             return
-        # Session barge-in normally runs in a separate task while the
-        # synthesis owner drains Cleared. A direct caller may invoke
-        # cancel() inside the async-for body, where that same task
-        # cannot concurrently drain; close immediately in that shape.
+        # The task that reads the answer is this one, or none, so nobody would see Cleared.
         if asyncio.current_task() is owner or cycle_done is None:
             await self._close_ws()
             return
@@ -422,27 +295,14 @@ class DeepgramTTS(_WSTTSBase):
             logger.debug("Deepgram Clear acknowledgement timed out; closing socket")
             await self._close_ws()
 
-    def _emit_provider_error_from_msg(self, msg: dict[str, Any]) -> None:
-        """Build and emit a provider Error from a Deepgram control frame."""
-        message = (
-            msg.get("description")
-            or msg.get("message")
-            or msg.get("reason")
-            or "Deepgram TTS error"
-        )
-        exc = RuntimeError(f"Deepgram TTS error: {message}")
-        # Note: the frame ``type`` ("Error") is redundant and is intentionally
-        # not attached as ``ws_close_code`` — that note key is reserved for an
-        # actual WebSocket close code (see the synthesis-exception path).
-        self._emit_provider_error(
-            exc,
-            code=msg.get("code"),
-        )
+    def _report_error_message(self, msg: dict[str, Any]) -> None:
+        message = msg.get("description") or msg.get("message") or msg.get("reason")
+        self._report_server_error(message, code=msg.get("code"))
 
     def version_info(self) -> dict[str, str]:
-        return {
-            "provider": "deepgram",
-            "model": self._config.model,
-            "api_version": "v1",
-            "sdk_version": get_package_version("websockets"),
-        }
+        return make_version_info(
+            "deepgram",
+            model=self._config.model,
+            api_version="v1",
+            package="websockets",
+        )

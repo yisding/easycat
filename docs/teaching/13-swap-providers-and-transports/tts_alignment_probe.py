@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable
 
-from easycat.audio import PCM16_MONO_16K
+from easycat.audio import PCM16_MONO_16K, PCM16_MONO_24K
 from easycat.config import EasyConfig
 from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
 from easycat.transports.local import LocalTransportConfig
@@ -23,13 +23,10 @@ from easycat.transports.websocket import WebSocketTransportConfig
 from easycat.tts.cartesia import CartesiaTTSConfig
 from easycat.tts.deepgram import DeepgramTTSConfig
 from easycat.tts.elevenlabs import ElevenLabsTTSConfig
-from easycat.tts.openai import _OPENAI_PCM_FORMAT, OpenAITTSConfig
+from easycat.tts.openai import OpenAITTSConfig
 
 TTSConfig = CartesiaTTSConfig | DeepgramTTSConfig | ElevenLabsTTSConfig | OpenAITTSConfig
 
-# OpenAI's raw PCM rate is a fixed provider boundary, not a configurable
-# request field. This repo-local drift probe reads the runtime constant;
-# application code should not import underscore-prefixed names.
 TTS_FACTORIES: dict[str, Callable[[], TTSConfig]] = {
     "cartesia": lambda: CartesiaTTSConfig(api_key="provider-free-probe"),
     "deepgram": lambda: DeepgramTTSConfig(api_key="provider-free-probe"),
@@ -46,7 +43,7 @@ TRANSPORT_FACTORIES: dict[str, Callable[[], object]] = {
 
 def _provider_request_rate_hz(tts: TTSConfig) -> int:
     if isinstance(tts, OpenAITTSConfig):
-        return _OPENAI_PCM_FORMAT.sample_rate
+        return PCM16_MONO_24K.sample_rate  # OpenAI's PCM has one fixed rate.
     return tts.sample_rate
 
 
