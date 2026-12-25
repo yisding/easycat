@@ -9,7 +9,7 @@ from easycat._internal.provider_instances import TTS_INSTANCE_METHODS
 from easycat.providers import TTSProvider
 from easycat.tts.cartesia import CartesiaTTS, CartesiaTTSConfig
 from easycat.tts.deepgram import DeepgramTTS, DeepgramTTSConfig
-from easycat.tts.elevenlabs import ElevenLabsTTS, ElevenLabsTTSConfig
+from easycat.tts.elevenlabs import ElevenLabsTTSConfig, elevenlabs_tts
 from easycat.tts.openai import OpenAITTS, OpenAITTSConfig
 
 _CATALOG = ProviderCatalog(
@@ -34,7 +34,7 @@ _CATALOG = ProviderCatalog(
             probe_url="https://api.deepgram.com",
         ),
         "elevenlabs": ProviderSpec(
-            ElevenLabsTTS,
+            elevenlabs_tts,
             ElevenLabsTTSConfig,
             env_var="ELEVENLABS_API_KEY",
             extra="elevenlabs",

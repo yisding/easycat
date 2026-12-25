@@ -5,8 +5,6 @@ from __future__ import annotations
 import logging
 import struct
 from collections.abc import AsyncIterator
-from dataclasses import replace
-from typing import Any, TypeVar
 
 from easycat.audio.convert import PCM16StreamResampler, to_mono, validate_pcm16_format
 from easycat.audio.format import PCM16_MONO_24K, AudioChunk, AudioFormat
@@ -14,8 +12,6 @@ from easycat.events import TTSEvent, TTSEventType
 from easycat.tts.input import TTSInput, TTSInputPolicy
 
 logger = logging.getLogger(__name__)
-
-ConfigT = TypeVar("ConfigT")
 
 
 class _AudioConversionState:
@@ -30,19 +26,6 @@ class _AudioConversionState:
         self.sample_carry = b""
         self.sample_carry_format = None
         self.resampler.reset()
-
-
-def retarget_pcm_config(config: ConfigT, target: AudioFormat, *, sample_rate: int) -> ConfigT:
-    """Return ``config`` speaking ``target``, requesting ``sample_rate`` on the wire.
-
-    Shared by the configs whose ``sample_rate`` and ``output_format`` both
-    default to 24 kHz. A config that no longer holds those defaults was set on
-    purpose, so it is returned unchanged.
-    """
-    held: Any = config
-    if held.sample_rate != PCM16_MONO_24K.sample_rate or held.output_format != PCM16_MONO_24K:
-        return config
-    return replace(held, sample_rate=sample_rate, output_format=target)
 
 
 class TTSBase:

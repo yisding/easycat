@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator
 from typing import Any
 
-from easycat.audio.format import PCM16_MONO_24K, AudioFormat
 from easycat.events import TTSEvent
-from easycat.reconnecting_ws import ReconnectingWebSocket
+from easycat.reconnecting_ws import ReconnectCallback, ReconnectingWebSocket
 from easycat.tts._multi_context_ws import MultiContextAdapter, MultiContextWSManager, _Context
 from easycat.tts._websocket_base import _WSTTSBase
 from easycat.tts.base import _AudioConversionState
@@ -25,18 +24,18 @@ class _MultiContextTTSBase(_WSTTSBase):
     describe their wire format through the hooks below.
     """
 
-    # Response key that names the context a frame belongs to.
+    # The key that names the context of a frame in the server's messages.
     _context_key: str = "context_id"
 
-    def __init__(self, output_format: AudioFormat = PCM16_MONO_24K) -> None:
-        super().__init__(output_format=output_format)
+    def __init__(self, config: Any) -> None:
+        super().__init__(config)
         self._context_audio_states: dict[str, _AudioConversionState] = {}
 
     # ── Wire-format hooks ─────────────────────────────────────────
 
     def _build_multi_ws(
         self,
-        on_reconnect: Callable[[], Awaitable[None]],
+        on_reconnect: ReconnectCallback,
     ) -> ReconnectingWebSocket:
         """Build the shared socket with the manager's reconnect hook.
 
@@ -67,10 +66,6 @@ class _MultiContextTTSBase(_WSTTSBase):
         state: _AudioConversionState | None = None,
     ) -> tuple[list[TTSEvent], bool]:
         """Decode one parsed message into ``(events, is_terminal)``."""
-        raise NotImplementedError
-
-    def _report_synthesis_failure(self, exc: Exception) -> None:
-        """Log *exc* and emit it as a provider error."""
         raise NotImplementedError
 
     async def _release_context(
@@ -194,7 +189,7 @@ class _MultiContextTTSBase(_WSTTSBase):
 
         except Exception as exc:
             if not self._cancelled:
-                self._report_synthesis_failure(exc)
+                self._report_failure(exc)
                 raise
         finally:
             if ctx is not None:

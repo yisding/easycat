@@ -85,6 +85,8 @@ class ScriptedContextSocket:
     and runs the manager's reconnect hook.
     """
 
+    last_drop = None
+
     def __init__(
         self,
         messages: Iterable[str | bytes] = (),

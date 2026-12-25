@@ -23,6 +23,8 @@ def _pcm16_bytes(n_samples: int = 240) -> bytes:
 class FakeReconnectingWS:
     """Mock ReconnectingWebSocket for testing Deepgram TTS."""
 
+    last_drop = None
+
     def __init__(
         self,
         messages: list[bytes | str] | None = None,
@@ -342,16 +344,10 @@ class TestDeepgramPersistent:
 
 
 class TestDeepgramTTSConfig:
-    @pytest.mark.parametrize("name", ["clear_timeout_s", "warmup_timeout_s"])
     @pytest.mark.parametrize("value", [0, -1, float("inf"), True])
-    def test_rejects_invalid_timeouts(self, name, value):
-        with pytest.raises(ValueError, match=name):
-            DeepgramTTSConfig(api_key="test-key", **{name: value})
-
-    @pytest.mark.parametrize("sample_rate", [0, -1, True, 24_000.5, "24000"])
-    def test_rejects_invalid_sample_rate(self, sample_rate):
-        with pytest.raises(ValueError, match="sample_rate must be a positive integer"):
-            DeepgramTTSConfig(api_key="test-key", sample_rate=sample_rate)
+    def test_rejects_invalid_clear_timeout(self, value):
+        with pytest.raises(ValueError, match="clear_timeout_s must be a positive number"):
+            DeepgramTTSConfig(api_key="test-key", clear_timeout_s=value)
 
 
 class TestDeepgramTTS:

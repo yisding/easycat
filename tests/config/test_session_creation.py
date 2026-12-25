@@ -411,7 +411,7 @@ def test_provider_options_wrap_value_validation_errors(create: Callable[..., obj
         create("deepgram", api_key="test-key", warmup_timeout_s=0)
 
     assert isinstance(exc_info.value.__cause__, ValueError)
-    assert "Deepgram warmup_timeout_s must be" in str(exc_info.value)
+    assert "warmup_timeout_s must be a positive number" in str(exc_info.value)
 
 
 _TYPED_CONFIGS = pytest.mark.parametrize(

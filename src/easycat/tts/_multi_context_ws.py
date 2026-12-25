@@ -42,7 +42,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import uuid4
@@ -55,6 +55,7 @@ from easycat._internal.task_scope import (
     RuntimeTaskAction,
     RuntimeTaskPolicy,
 )
+from easycat.reconnecting_ws import ReconnectCallback
 
 logger = logging.getLogger(__name__)
 
@@ -85,6 +86,12 @@ _TTS_RECEIVE_FINISH_POLICY = RuntimeTaskPolicy(
 )
 
 
+def _closed_mid_stream(ws: Any) -> ConnectionError:
+    error = ConnectionError("TTS WebSocket closed mid-stream")
+    error.__cause__ = ws.last_drop
+    return error
+
+
 def validate_context_queue_maxsize(value: object, *, provider: str | None = None) -> None:
     """Require a truly bounded positive integer context queue."""
     label = f"{provider} context_queue_maxsize" if provider else "context_queue_maxsize"
@@ -104,7 +111,7 @@ class MultiContextAdapter:
     # Build a fresh ReconnectingWebSocket. The provider MUST wire the manager's
     # ``on_reconnect`` hook here (passed in as the single argument), so a
     # reconnect replays every live context.
-    connect_factory: Callable[[Callable[[], Awaitable[None]]], Any]
+    connect_factory: Callable[[ReconnectCallback], Any]
     # Parse a raw wire frame into the provider's decoded object (a dict), or
     # ``None`` to ignore it (non-text/binary, unparseable). The frame is parsed
     # exactly ONCE here; the parsed object is what gets routed, queued, and
@@ -633,7 +640,7 @@ class MultiContextWSManager:
             err = exc
             logger.debug("Multi-context reader loop ended on error", exc_info=True)
         finally:
-            self._finalize_reader(err)
+            self._finalize_reader(err or _closed_mid_stream(ws))
 
     async def _dispatch_frame(self, frame: Any) -> None:
         """Parse one incoming frame ONCE and route it to its owning context."""
@@ -718,7 +725,7 @@ class MultiContextWSManager:
                     task.cancel()
         return queued
 
-    def _finalize_reader(self, err: BaseException | None) -> None:
+    def _finalize_reader(self, err: BaseException) -> None:
         """Tear down after the reader loop exits (clean or error).
 
         Drops the socket so the next open_context reconnects a fresh one, and
@@ -729,10 +736,9 @@ class MultiContextWSManager:
         """
         self._ws = None
         if not self._closing:
-            terminal_error = err or ConnectionError("TTS WebSocket closed mid-stream")
             for ctx in list(self._contexts.values()):
                 if not ctx.cancelled:
-                    ctx.error = terminal_error
+                    ctx.error = err
         # Do NOT drain here: the reader has stopped (no producer to unblock), so
         # preserve whatever is buffered. If a terminal frame (done/isFinal) was
         # already queued, the consumer drains it and completes successfully — the

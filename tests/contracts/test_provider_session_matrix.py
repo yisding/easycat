@@ -39,7 +39,7 @@ from typing import Any
 
 import pytest
 
-from easycat._internal.provider_catalog import ProviderCatalog, inject_event_bus
+from easycat._internal.provider_catalog import inject_event_bus
 from easycat.config import create_session
 from easycat.events import (
     AgentFinal,
@@ -117,12 +117,6 @@ _STT_CONFIG_CLASSES = [spec.config_cls for spec in _STT_CATALOG.specs.values()]
 _TTS_CONFIG_CLASSES = [spec.config_cls for spec in _TTS_CATALOG.specs.values()]
 
 
-def _provider_cls_for(catalog: ProviderCatalog, config_cls: type) -> object:
-    return next(
-        spec.provider_cls for spec in catalog.specs.values() if spec.config_cls is config_cls
-    )
-
-
 def _requires_event_bus(config_cls: type) -> bool:
     """Whether a config's factory branch must inject the session EventBus.
 
@@ -185,11 +179,6 @@ async def test_session_wiring_for_every_provider_pair(
     real_stt = create_stt(inject_event_bus(stt_cfg, bus))
     real_tts = create_tts(inject_event_bus(tts_cfg, bus))
     try:
-        # Registry dispatch returned the right concrete class. Strict
-        # `type(...) is X` rather than isinstance to catch subclass drift.
-        assert type(real_stt) is _provider_cls_for(_STT_CATALOG, stt_config_cls)
-        assert type(real_tts) is _provider_cls_for(_TTS_CATALOG, tts_config_cls)
-
         # EventBus was injected into the provider's stored config for
         # every type that requires it. The factory uses
         # ``dataclasses.replace`` to set ``event_bus`` on a *copy* of

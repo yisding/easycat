@@ -25,6 +25,8 @@ class FakeMultiContextWS:
     manager's hook) is fired after ``reconnect_after`` frames when set.
     """
 
+    last_drop = None
+
     def __init__(
         self,
         script=None,

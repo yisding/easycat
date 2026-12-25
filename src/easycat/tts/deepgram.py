@@ -13,12 +13,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from easycat._internal.extras import get_package_version
-from easycat._internal.numeric import is_finite_number
-from easycat.audio.format import PCM16_MONO_24K, AudioFormat
+from easycat._internal.numeric import require_positive_number
 from easycat.events import TTSEvent
-from easycat.reconnecting_ws import ReconnectConfig, ReconnectingWebSocket
-from easycat.tts._websocket_base import _WSTTSBase
-from easycat.tts.base import retarget_pcm_config
+from easycat.reconnecting_ws import ReconnectingWebSocket
+from easycat.tts._websocket_base import WebSocketTTSConfig, _WSTTSBase
 from easycat.tts.input import TTSInput, coerce_tts_input
 
 logger = logging.getLogger(__name__)
@@ -30,46 +28,19 @@ _FLUSH_RATE_LIMITED = "__flush_rate_limited__"
 
 
 @dataclass
-class DeepgramTTSConfig:
-    """Configuration for the Deepgram TTS provider."""
+class DeepgramTTSConfig(WebSocketTTSConfig):
+    """Settings for Deepgram's Aura voices. The model name is also the voice."""
 
     api_key: str = field(default="", repr=False)
     model: str = "aura-asteria-en"
-    sample_rate: int = 24000
     base_url: str = "wss://api.deepgram.com/v1/speak"
-    output_format: AudioFormat = field(default_factory=lambda: PCM16_MONO_24K)
-    event_bus: object | None = None
-    # Reconnect tuning for the synthesis WebSocket. Defaults match
-    # ReconnectConfig; lower max_retries to fail fast and defer to
-    # turn-level retry, or raise it for flaky links.
-    reconnect_max_retries: int = 3
-    reconnect_base_delay: float = 1.0
-    reconnect_max_delay: float = 30.0
-    # Maximum time to preserve a persistent socket while waiting for Deepgram
-    # to acknowledge Clear. A missing boundary leaves the stream ambiguous, so
-    # timeout recovery closes it before the next synthesis cycle.
+    # How long an interruption waits for Deepgram to confirm that the old speech is over.
+    # After that the connection is closed, because old audio could still come in.
     clear_timeout_s: float = 1.0
-    # Keep best-effort session startup bounded even when synthesis itself uses
-    # unlimited reconnects. A timed-out attempt is discarded and first use
-    # retries with the normal synthesis policy.
-    warmup_timeout_s: float = 5.0
 
     def __post_init__(self) -> None:
-        if (
-            isinstance(self.sample_rate, bool)
-            or not isinstance(self.sample_rate, int)
-            or self.sample_rate <= 0
-        ):
-            raise ValueError("Deepgram sample_rate must be a positive integer")
-        for name in ("clear_timeout_s", "warmup_timeout_s"):
-            value = getattr(self, name)
-            if not is_finite_number(value) or value <= 0:
-                raise ValueError(f"Deepgram {name} must be a finite number > 0")
-
-    def with_output_format(self, target: AudioFormat) -> DeepgramTTSConfig:
-        """Emit ``target`` unless a rate or format was already chosen."""
-        rate = target.sample_rate if target.sample_rate in (8000, 16000, 24000) else 24000
-        return retarget_pcm_config(self, target, sample_rate=rate)
+        super().__post_init__()
+        require_positive_number("DeepgramTTSConfig.clear_timeout_s", self.clear_timeout_s)
 
 
 class DeepgramTTS(_WSTTSBase):
@@ -90,8 +61,7 @@ class DeepgramTTS(_WSTTSBase):
     _flush_window_s = 60.0
 
     def __init__(self, config: DeepgramTTSConfig) -> None:
-        super().__init__(output_format=config.output_format)
-        self._config = config
+        super().__init__(config)
         self._stream_lock = asyncio.Lock()
         # Serializes every outbound control frame on the context-free persistent
         # socket. In particular, Clear must never overtake an admitted Speak.
@@ -105,12 +75,6 @@ class DeepgramTTS(_WSTTSBase):
         # one request, so any audio already emitted before the drop is re-emitted
         # after the restart (audible repetition), not a seamless resume.
         self._pending_text: str | None = None
-        # Build the source format based on what Deepgram returns
-        self._source_format = AudioFormat(
-            sample_rate=config.sample_rate,
-            channels=1,
-            sample_width=2,
-        )
 
     def _build_url(self) -> str:
         """Build the Deepgram TTS WebSocket URL with query parameters."""
@@ -122,19 +86,8 @@ class DeepgramTTS(_WSTTSBase):
         )
 
     def _create_ws(self) -> ReconnectingWebSocket:
-        """Create a new ReconnectingWebSocket with auth headers."""
-        return ReconnectingWebSocket(
-            url=self._build_url(),
-            config=ReconnectConfig(
-                extra_headers={"Authorization": f"Token {self._config.api_key}"},
-                max_retries=self._config.reconnect_max_retries,
-                base_delay=self._config.reconnect_base_delay,
-                max_delay=self._config.reconnect_max_delay,
-            ),
-            event_bus=self._resolve_event_bus(),
-            provider_name="deepgram_tts",
-            on_reconnect=self._replay_request,
-        )
+        headers = {"Authorization": f"Token {self._config.api_key}"}
+        return self._make_ws(self._build_url(), headers, self._replay_request)
 
     async def _ensure_ws(self) -> ReconnectingWebSocket:
         """Return a live socket, connecting or reconnecting when necessary."""
@@ -213,7 +166,7 @@ class DeepgramTTS(_WSTTSBase):
             # Deepgram surfaces invalid model / rate-limit / quota rejections
             # as Error frames. Emit the journal-visible provider error and end
             # this cycle instead of silently waiting for a socket close.
-            self._emit_provider_error_from_msg(ctrl)
+            self._report_error_message(ctrl)
         elif ctrl_type == "Warning":
             description = ctrl.get("description") or ctrl.get("message") or ctrl.get("reason")
             logger.info("Deepgram TTS warning: %s", description or ctrl)
@@ -326,15 +279,14 @@ class DeepgramTTS(_WSTTSBase):
             if not self._cancelled and not terminal_received:
                 raise ConnectionError(
                     "Deepgram TTS stream ended before a terminal Flushed/Error response"
-                )
+                ) from ws.last_drop
             tail = self._finish_audio_event(emit=cycle_completed)
             if tail is not None:
                 yield tail
 
         except Exception as exc:
             if not self._cancelled:
-                logger.error("Deepgram TTS error: %s", exc)
-                self._emit_provider_error(exc, ws_close_code=getattr(exc, "code", None))
+                self._report_failure(exc)
                 raise
         finally:
             await self._finish_cycle(cycle_done, completed=cycle_completed)
@@ -422,22 +374,9 @@ class DeepgramTTS(_WSTTSBase):
             logger.debug("Deepgram Clear acknowledgement timed out; closing socket")
             await self._close_ws()
 
-    def _emit_provider_error_from_msg(self, msg: dict[str, Any]) -> None:
-        """Build and emit a provider Error from a Deepgram control frame."""
-        message = (
-            msg.get("description")
-            or msg.get("message")
-            or msg.get("reason")
-            or "Deepgram TTS error"
-        )
-        exc = RuntimeError(f"Deepgram TTS error: {message}")
-        # Note: the frame ``type`` ("Error") is redundant and is intentionally
-        # not attached as ``ws_close_code`` — that note key is reserved for an
-        # actual WebSocket close code (see the synthesis-exception path).
-        self._emit_provider_error(
-            exc,
-            code=msg.get("code"),
-        )
+    def _report_error_message(self, msg: dict[str, Any]) -> None:
+        message = msg.get("description") or msg.get("message") or msg.get("reason")
+        self._report_server_error(message, code=msg.get("code"))
 
     def version_info(self) -> dict[str, str]:
         return {

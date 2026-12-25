@@ -13,7 +13,9 @@ import pytest
 
 from easycat._internal.extras import get_package_version
 from easycat.events import Error, EventBus, TTSEventType
+from easycat.tts import create_tts
 from easycat.tts.elevenlabs import (
+    ElevenLabsHTTPTTS,
     ElevenLabsTTS,
     ElevenLabsTTSConfig,
 )
@@ -35,24 +37,24 @@ async def _drain(agen) -> None:
 
 
 class TestElevenLabsTTSConfig:
-    @pytest.mark.parametrize("timeout", [0, -1, float("inf"), True])
-    def test_rejects_invalid_warmup_timeout(self, timeout):
-        with pytest.raises(ValueError, match="warmup_timeout_s"):
-            ElevenLabsTTSConfig(api_key="key", warmup_timeout_s=timeout)
-
     @pytest.mark.parametrize("maxsize", [0, -1, True, 1.5])
     def test_rejects_invalid_context_queue_maxsize(self, maxsize):
         with pytest.raises(ValueError, match="context_queue_maxsize"):
             ElevenLabsTTSConfig(api_key="key", context_queue_maxsize=maxsize)
 
     @pytest.mark.parametrize("model", ["eleven_v3", "eleven_v4_turbo"])
-    def test_rejects_models_without_websocket_support(self, model):
-        with pytest.raises(ValueError, match="does not serve .* over WebSocket"):
-            ElevenLabsTTSConfig(api_key="key", model=model)
+    async def test_newer_models_speak_over_http(self, model):
+        provider = create_tts("elevenlabs", api_key="key", model=model)
+        assert type(provider) is ElevenLabsHTTPTTS
+        await provider.close()
+
+    def test_websocket_provider_names_the_http_one(self):
+        with pytest.raises(ValueError, match=r"Use create_tts\(\) or ElevenLabsHTTPTTS"):
+            ElevenLabsTTS(ElevenLabsTTSConfig(api_key="key", model="eleven_v3"))
 
 
 class TestElevenLabsTTSValidation:
-    @pytest.mark.parametrize("sample_rate", [8000, 48000, 0, "pcm_24000"])
+    @pytest.mark.parametrize("sample_rate", [8000, 48000])
     def test_unsupported_sample_rate_rejected_at_config(self, sample_rate):
         with pytest.raises(ValueError, match="ElevenLabs sample_rate must be one of"):
             ElevenLabsTTSConfig(api_key="key", sample_rate=sample_rate)
@@ -90,6 +92,48 @@ class TestElevenLabsTTSValidation:
             api_key="key", stability=value, similarity_boost=value, style=value
         )
         assert config.stability == config.similarity_boost == config.style == value
+
+
+async def test_http_request_carries_the_settings() -> None:
+    tts = ElevenLabsHTTPTTS(
+        ElevenLabsTTSConfig(
+            api_key="secret",
+            voice="voice-1",
+            model="eleven_v3",
+            sample_rate=16000,
+            stability=0.4,
+            similarity_boost=0.6,
+            style=0.3,
+            use_speaker_boost=False,
+            apply_text_normalization="on",
+        )
+    )
+
+    assert tts._speech_request("Hello") == {
+        "url": "/text-to-speech/voice-1/stream",
+        "params": {"output_format": "pcm_16000"},
+        "json": {
+            "text": "Hello",
+            "model_id": "eleven_v3",
+            "voice_settings": {
+                "stability": 0.4,
+                "similarity_boost": 0.6,
+                "style": 0.3,
+                "use_speaker_boost": False,
+            },
+            "apply_text_normalization": "on",
+        },
+    }
+    assert str(tts._client.base_url) == "https://api.elevenlabs.io/v1/"
+    assert tts._client.headers["xi-api-key"] == "secret"
+    assert tts._warmup_path == "/voices/voice-1"
+    assert tts.version_info() == {
+        "provider": "elevenlabs",
+        "model": "eleven_v3",
+        "api_version": "v1",
+        "sdk_version": get_package_version("httpx"),
+    }
+    await tts.close()
 
 
 class TestElevenLabsTTSWebSocket:
@@ -161,11 +205,12 @@ class TestElevenLabsTTSWebSocket:
         fake_ws = ScriptedContextSocket(context_key="contextId", messages=[self._final_message()])
         mock_ctor = MagicMock(return_value=fake_ws)
 
-        with patch("easycat.tts.elevenlabs.ReconnectingWebSocket", mock_ctor):
+        with patch("easycat.tts._websocket_base.ReconnectingWebSocket", mock_ctor):
             async for _ in provider.synthesize("Hello"):
                 pass
 
         url = mock_ctor.call_args.kwargs["url"]
+        assert url.startswith("wss://api.elevenlabs.io/v1/text-to-speech/")
         assert "apply_text_normalization=on" in url
         assert "auto_mode=true" in url
 
@@ -291,6 +336,8 @@ class TestElevenLabsTTSWebSocket:
 
 class FakePersistentWS:
     """Fake multi-context socket for the persistent ElevenLabs path."""
+
+    last_drop = None
 
     def __init__(self, on_reconnect=None, *, fail_send_at=None):
         self.on_reconnect = on_reconnect
@@ -586,13 +633,21 @@ class TestElevenLabsPersistent:
                 msg = json.loads(message)
                 if msg.get("text") == "" and "context_id" in msg:
                     await self._queue.put(
-                        json.dumps({"contextId": msg["context_id"], "error": "boom"})
+                        json.dumps(
+                            {
+                                "contextId": msg["context_id"],
+                                "error": "quota_exceeded",
+                                "message": "You have no characters left",
+                            }
+                        )
                     )
 
         with patch.object(provider, "_build_multi_ws", return_value=ErrorFrameWS()):
             await asyncio.wait_for(_drain(provider.synthesize("hi")), timeout=2.0)
         await asyncio.sleep(0)  # let the fire-and-forget Error task run
-        assert any("boom" in str(e.exception) for e in errors)
+        assert [str(e.exception) for e in errors] == [
+            "ElevenLabs TTS error: You have no characters left"
+        ]
         await provider.close()
 
     async def test_error_frame_without_a_context_is_surfaced(self):
@@ -746,7 +801,8 @@ class TestElevenLabsTTSGeneral:
     @pytest.mark.integration_live
     @pytest.mark.provider_elevenlabs
     @pytest.mark.surface_tts
-    async def test_live_elevenlabs_tts(self):
+    @pytest.mark.parametrize("model", ["eleven_flash_v2_5", "eleven_v3"])
+    async def test_live_elevenlabs_tts(self, model):
         """Integration test requiring ELEVENLABS_API_KEY env var."""
         import os
 
@@ -754,7 +810,7 @@ class TestElevenLabsTTSGeneral:
         if not api_key:
             pytest.skip("ELEVENLABS_API_KEY not set")
 
-        provider = ElevenLabsTTS(ElevenLabsTTSConfig(api_key=api_key))
+        provider = create_tts("elevenlabs", api_key=api_key, model=model)
         try:
             events = []
             async for event in provider.synthesize("Hello, this is a test."):

@@ -78,6 +78,8 @@ class FakePersistentWS:
     to a specific context id via ``script_for``.
     """
 
+    last_drop = None
+
     def __init__(self, on_reconnect=None, *, fail_send_at=None):
         self.on_reconnect = on_reconnect
         self.sent: list[str] = []
@@ -560,11 +562,6 @@ class TestCartesiaTTSConfig:
     def test_rejects_out_of_range_volume(self):
         with pytest.raises(ValueError, match="volume must be in"):
             CartesiaTTSConfig(api_key="k", volume=0.1)
-
-    @pytest.mark.parametrize("timeout", [0, -1, float("inf"), True])
-    def test_rejects_invalid_warmup_timeout(self, timeout):
-        with pytest.raises(ValueError, match="warmup_timeout_s"):
-            CartesiaTTSConfig(api_key="k", warmup_timeout_s=timeout)
 
     @pytest.mark.parametrize("maxsize", [0, -1, True, 1.5])
     def test_rejects_invalid_context_queue_maxsize(self, maxsize):

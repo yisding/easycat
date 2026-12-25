@@ -92,6 +92,15 @@ def _connect(url: str, *, additional_headers: Any) -> websockets.connect:
     )
 
 
+def close_code(exc: BaseException | None) -> int | None:
+    """Return the code that the server closed with, from *exc* or from what caused it."""
+    while exc is not None:
+        if isinstance(exc, websockets.exceptions.ConnectionClosed) and exc.rcvd is not None:
+            return exc.rcvd.code
+        exc = exc.__cause__
+    return None
+
+
 async def connect_until_stopped(  # noqa: C901 - race cleanup preserves exception precedence
     ws: ReconnectingWebSocket,
     stop_event: asyncio.Event,
@@ -209,6 +218,8 @@ class ReconnectingWebSocket:
         # deliberate close() or a clean end-of-stream. Lets STT/TTS receive loops
         # surface an Error instead of a silent empty transcript.
         self._died_abnormally = False
+        #: How the last connection was lost, with the code and reason of the server.
+        self.last_drop: websockets.exceptions.ConnectionClosed | None = None
         self._last_connect_attempts = 0
         self._reconnect_attempts_exhausted: int | None = None
         self._reconnect_exhaustion_reason: str | None = None
@@ -742,6 +753,7 @@ class ReconnectingWebSocket:
         self._connected.clear()
         if self._closed:
             return False
+        self.last_drop = exc
         # Checked before ``on_disconnect``: an expected end-of-stream close is
         # not the provider "becoming unreachable mid-call", and reporting it as
         # one made every non-persistent turn end with a spurious EASYCAT_E304.
@@ -753,14 +765,14 @@ class ReconnectingWebSocket:
             if self._closed:
                 return False
 
-        close_code = self._connection_closed_code(exc)
+        code = close_code(exc)
         if self._on_reconnect is None:
-            self._propagate_unrecoverable_drop(exc, close_code)
+            self._propagate_unrecoverable_drop(exc, code)
         if remaining_reconnects == 0:
             logger.error(
                 "WebSocket connection lost (code=%s). Reconnect budget exhausted; "
                 "ending recv_iter",
-                close_code,
+                code,
             )
             self._mark_reconnect_exhausted(
                 max(self._config.max_retries, 0),
@@ -771,7 +783,7 @@ class ReconnectingWebSocket:
 
         logger.warning(
             "WebSocket connection lost (code=%s). Attempting reconnect…",
-            close_code,
+            code,
         )
         try:
             async with self._connect_lock:
@@ -830,11 +842,6 @@ class ReconnectingWebSocket:
             self._mark_reconnect_exhausted(0, "no on_reconnect callback")
         self._ws = None
         raise exc
-
-    @staticmethod
-    def _connection_closed_code(exc: websockets.exceptions.ConnectionClosed) -> int | None:
-        rcvd = getattr(exc, "rcvd", None)
-        return rcvd.code if rcvd is not None else getattr(exc, "close_code", None)
 
     @staticmethod
     def _normal_close_exception(ws: ClientConnection) -> websockets.exceptions.ConnectionClosed:
