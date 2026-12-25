@@ -1,4 +1,4 @@
-"""Shared RuntimeScope ownership for best-effort event tasks."""
+"""Background tasks of a part that runs alone or inside a session or a server."""
 
 from __future__ import annotations
 
