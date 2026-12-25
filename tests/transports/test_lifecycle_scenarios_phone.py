@@ -1,20 +1,20 @@
-"""Run the shared lifecycle scenarios against Telnyx's accepted-socket transport."""
+"""Run the shared lifecycle scenarios against the transports of a phone call."""
 
 from __future__ import annotations
 
 import asyncio
 import base64
 import json
-from collections.abc import AsyncIterator
 from typing import Any, ClassVar
 
 import pytest
 
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import EventBus, TransportDegraded
-from easycat.transports.telnyx import (
-    TelnyxConnectionTransport,
-    TelnyxTransportConfig,
+from easycat.transports.telnyx import TelnyxConnectionTransport, TelnyxTransportConfig
+from easycat.transports.twilio import (
+    TwilioConnectionTransport,
+    TwilioTransportConfig,
 )
 from tests._lifecycle.transports import (
     ConnectLeadershipObservation,
@@ -30,80 +30,42 @@ from tests._lifecycle.transports import (
     TransportLifecycleScenarioSuite,
 )
 
-
-def _start_message(stream_id: str, call_control_id: str) -> str:
-    return json.dumps(
-        {
-            "event": "start",
-            "start": {
-                "stream_id": stream_id,
-                "call_control_id": call_control_id,
-                "media_format": {
-                    "encoding": "L16",
-                    "sample_rate": 16000,
-                    "channels": 1,
-                },
-                "from": "+15550001111",
-                "to": "+15550002222",
-            },
-        }
-    )
+from ._phone_sockets import PhoneSocket, twilio_media, twilio_start
 
 
-def _media_message(sequence_number: str, payload: bytes) -> str:
-    return json.dumps(
-        {
-            "event": "media",
-            "media": {
-                "payload": base64.b64encode(payload).decode("ascii"),
-                "track": "inbound",
-                "sequence_number": sequence_number,
-            },
-        }
-    )
+def _telnyx_start(stream_id: str, call_control_id: str) -> str:
+    start = {
+        "stream_id": stream_id,
+        "call_control_id": call_control_id,
+        "media_format": {"encoding": "L16", "sample_rate": 16000, "channels": 1},
+        "from": "+15550001111",
+        "to": "+15550002222",
+    }
+    return json.dumps({"event": "start", "start": start})
 
 
-def _stop_message(stream_id: str) -> str:
+def _telnyx_media(sequence_number: int) -> str:
+    media = {
+        "payload": base64.b64encode(bytes(320)).decode("ascii"),
+        "track": "inbound",
+        "sequence_number": str(sequence_number),
+    }
+    return json.dumps({"event": "media", "media": media})
+
+
+def _telnyx_stop(stream_id: str) -> str:
     return json.dumps({"event": "stop", "stop": {"stream_id": stream_id}})
 
 
-def _telnyx_chunk(payload: bytes = b"fresh") -> AudioChunk:
+def _chunk(payload: bytes) -> AudioChunk:
     return AudioChunk(data=payload, format=PCM16_MONO_16K)
 
 
-class _FakeTelnyxWebSocket:
-    def __init__(self) -> None:
-        self.sent: list[str] = []
-        self.close_calls = 0
-        self.receive_started = asyncio.Event()
-        self.receive_release = asyncio.Event()
+class _ControlledStart:
+    """The stream starts while ``connect()`` runs, and only when the test says so."""
 
-    async def send(self, message: str) -> None:
-        self.sent.append(message)
-
-    async def close(self, *_args: object) -> None:
-        self.close_calls += 1
-        self.receive_release.set()
-
-    def __aiter__(self) -> AsyncIterator[str]:
-        return self
-
-    async def __anext__(self) -> str:
-        self.receive_started.set()
-        await self.receive_release.wait()
-        raise StopAsyncIteration
-
-
-class _ControlledStartTelnyx(TelnyxConnectionTransport):
-    """Accepted-socket transport with a gated deferred-start observer."""
-
-    def __init__(
-        self,
-        ws: _FakeTelnyxWebSocket,
-        *,
-        fail_start: bool = False,
-    ) -> None:
-        super().__init__(ws)  # type: ignore[arg-type]
+    def __init__(self, ws: PhoneSocket, *, fail_start: bool = False) -> None:
+        super().__init__(ws)  # type: ignore[call-arg]
         self.start_entered = asyncio.Event()
         self.release_start = asyncio.Event()
         self.fail_start = fail_start
@@ -116,35 +78,53 @@ class _ControlledStartTelnyx(TelnyxConnectionTransport):
         await self.release_start.wait()
         if self.fail_start:
             raise RuntimeError("controlled startup failure")
-        self._stream_id = "STREAM-CONTROLLED"
-        self._call_control_id = "CALL-CONTROLLED"
+        self._take_stream()
         return True
 
+    def _take_stream(self) -> None:
+        raise NotImplementedError
 
-class _TelnyxLifecycleDriver:
+
+class _ControlledStartTwilio(_ControlledStart, TwilioConnectionTransport):
+    def _take_stream(self) -> None:
+        self._stream_sid = "STREAM-CONTROLLED"
+        self._call_sid = "CALL-CONTROLLED"
+
+
+class _ControlledStartTelnyx(_ControlledStart, TelnyxConnectionTransport):
+    def _take_stream(self) -> None:
+        self._stream_id = "STREAM-CONTROLLED"
+        self._call_control_id = "CALL-CONTROLLED"
+
+
+class _PhoneLifecycleDriver:
+    label: ClassVar[str]
+    transport_type: ClassVar[Any]
+    config_type: ClassVar[Any]
+    controlled_start_type: ClassVar[Any]
+
     def __init__(self) -> None:
-        self.ws = _FakeTelnyxWebSocket()
-        self.transport: TelnyxConnectionTransport = TelnyxConnectionTransport(
-            self.ws  # type: ignore[arg-type]
-        )
-        self.backend_start_calls = 0
-        self.backend_close_calls = 0
-        self.publications: list[str | None] = []
+        ws = PhoneSocket()
+        self._set_transport(self.transport_type(ws), ws)
 
-    def _set_transport(
-        self,
-        transport: TelnyxConnectionTransport,
-        ws: _FakeTelnyxWebSocket,
-    ) -> None:
+    def _set_transport(self, transport: Any, ws: PhoneSocket) -> None:
         self.transport = transport
         self.ws = ws
         self.backend_start_calls = 0
         self.backend_close_calls = 0
-        self.publications = []
+        self.publications: list[str | None] = []
+
+    async def send_a_late_frame(self, transport: Any) -> bool:
+        """Replace ``STREAM-STALE`` by ``STREAM-ACTIVE``; say if late audio got through."""
+        raise NotImplementedError
+
+    async def send_audio(self, transport: Any) -> None:
+        """Send enough audio of ``STREAM-ACTIVE`` to fill a chunk."""
+        raise NotImplementedError
 
     async def observe_connect_leadership_race(self) -> ConnectLeadershipObservation:
-        ws = _FakeTelnyxWebSocket()
-        transport = _ControlledStartTelnyx(ws)
+        ws = PhoneSocket()
+        transport = self.controlled_start_type(ws)
         self._set_transport(transport, ws)
         first = asyncio.create_task(transport.connect())
         await transport.start_entered.wait()
@@ -165,18 +145,18 @@ class _TelnyxLifecycleDriver:
         )
 
     async def observe_degraded_emission(self) -> DegradedEmissionObservation:
-        ws = _FakeTelnyxWebSocket()
-        transport = TelnyxConnectionTransport(
-            ws,  # type: ignore[arg-type]
-            config=TelnyxTransportConfig(max_pending_chunks=1),
+        ws = PhoneSocket()
+        transport = self.transport_type(
+            ws,
+            config=self.config_type(max_pending_chunks=1),
         )
         self._set_transport(transport, ws)
         bus = EventBus()
         events: list[TransportDegraded] = []
         bus.subscribe(TransportDegraded, lambda event: events.append(event))
         transport.set_event_bus(bus)
-        transport._enqueue_chunk(_telnyx_chunk(b"aa"), context="Telnyx")
-        transport._enqueue_chunk(_telnyx_chunk(b"bb"), context="Telnyx")
+        transport._enqueue_chunk(_chunk(b"aa"), context=self.label)
+        transport._enqueue_chunk(_chunk(b"bb"), context=self.label)
         await transport._drain_emit_tasks()
         transport._in_queue.get_nowait()
         await transport.disconnect()
@@ -196,8 +176,8 @@ class _TelnyxLifecycleDriver:
     async def observe_disconnect_during_connect(
         self,
     ) -> DisconnectDuringConnectObservation:
-        ws = _FakeTelnyxWebSocket()
-        transport = _ControlledStartTelnyx(ws)
+        ws = PhoneSocket()
+        transport = self.controlled_start_type(ws)
         self._set_transport(transport, ws)
         connecting = asyncio.create_task(transport.connect())
         await transport.start_entered.wait()
@@ -219,12 +199,12 @@ class _TelnyxLifecycleDriver:
     async def observe_interrupted_disconnect_publication(
         self,
     ) -> InterruptedDisconnectObservation:
-        ws = _FakeTelnyxWebSocket()
-        transport = TelnyxConnectionTransport(ws)  # type: ignore[arg-type]
+        ws = PhoneSocket()
+        transport = self.transport_type(ws)
         self._set_transport(transport, ws)
         transport._connected = True
         transport._socket_consumed = True
-        transport._connection_epoch.bump(ws)  # type: ignore[arg-type]
+        transport._connection_epoch.bump(ws)
         self.publications.append("1")
         child_cancelled = asyncio.Event()
         release_child = asyncio.Event()
@@ -262,23 +242,12 @@ class _TelnyxLifecycleDriver:
         )
 
     async def observe_late_frames(self) -> LateFrameObservation:
-        ws = _FakeTelnyxWebSocket()
-        transport = TelnyxConnectionTransport(ws)  # type: ignore[arg-type]
+        ws = PhoneSocket()
+        transport = self.transport_type(ws)
         self._set_transport(transport, ws)
-        await transport._handle_message(_start_message("STREAM-STALE", "CALL-STALE"))
-        # Telnyx media frames carry no stream id, so the staleness boundary is
-        # the stop event: it ends the stream generation (queueing its terminal
-        # sentinel) and late untagged media for the ended stream is dropped.
-        await transport._handle_message(_stop_message("STREAM-STALE"))
-        assert transport._in_queue.get_nowait() is None
-
-        stale_before = transport._in_queue.qsize()
-        await transport._handle_message(_media_message("2", bytes(320)))
-        stale_accepted = transport._in_queue.qsize() > stale_before
-        await transport._handle_message(_start_message("STREAM-ACTIVE", "CALL-ACTIVE"))
+        stale_accepted = await self.send_a_late_frame(transport)
         active_before = transport._in_queue.qsize()
-        for index in range(4):
-            await transport._handle_message(_media_message(str(index + 3), bytes(320)))
+        await self.send_audio(transport)
         active_accepted = transport._in_queue.qsize() > active_before
         delivered = transport._in_queue.get_nowait()
         await transport.disconnect()
@@ -292,11 +261,11 @@ class _TelnyxLifecycleDriver:
         )
 
     async def observe_mid_stream_teardown(self) -> MidStreamTeardownObservation:
-        ws = _FakeTelnyxWebSocket()
-        transport = TelnyxConnectionTransport(ws)  # type: ignore[arg-type]
+        ws = PhoneSocket()
+        transport = self.transport_type(ws)
         self._set_transport(transport, ws)
         await transport.connect()
-        await ws.receive_started.wait()
+        await ws.entered.wait()
         receiver_terminated = asyncio.Event()
 
         async def consume() -> None:
@@ -316,10 +285,10 @@ class _TelnyxLifecycleDriver:
         )
 
     async def observe_queue_overflow(self) -> QueueOverflowObservation:
-        ws = _FakeTelnyxWebSocket()
-        transport = TelnyxConnectionTransport(
-            ws,  # type: ignore[arg-type]
-            config=TelnyxTransportConfig(max_pending_chunks=1),
+        ws = PhoneSocket()
+        transport = self.transport_type(
+            ws,
+            config=self.config_type(max_pending_chunks=1),
         )
         self._set_transport(transport, ws)
         bus = EventBus()
@@ -327,12 +296,12 @@ class _TelnyxLifecycleDriver:
         bus.subscribe(TransportDegraded, lambda event: events.append(event))
         transport.set_event_bus(bus)
         await transport.connect()
-        await ws.receive_started.wait()
+        await ws.entered.wait()
         before_first = transport._in_queue.qsize()
-        transport._enqueue_chunk(_telnyx_chunk(b"first"), context="Telnyx")
+        transport._enqueue_chunk(_chunk(b"first"), context=self.label)
         first_accepted = transport._in_queue.qsize() > before_first
         before_second = transport._in_queue.qsize()
-        transport._enqueue_chunk(_telnyx_chunk(b"overflow"), context="Telnyx")
+        transport._enqueue_chunk(_chunk(b"overflow"), context=self.label)
         second_accepted = transport._in_queue.qsize() > before_second
         await transport._drain_emit_tasks()
         transport._in_queue.get_nowait()
@@ -345,8 +314,8 @@ class _TelnyxLifecycleDriver:
         )
 
     async def observe_startup_rollback(self) -> StartupRollbackObservation:
-        failing_ws = _FakeTelnyxWebSocket()
-        failing = _ControlledStartTelnyx(failing_ws, fail_start=True)
+        failing_ws = PhoneSocket()
+        failing = self.controlled_start_type(failing_ws, fail_start=True)
         self._set_transport(failing, failing_ws)
         failing.release_start.set()
         startup_error = ""
@@ -358,8 +327,8 @@ class _TelnyxLifecycleDriver:
         live_resources = int(failing._socket_close_pending)
         connected_after_failure = failing.is_connected
 
-        retry_ws = _FakeTelnyxWebSocket()
-        retry = _ControlledStartTelnyx(retry_ws)
+        retry_ws = PhoneSocket()
+        retry = self.controlled_start_type(retry_ws)
         retry.release_start.set()
         self.transport = retry
         self.ws = retry_ws
@@ -408,8 +377,8 @@ class _TelnyxLifecycleDriver:
             "queued_frames": state.queued_frames,
             "retained_cleanup": state.retained_cleanup,
             "socket_close_pending": self.transport._socket_close_pending,
-            "stream_id": self.transport.stream_id,
-            "call_control_id": self.transport.call_control_id,
+            "stream": self.transport._active_stream(),
+            "call": self.transport._active_call(),
             "backend_start_calls": self.backend_start_calls,
             "backend_close_calls": self.backend_close_calls,
             "lifecycle_publications": self.publications,
@@ -417,11 +386,66 @@ class _TelnyxLifecycleDriver:
 
     def reset(self) -> None:
         assert self.normalized_state() == NormalizedTransportLifecycleState()
-        ws = _FakeTelnyxWebSocket()
+        ws = PhoneSocket()
         self._set_transport(
-            TelnyxConnectionTransport(ws),  # type: ignore[arg-type]
+            self.transport_type(ws),
             ws,
         )
+
+
+class _TwilioLifecycleDriver(_PhoneLifecycleDriver):
+    label = "Twilio"
+    transport_type = TwilioConnectionTransport
+    config_type = TwilioTransportConfig
+    controlled_start_type = _ControlledStartTwilio
+
+    async def send_a_late_frame(self, transport: Any) -> bool:
+        await transport._handle_message(twilio_start("STREAM-STALE", "CALL-STALE"))
+        await transport._handle_message(twilio_start("STREAM-ACTIVE", "CALL-ACTIVE"))
+        before = transport._in_queue.qsize()
+        await transport._handle_message(twilio_media(bytes(160), "STREAM-STALE"))
+        return transport._in_queue.qsize() > before
+
+    async def send_audio(self, transport: Any) -> None:
+        for _ in range(4):
+            await transport._handle_message(twilio_media(bytes(160), "STREAM-ACTIVE"))
+
+
+class _TelnyxLifecycleDriver(_PhoneLifecycleDriver):
+    label = "Telnyx"
+    transport_type = TelnyxConnectionTransport
+    config_type = TelnyxTransportConfig
+    controlled_start_type = _ControlledStartTelnyx
+
+    async def send_a_late_frame(self, transport: Any) -> bool:
+        # Audio from Telnyx does not name its stream, so it is late once the stream stops.
+        await transport._handle_message(_telnyx_start("STREAM-STALE", "CALL-STALE"))
+        await transport._handle_message(_telnyx_stop("STREAM-STALE"))
+        assert transport._in_queue.get_nowait() is None
+        await transport._handle_message(_telnyx_media(2))
+        accepted = not transport._in_queue.empty()
+        await transport._handle_message(_telnyx_start("STREAM-ACTIVE", "CALL-ACTIVE"))
+        return accepted
+
+    async def send_audio(self, transport: Any) -> None:
+        for sequence_number in range(3, 7):
+            await transport._handle_message(_telnyx_media(sequence_number))
+
+
+class TestTwilioTransportLifecycleScenarios(TransportLifecycleScenarioSuite):
+    pytestmark: ClassVar[list[Any]] = [
+        pytest.mark.contract,
+        pytest.mark.surface_transport,
+        pytest.mark.provider("twilio"),
+    ]
+    driver_factory = _TwilioLifecycleDriver
+    expected_degraded_event = NormalizedDegradedEvent(
+        provider="telephony",
+        reason="inbound_queue_full",
+        detail="dropped 2-byte Twilio frame; inbound queue full",
+        fatal=False,
+    )
+    expected_interrupted_disconnect_state = (False, 1)
 
 
 class TestTelnyxTransportLifecycleScenarios(TransportLifecycleScenarioSuite):

@@ -32,6 +32,8 @@ from easycat.transports.twilio import (
 )
 from tests.telephony._dtmf_decoder import decode_dtmf
 
+from ._phone_sockets import twilio_dtmf, twilio_mark, twilio_start, twilio_stop
+
 TwilioAny = TwilioTransport | TwilioConnectionTransport
 
 _FRAME_BYTES = 320  # 20 ms of 8 kHz PCM16
@@ -95,39 +97,6 @@ class _RecordingTwilioWebSocket:
         return mulaw_to_pcm16(b"".join(payloads), target_rate=8000)
 
 
-def _start_msg(stream_sid: str = "MZ1", call_sid: str = "CA1") -> str:
-    return json.dumps(
-        {
-            "event": "start",
-            "sequenceNumber": "1",
-            "streamSid": stream_sid,
-            "start": {
-                "streamSid": stream_sid,
-                "callSid": call_sid,
-                "tracks": ["inbound"],
-            },
-        }
-    )
-
-
-def _mark_msg(name: str, stream_sid: str = "MZ1") -> str:
-    return json.dumps({"event": "mark", "streamSid": stream_sid, "mark": {"name": name}})
-
-
-def _stop_msg(stream_sid: str = "MZ1") -> str:
-    return json.dumps({"event": "stop", "streamSid": stream_sid})
-
-
-def _dtmf_msg(digit: str, stream_sid: str = "MZ1") -> str:
-    return json.dumps(
-        {
-            "event": "dtmf",
-            "streamSid": stream_sid,
-            "dtmf": {"digit": digit, "track": "inbound_track"},
-        }
-    )
-
-
 async def _started(
     kind: str,
     *,
@@ -147,8 +116,8 @@ async def _started(
             config=config,
         )
         transport._connected = True
-    await transport._handle_message(_start_msg())
-    assert transport.stream_sid == "MZ1"
+    await transport._handle_message(twilio_start())
+    assert transport.stream_sid == "MZ123"
     return transport, ws
 
 
@@ -183,7 +152,7 @@ async def _fence(transport: TwilioAny, ws: _RecordingTwilioWebSocket) -> None:
     await _settle()
     fence_names = [detail for event, detail in ws.events() if event == "mark"]
     assert fence_names and fence_names[-1].startswith("easycat_dtmf_fence_")
-    await transport._handle_message(_mark_msg(fence_names[-1]))
+    await transport._handle_message(twilio_mark(fence_names[-1]))
     assert await waiting is True
 
 
@@ -216,7 +185,7 @@ class TestTwilioProtectedPlayback:
         assert decode_dtmf(ws.media_pcm()) == "12#"
         assert not done.done()
 
-        await transport._handle_message(_mark_msg("easycat_dtmf_1"))
+        await transport._handle_message(twilio_mark("easycat_dtmf_1"))
 
         assert done.result() == "played"
         # An ack with no deferred clear writes no clear.
@@ -246,7 +215,7 @@ class TestTwilioProtectedPlayback:
             "media",
             "mark:easycat_dtmf_1",
         ]
-        await transport._handle_message(_mark_msg("easycat_dtmf_1"))
+        await transport._handle_message(twilio_mark("easycat_dtmf_1"))
         assert done.result() == "played"
 
     async def test_clear_during_fence_goes_to_the_wire_immediately(self, kind: str) -> None:
@@ -258,7 +227,7 @@ class TestTwilioProtectedPlayback:
 
         assert ws.kinds() == ["mark:easycat_dtmf_fence_1", "clear"]
         # Twilio echoes pending marks on clear, so the fence ends promptly.
-        await transport._handle_message(_mark_msg("easycat_dtmf_fence_1"))
+        await transport._handle_message(twilio_mark("easycat_dtmf_fence_1"))
         assert await waiting is True
 
     async def test_clear_between_tone_frames_is_deferred(self, kind: str) -> None:
@@ -275,7 +244,7 @@ class TestTwilioProtectedPlayback:
         assert "clear" not in ws.kinds()
         assert decode_dtmf(ws.media_pcm()) == "1234#"
 
-        await transport._handle_message(_mark_msg("easycat_dtmf_1"))
+        await transport._handle_message(twilio_mark("easycat_dtmf_1"))
 
         assert done.result() == "played"
         assert ws.kinds() == ["media", "mark:easycat_dtmf_1", "clear"]
@@ -291,7 +260,7 @@ class TestTwilioProtectedPlayback:
         assert not held.done()
 
         done = await transport.end_protected_playback(token)
-        await transport._handle_message(_mark_msg("easycat_dtmf_1"))
+        await transport._handle_message(twilio_mark("easycat_dtmf_1"))
 
         assert await held is True
         assert done.result() == "played"
@@ -316,12 +285,12 @@ class TestTwilioProtectedPlayback:
         assert tone_frames_sent == len(frames)
 
         await transport.end_protected_playback(token)
-        await transport._handle_message(_mark_msg("easycat_dtmf_1"))
+        await transport._handle_message(twilio_mark("easycat_dtmf_1"))
 
         assert await new_turn is True
         events = ws.events()
-        clear_index = events.index(("clear", "MZ1"))
-        assert events[clear_index + 1 :] == [("media", "MZ1")]
+        clear_index = events.index(("clear", "MZ123"))
+        assert events[clear_index + 1 :] == [("media", "MZ123")]
 
     async def test_guard_deadline_times_out_then_clears_then_releases(
         self,
@@ -339,7 +308,7 @@ class TestTwilioProtectedPlayback:
         assert done.result() == "timeout"
         assert ws.kinds() == ["media", "mark:easycat_dtmf_1", "clear", "media"]
         # A late ack for the expired guard is harmless.
-        await transport._handle_message(_mark_msg("easycat_dtmf_1"))
+        await transport._handle_message(twilio_mark("easycat_dtmf_1"))
         assert ws.kinds()[-1] == "media"
 
     async def test_stop_resolves_disconnected_and_releases_held_sends(self, kind: str) -> None:
@@ -351,7 +320,7 @@ class TestTwilioProtectedPlayback:
         held = asyncio.create_task(transport.send_audio(_speech_chunk()))
         await _settle()
 
-        await transport._handle_message(_stop_msg())
+        await transport._handle_message(twilio_stop())
 
         assert await asyncio.wait_for(held, timeout=1.0) is False
         assert done.result() == "disconnected"
@@ -403,7 +372,7 @@ class TestTwilioProtectedPlayback:
         held = asyncio.create_task(transport.send_audio(_speech_chunk()))
         await _settle()
 
-        await transport._handle_message(_start_msg("MZ2", "CA2"))
+        await transport._handle_message(twilio_start("MZ2", "CA2"))
 
         # Old audio is neither sent on the dead stream nor leaked onto MZ2.
         assert await asyncio.wait_for(held, timeout=1.0) is False
@@ -419,7 +388,7 @@ class TestTwilioProtectedPlayback:
 
         # A guard on MZ2 is unaffected by a late stop for the old stream.
         token2 = transport.begin_protected_playback(max_duration_s=5.0)
-        await transport._handle_message(_stop_msg("MZ1"))
+        await transport._handle_message(twilio_stop("MZ123"))
         assert transport._is_live_guard_token(token2)
         assert transport.stream_sid == "MZ2"
 
@@ -430,14 +399,14 @@ class TestTwilioProtectedPlayback:
         config = TwilioTransportConfig(dtmf_echo_suppress_tail_ms=50)
         transport, _ws = await _started(kind, config=config, event_bus=bus)
 
-        await transport._handle_message(_dtmf_msg("1"))
+        await transport._handle_message(twilio_dtmf("1"))
         token = transport.begin_protected_playback(max_duration_s=5.0)
-        await transport._handle_message(_dtmf_msg("2"))
+        await transport._handle_message(twilio_dtmf("2"))
         await transport.end_protected_playback(token)
-        await transport._handle_message(_mark_msg("easycat_dtmf_1"))
-        await transport._handle_message(_dtmf_msg("3"))  # inside the echo tail
+        await transport._handle_message(twilio_mark("easycat_dtmf_1"))
+        await transport._handle_message(twilio_dtmf("3"))  # inside the echo tail
         await asyncio.sleep(0.08)
-        await transport._handle_message(_dtmf_msg("4"))
+        await transport._handle_message(twilio_dtmf("4"))
         await transport._drain_emit_tasks()
 
         assert digits == ["1", "4"]
@@ -455,8 +424,8 @@ class TestTwilioProtectedPlayback:
         await transport.end_protected_playback(token)
 
         # The replacement aborts MZ1's guard, which starts MZ1's echo tail.
-        await transport._handle_message(_start_msg("MZ2", "CA2"))
-        await transport._handle_message(_dtmf_msg("5", stream_sid="MZ2"))
+        await transport._handle_message(twilio_start("MZ2", "CA2"))
+        await transport._handle_message(twilio_dtmf("5", stream_sid="MZ2"))
         await transport._drain_emit_tasks()
 
         assert digits == ["5"]
@@ -472,10 +441,10 @@ class TestTwilioProtectedPlayback:
         transport, _ws = await _started(kind, config=config, event_bus=bus)
 
         token = transport.begin_protected_playback(max_duration_s=5.0)
-        await transport._handle_message(_dtmf_msg("2"))
+        await transport._handle_message(twilio_dtmf("2"))
         await transport.end_protected_playback(token)
-        await transport._handle_message(_mark_msg("easycat_dtmf_1"))
-        await transport._handle_message(_dtmf_msg("3"))
+        await transport._handle_message(twilio_mark("easycat_dtmf_1"))
+        await transport._handle_message(twilio_dtmf("3"))
         await transport._drain_emit_tasks()
 
         assert digits == ["2", "3"]
@@ -519,7 +488,7 @@ class TestTwilioProtectedPlayback:
         await _fence(transport, ws)
         token = transport.begin_protected_playback(max_duration_s=5.0)
         await transport.end_protected_playback(token)
-        await transport._handle_message(_mark_msg("easycat_dtmf_1"))
+        await transport._handle_message(twilio_mark("easycat_dtmf_1"))
         await transport._drain_emit_tasks()
 
         assert acks == ["easycat_dtmf_fence_1", "easycat_dtmf_1"]
@@ -563,7 +532,7 @@ class TestTwilioProtectedPlayback:
         transport, ws = await _started(kind)
         stale = transport.begin_protected_playback(max_duration_s=5.0)
         await transport.end_protected_playback(stale)
-        await transport._handle_message(_mark_msg("easycat_dtmf_1"))
+        await transport._handle_message(twilio_mark("easycat_dtmf_1"))
 
         live = transport.begin_protected_playback(max_duration_s=5.0)
         await transport.clear_audio()
@@ -573,7 +542,7 @@ class TestTwilioProtectedPlayback:
         assert not held.done()
 
         await transport.end_protected_playback(live)
-        await transport._handle_message(_mark_msg("easycat_dtmf_2"))
+        await transport._handle_message(twilio_mark("easycat_dtmf_2"))
 
         assert await held is True
         assert ws.kinds()[-2:] == ["clear", "media"]
@@ -590,7 +559,7 @@ class TestTwilioProtectedPlayback:
         await _settle()
         transport.abort_protected_playback(first)  # released mid-fence
         fence_name = [detail for event, detail in ws.events() if event == "mark"][-1]
-        await transport._handle_message(_mark_msg(fence_name))
+        await transport._handle_message(twilio_mark(fence_name))
         assert await fence is True
         assert transport._clear_deferred
         assert first.future.result() == "disconnected"  # type: ignore[attr-defined]
@@ -612,7 +581,7 @@ class TestTwilioProtectedPlayback:
         assert ticks >= 3
         assert not held.done()
         done = await transport.end_protected_playback(second)
-        await transport._handle_message(_mark_msg("easycat_dtmf_1"))
+        await transport._handle_message(twilio_mark("easycat_dtmf_1"))
         assert await asyncio.wait_for(held, timeout=1.0) is True
         ticking.cancel()
 
@@ -662,11 +631,11 @@ class TestTwilioProtectedPlayback:
         clearing = asyncio.create_task(transport.clear_audio())
         await asyncio.wait_for(ws.gate_reached.wait(), timeout=1.0)
 
-        await transport._handle_message(_start_msg("MZ2", "CA2"))
+        await transport._handle_message(twilio_start("MZ2", "CA2"))
         ws.gate_open.set()
         await asyncio.wait_for(clearing, timeout=1.0)
 
-        assert ws.events() == [("clear", "MZ1")]
+        assert ws.events() == [("clear", "MZ123")]
         assert token.future.result() == "timeout"
 
     async def test_guard_expiring_during_a_deferred_clear_write_keeps_the_hold(
@@ -721,7 +690,7 @@ class TestTwilioProtectedPlayback:
         half = len(frames) // 2
         await _send_all(transport, frames[:half])
 
-        await transport._handle_message(_start_msg("MZ2", "CA2"))
+        await transport._handle_message(twilio_start("MZ2", "CA2"))
 
         results = [await transport.send_audio(frame) for frame in frames[half:]]
         assert results == [False] * len(results)
@@ -739,7 +708,7 @@ class TestTwilioProtectedPlayback:
         waiting = asyncio.create_task(transport.wait_playout_fence(timeout_s=1.0))
         await _settle()
         assert ws.kinds() == ["mark:easycat_dtmf_fence_1"]
-        await transport._handle_message(_start_msg("MZ2", "CA2"))
+        await transport._handle_message(twilio_start("MZ2", "CA2"))
         assert await waiting is False
         assert transport.stream_sid == "MZ2"
 
@@ -755,7 +724,7 @@ class TestTwilioProtectedPlayback:
         waiting = asyncio.create_task(transport.wait_playout_fence(timeout_s=1.0))
         await _settle()
         assert ws.events()[-1] == ("mark", "easycat_dtmf_fence_2")
-        await transport._handle_message(_mark_msg("easycat_dtmf_fence_2", stream_sid="MZ2"))
+        await transport._handle_message(twilio_mark("easycat_dtmf_fence_2", stream_sid="MZ2"))
         assert await waiting is True
         token = transport.begin_protected_playback(max_duration_s=5.0)
         await _send_all(transport, _tone_frames("7", token))
@@ -808,10 +777,10 @@ def test_protected_playback_lookup_requires_every_hook() -> None:
 async def test_stream_id_hook_tracks_the_active_stream(kind: str) -> None:
     transport, _ws = await _started(kind)
 
-    assert transport.protected_playback_stream_id() == "MZ1"
-    await transport._handle_message(_start_msg("MZ2", "CA2"))
+    assert transport.protected_playback_stream_id() == "MZ123"
+    await transport._handle_message(twilio_start("MZ2", "CA2"))
     assert transport.protected_playback_stream_id() == "MZ2"
-    await transport._handle_message(_stop_msg("MZ2"))
+    await transport._handle_message(twilio_stop("MZ2"))
     assert transport.protected_playback_stream_id() is None
 
 
@@ -854,10 +823,10 @@ async def test_burst_queued_behind_speech_is_never_sent_on_a_replacement_stream(
     ws = _StreamingTwilioWebSocket()
     transport = TwilioConnectionTransport(ws)  # type: ignore[arg-type]
     handled = _signal_handled_messages(transport)
-    ws.inbound.put_nowait(_start_msg("MZ1", "CA1"))
+    ws.inbound.put_nowait(twilio_start("MZ123", "CA456"))
     async with Session(_full_config(transport=transport, enable_vad=False)) as session:
         await asyncio.wait_for(handled.get(), 5.0)
-        assert transport.stream_sid == "MZ1"
+        assert transport.stream_sid == "MZ123"
         router = session._audio_router
         # Queued speech blocks mid-write on the old stream, so the burst
         # waits behind it in the drain.
@@ -875,7 +844,7 @@ async def test_burst_queued_behind_speech_is_never_sent_on_a_replacement_stream(
         playing = asyncio.create_task(session.play_dtmf_tones("7"))
         await asyncio.wait_for(drain_entered.wait(), 5.0)
 
-        ws.inbound.put_nowait(_start_msg("MZ2", "CA2"))
+        ws.inbound.put_nowait(twilio_start("MZ2", "CA2"))
         await asyncio.wait_for(handled.get(), 5.0)
         assert transport.stream_sid == "MZ2"
         ws.gate_open.set()
