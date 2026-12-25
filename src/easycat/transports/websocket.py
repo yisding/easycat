@@ -18,7 +18,7 @@ import json
 import logging
 import os
 from dataclasses import dataclass, field
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
 import websockets
 from websockets.asyncio.server import ServerConnection
@@ -337,6 +337,29 @@ class WebSocketTransport(_WebSocketProtocolMixin, ServerTransportBase):
         self._audio_format = self._config.audio_format
         self._outbound_rate: int | None = None
         self._connection_epoch: Epoch[ServerConnection | None] = Epoch(None)
+
+    @staticmethod
+    def from_starlette(
+        socket: Any, config: WebSocketTransportConfig | None = None
+    ) -> WebSocketConnectionTransport:
+        """Return a transport for one caller of a FastAPI or Starlette app of yours.
+
+        ``socket`` is the ``WebSocket`` that your route gets::
+
+            @web.websocket("/talk")
+            async def talk(socket: WebSocket) -> None:
+                session = app.session(WebSocketTransport.from_starlette(socket))
+                await session.run()
+
+        Your route decides who may talk to the bot: check the headers first, and call
+        ``socket.close()`` to turn somebody away. The socket is accepted when the session
+        starts, if your route has not done that.
+        """
+        from easycat.transports._starlette_socket import StarletteSocket
+
+        return WebSocketConnectionTransport(
+            cast(ServerConnection, StarletteSocket(socket)), config
+        )
 
     # ── Transport protocol ────────────────────────────────────────
 

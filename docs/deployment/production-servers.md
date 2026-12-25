@@ -66,6 +66,43 @@ run_websocket_config_server(config, allow_query_token=True)  # dev only
 
 The bundled WebRTC client sends `Authorization: Bearer` and does not need it.
 
+## Inside your own FastAPI or Starlette app
+
+When you have a web app already, give the bot a route in it. Install `fastapi` or
+`starlette` with a server such as `uvicorn`, and connect each socket to a session:
+
+```python
+import os
+import secrets
+
+from fastapi import FastAPI, WebSocket
+
+from easycat import VoiceApp
+from easycat.server import SessionManager
+from easycat.transports import WebSocketTransport
+
+bot = VoiceApp(agent, greeting="Hi! How can I help?")
+calls = SessionManager()
+web = FastAPI()
+
+
+@web.websocket("/talk")
+async def talk(socket: WebSocket) -> None:
+    given = socket.headers.get("authorization", "")
+    if not secrets.compare_digest(given, f"Bearer {os.environ['TALK_TOKEN']}"):
+        await socket.close()
+        return
+    await calls.run(bot.session(WebSocketTransport.from_starlette(socket)))
+```
+
+The client speaks the [same protocol](../browser-playground.md) as with
+`app.run("websocket")`. Who may connect is up to your route, and so are the limits of
+your web server. Call `await calls.stop_all()` when your app shuts down.
+
+EasyCat logs nothing until your program sets up logging. Add
+`logging.basicConfig(level=logging.WARNING)`, or your own setup, to see for example that a
+provider refused your key.
+
 ## Unified auth model
 
 The WebSocket, browser, and WebTransport servers share one token check
