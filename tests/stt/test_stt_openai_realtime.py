@@ -1047,6 +1047,23 @@ async def test_openai_realtime_warmup_swallows_start_errors():
 
 
 @pytest.mark.asyncio
+async def test_a_refused_key_is_the_error_even_when_the_socket_closes_first() -> None:
+    stt = OpenAIRealtimeSTT(
+        OpenAIRealtimeSTTConfig(api_key="sk-test", ws_connect=_MockWSFactory([]))
+    )
+
+    async def refused_while_sending() -> None:
+        stt._handle_json_message({"type": "error", "error": {"message": "Incorrect API key"}})
+        raise ConnectionError("the socket is closed")
+
+    stt._send_session_update = refused_while_sending  # type: ignore[method-assign]
+
+    with pytest.raises(RuntimeError, match="Incorrect API key"):
+        await stt.start_stream()
+    await stt.aclose()
+
+
+@pytest.mark.asyncio
 async def test_warmup_drains_failed_handshake_close_before_attach() -> None:
     factory = _MockWSFactory([])
     stt = OpenAIRealtimeSTT(

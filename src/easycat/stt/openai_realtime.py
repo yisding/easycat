@@ -243,8 +243,10 @@ class OpenAIRealtimeSTT(WebSocketSTTBase):
             self._session_ready = None
             raise TimeoutError("timed out waiting for OpenAI Realtime session.update") from exc
         except Exception:
+            ready, self._session_ready = self._session_ready, None
             self._schedule_close()
-            self._session_ready = None
+            if ready is not None and ready.done() and (refusal := ready.exception()):
+                raise refusal from None  # Says why, such as a wrong key.
             raise
 
     async def _discard_connection(self) -> None:
