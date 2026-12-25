@@ -134,7 +134,6 @@ async def test_stop_ends_the_stream_of_an_stt_that_cannot_be_closed() -> None:
 
     stt = EndOnlySTT()
     session = Session(_full_config(stt=stt))
-    session._stt_active = True
 
     await session.stop(force=True)
 

@@ -202,6 +202,20 @@ async def test_wrapped_bridge_preserves_pending_tool_multiplicity_after_cancella
     assert runner.history == []
 
 
+async def test_a_cancelled_turn_may_end_before_the_result_of_its_tool():
+    class Bridge(_FakeBridge):
+        async def invoke(self, turn_input, recorder, cancel_token=None):
+            yield AgentBridgeEvent(kind="tool_started", tool_name="write", call_id="call-1")
+            token.cancel()
+            yield AgentBridgeEvent(kind="done", text="")
+
+    token = CancelToken()
+
+    events = await take_turn(AgentRunner(Bridge()), "old", token)
+
+    assert [event.kind for event in events] == ["tool_started"]
+
+
 def test_agent_runner_wrapping_a_bridge_delegates_history_ops():
     inner = _FakeBridge()
     runner = AgentRunner(inner)

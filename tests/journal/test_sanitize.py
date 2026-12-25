@@ -343,7 +343,7 @@ class TestApplyWriteFilter:
                 type="RuntimeError",
                 message="Authorization: Bearer sk-testsecret123456",
                 traceback="/Users/alice/project failed with tok-secret123456",
-                notes="provider id req_abcdef123456",
+                notes="provider id req_abcdef123456, key sk-notesecret123456",
                 children=(
                     ErrorInfo(
                         type="ValueError",
@@ -365,7 +365,7 @@ class TestApplyWriteFilter:
         assert filtered.error.message == f"Authorization: {REDACTED_SECRET}"
         assert "/Users/alice" in (filtered.error.traceback or "")
         assert "tok-secret123456" not in (filtered.error.traceback or "")
-        assert filtered.error.notes == "provider id req_abcdef123456"
+        assert filtered.error.notes == f"provider id req_abcdef123456, key {REDACTED_SECRET}"
         assert len(filtered.error.children) == 1
         assert filtered.error.children[0].message == f"child leaked {REDACTED_SECRET}"
         assert filtered.error.children[0].notes == "child request req_bcdef1234567"

@@ -509,24 +509,18 @@ async def test_dequeued_chunk_keeps_turn_while_waiting_for_send_lock() -> None:
         await audio.output.stop()
 
 
-async def test_playback_mark_emitted_after_byte_interval():
-    transport = _AckTransport()
+async def test_playback_marks_are_sent_while_the_bot_speaks():
+    """They tell how much the caller heard, so one mark after the last word would be too late."""
     turn = TurnContext(turn_id="t", cancel_token=CancelToken())
-    audio, state = make_audio(transport=transport, current_turn=turn)
+    audio, state = make_audio(transport=_AckTransport(), current_turn=turn)
     state["running"] = False
-    # Lower the interval so a single chunk crosses it.
-    audio.output._playback_mark_bytes_interval = 100
+    await state["tm"].bot_started_speaking()
+    for _ in range(9):
+        await state["queue"].put(_make_chunk(n_samples=500))  # 1,000 bytes
 
-    big_chunk = _make_chunk(n_samples=200)  # 400 bytes
-    turn.bytes_since_last_mark = 0
-
-    # Drain manually exercises the delivery path.
-    await audio.output._outbound_queue.put(big_chunk)
     await audio.output._drain_outbound_audio()
 
-    # bytes_since_last_mark grows in record_audio_sent inside the turn
-    # context; here we check that it emitted at least one mark.
-    assert len(transport.marks) >= 1
+    assert list(turn.playback_mark_to_bytes.values()) == [4_000, 8_000, 9_000]
 
 
 async def test_on_playback_ack_records_byte_position():

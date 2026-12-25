@@ -269,8 +269,6 @@ async def test_playback_mark_ack_scoped_to_current_turn():
     from a previous turn are naturally absent from the current turn's map."""
     transport = FakePlaybackAckTransport()
     session = Session(_full_config(transport=transport))
-    # Use a small interval so a single test chunk triggers a mark.
-    session._playback_mark_bytes_interval = 1
 
     # ── First turn ──
     first_turn = session._begin_turn("turn-first")
@@ -303,7 +301,6 @@ async def test_playback_mark_ack_tracks_transport_confirmed_name():
 
     transport = CanonicalizingPlaybackAckTransport()
     session = Session(_full_config(transport=transport))
-    session._playback_mark_bytes_interval = 1
     turn = session._begin_turn("test-turn")
 
     await session._outbound_queue.put(_make_chunk())
@@ -319,7 +316,6 @@ async def test_playback_mark_ack_tracks_transport_confirmed_name():
 async def test_trailing_playback_mark_emitted_while_session_running():
     transport = FakePlaybackAckTransport()
     session = Session(_full_config(transport=transport))
-    session._playback_mark_bytes_interval = 10_000
 
     await session.start()
     try:
@@ -336,7 +332,6 @@ async def test_trailing_playback_mark_emitted_while_session_running():
 async def test_trailing_playback_mark_flushed_after_speaking_turn_already_drained():
     transport = FakePlaybackAckTransport()
     session = Session(_full_config(transport=transport))
-    session._audio_output._playback_mark_bytes_interval = 10_000
 
     await session.start()
     try:
@@ -371,7 +366,6 @@ async def test_trailing_playback_mark_flushed_after_speaking_turn_already_draine
 async def test_trailing_playback_mark_not_flushed_for_replaced_turn():
     transport = FakePlaybackAckTransport()
     session = Session(_full_config(transport=transport))
-    session._audio_output._playback_mark_bytes_interval = 10_000
 
     await session.start()
     try:
@@ -511,7 +505,6 @@ async def test_failed_send_does_not_emit_audio_out_or_count_bytes() -> None:
 
     transport = RejectingTransport()
     session = Session(_full_config(transport=transport))
-    session._playback_mark_bytes_interval = 1
     turn = session._begin_turn("test-turn")
     seen: list[AudioOut] = []
     session.event_bus.subscribe(AudioOut, lambda event: seen.append(event))
