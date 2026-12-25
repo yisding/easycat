@@ -17,7 +17,6 @@ import asyncio
 import inspect
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import replace
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
@@ -187,9 +186,7 @@ class WebRTCRoutes:
                 request, {"error": SESSION_LIMIT_MESSAGE}, status=503
             )
 
-        # The per-offer transport authorizes nothing itself (auth already ran at
-        # this unified layer): drop the token + the static dir from its config.
-        transport = WebRTCTransport(replace(self._config, static_dir=None, auth_token=None))
+        transport = WebRTCTransport(self._config)
         transport._prepare_external_signaling(self._web)
         key = id(transport)
         session_started = False

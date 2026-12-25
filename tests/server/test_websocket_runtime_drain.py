@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from collections.abc import Callable
 
 import pytest
 
@@ -151,6 +152,63 @@ async def test_runtime_rejects_new_connection_after_drain_starts() -> None:
     assert connection.close_calls == [(1013, "Server is draining")]
     assert manager.sessions == {}
     assert server.close_calls == [False]
+
+
+async def test_a_session_that_starts_while_the_server_stops_is_stopped_again() -> None:
+    """The drain has already listed the sessions that it stops, and this one is not on it."""
+    events: list[str] = []
+    server = _Server(events)
+    session = _Session(events)
+    session.allow_graceful.set()
+
+    class ManagerDuringShutdown(_Manager):
+        async def add(self, key: int, session: _Session) -> None:
+            await super().add(key, session)
+            runtime.start_draining(server)
+
+    runtime = WebSocketSessionRuntime(
+        manager=ManagerDuringShutdown(events),
+        max_sessions=1,
+        session_factory=lambda _connection: session,
+    )
+
+    await asyncio.wait_for(runtime.handle(_Connection(events)), timeout=1)
+
+    assert session.closed
+    assert runtime.gate.reserved_count == 0
+
+
+@pytest.mark.parametrize("starts", [True, False], ids=["a call", "a failed start"])
+async def test_the_server_forgets_a_session_that_is_over(starts: bool) -> None:
+    events: list[str] = []
+    known: list[_Session] = []
+    session = _Session(events)
+    session.allow_graceful.set()
+
+    class Manager(_Manager):
+        async def add(self, key: int, session: _Session) -> None:
+            assert known == [session]
+            if not starts:
+                raise RuntimeError("no provider")
+            await super().add(key, session)
+
+    def remember(session: _Session) -> Callable[[], None]:
+        known.append(session)
+        return lambda: known.remove(session)
+
+    runtime = WebSocketSessionRuntime(
+        manager=Manager(events),
+        max_sessions=1,
+        session_factory=lambda _connection: session,
+        on_session=remember,
+    )
+    connection = _Connection(events)
+    connection.closed.set()
+
+    with contextlib.nullcontext() if starts else pytest.raises(RuntimeError, match="no provider"):
+        await asyncio.wait_for(runtime.handle(connection), timeout=1)
+
+    assert known == []
 
 
 async def test_runtime_drains_after_listener_close_failure() -> None:
