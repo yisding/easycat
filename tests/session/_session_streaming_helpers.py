@@ -49,9 +49,6 @@ class ContextCapturingBridge(_TestBridgeBase):
 class StreamingUpperAgent(_TestBridgeBase):
     """Streaming agent that uppercases and streams word by word."""
 
-    async def run(self, text: str) -> str:
-        return text.upper()
-
     async def invoke(
         self,
         turn_input: AgentTurnInput,
@@ -72,9 +69,6 @@ class StreamingUpperAgent(_TestBridgeBase):
 
 class StreamingSentenceAgent(_TestBridgeBase):
     """Streams text with sentence boundaries for incremental TTS testing."""
-
-    async def run(self, text: str) -> str:
-        return "Hello world. How are you? I am fine."
 
     async def invoke(
         self,
@@ -97,9 +91,6 @@ class StreamingSentenceAgent(_TestBridgeBase):
 
 class StreamingToolCallingAgent(_TestBridgeBase):
     """Streaming agent that calls a tool during response."""
-
-    async def run(self, text: str) -> str:
-        return "The result is 42."
 
     async def invoke(
         self,
@@ -143,9 +134,6 @@ class SlowStreamingAgent(_TestBridgeBase):
         super().__init__()
         self.cancel_observed = asyncio.Event()
 
-    async def run(self, text: str) -> str:
-        return "".join(self._WORDS)
-
     async def invoke(
         self,
         turn_input: AgentTurnInput,
@@ -166,9 +154,6 @@ class SlowStreamingAgent(_TestBridgeBase):
 class FailingStreamingAgent(_TestBridgeBase):
     """Agent that raises during streaming."""
 
-    async def run(self, text: str) -> str:
-        return "won't get here"
-
     async def invoke(
         self,
         turn_input: AgentTurnInput,
@@ -183,9 +168,6 @@ class FailingStreamingAgent(_TestBridgeBase):
 
 class PostDoneStreamingAgent(_TestBridgeBase):
     """Agent that incorrectly keeps emitting events after DONE."""
-
-    async def run(self, text: str) -> str:
-        return "Alpha."
 
     async def invoke(
         self,
@@ -208,9 +190,6 @@ class PostDoneStreamingAgent(_TestBridgeBase):
 class StructuredOnlyStreamingAgent(_TestBridgeBase):
     """Agent that completes with structured output and no text."""
 
-    async def run(self, text: str) -> str:
-        return ""
-
     async def invoke(
         self,
         turn_input: AgentTurnInput,
@@ -228,9 +207,6 @@ class StructuredOnlyStreamingAgent(_TestBridgeBase):
 
 class DoneOnlyStreamingAgent(_TestBridgeBase):
     """Agent that emits only a DONE event with full text (no TEXT_DELTA events)."""
-
-    async def run(self, text: str) -> str:
-        return "Hello from done-only bridge."
 
     async def invoke(
         self,
@@ -253,9 +229,6 @@ class TimeoutThenRecoverStreamingAgent(_TestBridgeBase):
 
         super().__init__()
         self.calls = 0
-
-    async def run(self, text: str) -> str:
-        return "Recovered."
 
     async def invoke(
         self,
@@ -300,9 +273,6 @@ class SlowToolCallingAgent(_TestBridgeBase):
         self.interruption_text_spoken = ""
         self.interruption_mode = ""
 
-    async def run(self, text: str) -> str:
-        return "The answer is 42."
-
     async def invoke(
         self,
         turn_input: AgentTurnInput,
@@ -338,11 +308,6 @@ class SlowToolCallingAgent(_TestBridgeBase):
         yield AgentBridgeEvent(kind="text_delta", text="Done!")
         yield AgentBridgeEvent(kind="done", text="Done!")
 
-    def notify_interruption(self, text_spoken: str = "", *, mode: str = "truncate") -> None:
-        self.interruption_notified = True
-        self.interruption_text_spoken = text_spoken
-        self.interruption_mode = mode
-
 
 class FastDoneAgent(_TestBridgeBase):
     """Agent that completes quickly and supports interruption notifications."""
@@ -355,9 +320,6 @@ class FastDoneAgent(_TestBridgeBase):
         self.interruption_text_spoken = ""
         self.interruption_mode = ""
 
-    async def run(self, text: str) -> str:
-        return "Quick reply."
-
     async def invoke(
         self,
         turn_input: AgentTurnInput,
@@ -369,11 +331,6 @@ class FastDoneAgent(_TestBridgeBase):
         yield AgentBridgeEvent(kind="text_delta", text="Quick reply.")
         yield AgentBridgeEvent(kind="done", text="Quick reply.")
         self.finished.set()
-
-    def notify_interruption(self, text_spoken: str = "", *, mode: str = "truncate") -> None:
-        self.interruption_notified = True
-        self.interruption_text_spoken = text_spoken
-        self.interruption_mode = mode
 
 
 class SlowStartTTS(FakeTTS):

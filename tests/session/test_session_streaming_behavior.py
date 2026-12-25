@@ -876,9 +876,6 @@ async def test_agent_timeout_uses_spoken_failure_fallback():
 @pytest.mark.asyncio
 async def test_agent_timeout_drops_unfinished_fragment_before_fallback():
     class PartialTimeoutAgent(_TestBridgeBase):
-        async def run(self, text: str) -> str:
-            return text
-
         async def invoke(
             self,
             turn_input: AgentTurnInput,
@@ -917,9 +914,6 @@ async def test_agent_timeout_drops_unfinished_fragment_before_fallback():
 @pytest.mark.asyncio
 async def test_agent_failure_fallback_is_skipped_after_response_audio():
     class PartialResponseAgent(_TestBridgeBase):
-        async def run(self, text: str) -> str:
-            return text
-
         async def invoke(
             self,
             turn_input: AgentTurnInput,
@@ -1127,9 +1121,6 @@ async def test_streaming_done_stops_unbounded_session_consumption() -> None:
         def __init__(self) -> None:
             super().__init__()
             self.closed = False
-
-        async def run(self, text: str) -> str:
-            return "Alpha."
 
         async def invoke(
             self,
@@ -1779,9 +1770,6 @@ async def test_session_with_agent_runner_streaming():
     """Full pipeline with AgentRunner wrapping a streaming agent."""
 
     class MyStreamingAgent(_TestBridgeBase):
-        async def run(self, text: str) -> str:
-            return f"Reply: {text}"
-
         async def invoke(
             self,
             turn_input: AgentTurnInput,
@@ -1839,9 +1827,6 @@ async def test_session_with_agent_runner_streaming():
 @pytest.mark.asyncio
 async def test_streaming_flushes_final_buffer_to_tts():
     class BufferingAgent(_TestBridgeBase):
-        async def run(self, text: str) -> str:
-            return "Hello world"
-
         async def invoke(
             self,
             turn_input: AgentTurnInput,
@@ -1876,9 +1861,6 @@ async def test_streaming_flushes_final_buffer_to_tts():
 @pytest.mark.asyncio
 async def test_streaming_delta_only_still_emits_final_and_flushes_tts():
     class DeltaOnlyAgent(_TestBridgeBase):
-        async def run(self, text: str) -> str:
-            return "Hello world"
-
         async def invoke(
             self,
             turn_input: AgentTurnInput,
@@ -1917,9 +1899,6 @@ async def test_streaming_delta_only_still_emits_final_and_flushes_tts():
 @pytest.mark.asyncio
 async def test_streaming_done_flushes_tts_before_stream_cleanup_finishes():
     class DelayedAfterDoneAgent(_TestBridgeBase):
-        async def run(self, text: str) -> str:
-            return "Hello world"
-
         async def invoke(
             self,
             turn_input: AgentTurnInput,

@@ -89,10 +89,12 @@ STOP_COVERAGE = {
             "wait_ended() returns once stop() has finished"
         ),
     },
-    "test_turn_runner.py": {
+    "test_preemptive.py": {
         "test_graceful_stop_cancels_preemptive_generation_before_agent_close": (
             "early agent work is cancelled before the agent closes"
         ),
+    },
+    "test_application_turns.py": {
         "test_send_text_rechecks_admission_after_waiting_for_prior_work": (
             "a text turn that waited checks again whether the session is stopping"
         ),

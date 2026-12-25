@@ -189,8 +189,8 @@ async def test_session_barge_in_completes_tool_calls():
 
 
 @pytest.mark.asyncio
-async def test_session_barge_in_calls_notify_interruption():
-    """After barge-in the session should call notify_interruption on the agent.
+async def test_session_barge_in_corrects_the_agent_history():
+    """After barge-in the session tells the agent what the caller heard.
 
     The SlowToolCallingAgent emits a single sentence fragment before
     starting a tool call.  Because the fragment never crosses a sentence
@@ -228,7 +228,7 @@ async def test_session_barge_in_calls_notify_interruption():
 
 
 @pytest.mark.asyncio
-async def test_session_barge_in_after_agent_done_calls_notify_interruption():
+async def test_session_barge_in_after_agent_done_corrects_the_agent_history():
     """Cancellation during TTS playback should still notify interruption."""
     agent = FastDoneAgent()
     tts = SlowStartTTS()
@@ -345,7 +345,7 @@ async def test_session_barge_in_writes_interruption_journal_record(
 
 @pytest.mark.asyncio
 async def test_session_barge_in_message_mode():
-    """When interruption_mode='message', notify_interruption receives that mode."""
+    """When interruption_mode='message', the agent gets a note."""
     agent = SlowToolCallingAgent()
     transport = FakeTransport(chunks=[_chunk(), _chunk()])
     config = SessionParts(
@@ -442,7 +442,7 @@ async def test_session_barge_in_without_tool_calls_stops_immediately():
 @pytest.mark.asyncio
 async def test_session_barge_in_during_tts_playback():
     """Cancellation after agent stream completes but during TTS playback
-    should still trigger notify_interruption (cancelled_during_playback path)."""
+    still tells the agent what was heard."""
 
     class FastAgent(_TestBridgeBase):
         """Completes instantly with a full sentence."""
@@ -450,9 +450,6 @@ async def test_session_barge_in_during_tts_playback():
         interruption_notified = False
         interruption_text_spoken = ""
         interruption_mode = ""
-
-        async def run(self, text: str) -> str:
-            return "Hello world."
 
         async def invoke(
             self,
@@ -464,11 +461,6 @@ async def test_session_barge_in_during_tts_playback():
             _ = recorder, text
             yield AgentBridgeEvent(kind="text_delta", text="Hello world.")
             yield AgentBridgeEvent(kind="done", text="Hello world.")
-
-        def notify_interruption(self, text_spoken: str = "", *, mode: str = "truncate") -> None:
-            self.interruption_notified = True
-            self.interruption_text_spoken = text_spoken
-            self.interruption_mode = mode
 
     class SlowTTS:
         """TTS that yields audio slowly so cancel can arrive mid-playback."""
@@ -528,9 +520,6 @@ async def test_session_barge_in_records_dequeued_unsynthesized_text_as_incomplet
     class TwoSentenceAgent(_TestBridgeBase):
         interruption_notified = False
 
-        async def run(self, text: str) -> str:
-            return "First sentence. Second sentence."
-
         async def invoke(
             self,
             turn_input: AgentTurnInput,
@@ -545,9 +534,6 @@ async def test_session_barge_in_records_dequeued_unsynthesized_text_as_incomplet
                 kind="done",
                 text="First sentence. Second sentence.",
             )
-
-        def notify_interruption(self, text_spoken: str = "", *, mode: str = "truncate") -> None:
-            self.interruption_notified = True
 
     class CancelAfterFirstChunkTTS:
         def __init__(self) -> None:
@@ -601,9 +587,6 @@ async def test_session_barge_in_records_queued_unsynthesized_text_as_incomplete(
     class ThreeSentenceAgent(_TestBridgeBase):
         interruption_notified = False
 
-        async def run(self, text: str) -> str:
-            return "First sentence. Second sentence. Third sentence."
-
         async def invoke(
             self,
             turn_input: AgentTurnInput,
@@ -621,9 +604,6 @@ async def test_session_barge_in_records_queued_unsynthesized_text_as_incomplete(
                 kind="done",
                 text="First sentence. Second sentence. Third sentence.",
             )
-
-        def notify_interruption(self, text_spoken: str = "", *, mode: str = "truncate") -> None:
-            self.interruption_notified = True
 
     class CancelAfterFirstChunkTTS:
         def __init__(self) -> None:
@@ -674,12 +654,6 @@ async def test_session_barge_in_drain_records_timeline_strings(monkeypatch: pyte
     captured = {"called": False}
 
     class TwoSentenceAgent(_TestBridgeBase):
-        def notify_interruption(self, text_spoken: str = "", *, mode: str = "truncate") -> None:
-            pass
-
-        async def run(self, text: str) -> str:
-            return "First sentence. Second sentence."
-
         async def invoke(
             self,
             turn_input: AgentTurnInput,
@@ -765,14 +739,11 @@ def _arm_playback_finished(session: Session) -> asyncio.Event:
 
 
 @pytest.mark.asyncio
-async def test_session_barge_in_after_full_playback_does_not_notify_interruption():
+async def test_session_barge_in_after_full_playback_leaves_the_agent_history_alone():
     """If all synthesized audio is already delivered, interruption should not rewrite history."""
 
     class FastAgent(_TestBridgeBase):
         interruption_notified = False
-
-        async def run(self, text: str) -> str:
-            return "Hello world."
 
         async def invoke(
             self,
@@ -784,9 +755,6 @@ async def test_session_barge_in_after_full_playback_does_not_notify_interruption
             _ = recorder, text
             yield AgentBridgeEvent(kind="text_delta", text="Hello world.")
             yield AgentBridgeEvent(kind="done", text="Hello world.")
-
-        def notify_interruption(self, text_spoken: str = "", *, mode: str = "truncate") -> None:
-            self.interruption_notified = True
 
     class OneShotTTS:
         async def synthesize(self, payload: TTSInput) -> AsyncIterator[TTSEvent]:
@@ -832,9 +800,6 @@ async def test_session_barge_in_after_full_playback_keeps_agent_runner_history()
     """Late cancel after full playback should not truncate AgentRunner history."""
 
     class FastAgent(_TestBridgeBase):
-        async def run(self, text: str) -> str:
-            return "Hello world."
-
         async def invoke(
             self,
             turn_input: AgentTurnInput,
@@ -888,9 +853,6 @@ async def test_session_barge_in_after_full_multichunk_playback_keeps_history():
     """Late cancel after full multi-chunk playback should not truncate history."""
 
     class MultiSentenceAgent(_TestBridgeBase):
-        async def run(self, text: str) -> str:
-            return "First sentence. Second sentence."
-
         async def invoke(
             self,
             turn_input: AgentTurnInput,

@@ -67,9 +67,6 @@ async def test_streaming_strip_markdown_tts_receives_clean_text():
     """Markdown should be stripped from TTS chunks and AgentFinal when enabled."""
 
     class MarkdownStreamingAgent(_TestBridgeBase):
-        async def run(self, text: str) -> str:
-            return "Go to **Settings** first. Then click *Security* next."
-
         async def invoke(
             self,
             turn_input: AgentTurnInput,
@@ -131,9 +128,6 @@ async def test_streaming_strip_markdown_tts_receives_clean_text():
 @pytest.mark.asyncio
 async def test_streaming_strip_markdown_writes_journal_record():
     class MarkdownStreamingAgent(_TestBridgeBase):
-        async def run(self, text: str) -> str:
-            return "Go to **Settings** first."
-
         async def invoke(
             self,
             turn_input: AgentTurnInput,
@@ -192,9 +186,6 @@ async def test_streaming_strip_markdown_writes_journal_record():
 @pytest.mark.asyncio
 async def test_streaming_strip_markdown_normalizes_short_code_spans_for_tts():
     class CodeStreamingAgent(_TestBridgeBase):
-        async def run(self, text: str) -> str:
-            return "Call `__init__`. Then run `print()`."
-
         async def invoke(
             self,
             turn_input: AgentTurnInput,
@@ -249,9 +240,6 @@ async def test_streaming_strip_markdown_preserves_chunk_boundary_spaces():
     """Chunk-boundary spaces should not be removed by incremental stripping."""
 
     class BoundarySpaceAgent(_TestBridgeBase):
-        async def run(self, text: str) -> str:
-            return "Then click Security."
-
         async def invoke(
             self,
             turn_input: AgentTurnInput,
@@ -292,9 +280,6 @@ async def test_streaming_strip_markdown_cross_sentence_bold():
     """Bold spanning two sentences should still be stripped correctly."""
 
     class CrossSentenceBoldAgent(_TestBridgeBase):
-        async def run(self, text: str) -> str:
-            return "**This is important. Very important.** Got it?"
-
         async def invoke(
             self,
             turn_input: AgentTurnInput,
@@ -347,9 +332,6 @@ async def test_streaming_strip_markdown_unclosed_bold_multiple_sentences():
     """Unclosed markdown across chunks should not drop earlier stripped text."""
 
     class UnclosedBoldAgent(_TestBridgeBase):
-        async def run(self, text: str) -> str:
-            return "**First sentence. Second sentence.** Third sentence."
-
         async def invoke(
             self,
             turn_input: AgentTurnInput,
@@ -398,9 +380,6 @@ async def test_streaming_strip_markdown_unclosed_italic_multiple_sentences():
     """Unclosed single-italic markdown should defer flushing until closed."""
 
     class UnclosedItalicAgent(_TestBridgeBase):
-        async def run(self, text: str) -> str:
-            return "*First sentence. Second sentence.* Third sentence."
-
         async def invoke(
             self,
             turn_input: AgentTurnInput,
@@ -449,9 +428,6 @@ async def test_streaming_strip_markdown_unclosed_link_multiple_sentences():
     """Unclosed markdown links across chunks should not leak link/url artefacts."""
 
     class UnclosedLinkAgent(_TestBridgeBase):
-        async def run(self, text: str) -> str:
-            return "See [OpenAI. Next sentence.](https://openai.com/docs) Last sentence."
-
         async def invoke(
             self,
             turn_input: AgentTurnInput,
@@ -509,9 +485,6 @@ async def test_streaming_strip_markdown_unclosed_link_multiple_sentences():
 @pytest.mark.asyncio
 async def test_streaming_strip_markdown_flushes_tail_without_sentence_boundary():
     class TailOnlyMarkdownAgent(_TestBridgeBase):
-        async def run(self, text: str) -> str:
-            return "**Final sentence without punctuation**"
-
         async def invoke(
             self,
             turn_input: AgentTurnInput,
@@ -554,9 +527,6 @@ async def test_streaming_strip_markdown_failed_turn_does_not_rewrite_prior_histo
 
             super().__init__()
             self.calls = 0
-
-        async def run(self, text: str) -> str:
-            return "unused"
 
         async def invoke(
             self,
@@ -610,9 +580,6 @@ async def _stream_markdown_deltas(deltas: list[str]) -> list[str]:
     full = "".join(deltas)
 
     class DeltaAgent(_TestBridgeBase):
-        async def run(self, text: str) -> str:
-            return full
-
         async def invoke(
             self,
             turn_input: AgentTurnInput,
