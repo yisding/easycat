@@ -8,12 +8,12 @@ testing, decision, and change-recipe tour before making a cross-cutting change.
 
 ## Project Structure & Module Organization
 - `src/easycat/`: core library code.
-- Key subpackages: `session/`, `stages/`, `stt/`, `tts/`, `vad/`, `transports/`, `telephony/`, `integrations/agents/`, `runtime/`, `server/`, `debug/`, `debugger/`, `cli/`.
-- Core orchestrators/utilities live alongside: `config/`, `events.py`, `turn_manager.py`, `smart_turn/`, `timeouts.py`.
+- Key subpackages: `session/`, `stt/`, `tts/`, `vad/`, `transports/`, `telephony/`, `agents/`, `audio/`, `text/`, `journal/`, `bundles/`, `server/`, `debugger/`, `testing/`, `cli/`.
+- `app.py` is the public way in (`VoiceApp`), and `_launch/` runs it. Core orchestrators/utilities live alongside: `events.py`, `session/turn_manager.py`, `smart_turn/`, `timeouts.py`.
 - Provider interfaces are centralized in `providers.py`; STT/TTS factory registries live in `stt/factory.py` and `tts/factory.py`.
-- Agent framework bridges live in `src/easycat/integrations/agents/` (`OpenAIAgentsBridge`, `PydanticAIBridge`, `GenericWorkflowBridge`, `RemoteResponsesAPIBridge`, `LlamaAgentsBridge`, `LangChainBridge`, `LangGraphBridge`, plus `AgentRunner`).
-- `src/easycat/models/`: runtime model assets (for example ONNX smart-turn model).
-- `tests/`: pytest suite mirroring domains (`tests/stt/`, `tests/tts/`, `tests/vad/`, `tests/session/`, `tests/stages/`, `tests/transports/`, `tests/websocket/`, `tests/integrations/agents/`, `tests/telephony/`, `tests/runtime/`, `tests/cli/`, `tests/debug/`, `tests/debugger/`).
+- Agent framework bridges live in `src/easycat/agents/` (`OpenAIAgentsBridge`, `PydanticAIBridge`, `GenericWorkflowBridge`, `RemoteResponsesAPIBridge`, `LlamaAgentsBridge`, `LangChainBridge`, `LangGraphBridge`, plus `AgentRunner`).
+- `src/easycat/vad/models/` and `src/easycat/smart_turn/models/`: the bundled ONNX models.
+- `tests/`: pytest suite mirroring domains (`tests/stt/`, `tests/tts/`, `tests/vad/`, `tests/session/`, `tests/transports/`, `tests/agents/`, `tests/telephony/`, `tests/journal/`, `tests/cli/`, `tests/bundles/`, `tests/debugger/`).
 - `examples/`: runnable reference apps covering local microphone, WebSocket, WebRTC, Twilio, and Cartesia/Deepgram/ElevenLabs provider swaps.
 
 ## Build, Test, and Development Commands
@@ -21,7 +21,7 @@ Prefer the `just` recipes when available; they shell out through `uv`.
 [`CONTRIBUTING.md`](CONTRIBUTING.md#the-development-loop) explains them.
 
 - `uv sync --group dev`: install project + dev tools.
-- `uv sync --extra <name> --group dev`: install optional provider/transport extras while keeping dev tools (for example `openai`, `openai-agents`, `webrtc`, `telephony`, `local`, `rnnoise`).
+- `uv sync --extra <name> --group dev`: install optional provider/transport extras while keeping dev tools (for example `openai`, `openai-agents`, `browser`, `twilio`, `local`, `rnnoise`).
 - `just`: list every developer task.
 - `just check`: run pre-commit, mypy, and every credential-free test; CI
   additionally runs more Python versions, dependency floors, and build smoke.
