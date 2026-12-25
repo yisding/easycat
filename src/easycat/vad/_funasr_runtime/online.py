@@ -1,9 +1,7 @@
-"""Minimal in-tree FunASR FSMN-VAD online runtime.
+"""Runs the FSMN-VAD model of FunASR.
 
-Portions of this module wrap runtime pieces vendored from ``funasr-onnx``
-0.4.1.  The upstream package is no longer suitable as a dependency because it
-pins ``numpy<=1.26.4``; this wrapper keeps the model execution path local while
-preserving the same ``Fsmn_vad_online`` streaming contract EasyCat uses.
+Parts of this package are copied from ``funasr-onnx`` 0.4.1. It cannot be a dependency, because it
+needs ``numpy<=1.26.4``.
 """
 
 from __future__ import annotations

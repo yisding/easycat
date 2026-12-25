@@ -1,11 +1,4 @@
-"""In-memory :class:`AgentRecorder` double for agent-bridge contract tests.
-
-Bridges journal their execution (unit cursors, tool calls, handoffs, state
-snapshots, interruption boundaries) through the ``AgentRecorder`` protocol.
-:class:`RecordingAgentRecorder` captures every write as a plain tuple so a
-contract test can assert *what* a bridge journaled without standing up the
-real :mod:`easycat.journal` journal.
-"""
+"""A recorder that keeps what an agent bridge writes, so that a test can look at it."""
 
 from __future__ import annotations
 

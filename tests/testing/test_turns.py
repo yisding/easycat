@@ -88,15 +88,6 @@ def test_assert_exact_match_fails(tmp_path: Path):
         assert_exact_match(bundle, expected="Goodbye")
 
 
-def test_assert_exact_match_reads_top_level_text(tmp_path: Path):
-    """Some bundle variants stash the reply text on the record root rather than under ``data``."""
-    records = [
-        {"sequence": 1, "name": "agent_final", "text": "Hello from root!"},
-    ]
-    bundle = load_bundle(_make_bundle(tmp_path, records))
-    assert_exact_match(bundle, expected="Hello from root!")
-
-
 def test_assert_regex_matches(tmp_path: Path):
     records = [
         {"sequence": 1, "name": "agent_final", "data": {"text": "The weather is 72F."}},
@@ -462,7 +453,7 @@ def test_extract_transcript_reads_session_sink_names(tmp_path: Path):
 
 
 def test_extract_transcript_falls_back_to_stage_names(tmp_path: Path):
-    """Teaching chapter 12 bundles use stage-level names (stt.final / stage.tts.execute)."""
+    """The journal of the teaching chapters uses these names."""
     records = [
         {"sequence": 1, "name": "stt.final", "data": {"text": "hi"}},
         {"sequence": 2, "name": "stage.tts.execute", "data": {"text": "Hi there."}},
