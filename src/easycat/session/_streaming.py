@@ -291,9 +291,9 @@ class _SentenceStreamBuffer:
     Markdown mode keeps the *raw* markdown of the turn in ``_text`` and the
     stripped text already split off for TTS in ``_spoken``.  Every recheck
     strips the raw text once and speaks only what follows ``_spoken``; it
-    never strips text that was already stripped.  Re-stripping a stripped
-    remainder (the old design) read a URL's ``_a_`` or an escaped ``\\_b\\_``
-    as emphasis and lost a heading opener before its closer arrived.
+    never strips text that was already stripped.  Stripping a remainder
+    twice would read a URL's ``_a_`` or an escaped ``\\_b\\_`` as emphasis
+    and lose a heading opener before its closer arrives.
     """
 
     def __init__(

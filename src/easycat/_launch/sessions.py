@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from easycat._internal.logging import warn_once
 from easycat._internal.session_id import validate_session_id
 from easycat.errors import EasyConfigError
 from easycat.session._build import build
@@ -57,4 +58,4 @@ def log_warnings(problems: tuple[Problem, ...]) -> None:
     """Log the settings that do not fit together, although the bot runs with them."""
     for problem in problems:
         if problem.is_warning and problem.kind == "settings":
-            logger.warning("%s", problem)
+            warn_once(logger, "%s", problem)

@@ -183,7 +183,7 @@ def test_build_injects_bus_into_registered_stage_configs(
             where=_IdentitySinkTransport(),
         )
         with ExitStack() as rollback:
-            return _build._providers(bot, None, bus, rollback)
+            return _build._providers(bot, bus, rollback)
 
     names = ("create_stt", "create_tts", "create_vad", "create_noise_reducer")
     for name in (*names, "create_echo_canceller"):

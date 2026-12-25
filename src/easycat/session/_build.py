@@ -19,6 +19,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import uuid4
 
+from easycat._internal.logging import warn_once
 from easycat._internal.provider_catalog import inject_event_bus
 from easycat._internal.provider_instances import (
     ECHO_CANCELLER_INSTANCE_METHODS,
@@ -98,14 +99,8 @@ _AUDIO_SETTINGS = (
 )
 
 
-def build(
-    bot: Resolved, *, transport: Transport | None = None, session_id: str | None = None
-) -> Session:
-    """Build a session that is ready to start.
-
-    ``transport`` is the connection to use when the caller already has one. Otherwise
-    the transport is built from ``bot.where``.
-    """
+def build(bot: Resolved, *, session_id: str | None = None) -> Session:
+    """Build a session that is ready to start."""
     session_id = session_id or f"session-{uuid4().hex[:12]}"
     debug = bot.debug
     is_text = bot.where == "text"
@@ -116,7 +111,7 @@ def build(
             slow_handler_threshold_s=debug.slow_handler_threshold_s,
             handler_error_policy=debug.handler_error_policy,
         )
-        providers = Providers() if is_text else _providers(bot, transport, bus, rollback)
+        providers = Providers() if is_text else _providers(bot, bus, rollback)
         agent = _agent(bot)
         if journal is not None:
             _record_versions(journal, session_id, providers, agent)
@@ -289,9 +284,7 @@ class Providers:
     echo_canceller: Any = None
 
 
-def _providers(
-    bot: Resolved, transport: Transport | None, bus: EventBus, rollback: ExitStack
-) -> Providers:
+def _providers(bot: Resolved, bus: EventBus, rollback: ExitStack) -> Providers:
     def construct(create: Callable[[Any], Any], methods: Sequence[str], config: Any) -> Any:
         """Build a provider from its config, or use the one the caller built."""
         if is_provider_instance(config, methods):
@@ -305,7 +298,8 @@ def _providers(
     except (RuntimeError, ImportError, EasyCatError) as error:
         if not bot.stt_ends_turns:
             raise
-        logger.warning(
+        warn_once(
+            logger,
             "No VAD could be built, so the caller cannot interrupt the bot while it "
             "thinks or speaks. The STT provider still ends the caller's turns. Cause: %s",
             error,
@@ -330,7 +324,7 @@ def _providers(
         vad=vad,
         noise_reducer=noise_reducer,
         echo_canceller=echo_canceller,
-        transport=_transport(bot.where if transport is None else transport, bus),
+        transport=_transport(bot.where, bus),
     )
 
 

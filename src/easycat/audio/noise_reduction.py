@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, TypeAlias
 
 from easycat._internal.extras import require_module
+from easycat._internal.logging import warn_once
 from easycat._internal.provider_catalog import ProviderCatalog
 from easycat._internal.provider_instances import NOISE_REDUCER_INSTANCE_METHODS
 from easycat.audio.convert import PCM16StreamResampler, to_mono, validate_pcm16_format
@@ -362,7 +363,9 @@ def create_noise_reducer(config: Any = None) -> Any:
     if fallback_policy == "error":
         raise RuntimeError(_NOISE_REDUCER_INSTALL_HINT)
 
-    logger.warning(
-        "%s Falling back to passthrough (no noise reduction).", _NOISE_REDUCER_INSTALL_HINT
+    warn_once(
+        logger,
+        "%s Falling back to passthrough (no noise reduction).",
+        _NOISE_REDUCER_INSTALL_HINT,
     )
     return PassthroughNoiseReducer()

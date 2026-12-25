@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, TypeAlias
 
 from easycat._internal.extras import require_module
+from easycat._internal.logging import warn_once
 from easycat._internal.provider_catalog import ProviderCatalog
 from easycat._internal.provider_instances import (
     ECHO_CANCELLER_INSTANCE_METHODS,
@@ -289,5 +290,5 @@ def create_echo_canceller(config: Any = None) -> Any:
             raise RuntimeError(
                 f"Echo cancellation requested but LiveKit AEC is unavailable: {exc}"
             ) from exc
-        logger.warning("LiveKit AEC not available, falling back to passthrough: %s", exc)
+        warn_once(logger, "LiveKit AEC not available, falling back to passthrough: %s", exc)
         return PassthroughAEC()

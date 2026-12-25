@@ -125,9 +125,8 @@ class WebRTCRoutes:
         self._manager = manager
         self._show_transcript = show_transcript
         self._active_session_objs = active_session_objs
-        # Per-server stats rate-limit / record state, shared with each lazily
-        # built signaling-handlers instance (see ``_signaling``). Per-server (not
-        # per-request), matching the previous behavior exactly.
+        # The rate limit and the record count of /stats hold for the whole server,
+        # so every handlers object that ``_signaling`` builds shares them.
         self._stats_state = WebRTCStatsState()
         # Set by ``register`` when a bundled client is served so ``handle_root``
         # redirects to it (mirrors ``WebRTCTransport._has_bundled_client``).
@@ -311,9 +310,8 @@ class WebRTCRoutes:
     async def _register_session(self, key: int, transport: WebRTCTransport) -> bool:
         """Build + start + track the session for an accepted per-offer transport.
 
-        Awaits ``manager.add`` (which starts the session) before returning so a
-        successful ``/offer`` response only follows a started session — matching
-        the old serve helper. Returns ``False`` when draining starts while
+        Awaits ``manager.add``, which starts the session, so ``/offer`` only
+        succeeds when the bot can talk. Returns ``False`` when draining starts while
         ``manager.add`` is suspended; the caller then tears down the negotiated
         peer and returns a 503 response.
         """

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -394,12 +395,11 @@ def test_a_reducer_that_passes_audio_through_is_no_noise_reduction(
     assert "passthrough" not in caplog.text
 
 
-def test_build_uses_the_connection_it_is_given(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A server resolves once and builds a session for every connection."""
+def test_build_uses_the_connection_it_is_given() -> None:
     bot = _injected()
     first, second = _IdentitySinkTransport(), _IdentitySinkTransport()
 
-    sessions = [_build.build(bot, transport=connection) for connection in (first, second)]
+    sessions = [_build.build(replace(bot, where=each)) for each in (first, second)]
 
     assert [session.transport for session in sessions] == [first, second]
     assert sessions[0].session_id != sessions[1].session_id
@@ -410,7 +410,7 @@ def test_the_built_transport_gets_the_session_bus_unless_it_has_one() -> None:
     connection = _IdentitySinkTransport()
     connection._event_bus = None
 
-    session = _build.build(_injected(), transport=connection)
+    session = _build.build(replace(_injected(), where=connection))
 
     assert connection._event_bus is session.event_bus
 

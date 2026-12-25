@@ -11,6 +11,7 @@ import sys
 import pytest
 import pytest_asyncio
 
+from easycat._internal.logging import said_once
 from tests._hypothesis_profiles import register_hypothesis_profiles
 
 # Typer bakes FORCE_TERMINAL at import time when GITHUB_ACTIONS / FORCE_COLOR /
@@ -99,6 +100,7 @@ def _restore_easycat_logger_state():
     propagation) for every later test in a serial full-suite run. Snapshot and
     restore handlers, level, and propagate so each test sees pristine state.
     """
+    said_once.clear()
     logger = logging.getLogger("easycat")
     handlers = list(logger.handlers)
     level = logger.level

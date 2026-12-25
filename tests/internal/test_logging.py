@@ -40,6 +40,8 @@ from easycat._internal.logging import (
 from easycat.reconnecting_ws import ReconnectConfig, ReconnectingWebSocket
 from easycat.session._silent import NoopAgent, NoopSTT, NoopTransport, NoopTTS, NoopVAD
 from easycat.session._types import SessionParts
+from tests._fakes import FakeTransport
+from tests._sessions import make_app
 
 
 @pytest.fixture
@@ -634,3 +636,15 @@ async def test_debug_logs_leave_out_the_keys_and_the_words_of_a_websocket(
     assert "secret" not in caplog.text
     # What went wrong is still logged.
     assert WEBSOCKET_SERVER_LOGGER.isEnabledFor(logging.INFO)
+
+
+def test_a_server_warns_about_the_setup_once_and_not_for_every_caller(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(sys.modules, "livekit.rtc", None)
+    app = make_app(echo_cancellation=True)
+
+    for _caller in range(3):
+        app.session(FakeTransport())
+
+    assert caplog.text.count("LiveKit AEC not available") == 1

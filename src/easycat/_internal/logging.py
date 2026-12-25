@@ -36,6 +36,21 @@ _EASYCAT_LOG_LEVELS: dict[str, int] = {
 }
 
 
+#: What :func:`warn_once` has said. Tests clear it.
+said_once: set[str] = set()
+
+
+def warn_once(logger: logging.Logger, message: str, *args: object) -> None:
+    """Log a warning about how the bot is set up, the first time only.
+
+    A server builds the same bot for each caller, and one line is enough for all of them.
+    """
+    text = message % args if args else message
+    if text not in said_once:
+        said_once.add(text)
+        logger.warning("%s", text)
+
+
 def _resolve_easycat_log_level(*, default: int) -> int:
     """Read ``EASYCAT_LOG_LEVEL`` and map it to a logging level.
 

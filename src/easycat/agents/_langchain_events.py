@@ -61,7 +61,7 @@ def _dict_output_text(payload: dict[Any, Any]) -> str:
     the first conventional output key that holds a non-empty string;
     structured/state dicts (numeric, list, nested-dict, or unrecognized
     keys — graph state, ``with_structured_output(...)`` payloads) match
-    nothing and stay out of the audio stream as before.
+    nothing and stay out of the audio stream.
     """
     for key in _CHAIN_OUTPUT_KEYS:
         value = payload.get(key)
