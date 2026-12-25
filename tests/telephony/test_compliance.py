@@ -224,13 +224,10 @@ class TestDNCNormalization:
             if isinstance(store, SQLiteDNCList):
                 store.close()
 
-    def test_sqlite_matches_legacy_ten_digit_nanp_key(self, tmp_path: Path) -> None:
-        # Rows written by the digit-only fallback (or, before gh 1357, from bare
-        # national input with phonenumbers installed) are keyed by 10 digits.
-        # They must still block whatever the current keying.  ``remove`` only
-        # deletes the number's own key: the fallback also stored a foreign
-        # ``+20 15 178 128`` as ``2015178128``, so a legacy row is ambiguous
-        # and is not deleted on behalf of the US number sharing its digits.
+    def test_sqlite_matches_a_ten_digit_nanp_key(self, tmp_path: Path) -> None:
+        # Without ``phonenumbers``, a number is stored as its 10 digits. Such a row
+        # still blocks once the package is installed. ``remove`` leaves it alone,
+        # because it can also stand for a foreign number with the same digits.
         db = tmp_path / "dnc.sqlite"
         conn = sqlite3.connect(db)
         conn.execute("CREATE TABLE dnc_numbers (number TEXT PRIMARY KEY)")
@@ -244,15 +241,15 @@ class TestDNCNormalization:
             assert store.is_on_dnc("4155550100")
             store.remove("+14155550100")
             if store._normalize("+14155550100") != "4155550100":
-                # The legacy row is a different key now: it keeps blocking.
+                # The row has another key than the number, so it keeps blocking.
                 assert store.is_on_dnc("+14155550100")
                 assert len(store) == 1
             else:
-                # Without phonenumbers the legacy row is the number's own key.
+                # Without phonenumbers, the row is the number's own key.
                 assert not store.is_on_dnc("+14155550100")
                 assert len(store) == 0
 
-            # A row stored under the current key is removed as before.
+            # A row under the number's own key is removed.
             store.add("+14155550199")
             store.remove("4155550199")
             assert not store.is_on_dnc("+14155550199")
@@ -378,12 +375,7 @@ class TestDNCCallsFromTheEventLoop:
 
 
 class TestNonAsciiDigitsFailClosed:
-    """``str.isdigit`` accepts non-ASCII "digits" such as superscripts.
-
-    The area-code extractor documents that anything that is not a plausible
-    NANP number fails closed, so a malformed number containing a superscript
-    must not be treated as a 10-digit US number and routed to a timezone.
-    """
+    """``str.isdigit`` accepts superscripts, which are not digits of a phone number."""
 
     def test_extract_area_code_rejects_superscript_digit(self) -> None:
         from easycat.telephony.compliance import _extract_area_code

@@ -1,4 +1,4 @@
-"""Tests for outbound call state machine."""
+"""An outbound call from the first ring to its end, and who the bot thinks answered it."""
 
 from __future__ import annotations
 

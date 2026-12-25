@@ -1231,13 +1231,7 @@ class TestTwilioSharedBusSessionCorrelation:
 
 
 class TestTwilioCallEventDirection:
-    """Lifecycle events carry the direction parsed from ``start`` (gh 1157).
-
-    Both emits used to hardcode ``direction="inbound"``, so an outbound leg
-    whose media stream shares a bus with its ``OutboundCallStateMachine``
-    never saw its own ``CallAnswered`` / ``CallEnded`` (both guards drop
-    ``"inbound"``) and the machine stayed stuck in ``INITIATING``/``RINGING``.
-    """
+    """``OutboundCallStateMachine`` ignores a call that is marked inbound."""
 
     @staticmethod
     async def _lifecycle_directions(
@@ -1397,12 +1391,7 @@ class TestTwilioStreamGapDiagnostics:
 
 
 class _BlockingTwilioWebSocket:
-    """Async-iterable fake ws that blocks in ``__anext__`` until released.
-
-    Mirrors ``_RaceServerWS`` in ``test_degraded_events`` but is async-iterable
-    so it can suspend inside ``TwilioTransport._handle_connection``'s inline
-    ``async for raw in ws`` receive loop.
-    """
+    """A socket whose receive loop waits until ``release`` is set."""
 
     def __init__(self) -> None:
         self.sent: list[str] = []
@@ -1480,15 +1469,6 @@ class TestTwilioStreamLifecycleRaces:
     async def test_replacement_survives_a_reconnect_during_the_call_ended_emit(
         self,
     ) -> None:
-        """The finalizer's guard must be re-checked after the awaited emit (gh 1103).
-
-        ``_finalize_after_receive`` evaluated ownership *before* awaiting
-        ``_emit_call_ended_once`` and then tore down unconditionally after it.
-        That emit awaits real subscribers, so a carrier reconnect can complete
-        its ``start`` frame inside the suspension and legitimately claim the
-        slot — and the resumed teardown then wiped the *replacement's* state and
-        enqueued a sentinel against it, silently.
-        """
         bus = EventBus()
         ended: list[str] = []
         reconnect_done = asyncio.Event()
@@ -1539,19 +1519,6 @@ class TestTwilioStreamLifecycleRaces:
     async def test_handle_stop_does_not_clear_a_replacement_claimed_mid_emit(
         self,
     ) -> None:
-        """``_handle_stop``'s teardown needs the same re-check (gh 1103).
-
-        ``_finalize_after_receive`` and ``send_audio``'s error path both
-        re-evaluate connection ownership after the awaited ``CallEnded`` emit
-        before tearing down connection state. ``_handle_stop`` -- the normal,
-        non-error path taken when the carrier sends an explicit ``stop``
-        event -- awaits the very same ``_emit_call_ended_once()`` but never
-        re-checks afterward: it unconditionally clears ``stream_sid``/
-        ``call_sid`` and enqueues a sentinel. If a carrier reconnect lands a
-        new ``start`` frame for a different call while that emit is
-        suspended, the resumed ``_handle_stop`` wipes the *replacement*
-        call's state instead of the one that actually stopped.
-        """
         bus = EventBus()
         ended: list[str] = []
         reconnect_done = asyncio.Event()
@@ -1594,7 +1561,6 @@ class TestTwilioStreamLifecycleRaces:
     async def test_send_error_does_not_clear_a_replacement_claimed_mid_emit(
         self,
     ) -> None:
-        """``send_audio``'s slot release has the same re-check (gh 1103)."""
         bus = EventBus()
         reconnect_done = asyncio.Event()
         old_ws = _BlockingTwilioWebSocket()
@@ -2034,11 +2000,7 @@ class TestTwilioTransport(_UsesPytestTcpPortFactory):
 
 
 class TestTwilioSendAudioConnectionClosed:
-    """Twilio transports clear live-client state when send_audio hits a drop.
-
-    No real socket needed: a fake ws whose ``send`` raises
-    ``ConnectionClosed`` drives the error path directly.
-    """
+    """A transport forgets its client when a send finds the socket closed."""
 
     class _ClosedWS:
         async def send(self, _message):

@@ -499,7 +499,7 @@ async def test_stop_emits_call_ended_once() -> None:
     assert ended[0].call_sid == "CC1"
 
 
-# ── Lifecycle direction marker (gh 1157) ──────────────────────────
+# ── Which way the call goes ───────────────────────────────────────
 
 
 def _client_state(fields: dict[str, str]) -> str:
@@ -529,13 +529,6 @@ async def _lifecycle_directions(
 
 
 async def test_outbound_client_state_marks_both_lifecycle_events_outbound() -> None:
-    """An outbound leg must not be labelled inbound (gh 1157).
-
-    Both emits used to hardcode ``direction="inbound"``, so an outbound call
-    whose media stream shares a bus with its ``OutboundCallStateMachine`` never
-    saw its own ``CallAnswered`` / ``CallEnded`` -- both guards drop
-    ``"inbound"`` -- and the machine stayed stuck in ``INITIATING``/``RINGING``.
-    """
     answered, ended = await _lifecycle_directions(_client_state({"direction": "outbound"}))
     assert answered == ["outbound"]
     assert ended == ["outbound"]
@@ -653,7 +646,7 @@ async def test_connect_replays_pending_start_and_streams_audio() -> None:
     assert not transport.is_connected
 
 
-# ── Reconnect race across the awaited CallEnded emit (gh 1103) ────
+# ── A call that starts while the last one ends ────────────────────
 
 
 class _BlockingTelnyxWebSocket:
@@ -687,11 +680,6 @@ class _BlockingTelnyxWebSocket:
 
 
 async def test_telnyx_replacement_survives_a_reconnect_during_the_call_ended_emit() -> None:
-    """The finalizer's ownership guard must be re-checked after the emit (gh 1103).
-
-    Same defect and same fix as the Twilio transport — both live on the single
-    shared protocol mixin.
-    """
     bus = EventBus()
     ended: list[str] = []
     reconnect_done = asyncio.Event()
@@ -728,7 +716,7 @@ async def test_telnyx_replacement_survives_a_reconnect_during_the_call_ended_emi
 
 
 async def test_telnyx_send_error_does_not_clear_a_replacement_claimed_mid_emit() -> None:
-    """``_send_media_frames``' slot release has the same re-check (gh 1103)."""
+    """``_send_media_frames`` releases the slot of a closed socket."""
     bus = EventBus()
     reconnect_done = asyncio.Event()
     old_ws = _BlockingTelnyxWebSocket()
@@ -760,17 +748,6 @@ async def test_telnyx_send_error_does_not_clear_a_replacement_claimed_mid_emit()
 
 
 async def test_telnyx_handle_stop_does_not_clear_a_replacement_claimed_mid_emit() -> None:
-    """``_handle_stop``'s teardown needs the same re-check (gh 1103).
-
-    Unlike ``_finalize_after_receive`` and the send-path error handler,
-    ``_handle_stop`` -- the normal path taken when Telnyx sends an explicit
-    ``stop`` event -- awaited ``_expire_pending_marks()`` and
-    ``_emit_call_ended_once()`` and then unconditionally cleared
-    ``stream_id``/``call_control_id``. If a new ``start`` frame legitimately
-    replaces the stream while either await is suspended, the resumed
-    teardown wiped the *replacement* stream's state instead of the one that
-    actually stopped.
-    """
     bus = EventBus()
     ended: list[str] = []
     reconnect_done = asyncio.Event()
@@ -804,15 +781,7 @@ async def test_telnyx_handle_stop_does_not_clear_a_replacement_claimed_mid_emit(
 
 
 async def test_telnyx_handle_stop_reports_the_stopped_call_when_marks_expire_late() -> None:
-    """The ``CallEnded`` must name the stopped call, not the replacement (gh 1141).
-
-    ``_handle_stop`` awaits ``_expire_pending_marks()`` *before* the emit, so a
-    replacement ``start`` can legitimately land in that earlier await too. The
-    stream-id re-check alone protected the replacement's state but not the
-    emit: ``_emit_call_ended_once()`` then read the replacement's
-    ``call_control_id``, losing CC1's ``CallEnded``, firing a bogus one for the
-    live call, and swallowing CC2's real hangup via the once-only flag.
-    """
+    """The next call can start while the old marks expire, which is before the ``CallEnded``."""
     bus = EventBus()
     ended: list[str] = []
     reconnect_done = asyncio.Event()
@@ -846,12 +815,7 @@ async def test_telnyx_handle_stop_reports_the_stopped_call_when_marks_expire_lat
 
 
 async def test_telnyx_finalize_reports_the_closed_call_when_marks_expire_late() -> None:
-    """``_finalize_after_receive`` claims its ``CallEnded`` early too (gh 1141).
-
-    Mirror image of the ``_handle_stop`` case: the finalizer runs the same
-    ``_expire_pending_marks()`` await ahead of the emit, so it needs the same
-    up-front claim to keep reporting the call whose socket closed.
-    """
+    """The same after a socket that closed without a ``stop``."""
     bus = EventBus()
     ended: list[str] = []
     reconnect_done = asyncio.Event()

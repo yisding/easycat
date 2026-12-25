@@ -149,12 +149,7 @@ def _loopback_env() -> _LoopbackEnv:
 
 
 def _loopback_session_config(transport: Transport) -> SessionParts:
-    """An audio-mode session that only plays tones.
-
-    ``Session`` rejects passthrough STT/TTS (and VAD when enabled) in audio
-    mode, so this uses the shared non-passthrough fakes and turns VAD off: the
-    loopback never needs a caller turn, only the outbound media path.
-    """
+    """A session that plays tones, and never listens."""
     return SessionParts(
         transport=transport,
         stt=FakeSTT(transcript=""),

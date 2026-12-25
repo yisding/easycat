@@ -1,4 +1,4 @@
-"""Tests for number health monitoring and call disposition tracking."""
+"""When a phone number has placed too many calls, or gets blocked, it rests."""
 
 from __future__ import annotations
 
@@ -57,17 +57,7 @@ class TestNumberHealthMonitor:
         assert monitor.block_count("+1555") > 3
 
     def test_can_place_call_blocks_a_number_past_the_block_count_threshold(self) -> None:
-        """``can_place_call`` should refuse a number past ``block_count_threshold``.
-
-        ``block_count_threshold`` and ``answer_rate_threshold`` used to be
-        stored but never read: ``can_place_call`` only checked
-        pacing/concurrency (``max_concurrent_per_number``,
-        ``min_inter_call_delay_s``, ``max_calls_per_minute``). Every
-        call here is recorded ``answered=True`` (answer rate stays 1.0, well
-        above ``answer_rate_threshold``) so only ``block_count_threshold`` is
-        exercised — a partial fix that rejects on answer rate alone must not
-        make this pass (gh-1171).
-        """
+        """Every call is answered, so only the block count can refuse the number."""
         bus = EventBus()
         number = "+15551234567"
         monitor = NumberHealthMonitor(
@@ -86,13 +76,7 @@ class TestNumberHealthMonitor:
         assert not monitor.can_place_call(number)
 
     def test_can_place_call_blocks_a_number_below_the_answer_rate_threshold(self) -> None:
-        """``can_place_call`` should refuse a number below ``answer_rate_threshold``.
-
-        Mirrors the block-count case above but isolates ``answer_rate_threshold``
-        instead: every call here is recorded ``blocked=False`` (block count
-        stays 0, well under ``block_count_threshold``) so a partial fix that
-        rejects on block count alone must not make this pass (gh-1171).
-        """
+        """No call is blocked, so only the answer rate can refuse the number."""
         bus = EventBus()
         number = "+15551234567"
         monitor = NumberHealthMonitor(
@@ -116,7 +100,7 @@ class TestNumberHealthMonitor:
         assert monitor.can_place_call("+1555")
 
     def test_answer_rate_needs_a_minimum_sample_before_refusing(self) -> None:
-        """A few unanswered first calls must not lock a number out (gh-1171)."""
+        """A few unanswered first calls must not lock a number out."""
         monitor = NumberHealthMonitor(
             EventBus(),
             answer_rate_threshold=0.4,
@@ -244,12 +228,7 @@ class TestNumberHealthMonitor:
             monitor.stop()
 
     async def test_placement_failure_does_not_create_phantom_buckets(self) -> None:
-        """A CallFailed with an empty SID and no number records nothing.
-
-        ``place_call`` emits ``CallFailed(call_sid="", reason=...)`` when
-        ``calls.create`` fails. Such an event has no resolvable from-number, so
-        the monitor must not file a phantom record under an empty key.
-        """
+        """A call that could not be placed has no id, and its event names no number."""
         bus = EventBus()
         monitor = NumberHealthMonitor(bus)
         monitor.start()
@@ -358,14 +337,7 @@ class TestNumberHealthMonitor:
     def test_capacity_eviction_keeps_recently_active_number_history(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Eviction at the tracking cap must not drop the most recently active number.
-
-        ``_ensure_number_capacity`` relies on ``_last_call_time`` being ordered
-        least-recently-active first. Re-assigning an existing key does not move
-        it, so without an explicit move-to-end a number seen first that keeps
-        calling (and is now blocked) would be evicted ahead of numbers idle
-        since, resetting its block count and re-opening ``can_place_call`` (gh 1380).
-        """
+        """A number seen first can still be the busiest one, and must not lose its history."""
         monkeypatch.setattr(NumberHealthMonitor, "_MAX_TRACKED_NUMBERS", 3)
         monitor = NumberHealthMonitor(
             EventBus(),
@@ -460,15 +432,9 @@ class TestNumberHealthMonitor:
             monitor.stop()
 
     async def test_evicted_sid_late_terminal_callback_does_not_double_decrement(self) -> None:
-        """A late terminal callback for an SID-evicted call must not double-release.
+        """Dropping an old call id already counts the call as ended.
 
-        When SID tracking exceeds ``_max_sid_tracking``, ``_on_call_initiated``
-        already decrements the caller bucket for the evicted SIDs. With terminal
-        callbacks now carrying ``number=From``, a late ``completed``/``busy``
-        callback for one of those evicted SIDs would otherwise be treated as an
-        untracked caller-ID event and decrement the same bucket a second time —
-        undercounting live calls and letting ``can_place_call`` exceed the limit.
-        Tombstoning the evicted SIDs makes those late callbacks short-circuit.
+        Its ``completed`` callback can still come later, and must not count it again.
         """
         bus = EventBus()
         monitor = NumberHealthMonitor(

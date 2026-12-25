@@ -62,13 +62,7 @@ def _write_self_signed_pair(tmp: Path) -> tuple[Path, Path]:
 
 
 def _udp_loopback_available() -> bool:
-    """Both AF_INET and AF_INET6 UDP sockets are needed.
-
-    aioquic's :func:`aioquic.asyncio.client.connect` unconditionally opens an
-    IPv6 socket (relying on dual-stack to reach IPv4 hosts), so the
-    integration test is skipped in environments that lack IPv6 entirely
-    (e.g. some container sandboxes).
-    """
+    """aioquic's client needs an IPv6 socket, also to reach an IPv4 address."""
     import socket
 
     for family in (socket.AF_INET, socket.AF_INET6):
@@ -82,17 +76,10 @@ def _udp_loopback_available() -> bool:
 
 @contextlib.asynccontextmanager
 async def _wt_client(port: int, cert_path: Path):
-    """Connect a WebTransport client whose protocol owns its own H3 layer.
+    """Connect a WebTransport client, with its ``h3`` and ``events``.
 
-    The stock ``QuicConnectionProtocol`` + a post-hoc ``quic_event_received``
-    monkeypatch lets aioquic's default stream handling build (and then GC)
-    asyncio ``StreamWriter`` objects for the server's QPACK/control
-    unidirectional streams, which raise "Cannot send data on peer-initiated
-    unidirectional stream" from ``StreamWriter.__del__``.  A protocol that
-    owns H3 from construction and never chains to the base handler avoids that
-    entirely (this mirrors the server's ``_EasyCatH3Protocol``).
-
-    Yields the connected protocol; use ``client.h3`` and ``client.events``.
+    It owns its HTTP/3 layer from the start. With aioquic's own handler in between, its
+    ``StreamWriter`` objects raise when they are garbage collected.
     """
     from aioquic.asyncio.client import connect as quic_connect
     from aioquic.asyncio.protocol import QuicConnectionProtocol
@@ -165,12 +152,7 @@ async def _wt_connect_status(
 )
 @pytest.mark.skipif(not _udp_loopback_available(), reason="UDP loopback unavailable")
 class TestWebTransportServerLoopback:
-    """Drive real aioquic CONNECT-webtransport handshakes against the server.
-
-    Exercises multi-client semantics: spawn two concurrent clients, verify
-    each is handed its own ``WebTransportConnectionTransport`` and can round-
-    trip PCM independently.
-    """
+    """Real aioquic clients talk to the server."""
 
     @staticmethod
     async def _run_one_client(

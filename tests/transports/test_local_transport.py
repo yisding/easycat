@@ -30,11 +30,9 @@ def _sounddevice_available() -> bool:
 
 
 async def _connect_or_skip(transport: LocalTransport) -> None:
-    """Connect, skipping when sounddevice is installed but no device exists.
+    """Connect, or skip the test on a machine without an audio device.
 
-    ``sounddevice.PortAudioError`` does not subclass ``OSError``, so catch it
-    explicitly (it is importable here because callers gate on
-    ``_sounddevice_available()`` first).
+    ``sounddevice.PortAudioError`` is not an ``OSError``.
     """
     import sounddevice
 
@@ -158,13 +156,7 @@ class TestLocalTransport:
         assert events == cleanup_events
 
     async def test_input_callback_clips_overdriven_mic_samples(self, monkeypatch):
-        """Out-of-range float32 mic samples saturate to int16 limits, not wrap.
-
-        sounddevice/PortAudio does not hard-clamp float32 capture, so an
-        overdriven input can exceed [-1, 1].  numpy's int16 cast wraps
-        (sign-flips) rather than saturating, which would inject a harsh
-        opposite-polarity click into AEC/VAD/STT.  The conversion must clip.
-        """
+        """Loud input exceeds 1.0, and a plain cast to int16 would flip its sign."""
         np = pytest.importorskip("numpy")
 
         captured: dict[str, object] = {}
@@ -221,13 +213,7 @@ class TestLocalTransport:
             await transport.disconnect()
 
     async def test_input_callback_rounds_mic_samples_to_nearest(self, monkeypatch):
-        """Float32 mic samples round to the nearest int16, not toward zero.
-
-        ``astype(np.int16)`` truncates toward zero, so a sample at 999.6 LSB
-        became 999 and -999.6 became -999: a sign-dependent bias (crossover
-        distortion) on every captured frame.  Mirror the resampler sites and
-        round with ``np.rint`` before the clip and cast.
-        """
+        """``astype(np.int16)`` alone would cut toward zero, which distorts quiet speech."""
         np = pytest.importorskip("numpy")
 
         captured: dict[str, object] = {}
@@ -332,12 +318,6 @@ class TestLocalTransport:
         assert delivered is False
 
     async def test_send_audio_returns_false_when_output_queue_completely_full(self):
-        """send_audio returns False (and enqueues nothing) when no slots are free.
-
-        Marks the transport connected WITHOUT starting sounddevice so no audio
-        thread drains ``_out_queue`` mid-test; ``qsize()`` is then deterministic
-        on any host (no hardware required).
-        """
         transport = LocalTransport(
             LocalTransportConfig(max_pending_out_chunks=1, output_preroll_frames=0)
         )
@@ -355,15 +335,7 @@ class TestLocalTransport:
         assert transport._out_queue.qsize() == 1
 
     async def test_send_audio_partial_fit_when_queue_near_full(self):
-        """send_audio enqueues what fits and drops only the overflow tail.
-
-        The frames that fit are still queued (the bot plays as much as it can),
-        but ``send_audio`` returns ``False`` because the dropped tail was not
-        delivered — so the transport stage records an honest drop.
-
-        No sounddevice stream is started, so nothing drains the queue during the
-        assertions (deterministic on any host).
-        """
+        """What fits is played, but the caller did not hear everything."""
         transport = LocalTransport(
             LocalTransportConfig(max_pending_out_chunks=2, output_preroll_frames=0)
         )
@@ -377,12 +349,7 @@ class TestLocalTransport:
         assert transport._out_queue.qsize() == 2  # but what fit is still queued
 
     async def test_send_audio_available_one_keeps_head_slice(self):
-        """available == 1 boundary: exactly the HEAD frame is enqueued.
-
-        Proves ``slices[:available]`` keeps the head of the chunk, not the tail,
-        when only a single slot is free on an empty maxsize=1 queue.  The
-        truncated send reports ``False`` because the tail was dropped.
-        """
+        """The start of the audio is kept, not the end."""
         transport = LocalTransport(
             LocalTransportConfig(max_pending_out_chunks=1, output_preroll_frames=0)
         )
@@ -513,11 +480,7 @@ class TestLocalTransport:
         assert frames[1].data == tone[:half] + speech[: frame_bytes - half]
 
     async def test_output_callback_pushes_reference_during_preroll_silence(self):
-        """Pre-roll silence still pushes one full-frame reference per callback.
-
-        Keeps the far-end (reference) stream 1:1 with the near-end (mic) stream
-        even before the jitter buffer primes.
-        """
+        """Echo cancellation needs as many frames from the speaker as from the microphone."""
         np = pytest.importorskip("numpy")
         transport = LocalTransport()
         # A consumer (AudioRouter) has attached: the first drain arms capture.
@@ -569,12 +532,7 @@ class TestLocalTransport:
         assert not transport._aec_ref_queue.empty()
 
     async def test_clear_audio_keeps_aec_reference_queue(self):
-        """Barge-in must keep already-played references whose echo still arrives.
-
-        ``clear_audio()`` drops queued playback and re-primes, but it must NOT
-        drain ``_aec_ref_queue`` — the residual echo of the bot's last words is
-        still reaching the mic.
-        """
+        """The echo of the bot's last words still reaches the microphone."""
         np = pytest.importorskip("numpy")
         transport = LocalTransport()
         # A consumer (AudioRouter) has attached: the first drain arms capture.
@@ -966,12 +924,7 @@ class TestLocalTransport:
         self,
         monkeypatch,
     ):
-        """A callback queued before close must not cross into the next session.
-
-        PortAudio callbacks run off-loop and can race stream teardown.  Keep the
-        old fake callbacks callable after ``stop``/``close`` to model that late
-        delivery deterministically without requiring an audio device.
-        """
+        """The audio thread can call back once more after its stream was closed."""
         np = pytest.importorskip("numpy")
         input_callbacks: list[object] = []
         output_callbacks: list[object] = []

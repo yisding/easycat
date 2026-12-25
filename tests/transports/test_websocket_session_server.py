@@ -1,3 +1,5 @@
+"""``WebSocketServerConfig``: one session for each client that connects."""
+
 from __future__ import annotations
 
 import asyncio
@@ -256,9 +258,7 @@ async def test_the_websocket_server_rejects_query_token_by_default(
     monkeypatch: pytest.MonkeyPatch,
     unused_tcp_port_factory: Callable[[], int],
 ) -> None:
-    # Default-OFF (the documented breaking change): a ``?token=`` query value is
-    # NOT accepted, so the handshake is rejected with 401 even though the token
-    # value is correct. Only ``Authorization: Bearer`` authenticates by default.
+    # The token is right, but an address ends up in logs.
     port = unused_tcp_port_factory()
     stop_event = asyncio.Event()
     sessions: list[_FakeSession] = []

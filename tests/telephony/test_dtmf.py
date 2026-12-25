@@ -1,4 +1,4 @@
-"""Tests for DTMF parsing and aggregation (Tasks 6.1, 6.3)."""
+"""Key presses from Twilio, and how they are collected into one entry."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from easycat.telephony.dtmf import (
     parse_twilio_dtmf_message,
 )
 
-# ── Task 6.1: Twilio Media Streams DTMF parsing ──────────────────
+# ── Key presses on a Twilio stream ───────────────────────────────
 
 
 class TestDtmfOutputPolicy:
@@ -93,7 +93,7 @@ class TestParseTwilioDtmfMessage:
         assert parse_twilio_dtmf_message(msg) is None
 
 
-# ── Task 6.3: DTMF Aggregator ────────────────────────────────────
+# ── Collecting key presses ───────────────────────────────────────
 
 
 class TestDTMFAggregatorConfig:

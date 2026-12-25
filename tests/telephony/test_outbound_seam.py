@@ -460,13 +460,7 @@ class _NullTelnyxWebSocket:
 
 
 async def test_streamed_dial_start_frame_drives_outbound_state_machine() -> None:
-    """The client_state a Dial embeds must make its media stream outbound (gh 1157).
-
-    Telnyx echoes the Dial's ``client_state`` on the stream ``start`` frame;
-    with no direction marker the leg parsed as inbound, the caller/called
-    numbers were not swapped, and the ``OutboundCallStateMachine`` on the
-    same bus stayed in ``INITIATING`` after the stream's ``CallAnswered``.
-    """
+    """Telnyx repeats the ``client_state`` of the dial in the ``start`` message of the stream."""
     our_did, callee = "+15551234567", "+15557654321"
     payload = telnyx_dial_payload_from_create_kwargs(
         {"to": callee, "from_": our_did},

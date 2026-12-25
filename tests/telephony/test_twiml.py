@@ -1,4 +1,4 @@
-"""Tests for TwiML generation and Gather webhook parsing (Tasks 6.2, 6.4)."""
+"""The TwiML that EasyCat writes, and what Twilio's ``<Gather>`` sends back."""
 
 from __future__ import annotations
 
@@ -359,7 +359,7 @@ def test_twilio_stream_parameters_from_form_defaults_and_copies_caller_fields() 
     }
 
 
-# ── Task 6.2: TwiML Gather webhook parsing ──────────────────────
+# ── What <Gather> sends back ────────────────────────────────────
 
 
 class TestParseGatherWebhook:
@@ -421,7 +421,7 @@ class TestParseGatherWebhook:
         assert [e.digit for e in events] == ["1", "9", "2", "8", "#"]
 
 
-# ── Task 6.4: DTMF output TwiML ─────────────────────────────────
+# ── Pressing keys ───────────────────────────────────────────────
 
 
 class TestTwimlPlayDigits:

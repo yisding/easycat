@@ -1,11 +1,4 @@
-"""Direct unit tests for :meth:`CapacityGate.drain`.
-
-These exercise the drain collaborator in isolation (no sockets) and pin the
-review-fix contract: the drain OWNS the single graceful stop, escalates to force
-on timeout, and — critically — does NOT deadlock against a session that
-replicates the real ``Session._stopping`` idempotency guard (where a
-``stop(force=True)`` after an in-progress graceful stop is a no-op).
-"""
+"""How a server stops its sessions: gracefully, and by force when the time is up."""
 
 from __future__ import annotations
 
@@ -54,12 +47,7 @@ class _HangUntilForceSession:
 
 
 class _GuardedSession:
-    """Replicates the real ``Session._stopping`` guard.
-
-    A graceful stop sets ``_stopping`` and hangs forever; a concurrent
-    ``stop(force=True)`` is a NO-OP (the real early-return). The drain must
-    cancel and reap the graceful task before it can enter the force path.
-    """
+    """A graceful stop hangs, and ``stop(force=True)`` does nothing while it runs."""
 
     def __init__(self) -> None:
         self.graceful_started = asyncio.Event()
@@ -84,12 +72,7 @@ class _GuardedSession:
 
 
 class _HangEvenInForceSession:
-    """A session whose graceful AND forced stop both hang forever.
-
-    The drain's ``force_timeout_s`` must bound the FORCED phase so even this
-    pathological session cannot block the caller past the timeout (the task is
-    cancelled / abandoned rather than awaited forever).
-    """
+    """A session that cannot be stopped at all."""
 
     def __init__(self) -> None:
         self.graceful_started = asyncio.Event()
@@ -351,9 +334,7 @@ async def test_drain_force_escalates_hung_session_after_timeout() -> None:
 
 
 async def test_drain_does_not_deadlock_against_real_stopping_guard() -> None:
-    # The regression: a session that mirrors the real guard. The drain starts the
-    # single graceful stop (hangs), times out, cancels it so the guard clears,
-    # and then enters the force path.
+    # The graceful stop hangs. It must be cancelled before the forced one can do anything.
     s = _GuardedSession()
     sessions: dict[int, object] = {1: s}
     gate = _make_gate(sessions)

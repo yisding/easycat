@@ -1,3 +1,5 @@
+"""What an agent may answer about a phone menu, and how the answer is read."""
+
 from __future__ import annotations
 
 from collections.abc import Mapping

@@ -115,12 +115,7 @@ class _FakeMediaStreamError(Exception):
 
 
 class _FakeInboundTrack:
-    """Fake remote audio track delivered via the synchronous ``track`` event.
-
-    ``recv()`` yields each queued frame once, then blocks forever so the
-    consumer task stays alive (mirroring a live RTP stream that has not yet
-    ended).
-    """
+    """A caller's audio track: ``recv()`` yields each frame once, and then waits forever."""
 
     kind = "audio"
 

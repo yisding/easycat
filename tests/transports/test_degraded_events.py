@@ -1,10 +1,6 @@
-"""TransportDegraded emission across transports.
+"""``TransportDegraded`` from the shared audio queue and from the WebSocket transports.
 
-Covers the shared ``AudioQueueMixin`` emit seam (inbound queue-full +
-provider tagging + no-bus / no-loop no-ops) and the WebSocket-specific
-degradation paths.  WebRTC-specific paths live in
-``test_webrtc_lifecycle_server.py`` (they need the fake-aiortc harness);
-WebTransport's are in ``test_webtransport_degraded_events.py``.
+The events of WebRTC and WebTransport are tested with those transports.
 """
 
 from __future__ import annotations

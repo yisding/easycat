@@ -1,10 +1,4 @@
-"""Twilio-mode delegation, TwiML/token lifecycle, and media lifecycle.
-
-All tests are offline: the server helper is monkeypatched (or driven with fakes)
-so no real socket is opened, and ``per_session`` returns a fake session in the
-media-lifecycle tests. The TwiML/token path exercises the real
-:class:`StreamTokenStore` and :func:`twiml_connect_stream`.
-"""
+"""The Twilio server without a network: TwiML, stream tokens and media."""
 
 from __future__ import annotations
 
@@ -321,11 +315,7 @@ def test_the_running_server_says_where_it_listens() -> None:
 def test_media_listener_bounds_messages_and_disables_compression(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The Twilio listener bounds messages and disables permessage-deflate.
-
-    permessage-deflate must stay off for the raw μ-law media stream; the listener
-    otherwise inherits the library default and fragments/buffers the audio frames.
-    """
+    """Compression would only delay the small audio messages."""
     harness = _harness(monkeypatch)
     config = TwilioServerConfig(stream_url="wss://example/media", twilio_auth_token="tok")
 

@@ -242,12 +242,7 @@ class TestTelephonyConfigExtension:
         assert cfg.outbound.from_number == "+15559876543"
 
     def test_outbound_helpers_wire_inbound_track_filter_on_screening(self) -> None:
-        """Screening detector defaults to the inbound track filter.
-
-        Defense-in-depth so the bot's own speech (transcription_track="both")
-        cannot trigger a false screening match.  The filter accepts track-less
-        events, so it does not break screening in the common pipeline.
-        """
+        """What the bot itself says must not pass for a screening assistant."""
         bus = EventBus()
         result = create_telephony_helpers(
             bus,
@@ -396,13 +391,7 @@ class TestOutboundPipelineWiring:
             wiring.stop()
 
     async def test_flush_gated_audio_propagates_caller_cancellation(self) -> None:
-        """A discarded classification timeout must not replay opener audio.
-
-        ``flush_gated_audio`` cancels and awaits the hold-audio task before
-        replaying gated opener audio.  If the timeout task itself is cancelled
-        while waiting for hold-audio cleanup, that cancellation must propagate
-        instead of being mistaken for the child task's expected cancellation.
-        """
+        """Cancelled while it waits for the hold audio to stop, it must not go on to replay."""
         import asyncio
 
         from easycat.audio.format import AudioChunk, AudioFormat

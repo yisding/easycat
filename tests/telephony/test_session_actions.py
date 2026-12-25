@@ -168,13 +168,6 @@ async def test_twilio_dtmf_action_inserts_delays() -> None:
 
 
 async def test_twilio_dtmf_action_requests_stop_because_update_ends_the_stream() -> None:
-    """A Twilio call update replaces ``<Connect><Stream>``: the session must stop.
-
-    Twilio cannot send outbound DTMF over a bidirectional Media Stream, so the
-    executor plays the tones by replacing the call's TwiML. That ends the media
-    stream (and the call, once the tones finish), so reporting the session as
-    still active would leave it running on a dead transport.
-    """
     client = _FakeTwilioClient()
     executor = TwilioSessionActionExecutor(TwilioSessionActionConfig(client=client))
 
@@ -415,7 +408,6 @@ async def test_auto_mode_falls_back_to_rest_with_a_warning(
 
     assert "falling back to REST" in caplog.text
     assert "ends the media stream" in caplog.text
-    # The PR #1347 REST contract holds on the fallback path.
     assert result.stop_session is True
     assert result.metadata["media_stream_replaced"] is True
     assert result.metadata["delivery"] == "rest"
@@ -485,11 +477,7 @@ class _RenderCheckingSession(_FakeToneSession):
 async def test_in_band_dtmf_rounds_a_float_delay_the_renderer_would_reject(
     mode: str, delay: object
 ) -> None:
-    """``SendDTMFAction`` accepts ``1000.0``; the REST path rounds it, so in-band must too.
-
-    ``Decimal`` is not a :class:`numbers.Real` but passes the action's range
-    check, so it is normalized the same way.
-    """
+    """A ``Decimal`` passes the range check of the action, but is not a ``numbers.Real``."""
     client = _FakeTwilioClient()
     executor = TwilioSessionActionExecutor(
         TwilioSessionActionConfig(client=client, dtmf_mode=mode)  # type: ignore[arg-type]

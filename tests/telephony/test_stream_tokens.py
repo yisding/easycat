@@ -1,3 +1,5 @@
+"""The tokens that let a phone provider open one stream of audio."""
+
 from __future__ import annotations
 
 from urllib.parse import parse_qs, urlsplit

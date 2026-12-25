@@ -1,3 +1,5 @@
+"""A supervisor listens to a call, and can be told only what the token allows."""
+
 from __future__ import annotations
 
 import asyncio
@@ -714,11 +716,7 @@ async def test_supervisor_disconnect_before_subscribe_returns_quietly(
     exc: ConnectionClosed,
     fail_on_send: bool,
 ) -> None:
-    """A supervisor closing before it subscribes is a routine disconnect, not a handler error.
-
-    The hello send and the subscribe recv used to let ``ConnectionClosed`` escape, so the
-    websockets server logged "connection handler failed" at ERROR for a clean client close.
-    """
+    """A supervisor who leaves at once is not an error, so the log must not show one."""
     ws = _ClosedBeforeSubscribeWebSocket(exc, fail_on_send=fail_on_send)
 
     with caplog.at_level(logging.INFO, logger="easycat.server.supervisor"):

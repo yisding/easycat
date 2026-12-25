@@ -2044,10 +2044,6 @@ class TestWebRTCConfigServer(_UsesPytestTcpPortFactory):
             await asyncio.wait_for(task, timeout=2)
 
     async def test_the_browser_server_non_loopback_requires_token(self) -> None:
-        # The serve helper now routes through the shared structured bind guard
-        # (closing the asymmetry: it previously raised unconditionally with no
-        # escape hatch). A non-loopback bind with no token raises with the
-        # unified wording (host + ``unsafe_allow_no_auth``).
         with pytest.raises(ValueError) as exc:
             await _serve(_no_session, host="0.0.0.0", serve_token=None)
         message = str(exc.value)
@@ -2057,8 +2053,6 @@ class TestWebRTCConfigServer(_UsesPytestTcpPortFactory):
     async def test_the_browser_server_non_loopback_unsafe_escape_hatch(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # ``unsafe_allow_no_auth=True`` lets a non-loopback unauthenticated bind
-        # through (mirrors the WebSocket serve helper's escape hatch).
         _install_fake_webrtc_modules(monkeypatch)
         stop_event = asyncio.Event()
         stop_event.set()

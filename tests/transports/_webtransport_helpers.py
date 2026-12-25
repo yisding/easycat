@@ -20,11 +20,7 @@ from easycat.transports.webtransport import WebTransportConnectionTransport
 
 
 def _audio_frame(pcm: bytes, rate: int = 16000) -> bytes:
-    """Client→server audio framing: ``[tag][4-byte BE sample-rate][PCM]``.
-
-    Symmetric with the server→client framing — the mic rate is inline so it
-    can't race a ``config`` control frame on an independent QUIC stream.
-    """
+    """What a client sends on an audio stream: ``[tag][4-byte BE sample-rate][PCM]``."""
     return bytes([_TAG_AUDIO]) + struct.pack(">I", rate) + pcm
 
 
@@ -45,11 +41,7 @@ class _FakeH3:
 
 
 class _FakeQuicConnection:
-    """Records ``reset_stream`` and raw WebTransport stream sends.
-
-    WebTransport stream payload goes out as raw QUIC stream data (not H3
-    ``DATA`` frames), so outbound framing assertions read ``sent`` here.
-    """
+    """Records ``reset_stream`` and the raw bytes of each stream in ``sent``."""
 
     def __init__(self) -> None:
         self.resets: list[tuple[int, int]] = []
@@ -63,11 +55,7 @@ class _FakeQuicConnection:
 
 
 class _FakeStreamSender:
-    """Stand-in for ``aioquic.quic.stream.QuicStreamSender``.
-
-    Only ``_buffer`` (unsent + unacked bytes) is read by the outbound
-    backpressure gate.
-    """
+    """aioquic's ``QuicStreamSender``; the backpressure gate reads only ``_buffer``."""
 
     def __init__(self, buffer: bytearray) -> None:
         self._buffer = buffer
@@ -92,11 +80,7 @@ class _FakeQuicProtocol:
 
 
 class _DegradedRecorder:
-    """Captures ``_WebTransportSession`` degraded-event emissions.
-
-    Matches the :data:`_DegradedEmitter` signature so it can be injected in
-    place of the bound ``WebTransportConnectionTransport._emit_degraded``.
-    """
+    """Records what a session would emit as ``TransportDegraded``."""
 
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, bool]] = []

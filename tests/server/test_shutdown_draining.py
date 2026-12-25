@@ -1,9 +1,4 @@
-"""Shutdown of a live WebSocket server: what a connected caller experiences.
-
-A real client talks to a real server. The browser and phone servers drain through
-the same :class:`~easycat.server.CapacityGate`; their listener teardown has its
-own tests in ``tests/transports`` and ``tests/telephony``.
-"""
+"""What a caller experiences when a WebSocket server shuts down."""
 
 from __future__ import annotations
 
@@ -26,16 +21,7 @@ pytestmark = pytest.mark.integration_socket
 
 
 class _GuardedSession:
-    """A session-like stub that replicates the real ``Session._stopping`` guard.
-
-    Mirrors ``easycat.session._session.Session.stop`` exactly where it matters:
-    once a graceful ``stop`` is in progress, a later ``stop(force=True)`` returns
-    immediately as a NO-OP (the ``if self._stopping: return`` early-out). A
-    graceful stop here hangs forever — the regression scenario from the review
-    where a force-escalation could never preempt an in-progress graceful stop, so
-    shutdown deadlocked. The drain must finish and leave the handler task done
-    WITHOUT relying on force preempting an already graceful-started stop.
-    """
+    """A graceful stop hangs, and ``stop(force=True)`` does nothing while it runs."""
 
     def __init__(self) -> None:
         self.started = asyncio.Event()
@@ -69,11 +55,7 @@ class _GuardedSession:
 
 
 class _HangEvenInForceSession:
-    """A session whose graceful AND forced stop both hang until ``release``.
-
-    ``force_shutdown_timeout_s`` bounds the forced phase, so even a session that
-    resists force-stop cannot block teardown past roughly that long.
-    """
+    """Hangs in both kinds of stop until ``release`` is set."""
 
     def __init__(self) -> None:
         self.started = asyncio.Event()

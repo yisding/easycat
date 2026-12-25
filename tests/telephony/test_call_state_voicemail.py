@@ -1,4 +1,4 @@
-"""Tests for outbound call state machine."""
+"""How the state machine of an outbound call decides that a machine answered."""
 
 from __future__ import annotations
 
@@ -263,12 +263,6 @@ class TestVoicemailPickupDetection:
 
     @pytest.mark.parametrize("track", ["inbound", "inbound_track", "caller", "INBOUND"])
     async def test_whitelisted_inbound_tracks_trigger_pickup(self, track: str) -> None:
-        """Every trusted inbound-track label (case-insensitive) reaches pickup.
-
-        Regression: the early-return filter once hard-coded ``"inbound"`` so
-        ``"inbound_track"``/``"caller"`` were dropped before reaching the
-        voicemail-pickup block even though the trusted whitelist accepts them.
-        """
         bus = EventBus()
         sm = OutboundCallStateMachine(
             bus, classification_timeout_s=60, voicemail_pickup_window_s=5.0

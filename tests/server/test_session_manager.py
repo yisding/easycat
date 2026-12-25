@@ -1,3 +1,5 @@
+"""``SessionManager`` starts, finds and stops the sessions of a server."""
+
 from __future__ import annotations
 
 import asyncio

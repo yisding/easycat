@@ -158,13 +158,7 @@ def _disable_pacing(source: OutboundAudioSource) -> None:
 
 
 class TestOutboundAudioAecReference:
-    """Issue H: WebRTC captures session-rate AEC far-end reference at playback.
-
-    The outbound source records the delivered (session-rate) chunk at ``_recv``
-    playback time, and ``WebRTCTransport.drain_aec_reference_frames()`` exposes
-    it as the shared AEC reference capability the AudioRouter feeds *before* the
-    near-end mic frame (mirroring the LocalTransport fix).
-    """
+    """WebRTC records what the caller hears, for echo cancellation."""
 
     @pytest.mark.skipif(not _HAS_WEBRTC_DEPS, reason="aiortc/aiohttp not installed")
     async def test_drain_matches_delivered_chunks_and_clears(self):
@@ -406,12 +400,7 @@ class TestOutboundAudioAecReference:
             await root.close()
 
     async def test_aclose_is_safe_from_delivery_event_subscriber(self):
-        """A delivery callback may tear down its owning transport.
-
-        The outbound delivery worker itself invokes EventBus subscribers, so
-        ``aclose()`` must not wait for or cancel that same worker when a
-        subscriber requests teardown synchronously.
-        """
+        """A subscriber runs in the delivery worker, so ``aclose()`` must not wait for that one."""
         source = OutboundAudioSource()
         bus = EventBus()
         closed = asyncio.Event()

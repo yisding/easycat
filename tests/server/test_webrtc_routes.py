@@ -1,10 +1,7 @@
-"""Tests for the browser server's signaling routes.
+"""The HTTP routes of the browser server.
 
-The first half checks the config, stats, CORS and root handlers of
-:class:`WebRTCRoutes` on an in-process aiohttp app; they run without any
-:class:`WebRTCTransport`. The second half posts offers to a running browser server
-with a faked aiortc layer: one isolated session per offer, token checks, capacity,
-draining and shutdown.
+First the config, statistics, CORS and root handlers on their own, then offers to a
+running server with a fake ``aiortc``.
 """
 
 from __future__ import annotations

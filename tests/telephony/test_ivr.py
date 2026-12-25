@@ -419,12 +419,7 @@ class TestIVRAgentDecision:
             nav.stop()
 
     async def test_agent_crash_then_timeout_is_transient(self) -> None:
-        """A crash followed by a slow retry is transient, like timeout-then-timeout.
-
-        The first-attempt crash and the first-attempt timeout retry tails must
-        treat an identical retry ``TimeoutError`` the same way: re-arm the prompt
-        timeout and wait rather than escalating to hangup.
-        """
+        """Only the second attempt decides whether to wait or to hang up."""
         bus = EventBus()
         actions: list[IVRAction] = []
         bus.subscribe(IVRAction, actions.append)
@@ -846,11 +841,7 @@ class TestInBandDTMFDelivery:
 
     @pytest.mark.parametrize("method", ["send_dtmf_with_retry", "send_speech"])
     def test_protocol_methods_declare_any_awaitable(self, method: str) -> None:
-        """A sender returning ``asyncio.Future[bool]`` type-checks, not only ``async def``.
-
-        An ``async def`` protocol method is typed as returning a ``Coroutine``,
-        which rejects a future-returning sender the runtime awaits fine.
-        """
+        """A sender may return an ``asyncio.Future`` instead of being ``async def``."""
         declared = getattr(IVRDTMFSender, method)
         assert not inspect.iscoroutinefunction(declared)
         assert typing.get_type_hints(declared)["return"] == Awaitable[bool]

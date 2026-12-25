@@ -369,14 +369,7 @@ class TestCallScreeningDetector:
             detector.stop()
 
     async def test_inbound_filter_accepts_track_less_events(self) -> None:
-        """track_filter='inbound' must still accept track-less (None) events.
-
-        Most STT providers do not stamp a track, so the inbound filter
-        mirrors call_state._on_stt_final by accepting ``track is None`` while
-        still dropping an explicit outbound track.  This keeps the
-        ``track_filter='inbound'`` default (wired by config) from silently
-        disabling screening in the common pipeline.
-        """
+        """Most STT providers name no track, and screening must work with them."""
         bus = EventBus()
         received: list[CallScreening] = []
         bus.subscribe(CallScreening, received.append)

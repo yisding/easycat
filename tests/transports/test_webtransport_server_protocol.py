@@ -783,8 +783,7 @@ class TestWebTransportServerWiring:
 
     async def test_stop_safe_when_called_from_within_handler(self) -> None:
         """A handler that triggers ``server.stop()`` mustn't deadlock by
-        gathering its own task (regression for review #3/#8).
-        """
+        gathering its own task."""
         server = WebTransportServer(
             WebTransportTransportConfig(certfile="cert.pem", keyfile="key.pem"),
             lambda transport: asyncio.sleep(0),  # type: ignore[arg-type]
@@ -795,7 +794,7 @@ class TestWebTransportServerWiring:
         # ``asyncio.current_task()`` inside ``stop()`` reliably matches
         # the handler-task registration on every Python version.
         # (3.11's ``asyncio.wait_for`` wraps the inner coro in a new
-        # task, which would otherwise mask the regression we're guarding.)
+        # task, which would otherwise hide a deadlock.)
         async def handler_calls_stop() -> None:
             handler_task = asyncio.current_task()
             assert handler_task is not None
@@ -806,10 +805,7 @@ class TestWebTransportServerWiring:
         await server.stop()
 
     async def test_max_concurrent_sessions_force_closes_overflow(self) -> None:
-        """The real dispatch path must accept up to the cap and **force-close**
-        the over-cap connection (regression: ``disconnect()`` was a no-op
-        pre-``connect()`` so the cap wasn't actually enforced).
-        """
+        """``disconnect()`` does nothing before ``connect()``, so it cannot turn one away."""
         cfg = WebTransportTransportConfig(
             certfile="cert.pem",
             keyfile="key.pem",
@@ -1103,11 +1099,7 @@ async def test_webtransport_shutdown_surfaces_failed_session_report(
     reason="aioquic not installed ([webtransport] extra)",
 )
 def test_protocol_rejects_stream_data_for_other_session() -> None:
-    """A QUIC connection accepts exactly one WebTransport session.  Stream
-    data tagged with a *different* ``session_id`` (e.g. a stream opened
-    against a CONNECT we rejected with 409) must never be fed into the one
-    accepted session.
-    """
+    """A stream can name a session that the server refused."""
     from aioquic.h3.events import WebTransportStreamDataReceived
 
     class _Recorder:
@@ -1149,11 +1141,7 @@ class _LostRecorder:
     reason="aioquic not installed ([webtransport] extra)",
 )
 def test_quic_connection_terminated_marks_session_lost() -> None:
-    """A peer QUIC CONNECTION_CLOSE / idle timeout arrives as a
-    ``ConnectionTerminated`` QUIC event (never as asyncio
-    ``connection_lost()`` on the per-connection protocol).  It must still mark
-    the transport disconnected so ``wait_closed()`` unblocks.
-    """
+    """asyncio's ``connection_lost()`` is not called for one connection of many."""
     from aioquic.quic.events import ConnectionTerminated
 
     cls = _get_protocol_class()
@@ -1172,11 +1160,7 @@ def test_quic_connection_terminated_marks_session_lost() -> None:
     reason="aioquic not installed ([webtransport] extra)",
 )
 def test_connect_stream_fin_marks_session_lost() -> None:
-    """A browser ``transport.close()`` FINs the CONNECT stream; aioquic
-    surfaces that as a ``DataReceived`` with ``stream_ended`` on the accepted
-    session/CONNECT stream id.  That must tear the session down — a FIN on a
-    *different* stream, or a non-final DATA frame, must not.
-    """
+    """This is all that ``transport.close()`` in a browser sends."""
     from aioquic.h3.events import DataReceived
 
     cls = _get_protocol_class()
@@ -1367,13 +1351,7 @@ def test_connect_malformed_path_is_rejected_without_protocol_crash() -> None:
     reason="aioquic not installed ([webtransport] extra)",
 )
 def test_connect_with_end_stream_is_rejected_without_session() -> None:
-    """A CONNECT whose HEADERS arrive with END_STREAM set is malformed for
-    WebTransport (the CONNECT stream must stay open).  aioquic surfaces that
-    only as ``HeadersReceived(stream_ended=True)`` — no later ``DataReceived``
-    FIN ever fires — so accepting it would create a transport whose
-    ``wait_closed()`` only unblocks at the QUIC idle timeout, pinning a
-    session slot.  It must be rejected (400) with no transport created.
-    """
+    """The end of this stream is reported only here, so the session would never end."""
     from aioquic.h3.events import HeadersReceived
 
     cls = _get_protocol_class()

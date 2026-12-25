@@ -1,12 +1,4 @@
-"""Session-level telephony plumbing: greeting, transport_kind.
-
-Covers the feature wires added alongside the caller-ID support:
-
-- The greeting is spoken on the first ``CallAnswered`` event, and
-  not again on a second one.
-- ``session.transport.transport_kind`` labels the transport for tool-side
-  branching.
-"""
+"""The greeting of a phone call, and how tools can tell that it is one."""
 
 from __future__ import annotations
 

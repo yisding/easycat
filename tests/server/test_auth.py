@@ -222,12 +222,9 @@ def test_from_websocket_adapter_handles_missing_credentials() -> None:
 def test_from_websocket_rejects_duplicate_authorization_headers_as_invalid(
     values: list[str],
 ) -> None:
-    """A repeated ``Authorization`` header must yield a clean ``"invalid"``.
+    """Two tokens are refused, even when one of them is right.
 
-    ``websockets`` ``Headers.get`` raises ``MultipleValuesError`` on a repeated
-    header, which used to escape the adapter and turn the handshake into an
-    HTTP 500 / close 1011. Ambiguous credentials are denied even when one copy
-    carries the valid token.
+    ``Headers.get`` raises for a repeated header, which must not become an HTTP 500.
     """
     from websockets.datastructures import Headers
 
@@ -263,12 +260,7 @@ def test_from_websocket_treats_lookup_error_from_partial_mapping_as_invalid() ->
 
 @pytest.mark.parametrize("message_type", ["email", "http.client"])
 def test_from_websocket_accepts_stdlib_message_headers(message_type: str) -> None:
-    """Stdlib ``Message`` headers (``get_all`` returns ``None`` when absent) work.
-
-    ``http.server`` hands request headers over as ``http.client.HTTPMessage``;
-    an absent ``Authorization`` must stay a clean ``"missing"`` (with the query
-    fallback intact), and present or repeated values behave like ``Headers``.
-    """
+    """``http.client.HTTPMessage`` returns ``None`` for a missing header, not an empty list."""
     import email.message
     import http.client
 

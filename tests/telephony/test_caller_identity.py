@@ -1,15 +1,4 @@
-"""Caller-ID propagation from transports and outbound call manager.
-
-Covers:
-
-- ``TwilioTransport._handle_start`` parses ``<Stream>`` customParameters
-  and pushes them into the bound identity sink.
-- ``OutboundCallManager.place_call`` flows through ``CallInitiated`` so
-  ``session.call_identity`` gets direction="outbound".
-- ``CallerIdState.system_message`` respects the exposure policy.
-- ``AgentStage.execute_streaming`` prepends the system prefix to the
-  bridge's ``turn_input.context``.
-"""
+"""Who is on the phone: where the session learns it, and who may see it."""
 
 from __future__ import annotations
 

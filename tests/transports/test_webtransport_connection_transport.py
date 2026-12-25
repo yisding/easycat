@@ -277,12 +277,7 @@ class TestWebTransportConnectionTransport:
             await t.disconnect()
 
     async def test_large_audio_chunk_cannot_bypass_quic_send_buffer_high_water(self) -> None:
-        """One giant TTS chunk must be fragmented before reaching aioquic.
-
-        Model a stalled peer by retaining every write in the fake stream's
-        private buffer.  Before fragmentation, a single 512 KiB input jumped
-        the nominal 256 KiB high-water mark in one ``send_stream_data`` call.
-        """
+        """The client reads nothing, so every byte stays in aioquic's buffer."""
         t = _build_connection_transport()
         session = t._session
         assert session is not None
@@ -457,10 +452,7 @@ class TestWebTransportConnectionTransport:
         assert result is False
 
     async def test_connect_preserves_frames_fed_before_connect(self) -> None:
-        """Regression: mic frames the aioquic protocol enqueues between
-        session-accept and the task-scheduled ``connect()`` must survive.
-        ``connect()`` must not reset the inbound queue.
-        """
+        """A client can send audio before the server's task calls ``connect()``."""
         t = _build_connection_transport()
         # Simulate the protocol feeding early audio before connect() runs:
         # client opens its audio stream (tag 0x01) and writes a frame.
@@ -475,10 +467,7 @@ class TestWebTransportConnectionTransport:
             await t.disconnect()
 
     async def test_force_close_terminates_quic_before_connect(self) -> None:
-        """Regression: overflow rejection must actively close the QUIC
-        connection.  ``disconnect()`` early-returns pre-``connect()`` so it
-        cannot — ``force_close()`` must send CONNECTION_CLOSE regardless.
-        """
+        """``disconnect()`` does nothing before ``connect()``, so it cannot turn a client away."""
         proto = _FakeQuicProtocol()
         t = WebTransportConnectionTransport(
             h3=_FakeH3(),  # type: ignore[arg-type]
@@ -758,11 +747,6 @@ class TestWebTransportTransportConformance:
         assert transport._server is None
 
     async def test_receive_audio_exits_after_inner_session_ends(self) -> None:
-        """When the inner session terminates, the wrapper's ``receive_audio``
-        iteration must stop.  ``WebTransportTransport`` delegates directly to
-        the inner transport — when the inner stream ends, the outer iteration
-        ends naturally.
-        """
         outer_cfg = WebTransportTransportConfig(certfile="cert.pem", keyfile="key.pem")
         outer = WebTransportTransport(outer_cfg)
 

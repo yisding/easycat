@@ -93,11 +93,7 @@ class TestWebTransportSession:
         assert in_q.empty()
 
     async def test_outbound_audio_stream_is_self_describing(self) -> None:
-        """The server→client audio stream carries its sample rate inline as
-        ``[0x01][4-byte BE rate][PCM]``.  There is deliberately **no**
-        ``audio_format`` control frame — on independent QUIC streams it would
-        race the audio bytes and play TTS at the wrong rate.
-        """
+        """A rate in a control message could arrive after the audio, on another stream."""
         session, _fake_h3, _in_q, out_q = _make_session()
         await session.start()
         try:
@@ -231,11 +227,7 @@ class TestWebTransportSession:
         await asyncio.wait_for(session._await_outbound_capacity(), timeout=1)
 
     async def test_server_send_does_not_block_client_control_reception(self) -> None:
-        """Regression: ``_send_control`` from ``start()`` must not poison the
-        inbound control stream id.  Without distinct in/out tracking, the
-        client's tag byte on its control stream is rejected as an "extra
-        control stream" and its frames are silently dropped.
-        """
+        """The server's own control stream does not count as the client's."""
         session, _h3, in_q, _out_q = _make_session(target_rate=16000)
         await session.start()
         try:
@@ -308,16 +300,9 @@ class TestWebTransportSession:
         assert len(session._pending_tags) <= 4
 
     def test_large_first_delivery_is_dispatched_not_dropped(self) -> None:
-        """A batched first delivery of ``[tag] + multi-KiB PCM`` in a single
-        event must be routed to the audio handler, not dropped.
-
-        Regression for the Copilot review: an earlier per-stream byte cap
-        discarded the tag along with the payload and left the stream
-        permanently mis-routed.  WebTransport write-batching / back-pressure
-        can easily produce a >4 KiB first delivery.
-        """
+        """Without its first byte, the rest of the stream could not be routed."""
         session, _h3, in_q, _out_q = _make_session(in_max=4)
-        big_pcm = b"\x00\x01" * 4096  # 8 KiB of PCM (> the old 4 KiB cap)
+        big_pcm = b"\x00\x01" * 4096
         session.handle_stream_data(stream_id=7, data=_audio_frame(big_pcm), ended=False)
         chunk = in_q.get_nowait()
         assert chunk.data == big_pcm
@@ -345,11 +330,7 @@ class TestWebTransportSession:
         assert len(session._pending_tags) == 4
 
     def test_rejected_duplicate_audio_stream_stays_rejected(self) -> None:
-        """Regression: a duplicate audio stream is rejected with its
-        tag/header byte already consumed.  Later chunks on it must keep being
-        ignored — not re-dispatched, where a PCM byte equal to 0x01 could be
-        misread as a fresh audio header once the original stream has ended.
-        """
+        """A later chunk that begins with ``0x01`` must not pass for a new audio stream."""
         session, _h3, in_q, _out_q = _make_session(target_rate=16000)
         session.handle_stream_data(stream_id=4, data=_audio_frame(b"\xaa\xbb"), ended=False)
         assert session._inbound_audio_stream_id == 4
@@ -394,10 +375,7 @@ class TestWebTransportSession:
         assert session._quic_protocol.close_calls == [(0, "too many rejected streams")]
 
     async def test_control_stream_end_resets_codec(self) -> None:
-        """Regression: a control stream that closes mid-frame must not leave
-        stale length/payload bytes that corrupt — and here poison — the first
-        frame of a re-opened control stream.
-        """
+        """A new control stream must not continue the cut message of the last one."""
         session, _h3, _in_q, _out_q = _make_session()
         # Open a control stream, feed an *incomplete* frame (4-byte length
         # announcing a 10-byte body, only 3 body bytes), then FIN it.

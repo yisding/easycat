@@ -1,11 +1,7 @@
-"""Protected-playback (in-band DTMF) clear guard on both Twilio transports.
+"""A barge-in does not cut off the key tones that EasyCat plays on a Twilio call.
 
-The guard defers a barge-in ``clear`` while EasyCat's own DTMF tones play so
-the key sequence is never cut on the wire, holds untagged outbound audio
-behind the deferred clear, and releases (clear first, then held audio) when
-Twilio acknowledges the guard mark. Every scenario runs against both
-:class:`TwilioTransport` (server) and :class:`TwilioConnectionTransport`
-(accepted socket), which share the guard through ``_TwilioProtocolMixin``.
+Each test runs with ``TwilioTransport``, which is a server, and with
+``TwilioConnectionTransport``, which gets an open socket.
 """
 
 from __future__ import annotations
@@ -399,7 +395,7 @@ class TestTwilioProtectedPlayback:
         assert done.result() == "disconnected"
 
     async def test_replacement_start_leaves_the_new_stream_untouched(self, kind: str) -> None:
-        """gh 1103: an old stream's guard never holds or clears the replacement."""
+        """An old stream's guard never holds or clears the replacement."""
         transport, ws = await _started(kind)
         token = transport.begin_protected_playback(max_duration_s=5.0)
         await _send_all(transport, _tone_frames("1", token))
@@ -718,7 +714,7 @@ class TestTwilioProtectedPlayback:
         assert transport._hold_released.is_set()
 
     async def test_tagged_frames_after_replacement_start_are_rejected(self, kind: str) -> None:
-        """gh 1103: an aborted burst's remaining frames never reach the new stream."""
+        """An aborted burst's remaining frames never reach the new stream."""
         transport, ws = await _started(kind)
         token = transport.begin_protected_playback(max_duration_s=5.0)
         frames = _tone_frames("1234#", token)
