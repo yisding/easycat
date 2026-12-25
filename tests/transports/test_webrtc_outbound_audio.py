@@ -162,13 +162,7 @@ def _disable_pacing(source: OutboundAudioSource) -> None:
 
 
 class TestOutboundAudioAecReference:
-    """Issue H: WebRTC captures session-rate AEC far-end reference at playback.
-
-    The outbound source records the delivered (session-rate) chunk at ``_recv``
-    playback time, and ``WebRTCTransport.drain_aec_reference_frames()`` exposes
-    it as the shared AEC reference capability the session feeds *before* the
-    near-end mic frame (mirroring the LocalTransport fix).
-    """
+    """WebRTC records what the caller hears, for echo cancellation."""
 
     @pytest.mark.asyncio
     @pytest.mark.skipif(not _HAS_WEBRTC_DEPS, reason="aiortc/aiohttp not installed")

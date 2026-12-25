@@ -314,13 +314,7 @@ class EventBusBindable(Protocol):
 # ── Optional: playback, warmup and cleanup ─────────────────────────
 
 PROTECTED_PLAYBACK_CHUNK_ATTR = "_easycat_protected_playback"
-"""Chunk attribute that tags outbound audio with an active protected-playback token.
-
-The session stamps ``setattr(chunk, PROTECTED_PLAYBACK_CHUNK_ATTR, token)`` on
-every frame of a protected sequence (in-band DTMF tones) so a transport
-holding untagged audio behind a deferred ``clear`` still sends those frames
-immediately.
-"""
+"""The attribute of an audio chunk that holds its :class:`ProtectedPlayback` token."""
 
 
 @runtime_checkable

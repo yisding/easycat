@@ -646,22 +646,11 @@ class LocalTransport(AudioQueueMixin):
         return not truncated
 
     def drain_aec_reference_frames(self) -> list[AudioChunk]:
-        """Return all pending AEC far-end reference frames, draining the queue.
+        """Return the frames that were played since the last call, oldest first.
 
-        This is the shared AEC reference capability used by both the local and
-        webrtc transports: any ``reports_audio_delivery`` transport that exposes
-        it has its far-end reference drained and fed by the router before the
-        near-end mic frame is processed.
-
-        Frames are returned oldest-first with the transport's playout format.
-
-        Thread-safe: the output callback pushes to this queue from the
-        sounddevice audio thread while this method is called from the asyncio
-        event loop thread.
-
-        Calling this also *arms* reference capture: the output callback only
-        buffers far-end frames once a consumer has started draining, so a
-        session without AEC never pays the per-frame push cost.
+        The session calls this before it processes a frame of the microphone. The first call
+        starts the recording of what is played, so a session without echo cancellation does not
+        pay for it.
         """
         self._aec_reference_enabled = True
         frames: list[AudioChunk] = []
