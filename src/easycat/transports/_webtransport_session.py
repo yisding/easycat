@@ -126,11 +126,6 @@ def _read_aioquic_send_buffer(
     return raw_buffer, None
 
 
-def _noop_degraded(reason: str, detail: str = "", *, fatal: bool = False) -> None:
-    """Default :data:`_DegradedEmitter` — used when no event bus is wired
-    (e.g. a directly-constructed session in a unit test)."""
-
-
 def _trunc_for_log(value: object) -> str:
     """``repr(value)`` truncated to keep adversarial inputs out of large log
     lines.  ``repr`` already escapes control characters, so this only bounds
@@ -212,22 +207,17 @@ class _WebTransportSession:
         h3: H3Connection,
         quic_protocol: QuicConnectionProtocol,
         session_id: int,
-        target_sample_rate: int,
         audio_format: AudioFormat,
         in_queue: asyncio.Queue[AudioChunk | None],
         out_queue: asyncio.Queue[AudioChunk | None],
         on_close: asyncio.Event,
-        emit_degraded: _DegradedEmitter | None = None,
-        writer_tasks: RuntimeTaskScope | None = None,
+        emit_degraded: _DegradedEmitter,
+        writer_tasks: RuntimeTaskScope,
     ) -> None:
         self._h3 = h3
-        # Surfaces drop / poison / abort conditions on the session event bus
-        # so they land in the journal (see ``_DEGRADED_*``).  No-op until a
-        # bus is wired, so a directly-constructed session stays inert.
-        self._emit_degraded: _DegradedEmitter = emit_degraded or _noop_degraded
+        self._emit_degraded = emit_degraded
         self._quic_protocol = quic_protocol
         self._session_id = session_id
-        self._target_rate = target_sample_rate
         self._audio_format = audio_format
         # Placeholder until the inline mic-rate header is parsed; never used
         # to wrap audio before then (see ``_handle_audio_bytes``).
@@ -240,7 +230,7 @@ class _WebTransportSession:
         # reset when that stream ends so a re-opened one re-reads its header.
         self._inbound_rate: int | None = None
         self._inbound_rate_hdr = bytearray()
-        self._inbound_resampler = PCM16StreamResampler(target_sample_rate)
+        self._inbound_resampler = PCM16StreamResampler(audio_format.sample_rate)
         # Sample rate of the currently-open server→client audio stream, or
         # None when no audio stream is open.  A change opens a fresh stream
         # (see ``_outbound_writer`` / ``_end_audio_stream``).
@@ -248,14 +238,7 @@ class _WebTransportSession:
         self._in_queue = in_queue
         self._out_queue = out_queue
         self._on_close = on_close
-        self._writer_tasks = writer_tasks or RuntimeTaskScope(
-            owner_label="webtransport-session-writer",
-            member_name=_WEBTRANSPORT_WRITER_TASK_NAME,
-            cohort=_WEBTRANSPORT_WRITER_COHORT,
-            logger=logger,
-            failure_message="WebTransport outbound writer failed",
-            drop_if_closed=False,
-        )
+        self._writer_tasks = writer_tasks
 
         # Client-opened stream ids (server reads from these halves).
         self._inbound_audio_stream_id: int | None = None
@@ -278,10 +261,6 @@ class _WebTransportSession:
         # at most once per session instead of on every poll (see
         # ``_await_outbound_capacity`` / ``_DEGRADED_OUTBOUND_BACKPRESSURE_BLIND``).
         self._backpressure_blind_reported = False
-
-    @property
-    def session_id(self) -> int:
-        return self._session_id
 
     def _new_control_codec(self) -> _ControlCodec:
         return _ControlCodec(
@@ -475,16 +454,16 @@ class _WebTransportSession:
             self._inbound_rate_hdr.clear()
             valid = _valid_config_sample_rate(rate)
             if valid is None:
+                valid = self._audio_format.sample_rate
                 logger.warning(
                     "Invalid WebTransport inbound sample rate %s — assuming %d",
                     _trunc_for_log(rate),
-                    self._target_rate,
+                    valid,
                 )
                 self._emit_degraded(
                     _DEGRADED_INVALID_SAMPLE_RATE,
-                    f"invalid inbound sample_rate {rate}; assuming {self._target_rate}",
+                    f"invalid inbound sample_rate {rate}; assuming {valid}",
                 )
-                valid = self._target_rate
             self._inbound_rate = valid
             self._inbound_format = AudioFormat(
                 sample_rate=valid,
@@ -533,13 +512,7 @@ class _WebTransportSession:
 
     def _handle_control_message(self, msg: dict[str, Any]) -> None:
         msg_type = msg.get("type")
-        if msg_type == "config":
-            # The mic sample rate now travels inline on the audio stream
-            # (see ``_handle_audio_bytes``) so it can't race this frame on
-            # an independent QUIC stream.  ``config`` is still accepted for
-            # backward tolerance but no longer drives inbound resampling.
-            logger.debug("Client sent WebTransport config: %s", _trunc_for_log(msg))
-        elif msg_type in ("start", "stop"):
+        if msg_type in ("start", "stop"):
             logger.debug("Client sent WebTransport %s signal", msg_type)
         else:
             logger.debug("Unknown WebTransport control message type: %s", _trunc_for_log(msg_type))

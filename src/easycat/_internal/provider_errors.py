@@ -65,9 +65,6 @@ class ProviderErrorEmitter:
         """Attach provider-event work to its owning application lifecycle."""
         self._event_tasks.attach(parent, name=name)
 
-    def _ensure_emit_scope(self) -> RuntimeScope:
-        return self._event_tasks.ensure_scope()
-
     def _resolve_event_bus(self) -> Any | None:
         """Return the event bus to emit on, or ``None`` to skip emission.
 

@@ -58,17 +58,6 @@ def _require_positive_int(value: int, *, name: str) -> int:
     return value
 
 
-def _remember_rollback_cancellation(
-    retained: asyncio.CancelledError | None,
-    current: asyncio.CancelledError,
-    startup_error: BaseException,
-) -> asyncio.CancelledError | None:
-    """Retain the first new caller cancellation during owned rollback."""
-    if retained is None and not isinstance(startup_error, asyncio.CancelledError):
-        return current
-    return retained
-
-
 def _raise_rollback_cancellation(
     cancellation: asyncio.CancelledError | None,
     startup_error: BaseException,
@@ -103,11 +92,6 @@ class _InboundAudioQueue(asyncio.Queue[AudioChunk | None]):
         """Number of audio payload bytes currently retained."""
         return self._pending_bytes
 
-    @property
-    def max_pending_bytes(self) -> int:
-        """Maximum retained audio payload bytes."""
-        return self._max_pending_bytes
-
     def put_nowait(self, item: AudioChunk | None) -> None:
         item_bytes = len(item.data) if item is not None else 0
         if item_bytes > self._max_pending_bytes - self._pending_bytes:
@@ -122,6 +106,17 @@ class _InboundAudioQueue(asyncio.Queue[AudioChunk | None]):
         return item
 
 
+def _put_sentinel(queue: asyncio.Queue[Any]) -> None:
+    """End a stream of audio with ``None``, which stops the task that reads ``queue``.
+
+    Losing the signal would leave that task waiting forever, so a full queue gives up
+    its oldest item instead.
+    """
+    if queue.full():
+        queue.get_nowait()
+    queue.put_nowait(None)
+
+
 def _enqueue_inbound_chunk(
     queue: asyncio.Queue[AudioChunk | None],
     chunk: AudioChunk,
@@ -129,25 +124,9 @@ def _enqueue_inbound_chunk(
     emit_degraded: Callable[..., None],
     context: str,
 ) -> None:
-    """Best-effort enqueue for inbound audio, dropping + degrading when full.
+    """Queue inbound audio, or drop the frame and report it when the queue is full.
 
-    The single definition of the inbound queue-full drop path, shared by every
-    transport.  ``AudioQueueMixin._enqueue_chunk`` delegates here, and
-    standalone session helpers that hold an injected queue + emitter (e.g.
-    WebTransport's per-session helper) call it directly so the drop message,
-    degraded code, and logging stay in lock-step.
-
-    Parameters
-    ----------
-    queue:
-        The inbound audio queue.
-    chunk:
-        The audio chunk to enqueue.
-    emit_degraded:
-        Callable matching ``_emit_degraded(reason, detail, *, fatal=False)``
-        used to surface the drop on the session event bus.
-    context:
-        Log-friendly transport/context name used when the queue is full.
+    ``context`` names the transport in the log.
     """
     try:
         queue.put_nowait(chunk)
@@ -267,21 +246,13 @@ class AudioQueueMixin:
 
     @property
     def _emit_scope(self) -> RuntimeScope | None:
-        """Compatibility inspection of the transport event scope."""
+        """The scope that owns event emission, or ``None`` while nothing needs one."""
         return self._event_tasks.scope
 
     @property
-    def _owns_emit_root(self) -> bool:
-        """Compatibility inspection of standalone transport ownership."""
-        return self._event_tasks.owns_root
-
-    @property
     def _emit_tasks(self) -> set[asyncio.Task[Any]]:
-        """Compatibility inspection of transport events owned by the scope."""
+        """The event emissions that have not finished."""
         return set(self._event_tasks.tasks())
-
-    def _ensure_emit_scope(self) -> RuntimeScope:
-        return self._event_tasks.ensure_scope()
 
     def _create_emit_task(
         self,
@@ -291,10 +262,6 @@ class AudioQueueMixin:
     ) -> asyncio.Task[Any] | None:
         """Create one scope-owned, self-pruning best-effort event task."""
         return self._event_tasks.create_task(coro, task_name=task_name)
-
-    def _track_emit_task(self, task: asyncio.Task[Any]) -> asyncio.Task[Any]:
-        """Adopt an existing event task for re-entrant lifecycle helpers."""
-        return self._event_tasks.adopt_task(task)
 
     def _record_transport_disconnect(self, reason: str) -> None:
         """Count one abnormal transport disconnect (a drop, not a clean close).
@@ -455,35 +422,13 @@ class AudioQueueMixin:
             drained += 1
 
     def _enqueue_sentinel(self) -> None:
-        """Put ``None`` on the queue to signal end-of-stream.
-
-        The sentinel is critical for unblocking ``receive_audio()``, so if the
-        queue is full we drain one item to make room rather than silently
-        dropping the signal.
-        """
-        try:
-            self._in_queue.put_nowait(None)
-        except asyncio.QueueFull:
-            # Drop one audio chunk to make room — shutdown signals must not
-            # be silently lost.
-            try:
-                self._in_queue.get_nowait()
-            except asyncio.QueueEmpty:
-                pass
-            try:
-                self._in_queue.put_nowait(None)
-            except asyncio.QueueFull:
-                logger.debug("Input queue full when enqueueing sentinel; ignoring")
+        """Signal end-of-stream to ``receive_audio()``."""
+        _put_sentinel(self._in_queue)
 
     def _enqueue_chunk(self, chunk: AudioChunk, *, context: str) -> None:
-        """Best-effort enqueue for inbound audio data.
+        """Queue inbound audio, or drop the frame and report it when the queue is full.
 
-        Parameters
-        ----------
-        chunk:
-            The audio chunk to enqueue.
-        context:
-            Log-friendly transport/context name used when the queue is full.
+        ``context`` names the transport in the log.
         """
         _enqueue_inbound_chunk(
             self._in_queue,

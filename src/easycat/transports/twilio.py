@@ -408,7 +408,6 @@ class _TwilioProtocolMixin(TwilioProtectedPlaybackMixin, TelephonyProtocolMixin)
         self._diagnostics.observe_sequence(msg)
         if await self._suppress_inbound_dtmf():
             # Likely line echo of EasyCat's own in-band tones.
-            self._suppressed_inbound_dtmf += 1
             logger.debug("Suppressing inbound Twilio DTMF during in-band tone playback")
             return
         event = parse_twilio_dtmf_message(msg)

@@ -136,9 +136,9 @@ class TestWebTransportDegradedEvents:
         :class:`SessionJournalSink` would record it."""
         transport = WebTransportConnectionTransport(
             config=WebTransportTransportConfig(outbound_max_pending=1),
-            _h3=_FakeH3(),  # type: ignore[arg-type]
-            _quic_protocol=_FakeQuicProtocol(),  # type: ignore[arg-type]
-            _session_id=0,
+            h3=_FakeH3(),  # type: ignore[arg-type]
+            quic_protocol=_FakeQuicProtocol(),  # type: ignore[arg-type]
+            session_id=0,
         )
         received: list[TransportDegraded] = []
         bus = EventBus()

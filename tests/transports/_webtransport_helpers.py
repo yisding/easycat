@@ -3,11 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import struct
+from dataclasses import replace
 from typing import Any
 
+from easycat._internal.event_tasks import RuntimeTaskScope
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
-from easycat.transports._webtransport_session import _TAG_AUDIO, _WebTransportSession
+from easycat.transports._webtransport_session import (
+    _TAG_AUDIO,
+    _WEBTRANSPORT_WRITER_COHORT,
+    _WEBTRANSPORT_WRITER_TASK_NAME,
+    _WebTransportSession,
+)
 from easycat.transports.webtransport import WebTransportConnectionTransport
 
 
@@ -115,19 +123,26 @@ def _make_session(
         h3=fake_h3,  # type: ignore[arg-type]
         quic_protocol=_FakeQuicProtocol(),  # type: ignore[arg-type]
         session_id=0,
-        target_sample_rate=target_rate,
-        audio_format=PCM16_MONO_16K,
+        audio_format=replace(PCM16_MONO_16K, sample_rate=target_rate),
         in_queue=in_q,
         out_queue=out_q,
         on_close=asyncio.Event(),
-        emit_degraded=emit_degraded,
+        emit_degraded=emit_degraded or _DegradedRecorder(),
+        writer_tasks=RuntimeTaskScope(
+            owner_label="test-writer",
+            member_name=_WEBTRANSPORT_WRITER_TASK_NAME,
+            cohort=_WEBTRANSPORT_WRITER_COHORT,
+            logger=logging.getLogger(__name__),
+            failure_message="writer failed",
+            drop_if_closed=False,
+        ),
     )
     return session, fake_h3, in_q, out_q
 
 
 def _build_connection_transport() -> WebTransportConnectionTransport:
     return WebTransportConnectionTransport(
-        _h3=_FakeH3(),  # type: ignore[arg-type]
-        _quic_protocol=_FakeQuicProtocol(),  # type: ignore[arg-type]
-        _session_id=0,
+        h3=_FakeH3(),  # type: ignore[arg-type]
+        quic_protocol=_FakeQuicProtocol(),  # type: ignore[arg-type]
+        session_id=0,
     )

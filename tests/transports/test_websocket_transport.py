@@ -476,7 +476,7 @@ async def test_connection_transport_disconnect_emit_observer_does_not_join_itsel
     await ws.close_started.wait()
 
     reentrant = asyncio.create_task(transport.disconnect())
-    transport._track_emit_task(reentrant)
+    transport._event_tasks.adopt_task(reentrant)
     await asyncio.wait_for(reentrant, timeout=1)
 
     ws.release_close.set()
@@ -493,7 +493,7 @@ async def test_connection_transport_emit_observer_can_initiate_disconnect():
     transport._connected = True
 
     initiated = asyncio.create_task(transport.disconnect())
-    transport._track_emit_task(initiated)
+    transport._event_tasks.adopt_task(initiated)
 
     await asyncio.wait_for(initiated, timeout=1)
 
@@ -865,7 +865,7 @@ async def test_interrupted_diagnostic_drain_is_retained_for_disconnect_retry() -
         await release_emit.wait()
 
     emit_task = asyncio.create_task(pending_emit())
-    transport._track_emit_task(emit_task)
+    transport._event_tasks.adopt_task(emit_task)
 
     disconnecting = asyncio.create_task(transport.disconnect())
     await emit_started.wait()

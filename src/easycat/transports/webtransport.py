@@ -58,10 +58,7 @@ reads the tag byte to dispatch.  Control message shapes mirror
 * server→client: ``{"type":"ready"}`` (the outbound sample rate travels
   inline on the audio stream, see above — there is no ``audio_format``
   control message)
-* client→server: ``{"type":"start"}``, ``{"type":"stop"}``.  A
-  ``{"type":"config","sample_rate":N}`` frame is still accepted for
-  backward tolerance but is informational only — the mic rate travels
-  inline on the audio stream (see above), not via this frame.
+* client→server: ``{"type":"start"}``, ``{"type":"stop"}``
 
 Loss behaviour (v1)
 -------------------
@@ -262,7 +259,7 @@ class WebTransportServer:
 
     @property
     def _handler_tasks(self) -> set[asyncio.Task[Any]]:
-        """Compatibility view of currently owned session-handler tasks."""
+        """The handlers that have not finished."""
         return set(self._handler_task_scope.tasks())
 
     def set_runtime_scope(self, parent: RuntimeScope, *, name: str) -> None:
@@ -305,30 +302,14 @@ class WebTransportServer:
         return admitted
 
     def _dispatch_session(self, transport: WebTransportConnectionTransport) -> None:
-        """Accept a new session or reject it when the concurrency cap is hit.
+        """Start the handler of a client whose CONNECT request was accepted.
 
-        Invoked synchronously from the aioquic protocol when a CONNECT-
-        webtransport handshake completes.  The protocol already gates on
-        :meth:`_can_accept_session` *before* the 200, so a healthy path never
-        reaches the cap branch below — it is kept purely as defense-in-depth
-        (and for the direct unit test) in case this is ever driven without
-        the pre-200 check.
+        The protocol asked :meth:`_can_accept_session` before it answered 200. The server
+        can stop in between, and nothing else would close the connection then.
         """
-        if not self._started or not self._accepting_sessions:
+        if not self._can_accept_session():
             logger.warning("Rejecting WebTransport session — server is not accepting sessions")
             transport.force_close(reason="server not accepting sessions")
-            return
-        owned_sessions = len(self._handler_tasks) + len(self._pending_transport_cleanup)
-        if owned_sessions >= self._config.max_concurrent_sessions:
-            logger.warning(
-                "Rejecting WebTransport session — %d concurrent cap reached",
-                self._config.max_concurrent_sessions,
-            )
-            # ``disconnect()`` is a no-op pre-``connect()`` (it early-returns
-            # on ``_connected is False``), so it would leave the over-cap
-            # connection alive until idle timeout.  Force a CONNECTION_CLOSE
-            # now so the cap is actually enforced.
-            transport.force_close(reason="session cap reached")
             return
         task = self._handler_task_scope.create_task(
             self._run_handler(transport),

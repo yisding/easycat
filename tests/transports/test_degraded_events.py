@@ -106,12 +106,12 @@ class TestSharedEmitSeam:
         h._event_bus = bus
 
         h._emit_degraded("test", "standalone ownership")
-        assert h._owns_emit_root is True
+        assert h._event_tasks.owns_root is True
         await h._drain_emit_tasks()
 
         assert [event.reason for event in received] == ["test"]
         assert h._emit_scope is None
-        assert h._owns_emit_root is False
+        assert h._event_tasks.owns_root is False
 
     @pytest.mark.asyncio
     async def test_enqueue_chunk_full_emits_inbound_queue_full(self) -> None:

@@ -12,7 +12,7 @@ import logging
 import queue as thread_queue
 from dataclasses import dataclass, field
 from functools import partial
-from typing import Any, ClassVar, NoReturn
+from typing import Any, ClassVar
 
 from easycat._internal.extras import require_module
 from easycat.audio.convert import validate_pcm16_format
@@ -337,21 +337,6 @@ class LocalTransport(AudioQueueMixin):
                 raise
             self._connected = True
             self._client_connected.set()  # The person at the microphone is there already.
-
-    async def _raise_failed_connect_after_cleanup(
-        self,
-        startup_error: BaseException,
-    ) -> NoReturn:
-        """Roll back partial device acquisition without losing the primary failure."""
-        try:
-            await self.disconnect()
-        except asyncio.CancelledError as cancellation:
-            if isinstance(startup_error, asyncio.CancelledError):
-                raise startup_error from cancellation
-            raise cancellation from startup_error
-        except BaseException as cleanup_error:
-            raise startup_error from cleanup_error
-        raise startup_error
 
     def _enqueue_input_chunk(self, chunk: AudioChunk, *, stream_generation: int) -> None:
         """Enqueue mic audio only while its originating stream is still current."""

@@ -99,12 +99,6 @@ class TwilioProtectedPlaybackMixin:
         self._dtmf_fence_stream_sid: str | None = None
         self._dtmf_echo_suppress_until: dict[str, float] = {}
         self._dtmf_release_task: asyncio.Task[None] | None = None
-        self._suppressed_inbound_dtmf = 0
-
-    @property
-    def suppressed_inbound_dtmf(self) -> int:
-        """Inbound ``dtmf`` events dropped as likely echo of EasyCat's own tones."""
-        return self._suppressed_inbound_dtmf
 
     def protected_playback_stream_id(self) -> str | None:
         """Return the ``streamSid`` of the active stream, or ``None``.

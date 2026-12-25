@@ -332,36 +332,6 @@ class TestLocalTransport:
         assert output_stream.close_calls == 1
 
     @pytest.mark.asyncio
-    async def test_failed_connect_keeps_startup_error_primary_when_rollback_fails(self):
-        class FailOnceStream:
-            def __init__(self) -> None:
-                self.close_calls = 0
-
-            def stop(self) -> None:
-                pass
-
-            def close(self) -> None:
-                self.close_calls += 1
-                if self.close_calls == 1:
-                    raise RuntimeError("rollback close failed")
-
-        startup_error = RuntimeError("output start failed")
-        input_stream = FailOnceStream()
-        transport = LocalTransport()
-        transport._input_stream = input_stream
-
-        with pytest.raises(RuntimeError, match="output start failed") as exc_info:
-            await transport._raise_failed_connect_after_cleanup(startup_error)
-
-        assert exc_info.value is startup_error
-        assert isinstance(exc_info.value.__cause__, RuntimeError)
-        assert "rollback close failed" in str(exc_info.value.__cause__)
-        assert transport._input_stream is input_stream
-
-        await transport.disconnect()
-        assert transport._input_stream is None
-
-    @pytest.mark.asyncio
     async def test_send_audio_when_not_connected(self):
         """send_audio reports False when the device is not connected."""
         transport = LocalTransport()

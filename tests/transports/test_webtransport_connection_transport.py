@@ -273,9 +273,9 @@ class TestWebTransportConnectionTransport:
     async def test_send_audio_returns_false_when_queue_full(self) -> None:
         t = WebTransportConnectionTransport(
             config=WebTransportTransportConfig(outbound_max_pending=2),
-            _h3=_FakeH3(),  # type: ignore[arg-type]
-            _quic_protocol=_FakeQuicProtocol(),  # type: ignore[arg-type]
-            _session_id=0,
+            h3=_FakeH3(),  # type: ignore[arg-type]
+            quic_protocol=_FakeQuicProtocol(),  # type: ignore[arg-type]
+            session_id=0,
         )
         await t.connect()
         try:
@@ -446,12 +446,6 @@ class TestWebTransportConnectionTransport:
         await wait_task
 
     @pytest.mark.asyncio
-    async def test_connect_without_session_raises(self) -> None:
-        t = WebTransportConnectionTransport()
-        with pytest.raises(RuntimeError, match="no underlying session"):
-            await t.connect()
-
-    @pytest.mark.asyncio
     async def test_clear_audio_resets_in_flight_quic_stream(self) -> None:
         """``clear_audio`` must reset the QUIC audio stream, not just the app queue."""
         t = _build_connection_transport()
@@ -507,9 +501,9 @@ class TestWebTransportConnectionTransport:
         """
         proto = _FakeQuicProtocol()
         t = WebTransportConnectionTransport(
-            _h3=_FakeH3(),  # type: ignore[arg-type]
-            _quic_protocol=proto,  # type: ignore[arg-type]
-            _session_id=0,
+            h3=_FakeH3(),  # type: ignore[arg-type]
+            quic_protocol=proto,  # type: ignore[arg-type]
+            session_id=0,
         )
         # Never connected — disconnect() would be a no-op here.
         await t.disconnect()
@@ -545,9 +539,9 @@ class TestWebTransportConnectionTransport:
         """
         t = WebTransportConnectionTransport(
             config=WebTransportTransportConfig(outbound_max_pending=2),
-            _h3=_FakeH3(),  # type: ignore[arg-type]
-            _quic_protocol=_FakeQuicProtocol(),  # type: ignore[arg-type]
-            _session_id=0,
+            h3=_FakeH3(),  # type: ignore[arg-type]
+            quic_protocol=_FakeQuicProtocol(),  # type: ignore[arg-type]
+            session_id=0,
         )
         await t.connect()
         try:

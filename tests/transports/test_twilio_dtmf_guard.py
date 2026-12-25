@@ -447,7 +447,6 @@ class TestTwilioProtectedPlayback:
         await transport._drain_emit_tasks()
 
         assert digits == ["1", "4"]
-        assert transport.suppressed_inbound_dtmf == 2
 
     async def test_old_stream_echo_tail_never_drops_keys_on_the_replacement(
         self,
@@ -467,7 +466,6 @@ class TestTwilioProtectedPlayback:
         await transport._drain_emit_tasks()
 
         assert digits == ["5"]
-        assert transport.suppressed_inbound_dtmf == 0
 
     async def test_inbound_dtmf_always_delivered_when_suppression_is_off(
         self,
@@ -487,7 +485,6 @@ class TestTwilioProtectedPlayback:
         await transport._drain_emit_tasks()
 
         assert digits == ["2", "3"]
-        assert transport.suppressed_inbound_dtmf == 0
 
     async def test_no_stream_raises_and_fence_reports_false(self, kind: str) -> None:
         ws = _RecordingTwilioWebSocket()

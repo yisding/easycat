@@ -12,7 +12,7 @@ browser:
 - The WebRTC transport sends them over a client-created **data channel**
   named ``"events"``.
 
-Wire format (one JSON object per message, ``schema_version`` 1)::
+Wire format (one JSON object per message)::
 
     {"type": "stt_partial",  "text": str, "turn_id": str | null}
     {"type": "stt_final",    "text": str, "turn_id": str | null}
@@ -51,20 +51,6 @@ from easycat.events import (
 )
 
 logger = logging.getLogger(__name__)
-
-#: Version of the browser event wire format documented above.
-BROWSER_EVENT_SCHEMA_VERSION = 1
-
-#: Message types a transport may send to the browser playground.
-BROWSER_EVENT_TYPES = (
-    "stt_partial",
-    "stt_final",
-    "agent_delta",
-    "agent_final",
-    "turn_started",
-    "interruption",
-    "turn_latency",
-)
 
 # Bound the per-turn latency bookkeeping so a session that never produces
 # bot audio cannot grow the pending map without limit.
@@ -152,7 +138,7 @@ class BrowserEventForwarder:
 
     @property
     def _send_tasks(self) -> set[asyncio.Task[Any]]:
-        """Compatibility inspection of scope-owned browser sends."""
+        """Sends that outlived their timeout."""
         return set(self._send_task_scope.tasks())
 
     def close(self) -> None:

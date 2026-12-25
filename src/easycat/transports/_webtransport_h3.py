@@ -222,9 +222,9 @@ class _H3SessionMixin(QuicConnectionProtocol):
 
         transport = WebTransportConnectionTransport(
             config=self._session_config,
-            _h3=self._h3,
-            _quic_protocol=self,
-            _session_id=event.stream_id,
+            h3=self._h3,
+            quic_protocol=self,
+            session_id=event.stream_id,
         )
         self._wt_transport = transport
         self._accepted_session_id = event.stream_id

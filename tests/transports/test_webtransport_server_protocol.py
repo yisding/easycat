@@ -27,7 +27,12 @@ from easycat.transports.webtransport import (
     WebTransportTransportConfig,
 )
 
-from ._webtransport_helpers import _aioquic_available, _FakeH3, _FakeQuicProtocol
+from ._webtransport_helpers import (
+    _aioquic_available,
+    _build_connection_transport,
+    _FakeH3,
+    _FakeQuicProtocol,
+)
 
 
 class TestWebTransportServerWiring:
@@ -423,9 +428,9 @@ class TestWebTransportServerWiring:
 
         late_protocol = _FakeQuicProtocol()
         late_transport = WebTransportConnectionTransport(
-            _h3=_FakeH3(),  # type: ignore[arg-type]
-            _quic_protocol=late_protocol,  # type: ignore[arg-type]
-            _session_id=0,
+            h3=_FakeH3(),  # type: ignore[arg-type]
+            quic_protocol=late_protocol,  # type: ignore[arg-type]
+            session_id=0,
         )
         assert server._can_accept_session() is False
         server._dispatch_session(late_transport)
@@ -509,7 +514,7 @@ class TestWebTransportServerWiring:
         )
         server._started = True
         server._accepting_sessions = True
-        transport = WebTransportConnectionTransport()
+        transport = _build_connection_transport()
         stop_error = RuntimeError("session stop failed once")
         session = SimpleNamespace(
             start=AsyncMock(),
@@ -557,7 +562,7 @@ class TestWebTransportServerWiring:
             return
 
         server = WebTransportServer(WebTransportTransportConfig(), _noop)
-        transport = WebTransportConnectionTransport()
+        transport = _build_connection_transport()
         first_error = RuntimeError("handler disconnect failed")
         retry_error = RuntimeError("server stop retry failed")
         session = SimpleNamespace(
@@ -853,9 +858,9 @@ class TestWebTransportServerWiring:
         def _make_transport() -> tuple[WebTransportConnectionTransport, _FakeQuicProtocol]:
             proto = _FakeQuicProtocol()
             t = WebTransportConnectionTransport(
-                _h3=_FakeH3(),  # type: ignore[arg-type]
-                _quic_protocol=proto,  # type: ignore[arg-type]
-                _session_id=0,
+                h3=_FakeH3(),  # type: ignore[arg-type]
+                quic_protocol=proto,  # type: ignore[arg-type]
+                session_id=0,
             )
             return t, proto
 
@@ -868,7 +873,7 @@ class TestWebTransportServerWiring:
         # Third session is over the cap → force-closed, handler not invoked.
         overflow, overflow_proto = _make_transport()
         server._dispatch_session(overflow)
-        assert overflow_proto.close_calls == [(0, "session cap reached")]
+        assert overflow_proto.close_calls == [(0, "server not accepting sessions")]
         assert len(server._handler_tasks) == 2
 
         release_handlers.set()
@@ -897,9 +902,9 @@ class TestWebTransportServerWiring:
         server._started = True
         server._accepting_sessions = True
         transport = WebTransportConnectionTransport(
-            _h3=_FakeH3(),  # type: ignore[arg-type]
-            _quic_protocol=_FakeQuicProtocol(),  # type: ignore[arg-type]
-            _session_id=0,
+            h3=_FakeH3(),  # type: ignore[arg-type]
+            quic_protocol=_FakeQuicProtocol(),  # type: ignore[arg-type]
+            session_id=0,
         )
 
         server._dispatch_session(transport)
@@ -926,9 +931,9 @@ class TestWebTransportServerWiring:
         server._started = True
         server._accepting_sessions = True
         transport = WebTransportConnectionTransport(
-            _h3=_FakeH3(),  # type: ignore[arg-type]
-            _quic_protocol=_FakeQuicProtocol(),  # type: ignore[arg-type]
-            _session_id=0,
+            h3=_FakeH3(),  # type: ignore[arg-type]
+            quic_protocol=_FakeQuicProtocol(),  # type: ignore[arg-type]
+            session_id=0,
         )
 
         server._dispatch_session(transport)
@@ -953,9 +958,9 @@ class TestWebTransportServerWiring:
         server._started = True
         server._accepting_sessions = True
         transport = WebTransportConnectionTransport(
-            _h3=_FakeH3(),  # type: ignore[arg-type]
-            _quic_protocol=_FakeQuicProtocol(),  # type: ignore[arg-type]
-            _session_id=0,
+            h3=_FakeH3(),  # type: ignore[arg-type]
+            quic_protocol=_FakeQuicProtocol(),  # type: ignore[arg-type]
+            session_id=0,
         )
         transport.connect = AsyncMock()
 

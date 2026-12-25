@@ -19,8 +19,6 @@ from easycat.events import (
     TurnStarted,
 )
 from easycat.transports._browser_events import (
-    BROWSER_EVENT_SCHEMA_VERSION,
-    BROWSER_EVENT_TYPES,
     BrowserEventForwarder,
 )
 
@@ -168,7 +166,6 @@ class TestBrowserEventForwarder:
             "turn_id": "t1",
         }
         assert sink.of_type("agent_final")[0]["text"] == "Hi! How can I help?"
-        assert set(types) <= set(BROWSER_EVENT_TYPES)
         forwarder.close()
 
     async def test_turn_latency_measures_stt_final_to_bot_audio(self, bus: EventBus, sink: _Sink):
@@ -401,6 +398,3 @@ class TestBrowserEventForwarder:
         await bus.emit(STTPartial(text="hi", turn_id="t1"))
 
         assert sink.payloads == []
-
-    def test_schema_version_is_stable(self):
-        assert BROWSER_EVENT_SCHEMA_VERSION == 1

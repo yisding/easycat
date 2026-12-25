@@ -100,7 +100,7 @@ def _make_connection_transports() -> dict[str, Any]:
             _FakeServerWS(),  # type: ignore[arg-type]
         ),
         "webrtc": WebRTCTransport(),
-        "webtransport_connection": WebTransportConnectionTransport(),
+        "webtransport_connection": _build_connection_transport(),
         "local": LocalTransport(),
     }
 
