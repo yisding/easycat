@@ -32,6 +32,7 @@ from easycat.session._stt_committer import STTCommitter
 from easycat.session._turn_context import TurnContext
 from easycat.session.turn_manager import TurnManager, TurnManagerState, TurnTakingConfig
 from easycat.timeouts import STTTimeoutError, TimeoutConfig
+from tests.session._turn_helpers import _await_provider_error_notification_parked
 from tests.session._wiring_helpers import make_wiring
 
 _EventT = TypeVar("_EventT")
@@ -155,21 +156,6 @@ def _new_turn(turn_id: str = "turn-1") -> TurnContext:
     turn = TurnContext(turn_id, CancelToken())
     turn.stt_has_uncommitted_audio = True
     return turn
-
-
-async def _await_provider_error_notification_parked(committer: STTCommitter) -> None:
-    """Join the Error-notification controller that parks a resistant handler.
-
-    The controller parks the handler only after its hard deadline plus a few
-    more loop iterations, so a fixed sleep past the deadline loses that race
-    when a CPU-starved loop fires both timers in the same iteration. A
-    controller that already finished has parked the handler and dropped out
-    of the scope, which leaves nothing to join.
-    """
-    controllers = committer._provider_error_runtime_scope.tasks(
-        f"{committer.PROVIDER_ERROR_TASK_NAME}_controller"
-    )
-    await asyncio.wait_for(asyncio.gather(*controllers), timeout=1)
 
 
 async def test_schedule_then_cancel_scheduled_cancels_task() -> None:
@@ -628,12 +614,7 @@ async def test_cancel_parks_cancellation_resistant_end_stream_until_it_finishes(
 
 async def test_repeated_parked_provider_end_attempts_prune_retired_owner_scopes() -> None:
     class _SettlesAfterParkingEndStreamSTT(_RecordingSTT):
-        """Ignore cancellation until the test releases the parked attempt.
-
-        A wall-clock settle time races ``cancel()``: on a CPU-starved loop the
-        timeout path can take longer than that window, so the provider finishes
-        before the attempt is parked and its owner scope is never retired.
-        """
+        """Ignores cancellation until the test releases it. A fixed time could pass too early."""
 
         def __init__(self) -> None:
             super().__init__()
@@ -892,12 +873,9 @@ async def test_commit_requested_journal_records_pending_commit_bytes() -> None:
 
 
 async def test_transport_track_label_stamped_on_unlabeled_final() -> None:
-    """An unlabeled provider FINAL gets the transport's inbound track stamped.
+    """The track is that of the transport when the STT names none, as most do.
 
-    Most STT providers leave ``STTEvent.track`` ``None``; for telephony the
-    transport (Twilio) declares an inbound-only capture via ``stt_track_label``
-    so the emitted ``STTFinal``/``STTPartial`` carry ``track="inbound"`` and
-    downstream telephony classifiers (the voicemail-pickup guard) can trust it.
+    The voicemail detection trusts only what was said on the inbound track.
     """
     stt = _RecordingSTT()
     committer, _stt, emitted, _no_turn, _tm = _make_committer(
@@ -953,12 +931,9 @@ async def test_non_endpoint_final_does_not_end_native_endpoint_turn() -> None:
 
 
 async def test_elevenlabs_reconnect_on_silent_fresh_socket_still_ends_native_turn() -> None:
-    """Regression: a socket drop after the user stopped talking hung the turn.
+    """A socket that drops after the caller stopped talking does not leave the turn open.
 
-    In native-endpointing mode the committer ends the turn only on an
-    endpoint-bearing FINAL. The fresh ElevenLabs socket receives only silence,
-    so its server VAD never commits; the provider's bounded reconnect fallback
-    must still deliver the cut-off transcript and end the turn.
+    The new socket hears only silence, so the provider itself must deliver the text it had.
     """
     from easycat.stt.elevenlabs import ElevenLabsSTT, ElevenLabsSTTConfig
 

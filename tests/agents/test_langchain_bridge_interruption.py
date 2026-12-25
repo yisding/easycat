@@ -65,12 +65,10 @@ class TestLangChainBridgeInterruption:
 
 
 class TestLangChainBridgePartialTurnOnCancel:
-    """A turn cancelled mid-stream (AgentRunner timeout / barge-in
-    ``aclose()``) lands in the ``BaseException`` cleanup path, which is
-    skipped by the normal history-recording code below it.  The bridge
-    must persist the partial turn there so a follow-up
-    ``apply_interruption()`` truncates *this* turn — not the previous
-    turn's assistant message (or a no-op on turn one)."""
+    """A turn that is closed in the middle stays in the history.
+
+    ``apply_interruption()`` would otherwise cut the reply of the turn before.
+    """
 
     async def test_partial_preserved_and_interruption_truncates_this_turn(self):
         class _HangingRunnable:
@@ -146,13 +144,11 @@ class TestLangChainBridgePartialTurnOnCancel:
 
 
 class TestAgentStageAclosePropagation:
-    """A barge-in ``aclose()`` on the consumer side must propagate down
-    the ``AgentStage → AgentRunner → LangChainBridge`` generator chain so
-    the bridge's ``BaseException`` cleanup persists the *partial* turn
-    synchronously — before the follow-up ``apply_interruption()``.  If the
-    close is not forwarded, the inner bridge is only GC-finalized later,
-    so ``apply_interruption()`` runs first and rewrites the *prior* turn's
-    assistant message instead of this one."""
+    """Closing the stage closes the bridge at once, which then keeps the partial turn.
+
+    ``apply_interruption()`` comes next. Were the bridge closed later, by the garbage collector,
+    it would rewrite the reply of the turn before.
+    """
 
     async def test_consumer_aclose_propagates_to_bridge_cleanup(self):
         class _HangingRunnable:
@@ -214,12 +210,7 @@ class TestAgentStageAclosePropagation:
 
 
 class TestLangChainBridgeCancelTokenStoreMirror:
-    """A cancel token tripped mid-stream (barge-in) breaks out through
-    the *normal* completion path, not the ``BaseException`` cleanup.  The
-    wrapped ``RunnableWithMessageHistory`` save listener never fired, so
-    the partial turn must still be mirrored into the backing store there
-    — or a follow-up ``apply_interruption()`` rewrites the *previous*
-    turn's stored assistant message."""
+    """A turn that a cancel token ends is saved in the store too, though it is not closed."""
 
     class _CancelAfter:
         """``is_cancelled`` is ``False`` for the first ``n`` checks then

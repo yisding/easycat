@@ -73,12 +73,7 @@ def concat_pcm16(chunks: Iterable[bytes]) -> bytes:
 
 
 async def decode_and_asr(pcm_bytes: bytes, *, sample_rate: int) -> str:
-    """Transcribe PCM16 audio via a reference STT (OpenAI Whisper).
-
-    Requires ``OPENAI_API_KEY``. Returns the transcript lowercased.
-    Raises ``RuntimeError`` if no API key is available — callers should
-    gate on ``OPENAI_API_KEY`` before calling.
-    """
+    """Transcribe PCM16 audio with OpenAI, in lower case. Raises without ``OPENAI_API_KEY``."""
     api_key = os.environ.get("OPENAI_API_KEY")
     if not api_key:
         raise RuntimeError("decode_and_asr requires OPENAI_API_KEY")
@@ -109,16 +104,10 @@ def trim_trailing_silence(
     rms_threshold: float = 0.01,
     keep_tail_ms: int = 60,
 ) -> bytes:
-    """Trim trailing near-silent samples off a PCM16 buffer.
+    """Cut the silence at the end of PCM16 audio down to ``keep_tail_ms``.
 
-    Walks the buffer from the end in ``window_ms`` steps until a window
-    with RMS above ``rms_threshold`` is found, then keeps ``keep_tail_ms``
-    of audio after it.  Used to stabilise TTS-rendered voice fixtures
-    so VAD doesn't cut off the "end of speech" *inside* the fixture
-    while the test client is still pacing chunks out — the
-    ``detection_ms < 0`` assertion in the latency probe becomes
-    flaky otherwise because different renders leave different amounts
-    of trailing silence.
+    The silence after a synthesized utterance varies from one rendering to the next. A long one
+    would end the turn while the test is still sending the utterance.
     """
     if not pcm:
         return pcm
@@ -143,14 +132,9 @@ def trim_trailing_silence(
 
 
 async def render_tts_pcm(text: str, *, voice: str = "alloy", trim_silence: bool = True) -> bytes:
-    """Render text to PCM16 @ 24 kHz using OpenAI TTS (for voice fixtures).
+    """Speak a text with OpenAI, as PCM16 at 24 kHz. Needs ``OPENAI_API_KEY``.
 
-    Requires ``OPENAI_API_KEY``.  By default, trailing near-silence is
-    trimmed down to a bounded tail so VAD doesn't see the fixture
-    ending mid-stream and fire ``VADStopSpeaking`` before the test
-    client has finished pacing chunks out (see
-    :func:`trim_trailing_silence`).  Pass ``trim_silence=False`` to get
-    the raw model output.
+    The silence at the end is trimmed, see :func:`trim_trailing_silence`.
     """
     api_key = os.environ.get("OPENAI_API_KEY")
     if not api_key:

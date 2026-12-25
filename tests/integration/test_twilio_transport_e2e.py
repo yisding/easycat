@@ -1,12 +1,4 @@
-"""End-to-end tests for the Twilio transport layer.
-
-Consolidates all Twilio-specific transport tests covering:
-- Full turn E2E with mulaw conversion
-- Media handling edge cases (outbound track filtering, invalid base64)
-- Mark auto-naming and DTMF interleaving
-- Barge-in with clear message
-- Disconnect and lifecycle (stop, multiple starts, send before/after stop)
-"""
+"""A Twilio media stream over a real socket: turns, marks, barge-in and the end of the call."""
 
 from __future__ import annotations
 

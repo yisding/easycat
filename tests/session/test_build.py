@@ -293,12 +293,7 @@ def test_a_vad_is_closed_when_the_agent_is_refused() -> None:
 def test_an_echo_canceller_failure_comes_before_the_transport_and_after_the_vad(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Construction order: VAD and noise precede echo, and echo precedes transport.
-
-    Failing the *echo* step pins two orderings the transport-failure test cannot
-    see: the parts built before it are already registered for rollback, and the
-    transport is never reached.
-    """
+    """The VAD is closed again, and no transport was made."""
     vad = _ClosableVAD()
     noise_reducer = _ClosableNoiseReducer()
     transports_built: list[object] = []

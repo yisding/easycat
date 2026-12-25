@@ -174,13 +174,7 @@ async def test_journaled_task_records_raised():
 
 
 async def test_turn_state_changed_recorded_on_transition():
-    """Every TurnManager state change must land as a journal record —
-    no more "why did it go to PROCESSING" bugs that require a logger
-    dump to answer.
-
-    Drive the transition directly via start_turn() / end_turn() so the
-    test doesn't depend on VAD timing.
-    """
+    """Every change of the turn state is in the journal."""
     journal = InMemoryRingBuffer(capacity=64)
     session = Session(_full_config(journal=journal))
     session._is_running = True
@@ -202,12 +196,7 @@ async def test_turn_state_changed_recorded_on_transition():
 
 
 def test_outbound_queue_default_policy_is_drop_newest():
-    """The played-back (TTS) queue must not use DROP_OLDEST.
-
-    Dropping the *oldest* unsent bot audio makes the listener hear the
-    utterance jump forward mid-sentence; DROP_NEWEST rejects only the
-    chunk offered while full and never evicts audio already queued.
-    """
+    """A full queue refuses new audio. Dropping the oldest would jump ahead in the sentence."""
     session = Session(_full_config())
     assert session._outbound_queue.policy == DropPolicy.DROP_NEWEST
 

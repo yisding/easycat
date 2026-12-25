@@ -24,12 +24,7 @@ from ._langgraph_bridge_support import (
 
 
 class TestLangGraphBridgeResumeBaseline:
-    """Constructing with an explicit ``thread_id`` resumes an existing
-    thread whose checkpointer may already hold a long history.  The
-    trail baseline must be seeded from the thread's current checkpoint
-    before the first turn so that turn records only its *own* new checkpoints
-    instead of re-walking (and duplicating) the entire persisted
-    history."""
+    """The first turn of a resumed thread records its own checkpoints, not the whole history."""
 
     def test_fresh_thread_has_no_seeded_baseline(self):
         graph = _MockCompiledGraph([], state=_MockState(checkpoint_id="cp-1"))
@@ -100,13 +95,10 @@ class TestLangGraphBridgeBoundThreadId:
 
 
 class TestLangGraphBridgeBoundCheckpointId:
-    """A caller may bind ``configurable.checkpoint_id`` (a LangGraph
-    resume/time-travel config: "run from this checkpoint").  LangGraph
-    treats a pinned ``checkpoint_id`` as "fork from here", so reusing it
-    every turn keeps forking the original snapshot and ``get_state``
-    reads stale state — losing all conversation progress after the first
-    resumed turn.  It must be a one-shot cursor: the baseline seed and
-    the stream of the first turn, then dropped."""
+    """A ``checkpoint_id`` in the config is where the first turn starts, and only the first.
+
+    LangGraph starts at it every time it sees it, so the conversation would never move on.
+    """
 
     def test_resume_cursor_captured_at_construction(self):
         graph = _ConfigRecordingGraph("t-resume", "cp-pinned")
@@ -152,12 +144,7 @@ class TestLangGraphBridgeBoundCheckpointId:
 
 
 class TestLangGraphBridgeBaselineAfterStateWrite:
-    """``replace_last_assistant_text`` / ``apply_interruption`` /
-    interruption notes call ``update_state`` *between* turns,
-    creating a fresh checkpoint.  The trail baseline must advance to it
-    so the next turn's checkpoint trail doesn't re-record that
-    rewrite/interruption checkpoint as a ``state_snapshot`` belonging to
-    the *following* user turn."""
+    """A checkpoint that the bridge itself makes between two turns belongs to neither."""
 
     def _turn_one_graph(self) -> _MockCompiledGraph:
         state = _MockState(

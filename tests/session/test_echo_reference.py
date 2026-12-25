@@ -60,12 +60,7 @@ async def test_aec_reference_failure_does_not_abort_delivery():
 
 
 class _DrainRefTransport(_FakeTransport):
-    """Delivery-reporting transport that exposes an AEC reference drain queue.
-
-    Mirrors LocalTransport / the WebRTC outbound source: the output callback
-    accumulates far-end (speaker) frames at playback time and the session drains
-    them via ``drain_aec_reference_frames()`` before the near-end mic frame.
-    """
+    """Knows what its speaker has played, as the microphone and WebRTC transports do."""
 
     reports_audio_delivery = True
 
@@ -101,11 +96,10 @@ async def test_played_audio_is_fed_before_the_next_microphone_frame():
 
 
 async def test_drain_path_preserves_reference_format_instead_of_using_mic_format():
-    """A typed WebRTC reference must reach AEC with its true far-end rate.
+    """Played audio keeps its own sample rate.
 
-    Advanced configurations can intentionally disable TTS/transport alignment.
-    Preserving 24 kHz here lets LiveKitAEC's existing 24 kHz-vs-16 kHz guard
-    reject the mismatch instead of processing mislabeled PCM.
+    A canceller refuses a rate that differs from the microphone's, and cannot do so when the
+    audio carries the wrong label.
     """
     reference = AudioChunk(data=b"\x01\x02" * 240, format=PCM16_MONO_24K)
     transport = _DrainRefTransport([reference])

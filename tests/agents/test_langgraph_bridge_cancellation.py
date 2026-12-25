@@ -28,11 +28,11 @@ from ._langgraph_bridge_support import (
 
 
 class TestLangGraphBridgePartialTurnOnCancel:
-    """A turn cancelled mid-stream (timeout / barge-in ``aclose()``)
-    never lets its node return, so the partial assistant output the
-    caller already heard is missing from the checkpoint.  The bridge
-    must commit it so a follow-up ``apply_interruption()`` truncates
-    *this* turn rather than corrupting the previous one."""
+    """The part of a reply that the caller heard goes into the checkpoint when a turn is closed.
+
+    The node never returned, so the graph has not saved it. ``apply_interruption()`` would
+    otherwise cut the reply of the turn before.
+    """
 
     async def test_partial_committed_then_interruption_truncates_this_turn(self):
         class _HangingGraph(_MockCompiledGraph):
@@ -123,11 +123,7 @@ class TestLangGraphBridgePartialTurnOnCancel:
 
 
 class TestLangGraphBridgePartialCommitOnCancelToken:
-    """A cancel token tripped mid-stream breaks out through the *normal*
-    completion path (not the ``BaseException`` cleanup), so the partial
-    assistant text must still be committed to the checkpoint there — or a
-    follow-up ``apply_interruption()`` rewrites the *previous* turn's AI
-    message and corrupts prior LangGraph conversation state."""
+    """A turn that a cancel token ends is saved in the checkpoint too, though it is not closed."""
 
     async def test_partial_committed_so_interruption_targets_this_turn(self):
         prior_ai = _MockMessage("assistant", "prior reply", message_id="m-prev")
@@ -159,12 +155,7 @@ class TestLangGraphBridgePartialCommitOnCancelToken:
 
 
 class TestLangGraphBridgeNoAiMessageThisTurn:
-    """A *successful* turn can leave the checkpoint ending at the user's
-    message — a router branch that only narrates via
-    ``get_stream_writer`` or returns ``{}`` appends no ``AIMessage``.
-    The cancelled-turn flag does not cover this, so the history rewrite
-    must bound its backward scan at the latest user turn and no-op
-    rather than reach back and corrupt the *previous* turn's reply."""
+    """A turn can succeed and leave no message. The reply of the turn before stays as it is."""
 
     def _custom_only_turn_state(self) -> tuple[_MockCompiledGraph, _MockMessage]:
         prior_ai = _MockMessage("assistant", "prior reply", message_id="m-prev")

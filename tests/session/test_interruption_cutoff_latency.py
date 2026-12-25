@@ -1,10 +1,6 @@
-"""``easycat.interruption.cutoff_latency`` emission on barge-in.
+"""A barge-in records ``easycat.interruption.cutoff_latency``, up to the cleared playback.
 
-The histogram is declared in ``_internal/telemetry.METRIC_DEFINITIONS`` and is
-emitted by ``Session.cancel_turn`` once playback has actually been cleared on
-the transport (barge-in initiation → transport clear). These tests drive a
-barge-in through a Session wired with stub providers and assert the histogram
-is recorded, and that a non-barge-in cancel does not record it.
+A turn that is cancelled for another reason does not.
 """
 
 from __future__ import annotations

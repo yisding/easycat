@@ -302,13 +302,9 @@ class _BlockingRemoteStream:
 
 
 class _AdvanceThenBlockStream:
-    """Delivers event 0, then advances ``last_sequence`` to 1 and blocks
-    *before* yielding event 1.
+    """Yields one event, then counts the next one in ``last_sequence`` and blocks before it.
 
-    A barge-in during the block drops the undelivered event 1 even though
-    ``last_sequence`` has already moved past it -- mirroring the
-    ``until_cancelled`` race where the loop body never runs for an
-    event whose sequence the stream already counted.
+    A barge-in there loses an event that the stream has already counted.
     """
 
     def __init__(self) -> None:

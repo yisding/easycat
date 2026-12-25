@@ -259,17 +259,10 @@ async def test_run_streaming_agent_action_drain_triggers_stop() -> None:
 
 
 async def test_run_streaming_agent_quiet_turn_still_drains_actions() -> None:
-    """A queued action must still run when the agent speaks no text at all.
+    """An action that a tool queued runs even when the agent says nothing.
 
-    ``_settle_turn_after_tts`` only drains queued ``SessionActions`` (and
-    clears a stuck ``no_interrupt`` guard) through the ``st.synth_started``
-    branch, which requires a TTS payload to have actually been queued. An
-    agent that ends the call via a tool without also speaking a final line
-    (``invoke`` yields no ``text_delta``, only an empty ``done``) never
-    queues TTS audio, so ``synth_started`` stays ``False`` and the fallback
-    path in ``run_streaming_agent`` only resets turn-manager state -- the
-    pending ``end_call`` action, and its ``no_interrupt=True`` barge-in
-    guard, were silently orphaned forever.
+    No audio of the turn drains then, so the settling of the turn itself has to run the action
+    and lift its ``no_interrupt`` guard.
     """
     actions = SessionActions()
     actions.end_call(reason="done")
@@ -299,12 +292,9 @@ async def test_run_streaming_agent_quiet_turn_drains_transfer_call() -> None:
 
 
 async def test_run_streaming_agent_cancelled_quiet_turn_fences_actions() -> None:
-    """A *cancelled* quiet turn drops its actions instead of running them.
+    """A caller who interrupts must not be hung up on by the turn that they interrupted.
 
-    The requesting turn was cancelled, so its ``end_call`` intent is stale:
-    a caller who just barged in must not have the call ended on them. The
-    queue is fenced with a ``SessionActionFailed`` record per action, and the
-    barge-in guard is released all the same.
+    Each queued action leaves a ``SessionActionFailed``, and the barge-in guard is lifted.
     """
     actions = SessionActions()
     actions.end_call(reason="done")
@@ -475,12 +465,7 @@ async def test_agent_failure_fallback_respects_classification_gate() -> None:
 
 
 class _GateFlushingTTS(FakeTTS):
-    """Flips the gate to flushed right after synthesizing a payload.
-
-    Models the answering-machine/human classifier completing mid-turn:
-    ``_is_gated()`` is True when the first TTS payload is snapshotted but
-    False by the time the post-loop branch runs.
-    """
+    """Opens the gate right after the first payload, as a call classifier does in mid-turn."""
 
     def __init__(self, gate: _Gate) -> None:
         super().__init__()
@@ -493,13 +478,9 @@ class _GateFlushingTTS(FakeTTS):
 
 
 async def test_gated_opener_preserves_turn_when_gate_flushes_mid_synthesis() -> None:
-    """Regression: a gated opener whose gate flushes mid-synthesis must
-    keep ``session._turn`` alive for gated-replay mark accounting.
+    """A reply that began behind the gate keeps its turn when the gate opens during synthesis.
 
-    ``_process_tts`` snapshots ``gated`` at first-payload time; re-reading
-    ``_is_gated()`` live in the post-loop branch would (after the gate
-    flushed) take the ``_reset_turn_state()`` path and null the turn
-    pointer the gated replay still needs.
+    The replay of the gated audio still needs the turn for its playback marks.
     """
     gate = _Gate()
     tts = _GateFlushingTTS(gate)
@@ -1092,10 +1073,7 @@ async def test_suppressed_playback_keeps_draining_a_streaming_producer() -> None
     assert not [e for e in errors if isinstance(e.exception, AgentTimeoutError)], (
         "a suppressed-playback turn must not time out the agent"
     )
-    # Nothing was synthesized while suppressed...
     assert session._config.tts.synthesized_texts == []
-    # ...but the discarded payloads are still recorded for interruption
-    # estimation, exactly as the single-payload break path used to record one.
     assert session._turn_manager.state == TurnManagerState.IDLE
 
 

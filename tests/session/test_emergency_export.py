@@ -1,9 +1,6 @@
-"""Tests for the opt-in emergency debug-bundle export hook.
+"""A process that ends with a session still open exports its debug bundle, when asked to.
 
-Covers the process-wide registry behind a single shared ``sys.excepthook`` +
-``atexit`` hook: arming exports on an uncaught exception, chaining multiple
-sessions keeps the excepthook chain restorable, unregister is idempotent, and
-the default (no opt-in) installs nothing.
+All sessions share one ``sys.excepthook`` and one ``atexit`` hook.
 """
 
 from __future__ import annotations

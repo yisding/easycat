@@ -89,11 +89,10 @@ class TestLangChainBridgeHistoryStoreSync:
         assert _content_of_history_item(bridge._message_history[-1]) == "clean"
 
     async def test_partial_turn_mirrored_into_store_on_cancel(self):
-        """A mid-stream cancel skips the wrapper's end-of-run save
-        listener, so the partial turn never lands in the backing store.
-        The bridge must mirror it there or a follow-up
-        ``apply_interruption()`` (which mirrors its rewrite into the same
-        store) would truncate the *previous* turn's assistant message."""
+        """A runnable saves a turn only when it ends, so the bridge saves an interrupted one.
+
+        ``apply_interruption()`` would otherwise cut the reply of the turn before.
+        """
 
         class _HangingHistoryRunnable:
             def __init__(self) -> None:
@@ -205,12 +204,10 @@ class TestLangChainBridgeCustomHistoryFactoryConfig:
 
 
 class TestLangChainBridgeSingleCustomHistoryKey:
-    """LangChain calls ``get_session_history`` *positionally* with a
-    single custom ``history_factory_config`` id's value
-    (``configurable['conversation_id']``).  The bridge must resolve the
-    same store — probing with the synthesized ``session_id`` instead
-    targets a different/empty store while the real conversation store
-    keeps the raw, untruncated assistant message."""
+    """The bridge finds the store under the key that the runnable was given.
+
+    Any other value would name an empty store, and the real one would keep the uncut reply.
+    """
 
     async def _bridge_after_turn(self) -> tuple[Any, Any, Any]:
         runnable = _SingleCustomKeyHistoryRunnable("raw reply")
@@ -242,13 +239,10 @@ class TestLangChainBridgeSingleCustomHistoryKey:
 
 
 class TestLangChainBridgeResetBeforeFirstTurn:
-    """``reset()`` can fire before any turn (a fresh session reused
-    immediately).  ``_resolved_session_id`` / ``_resolved_configurable``
-    are only populated by the first ``_stream_config``, so the store
-    lookup must fall back to the turn-independent constructor args
-    (explicit ``session_id=`` / custom ``config=`` keys) — otherwise the
-    backing store is left intact and the wrapped runnable reloads stale
-    persisted messages on its first invoke."""
+    """``reset()`` clears the history store even when no turn has resolved its session id yet.
+
+    Otherwise the runnable would load the messages of the last conversation in its first turn.
+    """
 
     async def test_reset_clears_store_with_explicit_session_id(self):
         runnable = _FakeHistoryRunnable("raw reply")

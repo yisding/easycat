@@ -1,10 +1,4 @@
-"""Tests for the ``easycat`` logging surface.
-
-Covers library hygiene (NullHandler / no ``basicConfig`` on import),
-correlation-id enrichment, the opt-in JSON formatter, console-handler
-ownership/idempotency, and the degraded-journal WARNING path — all via real
-``caplog`` records rather than mocks.
-"""
+"""What a user sees of the logs of ``easycat``: ids, JSON lines, handlers and one warning."""
 
 from __future__ import annotations
 
@@ -45,12 +39,7 @@ from tests._sessions import make_app
 
 @pytest.fixture
 def easycat_logger_state():
-    """Snapshot and restore the ``easycat`` logger's mutable state.
-
-    ``enable_console_logging`` attaches handlers and flips ``propagate``; without
-    restoring it, that state would leak into other tests (and break ``caplog``,
-    which relies on propagation reaching the root handler).
-    """
+    """Restore the handlers and the level of the ``easycat`` logger, which ``caplog`` needs."""
     logger = logging.getLogger("easycat")
     handlers = logger.handlers[:]
     level = logger.level
@@ -67,12 +56,7 @@ def easycat_logger_state():
 
 @pytest.fixture(autouse=True)
 def _reset_correlation_context():
-    """Ensure each test starts with unbound correlation ids.
-
-    Session/turn tests elsewhere bind ids into the module-level ``ContextVar``
-    slots and do not reset them; without this, collection order would leak a
-    stale id into the unbound-default assertions here.
-    """
+    """Unbind the session and turn ids that another test may have left."""
     bind_session(None)
     bind_turn(None)
     yield
@@ -201,14 +185,9 @@ async def test_session_stop_restores_session_log_context() -> None:
 
 
 async def test_session_stop_in_different_task_does_not_raise() -> None:
-    """Cross-task ``stop()`` must not break teardown.
+    """``stop()`` works in another task than ``start()``, as in ``SessionManager.stop_all()``.
 
-    Mirrors ``SessionManager.stop_all()``, which gathers each ``stop()`` as a
-    fresh task: ``start()`` binds the session-log token in one context, and the
-    gathered ``stop()`` runs in another, so ``ContextVar.reset(token)`` would
-    raise ``ValueError`` ("Token was created in a different Context"). The
-    guarded reset must swallow that so ``stop()`` completes and ``_stopping`` is
-    cleared.
+    A ``ContextVar`` token cannot be reset in another context, and that must not stop the teardown.
     """
     session = Session(
         SessionParts(

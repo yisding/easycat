@@ -129,12 +129,7 @@ class TestLocalLlamaAgentsBridge:
         assert bridge.snapshot_state().fields["has_context"] is True
 
     async def test_early_generator_close_cancels_running_workflow(self, fake_workflows_modules):
-        """Closing invoke() mid-stream (GeneratorExit) must stop the workflow.
-
-        A text-session interruption aclose()s the invoke generator instead of
-        setting the cancel_token; without propagating that close into the
-        inner stream the workflow keeps running and contaminates later turns.
-        """
+        """Closing ``invoke()`` stops the workflow, as a text session does to interrupt a turn."""
         workflow = _BlockingWorkflow()
         handler = workflow.handler
         bridge = LlamaAgentsBridge(workflow=workflow)
@@ -277,16 +272,9 @@ class TestLocalLlamaAgentsBridge:
         assert workflow.handler.stream_calls == 1
 
     async def test_paused_local_stream_survives_wrapper_finalization(self, fake_workflows_modules):
-        """A HITL pause must keep the saved live stream open even after the
-        abandoned cancellation wrapper is finalized.
+        """The stream of a workflow that waits for the user stays open until the next turn.
 
-        On the normal Session path invoke() runs with a cancel_token and many
-        awaits elapse between user turns, so the abandoned
-        until_cancelled wrapper is garbage-collected and its
-        finalizer aclose()s its source. Before the fix that closed the very
-        stream saved as _pending_local_stream, so the resumed turn streamed
-        nothing from the post-response cursor and the workflow's answer was
-        lost.
+        The ``until_cancelled`` wrapper around it is collected before that, and closes its source.
         """
         workflow = _HitlWorkflow()
         bridge = LlamaAgentsBridge(workflow=workflow)

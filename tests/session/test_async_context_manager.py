@@ -1,9 +1,4 @@
-"""Tests for ``async with session:`` and ``session.wait_ended()``.
-
-Peripheral-dx-onboarding.md calls for httpx-style async context
-manager support so users who already own an asyncio loop don't have
-to touch signal handling or shutdown order.
-"""
+"""``async with session:`` starts the session, and stops it on the way out."""
 
 from __future__ import annotations
 

@@ -1,8 +1,6 @@
-"""Run the public bridge contract kit against first-party adapter objects.
+"""The contract kit against the bridges of EasyCat, with the real agent frameworks.
 
-Each optional-SDK factory skips independently. The nightly extras matrix
-installs one extra per cell, so the corresponding class executes against the
-real framework while unrelated classes remain skipped.
+A class is skipped when its framework is not installed. The nightly run has each of them.
 """
 
 from __future__ import annotations

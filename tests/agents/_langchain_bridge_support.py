@@ -70,11 +70,10 @@ class _InMemoryStore:
 
 
 class _FakeHistoryRunnable:
-    """Duck-types ``RunnableWithMessageHistory``: each turn persists the
-    user input + model output into a per-session store and (the real
-    wrapper) rebuilds the prompt history from it, *overwriting* the
-    bridge's ``history`` key.  So shadow-list-only edits are invisible
-    to the next turn unless mirrored into this store."""
+    """Stands in for ``RunnableWithMessageHistory``, which keeps the messages in a store.
+
+    It builds every prompt from that store, and ignores the ``history`` that the bridge sends.
+    """
 
     def __init__(self, reply: str) -> None:
         self._reply = reply
@@ -97,11 +96,10 @@ class _FakeHistoryRunnable:
 
 
 class _CopyReturningStore:
-    """Duck-types a backend-backed ``BaseChatMessageHistory`` (SQL /
-    Redis / file): ``.messages`` rebuilds a *fresh copy* (new list, new
-    dict objects) from the backend on every access, so an in-place edit
-    of the returned list never reaches the backend.  Only ``clear()`` +
-    ``add_messages()`` mutate the backend."""
+    """A history in a database: ``messages`` is a new copy each time, so editing it does nothing.
+
+    Only ``clear()`` and ``add_messages()`` change the database.
+    """
 
     def __init__(self) -> None:
         self._backend: list[Any] = []
@@ -177,12 +175,10 @@ class _CustomKeyHistoryRunnable:
 
 
 class _SingleCustomKeyHistoryRunnable:
-    """Duck-types ``RunnableWithMessageHistory`` wrapped with a *single*
-    custom ``history_factory_config`` key (``conversation_id``).  Like
-    real LangChain, the store is keyed by that key's *value* and the
-    factory takes one positional arg — so probing it with the
-    synthesized ``session_id`` (the pre-fix behaviour) succeeds without
-    a ``TypeError`` and silently resolves a *different* store."""
+    """Finds its store by a key of its own, ``conversation_id``, and never by ``session_id``.
+
+    Its factory takes one argument, and makes a new store for any value.
+    """
 
     def __init__(self, reply: str) -> None:
         self._reply = reply

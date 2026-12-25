@@ -66,12 +66,7 @@ class TestLangGraphBridgeConstruction:
             LangGraphBridge(GraphFalseCP())
 
     def test_rejects_graph_with_true_checkpointer(self):
-        """``graph.compile(checkpointer=True)`` is the inherit-from-parent
-        sentinel: ``graph.checkpointer`` is the literal ``True`` (no real
-        checkpointer).  ``not True`` is ``False`` so a naive falsy check
-        accepts it, but the first ``invoke()`` raises ``RuntimeError:
-        checkpointer=True cannot be used for root graphs``.  The bridge
-        must reject it at construction with its actionable error."""
+        """``checkpointer=True`` is that of the parent graph, and a root graph has no parent."""
 
         class GraphTrueCP:
             checkpointer = True
@@ -196,13 +191,10 @@ class TestLangGraphBridgeInvoke:
         assert [event.kind for event in events][-1] == "done"
 
     async def test_agent_runner_timeout_closes_open_cursors(self):
-        """The default ``AgentRunner`` enforces its timeout by
-        cancelling the bridge's pending ``__anext__``
-        (``asyncio.CancelledError``) and then ``aclose()``-ing it
-        (``GeneratorExit``).  Neither is an ``Exception``, so the
-        ``except Exception`` cleanup is skipped — open workflow/model
-        and agent cursors must still get ``unit_exited`` records so the
-        recorder's stack invariant holds."""
+        """A timeout ends every unit that is open.
+
+        The bridge sees it as ``CancelledError`` and ``GeneratorExit``, which are no ``Exception``.
+        """
 
         class _HangingGraph(_MockCompiledGraph):
             def astream_events(self, input: Any, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
@@ -236,12 +228,10 @@ class TestLangGraphBridgeInvoke:
         assert names.count("unit_entered") == names.count("unit_exited") == 3
 
     async def test_parallel_nodes_do_not_violate_recorder_stack(self):
-        """A ``StateGraph`` fan-out can start two parallel nodes (each
-        invoking a model) before either finishes, so ``on_chain_end`` /
-        ``on_chat_model_end`` events can arrive while a sibling cursor
-        is still on the recorder's stack top.  The bridge defers each
-        non-top close until the obstructing sibling(s) end so the
-        recorder's strict LIFO invariant is preserved."""
+        """Nodes that run at once may end in any order, and the recorder wants the last one first.
+
+        The bridge holds back the end of a unit until those above it have ended.
+        """
         scripted = [
             _node_start("research", "n-a"),
             _node_start("write", "n-b"),
@@ -364,14 +354,11 @@ class TestLangGraphBridgeInvoke:
         assert any(r.name == "cancellation_boundary" for r in records)
 
     async def test_checkpoint_trail_recorded_from_real_history(self):
-        """LangGraph 1.1.x node events carry ``langgraph_step`` but no
-        ``checkpoint_id``, so the per-step trail is reconstructed from
-        the checkpointer's real ``get_state_history`` after the turn.
-        Across turns the bridge remembers its prior-turn final
-        checkpoint and walks history back only to that boundary, so
-        each turn records exactly its own checkpoints — once, in
-        chronological order — without re-recording earlier turns or
-        paying an extra pre-turn ``get_state`` round-trip."""
+        """Each turn records its own checkpoints once, in the order they were made.
+
+        LangGraph's events do not name them, so the bridge reads the checkpointer's history after
+        the turn, back to the last checkpoint of the turn before.
+        """
         scripted = [_node_start("planner", "n1"), _node_end("planner", "n1")]
         graph = _MockCompiledGraph(
             scripted,
@@ -406,11 +393,7 @@ class TestLangGraphBridgeInvoke:
         assert refs2 == ["langgraph:cp-mid", "langgraph:cp-final"]
 
     async def test_checkpoint_trail_iterates_history_lazily(self):
-        """``get_state_history`` may be backed by a persistent/remote
-        checkpointer that fetches each checkpoint lazily.  The trail walk
-        must stop at the prior-turn baseline instead of materializing the
-        whole thread, so a long/resumed thread pays O(this turn) — not
-        O(total history) — fetches and memory every turn."""
+        """The history is read back to the last turn only. A thread can be long, and remote."""
         consumed: list[str] = []
 
         class _LazyHistoryGraph(_MockCompiledGraph):
@@ -446,13 +429,11 @@ class TestLangGraphBridgeInvoke:
         assert consumed == ["cp-final", "cp-mid", "cp-prev"]
 
     async def test_turn_context_prepended_to_messages_input(self):
-        """Per-turn system/developer context must be forwarded into the
-        graph's ``messages`` input so messages-state graphs see
-        session-provided instructions (caller-id, system prefix, etc.).
-        Filtering out user/assistant items avoids duplicating state that
-        the graph's checkpointer already owns.  The injected context
-        carries a stable ``id`` so it can be removed afterwards (see
-        ``test_transient_context_purged_after_turn``)."""
+        """The system messages of a turn come before the user's, and nothing else of the context.
+
+        The checkpointer already has the conversation. The messages have an id, so that they can be
+        taken out after the turn.
+        """
 
         captured: dict[str, Any] = {}
 
@@ -554,12 +535,7 @@ class TestLangGraphBridgeInvoke:
         assert workflow_nodes[0].data["display_name"] == "planner"
 
     async def test_state_fetch_failure_does_not_replay_previous_turn(self):
-        """A non-streaming graph whose ``get_state()`` fails on a later
-        turn (transient/custom checkpointer error) must not surface the
-        *previous* turn's final ``AIMessage`` as this turn's
-        ``done.text``/``structured_output``.  The stale tail is cleared
-        at turn start, so the fallback degrades to this turn's output
-        instead of speaking the prior reply again."""
+        """A turn whose state cannot be read must not repeat the reply of the turn before."""
 
         class _FlakyGraph(_MockCompiledGraph):
             def __init__(self, scripted: list[dict[str, Any]], *, state: _MockState) -> None:

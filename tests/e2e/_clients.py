@@ -1,9 +1,4 @@
-"""Wire-level voice clients used by E2E tests.
-
-Each client opens a real socket (or peer connection) to the pipeline's
-transport, streams real PCM audio in, and collects what comes back.
-These clients do NOT mock any part of the transport protocol.
-"""
+"""Clients that speak the wire protocols over a real socket, and keep what comes back."""
 
 from __future__ import annotations
 
@@ -158,12 +153,7 @@ class WSVoiceClient:
         idle_for_s: float = 1.5,
         max_wait_s: float = 60.0,
     ) -> bytes:
-        """Collect outbound bytes until no new bytes arrive for
-        ``idle_for_s`` seconds (or ``max_wait_s`` total elapses).
-
-        Use this for voice-round-trip tests where we want to capture a
-        whole TTS response rather than the first N bytes.
-        """
+        """Collect audio until none has come for ``idle_for_s``, at most ``max_wait_s`` in all."""
         last_size = 0
         last_change = asyncio.get_event_loop().time()
         start = last_change
@@ -207,12 +197,7 @@ class WSVoiceClient:
 
 @dataclass
 class TwilioVoiceClient:
-    """Twilio Media Streams client that talks to ``TwilioConnectionTransport``.
-
-    Follows the Twilio wire protocol: ``connected`` -> ``start`` ->
-    ``media`` (base64 μ-law 8 kHz) -> ``mark`` / ``stop``. Collects
-    outbound ``media``, ``mark``, and ``clear`` messages.
-    """
+    """Speaks the Media Streams protocol, with audio in base64 as 8 kHz μ-law."""
 
     url: str
     stream_sid: str = "MZ_test_stream"

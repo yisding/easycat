@@ -86,13 +86,10 @@ def _current_turn_log_context() -> str:
 
 
 async def _await_provider_error_notification_parked(committer: STTCommitter) -> None:
-    """Join the Error-notification controller that parks a resistant handler.
+    """Wait until the controller has given up on a handler that resists cancellation.
 
-    The controller parks the handler only after its hard deadline plus a few
-    more loop iterations, so a fixed sleep past the deadline loses that race
-    when a CPU-starved loop fires both timers in the same iteration. A
-    controller that already finished has parked the handler and dropped out
-    of the scope, which leaves nothing to join.
+    It does that a few loop iterations after its deadline, so a fixed sleep would sometimes be
+    too short. A controller that has finished is gone from the scope, and nothing is left to join.
     """
     controllers = committer._provider_error_runtime_scope.tasks(
         f"{committer.PROVIDER_ERROR_TASK_NAME}_controller"

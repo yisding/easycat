@@ -28,13 +28,9 @@ def make_chunk(n_bytes: int = 640) -> AudioChunk:
 
 
 async def recv_ws_json(ws: Any, expected_type: str, *, timeout: float = 3.0) -> dict[str, Any]:
-    """Receive WS text frames until one with ``type == expected_type`` arrives.
+    """Receive JSON frames until one of the type arrives; frames of a session come in any order.
 
-    The WS wire protocol interleaves session event frames (``turn_started``,
-    ``stt_final``, ``turn_latency``, …) with control frames on the same
-    socket, so readers must dispatch by ``type`` instead of assuming order.
-    Fails if a binary frame arrives first — ``audio_format`` is guaranteed to
-    precede audio.
+    Fails when a binary frame comes first, because ``audio_format`` must precede the audio.
     """
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout

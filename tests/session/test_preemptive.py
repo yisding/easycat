@@ -319,12 +319,7 @@ async def test_turn_teardown_cancels_preemptive_generation(lifecycle_method: str
 
 
 class _SlowUnwindAgent:
-    """Simple agent whose ``run()`` blocks, then unwinds cancellation slowly.
-
-    On cancellation it sets ``cancel_seen`` and holds the CancelledError
-    until ``release`` is set, giving tests a deterministic drain window in
-    which the *caller* of a cancel-and-drain helper can itself be cancelled.
-    """
+    """Blocks in ``run()``, and does not give in to a cancellation until ``release`` is set."""
 
     def __init__(self) -> None:
         self.started = asyncio.Event()
@@ -345,13 +340,7 @@ class _SlowUnwindAgent:
 
 
 async def test_trailing_stt_final_after_take_does_not_restart_preemptive_generation() -> None:
-    """A final flushed during the end-of-speech drain must not spawn a second run().
-
-    Deepgram-style providers can flush two final segments while ``end_stream``
-    drains. Once ``handle_end_of_speech`` passes the turn's take point, a
-    trailing STTFinal must not start new speculative work that would overlap
-    the confirmed ``run()`` for the same turn.
-    """
+    """An STT may send another final while its stream ends. The agent has been asked by then."""
 
     class BlockingSimpleAgent:
         def __init__(self) -> None:

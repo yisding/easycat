@@ -185,11 +185,7 @@ def _fake_add_messages(*args: Any, **kwargs: Any) -> Any:
 
 
 class _ReducerChannel:
-    """Duck-types an ``Annotated[list, add_messages]`` reducer channel.
-
-    Its ``.operator`` has the same name shape as LangGraph's
-    ``add_messages`` reducer so these duck-typed tests do not need the
-    real optional package installed."""
+    """A channel with the ``add_messages`` reducer, which the bridge knows by its name."""
 
     def __init__(self) -> None:
         self.operator = _fake_add_messages

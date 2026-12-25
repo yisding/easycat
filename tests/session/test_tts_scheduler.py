@@ -580,12 +580,7 @@ async def test_begin_synthesis_cancels_provider_when_lifecycle_dispatch_fails() 
 
 
 async def test_synthesize_short_circuits_when_playback_suppressed() -> None:
-    """``is_playback_suppressed=True`` short-circuits future synth calls.
-
-    This mirrors the contract used by the streaming agent loop: the
-    consumer checks ``scheduler.is_playback_suppressed`` before calling
-    into the synthesizer to drop pending payloads.
-    """
+    """The consumer of a reply drops its payloads while the playback is suppressed."""
     tts = _RecordingTTS(chunks=1)
     scheduler, _ = _build_scheduler(tts=tts)
 
@@ -668,12 +663,9 @@ async def test_detached_cancel_drains_only_captured_turn_task() -> None:
 
 
 async def test_cancel_from_adopted_child_leaves_enclosing_turn_task_running() -> None:
-    """A cancel issued inside the turn's own child task must not cancel its parent.
+    """A cancel from inside the turn does not cancel the turn's own task.
 
-    The streaming TTS consumer runs as a child of the ``on_turn_ended`` task
-    published as ``active_turn_task``. Cancelling that parent from the child
-    cancelled the child's own awaiter and then awaited it from inside the
-    child: a circular cancel/await that ended in ``RecursionError``.
+    That task waits for the caller of the cancel, so both would wait for each other.
     """
     tts = _RecordingTTS()
     scheduler, _ = _build_scheduler(tts=tts)
@@ -731,13 +723,10 @@ async def test_cancel_from_adopted_grandchild_leaves_enclosing_turn_task_running
 
 
 async def test_detached_finish_from_adopted_child_does_not_deadlock() -> None:
-    """A detached drain started inside the turn must not await the turn itself.
+    """A handler inside the turn may cancel the turn without waiting for itself.
 
-    ``Session.cancel_turn()`` captures the turn via ``request_turn_cancel()``
-    and drains it from a fresh ``tts_turn_cancel_cleanup`` task. When the
-    caller is a handler inside the turn's own TTS consumer, that fresh task is
-    not adopted: had it received the enclosing turn task, it would wait on the
-    caller's own awaiter, which in turn waits on the caller.
+    ``cancel_turn()`` drains the turn in a task of its own. That task must not wait for the turn
+    when the turn waits for the handler that called it.
     """
     tts = _RecordingTTS()
     scheduler, _ = _build_scheduler(tts=tts)

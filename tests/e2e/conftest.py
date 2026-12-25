@@ -1,16 +1,8 @@
-"""Shared fixtures for end-to-end tests.
+"""Utterances, servers and sessions for the end-to-end tests.
 
-Voice fixtures: a session-scoped fixture that renders a handful of real
-utterances via OpenAI TTS (16 kHz PCM16) and caches them on disk. Tests
-that need voice audio depend on this fixture; it skips the whole test
-suite if ``OPENAI_API_KEY`` isn't present.
-
-Server helpers: ``start_ws_server`` and ``start_twilio_server`` spin up
-a real localhost WebSocket server bound to a free port, wire a
-session-factory callback into the handler, and return a handle the test
-can connect to. The handler saves the constructed ``Session`` on the
-handle so tests can inspect its ``journal`` after the turn, including
-after a clean ``session.stop()``.
+``voice_fixtures`` renders the utterances once per run with OpenAI, and skips the test without
+a key. The server factories keep the session on their handle, so that a test can read its
+journal after the call.
 """
 
 from __future__ import annotations
@@ -123,11 +115,7 @@ def _bound_server_port(server: Any) -> int:
 
 
 async def _start_ws_server(session_builder: SessionBuilder) -> WSServerHandle:
-    """Start a real localhost ws:// server that invokes ``session_builder``
-    for each incoming connection. The builder is given the websocket and
-    should return (session, handler_coroutine). This helper runs
-    ``session.start()`` and keeps the handler alive until the client
-    disconnects."""
+    """Serve on a free port. Each connection gets a session of its own until the client leaves."""
     import websockets
 
     handle = WSServerHandle(port=0, url="")
@@ -187,16 +175,10 @@ async def _stop_ws_server(handle: WSServerHandle) -> None:
 
 @pytest_asyncio.fixture
 async def ws_server_factory():
-    """Async factory for spinning up WebSocket test servers.
+    """Start WebSocket servers: ``handle = await ws_server_factory(build)``.
 
-    Usage::
-
-        async def build(ws):
-            transport = WebSocketConnectionTransport(ws)
-            return VoiceApp(...).session(transport)
-
-        handle = await ws_server_factory(build)
-        # handle.url, handle.session
+    ``build`` is an async function that gets the socket and returns a session. The handle has the
+    ``url`` to connect to and, once a client has connected, the ``session``.
     """
     handles: list[WSServerHandle] = []
 

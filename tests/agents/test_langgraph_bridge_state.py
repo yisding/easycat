@@ -183,11 +183,7 @@ class TestLangGraphBridgeState:
         assert done and done[0].structured_output is ai_msg
 
     async def test_non_streaming_node_text_falls_back_to_final_message(self):
-        """A node that writes a final ``AIMessage`` to state without
-        streaming chat-model tokens (synchronous LLM call, transformed
-        model output, plain ``RunnableLambda`` node) leaves
-        ``accumulated`` empty.  ``done.text`` must fall back to the
-        final message's text so Session can still speak the reply."""
+        """A node that streams nothing is heard through the final message of the graph."""
         ai_msg = _MockMessage("assistant", "the actual reply", message_id="m-1")
         state = _MockState(
             values={"messages": [_MockMessage("user", "hi"), ai_msg]},
@@ -259,13 +255,10 @@ class TestLangGraphBridgeState:
         assert text_deltas == ["the real answer"]
 
     async def test_transformed_final_message_overrides_streamed_model_text(self):
-        """A node may stream a child model call and then write a
-        *transformed* ``AIMessage`` to state
-        (``AIMessage(content=f"Final: {reply.content}")``).  The raw
-        model tokens still stream live (speculative streaming can't be
-        un-spoken), but ``done.text``/``structured_output`` must record
-        the graph's actual final message, not the internal model
-        output."""
+        """The final message of the graph is the answer, even if a node changed the model's words.
+
+        The caller has already heard those: what was streamed cannot be unsaid.
+        """
         final_msg = _MockMessage("assistant", "Final: Hello world", message_id="m-1")
         state = _MockState(
             values={"messages": [_MockMessage("user", "hi"), final_msg]},
@@ -294,11 +287,7 @@ class TestLangGraphBridgeState:
         assert done[0].structured_output is final_msg
 
     async def test_done_text_is_empty_when_tail_is_not_ai_message(self):
-        """A graph that completes without appending an assistant
-        message — e.g. a conditional path returning ``{}`` or an edge
-        straight to END — leaves the user's own HumanMessage as the
-        messages tail.  ``done.text`` must stay empty so TTS doesn't
-        parrot the caller back at them."""
+        """A graph that adds no reply says nothing. The last message is the caller's own."""
         user_msg = _MockMessage("user", "what time is it?")
         state = _MockState(values={"messages": [user_msg]}, checkpoint_id="cp-final")
         scripted = [
@@ -323,11 +312,7 @@ class TestLangGraphBridgeState:
         assert done[0].structured_output is user_msg
 
     async def test_custom_chunk_then_final_ai_message_both_spoken(self):
-        """A graph that narrates progress via ``get_stream_writer({"text":
-        ...})`` and then writes its real answer as a final ``AIMessage``
-        without streaming model tokens must speak *both*: the progress
-        chunk leaves ``accumulated`` non-empty, but the final answer must
-        still be emitted (not dropped because ``accumulated`` is truthy)."""
+        """A progress note does not stand in for the answer that comes after it."""
         ai_msg = _MockMessage("assistant", "Here is the answer.", message_id="m-1")
         state = _MockState(
             values={"messages": [_MockMessage("user", "hi"), ai_msg]},
@@ -359,21 +344,12 @@ class TestLangGraphBridgeState:
         assert done[0].structured_output is ai_msg
 
     async def test_default_include_types_surface_non_chat_llm(self):
-        """A node that calls a non-chat ``BaseLLM`` only emits
-        ``on_llm_*`` events.  The default (no ``include_types`` filter)
-        must surface those so the answer isn't filtered out before
-        translation — otherwise the turn ends silent with an empty
-        ``done.text``.  A narrow tuple must not be silently re-added:
-        LangChain keys ``on_custom_event`` on the event name, so any
-        ``include_types`` would also drop the custom-event TTS path.
+        """A model that is no chat model is heard without any setting.
 
-        The realistic ``on_llm_start`` event precedes the stream here —
-        omitting it would mask the parented-LLM-redaction regression,
-        since the redaction set is only populated on ``on_llm_start``.
-        A LangGraph node that directly invokes a ``BaseLLM`` parents the
-        run on the node root, whose own ``on_chain_stream`` carries a
-        state dict that ``_dict_output_text`` filters out, so suppressing
-        the raw ``on_llm_*`` tokens here would leave the node silent."""
+        It only sends ``on_llm_*`` events, and the node around it streams a dict that says nothing.
+        The test needs ``on_llm_start``: without it the bridge would not weigh dropping the tokens.
+        A narrower ``include_types`` would lose the custom events, which LangChain types by name.
+        """
 
         class _GenerationChunk:
             def __init__(self, text: str) -> None:
@@ -419,15 +395,10 @@ class TestLangGraphBridgeState:
         assert done and done[0].text == "completion text"
 
     async def test_node_direct_non_chat_llm_to_plain_state_field_is_audible(self):
-        """Scenario B: a node directly invokes a non-chat ``BaseLLM`` and
-        writes its output to a plain (non-``messages``) state field.  The
-        node's own ``on_chain_stream`` carries a state dict that
-        ``_dict_output_text`` filters out, and the final messages tail is
-        not an AI message — so the only audible text source is the raw
-        ``on_llm_*`` stream.  It must NOT be redacted as a parented LCEL
-        run, or the turn ends silent.  Asserts a non-empty ``done.text``
-        end to end (driven by the streamed LLM tokens, since the messages
-        tail stays the user's own turn)."""
+        """A model that is no chat model is heard when its text ends in a field of the state.
+
+        Its tokens are the only text there is: the last message of the graph is still the user's.
+        """
 
         class _GenerationChunk:
             def __init__(self, text: str) -> None:
@@ -482,11 +453,10 @@ class TestLangGraphBridgeState:
         assert done and done[0].text == "completion text"
 
     async def test_nested_lcel_llm_under_node_uses_redacted_node_stream(self):
-        """A BaseLLM nested inside an LCEL chain under a LangGraph node must
-        not be treated as node-direct just because the node run id appears
-        somewhere in LangChain v2's full ancestor chain.  Its raw tokens
-        stay suppressed so the node's composed/redacted output is the only
-        public text."""
+        """A model in a chain inside a node is not heard: the chain decides what is said.
+
+        The node is among the ancestors of the model here, but it is not its parent.
+        """
 
         class _GenerationChunk:
             def __init__(self, text: str) -> None:
@@ -546,13 +516,9 @@ class TestLangGraphBridgeState:
         assert done and done[0].text == "[REDACTED]"
 
     async def test_suppressed_parented_llm_without_public_output_stays_silent(self):
-        """Suppressed parented non-chat LLM output must not become a raw
-        fallback when the surrounding chain/node emits no public text.
+        """The raw output of a model inside a chain is not spoken when the chain says nothing.
 
-        Downstream LCEL components may redact, select, or intentionally
-        drop the raw model output. If the final messages tail is not an
-        AI message and no composed public text streams, the bridge should
-        finish silently rather than speaking the suppressed raw result.
+        A later step of the chain may have redacted or dropped it on purpose.
         """
 
         user_msg = _MockMessage("user", "hi")
@@ -611,11 +577,7 @@ class TestLangGraphBridgeState:
         assert all("SECRET_TOKEN" not in (e.text or "") for e in events)
 
     async def test_dispatch_custom_event_drives_text_delta_by_default(self):
-        """A graph node using LangChain's ``dispatch_custom_event`` emits
-        ``on_custom_event`` through ``astream_events``.  LangChain keys
-        that event on its *name* (not a runnable type), so a non-``None``
-        ``include_types`` would silently drop it.  Under the default
-        (unfiltered) the speakable payload must reach the translator."""
+        """A custom event is spoken. LangChain filters it by name, so any filter would drop it."""
 
         captured: dict[str, Any] = {}
 
@@ -650,11 +612,10 @@ class TestLangGraphBridgeState:
         assert text_events and text_events[0].text == "thinking..."
 
     async def test_parallel_siblings_parented_to_agent_not_each_other(self):
-        """During a fan-out two top-level sibling nodes are open at once.
-        Each must be parented to the agent cursor (not to the previously
-        opened sibling), and a model running inside one sibling must be
-        parented to *that* sibling — driven by the event ``parent_ids``,
-        not the open-cursor stack top."""
+        """Two nodes that run at once are both children of the agent, and a model that of its node.
+
+        The parents come from the events, because the last unit opened may be the other node.
+        """
         scripted = [
             _node_start("research", "n-a"),  # parent_ids=[]
             _node_start("write", "n-b"),  # parent_ids=[] (sibling, still open)

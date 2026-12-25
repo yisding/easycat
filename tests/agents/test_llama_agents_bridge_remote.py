@@ -192,11 +192,7 @@ class TestRemoteLlamaAgentsBridge:
     async def test_remote_stream_failure_cancels_handler_and_clears_state(
         self, fake_workflows_modules
     ):
-        """A non-cancellation error from the remote event stream (e.g. a
-        connection failure that outlived the client's reconnect attempts)
-        must stop the server-side handler and drop the handler references so
-        the next turn starts fresh instead of resuming an abandoned handler,
-        and snapshots must stop advertising the failed handler."""
+        """An error in the stream stops the handler, and the next turn starts a new one."""
 
         class _FailingStream:
             def __init__(self) -> None:
@@ -247,14 +243,9 @@ class TestRemoteLlamaAgentsBridge:
         assert client.run_calls[1]["handler_id"] is None
 
     async def test_remote_cancelled_handler_continues_next_turn(self, fake_workflows_modules):
-        """A barge-in must preserve the server-side handler reference.
+        """The turn after a barge-in continues the same handler.
 
-        ``cancel_handler`` keeps the handler persisted (purge defaults to
-        False), so the next default (preserve_context) turn continues from it
-        via ``handler_id`` -- the only server-side state reference, since the
-        real ``llama-agents-client`` ``HandlerData`` model exposes no context
-        field. Dropping it would silently lose all conversation state after
-        every barge-in.
+        The server keeps a cancelled handler, and its id is the only reference to the conversation.
         """
         first_stream = _BlockingRemoteStream()
 
@@ -294,12 +285,9 @@ class TestRemoteLlamaAgentsBridge:
     async def test_remote_cancellation_advances_cursor_past_dropped_event(
         self, fake_workflows_modules
     ):
-        """A barge-in that drops an event must still advance the cursor.
+        """An event that a barge-in dropped is not spoken in the next turn.
 
-        When the stream's ``last_sequence`` has already moved past an event
-        that the cancellation race never delivered to the loop body, the next
-        preserve_context turn must resume *after* that dropped interrupted
-        delta. Otherwise the stale cursor replays it as fresh speech.
+        The stream had already counted it, so the next turn starts after it.
         """
         first_stream = _AdvanceThenBlockStream()
 
@@ -386,12 +374,7 @@ class TestRemoteLlamaAgentsBridge:
         assert [event.text for event in events if event.kind == "done"] == ["Hello from envelope"]
 
     async def test_remote_preserve_context_carries_event_cursor(self, fake_workflows_modules):
-        """A preserved second turn resumes after the first turn's events.
-
-        With preserve_context the handler (and its server-side event log)
-        survives into the next turn, so streaming from -1 again would replay
-        the first turn before the new response.
-        """
+        """The next turn reads on after the events of the last. The server still has them all."""
 
         class _PreservingClient(_RemoteClient):
             async def run_workflow_nowait(self, workflow_name: str, **kwargs: Any) -> _HandlerData:
@@ -441,13 +424,7 @@ class TestRemoteLlamaAgentsBridge:
         assert streams and streams[0].closed is True
 
     async def test_remote_opaque_stop_subclass_envelope_is_terminal(self, fake_workflows_modules):
-        """A server-only StopEvent subclass envelope must not be re-streamed.
-
-        ``load_event()`` fails (the subclass isn't importable client-side) so
-        the bridge keeps the envelope; it advertises StopEvent via ``types``
-        and must be treated as terminal instead of having its result appended
-        as a duplicate text delta after the streamed progress.
-        """
+        """A stop event that only the server knows ends the turn, and is not spoken as well."""
 
         class _OpaqueStopEnvelope:
             type = "acme.CustomStopEvent"
@@ -508,13 +485,10 @@ class TestRemoteLlamaAgentsBridge:
     async def test_remote_opaque_input_required_subclass_is_hitl_pause(
         self, fake_workflows_modules
     ):
-        """A server-only InputRequiredEvent subclass envelope must pause.
+        """An event class that only the server knows can still ask the user something.
 
-        ``load_event()`` fails (the subclass isn't importable client-side) so
-        the bridge keeps the envelope; its ``type`` is the subclass name but
-        ``types`` advertises InputRequiredEvent. The bridge must still treat
-        it as a HITL prompt and send the next user turn back as a
-        HumanResponseEvent instead of starting a fresh workflow run.
+        The bridge cannot load it, and sees in its ``types`` that it is an ``InputRequiredEvent``.
+        The next turn is the answer, not a new run.
         """
 
         class _OpaqueInputEnvelope:
@@ -560,13 +534,7 @@ class TestRemoteLlamaAgentsBridge:
     async def test_remote_result_envelope_unwrapped_for_structured_output(
         self, fake_workflows_modules
     ):
-        """structured_output must be StopEvent.result, not the envelope.
-
-        The real WorkflowClient stores the final StopEvent wrapped in an
-        EventEnvelope; local mode exposes the StopEvent's raw ``result``.
-        Remote mode must match by unwrapping the envelope rather than
-        leaking serialization metadata into structured_output.
-        """
+        """The output is the result in the stop event, as it is for a local workflow."""
 
         class _StructuredClient(_RemoteClient):
             def get_workflow_events(self, handler_id: str, **kwargs: Any) -> _RemoteStream:
@@ -590,15 +558,7 @@ class TestRemoteLlamaAgentsBridge:
         assert done[0].structured_output == {"score": 0.9}
 
     async def test_remote_opaque_stop_subclass_result_unwrapped(self, fake_workflows_modules):
-        """structured_output must be the workflow result for an opaque
-        StopEvent subclass too.
-
-        ``load_event()`` fails (the subclass is only importable on the
-        workflow server) so the envelope is kept; ``is_stop_event()`` still
-        matches it via ``types``. The real return value lives in the
-        envelope's serialized ``value['result']`` -- it must be dug out
-        instead of leaking the envelope's serialization metadata.
-        """
+        """The answer is the result inside a stop event that only the server knows."""
 
         class _OpaqueStopEnvelope:
             type = "acme.CustomStopEvent"

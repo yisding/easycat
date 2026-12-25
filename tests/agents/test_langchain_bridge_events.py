@@ -56,13 +56,10 @@ class TestStreamEventTranslator:
         assert phases.count("delta") == 2
 
     def test_tool_call_chunks_args_only_continuations_keep_id_and_name(self):
-        """Streaming providers (OpenAI, ...) put the tool-call ``id`` /
-        ``name`` only on the first ``ToolCallChunk``; later argument
-        chunks carry just ``index``.  The translator must back-fill the
-        id/name from a per-(run_id, index) cache so ``tool_delta`` events
-        stay associated with the originating ``tool_started`` instead of
-        getting empty strings — and must not re-announce a second start
-        when the back-filled name reappears."""
+        """Only the first chunk of a tool call names it. The later ones have an ``index``.
+
+        The bridge adds the name and the id to them, and does not announce the call a second time.
+        """
         state = StreamState()
         first = stream_event(
             "chat_model_stream",
@@ -177,11 +174,7 @@ class TestStreamEventTranslator:
         assert list(translate_stream_event(event)) == []
 
     def test_nested_chain_streams_dedupe_to_root_run(self):
-        """``RunnableLambda(f) | RunnableLambda(g)`` (no model
-        descendant) emits ``on_chain_stream`` for each child *and* for
-        the parent that forwards the composed result.  Only the root
-        run's stream is the final answer; child streams would
-        double-speak intermediate values (``"a"``, ``"ab"``, ``"ab"``)."""
+        """Only the root run speaks. Its children stream the values in between."""
         state = StreamState()
         events = [
             stream_event("chain_start", "RunnableSequence", "seq"),
@@ -203,12 +196,10 @@ class TestStreamEventTranslator:
         assert [e.text for e in out] == ["hi"]
 
     def test_on_llm_stream_generation_chunk_yields_text_delta(self):
-        """Non-chat ``BaseLLM`` runnables (text-completion models,
-        ``FakeStreamingListLLM``) emit ``on_llm_stream`` with a
-        ``GenerationChunk``-like payload whose token text lives on
-        ``.text``.  Without an explicit handler the bridge suppresses
-        the parent chain's chunks (to dedupe chat-model streams) but
-        the LLM's text would otherwise be silently dropped."""
+        """A model that is no chat model streams its tokens in ``.text`` of ``on_llm_stream``.
+
+        They are the only text, because the bridge drops the chunks of the chain around a model.
+        """
 
         class _GenerationChunk:
             def __init__(self, text: str) -> None:
@@ -229,11 +220,7 @@ class TestStreamEventTranslator:
         assert out and out[0].text == " world"
 
     def test_on_llm_end_emits_text_for_non_streaming_llm(self):
-        """``FakeStreamingListLLM`` (and similar non-streaming
-        ``BaseLLM`` subclasses) emit only ``on_llm_end`` carrying an
-        ``LLMResult`` dict.  The translator must surface its
-        ``generations[0][0]["text"]`` so the LLM's response isn't lost
-        when the bridge suppresses the parent chain's chunks."""
+        """A model that does not stream says everything in ``on_llm_end``."""
         event = stream_event(
             "llm_end",
             "FakeStreamingListLLM",
@@ -249,11 +236,7 @@ class TestStreamEventTranslator:
         assert out[0].text == "hello world"
 
     def test_on_llm_end_skipped_after_streaming(self):
-        """Real streaming LLMs emit ``on_llm_stream`` deltas *and* a
-        terminal ``on_llm_end`` carrying the full text — emitting the
-        end-of-LLM text would double the response on top of the
-        already-translated stream chunks.  Translator must dedupe by
-        ``run_id``."""
+        """The end of a model that streamed repeats its text, which must not be said twice."""
 
         class _GenerationChunk:
             def __init__(self, text: str) -> None:
@@ -274,12 +257,7 @@ class TestStreamEventTranslator:
         assert end_out == []
 
     def test_on_chat_model_end_emits_text_for_non_streaming_chat_model(self):
-        """Non-streaming chat models (any chat model that doesn't override
-        ``_stream`` / ``_astream``) only surface their AIMessage via
-        ``on_chat_model_end`` — no ``on_chat_model_stream`` events fire and
-        the parent chain's stream chunks carrying the same message are
-        suppressed by ``chains_with_chat_model_descendants``.  Without the
-        ``on_chat_model_end`` fallback the assistant goes silent."""
+        """A chat model that does not stream says everything in ``on_chat_model_end``."""
         state = StreamState()
         start_event = stream_event("chat_model_start", "ChatOpenAI", "m1", "seq")
         end_event = stream_event(
@@ -320,11 +298,7 @@ class TestStreamEventTranslator:
         assert end_out == []
 
     def test_same_name_parallel_tool_calls_preserve_ids_fifo(self):
-        """When the model fires the same tool more than once in one
-        response, each ``on_tool_start`` must match the *next* queued
-        provider call-id rather than the last-seen one, otherwise the
-        first tool_started/tool_result pair is misrouted and the count
-        of ``tool_started`` vs ``tool_result`` events drifts."""
+        """Two calls of one tool in a single answer keep their own ids, in their order."""
         # Two parallel "search" calls in a single chat-model chunk.
         chunk = _MockAIMessageChunk(
             content="",

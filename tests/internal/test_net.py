@@ -1,11 +1,4 @@
-"""Regression tests for the leaf networking helpers in :mod:`easycat._internal.net`.
-
-These helpers were consolidated out of the heavy ``transports.webrtc`` /
-``transports.websocket`` modules (QW10). The merge widened behaviour: the
-loopback check now accepts ``None`` (returning ``False``) and strips ``[]``
-brackets off IPv6 literals, and the auth-token normalizer treats blank /
-whitespace-only tokens as no token at all.
-"""
+"""Which hosts count as local, and what counts as an auth token."""
 
 from __future__ import annotations
 

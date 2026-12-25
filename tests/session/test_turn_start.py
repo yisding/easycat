@@ -200,12 +200,9 @@ async def test_rejected_start_cleanup_join_is_bounded_when_cleanup_resists_cance
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A cancelled caller escapes rejected-start cleanup within its join budget.
+    """An STT cleanup that swallows cancellation holds up a cancelled caller for a moment only.
 
-    Regression test: the post-cancellation join used to loop on
-    ``asyncio.shield`` with no deadline, so an STT cleanup that swallowed
-    cancellation made the publication caller — and transitively
-    ``stop(force=True)`` awaiting the pipeline task — hang forever.
+    ``stop(force=True)`` waits for that caller.
     """
     monkeypatch.setattr(
         "easycat.session._turn_start.SESSION_STT_REJECTION_CLEANUP_JOIN_TIMEOUT_S", 0.05
@@ -687,12 +684,7 @@ async def test_startup_cleanup_timeout_rejects_publication_until_provider_settle
 
 
 async def test_on_turn_started_start_failure_tears_down_turn() -> None:
-    """If ``start_stream`` fails, the turn is fully torn down.
-
-    The turn pointer is reset, STT is marked inactive, no consumer task
-    is left pending, and the FSM is returned to IDLE — instead of leaking
-    a half-started turn that only the silence timeout could unstick.
-    """
+    """Nothing of the turn is left, and the caller can start another at once."""
     stt = CountingSTT(transcript="hello", fail_on_start=True)
     session = Session(_config(stt=stt))
     session._is_running = True
@@ -740,13 +732,7 @@ async def test_stt_start_failure_does_not_reset_republished_activity() -> None:
 
 
 async def test_on_turn_started_preroll_failure_tears_down_and_closes_stream() -> None:
-    """A failure while priming pre-roll closes the (open) stream and tears down.
-
-    ``start_stream`` succeeds and opens the stream; the failure occurs
-    while feeding pre-roll frames. The except path must close the stream
-    via ``end_stream`` and leave no orphaned consumer task — the consumer
-    loop is now started only *after* priming succeeds.
-    """
+    """The stream was open when the first audio failed, so it has to be closed as well."""
     stt = CountingSTT(transcript="hello", fail_on_send=True)
     session = Session(_config(stt=stt))
 

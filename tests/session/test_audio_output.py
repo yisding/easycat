@@ -678,14 +678,10 @@ async def test_gated_replay_tally_survives_a_send_completing_mid_enqueue():
 
 
 async def test_gated_replay_reconciles_when_the_enqueue_is_abandoned():
-    """An enqueue that fails before queuing must not strand BOT_SPEAKING.
+    """A replay that fails before its first chunk is queued ends the bot's turn all the same.
 
-    The enqueue guard suppresses the ``_finish_outbound_send``
-    reconciliation, so if ``bot_started_speaking()`` raises (or the caller is
-    cancelled) before any chunk is queued, there is no queued chunk left to
-    drain and clear the claimed tally. Without a reconciliation on the way
-    out, the session sits in BOT_SPEAKING forever and treats the next caller
-    utterance as barge-in.
+    No chunk is left that could end it by draining, and the caller's next words would count as
+    an interruption of a bot that says nothing.
     """
     audio, state = make_audio()
     stopped: list[BotStoppedSpeaking] = []
@@ -823,16 +819,7 @@ async def test_await_drain_waits_for_in_flight_send():
 
 
 async def test_await_drain_extends_playout_deadline_beyond_fixed_timeout(monkeypatch):
-    """Issue G.
-
-    The local output queue can buffer far more than the fixed ``timeout``
-    seconds of audio, so ``await_drain`` must derive its playout deadline from
-    the transport's reported ``pending_playout_ms`` instead of bailing after the
-    fixed ``timeout`` while the speaker buffer is still draining.
-
-    A fake monotonic clock keeps the test deterministic and fast: no real
-    multi-second sleep occurs.
-    """
+    """The deadline follows ``pending_playout_ms``: a speaker can buffer more than ``timeout``."""
 
     class _Clock:
         def __init__(self, start: float) -> None:

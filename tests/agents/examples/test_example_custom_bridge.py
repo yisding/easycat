@@ -1,11 +1,4 @@
-"""Example 5: Custom AgentBridge from scratch.
-
-Mirrors plan appendix Example 5 — a minimal bridge that wraps a raw
-inference backend (mocked here) and emits ``AgentBridgeEvent`` yields
-with full recorder calls.
-
-This fixture runs end-to-end without any third-party SDK.
-"""
+"""A bridge written from scratch, with every call that it owes to the recorder."""
 
 from __future__ import annotations
 

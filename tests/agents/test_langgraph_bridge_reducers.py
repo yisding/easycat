@@ -21,11 +21,10 @@ from ._langgraph_bridge_support import (
 
 
 class TestLangGraphBridgeReducerGuard:
-    """``RemoveMessage`` purges and id-keyed rewrites only *merge* into
-    an ``add_messages`` reducer channel.  On a plain ``LastValue``
-    channel ``update_state`` *replaces* the whole list, so the
-    transient-context purge there would wipe the checkpointed
-    conversation — the bridge must skip the machinery."""
+    """``RemoveMessage`` works only where the channel has the ``add_messages`` reducer.
+
+    An update of any other channel replaces the whole conversation, so the bridge leaves it alone.
+    """
 
     def test_messages_key_add_messages_detection(self):
         graph = _MockCompiledGraph()

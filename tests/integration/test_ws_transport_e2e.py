@@ -1,9 +1,4 @@
-"""End-to-end tests for WebSocket transports.
-
-Consolidates WebSocket-specific tests from test_transport_bugs.py and
-test_transport_e2e.py into a single module covering connection transport,
-server transport, protocol edge cases, disconnect/lifecycle, and barge-in.
-"""
+"""A session behind a real WebSocket: the protocol, barge-in and the end of the connection."""
 
 from __future__ import annotations
 

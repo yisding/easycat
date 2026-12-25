@@ -1,9 +1,4 @@
-"""Mock ASGI server for the OpenAI Responses API.
-
-Provides a minimal in-process server for testing
-:class:`RemoteResponsesAPIBridge` without network I/O.  Uses raw ASGI
-(no starlette dependency) and runs via ``httpx.ASGITransport``.
-"""
+"""An OpenAI Responses API to use in process, through ``httpx.ASGITransport``."""
 
 from __future__ import annotations
 
@@ -13,25 +8,12 @@ from uuid import uuid4
 
 
 class MockResponsesServer:
-    """ASGI application that mimics ``POST /v1/responses`` SSE streams.
+    """ASGI application that streams answers as ``POST /v1/responses`` does.
 
-    Attributes
-    ----------
-    received_requests:
-        List of parsed request bodies for assertion.
-    easycat_metadata:
-        Metadata dict returned in response objects (for capability
-        discovery tests).
-    tool_calls:
-        List of ``(name, arguments, output)`` tuples to simulate
-        function call output items in the SSE stream.
-    response_text:
-        Static response text to stream.  Defaults to ``"Hello from mock!"``.
-    fail_on_next:
-        If set, the next request returns a ``response.failed`` event
-        with this message.
-    status_code_override:
-        If set, respond with this HTTP status instead of 200.
+    ``received_requests`` keeps the body of every request. Each answer has the calls in
+    ``tool_calls`` (name, arguments, output), ``response_text``, and ``easycat_metadata``.
+    ``fail_on_next`` makes the next answer fail with that message, and ``status_code_override``
+    answers with that HTTP status.
     """
 
     def __init__(self) -> None:

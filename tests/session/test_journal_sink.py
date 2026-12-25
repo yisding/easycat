@@ -396,10 +396,7 @@ async def test_journal_sink_preserves_zero_error_context_and_omits_empty_ids() -
 
 
 async def test_journal_sink_normalizes_structured_output() -> None:
-    """``structured_output`` (Any-typed) must be normalized to a JSON-native
-    shape so SQLite (json.dumps default=str) and in-memory store the same
-    thing instead of a repr string (regression for runtime-observability-3).
-    """
+    """Every journal backend stores the output as the same JSON, and none as a repr."""
     import dataclasses
     import json
 
@@ -475,12 +472,7 @@ async def test_journal_sink_records_session_action_failure_reason() -> None:
 
 
 async def test_journal_sink_coerces_non_json_native_action_payload() -> None:
-    """``CustomAction.payload`` may carry non-JSON-native leaves (a set /
-    datetime). ``asdict`` alone leaves them live, so the in-memory backend
-    keeps the live object while a persistent backend
-    ``json.dumps(default=str)``-stringifies it — divergent shapes. The sink
-    must coerce them so every backend stores an identical JSON-native shape.
-    """
+    """Every journal backend stores the same JSON for a payload that holds a set or a date."""
     import datetime
     import json
 

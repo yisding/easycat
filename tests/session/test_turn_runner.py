@@ -75,12 +75,9 @@ async def test_superseded_turn_ended_drains_before_the_successor_runs() -> None:
 
 
 async def test_superseded_turn_ended_drains_the_whole_chain() -> None:
-    """A third TurnEnded must still wait on the first, stuck predecessor.
+    """A third ``TurnEnded`` still waits for the first when it has cancelled the second.
 
-    A drains slowly; B is created and parks on A; a third ``TurnEnded``
-    cancels B. B's own wait ends with ``CancelledError`` immediately, which
-    says nothing about A — so draining only the handle just replaced would
-    let C run while A is still going.
+    The second was waiting for the first, and ends at once when it is cancelled.
     """
     session = Session(_config())
     runner = session._turn_runner

@@ -13,13 +13,7 @@ def journal_event_names(journal) -> list[str]:  # type: ignore[no-untyped-def]
 
 
 def assert_turn_complete(journal, turn_id: str | None = None) -> None:  # type: ignore[no-untyped-def]
-    """Assert the canonical turn-lifecycle events are present.
-
-    In the voice pipeline the user's ``turn_ended`` fires when VAD
-    detects end-of-speech; the agent response and ``bot_*_speaking``
-    events follow afterward. So we just check for event presence, not
-    strict ordering within the user-turn window.
-    """
+    """Assert that the journal has every step of a turn, in whatever order."""
     events = journal.slice(kind=JournalRecordKind.EVENT)
     if turn_id is not None:
         events = [e for e in events if e.turn_id == turn_id]

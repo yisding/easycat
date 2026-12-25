@@ -17,13 +17,7 @@ pytestmark = pytest.mark.usefixtures("langchain_messages")
 
 
 class TestLangChainBridgeStreamConfig:
-    """``astream_events`` must carry ``configurable.session_id``.
-
-    ``RunnableWithMessageHistory`` (called out as a supported runnable)
-    requires it on *every* invoke/stream — without a config the first
-    turn raises ``ValueError: Missing keys ['session_id']`` before any
-    event is produced.  Plain runnables ignore the unknown key.
-    """
+    """Every turn sends a ``session_id``. ``RunnableWithMessageHistory`` raises without one."""
 
     @staticmethod
     def _runnable() -> _MockRunnable:
@@ -110,11 +104,10 @@ class TestLangChainBridgeStreamConfig:
         assert first and first == second
 
     async def test_rotating_run_id_does_not_rekey_history(self):
-        """``AgentStage`` mints a fresh ``run-<hex>`` every turn and, used
-        directly, leaves ``session_id`` empty.  The resolved id must stay
-        the stable per-bridge fallback across turns — not the rotating
-        ``run_id`` — or a wrapped ``RunnableWithMessageHistory`` would be
-        re-keyed each turn and drop prior conversation."""
+        """Without a session id the bridge makes one up, and keeps it for every turn.
+
+        The run id would not do: it is new in each.
+        """
         runnable = self._runnable()
         bridge = LangChainBridge(runnable)
 

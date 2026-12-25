@@ -181,15 +181,7 @@ async def test_a_new_text_journals_how_much_of_the_replaced_reply_was_delivered(
 
 
 async def test_send_text_dispatches_tool_events_with_correlation() -> None:
-    """The text path translates tool events via the shared dispatch.
-
-    Regression guard for the de-duplication of the bridge-event switch:
-    ``_execute_text_turn`` now routes tool_started/tool_delta/tool_result
-    through ``emit_tool_event`` (the same translation the voice path uses),
-    so the text path must still surface ``ToolCallStarted`` /
-    ``ToolCallDelta`` / ``ToolCallResult`` stamped with the text turn's
-    session_id and turn_id.
-    """
+    """A typed turn reports its tool calls as a spoken one does, with its own turn id."""
 
     class _ToolStreamingAgent(_TestBridgeBase):
         async def invoke(

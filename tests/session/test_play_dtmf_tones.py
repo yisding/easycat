@@ -114,14 +114,10 @@ async def test_barge_in_and_caller_cancellation_do_not_split_the_sequence() -> N
 
 
 async def test_cancel_tts_playback_on_plain_transport_still_submits_every_tone() -> None:
-    """The session keeps submitting the burst after a mid-sequence barge-in.
+    """The session sends the rest of the tones after a barge-in.
 
-    This covers submission only: a plain transport has no ``ProtectedPlayback``
-    guard, so its ``clear`` (recorded mid-sequence here) may still discard
-    tone frames it had buffered. A protected-playback transport (see
-    ``test_barge_in_and_caller_cancellation_do_not_split_the_sequence``)
-    instead defers the ``clear`` until the tones are acknowledged or the
-    guard expires; neither test proves what the far end actually heard.
+    A plain transport may still drop the tones that it had buffered: it has no
+    ``ProtectedPlayback``, which holds ``clear`` back until the tones have played.
     """
     transport = RecordingTransport(pause_after_tone_frames=2)
     async with tone_session(transport) as session:
