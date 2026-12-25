@@ -15,6 +15,7 @@ from easycat.audio.format import AudioChunk
 from easycat.audio.queue import BoundedAudioQueue
 from easycat.cancel import CancelToken
 from easycat.events import AgentFinal, CallEnded, Error, ErrorStage, Interruption
+from easycat.session import _lifecycle
 from easycat.session._session import Session
 from easycat.session._turn_context import TurnContext
 from easycat.session._types import TurnState
@@ -438,6 +439,28 @@ async def test_the_phone_call_ends_although_its_connection_does_not_close() -> N
         await session.stop()
 
     assert calls == ["hang up", "disconnect"]
+
+
+async def test_a_phone_provider_that_hangs_does_not_hang_the_stop(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(_lifecycle, "SESSION_LEAVE_CALL_TIMEOUT_S", 0.01)
+    provider = Gate()
+    ended = asyncio.Event()
+
+    class Phone(SessionActionExecutor):
+        async def leave_call(self, session: Session) -> None:
+            await provider.wait()
+            ended.set()
+
+    session = Session(_full_config(action_executors=[Phone()]))
+    await session.start()
+
+    await asyncio.wait_for(session.stop(), timeout=1)
+
+    assert "the call may still be open" in caplog.text
+    provider.open()
+    await asyncio.wait_for(ended.wait(), timeout=1)
 
 
 async def test_a_handler_that_the_stop_calls_can_stop_the_session() -> None:
