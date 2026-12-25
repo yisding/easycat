@@ -22,13 +22,13 @@ from easycat.events import (
     STTFinal,
     VoicemailDetected,
 )
+from easycat.telephony.call_state import starts_new_call
 
 logger = logging.getLogger(__name__)
 _POST_SCREENING_TIMER_MEMBER = "post_screening_voicemail_timeout"
 _STT_AMD_TIMEOUT_TASK = "stt_amd_timeout"
 # Once the greeting is over, its last words are a moment away.
 _LAST_WORDS_TIMEOUT_S = 1.5
-_CallBoundaryAcceptor = Callable[[str, str], bool]
 
 
 VoicemailResult = Literal["human", "machine", "unknown"]
@@ -196,7 +196,7 @@ class PostScreeningVoicemailDetector:
         event_bus: EventBus,
         *,
         timeout_s: float = 15.0,
-        call_boundary_acceptor: _CallBoundaryAcceptor | None = None,
+        call_boundary_acceptor: Callable[[str, str], bool] = starts_new_call,
     ) -> None:
         self._event_bus = event_bus
         self._timeout_s = timeout_s
@@ -207,7 +207,6 @@ class PostScreeningVoicemailDetector:
         self._subscriptions: list[EventSubscription] = []
         self._classified = False
         self._timer_tasks = BackgroundTaskScope(name="post-screening-voicemail")
-        self._timeout_task: asyncio.Task[None] | None = None
 
     @property
     def active(self) -> bool:
@@ -227,34 +226,16 @@ class PostScreeningVoicemailDetector:
         if self._started:
             for subscription in self._subscriptions:
                 subscription.unsubscribe()
-        self._cancel_timeout()
+        self._timer_tasks.cancel()
         self._started = False
         self._call_sid = ""
         self._active = False
         self._classified = False
 
-    def _cancel_timeout(self) -> None:
-        task = self._timeout_task
-        if task is None:
-            return
-        self._timer_tasks.cancel(_POST_SCREENING_TIMER_MEMBER)
-        try:
-            current = asyncio.current_task()
-        except RuntimeError:
-            current = None
-        if task is not current and not task.done():
-            task.cancel()
-        if task is not current:
-            self._timeout_task = None
-
     async def _on_call_initiated(self, event: CallInitiated) -> None:
-        if not event.call_sid or event.call_sid == self._call_sid:
+        if not self._call_boundary_acceptor(event.call_sid, self._call_sid):
             return
-        if self._call_boundary_acceptor is not None and not self._call_boundary_acceptor(
-            event.call_sid, self._call_sid
-        ):
-            return
-        self._cancel_timeout()
+        self._timer_tasks.cancel()
         self._call_sid = event.call_sid
         self._active = False
         self._classified = False
@@ -270,38 +251,23 @@ class PostScreeningVoicemailDetector:
             self._call_sid = call_sid
         self._active = True
         self._classified = False
-        self._cancel_timeout()
-        self._start_timeout()
-
-    def _start_timeout(self) -> None:
         try:
             asyncio.get_running_loop()
         except RuntimeError:
             return
-        self._timeout_task = self._timer_tasks.create_task(
-            _POST_SCREENING_TIMER_MEMBER,
-            self._timeout_coro(),
-            replace=True,
-        )
+        self._timer_tasks.cancel()
+        self._timer_tasks.create_task(_POST_SCREENING_TIMER_MEMBER, self._timeout_coro())
 
     async def _timeout_coro(self) -> None:
         """Fall back to 'unknown' if no decisive classification within timeout."""
-        try:
-            await asyncio.sleep(self._timeout_s)
-            if self._active and not self._classified:
-                self._classified = True
-                self._active = False
-                logger.info("PostScreeningVoicemailDetector timed out — emitting unknown")
-                await self._event_bus.emit(
-                    VoicemailDetected(
-                        result="unknown",
-                        source="fusion",
-                        call_sid=self._call_sid,
-                    )
-                )
-        finally:
-            if self._timeout_task is asyncio.current_task():
-                self._timeout_task = None
+        await asyncio.sleep(self._timeout_s)
+        if self._active and not self._classified:
+            self._classified = True
+            self._active = False
+            logger.info("PostScreeningVoicemailDetector timed out — emitting unknown")
+            await self._event_bus.emit(
+                VoicemailDetected(result="unknown", source="fusion", call_sid=self._call_sid)
+            )
 
     async def _on_stt_final(self, event: STTFinal) -> None:
         if not self._active or self._classified:
@@ -317,10 +283,9 @@ class PostScreeningVoicemailDetector:
 
         self._classified = True
         self._active = False
-        self._cancel_timeout()
-        # Emit with source="fusion" so downstream consumers that filter on
-        # expect_fused (OutboundCallStateMachine)
-        # accept the event without waiting for the AMD fallback timer.
+        self._timer_tasks.cancel()
+        # The outbound state machine takes a "fusion" verdict at once. It waits for
+        # one after every other verdict.
         await self._event_bus.emit(
             VoicemailDetected(result=result, source="fusion", call_sid=self._call_sid)
         )
@@ -344,7 +309,7 @@ class STTAMDFusionClassifier:
         *,
         prefer_stt: bool = True,
         stt_timeout_s: float = 5.0,
-        call_boundary_acceptor: _CallBoundaryAcceptor | None = None,
+        call_boundary_acceptor: Callable[[str, str], bool] = starts_new_call,
     ) -> None:
         self._event_bus = event_bus
         self._prefer_stt = prefer_stt
@@ -391,11 +356,7 @@ class STTAMDFusionClassifier:
 
     async def _on_call_initiated(self, event: CallInitiated) -> None:
         """Reset classification state for a new outbound call."""
-        if not event.call_sid or event.call_sid == self._call_sid:
-            return
-        if self._call_boundary_acceptor is not None and not self._call_boundary_acceptor(
-            event.call_sid, self._call_sid
-        ):
+        if not self._call_boundary_acceptor(event.call_sid, self._call_sid):
             return
         self._cancel_timeout(detach_current=True)
         self._amd_result = None

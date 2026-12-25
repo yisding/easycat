@@ -176,7 +176,7 @@ class TestIVRAgentDecision:
             assert actions == []
             assert nav.menu_depth == 0
             assert nav.history == []
-            assert nav._prompt_timeout_task is None
+            assert nav._timer_tasks.empty
             delivery.send_dtmf_with_retry.assert_not_awaited()
         finally:
             release_callback.set()
@@ -214,7 +214,7 @@ class TestIVRAgentDecision:
             assert actions == []
             assert nav.menu_depth == 0
             assert nav.history == []
-            assert nav._prompt_timeout_task is None
+            assert nav._timer_tasks.empty
             delivery.send_dtmf_with_retry.assert_not_awaited()
         finally:
             release_callback.set()
@@ -316,7 +316,7 @@ class TestIVRAgentDecision:
             await bus.emit(STTFinal(text="Press 1 for sales"))
             assert actions == []
             assert nav.menu_depth == 0
-            assert nav._prompt_timeout_task is not None
+            assert not nav._timer_tasks.empty
         finally:
             nav.stop()
 
@@ -344,7 +344,7 @@ class TestIVRAgentDecision:
             assert call_count == 1
             assert actions == []
             assert nav.menu_depth == 0
-            assert nav._prompt_timeout_task is not None
+            assert not nav._timer_tasks.empty
         finally:
             nav.stop()
 
@@ -463,7 +463,7 @@ class TestIVRAgentDecision:
             hangups = [a for a in actions if a.type == IVRActionType.HANGUP]
             assert len(hangups) == 0
             assert nav._active is True
-            assert nav._prompt_timeout_task is not None
+            assert not nav._timer_tasks.empty
         finally:
             nav.stop()
 
@@ -635,16 +635,13 @@ class TestIVRNavigation:
         nav.activate()
         await bus.emit(STTFinal(text="Press 1 for sales"))
 
-        timer = nav._prompt_timeout_task
-        assert timer is not None
-        assert nav._timer_tasks.tasks() == (timer,)
+        (timer,) = nav._timer_tasks.tasks()
 
         nav.stop()
         await asyncio.sleep(0)
 
         assert timer.cancelled()
         assert nav._timer_tasks.empty
-        assert nav._prompt_timeout_task is None
 
 
 class TestIVRDetection:

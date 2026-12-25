@@ -245,7 +245,7 @@ class TestDTMFAggregator:
         agg.start()
 
         await bus.emit(DTMF(digit="1"))
-        timer = agg._timer_task
+        (timer,) = agg._tasks.tasks()
         assert timer is not None
         assert agg._tasks.tasks() == (timer,)
         agg.stop()
@@ -253,7 +253,7 @@ class TestDTMFAggregator:
         await asyncio.sleep(0)
         assert timer.cancelled()
         assert agg._tasks.empty
-        assert agg._timer_task is None
+        assert agg._tasks.empty
         await asyncio.sleep(0.2)
         # Timer was cancelled, so no aggregated event
         assert len(aggregated) == 0

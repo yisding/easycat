@@ -216,7 +216,6 @@ class _OutboundHelperBuilder:
             return None
         detector = CallScreeningDetector(
             self._event_bus,
-            enabled=True,
             screening_response=self._config.screening_response,
             screening_use_agent=self._config.screening_use_agent,
             max_screening_turns=self._config.max_screening_turns,

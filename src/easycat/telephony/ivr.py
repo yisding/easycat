@@ -440,7 +440,6 @@ class IVRNavigator:
         self._menu_depth = 0
         self._history: list[tuple[str, dict[str, str]]] = []
         self._timer_tasks = BackgroundTaskScope(name="ivr-navigator")
-        self._prompt_timeout_task: asyncio.Task[None] | None = None
 
     @property
     def menu_depth(self) -> int:
@@ -481,7 +480,7 @@ class IVRNavigator:
         # activate receives another epoch, so old callbacks stay stale even
         # after navigation becomes active again for a different call.
         self._activation_epoch.bump(False)
-        self._cancel_prompt_timeout()
+        self._timer_tasks.cancel()
 
     def reset_for_call(self) -> None:
         """Clear navigation state owned by the previous outbound call.
@@ -491,7 +490,7 @@ class IVRNavigator:
         outbound callback coordinator invokes this method only at the
         ``CallInitiated`` boundary for a new call.
         """
-        self._cancel_prompt_timeout()
+        self._timer_tasks.cancel()
         self._menu_depth = 0
         self._history.clear()
 
@@ -506,7 +505,7 @@ class IVRNavigator:
         if not activation.value:
             return
 
-        self._cancel_prompt_timeout()
+        self._timer_tasks.cancel()
 
         # Check if a human answered after IVR navigation.  A human can pick up
         # even when no digits were sent (e.g. agent chose "wait"), so this check
@@ -701,27 +700,15 @@ class IVRNavigator:
             asyncio.get_running_loop()
         except RuntimeError:
             return
-        self._prompt_timeout_task = self._timer_tasks.create_task(
+        self._timer_tasks.create_task(
             _IVR_PROMPT_TIMER_MEMBER,
             self._prompt_timeout_coro(activation),
             replace=True,
         )
 
-    def _cancel_prompt_timeout(self) -> None:
-        task = self._prompt_timeout_task
-        if task is None or task.done():
-            return
-        self._timer_tasks.cancel(_IVR_PROMPT_TIMER_MEMBER)
-        task.cancel()
-        self._prompt_timeout_task = None
-
     async def _prompt_timeout_coro(self, activation: Lease[bool]) -> None:
-        try:
-            await asyncio.sleep(self._config.prompt_timeout_s)
-            if self._is_current_activation(activation):
-                await self._event_bus.emit(
-                    IVRAction(type=IVRActionType.WAIT, menu_depth=self._menu_depth)
-                )
-        finally:
-            if self._prompt_timeout_task is asyncio.current_task():
-                self._prompt_timeout_task = None
+        await asyncio.sleep(self._config.prompt_timeout_s)
+        if self._is_current_activation(activation):
+            await self._event_bus.emit(
+                IVRAction(type=IVRActionType.WAIT, menu_depth=self._menu_depth)
+            )

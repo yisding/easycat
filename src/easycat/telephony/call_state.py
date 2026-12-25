@@ -9,6 +9,7 @@ __all__ = [
     "ClassificationGate",
     "OutboundCallState",
     "OutboundCallStateMachine",
+    "starts_new_call",
 ]
 
 import asyncio
@@ -53,6 +54,11 @@ def _raise_prefer_cancellation(errors: list[BaseException]) -> NoReturn:
     if secondary is not None:
         raise primary from secondary
     raise primary
+
+
+def starts_new_call(call_sid: str, current_call_sid: str) -> bool:
+    """Whether a helper that follows ``current_call_sid`` starts over for ``call_sid``."""
+    return bool(call_sid) and call_sid != current_call_sid
 
 
 class OutboundCallState(Enum):
@@ -463,7 +469,7 @@ class OutboundCallStateMachine:
         sequential SID and after it has done so, while rejecting duplicate and
         overlapping initiations in either position.
         """
-        if not call_sid or call_sid == observer_call_sid:
+        if not starts_new_call(call_sid, observer_call_sid):
             return False
         if not self._call_sid or self._state == OutboundCallState.ENDED:
             return True

@@ -7,8 +7,6 @@ __all__ = [
     "ScreeningPatternSet",
     "ScreeningResponse",
     "ScreeningState",
-    "check_coherence",
-    "coherence_score",
     "is_conversational",
     "match_screening_platform",
     "screening_patterns_for_languages",
@@ -16,13 +14,12 @@ __all__ = [
 
 import asyncio
 import logging
-import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Literal
 
-from easycat._internal.numeric import require_positive_int, require_positive_number
+from easycat._internal.numeric import require_positive_int
 from easycat._internal.task_scope import BackgroundTaskScope
 from easycat.events import (
     CallAnswered,
@@ -37,14 +34,14 @@ from easycat.events import (
     STTPartial,
     VoicemailDetected,
 )
-from easycat.telephony.voicemail import _CallBoundaryAcceptor
+from easycat.telephony.call_state import starts_new_call
 
 logger = logging.getLogger(__name__)
 _AGENT_RESPONSE_TIMER_MEMBER = "screening_agent_response_timeout"
 
 ScreeningPlatform = Literal["ios", "android", "carrier", "third_party"]
 
-# Default timeout (seconds) for agent-generated screening response.
+# How long the agent may take to answer a call screener before the fixed text is spoken.
 AGENT_RESPONSE_TIMEOUT_S = 3.0
 
 IOS_PATTERNS: list[str] = [
@@ -233,68 +230,6 @@ _INTERROGATIVE_STARTERS: tuple[str, ...] = (
     "who are",
     "who's",
     "please ",
-)
-
-# Shared stopwords for coherence/overlap scoring across telephony modules.
-COHERENCE_STOPWORDS: frozenset[str] = frozenset(
-    {
-        "the",
-        "a",
-        "an",
-        "is",
-        "are",
-        "was",
-        "were",
-        "i",
-        "you",
-        "we",
-        "they",
-        "it",
-        "and",
-        "or",
-        "but",
-        "in",
-        "on",
-        "to",
-        "for",
-        "of",
-        "with",
-        "at",
-        "by",
-        "from",
-        "do",
-        "does",
-        "did",
-        "have",
-        "has",
-        "had",
-        "be",
-        "been",
-        "am",
-        "this",
-        "that",
-        "my",
-        "your",
-        "me",
-        "him",
-        "her",
-        "what",
-        "so",
-        "um",
-        "uh",
-        "oh",
-        "just",
-        "like",
-        "well",
-        "okay",
-        "ok",
-        "yeah",
-        "yes",
-        "no",
-        "not",
-        "actually",
-        "basically",
-    }
 )
 
 
@@ -495,97 +430,6 @@ def is_conversational(
     return word_count <= max_words
 
 
-_APOSTROPHE_VARIANTS = str.maketrans(dict.fromkeys("\u2018\u2019\u02bc", "'"))
-
-
-def _strip_punctuation(token: str) -> str:
-    start, end = 0, len(token)
-    while start < end and unicodedata.category(token[start]).startswith("P"):
-        start += 1
-    while end > start and unicodedata.category(token[end - 1]).startswith("P"):
-        end -= 1
-    return token[start:end]
-
-
-def _coherence_words(text: str) -> set[str]:
-    """Return the lowercase words of *text* for coherence overlap.
-
-    STT finals are punctuated, so strip punctuation attached to either end
-    of a word ("appointment." / "appointment?", "Yes.") while keeping inner
-    apostrophes and hyphens ("that's", "follow-up") (gh 1351).
-    """
-    words = (
-        _strip_punctuation(token) for token in text.lower().translate(_APOSTROPHE_VARIANTS).split()
-    )
-    return {word for word in words if word}
-
-
-def coherence_score(callee_texts: list[str], bot_texts: list[str]) -> float:
-    """Compute keyword-overlap coherence score between callee and bot utterances.
-
-    Returns a float in [0.0, 1.0] where 1.0 = fully coherent.
-    """
-    if len(callee_texts) < 2:
-        return 1.0
-
-    total_overlap = 0.0
-    comparisons = 0
-
-    for i, callee_text in enumerate(callee_texts):
-        callee_words = _coherence_words(callee_text) - COHERENCE_STOPWORDS
-        context_words: set[str] = set()
-        if i < len(bot_texts):
-            context_words |= _coherence_words(bot_texts[i]) - COHERENCE_STOPWORDS
-        if i > 0:
-            context_words |= _coherence_words(callee_texts[i - 1]) - COHERENCE_STOPWORDS
-
-        if not callee_words or not context_words:
-            continue
-
-        overlap = len(callee_words & context_words)
-        max_possible = min(len(callee_words), len(context_words))
-        total_overlap += overlap / max_possible if max_possible > 0 else 0
-        comparisons += 1
-
-    return total_overlap / comparisons if comparisons > 0 else 1.0
-
-
-def check_coherence(callee_texts: list[str], bot_texts: list[str]) -> bool:
-    """Lightweight coherence check between callee and bot utterances.
-
-    Returns ``True`` if the conversation seems coherent (likely human),
-    ``False`` if responses appear incoherent (likely answer bot).
-
-    Uses simple keyword overlap as a first-pass heuristic. A more
-    sophisticated version could use sentence embeddings.
-    """
-    if len(callee_texts) < 2:
-        return True  # Not enough data to judge.
-
-    incoherent_turns = 0
-    for i, callee_text in enumerate(callee_texts):
-        callee_words = _coherence_words(callee_text)
-        # Compare with both the bot text that prompted this response
-        # and the prior callee text for topical continuity.
-        context_words: set[str] = set()
-        if i < len(bot_texts):
-            context_words |= _coherence_words(bot_texts[i])
-        if i > 0:
-            context_words |= _coherence_words(callee_texts[i - 1])
-
-        callee_content = callee_words - COHERENCE_STOPWORDS
-        context_content = context_words - COHERENCE_STOPWORDS
-
-        if not callee_content or not context_content:
-            continue
-
-        overlap = callee_content & context_content
-        if len(overlap) == 0:
-            incoherent_turns += 1
-
-    return incoherent_turns < 2
-
-
 class CallScreeningDetector:
     """Detects call screening by subscribing to STT partial transcripts.
 
@@ -598,25 +442,19 @@ class CallScreeningDetector:
         self,
         event_bus: EventBus,
         *,
-        call_sid: str = "",
-        enabled: bool = True,
         screening_response: str = "",
         screening_use_agent: bool = False,
-        agent_timeout_s: float = AGENT_RESPONSE_TIMEOUT_S,
         max_screening_turns: int = 3,
         patterns: ScreeningPatternSet | None = None,
         track_filter: str | None = None,
-        call_boundary_acceptor: _CallBoundaryAcceptor | None = None,
+        call_boundary_acceptor: Callable[[str, str], bool] = starts_new_call,
     ) -> None:
-        require_positive_number("agent_timeout_s", agent_timeout_s)
         require_positive_int("max_screening_turns", max_screening_turns)
 
         self._event_bus = event_bus
-        self._call_sid = call_sid
-        self._enabled = enabled
+        self._call_sid = ""
         self._screening_response = screening_response
         self._screening_use_agent = screening_use_agent
-        self._agent_timeout_s = agent_timeout_s
         self._max_screening_turns = max_screening_turns
         self._patterns = patterns if patterns is not None else _DEFAULT_SCREENING_PATTERNS
         self._track_filter = track_filter
@@ -624,14 +462,12 @@ class CallScreeningDetector:
 
         self._state = ScreeningState.WAITING
         self._call_answered = False
-        # (call_sid, platform)
-        self._pending_screening: tuple[str, ScreeningPlatform] | None = None
-        self._accumulated_text = ""
+        # A screener that spoke before the provider reported the call as answered.
+        self._pending_platform: ScreeningPlatform | None = None
         self._screening_turns = 0
         self._started = False
         self._subscriptions: list[EventSubscription] = []
         self._timer_tasks = BackgroundTaskScope(name="call-screening")
-        self._agent_timeout_task: asyncio.Task[None] | None = None
         self._agent_timeout_fallback_started = False
 
     @property
@@ -639,21 +475,12 @@ class CallScreeningDetector:
         return self._state
 
     @property
-    def screening_turns(self) -> int:
-        return self._screening_turns
-
-    @property
-    def accumulated_text(self) -> str:
-        """The most recent accumulated STT partial text from screening."""
-        return self._accumulated_text
-
-    @property
     def screening_response(self) -> str:
         """The configured static screening response text."""
         return self._screening_response
 
     def start(self) -> None:
-        if not self._enabled or self._started:
+        if self._started:
             return
         self._subscriptions = [
             self._event_bus.subscribe(CallInitiated, self._on_call_initiated),
@@ -669,47 +496,28 @@ class CallScreeningDetector:
         if self._started:
             for subscription in self._subscriptions:
                 subscription.unsubscribe()
-        self._cancel_agent_timeout()
+        self._timer_tasks.cancel()
         self._started = False
         self._reset_internal()
 
     async def _on_call_initiated(self, event: CallInitiated) -> None:
         """Reset screening state for a new outbound call."""
-        if not event.call_sid or event.call_sid == self._call_sid:
+        if not self._call_boundary_acceptor(event.call_sid, self._call_sid):
             return
-        if self._call_boundary_acceptor is not None and not self._call_boundary_acceptor(
-            event.call_sid, self._call_sid
-        ):
-            return
-        self._cancel_agent_timeout()
+        self._timer_tasks.cancel()
         self._reset_internal()
         self._call_sid = event.call_sid
 
     def reset(self) -> None:
-        self._cancel_agent_timeout()
+        self._timer_tasks.cancel()
         self._reset_internal()
 
     def _reset_internal(self) -> None:
         self._state = ScreeningState.WAITING
         self._call_answered = False
-        self._pending_screening = None
-        self._accumulated_text = ""
+        self._pending_platform = None
         self._screening_turns = 0
         self._agent_timeout_fallback_started = False
-
-    def _cancel_agent_timeout(self) -> None:
-        task = self._agent_timeout_task
-        if task is None:
-            return
-        self._timer_tasks.cancel(_AGENT_RESPONSE_TIMER_MEMBER)
-        try:
-            current = asyncio.current_task()
-        except RuntimeError:
-            current = None
-        if task is not current and not task.done():
-            task.cancel()
-        if task is not current:
-            self._agent_timeout_task = None
 
     def notify_agent_responded(self) -> bool:
         """Signal that the agent has delivered its screening reply.
@@ -725,19 +533,9 @@ class CallScreeningDetector:
         if self._agent_timeout_fallback_started:
             return False
 
-        cancelled_in_time = (
-            self._agent_timeout_task is not None and not self._agent_timeout_task.done()
-        )
-        self._cancel_agent_timeout()
+        cancelled_in_time = self._timer_tasks.active(_AGENT_RESPONSE_TIMER_MEMBER)
+        self._timer_tasks.cancel()
         return cancelled_in_time
-
-    def record_screening_turn(self, callee_text: str) -> None:
-        """Record a screening turn from the callee side.
-
-        Increments the turn counter so the detector can enforce the
-        ``max_screening_turns`` limit.
-        """
-        self._screening_turns += 1
 
     async def _on_call_answered(self, event: CallAnswered) -> None:
         if self._call_sid and event.call_sid != self._call_sid:
@@ -745,15 +543,9 @@ class CallScreeningDetector:
         self._call_answered = True
         if event.call_sid:
             self._call_sid = event.call_sid
-        # If screening was detected before the call was answered (early media),
-        # emit the deferred CallScreening event now.
-        if self._pending_screening is not None:
-            _, platform = self._pending_screening
-            self._pending_screening = None
-            # Use self._call_sid (just updated from event.call_sid) instead
-            # of the stale value stored when screening was first detected
-            # during early media — before CallAnswered provided the real SID.
-            await self._emit_screening(self._call_sid, platform)
+        if self._pending_platform is not None:
+            platform, self._pending_platform = self._pending_platform, None
+            await self._emit_screening(platform)
 
     async def _on_stt_partial(self, event: STTPartial) -> None:
         if self._state != ScreeningState.WAITING:
@@ -769,28 +561,21 @@ class CallScreeningDetector:
         if self._track_filter and event.track is not None and event.track != self._track_filter:
             return
 
-        # Always use the latest partial — STT providers may revise/correct earlier text.
-        text = event.text
-        self._accumulated_text = text
-
-        # Pattern matching uses exact substring checks, so short
-        # transcripts (including CJK) cannot false-positive.
-        platform = match_screening_platform(self._accumulated_text, self._patterns)
+        platform = match_screening_platform(event.text, self._patterns)
         if platform is None:
             return
 
         self._state = ScreeningState.SCREENING_DETECTED
 
         if self._call_answered:
-            await self._emit_screening(self._call_sid, platform)
+            await self._emit_screening(platform)
         else:
-            # Defer emission until CallAnswered arrives so the state machine
-            # is in a state that can process the screening event.
-            self._pending_screening = (self._call_sid, platform)
+            # The outbound state machine ignores screening before CallAnswered.
+            self._pending_platform = platform
 
-    async def _emit_screening(self, call_sid: str, platform: ScreeningPlatform) -> None:
+    async def _emit_screening(self, platform: ScreeningPlatform) -> None:
         """Emit CallScreening and optional response events."""
-        await self._event_bus.emit(CallScreening(call_sid=call_sid, platform=platform))
+        await self._event_bus.emit(CallScreening(call_sid=self._call_sid, platform=platform))
 
         # Emit screening response if configured.
         if self._screening_use_agent:
@@ -798,7 +583,7 @@ class CallScreeningDetector:
             # Start agent timeout BEFORE emitting so the fallback can fire
             # while EventBus.emit() awaits the (potentially slow) agent handler.
             self._agent_timeout_fallback_started = False
-            self._agent_timeout_task = self._timer_tasks.create_task(
+            self._timer_tasks.create_task(
                 _AGENT_RESPONSE_TIMER_MEMBER,
                 self._agent_timeout_fallback(),
                 replace=True,
@@ -812,17 +597,13 @@ class CallScreeningDetector:
 
     async def _agent_timeout_fallback(self) -> None:
         """Fall back to static response if agent doesn't respond in time."""
-        try:
-            await asyncio.sleep(self._agent_timeout_s)
-            # Only emit fallback if still in a state that expects a response.
-            if self._state == ScreeningState.RESPONDING and self._screening_response:
-                self._agent_timeout_fallback_started = True
-                await self._event_bus.emit(
-                    ScreeningResponse(text=self._screening_response, mode="static")
-                )
-        finally:
-            if self._agent_timeout_task is asyncio.current_task():
-                self._agent_timeout_task = None
+        await asyncio.sleep(AGENT_RESPONSE_TIMEOUT_S)
+        # Only emit fallback if still in a state that expects a response.
+        if self._state == ScreeningState.RESPONDING and self._screening_response:
+            self._agent_timeout_fallback_started = True
+            await self._event_bus.emit(
+                ScreeningResponse(text=self._screening_response, mode="static")
+            )
 
     async def _on_stt_final(self, event: STTFinal) -> None:
         """Handle final transcript after screening detected."""
@@ -845,13 +626,10 @@ class CallScreeningDetector:
         # last allowed exchange is classified as HUMAN_ANSWERED, not timeout.
         if is_conversational(text, self._patterns):
             self._state = ScreeningState.HUMAN_ANSWERED
-            self._cancel_agent_timeout()
+            self._timer_tasks.cancel()
             return
 
-        # Record as a screening turn.
-        self.record_screening_turn(text)
-
-        # Check max screening turns.
+        self._screening_turns += 1
         if self._screening_turns >= self._max_screening_turns:
             self._state = ScreeningState.SCREENING_TIMEOUT
             logger.info("Max screening turns (%d) reached", self._max_screening_turns)
@@ -868,7 +646,7 @@ class CallScreeningDetector:
             return
         if event.result == "machine":
             self._state = ScreeningState.VOICEMAIL
-            self._cancel_agent_timeout()
+            self._timer_tasks.cancel()
 
     async def _on_call_ended(self, event: CallEnded) -> None:
         """Handle call ended during screening — callee declined."""
@@ -879,4 +657,4 @@ class CallScreeningDetector:
         if self._state in _TERMINAL_SCREENING_STATES:
             return
         self._state = ScreeningState.DECLINED
-        self._cancel_agent_timeout()
+        self._timer_tasks.cancel()
