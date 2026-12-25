@@ -264,8 +264,8 @@ _SEED_EDITS: tuple[tuple[str, str, str, str, str], ...] = (
     (
         "break_app_config",
         "agent.py",
-        "VoiceApp(agent=make_agent())",
-        'VoiceApp(agent=make_agent(), foo="bar")',
+        "VoiceApp(make_agent())",
+        'VoiceApp(make_agent(), foo="bar")',
         "test_agent_wires_its_instructions_and_tools",
     ),
 )

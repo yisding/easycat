@@ -89,11 +89,11 @@ VoiceApp(Echo, vad=False)
 VoiceApp(Echo, turn_taking="push-to-talk")
 VoiceApp(Echo, debug="loud")
 app.greeting = "Hi"
-app.run("brower")
+app.run("browsers")
 app.run("browser", feedback="loud")
 app.run("browser", per_session=lambda app, transport: 3)
 app.session("browser")
-app.sesion()
+app.sessions()
 from easycat import VoiceAp
 from easycat.agents import AgentRuner
 from easycat.server import BrowserServer

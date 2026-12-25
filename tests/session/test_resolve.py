@@ -131,7 +131,9 @@ def test_resolving_needs_no_optional_package_no_network_and_no_device() -> None:
             missing = {p.setting for p in resolved.problems if p.kind == "missing-extra"}
             if where != "text":
                 assert missing >= {"vad", "noise_reduction", "echo_cancellation", "smart_turn"}
-        assert set(sys.modules) == loaded, set(sys.modules) - loaded
+        # The standard library loads parts of itself when they are first needed.
+        new = {name.partition(".")[0] for name in set(sys.modules) - loaded}
+        assert not new - sys.stdlib_module_names
     """
 
     result = subprocess.run(
