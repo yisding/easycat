@@ -163,12 +163,9 @@ live outside the catalog:
 - declare that install extra in `pyproject.toml`
   `[project.optional-dependencies]`. If the provider has optional
   dependencies, list them there and wire those requirements into the `all`
-  union; an SDK-free provider gets an empty marker extra with a comment, like
-  `deepgram`, `elevenlabs`, and `cartesia`. An extra, empty or not, is never
-  provider discovery: the catalog is; and
-- add a `ProviderSurfaceContract` row in
-  [`tests/contracts/provider_surface_matrix.py`](../../tests/contracts/provider_surface_matrix.py) —
-  the matrix tests fail if a registered provider has no row.
+  union. A provider without an SDK, like Deepgram, has no extra; and
+- for a VAD, a transport or an agent framework, add a row to
+  [`tests/contracts/provider_surface_matrix.py`](../../tests/contracts/provider_surface_matrix.py).
 
 ```mermaid
 flowchart LR

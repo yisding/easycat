@@ -1,429 +1,81 @@
+"""The adapter class of every provider, and the extra that installs what it needs.
+
+``scripts/extras_smoke.py`` reads this. The nightly job installs one extra and then imports
+the adapters that need it.
+"""
+
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, NamedTuple
 
+from easycat._internal.provider_catalog import ProviderCatalog
 from easycat.session._build import _transport_factories
 from easycat.stt.factory import _CATALOG as _STT_CATALOG
 from easycat.tts.factory import _CATALOG as _TTS_CATALOG
-from easycat.vad.base import _VALID_VAD_BACKENDS, VADBackend
+from easycat.vad.base import _VALID_VAD_BACKENDS
 
 Surface = Literal["stt", "tts", "vad", "transport", "agent_bridge"]
-CassetteStatus = Literal["required", "deferred", "not_applicable"]
-LiveCanaryStatus = Literal["required", "deferred", "not_applicable"]
 
 
-def _default_model_api_version(surface: Literal["stt", "tts"], provider: str) -> str:
-    """Return the model a provider's config uses when the caller names none."""
-    registry = _STT_CATALOG.specs if surface == "stt" else _TTS_CATALOG.specs
-    config_cls = registry[provider].config_cls
-    config = config_cls()
-    model = getattr(config, "resolved_model", None)
-    if model is None:
-        model = config.model
-    if model is None:
-        raise ValueError(f"{provider}/{surface} config {config_cls.__name__} has no default model")
-    return str(model)
-
-
-@dataclass(frozen=True)
-class ProviderSurfaceContract:
+class ProviderSurfaceContract(NamedTuple):
     provider: str
     surface: Surface
     adapter: str
-    protocol: str
-    mode: str
-    model_api_version: str
     required_extra: str | None
-    credential_env_var: str
-    contract_path: str
-    cassette_path: str
-    cassette_status: CassetteStatus
-    live_canary_status: LiveCanaryStatus
-    expected_skip_reason: str = (
-        "offline contract run defers live/cassette and optional-extra checks"
-    )
-
-    @property
-    def key(self) -> tuple[str, Surface, str, str]:
-        return (self.provider, self.surface, self.protocol, self.mode)
 
 
-PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
-    ProviderSurfaceContract(
-        provider="openai",
-        surface="stt",
-        adapter="easycat.stt.openai.OpenAISTT",
-        protocol="http",
-        mode="batch",
-        model_api_version=_default_model_api_version("stt", "openai"),
-        required_extra="openai",
-        credential_env_var="OPENAI_API_KEY",
-        contract_path="tests/contracts/test_stt_provider_contracts.py",
-        cassette_path="tests/cassettes/http/openai-stt.json",
-        cassette_status="required",
-        live_canary_status="required",
-    ),
-    ProviderSurfaceContract(
-        provider="openai-realtime",
-        surface="stt",
-        adapter="easycat.stt.openai_realtime.OpenAIRealtimeSTT",
-        protocol="websocket",
-        mode="realtime",
-        model_api_version=_default_model_api_version("stt", "openai-realtime"),
-        required_extra="openai",
-        credential_env_var="OPENAI_API_KEY",
-        contract_path="tests/contracts/test_stt_provider_contracts.py",
-        cassette_path="tests/cassettes/ws/openai-realtime-stt.json",
-        cassette_status="required",
-        live_canary_status="required",
-    ),
-    ProviderSurfaceContract(
-        provider="deepgram",
-        surface="stt",
-        adapter="easycat.stt.deepgram.DeepgramSTT",
-        protocol="websocket",
-        mode="realtime",
-        model_api_version=_default_model_api_version("stt", "deepgram"),
-        required_extra=None,
-        credential_env_var="DEEPGRAM_API_KEY",
-        contract_path="tests/contracts/test_stt_provider_contracts.py",
-        cassette_path="tests/cassettes/ws/deepgram-stt.json",
-        cassette_status="deferred",
-        live_canary_status="required",
-    ),
-    ProviderSurfaceContract(
-        provider="elevenlabs",
-        surface="stt",
-        adapter="easycat.stt.elevenlabs.ElevenLabsSTT",
-        protocol="http/websocket",
-        mode="batch+realtime",
-        model_api_version=_default_model_api_version("stt", "elevenlabs"),
-        required_extra=None,
-        credential_env_var="ELEVENLABS_API_KEY",
-        contract_path="tests/contracts/test_stt_provider_contracts.py",
-        cassette_path="tests/cassettes/http/elevenlabs-stt.json",
-        cassette_status="deferred",
-        live_canary_status="required",
-    ),
-    ProviderSurfaceContract(
-        provider="cartesia",
-        surface="stt",
-        adapter="easycat.stt.cartesia.CartesiaSTT",
-        protocol="websocket",
-        mode="realtime",
-        model_api_version=_default_model_api_version("stt", "cartesia"),
-        required_extra=None,
-        credential_env_var="CARTESIA_API_KEY",
-        contract_path="tests/contracts/test_stt_provider_contracts.py",
-        cassette_path="tests/cassettes/ws/cartesia-stt.json",
-        cassette_status="deferred",
-        live_canary_status="required",
-    ),
-    ProviderSurfaceContract(
-        provider="openai",
-        surface="tts",
-        adapter="easycat.tts.openai.OpenAITTS",
-        protocol="http",
-        mode="streaming",
-        model_api_version=_default_model_api_version("tts", "openai"),
-        required_extra="openai",
-        credential_env_var="OPENAI_API_KEY",
-        contract_path="tests/contracts/test_tts_provider_contracts.py",
-        cassette_path="tests/cassettes/http/openai-tts.json",
-        cassette_status="deferred",
-        live_canary_status="required",
-    ),
-    ProviderSurfaceContract(
-        provider="deepgram",
-        surface="tts",
-        adapter="easycat.tts.deepgram.DeepgramTTS",
-        protocol="websocket",
-        mode="streaming",
-        model_api_version=_default_model_api_version("tts", "deepgram"),
-        required_extra=None,
-        credential_env_var="DEEPGRAM_API_KEY",
-        contract_path="tests/contracts/test_tts_provider_contracts.py",
-        cassette_path="tests/cassettes/ws/deepgram-tts.json",
-        cassette_status="deferred",
-        live_canary_status="required",
-    ),
-    ProviderSurfaceContract(
-        provider="elevenlabs",
-        surface="tts",
-        adapter="easycat.tts.elevenlabs.ElevenLabsTTS",
-        protocol="http/websocket",
-        mode="streaming",
-        model_api_version=_default_model_api_version("tts", "elevenlabs"),
-        required_extra=None,
-        credential_env_var="ELEVENLABS_API_KEY",
-        contract_path="tests/contracts/test_tts_provider_contracts.py",
-        cassette_path="tests/cassettes/http/elevenlabs-tts.json",
-        cassette_status="deferred",
-        live_canary_status="required",
-    ),
-    ProviderSurfaceContract(
-        provider="cartesia",
-        surface="tts",
-        adapter="easycat.tts.cartesia.CartesiaTTS",
-        protocol="websocket",
-        mode="streaming",
-        model_api_version=_default_model_api_version("tts", "cartesia"),
-        required_extra=None,
-        credential_env_var="CARTESIA_API_KEY",
-        contract_path="tests/contracts/test_tts_provider_contracts.py",
-        cassette_path="tests/cassettes/ws/cartesia-tts.json",
-        cassette_status="deferred",
-        live_canary_status="required",
-    ),
-    ProviderSurfaceContract(
-        provider="openai-agents",
-        surface="agent_bridge",
-        adapter="easycat.agents.openai_agents.OpenAIAgentsBridge",
-        protocol="python-sdk",
-        mode="streaming",
-        model_api_version="openai-agents",
-        required_extra="openai-agents",
-        credential_env_var="OPENAI_API_KEY",
-        contract_path="tests/contracts/test_agent_bridge_contracts.py",
-        cassette_path="tests/cassettes/sse/openai-agents.json",
-        cassette_status="deferred",
-        live_canary_status="required",
-    ),
-    ProviderSurfaceContract(
-        provider="pydantic-ai",
-        surface="agent_bridge",
-        adapter="easycat.agents.pydantic_ai.PydanticAIBridge",
-        protocol="python-sdk",
-        mode="agent+graph",
-        model_api_version="pydantic-ai",
-        required_extra="pydantic-ai",
-        credential_env_var="",
-        contract_path="tests/contracts/test_agent_bridge_contracts.py",
-        cassette_path="tests/cassettes/sse/pydantic-ai.json",
-        cassette_status="deferred",
-        live_canary_status="deferred",
-    ),
-    ProviderSurfaceContract(
-        provider="generic-workflow",
-        surface="agent_bridge",
-        adapter="easycat.agents.workflow.GenericWorkflowBridge",
-        protocol="python-callback",
-        mode="deep+shallow",
-        model_api_version="easycat-generic-workflow-v1",
-        required_extra=None,
-        credential_env_var="",
-        contract_path="tests/contracts/test_agent_bridge_contracts.py",
-        cassette_path="tests/cassettes/sse/generic-workflow.json",
-        cassette_status="deferred",
-        live_canary_status="not_applicable",
-    ),
-    ProviderSurfaceContract(
-        provider="remote-responses-api",
-        surface="agent_bridge",
-        adapter="easycat.agents.responses_api.RemoteResponsesAPIBridge",
-        protocol="http/sse",
-        mode="streaming",
-        model_api_version="responses-api",
-        required_extra=None,
-        credential_env_var="",
-        contract_path="tests/contracts/test_agent_bridge_contracts.py",
-        cassette_path="tests/cassettes/sse/remote-responses-api.json",
-        cassette_status="required",
-        live_canary_status="deferred",
-    ),
-    ProviderSurfaceContract(
-        provider="langchain",
-        surface="agent_bridge",
-        adapter="easycat.agents.langchain.LangChainBridge",
-        protocol="python-runnable",
-        mode="streaming",
-        model_api_version="langchain-core",
-        required_extra="langchain",
-        credential_env_var="",
-        contract_path="tests/contracts/test_agent_bridge_contracts.py",
-        cassette_path="tests/cassettes/sse/langchain.json",
-        cassette_status="deferred",
-        live_canary_status="deferred",
-    ),
-    ProviderSurfaceContract(
-        provider="langgraph",
-        surface="agent_bridge",
-        adapter="easycat.agents.langgraph.LangGraphBridge",
-        protocol="python-graph",
-        mode="streaming",
-        model_api_version="langgraph",
-        required_extra="langgraph",
-        credential_env_var="",
-        contract_path="tests/contracts/test_agent_bridge_contracts.py",
-        cassette_path="tests/cassettes/sse/langgraph.json",
-        cassette_status="deferred",
-        live_canary_status="deferred",
-    ),
-    ProviderSurfaceContract(
-        provider="llama-agents",
-        surface="agent_bridge",
-        adapter="easycat.agents.llama_agents.LlamaAgentsBridge",
-        protocol="python-workflow",
-        mode="streaming",
-        model_api_version="llama-index-workflows",
-        required_extra="llama-agents",
-        credential_env_var="",
-        contract_path="tests/contracts/test_agent_bridge_contracts.py",
-        cassette_path="tests/cassettes/sse/llama-agents.json",
-        cassette_status="deferred",
-        live_canary_status="deferred",
-    ),
-    ProviderSurfaceContract(
-        provider="silero",
-        surface="vad",
-        adapter="easycat.vad.silero.SileroVAD",
-        protocol="python-onnx",
-        mode="streaming",
-        model_api_version="silero-vad-onnx",
-        required_extra="silero-vad",
-        credential_env_var="",
-        contract_path="tests/contracts/test_vad_provider_contracts.py",
-        cassette_path="tests/cassettes/vad/silero.json",
-        cassette_status="deferred",
-        live_canary_status="not_applicable",
-    ),
-    ProviderSurfaceContract(
-        provider="funasr",
-        surface="vad",
-        adapter="easycat.vad.funasr.FunASROnnxVAD",
-        protocol="python-onnx",
-        mode="streaming",
-        model_api_version="funasr-fsmn-vad-bundled",
-        required_extra="funasr-vad",
-        credential_env_var="",
-        contract_path="tests/contracts/test_vad_provider_contracts.py",
-        cassette_path="tests/cassettes/vad/funasr.json",
-        cassette_status="deferred",
-        live_canary_status="not_applicable",
-    ),
-    ProviderSurfaceContract(
-        provider="ten",
-        surface="vad",
-        adapter="easycat.vad.ten.TenVAD",
-        protocol="python-native",
-        mode="streaming",
-        model_api_version="ten-vad",
-        required_extra="ten-vad",
-        credential_env_var="",
-        contract_path="tests/contracts/test_vad_provider_contracts.py",
-        cassette_path="tests/cassettes/vad/ten.json",
-        cassette_status="deferred",
-        live_canary_status="not_applicable",
-    ),
-    ProviderSurfaceContract(
-        provider="local",
-        surface="transport",
-        adapter="easycat.transports.local.LocalTransport",
-        protocol="local-audio-device",
-        mode="duplex",
-        model_api_version="easycat-transport-v1",
-        required_extra="local",
-        credential_env_var="",
-        contract_path="tests/contracts/test_transport_contracts.py",
-        cassette_path="tests/cassettes/transport/local.json",
-        cassette_status="deferred",
-        live_canary_status="not_applicable",
-    ),
-    ProviderSurfaceContract(
-        provider="websocket",
-        surface="transport",
-        adapter="easycat.transports.websocket.WebSocketTransport",
-        protocol="websocket",
-        mode="duplex",
-        model_api_version="easycat-websocket-v1",
-        required_extra=None,
-        credential_env_var="",
-        contract_path="tests/contracts/test_transport_contracts.py",
-        cassette_path="tests/cassettes/transport/websocket.json",
-        cassette_status="deferred",
-        live_canary_status="not_applicable",
-    ),
-    ProviderSurfaceContract(
-        provider="twilio",
-        surface="transport",
-        adapter="easycat.transports.twilio.TwilioTransport",
-        protocol="twilio-media-streams",
-        mode="duplex",
-        model_api_version="twilio-media-streams-v1",
-        required_extra="twilio",
-        credential_env_var="TWILIO_STREAM_URL",
-        contract_path="tests/contracts/test_transport_contracts.py",
-        cassette_path="tests/cassettes/transport/twilio.json",
-        cassette_status="deferred",
-        live_canary_status="deferred",
-    ),
-    ProviderSurfaceContract(
-        provider="telnyx",
-        surface="transport",
-        adapter="easycat.transports.telnyx.TelnyxTransport",
-        protocol="telnyx-media-streams",
-        mode="duplex",
-        model_api_version="telnyx-media-streams-v1",
-        required_extra="telnyx",
-        credential_env_var="TELNYX_STREAM_URL",
-        contract_path="tests/contracts/test_transport_contracts.py",
-        cassette_path="tests/cassettes/transport/telnyx.json",
-        cassette_status="deferred",
-        live_canary_status="deferred",
-    ),
-    ProviderSurfaceContract(
-        provider="webrtc",
-        surface="transport",
-        adapter="easycat.transports.webrtc.WebRTCTransport",
-        protocol="webrtc",
-        mode="duplex",
-        model_api_version="easycat-webrtc-v1",
-        required_extra="browser",
-        credential_env_var="",
-        contract_path="tests/contracts/test_transport_contracts.py",
-        cassette_path="tests/cassettes/transport/webrtc.json",
-        cassette_status="deferred",
-        live_canary_status="deferred",
-    ),
-    ProviderSurfaceContract(
-        provider="webtransport",
-        surface="transport",
-        adapter="easycat.transports.webtransport.WebTransportTransport",
-        protocol="webtransport",
-        mode="duplex",
-        model_api_version="easycat-webtransport-v1",
-        required_extra="webtransport",
-        credential_env_var="",
-        contract_path="tests/contracts/test_transport_contracts.py",
-        cassette_path="tests/cassettes/transport/webtransport.json",
-        cassette_status="deferred",
-        live_canary_status="deferred",
-    ),
+# Surface -> provider -> its adapter and its extra. STT and TTS providers are in their catalogs.
+_ADAPTERS: dict[Surface, dict[str, tuple[str, str | None]]] = {
+    "agent_bridge": {
+        "openai-agents": ("easycat.agents.openai_agents.OpenAIAgentsBridge", "openai-agents"),
+        "pydantic-ai": ("easycat.agents.pydantic_ai.PydanticAIBridge", "pydantic-ai"),
+        "generic-workflow": ("easycat.agents.workflow.GenericWorkflowBridge", None),
+        "remote-responses-api": ("easycat.agents.responses_api.RemoteResponsesAPIBridge", None),
+        "langchain": ("easycat.agents.langchain.LangChainBridge", "langchain"),
+        "langgraph": ("easycat.agents.langgraph.LangGraphBridge", "langgraph"),
+        "llama-agents": ("easycat.agents.llama_agents.LlamaAgentsBridge", "llama-agents"),
+    },
+    "vad": {
+        "silero": ("easycat.vad.silero.SileroVAD", "silero-vad"),
+        "funasr": ("easycat.vad.funasr.FunASROnnxVAD", "funasr-vad"),
+        "ten": ("easycat.vad.ten.TenVAD", "ten-vad"),
+    },
+    "transport": {
+        "local": ("easycat.transports.local.LocalTransport", "local"),
+        "websocket": ("easycat.transports.websocket.WebSocketTransport", None),
+        "twilio": ("easycat.transports.twilio.TwilioTransport", "twilio"),
+        "telnyx": ("easycat.transports.telnyx.TelnyxTransport", "telnyx"),
+        "webrtc": ("easycat.transports.webrtc.WebRTCTransport", "browser"),
+        "webtransport": ("easycat.transports.webtransport.WebTransportTransport", "webtransport"),
+    },
+}
+
+
+def _speech_adapters(catalog: ProviderCatalog) -> dict[str, tuple[str, str | None]]:
+    return {
+        provider: (f"{spec.provider_cls.__module__}.{spec.provider_cls.__name__}", spec.extra)
+        for provider, spec in catalog.specs.items()
+    }
+
+
+PROVIDER_SURFACE_CONTRACTS = tuple(
+    ProviderSurfaceContract(provider, surface, adapter, extra)
+    for surface, adapters in {
+        "stt": _speech_adapters(_STT_CATALOG),
+        "tts": _speech_adapters(_TTS_CATALOG),
+        **_ADAPTERS,
+    }.items()
+    for provider, (adapter, extra) in adapters.items()
 )
 
-EXPLICIT_PROVIDER_SURFACE_EXCLUSIONS: dict[tuple[str, Surface], str] = {}
 
-
-def missing_registered_provider_surfaces() -> list[tuple[str, Surface]]:
-    registered = {
-        *((provider, "stt") for provider in _STT_CATALOG.specs),
-        *((provider, "tts") for provider in _TTS_CATALOG.specs),
-        *((provider, "vad") for provider in _registered_vad_backends()),
-        *((provider, "transport") for provider in _registered_transport_names()),
+def missing_registered_provider_surfaces() -> set[tuple[str, Surface]]:
+    transports = {
+        config.__name__.removesuffix("Config").removesuffix("Transport").lower()
+        for config in _transport_factories()
     }
-    covered = {(row.provider, row.surface) for row in PROVIDER_SURFACE_CONTRACTS}
-    excluded = set(EXPLICIT_PROVIDER_SURFACE_EXCLUSIONS)
-    return sorted(registered - covered - excluded)
-
-
-def _registered_vad_backends() -> tuple[VADBackend, ...]:
-    return tuple(backend for backend in _VALID_VAD_BACKENDS if backend != "auto")
-
-
-def _registered_transport_names() -> tuple[str, ...]:
-    names = []
-    for config_type in _transport_factories():
-        raw = config_type.__name__.removesuffix("TransportConfig").lower()
-        names.append(raw.removesuffix("connection"))
-    return tuple(sorted(names))
+    registered: set[tuple[str, Surface]] = {
+        *((backend, "vad") for backend in _VALID_VAD_BACKENDS if backend != "auto"),
+        *((transport.removesuffix("connection"), "transport") for transport in transports),
+    }
+    return registered - {(row.provider, row.surface) for row in PROVIDER_SURFACE_CONTRACTS}
