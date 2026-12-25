@@ -99,7 +99,6 @@ def test_twilio_app_settings_from_env_reads_standard_vars() -> None:
             "TWILIO_STATUS_CALLBACK_URL": "https://voice.example.com/status",
             "EASYCAT_SERVE_TOKEN": "call-token",
             "TWILIO_SMS_FROM": "+15557654321",
-            "TWILIO_STREAM_TOKEN_SECRET": "stream-secret",
             "TWILIO_DRAIN_TIMEOUT_S": "45",
             "TWILIO_FORCE_SHUTDOWN_TIMEOUT_S": "7.5",
             "TWILIO_PUBLIC_TWIML_URL": "https://voice.example.com/prefix/twiml",
@@ -109,7 +108,6 @@ def test_twilio_app_settings_from_env_reads_standard_vars() -> None:
 
     assert settings.stream_url == "wss://voice.example.com/stream"
     assert settings.account_sid == "AC123"
-    assert settings.stream_token_secret_or_auth_token == "stream-secret"
     assert settings.outbound_calling_enabled is True
     assert settings.twilio_actions_enabled is True
     assert settings.call_api_token == "call-token"
@@ -228,13 +226,11 @@ def test_twilio_app_settings_treats_whitespace_env_values_as_missing() -> None:
             "TWILIO_TWIML_URL": "   ",
             "EASYCAT_SERVE_TOKEN": "   ",
             "TWILIO_SMS_FROM": "   ",
-            "TWILIO_STREAM_TOKEN_SECRET": "   ",
         }
     )
 
     assert settings.account_sid == ""
     assert settings.auth_token == ""
-    assert settings.stream_token_secret_or_auth_token is None
     assert settings.call_api_token == ""
     assert settings.sms_from == ""
     assert settings.outbound_calling_enabled is False

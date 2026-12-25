@@ -66,7 +66,7 @@ class TestBotToBotDetection:
         changes: list[CallStateChanged] = []
         bus.subscribe(CallStateChanged, changes.append)
         manager = _make_bare_manager(
-            _event_bus=bus,
+            bus,
             _owned_call_sids={"CA1"},
         )
         manager._client = MagicMock()

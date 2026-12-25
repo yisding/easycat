@@ -1,11 +1,7 @@
-"""Provider-neutral signed one-time stream tokens for telephony media streams."""
+"""One-time tokens that let a phone provider open the media stream of one call."""
 
 from __future__ import annotations
 
-import base64
-import hashlib
-import hmac
-import math
 import secrets
 import threading
 import time
@@ -17,37 +13,26 @@ from urllib.parse import urlsplit, urlunsplit
 from easycat._internal.numeric import is_finite_number
 
 STREAM_TOKEN_PARAMETER = "EasyCatStreamToken"
-_STREAM_TOKEN_TIME_SCALE = 1_000_000_000
 
 
 @dataclass(frozen=True)
 class _StreamGrant:
     token: str
-    expires_at_ns: int
+    expires_at: float
     claims: tuple[tuple[str, str], ...]
 
 
 class StreamTokenStore:
-    """Issue and consume signed one-time telephony stream tokens.
+    """Issue and consume one-time tokens for media streams.
 
-    The store is intentionally in-memory: the process that mints a token also
-    consumes it from the subsequent media ``start`` event. Apps running
-    multiple replicas can provide their own validator via their transport
-    config.
+    The tokens live in memory: the process that issues a token also consumes it
+    from the ``start`` event of the stream. Apps that run several replicas can
+    pass their own validator in the config of the transport.
     """
 
-    def __init__(
-        self,
-        secret: str | bytes | None = None,
-        *,
-        ttl_s: float = 300.0,
-        now: Callable[[], float] = time.time,
-    ) -> None:
+    def __init__(self, *, ttl_s: float = 300.0, now: Callable[[], float] = time.time) -> None:
         if not is_finite_number(ttl_s) or ttl_s <= 0:
             raise ValueError("ttl_s must be a finite positive number")
-        if secret is None:
-            secret = secrets.token_urlsafe(32)
-        self._secret = secret.encode("utf-8") if isinstance(secret, str) else secret
         self._ttl_s = float(ttl_s)
         self._now = now
         self._pending: dict[str, _StreamGrant] = {}
@@ -61,13 +46,12 @@ class StreamTokenStore:
         idempotency_key: str | None = None,
         claims: Mapping[str, str] | None = None,
     ) -> str:
-        """Return a signed token accepted by exactly one future ``consume``.
+        """Return a token that exactly one later ``consume`` accepts.
 
         Reusing an idempotency key returns the outstanding token while it is
-        still unconsumed. Once the grant has been consumed, a retried webhook
-        mints a fresh single-use grant bound to the same claims, so the retry's
-        media connection is authorized without reviving the spent token:
-        previously consumed tokens are never accepted again.
+        still unconsumed. After that, a retried webhook gets a fresh token with
+        the same claims, so its media stream can connect. A token that was
+        consumed is never accepted again.
         """
         normalized_claims = tuple(
             sorted((str(name), str(value)) for name, value in (claims or {}).items() if value)
@@ -82,26 +66,18 @@ class StreamTokenStore:
             if existing is not None:
                 if existing.claims != claims:
                     raise ValueError("idempotency_key cannot be reused with different claims")
-                nonce = existing.token.split(".", 1)[0]
-                if nonce in self._pending:
-                    # Still outstanding: retries reuse the same token so the
-                    # provider receives one stable authorization per webhook.
+                if existing.token in self._pending:
                     return existing.token
 
-        nonce = secrets.token_urlsafe(24)
-        expires_at_ns = math.ceil((self._now() + self._ttl_s) * _STREAM_TOKEN_TIME_SCALE)
-        payload = f"{nonce}.{expires_at_ns}"
-        signature = self._signature(payload)
-        token = f"{payload}.{signature}"
         grant = _StreamGrant(
-            token=token,
-            expires_at_ns=expires_at_ns,
+            token=secrets.token_urlsafe(32),
+            expires_at=self._now() + self._ttl_s,
             claims=claims,
         )
-        self._pending[nonce] = grant
+        self._pending[grant.token] = grant
         if idempotency_key:
             self._idempotent[idempotency_key] = grant
-        return token
+        return grant.token
 
     def sign_url(
         self,
@@ -110,7 +86,7 @@ class StreamTokenStore:
         idempotency_key: str | None = None,
         claims: Mapping[str, str] | None = None,
     ) -> str:
-        """Return ``stream_url`` with a fresh token, for a carrier that signs no handshake."""
+        """Return ``stream_url`` with a fresh token in its query."""
         parts = urlsplit(stream_url)
         token = self.issue(idempotency_key=idempotency_key, claims=claims)
         query = f"{parts.query}&" if parts.query else ""
@@ -137,45 +113,14 @@ class StreamTokenStore:
 
     def _consume(self, token: str, *, start: Mapping[str, Any] | None) -> bool:
         self._prune_expired()
-        parts = token.split(".")
-        if len(parts) != 3:
-            return False
-        nonce, expires_text, signature = parts
-        try:
-            expires_at_ns = int(expires_text)
-        except ValueError:
-            return False
-
-        payload = f"{nonce}.{expires_at_ns}"
-        try:
-            matches_signature = hmac.compare_digest(signature, self._signature(payload))
-        except TypeError:
-            return False
-        if not matches_signature:
-            return False
-        now_ns = math.floor(self._now() * _STREAM_TOKEN_TIME_SCALE)
-        if expires_at_ns < now_ns:
-            self._pending.pop(nonce, None)
-            return False
-        grant = self._pending.pop(nonce, None)
-        if grant is None or grant.expires_at_ns != expires_at_ns:
-            return False
-        return _grant_claims_match(grant.claims, start)
-
-    def _signature(self, payload: str) -> str:
-        digest = hmac.new(self._secret, payload.encode("utf-8"), hashlib.sha256).digest()
-        return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+        grant = self._pending.pop(token, None)
+        return grant is not None and _grant_claims_match(grant.claims, start)
 
     def _prune_expired(self) -> None:
-        now_ns = math.floor(self._now() * _STREAM_TOKEN_TIME_SCALE)
-        expired = [nonce for nonce, grant in self._pending.items() if grant.expires_at_ns < now_ns]
-        for nonce in expired:
-            self._pending.pop(nonce, None)
-        expired_keys = [
-            key for key, grant in self._idempotent.items() if grant.expires_at_ns < now_ns
-        ]
-        for key in expired_keys:
-            self._idempotent.pop(key, None)
+        now = self._now()
+        for grants in (self._pending, self._idempotent):
+            for key in [key for key, grant in grants.items() if grant.expires_at < now]:
+                del grants[key]
 
 
 def _grant_claims_match(

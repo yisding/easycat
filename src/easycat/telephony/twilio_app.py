@@ -48,7 +48,6 @@ class TwilioAppSettings:
     status_callback_url: str = ""
     call_api_token: str = field(default="", repr=False)
     sms_from: str = ""
-    stream_token_secret: str = field(default="", repr=False)
     max_sessions: int = 64
     start_timeout_s: float = 10.0
     public_twiml_url: str = ""
@@ -58,10 +57,6 @@ class TwilioAppSettings:
     # ``"rest"`` (default) ends the media stream, ``"in_band"`` / ``"auto"``
     # play tones on the live stream so the session keeps running.
     dtmf_mode: TwilioDTMFMode = "rest"
-
-    @property
-    def stream_token_secret_or_auth_token(self) -> str | None:
-        return self.stream_token_secret or self.auth_token or None
 
     @property
     def outbound_calling_enabled(self) -> bool:
@@ -173,7 +168,6 @@ def twilio_app_settings_from_env(
         status_callback_url=settings_value(env.get("TWILIO_STATUS_CALLBACK_URL")),
         call_api_token=settings_value(env.get("EASYCAT_SERVE_TOKEN")),
         sms_from=settings_value(env.get("TWILIO_SMS_FROM")),
-        stream_token_secret=settings_value(env.get("TWILIO_STREAM_TOKEN_SECRET")),
         max_sessions=max_sessions,
         start_timeout_s=start_timeout_s,
         public_twiml_url=settings_value(env.get("TWILIO_PUBLIC_TWIML_URL")),

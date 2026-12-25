@@ -33,21 +33,26 @@ class HalfASecond(FakeTTS):
 
 
 class FakeTelnyx:
-    """Places one call. ``async with FakeTelnyx(media_port=...) as telnyx:``"""
+    """Connects one call. ``async with FakeTelnyx(media_port=...) as telnyx:``
+
+    It places more than one, but nobody answers the others.
+    """
 
     def __init__(self, *, media_port: Callable[[], int]) -> None:
         self._media_port = media_port
         self._stream: websockets.ClientConnection | None = None
         self._listening: asyncio.Task[None] | None = None
         self.api_url = ""
-        #: The request that placed the call.
+        #: The last request that placed a call, or that answered one.
         self.dialled: dict[str, Any] = {}
-        #: What the app asked Telnyx to do with the call after that.
+        self._calls_placed = 0
+        #: What the app asked Telnyx to do with a call after that.
         self.commands: list[str] = []
         #: The sound that the other person has heard.
         self.heard = b""
         self.call_is_over = False
         self.answers_a_command_after_s = 0.0
+        self.answers_a_dial_after_s = 0.0
 
     async def __aenter__(self) -> Self:
         app = web.Application()
@@ -66,15 +71,19 @@ class FakeTelnyx:
 
     async def _dial(self, request: web.Request) -> web.Response:
         self.dialled = await request.json()
-        return web.json_response({"data": {"call_control_id": CALL, "is_alive": False}})
+        self._calls_placed += 1
+        call = f"v3:call-{self._calls_placed}"
+        await asyncio.sleep(self.answers_a_dial_after_s)
+        return web.json_response({"data": {"call_control_id": call, "is_alive": False}})
 
     async def _command(self, request: web.Request) -> web.Response:
-        assert request.match_info["call"] == CALL
-        if self.call_is_over:
+        if request.match_info["call"] == CALL and self.call_is_over:
             error = {"code": "90018", "title": "Call has already ended"}
             return web.json_response({"errors": [error]}, status=422)
         self.commands.append(request.match_info["command"])
-        if self.commands[-1] == "hangup":
+        if self.commands[-1] == "answer":
+            self.dialled = {"from": THEM, "to": US, **await request.json()}
+        elif self.commands[-1] == "hangup":
             await self._end_call()
         await asyncio.sleep(self.answers_a_command_after_s)
         return web.json_response({"data": {"result": "ok"}})
@@ -82,7 +91,7 @@ class FakeTelnyx:
     # ── What the other person does ───────────────────────────────
 
     async def person_answers(self) -> None:
-        """Open the audio stream, as Telnyx does when somebody picks up."""
+        """Open the audio stream, as Telnyx does when a call is answered on either end."""
         address = urlsplit(self.dialled["stream_url"])
         self._stream = await websockets.connect(
             f"ws://127.0.0.1:{self._media_port()}{address.path}?{address.query}"
@@ -96,7 +105,7 @@ class FakeTelnyx:
                 "call_control_id": CALL,
                 "from": self.dialled["from"],
                 "to": self.dialled["to"],
-                "client_state": self.dialled["client_state"],
+                "client_state": self.dialled.get("client_state"),
                 "media_format": {
                     "encoding": self.dialled["stream_bidirectional_codec"],
                     "sample_rate": self.dialled["stream_bidirectional_sampling_rate"],
@@ -140,7 +149,7 @@ class FakeTelnyx:
 
 
 def report(event_type: str, **payload: Any) -> dict[str, Any]:
-    """Return a webhook of Telnyx about the call."""
+    """Return a webhook of Telnyx about the call, which the app has placed."""
     return {
         "id": f"event-{event_type}",
         "event_type": event_type,

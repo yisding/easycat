@@ -343,6 +343,8 @@ def wire_outbound_pipeline(
     sm.set_gate_flush_callback(wiring.flush_gated_audio)
     sm.gate.set_hold_audio_callback(wiring.play_hold_audio)
     _bind_in_band_ivr_delivery(session, helpers.ivr_delivery)
+    if helpers.manager is not None:
+        helpers.manager.session_is_over = lambda: not session.is_running
     line = _SessionLine(session, sm, helpers.manager)
     sm.set_max_duration_hangup(lambda call_sid: line.hang_up(call_sid, "max_duration"))
     session_helpers: list[Any] = [wiring]

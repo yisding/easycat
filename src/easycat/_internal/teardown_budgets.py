@@ -58,6 +58,9 @@ SESSION_BARGE_IN_CUTOFF_TIMEOUT_S: Final = 0.4
 # cancellation-resistant predecessor cannot overlap the next turn's ``run()``.
 SESSION_TURN_ENDED_PREDECESSOR_DRAIN_TIMEOUT_S: Final = 2.0
 
+# Let the phone provider answer the last request for a call: to hang up, or to place it.
+SESSION_LEAVE_CALL_TIMEOUT_S: Final = 10.0
+
 # Bound graceful prompt wait during session stop. A spoken prompt has finished
 # once it has been heard, like any other reply.
 SESSION_GRACEFUL_PROMPT_TIMEOUT_S: Final = 10.0

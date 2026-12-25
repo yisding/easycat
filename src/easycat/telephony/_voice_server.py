@@ -12,7 +12,7 @@ import asyncio
 import logging
 import os
 from collections.abc import Awaitable, Callable, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 import websockets
@@ -31,6 +31,7 @@ from easycat.server.health import OperationalEndpoints
 from easycat.server.session_manager import SessionManager
 from easycat.server.websocket_runtime import WebSocketSessionRuntime
 from easycat.session._resolve import Problem
+from easycat.telephony.call_sessions import CallSessionIndex
 from easycat.transports.limits import MAX_WEBSOCKET_MESSAGE_BYTES
 
 if TYPE_CHECKING:
@@ -58,9 +59,6 @@ class PhoneServerConfig(ServerConfig):
     media_port: int = 8766
     #: The public ``wss://`` address of ``media_port``. The carrier opens it for each call.
     stream_url: str | None = None
-    #: Signs the one-time token that ties a media connection to its call. Set the same one
-    #: on every machine when several serve the same number.
-    stream_token_secret: str | None = field(default=None, repr=False)
     #: Answer webhooks that nobody signed. Anybody could then start calls at your expense.
     unsafe_allow_unsigned_webhooks: bool = False
     #: How long a media connection may wait before it says which call it belongs to.
@@ -170,8 +168,9 @@ async def serve_calls(
     *,
     web: Any,
     webhook_path: str,
-    handle_webhook: Callable[[Any], Awaitable[Any]],
+    handle_webhook: Callable[[Any, Callable[[], bool]], Awaitable[Any]],
     build_transport: Callable[[ServerConnection], TelephonyConnectionTransportBase],
+    calls: CallSessionIndex,
     process_request: Callable[..., Any] | None = None,
     per_session: PerSession | None,
     stop: asyncio.Event,
@@ -180,8 +179,10 @@ async def serve_calls(
 ) -> None:
     """Give each caller their own session until ``stop`` is set, then drain the calls.
 
-    ``build_transport`` wraps each accepted media socket. A session is only
-    built once that transport has authenticated its ``start`` frame.
+    ``handle_webhook`` gets the request, and a function that tells whether to turn a new
+    call down because the server is full or stopping. ``build_transport`` wraps each
+    accepted media socket. A session is only built once that transport has authenticated
+    its ``start`` frame.
     """
     carrier = config.carrier
 
@@ -192,7 +193,11 @@ async def serve_calls(
         try:
             return await open_session(app, per_session, transport)
         except BaseException:
+            # Twilio ends a call when its connection closes. Telnyx does not.
+            telnyx_call = getattr(transport, "call_control_id", None)
             await transport.disconnect()
+            if telnyx_call:
+                await calls.end(telnyx_call)
             raise
 
     runtime: WebSocketSessionRuntime[ServerConnection, Session] = WebSocketSessionRuntime(
@@ -202,7 +207,16 @@ async def serve_calls(
         runtime_id=f"{carrier.lower()}-media-server",
         session_factory=build_session,
         show_transcript=show_transcript,
+        on_session=calls.track,
     )
+
+    def line_is_busy() -> bool:
+        gate = runtime.gate
+        if not gate.is_draining and max(gate.reserved_count, len(calls)) < gate.max_sessions:
+            return False
+        gate.reject()
+        return True
+
     media_server = await websockets.serve(
         runtime.handle,
         config.host,
@@ -220,7 +234,7 @@ async def serve_calls(
         config=config,
         web=web,
         webhook_path=webhook_path,
-        handle_webhook=handle_webhook,
+        handle_webhook=lambda request: handle_webhook(request, line_is_busy),
         media_server=media_server,
         endpoints=OperationalEndpoints(runtime.gate, auth=config.metrics_auth()),
     )
@@ -236,6 +250,7 @@ async def serve_calls(
             media_server=media_server,
             site=site,
             runner=runner,
+            calls=calls,
         )
 
 
@@ -312,6 +327,7 @@ async def shutdown_voice_app(
     media_server: Any,
     site: Any,
     runner: Any,
+    calls: CallSessionIndex,
 ) -> None:
     """Drain media sessions even when the webhook listener cleanup fails."""
     listener_error: Exception | None = None
@@ -346,6 +362,7 @@ async def shutdown_voice_app(
     finally:
         try:
             await guarded("HTTP runner cleanup", runner.cleanup())
+            await guarded("hang-up of the waiting calls", calls.close())
         finally:
             await guarded(
                 "media runtime drain",

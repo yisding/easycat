@@ -39,6 +39,9 @@ from easycat.telephony.voicemail import (
 
 logger = logging.getLogger(__name__)
 
+# The phone provider ends a call this long after the session should have ended it.
+_TIME_LIMIT_MARGIN_S = 60
+
 
 @dataclass(frozen=True, slots=True)
 class BuiltOutboundHelpers:
@@ -281,6 +284,7 @@ class _OutboundHelperBuilder:
                 self._event_bus,
                 from_number=self._config.from_number,
                 enable_realtime_transcription=self._config.enable_realtime_transcription,
+                time_limit_s=self._config.max_call_duration_s + _TIME_LIMIT_MARGIN_S,
                 client=client,
                 # The manager speaks Twilio-shaped AMD kwargs; the Telnyx client
                 # translates them to ``answering_machine_detection`` at dial time.
@@ -297,6 +301,7 @@ class _OutboundHelperBuilder:
                 self._event_bus,
                 from_number=self._config.from_number,
                 enable_realtime_transcription=self._config.enable_realtime_transcription,
+                time_limit_s=self._config.max_call_duration_s + _TIME_LIMIT_MARGIN_S,
                 twilio_account_sid=self._config.twilio_account_sid,
                 twilio_auth_token=self._config.twilio_auth_token,
                 twiml_url=self._config.twiml_url,

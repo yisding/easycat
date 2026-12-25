@@ -161,6 +161,7 @@ class TestBuildStreamParameters:
             "stream_bidirectional_codec": "L16",
             "stream_bidirectional_sampling_rate": 16000,
             "send_silence_when_idle": True,
+            "enable_reconnect": False,
         }
 
     def test_pcmu_forces_8k_rate(self) -> None:
@@ -390,14 +391,14 @@ class TestParseTelnyxCallEvent:
 
     @pytest.mark.parametrize(
         ("sip_code_raw", "expected"),
-        [("486", 486), (486, 486), ("not-a-code", None), (None, None)],
+        [("486", 486), ("unspecified", None), (None, None)],
     )
     def test_busy_hangup_maps_to_call_failed_with_sip_code(
         self, sip_code_raw: Any, expected: int | None
     ) -> None:
-        payload: dict[str, Any] = {"call_control_id": "CC9", "hangup_cause": "busy"}
+        payload: dict[str, Any] = {"call_control_id": "CC9", "hangup_cause": "user_busy"}
         if sip_code_raw is not None:
-            payload["sip_code"] = sip_code_raw
+            payload["sip_hangup_cause"] = sip_code_raw
 
         event = parse_telnyx_call_event(envelope("call.hangup", payload))
 
@@ -412,8 +413,8 @@ class TestParseTelnyxCallEvent:
     ) -> None:
         payload: dict[str, Any] = {
             "call_control_id": "CC9",
-            "hangup_cause": "busy",
-            "sip_code": sip_code_raw,
+            "hangup_cause": "user_busy",
+            "sip_hangup_cause": sip_code_raw,
         }
 
         event = parse_telnyx_call_event(envelope("call.hangup", payload))
@@ -421,33 +422,45 @@ class TestParseTelnyxCallEvent:
         assert isinstance(event, CallFailed)
         assert event.sip_code is None
 
-    def test_no_answer_hangup_maps_to_call_failed(self) -> None:
-        event = parse_telnyx_call_event(
-            envelope(
-                "call.hangup",
-                {"call_control_id": "CC9", "hangup_cause": "no_answer", "sip_code": 408},
-            )
-        )
+    @pytest.mark.parametrize(
+        ("cause", "sip_code", "reason"),
+        [
+            ("user_busy", "486", "busy"),
+            ("no_answer", "480", "no-answer"),
+            ("timeout", "487", "no-answer"),
+            ("not_found", "404", "failed"),
+            ("unspecified", "503", "failed"),
+            ("call_rejected", "403", "declined"),
+            # The person or their provider blocked the number, so do not call again.
+            ("call_rejected", "607", "blocked_unwanted"),
+            ("unspecified", "603", "declined"),
+        ],
+    )
+    def test_a_call_that_reached_nobody_failed(
+        self, cause: str, sip_code: str, reason: str
+    ) -> None:
+        payload = {"call_control_id": "CC9", "hangup_cause": cause, "sip_hangup_cause": sip_code}
+
+        event = parse_telnyx_call_event(envelope("call.hangup", payload))
 
         assert isinstance(event, CallFailed)
-        assert event.reason == "no_answer"
-        assert event.sip_code == 408
+        assert event.reason == reason
+        assert event.sip_code == int(sip_code)
 
-    def test_normal_hangup_maps_to_call_ended_with_duration(self) -> None:
-        event = parse_telnyx_call_event(
-            envelope(
-                "call.hangup",
-                {
-                    "call_control_id": "CC9",
-                    "hangup_cause": "goodbye",
-                    "call_duration": 42,
-                },
-            )
-        )
+    @pytest.mark.parametrize(
+        "cause", ["normal_clearing", "originator_cancel", "time_limit", "unspecified"]
+    )
+    def test_a_call_that_took_place_ended(self, cause: str) -> None:
+        payload = {
+            "call_control_id": "CC9",
+            "hangup_cause": cause,
+            "sip_hangup_cause": "unspecified",
+        }
+
+        event = parse_telnyx_call_event(envelope("call.hangup", payload))
 
         assert isinstance(event, CallEnded)
-        assert event.duration_s == 42.0
-        assert event.disposition == "goodbye"
+        assert event.disposition == cause
 
     @pytest.mark.parametrize(
         ("result", "expected"),

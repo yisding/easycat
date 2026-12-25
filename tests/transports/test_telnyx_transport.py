@@ -622,7 +622,7 @@ async def test_server_transport_requires_validator_on_public_bind() -> None:
 
 @pytest.mark.asyncio
 async def test_wait_for_start_consumes_valid_handshake_token() -> None:
-    store = StreamTokenStore("secret")
+    store = StreamTokenStore()
     token = store.issue()
     ws = _ScriptedTelnyxWebSocket(_start_msg(), path=f"/?EasyCatStreamToken={token}")
     config = TelnyxTransportConfig(stream_token_validator=store.consume_start)
@@ -638,7 +638,7 @@ async def test_wait_for_start_consumes_valid_handshake_token() -> None:
 
 @pytest.mark.asyncio
 async def test_wait_for_start_rejects_invalid_or_missing_token() -> None:
-    store = StreamTokenStore("secret")
+    store = StreamTokenStore()
     ws = _ScriptedTelnyxWebSocket(_start_msg(), path="/?EasyCatStreamToken=bogus")
     config = TelnyxTransportConfig(stream_token_validator=store.consume_start)
     transport = TelnyxConnectionTransport(ws, config=config)
@@ -653,7 +653,7 @@ async def test_wait_for_start_rejects_invalid_or_missing_token() -> None:
 
 @pytest.mark.asyncio
 async def test_connect_replays_pending_start_and_streams_audio() -> None:
-    store = StreamTokenStore("secret")
+    store = StreamTokenStore()
     token = store.issue()
     media_frame = _media_msg(_pcm_silence(20), sequence_number="2")
     ws = _ScriptedTelnyxWebSocket(

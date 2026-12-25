@@ -40,7 +40,7 @@ def create_app() -> FastAPI:
     drain_timeout_s = float(os.getenv("TELNYX_DRAIN_TIMEOUT_S", "30"))
     force_shutdown_timeout_s = float(os.getenv("TELNYX_FORCE_SHUTDOWN_TIMEOUT_S", "10"))
     manager: SessionManager[int] = SessionManager()
-    stream_tokens = StreamTokenStore(os.getenv("TELNYX_STREAM_TOKEN_SECRET") or None)
+    stream_tokens = StreamTokenStore()
 
     async def build_session(ws: ServerConnection) -> Session | None:
         transport = TelnyxConnectionTransport(

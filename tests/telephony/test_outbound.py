@@ -9,7 +9,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from easycat._internal.epoch import Epoch
 from easycat.events import (
     CallAnswered,
     CallEnded,
@@ -28,26 +27,16 @@ from easycat.telephony.outbound import (
 )
 
 
-def _make_bare_manager(**overrides: object) -> OutboundCallManager:
-    """Construct a manager with every private lifecycle field initialized."""
-    manager = OutboundCallManager.__new__(OutboundCallManager)
-    defaults: dict[str, object] = {
-        "_state": OutboundCallManagerState.IDLE,
-        "_active_call_sid": None,
-        "_owned_call_sids": set(),
-        "_hanging_up": set(),
-        "_pending_cleanup_call_sids": set(),
-        "_reconciling_call_sids": set(),
-        "_terminal_reconciliation_call_sids": set(),
-        "_synthetic_failure_event_ids": set(),
-        "_session_id": None,
-        "_started": False,
-        "_subscriptions": [],
-        "_lifecycle_epoch": Epoch(None),
-        "_place_call_lock": asyncio.Lock(),
-    }
-    defaults.update(overrides)
-    for name, value in defaults.items():
+def _make_bare_manager(event_bus: EventBus | None = None, **state: object) -> OutboundCallManager:
+    """Make a manager that places its calls with a mock, in the given private state."""
+    manager = OutboundCallManager(
+        event_bus or EventBus(),
+        from_number="+15559876543",
+        status_callback_url="https://example.com/status",
+        twiml_url="https://example.com/twiml",
+        client=MagicMock(),
+    )
+    for name, value in state.items():
         setattr(manager, name, value)
     return manager
 
@@ -268,15 +257,13 @@ class TestOutboundCallManager:
         assert "From the EasyCat repo, use: uv sync --extra twilio --group dev" in message
         assert "pip install easycat[twilio]" not in message
 
-    @patch("easycat.telephony.outbound.OutboundCallManager.__init__", return_value=None)
-    def test_init_stores_config(self, mock_init: MagicMock) -> None:
+    def test_init_stores_config(self) -> None:
         manager = _make_bare_manager()
         assert manager.state == OutboundCallManagerState.IDLE
         assert manager.active_call_sid is None
 
-    @patch("easycat.telephony.outbound.OutboundCallManager.__init__", return_value=None)
-    def test_start_stop_idempotent(self, mock_init: MagicMock) -> None:
-        manager = _make_bare_manager(_event_bus=EventBus())
+    def test_start_stop_idempotent(self) -> None:
+        manager = _make_bare_manager()
         initial = manager._lifecycle_epoch.capture()
         manager.start()
         started = manager._lifecycle_epoch.capture()
@@ -291,10 +278,8 @@ class TestOutboundCallManager:
         assert not started.is_current()
         assert not stopped.is_current()
 
-    @patch("easycat.telephony.outbound.OutboundCallManager.__init__", return_value=None)
-    def test_stop_resets_state(self, mock_init: MagicMock) -> None:
+    def test_stop_resets_state(self) -> None:
         manager = _make_bare_manager(
-            _event_bus=EventBus(),
             _state=OutboundCallManagerState.ACTIVE,
             _active_call_sid="CA1",
             _owned_call_sids={"CA1"},
@@ -305,32 +290,15 @@ class TestOutboundCallManager:
         assert manager.active_call_sid is None
         assert manager._started is False
 
-    @patch("easycat.telephony.outbound.OutboundCallManager.__init__", return_value=None)
-    def test_active_call_sid_is_read_only(self, mock_init: MagicMock) -> None:
-        manager = OutboundCallManager.__new__(OutboundCallManager)
-        manager._active_call_sid = None
+    def test_active_call_sid_is_read_only(self) -> None:
+        manager = _make_bare_manager()
         with pytest.raises(AttributeError):
             manager.active_call_sid = "CA1"  # type: ignore[misc]
 
 
 class TestOutboundCallManagerPlaceCall:
     def _make_manager(self, bus: EventBus) -> OutboundCallManager:
-        manager = _make_bare_manager(_event_bus=bus, _started=True)
-        manager._from_number = "+15559876543"
-        manager._amd_mode = "DetectMessageEnd"
-        manager._async_amd = True
-        manager._amd_timeout = 30
-        manager._speech_threshold = 2400
-        manager._speech_end_threshold = 1200
-        manager._silence_timeout = 5000
-        manager._enable_realtime_transcription = True
-        manager._status_callback_url = "https://example.com/status"
-        manager._twiml_url = "https://example.com/twiml"
-        manager._client = MagicMock()
-        manager.dnc_list = None
-        manager.compliance_check = None
-        manager.retry_strategy = None
-        return manager
+        return _make_bare_manager(bus, _started=True)
 
     @pytest.mark.asyncio
     async def test_place_call_emits_initiated(self) -> None:
@@ -943,7 +911,7 @@ class TestOutboundCallManagerPlaceCall:
 
 class TestOutboundCallManagerStatusTracking:
     def _make_manager(self, bus: EventBus) -> OutboundCallManager:
-        manager = _make_bare_manager(_event_bus=bus)
+        manager = _make_bare_manager(bus)
         manager._client = MagicMock()
         return manager
 

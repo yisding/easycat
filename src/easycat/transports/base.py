@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import AsyncIterator, Callable, Coroutine
-from typing import Any
+from typing import Any, cast
 
 import websockets
 from websockets.asyncio.server import Server, ServerConnection
@@ -47,6 +47,8 @@ _TRANSPORT_EVENT_COHORT = "transport-events"
 _TRANSPORT_DIAGNOSTIC_CLEANUP_TASK_NAME = "transport_diagnostic_cleanup"
 _TRANSPORT_LISTENER_TASK_NAME = "transport_listener_close"
 _TRANSPORT_LISTENER_COHORT = "transport-listener"
+# disconnect() waits this long for the connection to end after it has closed it.
+_CONNECTION_END_GRACE_S = 2.0
 
 
 def _require_positive_int(value: int, *, name: str) -> int:
@@ -561,6 +563,7 @@ class ServerTransportBase(AudioQueueMixin):
         self._disconnect_cleanup_pending = False
         self._disconnect_cleanup_error: Exception | None = None
         self._server_wait_task: asyncio.Task[Any] | None = None
+        self._connection_tasks: set[asyncio.Task[Any]] = set()
         self._disconnect_emit_cleanup_task: asyncio.Task[None] | None = None
         self._diagnostic_cleanup_tasks = RuntimeTaskScope(
             owner_label=f"{self._transport_name.lower()}-diagnostic-cleanup",
@@ -605,7 +608,7 @@ class ServerTransportBase(AudioQueueMixin):
             self._reset_audio_queue()
 
             self._server = await websockets.serve(
-                self._handle_connection,
+                self._serve_connection,
                 self._host,
                 self._port,
                 compression=None,
@@ -619,6 +622,14 @@ class ServerTransportBase(AudioQueueMixin):
                 self._host,
                 self._port,
             )
+
+    async def _serve_connection(self, ws: ServerConnection) -> None:
+        this_task = cast("asyncio.Task[Any]", asyncio.current_task())
+        self._connection_tasks.add(this_task)
+        try:
+            await self._handle_connection(ws)
+        finally:
+            self._connection_tasks.discard(this_task)
 
     async def _handle_connection(self, ws: ServerConnection) -> None:
         """Override in subclasses to handle a new WebSocket connection."""
@@ -734,9 +745,14 @@ class ServerTransportBase(AudioQueueMixin):
         if wait_task is None:
             return
         caller = asyncio.current_task()
+        # An event handler of the app runs inside the connection, and it may be waiting for
+        # this very disconnect.
+        grace_s = 0.0 if caller in self._connection_tasks else _CONNECTION_END_GRACE_S
         cancellation_requests = caller.cancelling() if caller is not None else 0
         try:
-            await asyncio.shield(wait_task)
+            settled, _ = await asyncio.wait({wait_task}, timeout=grace_s)
+            if settled:
+                wait_task.result()
         except asyncio.CancelledError as cancellation:
             self._handle_server_wait_cancellation(
                 wait_task,

@@ -217,31 +217,27 @@ class TestTwilioStreamTokenStore:
     @pytest.mark.parametrize("ttl_s", [True, 0, -1, float("nan"), float("inf")])
     def test_rejects_invalid_ttl(self, ttl_s: float) -> None:
         with pytest.raises(ValueError, match="ttl_s must be a finite positive number"):
-            TwilioStreamTokenStore("secret", ttl_s=ttl_s)
+            TwilioStreamTokenStore(ttl_s=ttl_s)
 
     def test_consumes_token_once(self) -> None:
-        store = TwilioStreamTokenStore("secret")
+        store = TwilioStreamTokenStore()
         token = store.issue()
 
         assert store.consume(token)
         assert not store.consume(token)
         assert not store.consume(f"{token}x")
-        assert not store.consume("nonce.123.é")
 
     def test_refuses_a_forged_or_malformed_token_and_keeps_the_real_one(self) -> None:
-        store = TwilioStreamTokenStore("secret")
+        store = TwilioStreamTokenStore()
         token = store.issue()
-        nonce, expires, signature = token.split(".")
-        forged = signature[::-1]
-        assert forged != signature
 
-        for bad in (f"{nonce}.{expires}.{forged}", f"{nonce}.{expires}", nonce, "", "a.b.c.d"):
+        for bad in (token[:-1], token[::-1], "", "é"):
             assert store.consume(bad) is False, bad
         assert store.consume(token)
 
     def test_consumes_fractional_ttl_without_rounding_down(self) -> None:
         current = 100.25
-        store = TwilioStreamTokenStore("secret", ttl_s=0.1, now=lambda: current)
+        store = TwilioStreamTokenStore(ttl_s=0.1, now=lambda: current)
 
         assert store.consume(store.issue())
 
@@ -251,7 +247,7 @@ class TestTwilioStreamTokenStore:
         def now() -> float:
             return current
 
-        store = TwilioStreamTokenStore("secret", ttl_s=1, now=now)
+        store = TwilioStreamTokenStore(ttl_s=1, now=now)
         token = store.issue()
         current = 1002.0
 
@@ -259,7 +255,7 @@ class TestTwilioStreamTokenStore:
 
     def test_idempotent_webhook_retry_after_consumption_yields_fresh_grant(self) -> None:
         """A retried webhook authorizes its media stream; spent tokens stay dead."""
-        store = TwilioStreamTokenStore("secret")
+        store = TwilioStreamTokenStore()
         token = store.issue(idempotency_key="signed-request", claims={"CallSid": "CA1"})
         context = StreamTokenContext(
             token=token,
@@ -297,7 +293,7 @@ class TestTwilioStreamTokenStore:
         )
 
     def test_claimed_grant_rejects_different_call_sid(self) -> None:
-        store = TwilioStreamTokenStore("secret")
+        store = TwilioStreamTokenStore()
         token = store.issue(claims={"CallSid": "CA1", "Direction": "inbound"})
 
         assert not store.consume_start(
@@ -452,7 +448,7 @@ class TestTwilioStreamTokenValidation:
 
     @pytest.mark.asyncio
     async def test_server_transport_consumes_token_and_hides_parameter(self) -> None:
-        store = TwilioStreamTokenStore("secret")
+        store = TwilioStreamTokenStore()
         token = store.issue()
         config = TwilioTransportConfig(stream_token_validator=store.consume)
         transport = TwilioTransport(config)
@@ -499,7 +495,7 @@ class TestTwilioStreamTokenValidation:
 
     @pytest.mark.asyncio
     async def test_connection_transport_accepts_valid_token(self) -> None:
-        store = TwilioStreamTokenStore("secret")
+        store = TwilioStreamTokenStore()
         ws = _DummyTwilioWebSocket()
         transport = TwilioConnectionTransport(
             ws,
@@ -556,7 +552,7 @@ class TestTwilioStreamTokenValidation:
 
     @pytest.mark.asyncio
     async def test_connection_transport_preflight_accepts_token_once(self) -> None:
-        store = TwilioStreamTokenStore("secret")
+        store = TwilioStreamTokenStore()
         token = store.issue()
         ws = _ScriptedTwilioWebSocket(
             _twilio_connected_msg(),
@@ -660,7 +656,7 @@ class TestTwilioStreamTokenValidation:
 
     @pytest.mark.asyncio
     async def test_deferred_start_handler_failure_rolls_back_connection(self) -> None:
-        store = TwilioStreamTokenStore("secret")
+        store = TwilioStreamTokenStore()
         ws = _ScriptedTwilioWebSocket(
             _twilio_start_msg(
                 "STREAM1",
@@ -690,7 +686,7 @@ class TestTwilioStreamTokenValidation:
 
     @pytest.mark.asyncio
     async def test_cancelled_deferred_start_closes_and_rolls_back(self) -> None:
-        store = TwilioStreamTokenStore("secret")
+        store = TwilioStreamTokenStore()
         ws = _ScriptedTwilioWebSocket(
             _twilio_start_msg(
                 "STREAM1",
@@ -976,7 +972,7 @@ class TestTwilioStreamTokenValidation:
     async def test_disconnect_during_deferred_start_does_not_spawn_receiver(
         self,
     ) -> None:
-        store = TwilioStreamTokenStore("secret")
+        store = TwilioStreamTokenStore()
         ws = _ScriptedTwilioWebSocket(
             _twilio_start_msg(
                 "STREAM1",

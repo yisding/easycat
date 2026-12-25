@@ -2,21 +2,22 @@
 
 Telnyx posts to ``/telnyx`` when somebody calls. The server answers the call through the
 Call Control API and tells Telnyx to open a WebSocket to the media port, and that
-connection becomes one session. Telnyx does not sign the WebSocket handshake, so a
-one-time token in its address ties the connection to the call.
+connection becomes one session. A one-time token in its address ties the connection to
+the call.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from easycat._internal.extras import require_module
 from easycat.session._resolve import Problem, raise_problems
 from easycat.telephony._voice_server import PhoneServerConfig, serve_calls
+from easycat.telephony.call_sessions import CallSessionIndex
 from easycat.telephony.config import TelephonyConfig
 from easycat.telephony.session_actions import TelnyxSessionActionConfig
 from easycat.telephony.stream_tokens import StreamTokenStore
@@ -32,6 +33,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 __all__ = ["TelnyxServerConfig", "serve"]
+
+# A session can take this long to start, for instance while a model is loaded.
+_LONGEST_SESSION_START_S = 60.0
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -53,7 +57,6 @@ class TelnyxServerConfig(PhoneServerConfig):
     _modules: ClassVar[tuple[str, ...]] = ("aiohttp", "cryptography")
     _variables: ClassVar[Mapping[str, str]] = {
         "stream_url": "TELNYX_STREAM_URL",
-        "stream_token_secret": "TELNYX_STREAM_TOKEN_SECRET",
         "telnyx_api_key": "TELNYX_API_KEY",
         "telnyx_public_key": "TELNYX_PUBLIC_KEY",
         "start_timeout_s": "TELNYX_START_TIMEOUT_S",
@@ -85,6 +88,8 @@ async def _handle_telnyx_webhook_request(
     config: TelnyxServerConfig,
     stream_tokens: Any,
     api_client: Any,
+    calls: CallSessionIndex,
+    line_is_busy: Callable[[], bool],
 ) -> Any:
     from easycat.telephony.telnyx_webhooks import (
         parse_telnyx_webhook,
@@ -99,15 +104,14 @@ async def _handle_telnyx_webhook_request(
         timestamp=request.headers.get(TELNYX_WEBHOOK_TIMESTAMP_HEADER),
         public_key=config.telnyx_public_key,
     ):
+        logger.warning("Refused a webhook: its signature does not match telnyx_public_key")
         return web.Response(status=403, text="Telnyx signature validation failed")
 
     envelope = parse_telnyx_webhook(body)
     if envelope is None:
         return web.Response(status=400, text="Invalid Telnyx webhook envelope")
     if envelope.get("event_type") != "call.initiated":
-        # Non-lifecycle deliveries (AMD results, streaming failures answered by
-        # the session pipeline) need no server-side command; ack them so Telnyx
-        # does not retry.
+        await calls.note_telnyx_webhook(envelope)
         return web.Response(status=200)
 
     raw_payload = envelope.get("payload")
@@ -121,6 +125,10 @@ async def _handle_telnyx_webhook_request(
     if not call_control_id:
         return web.Response(status=400, text="Telnyx call.initiated missing call_control_id")
 
+    # Telnyx repeats a webhook when it misses our response.
+    if call_control_id not in calls and line_is_busy():
+        return await _command(web, "reject", api_client.reject(call_control_id, "USER_BUSY"))
+
     assert config.stream_url is not None
     grant_key = telnyx_webhook_idempotency_key(envelope)
     try:
@@ -130,7 +138,6 @@ async def _handle_telnyx_webhook_request(
     except ValueError as exc:
         return web.Response(status=400, text=str(exc))
 
-    from easycat.telephony.telnyx_client import TelnyxApiError
     from easycat.telephony.telnyx_webhooks import build_answer_payload
 
     answer_payload = build_answer_payload(
@@ -138,25 +145,27 @@ async def _handle_telnyx_webhook_request(
         client_state={"call_control_id": call_control_id},
         command_id=grant_key,
     )
+    calls.expect(call_control_id, within_s=config.start_timeout_s + _LONGEST_SESSION_START_S)
+    return await _command(web, "answer", api_client.answer(call_control_id, answer_payload))
 
-    client = api_client
+
+async def _command(web: Any, name: str, request: Awaitable[Any]) -> Any:
+    """Send a command to Telnyx. When it fails, Telnyx sends the webhook again."""
     try:
-        await client.answer(call_control_id, answer_payload)
-    except TelnyxApiError as exc:
-        logger.warning("Telnyx answer command failed for %s: %s", call_control_id, exc)
-        return web.Response(status=502, text=f"Telnyx answer failed: {exc.status}")
-    except Exception:
-        logger.warning("Telnyx answer command raised", exc_info=True)
-        return web.Response(status=502, text="Telnyx answer failed")
+        await request
+    except Exception as exc:  # noqa: BLE001 the webhook has to get a response
+        logger.warning("Telnyx did not %s a call: %s", name, exc)
+        return web.Response(status=502, text=f"The request to {name} the call failed")
     return web.Response(status=200)
 
 
 def _able_to_hang_up(app: VoiceApp, api_key: str) -> VoiceApp:
     """Let each session end its call: Telnyx keeps it open when the audio stream closes."""
     telephony = app.telephony or TelephonyConfig()
-    if telephony.telnyx_actions is not None:
+    actions = telephony.telnyx_actions or TelnyxSessionActionConfig()
+    if actions.api_key:
         return app
-    actions = TelnyxSessionActionConfig(api_key=api_key)
+    actions = replace(actions, api_key=api_key)
     return app.replace(telephony=replace(telephony, telnyx_actions=actions))
 
 
@@ -183,16 +192,19 @@ async def serve(
     raise_problems(config.problems(), "The Telnyx server cannot start:")
     assert config.telnyx_api_key is not None
     web = require_module("aiohttp.web", extra="telnyx", purpose="the Telnyx webhook")
-    stream_tokens = StreamTokenStore(config.stream_token_secret)
+    stream_tokens = StreamTokenStore()
     api_client = TelnyxCallControlClient(config.telnyx_api_key)
+    calls = CallSessionIndex(api_client.hangup)
 
-    async def handle_webhook(request: Any) -> Any:
+    async def handle_webhook(request: Any, line_is_busy: Callable[[], bool]) -> Any:
         return await _handle_telnyx_webhook_request(
             request,
             web=web,
             config=config,
             stream_tokens=stream_tokens,
             api_client=api_client,
+            calls=calls,
+            line_is_busy=line_is_busy,
         )
 
     try:
@@ -206,6 +218,7 @@ async def serve(
                 ws,
                 config=TelnyxTransportConfig(stream_token_validator=stream_tokens.consume_start),
             ),
+            calls=calls,
             per_session=per_session,
             stop=stop,
             show_transcript=show_transcript,

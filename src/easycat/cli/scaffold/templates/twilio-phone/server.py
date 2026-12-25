@@ -72,7 +72,7 @@ def create_app() -> FastAPI:
     force_shutdown_timeout_s = float(os.getenv("TWILIO_FORCE_SHUTDOWN_TIMEOUT_S", "10"))
     public_twiml_url = os.getenv("TWILIO_PUBLIC_TWIML_URL", "").strip()
     manager: SessionManager[int] = SessionManager()
-    stream_tokens = TwilioStreamTokenStore(os.getenv("TWILIO_STREAM_TOKEN_SECRET") or None)
+    stream_tokens = TwilioStreamTokenStore()
 
     async def build_session(ws: ServerConnection) -> Session | None:
         transport = TwilioConnectionTransport(

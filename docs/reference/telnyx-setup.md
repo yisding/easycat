@@ -43,10 +43,9 @@ security model for running EasyCat against Telnyx Call Control v2.
 | `TELNYX_STREAM_URL` | Yes | Public `wss://` URL Telnyx dials back into. |
 | `TELNYX_API_KEY` | Yes | Call Control Bearer token for answering/dialing/hanging up. |
 | `TELNYX_PUBLIC_KEY` | Yes* | Ed25519 public key for webhook signature verification. |
-| `TELNYX_STREAM_TOKEN_SECRET` | No | Pins the stream-token signing key across restarts. |
 | `TELNYX_CONNECTION_ID` | To place calls | Read by `examples/telnyx_app.py`. In your own code, set `OutboundCallConfig.telnyx_connection_id`. |
 | `TELNYX_VOICE_FROM` | To place calls | The number to call from. Read by the example only. |
-| `TELNYX_WEBHOOK_URL` | To place calls | Public `https://` address that receives the reports on these calls. Read by the example only. |
+| `EASYCAT_SERVE_TOKEN` | To place calls | Who may ask the example to place one: `POST /calls` needs it as a bearer token. |
 | `TELNYX_START_TIMEOUT_S` | No | Seconds to wait for a valid `start` frame (default: `10`). |
 
 `TELNYX_WS_PORT` (default `8766`) and `TELNYX_MAX_SESSIONS` (default `64`) are
@@ -68,6 +67,7 @@ A session can place its own call. Telnyx opens the audio stream when somebody an
 import os
 
 from easycat import TelephonyConfig, VoiceApp
+from easycat.events import CallFailed
 from easycat.telephony import OutboundCallConfig, OutboundCallManager
 from easycat.telephony.stream_tokens import StreamTokenStore
 from easycat.transports import TelnyxTransport, TelnyxTransportConfig
@@ -91,17 +91,36 @@ async def call(agent, number: str) -> None:
         TelnyxTransportConfig(host="0.0.0.0", stream_token_validator=tokens.consume_start)
     )
     async with app.session(line) as session:
+        session.on(CallFailed, lambda event: session.stop())  # nobody answered
         await session.telephony.get(OutboundCallManager).place_call(number)
         await session.wait_ended()
 ```
 
 `TELNYX_STREAM_URL` has to lead to the port of the transport, 8767 by default. This is enough to talk to
-the person who answers. When nobody does, no stream opens and `wait_ended()` goes on waiting. To hear
-about that, and about answering machines, set `telnyx_webhook_url`, pass each webhook that arrives there
-to `emit_telnyx_call_event(envelope, session.event_bus)`, and stop the session on `CallFailed`.
+the person who answers. After 75 seconds without an answer, the session gets a `CallFailed` event with the
+reason `no-answer`.
 
-A server that places many calls at once, next to those that come in, looks like
-[`examples/telnyx_app.py`](../../examples/telnyx_app.py).
+To hear sooner that the line is busy, and to recognise an answering machine, the session needs the reports
+of Telnyx. They go to the webhook address of your Call Control application, or to `telnyx_webhook_url` if
+you set it. Pass each of them to `emit_telnyx_call_event(envelope, session.event_bus)`.
+
+One session makes one conversation. To call several people at once, give each call a session of its own, as
+[`examples/telnyx_app.py`](../../examples/telnyx_app.py) does. It answers calls too, and one webhook address
+is enough for both.
+
+### How calls end
+
+Telnyx keeps a call open, and charges for it, until somebody hangs up. EasyCat hangs up when the session
+stops, also when the audio connection fails. Telnyx itself ends a call that you place a minute after
+`max_call_duration_s`, in case your program crashes.
+
+In a server of your own, a call can also be left without a session: the server is full, the session does not
+start, or a transfer is not answered. `CallSessionIndex` ends these calls. Tell it about each call that you
+answer or place with `expect()`, and pass it each webhook with `note_telnyx_webhook()`. `app.run("telnyx")`
+does all this for you.
+
+Transfer a call with `TransferCallAction`, not with a client of your own. Otherwise EasyCat does not know
+that the call goes on without the bot, and hangs up.
 
 Before you place calls, read
 [Outbound calling is a policy boundary](../using-easycat/10-telephony/README.md#outbound-calling-is-a-policy-boundary).
@@ -114,11 +133,13 @@ Telnyx signs webhooks with Ed25519 over `{timestamp}|{raw_body}` using headers
 `telnyx-signature-ed25519` / `telnyx-timestamp`. EasyCat verifies each delivery
 and rejects anything outside a five-minute replay window.
 
-The media WebSocket handshake carries no signature. Authentication rests on a
-one-time stream token in the `stream_url`, which is checked before a session
-starts and accepted once. For a call that comes in, the token is bound to the
-call control ID, so it cannot attach to a different call. A call that you place
-has no ID yet when the token is made.
+The media WebSocket is protected by a one-time token in the `stream_url`, which
+is checked before a session starts and accepted once. For a call that comes in,
+the token is bound to the call control ID, so it cannot attach to a different
+call. A call that you place has no ID yet when the token is made. Because a
+token is good for one connection, Telnyx is asked not to reconnect a stream that
+breaks: the call ends. Telnyx also signs the WebSocket handshake. EasyCat does
+not check that signature.
 
 ## Run it
 

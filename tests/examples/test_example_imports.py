@@ -266,61 +266,6 @@ def test_twilio_example_missing_auth_token_is_actionable(monkeypatch: pytest.Mon
         twilio_app.create_app(stream_url="wss://example.com/stream")
 
 
-def test_telnyx_example_factory(monkeypatch: pytest.MonkeyPatch):
-    pytest.importorskip("fastapi")
-    pytest.importorskip("aiohttp")
-    monkeypatch.setenv("TELNYX_API_KEY", "telnyx-test-key")
-    monkeypatch.setenv("TELNYX_PUBLIC_KEY", "dGVzdC1wdWJsaWMta2V5")
-    from examples import telnyx_app
-
-    app = telnyx_app.create_app(api_key="test-key", stream_url="wss://example.com/stream")
-    assert app is not None
-
-
-def test_telnyx_example_missing_openai_key_is_actionable(
-    monkeypatch: pytest.MonkeyPatch,
-):
-    pytest.importorskip("aiohttp")
-
-    from examples import telnyx_app
-
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-
-    with pytest.raises(SystemExit) as exc_info:
-        telnyx_app.create_app(stream_url="wss://example.com/stream")
-
-    message = str(exc_info.value)
-    assert "OPENAI_API_KEY is required." in message
-    assert "uv run easycat doctor" in message
-    assert "uv run easycat doctor --env-file .env" in message
-
-
-def test_telnyx_example_missing_public_key_is_actionable(monkeypatch: pytest.MonkeyPatch):
-    pytest.importorskip("aiohttp")
-
-    from examples import telnyx_app
-
-    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-    monkeypatch.setenv("TELNYX_API_KEY", "telnyx-test-key")
-    monkeypatch.delenv("TELNYX_PUBLIC_KEY", raising=False)
-
-    with pytest.raises(RuntimeError, match="TELNYX_PUBLIC_KEY is required"):
-        telnyx_app.create_app(stream_url="wss://example.com/stream")
-
-
-def test_telnyx_example_missing_api_key_is_actionable(monkeypatch: pytest.MonkeyPatch):
-    pytest.importorskip("aiohttp")
-
-    from examples import telnyx_app
-
-    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
-    monkeypatch.setenv("TELNYX_PUBLIC_KEY", "dGVzdC1wdWJsaWMta2V5")
-    monkeypatch.delenv("TELNYX_API_KEY", raising=False)
-
-    with pytest.raises(RuntimeError, match="TELNYX_API_KEY is required"):
-        telnyx_app.create_app(stream_url="wss://example.com/stream")
-
-
 def test_example_session_smoke():
     config = EasyConfig(
         openai_api_key="test-key",

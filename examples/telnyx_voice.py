@@ -10,7 +10,6 @@ Setup:
   export TELNYX_STREAM_URL="wss://your-public-host:8766"
   export TELNYX_API_KEY="..."           # Call Control Bearer token
   export TELNYX_PUBLIC_KEY="..."        # Ed25519 public key from the portal
-  export TELNYX_STREAM_TOKEN_SECRET="..."  # optional, pins stream-token signing key
   uv sync --extra openai --extra telnyx --extra openai-agents --group dev
   uv run easycat doctor --env-file .env
   uv run --env-file .env python examples/telnyx_voice.py

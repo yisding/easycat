@@ -5,7 +5,6 @@ Setup:
   export TWILIO_STREAM_URL="wss://your-public-host:8766"
   export TWILIO_ACCOUNT_SID="AC..."
   export TWILIO_AUTH_TOKEN="..."
-  export TWILIO_STREAM_TOKEN_SECRET="..."  # optional, pins stream-token signing key
   export TWILIO_MAX_SESSIONS="8"  # optional
   export TWILIO_VOICE_FROM="+15551234567"  # optional, enables POST /calls
   export TWILIO_TWIML_URL="https://your-public-host/twiml"
@@ -62,7 +61,7 @@ def create_app(*, api_key: str | None = None, stream_url: str | None = None):
 
     manager: SessionManager[int] = SessionManager()
     sessions_by_call_sid = CallSessionIndex()
-    stream_tokens = TwilioStreamTokenStore(settings.stream_token_secret_or_auth_token)
+    stream_tokens = TwilioStreamTokenStore()
     outbound_bus = EventBus()
     outbound_manager = settings.start_outbound_manager(outbound_bus)
 

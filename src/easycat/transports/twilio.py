@@ -275,7 +275,7 @@ class _TwilioProtocolMixin(TwilioProtectedPlaybackMixin, TelephonyProtocolMixin)
         self._call_sid = start.get("callSid")
         self._diagnostics.start(msg)
 
-    def _parse_start_identity(self, start: dict[str, Any]) -> tuple[Any, str, str]:
+    def _parse_start_identity(self, start: dict[str, Any]) -> Any:
         """Read the caller from the ``<Stream>`` parameters.
 
         Twilio's Media Streams ``start`` payload carries streamSid /
@@ -550,7 +550,7 @@ def twiml_connect_stream(
         generated TwiML parameter values verbatim, so ``"{{From}}"``
         placeholders are not substituted for Python-generated XML.
     stream_token:
-        Optional signed one-time token to pass as
+        Optional one-time token to pass as
         ``EasyCatStreamToken``. Pair this with
         ``TwilioTransportConfig(stream_token_validator=store.consume)``.
     forward_caller_id:
@@ -654,7 +654,7 @@ def twiml_stream(
     parameters:
         Extra ``<Parameter>`` children to attach to the stream.
     stream_token:
-        Optional signed one-time token to pass as
+        Optional one-time token to pass as
         ``EasyCatStreamToken``.
     """
     from xml.sax.saxutils import quoteattr

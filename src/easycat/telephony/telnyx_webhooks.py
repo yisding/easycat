@@ -37,6 +37,7 @@ from easycat.events import (
     VoicemailDetected,
 )
 from easycat.telephony._install import TELNYX_INSTALL_HINT
+from easycat.telephony.outbound import SIP_BLOCK_REASONS
 
 logger = logging.getLogger(__name__)
 
@@ -69,15 +70,17 @@ _AMD_GREETING_EVENT_TYPES = frozenset(
     }
 )
 
-_HANGUP_FAILURE_CAUSES = frozenset(
-    {
-        "busy",
-        "no_answer",
-        "call_rejected",
-        "error",
-        "timeout",
-    }
-)
+_TRANSFERRED_CALL = "transferred_call"
+
+# Why nobody was reached, in Telnyx's words and in those that Twilio and
+# :class:`~easycat.telephony.retry.RetryStrategy` use.
+_HANGUP_FAILURE_REASONS = {
+    "user_busy": "busy",
+    "no_answer": "no-answer",
+    "timeout": "no-answer",
+    "call_rejected": "declined",
+    "not_found": "failed",
+}
 
 
 def _ed25519_public_key_type() -> Any:
@@ -247,6 +250,9 @@ def build_stream_parameters(
         "stream_bidirectional_codec": codec,
         "stream_bidirectional_sampling_rate": sampling_rate,
         "send_silence_when_idle": send_silence_when_idle,
+        # The stream token is good for one connection, and EasyCat ends the call when
+        # the connection drops.
+        "enable_reconnect": False,
     }
     if client_state is not None:
         parameters["client_state"] = encode_client_state(client_state)
@@ -376,37 +382,61 @@ def _parse_hangup_event(
         logger.warning("Ignoring Telnyx call.hangup without call_control_id")
         return None
     cause = str(payload.get("hangup_cause", ""))
-    sip_code_raw = payload.get("sip_code")
-    sip_code: int | None = None
-    if isinstance(sip_code_raw, int) and not isinstance(sip_code_raw, bool):
-        sip_code = sip_code_raw
-    elif isinstance(sip_code_raw, str):
-        # ``isdigit`` alone also accepts superscripts, which ``int`` rejects.
-        text = sip_code_raw.strip()
-        if text.isascii() and text.isdigit():
-            sip_code = int(text)
-    duration = payload.get("call_duration")
-    duration_s = (
-        float(duration)
-        if isinstance(duration, int | float) and not isinstance(duration, bool)
-        else None
-    )
-
-    if cause in _HANGUP_FAILURE_CAUSES:
+    sip_code = _sip_code(payload.get("sip_hangup_cause"))
+    reason = _HANGUP_FAILURE_REASONS.get(cause)
+    if cause == "unspecified" and sip_code is not None and sip_code >= 400:
+        reason = "failed"
+    if reason is not None:
         return CallFailed(
             call_sid=call_control_id,
-            reason=cause or "failed",
+            reason=SIP_BLOCK_REASONS.get(sip_code or 0, reason),
             sip_code=sip_code,
             number=str(payload.get("from", "")),
             session_id=session_id,
         )
     return CallEnded(
         call_sid=call_control_id,
-        duration_s=duration_s,
         disposition=cause or "completed",
         number=str(payload.get("from", "")),
         session_id=session_id,
     )
+
+
+def _sip_code(value: Any) -> int | None:
+    """Read the SIP response code, which Telnyx sends as text, or as "unspecified"."""
+    text = str(value or "").strip()
+    # ``isdigit`` alone also accepts superscripts, which ``int`` rejects.
+    return int(text) if text.isascii() and text.isdigit() else None
+
+
+def call_left_behind(envelope: Mapping[str, Any]) -> str | None:
+    """Return the call that this webhook shows to have nobody on our side, if any.
+
+    Telnyx keeps a call open when its audio stream fails, and when the person that it
+    was transferred to does not answer. Nobody talks to the caller then, so your app has
+    to hang up.
+    """
+    payload = _webhook_payload(envelope)
+    if envelope.get("event_type") == "streaming.failed":
+        return _call_sid_from(envelope, payload)
+    if envelope.get("event_type") == "call.hangup":
+        event = _parse_hangup_event(payload, envelope, session_id=None)
+        transferred = decode_client_state(payload.get("client_state")).get(_TRANSFERRED_CALL)
+        if isinstance(event, CallFailed) and isinstance(transferred, str) and transferred:
+            return transferred
+    return None
+
+
+def call_that_ended(envelope: Mapping[str, Any]) -> str | None:
+    """Return the call that this webhook reports to be over, if any."""
+    if envelope.get("event_type") != "call.hangup":
+        return None
+    return _call_sid_from(envelope, _webhook_payload(envelope))
+
+
+def transfer_client_state(call_control_id: str) -> str:
+    """Mark the new call of a transfer, so that :func:`call_left_behind` knows it."""
+    return encode_client_state({_TRANSFERRED_CALL: call_control_id})
 
 
 def _amd_result(raw_result: str) -> Literal["human", "machine", "unknown"]:
@@ -431,10 +461,13 @@ __all__ = [
     "TelnyxAnsweringMachineDetection",
     "build_answer_payload",
     "build_stream_parameters",
+    "call_left_behind",
+    "call_that_ended",
     "decode_client_state",
     "encode_client_state",
     "parse_telnyx_call_event",
     "parse_telnyx_webhook",
     "telnyx_webhook_idempotency_key",
+    "transfer_client_state",
     "verify_telnyx_webhook_signature",
 ]

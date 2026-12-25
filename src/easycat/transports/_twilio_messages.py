@@ -30,7 +30,7 @@ def _parse_twilio_start_identity(
     call_sid: str | None,
     *,
     excluded_parameter_names: set[str] | None = None,
-) -> tuple[CallIdentity, str, str]:
+) -> CallIdentity:
     """Build a CallIdentity from Twilio ``start.customParameters``."""
     params = _custom_parameters(start) or {}
     for name in excluded_parameter_names or set():
@@ -67,7 +67,7 @@ def _parse_twilio_start_identity(
         country=country or None,
         custom_fields=params,
     )
-    return identity, caller, called
+    return identity
 
 
 def _pop_twilio_aliases(params: dict[str, str], primary: str, alias: str) -> str:

@@ -45,9 +45,8 @@ def _codec_bytes_per_ms(encoding: str, sample_rate: int, channels: int) -> int:
 def handshake_stream_token(ws: ServerConnection | None, *, parameter: str) -> str | None:
     """Extract the one-time stream token from the handshake query string.
 
-    Telnyx does not sign the media WebSocket handshake; the answer/dial
-    command embeds the one-time token in the ``stream_url`` it dials, so the
-    upgrade request's query string is the only transport for it.
+    The answer/dial command embeds the one-time token in the ``stream_url``, so
+    it arrives in the query string of the upgrade request.
     """
     request = getattr(ws, "request", None) if ws is not None else None
     raw_path = getattr(request, "path", None)
@@ -117,7 +116,7 @@ def _parse_telnyx_start_identity(
     start: dict[str, Any],
     call_control_id: str | None,
     client_state_fields: Mapping[str, str],
-) -> tuple[CallIdentity, str, str]:
+) -> CallIdentity:
     """Build a :class:`CallIdentity` from a Telnyx ``start`` frame.
 
     Caller/called numbers come from the start frame; direction comes from the
@@ -139,7 +138,7 @@ def _parse_telnyx_start_identity(
         call_sid=call_control_id,
         custom_fields=fields,
     )
-    return identity, caller, called
+    return identity
 
 
 def _telnyx_stream_id(

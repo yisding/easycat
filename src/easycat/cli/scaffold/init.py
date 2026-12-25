@@ -174,7 +174,6 @@ _TEMPLATE_SPECS: dict[str, _TemplateSpec] = {
         required_env=("OPENAI_API_KEY", "TWILIO_STREAM_URL", "TWILIO_AUTH_TOKEN"),
         optional_env=(
             "TWILIO_WS_PORT",
-            "TWILIO_STREAM_TOKEN_SECRET",
             "TWILIO_MAX_SESSIONS",
             "TWILIO_START_TIMEOUT_S",
             "TWILIO_DRAIN_TIMEOUT_S",
@@ -204,7 +203,6 @@ _TEMPLATE_SPECS: dict[str, _TemplateSpec] = {
         ),
         optional_env=(
             "TELNYX_WS_PORT",
-            "TELNYX_STREAM_TOKEN_SECRET",
             "TELNYX_MAX_SESSIONS",
             "TELNYX_START_TIMEOUT_S",
             "TELNYX_DRAIN_TIMEOUT_S",

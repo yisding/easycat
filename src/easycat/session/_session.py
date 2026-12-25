@@ -24,7 +24,12 @@ from easycat._internal.concurrency import RuntimeSupervisor
 from easycat._internal.log_context import bind_session, bind_turn, reset_session
 from easycat._internal.numeric import is_finite_number
 from easycat._internal.provider_errors import ProviderErrorEmitter
-from easycat._internal.task_scope import RuntimeCohortSignal, RuntimeScope, RuntimeTaskAction
+from easycat._internal.task_scope import (
+    BackgroundTaskScope,
+    RuntimeCohortSignal,
+    RuntimeScope,
+    RuntimeTaskAction,
+)
 from easycat._internal.teardown_budgets import (
     SESSION_BARGE_IN_CUTOFF_TIMEOUT_S as _BARGE_IN_CUTOFF_TIMEOUT_S,
 )
@@ -32,6 +37,7 @@ from easycat._internal.teardown_budgets import (
     SESSION_FORCE_START_LOCK_TIMEOUT_S,
     SESSION_GRACEFUL_PROMPT_TIMEOUT_S,
     SESSION_GRACEFUL_SPOKEN_TURN_TIMEOUT_S,
+    SESSION_LEAVE_CALL_TIMEOUT_S,
     SESSION_SUPERSEDED_STOP_TIMEOUT_S,
 )
 from easycat.agents.base import AgentBridge
@@ -274,6 +280,7 @@ class Session:
         self._outbound_queue_name = _OUTBOUND_QUEUE_NAME
 
         # ── Session-owned services ───────────────────────────────
+        self._leaving_call = BackgroundTaskScope(name="leaving the call")
         self._action_executors: list[SessionActionExecutor] = [
             *cfg.action_executors,
             CoreSessionActionExecutor(),
@@ -1336,6 +1343,7 @@ class Session:
 
         self._stop_helpers()
         self._reset_turn_state()
+        await self._leave_call()
 
         transport_error: Exception | None = None
         if transport_connected:
@@ -2246,10 +2254,13 @@ class Session:
             leave_call = getattr(part, "leave_call", None)
             if leave_call is None:
                 continue
-            try:
-                await leave_call(self)
-            except Exception:
-                logger.exception("Could not end the phone call, so it may still be open")
+            # A task of its own goes on when this one is cancelled or runs out of time.
+            leaving = self._leaving_call.create_task(
+                f"end the phone call ({type(part).__name__})", leave_call(self), replace=True
+            )
+            done, _ = await asyncio.wait({leaving}, timeout=SESSION_LEAVE_CALL_TIMEOUT_S)
+            if not done:
+                logger.error("The phone provider does not answer, so the call may still be open")
 
     async def _close_action_executors(self) -> None:
         """Release provider resources owned by optional action executors.

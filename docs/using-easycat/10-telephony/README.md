@@ -281,8 +281,8 @@ pass that on: `twilio_stream_parameters_from_form` does it in the TwiML that you
 The clues come from the phone provider's answering machine detection, from the words that are heard, and
 from timing. Give the provider's reports to the session, or only the words are left: for Twilio, pass every
 request to your `status_callback_url` to `emit_call_status`, as
-[`examples/twilio_app.py`](../../../examples/twilio_app.py) does. For Telnyx, pass every webhook to
-`emit_telnyx_call_event`, as [`examples/telnyx_app.py`](../../../examples/telnyx_app.py) does.
+[`examples/twilio_app.py`](../../../examples/twilio_app.py) does. For Telnyx, pass every webhook about
+the call to `emit_telnyx_call_event`, as [`examples/telnyx_app.py`](../../../examples/telnyx_app.py) does.
 
 All clues can be wrong, so plan for both mistakes. Taking a person for a machine means hanging up on them,
 or reading them the message. Taking a machine for a person puts your agent's first words on the recording,
@@ -315,10 +315,11 @@ seconds by default.
 `app.run("telnyx", ...)` works the same way. Four things differ:
 
 1. Telnyx signs its webhooks with a public key (Ed25519), so you configure `TELNYX_PUBLIC_KEY`.
-2. It does not sign the WebSocket. The one-time token is the only check there, so treat it as a password.
+2. A one-time token is the only check that EasyCat makes on the WebSocket, so treat it as a password.
 3. It sends 16,000 samples a second by default. That does not add back what the phone network removed.
 4. A call stays open when its audio stream closes. EasyCat hangs up when the session stops, and needs your
-   API key for that. In a server of your own, set `TelephonyConfig.telnyx_actions`.
+   API key for that. In a server of your own, set `TelephonyConfig.telnyx_actions`, and end the calls that
+   get no session with `CallSessionIndex`.
 
 [Telnyx setup](../../reference/telnyx-setup.md) lists the settings, and shows how to place a call.
 

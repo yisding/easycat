@@ -11,7 +11,8 @@ import base64
 import json
 import sys
 import time
-from dataclasses import replace
+from collections.abc import AsyncIterator, Callable
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 
@@ -20,12 +21,12 @@ import pytest
 import websockets
 from websockets.exceptions import InvalidStatus
 
-from easycat.telephony import OutboundCallManager
-from easycat.telephony.twiml import compute_twilio_webhook_signature
-from tests._fakes import FakeSTT, FakeVAD
-from tests._sessions import EchoAgent
-
+pytest.importorskip("aiohttp")
 pytest.importorskip("fastapi")
+
+from easycat.telephony import OutboundCallManager, telnyx_client
+from easycat.telephony.twiml import compute_twilio_webhook_signature
+from tests._sessions import make_app
 
 STREAM_URL = "wss://example.com/stream"
 CALL_API_TOKEN = "call-api-token"
@@ -44,12 +45,13 @@ def twilio_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def telnyx_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    pytest.importorskip("aiohttp")
+    monkeypatch.setitem(sys.modules, "agents", SimpleNamespace(Agent=SimpleNamespace))
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     monkeypatch.setenv("TELNYX_API_KEY", "telnyx-test-key")
     monkeypatch.setenv("TELNYX_PUBLIC_KEY", "dGVzdC1wdWJsaWMta2V5")
     monkeypatch.setenv("TELNYX_CONNECTION_ID", "connection")
     monkeypatch.setenv("TELNYX_VOICE_FROM", "+15550001111")
-    monkeypatch.setenv("TELNYX_WEBHOOK_URL", "https://example.com/status")
+    monkeypatch.setenv("TELNYX_MAX_SESSIONS", "2")
     monkeypatch.setenv("EASYCAT_SERVE_TOKEN", CALL_API_TOKEN)
 
 
@@ -75,7 +77,7 @@ def _twilio_app() -> Any:
 def _telnyx_app() -> Any:
     from examples import telnyx_app
 
-    return telnyx_app.create_app(api_key="test-key", stream_url=STREAM_URL)
+    return telnyx_app.create_app(stream_url=STREAM_URL)
 
 
 async def _post(app: Any, path: str, **kwargs: Any) -> httpx.Response:
@@ -108,11 +110,20 @@ async def test_twilio_app_rejects_unsigned_webhooks(twilio_env: None, path: str)
     assert response.status_code == 403
 
 
-@pytest.mark.parametrize("path", ["/telnyx", "/status"])
-async def test_telnyx_app_rejects_unsigned_webhooks(telnyx_env: None, path: str) -> None:
-    response = await _post(_telnyx_app(), path, json={"data": {}})
+async def test_telnyx_app_rejects_unsigned_webhooks(telnyx_env: None) -> None:
+    response = await _post(_telnyx_app(), "/telnyx", json={"data": {}})
 
     assert response.status_code == 403
+
+
+@pytest.mark.parametrize("variable", ["OPENAI_API_KEY", "TELNYX_API_KEY", "TELNYX_PUBLIC_KEY"])
+def test_telnyx_app_names_the_setting_that_is_missing(
+    telnyx_env: None, monkeypatch: pytest.MonkeyPatch, variable: str
+) -> None:
+    monkeypatch.delenv(variable)
+
+    with pytest.raises((RuntimeError, SystemExit), match=f"{variable} is required"):
+        _telnyx_app()
 
 
 async def test_twilio_app_places_calls_only_for_the_api_token(
@@ -179,15 +190,15 @@ async def test_twilio_app_accepts_only_signed_media_sockets(
             pass
 
 
-@pytest.mark.integration_socket
-async def test_telnyx_app_calls_somebody_and_leaves_a_message(
+@pytest.fixture
+async def running_telnyx_app(
     telnyx_env: None, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """From ``POST /calls`` to the end of the call, with a stand-in for Telnyx."""
+) -> AsyncIterator[SimpleNamespace]:
+    """Run the example against a stand-in for Telnyx, with fakes instead of OpenAI."""
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
     from examples import telnyx_app
-    from tests.telephony._fake_telnyx import CALL, FakeTelnyx, HalfASecond, report
+    from tests.telephony._fake_telnyx import FakeTelnyx, HalfASecond, report
 
     key = Ed25519PrivateKey.generate()
     monkeypatch.setenv(
@@ -203,52 +214,118 @@ async def test_telnyx_app_calls_somebody_and_leaves_a_message(
         ports.append(server.sockets[0].getsockname()[1])
         return server
 
-    sessions: list[Any] = []
-
-    def without_openai(config: Any) -> Any:
-        fakes = {"stt": FakeSTT(), "tts": HalfASecond(), "vad": FakeVAD(), "agent": EchoAgent()}
-        sessions.append(create_session(replace(config, **fakes)))
-        return sessions[-1]
-
-    create_session = telnyx_app.create_session
-    monkeypatch.setitem(sys.modules, "agents", SimpleNamespace(Agent=SimpleNamespace))
-    monkeypatch.setattr(telnyx_app, "create_session", without_openai)
-    monkeypatch.setattr(websockets, "serve", serve_on_a_free_port)
-
-    async def webhook(path: str, event_type: str, **payload: Any) -> None:
+    async def webhook(event_type: str, **payload: Any) -> None:
         body = json.dumps({"data": report(event_type, **payload)}).encode()
         timestamp = str(int(time.time()))
         signature = base64.b64encode(key.sign(f"{timestamp}|".encode() + body)).decode()
         headers = {"telnyx-signature-ed25519": signature, "telnyx-timestamp": timestamp}
-        response = await _post(app, path, content=body, headers=headers)
-        assert response.status_code in (200, 204)
+        response = await _post(app, "/telnyx", content=body, headers=headers)
+        assert response.status_code == 200
 
-    app = _telnyx_app()
-    async with (
-        FakeTelnyx(media_port=lambda: ports[0]) as telnyx,
-        app.router.lifespan_context(app),
-    ):
-        monkeypatch.setattr("easycat.telephony.telnyx_client.TELNYX_API_BASE_URL", telnyx.api_url)
-        response = await _post(
-            app, "/calls", json={"to": "+15552223333"}, headers=_bearer(CALL_API_TOKEN)
+    async def call(number: str) -> httpx.Response:
+        return await _post(app, "/calls", json={"to": number}, headers=_bearer(CALL_API_TOKEN))
+
+    voices: list[HalfASecond] = []
+
+    def make_voice() -> HalfASecond:
+        voices.append(HalfASecond())
+        return voices[-1]
+
+    monkeypatch.setattr(websockets, "serve", serve_on_a_free_port)
+    monkeypatch.setattr(
+        telnyx_app, "VoiceApp", lambda _agent, **fields: make_app(tts=make_voice, **fields)
+    )
+    async with FakeTelnyx(media_port=lambda: ports[0]) as telnyx:
+        monkeypatch.setattr(telnyx_client, "TELNYX_API_BASE_URL", telnyx.api_url)
+        monkeypatch.setattr(
+            telnyx_app,
+            "TelnyxCallControlClient",
+            partial(telnyx_client.TelnyxCallControlClient, base_url=telnyx.api_url),
         )
-        assert response.json() == {"call_control_id": CALL}
-        # Telnyx reports the new call to the application's own address, too.
-        await webhook("/telnyx", "call.initiated")
-        assert telnyx.commands == []
+        app = _telnyx_app()
+        async with app.router.lifespan_context(app):
+            yield SimpleNamespace(telnyx=telnyx, webhook=webhook, call=call, voices=voices)
 
-        await telnyx.person_answers()
-        await webhook("/status", "call.answered")
-        async with asyncio.timeout(10):
-            while not sessions or not sessions[0].is_running:  # noqa: ASYNC110
-                await asyncio.sleep(0.01)
-            await webhook("/status", "call.machine.detection.ended", result="machine")
-            await webhook("/status", "call.machine.greeting.ended", result="beep_detected")
-            while not telnyx.call_is_over:  # noqa: ASYNC110
-                await asyncio.sleep(0.01)
 
-    assert sessions[0].tts.synthesized_texts == [
+async def _until(condition: Callable[[], object]) -> None:
+    async with asyncio.timeout(10):
+        while not condition():  # noqa: ASYNC110 - looks at state that has no event
+            await asyncio.sleep(0.01)
+
+
+@pytest.mark.integration_socket
+async def test_telnyx_app_calls_somebody_and_leaves_a_message(
+    running_telnyx_app: SimpleNamespace,
+) -> None:
+    phone, telnyx = running_telnyx_app, running_telnyx_app.telnyx
+    response = await phone.call("+15552223333")
+    assert response.json() == {"call_control_id": "v3:call-1"}
+    await phone.webhook("call.initiated")
+    assert telnyx.commands == []
+
+    await telnyx.person_answers()
+    await phone.webhook("call.answered")
+    await _until(lambda: phone.voices)
+    await phone.webhook("call.machine.detection.ended", result="machine")
+    await phone.webhook("call.machine.greeting.ended", result="beep_detected")
+
+    await _until(lambda: telnyx.call_is_over)
+    assert phone.voices[0].synthesized_texts == [
         "Hi, this is EasyCat. Sorry I missed you. Goodbye!"
     ]
     assert telnyx.heard
     assert telnyx.commands == ["hangup"]
+
+
+@pytest.mark.integration_socket
+async def test_telnyx_app_answers_a_call(running_telnyx_app: SimpleNamespace) -> None:
+    phone, telnyx = running_telnyx_app, running_telnyx_app.telnyx
+    await phone.webhook("call.initiated", direction="incoming")
+    await telnyx.person_answers()
+    await phone.webhook("call.answered", direction="incoming")
+    await _until(lambda: phone.voices)
+
+    await telnyx.person_hangs_up()
+    await phone.webhook("call.hangup", hangup_cause="normal_clearing")
+
+    assert telnyx.commands == ["answer"]
+
+
+@pytest.mark.integration_socket
+async def test_telnyx_app_lets_several_phones_ring_until_all_lines_are_busy(
+    running_telnyx_app: SimpleNamespace,
+) -> None:
+    phone, telnyx = running_telnyx_app, running_telnyx_app.telnyx
+    placed = [await phone.call(f"+1555222333{digit}") for digit in range(3)]
+
+    assert [response.status_code for response in placed] == [200, 200, 503]
+    await phone.webhook("call.initiated", call_control_id="v3:call-9", direction="incoming")
+    assert telnyx.commands == ["reject"]
+
+    # A phone that nobody picks up frees its line.
+    await phone.webhook("call.hangup", hangup_cause="no_answer")
+    assert (await phone.call("+15552223339")).status_code == 200
+
+
+@pytest.mark.integration_socket
+async def test_telnyx_app_ends_a_call_whose_audio_failed(
+    running_telnyx_app: SimpleNamespace,
+) -> None:
+    await running_telnyx_app.call("+15552223333")
+
+    await running_telnyx_app.webhook("streaming.failed", failure_reason="connection_failed")
+
+    assert running_telnyx_app.telnyx.commands == ["hangup"]
+
+
+@pytest.mark.integration_socket
+async def test_telnyx_app_counts_the_calls_that_it_is_placing(
+    running_telnyx_app: SimpleNamespace,
+) -> None:
+    running_telnyx_app.telnyx.answers_a_dial_after_s = 0.1
+
+    placed = await asyncio.gather(
+        *(running_telnyx_app.call(f"+1555222333{digit}") for digit in range(4))
+    )
+
+    assert sorted(response.status_code for response in placed) == [200, 200, 503, 503]

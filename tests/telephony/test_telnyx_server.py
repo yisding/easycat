@@ -33,6 +33,7 @@ import easycat.telephony._voice_server as voice_server_module
 import easycat.telephony.telnyx_client as telnyx_client_module
 import easycat.telephony.telnyx_server as telnyx_server_module
 from easycat.app import VoiceApp
+from easycat.events import EventBus
 from easycat.telephony.telnyx_server import (
     TelnyxServerConfig,
 )
@@ -71,7 +72,6 @@ def _clear_telnyx_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "TELNYX_API_KEY",
         "TELNYX_PUBLIC_KEY",
         "TELNYX_CONNECTION_ID",
-        "TELNYX_STREAM_TOKEN_SECRET",
         "TELNYX_WS_PORT",
         "TELNYX_MAX_SESSIONS",
         "TELNYX_START_TIMEOUT_S",
@@ -145,6 +145,9 @@ class _RecordingCallControlClient:
         self._answers.append((call_control_id, payload))
         return {"data": {"call_control_id": call_control_id}}
 
+    async def hangup(self, call_control_id: str) -> dict[str, Any]:
+        return {}
+
     async def close(self) -> None:
         return None
 
@@ -214,13 +217,11 @@ def test_telnyx_env_fallbacks_feed_server_config(
     monkeypatch.setenv("TELNYX_STREAM_URL", "wss://env/media")
     monkeypatch.setenv("TELNYX_API_KEY", "env-api-key")
     monkeypatch.setenv("TELNYX_PUBLIC_KEY", "env-public-key")
-    monkeypatch.setenv("TELNYX_STREAM_TOKEN_SECRET", "env-secret")
     VoiceApp(BotAgent).run("telnyx")
     config = captured_telnyx["config"]
     assert config.stream_url == "wss://env/media"
     assert config.telnyx_api_key == "env-api-key"
     assert config.telnyx_public_key == "env-public-key"
-    assert config.stream_token_secret == "env-secret"
 
 
 _TELNYX_TIMEOUT_ENV = {
@@ -642,6 +643,9 @@ def test_answer_command_failure_returns_502(
         async def answer(self, call_control_id: str, payload: dict[str, Any]) -> dict[str, Any]:
             raise TelnyxApiError(403, "forbidden")
 
+        async def hangup(self, call_control_id: str) -> None:
+            raise AssertionError("Telnyx refused the call, so there is nothing to end")
+
         async def close(self) -> None:
             return None
 
@@ -677,6 +681,7 @@ class _ScriptedServerSocket(_ScriptedTelnyxWebSocket):
 class _FakeSession:
     def __init__(self, events: list[str]) -> None:
         self._events = events
+        self.event_bus = EventBus()
 
     async def start(self) -> None:
         self._events.append("start")

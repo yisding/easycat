@@ -179,8 +179,8 @@ class TelephonyProtocolMixin:
         """Adopt a validated start frame's ids and reset per-stream state."""
         raise NotImplementedError
 
-    def _parse_start_identity(self, start: dict[str, Any]) -> tuple[Any, str, str]:
-        """Return the start frame's ``CallIdentity``, caller number, and called number."""
+    def _parse_start_identity(self, start: dict[str, Any]) -> Any:
+        """Return the ``CallIdentity`` in the start frame."""
         raise NotImplementedError
 
     def _media_frame(self, payload: bytes) -> dict[str, Any]:
@@ -351,18 +351,16 @@ class TelephonyProtocolMixin:
         self._begin_stream(msg, start, stream_id)
         self._answered_at = time.monotonic()
         self._call_ended_emitted = False
-        identity, caller, called = self._parse_start_identity(start)
+        identity = self._parse_start_identity(start)
         if claims:
             identity = replace(identity, custom_fields={**identity.custom_fields, **claims})
         self._publish_identity(identity)
         await self._emit_call_answered(identity)
         logger.info(
-            "%s stream started: stream=%s call=%s from=%s to=%s",
+            "%s stream started: stream=%s call=%s",
             self._PROVIDER_LABEL,
             self._active_stream(),
             self._active_call(),
-            caller,
-            called,
         )
         return True
 

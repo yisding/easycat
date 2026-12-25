@@ -21,6 +21,7 @@ from easycat.session.actions import (
     TransferCallAction,
 )
 from easycat.telephony._install import TELEPHONY_INSTALL_HINT
+from easycat.telephony.telnyx_webhooks import transfer_client_state
 from easycat.telephony.twiml import twiml_dial_number, twiml_play_digits
 
 logger = logging.getLogger(__name__)
@@ -338,10 +339,6 @@ class TelnyxSessionActionConfig:
     client: Any = None
 
 
-# How Telnyx refuses a command for a call that it does not know or that has ended.
-_CALL_ALREADY_OVER = frozenset({404, 422})
-
-
 class TelnyxSessionActionExecutor(SessionActionExecutor):
     """Execute session actions via native Telnyx Call Control commands.
 
@@ -367,6 +364,9 @@ class TelnyxSessionActionExecutor(SessionActionExecutor):
     async def execute(self, session: Any, action: SessionAction) -> SessionActionResult:
         call_control_id = _call_control_id_from(session)
         if not call_control_id:
+            if isinstance(action, EndCallAction):
+                # The phone still rings. It stops when the session does.
+                return SessionActionResult(stop_session=True)
             raise RuntimeError("Telnyx session actions require an active call_control_id")
 
         client = self._get_client()
@@ -383,6 +383,7 @@ class TelnyxSessionActionExecutor(SessionActionExecutor):
                 call_control_id,
                 action.target,
                 from_=action.plan.caller_id or None,
+                target_leg_client_state=transfer_client_state(call_control_id),
             )
             self._call_without_bot = call_control_id
             return SessionActionResult(
@@ -421,18 +422,12 @@ class TelnyxSessionActionExecutor(SessionActionExecutor):
         Telnyx keeps a call open when its audio stream closes, so without this the other
         person hears silence and you pay for it. A call that was transferred goes on.
         """
-        from easycat.telephony.telnyx_client import TelnyxApiError
-
         call_control_id = _call_control_id_from(session) or _latest_call_id(session)
         if not call_control_id or call_control_id == self._call_without_bot:
             return
-        if getattr(session.transport, "ended_by_carrier", False):
+        if call_control_id == getattr(session.transport, "ended_call_id", None):
             return
-        try:
-            await self._get_client().hangup(call_control_id)
-        except TelnyxApiError as exc:
-            if exc.status not in _CALL_ALREADY_OVER:
-                raise
+        await self._get_client().hangup(call_control_id)
         self._call_without_bot = call_control_id
 
     def _get_client(self) -> Any:

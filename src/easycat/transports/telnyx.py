@@ -5,10 +5,10 @@ Telnyx streams L16 (raw PCM16) at 16 kHz by default — EasyCat's internal bus
 format — with PCMU 8 kHz as a configured fallback, and emits DTMF / control
 events into the Session event bus.
 
-The media WebSocket handshake is NOT signed (Telnyx has no
-``X-Twilio-Signature`` equivalent): authentication rests entirely on a
-one-time stream token carried in the ``stream_url`` query string and bound to
-the call control id in the ``start`` frame.
+Authentication rests entirely on a one-time stream token carried in the
+``stream_url`` query string and, for incoming calls, bound to the call control id
+in the ``start`` frame. Telnyx also signs the WebSocket handshake; this does not
+check it.
 """
 
 from __future__ import annotations
@@ -165,8 +165,8 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
     _negotiated_encoding: str
     _negotiated_sample_rate: int
     _coalescer: _TelnyxOutboundCoalescer
-    #: True once Telnyx has said that the stream is over, which it does when the call ends.
-    ended_by_carrier: bool = False
+    #: The call that Telnyx has said to be over, by stopping its stream.
+    ended_call_id: str | None = None
 
     def _init_protocol(self, config: TelephonyMediaConfig, event_bus: EventBus | None) -> None:
         super()._init_protocol(config, event_bus)
@@ -190,7 +190,11 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
 
     @property
     def call_control_id(self) -> str | None:
-        return self._call_control_id
+        if self._call_control_id is not None:
+            return self._call_control_id
+        # A connection knows its call before the session has started.
+        waiting = getattr(self, "_pending_start_message", None) or {}
+        return waiting.get("start", {}).get("call_control_id")
 
     # ── Stream state ──────────────────────────────────────────────
 
@@ -298,7 +302,6 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
         self._stream_id = stream_id
         self._call_control_id = start["call_control_id"]
         self._pending_marks = {}
-        self.ended_by_carrier = False
         self._diagnostics.reset()
         logger.debug(
             "Telnyx media format: encoding=%s rate=%d",
@@ -306,7 +309,7 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
             self._negotiated_sample_rate,
         )
 
-    def _parse_start_identity(self, start: dict[str, Any]) -> tuple[Any, str, str]:
+    def _parse_start_identity(self, start: dict[str, Any]) -> Any:
         return _parse_telnyx_start_identity(
             start,
             self._call_control_id,
@@ -414,7 +417,7 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
             event_name="stop",
         ):
             return
-        self.ended_by_carrier = True
+        self.ended_call_id = self._call_control_id
         logger.info("Telnyx stream stopped (stream_id=%s)", self._stream_id)
         await self._stop_stream()
 
@@ -509,9 +512,9 @@ class TelnyxTransport(_TelnyxProtocolMixin, TelephonyListenerTransportBase):
       - ``dtmf``      — DTMF digit pressed by caller
       - ``error``     — protocol error (rate limiting is non-fatal)
 
-    The handshake is not signed by Telnyx, so a non-loopback bind requires a
-    ``stream_token_validator`` (the one-time token minted into the answer /
-    dial ``stream_url``) unless ``unsafe_allow_no_auth`` is set explicitly.
+    A non-loopback bind requires a ``stream_token_validator`` (the one-time
+    token minted into the answer / dial ``stream_url``) unless
+    ``unsafe_allow_no_auth`` is set explicitly.
     """
 
     _transport_name = "Telnyx"

@@ -72,16 +72,13 @@ _SECRET_FIELD_INVENTORY = frozenset(
         "stt/openai.py:OpenAISTTConfig.api_key",
         "stt/openai_realtime.py:OpenAIRealtimeSTTConfig.api_key",
         "server/config.py:ServerConfig.serve_token",
-        "telephony/_voice_server.py:PhoneServerConfig.stream_token_secret",
         "telephony/twilio_server.py:TwilioServerConfig.twilio_auth_token",
         "telephony/session_actions.py:TelnyxSessionActionConfig.api_key",
         "telephony/session_actions.py:TwilioSessionActionConfig.auth_token",
         "telephony/telnyx_app.py:TelnyxAppSettings.api_key",
-        "telephony/telnyx_app.py:TelnyxAppSettings.stream_token_secret",
         "telephony/telnyx_server.py:TelnyxServerConfig.telnyx_api_key",
         "telephony/twilio_app.py:TwilioAppSettings.auth_token",
         "telephony/twilio_app.py:TwilioAppSettings.call_api_token",
-        "telephony/twilio_app.py:TwilioAppSettings.stream_token_secret",
         "transports/webrtc_config.py:ICEServer.credential",
         "transports/webrtc_config.py:WebRTCTransportConfig.auth_token",
         "transports/websocket.py:WebSocketSessionServerConfig.auth_token",
@@ -100,11 +97,11 @@ def _public_config_factories() -> dict[str, Callable[[], Any]]:
         "BrowserServerConfig": lambda: BrowserServerConfig(serve_token=_SENTINEL),
         "DebugConfig": DebugConfig,
         "TelnyxServerConfig": lambda: TelnyxServerConfig(
-            serve_token=_SENTINEL, stream_token_secret=_SENTINEL, telnyx_api_key=_SENTINEL
+            serve_token=_SENTINEL, telnyx_api_key=_SENTINEL
         ),
         "TimeoutConfig": TimeoutConfig,
         "TwilioServerConfig": lambda: TwilioServerConfig(
-            serve_token=_SENTINEL, stream_token_secret=_SENTINEL, twilio_auth_token=_SENTINEL
+            serve_token=_SENTINEL, twilio_auth_token=_SENTINEL
         ),
         "VoiceApp": lambda: VoiceApp(
             None,
@@ -329,38 +326,34 @@ def test_registered_provider_config_repr_omits_api_key(
         ),
         (
             TelnyxAppSettings,
-            ("api_key", "stream_token_secret"),
+            ("api_key",),
             lambda: TelnyxAppSettings(
                 stream_url="wss://example.test/media",
                 api_key=_SENTINEL,
-                stream_token_secret=_SENTINEL,
             ),
         ),
         (
             TelnyxServerConfig,
-            ("stream_token_secret", "telnyx_api_key"),
+            ("telnyx_api_key",),
             lambda: TelnyxServerConfig(
                 stream_url="wss://example.test/media",
-                stream_token_secret=_SENTINEL,
                 telnyx_api_key=_SENTINEL,
             ),
         ),
         (
             TwilioServerConfig,
-            ("stream_token_secret", "twilio_auth_token"),
+            ("twilio_auth_token",),
             lambda: TwilioServerConfig(
-                stream_token_secret=_SENTINEL,
                 twilio_auth_token=_SENTINEL,
             ),
         ),
         (
             TwilioAppSettings,
-            ("auth_token", "call_api_token", "stream_token_secret"),
+            ("auth_token", "call_api_token"),
             lambda: TwilioAppSettings(
                 stream_url="wss://example.test/media",
                 auth_token=_SENTINEL,
                 call_api_token=_SENTINEL,
-                stream_token_secret=_SENTINEL,
             ),
         ),
     ],

@@ -16,6 +16,7 @@ from easycat.session.actions import (
     TransferCallAction,
     TransferPlan,
 )
+from easycat.telephony import decode_client_state
 from easycat.telephony.session_actions import (
     TelnyxSessionActionConfig,
     TelnyxSessionActionExecutor,
@@ -39,8 +40,10 @@ class _FakeTelnyxControlClient:
         to: str,
         *,
         from_: str | None = None,
+        target_leg_client_state: str | None = None,
     ) -> dict[str, Any]:
         self.transfers.append((call_control_id, to, from_))
+        self.new_call_state = decode_client_state(target_leg_client_state)
         return {"data": {}}
 
     async def send_dtmf(self, call_control_id: str, digits: str) -> dict[str, Any]:
@@ -103,6 +106,8 @@ class TestTransferAction:
         assert result.stop_session is True
         assert client.transfers == [("CC123", "+15551234567", "+15550009999")]
         assert result.metadata == {"call_control_id": "CC123", "target": "+15551234567"}
+        # When nobody answers there, this tells which call is left without anybody.
+        assert client.new_call_state == {"transferred_call": "CC123"}
 
     @pytest.mark.asyncio
     async def test_transfer_without_caller_id_passes_none(self) -> None:
@@ -188,7 +193,9 @@ class TestErrorParity:
         executor = _executor(_FakeTelnyxControlClient())
 
         with pytest.raises(RuntimeError, match="call_control_id"):
-            await executor.execute(_FakeSession(transport=_FakeTransport(None)), EndCallAction())
+            await executor.execute(
+                _FakeSession(transport=_FakeTransport(None)), SendDTMFAction(digits="1")
+            )
 
     @pytest.mark.asyncio
     async def test_falls_back_to_transport_call_sid(self) -> None:

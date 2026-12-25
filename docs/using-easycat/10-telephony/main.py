@@ -118,7 +118,7 @@ def check_signed_media_handoff() -> None:
         signature="wrong",
     )
 
-    token_store = TwilioStreamTokenStore("chapter-10-stream-secret")
+    token_store = TwilioStreamTokenStore()
     stream_token = token_store.issue()
     parameters = twilio_stream_parameters_from_form(form)
     xml = twiml_connect_stream(

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, ClassVar
 from easycat._internal.extras import require_module
 from easycat.session._resolve import Problem, raise_problems
 from easycat.telephony._voice_server import PhoneServerConfig, serve_calls
+from easycat.telephony.call_sessions import CallSessionIndex
 from easycat.telephony.stream_tokens import StreamTokenStore
 from easycat.transports.twilio import TwilioTransportConfig
 
@@ -47,7 +48,6 @@ class TwilioServerConfig(PhoneServerConfig):
     _modules: ClassVar[tuple[str, ...]] = ("aiohttp",)
     _variables: ClassVar[Mapping[str, str]] = {
         "stream_url": "TWILIO_STREAM_URL",
-        "stream_token_secret": "TWILIO_STREAM_TOKEN_SECRET",
         "twilio_auth_token": "TWILIO_AUTH_TOKEN",
         "trust_proxy_headers": "TRUST_PROXY_HEADERS",
         "public_twiml_url": "TWILIO_PUBLIC_TWIML_URL",
@@ -95,6 +95,7 @@ async def _handle_twiml_request(
     web: Any,
     config: TwilioServerConfig,
     stream_tokens: Any,
+    line_is_busy: Callable[[], bool],
 ) -> Any:
     from easycat.telephony import (
         twilio_stream_parameters_from_form,
@@ -102,6 +103,7 @@ async def _handle_twiml_request(
     )
     from easycat.telephony.twiml import (
         reconstruct_public_url,
+        twiml_reject,
         validate_twilio_webhook_signature,
     )
     from easycat.transports.twilio import twiml_connect_stream
@@ -122,6 +124,8 @@ async def _handle_twiml_request(
         signature=signature,
     ):
         return web.Response(status=403, text="Twilio signature validation failed")
+    if line_is_busy():
+        return web.Response(text=twiml_reject("busy"), content_type="application/xml")
 
     assert config.stream_url is not None
     grant_key = twilio_webhook_idempotency_key(
@@ -170,14 +174,15 @@ async def serve(
     raise_problems(config.problems(), "The Twilio server cannot start:")
     assert config.stream_url is not None
     web = require_module("aiohttp.web", extra="twilio", purpose="the Twilio webhook")
-    stream_tokens = StreamTokenStore(config.stream_token_secret)
+    stream_tokens = StreamTokenStore()
 
-    async def handle_twiml(request: Any) -> Any:
+    async def handle_twiml(request: Any, line_is_busy: Callable[[], bool]) -> Any:
         return await _handle_twiml_request(
             request,
             web=web,
             config=config,
             stream_tokens=stream_tokens,
+            line_is_busy=line_is_busy,
         )
 
     await serve_calls(
@@ -198,6 +203,7 @@ async def serve(
             if config.twilio_auth_token
             else None
         ),
+        calls=CallSessionIndex(),
         per_session=per_session,
         stop=stop,
         show_transcript=show_transcript,

@@ -17,9 +17,10 @@ import easycat.telephony._voice_server as voice_server_module
 import easycat.telephony.twilio_server as server_module
 from easycat.app import VoiceApp
 from easycat.errors import EasyCatError
+from easycat.events import EventBus
 from easycat.server import CapacityGate
 from easycat.server.health import OperationalEndpoints
-from easycat.telephony import twilio_stream_parameters_from_form
+from easycat.telephony import CallSessionIndex, twilio_stream_parameters_from_form
 from easycat.telephony.twilio_server import (
     TwilioServerConfig,
 )
@@ -55,7 +56,6 @@ def _every_extra_is_installed(monkeypatch: pytest.MonkeyPatch) -> None:
 def _clear_twilio_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep env convenience fallbacks from leaking between tests."""
     monkeypatch.delenv("TWILIO_STREAM_URL", raising=False)
-    monkeypatch.delenv("TWILIO_STREAM_TOKEN_SECRET", raising=False)
     monkeypatch.delenv("TWILIO_AUTH_TOKEN", raising=False)
     monkeypatch.delenv("TRUST_PROXY_HEADERS", raising=False)
     monkeypatch.delenv("TWILIO_START_TIMEOUT_S", raising=False)
@@ -127,12 +127,10 @@ def test_twilio_stream_url_from_env(
     monkeypatch: pytest.MonkeyPatch, captured_twilio: dict[str, Any]
 ) -> None:
     monkeypatch.setenv("TWILIO_STREAM_URL", "wss://env/media")
-    monkeypatch.setenv("TWILIO_STREAM_TOKEN_SECRET", "env-secret")
     monkeypatch.setenv("TWILIO_AUTH_TOKEN", "tok")
     VoiceApp(BotAgent).run("twilio")
     config = captured_twilio["config"]
     assert config.stream_url == "wss://env/media"
-    assert config.stream_token_secret == "env-secret"
 
 
 def test_server_config_defaults_match_spec() -> None:
@@ -141,7 +139,6 @@ def test_server_config_defaults_match_spec() -> None:
     assert config.media_port == 8766
     assert config.port == 8000
     assert config.stream_url is None
-    assert config.stream_token_secret is None
     assert config.twilio_auth_token is None
     assert config.trust_proxy_headers is False
     assert config.unsafe_allow_unsigned_webhooks is False
@@ -547,6 +544,7 @@ def test_twilio_shutdown_preserves_drain_cancellation_after_listener_error() -> 
                 media_server=object(),
                 site=site,
                 runner=runner,
+                calls=CallSessionIndex(),
                 config=TwilioServerConfig(
                     stream_url="wss://example/media",
                     unsafe_allow_unsigned_webhooks=True,
@@ -577,7 +575,7 @@ def test_session_twilio_raises() -> None:
 def test_twiml_handler_embeds_consumable_stream_token() -> None:
     """The /twiml handler returns XML embedding a token the same store accepts
     exactly once; replay and forged tokens are rejected."""
-    store = TwilioStreamTokenStore("secret")
+    store = TwilioStreamTokenStore()
     token = store.issue()
     form_items = [
         ("From", "+15551234567"),
@@ -868,6 +866,7 @@ class _FakeWs:
 class _FakeSession:
     def __init__(self, events: list[str]) -> None:
         self._events = events
+        self.event_bus = EventBus()
 
     async def start(self) -> None:
         self._events.append("start")

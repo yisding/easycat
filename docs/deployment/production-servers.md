@@ -278,18 +278,18 @@ For public Twilio deployments:
 Use `app.run("telnyx")`, or `await app.serve("telnyx")` inside your own event loop, as
 the production starting point for Telnyx Call Control v2 calls. The server verifies
 Telnyx's Ed25519 webhook signatures, answers `call.initiated` with a one-time
-stream token embedded in the media `stream_url`, caps concurrent calls, and
-stops all sessions during shutdown. `examples/telnyx_app.py:create_app` is the
-lower-level reference when you also need outbound-call or status-callback
-routes.
+stream token embedded in the media `stream_url`, rejects calls as busy when it
+is full, and hangs up on every call during shutdown.
+`examples/telnyx_app.py:create_app` is the reference for a FastAPI app of your
+own that also places calls.
 
 For public Telnyx deployments:
 
 - Set `TELNYX_STREAM_URL` to a public `wss://` URL; it is rejected otherwise.
 - Verify `telnyx-signature-ed25519` on every webhook (five-minute replay
   window).
-- Treat the stream token as the entire media auth boundary — Telnyx does not
-  sign the WebSocket handshake.
+- Treat the stream token as the entire media auth boundary — EasyCat does not
+  check Telnyx's signature on the WebSocket handshake.
 - Preserve `call_control_id` in logs and metrics for call lifecycle routing.
 - L16 @ 16 kHz is the default negotiated codec and matches EasyCat's internal
   bus exactly.

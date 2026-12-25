@@ -217,12 +217,10 @@ def test_template_env_var_collector_reads_twilio_server_code() -> None:
 
     assert required == {"OPENAI_API_KEY", "TWILIO_STREAM_URL", "TWILIO_AUTH_TOKEN"}
     assert "TWILIO_WS_PORT" in referenced
-    assert "TWILIO_STREAM_TOKEN_SECRET" in referenced
     assert "TWILIO_MAX_SESSIONS" in referenced
     assert "TWILIO_START_TIMEOUT_S" in referenced
     assert "TRUST_PROXY_HEADERS" in referenced
     assert "TWILIO_WS_PORT" not in required
-    assert "TWILIO_STREAM_TOKEN_SECRET" not in required
     assert "TWILIO_MAX_SESSIONS" not in required
     assert "TWILIO_START_TIMEOUT_S" not in required
     assert "TRUST_PROXY_HEADERS" not in required
@@ -239,7 +237,6 @@ def test_template_env_var_collector_reads_telnyx_server_code() -> None:
     }
     for name in (
         "TELNYX_WS_PORT",
-        "TELNYX_STREAM_TOKEN_SECRET",
         "TELNYX_MAX_SESSIONS",
         "TELNYX_START_TIMEOUT_S",
     ):
