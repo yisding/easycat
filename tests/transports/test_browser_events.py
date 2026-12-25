@@ -353,7 +353,7 @@ class TestBrowserEventForwarder:
             finally:
                 send_cancelled.set()
 
-        forwarder = BrowserEventForwarder(bus, blocked_send, send_timeout_s=1)
+        forwarder = BrowserEventForwarder(bus, blocked_send, send_timeout_s=60)
         await bus.emit(STTPartial(text="hi", turn_id="t1"))
         await asyncio.wait_for(send_started.wait(), timeout=5)
 

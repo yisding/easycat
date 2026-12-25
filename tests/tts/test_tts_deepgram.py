@@ -271,7 +271,7 @@ class TestDeepgramPersistent:
         await provider.close()
 
     async def test_cancel_finishes_when_consumer_exits_before_cleared(self):
-        provider = DeepgramTTS(DeepgramTTSConfig(api_key="test-key", clear_timeout_s=1.0))
+        provider = DeepgramTTS(DeepgramTTSConfig(api_key="test-key", clear_timeout_s=60))
         fake = QueueDeepgramSocket(
             audio=_pcm16_bytes(120),
             acknowledge_clear=False,

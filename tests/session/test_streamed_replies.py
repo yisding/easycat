@@ -194,6 +194,8 @@ async def test_a_stream_that_goes_on_after_done_is_closed() -> None:
 
 
 async def test_the_last_words_do_not_wait_for_the_cleanup_of_the_agent() -> None:
+    clean_up = asyncio.Event()
+
     class SlowCleanupAgent(_TestBridgeBase):
         async def invoke(
             self,
@@ -203,7 +205,7 @@ async def test_the_last_words_do_not_wait_for_the_cleanup_of_the_agent() -> None
         ) -> AsyncIterator[AgentBridgeEvent]:
             for event in text_reply("Hello world"):
                 yield event
-            await asyncio.sleep(0.3)
+            await clean_up.wait()
 
     class ObservableTTS(FakeTTS):
         def __init__(self) -> None:
@@ -221,6 +223,7 @@ async def test_the_last_words_do_not_wait_for_the_cleanup_of_the_agent() -> None
 
     task = asyncio.create_task(session._spoken_reply.run("hello", token=None))
     await asyncio.wait_for(tts.started.wait(), timeout=5)
+    clean_up.set()
     await task
 
     assert tts.synthesized_texts == ["Hello world"]

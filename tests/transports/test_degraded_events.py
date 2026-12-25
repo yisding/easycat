@@ -384,7 +384,7 @@ class TestWebSocketDegradedEvents:
         bus.subscribe(TransportDegraded, _handler)
         transport._emit_degraded("test", "disconnect from event observer")
 
-        await asyncio.wait_for(disconnected.wait(), timeout=5)
+        await asyncio.wait_for(disconnected.wait(), timeout=1)
         await asyncio.sleep(0)
         assert transport._emit_tasks == set()
         assert transport._disconnect_cleanup_pending is False
@@ -415,7 +415,7 @@ class TestWebSocketDegradedEvents:
         transport._emit_degraded("first", "first concurrent observer")
         transport._emit_degraded("second", "second concurrent observer")
 
-        await asyncio.wait_for(finished.wait(), timeout=5)
+        await asyncio.wait_for(finished.wait(), timeout=1)
         await asyncio.sleep(0)
         assert transport._emit_tasks == set()
         assert transport._disconnect_cleanup_pending is False

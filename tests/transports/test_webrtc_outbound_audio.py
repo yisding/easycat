@@ -415,7 +415,7 @@ class TestOutboundAudioAecReference:
         chunk = AudioChunk(data=b"\x01\x02", format=PCM16_MONO_16K)
         source._queue_delivery_events([(chunk, None, None, None)])
 
-        await asyncio.wait_for(closed.wait(), timeout=5)
+        await asyncio.wait_for(closed.wait(), timeout=1)
         await asyncio.sleep(0)
         assert not source._emit_tasks
 
