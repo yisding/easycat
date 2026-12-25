@@ -1,10 +1,4 @@
-"""Property-based tests for audio resampling and mono downmix.
-
-These complement the example-based tests in ``test_audio_convert.py`` by
-asserting structural invariants over randomized PCM16 input: same-rate
-identity, output sized within int16 bounds, valid byte alignment, and
-never-crash on odd trailing bytes.
-"""
+"""Resampling and downmixing of audio made at random."""
 
 from __future__ import annotations
 

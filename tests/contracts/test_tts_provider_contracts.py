@@ -162,13 +162,7 @@ def test_real_tts_contract_factories_cover_catalog() -> None:
 
 
 class TestTTSContractSuite(TTSProviderContractSuite):
-    """Run the shipped provider-author kit suite against the offline fake.
-
-    The protocol-semantics assertions live in
-    :class:`easycat.testing.TTSProviderContractSuite` so this file and the
-    installable kit cannot drift; only fake-specific bookkeeping checks are
-    added below.
-    """
+    """The suite that ``easycat.testing`` ships, and the calls that the fake counts."""
 
     provider_factory = _ContractTTS
 

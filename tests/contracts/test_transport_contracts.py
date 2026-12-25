@@ -60,13 +60,7 @@ class _ContractTransport:
 
 
 class TestTransportContractSuite(TransportContractSuite):
-    """Run the shipped provider-author kit suite against the offline fake.
-
-    The protocol-semantics assertions live in
-    :class:`easycat.testing.TransportContractSuite` so this file and the
-    installable kit cannot drift; only fake-specific delivery checks are
-    added below.
-    """
+    """The suite that ``easycat.testing`` ships, and the audio that the fake keeps."""
 
     provider_factory = _ContractTransport
 

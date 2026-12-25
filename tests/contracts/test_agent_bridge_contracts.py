@@ -166,13 +166,7 @@ def test_agent_bridge_contract_matrix_adapters_are_importable_or_expected_skip()
 
 
 class TestAgentBridgeContractSuite(AgentBridgeContractSuite):
-    """Run the shipped bridge-author kit suite against the offline fake.
-
-    The event-grammar and journal-protocol assertions live in
-    :class:`easycat.testing.AgentBridgeContractSuite` so this file and the
-    installable kit cannot drift; only fake-specific exact-sequence checks
-    are added below.
-    """
+    """The suite that ``easycat.testing`` ships, and the exact order of the events."""
 
     provider_factory = _ContractBridge
 
