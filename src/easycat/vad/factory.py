@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any, get_args
 
 from easycat._internal.choices import require_choice
+from easycat._internal.extras import install_hint
 from easycat._internal.numeric import (
     require_non_negative_number,
     require_positive_int,
@@ -124,12 +125,10 @@ def _create_backend(backend: str, config: VADConfig) -> VADProvider:
 
 def _no_backend_available(failures: dict[str, Exception]) -> RuntimeError:
     error = RuntimeError(
-        "No VAD backend available. Install Silero VAD with: "
-        "uv add 'easycat[silero-vad]' (repo: uv sync --extra silero-vad --group dev), "
-        "TEN VAD with: uv add 'easycat[ten-vad]' "
-        "(repo: uv sync --extra ten-vad --group dev), or FunASR VAD with "
-        "backend='funasr' and uv add 'easycat[funasr-vad]' "
-        "(repo: uv sync --extra funasr-vad --group dev)."
+        "No VAD backend available. Install one of these:\n"
+        f"- Silero VAD. {install_hint('silero-vad')}\n"
+        f"- TEN VAD. {install_hint('ten-vad')}\n"
+        f"- FunASR VAD, with backend='funasr'. {install_hint('funasr-vad')}"
     )
     for backend, exc in failures.items():
         error.add_note(f"{backend}: {type(exc).__name__}: {exc}")

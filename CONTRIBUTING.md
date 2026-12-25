@@ -33,9 +33,9 @@ your package manager, or copy the commands out of the short [`justfile`](justfil
 
 CI runs the same commands, and also other Python versions, the oldest supported dependencies, and the finished package.
 
-To work on a part that needs an extra, install it, for example with
-`uv sync --group dev --extra browser --extra twilio --extra telnyx` for the servers. Tests for extras that you do not have
-are skipped. If you see strange warnings after a merge, run `uv sync --group dev` again.
+To work on a part that needs an extra, add it to what you have, for example with
+`uv sync --inexact --extra browser --extra twilio --extra telnyx` for the servers. Tests for extras that you do not have
+are skipped. If you see strange warnings after a merge, run your `uv sync` command again.
 
 Some files are generated. After a change to an error code in [`src/easycat/errors.py`](src/easycat/errors.py), run
 `uv run python scripts/regen_error_codes.py`. After a change to a script in `docs/teaching/`, run

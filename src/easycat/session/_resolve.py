@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from easycat._internal.env import is_truthy
-from easycat._internal.extras import is_installed
+from easycat._internal.extras import install_hint, is_installed
 from easycat._internal.net import is_loopback_host, normalize_auth_token
 from easycat._internal.provider_catalog import ProviderCatalog
 from easycat.agents.factory import is_reusable_agent_spec, why_not_an_agent
@@ -141,11 +141,7 @@ def problem_lines(problems: Iterable[Problem]) -> list[str]:
             lines[f"    {fix}"] = None
     if extras:
         lines[f"  - Missing extras: {', '.join(extras)}"] = None
-        options = " ".join(f"--extra {extra}" for extra in extras)
-        lines[
-            f"    Install them: `uv add 'easycat[{','.join(extras)}]'`. "
-            f"From the EasyCat repo, use `uv sync {options} --group dev`."
-        ] = None
+        lines[f"    {install_hint(*extras)}"] = None
     return list(lines)
 
 

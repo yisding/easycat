@@ -175,7 +175,7 @@ async def test_without_rnnoise_the_audio_passes_through_and_a_warning_says_so(
     assert await reducer.process(chunk) is chunk
     assert "passthrough" in caplog.text
     assert "uv add 'easycat[rnnoise]'" in caplog.text
-    assert "uv sync --extra rnnoise --group dev" in caplog.text
+    assert "uv sync --inexact --extra rnnoise" in caplog.text
 
 
 def test_without_rnnoise_a_strict_config_fails(no_rnnoise: None) -> None:

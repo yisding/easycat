@@ -113,8 +113,8 @@ in order, or jump to the feature you need.
 ## Prerequisites
 
 - Python 3.11+.
-- `uv sync --extra quickstart --group dev` from the repository root. `uv sync` removes
-  every extra that you do not name, so when a chapter adds one, name `quickstart` again.
+- `uv sync --extra quickstart --group dev` from the repository root. When a chapter
+  needs one more extra, add it with `uv sync --inexact --extra NAME`, which keeps the others.
 - `OPENAI_API_KEY` for the default OpenAI STT, TTS, and example agent.
 - A microphone and headphones for chapter 0.
 - `uv run easycat doctor` checks all of this. It also reads a `.env` file in the current

@@ -21,13 +21,10 @@ just test-fast
 preferred command surface; their raw `uv run` equivalents are in
 [`CONTRIBUTING.md`](../../CONTRIBUTING.md#the-development-loop).
 
-Install only the optional extras relevant to the work while retaining dev
-tools:
+Install only the optional extras that the work needs. `--inexact` keeps the ones that you have:
 
 ```bash
-uv sync --group dev --extra openai
-uv sync --group dev --extra browser
-uv sync --group dev --extra twilio
+uv sync --inexact --extra browser --extra twilio
 ```
 
 Run `uv run easycat doctor` before examples that need keys. It reads `.env` in the

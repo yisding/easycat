@@ -12,6 +12,7 @@ from typing import Any, Literal, Self, TypeVar, cast
 from uuid import uuid4
 
 from easycat._internal.concurrency import RuntimeSupervisor
+from easycat._internal.extras import install_hint
 from easycat._internal.provider_errors import ProviderErrorEmitter
 from easycat._internal.task_scope import RuntimeScope
 from easycat.agents.base import AgentBridge
@@ -290,9 +291,8 @@ class Session:
             logger.warning(
                 "Noise reduction is enabled but the configured noise_reducer is a "
                 "passthrough (no real backend); audio will pass through unchanged. "
-                "Install RNNoise with: uv add 'easycat[rnnoise]'. From the "
-                "EasyCat repo, use: uv sync --extra rnnoise --group dev. Set "
-                "NoiseReducerConfig(fallback_policy='error') to fail loudly instead."
+                "%s Set NoiseReducerConfig(fallback_policy='error') to fail loudly instead.",
+                install_hint("rnnoise"),
             )
         if is_passthrough_provider(self.transport):
             noops.append("transport")

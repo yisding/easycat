@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from easycat._internal.concurrency import aclose_quietly
 from easycat._internal.event_tasks import RuntimeTaskScope
+from easycat._internal.extras import install_hint
 from easycat._internal.teardown_budgets import (
     LLAMA_POST_CANCEL_AWAIT_TIMEOUT_S as _POST_CANCEL_AWAIT_TIMEOUT,
 )
@@ -101,9 +102,8 @@ class LlamaAgentsBridge:
                 from llama_agents.client import WorkflowClient
             except ImportError as exc:
                 raise ImportError(
-                    "llama-agents-client is required for remote LlamaAgentsBridge: "
-                    "uv add 'easycat[llama-agents]'. "
-                    "From the EasyCat repo, use: uv sync --extra llama-agents --group dev."
+                    "llama-agents-client is required for remote LlamaAgentsBridge. "
+                    + install_hint("llama-agents")
                 ) from exc
             client = WorkflowClient(base_url=base_url)
 

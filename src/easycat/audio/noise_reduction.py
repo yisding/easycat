@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, TypeAlias, get_args
 
 from easycat._internal.choices import FallbackPolicy, require_choice
-from easycat._internal.extras import make_version_info, require_module
+from easycat._internal.extras import install_hint, make_version_info, require_module
 from easycat._internal.logging import warn_once
 from easycat._internal.provider_catalog import ProviderCatalog
 from easycat._internal.provider_instances import NOISE_REDUCER_INSTANCE_METHODS
@@ -33,9 +33,7 @@ NoiseReducerBackend: TypeAlias = Literal["auto", "rnnoise"]
 _BACKENDS: tuple[NoiseReducerBackend, ...] = get_args(NoiseReducerBackend)
 
 _INSTALL_HINT = (
-    "No noise-reduction backend is installed. Install RNNoise with: "
-    "uv add 'easycat[rnnoise]'. From the EasyCat repo, use: "
-    "uv sync --extra rnnoise --group dev. "
+    f"No noise-reduction backend is installed. {install_hint('rnnoise')} "
     "Pass NoiseReducerConfig(backend='rnnoise') to require it, or "
     "fallback_policy='error' to fail loudly instead of "
     "passing audio through unchanged."

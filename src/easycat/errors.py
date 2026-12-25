@@ -299,14 +299,14 @@ EASYCAT_E202 = register(
     "EASYCAT_E202",
     "Missing required extra: {extra}",
     cause=(
-        "The agent or template needs a Python package that is in one "
-        "of EasyCat's optional extras, but that extra is not installed."
+        "The agent, a provider, the place where the bot runs, or a template needs a Python "
+        "package from one of EasyCat's optional extras, and that extra is not installed."
     ),
     fix=(
         "Install the extra: `uv add 'easycat[{extra}]'`. From the "
-        "EasyCat repo, use `uv sync --extra {extra} --group dev`."
+        "EasyCat repo, use `uv sync --inexact --extra {extra}`."
     ),
-    example="uv add 'easycat[openai-agents]'  # or: uv sync --extra openai-agents --group dev",
+    example="uv add 'easycat[openai-agents]'  # or: uv sync --inexact --extra openai-agents",
     related=["EASYCAT_E203"],
 )
 
@@ -353,9 +353,9 @@ EASYCAT_E205 = register(
     ),
     fix=(
         "Install Smart Turn support: `uv add 'easycat[smart-turn]'`. "
-        "From the EasyCat repo, use `uv sync --extra smart-turn --group dev`."
+        "From the EasyCat repo, use `uv sync --inexact --extra smart-turn`."
     ),
-    example="uv add 'easycat[smart-turn]'  # or: uv sync --extra smart-turn --group dev",
+    example="uv add 'easycat[smart-turn]'  # or: uv sync --inexact --extra smart-turn",
     related=["EASYCAT_E202"],
 )
 

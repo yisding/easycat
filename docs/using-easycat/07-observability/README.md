@@ -12,9 +12,8 @@ complaint, open the recordings, and find the cause of all three.
 - Complete [chapter 6](../06-session-control/), or know how a `Session` starts and stops.
 - If you followed the earlier chapters, you have everything you need. Otherwise run `uv sync --group dev`
   from the repository root. You need no key, microphone or network.
-- For the optional browser view, run `uv sync --extra debugger --group dev`. `uv sync` removes every extra
-  that you do not name, so to keep the microphone apps of the earlier chapters working, run
-  `uv sync --extra quickstart --extra debugger --group dev` instead.
+- For the optional browser view, run `uv sync --inexact --extra debugger`. Without `--inexact`, `uv sync` removes
+  every extra that you do not name, and the microphone apps of the earlier chapters stop working.
 - Recordings of real calls contain what people said and how they sounded. Store and share them the
   way you would store a voicemail.
 

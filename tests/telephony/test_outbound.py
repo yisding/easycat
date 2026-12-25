@@ -47,7 +47,7 @@ class TestOutboundCallManager:
                 OutboundCallManager(bus, from_number="+1555")
         message = str(exc_info.value)
         assert "uv add 'easycat[twilio]'" in message
-        assert "From the EasyCat repo, use: uv sync --extra twilio --group dev" in message
+        assert "From the EasyCat repo, use: uv sync --inexact --extra twilio" in message
         assert "pip install easycat[twilio]" not in message
 
     def test_init_stores_config(self) -> None:

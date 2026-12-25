@@ -33,13 +33,13 @@ import webbrowser
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from easycat._internal.extras import install_hint
 from easycat._internal.net import is_loopback_host
 from easycat.bundles.bundle import RunBundle
 from easycat.debugger._audio_routes import AudioRoutes
 from easycat.debugger._bundle_routes import BundleRoutes
 from easycat.debugger._core_routes import CoreRoutes
 from easycat.debugger._dev_routes import DevRoutes, PickedSession
-from easycat.debugger._install_hint import DEBUGGER_INSTALL_HINT
 from easycat.debugger._live_feed import LiveFeed
 from easycat.debugger._origin_guard import make_origin_guard
 from easycat.debugger._route_group import RouteGroup
@@ -169,7 +169,7 @@ def _make_app(source: DebuggerSource, *, allow_remote: bool = False) -> Any:
     try:
         from aiohttp import web
     except ImportError as exc:
-        raise RuntimeError(DEBUGGER_INSTALL_HINT) from exc
+        raise RuntimeError(f"The debugger needs aiohttp. {install_hint('debugger')}") from exc
 
     live_feed = LiveFeed(source, web=web)
     groups: list[RouteGroup] = [

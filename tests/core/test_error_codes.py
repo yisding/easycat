@@ -85,8 +85,8 @@ def test_every_entry_is_complete_and_related_codes_exist() -> None:
 @pytest.mark.parametrize(
     ("code", "commands"),
     [
-        ("E202", ["uv add 'easycat[openai-agents]'", "uv sync --extra openai-agents --group dev"]),
-        ("E205", ["uv add 'easycat[smart-turn]'", "uv sync --extra smart-turn --group dev"]),
+        ("E202", ["uv add 'easycat[openai-agents]'", "uv sync --inexact --extra openai-agents"]),
+        ("E205", ["uv add 'easycat[smart-turn]'", "uv sync --inexact --extra smart-turn"]),
     ],
 )
 def test_a_missing_package_has_a_command_for_a_project_and_for_a_checkout(

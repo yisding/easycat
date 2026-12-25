@@ -78,9 +78,9 @@ A word in brackets stands for the value that your error message shows.
 
 **Missing required extra: <extra>**
 
-- **Cause:** The agent or template needs a Python package that is in one of EasyCat's optional extras, but that extra is not installed.
-- **Fix:** Install the extra: `uv add 'easycat[<extra>]'`. From the EasyCat repo, use `uv sync --extra <extra> --group dev`.
-- **Example:** `uv add 'easycat[openai-agents]'  # or: uv sync --extra openai-agents --group dev`
+- **Cause:** The agent, a provider, the place where the bot runs, or a template needs a Python package from one of EasyCat's optional extras, and that extra is not installed.
+- **Fix:** Install the extra: `uv add 'easycat[<extra>]'`. From the EasyCat repo, use `uv sync --inexact --extra <extra>`.
+- **Example:** `uv add 'easycat[openai-agents]'  # or: uv sync --inexact --extra openai-agents`
 - **Related:** [EASYCAT_E203](#easycat_e203)
 
 ### EASYCAT_E203
@@ -106,8 +106,8 @@ A word in brackets stands for the value that your error message shows.
 **onnxruntime is not importable (smart-turn extra requested).**
 
 - **Cause:** Smart Turn endpoint detection needs `onnxruntime`, which ships in the `smart-turn` extra but is not currently installed in this environment.
-- **Fix:** Install Smart Turn support: `uv add 'easycat[smart-turn]'`. From the EasyCat repo, use `uv sync --extra smart-turn --group dev`.
-- **Example:** `uv add 'easycat[smart-turn]'  # or: uv sync --extra smart-turn --group dev`
+- **Fix:** Install Smart Turn support: `uv add 'easycat[smart-turn]'`. From the EasyCat repo, use `uv sync --inexact --extra smart-turn`.
+- **Example:** `uv add 'easycat[smart-turn]'  # or: uv sync --inexact --extra smart-turn`
 - **Related:** [EASYCAT_E202](#easycat_e202)
 
 ### EASYCAT_E206

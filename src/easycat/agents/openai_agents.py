@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from easycat._internal.concurrency import aclose_quietly
+from easycat._internal.extras import install_hint
 from easycat.agents._context import normalize_context_messages
 from easycat.agents._helpers import (
     bridge_version_info,
@@ -277,8 +278,7 @@ class OpenAIAgentsBridge:
     ) -> AsyncIterator[AgentBridgeEvent]:
         if Runner is None:
             raise ImportError(
-                "openai-agents package is required: uv add 'easycat[openai-agents]'. "
-                "From the EasyCat repo, use: uv sync --extra openai-agents --group dev."
+                "The openai-agents package is required. " + install_hint("openai-agents")
             )
 
         agent_cursor = ExecutionCursor(

@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, Literal, get_args
 
+from easycat._internal.extras import install_hint
 from easycat._internal.numeric import is_finite_number, is_finite_real
 from easycat.audio.dtmf_tones import DTMFToneConfig, dtmf_sequence_duration_ms
 from easycat.session.actions import (
@@ -20,7 +21,6 @@ from easycat.session.actions import (
     SessionActionResult,
     TransferCallAction,
 )
-from easycat.telephony._install import TELEPHONY_INSTALL_HINT
 from easycat.telephony.telnyx_webhooks import transfer_client_state
 from easycat.telephony.twiml import twiml_dial_number, twiml_play_digits
 
@@ -264,7 +264,7 @@ class TwilioSessionActionExecutor(SessionActionExecutor):
         except ImportError as exc:  # pragma: no cover - exercised via config tests
             raise RuntimeError(
                 "The 'twilio' package is required for Twilio session actions. "
-                + TELEPHONY_INSTALL_HINT
+                + install_hint("twilio")
             ) from exc
         self._client = TwilioClient(self._config.account_sid, self._config.auth_token)
         return self._client
@@ -419,8 +419,7 @@ class TelnyxSessionActionExecutor(SessionActionExecutor):
         except ImportError as exc:  # pragma: no cover - exercised via config tests
             raise RuntimeError(
                 "The 'aiohttp' package is required for Telnyx session actions. "
-                + "Install with: uv add 'easycat[telnyx]'. From the EasyCat repo, "
-                "use: uv sync --extra telnyx --group dev."
+                + install_hint("telnyx")
             ) from exc
         self._client = TelnyxCallControlClient(self._config.api_key, base_url=TELNYX_API_BASE_URL)
         return self._client
