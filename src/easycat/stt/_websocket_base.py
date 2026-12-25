@@ -15,7 +15,7 @@ from easycat._internal.json import decode_json_object
 from easycat._internal.provider_errors import ProviderErrorEmitter
 from easycat.audio.convert import to_mono_chunk, validate_pcm16_format
 from easycat.audio.format import AudioChunk, AudioFormat
-from easycat.errors import EASYCAT_E304
+from easycat.errors import EASYCAT_E304, EASYCAT_E305
 from easycat.events import ErrorStage, STTEvent, STTEventType
 from easycat.reconnecting_ws import ReconnectCallback, ReconnectConfig, ReconnectingWebSocket
 from easycat.stt.base import _STT_RECEIVE_FINISH_POLICY, STTBase
@@ -32,23 +32,23 @@ class WebSocketSTTBase(ProviderErrorEmitter, STTBase):
     lost. A provider reports what it hears with :meth:`_report_partial` and
     :meth:`_report_final`. When the connection drops or ends before the final arrives,
     the last partial takes its place.
+
+    A subclass sets the three names below.
     """
 
     _error_stage = ErrorStage.STT
+    #: The name in ``Error`` events, such as ``"deepgram"``.
+    _provider_error_name: str
+    #: The name for people, such as ``"Deepgram"``.
+    _provider_log_label: str
+    #: The name in reconnect events, such as ``"deepgram_stt"``.
+    _provider_name: str
+    #: ``False`` for a provider that keeps the socket for the next turn.
+    _one_socket_per_turn = True
 
-    def __init__(
-        self,
-        *,
-        provider_name: str,
-        provider_error_name: str,
-        close_timeout: float = 2.0,
-        dynamic_event_queue: bool = False,
-    ) -> None:
+    def __init__(self, *, close_timeout: float = 2.0) -> None:
         super().__init__(allow_end_during_audio_send=True)
-        self._provider_name = provider_name
-        self._provider_error_name = provider_error_name
         self._close_timeout = close_timeout
-        self._dynamic_event_queue = dynamic_event_queue
         self._ws: ReconnectingWebSocket | None = None
         self._receive_task: asyncio.Task[None] | None = None
         # What was heard and is not final yet.
@@ -327,8 +327,6 @@ class WebSocketSTTBase(ProviderErrorEmitter, STTBase):
             self._release_cut_off_partial(ends_turn=True)
             self._promote_partial()
             if ws.died_abnormally:
-                from easycat.errors import EASYCAT_E305
-
                 self._emit_provider_error(
                     EASYCAT_E305(
                         provider=self._provider_error_name,
@@ -337,13 +335,10 @@ class WebSocketSTTBase(ProviderErrorEmitter, STTBase):
                         or "reconnect policy",
                     )
                 )
-            # Persistent STT providers keep this receive loop alive while
-            # ``start_stream`` replaces the logical per-turn event queue. They
-            # opt into terminating the current queue if the shared socket dies;
-            # providers with a socket per turn keep that turn's queue so a late old
-            # receive loop cannot terminate a newly opened stream.
-            terminal_queue = self._event_queue if self._dynamic_event_queue else queue
-            terminal_queue.put_nowait(None)
+            # End the stream that this socket serves. That is the one it was opened for,
+            # unless the socket stays open for the next turns.
+            stream = queue if self._one_socket_per_turn else self._event_queue
+            stream.put_nowait(None)
 
     async def _handle_incoming_message(self, raw_message: Any) -> None:
         """Parse and dispatch one frame without letting it kill reception."""
@@ -412,10 +407,6 @@ class WebSocketSTTBase(ProviderErrorEmitter, STTBase):
             code=code or msg.get("code"),
             status_code=msg.get("status_code"),
         )
-
-    @property
-    def _provider_log_label(self) -> str:
-        return self._provider_error_name.replace("-", " ").title()
 
 
 def _as_final(partial: STTEvent, *, ends_turn: bool) -> STTEvent:

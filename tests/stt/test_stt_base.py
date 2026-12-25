@@ -92,8 +92,12 @@ class MockWebSocket:
 
 
 class JsonWebSocketSTT(WebSocketSTTBase):
+    _provider_error_name = "test"
+    _provider_log_label = "Test"
+    _provider_name = "test_stt"
+
     def __init__(self, ws: MockWebSocket) -> None:
-        super().__init__(provider_name="test_stt", provider_error_name="test")
+        super().__init__()
         self._mock_ws = ws
 
     async def _on_start(self) -> None:
@@ -649,8 +653,12 @@ async def test_standalone_close_releases_an_idle_stt_runtime_scope() -> None:
 @pytest.mark.asyncio
 async def test_websocket_end_stream_preempts_stalled_ordered_send() -> None:
     class PausingWebSocketSTT(WebSocketSTTBase):
+        _provider_error_name = "test"
+        _provider_log_label = "Test"
+        _provider_name = "test_stt"
+
         def __init__(self) -> None:
-            super().__init__(provider_name="test", provider_error_name="test")
+            super().__init__()
             self.send_started = asyncio.Event()
             self.send_cancelled = asyncio.Event()
             self.release_cancel_cleanup = asyncio.Event()

@@ -67,12 +67,12 @@ class CartesiaSTT(WebSocketSTTBase):
     messages, whose ``is_final`` flag tells a partial from a final.
     """
 
+    _provider_error_name = "cartesia"
+    _provider_log_label = "Cartesia"
+    _provider_name = "cartesia_stt"
+
     def __init__(self, config: CartesiaSTTConfig) -> None:
-        super().__init__(
-            provider_name="cartesia_stt",
-            provider_error_name="cartesia",
-            close_timeout=config.final_transcript_timeout_s,
-        )
+        super().__init__(close_timeout=config.final_transcript_timeout_s)
         self._config = config
         self._audio_resampler = PCM16StreamResampler(config.sample_rate)
         # EasyCat has asked for the final of a segment, so it ends this turn itself.

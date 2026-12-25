@@ -72,7 +72,7 @@ class FakeSocket:
     async def close(self) -> None:
         if self.close_code is None:
             self.close_code = 1000
-            self._incoming.put_nowait(self._END)
+            self.hang_up()
 
     def __aiter__(self) -> FakeSocket:
         return self

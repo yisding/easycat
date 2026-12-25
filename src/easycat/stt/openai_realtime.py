@@ -29,15 +29,12 @@ from easycat._internal.numeric import is_finite_number
 from easycat.audio.convert import PCM16StreamResampler
 from easycat.audio.format import AudioChunk
 from easycat.events import STTEvent, STTEventType
-from easycat.stt._websocket_base import WebSocketSTTBase
-from easycat.stt.base import _STT_RUNTIME_FINISH_POLICY
+from easycat.stt._persistent_base import PersistentWebSocketSTT
 
 # OpenAI Realtime API expects 24 kHz PCM16 mono input by default.
 _REALTIME_SAMPLE_RATE = 24000
 
 logger = logging.getLogger(__name__)
-
-_BACKGROUND_CLOSE_TASK = "openai_realtime_close"
 
 
 @dataclass
@@ -83,7 +80,7 @@ class OpenAIRealtimeSTTConfig:
         self.final_transcript_timeout_s = float(self.final_transcript_timeout_s)
 
 
-class OpenAIRealtimeSTT(WebSocketSTTBase):
+class OpenAIRealtimeSTT(PersistentWebSocketSTT):
     """Streaming STT using the OpenAI Realtime API WebSocket.
 
     Keeps one warmed WebSocket across logical turns, forwards audio chunks in
@@ -97,14 +94,13 @@ class OpenAIRealtimeSTT(WebSocketSTTBase):
     ``input_audio_transcription`` enabled for the configured model.
     """
 
+    _provider_error_name = "openai-realtime"
+    _provider_log_label = "OpenAI Realtime"
+    _provider_name = "openai_realtime_stt"
+
     def __init__(self, config: OpenAIRealtimeSTTConfig) -> None:
-        super().__init__(
-            provider_name="openai_realtime_stt",
-            provider_error_name="openai-realtime",
-            dynamic_event_queue=True,
-        )
+        super().__init__()
         self._config = config
-        self._close_task: asyncio.Task[None] | None = None
         self._final_received: asyncio.Event | None = None
         self._audio_pending_commit: bool = False
         # Bytes appended to the server's input_audio_buffer since the
@@ -124,30 +120,6 @@ class OpenAIRealtimeSTT(WebSocketSTTBase):
         self._commit_pending: bool = False
         self._final_wait_timed_out: bool = False
         self._audio_resampler = PCM16StreamResampler(_REALTIME_SAMPLE_RATE)
-        # Number of in-flight ``aclose()`` calls. ``aclose`` must release the
-        # lifecycle lock between ending the logical stream and closing the
-        # socket; a ``start_stream()`` admitted in that gap would otherwise
-        # adopt the socket that is about to be torn down.
-        self._aclose_in_progress = 0
-
-    async def warmup(self) -> None:
-        """Best-effort prime the Realtime connection before user audio.
-
-        The completed handshake stays alive for the first and subsequent turns.
-        Failures are swallowed because warmup must not make
-        ``Session.start()`` fail.
-        """
-        try:
-            async with self._lifecycle_lock:
-                await self._ensure_connection()
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
-            logger.debug("OpenAI Realtime warmup skipped: %s", exc)
-            try:
-                await self._discard_connection()
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                logger.debug("OpenAI Realtime warmup cleanup failed", exc_info=True)
 
     def _websocket_url(self) -> str:
         """Build the Realtime WebSocket URL for transcription mode."""
@@ -159,19 +131,6 @@ class OpenAIRealtimeSTT(WebSocketSTTBase):
         )
 
     async def _on_start(self) -> None:
-        if self._aclose_in_progress:
-            # Fail before touching provider state: the failed-start rollback
-            # only releases the socket that aclose() is closing anyway.
-            raise RuntimeError(
-                "OpenAI Realtime STT is closing; call start_stream() after aclose() returns"
-            )
-        if self._close_task is not None:
-            # ``start_stream`` installs this turn's queue before entering the
-            # provider hook. The old socket's receive loop may terminate
-            # that queue while its close task drains, so replace it only after
-            # the task has fully completed.
-            await self._drain_scheduled_close()
-            self._event_queue = asyncio.Queue()
         self._reset_logical_turn_state()
         await self._ensure_connection()
 
@@ -186,24 +145,7 @@ class OpenAIRealtimeSTT(WebSocketSTTBase):
         self._final_wait_timed_out = False
         self._audio_resampler.reset()
 
-    async def _ensure_connection(self) -> None:
-        ws = self._ws
-        if (
-            ws is not None
-            and ws.is_connected
-            and self._receive_task is not None
-            and not self._receive_task.done()
-        ):
-            return
-        if ws is not None:
-            await self._discard_connection()
-            # The receive loop signals the current logical queue when it
-            # exits. Replace that just-terminated queue before this turn
-            # starts consuming events from the new socket.
-            self._event_queue = asyncio.Queue()
-        await self._connect_new_websocket()
-
-    async def _connect_new_websocket(self) -> None:
+    async def _open_connection(self) -> None:
         url = self._websocket_url()
         headers = {
             "Authorization": f"Bearer {self._config.api_key}",
@@ -221,65 +163,17 @@ class OpenAIRealtimeSTT(WebSocketSTTBase):
             await self._send_session_update()
             await asyncio.wait_for(self._session_ready, timeout=5.0)
         except TimeoutError as exc:
-            self._schedule_close()
-            self._session_ready = None
             raise TimeoutError("timed out waiting for OpenAI Realtime session.update") from exc
         except Exception:
-            ready, self._session_ready = self._session_ready, None
-            self._schedule_close()
-            if ready is not None and ready.done() and (refusal := ready.exception()):
+            ready = self._session_ready
+            if ready.done() and (refusal := ready.exception()):
                 raise refusal from None  # Says why, such as a wrong key.
             raise
 
     async def _discard_connection(self) -> None:
-        """Close a socket that cannot be safely reused by another turn."""
-        if self._close_task is not asyncio.current_task():
-            await self._drain_scheduled_close()
-        await self._close_active_websocket(close_before_drain=True)
+        await super()._discard_connection()
         self._session_ready = None
         self._reset_logical_turn_state()
-
-    def _schedule_close(self) -> None:
-        """Tear down the active socket in the background after a failed start.
-
-        Detaches the current websocket/receive-loop from ``self`` and drains
-        them via the shared base close path on a fire-and-forget task, stored
-        on ``_close_task`` so the next ``_on_start`` can await it.
-        """
-        ws = self._ws
-        if ws is None:
-            return
-        scope = self._ensure_runtime_scope()
-        self._close_task = scope.create_task(
-            _BACKGROUND_CLOSE_TASK,
-            self._run_scheduled_close(),
-            task_name=_BACKGROUND_CLOSE_TASK,
-            policy=_STT_RUNTIME_FINISH_POLICY,
-        )
-
-    async def _run_scheduled_close(self) -> None:
-        try:
-            await self._close_active_websocket()
-        except Exception:
-            logger.debug("OpenAI Realtime close task failed", exc_info=True)
-
-    async def _drain_scheduled_close(self) -> None:
-        task = self._close_task
-        scope = self._runtime_scope
-        if scope is None:
-            if task is None:
-                return
-            try:
-                await task
-            except Exception:
-                logger.debug("OpenAI Realtime background close failed", exc_info=True)
-            finally:
-                if task.done() and self._close_task is task:
-                    self._close_task = None
-            return
-        await scope.drain(_BACKGROUND_CLOSE_TASK, suppress_errors=True)
-        if (task is None or task.done()) and self._close_task is task:
-            self._close_task = None
 
     async def _send_session_update(self) -> None:
         """Configure a realtime session with input audio transcription enabled.
@@ -559,40 +453,6 @@ class OpenAIRealtimeSTT(WebSocketSTTBase):
             if msg_type in ("session.updated", "transcription_session.updated"):  # noqa: SIM102 nested branches preserve decision context
                 if self._session_ready is not None and not self._session_ready.done():
                     self._session_ready.set_result(None)
-
-    async def aclose(self) -> None:
-        """End any logical stream, then close the persistent Realtime socket."""
-        # ``_on_start`` rejects streams while this is set, so a start_stream()
-        # that wins the lifecycle lock between the two phases below fails
-        # cleanly instead of adopting a socket this call is about to close.
-        self._aclose_in_progress += 1
-        try:
-            # ``close_if_supported`` prefers ``aclose`` over ``close``.  Do
-            # not bypass STTBase.close(): doing so left an active logical
-            # stream marked running (and its pending audio uncommitted) after
-            # the socket had been torn down, making a later start_stream()
-            # fail as "already started".
-            await super().close()
-        finally:
-            try:
-                # Hold the lifecycle lock (as ``_on_start``/``_on_end`` do for
-                # socket replacement) so socket teardown cannot interleave with
-                # a concurrent start_stream() or warmup().
-                async with self._lifecycle_lock:
-                    await self._drain_scheduled_close()
-                    await self._close_active_websocket(close_before_drain=True)
-                    self._session_ready = None
-                    self._reset_logical_turn_state()
-            finally:
-                self._aclose_in_progress -= 1
-                try:
-                    # The receive loop can emit provider errors while the
-                    # socket closes, after STTBase.close() already drained
-                    # them. Join those too, outside the lifecycle lock, since
-                    # an Error subscriber may re-enter close().
-                    await self._drain_provider_error_tasks()
-                finally:
-                    await self._close_owned_runtime_scope_if_idle()
 
     def version_info(self) -> dict[str, str]:
         return {

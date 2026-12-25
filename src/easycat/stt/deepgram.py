@@ -15,7 +15,8 @@ from easycat._internal.task_scope import RuntimeScope
 from easycat.audio.convert import PCM16StreamResampler
 from easycat.audio.format import AudioChunk
 from easycat.events import STTEvent, STTEventType
-from easycat.stt._websocket_base import _RECEIVE_TASK, WebSocketSTTBase
+from easycat.stt._persistent_base import PersistentWebSocketSTT
+from easycat.stt._websocket_base import _RECEIVE_TASK
 from easycat.stt.base import (
     _STT_RECEIVE_FINISH_POLICY,
     _STT_RUNTIME_CANCEL_POLICY,
@@ -88,7 +89,7 @@ class DeepgramSTTConfig:
         return self.is_flux
 
 
-class DeepgramSTT(WebSocketSTTBase):
+class DeepgramSTT(PersistentWebSocketSTT):
     """Real-time streaming STT using Deepgram WebSocket API.
 
     Nova keeps one warmed WebSocket across logical turns, delimiting each turn
@@ -97,13 +98,14 @@ class DeepgramSTT(WebSocketSTTBase):
     message that could end a turn without closing the connection.
     """
 
+    _provider_error_name = "deepgram"
+    _provider_log_label = "Deepgram"
+    _provider_name = "deepgram_stt"
+
     def __init__(self, config: DeepgramSTTConfig) -> None:
-        super().__init__(
-            provider_name="deepgram_stt",
-            provider_error_name="deepgram",
-            close_timeout=5.0,
-            dynamic_event_queue=not config.is_flux,
-        )
+        super().__init__(close_timeout=5.0)
+        self._one_socket_per_turn = config.is_flux
+        self._warmup_timeout_s = config.warmup_timeout_s
         self._config = config
         self._keepalive_task: asyncio.Task[None] | None = None
         self._final_received: asyncio.Event | None = None
@@ -170,20 +172,8 @@ class DeepgramSTT(WebSocketSTTBase):
         self._owns_runtime_scope = False
 
     async def warmup(self) -> None:
-        """Best-effort establish the reusable Nova socket before user audio."""
-        if self._config.is_flux:
-            return
-        async with self._lifecycle_lock:
-            try:
-                await asyncio.wait_for(
-                    self._ensure_persistent_connection(),
-                    timeout=self._config.warmup_timeout_s,
-                )
-            except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
-                logger.debug("Deepgram STT warmup skipped: %s", exc)
-                # Keep cleanup serialized with a concurrently queued first
-                # stream so it cannot close that stream's replacement socket.
-                await self._discard_connection()
+        if not self._config.is_flux:
+            await super().warmup()
 
     async def _on_start(self) -> None:
         self._audio_resampler.reset()
@@ -192,12 +182,12 @@ class DeepgramSTT(WebSocketSTTBase):
         self._final_wait_sequence = None
         self._bare_finalize_ack_pending = False
         if not self._config.is_flux:
-            await self._ensure_persistent_connection()
+            await self._ensure_connection()
             return
         self._pending_finalizes.clear()
-        await self._connect_new_websocket()
+        await self._open_connection()
 
-    async def _connect_new_websocket(self) -> None:
+    async def _open_connection(self) -> None:
         url = self._build_url()
         headers = {"Authorization": f"Token {self._config.api_key}"}
         await self._connect_websocket(
@@ -243,24 +233,8 @@ class DeepgramSTT(WebSocketSTTBase):
         if self._final_received is not None:
             self._final_received.set()
 
-    async def _ensure_persistent_connection(self) -> None:
-        ws = self._ws
-        if (
-            ws is not None
-            and ws.is_connected
-            and self._receive_task is not None
-            and not self._receive_task.done()
-        ):
-            self._ensure_keepalive_task()
-            return
-        if ws is not None:
-            await self._discard_connection()
-            # Draining the stale socket may parse leftover frames (or, when
-            # the loop died on its own, a terminal sentinel) into the queue
-            # that was current at that instant. Start/re-warm on a fresh
-            # queue so stale events cannot pollute the replacement stream.
-            self._event_queue = asyncio.Queue()
-        await self._connect_new_websocket()
+    async def _ensure_connection(self) -> None:
+        await super()._ensure_connection()
         self._ensure_keepalive_task()
 
     def _ensure_keepalive_task(self) -> None:
@@ -304,7 +278,7 @@ class DeepgramSTT(WebSocketSTTBase):
     async def _discard_connection(self) -> None:
         self._audio_resampler.reset()
         await self._cancel_keepalive()
-        await self._close_active_websocket(close_before_drain=True)
+        await super()._discard_connection()
         self._pending_finalizes.clear()
         self._bare_finalize_ack_pending = False
         # A discarded socket cannot deliver any more results. Treat its audio
@@ -367,17 +341,7 @@ class DeepgramSTT(WebSocketSTTBase):
         if not self._config.is_flux:
             await self._finish_persistent_turn()
             return
-        if self._ws is not None:
-            # Deepgram answers ``CloseStream`` with the remaining results and
-            # metadata and then terminates the socket itself.  Declare that
-            # close expected before sending, so ``recv_iter`` reads it as the
-            # end of the stream instead of a transient drop: the drain-first
-            # close below would otherwise wait out the whole ``close_timeout``
-            # while a pointless replacement connection was opened and a
-            # spurious provider error raised, on every turn (gh 1066).
-            self._ws.expect_peer_close()
-            await self._send_json_control({"type": "CloseStream"}, label="CloseStream")
-
+        await self._say_goodbye()
         await self._close_active_websocket()
 
     async def _finish_persistent_turn(self) -> None:
@@ -420,22 +384,12 @@ class DeepgramSTT(WebSocketSTTBase):
             )
             await self._discard_connection()
 
-    async def aclose(self) -> None:
-        """End any logical stream, then release the persistent socket."""
-        try:
-            # ``close_if_supported`` prefers ``aclose`` over ``close``.  Do
-            # not bypass STTBase.close(): doing so left an active logical
-            # stream marked running after its socket had been torn down,
-            # making a later start_stream() fail as "already started".
-            await super().close()
-        finally:
-            try:
-                await self._cancel_keepalive()
-                if self._ws is not None:
-                    await self._send_json_control({"type": "CloseStream"}, label="CloseStream")
-                await self._close_active_websocket(close_before_drain=True)
-            finally:
-                await self._close_owned_runtime_scope_if_idle()
+    async def _say_goodbye(self) -> None:
+        if self._ws is None:
+            return
+        # The server sends the results it still has, and then it hangs up.
+        self._ws.expect_peer_close()
+        await self._send_json_control({"type": "CloseStream"}, label="CloseStream")
 
     def _handle_json_message(self, msg: dict[str, Any]) -> None:
         # Deepgram may acknowledge Finalize with a bare

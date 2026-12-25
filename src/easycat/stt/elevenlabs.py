@@ -152,11 +152,12 @@ class ElevenLabsSTT(WebSocketSTTBase):
     manager instead.
     """
 
+    _provider_error_name = "elevenlabs"
+    _provider_log_label = "ElevenLabs"
+    _provider_name = "elevenlabs_stt"
+
     def __init__(self, config: ElevenLabsSTTConfig) -> None:
-        super().__init__(
-            provider_name="elevenlabs_stt",
-            provider_error_name="elevenlabs",
-        )
+        super().__init__()
         self._config = config
         self._audio_pending_commit: bool = False
         # Monotonic count of realtime audio chunks streamed this session, and

@@ -20,8 +20,9 @@ from easycat.stt._websocket_base import WebSocketSTTBase
 class _Probe(WebSocketSTTBase):
     """Minimal concrete subclass for exercising base behavior."""
 
-    def __init__(self) -> None:
-        super().__init__(provider_name="probe_stt", provider_error_name="probe")
+    _provider_error_name = "probe"
+    _provider_log_label = "Probe"
+    _provider_name = "probe_stt"
 
     async def connect(self, *, url: str = "wss://probe.invalid", connect_fn: Any = None) -> Any:
         async def configure() -> None: ...

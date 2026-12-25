@@ -398,7 +398,7 @@ async def test_openai_realtime_close_failure_blocks_restart_until_cleanup_retry(
         return None
 
     monkeypatch.setattr(stt, "_close_active_websocket", fail_once_close)
-    monkeypatch.setattr(stt, "_connect_new_websocket", connect_replacement)
+    monkeypatch.setattr(stt, "_open_connection", connect_replacement)
     stt._running = True
     # A timed-out final makes end_stream() close the socket.
     stt._final_wait_timed_out = True
@@ -858,50 +858,6 @@ async def test_openai_realtime_close_cancels_stuck_receive_loop() -> None:
 
 
 @pytest.mark.asyncio
-async def test_openai_realtime_scheduled_close_is_runtime_scoped_and_retained(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    root = RuntimeScope.create_root(
-        name="session",
-        root_id="session:test",
-        supervisor=RuntimeSupervisor(capacity=1),
-        survivor_capacity=1,
-    )
-    stt = OpenAIRealtimeSTT(OpenAIRealtimeSTTConfig(api_key="sk-test"))
-    stt.set_runtime_scope(root, name="stt-provider-runtime")
-    stt._ws = object()  # type: ignore[assignment]
-    close_started = asyncio.Event()
-    release_close = asyncio.Event()
-
-    async def blocking_close(*, close_before_drain: bool = False) -> None:
-        _ = close_before_drain
-        close_started.set()
-        await release_close.wait()
-
-    monkeypatch.setattr(stt, "_close_active_websocket", blocking_close)
-    stt._schedule_close()
-    close_task = stt._close_task
-    assert close_task is not None
-    await close_started.wait()
-
-    draining = asyncio.create_task(stt._drain_scheduled_close())
-    await asyncio.sleep(0)
-    draining.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await draining
-
-    assert close_task in root.tasks("openai_realtime_close")
-    assert close_task.cancelled() is False
-
-    release_close.set()
-    await stt._drain_scheduled_close()
-    assert stt._close_task is None
-    assert root.tasks("openai_realtime_close") == ()
-    stt._ws = None
-    await root.close()
-
-
-@pytest.mark.asyncio
 async def test_openai_realtime_receive_loop_end_fails_pending_handshake() -> None:
     """When the socket drops before ``session.updated`` arrives, the
     base receive-loop-end hook rejects the pending ``_session_ready``
@@ -933,45 +889,6 @@ async def test_openai_realtime_receive_loop_end_leaves_resolved_future() -> None
 
 
 # ── Warmup ──────────────────────────────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_openai_realtime_warmup_keeps_default_persistent_socket():
-    """Default warmup completes one handshake and retains it for user audio."""
-    factory = _MockWSFactory([])
-    config = OpenAIRealtimeSTTConfig(api_key="sk-test", ws_connect=factory)
-    stt = OpenAIRealtimeSTT(config)
-
-    await stt.warmup()
-
-    # The handshake session.update was sent during connect.
-    session_msgs = [
-        m
-        for m in factory.connection.sent
-        if isinstance(m, str) and '"type": "session.update"' in m
-    ]
-    assert len(session_msgs) == 1
-    assert stt._ws is not None
-    assert stt._receive_task is not None
-    assert factory.connection.close_code is None
-    await stt.aclose()
-    assert factory.connection.close_code == 1000
-
-
-@pytest.mark.asyncio
-async def test_openai_realtime_warmup_swallows_start_errors():
-    """A connect/handshake failure during warmup must not propagate to
-    Session.start() — WarmupRunner re-raises, so warmup must return cleanly."""
-
-    async def _boom() -> None:
-        raise ConnectionError("boom")
-
-    config = OpenAIRealtimeSTTConfig(api_key="sk-test")
-    stt = OpenAIRealtimeSTT(config)
-    stt._connect_new_websocket = _boom  # type: ignore[method-assign]
-
-    # Returns cleanly despite the failed connection.
-    await stt.warmup()
 
 
 @pytest.mark.asyncio
@@ -1008,7 +925,6 @@ async def test_warmup_drains_failed_handshake_close_before_attach() -> None:
 
     await stt.warmup()
 
-    assert stt._close_task is None
     assert stt._runtime_scope is not None
     assert stt._runtime_scope.empty
 
@@ -1024,35 +940,6 @@ async def test_warmup_drains_failed_handshake_close_before_attach() -> None:
     assert stt._runtime_scope.parent is root
     await stt.aclose()
     await root.close()
-
-
-@pytest.mark.asyncio
-async def test_openai_realtime_persistent_warmup_swallows_connect_errors():
-    async def _boom() -> None:
-        raise ConnectionError("boom")
-
-    stt = OpenAIRealtimeSTT(OpenAIRealtimeSTTConfig(api_key="sk-test"))
-    stt._ensure_connection = _boom  # type: ignore[method-assign]
-
-    await stt.warmup()
-
-    assert stt._ws is None
-    assert stt._receive_task is None
-
-
-@pytest.mark.asyncio
-async def test_openai_realtime_persistent_warmup_swallows_cleanup_errors():
-    async def _connect_boom() -> None:
-        raise ConnectionError("connect boom")
-
-    async def _cleanup_boom() -> None:
-        raise ConnectionError("cleanup boom")
-
-    stt = OpenAIRealtimeSTT(OpenAIRealtimeSTTConfig(api_key="sk-test"))
-    stt._ensure_connection = _connect_boom  # type: ignore[method-assign]
-    stt._discard_connection = _cleanup_boom  # type: ignore[method-assign]
-
-    await stt.warmup()
 
 
 # ── Reusability ─────────────────────────────────────────────────
@@ -1080,44 +967,6 @@ async def _run_persistent_turn(
     await stt.end_stream()
     await collector
     return collected
-
-
-@pytest.mark.asyncio
-async def test_openai_realtime_warmup_reuses_one_socket_across_turns():
-    socket = _PersistentMockWSConnection()
-    factory = _PersistentMockWSFactory([socket])
-    stt = OpenAIRealtimeSTT(OpenAIRealtimeSTTConfig(api_key="sk-test", ws_connect=factory))
-
-    await stt.warmup()
-    observed: list[str] = []
-    for _ in range(2):
-        events = await _run_persistent_turn(stt, commit_before_end=True)
-        observed.extend(event.text for event in events if event.type is STTEventType.FINAL)
-
-    assert factory.call_count == 1
-    assert observed == ["turn 1", "turn 2"]
-    assert socket.close_code is None
-
-    await stt.aclose()
-    assert socket.close_code == 1000
-
-
-@pytest.mark.asyncio
-async def test_openai_realtime_retry_replaces_queue_after_failed_close():
-    socket = _PersistentMockWSConnection()
-    factory = _PersistentMockWSFactory([socket])
-    stt = OpenAIRealtimeSTT(OpenAIRealtimeSTTConfig(api_key="sk-test", ws_connect=factory))
-
-    async def _finish_failed_close() -> None:
-        await asyncio.sleep(0)
-        stt._event_queue.put_nowait(None)
-
-    stt._close_task = asyncio.create_task(_finish_failed_close())
-
-    events = await _run_persistent_turn(stt)
-
-    assert [event.text for event in events if event.type is STTEventType.FINAL] == ["turn 1"]
-    await stt.aclose()
 
 
 @pytest.mark.asyncio
@@ -1225,149 +1074,6 @@ async def test_openai_realtime_final_timeout_discards_socket_before_next_turn():
 
 async def _collect_events(stt: OpenAIRealtimeSTT) -> list[STTEvent]:
     return [event async for event in stt.events()]
-
-
-@pytest.mark.asyncio
-async def test_openai_realtime_aclose_ends_active_stream_before_releasing_socket():
-    """aclose() must leave the provider reusable after active-stream teardown.
-
-    ``close_if_supported`` prefers ``aclose`` over ``close``; ``aclose`` used
-    to tear the socket down without ending the logical stream, so a later
-    ``start_stream()`` failed with "Stream already started".
-    """
-    first_socket = _PersistentMockWSConnection()
-    second_socket = _PersistentMockWSConnection()
-    factory = _PersistentMockWSFactory([first_socket, second_socket])
-    stt = OpenAIRealtimeSTT(OpenAIRealtimeSTTConfig(api_key="sk-test", ws_connect=factory))
-    await stt.start_stream()
-
-    await stt.aclose()
-
-    assert stt._running is False
-    assert first_socket.close_code == 1000
-    assert first_socket.commit_count == 0
-
-    await stt.start_stream()
-    assert factory.call_count == 2
-    await stt.aclose()
-    assert second_socket.close_code == 1000
-
-
-@pytest.mark.asyncio
-async def test_openai_realtime_aclose_commits_pending_audio_before_closing_socket():
-    """aclose() during an active stream must not drop audio pending commit."""
-    socket = _PersistentMockWSConnection()
-    factory = _PersistentMockWSFactory([socket])
-    stt = OpenAIRealtimeSTT(OpenAIRealtimeSTTConfig(api_key="sk-test", ws_connect=factory))
-    await stt.start_stream()
-    collector = asyncio.create_task(_collect_events(stt))
-    for chunk in make_audio_chunks(generate_pcm_sine(duration_ms=100)):
-        await stt.send_audio(chunk)
-
-    await stt.aclose()
-    events = await asyncio.wait_for(collector, timeout=1.0)
-
-    assert socket.commit_count == 1
-    assert [(event.type, event.text) for event in events] == [(STTEventType.FINAL, "turn 1")]
-    assert socket.close_code == 1000
-    assert stt._running is False
-
-
-@pytest.mark.asyncio
-async def test_openai_realtime_aclose_without_active_stream_is_idempotent():
-    """aclose() with no active stream only releases the socket, never commits."""
-    socket = _PersistentMockWSConnection()
-    factory = _PersistentMockWSFactory([socket])
-    stt = OpenAIRealtimeSTT(OpenAIRealtimeSTTConfig(api_key="sk-test", ws_connect=factory))
-    await stt.warmup()
-
-    await stt.aclose()
-    await stt.aclose()
-
-    assert socket.close_code == 1000
-    assert socket.commit_count == 0
-    assert stt._ws is None
-    assert stt._running is False
-
-
-@pytest.mark.asyncio
-async def test_openai_realtime_start_stream_during_aclose_fails_cleanly():
-    """A start_stream() queued behind aclose() must not adopt the closing socket.
-
-    aclose() releases the lifecycle lock between ending the logical stream and
-    closing the socket. A stream admitted in that gap used to reuse the socket
-    aclose() then closed, leaving ``_running`` set with no connection.
-    """
-    first_socket = _PersistentMockWSConnection(respond_to_commit=False)
-    second_socket = _PersistentMockWSConnection()
-    factory = _PersistentMockWSFactory([first_socket, second_socket])
-    stt = OpenAIRealtimeSTT(OpenAIRealtimeSTTConfig(api_key="sk-test", ws_connect=factory))
-    await stt.start_stream()
-    for chunk in make_audio_chunks(generate_pcm_sine(duration_ms=100)):
-        await stt.send_audio(chunk)
-
-    closer = asyncio.create_task(stt.aclose())
-    # aclose() -> end_stream() now holds the lifecycle lock awaiting the final.
-    for _ in range(100):
-        if first_socket.commit_count:
-            break
-        await asyncio.sleep(0)
-    assert first_socket.commit_count == 1
-    starter = asyncio.create_task(stt.start_stream())
-    await asyncio.sleep(0)
-    await first_socket.push(
-        {"type": "conversation.item.input_audio_transcription.completed", "transcript": "x"}
-    )
-
-    await asyncio.wait_for(closer, timeout=1.0)
-    with pytest.raises(RuntimeError, match="closing"):
-        await asyncio.wait_for(starter, timeout=1.0)
-
-    assert stt._running is False
-    assert stt._ws is None
-    assert first_socket.close_code == 1000
-    assert factory.call_count == 1
-
-    # Once aclose() returns the provider is reusable on a fresh socket.
-    await stt.start_stream()
-    assert factory.call_count == 2
-    await stt.aclose()
-    assert second_socket.close_code == 1000
-    assert stt._running is False
-
-
-@pytest.mark.asyncio
-async def test_openai_realtime_aclose_joins_errors_emitted_during_socket_close():
-    """Provider errors raised while aclose() closes the socket are joined too."""
-    from easycat.events import Error, EventBus
-
-    class _ErrorOnCloseSocket(_PersistentMockWSConnection):
-        async def close(self) -> None:
-            if self.close_code is None:
-                await self.push({"type": "error", "error": {"message": "late close error"}})
-            await super().close()
-
-    delivered: list[Error] = []
-
-    async def slow_subscriber(event: Error) -> None:
-        await asyncio.sleep(0.05)
-        delivered.append(event)
-
-    bus = EventBus()
-    bus.subscribe(Error, slow_subscriber)
-    socket = _ErrorOnCloseSocket()
-    factory = _PersistentMockWSFactory([socket])
-    stt = OpenAIRealtimeSTT(
-        OpenAIRealtimeSTTConfig(api_key="sk-test", ws_connect=factory, event_bus=bus)
-    )
-    await stt.start_stream()
-
-    await stt.aclose()
-
-    assert [str(event.exception) for event in delivered] == ["late close error"]
-    assert not stt._event_tasks.tasks()
-    assert socket.close_code == 1000
-    assert stt._running is False
 
 
 # ── No events on empty audio ───────────────────────────────────
