@@ -487,7 +487,8 @@ async function negotiate(offerUrl) {
   });
 
   if (!response.ok) {
-    throw new Error("Signaling server returned " + response.status);
+    var refusal = await response.json().catch(function() { return {}; });
+    throw new Error(refusal.error || "Signaling server returned " + response.status);
   }
 
   var answer = await response.json();

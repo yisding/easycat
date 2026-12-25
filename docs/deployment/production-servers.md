@@ -40,6 +40,11 @@ A server that other machines can reach needs a token, or it does not start. Put 
   password for its sound that works once.
 - **Behind a proxy that checks everybody**, pass `unsafe_allow_no_auth=True`.
 
+On your own machine a server needs no token. It then answers programs, and web pages whose address is `localhost`. Any
+other page gets an error 403, because every site that you visit could otherwise talk to your bot through your browser.
+This includes your own page behind a tunnel such as ngrok. Set a token for it, or name it in `cors_allowed_origins` of
+the browser server.
+
 The token says that somebody may use the bot. It does not say who they are.
 
 ### Binding a typed principal

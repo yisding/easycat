@@ -12,6 +12,7 @@ import pytest
 
 import easycat.transports._webtransport_h3 as h3_module
 import easycat.transports.webtransport as webtransport_module
+from easycat._internal.auth import LocalPagesAuth
 from easycat._internal.task_scope import RuntimeScope, RuntimeScopeState, RuntimeSupervisor
 from easycat.app import VoiceApp
 from easycat.server import WebTransportServerConfig
@@ -39,6 +40,8 @@ class TestWebTransportServerWiring:
         assert config.auth_token is None
         assert config.allow_query_token is False
         assert config.unsafe_allow_no_auth is False
+        server = WebTransportServer(config, lambda _transport: asyncio.sleep(0))
+        assert isinstance(server._auth_policy, LocalPagesAuth)
 
     def test_server_keeps_auth_token_out_of_per_session_config(self) -> None:
         async def _noop(transport: WebTransportConnectionTransport) -> None:
@@ -230,6 +233,7 @@ class TestWebTransportServerWiring:
                 raise error
 
         monkeypatch.setattr(auth_module, "enforce_bind_guard", guard)
+        monkeypatch.setattr(webtransport_module, "enforce_bind_guard", guard)
         server = WebTransportServer(
             WebTransportTransportConfig(certfile="cert.pem", keyfile="key.pem"),
             lambda _transport: asyncio.sleep(0),

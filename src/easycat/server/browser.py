@@ -169,17 +169,17 @@ class WebRTCRoutes:
     async def handle_offer(self, request: Any) -> Any:
         """Reserve capacity, negotiate a real per-offer peer, build a session.
 
-        Rejects with 401 without a valid token and with 503 while draining or at
-        capacity. Each accepted offer gets an ISOLATED :class:`WebRTCTransport`
-        (the genuine peer connection); the session is tracked on the gate, the
-        manager and the active-session map so the drain step can force-stop it.
+        Rejects with 401 without a valid token, with 403 for a page that may not
+        connect, and with 503 while draining or at capacity. Each accepted offer gets
+        an ISOLATED :class:`WebRTCTransport` (the genuine peer connection); the session
+        is tracked on the gate, the manager and the active-session map so the drain
+        step can force-stop it.
         """
         from easycat.transports.webrtc import WebRTCTransport
 
-        auth_reason = self._signaling.auth_reason(request)
-        if auth_reason != "allowed":
-            self._gate.reject(auth_reason)
-            return self._signaling.unauthorized_response(request)
+        if (refused := self._signaling.refusal(request)) is not None:
+            self._gate.reject(refused.reason)
+            return self._signaling.refusal_response(request, refused)
         if not self._gate.try_acquire():
             if self._gate.is_draining:
                 return self._shutting_down(request)

@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from easycat._internal.auth import BearerTokenAuth
+from easycat._internal.auth import AuthPolicy, BearerTokenAuth, LocalPagesAuth
 from easycat.transports._webtransport_h3 import _get_protocol_class
 from easycat.transports.webtransport import WebTransportTransportConfig
 
@@ -134,7 +134,7 @@ class _RecordingH3:
         self.sent.append((stream_id, headers, end_stream))
 
 
-def _connect_protocol(auth_policy: BearerTokenAuth | None) -> tuple[Any, _RecordingH3, list[Any]]:
+def _connect_protocol(auth_policy: AuthPolicy | None) -> tuple[Any, _RecordingH3, list[Any]]:
     cls = _get_protocol_class()
     proto = cls.__new__(cls)  # skip QUIC-bound __init__
     h3 = _RecordingH3()
@@ -180,6 +180,27 @@ def test_connect_bearer_auth_rejects_missing_or_invalid_token(
     assert dict(h3.sent[0][1]).get(b":status") == b"401"
     assert dict(h3.sent[0][1]).get(b"www-authenticate") == b"Bearer"
     assert h3.sent[0][2] is True
+
+
+@pytest.mark.skipif(
+    not _aioquic_available(),
+    reason="aioquic not installed ([webtransport] extra)",
+)
+def test_a_connect_from_a_page_of_another_site_is_refused_without_a_token() -> None:
+    from aioquic.h3.events import HeadersReceived
+
+    proto, h3, on_session_calls = _connect_protocol(LocalPagesAuth())
+    headers = [
+        (b":method", b"CONNECT"),
+        (b":protocol", b"webtransport"),
+        (b":path", b"/easycat"),
+        (b"origin", b"https://evil.example.com"),
+    ]
+
+    proto._handle_h3_event(HeadersReceived(headers=headers, stream_id=0, stream_ended=False))
+
+    assert on_session_calls == []
+    assert h3.sent == [(0, [(b":status", b"403")], True)]
 
 
 @pytest.mark.skipif(

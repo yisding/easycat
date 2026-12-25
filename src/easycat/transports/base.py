@@ -17,6 +17,7 @@ from typing import Any, cast
 
 import websockets
 from websockets.asyncio.server import Server, ServerConnection
+from websockets.http11 import Request, Response
 
 from easycat._internal import telemetry
 from easycat._internal.event_tasks import RuntimeEventTaskScope, RuntimeTaskScope
@@ -527,6 +528,7 @@ class ServerTransportBase(AudioQueueMixin):
                 self._serve_connection,
                 self._host,
                 self._port,
+                process_request=self._refuse_handshake,
                 compression=None,
                 max_size=MAX_WEBSOCKET_MESSAGE_BYTES,
                 logger=WEBSOCKET_SERVER_LOGGER,
@@ -538,6 +540,10 @@ class ServerTransportBase(AudioQueueMixin):
                 self._host,
                 self._port,
             )
+
+    def _refuse_handshake(self, ws: ServerConnection, request: Request) -> Response | None:
+        """Return the answer for a client that may not connect. The base lets everybody in."""
+        return None
 
     async def _serve_connection(self, ws: ServerConnection) -> None:
         this_task = cast("asyncio.Task[Any]", asyncio.current_task())

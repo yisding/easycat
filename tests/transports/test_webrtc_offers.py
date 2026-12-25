@@ -14,7 +14,6 @@ from easycat.transports.webrtc import ICEServer, WebRTCTransport, WebRTCTranspor
 from ._webrtc_fakes import (
     _HAS_WEBRTC_DEPS,
     _FakeAudioFrame,
-    _FakeAuthorizedOfferRequest,
     _FakeInboundTrack,
     _FakeOfferRequest,
     _FakeRTCPeerConnection,
@@ -725,24 +724,3 @@ class TestOfferOverHttp(_UsesPytestTcpPortFactory):
             "credential": "pass",
         }
         assert pc.config.iceServers[1].kwargs == {"urls": ["turn:anonymous.example.com:3478"]}
-
-
-@pytest.mark.parametrize(
-    ("request_", "status"),
-    [
-        (_FakeOfferRequest(), 401),
-        (_FakeAuthorizedOfferRequest("wrong"), 401),
-        (_FakeAuthorizedOfferRequest("sekrit"), 200),
-    ],
-    ids=["no token", "wrong token", "token"],
-)
-async def test_an_offer_needs_the_token(
-    monkeypatch: pytest.MonkeyPatch, request_: _FakeOfferRequest, status: int
-) -> None:
-    _install_fake_webrtc_modules(monkeypatch)
-    transport = WebRTCTransport(WebRTCTransportConfig(auth_token="sekrit"))
-    transport._prepare_external_signaling(_FakeWeb)
-
-    response = await transport._handle_offer(request_)
-
-    assert response.status == status

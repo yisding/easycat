@@ -15,7 +15,12 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from easycat._internal.auth import EASYCAT_SERVE_TOKEN_ENV, BearerTokenAuth
+from easycat._internal.auth import (
+    EASYCAT_SERVE_TOKEN_ENV,
+    AuthPolicy,
+    BearerTokenAuth,
+    auth_for,
+)
 from easycat._internal.net import is_loopback_host, normalize_auth_token
 from easycat._internal.numeric import is_finite_number
 from easycat._internal.teardown_budgets import (
@@ -81,7 +86,7 @@ class ServerConfig(ABC):
             os.environ.get(EASYCAT_SERVE_TOKEN_ENV)
         )
 
-    def auth(self) -> BearerTokenAuth | None:
+    def auth(self) -> AuthPolicy | None:
         """Return the check that a request has to pass, or ``None`` for an open server."""
         token = self.token()
         return None if token is None else BearerTokenAuth(token=token)
@@ -109,10 +114,16 @@ class _TokenServerConfig(ServerConfig):
     #: Let anybody who can reach the server use it, and spend your provider credits.
     unsafe_allow_no_auth: bool = False
 
-    def auth(self) -> BearerTokenAuth | None:
-        """Return the check that each caller has to pass, or ``None`` for an open server."""
-        auth = super().auth()
-        return auth and replace(auth, allow_query_token=self.allow_query_token)
+    def auth(self) -> AuthPolicy | None:
+        """Return the check that each caller has to pass, or ``None`` for an open server.
+
+        A server without a token still refuses the web pages of other sites.
+        """
+        return auth_for(
+            self.token(),
+            allow_query_token=self.allow_query_token,
+            unsafe_allow_no_auth=self.unsafe_allow_no_auth,
+        )
 
     def problems(self) -> Iterator[Problem]:
         """Report what would stop this server from starting."""
@@ -143,7 +154,8 @@ class BrowserServerConfig(_TokenServerConfig):
 
     #: Your own page instead of the bundled one. ``None`` serves no files.
     static_dir: str | Path | None = WebRTCTransportConfig._USE_BUNDLED
-    #: Web origins, such as ``"https://example.com"``, whose pages may connect here.
+    #: Web origins, such as ``"https://example.com"``, whose pages may connect here. Without
+    #: a token, only these and the pages of this computer may.
     cors_allowed_origins: Sequence[str] = ()
     #: Callers behind a strict firewall need a TURN server of yours in this list. When it is
     #: not set here, the server uses a public STUN server, and your TURN server from the
@@ -156,6 +168,15 @@ class BrowserServerConfig(_TokenServerConfig):
     #: How long a stopping server waits for the bot to finish its sentence in each call.
     drain_timeout_s: float = SERVER_DRAIN_TIMEOUT_S
     force_shutdown_timeout_s: float = STANDALONE_WEBRTC_FORCE_SHUTDOWN_TIMEOUT_S
+
+    def auth(self) -> AuthPolicy | None:
+        """Return the check that each caller has to pass, or ``None`` for an open server."""
+        return auth_for(
+            self.token(),
+            allow_query_token=self.allow_query_token,
+            allowed_origins=self.cors_allowed_origins,
+            unsafe_allow_no_auth=self.unsafe_allow_no_auth,
+        )
 
     def transport_config(self) -> WebRTCTransportConfig:
         """Return the settings of one caller's connection."""
@@ -174,7 +195,7 @@ class BrowserServerConfig(_TokenServerConfig):
             host=self.host,
             port=self.port,
             static_dir=None if self.static_dir is None else str(self.static_dir),
-            cors_allowed_origins=tuple(self.cors_allowed_origins),
+            cors_allowed_origins=self.cors_allowed_origins,
             expose_ice_credentials=expose_ice_credentials,
             auth_token=self.token(),
             allow_query_token=self.allow_query_token,

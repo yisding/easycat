@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 import websockets
 
-from easycat._internal.auth import BearerTokenAuth
+from easycat._internal.auth import AuthPolicy, BearerTokenAuth
 from easycat._internal.env import is_truthy
 from easycat._internal.extras import is_installed
 from easycat._internal.logging import WEBSOCKET_SERVER_LOGGER
@@ -136,7 +136,7 @@ class PhoneServerConfig(ServerConfig):
             "Set the public address of the webhook in the settings of your phone number."
         )
 
-    def metrics_auth(self) -> BearerTokenAuth | None:
+    def metrics_auth(self) -> AuthPolicy | None:
         """Return who may read ``GET /metrics``.
 
         The webhook server must be public, and it starts without a token because the provider

@@ -17,7 +17,7 @@ from typing import Any, NoReturn
 
 from easycat._internal.auth import (
     AuthPolicy,
-    BearerTokenAuth,
+    auth_for,
     authorized_bind,
     enforce_bind_guard,
 )
@@ -25,7 +25,6 @@ from easycat._internal.concurrency import LifecycleGate, shielded_cleanup
 from easycat._internal.epoch import Epoch, Lease
 from easycat._internal.event_tasks import RuntimeTaskScope
 from easycat._internal.extras import make_version_info, require_module
-from easycat._internal.net import normalize_auth_token
 from easycat._internal.task_scope import RuntimeScope
 from easycat._internal.teardown_budgets import (
     WEBRTC_OFFER_CANCEL_DRAIN_TIMEOUT_S as _OFFER_CANCEL_DRAIN_TIMEOUT_S,
@@ -192,11 +191,11 @@ class WebRTCTransport(AudioQueueMixin):
             self._enqueue_sentinel()
 
     def _auth_policy(self) -> AuthPolicy | None:
-        """Return the bearer-token check, or ``None`` when no token is set."""
-        token = normalize_auth_token(self._config.auth_token)
-        if token is None:
-            return None
-        return BearerTokenAuth(token=token, allow_query_token=self._config.allow_query_token)
+        return auth_for(
+            self._config.auth_token,
+            allow_query_token=self._config.allow_query_token,
+            allowed_origins=self._config.cors_allowed_origins,
+        )
 
     # ── Transport protocol ────────────────────────────────────────
 
@@ -823,8 +822,8 @@ class WebRTCTransport(AudioQueueMixin):
         # ``_offer_lock``, so queued/new handlers observe terminal state here.
         if not self._connected:
             return self._unavailable_response(request)
-        if not signaling.authorized(request):
-            return signaling.unauthorized_response(request)
+        if (refused := signaling.refusal(request)) is not None:
+            return signaling.refusal_response(request, refused)
         aiortc = require_module("aiortc", extra="browser", purpose="WebRTC transport")
 
         try:
@@ -1100,8 +1099,11 @@ class WebRTCTransport(AudioQueueMixin):
         await self._peer_closed.wait()
 
     def _prepare_external_signaling(self, web: Any) -> None:
-        """Let another server's ``/offer`` route use this peer, without a listener here."""
-        self._signaling = WebRTCSignalingHandlers(self._config, web=web, auth=self._auth_policy())
+        """Let another server's ``/offer`` route use this peer, without a listener here.
+
+        That server has checked who may connect.
+        """
+        self._signaling = WebRTCSignalingHandlers(self._config, web=web, auth=None)
         self._connected = True
         self._reset_audio_queue()
         self._peer_closed.set()

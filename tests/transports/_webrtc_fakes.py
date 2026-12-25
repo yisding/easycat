@@ -244,11 +244,6 @@ class _FakeEventsChannel:
         self.sent.append(data)
 
 
-class _FakeAuthorizedOfferRequest(_FakeOfferRequest):
-    def __init__(self, token: str) -> None:
-        self.headers = {"Authorization": f"Bearer {token}"}
-
-
 class _FakeQueryTokenStatsRequest(_FakeJsonRequest):
     def __init__(self, payload: object, token: str) -> None:
         super().__init__(payload)
