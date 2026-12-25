@@ -41,12 +41,9 @@ class _FakeRuntime:
 
 @pytest.fixture
 def runtime(monkeypatch: pytest.MonkeyPatch) -> type[_FakeRuntime]:
-    class _Runtime(_FakeRuntime):
-        built = []
-        script = []
-
-    monkeypatch.setattr(_funasr_runtime, "FunASROnlineRuntime", _Runtime)
-    return _Runtime
+    fake = type("_Runtime", (_FakeRuntime,), {"built": [], "script": []})
+    monkeypatch.setattr(_funasr_runtime, "FunASROnlineRuntime", fake)
+    return fake
 
 
 # ── The runtime ──────────────────────────────────────────────────────

@@ -57,7 +57,7 @@ from easycat.journal._artifact_metadata import (
     _is_sha256_ref,
     _UnsupportedArtifactAccountingVersion,
 )
-from easycat.journal._lock import path_file_claim
+from easycat.journal._lock import artifact_directory_claim
 
 logger = logging.getLogger(__name__)
 
@@ -697,15 +697,8 @@ class FilesystemArtifactStore:
     @contextmanager
     def _write_claim(self) -> Iterator[None]:
         self._ensure_artifacts_dir()
-        with path_file_claim(
-            self._dir,
-            blocking=True,
-            namespace="artifact",
-        ) as claimed:
-            if not claimed:
-                raise OSError(f"Could not claim artifact store {self._dir}")
-            with self._lock:
-                yield
+        with artifact_directory_claim(self._dir), self._lock:
+            yield
 
     @contextmanager
     def _reuse_session_fd_locked(self, *, create: bool) -> Iterator[None]:

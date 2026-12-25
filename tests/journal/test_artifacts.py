@@ -14,8 +14,7 @@ import sys
 import threading
 import time
 import weakref
-from collections.abc import Iterator
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -25,6 +24,7 @@ from easycat._internal import private_files
 from easycat.journal import InMemoryRingBuffer
 from easycat.journal import _artifact_io as artifact_io
 from easycat.journal import artifacts as artifacts_module
+from easycat.journal._lock import artifact_directory_claim
 from easycat.journal.artifacts import (
     FilesystemArtifactStore,
     InMemoryArtifactStore,
@@ -193,63 +193,23 @@ class TestFilesystemArtifactStore:
         assert ref == expected
         assert store.get(ref) == b"hello fs"
 
-    def test_external_claim_wait_does_not_hold_instance_lock(
-        self,
-        tmp_path,
-        monkeypatch,
-    ) -> None:
+    def test_a_write_that_waits_for_another_process_does_not_stop_reads(self, tmp_path) -> None:
         store = FilesystemArtifactStore("sess", data_dir=tmp_path)
+        ref = store.put(b"before")
         waiting = threading.Event()
-        release = threading.Event()
-        unrelated_claimed = threading.Event()
-        claim_counter_lock = threading.Lock()
-        claim_count = 0
-        errors: list[BaseException] = []
 
-        @contextmanager
-        def controlled_claim(
-            target_path: Path,
-            *,
-            blocking: bool,
-            namespace: str,
-        ) -> Iterator[bool]:
-            nonlocal claim_count
-            del target_path, blocking, namespace
-            with claim_counter_lock:
-                call_index = claim_count
-                claim_count += 1
-            if call_index == 0:
-                waiting.set()
-                if not release.wait(timeout=5):
-                    raise AssertionError("timed out releasing external claim")
-            yield True
+        def write() -> str:
+            waiting.set()
+            return store.put(b"after")
 
-        monkeypatch.setattr(artifacts_module, "path_file_claim", controlled_claim)
-
-        def take_claim(entered: threading.Event | None = None) -> None:
-            try:
-                with store._write_claim():
-                    if entered is not None:
-                        entered.set()
-            except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
-                errors.append(exc)
-
-        first = threading.Thread(target=take_claim)
-        second = threading.Thread(target=take_claim, args=(unrelated_claimed,))
-        first.start()
-        try:
-            assert waiting.wait(timeout=5)
-            second.start()
-            assert unrelated_claimed.wait(timeout=5)
-        finally:
-            release.set()
-            first.join(timeout=5)
-            if second.ident is not None:
-                second.join(timeout=5)
-
-        assert not first.is_alive()
-        assert not second.is_alive()
-        assert errors == []
+        with ThreadPoolExecutor() as pool:
+            with artifact_directory_claim(store._dir):
+                writer = pool.submit(write)
+                assert waiting.wait(5)
+                assert pool.submit(store.get, ref).result(5) == b"before"
+                with pytest.raises(TimeoutError):
+                    writer.result(0.05)
+            assert store.get(writer.result(5)) == b"after"
 
     def test_cleanup_token_is_invalidated_by_cross_process_put(self, tmp_path):
         payload = b"cross-process token"
