@@ -672,7 +672,9 @@ def test_twilio_auth_token_from_env(
     assert captured_twilio["config"].twilio_auth_token == "twilio-secret"
 
 
-def test_twiml_handler_validates_signature(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_twiml_handler_validates_signature(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     """With auth_token set, POST /twiml mints a token only for a valid Twilio
     signature; a bad or missing signature is rejected with 403 before any token
     is issued."""
@@ -712,6 +714,8 @@ def test_twiml_handler_validates_signature(monkeypatch: pytest.MonkeyPatch) -> N
     assert result["bad"].status == 403
     assert STREAM_TOKEN_PARAMETER not in result["bad"].text
     assert result["missing"].status == 403
+    # Mostly the token is right and the address is not, so the warning names the address.
+    assert caplog.text.count(f"does not match the auth token and the address {public_url}") == 2
 
 
 def test_twiml_signature_uses_raw_encoded_target(

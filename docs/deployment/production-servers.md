@@ -187,7 +187,7 @@ healthy, so do not restart it.
 | `requests_total` | HTTP requests, without WebSocket connections |
 | `sessions_rejected_total` | callers who were turned away because the server was full, was shutting down, or did not like their token |
 
-On a phone server, set `EASYCAT_SERVE_TOKEN` to read `/metrics` from another machine.
+A phone server starts without `EASYCAT_SERVE_TOKEN`, but then it refuses everybody who asks for `/metrics`.
 [Observability](../observability.md#metrics-and-traces) has the metrics for OpenTelemetry.
 
 ## Behind a load balancer

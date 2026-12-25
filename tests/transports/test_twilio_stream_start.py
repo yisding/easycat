@@ -34,7 +34,9 @@ class _MalformedTrickleWebSocket(FakeSocket):
         return "{not-json"
 
 
-def test_twilio_media_handshake_validates_signature_against_public_url() -> None:
+def test_twilio_media_handshake_validates_signature_against_public_url(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     auth_token = "twilio-auth"
     websocket_url = "wss://voice.example.com/media"
     signature = compute_twilio_webhook_signature(
@@ -72,6 +74,8 @@ def test_twilio_media_handshake_validates_signature_against_public_url() -> None
     duplicated_response = process_request(None, duplicated)  # type: ignore[arg-type]
     assert duplicated_response is not None
     assert duplicated_response.status_code == 401
+    assert caplog.text.count("Refused a media stream: its signature does not match") == 2
+    assert websocket_url in caplog.text
 
 
 class TestTwilioStreamTokenValidation:

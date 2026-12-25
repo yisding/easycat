@@ -125,6 +125,11 @@ def twilio_websocket_signature_process_request(
             signature=signature,
         ):
             return None
+        logger.warning(
+            "Refused a media stream: its signature does not match the auth token and the "
+            "stream address %s",
+            websocket_url,
+        )
         body = b"Missing or invalid Twilio signature.\n"
         return Response(
             HTTPStatus.UNAUTHORIZED.value,
