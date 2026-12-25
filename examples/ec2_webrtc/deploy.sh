@@ -19,7 +19,7 @@
 # Usage:
 #   export OPENAI_API_KEY="sk-..."
 #   export TURN_PASSWORD="some-secure-password"
-#   export WEBRTC_SIGNALING_TOKEN="some-secure-signaling-token"  # optional; generated if unset
+#   export EASYCAT_SERVE_TOKEN="some-secure-signaling-token"  # optional; generated if unset
 #   bash deploy.sh
 #
 set -euo pipefail
@@ -52,7 +52,7 @@ TURN_PASSWORD="${TURN_PASSWORD:-$(openssl rand -base64 24)}"
 # Keep the generated browser bootstrap token URL-safe. URLSearchParams treats
 # an unescaped "+" in an encoded value as a space, which corrupts standard Base64
 # tokens before the client forwards them in the Authorization header.
-WEBRTC_SIGNALING_TOKEN="${WEBRTC_SIGNALING_TOKEN:-$(openssl rand -hex 32)}"
+EASYCAT_SERVE_TOKEN="${EASYCAT_SERVE_TOKEN:-$(openssl rand -hex 32)}"
 OPENAI_API_KEY="${OPENAI_API_KEY:?Set OPENAI_API_KEY before running this script}"
 INSTALL_DIR="/opt/easycat"
 
@@ -162,7 +162,7 @@ sudo tee "$INSTALL_DIR/.env" > /dev/null <<EOF
 OPENAI_API_KEY=$OPENAI_API_KEY
 SIGNALING_HOST=0.0.0.0
 SIGNALING_PORT=8080
-WEBRTC_SIGNALING_TOKEN=$WEBRTC_SIGNALING_TOKEN
+EASYCAT_SERVE_TOKEN=$EASYCAT_SERVE_TOKEN
 TURN_SERVER_URL=turn:$EXTERNAL_IP:3478
 TURN_USERNAME=easycat
 TURN_CREDENTIAL=$TURN_PASSWORD
@@ -185,7 +185,7 @@ echo ""
 echo "=== Deployment complete ==="
 echo ""
 echo "  Backend HTTP URL: http://$EXTERNAL_IP:8080/webrtc_client.html"
-echo "  Browser URL:      https://<your-domain>/webrtc_client.html#token=<WEBRTC_SIGNALING_TOKEN>"
+echo "  Browser URL:      https://<your-domain>/webrtc_client.html#token=<EASYCAT_SERVE_TOKEN>"
 echo "                    Percent-encode the value first if you supplied a custom token."
 echo "  Signaling URL:    https://<your-domain>                     (after TLS proxy)"
 echo "  TURN server:     turn:$EXTERNAL_IP:3478"

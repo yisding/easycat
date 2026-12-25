@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import ClassVar
 
+from easycat._internal.auth import EASYCAT_SERVE_TOKEN_ENV
 from easycat._internal.net import normalize_auth_token
 from easycat.audio.convert import validate_pcm16_format
 from easycat.audio.format import PCM16_MONO_16K, AudioFormat
@@ -150,7 +151,6 @@ def webrtc_transport_config_from_env(
     *,
     host_env: str = "SIGNALING_HOST",
     port_env: str = "SIGNALING_PORT",
-    auth_token_env: str = "WEBRTC_SIGNALING_TOKEN",
     max_sessions_env: str = "WEBRTC_MAX_SESSIONS",
     expose_ice_credentials_env: str = "WEBRTC_EXPOSE_ICE_CREDENTIALS",
     static_dir: str | None = WebRTCTransportConfig._USE_BUNDLED,
@@ -161,7 +161,7 @@ def webrtc_transport_config_from_env(
         port=int(os.getenv(port_env, "8080")),
         ice_servers=webrtc_ice_servers_from_env(),
         static_dir=static_dir,
-        auth_token=normalize_auth_token(os.getenv(auth_token_env)),
+        auth_token=normalize_auth_token(os.getenv(EASYCAT_SERVE_TOKEN_ENV)),
         max_sessions=int(os.getenv(max_sessions_env, "64")),
         expose_ice_credentials=_env_flag(expose_ice_credentials_env),
     )

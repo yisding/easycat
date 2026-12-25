@@ -30,7 +30,7 @@ def twilio_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TWILIO_ACCOUNT_SID", "ACtest")
     monkeypatch.setenv("TWILIO_VOICE_FROM", "+15550001111")
     monkeypatch.setenv("TWILIO_TWIML_URL", "https://example.com/twiml")
-    monkeypatch.setenv("TWILIO_CALL_API_TOKEN", CALL_API_TOKEN)
+    monkeypatch.setenv("EASYCAT_SERVE_TOKEN", CALL_API_TOKEN)
 
 
 @pytest.fixture
@@ -41,7 +41,7 @@ def telnyx_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TELNYX_CONNECTION_ID", "connection")
     monkeypatch.setenv("TELNYX_VOICE_FROM", "+15550001111")
     monkeypatch.setenv("TELNYX_WEBHOOK_URL", "https://example.com/status")
-    monkeypatch.setenv("TELNYX_CALL_API_TOKEN", CALL_API_TOKEN)
+    monkeypatch.setenv("EASYCAT_SERVE_TOKEN", CALL_API_TOKEN)
 
 
 @pytest.fixture
@@ -121,7 +121,7 @@ async def test_telnyx_app_places_calls_only_for_the_api_token(
 async def test_twilio_app_places_no_calls_until_a_token_is_set(
     twilio_env: None, placed_calls: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("TWILIO_CALL_API_TOKEN")
+    monkeypatch.delenv("EASYCAT_SERVE_TOKEN")
 
     response = await _post(_twilio_app(), "/calls", json={"to": "+15552223333"})
 
@@ -132,7 +132,7 @@ async def test_twilio_app_places_no_calls_until_a_token_is_set(
 async def test_telnyx_app_places_no_calls_until_a_token_is_set(
     telnyx_env: None, placed_calls: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("TELNYX_CALL_API_TOKEN")
+    monkeypatch.delenv("EASYCAT_SERVE_TOKEN")
 
     response = await _post(_telnyx_app(), "/calls", json={"to": "+15552223333"})
 

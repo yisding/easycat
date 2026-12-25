@@ -30,11 +30,11 @@ Environment variables:
                                     TURN is server-side relay only.
     SIGNALING_HOST        — Optional.  Bind address (default 127.0.0.1).
     SIGNALING_PORT        — Optional.  Listen port (default 8080).
-    WEBRTC_SIGNALING_TOKEN — Optional on localhost; required for public binds.
+    EASYCAT_SERVE_TOKEN — Optional on localhost; required for public binds.
     WEBRTC_MAX_SESSIONS   — Optional.  Concurrent browser sessions (default 64).
 
 Then open http://localhost:8080 in your browser. When
-``WEBRTC_SIGNALING_TOKEN`` is set, use the printed ``#token=`` bootstrap URL and
+``EASYCAT_SERVE_TOKEN`` is set, use the printed ``#token=`` bootstrap URL and
 replace its placeholder with the URL-encoded token value.
 The bundled client is same-origin with the signaling server. If you host a
 custom browser UI elsewhere, pass explicit cors_allowed_origins to

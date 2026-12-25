@@ -151,7 +151,7 @@ def bearer_token_matches(header: str | None, token: str) -> bool:
     """Return whether an Authorization header matches without timing leaks.
 
     Fails closed on an unconfigured token: with ``token == ""`` — which is what
-    ``TwilioAppSettings.call_api_token`` holds when ``TWILIO_CALL_API_TOKEN``
+    ``TwilioAppSettings.call_api_token`` holds when ``EASYCAT_SERVE_TOKEN``
     is unset — a bare ``Authorization: Bearer`` header would otherwise compare
     equal and authenticate every such request. This mirrors
     :func:`~easycat.telephony.twiml.validate_twilio_webhook_signature`, which
@@ -210,7 +210,7 @@ def twilio_app_settings_from_env(
         voice_from=settings_value(env.get("TWILIO_VOICE_FROM")),
         twiml_url=settings_value(env.get("TWILIO_TWIML_URL")),
         status_callback_url=settings_value(env.get("TWILIO_STATUS_CALLBACK_URL")),
-        call_api_token=settings_value(env.get("TWILIO_CALL_API_TOKEN")),
+        call_api_token=settings_value(env.get("EASYCAT_SERVE_TOKEN")),
         sms_from=settings_value(env.get("TWILIO_SMS_FROM")),
         stream_token_secret=settings_value(env.get("TWILIO_STREAM_TOKEN_SECRET")),
         max_sessions=max_sessions,

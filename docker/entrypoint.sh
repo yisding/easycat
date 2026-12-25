@@ -20,7 +20,7 @@ ws_host="${EASYCAT_WS_HOST:-127.0.0.1}"
 ws_host_normalized="$(printf '%s' "$ws_host" | tr '[:upper:]' '[:lower:]')"
 ws_host_normalized="${ws_host_normalized#\[}"
 ws_host_normalized="${ws_host_normalized%\]}"
-if [ -z "${EASYCAT_WS_TOKEN:-}" ]; then
+if [ -z "${EASYCAT_SERVE_TOKEN:-}" ]; then
     if [ "${EASYCAT_UNSAFE_ALLOW_NO_AUTH:-}" = "1" ]; then
         echo "warning: EASYCAT_UNSAFE_ALLOW_NO_AUTH=1 — serving without a token on EASYCAT_WS_HOST=$ws_host" >&2
         echo "         make sure authentication is enforced upstream (ingress proxy)" >&2
@@ -28,8 +28,8 @@ if [ -z "${EASYCAT_WS_TOKEN:-}" ]; then
         case "$ws_host_normalized" in
             127.* | localhost | ::1 | ::ffff:127.*) ;;
             *)
-                echo "error: EASYCAT_WS_HOST=$ws_host is not loopback, but EASYCAT_WS_TOKEN is unset" >&2
-                echo "       set EASYCAT_WS_TOKEN, or keep EASYCAT_WS_HOST on loopback behind your own ingress auth" >&2
+                echo "error: EASYCAT_WS_HOST=$ws_host is not loopback, but EASYCAT_SERVE_TOKEN is unset" >&2
+                echo "       set EASYCAT_SERVE_TOKEN, or keep EASYCAT_WS_HOST on loopback behind your own ingress auth" >&2
                 echo "       (EASYCAT_UNSAFE_ALLOW_NO_AUTH=1 skips this check when auth terminates upstream)" >&2
                 exit 1
                 ;;

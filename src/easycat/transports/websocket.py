@@ -23,6 +23,7 @@ from typing import Any, ClassVar
 import websockets
 from websockets.asyncio.server import ServerConnection
 
+from easycat._internal.auth import EASYCAT_SERVE_TOKEN_ENV
 from easycat._internal.epoch import Epoch, Lease
 from easycat._internal.event_tasks import RuntimeTaskScope
 from easycat._internal.task_scope import BackgroundTaskScope, RuntimeScope
@@ -96,7 +97,7 @@ def websocket_session_server_config_from_env(
     return WebSocketSessionServerConfig(
         host=os.getenv(f"{prefix}_HOST", "127.0.0.1"),
         port=int(os.getenv(f"{prefix}_PORT", "8765")),
-        auth_token=os.getenv(f"{prefix}_TOKEN"),
+        auth_token=os.getenv(EASYCAT_SERVE_TOKEN_ENV),
         max_sessions=int(os.getenv(f"{prefix}_MAX_SESSIONS", "10")),
         drain_timeout_s=float(os.getenv(f"{prefix}_DRAIN_TIMEOUT_S", str(SERVER_DRAIN_TIMEOUT_S))),
         force_shutdown_timeout_s=float(

@@ -549,7 +549,7 @@ def test_run_websocket_config_server_delegates_with_env_settings(
 
     monkeypatch.setenv("EASYCAT_WS_HOST", "0.0.0.0")
     monkeypatch.setenv("EASYCAT_WS_PORT", "9876")
-    monkeypatch.setenv("EASYCAT_WS_TOKEN", "env-token")
+    monkeypatch.setenv("EASYCAT_SERVE_TOKEN", "env-token")
     monkeypatch.setenv("EASYCAT_WS_MAX_SESSIONS", "4")
     monkeypatch.setenv("EASYCAT_WS_DRAIN_TIMEOUT_S", "12.5")
     monkeypatch.setenv("EASYCAT_WS_FORCE_SHUTDOWN_TIMEOUT_S", "3.5")

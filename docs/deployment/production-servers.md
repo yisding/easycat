@@ -47,7 +47,7 @@ def config(transport):
 run_websocket_config_server(config)
 ```
 
-Set `EASYCAT_WS_TOKEN` before exposing the server beyond loopback, and tune
+Set `EASYCAT_SERVE_TOKEN` before exposing the server beyond loopback, and tune
 `EASYCAT_WS_MAX_SESSIONS` from measured CPU/RAM capacity. Non-browser clients
 should authenticate with `Authorization: Bearer <token>`.
 `EASYCAT_WS_DRAIN_TIMEOUT_S` (default `30`) controls the graceful session
@@ -169,7 +169,7 @@ ICE server configuration for the bundled browser client, `POST /stats` accepts
 sanitized WebRTC stats snapshots, and `/health` reports `status`,
 `active_sessions`, and `max_sessions`.
 For public deployments, put the signaling server behind HTTPS so
-`getUserMedia()` works, configure TURN, set `WEBRTC_SIGNALING_TOKEN` so
+`getUserMedia()` works, configure TURN, set `EASYCAT_SERVE_TOKEN` so
 `/config`, `/offer`, and `/stats` require a bearer token, and tune
 `WEBRTC_MAX_SESSIONS` from load-test data before raising the default cap. The
 bundled client can read that token from its initial `#token=` fragment, removes

@@ -98,7 +98,7 @@ def test_twilio_app_settings_from_env_reads_standard_vars() -> None:
             "TWILIO_VOICE_FROM": "+15551234567",
             "TWILIO_TWIML_URL": "https://voice.example.com/twiml",
             "TWILIO_STATUS_CALLBACK_URL": "https://voice.example.com/status",
-            "TWILIO_CALL_API_TOKEN": "call-token",
+            "EASYCAT_SERVE_TOKEN": "call-token",
             "TWILIO_SMS_FROM": "+15557654321",
             "TWILIO_STREAM_TOKEN_SECRET": "stream-secret",
             "TWILIO_DRAIN_TIMEOUT_S": "45",
@@ -208,7 +208,7 @@ def test_bearer_token_matches_fails_closed_on_an_unconfigured_token() -> None:
     """An empty expected token must reject everything (gh 1105).
 
     ``TwilioAppSettings.call_api_token`` is ``""`` when
-    ``TWILIO_CALL_API_TOKEN`` is unset, and a bare ``Authorization: Bearer``
+    ``EASYCAT_SERVE_TOKEN`` is unset, and a bare ``Authorization: Bearer``
     header compared equal to it — so an unconfigured deployment authenticated
     any such request. The sibling ``validate_twilio_webhook_signature`` already
     fails closed on an empty auth token.
@@ -227,7 +227,7 @@ def test_twilio_app_settings_treats_whitespace_env_values_as_missing() -> None:
             "TWILIO_AUTH_TOKEN": "   ",
             "TWILIO_VOICE_FROM": "   ",
             "TWILIO_TWIML_URL": "   ",
-            "TWILIO_CALL_API_TOKEN": "   ",
+            "EASYCAT_SERVE_TOKEN": "   ",
             "TWILIO_SMS_FROM": "   ",
             "TWILIO_STREAM_TOKEN_SECRET": "   ",
         }

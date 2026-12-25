@@ -100,9 +100,8 @@ Authorization: Bearer <token>
 ```
 
 `run_websocket_config_server(config_for)`, called without a config object, reads the token from
-`EASYCAT_WS_TOKEN`. As soon as you pass a config object, that variable is ignored and `auth_token=` is what
-counts. `serve_websocket_config_sessions` never reads it. (`VoiceApp` uses another name,
-`EASYCAT_SERVE_TOKEN`.)
+`EASYCAT_SERVE_TOKEN`. As soon as you pass a config object, that variable is ignored and `auth_token=` is what
+counts. `serve_websocket_config_sessions` never reads it. (`VoiceApp` falls back to it either way.)
 
 Browsers cannot add that header to a WebSocket. `run_websocket_config_server(..., allow_query_token=True)`
 accepts the token in the address instead, but addresses end up in logs and histories, so keep that for

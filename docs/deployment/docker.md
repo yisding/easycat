@@ -9,7 +9,7 @@ fetched at first-request time besides the calls to OpenAI.
 
 ```bash
 export OPENAI_API_KEY=sk-...
-export EASYCAT_WS_TOKEN=$(uv run python - <<'PY'
+export EASYCAT_SERVE_TOKEN=$(uv run python - <<'PY'
 import secrets
 print(secrets.token_urlsafe(32))
 PY
@@ -20,7 +20,7 @@ docker compose -f docker/compose.yaml up --build
 The compose service publishes the container only on host loopback
 (`127.0.0.1:8765`) and requires the token above before it creates a
 provider-backed EasyCat session.  Non-browser clients should send
-`Authorization: Bearer $EASYCAT_WS_TOKEN`.
+`Authorization: Bearer $EASYCAT_SERVE_TOKEN`.
 Inside the container, Compose explicitly sets `EASYCAT_WS_HOST=0.0.0.0`
 so Docker's loopback-published host port can reach the process; keep the
 host-side bind on loopback or put equivalent ingress controls in front.
@@ -37,7 +37,7 @@ python -m http.server 8080 --directory examples
 ```
 
 Then open
-`http://localhost:8080/ws_browser_client.html?token=<EASYCAT_WS_TOKEN>`.
+`http://localhost:8080/ws_browser_client.html?token=<EASYCAT_SERVE_TOKEN>`.
 The page derives the WebSocket host from `localhost` and connects to
 `ws://localhost:8765` automatically.
 
@@ -65,7 +65,7 @@ Prefer an env file passed to Compose over passing secrets as build args:
 ```bash
 # docker/.env  — git-ignored, never copied into the image
 OPENAI_API_KEY=sk-...
-EASYCAT_WS_TOKEN=<random-long-token>
+EASYCAT_SERVE_TOKEN=<random-long-token>
 # Optional: EASYCAT_WS_MAX_SESSIONS=10
 ```
 
@@ -254,7 +254,7 @@ keep them in `docker/.env`, never in an image.
   answered, and callers turned away. It needs no OTel SDK and is stable to poll
   directly (e.g. with a sidecar `curl` + your own metrics pipeline, or a
   Prometheus `json_exporter`). Send the server's bearer token
-  (`EASYCAT_WS_TOKEN` for this image).
+  (`EASYCAT_SERVE_TOKEN` for this image).
 - **OpenTelemetry (`easycat._internal.telemetry`)** — for histograms and traces
   beyond the `/metrics` snapshot, install an OTel SDK and exporter
   (`opentelemetry-sdk`, `opentelemetry-exporter-otlp`; EasyCat treats OTel as
@@ -297,7 +297,7 @@ loopback bind (or equivalent ingress controls) when deploying modified
 server scripts.
 
 The entrypoint fails fast when `EASYCAT_WS_HOST` is non-loopback and
-`EASYCAT_WS_TOKEN` is unset. If your mounted script deliberately serves
+`EASYCAT_SERVE_TOKEN` is unset. If your mounted script deliberately serves
 without a token because authentication terminates at an ingress proxy
 (the `unsafe_allow_no_auth=True` pattern), set
 `EASYCAT_UNSAFE_ALLOW_NO_AUTH=1` so the entrypoint check passes, **and** update

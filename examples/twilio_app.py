@@ -12,7 +12,7 @@ Setup:
   export TWILIO_VOICE_FROM="+15551234567"  # optional, enables POST /calls
   export TWILIO_TWIML_URL="https://your-public-host/twiml"
   export TWILIO_STATUS_CALLBACK_URL="https://your-public-host/status"
-  export TWILIO_CALL_API_TOKEN="dev-only-token"
+  export EASYCAT_SERVE_TOKEN="dev-only-token"
   export TWILIO_SMS_FROM="+15551234567"  # optional, enables send_sms actions
   uv sync --extra openai --extra twilio --extra openai-agents --group dev
   uv run easycat doctor
@@ -197,7 +197,7 @@ def create_app(*, api_key: str | None = None, stream_url: str | None = None):
         if not settings.call_api_token:
             raise HTTPException(
                 status_code=503,
-                detail="Set TWILIO_CALL_API_TOKEN before exposing POST /calls.",
+                detail="Set EASYCAT_SERVE_TOKEN before exposing POST /calls.",
             )
         if not bearer_token_matches(
             request.headers.get("authorization"),

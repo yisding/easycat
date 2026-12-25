@@ -10,7 +10,7 @@ Setup:
   export TELNYX_CONNECTION_ID="..."  # optional, enables POST /calls
   export TELNYX_VOICE_FROM="+15551234567"  # optional, enables POST /calls
   export TELNYX_WEBHOOK_URL="https://your-public-host/status"  # optional, enables POST /calls
-  export TELNYX_CALL_API_TOKEN="dev-only-token"
+  export EASYCAT_SERVE_TOKEN="dev-only-token"
   uv sync --extra openai --extra telnyx --extra openai-agents --group dev
   uv run easycat doctor
   uv run easycat doctor --env-file .env  # if keys live in .env
@@ -211,9 +211,9 @@ def create_app(*, api_key: str | None = None, stream_url: str | None = None):
                 status_code=503,
                 detail="Set TELNYX_CONNECTION_ID, TELNYX_VOICE_FROM, and TELNYX_WEBHOOK_URL.",
             )
-        call_api_token = os.getenv("TELNYX_CALL_API_TOKEN", "").strip()
+        call_api_token = os.getenv("EASYCAT_SERVE_TOKEN", "").strip()
         if not call_api_token:
-            raise HTTPException(503, detail="Set TELNYX_CALL_API_TOKEN to expose POST /calls.")
+            raise HTTPException(503, detail="Set EASYCAT_SERVE_TOKEN to expose POST /calls.")
         if not bearer_token_matches(request.headers.get("authorization"), call_api_token):
             raise HTTPException(status_code=401)
         payload = await request.json()

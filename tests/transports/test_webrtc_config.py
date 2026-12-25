@@ -96,7 +96,7 @@ class TestWebRTCTransportConfig:
             "TURN_USERNAME",
             "TURN_CREDENTIAL",
             "WEBRTC_EXPOSE_ICE_CREDENTIALS",
-            "WEBRTC_SIGNALING_TOKEN",
+            "EASYCAT_SERVE_TOKEN",
             "WEBRTC_MAX_SESSIONS",
         ):
             monkeypatch.delenv(name, raising=False)
@@ -119,7 +119,7 @@ class TestWebRTCTransportConfig:
         monkeypatch.setenv("TURN_USERNAME", "turn-user")
         monkeypatch.setenv("TURN_CREDENTIAL", "turn-secret")
         monkeypatch.setenv("WEBRTC_EXPOSE_ICE_CREDENTIALS", "yes")
-        monkeypatch.setenv("WEBRTC_SIGNALING_TOKEN", "signaling-secret")
+        monkeypatch.setenv("EASYCAT_SERVE_TOKEN", "signaling-secret")
         monkeypatch.setenv("WEBRTC_MAX_SESSIONS", "12")
 
         config = webrtc_transport_config_from_env(static_dir="/tmp/web")
@@ -138,7 +138,7 @@ class TestWebRTCTransportConfig:
         assert config.ice_servers[1].credential == "turn-secret"
 
     def test_env_config_treats_blank_signaling_token_as_missing(self, monkeypatch):
-        monkeypatch.setenv("WEBRTC_SIGNALING_TOKEN", "   ")
+        monkeypatch.setenv("EASYCAT_SERVE_TOKEN", "   ")
 
         config = webrtc_transport_config_from_env()
 

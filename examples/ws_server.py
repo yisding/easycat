@@ -10,7 +10,7 @@ Setup:
   uv run --env-file .env python examples/ws_server.py  # if keys live in .env
 
 Connect clients streaming raw PCM16 audio to ws://localhost:8765.
-For non-local deployments, set EASYCAT_WS_TOKEN and send it as:
+For non-local deployments, set EASYCAT_SERVE_TOKEN and send it as:
   Authorization: Bearer <token>
 The bundled browser client cannot set that header. For a loopback-only demo,
 set EASYCAT_WS_ALLOW_QUERY_TOKEN=1 and pass ?token=<token> in its URL.

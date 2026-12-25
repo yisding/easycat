@@ -22,7 +22,7 @@ Open:
        http://localhost:8080/webrtc_client.html          (just the bot)
        http://localhost:8090                             (just the debugger)
 
-When ``WEBRTC_SIGNALING_TOKEN`` is set, use the ``#token=`` URLs printed at
+When ``EASYCAT_SERVE_TOKEN`` is set, use the ``#token=`` URLs printed at
 startup and replace the placeholder with the URL-encoded token value.
 """
 

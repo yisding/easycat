@@ -82,8 +82,8 @@ def test_ec2_webrtc_turn_template_handles_generated_password_characters() -> Non
 def test_ec2_webrtc_generated_signaling_token_is_url_safe() -> None:
     deploy = (REPO_ROOT / "examples" / "ec2_webrtc" / "deploy.sh").read_text(encoding="utf-8")
 
-    assert "WEBRTC_SIGNALING_TOKEN:-$(openssl rand -hex 32)" in deploy
-    assert "WEBRTC_SIGNALING_TOKEN:-$(openssl rand -base64" not in deploy
+    assert "EASYCAT_SERVE_TOKEN:-$(openssl rand -hex 32)" in deploy
+    assert "EASYCAT_SERVE_TOKEN:-$(openssl rand -base64" not in deploy
 
 
 def test_ec2_webrtc_deploy_enables_coturn_across_default_variants() -> None:
@@ -199,7 +199,7 @@ def test_ws_server_settings_default_to_loopback(monkeypatch: pytest.MonkeyPatch)
 
     monkeypatch.delenv("EASYCAT_WS_HOST", raising=False)
     monkeypatch.delenv("EASYCAT_WS_PORT", raising=False)
-    monkeypatch.delenv("EASYCAT_WS_TOKEN", raising=False)
+    monkeypatch.delenv("EASYCAT_SERVE_TOKEN", raising=False)
     monkeypatch.delenv("EASYCAT_WS_MAX_SESSIONS", raising=False)
 
     settings = websocket_session_server_config_from_env()
@@ -251,7 +251,7 @@ def test_ws_server_authorizes_bearer_or_query_token():
 def test_docker_compose_binds_ws_port_to_loopback_and_requires_token():
     compose = (REPO_ROOT / "docker" / "compose.yaml").read_text()
 
-    assert "EASYCAT_WS_TOKEN: ${EASYCAT_WS_TOKEN:?set EASYCAT_WS_TOKEN" in compose
+    assert "EASYCAT_SERVE_TOKEN: ${EASYCAT_SERVE_TOKEN:?set EASYCAT_SERVE_TOKEN" in compose
     assert 'EASYCAT_WS_ALLOW_QUERY_TOKEN: "1"' in compose
     assert '"127.0.0.1:8765:8765"' in compose
     assert '- "8765:8765"' not in compose

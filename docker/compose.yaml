@@ -12,7 +12,7 @@ services:
     environment:
       OPENAI_API_KEY: ${OPENAI_API_KEY:?set OPENAI_API_KEY in your shell or a .env file}
       EASYCAT_WS_HOST: 0.0.0.0
-      EASYCAT_WS_TOKEN: ${EASYCAT_WS_TOKEN:?set EASYCAT_WS_TOKEN in your shell or a .env file}
+      EASYCAT_SERVE_TOKEN: ${EASYCAT_SERVE_TOKEN:?set EASYCAT_SERVE_TOKEN in your shell or a .env file}
       # Browser-demo opt-in. Safe here because the published host port below
       # is loopback-only; production clients should use Authorization headers.
       EASYCAT_WS_ALLOW_QUERY_TOKEN: "1"
