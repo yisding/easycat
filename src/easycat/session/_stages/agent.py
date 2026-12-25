@@ -179,7 +179,6 @@ class AgentStage(ProviderStage):
         bridge = self._provider
         history_epoch = self._history_epoch
         input_text = input if isinstance(input, str) else str(input)
-        state_before = self.snapshot_state() if ctx.journal is not None else None
         start_sequence = None
         if ctx.journal is not None:
             start_sequence = journal_append_event(
@@ -187,7 +186,6 @@ class AgentStage(ProviderStage):
                 stage=self.name,
                 name="stage_start",
                 turn_id=turn.id,
-                state_before=state_before,
                 data_extra={"input": input_text},
             )
 
@@ -322,8 +320,6 @@ class AgentStage(ProviderStage):
                         stage=self.name,
                         name="stage_complete",
                         turn_id=turn.id,
-                        state_before=state_before,
-                        state_after=self.snapshot_state(),
                         data_extra={"response": final_text, "elapsed_ms": elapsed_ms},
                     )
 

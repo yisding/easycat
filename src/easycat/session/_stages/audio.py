@@ -87,9 +87,3 @@ class AudioStage(ProviderStage):
             output_ref=ref,
             data_extra=audio_frame_fields(chunk),
         )
-
-    def _state_fields(self) -> dict[str, Any]:
-        fields: dict[str, Any] = {"noise_reducer": type(self._provider).__name__}
-        if self._echo_canceller is not None:
-            fields["echo_canceller"] = type(self._echo_canceller).__name__
-        return fields

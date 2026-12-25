@@ -14,10 +14,7 @@ from easycat.session._stages.capture import (
     store_audio,
 )
 from easycat.session._stages.provider_stage import ProviderStage
-from easycat.session._stages.records import (
-    StageStateSnapshot,
-    journal_append_event_async,
-)
+from easycat.session._stages.records import journal_append_event_async
 from easycat.session._turn_context import TurnContext
 from easycat.tts.input import TTSInput
 
@@ -54,7 +51,6 @@ class TTSStage(ProviderStage):
     async def execute(self, input: Any, ctx: RunContext, turn: TurnContext) -> AsyncIterator[Any]:
         started = time.perf_counter()
         capture = captures_verbose_stage_io(ctx)
-        state_before = self.snapshot_state() if capture else None
         sequence = None
         if capture:
             sequence = await journal_append_event_async(
@@ -62,7 +58,6 @@ class TTSStage(ProviderStage):
                 stage=self.name,
                 name="stage_start",
                 turn_id=turn.id,
-                state_before=state_before,
                 data_extra=_tts_input_fields(input),
             )
         try:
@@ -70,7 +65,7 @@ class TTSStage(ProviderStage):
         except Exception as exc:
             self._record_failure(exc, ctx, turn.id, started=started, sequence=sequence)
             raise
-        return self._stream(events, ctx, turn.id, capture, state_before, sequence)
+        return self._stream(events, ctx, turn.id, capture, sequence)
 
     async def _stream(
         self,
@@ -78,7 +73,6 @@ class TTSStage(ProviderStage):
         ctx: RunContext,
         turn_id: str,
         capture: bool,
-        state_before: StageStateSnapshot | None,
         sequence: int | None,
     ) -> AsyncIterator[Any]:
         """Yield the provider's events, recording each frame's audio when *capture* is set."""
@@ -109,8 +103,6 @@ class TTSStage(ProviderStage):
                 stage=self.name,
                 name="stage_complete",
                 turn_id=turn_id,
-                state_before=state_before,
-                state_after=self.snapshot_state(),
                 data_extra={
                     "frame_count": frame_count,
                     "total_bytes": total_bytes,
