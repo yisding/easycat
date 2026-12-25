@@ -30,7 +30,7 @@ from easycat.transports.telnyx import (
     TelnyxTransportConfig,
 )
 
-from ._phone_sockets import PhoneSocket
+from ._sockets import FakeSocket
 
 # ── Fakes ─────────────────────────────────────────────────────────
 
@@ -132,7 +132,7 @@ class TestTelnyxTransportConfig:
 # ── Start-frame negotiation ───────────────────────────────────────
 async def test_start_negotiates_l16_passthrough() -> None:
     transport = TelnyxTransport(TelnyxTransportConfig())
-    transport._ws = PhoneSocket()
+    transport._ws = FakeSocket()
 
     await transport._handle_message(_start_msg(encoding="L16", sample_rate=16000))
 
@@ -144,7 +144,7 @@ async def test_start_negotiates_l16_passthrough() -> None:
 
 async def test_start_negotiates_pcmu_fallback() -> None:
     transport = TelnyxTransport(TelnyxTransportConfig())
-    transport._ws = PhoneSocket()
+    transport._ws = FakeSocket()
 
     await transport._handle_message(_start_msg(encoding="PCMU", sample_rate=8000))
 
@@ -154,7 +154,7 @@ async def test_start_negotiates_pcmu_fallback() -> None:
 
 async def test_unsupported_encoding_degrades_fatal_and_closes() -> None:
     bus, collected = make_telnyx_bus()
-    ws = PhoneSocket()
+    ws = FakeSocket()
     transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
     transport._ws = ws
 
@@ -169,7 +169,7 @@ async def test_unsupported_encoding_degrades_fatal_and_closes() -> None:
 @pytest.mark.parametrize("sample_rate", [-16000, 3, 12345, 10**9])
 async def test_unsupported_l16_sample_rate_degrades_fatal_and_closes(sample_rate: int) -> None:
     bus, collected = make_telnyx_bus()
-    ws = PhoneSocket()
+    ws = FakeSocket()
     transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
     transport._ws = ws
 
@@ -185,7 +185,7 @@ async def test_unsupported_l16_sample_rate_degrades_fatal_and_closes(sample_rate
 
 @pytest.mark.parametrize(("sample_rate", "expected"), [(0, 16000), (8000, 8000), (48000, 48000)])
 async def test_supported_l16_sample_rates_are_accepted(sample_rate: int, expected: int) -> None:
-    ws = PhoneSocket()
+    ws = FakeSocket()
     transport = TelnyxTransport(TelnyxTransportConfig())
     transport._ws = ws
 
@@ -197,7 +197,7 @@ async def test_supported_l16_sample_rates_are_accepted(sample_rate: int, expecte
 
 
 async def test_start_without_stream_id_is_rejected() -> None:
-    ws = PhoneSocket()
+    ws = FakeSocket()
     transport = TelnyxTransport(TelnyxTransportConfig())
     transport._ws = ws
 
@@ -210,7 +210,7 @@ async def test_start_without_stream_id_is_rejected() -> None:
 # ── Media decoding ────────────────────────────────────────────────
 async def test_l16_media_enqueues_internal_pcm16() -> None:
     transport = TelnyxTransport(TelnyxTransportConfig())
-    transport._ws = PhoneSocket()
+    transport._ws = FakeSocket()
     await transport._handle_message(_start_msg())
 
     pcm = _pcm_silence(20)
@@ -223,7 +223,7 @@ async def test_l16_media_enqueues_internal_pcm16() -> None:
 
 async def test_pcmu_start_media_is_decoded_and_resampled() -> None:
     transport = TelnyxTransport(TelnyxTransportConfig())
-    transport._ws = PhoneSocket()
+    transport._ws = FakeSocket()
     await transport._handle_message(_start_msg(encoding="PCMU"))
 
     mulaw = _mulaw_encode(_pcm_silence(20, rate=8000))
@@ -235,7 +235,7 @@ async def test_pcmu_start_media_is_decoded_and_resampled() -> None:
 
 async def test_outbound_track_frames_are_dropped() -> None:
     transport = TelnyxTransport(TelnyxTransportConfig())
-    transport._ws = PhoneSocket()
+    transport._ws = FakeSocket()
     await transport._handle_message(_start_msg())
 
     await transport._handle_message(_media_msg(_pcm_silence(20), track="outbound"))
@@ -247,7 +247,7 @@ async def test_outbound_track_frames_are_dropped() -> None:
 async def test_a_skipped_media_chunk_is_reported() -> None:
     bus, collected = make_telnyx_bus()
     transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
-    transport._ws = PhoneSocket()
+    transport._ws = FakeSocket()
     await transport._handle_message(_start_msg())
 
     await transport._handle_message(_media_msg(_pcm_silence(20), chunk="1"))
@@ -264,7 +264,7 @@ async def test_a_key_press_or_a_skipped_sequence_number_is_not_lost_audio() -> N
     """Telnyx says that ``sequence_number`` can skip, so only ``chunk`` counts."""
     bus, collected = make_telnyx_bus()
     transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
-    transport._ws = PhoneSocket()
+    transport._ws = FakeSocket()
     await transport._handle_message(_start_msg())
 
     await transport._handle_message(_media_msg(_pcm_silence(20), chunk="1", sequence_number="2"))
@@ -279,7 +279,7 @@ async def test_a_key_press_or_a_skipped_sequence_number_is_not_lost_audio() -> N
 
 async def test_the_stream_id_may_stand_beside_the_event() -> None:
     transport = TelnyxTransport(TelnyxTransportConfig())
-    transport._ws = PhoneSocket()
+    transport._ws = FakeSocket()
     message = json.loads(_start_msg())
     message["stream_id"] = message["start"].pop("stream_id")
 
@@ -292,7 +292,7 @@ async def test_the_stream_id_may_stand_beside_the_event() -> None:
 async def test_dtmf_digit_emits_neutral_event() -> None:
     bus, collected = make_telnyx_bus()
     transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
-    transport._ws = PhoneSocket()
+    transport._ws = FakeSocket()
     await transport._handle_message(_start_msg())
 
     await transport._handle_message(json.dumps({"event": "dtmf", "dtmf": {"digit": "5"}}))
@@ -304,7 +304,7 @@ async def test_dtmf_digit_emits_neutral_event() -> None:
 # ── Marks and clear semantics ─────────────────────────────────────
 async def test_mark_ack_and_expire_on_clear() -> None:
     bus, collected = make_telnyx_bus()
-    ws = PhoneSocket()
+    ws = FakeSocket()
     transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
     transport._ws = ws
     transport._stream_id = "ST1"
@@ -334,7 +334,7 @@ async def test_a_mark_is_acknowledged_once() -> None:
     bus, collected = make_telnyx_bus()
     transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
 
-    class _QuickTelnyx(PhoneSocket):
+    class _QuickTelnyx(FakeSocket):
         async def send(self, message: str) -> None:
             await super().send(message)
             if json.loads(message)["event"] == "mark":
@@ -345,7 +345,7 @@ async def test_a_mark_is_acknowledged_once() -> None:
 
     await transport.send_playback_mark("quick")
     await transport.clear_audio()
-    transport._ws = PhoneSocket()
+    transport._ws = FakeSocket()
     await transport.send_playback_mark("late")
     await transport.clear_audio()
     await transport._handle_message(json.dumps({"event": "mark", "mark": {"name": "late"}}))
@@ -359,7 +359,7 @@ async def test_a_mark_is_acknowledged_once() -> None:
 async def test_locally_expired_marks_are_flagged_retired(retire_on: str) -> None:
     """Only a far-end ack is ``retired=False``; a local expiry is not playback proof."""
     bus, collected = make_telnyx_bus()
-    ws = PhoneSocket()
+    ws = FakeSocket()
     transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
     transport._ws = ws
     await transport._handle_message(_start_msg())
@@ -380,7 +380,7 @@ async def test_locally_expired_marks_are_flagged_retired(retire_on: str) -> None
 
 async def test_negotiating_pcmu_resizes_outbound_frame_bounds() -> None:
     """A start-frame codec switch must resize send coalescing to the wire codec."""
-    ws = PhoneSocket()
+    ws = FakeSocket()
     transport = TelnyxTransport(TelnyxTransportConfig())
     transport._ws = ws
     transport._stream_id = "ST1"
@@ -406,7 +406,7 @@ async def test_negotiating_pcmu_resizes_outbound_frame_bounds() -> None:
 async def test_rate_limit_error_is_non_fatal() -> None:
     bus, collected = make_telnyx_bus()
     transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
-    transport._ws = PhoneSocket()
+    transport._ws = FakeSocket()
     transport._stream_id = "ST1"
 
     await transport._handle_message(
@@ -422,7 +422,7 @@ async def test_rate_limit_error_is_non_fatal() -> None:
 async def test_malformed_error_is_fatal() -> None:
     bus, collected = make_telnyx_bus()
     transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
-    transport._ws = PhoneSocket()
+    transport._ws = FakeSocket()
     transport._stream_id = "ST1"
 
     await transport._handle_message(
@@ -446,7 +446,7 @@ async def test_malformed_error_is_fatal() -> None:
 async def test_stop_emits_call_ended_once() -> None:
     bus, collected = make_telnyx_bus()
     transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
-    transport._ws = PhoneSocket()
+    transport._ws = FakeSocket()
     await transport._handle_message(_start_msg())
 
     stop = json.dumps({"event": "stop", "stop": {"stream_id": "ST1"}})
@@ -472,7 +472,7 @@ async def _lifecycle_directions(
     """Drive one start + stop and return the direction on each lifecycle event."""
     bus, collected = make_telnyx_bus()
     transport = TelnyxTransport(TelnyxTransportConfig(), event_bus=bus)
-    transport._ws = PhoneSocket()
+    transport._ws = FakeSocket()
 
     await transport._handle_message(_start_msg(client_state=client_state))
     await transport._handle_message(json.dumps({"event": "stop", "stop": {"stream_id": "ST1"}}))
@@ -514,7 +514,7 @@ async def test_unknown_direction_leaves_both_lifecycle_events_unmarked() -> None
 
 # ── Outbound coalescing ───────────────────────────────────────────
 async def test_send_audio_coalesces_into_bounded_frames() -> None:
-    ws = PhoneSocket()
+    ws = FakeSocket()
     transport = TelnyxTransport(TelnyxTransportConfig())
     transport._ws = ws
     transport._stream_id = "ST1"
@@ -532,7 +532,7 @@ async def test_send_audio_coalesces_into_bounded_frames() -> None:
 
 
 async def test_send_mark_flushes_coalesced_audio_first() -> None:
-    ws = PhoneSocket()
+    ws = FakeSocket()
     transport = TelnyxTransport(TelnyxTransportConfig())
     transport._ws = ws
     transport._stream_id = "ST1"
@@ -556,7 +556,7 @@ async def test_server_transport_requires_validator_on_public_bind() -> None:
 async def test_wait_for_start_consumes_valid_handshake_token() -> None:
     store = StreamTokenStore()
     token = store.issue()
-    ws = PhoneSocket(_start_msg(), path=f"/?EasyCatStreamToken={token}")
+    ws = FakeSocket(_start_msg(), path=f"/?EasyCatStreamToken={token}")
     config = TelnyxTransportConfig(stream_token_validator=store.consume_start)
     transport = TelnyxConnectionTransport(ws, config=config)
 
@@ -570,7 +570,7 @@ async def test_wait_for_start_consumes_valid_handshake_token() -> None:
 
 async def test_wait_for_start_rejects_invalid_or_missing_token() -> None:
     store = StreamTokenStore()
-    ws = PhoneSocket(_start_msg(), path="/?EasyCatStreamToken=bogus")
+    ws = FakeSocket(_start_msg(), path="/?EasyCatStreamToken=bogus")
     config = TelnyxTransportConfig(stream_token_validator=store.consume_start)
     transport = TelnyxConnectionTransport(ws, config=config)
 
@@ -586,7 +586,7 @@ async def test_connect_replays_pending_start_and_streams_audio() -> None:
     store = StreamTokenStore()
     token = store.issue()
     media_frame = _media_msg(_pcm_silence(20), sequence_number="2")
-    ws = PhoneSocket(
+    ws = FakeSocket(
         _start_msg(client_state=None),
         media_frame,
         path=f"/?EasyCatStreamToken={token}",
@@ -613,8 +613,8 @@ async def test_telnyx_replacement_survives_a_reconnect_during_the_call_ended_emi
     bus = EventBus()
     ended: list[str] = []
     reconnect_done = asyncio.Event()
-    old_ws = PhoneSocket()
-    new_ws = PhoneSocket()
+    old_ws = FakeSocket()
+    new_ws = FakeSocket()
     transport = TelnyxTransport(event_bus=bus)
 
     async def _slow_call_ended(event: CallEnded) -> None:
@@ -649,8 +649,8 @@ async def test_telnyx_send_error_does_not_clear_a_replacement_claimed_mid_emit()
     """``_send_media_frames`` releases the slot of a closed socket."""
     bus = EventBus()
     reconnect_done = asyncio.Event()
-    old_ws = PhoneSocket()
-    new_ws = PhoneSocket()
+    old_ws = FakeSocket()
+    new_ws = FakeSocket()
     transport = TelnyxTransport(event_bus=bus)
 
     async def _slow_call_ended(event: CallEnded) -> None:
@@ -682,7 +682,7 @@ async def test_telnyx_handle_stop_does_not_clear_a_replacement_claimed_mid_emit(
     ended: list[str] = []
     reconnect_done = asyncio.Event()
     transport = TelnyxTransport(event_bus=bus)
-    transport._ws = PhoneSocket()
+    transport._ws = FakeSocket()
 
     async def _slow_call_ended(event: CallEnded) -> None:
         ended.append(event.call_sid)
@@ -716,7 +716,7 @@ async def test_telnyx_handle_stop_reports_the_stopped_call_when_marks_expire_lat
     ended: list[str] = []
     reconnect_done = asyncio.Event()
     transport = TelnyxTransport(event_bus=bus)
-    transport._ws = PhoneSocket()  # type: ignore[assignment]
+    transport._ws = FakeSocket()  # type: ignore[assignment]
 
     async def _record_call_ended(event: CallEnded) -> None:
         ended.append(event.call_sid)
@@ -749,8 +749,8 @@ async def test_telnyx_finalize_reports_the_closed_call_when_marks_expire_late() 
     bus = EventBus()
     ended: list[str] = []
     reconnect_done = asyncio.Event()
-    old_ws = PhoneSocket()
-    new_ws = PhoneSocket()
+    old_ws = FakeSocket()
+    new_ws = FakeSocket()
     transport = TelnyxTransport(event_bus=bus)
 
     async def _record_call_ended(event: CallEnded) -> None:

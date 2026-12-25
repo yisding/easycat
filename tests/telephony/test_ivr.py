@@ -572,9 +572,3 @@ class TestIVRNavigation:
 
         assert timer.cancelled()
         assert nav._timer_tasks.empty
-
-
-# ── DTMF delivery ────────────────────────────────────────────────
-
-
-# ── Spelled-out menu keys ─────────────────────────────────────────

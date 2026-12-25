@@ -32,7 +32,7 @@ from easycat.transports.twilio import (
 )
 from tests.telephony._dtmf_decoder import decode_dtmf
 
-from ._phone_sockets import twilio_dtmf, twilio_mark, twilio_start, twilio_stop
+from ._sockets import twilio_dtmf, twilio_mark, twilio_start, twilio_stop
 
 TwilioAny = TwilioTransport | TwilioConnectionTransport
 

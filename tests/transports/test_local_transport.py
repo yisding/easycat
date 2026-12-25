@@ -16,8 +16,6 @@ from easycat.transports.local import LocalTransport, LocalTransportConfig
 
 from .conftest import make_chunk
 
-_make_chunk = make_chunk
-
 
 def _sounddevice_available() -> bool:
     if importlib.util.find_spec("sounddevice") is None:
@@ -313,7 +311,7 @@ class TestLocalTransport:
     async def test_send_audio_when_not_connected(self):
         """send_audio reports False when the device is not connected."""
         transport = LocalTransport()
-        chunk = _make_chunk()
+        chunk = make_chunk()
         delivered = await transport.send_audio(chunk)
         assert delivered is False
 
@@ -325,12 +323,12 @@ class TestLocalTransport:
         sr = transport._audio_format.sample_rate
         frame_bytes = transport._frame_samples * transport._audio_format.frame_size
         # Fill the single slot with one frame.
-        one_frame = _make_chunk(frame_bytes, sample_rate=sr)
+        one_frame = make_chunk(frame_bytes, sample_rate=sr)
         assert await transport.send_audio(one_frame) is True
         assert transport._out_queue.qsize() == 1
         # Queue is now completely full (available == 0); the next send must
         # return False and enqueue nothing.
-        another = _make_chunk(frame_bytes, sample_rate=sr)
+        another = make_chunk(frame_bytes, sample_rate=sr)
         assert await transport.send_audio(another) is False
         assert transport._out_queue.qsize() == 1
 
@@ -343,7 +341,7 @@ class TestLocalTransport:
         sr = transport._audio_format.sample_rate
         frame_bytes = transport._frame_samples * transport._audio_format.frame_size
         # A 5-frame chunk with only 2 slots: partial fit → 2 enqueued, False.
-        big_chunk = _make_chunk(5 * frame_bytes, sample_rate=sr)
+        big_chunk = make_chunk(5 * frame_bytes, sample_rate=sr)
         delivered = await transport.send_audio(big_chunk)
         assert delivered is False  # tail dropped → reported as not delivered
         assert transport._out_queue.qsize() == 2  # but what fit is still queued
@@ -622,7 +620,7 @@ class TestLocalTransport:
         # Default: 24kHz, 20ms frames → 480 samples → 960 bytes per frame.
         # send_audio splits by the transport's own frame size, so feed a chunk
         # at the transport's rate.  Send a 4800-byte chunk (typical TTS size).
-        big_chunk = _make_chunk(4800, sample_rate=24000)
+        big_chunk = make_chunk(4800, sample_rate=24000)
         await transport.send_audio(big_chunk)
 
         pieces: list[bytes] = []
@@ -647,7 +645,7 @@ class TestLocalTransport:
         transport._connected = True
         transport._out_queue.put_nowait(None)
 
-        chunk = _make_chunk(1920, sample_rate=24000)  # needs two 20ms output frames
+        chunk = make_chunk(1920, sample_rate=24000)  # needs two 20ms output frames
         delivered = await transport.send_audio(chunk)
 
         assert delivered is False
@@ -664,8 +662,8 @@ class TestLocalTransport:
         bus.subscribe(TransportDegraded, lambda e: received.append(e))
         transport._event_bus = bus
 
-        transport._enqueue_chunk(_make_chunk(), context="mic")  # fills the 1 slot
-        transport._enqueue_chunk(_make_chunk(), context="mic")  # dropped
+        transport._enqueue_chunk(make_chunk(), context="mic")  # fills the 1 slot
+        transport._enqueue_chunk(make_chunk(), context="mic")  # dropped
         for _ in range(5):
             await asyncio.sleep(0)
 
@@ -863,7 +861,7 @@ class TestLocalTransport:
         """clear_audio() drops queued audio and re-arms the pre-roll."""
         transport = LocalTransport()
         transport._primed = True
-        chunk = _make_chunk(640, sample_rate=24000)
+        chunk = make_chunk(640, sample_rate=24000)
         from easycat.transports.local import _QueuedOutputChunk
 
         transport._out_queue.put_nowait(_QueuedOutputChunk(chunk=chunk))
@@ -892,7 +890,7 @@ class TestLocalTransport:
 
         from easycat.transports.local import _QueuedOutputChunk
 
-        chunk = _make_chunk(640, sample_rate=24000)
+        chunk = make_chunk(640, sample_rate=24000)
         transport._out_queue.put_nowait(_QueuedOutputChunk(chunk=chunk))
         transport._out_queue.put_nowait(_QueuedOutputChunk(chunk=chunk))
 
@@ -910,7 +908,7 @@ class TestLocalTransport:
         transport._event_bus = bus
         transport._loop = asyncio.get_running_loop()
 
-        queued = _QueuedOutputChunk(chunk=_make_chunk(), turn_id="t1")
+        queued = _QueuedOutputChunk(chunk=make_chunk(), turn_id="t1")
         transport._schedule_audio_delivery(queued)
         # call_soon_threadsafe callback runs first, then the emit task.
         for _ in range(5):

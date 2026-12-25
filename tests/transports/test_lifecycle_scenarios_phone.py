@@ -30,7 +30,7 @@ from tests._lifecycle.transports import (
     TransportLifecycleScenarioSuite,
 )
 
-from ._phone_sockets import PhoneSocket, twilio_media, twilio_start
+from ._sockets import FakeSocket, twilio_media, twilio_start
 
 
 def _telnyx_start(stream_id: str, call_control_id: str) -> str:
@@ -64,7 +64,7 @@ def _chunk(payload: bytes) -> AudioChunk:
 class _ControlledStart:
     """The stream starts while ``connect()`` runs, and only when the test says so."""
 
-    def __init__(self, ws: PhoneSocket, *, fail_start: bool = False) -> None:
+    def __init__(self, ws: FakeSocket, *, fail_start: bool = False) -> None:
         super().__init__(ws)  # type: ignore[call-arg]
         self.start_entered = asyncio.Event()
         self.release_start = asyncio.Event()
@@ -104,10 +104,10 @@ class _PhoneLifecycleDriver:
     controlled_start_type: ClassVar[Any]
 
     def __init__(self) -> None:
-        ws = PhoneSocket()
+        ws = FakeSocket()
         self._set_transport(self.transport_type(ws), ws)
 
-    def _set_transport(self, transport: Any, ws: PhoneSocket) -> None:
+    def _set_transport(self, transport: Any, ws: FakeSocket) -> None:
         self.transport = transport
         self.ws = ws
         self.backend_start_calls = 0
@@ -123,7 +123,7 @@ class _PhoneLifecycleDriver:
         raise NotImplementedError
 
     async def observe_connect_leadership_race(self) -> ConnectLeadershipObservation:
-        ws = PhoneSocket()
+        ws = FakeSocket()
         transport = self.controlled_start_type(ws)
         self._set_transport(transport, ws)
         first = asyncio.create_task(transport.connect())
@@ -145,7 +145,7 @@ class _PhoneLifecycleDriver:
         )
 
     async def observe_degraded_emission(self) -> DegradedEmissionObservation:
-        ws = PhoneSocket()
+        ws = FakeSocket()
         transport = self.transport_type(
             ws,
             config=self.config_type(max_pending_chunks=1),
@@ -176,7 +176,7 @@ class _PhoneLifecycleDriver:
     async def observe_disconnect_during_connect(
         self,
     ) -> DisconnectDuringConnectObservation:
-        ws = PhoneSocket()
+        ws = FakeSocket()
         transport = self.controlled_start_type(ws)
         self._set_transport(transport, ws)
         connecting = asyncio.create_task(transport.connect())
@@ -199,7 +199,7 @@ class _PhoneLifecycleDriver:
     async def observe_interrupted_disconnect_publication(
         self,
     ) -> InterruptedDisconnectObservation:
-        ws = PhoneSocket()
+        ws = FakeSocket()
         transport = self.transport_type(ws)
         self._set_transport(transport, ws)
         transport._connected = True
@@ -242,7 +242,7 @@ class _PhoneLifecycleDriver:
         )
 
     async def observe_late_frames(self) -> LateFrameObservation:
-        ws = PhoneSocket()
+        ws = FakeSocket()
         transport = self.transport_type(ws)
         self._set_transport(transport, ws)
         stale_accepted = await self.send_a_late_frame(transport)
@@ -261,7 +261,7 @@ class _PhoneLifecycleDriver:
         )
 
     async def observe_mid_stream_teardown(self) -> MidStreamTeardownObservation:
-        ws = PhoneSocket()
+        ws = FakeSocket()
         transport = self.transport_type(ws)
         self._set_transport(transport, ws)
         await transport.connect()
@@ -285,7 +285,7 @@ class _PhoneLifecycleDriver:
         )
 
     async def observe_queue_overflow(self) -> QueueOverflowObservation:
-        ws = PhoneSocket()
+        ws = FakeSocket()
         transport = self.transport_type(
             ws,
             config=self.config_type(max_pending_chunks=1),
@@ -314,7 +314,7 @@ class _PhoneLifecycleDriver:
         )
 
     async def observe_startup_rollback(self) -> StartupRollbackObservation:
-        failing_ws = PhoneSocket()
+        failing_ws = FakeSocket()
         failing = self.controlled_start_type(failing_ws, fail_start=True)
         self._set_transport(failing, failing_ws)
         failing.release_start.set()
@@ -327,7 +327,7 @@ class _PhoneLifecycleDriver:
         live_resources = int(failing._socket_close_pending)
         connected_after_failure = failing.is_connected
 
-        retry_ws = PhoneSocket()
+        retry_ws = FakeSocket()
         retry = self.controlled_start_type(retry_ws)
         retry.release_start.set()
         self.transport = retry
@@ -386,7 +386,7 @@ class _PhoneLifecycleDriver:
 
     def reset(self) -> None:
         assert self.normalized_state() == NormalizedTransportLifecycleState()
-        ws = PhoneSocket()
+        ws = FakeSocket()
         self._set_transport(
             self.transport_type(ws),
             ws,

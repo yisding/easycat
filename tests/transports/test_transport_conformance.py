@@ -35,9 +35,6 @@ from easycat.transports.webtransport import (
 )
 
 from ._webtransport_helpers import _build_connection_transport
-from .conftest import make_chunk
-
-_make_chunk = make_chunk
 
 
 class _FakeServerWS:

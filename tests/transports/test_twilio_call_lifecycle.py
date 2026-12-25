@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 
 import pytest
 import websockets
@@ -17,14 +18,15 @@ from easycat.transports.twilio import (
     TwilioTransportConfig,
 )
 
-from ._phone_sockets import PhoneSocket, twilio_media, twilio_start, twilio_stop
+from ._sockets import FailsFirstClose, FakeSocket, twilio_media, twilio_start, twilio_stop
+from ._webrtc_fakes import _UsesPytestTcpPortFactory
 from .conftest import make_chunk
 
 
 class TestTwilioConnectionLifecycle:
     async def test_deferred_start_handler_failure_rolls_back_connection(self) -> None:
         store = StreamTokenStore()
-        ws = PhoneSocket(
+        ws = FakeSocket(
             twilio_start(
                 "STREAM1",
                 "CALL1",
@@ -53,7 +55,7 @@ class TestTwilioConnectionLifecycle:
 
     async def test_cancelled_deferred_start_closes_and_rolls_back(self) -> None:
         store = StreamTokenStore()
-        ws = PhoneSocket(
+        ws = FakeSocket(
             twilio_start(
                 "STREAM1",
                 "CALL1",
@@ -89,7 +91,7 @@ class TestTwilioConnectionLifecycle:
         self,
     ) -> None:
         store = StreamTokenStore()
-        ws = PhoneSocket(
+        ws = FakeSocket(
             twilio_start(
                 "STREAM1",
                 "CALL1",
@@ -126,7 +128,7 @@ class TestTwilioConnectionLifecycle:
         self,
     ) -> None:
         class _DeferredFailureTransport(TwilioConnectionTransport):
-            def __init__(self, ws: PhoneSocket) -> None:
+            def __init__(self, ws: FakeSocket) -> None:
                 super().__init__(ws)
                 self.start_entered = asyncio.Event()
                 self.release_start = asyncio.Event()
@@ -141,7 +143,7 @@ class TestTwilioConnectionLifecycle:
                 await self.release_start.wait()
                 raise RuntimeError("deferred start failed")
 
-        ws = PhoneSocket()
+        ws = FakeSocket()
         transport = _DeferredFailureTransport(ws)
         first = asyncio.create_task(transport.connect())
         await transport.start_entered.wait()
@@ -164,7 +166,7 @@ class TestTwilioConnectionLifecycle:
         assert ws.closed_with == ()
 
     async def test_receive_task_uses_attached_transport_scope(self) -> None:
-        ws = PhoneSocket()
+        ws = FakeSocket()
         transport = TwilioConnectionTransport(ws)
         root = RuntimeScope.create_root(
             name="session",
@@ -193,7 +195,7 @@ class TestTwilioConnectionLifecycle:
     async def test_remote_eof_consumes_accepted_socket_until_disconnect_cleanup(
         self,
     ) -> None:
-        ws = PhoneSocket()
+        ws = FakeSocket()
         transport = TwilioConnectionTransport(ws)
         await transport.connect()
         receive_task = transport._receive_task
@@ -220,7 +222,7 @@ class TestTwilioConnectionLifecycle:
     async def test_connect_queued_behind_disconnect_cannot_republish_closed_socket(
         self,
     ) -> None:
-        class _BlockingCloseWebSocket(PhoneSocket):
+        class _BlockingCloseWebSocket(FakeSocket):
             def __init__(self) -> None:
                 super().__init__()
                 self.close_entered = asyncio.Event()
@@ -255,7 +257,7 @@ class TestTwilioConnectionLifecycle:
     async def test_disconnect_preserves_caller_cancellation_while_reaping_receiver(
         self,
     ) -> None:
-        ws = PhoneSocket()
+        ws = FakeSocket()
         transport = TwilioConnectionTransport(ws)
         transport._connected = True
         child_cancelled = asyncio.Event()
@@ -291,7 +293,7 @@ class TestTwilioConnectionLifecycle:
     async def test_cancelled_socket_close_is_retained_for_disconnect_retry(self) -> None:
         close_started = asyncio.Event()
 
-        class SlowToClose(PhoneSocket):
+        class SlowToClose(FakeSocket):
             async def close(self, *args: object) -> None:
                 await super().close(*args)
                 if self.close_calls == 1:
@@ -317,13 +319,7 @@ class TestTwilioConnectionLifecycle:
         assert transport._disconnect_cleanup_error is None
 
     async def test_failed_socket_close_is_retained_for_disconnect_retry(self) -> None:
-        class FailsToClose(PhoneSocket):
-            async def close(self, *args: object) -> None:
-                await super().close(*args)
-                if self.close_calls == 1:
-                    raise RuntimeError("socket close failed")
-
-        ws = FailsToClose()
+        ws = FailsFirstClose()
         transport = TwilioConnectionTransport(ws)
         transport._connected = True
 
@@ -353,7 +349,7 @@ class TestTwilioCallEventDirection:
         ended: list[CallEnded] = []
         bus.subscribe(CallAnswered, answered.append)
         bus.subscribe(CallEnded, ended.append)
-        transport = TwilioConnectionTransport(PhoneSocket(), event_bus=bus)
+        transport = TwilioConnectionTransport(FakeSocket(), event_bus=bus)
 
         await transport._handle_message(
             twilio_start("MZ1", "CA1", custom_parameters=custom_parameters)
@@ -398,8 +394,8 @@ class TestTwilioStreamLifecycleRaces:
         bus.subscribe(CallEnded, lambda event: ended.append(event.call_sid))
         transport = TwilioTransport(event_bus=bus)
 
-        old_ws = PhoneSocket()
-        new_ws = PhoneSocket()
+        old_ws = FakeSocket()
+        new_ws = FakeSocket()
 
         old_task = asyncio.create_task(transport._handle_connection(old_ws))  # type: ignore[arg-type]
         await asyncio.wait_for(old_ws.entered.wait(), timeout=1.0)
@@ -443,8 +439,8 @@ class TestTwilioStreamLifecycleRaces:
         bus = EventBus()
         ended: list[str] = []
         reconnect_done = asyncio.Event()
-        old_ws = PhoneSocket()
-        new_ws = PhoneSocket()
+        old_ws = FakeSocket()
+        new_ws = FakeSocket()
         transport = TwilioTransport(event_bus=bus)
 
         async def _slow_call_ended(event: CallEnded) -> None:
@@ -534,8 +530,8 @@ class TestTwilioStreamLifecycleRaces:
     ) -> None:
         bus = EventBus()
         reconnect_done = asyncio.Event()
-        old_ws = PhoneSocket()
-        new_ws = PhoneSocket()
+        old_ws = FakeSocket()
+        new_ws = FakeSocket()
         transport = TwilioTransport(event_bus=bus)
 
         async def _slow_call_ended(event: CallEnded) -> None:
@@ -662,3 +658,55 @@ class TestTwilioSendAudioConnectionClosed:
         assert transport.stream_sid is None
         assert not transport.is_connected
         assert not transport._client_connected.is_set()
+
+
+@pytest.mark.integration_socket
+class TestTwilioConnectionOverARealSocket(_UsesPytestTcpPortFactory):
+    async def test_connect_disconnect(self):
+        port = self._unused_port()
+        transport_holder: list[TwilioConnectionTransport] = []
+
+        async def handler(ws):
+            t = TwilioConnectionTransport(ws)
+            transport_holder.append(t)
+            await t.connect()
+            assert t.is_connected
+            await ws.wait_closed()
+            await t.disconnect()
+
+        server = await websockets.serve(handler, "127.0.0.1", port)
+
+        async with websockets.connect(f"ws://127.0.0.1:{port}") as _ws:
+            await asyncio.sleep(0.05)
+            assert transport_holder[0].is_connected
+
+        await asyncio.sleep(0.1)
+        server.close()
+        await server.wait_closed()
+
+    async def test_malformed_frames_do_not_end_receive_loop(self):
+        port = self._unused_port()
+        transport_holder: list[TwilioConnectionTransport] = []
+
+        async def handler(ws):
+            t = TwilioConnectionTransport(ws)
+            transport_holder.append(t)
+            await t.connect()
+            await ws.wait_closed()
+            await t.disconnect()
+
+        server = await websockets.serve(handler, "127.0.0.1", port)
+
+        async with websockets.connect(f"ws://127.0.0.1:{port}") as ws:
+            await ws.send(b"\xff")
+            await ws.send("[]")
+            await ws.send(json.dumps({"event": "start", "start": []}))
+            await asyncio.sleep(0.1)
+            transport = transport_holder[0]
+            assert transport._receive_task is not None
+            assert not transport._receive_task.done()
+            assert transport.is_connected
+            assert transport.stream_sid is None
+
+        server.close()
+        await server.wait_closed()

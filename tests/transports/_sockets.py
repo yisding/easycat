@@ -1,4 +1,4 @@
-"""A phone provider's end of an audio stream: the socket, and what Twilio sends on it."""
+"""The other end of an accepted WebSocket, and the messages that Twilio sends on it."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ from typing import Any
 import websockets
 
 
-class PhoneSocket:
-    """The open socket of a call: delivers *messages*, then waits until it is closed."""
+class FakeSocket:
+    """An open socket: it delivers *messages*, then waits until it is closed."""
 
     def __init__(self, *messages: str, path: str | None = None) -> None:
         self._messages = list(messages)
@@ -22,9 +22,9 @@ class PhoneSocket:
         self.close_calls = 0
         self.closed_with: tuple[object, ...] | None = None
         self.entered = asyncio.Event()  # everything was delivered
-        self.release = asyncio.Event()  # the provider hangs up
+        self.release = asyncio.Event()  # the other end leaves
 
-    def __aiter__(self) -> PhoneSocket:
+    def __aiter__(self) -> FakeSocket:
         return self
 
     async def __anext__(self) -> str:
@@ -44,6 +44,13 @@ class PhoneSocket:
         self.close_calls += 1
         self.closed_with = args
         self.release.set()
+
+
+class FailsFirstClose(FakeSocket):
+    async def close(self, *args: object) -> None:
+        await super().close(*args)
+        if self.close_calls == 1:
+            raise RuntimeError("socket close failed")
 
 
 def twilio_connected() -> str:

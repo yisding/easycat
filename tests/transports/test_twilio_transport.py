@@ -32,8 +32,8 @@ from easycat.transports.twilio import (
     TwilioTransportConfig,
 )
 
-from ._phone_sockets import (
-    PhoneSocket,
+from ._sockets import (
+    FakeSocket,
     twilio_connected,
     twilio_dtmf,
     twilio_mark,
@@ -131,8 +131,8 @@ class TestTwoCallsOnOneEventBus:
 
         event_bus.subscribe(Event, collect_left)
         event_bus.subscribe(Event, collect_right)
-        left = TwilioConnectionTransport(PhoneSocket(), event_bus=event_bus)
-        right = TwilioConnectionTransport(PhoneSocket(), event_bus=event_bus)
+        left = TwilioConnectionTransport(FakeSocket(), event_bus=event_bus)
+        right = TwilioConnectionTransport(FakeSocket(), event_bus=event_bus)
         left.set_session_id("session-left")
         right.set_session_id("session-right")
 
@@ -377,7 +377,7 @@ class TestTwilioTransport(_UsesPytestTcpPortFactory):
         assert received[0].format.sample_rate == 16000
 
     async def test_invalid_base64_media_is_skipped_and_the_stream_goes_on(self, caplog):
-        transport = TwilioConnectionTransport(PhoneSocket())
+        transport = TwilioConnectionTransport(FakeSocket())
         await transport._handle_message(twilio_start())
         bad = json.loads(twilio_media(b""))
         # Sixteen letters without the "!": only strict decoding refuses it.
@@ -392,7 +392,7 @@ class TestTwilioTransport(_UsesPytestTcpPortFactory):
         assert not transport._in_queue.empty()
 
     async def test_unnamed_marks_are_numbered(self):
-        ws = PhoneSocket()
+        ws = FakeSocket()
         transport = TwilioConnectionTransport(ws)
         await transport._handle_message(twilio_start())
 
@@ -402,7 +402,7 @@ class TestTwilioTransport(_UsesPytestTcpPortFactory):
         assert [json.loads(message)["mark"]["name"] for message in ws.sent] == names
 
     async def test_audio_outside_a_stream_is_refused(self):
-        ws = PhoneSocket()
+        ws = FakeSocket()
         transport = TwilioConnectionTransport(ws)
         await transport.connect()
         try:

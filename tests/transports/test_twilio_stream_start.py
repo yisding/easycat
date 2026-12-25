@@ -25,10 +25,10 @@ from easycat.transports.twilio import (
     twilio_websocket_signature_process_request,
 )
 
-from ._phone_sockets import PhoneSocket, twilio_connected, twilio_start
+from ._sockets import FakeSocket, twilio_connected, twilio_start
 
 
-class _MalformedTrickleWebSocket(PhoneSocket):
+class _MalformedTrickleWebSocket(FakeSocket):
     async def __anext__(self) -> str:
         await asyncio.sleep(0.002)
         return "{not-json"
@@ -129,7 +129,7 @@ class TestTwilioStreamTokenValidation:
         assert replay.call_sid is None
 
     async def test_connection_transport_rejects_missing_token(self) -> None:
-        ws = PhoneSocket()
+        ws = FakeSocket()
         transport = TwilioConnectionTransport(
             ws,
             config=TwilioTransportConfig(stream_token_validator=lambda _context: True),
@@ -143,7 +143,7 @@ class TestTwilioStreamTokenValidation:
 
     async def test_connection_transport_accepts_valid_token(self) -> None:
         store = StreamTokenStore()
-        ws = PhoneSocket()
+        ws = FakeSocket()
         transport = TwilioConnectionTransport(
             ws,
             config=TwilioTransportConfig(stream_token_validator=store.consume_start),
@@ -162,7 +162,7 @@ class TestTwilioStreamTokenValidation:
         assert ws.closed_with is None
 
     async def test_connection_transport_rejects_start_without_stream_sid(self) -> None:
-        ws = PhoneSocket()
+        ws = FakeSocket()
         validation_called = False
 
         def validator(_context: StreamTokenContext) -> bool:
@@ -199,7 +199,7 @@ class TestTwilioStreamTokenValidation:
     async def test_connection_transport_preflight_accepts_token_once(self) -> None:
         store = StreamTokenStore()
         token = store.issue()
-        ws = PhoneSocket(
+        ws = FakeSocket(
             twilio_connected(),
             twilio_start(
                 "STREAM1",
@@ -242,7 +242,7 @@ class TestTwilioStreamTokenValidation:
         )
         message.pop("streamSid")
         message["start"].pop("streamSid")
-        ws = PhoneSocket(json.dumps(message))
+        ws = FakeSocket(json.dumps(message))
         transport = TwilioConnectionTransport(
             ws,
             config=TwilioTransportConfig(stream_token_validator=validator),
@@ -256,7 +256,7 @@ class TestTwilioStreamTokenValidation:
         assert ws.closed_with == (4003, "Missing streamSid")
 
     async def test_connection_transport_preflight_rejects_invalid_token(self) -> None:
-        ws = PhoneSocket(twilio_start("STREAM1", "CALL1"))
+        ws = FakeSocket(twilio_start("STREAM1", "CALL1"))
         transport = TwilioConnectionTransport(
             ws,
             config=TwilioTransportConfig(stream_token_validator=lambda _context: False),
@@ -269,7 +269,7 @@ class TestTwilioStreamTokenValidation:
         assert ws.closed_with == (4003, "Missing or invalid stream token")
 
     async def test_connection_transport_preflight_times_out_and_closes(self) -> None:
-        ws = PhoneSocket()
+        ws = FakeSocket()
         transport = TwilioConnectionTransport(ws)
 
         assert not await transport.wait_for_start(timeout_s=0.01)
@@ -281,7 +281,7 @@ class TestTwilioStreamTokenValidation:
     async def test_connection_transport_preflight_rejects_nonfinite_timeout(
         self, timeout_s: float
     ) -> None:
-        transport = TwilioConnectionTransport(PhoneSocket())
+        transport = TwilioConnectionTransport(FakeSocket())
 
         with pytest.raises(ValueError, match="timeout_s must be positive"):
             await transport.wait_for_start(timeout_s=timeout_s)
@@ -347,7 +347,7 @@ class TestTwilioStreamTokenValidation:
         assert transport.call_sid == "CALL1"
 
     async def test_rejects_conflicting_stream_sid_before_validation(self) -> None:
-        ws = PhoneSocket()
+        ws = FakeSocket()
         called = False
 
         def validator(_context: StreamTokenContext) -> bool:
@@ -394,7 +394,7 @@ class TestTwilioStreamTokenValidation:
             await asyncio.Event().wait()
             return True
 
-        ws = PhoneSocket()
+        ws = FakeSocket()
         transport = TwilioConnectionTransport(
             ws,
             config=TwilioTransportConfig(
@@ -421,7 +421,7 @@ class TestTwilioStreamTokenValidation:
             release.wait(timeout=0.2)
             return True
 
-        ws = PhoneSocket()
+        ws = FakeSocket()
         transport = TwilioConnectionTransport(
             ws,
             config=TwilioTransportConfig(
@@ -449,7 +449,7 @@ class TestTwilioStreamTokenValidation:
         def validator(_context: StreamTokenContext) -> bool:
             raise RuntimeError("validator unavailable")
 
-        ws = PhoneSocket()
+        ws = FakeSocket()
         transport = TwilioConnectionTransport(
             ws,
             config=TwilioTransportConfig(stream_token_validator=validator),
