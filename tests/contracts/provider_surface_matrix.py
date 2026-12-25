@@ -34,7 +34,7 @@ class ProviderSurfaceContract:
     protocol: str
     mode: str
     model_api_version: str
-    required_extra: str
+    required_extra: str | None
     credential_env_var: str
     contract_path: str
     cassette_path: str
@@ -85,7 +85,7 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
         protocol="websocket",
         mode="realtime",
         model_api_version=_default_model_api_version("stt", "deepgram"),
-        required_extra="deepgram",
+        required_extra=None,
         credential_env_var="DEEPGRAM_API_KEY",
         contract_path="tests/contracts/test_stt_provider_contracts.py",
         cassette_path="tests/cassettes/ws/deepgram-stt.json",
@@ -99,7 +99,7 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
         protocol="http/websocket",
         mode="batch+realtime",
         model_api_version=_default_model_api_version("stt", "elevenlabs"),
-        required_extra="elevenlabs",
+        required_extra=None,
         credential_env_var="ELEVENLABS_API_KEY",
         contract_path="tests/contracts/test_stt_provider_contracts.py",
         cassette_path="tests/cassettes/http/elevenlabs-stt.json",
@@ -113,7 +113,7 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
         protocol="websocket",
         mode="realtime",
         model_api_version=_default_model_api_version("stt", "cartesia"),
-        required_extra="cartesia",
+        required_extra=None,
         credential_env_var="CARTESIA_API_KEY",
         contract_path="tests/contracts/test_stt_provider_contracts.py",
         cassette_path="tests/cassettes/ws/cartesia-stt.json",
@@ -141,7 +141,7 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
         protocol="websocket",
         mode="streaming",
         model_api_version=_default_model_api_version("tts", "deepgram"),
-        required_extra="deepgram",
+        required_extra=None,
         credential_env_var="DEEPGRAM_API_KEY",
         contract_path="tests/contracts/test_tts_provider_contracts.py",
         cassette_path="tests/cassettes/ws/deepgram-tts.json",
@@ -155,7 +155,7 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
         protocol="http/websocket",
         mode="streaming",
         model_api_version=_default_model_api_version("tts", "elevenlabs"),
-        required_extra="elevenlabs",
+        required_extra=None,
         credential_env_var="ELEVENLABS_API_KEY",
         contract_path="tests/contracts/test_tts_provider_contracts.py",
         cassette_path="tests/cassettes/http/elevenlabs-tts.json",
@@ -169,7 +169,7 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
         protocol="websocket",
         mode="streaming",
         model_api_version=_default_model_api_version("tts", "cartesia"),
-        required_extra="cartesia",
+        required_extra=None,
         credential_env_var="CARTESIA_API_KEY",
         contract_path="tests/contracts/test_tts_provider_contracts.py",
         cassette_path="tests/cassettes/ws/cartesia-tts.json",
@@ -211,7 +211,7 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
         protocol="python-callback",
         mode="deep+shallow",
         model_api_version="easycat-generic-workflow-v1",
-        required_extra="",
+        required_extra=None,
         credential_env_var="",
         contract_path="tests/contracts/test_agent_bridge_contracts.py",
         cassette_path="tests/cassettes/sse/generic-workflow.json",
@@ -225,7 +225,7 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
         protocol="http/sse",
         mode="streaming",
         model_api_version="responses-api",
-        required_extra="",
+        required_extra=None,
         credential_env_var="",
         contract_path="tests/contracts/test_agent_bridge_contracts.py",
         cassette_path="tests/cassettes/sse/remote-responses-api.json",
@@ -337,7 +337,7 @@ PROVIDER_SURFACE_CONTRACTS: tuple[ProviderSurfaceContract, ...] = (
         protocol="websocket",
         mode="duplex",
         model_api_version="easycat-websocket-v1",
-        required_extra="",
+        required_extra=None,
         credential_env_var="",
         contract_path="tests/contracts/test_transport_contracts.py",
         cassette_path="tests/cassettes/transport/websocket.json",

@@ -118,10 +118,6 @@ def test_optional_extra_errors_show_package_and_repo_install_commands() -> None:
     assert "uv add 'easycat[smart-turn]'" in smart_turn
     assert "uv sync --extra smart-turn --group dev" in smart_turn
 
-    unknown_provider = str(EASYCAT_E104(provider="depgarm", available="deepgram", hint=""))
-    assert "uv add 'easycat[deepgram]'" in unknown_provider
-    assert "uv sync --extra deepgram --group dev" in unknown_provider
-
 
 def test_python_version_error_shows_repo_dev_sync_command() -> None:
     message = str(EASYCAT_E201(found="3.10"))

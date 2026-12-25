@@ -80,15 +80,6 @@ langchain-v0 = [
 langgraph = ["langchain-core>=1.5.3,<2.0.0", "langgraph>=1.2.10"]
 llama-agents = ["llama-index-workflows>=2.23.0,<3.0.0", "llama-agents-client>=0.3.11,<1.0.0"]
 openai = ["openai>=2.53.0"]
-# Deepgram, ElevenLabs, and Cartesia STT/TTS talk directly to their
-# provider WebSocket/HTTP APIs via the core ``websockets`` / ``httpx``
-# dependencies — no vendor SDK install is required. These marker extras
-# exist so downstream tooling (e.g. ``easycat doctor``) can enumerate
-# the provider surface uniformly with the other ``[stt]`` / ``[tts]``
-# extras.
-deepgram = []
-elevenlabs = []
-cartesia = []
 # Each phone extra covers both ways to take calls: ``VoiceApp.run("twilio")``,
 # which needs only aiohttp, and a FastAPI app of your own, which is what
 # ``easycat init`` generates. phonenumberslite puts dialed numbers in E.164 form.

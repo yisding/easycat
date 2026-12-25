@@ -118,9 +118,6 @@ already covered by `quickstart`: it includes `local`, `openai`,
 | LangGraph | `uv sync --extra langgraph --group dev` |
 | LlamaAgents/LlamaIndex workflows | `uv sync --extra llama-agents --group dev` |
 | OpenAI providers | `uv sync --extra openai --group dev` |
-| Deepgram providers | `uv sync --extra deepgram --group dev` |
-| ElevenLabs providers | `uv sync --extra elevenlabs --group dev` |
-| Cartesia providers | `uv sync --extra cartesia --group dev` |
 | LiveKit AEC3 | `uv sync --extra aec --group dev` |
 | RNNoise | `uv sync --extra rnnoise --group dev` |
 | TEN VAD | `uv sync --extra ten-vad --group dev` |
@@ -129,17 +126,10 @@ already covered by `quickstart`: it includes `local`, `openai`,
 | Smart Turn | `uv sync --extra smart-turn --group dev` |
 | Debugger UI | `uv sync --extra debugger --group dev` |
 
-The `deepgram`, `elevenlabs`, and `cartesia` extras install **nothing**. Those
-providers talk to their own WebSocket/HTTP APIs through the core `websockets` /
-`httpx` dependencies, so there is no vendor SDK to add. The extras exist as
-markers so tooling such as `easycat doctor` can enumerate the provider surface
-uniformly; naming one is harmless and makes intent explicit, but do not expect
-`uv sync --extra deepgram --group dev` to change your lockfile.
+Deepgram, ElevenLabs, and Cartesia need no extra, only their API key.
 
-Deepgram, ElevenLabs, and Cartesia use EasyCat's core WebSocket/HTTP stack, so
-their extras are install markers and do not add vendor SDKs. The `langchain`
-and `langchain-v0` extras each install a complete, compatible LangChain and
-`langchain-openai` line for the maintained examples. Other LangChain model
+The `langchain` and `langchain-v0` extras each install a complete, compatible
+LangChain and `langchain-openai` line for the maintained examples. Other LangChain model
 integrations remain application choices.
 
 The `pydantic-ai` extra targets stable v1. The `pydantic-ai-v2` extra installs

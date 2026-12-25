@@ -89,22 +89,13 @@ def test_smoke_adapter_targets_derive_from_required_extra_mapping() -> None:
     extras_smoke = _load_script("extras_smoke")
     from tests.contracts.provider_surface_matrix import PROVIDER_SURFACE_CONTRACTS
 
-    deepgram_targets = extras_smoke.adapter_targets("deepgram")
+    openai_targets = extras_smoke.adapter_targets("openai")
     expected = sorted(
-        {row.adapter for row in PROVIDER_SURFACE_CONTRACTS if row.required_extra == "deepgram"}
+        {row.adapter for row in PROVIDER_SURFACE_CONTRACTS if row.required_extra == "openai"}
     )
-    assert deepgram_targets == expected
-    assert any("stt.deepgram" in target for target in deepgram_targets)
-    assert any("tts.deepgram" in target for target in deepgram_targets)
-
-
-def test_smoke_covers_cartesia_marker_extra_via_adapters() -> None:
-    extras_smoke = _load_script("extras_smoke")
-
-    assert extras_smoke.extra_requirements("cartesia") == []
-    targets = extras_smoke.adapter_targets("cartesia")
-    assert any("stt.cartesia" in target for target in targets)
-    assert any("tts.cartesia" in target for target in targets)
+    assert openai_targets == expected
+    assert any("stt.openai" in target for target in openai_targets)
+    assert any("tts.openai" in target for target in openai_targets)
 
 
 def test_smoke_aliases_versioned_extras_to_their_bridge_rows() -> None:

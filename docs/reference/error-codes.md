@@ -68,8 +68,8 @@ for the fix text.
 
 **Unknown provider {provider!r}. Available: {available}.{hint}**
 
-- **Cause:** The requested provider is not registered in the STT/TTS factory. Either the name is misspelled or the provider requires an optional extra that is not installed.
-- **Fix:** Check spelling — provider names are lowercased with hyphens (`deepgram`, `openai-realtime`). Install the provider extra if needed: `uv add 'easycat[deepgram]'`. From the EasyCat repo, use `uv sync --extra deepgram --group dev`.
+- **Cause:** No speech provider has this name. Built-in and registered names are listed above.
+- **Fix:** Check the spelling. Names are lowercase, with hyphens: `deepgram`, `openai-realtime`.
 - **Example:** `stt="deepgram/flux"`
 - **Related:** [EASYCAT_E203](#easycat_e203)
 

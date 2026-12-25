@@ -119,7 +119,7 @@ jobs:
           enable-cache: true
           cache-dependency-glob: "**/uv.lock"
           python-version: "3.12"
-      - run: uv sync --locked --group dev --extra deepgram --extra elevenlabs
+      - run: uv sync --locked --group dev
       # A provider without a secret is skipped here. The release workflow requires
       # its key.
       - name: OpenAI

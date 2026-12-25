@@ -21,8 +21,6 @@ from easycat._provider_registry import (
 from easycat.cli._app import app
 from easycat.cli.scaffold import init as init_module
 from easycat.cli.scaffold._schema import available_templates
-from easycat.stt.factory import available_stt_providers
-from easycat.tts.factory import available_tts_providers
 from tests._release_artifacts import release_artifact_offenders
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -428,7 +426,6 @@ def test_init_twilio_phone_honors_provider_shortcuts(
     assert result.exit_code == 0, result.stderr
     project = tmp_path / "demo"
     assert 'stt="deepgram/flux"' in (project / "server.py").read_text()
-    assert "deepgram" in (project / "pyproject.toml").read_text()
     assert "DEEPGRAM_API_KEY" in (project / ".env.example").read_text()
 
 
@@ -573,7 +570,7 @@ def test_init_missing_schema_version(
 def test_init_honors_stt_string(
     cli: CliRunner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`stt="deepgram/flux"` lands in agent.py, .env.example, and pyproject."""
+    """`stt="deepgram/flux"` lands in agent.py and .env.example."""
     monkeypatch.chdir(tmp_path)
     config = json.dumps(
         {
@@ -587,8 +584,6 @@ def test_init_honors_stt_string(
     project = tmp_path / "demo"
     agent_py = (project / "agent.py").read_text()
     assert 'stt="deepgram/flux"' in agent_py
-    pyproject = (project / "pyproject.toml").read_text()
-    assert "deepgram" in pyproject
     env_example = (project / ".env.example").read_text()
     assert "DEEPGRAM_API_KEY" in env_example
 
@@ -630,17 +625,14 @@ def test_init_honors_tts_and_mcp_servers(
     agent_py = (project / "agent.py").read_text()
     assert 'tts="elevenlabs/eleven_flash_v2_5"' in agent_py
     assert "mcp_servers=" in agent_py
-    pyproject = (project / "pyproject.toml").read_text()
-    assert "elevenlabs" in pyproject
     env_example = (project / ".env.example").read_text()
     assert "ELEVENLABS_API_KEY" in env_example
 
 
 def test_scaffold_provider_shortcuts_have_install_and_env_mappings() -> None:
-    """Every provider accepted by `easycat init` must scaffold install/env hints."""
+    """`easycat init` can name the key and the extra of every provider."""
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     known_extras = set(pyproject["project"]["optional-dependencies"])
-    provider_names = set(available_stt_providers()) | set(available_tts_providers())
     credentialed_provider_names = {
         name
         for catalog in stt_tts_catalogs()
@@ -648,13 +640,9 @@ def test_scaffold_provider_shortcuts_have_install_and_env_mappings() -> None:
         if spec.env_var is not None
     }
 
-    missing_extras = sorted(provider_names - set(provider_extras()))
     missing_env_vars = sorted(credentialed_provider_names - set(provider_env_vars()))
     unknown_extras = sorted(set(provider_extras().values()) - known_extras)
 
-    assert not missing_extras, "Scaffold missing provider extra mappings: " + ", ".join(
-        missing_extras
-    )
     assert not missing_env_vars, "Scaffold missing provider env-var mappings: " + ", ".join(
         missing_env_vars
     )

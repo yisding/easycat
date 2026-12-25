@@ -26,7 +26,6 @@ def test_provider_surface_matrix_rows_have_required_report_dimensions() -> None:
         assert row.protocol
         assert row.mode
         assert row.model_api_version
-        assert row.required_extra is not None
         assert row.credential_env_var is not None
         assert row.contract_path
         assert Path(row.contract_path).exists()

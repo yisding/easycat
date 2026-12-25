@@ -265,4 +265,4 @@ def test_audio_stage_metadata_cannot_overwrite_speech_provider_names() -> None:
     )
 
     assert provider_env_vars()["deepgram"] == "DEEPGRAM_API_KEY"
-    assert provider_extras()["deepgram"] == "deepgram"
+    assert "deepgram" not in provider_extras()

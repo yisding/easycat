@@ -1713,7 +1713,7 @@ requires-dist = [
     { name = "uvicorn", marker = "extra == 'twilio'", specifier = ">=0.52.1" },
     { name = "websockets", specifier = ">=14.0,<18" },
 ]
-provides-extras = ["openai-agents", "pydantic-ai", "pydantic-ai-v2", "langchain", "langchain-v0", "langgraph", "llama-agents", "openai", "deepgram", "elevenlabs", "cartesia", "twilio", "telnyx", "aec", "local", "rnnoise", "ten-vad", "silero-vad", "funasr-vad", "smart-turn", "debugger", "browser", "webtransport", "quickstart", "all"]
+provides-extras = ["openai-agents", "pydantic-ai", "pydantic-ai-v2", "langchain", "langchain-v0", "langgraph", "llama-agents", "openai", "twilio", "telnyx", "aec", "local", "rnnoise", "ten-vad", "silero-vad", "funasr-vad", "smart-turn", "debugger", "browser", "webtransport", "quickstart", "all"]
 
 [package.metadata.requires-dev]
 dev = [

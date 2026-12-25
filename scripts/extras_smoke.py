@@ -16,8 +16,7 @@ For the extra named on the command line this script checks that:
 
 Provider import targets are derived from the existing ``required_extra``
 mapping in the provider surface matrix — never from a parallel list — so a
-new provider row is smoke-covered automatically. An empty marker extra such
-as ``cartesia`` installs nothing but still proves its adapters import.
+new provider row is smoke-covered automatically.
 """
 
 from __future__ import annotations
