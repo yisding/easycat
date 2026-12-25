@@ -320,7 +320,7 @@ class SessionLifecycle:
             # runs in tasks that wait for it. Waiting for those, or cancelling them,
             # would deadlock, so they are left out like ``current_task``.
             enclosing_tasks = session._tts_scheduler.enclosing_turn_tasks()
-            prompt_task = session._turn_runner.active_application_prompt
+            prompt_task = session._application_turns.active_application_prompt
             prompt_is_current = prompt_task is not None and prompt_task in enclosing_tasks
             if not force:
                 # Still running meanwhile: the outbound loop would otherwise exit the
@@ -336,10 +336,10 @@ class SessionLifecycle:
                 turn.cancel_token.cancel()
 
             # A text turn must not emit events once the session is torn down.
-            text_token = session._turn_runner.text_turn_cancel_token
+            text_token = session._application_turns.text_turn_cancel_token
             if text_token:
                 text_token.cancel()
-            text_task = session._turn_runner.active_text_turn
+            text_task = session._application_turns.active_text_turn
             if text_task is not None and text_task is not current_task and not text_task.done():
                 text_task.cancel()
                 try:
@@ -347,10 +347,10 @@ class SessionLifecycle:
                 except (asyncio.CancelledError, Exception):  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
                     pass
             if force and not prompt_is_current:
-                await session._turn_runner.cancel_application_prompt()
+                await session._application_turns.cancel_application_prompt()
 
             # A reply started early belongs to no turn yet, and it uses the agent.
-            await session._turn_runner.cancel_preemptive_generation()
+            await session._preemptive.cancel()
 
             stt_provider_close_transferred = False
             if force:
@@ -556,7 +556,7 @@ class SessionLifecycle:
         prompt which ignores cancellation cannot hang the stop.
         """
         session = self._session
-        prompt_task = session._turn_runner.active_application_prompt
+        prompt_task = session._application_turns.active_application_prompt
         if prompt_task is None or self._reply_runs_in(enclosing_tasks):
             return
         if not await self._wait_for_reply(prompt_task, timeout=SESSION_GRACEFUL_PROMPT_TIMEOUT_S):
@@ -565,7 +565,7 @@ class SessionLifecycle:
                 "cancelling the application prompt before teardown",
                 SESSION_GRACEFUL_PROMPT_TIMEOUT_S,
             )
-            await session._turn_runner.cancel_application_prompt()
+            await session._application_turns.cancel_application_prompt()
 
     def _reply_runs_in(self, tasks: set[asyncio.Task[Any]]) -> bool:
         """Whether one of ``tasks`` has to go on before the reply can finish."""
@@ -573,7 +573,7 @@ class SessionLifecycle:
         return not tasks.isdisjoint(
             {
                 session._tts_scheduler.active_turn_task,
-                session._turn_runner.active_application_prompt,
+                session._application_turns.active_application_prompt,
                 session._audio_router.outbound_task,
             }
         )

@@ -129,7 +129,7 @@ async def test_ws4_cross_workstream_round_trip(tmp_path):
     # Drive one complete streaming turn end-to-end.  That produces stage
     # records for STT, agent, and TTS, plus tts_frame records with
     # output_refs into the artifact store.
-    await session._turn_runner.run_streaming_agent("hello", token=None)
+    await session._spoken_reply.run("hello", token=None)
 
     # Export a bundle and reload it in the same process.
     bundle_path = tmp_path / "round_trip.zip"
@@ -172,7 +172,7 @@ async def test_bundle_holds_every_tts_chunk_of_a_session_turn(tmp_path):
     turn has several TTS ``stage_start`` records.
     """
     session, journal, _artifact_store = _build_session(_MultiSentenceAgent())
-    await session._turn_runner.run_streaming_agent("hello", token=None)
+    await session._spoken_reply.run("hello", token=None)
 
     starts = [
         r for r in journal.read() if r.name == "stage_start" and r.data.get("stage") == "tts"

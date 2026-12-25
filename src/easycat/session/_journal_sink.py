@@ -419,6 +419,27 @@ class SessionJournalSink:
             data={"from": from_state.value, "to": to_state.value, "reason": reason},
         )
 
+    def record_interruption(
+        self,
+        *,
+        source: str,
+        mode: str,
+        text_spoken: str,
+        notified: bool,
+        turn_id: str | None = None,
+    ) -> None:
+        """Journal how much of a cut-off reply the caller heard, and whether the agent knows."""
+        self.append_record(
+            name="assistant_interruption_notified",
+            turn_id=turn_id,
+            data={
+                "source": source,
+                "mode": mode,
+                "text_spoken": text_spoken,
+                "notified": notified,
+            },
+        )
+
     def record_queue_drop(
         self, queue_name: str, kind: str, queue_len: int, total_drops: int
     ) -> None:

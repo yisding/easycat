@@ -478,10 +478,8 @@ class STTCommitter:
     async def end_stream(self, turn: TurnContext | None) -> bool:
         """Finish the STT stream, enqueuing a future if uncommitted audio remains.
 
-        ``TurnRunner.handle_end_of_speech`` calls this between two
-        :meth:`await_pending` calls — the first await blocks on segment
-        commit; ``end_stream`` may generate one more segment; the second
-        await blocks on that.
+        ``TurnRunner`` awaits the pending segments before this and again after it,
+        because closing the stream can bring one more.
         """
         if turn is not None and turn is not self._no_turn and turn.stt_has_uncommitted_audio:
             turn.stt_has_uncommitted_audio = False

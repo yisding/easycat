@@ -222,14 +222,9 @@ async def emit_tool_event(
     turn_id: str | None = None,
     tool_span: Callable[[], AbstractContextManager[Any]] | None = None,
 ) -> bool:
-    """Translate a tool-related bridge event into an EasyCat tool event.
+    """Emit the ``ToolCall...`` event for a tool event of a bridge.
 
-    This is the single source of truth for the
-    ``tool_started`` / ``tool_delta`` / ``tool_result`` →
-    ``ToolCallStarted`` / ``ToolCallDelta`` / ``ToolCallResult`` mapping,
-    shared by the streaming voice path (:func:`consume_agent_stream`) and
-    the text path (``TurnRunner._execute_text_turn``) so the two cannot
-    drift.
+    Spoken replies and text turns both use this.
 
     ``session_id`` / ``turn_id`` are stamped onto the emitted event when
     provided (the text path needs this because it runs outside the

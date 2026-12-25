@@ -271,7 +271,7 @@ the identity that requested it and re-check that identity at the effect.
 
 ## 3.7 STT Commitment
 
-On turn start, [`TurnRunner.on_turn_publication`](../../src/easycat/session/_turn_runner.py)
+On turn start, [`TurnStart.on_turn_publication`](../../src/easycat/session/_turn_start.py)
 begins the provider stream, primes pre-roll/turn audio through the STT stage,
 and then hands the open stream to the committer's event consumer.
 [`STTCommitter`](../../src/easycat/session/_stt_committer.py) owns the STT

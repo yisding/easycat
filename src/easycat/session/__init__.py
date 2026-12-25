@@ -7,12 +7,18 @@ is the way of one turn, and the module to open for each step:
    and the noise, and the VAD listens for speech.
 2. ``turn_manager`` decides when the caller starts and stops speaking.
    ``_stt_committer`` sends the speech to the STT and collects the transcript.
-3. ``_turn_runner`` runs the turn: it gives the transcript to the agent.
-4. ``_streaming`` cuts the agent's reply into sentences while it arrives.
-   ``_tts_scheduler`` turns each one into audio.
+3. ``_turn_start`` opens the turn and the STT stream. ``_turn_runner`` ends it: it waits
+   for the last words, and lets no two turns use the agent at once. ``_preemptive`` can
+   ask the agent before that, and the answer is used if the caller says no more.
+4. ``_spoken_reply`` gives the transcript to the agent and speaks its reply.
+   ``_streaming`` cuts it into sentences while it arrives, and ``_tts_scheduler`` turns
+   each one into audio.
 5. ``_audio_router`` sends that audio to the transport, no faster than it can play.
 6. When the caller speaks over the bot, ``_cancellation`` silences it and cancels the
    turn. ``interruption`` estimates how much of the reply the caller heard.
+
+``_application_turns`` runs the turns that the application starts itself:
+``send_text()`` and ``prompt_agent()``.
 
 ``_stages`` holds the provider calls, and each one writes to the journal. ``actions``
 is what an agent can ask of the call, such as to end or transfer it, and

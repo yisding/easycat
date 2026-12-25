@@ -58,10 +58,10 @@ from easycat.events import (
 from easycat.journal import InMemoryRingBuffer
 from easycat.journal.records import JournalRecordKind
 from easycat.session._session import Session
+from easycat.session._spoken_reply import _Reply
 from easycat.session._stt_committer import STTCommitter
 from easycat.session._tts_synthesizer import TTSSynthResult
 from easycat.session._turn_context import TurnContext
-from easycat.session._turn_runner import TurnRunner, _StreamingTtsState
 from easycat.session._types import SessionParts
 from easycat.session.actions import SessionActions
 from easycat.session.turn_manager import TurnManagerState, TurnPublication, TurnTakingConfig
@@ -454,11 +454,10 @@ async def test_on_turn_started_creates_turn_context() -> None:
     session = Session(_config())
     # Mark the session as 'running' so the gate passes.
     session._is_running = True
-    runner = session._turn_runner
     assert session._turn is None
 
     try:
-        await runner.on_turn_started(TurnStarted(turn_id="t-1"))
+        await session._turn_start.on_turn_started(TurnStarted(turn_id="t-1"))
 
         assert session._turn is not None
         assert session._turn.id == "t-1"
@@ -475,7 +474,7 @@ async def test_on_turn_started_does_not_leave_task_bound_to_turn() -> None:
     session._is_running = True
 
     try:
-        await session._turn_runner.on_turn_started(TurnStarted(turn_id="t-context"))
+        await session._turn_start.on_turn_started(TurnStarted(turn_id="t-context"))
 
         assert session._turn is not None
         assert session._turn.id == "t-context"
@@ -490,7 +489,6 @@ async def test_stale_publication_cannot_replace_successor_after_admission_wait(
 ) -> None:
     session = Session(_config())
     session._is_running = True
-    runner = session._turn_runner
     admission_waiting = asyncio.Event()
     release_admission = asyncio.Event()
 
@@ -498,7 +496,7 @@ async def test_stale_publication_cannot_replace_successor_after_admission_wait(
         admission_waiting.set()
         await release_admission.wait()
 
-    monkeypatch.setattr(runner, "cancel_preemptive_generation", _wait_during_admission)
+    monkeypatch.setattr(session._preemptive, "cancel", _wait_during_admission)
     publication = TurnPublication(
         source="hand_built",
         session_id=session.session_id,
@@ -506,11 +504,11 @@ async def test_stale_publication_cannot_replace_successor_after_admission_wait(
         cancel_token=CancelToken(),
         activity=session._turn_manager.capture_activity(),
     )
-    publishing = asyncio.create_task(runner.on_turn_publication(publication))
+    publishing = asyncio.create_task(session._turn_start.on_turn_publication(publication))
     await admission_waiting.wait()
 
     successor = TurnContext("successor", CancelToken())
-    runner._turn.set(successor)
+    session._turn = successor
     session._turn_manager._transition(TurnManagerState.USER_SPEAKING, reason="test", observe=False)
     release_admission.set()
     await publishing
@@ -541,10 +539,9 @@ async def test_successor_turn_closes_stranded_stt_stream_before_starting() -> No
     stt = BlockingLifecycleSTT()
     session = Session(_config(stt=stt))
     session._is_running = True
-    runner = session._turn_runner
 
     try:
-        await runner.on_turn_started(TurnStarted(turn_id="old-turn"))
+        await session._turn_start.on_turn_started(TurnStarted(turn_id="old-turn"))
         old_turn = session._turn
         assert old_turn is not None
 
@@ -560,7 +557,7 @@ async def test_successor_turn_closes_stranded_stt_stream_before_starting() -> No
         await asyncio.wait_for(stt.close_started.wait(), timeout=0.25)
 
         await asyncio.wait_for(
-            runner.on_turn_started(TurnStarted(turn_id="successor-turn")),
+            session._turn_start.on_turn_started(TurnStarted(turn_id="successor-turn")),
             timeout=0.25,
         )
 
@@ -589,10 +586,9 @@ async def test_completed_stt_close_does_not_force_successor_teardown() -> None:
     stt = CountingLifecycleSTT()
     session = Session(_config(stt=stt))
     session._is_running = True
-    runner = session._turn_runner
 
     try:
-        await runner.on_turn_started(TurnStarted(turn_id="old-turn"))
+        await session._turn_start.on_turn_started(TurnStarted(turn_id="old-turn"))
         old_turn = session._turn
         assert old_turn is not None
 
@@ -605,7 +601,7 @@ async def test_completed_stt_close_does_not_force_successor_teardown() -> None:
         await asyncio.sleep(0)
 
         assert not session._stt_committer.requires_successor_handoff
-        await runner.on_turn_started(TurnStarted(turn_id="successor-turn"))
+        await session._turn_start.on_turn_started(TurnStarted(turn_id="successor-turn"))
 
         assert stt.end_calls == 1
     finally:
@@ -630,14 +626,13 @@ async def test_successor_turn_drains_scoped_segment_commit_before_starting() -> 
     stt = StreamOwningSTT()
     session = Session(_config(stt=stt))
     session._is_running = True
-    runner = session._turn_runner
     release = asyncio.Event()
 
     async def _stubborn_segment_commit() -> None:
         await release.wait()
 
     try:
-        await runner.on_turn_started(TurnStarted(turn_id="old-turn"))
+        await session._turn_start.on_turn_started(TurnStarted(turn_id="old-turn"))
         old_turn = session._turn
         assert old_turn is not None
 
@@ -658,7 +653,7 @@ async def test_successor_turn_drains_scoped_segment_commit_before_starting() -> 
         session._stt_committer._segment_commit_task = None
 
         assert session._stt_committer.requires_successor_handoff
-        await runner.on_turn_started(TurnStarted(turn_id="successor-turn"))
+        await session._turn_start.on_turn_started(TurnStarted(turn_id="successor-turn"))
 
         assert scoped_commit.cancelled()
         assert stt.end_stream_calls == 1
@@ -785,7 +780,9 @@ async def test_superseded_turn_ended_drain_is_bounded(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A predecessor that never unwinds must not stall the live turn forever."""
-    monkeypatch.setattr("easycat.session._turn_runner._TURN_ENDED_PREDECESSOR_DRAIN_S", 0.02)
+    monkeypatch.setattr(
+        "easycat.session._turn_runner.SESSION_TURN_ENDED_PREDECESSOR_DRAIN_TIMEOUT_S", 0.02
+    )
     session = Session(_config())
     runner = session._turn_runner
     never_released = asyncio.Event()
@@ -835,7 +832,6 @@ async def test_successor_turn_bounds_cancellation_resistant_segment_commit() -> 
         )
     )
     session._is_running = True
-    runner = session._turn_runner
     resets: list[None] = []
     errors: list[Error] = []
     session._stt_committer._on_speech_detection_reset = lambda: resets.append(None)
@@ -844,7 +840,7 @@ async def test_successor_turn_bounds_cancellation_resistant_segment_commit() -> 
     scoped_commit: asyncio.Task[None] | None = None
     successor: asyncio.Task[None] | None = None
     try:
-        await runner.on_turn_started(TurnStarted(turn_id="old-turn"))
+        await session._turn_start.on_turn_started(TurnStarted(turn_id="old-turn"))
         old_turn = session._turn
         assert old_turn is not None
         old_turn.stt_has_uncommitted_audio = True
@@ -864,7 +860,7 @@ async def test_successor_turn_bounds_cancellation_resistant_segment_commit() -> 
         session._stt_committer._segment_commit_task = None
 
         successor = asyncio.create_task(
-            runner.on_turn_started(TurnStarted(turn_id="successor-turn"))
+            session._turn_start.on_turn_started(TurnStarted(turn_id="successor-turn"))
         )
         await asyncio.wait_for(cleanup_started.wait(), timeout=1)
 
@@ -884,7 +880,7 @@ async def test_successor_turn_bounds_cancellation_resistant_segment_commit() -> 
         await asyncio.wait_for(scoped_commit, timeout=1)
 
         await asyncio.wait_for(
-            runner.on_turn_started(TurnStarted(turn_id="successor-turn-retry")),
+            session._turn_start.on_turn_started(TurnStarted(turn_id="successor-turn-retry")),
             timeout=1,
         )
 
@@ -918,7 +914,7 @@ async def test_rejected_manager_publication_rolls_back_and_retries_after_stt_cle
     scoped_commit: asyncio.Task[None] | None = None
 
     try:
-        await session._turn_runner.on_turn_started(TurnStarted(turn_id="old-turn"))
+        await session._turn_start.on_turn_started(TurnStarted(turn_id="old-turn"))
         old_turn = session._turn
         assert old_turn is not None
         old_turn.stt_has_uncommitted_audio = True
@@ -968,8 +964,12 @@ async def test_rejected_start_cleanup_join_is_bounded_when_cleanup_resists_cance
     cancellation made the publication caller — and transitively
     ``stop(force=True)`` awaiting the pipeline task — hang forever.
     """
-    monkeypatch.setattr("easycat.session._turn_runner._STT_REJECTION_CLEANUP_JOIN_S", 0.05)
-    monkeypatch.setattr("easycat.session._turn_runner._STT_REJECTION_CLEANUP_GRACE_S", 0.05)
+    monkeypatch.setattr(
+        "easycat.session._turn_start.SESSION_STT_REJECTION_CLEANUP_JOIN_TIMEOUT_S", 0.05
+    )
+    monkeypatch.setattr(
+        "easycat.session._turn_start.SESSION_STT_REJECTION_CLEANUP_CANCEL_GRACE_TIMEOUT_S", 0.05
+    )
 
     session = Session(_config())
     session._is_running = True
@@ -994,7 +994,7 @@ async def test_rejected_start_cleanup_join_is_bounded_when_cleanup_resists_cance
     driver: asyncio.Task[tuple[bool, asyncio.CancelledError | None]] | None = None
     turn_id = ""
     try:
-        await session._turn_runner.on_turn_started(TurnStarted(turn_id="rejected-start"))
+        await session._turn_start.on_turn_started(TurnStarted(turn_id="rejected-start"))
         turn = session._turn
         assert turn is not None
         turn_id = turn.id
@@ -1011,7 +1011,7 @@ async def test_rejected_start_cleanup_join_is_bounded_when_cleanup_resists_cance
             activity=None,
         )
         driver = asyncio.create_task(
-            session._turn_runner._cleanup_rejected_stt_start(publication, turn)
+            session._turn_start._cleanup_rejected_stt_start(publication, turn)
         )
         await asyncio.wait_for(cleanup_entered.wait(), timeout=1)
 
@@ -1067,7 +1067,7 @@ async def test_resistant_segment_timeout_notification_allows_rollback_and_force_
     scoped_commit: asyncio.Task[None] | None = None
 
     try:
-        await session._turn_runner.on_turn_started(TurnStarted(turn_id="old-turn"))
+        await session._turn_start.on_turn_started(TurnStarted(turn_id="old-turn"))
         old_turn = session._turn
         assert old_turn is not None
         old_turn.stt_has_uncommitted_audio = True
@@ -1130,7 +1130,7 @@ async def test_explicit_cancel_preserves_turn_until_stt_handoff_finishes(
     scoped_commit: asyncio.Task[None] | None = None
 
     try:
-        await session._turn_runner.on_turn_started(TurnStarted(turn_id="old-turn"))
+        await session._turn_start.on_turn_started(TurnStarted(turn_id="old-turn"))
         old_turn = session._turn
         assert old_turn is not None
         old_turn.stt_has_uncommitted_audio = True
@@ -1148,7 +1148,7 @@ async def test_explicit_cancel_preserves_turn_until_stt_handoff_finishes(
         assert session._turn is old_turn
         assert session._stt_committer.requires_successor_handoff
 
-        await session._turn_runner.on_turn_started(TurnStarted(turn_id="rejected-successor"))
+        await session._turn_start.on_turn_started(TurnStarted(turn_id="rejected-successor"))
         assert session._turn is old_turn
         assert stt.start_calls == 1
         assert not stt.concurrent_provider_call
@@ -1158,7 +1158,7 @@ async def test_explicit_cancel_preserves_turn_until_stt_handoff_finishes(
         await getattr(session, method_name)()
         assert session._turn is None
 
-        await session._turn_runner.on_turn_started(TurnStarted(turn_id="accepted-successor"))
+        await session._turn_start.on_turn_started(TurnStarted(turn_id="accepted-successor"))
         assert session._turn is not None
         assert session._turn.id == "accepted-successor"
         assert stt.start_calls == 2
@@ -1188,7 +1188,7 @@ async def test_force_stop_parks_cancellation_resistant_segment_commit() -> None:
 
     scoped_commit: asyncio.Task[None] | None = None
     try:
-        await session._turn_runner.on_turn_started(TurnStarted(turn_id="force-stop-turn"))
+        await session._turn_start.on_turn_started(TurnStarted(turn_id="force-stop-turn"))
         turn = session._turn
         assert turn is not None
         turn.stt_has_uncommitted_audio = True
@@ -1238,7 +1238,7 @@ async def test_force_stop_transfers_sttbase_close_behind_parked_commit() -> None
     scoped_commit: asyncio.Task[None] | None = None
 
     try:
-        await session._turn_runner.on_turn_started(TurnStarted(turn_id="force-close-turn"))
+        await session._turn_start.on_turn_started(TurnStarted(turn_id="force-close-turn"))
         turn = session._turn
         assert turn is not None
         turn.stt_has_uncommitted_audio = True
@@ -1294,7 +1294,7 @@ async def test_force_hard_deadline_cannot_cancel_transferred_provider_close(
     stopping: asyncio.Task[None] | None = None
 
     try:
-        await session._turn_runner.on_turn_started(TurnStarted(turn_id="force-close-window"))
+        await session._turn_start.on_turn_started(TurnStarted(turn_id="force-close-window"))
         turn = session._turn
         assert turn is not None
         turn.stt_has_uncommitted_audio = True
@@ -1381,7 +1381,7 @@ async def test_transferred_provider_close_retry_survives_session_gc(
     scoped_commit: asyncio.Task[None] | None = None
 
     try:
-        await session._turn_runner.on_turn_started(TurnStarted(turn_id="gc-close-turn"))
+        await session._turn_start.on_turn_started(TurnStarted(turn_id="gc-close-turn"))
         turn = session._turn
         assert turn is not None
         turn.stt_has_uncommitted_audio = True
@@ -1448,7 +1448,7 @@ async def test_graceful_stop_is_retryable_while_stt_commit_remains_owned() -> No
     scoped_commit: asyncio.Task[None] | None = None
 
     try:
-        await session._turn_runner.on_turn_started(TurnStarted(turn_id="graceful-stop-turn"))
+        await session._turn_start.on_turn_started(TurnStarted(turn_id="graceful-stop-turn"))
         turn = session._turn
         assert turn is not None
         turn.stt_has_uncommitted_audio = True
@@ -1489,7 +1489,7 @@ async def test_manual_turn_before_session_start_is_rejected() -> None:
     observed: list[TurnStarted] = []
     session.event_bus.subscribe(TurnStarted, observed.append)
 
-    publication = await session._turn_runner.on_turn_publication(
+    publication = await session._turn_start.on_turn_publication(
         TurnPublication(
             source="voice",
             session_id=session.session_id,
@@ -1790,14 +1790,14 @@ async def test_partial_second_start_failure_closes_new_provider_stream() -> None
     session = Session(_config(stt=stt))
     session._is_running = True
 
-    await session._turn_runner.on_turn_started(TurnStarted(turn_id="first"))
+    await session._turn_start.on_turn_started(TurnStarted(turn_id="first"))
     first = session._turn
     assert first is not None
     assert await session._stt_committer.cancel(first) is True
     session._cancellation.reset_turn_state()
     assert stt.end_stream_calls == 1
 
-    await session._turn_runner.on_turn_started(TurnStarted(turn_id="second"))
+    await session._turn_start.on_turn_started(TurnStarted(turn_id="second"))
 
     assert stt.start_calls == 2
     assert stt.end_stream_calls == 2
@@ -1915,7 +1915,7 @@ async def test_on_turn_started_start_failure_tears_down_turn() -> None:
     errors: list[Error] = []
     session.event_bus.subscribe(Error, lambda e: errors.append(e))
 
-    await session._turn_runner.on_turn_started(TurnStarted(turn_id="t-fail"))
+    await session._turn_start.on_turn_started(TurnStarted(turn_id="t-fail"))
 
     assert session._turn is None
     assert not session._stt_committer.is_active
@@ -1941,7 +1941,7 @@ async def test_stt_start_failure_does_not_reset_republished_activity() -> None:
     session = Session(_config(stt=stt))
     session._is_running = True
     starting = asyncio.create_task(
-        session._turn_runner.on_turn_started(TurnStarted(turn_id="reissued-start"))
+        session._turn_start.on_turn_started(TurnStarted(turn_id="reissued-start"))
     )
     await stt.started.wait()
     turn = session._turn
@@ -1976,7 +1976,7 @@ async def test_on_turn_started_preroll_failure_tears_down_and_closes_stream() ->
     assert session._turn_manager.turn_audio  # pre-roll captured
 
     session._is_running = True
-    await session._turn_runner.on_turn_started(TurnStarted(turn_id="t-preroll"))
+    await session._turn_start.on_turn_started(TurnStarted(turn_id="t-preroll"))
 
     assert session._turn is None
     assert not session._stt_committer.is_active
@@ -1995,9 +1995,9 @@ async def test_transcript_finalize_rechecks_identity_after_inflight_commit(
     runner = session._turn_runner
     turn = TurnContext("reissued-during-stt-drain", CancelToken())
     turn.append_stt_segment("ready")
-    runner._turn.set(turn)
+    session._turn = turn
     session._turn_manager._transition(TurnManagerState.PROCESSING, reason="test", observe=False)
-    identity = runner._turn.capture_identity()
+    identity = session._turn_lifecycle.capture_identity()
     activity = session._turn_manager.capture_activity()
     drain_started = asyncio.Event()
     release_drain = asyncio.Event()
@@ -2018,7 +2018,7 @@ async def test_transcript_finalize_rechecks_identity_after_inflight_commit(
     )
     await drain_started.wait()
 
-    runner._turn.set(turn)
+    session._turn = turn
     release_drain.set()
 
     assert await finalizing == ""
@@ -2040,7 +2040,7 @@ async def test_pending_stt_timeout_closes_stream_before_successor_start() -> Non
     session._is_running = True
     runner = session._turn_runner
 
-    await runner.on_turn_started(TurnStarted(turn_id="first"))
+    await session._turn_start.on_turn_started(TurnStarted(turn_id="first"))
     first = session._turn
     assert first is not None
     assert stt.stream_open
@@ -2053,7 +2053,7 @@ async def test_pending_stt_timeout_closes_stream_before_successor_start() -> Non
     assert stt.end_stream_calls == 1
     assert session._stt_committer.stt_task is None
 
-    await runner.on_turn_started(TurnStarted(turn_id="second"))
+    await session._turn_start.on_turn_started(TurnStarted(turn_id="second"))
     assert session._turn is not None
     await session._stt_committer.cancel(session._turn)
 
@@ -2357,12 +2357,12 @@ async def test_stt_final_prepares_simple_agent_before_endpoint_confirmation() ->
     session._turn = turn
     turn.append_stt_segment("hello")
 
-    await session._turn_runner.on_stt_final(STTFinal(text="hello", turn_id=turn.id))
+    await session._preemptive.on_stt_final(STTFinal(text="hello", turn_id=turn.id))
     await asyncio.wait_for(agent.started.wait(), timeout=1)
     assert runner_agent.history == []
 
     agent.release.set()
-    task = session._turn_runner._preemptive_task
+    task = session._preemptive._task
     assert task is not None
     await asyncio.wait_for(task, timeout=1)
     await session._turn_runner.handle_end_of_speech(turn=turn)
@@ -2399,11 +2399,11 @@ async def test_later_stt_final_cancels_and_replaces_preemptive_generation() -> N
     turn = TurnContext("turn-restart", CancelToken())
     session._turn = turn
     turn.append_stt_segment("hello")
-    await session._turn_runner.on_stt_final(STTFinal(text="hello", turn_id=turn.id))
+    await session._preemptive.on_stt_final(STTFinal(text="hello", turn_id=turn.id))
     await asyncio.wait_for(agent.first_started.wait(), timeout=1)
 
     turn.append_stt_segment("again")
-    await session._turn_runner.on_stt_final(STTFinal(text="again", turn_id=turn.id))
+    await session._preemptive.on_stt_final(STTFinal(text="again", turn_id=turn.id))
     await asyncio.wait_for(agent.first_cancelled.wait(), timeout=1)
     await session._turn_runner.handle_end_of_speech(turn=turn)
 
@@ -2432,18 +2432,18 @@ async def test_replaced_turn_does_not_commit_slow_preemptive_response() -> None:
     runner_agent = _preemptive_runner(agent)
     session = Session(_config(agent=runner_agent))
     old_turn = TurnContext("turn-old", CancelToken())
-    session._turn_runner._turn.set(old_turn)
+    session._turn = old_turn
     old_turn.append_stt_segment("abandoned")
-    await session._turn_runner.on_stt_final(STTFinal(text="abandoned", turn_id=old_turn.id))
+    await session._preemptive.on_stt_final(STTFinal(text="abandoned", turn_id=old_turn.id))
     await asyncio.wait_for(agent.started.wait(), timeout=1)
 
     old_turn_task = asyncio.create_task(session._turn_runner.handle_end_of_speech(turn=old_turn))
     await asyncio.sleep(0)
-    assert session._turn_runner._preemptive_task is None
+    assert session._preemptive._task is None
 
     old_turn.cancel_token.cancel()
     new_turn = TurnContext("turn-new", CancelToken())
-    session._turn_runner._turn.set(new_turn)
+    session._turn = new_turn
     agent.release.set()
     await asyncio.wait_for(old_turn_task, timeout=1)
 
@@ -2481,9 +2481,9 @@ async def test_preemptive_wait_uses_session_timeout_then_runs_confirmed_path() -
     errors: list[Error] = []
     session.event_bus.subscribe(Error, errors.append)
     turn = TurnContext("turn-timeout", CancelToken())
-    session._turn_runner._turn.set(turn)
+    session._turn = turn
     turn.append_stt_segment("hello")
-    await session._turn_runner.on_stt_final(STTFinal(text="hello", turn_id=turn.id))
+    await session._preemptive.on_stt_final(STTFinal(text="hello", turn_id=turn.id))
     await asyncio.wait_for(agent.first_started.wait(), timeout=1)
 
     await asyncio.wait_for(session._turn_runner.handle_end_of_speech(turn=turn), timeout=1)
@@ -2511,9 +2511,8 @@ async def test_preemptive_provider_dispatch_rechecks_identity_when_task_starts(
 
     agent = RecordingAgent()
     session = Session(_config(agent=_preemptive_runner(agent)))
-    runner = session._turn_runner
     turn = TurnContext("preemptive-task-admission", CancelToken())
-    runner._turn.set(turn)
+    session._turn = turn
     turn.append_stt_segment("hello")
     scheduled = asyncio.Event()
     release_task = asyncio.Event()
@@ -2528,12 +2527,12 @@ async def test_preemptive_provider_dispatch_rechecks_identity_when_task_starts(
         return create_journaled_task(_run_after_release(), **kwargs)
 
     monkeypatch.setattr(session._runtime_scope, "create_journaled_task", _delay_task)
-    await runner.on_stt_final(STTFinal(text="hello", turn_id=turn.id))
-    task = runner._preemptive_task
+    await session._preemptive.on_stt_final(STTFinal(text="hello", turn_id=turn.id))
+    task = session._preemptive._task
     assert task is not None
     await scheduled.wait()
 
-    runner._turn.set(turn)
+    session._turn = turn
     release_task.set()
     await task
 
@@ -2559,9 +2558,9 @@ async def test_preemptive_wait_propagates_confirmed_turn_cancellation() -> None:
     agent = BlockingAgent()
     session = Session(_config(agent=_preemptive_runner(agent, timeout=None)))
     turn = TurnContext("turn-cancel", CancelToken())
-    session._turn_runner._turn.set(turn)
+    session._turn = turn
     turn.append_stt_segment("cancel now")
-    await session._turn_runner.on_stt_final(STTFinal(text="cancel now", turn_id=turn.id))
+    await session._preemptive.on_stt_final(STTFinal(text="cancel now", turn_id=turn.id))
     await asyncio.wait_for(agent.started.wait(), timeout=1)
 
     confirmed_task = asyncio.create_task(session._turn_runner.handle_end_of_speech(turn=turn))
@@ -2571,8 +2570,8 @@ async def test_preemptive_wait_propagates_confirmed_turn_cancellation() -> None:
     with pytest.raises(asyncio.CancelledError):
         await confirmed_task
     assert agent.cancelled.is_set()
-    assert session._turn_runner._preemptive_task is None
-    assert not session._runtime_scope.tasks(TurnRunner._PREEMPTIVE_TASK_NAME)
+    assert session._preemptive._task is None
+    assert not session._runtime_scope.tasks("preemptive_agent_generation")
 
 
 @pytest.mark.asyncio
@@ -2594,16 +2593,16 @@ async def test_graceful_stop_cancels_preemptive_generation_before_agent_close() 
     agent = StopAwareAgent()
     session = Session(_config(agent=_preemptive_runner(agent, timeout=None)))
     turn = TurnContext("turn-stop", CancelToken())
-    session._turn_runner._turn.set(turn)
+    session._turn = turn
     turn.append_stt_segment("stop now")
-    await session._turn_runner.on_stt_final(STTFinal(text="stop now", turn_id=turn.id))
+    await session._preemptive.on_stt_final(STTFinal(text="stop now", turn_id=turn.id))
     await asyncio.wait_for(agent.started.wait(), timeout=1)
 
     await asyncio.wait_for(session.stop(), timeout=1)
 
     assert agent.cancelled.is_set()
-    assert session._turn_runner._preemptive_task is None
-    assert not session._runtime_scope.tasks(TurnRunner._PREEMPTIVE_TASK_NAME)
+    assert session._preemptive._task is None
+    assert not session._runtime_scope.tasks("preemptive_agent_generation")
 
 
 @pytest.mark.parametrize("lifecycle_method", ["cancel_turn", "reset_state"])
@@ -2626,16 +2625,16 @@ async def test_turn_teardown_cancels_preemptive_generation(lifecycle_method: str
     agent = CancellationAwareAgent()
     session = Session(_config(agent=_preemptive_runner(agent, timeout=None)))
     turn = TurnContext(f"turn-{lifecycle_method}", CancelToken())
-    session._turn_runner._turn.set(turn)
+    session._turn = turn
     turn.append_stt_segment("cancel now")
-    await session._turn_runner.on_stt_final(STTFinal(text="cancel now", turn_id=turn.id))
+    await session._preemptive.on_stt_final(STTFinal(text="cancel now", turn_id=turn.id))
     await asyncio.wait_for(agent.started.wait(), timeout=1)
 
     await asyncio.wait_for(getattr(session, lifecycle_method)(), timeout=1)
 
     assert agent.cancelled.is_set()
-    assert session._turn_runner._preemptive_task is None
-    assert not session._runtime_scope.tasks(TurnRunner._PREEMPTIVE_TASK_NAME)
+    assert session._preemptive._task is None
+    assert not session._runtime_scope.tasks("preemptive_agent_generation")
 
 
 class _SlowUnwindAgent:
@@ -2691,28 +2690,28 @@ async def test_trailing_stt_final_after_take_does_not_restart_preemptive_generat
     session = Session(_config(agent=runner_agent))
     runner = session._turn_runner
     turn = TurnContext("turn-trailing", CancelToken())
-    runner._turn.set(turn)
+    session._turn = turn
     turn.append_stt_segment("hello")
 
-    await runner.on_stt_final(STTFinal(text="hello", turn_id=turn.id))
+    await session._preemptive.on_stt_final(STTFinal(text="hello", turn_id=turn.id))
     await asyncio.wait_for(agent.started.wait(), timeout=1)
 
     eos_task = asyncio.create_task(runner.handle_end_of_speech(turn=turn))
     await asyncio.sleep(0)
     # End-of-speech consumed the speculative task and is awaiting it.
-    assert runner._preemptive_task is None
+    assert session._preemptive._task is None
 
     # Trailing final #2, processed by the still-running STT consumer while
     # the take is in flight, must not start a new speculative attempt.
-    await runner.on_stt_final(STTFinal(text="hello", turn_id=turn.id))
-    assert runner._preemptive_task is None
+    await session._preemptive.on_stt_final(STTFinal(text="hello", turn_id=turn.id))
+    assert session._preemptive._task is None
     assert agent.calls == ["hello"]
 
     agent.release.set()
     await asyncio.wait_for(eos_task, timeout=1)
 
     assert agent.calls == ["hello"]
-    assert not session._runtime_scope.tasks(TurnRunner._PREEMPTIVE_TASK_NAME)
+    assert not session._runtime_scope.tasks("preemptive_agent_generation")
     assert runner_agent.history == [
         {"role": "user", "content": "hello"},
         {"role": "assistant", "content": "Reply to hello."},
@@ -2724,16 +2723,15 @@ async def test_cancel_preemptive_generation_propagates_host_cancellation() -> No
     """Cancelling the caller during the drain window must re-raise, not be swallowed."""
     agent = _SlowUnwindAgent()
     session = Session(_config(agent=_preemptive_runner(agent, timeout=None)))
-    runner = session._turn_runner
     turn = TurnContext("turn-drain-cancel", CancelToken())
-    runner._turn.set(turn)
+    session._turn = turn
     turn.append_stt_segment("hello")
-    await runner.on_stt_final(STTFinal(text="hello", turn_id=turn.id))
+    await session._preemptive.on_stt_final(STTFinal(text="hello", turn_id=turn.id))
     await asyncio.wait_for(agent.started.wait(), timeout=1)
-    task = runner._preemptive_task
+    task = session._preemptive._task
     assert task is not None
 
-    host = asyncio.create_task(runner.cancel_preemptive_generation())
+    host = asyncio.create_task(session._preemptive.cancel())
     await asyncio.wait_for(agent.cancel_seen.wait(), timeout=1)
     host.cancel()
     agent.release.set()
@@ -2743,22 +2741,21 @@ async def test_cancel_preemptive_generation_propagates_host_cancellation() -> No
     # The drained speculative task itself still ends cancelled and discarded.
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(task, timeout=1)
-    assert runner._preemptive_task is None
-    assert not session._runtime_scope.tasks(TurnRunner._PREEMPTIVE_TASK_NAME)
+    assert session._preemptive._task is None
+    assert not session._runtime_scope.tasks("preemptive_agent_generation")
 
 
 @pytest.mark.asyncio
 async def test_cancel_preemptive_generation_ignores_preexisting_cancellation_count() -> None:
     session = Session(_config())
-    runner = session._turn_runner
     started = asyncio.Event()
 
     async def block() -> None:
         started.set()
         await asyncio.Event().wait()
 
-    owned = session._runtime_scope.create_task(TurnRunner._PREEMPTIVE_TASK_NAME, block())
-    runner._preemptive_task = owned
+    owned = session._runtime_scope.create_task("preemptive_agent_generation", block())
+    session._preemptive._task = owned
     await started.wait()
 
     async def cancel_after_caught_cancellation() -> int:
@@ -2769,36 +2766,35 @@ async def test_cancel_preemptive_generation_ignores_preexisting_cancellation_cou
             await asyncio.sleep(0)
         assert current.cancelling() == 1
 
-        await runner.cancel_preemptive_generation()
+        await session._preemptive.cancel()
         return current.cancelling()
 
     caller = asyncio.create_task(cancel_after_caught_cancellation())
 
     assert await caller == 1
     assert owned.cancelled()
-    assert runner._preemptive_task is None
-    assert not session._runtime_scope.tasks(TurnRunner._PREEMPTIVE_TASK_NAME)
+    assert session._preemptive._task is None
+    assert not session._runtime_scope.tasks("preemptive_agent_generation")
 
 
 @pytest.mark.asyncio
 async def test_cancel_preemptive_generation_propagates_cancellation_pending_before_entry() -> None:
     session = Session(_config())
-    runner = session._turn_runner
     started = asyncio.Event()
 
     async def block() -> None:
         started.set()
         await asyncio.Event().wait()
 
-    owned = session._runtime_scope.create_task(TurnRunner._PREEMPTIVE_TASK_NAME, block())
-    runner._preemptive_task = owned
+    owned = session._runtime_scope.create_task("preemptive_agent_generation", block())
+    session._preemptive._task = owned
     await started.wait()
 
     async def cancel_with_pending_cancellation() -> None:
         current = asyncio.current_task()
         assert current is not None
         current.cancel()
-        await runner.cancel_preemptive_generation()
+        await session._preemptive.cancel()
 
     caller = asyncio.create_task(cancel_with_pending_cancellation())
     await asyncio.sleep(0)
@@ -2807,7 +2803,7 @@ async def test_cancel_preemptive_generation_propagates_cancellation_pending_befo
     assert caller.done()
     with pytest.raises(asyncio.CancelledError):
         await caller
-    assert runner._preemptive_task is owned
+    assert session._preemptive._task is owned
     owned.cancel()
     with pytest.raises(asyncio.CancelledError):
         await owned
@@ -2820,9 +2816,9 @@ async def test_empty_transcript_drain_propagates_turn_task_cancellation() -> Non
     session = Session(_config(agent=_preemptive_runner(agent, timeout=None)))
     runner = session._turn_runner
     turn = TurnContext("turn-empty-cancel", CancelToken())
-    runner._turn.set(turn)
+    session._turn = turn
     turn.append_stt_segment("hello")
-    await runner.on_stt_final(STTFinal(text="hello", turn_id=turn.id))
+    await session._preemptive.on_stt_final(STTFinal(text="hello", turn_id=turn.id))
     await asyncio.wait_for(agent.started.wait(), timeout=1)
     # The transcript resolves empty at end of speech, so the turn task takes
     # the empty path that only drains the speculative attempt.
@@ -2837,8 +2833,8 @@ async def test_empty_transcript_drain_propagates_turn_task_cancellation() -> Non
         await asyncio.wait_for(eos_task, timeout=1)
     # The hard-cancelled turn task must not run to completion: the turn
     # pointer is left for the superseding turn to manage, not reset here.
-    assert runner._turn.current is turn
-    assert runner._preemptive_task is None
+    assert session._turn is turn
+    assert session._preemptive._task is None
 
 
 @pytest.mark.asyncio
@@ -2851,7 +2847,7 @@ async def test_run_streaming_agent_happy_path_emits_final_and_synthesizes() -> N
     session.event_bus.subscribe(AgentDelta, lambda e: deltas.append(e))
 
     session._turn = TurnContext("turn-happy", CancelToken())
-    await session._turn_runner.run_streaming_agent("hello", token=None)
+    await session._spoken_reply.run("hello", token=None)
 
     assert [delta.text for delta in deltas] == ["Reply."]
     assert len(finals) == 1
@@ -2878,9 +2874,7 @@ async def test_done_only_agent_releases_first_tts_payload_gate() -> None:
     session = Session(_config(agent=DoneOnlyAgent(), tts=tts))
     session._turn = TurnContext("turn-done-only", CancelToken())
 
-    await asyncio.wait_for(
-        session._turn_runner.run_streaming_agent("hello", token=None), timeout=0.5
-    )
+    await asyncio.wait_for(session._spoken_reply.run("hello", token=None), timeout=0.5)
 
     assert tts.synthesized_texts == ["Done only."]
 
@@ -2892,23 +2886,22 @@ async def test_run_streaming_agent_ignores_independently_cancelled_tts_task(
     session = Session(_config())
     session._turn = TurnContext("turn-cancelled-tts", CancelToken())
 
-    async def _cancel_tts_consumer(_st: _StreamingTtsState) -> None:
+    async def _cancel_tts_consumer(_st: _Reply) -> None:
         raise asyncio.CancelledError
 
-    monkeypatch.setattr(session._turn_runner, "_consume_tts_payloads", _cancel_tts_consumer)
+    monkeypatch.setattr(session._spoken_reply, "_consume_tts_payloads", _cancel_tts_consumer)
 
-    await session._turn_runner.run_streaming_agent("hello", token=None)
+    await session._spoken_reply.run("hello", token=None)
 
 
 @pytest.mark.asyncio
 async def test_stale_tts_settlement_preserves_successor_turn() -> None:
     session = Session(_config())
-    runner = session._turn_runner
     old_turn = TurnContext("turn-before-barge-in", CancelToken())
-    runner._turn.set(old_turn)
-    state = _StreamingTtsState(
+    session._turn = old_turn
+    state = _Reply(
         turn=old_turn,
-        identity=runner._turn.capture_identity(),
+        identity=session._turn_lifecycle.capture_identity(),
         activity=session._turn_manager.capture_activity(),
         token=old_turn.cancel_token,
         queue=asyncio.Queue(),
@@ -2919,10 +2912,10 @@ async def test_stale_tts_settlement_preserves_successor_turn() -> None:
     state.agent_output_settled.set()
 
     successor = TurnContext("turn-after-barge-in", CancelToken())
-    runner._turn.set(successor)
+    session._turn = successor
     session._turn_manager._transition(TurnManagerState.USER_SPEAKING, reason="test", observe=False)
 
-    await runner._settle_turn_after_tts(state)
+    await session._spoken_reply._settle_turn_after_tts(state)
 
     assert session._turn is successor
     assert session._turn_lifecycle.generation == successor.generation
@@ -2933,12 +2926,11 @@ async def test_stale_tts_settlement_preserves_successor_turn() -> None:
 @pytest.mark.asyncio
 async def test_stale_tts_settlement_rejects_same_object_republication() -> None:
     session = Session(_config())
-    runner = session._turn_runner
     turn = TurnContext("turn-reissued", CancelToken())
-    runner._turn.set(turn)
-    state = _StreamingTtsState(
+    session._turn = turn
+    state = _Reply(
         turn=turn,
-        identity=runner._turn.capture_identity(),
+        identity=session._turn_lifecycle.capture_identity(),
         activity=session._turn_manager.capture_activity(),
         token=turn.cancel_token,
         queue=asyncio.Queue(),
@@ -2947,10 +2939,10 @@ async def test_stale_tts_settlement_rejects_same_object_republication() -> None:
     state.playback_started = False
     state.agent_output_settled.set()
 
-    runner._turn.set(turn)
+    session._turn = turn
     session._turn_manager._transition(TurnManagerState.USER_SPEAKING, reason="test", observe=False)
 
-    await runner._settle_turn_after_tts(state)
+    await session._spoken_reply._settle_turn_after_tts(state)
 
     assert session._turn is turn
     assert session._turn_manager.state == TurnManagerState.USER_SPEAKING
@@ -2959,13 +2951,12 @@ async def test_stale_tts_settlement_rejects_same_object_republication() -> None:
 @pytest.mark.asyncio
 async def test_stale_tts_settlement_rejects_same_state_activity_republication() -> None:
     session = Session(_config())
-    runner = session._turn_runner
     turn = TurnContext("turn-activity-reissued", CancelToken())
-    runner._turn.set(turn)
+    session._turn = turn
     session._turn_manager._transition(TurnManagerState.BOT_SPEAKING, reason="test", observe=False)
-    state = _StreamingTtsState(
+    state = _Reply(
         turn=turn,
-        identity=runner._turn.capture_identity(),
+        identity=session._turn_lifecycle.capture_identity(),
         activity=session._turn_manager.capture_activity(),
         token=turn.cancel_token,
         queue=asyncio.Queue(),
@@ -2975,7 +2966,7 @@ async def test_stale_tts_settlement_rejects_same_state_activity_republication() 
     state.agent_output_settled.set()
 
     session._turn_manager._transition(TurnManagerState.BOT_SPEAKING, reason="test", observe=False)
-    await runner._settle_turn_after_tts(state)
+    await session._spoken_reply._settle_turn_after_tts(state)
 
     assert session._turn is turn
     assert session._turn_manager.state is TurnManagerState.BOT_SPEAKING
@@ -2986,13 +2977,12 @@ async def test_tts_result_does_not_stamp_republished_turn(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     session = Session(_config())
-    runner = session._turn_runner
     turn = TurnContext("reissued-during-tts", CancelToken())
-    runner._turn.set(turn)
+    session._turn = turn
     session._turn_manager._transition(TurnManagerState.BOT_SPEAKING, reason="test", observe=False)
-    state = _StreamingTtsState(
+    state = _Reply(
         turn=turn,
-        identity=runner._turn.capture_identity(),
+        identity=session._turn_lifecycle.capture_identity(),
         activity=session._turn_manager.capture_activity(),
         token=turn.cancel_token,
         queue=asyncio.Queue(),
@@ -3016,10 +3006,10 @@ async def test_tts_result_does_not_stamp_republished_turn(
         return TTSSynthResult(first_audio_time=123.0)
 
     monkeypatch.setattr(session._tts_scheduler.synthesizer, "synthesize", _synthesize)
-    consuming = asyncio.create_task(runner._synthesize_queued_payloads(state))
+    consuming = asyncio.create_task(session._spoken_reply._synthesize_queued_payloads(state))
     await synthesis_started.wait()
 
-    runner._turn.set(turn)
+    session._turn = turn
     release_synthesis.set()
     await consuming
 
@@ -3033,9 +3023,9 @@ async def test_on_turn_ended_rejects_same_state_activity_republication(
     session = Session(_config())
     runner = session._turn_runner
     turn = TurnContext("turn-processing-reissued", CancelToken())
-    runner._turn.set(turn)
+    session._turn = turn
     session._turn_manager._transition(TurnManagerState.PROCESSING, reason="test", observe=False)
-    identity = runner._turn.capture_identity()
+    identity = session._turn_lifecycle.capture_identity()
     activity = session._turn_manager.capture_activity()
     handle_end_of_speech = AsyncMock()
     monkeypatch.setattr(runner, "handle_end_of_speech", handle_end_of_speech)
@@ -3059,7 +3049,7 @@ async def test_run_streaming_agent_action_drain_triggers_stop() -> None:
     session.stop = AsyncMock()
     session._turn = TurnContext("turn-stop", CancelToken())
 
-    await session._turn_runner.run_streaming_agent("hello", token=None)
+    await session._spoken_reply.run("hello", token=None)
 
     session.stop.assert_awaited_once()
     # The speaking path must settle the queue exactly once: pinning these here
@@ -3089,7 +3079,7 @@ async def test_run_streaming_agent_quiet_turn_still_drains_actions() -> None:
     session.stop = AsyncMock()
     session._turn = TurnContext("turn-quiet", CancelToken())
 
-    result = await session._turn_runner.run_streaming_agent("hello", token=None)
+    result = await session._spoken_reply.run("hello", token=None)
 
     assert result == ""
     session.stop.assert_awaited_once()
@@ -3105,7 +3095,7 @@ async def test_run_streaming_agent_quiet_turn_drains_transfer_call() -> None:
     session = Session(_config(agent=_QuietStreamingAgent(), session_actions=actions))
     session._turn = TurnContext("turn-quiet-transfer", CancelToken())
 
-    await session._turn_runner.run_streaming_agent("hello", token=None)
+    await session._spoken_reply.run("hello", token=None)
 
     assert not actions.has_pending
     assert not actions.no_interrupt
@@ -3130,7 +3120,7 @@ async def test_run_streaming_agent_cancelled_quiet_turn_fences_actions() -> None
     token.cancel()
     session._turn = TurnContext("turn-quiet-cancelled", token)
 
-    await session._turn_runner.run_streaming_agent("hello", token=token)
+    await session._spoken_reply.run("hello", token=token)
 
     session.stop.assert_not_awaited()
     assert not actions.has_pending
@@ -3177,7 +3167,7 @@ async def test_run_streaming_agent_suppressed_playback_still_drains_actions() ->
     session.stop = AsyncMock()
     session._turn = TurnContext("turn-suppressed-action", CancelToken())
 
-    turn_task = asyncio.create_task(session._turn_runner.run_streaming_agent("hello", token=None))
+    turn_task = asyncio.create_task(session._spoken_reply.run("hello", token=None))
     await asyncio.sleep(0)
     await session.cancel_tts_playback()
     assert session._tts_scheduler.is_playback_suppressed is True
@@ -3201,7 +3191,7 @@ async def test_agent_failure_fallback_keeps_turn_owned_until_tts_settles() -> No
         )
     )
     turn = TurnContext("turn-fallback", CancelToken())
-    session._turn_runner._turn.set(turn)
+    session._turn = turn
     session._turn_manager._transition(TurnManagerState.PROCESSING, reason="test", observe=False)
     lifecycle: list[str] = []
 
@@ -3222,7 +3212,7 @@ async def test_agent_failure_fallback_keeps_turn_owned_until_tts_settles() -> No
         lambda _event: lifecycle.append("stopped"),
     )
 
-    await session._turn_runner.run_streaming_agent("hello", turn.cancel_token)
+    await session._spoken_reply.run("hello", turn.cancel_token)
 
     assert tts.synthesized_texts == ["Please try again."]
     assert lifecycle == ["started", "audio", "stopped"]
@@ -3241,11 +3231,11 @@ async def test_agent_failure_fallback_respects_playback_suppression() -> None:
         )
     )
     turn = TurnContext("turn-suppressed-fallback", CancelToken())
-    session._turn_runner._turn.set(turn)
+    session._turn = turn
     session._turn_manager._transition(TurnManagerState.PROCESSING, reason="test", observe=False)
     session._tts_scheduler.set_playback_suppressed(True)
 
-    await session._turn_runner.run_streaming_agent("hello", turn.cancel_token)
+    await session._spoken_reply.run("hello", turn.cancel_token)
 
     assert tts.synthesized_texts == []
 
@@ -3273,7 +3263,7 @@ async def test_agent_failure_fallback_respects_classification_gate() -> None:
         )
     )
     turn = TurnContext("turn-gated-fallback", CancelToken())
-    session._turn_runner._turn.set(turn)
+    session._turn = turn
     session._turn_manager._transition(TurnManagerState.PROCESSING, reason="test", observe=False)
     audio_events: list[TTSAudio] = []
     lifecycle: list[str] = []
@@ -3287,7 +3277,7 @@ async def test_agent_failure_fallback_respects_classification_gate() -> None:
         lambda _event: lifecycle.append("stopped"),
     )
 
-    await session._turn_runner.run_streaming_agent("hello", turn.cancel_token)
+    await session._spoken_reply.run("hello", turn.cancel_token)
 
     assert tts.synthesized_texts == ["Please try again."]
     assert len(audio_events) == 1
@@ -3332,7 +3322,7 @@ async def test_gated_opener_preserves_turn_when_gate_flushes_mid_synthesis() -> 
     turn = TurnContext("turn-gated", CancelToken())
     session._turn = turn
 
-    await session._turn_runner.run_streaming_agent("hello", token=None)
+    await session._spoken_reply.run("hello", token=None)
 
     assert tts.synthesized_texts == ["Reply."]  # synthesis ran while gated
     assert gate.buffering is False  # gate flushed mid/post synthesis
@@ -3373,7 +3363,7 @@ async def test_barge_in_cancels_streaming_agent() -> None:
     session.event_bus.subscribe(AgentFinal, seen.append)
     before = asyncio.all_tasks()
 
-    task = asyncio.create_task(session._turn_runner.run_streaming_agent("hello", token=token))
+    task = asyncio.create_task(session._spoken_reply.run("hello", token=token))
     # Let the agent stream a bit.
     await asyncio.sleep(0.05)
     token.cancel()
@@ -3433,7 +3423,7 @@ async def test_agent_failure_emits_error_event() -> None:
     session.event_bus.subscribe(Error, lambda e: errors.append(e))
 
     session._turn = TurnContext("turn-err", CancelToken())
-    await session._turn_runner.run_streaming_agent("hello", token=None)
+    await session._spoken_reply.run("hello", token=None)
 
     assert any(e.stage == ErrorStage.AGENT for e in errors)
 
@@ -3445,7 +3435,7 @@ async def test_tts_streaming_failure_emits_error_event() -> None:
     session.event_bus.subscribe(Error, lambda e: errors.append(e))
 
     session._turn = TurnContext("turn-tts-err", CancelToken())
-    await session._turn_runner.run_streaming_agent("hello", token=None)
+    await session._spoken_reply.run("hello", token=None)
 
     assert any(e.stage == ErrorStage.TTS for e in errors)
 
@@ -3460,7 +3450,7 @@ async def test_tts_lifecycle_failure_finishes_bot_speaking_turn() -> None:
     session.event_bus.subscribe(BotStartedSpeaking, _fail_after_bot_start)
     session._turn = TurnContext("turn-bot-start-err", CancelToken())
 
-    await session._turn_runner.run_streaming_agent("hello", token=None)
+    await session._spoken_reply.run("hello", token=None)
 
     assert session._turn_manager.state == TurnManagerState.IDLE
 
@@ -3472,7 +3462,7 @@ async def test_agent_and_tts_streaming_failures_emit_pipeline_exception_group() 
     session.event_bus.subscribe(Error, lambda e: errors.append(e))
 
     session._turn = TurnContext("turn-group-err", CancelToken())
-    await session._turn_runner.run_streaming_agent("hello", token=None)
+    await session._spoken_reply.run("hello", token=None)
 
     groups = [
         e.exception
@@ -3541,7 +3531,7 @@ async def test_send_text_rechecks_admission_after_waiting_for_prior_work() -> No
         await release_cancel.wait()
         return True
 
-    session._turn_runner.cancel_application_prompt = pause_cancel_application_prompt  # type: ignore[method-assign]
+    session._application_turns.cancel_application_prompt = pause_cancel_application_prompt  # type: ignore[method-assign]
     sending = asyncio.create_task(session.send_text("hello"))
     await asyncio.wait_for(entered_cancel.wait(), timeout=0.25)
 
@@ -3550,8 +3540,8 @@ async def test_send_text_rechecks_admission_after_waiting_for_prior_work() -> No
 
     with pytest.raises(RuntimeError, match="Session is stopping"):
         await asyncio.wait_for(sending, timeout=0.25)
-    assert session._turn_runner.active_text_turn is None
-    assert session._turn_runner.text_turn_cancel_token is None
+    assert session._application_turns.active_text_turn is None
+    assert session._application_turns.text_turn_cancel_token is None
 
 
 @pytest.mark.asyncio
@@ -3568,14 +3558,10 @@ async def test_send_text_task_is_runtime_scoped_and_journaled() -> None:
     response = await session.send_text("hello")
 
     assert response == "Reply."
-    assert session._turn_runner.active_text_turn is None
-    assert session._turn_runner.text_turn_cancel_token is None
-    assert not session._runtime_scope.tasks(TurnRunner._TEXT_TURN_TASK_NAME)
-    records = [
-        record
-        for record in journal.read()
-        if record.data.get("task_name") == TurnRunner._TEXT_TURN_TASK_NAME
-    ]
+    assert session._application_turns.active_text_turn is None
+    assert session._application_turns.text_turn_cancel_token is None
+    assert not session._runtime_scope.tasks("text_turn")
+    records = [record for record in journal.read() if record.data.get("task_name") == "text_turn"]
     assert [record.name for record in records] == ["task_scheduled", "task_completed"]
     assert records[0].turn_id is not None
     assert records[0].turn_id == records[1].turn_id
@@ -3901,7 +3887,7 @@ async def test_tts_consumer_starts_before_agent_consumer() -> None:
     session.event_bus.subscribe(AgentFinal, lambda _e: started.append("final"))
 
     session._turn = TurnContext("turn-ord", CancelToken())
-    await session._turn_runner.run_streaming_agent("hello", token=None)
+    await session._spoken_reply.run("hello", token=None)
     # The TTS consumer fires bot_started_speaking on the first non-cancelled
     # payload, which happens before the agent's final event is emitted.
     assert "bot" in started
@@ -3935,7 +3921,7 @@ async def test_first_tts_provider_overlaps_agent_delta_handler() -> None:
     session.event_bus.subscribe(BotStartedSpeaking, lambda _event: order.append("bot_started"))
     session._turn = TurnContext("turn-overlap-delta", CancelToken())
 
-    run_task = asyncio.create_task(session._turn_runner.run_streaming_agent("hello", token=None))
+    run_task = asyncio.create_task(session._spoken_reply.run("hello", token=None))
     try:
         await asyncio.wait_for(handler_started.wait(), timeout=0.5)
         await asyncio.wait_for(tts.started.wait(), timeout=0.5)
@@ -3954,7 +3940,7 @@ async def test_first_tts_lifecycle_rechecks_identity_after_delta_handler() -> No
     bot_started: list[BotStartedSpeaking] = []
     session = Session(_config())
     turn = TurnContext("reissued-during-first-tts-lifecycle", CancelToken())
-    session._turn_runner._turn.set(turn)
+    session._turn = turn
 
     async def _block_delta(_event: AgentDelta) -> None:
         handler_started.set()
@@ -3962,10 +3948,10 @@ async def test_first_tts_lifecycle_rechecks_identity_after_delta_handler() -> No
 
     session.event_bus.subscribe(AgentDelta, _block_delta)
     session.event_bus.subscribe(BotStartedSpeaking, bot_started.append)
-    running = asyncio.create_task(session._turn_runner.run_streaming_agent("hello", token=None))
+    running = asyncio.create_task(session._spoken_reply.run("hello", token=None))
     await handler_started.wait()
 
-    session._turn_runner._turn.set(turn)
+    session._turn = turn
     release_handler.set()
     await running
 
@@ -3999,14 +3985,14 @@ async def test_voice_stream_suppresses_output_yielded_after_identity_republicati
     tts = FakeTTS()
     session = Session(_config(agent=agent, tts=tts))
     turn = TurnContext("reissued-before-agent-delta", CancelToken())
-    session._turn_runner._turn.set(turn)
+    session._turn = turn
     output: list[Event] = []
     session.event_bus.subscribe(AgentDelta, output.append)
     session.event_bus.subscribe(AgentFinal, output.append)
-    running = asyncio.create_task(session._turn_runner.run_streaming_agent("hello", token=None))
+    running = asyncio.create_task(session._spoken_reply.run("hello", token=None))
     await agent.started.wait()
 
-    session._turn_runner._turn.set(turn)
+    session._turn = turn
     agent.release.set()
 
     assert await running == ""
@@ -4045,7 +4031,7 @@ async def test_first_tts_provider_starts_before_terminal_agent_event() -> None:
     session = Session(_config(tts=tts, agent=OrderingAgent()))
     session._turn = TurnContext("turn-prioritize-tts", CancelToken())
 
-    await session._turn_runner.run_streaming_agent("hello", token=None)
+    await session._spoken_reply.run("hello", token=None)
 
     assert provider_started_before_done is True
 
@@ -4078,9 +4064,7 @@ async def test_agent_delta_handler_failure_rejects_speculative_tts() -> None:
     event_bus.subscribe(Error, errors.append)
     session._turn = TurnContext("turn-reject-delta", CancelToken())
 
-    await asyncio.wait_for(
-        session._turn_runner.run_streaming_agent("hello", token=None), timeout=0.5
-    )
+    await asyncio.wait_for(session._spoken_reply.run("hello", token=None), timeout=0.5)
 
     assert tts.started.is_set()
     assert bot_started == []
@@ -4092,7 +4076,6 @@ async def test_agent_delta_handler_failure_rejects_speculative_tts() -> None:
 async def test_first_tts_lifecycle_wait_is_outside_agent_timeout(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import easycat.session._turn_runner as turn_runner_module
 
     lifecycle_started = asyncio.Event()
     release_lifecycle = asyncio.Event()
@@ -4108,10 +4091,10 @@ async def test_first_tts_lifecycle_wait_is_outside_agent_timeout(
         agent_wait_finished.set()
 
     session.event_bus.subscribe(BotStartedSpeaking, _block_lifecycle)
-    monkeypatch.setattr(turn_runner_module, "with_agent_timeout", _observe_agent_wait)
+    monkeypatch.setattr("easycat.session._spoken_reply.with_agent_timeout", _observe_agent_wait)
     session._turn = TurnContext("turn-lifecycle-timeout", CancelToken())
 
-    run_task = asyncio.create_task(session._turn_runner.run_streaming_agent("hello", token=None))
+    run_task = asyncio.create_task(session._spoken_reply.run("hello", token=None))
     try:
         await asyncio.wait_for(lifecycle_started.wait(), timeout=0.5)
         await asyncio.wait_for(agent_wait_finished.wait(), timeout=0.5)
@@ -4132,9 +4115,9 @@ async def test_first_synthesis_is_cancelled_and_drained_with_consumer(
     session = Session(_config())
     turn = TurnContext("turn-owned-first-synthesis", CancelToken())
     session._turn = turn
-    state = _StreamingTtsState(
+    state = _Reply(
         turn=turn,
-        identity=session._turn_runner._turn.capture_identity(),
+        identity=session._turn_lifecycle.capture_identity(),
         activity=session._turn_manager.capture_activity(),
         token=turn.cancel_token,
         queue=asyncio.Queue(),
@@ -4170,7 +4153,7 @@ async def test_first_synthesis_is_cancelled_and_drained_with_consumer(
         _begin_synthesis,
     )
 
-    consumer = asyncio.create_task(session._turn_runner._synthesize_queued_payloads(state))
+    consumer = asyncio.create_task(session._spoken_reply._synthesize_queued_payloads(state))
     await asyncio.wait_for(provider_started.wait(), timeout=0.5)
     consumer.cancel()
 
@@ -4196,7 +4179,7 @@ async def test_run_streaming_agent_emits_bot_stopped_after_drain() -> None:
 
     session.event_bus.subscribe(BotStoppedSpeaking, _record_stopped)
     session._begin_turn("turn-stop2", CancelToken())
-    await session._turn_runner.run_streaming_agent("hello", token=None)
+    await session._spoken_reply.run("hello", token=None)
     assert len(stopped) == 1
     assert order == ["agent_final", "bot_stopped"]
 
@@ -4210,7 +4193,7 @@ async def test_agent_phase_failure_releases_tts_settlement(
     captured_tts_task: asyncio.Task[None] | None = None
 
     async def _fail_lifecycle_wait(
-        _state: _StreamingTtsState,
+        _state: _Reply,
         tts_task: asyncio.Task[None],
     ) -> None:
         nonlocal captured_tts_task
@@ -4219,13 +4202,13 @@ async def test_agent_phase_failure_releases_tts_settlement(
         raise RuntimeError("lifecycle wait failed")
 
     monkeypatch.setattr(
-        session._turn_runner,
+        session._spoken_reply,
         "_await_first_tts_lifecycle_ready",
         _fail_lifecycle_wait,
     )
 
     with pytest.raises(RuntimeError, match="lifecycle wait failed"):
-        await session._turn_runner.run_streaming_agent("hello", token=None, turn=turn)
+        await session._spoken_reply.run("hello", token=None, turn=turn)
 
     assert captured_tts_task is not None
     await asyncio.wait_for(
@@ -4246,7 +4229,7 @@ async def test_agent_final_cancellation_drains_tts_consumer(
     turn = TurnContext("turn-agent-final-cancel", CancelToken())
     session._turn = turn
 
-    async def _blocked_tts_consumer(state: _StreamingTtsState) -> None:
+    async def _blocked_tts_consumer(state: _Reply) -> None:
         tts_consumer_started.set()
         state.first_tts_lifecycle_ready.set()
         try:
@@ -4259,15 +4242,13 @@ async def test_agent_final_cancellation_drains_tts_consumer(
         await never_release.wait()
 
     monkeypatch.setattr(
-        session._turn_runner,
+        session._spoken_reply,
         "_consume_tts_payloads",
         _blocked_tts_consumer,
     )
     session.event_bus.subscribe(AgentFinal, _blocked_final_handler)
 
-    run_task = asyncio.create_task(
-        session._turn_runner.run_streaming_agent("hello", token=None, turn=turn)
-    )
+    run_task = asyncio.create_task(session._spoken_reply.run("hello", token=None, turn=turn))
     await asyncio.wait_for(tts_consumer_started.wait(), timeout=0.5)
     await asyncio.wait_for(final_handler_started.wait(), timeout=0.5)
     run_task.cancel()
@@ -4290,7 +4271,7 @@ async def test_run_streaming_agent_records_total_latency_metric() -> None:
     turn.end_time = time.monotonic() - 1.0
     session._turn = turn
 
-    await session._turn_runner.run_streaming_agent("hello", token=None, turn=turn)
+    await session._spoken_reply.run("hello", token=None, turn=turn)
 
     metric = next(record for record in journal.read() if record.name == "turn_total_latency_ms")
     assert metric.kind == JournalRecordKind.METRIC
@@ -4347,7 +4328,7 @@ async def test_suppressed_playback_keeps_draining_a_streaming_producer() -> None
     session.event_bus.subscribe(Error, lambda e: errors.append(e))
 
     session._turn = TurnContext("turn-suppressed", CancelToken())
-    turn_task = asyncio.create_task(session._turn_runner.run_streaming_agent("hello", token=None))
+    turn_task = asyncio.create_task(session._spoken_reply.run("hello", token=None))
     await asyncio.sleep(0)
 
     await session.cancel_tts_playback()
@@ -4419,7 +4400,7 @@ async def test_agent_timeout_delivers_the_stop_sentinel_on_a_full_queue() -> Non
 
     session._turn = TurnContext("turn-sentinel", CancelToken())
     await asyncio.wait_for(
-        session._turn_runner.run_streaming_agent("hello", token=None),
+        session._spoken_reply.run("hello", token=None),
         timeout=20,
     )
 
@@ -4472,7 +4453,7 @@ async def test_agent_timeout_after_the_runner_timeout_still_ends_the_turn() -> N
     session._turn = TurnContext("turn-two-timeouts", CancelToken())
 
     await asyncio.wait_for(
-        session._turn_runner.run_streaming_agent("hello", token=None),
+        session._spoken_reply.run("hello", token=None),
         timeout=10,
     )
 
@@ -4502,7 +4483,7 @@ async def test_long_reply_after_a_tts_failure_still_ends_the_turn() -> None:
     session._turn = TurnContext("turn-tts-down", CancelToken())
 
     await asyncio.wait_for(
-        session._turn_runner.run_streaming_agent("hello", token=None),
+        session._spoken_reply.run("hello", token=None),
         timeout=10,
     )
 
@@ -4539,7 +4520,7 @@ async def test_agent_timeout_emits_error() -> None:
     session.event_bus.subscribe(Error, lambda e: errors.append(e))
 
     session._turn = TurnContext("turn-timeout", CancelToken())
-    await session._turn_runner.run_streaming_agent("hello", token=None)
+    await session._spoken_reply.run("hello", token=None)
     assert any(e.stage == ErrorStage.AGENT for e in errors)
 
 
@@ -4551,7 +4532,6 @@ def test_negative_interruption_settings_count_as_zero() -> None:
             interruption_ack_tail_cap_ms=-500,
         )
     )
-    runner = session._turn_runner
-    assert runner._interruption_latency_ms == 0
-    assert runner._interruption_ack_stale_ms == 0
-    assert runner._interruption_ack_tail_cap_ms == 0
+    assert session._spoken_reply._interruption_latency_ms == 0
+    assert session._spoken_reply._interruption_ack_stale_ms == 0
+    assert session._spoken_reply._interruption_ack_tail_cap_ms == 0

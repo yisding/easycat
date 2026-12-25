@@ -84,6 +84,15 @@ class TurnPublication:
     identity: Lease[TurnContext | None] | None = None
     admission_rejected: bool = False
 
+    def owns(self, turn: TurnContext) -> bool:
+        """Whether ``turn`` is still the current one, and still in the same state."""
+        return bool(
+            self.identity is not None
+            and self.identity.holds(turn)
+            and self.activity is not None
+            and self.activity.guard()
+        )
+
 
 class TurnMode(enum.Enum):
     """Turn detection mode."""

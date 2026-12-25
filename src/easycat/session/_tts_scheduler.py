@@ -122,12 +122,7 @@ class TTSScheduler:
 
     @property
     def active_turn_task(self) -> asyncio.Task[None] | None:
-        """The in-flight ``TurnRunner.on_turn_ended`` task for the active turn.
-
-        This is the *whole* end-of-turn coroutine (STT finalize → agent stream →
-        TTS), not just the TTS synthesis step. Cancelling it aborts the agent
-        stream, so ``Session.cancel_tts_playback`` must leave it running.
-        """
+        """The ``TurnRunner.on_turn_ended`` task: the agent's stream and the TTS both."""
         return self._current_tts_task
 
     @active_turn_task.setter
@@ -184,11 +179,7 @@ class TTSScheduler:
         identity: Lease[TurnContext | None] | None = None,
         activity: Lease[TurnManagerState] | None = None,
     ) -> bool:
-        """Run the end-of-turn actions → playout → stop → clear sequence.
-
-        The single owner of the bot-speaking stop / turn-clear decision:
-        the streaming agent path (``TurnRunner._process_tts``) calls this
-        so the barge-in / clear semantics live in exactly one place.
+        """End a turn that spoke: run its actions, wait for the playout, and clear it.
 
         The manager stays in BOT_SPEAKING until the listener has heard the
         reply, not merely until it has been synthesized. Speech during that

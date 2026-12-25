@@ -397,9 +397,9 @@ async def test_force_stop_from_runtime_owned_turn_task_closes_and_cancels_siblin
         if owner_kind == "voice":
             session._tts_scheduler.active_turn_task = current
         elif owner_kind == "text":
-            session._turn_runner._active_text_turn = current
+            session._application_turns._active_text_turn = current
         else:
-            session._turn_runner._preemptive_task = current
+            session._preemptive._task = current
         await session.event_bus.emit(AgentFinal(text="done"))
 
     owner_task = session._runtime_scope.create_task("on_turn_ended", active_turn_work())

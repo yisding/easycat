@@ -167,7 +167,7 @@ sequenceDiagram
     R->>R: settle final text, errors, history, state
 ```
 
-`run_streaming_agent()` launches two owned tasks:
+`SpokenReply.run()` launches two owned tasks:
 
 1. an agent consumer that converts bridge events into session events and TTS
    payloads; and

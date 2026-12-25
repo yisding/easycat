@@ -167,7 +167,7 @@ async def test_streaming_strip_markdown_writes_journal_record():
     session._turn = TurnContext("turn-stream-markdown", CancelToken())
     session._action_runner.drain = AsyncMock(return_value=False)
 
-    await session._turn_runner.run_streaming_agent("help", token=None)
+    await session._spoken_reply.run("help", token=None)
 
     records = [record for record in journal.read() if record.name == "markdown_stripped"]
     assert len(records) == 1
@@ -594,13 +594,13 @@ async def test_streaming_strip_markdown_failed_turn_does_not_rewrite_prior_histo
     )
 
     session._turn = TurnContext("turn-1", CancelToken())
-    await session._turn_runner.run_streaming_agent("first", token=None)
+    await session._spoken_reply.run("first", token=None)
     assert runner.history[-1]["role"] == "assistant"
     assert runner.history[-1]["content"] == "First answer."
     history_after_success = [entry.copy() for entry in runner.history]
 
     session._turn = TurnContext("turn-2", CancelToken())
-    await session._turn_runner.run_streaming_agent("second", token=None)
+    await session._spoken_reply.run("second", token=None)
     assert runner.history == history_after_success
 
 

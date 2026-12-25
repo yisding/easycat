@@ -562,7 +562,7 @@ async def test_graceful_stop_rejects_new_application_prompt_during_drain():
 async def test_prompt_waiting_for_turn_lock_cannot_launch_after_stop():
     bridge = ContextCapturingBridge()
     session = _prompt_session(bridge)
-    lock = session._turn_runner._agent_turn_lock
+    lock = session._application_turns._agent_turn_lock
     await lock.acquire()
     prompt = asyncio.create_task(session.prompt_agent("late prompt", role="user", speak=False))
     await asyncio.sleep(0)
@@ -1110,7 +1110,7 @@ async def test_streaming_done_terminates_session_consumption() -> None:
     session.event_bus.subscribe(ToolCallStarted, lambda e: tool_started.append(e))
 
     session._turn = TurnContext("test-turn", CancelToken())
-    await session._turn_runner.run_streaming_agent("hello", token=None)
+    await session._spoken_reply.run("hello", token=None)
 
     assert [event.text for event in deltas] == ["Alpha."]
     assert len(finals) == 1
@@ -1165,9 +1165,7 @@ async def test_streaming_done_stops_unbounded_session_consumption() -> None:
     session.event_bus.subscribe(AgentFinal, lambda e: finals.append(e))
 
     session._turn = TurnContext("test-turn", CancelToken())
-    await asyncio.wait_for(
-        session._turn_runner.run_streaming_agent("hello", token=None), timeout=0.2
-    )
+    await asyncio.wait_for(session._spoken_reply.run("hello", token=None), timeout=0.2)
 
     assert len(finals) == 1
     assert finals[0].text == "Alpha."
@@ -1196,7 +1194,7 @@ async def test_streaming_structured_only_done_emits_final_without_tts() -> None:
     session.event_bus.subscribe(AgentFinal, lambda e: finals.append(e))
 
     session._turn = TurnContext("test-turn", CancelToken())
-    await session._turn_runner.run_streaming_agent("hello", token=None)
+    await session._spoken_reply.run("hello", token=None)
 
     assert len(finals) == 1
     assert finals[0].text == ""
@@ -1225,7 +1223,7 @@ async def test_streaming_done_only_bridge_synthesizes_audio() -> None:
     session.event_bus.subscribe(AgentFinal, lambda e: finals.append(e))
 
     session._turn = TurnContext("test-turn", CancelToken())
-    await session._turn_runner.run_streaming_agent("hello", token=None)
+    await session._spoken_reply.run("hello", token=None)
 
     assert len(finals) == 1
     assert finals[0].text == "Hello from done-only bridge."
@@ -1257,9 +1255,9 @@ async def test_streaming_agent_timeout_does_not_poison_next_turn() -> None:
     session.event_bus.subscribe(AgentFinal, lambda e: finals.append(e))
 
     session._turn = TurnContext("turn-1", CancelToken())
-    await session._turn_runner.run_streaming_agent("first", token=None)
+    await session._spoken_reply.run("first", token=None)
     session._turn = TurnContext("turn-2", CancelToken())
-    await session._turn_runner.run_streaming_agent("second", token=None)
+    await session._spoken_reply.run("second", token=None)
 
     assert len(errors) == 1
     assert errors[0].stage == ErrorStage.AGENT
@@ -1310,7 +1308,7 @@ async def test_streaming_agent_timeout_cancels_before_error_dispatch() -> None:
     session.event_bus.subscribe(AgentFinal, lambda event: finals.append(event))
     session._turn = TurnContext("turn-1", CancelToken())
 
-    await session._turn_runner.run_streaming_agent("first", token=None)
+    await session._spoken_reply.run("first", token=None)
 
     assert len(errors) == 1
     assert isinstance(errors[0].exception, AgentTimeoutError)
@@ -1358,7 +1356,7 @@ async def test_streaming_agent_timeout_drains_cleanup_before_error_dispatch() ->
     session.event_bus.subscribe(Error, record_error)
     session._turn = TurnContext("turn-1", CancelToken())
 
-    await session._turn_runner.run_streaming_agent("first", token=None)
+    await session._spoken_reply.run("first", token=None)
 
     assert cleanup_seen_by_handler == [True]
 
@@ -1387,9 +1385,9 @@ async def test_streaming_tts_timeout_does_not_poison_next_turn() -> None:
     session.event_bus.subscribe(AgentFinal, lambda e: finals.append(e))
 
     session._turn = TurnContext("turn-1", CancelToken())
-    await session._turn_runner.run_streaming_agent("first", token=None)
+    await session._spoken_reply.run("first", token=None)
     session._turn = TurnContext("turn-2", CancelToken())
-    await session._turn_runner.run_streaming_agent("second", token=None)
+    await session._spoken_reply.run("second", token=None)
 
     assert len(errors) == 1
     assert errors[0].stage == ErrorStage.TTS
@@ -1710,7 +1708,7 @@ async def test_turn_control_from_spoken_prompt_handler_settles(
         await asyncio.wait_for(handler_done.wait(), timeout=2.0)
         assert await asyncio.wait_for(prompt, timeout=2.0) == "Quick reply."
         assert session._turn_manager.state is TurnManagerState.IDLE
-        assert session._turn_runner.active_application_prompt is None
+        assert session._application_turns.active_application_prompt is None
     finally:
         if not prompt.done():
             prompt.cancel()
@@ -1958,7 +1956,7 @@ async def test_streaming_done_flushes_tts_before_stream_cleanup_finishes():
     )
 
     session._turn = TurnContext("test-turn", CancelToken())
-    task = asyncio.create_task(session._turn_runner.run_streaming_agent("hello", token=None))
+    task = asyncio.create_task(session._spoken_reply.run("hello", token=None))
     await asyncio.wait_for(tts.started.wait(), timeout=0.2)
     await task
 
@@ -1994,9 +1992,7 @@ async def test_streaming_turn_does_not_clear_newer_turn_id() -> None:
 
     old_turn = TurnContext("turn-old", CancelToken())
     session._turn = old_turn
-    task = asyncio.create_task(
-        session._turn_runner.run_streaming_agent("hello", token=None, turn=old_turn)
-    )
+    task = asyncio.create_task(session._spoken_reply.run("hello", token=None, turn=old_turn))
     await asyncio.sleep(0.01)
     # A newer turn supersedes the old one while the stream is still running.
     session._turn = TurnContext("turn-new", CancelToken())

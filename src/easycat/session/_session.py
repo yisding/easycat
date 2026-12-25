@@ -270,6 +270,10 @@ class Session:
         self._audio_router = components.audio_router
         self._stt_committer = components.stt_committer
         self._tts_scheduler = components.tts_scheduler
+        self._preemptive = components.preemptive
+        self._spoken_reply = components.spoken_reply
+        self._application_turns = components.application_turns
+        self._turn_start = components.turn_start
         self._turn_runner = components.turn_runner
         self._greeting = components.greeting
 
@@ -415,7 +419,7 @@ class Session:
             )
         self._raise_if_stopped()
         with self._lifecycle.active_for_one_call():
-            return await self._turn_runner.send_text(
+            return await self._application_turns.send_text(
                 text,
                 admit=lambda: not self._closed and not self._stopping,
             )
@@ -443,7 +447,7 @@ class Session:
             await self.cancel_turn()
         self._raise_if_stopped()
         with self._lifecycle.active_for_one_call():
-            return await self._turn_runner.prompt_agent(
+            return await self._application_turns.prompt_agent(
                 text.strip(),
                 role=role,
                 speak=speak,

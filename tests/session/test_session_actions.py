@@ -602,7 +602,7 @@ async def test_streaming_agent_path_stops_session_after_end_call_action() -> Non
     session.stop = AsyncMock()  # type: ignore[method-assign]
     session._turn = TurnContext(turn_id="turn-1", cancel_token=CancelToken())
 
-    await session._turn_runner.run_streaming_agent("hello", CancelToken())
+    await session._spoken_reply.run("hello", CancelToken())
 
     session.stop.assert_awaited_once()
 

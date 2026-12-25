@@ -33,10 +33,13 @@ from easycat.events import (
 )
 from easycat.journal.records import NO_TURN_ID
 from easycat.providers import reports_call_answered
+from easycat.session._application_turns import ApplicationTurns
 from easycat.session._audio_router import AudioRouter
 from easycat.session._greeting import GreetingController
 from easycat.session._journal_sink import SessionJournalSink
+from easycat.session._preemptive import PreemptiveReply
 from easycat.session._run_context import RunContext
+from easycat.session._spoken_reply import SpokenReply
 from easycat.session._stages.agent import AgentStage
 from easycat.session._stages.audio import AudioStage
 from easycat.session._stages.stt import STTStage
@@ -47,7 +50,9 @@ from easycat.session._stages.vad import VADStage
 from easycat.session._stt_committer import STTCommitter
 from easycat.session._tts_scheduler import TTSScheduler
 from easycat.session._turn_context import TurnContext
+from easycat.session._turn_parts import TurnParts
 from easycat.session._turn_runner import TurnRunner
+from easycat.session._turn_start import TurnStart
 from easycat.session._warmup import AudioResamplingWarmup, WarmupRunner
 from easycat.session._wiring import _SessionTurnHandle, build_wiring
 
@@ -80,6 +85,10 @@ class SessionComponents:
     audio_router: AudioRouter
     stt_committer: STTCommitter
     tts_scheduler: TTSScheduler
+    preemptive: PreemptiveReply
+    spoken_reply: SpokenReply
+    application_turns: ApplicationTurns
+    turn_start: TurnStart
     turn_runner: TurnRunner
 
     greeting: GreetingController
@@ -235,30 +244,38 @@ def build_components(session: Session, cfg: SessionParts) -> SessionComponents:
 
     session._turn_manager.set_cancel_callback(session._cancellation.begin_barge_in)
 
-    # ── TurnRunner ───────────────────────────────────────────────
-    # The hub: depends on every collaborator above.  Its TurnStarted /
-    # TurnEnded subscriptions are wired after construction.
-    turn_runner = TurnRunner(
+    # ── The turn itself ──────────────────────────────────────────
+    parts = TurnParts(
         wiring=wiring,
-        stt_committer=stt_committer,
-        tts_scheduler=tts_scheduler,
-        audio_router=audio_router,
+        config=cfg,
+        session_id=session.session_id,
+        turn=_SessionTurnHandle(session),
         turn_manager=session._turn_manager,
+        stt=stt_committer,
+        stt_stage=stt_stage,
         agent_stage=agent_stage,
-        run_ctx=run_ctx,
+        tts=tts_scheduler,
+        audio=audio_router,
         event_bus=event_bus,
-        journal_sink=journal_sink,
+        run_ctx=run_ctx,
         runtime_scope=session._runtime_scope,
         timeout_config=session._timeout_config,
-        config=cfg,
-        turn_handle=_SessionTurnHandle(session),
-        stt_stage=stt_stage,
-        session_id=session.session_id,
+        journal_sink=journal_sink,
         journal_enabled=journal is not None,
     )
-    session._turn_manager.bind_turn_publication(turn_runner.on_turn_publication)
-    session._subscribe_owned_reserved(TurnStarted, turn_runner.on_turn_started)
-    session._subscribe_owned(STTFinal, turn_runner.on_stt_final)
+    preemptive = PreemptiveReply(parts)
+    spoken_reply = SpokenReply(parts)
+    application_turns = ApplicationTurns(parts, spoken_reply=spoken_reply)
+    turn_start = TurnStart(parts, preemptive=preemptive, application_turns=application_turns)
+    turn_runner = TurnRunner(
+        parts,
+        preemptive=preemptive,
+        spoken_reply=spoken_reply,
+        application_turns=application_turns,
+    )
+    session._turn_manager.bind_turn_publication(turn_start.on_turn_publication)
+    session._subscribe_owned_reserved(TurnStarted, turn_start.on_turn_started)
+    session._subscribe_owned(STTFinal, preemptive.on_stt_final)
     session._subscribe_owned(TurnEnded, turn_runner.schedule_turn_ended)
 
     # Journal every smart-turn decision.
@@ -300,6 +317,10 @@ def build_components(session: Session, cfg: SessionParts) -> SessionComponents:
         audio_router=audio_router,
         stt_committer=stt_committer,
         tts_scheduler=tts_scheduler,
+        preemptive=preemptive,
+        spoken_reply=spoken_reply,
+        application_turns=application_turns,
+        turn_start=turn_start,
         turn_runner=turn_runner,
         greeting=greeting,
     )

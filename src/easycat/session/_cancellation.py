@@ -77,11 +77,11 @@ class TurnCancellation:
         elif manager_token is not None:
             # The turn manager opens a turn before the session has its context.
             manager_token.cancel()
-        prompt_token = session._turn_runner.application_prompt_cancel_token
+        prompt_token = session._application_turns.application_prompt_cancel_token
         if prompt_token is not None:
             prompt_token.cancel()
         prompt_cleanup = asyncio.create_task(
-            session._turn_runner.cancel_application_prompt(),
+            session._application_turns.cancel_application_prompt(),
             name="application_prompt_cancel_cleanup",
         )
         # When this caller runs inside the prompt itself (a bot-speaking handler),
@@ -213,7 +213,7 @@ class TurnCancellation:
             if barge_in:
                 await session._emit(Interruption(turn_id=turn.id if turn is not None else None))
             if not successor_expected and self._cancel_cleanup_owns_turn(turn, manager_token):
-                await session._turn_runner.cancel_preemptive_generation()
+                await session._preemptive.cancel()
                 if not keep_listening and self._cancel_cleanup_owns_turn(turn, manager_token):
                     stt_cleanup_complete = await session._stt_committer.cancel(turn)
         finally:
@@ -315,11 +315,11 @@ class TurnCancellation:
         turn = session._turn
         if turn:
             turn.cancel_token.cancel()
-        await session._turn_runner.cancel_application_prompt()
+        await session._application_turns.cancel_application_prompt()
 
         tts_task = session._tts_scheduler.request_turn_cancel()
         await self._stop_bot_audio()
-        await session._turn_runner.cancel_preemptive_generation()
+        await session._preemptive.cancel()
         stt_cleanup_complete = await session._stt_committer.cancel(turn)
         await session._tts_scheduler.finish_turn_cancel(tts_task)
         await session._action_runner.fence("session state reset")

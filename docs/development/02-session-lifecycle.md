@@ -94,9 +94,14 @@ The main collaborators have narrow responsibilities:
 | Collaborator | Owns | Does not own |
 | --- | --- | --- |
 | [`AudioRouter`](../../src/easycat/session/_audio_router.py) | ingress, outbound queue drain, transport delivery accounting, AEC reference feed | turn policy or agent history |
-| [`STTCommitter`](../../src/easycat/session/_stt_committer.py) | STT event consumption, segment commits, stream teardown | stream start and pre-roll priming (TurnRunner), or when a user turn semantically ends |
+| [`STTCommitter`](../../src/easycat/session/_stt_committer.py) | STT event consumption, segment commits, stream teardown | stream start and pre-roll priming (TurnStart), or when a user turn semantically ends |
 | [`TTSScheduler`](../../src/easycat/session/_tts_scheduler.py) | TTS payload preparation, synthesis scheduling, TTS cancellation | agent stream grammar |
-| [`TurnRunner`](../../src/easycat/session/_turn_runner.py) | turn-start STT stream priming plus transcript-to-agent-to-TTS orchestration for voice and text turns; interruption history application on cancelled-turn unwind | raw transport receive loop |
+| [`TurnStart`](../../src/easycat/session/_turn_start.py) | opening a turn of the caller and priming its STT stream | when a turn starts (`TurnManager`) |
+| [`TurnRunner`](../../src/easycat/session/_turn_runner.py) | the final transcript, and that no two turns use the agent at once | raw transport receive loop |
+| [`SpokenReply`](../../src/easycat/session/_spoken_reply.py) | the agent stream and its synthesis, and the interruption notice to the agent | how text is cut into sentences (`_streaming`) |
+| [`ApplicationTurns`](../../src/easycat/session/_application_turns.py) | `send_text()` and `prompt_agent()` | turns of the caller |
+| [`TurnCancellation`](../../src/easycat/session/_cancellation.py) | barge-in and every other way to silence the bot | whether a barge-in happened (`TurnManager`) |
+| [`SessionLifecycle`](../../src/easycat/session/_lifecycle.py) | the order of start and stop | the state flags, which `Session` holds |
 | [`GreetingController`](../../src/easycat/session/_greeting.py) | the one greeting, at the start or when a call is answered | general agent turns |
 | [`SessionJournalSink`](../../src/easycat/session/_journal_sink.py) | event-to-record projection | application reaction to events |
 

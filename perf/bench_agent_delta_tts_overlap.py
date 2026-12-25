@@ -140,7 +140,7 @@ async def _measure_once(*, handler_ms: float, overlap: bool) -> float:
         _AgentStreamConsumer._consume_text_update = _serial_consume_text_update
     started = time.perf_counter()
     try:
-        await session._turn_runner.run_streaming_agent("hello", token=None)
+        await session._spoken_reply.run("hello", token=None)
     finally:
         _AgentStreamConsumer._consume_text_update = original
 

@@ -346,7 +346,7 @@ look.
 | You built | In chapter | EasyCat | What the real one adds |
 |---|---|---|---|
 | `MiniTurnDetector` | 4 to 10 | `TurnManager` in `session/turn_manager.py` | five states, the endpoint timer, barge-in detection |
-| `run_turn` | 5 to 8 | `TurnRunner` in `session/_turn_runner.py` | timeouts, failures, turns that overlap |
+| `run_turn` | 5 to 8 | `TurnRunner` in `session/_turn_runner.py` and `SpokenReply` in `session/_spoken_reply.py` | timeouts, failures, turns that overlap |
 | `finish_stt_turn` | 9, 10 | `STTCommitter` in `session/_stt_committer.py` | several finals in one turn, a final that never comes |
 | `stream_sentences_to_tts` | 6, 8 | `_SentenceStreamBuffer` in `session/_streaming.py` | abbreviations, decimals, markdown, text without punctuation |
 | `drain_to_speaker` | 9, 10 | `TTSScheduler` in `session/_tts_scheduler.py` | output processors, timeouts, a queue with a limit |

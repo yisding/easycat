@@ -252,7 +252,7 @@ async def test_session_barge_in_after_agent_done_calls_notify_interruption():
         token.cancel()
 
     cancel_task = asyncio.create_task(_cancel_during_tts_playback())
-    await session._turn_runner.run_streaming_agent("test", token=token)
+    await session._spoken_reply.run("test", token=token)
     await cancel_task
 
     assert agent.interruption_notified
@@ -279,7 +279,7 @@ async def test_session_barge_in_streaming_task_cancel_records_interruption():
     turn = TurnContext("turn-cancelled-streaming", token)
     session._turn = turn
 
-    run_task = asyncio.create_task(session._turn_runner.run_streaming_agent("test", token=token))
+    run_task = asyncio.create_task(session._spoken_reply.run("test", token=token))
     try:
         await agent.finished.wait()
         await tts.started.wait()
@@ -327,7 +327,7 @@ async def test_session_barge_in_writes_interruption_journal_record(
         token.cancel()
 
     cancel_task = asyncio.create_task(_cancel_during_tts_playback())
-    await session._turn_runner.run_streaming_agent("test", token=token)
+    await session._spoken_reply.run("test", token=token)
     await cancel_task
 
     records = [
@@ -585,7 +585,7 @@ async def test_session_barge_in_records_dequeued_unsynthesized_text_as_incomplet
     await session.start()
     try:
         session._turn = TurnContext("test-turn", token)
-        await session._turn_runner.run_streaming_agent("hello", token=token)
+        await session._spoken_reply.run("hello", token=token)
     finally:
         await session.stop()
 
@@ -659,7 +659,7 @@ async def test_session_barge_in_records_queued_unsynthesized_text_as_incomplete(
     await session.start()
     try:
         session._turn = TurnContext("test-turn", token)
-        await session._turn_runner.run_streaming_agent("hello", token=token)
+        await session._spoken_reply.run("hello", token=token)
     finally:
         await session.stop()
 
@@ -742,7 +742,7 @@ async def test_session_barge_in_drain_records_timeline_strings(monkeypatch: pyte
     await session.start()
     try:
         session._turn = TurnContext("test-turn", token)
-        await session._turn_runner.run_streaming_agent("hello", token=token)
+        await session._spoken_reply.run("hello", token=token)
     finally:
         await session.stop()
 
@@ -993,7 +993,7 @@ async def test_streaming_interruption_prefers_cancel_token_timestamp(
         token.cancel()
 
     cancel_task = asyncio.create_task(_cancel_during_tts_playback())
-    await session._turn_runner.run_streaming_agent("test", token=token)
+    await session._spoken_reply.run("test", token=token)
     await cancel_task
 
     # The cutoff must come from the token's own cancellation time (set by

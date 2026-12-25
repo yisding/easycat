@@ -55,7 +55,7 @@ async def test_streaming_agent_strip_markdown_writes_journal_record():
     session = Session(_full_config(agent=MarkdownAgent(), journal=journal, strip_markdown=True))
     session._turn = TurnContext("turn-markdown", CancelToken())
 
-    await session._turn_runner.run_streaming_agent("help", token=None)
+    await session._spoken_reply.run("help", token=None)
 
     [record] = [record for record in journal.read() if record.name == "markdown_stripped"]
     assert record.turn_id == "turn-markdown"
@@ -117,7 +117,7 @@ async def test_session_applies_output_processors_before_tts() -> None:
     )
 
     session._turn = TurnContext("turn-output-proc", CancelToken())
-    await session._turn_runner.run_streaming_agent("call me at 415-555-2671", token=None)
+    await session._spoken_reply.run("call me at 415-555-2671", token=None)
 
     assert tts.payloads
     assert tts.payloads[0].text.startswith("speak: ")
@@ -144,7 +144,7 @@ async def test_session_falls_back_to_plain_when_ssml_not_supported() -> None:
     )
 
     session._turn = TurnContext("turn-ssml-fallback", CancelToken())
-    await session._turn_runner.run_streaming_agent("call AT&T at 415-555-2671", token=None)
+    await session._spoken_reply.run("call AT&T at 415-555-2671", token=None)
 
     assert tts.payloads
     assert tts.payloads[0].format == "plain"
@@ -172,7 +172,7 @@ async def test_session_falls_back_to_plain_unescapes_ssml_entities() -> None:
     )
 
     session._turn = TurnContext("turn-ssml-unescape", CancelToken())
-    await session._turn_runner.run_streaming_agent("Call AT&T at 415-555-2671", token=None)
+    await session._spoken_reply.run("Call AT&T at 415-555-2671", token=None)
 
     assert tts.payloads
     assert tts.payloads[0].format == "plain"
@@ -199,7 +199,7 @@ async def test_session_composes_phonetic_and_phone_processors() -> None:
     )
 
     session._turn = TurnContext("turn-phonetic", CancelToken())
-    await session._turn_runner.run_streaming_agent("call Siobhan at 415-555-2671", token=None)
+    await session._spoken_reply.run("call Siobhan at 415-555-2671", token=None)
 
     assert tts.payloads
     # The default ellipsis style reaches a plain-text provider unchanged.
