@@ -44,10 +44,8 @@ from tests.telephony._voice_server_harness import (
     capture_serve,
     install_every_extra,
 )
-from tests.transports.test_telnyx_transport import (
-    _ScriptedTelnyxWebSocket,
-    _start_msg,
-)
+from tests.transports._phone_sockets import PhoneSocket
+from tests.transports.test_telnyx_transport import _start_msg
 
 
 @pytest.fixture(autouse=True)
@@ -659,7 +657,7 @@ def test_answer_command_failure_returns_502(
 # ── Media lifecycle (scripted socket end-to-end) ──────────────────
 
 
-class _ScriptedServerSocket(_ScriptedTelnyxWebSocket):
+class _ScriptedServerSocket(PhoneSocket):
     """Adds the ``wait_closed`` seam the session runtime awaits."""
 
     async def wait_closed(self) -> None:

@@ -44,3 +44,14 @@ class TestMulawTableParity:
         pcm = struct.pack(f"<{len(samples)}h", *samples)
         encoded = pcm16_to_mulaw(pcm, source_rate=8000)
         assert encoded == bytes(_mulaw_encode_sample(s) for s in samples)
+
+
+class TestAudioConversion:
+    """Tests for mulaw <-> PCM16 conversion helpers."""
+
+    def test_mulaw_to_pcm16_with_upsampling(self):
+        """mulaw 8kHz -> PCM16 16kHz produces the expected number of samples."""
+        mulaw_data = bytes([0xFF] * 160)  # 20ms at 8kHz
+        pcm = mulaw_to_pcm16(mulaw_data, target_rate=16000)
+        # 20ms at 16kHz = 320 samples * 2 bytes = 640 bytes.
+        assert len(pcm) == 640

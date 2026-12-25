@@ -1,13 +1,8 @@
-"""Tests for per-connection transport implementations.
-
-Covers WebSocketConnectionTransport and TwilioConnectionTransport using
-a real websockets server/client pair (no mocks).
-"""
+"""``WebSocketConnectionTransport`` and ``TwilioConnectionTransport`` over a real socket."""
 
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 
 import pytest
@@ -19,67 +14,15 @@ from easycat.transports.twilio import (
 )
 from easycat.transports.websocket import WebSocketConnectionTransport
 
+from ._phone_sockets import PhoneSocket
 from ._webrtc_fakes import _UsesPytestTcpPortFactory
 
 pytestmark = pytest.mark.integration_socket
 
-# ── Helpers ────────────────────────────────────────────────────────
-
-
-def _twilio_start_msg(stream_sid: str = "MZ123", call_sid: str = "CA456") -> str:
-    return json.dumps(
-        {
-            "event": "start",
-            "streamSid": stream_sid,
-            "start": {"streamSid": stream_sid, "callSid": call_sid},
-        }
-    )
-
-
-def _twilio_media_msg(mulaw_data: bytes, stream_sid: str = "MZ123") -> str:
-    payload = base64.b64encode(mulaw_data).decode("ascii")
-    return json.dumps(
-        {
-            "event": "media",
-            "streamSid": stream_sid,
-            "media": {"payload": payload},
-        }
-    )
-
-
-def _twilio_mark_msg(name: str, stream_sid: str = "MZ123") -> str:
-    return json.dumps({"event": "mark", "streamSid": stream_sid, "mark": {"name": name}})
-
-
-def _twilio_dtmf_msg(digit: str, stream_sid: str = "MZ123") -> str:
-    return json.dumps({"event": "dtmf", "streamSid": stream_sid, "dtmf": {"digit": digit}})
-
-
-def _twilio_stop_msg(stream_sid: str = "MZ123") -> str:
-    return json.dumps({"event": "stop", "streamSid": stream_sid})
-
-
-class _DummyTwilioWebSocket:
-    request = object()
-
-    async def send(self, _message: str) -> None:
-        return None
-
-    async def close(self) -> None:
-        return None
-
-
-class _DummyWebSocket:
-    def __init__(self) -> None:
-        self.request = object()
-
-
-# ── WebSocketConnectionTransport tests ────────────────────────────
-
 
 class TestWebSocketConnectionTransport(_UsesPytestTcpPortFactory):
     def test_request_exposes_underlying_handshake(self) -> None:
-        ws = _DummyWebSocket()
+        ws = PhoneSocket(path="/media")
         transport = WebSocketConnectionTransport(ws)  # type: ignore[arg-type]
 
         assert transport.request is ws.request
@@ -211,12 +154,9 @@ class TestWebSocketConnectionTransport(_UsesPytestTcpPortFactory):
         assert ready_count == 1
 
 
-# ── TwilioConnectionTransport tests ──────────────────────────────
-
-
 class TestTwilioConnectionTransport(_UsesPytestTcpPortFactory):
     def test_request_exposes_underlying_handshake(self) -> None:
-        ws = _DummyTwilioWebSocket()
+        ws = PhoneSocket(path="/media")
         transport = TwilioConnectionTransport(ws)  # type: ignore[arg-type]
 
         assert transport.request is ws.request
