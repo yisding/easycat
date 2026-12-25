@@ -35,6 +35,9 @@ uv run easycat demo
 Running one scripted turn through the full audio pipeline — no API keys.
 you (scripted): Hello, EasyCat!
 bot: You said: Hello, EasyCat! That was one scripted turn — no API keys.
+
+Recorded in .easycat/recordings/demo-session-....zip
+See where the time went: easycat show .easycat/recordings/demo-session-....zip
 ```
 
 ## Talk to your bot

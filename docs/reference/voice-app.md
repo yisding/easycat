@@ -101,7 +101,7 @@ An agent object of the frameworks named above is fine. EasyCat keeps its history
 | `data_dir` | `EASYCAT_DATA_DIR`, or `.easycat` | Where recordings go. |
 | `journal_capacity` | 10,000 | How many records `"light"` keeps. The oldest go first. |
 | `redaction` | `"secrets"` | `"pii"` also removes what was said, prompts, phone numbers, addresses and home paths. |
-| `retention` | `"archive"` | `"delete"` removes a `"full"` recording when the session ends. |
+| `retention` | `"archive"` | What happens to old `"full"` recordings [beyond the limits](../observability.md#files-and-space). `"delete"` deletes them. |
 | `capture_audio` | `True` | `False` keeps the words and no sound. A function is asked for every piece of audio, for callers who may say no. |
 | `capture_aec_reference` | `False` | Also record what the echo canceller hears from the bot. `EASYCAT_CAPTURE_AEC_REFERENCE` wins over it. |
 | `emergency_export` | `False` | Try to write a bundle when the program dies. `EASYCAT_EMERGENCY_EXPORT=1` turns it on too. |

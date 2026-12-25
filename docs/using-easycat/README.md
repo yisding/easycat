@@ -74,7 +74,9 @@ uv run easycat demo
 Running one scripted turn through the full audio pipeline — no API keys.
 you (scripted): Hello, EasyCat!
 bot: You said: Hello, EasyCat! That was one scripted turn — no API keys.
-  Journal captured 43 records.
+
+Recorded in .easycat/recordings/demo-session-....zip
+See where the time went: easycat show .easycat/recordings/demo-session-....zip
 ```
 
 `uv run python docs/teaching/one_turn.py` goes further. It prints a time next to every

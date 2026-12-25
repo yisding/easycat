@@ -33,8 +33,8 @@ raise RuntimeError("model unavailable")
 Predict the last event you will see, then run `turn` again. Now add this line in
 `build_scripted_call`, next to `session_actions=actions`:
 
-```python
-on_agent_failure = ("Sorry, I hit a problem. Say that again?",)
+```text
+on_agent_failure="Sorry, I hit a problem. Say that again?",
 ```
 
 Run it once more. Which event tells your code that something went wrong in the first run? (The script does

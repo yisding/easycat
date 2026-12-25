@@ -23,7 +23,8 @@ class DebugConfig:
     #: How many records ``"light"`` keeps.
     journal_capacity: int = 10_000
     redaction: Literal["secrets", "pii"] = "secrets"
-    #: What happens to a ``"full"`` journal once the session ends.
+    #: What happens to old ``"full"`` journals, once there are too many of them or they take
+    #: too much space.
     retention: Literal["archive", "delete"] = "archive"
     #: Whether to record audio. A callable is asked again for every chunk.
     capture_audio: bool | Callable[[], bool] = True
