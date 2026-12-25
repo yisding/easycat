@@ -1,7 +1,4 @@
-"""Unit tests for session helper functions.
-
-Tests for has_unclosed_markdown_delimiters.
-"""
+"""Whether later text can still change how the markdown so far is read."""
 
 from __future__ import annotations
 
@@ -10,55 +7,58 @@ from collections.abc import Iterator
 
 import pytest
 
-from easycat.text.open_markdown import has_unclosed_markdown_delimiters, markdown_open_state
+from easycat.text.markdown import strip_markdown
+from easycat.text.open_markdown import markdown_open_state
+
+
+def _is_open(text: str) -> bool:
+    return markdown_open_state(text)[0]
 
 
 class TestMarkdownDelimiters:
-    """Tests for has_unclosed_markdown_delimiters edge cases."""
-
     def test_empty_string(self) -> None:
-        assert not has_unclosed_markdown_delimiters("")
+        assert not _is_open("")
 
     def test_no_markdown(self) -> None:
-        assert not has_unclosed_markdown_delimiters("Hello world")
+        assert not _is_open("Hello world")
 
     def test_unclosed_backtick(self) -> None:
-        assert has_unclosed_markdown_delimiters("Hello `world")
+        assert _is_open("Hello `world")
 
     def test_closed_backtick(self) -> None:
-        assert not has_unclosed_markdown_delimiters("Hello `world` now")
+        assert not _is_open("Hello `world` now")
 
     def test_closing_backtick_at_text_end_is_open(self) -> None:
         # The closing run may still grow into a run that no longer closes it.
-        assert has_unclosed_markdown_delimiters("Hello `world`")
+        assert _is_open("Hello `world`")
 
     def test_unclosed_triple_backtick(self) -> None:
-        assert has_unclosed_markdown_delimiters("```python\nprint('hi')")
+        assert _is_open("```python\nprint('hi')")
 
     def test_closed_triple_backtick(self) -> None:
-        assert not has_unclosed_markdown_delimiters("```python\nprint('hi')\n```")
+        assert not _is_open("```python\nprint('hi')\n```")
 
     def test_unclosed_bold(self) -> None:
-        assert has_unclosed_markdown_delimiters("Hello **world")
+        assert _is_open("Hello **world")
 
     def test_closed_bold(self) -> None:
-        assert not has_unclosed_markdown_delimiters("Hello **world**")
+        assert not _is_open("Hello **world**")
 
     def test_unclosed_link(self) -> None:
-        assert has_unclosed_markdown_delimiters("Click [here")
+        assert _is_open("Click [here")
 
     def test_closed_link(self) -> None:
-        assert not has_unclosed_markdown_delimiters("Click [here](http://example.com)")
+        assert not _is_open("Click [here](http://example.com)")
 
     def test_unclosed_strikethrough(self) -> None:
-        assert has_unclosed_markdown_delimiters("Hello ~~world")
+        assert _is_open("Hello ~~world")
 
     def test_nested_backticks_in_fenced(self) -> None:
         text = "```\nHello `world`\n```"
-        assert not has_unclosed_markdown_delimiters(text)
+        assert not _is_open(text)
 
     def test_unclosed_image(self) -> None:
-        assert has_unclosed_markdown_delimiters("![alt text")
+        assert _is_open("![alt text")
 
 
 class TestInlineCodeRunPairing:
@@ -103,8 +103,8 @@ class TestInlineCodeRunPairing:
         assert markdown_open_state(text) == (False, False)
 
     def test_emphasis_inside_multi_backtick_span_is_ignored(self) -> None:
-        assert not has_unclosed_markdown_delimiters("Call ``a`**`` now.")
-        assert has_unclosed_markdown_delimiters("Call ``a`b`` and **still open")
+        assert not _is_open("Call ``a`**`` now.")
+        assert _is_open("Call ``a`b`` and **still open")
 
 
 class TestEscapedBacktickPairing:
@@ -244,11 +244,7 @@ class TestInlineSpanClosingRunAtTextEnd:
 
 
 def test_unclosed_fence_stops_the_code_scan(monkeypatch: pytest.MonkeyPatch) -> None:
-    """An unpaired fence opener ends the scan, so a streaming block rechecks cheaply.
-
-    Nothing after it can change the answer, yet every inline span in the code
-    after it used to be matched on each recheck of the growing block.
-    """
+    """A streamed code block is checked again and again, so the check stops at its start."""
     from easycat.text import open_markdown
 
     real = open_markdown._scan_code
@@ -325,3 +321,57 @@ class TestEscapedBacktickFences:
 )
 def test_markdown_open_state_pairs_tilde_fences(text: str, is_open: bool) -> None:
     assert markdown_open_state(text) == (is_open, False)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "*First sentence. Second sentence",
+        "_First sentence. Second sentence",
+        "See [OpenAI",
+        "See [OpenAI]",
+        "See [OpenAI](https://openai.com/docs",
+        "See ![diagram](https://img.example.com/plot",
+        "Literal `**` and **still open",
+        # These can still pair with what comes later.
+        "Rate it __ c. ",
+        "The power is 2**3. ",
+        "Wait for it **",
+        "Wait for test__",
+        "Approx ~~5 here. ",
+        # A closed code span and an escaped backtick are no part of a word, so the ``__``
+        # after them can open bold.
+        "a`x`__bold words here, ",
+        "a\\`__bold words here, ",
+    ],
+)
+def test_text_that_later_text_can_change(text: str) -> None:
+    assert _is_open(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "*First sentence. Second sentence*",
+        "_First sentence. Second sentence_",
+        "Use my_variable_name here.",
+        "See [OpenAI](https://openai.com/docs).",
+        "See [Function](https://en.wikipedia.org/wiki/Function_(mathematics)).",
+        "Literal `**` should not block.",
+        "Literal `__` should not block.",
+        "Literal `~~` should not block.",
+        "a`x`__bold words here, more__ Done.",
+        "__bold a__`x`b",
+        "a\\`__bold words here, more__ Done.",
+        "The file test_one.py is ready. ",
+    ],
+)
+def test_text_that_is_settled(text: str) -> None:
+    assert not _is_open(text)
+
+
+@pytest.mark.parametrize("text", ["The file test__one.py is ready. ", "Two cubed is 2 ** 3. "])
+def test_double_marks_that_strip_as_text_are_settled(text: str) -> None:
+    """Counting them as open would keep every later sentence back until the reply ends."""
+    assert strip_markdown(text) == text.strip()
+    assert not _is_open(text)

@@ -7,8 +7,6 @@ import contextlib
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 
-import pytest
-
 from easycat.agents.base import (
     AgentBridge,
     AgentBridgeEvent,
@@ -30,12 +28,6 @@ from tests._lifecycle.bridges import (
     ToolCancellationObservation,
     UnknownEventObservation,
 )
-
-pytestmark = [
-    pytest.mark.agent_bridge,
-    pytest.mark.surface_agent,
-    pytest.mark.provider("offline-lifecycle-model"),
-]
 
 
 @dataclass(frozen=True)
@@ -129,7 +121,7 @@ class _OfflineLifecycleBridge:
                 elif raw_event.kind == "tool_start":
                     tool_cursor = ExecutionCursor(
                         unit_id=f"tool-{self._turn_sequence}",
-                        unit_kind=UnitKind.TOOL_CALL,
+                        unit_kind=UnitKind.WORKFLOW_NODE,
                         parent_unit_id=turn_id,
                     )
                     self.transient_items.add(tool_cursor.unit_id)
@@ -144,10 +136,9 @@ class _OfflineLifecycleBridge:
                     recorder.record_tool_call(
                         "result",
                         "lookup",
-                        result_ref="result-ref",
                         call_id=raw_event.call_id,
                     )
-                    recorder.record_unit_exited(tool_cursor.with_committable(True))
+                    recorder.record_unit_exited(tool_cursor.as_committable())
                     self.transient_items.discard(tool_cursor.unit_id)
                     tool_cursor = None
                     stop_after_yield = bool(cancel_token and cancel_token.is_cancelled)

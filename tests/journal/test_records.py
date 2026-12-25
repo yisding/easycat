@@ -252,13 +252,9 @@ class TestErrorInfo:
 
 class TestJournalRecordKind:
     def test_all_kinds(self):
-        # These strings are the on-disk/JSON journal wire format. External
-        # consumers and historical bundles key on them, so any rename,
-        # removal, or addition must be a deliberate change to this set.
+        # These strings are what journals and bundles store.
         assert {k.value for k in JournalRecordKind} == {
             "event",
-            "span_start",
-            "span_end",
             "metric",
             "control",
             "framework_transition",

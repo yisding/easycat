@@ -9,13 +9,10 @@ Run it, wear headphones, and say "The capital of France is... uh... Paris":
     uv run python docs/teaching/03-parrot-naive/main.py
 
 Dependencies:
-    uv sync --extra quickstart --extra deepgram --group dev
+    uv sync --extra quickstart --group dev
     export OPENAI_API_KEY=...      # OpenAI TTS
     export DEEPGRAM_API_KEY=...    # mid-speech STT partials
-    uv run easycat doctor
-    uv run easycat doctor --env-file .env         # if keys live in .env
-    uv run easycat doctor --env-file .env --json  # for parseable checks
-    Add `--env-file .env` after `uv run` on script commands if keys live in `.env`.
+    If the keys live in `.env`, add `--env-file .env` after `uv run`.
 """
 
 from __future__ import annotations

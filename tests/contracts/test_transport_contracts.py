@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-from typing import Any, ClassVar
 
 import pytest
 
@@ -10,11 +9,7 @@ from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.testing import TransportContractSuite
 from easycat.transports.telnyx import TelnyxConnectionTransport
 
-pytestmark = [
-    pytest.mark.contract,
-    pytest.mark.surface_transport,
-    pytest.mark.provider("offline-fake"),
-]
+pytestmark = pytest.mark.contract
 
 
 class _ContractTransport:
@@ -60,13 +55,7 @@ class _ContractTransport:
 
 
 class TestTransportContractSuite(TransportContractSuite):
-    """Run the shipped provider-author kit suite against the offline fake.
-
-    The protocol-semantics assertions live in
-    :class:`easycat.testing.TransportContractSuite` so this file and the
-    installable kit cannot drift; only fake-specific delivery checks are
-    added below.
-    """
+    """The suite that ``easycat.testing`` ships, and the audio that the fake keeps."""
 
     provider_factory = _ContractTransport
 
@@ -123,8 +112,6 @@ class TestTelnyxTransportContractSuite(TransportContractSuite):
     listener); no start frame is staged, so sends legally drop and the kit's
     ``expects_send_accepted_after_connect`` override applies.
     """
-
-    pytestmark: ClassVar[list[Any]] = [pytest.mark.provider("telnyx")]
 
     expects_send_accepted_after_connect = False
 

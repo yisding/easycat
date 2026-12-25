@@ -1,11 +1,4 @@
-"""Reading the process environment.
-
-:func:`is_truthy` is the single source of truth for interpreting an env-var
-string as a boolean flag. All flag readers (``EASYCAT_DEV``, ``EASYCAT_EMERGENCY_EXPORT``,
-``EASYCAT_DEBUGGER_DISABLE``, ``EASYCAT_CAPTURE_AEC_REFERENCE``, …) route
-their opt-in decision through :func:`is_truthy` so ``"0"``/``"false"``/``"no"``/
-``"off"`` are consistently falsy and any other non-empty value is truthy.
-"""
+"""Reading the process environment."""
 
 from __future__ import annotations
 
@@ -13,13 +6,16 @@ import os
 import sys
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from pathlib import Path
 
 
 def is_truthy(value: str | None) -> bool:
-    """Interpret an env-var string as a boolean opt-in flag."""
-    if value is None:
-        return False
-    return value.strip().lower() not in ("", "0", "false", "no", "off")
+    """Whether an environment variable says yes: ``1``, ``true``, ``yes`` or ``on``.
+
+    Every on/off variable is read with this. A typing mistake counts as no, because some
+    of these variables switch on something sensitive.
+    """
+    return value is not None and value.strip().lower() in ("1", "true", "yes", "on")
 
 
 def is_interactive_terminal() -> bool:
@@ -51,3 +47,8 @@ def temporary_environ(overrides: Mapping[str, str]) -> Iterator[None]:
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
+
+
+def data_root(data_dir: str | Path | None = None) -> Path:
+    """Return the folder of the journals, their audio and the recordings."""
+    return Path(data_dir or os.environ.get("EASYCAT_DATA_DIR") or ".easycat")

@@ -218,9 +218,7 @@ def test_session_validation_warns_on_custom_passthrough_noise_when_enabled(
         for record in caplog.records
     )
     assert any("uv add 'easycat[rnnoise]'" in record.message for record in caplog.records)
-    assert any(
-        "uv sync --extra rnnoise --group dev" in record.message for record in caplog.records
-    )
+    assert any("uv sync --inexact --extra rnnoise" in record.message for record in caplog.records)
 
 
 def test_custom_passthrough_processors_do_not_auto_enable_features() -> None:
@@ -251,11 +249,10 @@ def test_transport_capabilities_are_detected_structurally() -> None:
     transport = _CapabilityTransport()
     session = Session(_config(transport=transport))
 
-    assert session._audio_router._playback_ack_transport is transport
-    assert session._audio_router._transport_reports_audio_delivery is True
+    assert session._audio_output._playback_ack_transport is transport
+    assert session._audio_output._transport_reports_audio_delivery is True
 
 
-@pytest.mark.asyncio
 async def test_capability_helpers_support_getattr_delegation() -> None:
     target = _DelegatedCapabilities()
     proxy = _CapabilityProxy(target)
@@ -276,7 +273,6 @@ async def test_capability_helpers_support_getattr_delegation() -> None:
     assert transport_reports_audio_delivery(proxy) is True
 
 
-@pytest.mark.asyncio
 async def test_warmup_capability_accepts_sync_and_async_hooks() -> None:
     async_provider = _AsyncWarmupProvider()
     sync_provider = _SyncWarmupProvider()
@@ -290,7 +286,6 @@ async def test_warmup_capability_accepts_sync_and_async_hooks() -> None:
     assert sync_provider.warmed is True
 
 
-@pytest.mark.asyncio
 async def test_warmup_rollback_capability_accepts_sync_and_async_hooks() -> None:
     class AsyncRollback:
         def __init__(self) -> None:

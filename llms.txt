@@ -1,38 +1,39 @@
 # EasyCat
 
-> EasyCat is a Python voice bot framework. It runs the audio pipeline (echo cancellation, noise reduction, voice activity detection, speech-to-text, agent, text-to-speech) around an agent you write with the OpenAI Agents SDK, PydanticAI, LangChain, LangGraph, LlamaAgents, a remote Responses API, or your own async workflow.
+> EasyCat is a Python library for voice bots. You bring an agent, written with the OpenAI Agents SDK, PydanticAI, LangChain, LangGraph or LlamaIndex, behind a Responses API, or in plain Python. EasyCat hears the caller, decides when they have finished, speaks the answer, and stops when they interrupt.
 
-Start with `from easycat import VoiceApp` and `VoiceApp(agent=agent).run("local")`. Every CLI command that takes `--json` prints the envelope described by `easycat explain json-schema`.
+Start with `from easycat import VoiceApp` and `VoiceApp(agent).run("local")`. The other places to run are `"text"`, `"browser"`, `"websocket"`, `"webtransport"`, `"twilio"` and `"telnyx"`. `easycat explain json-schema` describes the output of every command that takes `--json`.
 
 ## Start
 
-- [README](https://raw.githubusercontent.com/yisding/easycat/main/README.md): what EasyCat does, how to install it, and a first voice bot
-- [Install guide](https://raw.githubusercontent.com/yisding/easycat/main/docs/install.md): extras for each provider, transport and agent framework
-- [CLI](https://raw.githubusercontent.com/yisding/easycat/main/docs/cli.md): scaffold, check, serve, inspect and replay
-- [Examples](https://raw.githubusercontent.com/yisding/easycat/main/examples/README.md): runnable apps with their keys and extras
+- [README](https://raw.githubusercontent.com/yisding/easycat/main/README.md): install it, hear it without a key, and write a first bot
+- [Installation](https://raw.githubusercontent.com/yisding/easycat/main/docs/install.md): extras, keys, and EasyCat in a project of your own
+- [VoiceApp](https://raw.githubusercontent.com/yisding/easycat/main/docs/reference/voice-app.md): every setting, every place, and what to import from where
+- [Examples](https://raw.githubusercontent.com/yisding/easycat/main/examples/README.md): complete programs, with the keys and extras that they need
 
 ## Build
 
-- [VoiceApp, EasyConfig and Session](https://raw.githubusercontent.com/yisding/easycat/main/docs/from-easyconfig-to-session.md): which layer to use when
-- [Feature guide](https://raw.githubusercontent.com/yisding/easycat/main/docs/using-easycat/README.md): one capability per chapter, from a first app to production
-- [Custom providers](https://raw.githubusercontent.com/yisding/easycat/main/docs/extending/README.md): write your own STT, TTS, VAD, transport or agent bridge
-- [Testing and evals](https://raw.githubusercontent.com/yisding/easycat/main/docs/testing-and-evals.md): offline turns, latency budgets and judges
-- [Latency](https://raw.githubusercontent.com/yisding/easycat/main/docs/latency.md): where a turn spends its time and what to tune
-- [Observability](https://raw.githubusercontent.com/yisding/easycat/main/docs/observability.md): journals, debug bundles, the debugger, metrics and traces
-- [Production servers](https://raw.githubusercontent.com/yisding/easycat/main/docs/deployment/production-servers.md): auth, capacity, draining and health checks
+- [Tutorial](https://raw.githubusercontent.com/yisding/easycat/main/docs/using-easycat/README.md): one capability per chapter, from a first bot to production
+- [Session](https://raw.githubusercontent.com/yisding/easycat/main/docs/reference/session.md): one conversation, and how to steer it from code
+- [Events](https://raw.githubusercontent.com/yisding/easycat/main/docs/reference/events.md): what a session tells you while it runs
+- [Phone calls](https://raw.githubusercontent.com/yisding/easycat/main/docs/reference/telephony.md): Twilio, Telnyx, key presses and outbound calls
+- [Testing](https://raw.githubusercontent.com/yisding/easycat/main/docs/testing-and-evals.md): turns without a key or a microphone, and checks on recordings
+- [Extending EasyCat](https://raw.githubusercontent.com/yisding/easycat/main/docs/extending/README.md): your own speech provider, transport or agent framework
 
-## Reference
+## Run
 
-- [Public API](https://raw.githubusercontent.com/yisding/easycat/main/docs/public-api.md): every name you can import from `easycat`
-- [EasyConfig fields](https://raw.githubusercontent.com/yisding/easycat/main/docs/reference/easyconfig.md)
-- [Events](https://raw.githubusercontent.com/yisding/easycat/main/docs/reference/events.md)
-- [Session lifecycle](https://raw.githubusercontent.com/yisding/easycat/main/docs/reference/session-lifecycle.md)
-- [Error codes](https://raw.githubusercontent.com/yisding/easycat/main/docs/reference/error-codes.md)
-- [Journal records](https://raw.githubusercontent.com/yisding/easycat/main/docs/reference/journal-records.md)
+- [Command line](https://raw.githubusercontent.com/yisding/easycat/main/docs/cli.md): start a project, check it, run it, and read recordings
+- [Error codes](https://raw.githubusercontent.com/yisding/easycat/main/docs/reference/error-codes.md): causes and fixes
+- [Production servers](https://raw.githubusercontent.com/yisding/easycat/main/docs/deployment/production-servers.md): access, limits, health checks and shutdown
+- [Docker](https://raw.githubusercontent.com/yisding/easycat/main/docs/deployment/docker.md): the image, and where recordings go
+- [Observability](https://raw.githubusercontent.com/yisding/easycat/main/docs/observability.md): recordings, the debugger, logs, metrics and traces
+- [Latency](https://raw.githubusercontent.com/yisding/easycat/main/docs/latency.md): where a turn spends its time, and what to change
+- [Journal records](https://raw.githubusercontent.com/yisding/easycat/main/docs/reference/journal-records.md): every kind of record
+- [Browser protocol](https://raw.githubusercontent.com/yisding/easycat/main/docs/reference/browser-protocol.md): for a client of your own
 
 ## Optional
 
 - [How a voice agent works](https://raw.githubusercontent.com/yisding/easycat/main/docs/teaching/how-voice-agents-work.md): one turn and one interruption, on one page
-- [Teaching ladder](https://raw.githubusercontent.com/yisding/easycat/main/docs/teaching/README.md): build a voice agent from scratch in 16 chapters
-- [Architecture](https://raw.githubusercontent.com/yisding/easycat/main/docs/architecture.md): how the code fits together
-- [Contributor guide for coding agents](https://raw.githubusercontent.com/yisding/easycat/main/AGENTS.md)
+- [Voice pipelines from scratch](https://raw.githubusercontent.com/yisding/easycat/main/docs/teaching/README.md): build the machinery in 16 chapters
+- [Architecture](https://raw.githubusercontent.com/yisding/easycat/main/docs/architecture.md): the pipeline, the packages, and the decisions behind them
+- [Guide for coding agents](https://raw.githubusercontent.com/yisding/easycat/main/AGENTS.md): how to work in the EasyCat repository

@@ -6,18 +6,7 @@ import struct
 
 from easycat.audio.convert import resample
 
-__all__ = [
-    "_MULAW_BIAS",
-    "_MULAW_CLIP",
-    "_MULAW_DECODE_LUT",
-    "_MULAW_ENCODE_LUT",
-    "_mulaw_decode",
-    "_mulaw_decode_sample",
-    "_mulaw_encode",
-    "_mulaw_encode_sample",
-    "mulaw_to_pcm16",
-    "pcm16_to_mulaw",
-]
+__all__ = ["mulaw_to_pcm16", "pcm16_to_mulaw"]
 
 
 def mulaw_to_pcm16(mulaw_data: bytes, target_rate: int = 16000) -> bytes:
@@ -89,9 +78,7 @@ def _mulaw_encode_sample(sample: int) -> int:
     return (~(sign | (exponent << 4) | mantissa)) & 0xFF
 
 
-# Table-driven G.711 codec. The tables are precomputed from the reference
-# per-sample formulas above, so table-driven output is byte-identical to the
-# per-sample loops while avoiding per-sample Python work on the hot audio path.
+# Tables of the two formulas above, because a call per sample would be slow.
 _MULAW_DECODE_LUT: tuple[int, ...] = tuple(_mulaw_decode_sample(i) for i in range(256))
 _MULAW_ENCODE_LUT: bytes = bytes(
     _mulaw_encode_sample(s if s < 32768 else s - 65536) for s in range(65536)

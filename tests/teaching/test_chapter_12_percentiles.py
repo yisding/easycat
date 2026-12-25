@@ -2,30 +2,23 @@
 
 from __future__ import annotations
 
-import importlib.util
 import shutil
 import sys
 import types
-from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
 from easycat.bundles.percentiles import LatencyPercentileStats
+from tests.teaching._lessons import load_script
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "12-evals-and-latency"
 
 
 @pytest.fixture
-def evals(monkeypatch: pytest.MonkeyPatch) -> Iterator[types.ModuleType]:
-    monkeypatch.syspath_prepend(str(CHAPTER))
-    spec = importlib.util.spec_from_file_location("teaching_ch12_p95", CHAPTER / "evals.py")
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    yield module
-    sys.modules.pop("latency_budget", None)
+def evals() -> types.ModuleType:
+    return load_script(CHAPTER / "evals.py")
 
 
 def test_the_script_uses_easycats_own_percentiles(evals: types.ModuleType) -> None:

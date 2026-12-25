@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import asyncio
-import importlib.util
-import sys
-import types
 from pathlib import Path
 
 import pytest
 
 from easycat.journal import InMemoryRingBuffer
+from tests.teaching._lessons import load_script
 from tests.teaching._source_guards import assert_sources_match
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -60,12 +58,7 @@ class _FakeDetector:
 
 @pytest.mark.parametrize("cancelled", [False, True])
 async def test_chapter_4_closes_stt_on_normal_and_cancelled_turns(cancelled: bool) -> None:
-    spec = importlib.util.spec_from_file_location(
-        "teaching_04_vad_preroll_cleanup", CHAPTER_4 / "main.py"
-    )
-    assert spec is not None and spec.loader is not None
-    chapter = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(chapter)
+    chapter = load_script(CHAPTER_4 / "main.py")
     stt = _FakeSTT()
 
     operation = chapter.parrot(
@@ -107,23 +100,12 @@ def test_chapters_2_through_6_close_manually_created_stt() -> None:
     )
 
 
-def _load_chapter_6(monkeypatch):
-    monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(AsyncOpenAI=object))
-    spec = importlib.util.spec_from_file_location(
-        "teaching_06_streaming_agent_cleanup", CHAPTER_6 / "main.py"
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cancelled", [False, True])
 async def test_chapter_6_closes_stt_on_normal_and_cancelled_turns(
     monkeypatch, cancelled: bool
 ) -> None:
-    chapter = _load_chapter_6(monkeypatch)
+    chapter = load_script(CHAPTER_6 / "main.py")
     stt = _FakeSTT()
 
     async def fake_run_turn(*_args, estimated_speech_end_t: float) -> None:

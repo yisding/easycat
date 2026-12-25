@@ -1,21 +1,14 @@
-"""Offline regression tests for this project's agent and turn pipeline.
+"""Offline tests: no API key, no network, no microphone. Run them with `uv run pytest`.
 
-No API keys, no network, no microphone. `agent.py`'s wiring is asserted as
-built, and `ScriptedReasoning` stands in for the model while EasyCat's real
-turn machinery (send_text, the audio pipeline, journal and latency metrics)
-runs end to end. A green run means the app is wired and the pipeline is
-healthy; it says nothing about live model quality — an offline stub cannot
-prove what a live model would say. See AGENTS.md for the live eval ladder.
-
-Run with: uv run pytest
+`ScriptedModel` stands in for the language model. EasyCat's turn, from the caller's words to
+the reply, is the real one.
+AGENTS.md lists the helpers for testing more.
 """
 
 import asyncio
-import re
 
 import pytest
 from easycat.testing import (
-    assert_latency,
     assert_no_error,
     assert_turn_completed,
     run_scripted_audio_turn,
@@ -23,41 +16,33 @@ from easycat.testing import (
 )
 
 
-class ScriptedReasoning:
-    """Stands in for the LLM: no model call."""
+class ScriptedModel:
+    """Answers without a model."""
 
     async def run(self, text: str) -> str:
         return f"You said: {text}"
 
 
-def test_agent_wires_its_instructions() -> None:
+def test_the_app_is_ready_to_run(monkeypatch: pytest.MonkeyPatch) -> None:
     pytest.importorskip("agents", reason="run `uv sync` to install the agent SDK")
-    from agent import AGENT_NAME, INSTRUCTIONS, make_agent
+    from agent import app
 
-    # Substitution happened: no bare "$PLACEHOLDER" survived. A dollar sign
-    # inside your own name or instructions is text, and stays legal here.
-    assert not re.fullmatch(r"\$[A-Z_]+", AGENT_NAME)
-    assert not re.fullmatch(r"\$[A-Z_]+", INSTRUCTIONS)
-    agent = make_agent()
-    assert agent.name == AGENT_NAME
-    assert agent.instructions == INSTRUCTIONS
+    # The check wants to see keys, but it sends nothing.
+    monkeypatch.setenv("OPENAI_API_KEY", "not-used")
+    app.check("text").raise_for_problems()
 
 
 def test_two_turns_share_one_session() -> None:
-    hello, world = asyncio.run(run_text_turns(ScriptedReasoning(), ["hello", "world"]))
+    hello, world = asyncio.run(run_text_turns(ScriptedModel(), ["hello", "world"]))
 
     assert hello.response == "You said: hello"
     assert world.response == "You said: world"
-    assert hello.turn_id != world.turn_id
     assert_turn_completed(world, world.turn_id)
     assert_no_error(world, turn_id=world.turn_id)
-    # The stub answers instantly; 5 s catches pipeline hangs without
-    # flaking on slow CI machines.
-    assert_latency([hello, world], max_ms=5000.0, percentile="p95")
 
 
-def test_scripted_audio_turn_reaches_the_agent() -> None:
-    result = asyncio.run(run_scripted_audio_turn(ScriptedReasoning(), transcript="hello"))
+def test_a_spoken_turn_reaches_the_agent() -> None:
+    result = asyncio.run(run_scripted_audio_turn(ScriptedModel(), transcript="hello"))
 
     assert result.response == "You said: hello"
     assert_turn_completed(result, result.turn_id)

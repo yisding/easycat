@@ -1,4 +1,4 @@
-"""Global pytest configuration for integration test capability gating."""
+"""What every test run shares: its settings, and the checks around each test."""
 
 from __future__ import annotations
 
@@ -10,9 +10,9 @@ import sys
 
 import pytest
 import pytest_asyncio
+from hypothesis import HealthCheck, settings
 
 from easycat._internal.logging import said_once
-from tests._hypothesis_profiles import register_hypothesis_profiles
 
 # Typer bakes FORCE_TERMINAL at import time when GITHUB_ACTIONS / FORCE_COLOR /
 # PY_COLORS is set, switching --help to ANSI panel rendering that the CLI help
@@ -25,7 +25,19 @@ for _ci_color_var in ("GITHUB_ACTIONS", "FORCE_COLOR", "PY_COLORS"):
 if "typer.rich_utils" in sys.modules:
     sys.modules["typer.rich_utils"].FORCE_TERMINAL = False
 
-register_hypothesis_profiles()
+# A normal run tries the same examples each time, so its result does not change by itself.
+# The nightly run sets HYPOTHESIS_PROFILE=ci and looks for new ones. On a CI machine
+# Hypothesis turns `derandomize` on, so that profile has to turn it off.
+settings.register_profile("dev", derandomize=True, deadline=None, print_blob=True)
+settings.register_profile(
+    "ci",
+    derandomize=False,
+    max_examples=500,
+    deadline=None,
+    print_blob=True,
+    suppress_health_check=[HealthCheck.too_slow],
+)
+settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "dev"))
 
 _MAX_AUTO_XDIST_WORKERS = 8
 
@@ -93,12 +105,8 @@ def _format_task(task: asyncio.Task[object]) -> str:
 def _restore_easycat_logger_state():
     """Restore the ``easycat`` logger after each test.
 
-    ``enable_console_logging`` (reached via ``run()``, ``EasyConfig`` debug
-    modes, and the console/serve CLI paths) attaches a handler and flips
-    ``propagate = False`` on the ``easycat`` logger. Left in place, that state
-    leaks across tests and blinds ``caplog`` (which relies on root-handler
-    propagation) for every later test in a serial full-suite run. Snapshot and
-    restore handlers, level, and propagate so each test sees pristine state.
+    ``VoiceApp.run()`` and some commands print the logs of EasyCat, which turns off
+    ``propagate``. The tests that follow could then see no log record in ``caplog``.
     """
     said_once.clear()
     logger = logging.getLogger("easycat")
@@ -112,12 +120,8 @@ def _restore_easycat_logger_state():
 
 
 @pytest_asyncio.fixture
-async def fail_on_leaked_asyncio_tasks(request: pytest.FixtureRequest):
+async def fail_on_leaked_asyncio_tasks():
     """Fail async tests that leave new pending tasks on the pytest event loop."""
-    if request.node.get_closest_marker("allow_task_leak") is not None:
-        yield
-        return
-
     loop = asyncio.get_running_loop()
     before = set(asyncio.all_tasks(loop))
     yield

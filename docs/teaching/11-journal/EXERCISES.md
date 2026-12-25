@@ -146,7 +146,7 @@ Write the complaint first, in the words of someone who does not know how the bot
 <details markdown="1">
 <summary>Hint 2 of 3</summary>
 
-Run `uv run easycat inspect .easycat/mystery.bundle --issues` yourself. A fault that this finds at
+Run `uv run easycat show .easycat/mystery.bundle --issues` yourself. A fault that this finds at
    once is too easy.
 
 </details>
@@ -215,7 +215,7 @@ Start with the turn to understand the order of events. When a gap has nothing in
 4. The bot stops in the middle of a sentence. What do you look for in the next `stt_final` before you
    call it a barge-in?
 5. Which kinds of facts have no turn id, and what goes wrong if you forget that?
-6. `easycat inspect --issues` reports nothing. What can you conclude, and what can you not?
+6. `easycat show --issues` reports nothing. What can you conclude, and what can you not?
 
 <!-- BEGIN auto:exercise-completion -->
 ---

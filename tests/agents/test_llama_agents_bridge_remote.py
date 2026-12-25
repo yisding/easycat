@@ -2,33 +2,34 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator
+from typing import Any
+
+import pytest
+
+from easycat.agents.base import AgentTurnInput
+from easycat.agents.llama_agents import LlamaAgentsBridge
+from easycat.cancel import CancelToken
+from easycat.journal import InMemoryRingBuffer
 from tests.agents._recorder_support import make_recorder
 
 from ._llama_agents_bridge_support import (
-    AgentTurnInput,
-    Any,
-    AsyncIterator,
-    CancelToken,
-    InMemoryRingBuffer,
-    LlamaAgentsBridge,
+    InputRequiredEvent,
+    StopEvent,
     _AdvanceThenBlockStream,
     _BlockingRemoteStream,
     _HandlerData,
-    _InputRequiredEvent,
     _RawStream,
     _RemoteClient,
     _RemoteEnvelope,
     _RemoteHitlClient,
     _RemoteStream,
-    _StopEvent,
     _TextEvent,
-    asyncio,
-    pytest,
 )
 
 
 class TestRemoteLlamaAgentsBridge:
-    @pytest.mark.asyncio
     async def test_streams_remote_workflow_client_events(self, fake_workflows_modules):
         client = _RemoteClient()
         bridge = LlamaAgentsBridge(client=client, workflow_name="greet")
@@ -45,7 +46,6 @@ class TestRemoteLlamaAgentsBridge:
         start_event = client.run_calls[0]["start_event"]
         assert start_event.message == "Ada"
 
-    @pytest.mark.asyncio
     async def test_remote_human_input_event_uses_send_event(self, fake_workflows_modules):
         client = _RemoteHitlClient()
         bridge = LlamaAgentsBridge(client=client, workflow_name="greet")
@@ -67,7 +67,6 @@ class TestRemoteLlamaAgentsBridge:
         assert client.stream_calls[1]["after_sequence"] == 0
         assert [event.text for event in second_turn if event.kind == "done"] == ["Remote done"]
 
-    @pytest.mark.asyncio
     async def test_remote_start_failure_keeps_interruption_note_for_retry(
         self, fake_workflows_modules
     ):
@@ -95,7 +94,6 @@ class TestRemoteLlamaAgentsBridge:
         assert client.run_calls[1]["start_event"].easycat_interruption_note == "retry-note"
         assert bridge._pending_interruption_note is None
 
-    @pytest.mark.asyncio
     async def test_remote_hitl_retry_after_send_failure(self, fake_workflows_modules):
         """A transient send_event failure must keep the bridge waiting for
         input so a retry resends the HumanResponseEvent instead of starting
@@ -136,7 +134,6 @@ class TestRemoteLlamaAgentsBridge:
         assert client.sent_events[-1][1].response == "Ada"
         assert [event.text for event in retry_turn if event.kind == "done"] == ["Remote done"]
 
-    @pytest.mark.asyncio
     async def test_remote_cancellation_during_idle_stream_is_prompt(self, fake_workflows_modules):
         stream = _BlockingRemoteStream()
 
@@ -166,7 +163,6 @@ class TestRemoteLlamaAgentsBridge:
         assert stream.closed is True
         assert [e.text for e in collected if e.kind == "text_delta"] == ["remote partial"]
 
-    @pytest.mark.asyncio
     async def test_remote_hard_task_cancel_calls_cancel_handler(self, fake_workflows_modules):
         """Cancelling the invoke task (not just the token) must still stop the
         remote handler so it does not keep running server-side."""
@@ -193,15 +189,10 @@ class TestRemoteLlamaAgentsBridge:
         assert client.cancelled == ["h1"]
         assert stream.closed is True
 
-    @pytest.mark.asyncio
     async def test_remote_stream_failure_cancels_handler_and_clears_state(
         self, fake_workflows_modules
     ):
-        """A non-cancellation error from the remote event stream (e.g. a
-        connection failure that outlived the client's reconnect attempts)
-        must stop the server-side handler and drop the handler references so
-        the next turn starts fresh instead of resuming an abandoned handler,
-        and snapshots must stop advertising the failed handler."""
+        """An error in the stream stops the handler, and the next turn starts a new one."""
 
         class _FailingStream:
             def __init__(self) -> None:
@@ -226,7 +217,7 @@ class TestRemoteLlamaAgentsBridge:
                 self.stream_calls.append({"handler_id": handler_id, **kwargs})
                 if len(self.stream_calls) == 1:
                     return failing_stream
-                return _RemoteStream([_TextEvent("second turn"), _StopEvent("done")])
+                return _RemoteStream([_TextEvent("second turn"), StopEvent("done")])
 
         client = _FailingStreamClient()
         bridge = LlamaAgentsBridge(client=client, workflow_name="greet")
@@ -251,16 +242,10 @@ class TestRemoteLlamaAgentsBridge:
             pass
         assert client.run_calls[1]["handler_id"] is None
 
-    @pytest.mark.asyncio
     async def test_remote_cancelled_handler_continues_next_turn(self, fake_workflows_modules):
-        """A barge-in must preserve the server-side handler reference.
+        """The turn after a barge-in continues the same handler.
 
-        ``cancel_handler`` keeps the handler persisted (purge defaults to
-        False), so the next default (preserve_context) turn continues from it
-        via ``handler_id`` -- the only server-side state reference, since the
-        real ``llama-agents-client`` ``HandlerData`` model exposes no context
-        field. Dropping it would silently lose all conversation state after
-        every barge-in.
+        The server keeps a cancelled handler, and its id is the only reference to the conversation.
         """
         first_stream = _BlockingRemoteStream()
 
@@ -269,7 +254,7 @@ class TestRemoteLlamaAgentsBridge:
                 self.stream_calls.append({"handler_id": handler_id, **kwargs})
                 if len(self.stream_calls) == 1:
                     return first_stream
-                return _RemoteStream([_TextEvent("second turn"), _StopEvent("done")])
+                return _RemoteStream([_TextEvent("second turn"), StopEvent("done")])
 
         client = _CancelThenResumeClient()
         bridge = LlamaAgentsBridge(client=client, workflow_name="greet")
@@ -289,24 +274,16 @@ class TestRemoteLlamaAgentsBridge:
         async for _ in bridge.invoke(AgentTurnInput.from_text("again"), make_recorder()):
             pass
 
-        # The next turn continues from the preserved (terminal but still
-        # persisted) handler instead of starting a fresh one and losing all
-        # workflow state. The event cursor is carried forward -- exactly like
-        # the completed-handler preserve_context path -- so the resumed
-        # handler's accumulating event log is not replayed.
+        # The next turn continues the same handler, after the events that it has already sent.
         assert client.run_calls[1]["handler_id"] == "h1"
         assert client.stream_calls[1]["after_sequence"] == 0
 
-    @pytest.mark.asyncio
     async def test_remote_cancellation_advances_cursor_past_dropped_event(
         self, fake_workflows_modules
     ):
-        """A barge-in that drops an event must still advance the cursor.
+        """An event that a barge-in dropped is not spoken in the next turn.
 
-        When the stream's ``last_sequence`` has already moved past an event
-        that the cancellation race never delivered to the loop body, the next
-        preserve_context turn must resume *after* that dropped interrupted
-        delta. Otherwise the stale cursor replays it as fresh speech.
+        The stream had already counted it, so the next turn starts after it.
         """
         first_stream = _AdvanceThenBlockStream()
 
@@ -315,7 +292,7 @@ class TestRemoteLlamaAgentsBridge:
                 self.stream_calls.append({"handler_id": handler_id, **kwargs})
                 if len(self.stream_calls) == 1:
                     return first_stream
-                return _RemoteStream([_TextEvent("second turn"), _StopEvent("done")])
+                return _RemoteStream([_TextEvent("second turn"), StopEvent("done")])
 
         client = _CancelThenResumeClient()
         bridge = LlamaAgentsBridge(client=client, workflow_name="greet")
@@ -352,7 +329,6 @@ class TestRemoteLlamaAgentsBridge:
             e.text for e in second_turn if e.kind == "text_delta"
         ]
 
-    @pytest.mark.asyncio
     async def test_remote_failed_handler_status_raises(self, fake_workflows_modules):
         class _FailingClient(_RemoteClient):
             async def get_handler(self, handler_id: str) -> _HandlerData:
@@ -371,12 +347,11 @@ class TestRemoteLlamaAgentsBridge:
         exit_records = [r for r in journal.read() if r.name == "unit_exited"]
         assert exit_records and exit_records[-1].data.get("exit_reason") == "error"
 
-    @pytest.mark.asyncio
     async def test_remote_extracts_text_from_nested_dict_envelope(self, fake_workflows_modules):
         class _NestedClient(_RemoteClient):
             def get_workflow_events(self, handler_id: str, **kwargs: Any) -> _RemoteStream:
                 self.stream_calls.append({"handler_id": handler_id, **kwargs})
-                return _RemoteStream([_StopEvent("ignored")])
+                return _RemoteStream([StopEvent("ignored")])
 
             async def get_handler(self, handler_id: str) -> _HandlerData:
                 envelope = {"value": {"result": {"message": "Hello from envelope"}}}
@@ -394,14 +369,8 @@ class TestRemoteLlamaAgentsBridge:
         ]
         assert [event.text for event in events if event.kind == "done"] == ["Hello from envelope"]
 
-    @pytest.mark.asyncio
     async def test_remote_preserve_context_carries_event_cursor(self, fake_workflows_modules):
-        """A preserved second turn resumes after the first turn's events.
-
-        With preserve_context the handler (and its server-side event log)
-        survives into the next turn, so streaming from -1 again would replay
-        the first turn before the new response.
-        """
+        """The next turn reads on after the events of the last. The server still has them all."""
 
         class _PreservingClient(_RemoteClient):
             async def run_workflow_nowait(self, workflow_name: str, **kwargs: Any) -> _HandlerData:
@@ -411,7 +380,7 @@ class TestRemoteLlamaAgentsBridge:
             def get_workflow_events(self, handler_id: str, **kwargs: Any) -> _RemoteStream:
                 self.stream_calls.append({"handler_id": handler_id, **kwargs})
                 n = len(self.stream_calls)
-                return _RemoteStream([_TextEvent(f"turn {n}"), _StopEvent(f"r{n}")])
+                return _RemoteStream([_TextEvent(f"turn {n}"), StopEvent(f"r{n}")])
 
             async def get_handler(self, handler_id: str) -> _HandlerData:
                 return _HandlerData(handler_id, result="ok", context={"saved": True})
@@ -431,7 +400,6 @@ class TestRemoteLlamaAgentsBridge:
         # The handler is reused (preserve_context), not recreated.
         assert client.run_calls[1]["handler_id"] == "h1"
 
-    @pytest.mark.asyncio
     async def test_remote_hitl_pause_closes_event_stream(self, fake_workflows_modules):
         """A HITL pause must close the SSE stream, not leak it until cancel."""
         streams: list[_RemoteStream] = []
@@ -439,7 +407,7 @@ class TestRemoteLlamaAgentsBridge:
         class _PausingClient(_RemoteClient):
             def get_workflow_events(self, handler_id: str, **kwargs: Any) -> _RemoteStream:
                 self.stream_calls.append({"handler_id": handler_id, **kwargs})
-                stream = _RemoteStream([_InputRequiredEvent(prefix="name?")])
+                stream = _RemoteStream([InputRequiredEvent(prefix="name?")])
                 streams.append(stream)
                 return stream
 
@@ -451,15 +419,8 @@ class TestRemoteLlamaAgentsBridge:
 
         assert streams and streams[0].closed is True
 
-    @pytest.mark.asyncio
     async def test_remote_opaque_stop_subclass_envelope_is_terminal(self, fake_workflows_modules):
-        """A server-only StopEvent subclass envelope must not be re-streamed.
-
-        ``load_event()`` fails (the subclass isn't importable client-side) so
-        the bridge keeps the envelope; it advertises StopEvent via ``types``
-        and must be treated as terminal instead of having its result appended
-        as a duplicate text delta after the streamed progress.
-        """
+        """A stop event that only the server knows ends the turn, and is not spoken as well."""
 
         class _OpaqueStopEnvelope:
             type = "acme.CustomStopEvent"
@@ -487,7 +448,6 @@ class TestRemoteLlamaAgentsBridge:
         assert [e.text for e in events if e.kind == "text_delta"] == ["the answer"]
         assert [e.text for e in events if e.kind == "done"] == ["the answer"]
 
-    @pytest.mark.asyncio
     async def test_remote_empty_result_envelope_is_not_spoken(self, fake_workflows_modules):
         """A silent StopEvent() result must not leak envelope repr to TTS."""
 
@@ -498,12 +458,12 @@ class TestRemoteLlamaAgentsBridge:
             qualified_name = "workflows.events.StopEvent"
 
             def load_event(self) -> Any:
-                return _StopEvent()
+                return StopEvent()
 
         class _SilentClient(_RemoteClient):
             def get_workflow_events(self, handler_id: str, **kwargs: Any) -> _RemoteStream:
                 self.stream_calls.append({"handler_id": handler_id, **kwargs})
-                return _RemoteStream([_StopEvent()])
+                return _RemoteStream([StopEvent()])
 
             async def get_handler(self, handler_id: str) -> _HandlerData:
                 return _HandlerData(handler_id, result=_EmptyEnvelope())
@@ -518,17 +478,13 @@ class TestRemoteLlamaAgentsBridge:
         assert [e.text for e in events if e.kind == "text_delta"] == []
         assert [e.text for e in events if e.kind == "done"] == [""]
 
-    @pytest.mark.asyncio
     async def test_remote_opaque_input_required_subclass_is_hitl_pause(
         self, fake_workflows_modules
     ):
-        """A server-only InputRequiredEvent subclass envelope must pause.
+        """An event class that only the server knows can still ask the user something.
 
-        ``load_event()`` fails (the subclass isn't importable client-side) so
-        the bridge keeps the envelope; its ``type`` is the subclass name but
-        ``types`` advertises InputRequiredEvent. The bridge must still treat
-        it as a HITL prompt and send the next user turn back as a
-        HumanResponseEvent instead of starting a fresh workflow run.
+        The bridge cannot load it, and sees in its ``types`` that it is an ``InputRequiredEvent``.
+        The next turn is the answer, not a new run.
         """
 
         class _OpaqueInputEnvelope:
@@ -546,7 +502,7 @@ class TestRemoteLlamaAgentsBridge:
                 if len(self.stream_calls) == 1:
                     return _RawStream([_OpaqueInputEnvelope()])
                 return _RemoteStream(
-                    [_TextEvent("Remote "), _TextEvent("done"), _StopEvent("done")]
+                    [_TextEvent("Remote "), _TextEvent("done"), StopEvent("done")]
                 )
 
         client = _OpaqueInputClient()
@@ -571,25 +527,18 @@ class TestRemoteLlamaAgentsBridge:
         assert client.sent_events[-1][1].response == "Ada"
         assert [e.text for e in second_turn if e.kind == "done"] == ["Remote done"]
 
-    @pytest.mark.asyncio
     async def test_remote_result_envelope_unwrapped_for_structured_output(
         self, fake_workflows_modules
     ):
-        """structured_output must be StopEvent.result, not the envelope.
-
-        The real WorkflowClient stores the final StopEvent wrapped in an
-        EventEnvelope; local mode exposes the StopEvent's raw ``result``.
-        Remote mode must match by unwrapping the envelope rather than
-        leaking serialization metadata into structured_output.
-        """
+        """The output is the result in the stop event, as it is for a local workflow."""
 
         class _StructuredClient(_RemoteClient):
             def get_workflow_events(self, handler_id: str, **kwargs: Any) -> _RemoteStream:
                 self.stream_calls.append({"handler_id": handler_id, **kwargs})
-                return _RemoteStream([_StopEvent("ignored")])
+                return _RemoteStream([StopEvent("ignored")])
 
             async def get_handler(self, handler_id: str) -> _HandlerData:
-                envelope = _RemoteEnvelope(_StopEvent(result={"score": 0.9}))
+                envelope = _RemoteEnvelope(StopEvent(result={"score": 0.9}))
                 return _HandlerData(handler_id, result=envelope)
 
         client = _StructuredClient()
@@ -604,17 +553,8 @@ class TestRemoteLlamaAgentsBridge:
         assert len(done) == 1
         assert done[0].structured_output == {"score": 0.9}
 
-    @pytest.mark.asyncio
     async def test_remote_opaque_stop_subclass_result_unwrapped(self, fake_workflows_modules):
-        """structured_output must be the workflow result for an opaque
-        StopEvent subclass too.
-
-        ``load_event()`` fails (the subclass is only importable on the
-        workflow server) so the envelope is kept; ``_is_stop_event()`` still
-        matches it via ``types``. The real return value lives in the
-        envelope's serialized ``value['result']`` -- it must be dug out
-        instead of leaking the envelope's serialization metadata.
-        """
+        """The answer is the result inside a stop event that only the server knows."""
 
         class _OpaqueStopEnvelope:
             type = "acme.CustomStopEvent"
@@ -628,7 +568,7 @@ class TestRemoteLlamaAgentsBridge:
         class _OpaqueResultClient(_RemoteClient):
             def get_workflow_events(self, handler_id: str, **kwargs: Any) -> _RemoteStream:
                 self.stream_calls.append({"handler_id": handler_id, **kwargs})
-                return _RemoteStream([_StopEvent("ignored")])
+                return _RemoteStream([StopEvent("ignored")])
 
             async def get_handler(self, handler_id: str) -> _HandlerData:
                 return _HandlerData(handler_id, result=_OpaqueStopEnvelope())
@@ -645,7 +585,6 @@ class TestRemoteLlamaAgentsBridge:
         assert len(done) == 1
         assert done[0].structured_output == {"score": 0.9}
 
-    @pytest.mark.asyncio
     async def test_remote_early_generator_close_cancels_handler(self, fake_workflows_modules):
         """Closing invoke() mid-stream (GeneratorExit) must cancel the remote
         handler so the workflow does not keep running server-side."""
@@ -668,7 +607,6 @@ class TestRemoteLlamaAgentsBridge:
         assert client.cancelled == ["h1"]
         assert stream.closed is True
 
-    @pytest.mark.asyncio
     async def test_reset_cancels_paused_remote_hitl_handler(self, fake_workflows_modules):
         """reset() after a remote HITL pause must cancel the server-side
         handler, not just drop the handler id and leak the paused workflow."""
@@ -681,15 +619,12 @@ class TestRemoteLlamaAgentsBridge:
 
         bridge.reset()
         cleanup_tasks = bridge._reset_cleanup_task_scope.tasks()
-        assert [task.get_name() for task in cleanup_tasks] == [
-            "easycat-llama-reset-remote-handler"
-        ]
+        assert len(cleanup_tasks) == 1
         await asyncio.gather(*cleanup_tasks)
 
         assert client.cancelled == ["h1"]
         assert bridge.snapshot_state().fields["waiting_for_input"] is False
 
-    @pytest.mark.asyncio
     async def test_aclose_cancels_paused_remote_hitl_handler(self, fake_workflows_modules):
         """aclose() (the session stop/shutdown path) must cancel the paused
         server-side handler too, not just reset() between turns."""

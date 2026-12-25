@@ -7,115 +7,83 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlencode
 
-from easycat._internal.extras import get_package_version
+from easycat._internal.extras import make_version_info
+from easycat._internal.numeric import require_positive_number
 from easycat.audio.convert import PCM16StreamResampler
 from easycat.audio.format import AudioChunk
 from easycat.events import STTEvent, STTEventType
 from easycat.stt._websocket_base import WebSocketSTTBase
 from easycat.stt.base import word_timestamps_from_words
 
-# Models whose endpointing is driven by the volume-gate params
-# (``min_volume`` / ``max_silence_duration_secs``).  ``ink-2`` replaces
-# that gate with native semantic turn detection and rejects those query
-# params, so they are only emitted for ``ink-whisper``.
-_VOLUME_GATE_MODELS: frozenset[str] = frozenset({"ink-whisper"})
-
 
 @dataclass
 class CartesiaSTTConfig:
-    """Configuration for the Cartesia streaming STT provider.
+    """Settings for Cartesia speech-to-text.
 
-    Defaults to ``ink-2`` — Cartesia's latest streaming model, which ships
-    *built-in semantic turn detection* (its own VAD/endpointing) and emits
-    a ``turn.*`` event lifecycle alongside transcripts.  No external VAD is
-    required for ink-2.  ``ink-whisper`` (the prior Whisper-based model) is
-    still selectable and falls back to the volume-gate endpointing params
-    (``min_volume`` / ``max_silence_duration_secs``), which ink-2 ignores.
+    There are two models. ``ink-2`` understands English only and decides from the words
+    when the caller's turn is over. ``ink-whisper`` understands many languages and leaves
+    that to EasyCat.
     """
 
     api_key: str = field(default="", repr=False)
-    # Model is resolved lazily (see ``resolved_model``) when left as ``None``:
-    # ``ink-2`` (latest, lowest WER, built-in turn detection) for English,
-    # falling back to the multilingual ``ink-whisper`` for non-English —
-    # because ink-2 is currently English-only and would otherwise reject a
-    # ``language != "en"`` config. Pin ``model`` explicitly to override.
+    # ``None`` picks ink-2 for English and ink-whisper for every other language.
     model: str | None = None
     language: str = "en"
     sample_rate: int = 16000
-    # VAD threshold (0.0–1.0), ``ink-whisper`` only. Kept at 0.0 so
-    # EasyCat's own turn manager owns endpointing decisions; ink-whisper
-    # won't close the turn on volume alone at this setting. Ignored by
-    # ink-2 (which uses native semantic turn detection instead).
+    # For ink-whisper only; ink-2 refuses both. The server ends a segment after this much
+    # sound below this volume (0.0 to 1.0). The defaults let EasyCat's own turn-taking
+    # decide first.
     min_volume: float = 0.0
-    # How long of a silence gap ink-whisper waits before emitting a final
-    # transcript. 5s is intentionally generous so the turn manager's
-    # own silence detection fires first in most cases. ``ink-whisper`` only.
     max_silence_duration_secs: float = 5.0
+    # How long to wait for the final of the last segment before the latest partial takes
+    # its place. After a reconnect, also how long to wait for the caller to go on.
+    final_transcript_timeout_s: float = 5.0
     cartesia_version: str = "2026-03-01"
     base_url: str = "wss://api.cartesia.ai/stt/websocket"
-    # Optional WebSocket factory override for testing.
-    # Signature: async (url, **kwargs) -> connection
+    # For tests: async (url, **kwargs) -> connection
     ws_connect: Any = field(default=None, repr=False)
-    # Optional EventBus for provider-error observability
     event_bus: Any = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        require_positive_number(
+            "CartesiaSTTConfig.final_transcript_timeout_s", self.final_transcript_timeout_s
+        )
 
     @property
     def resolved_model(self) -> str:
-        """The model actually used, resolving the language-aware default.
-
-        ``ink-2`` is English-only, so when ``model`` is left unset it is
-        chosen for English and ``ink-whisper`` (multilingual) for any other
-        language. An explicitly set ``model`` is always honored as-is.
-        """
+        """The model in use: ``model`` when it is set, else the one for the language."""
         if self.model is not None:
             return self.model
         return "ink-2" if self.language.lower().startswith("en") else "ink-whisper"
 
     @property
-    def uses_volume_gate(self) -> bool:
-        """True when the model endpoints via the volume-gate params.
-
-        ``ink-2`` uses native semantic turn detection and rejects the
-        volume-gate query params, so they must be omitted for it.
-        """
-        return self.resolved_model in _VOLUME_GATE_MODELS
+    def ends_turns(self) -> bool:
+        """Whether the server decides when the caller's turn is over."""
+        return self.resolved_model == "ink-2"
 
 
 class CartesiaSTT(WebSocketSTTBase):
-    """Real-time streaming STT using Cartesia's Ink WebSocket API.
+    """Streaming speech-to-text with Cartesia's Ink models.
 
-    Opens a WebSocket on :meth:`start_stream`, forwards audio as binary
-    frames, and parses ``transcript`` messages (partial + final) in a
-    background receive loop. A ``finalize`` control message flushes the
-    buffered audio mid-stream (used by
-    :meth:`~easycat.stt.base.STTBase.commit_segment`); a ``done``
-    control message closes the session cleanly.
-
-    With the default ``ink-2`` model, Cartesia also emits a ``turn.*``
-    lifecycle (``turn.start`` / ``turn.update`` / ``turn.eager_end`` /
-    ``turn.resume`` / ``turn.end``) from its built-in semantic turn
-    detection. These are acknowledged but not required by EasyCat: the
-    transcript ``is_final`` flag still drives FINAL emission, so the model's
-    built-in endpointing ends turns through the normal partial/final path.
+    Each stream opens a WebSocket, sends audio as binary frames and reads ``transcript``
+    messages, whose ``is_final`` flag tells a partial from a final.
     """
 
+    _provider_error_name = "cartesia"
+    _provider_log_label = "Cartesia"
+    _provider_name = "cartesia_stt"
+
     def __init__(self, config: CartesiaSTTConfig) -> None:
-        super().__init__(
-            provider_name="cartesia_stt",
-            provider_error_name="cartesia",
-            close_timeout=5.0,
-        )
+        super().__init__(close_timeout=config.final_transcript_timeout_s)
         self._config = config
         self._audio_resampler = PCM16StreamResampler(config.sample_rate)
-        self._audio_epoch = 0
-        self._finalized_epoch = 0
-        self._latest_partial: STTEvent | None = None
+        # EasyCat has asked for the final of a segment, so it ends this turn itself.
+        self._finalize_pending = False
 
     async def _on_start(self) -> None:
         self._audio_resampler.reset()
-        self._audio_epoch = 0
-        self._finalized_epoch = 0
-        self._latest_partial = None
+        self._reset_transcript()
+        self._finalize_pending = False
         url = self._build_url()
         headers = {
             "X-API-Key": self._config.api_key,
@@ -124,28 +92,17 @@ class CartesiaSTT(WebSocketSTTBase):
         await self._connect_websocket(
             url=url,
             headers=headers,
-            event_bus=self._config.event_bus,
             connect_fn=self._config.ws_connect,
             on_reconnect=self._on_reconnect,
         )
 
     async def _on_reconnect(self) -> None:
-        """Close the dropped socket's transcript boundary before resuming."""
-        partial = self._latest_partial
-        if partial is not None:
-            self._emit_event(
-                STTEvent(
-                    type=STTEventType.FINAL,
-                    text=partial.text,
-                    confidence=partial.confidence,
-                    language=partial.language,
-                    word_timestamps=partial.word_timestamps,
-                    ends_turn=False,
-                )
-            )
+        self._keep_words_after_drop(
+            server_ends_turn=self._config.ends_turns and not self._finalize_pending,
+            wait_s=self._config.final_transcript_timeout_s,
+        )
+        self._finalize_pending = False
         self._audio_resampler.reset()
-        self._latest_partial = None
-        self._finalized_epoch = self._audio_epoch
 
     async def _on_audio(self, chunk: AudioChunk) -> None:
         await self._prepare_and_send_audio(
@@ -153,45 +110,26 @@ class CartesiaSTT(WebSocketSTTBase):
         )
 
     async def _prepare_and_send_audio(self, prepare: Callable[[], bytes]) -> None:
-        ws = self._ws
-        if ws is None:
-            return
-
-        sent = await ws.send_prepared(lambda: prepare() or None)
-        # A send fenced behind reconnect belongs to the replacement socket, not
-        # the socket whose reconnect callback is currently closing its
-        # transcript boundary. Count it only after the send succeeds so that
-        # callback cannot finalize a future epoch.
-        if sent:
-            self._audio_epoch += 1
+        if self._ws is not None:
+            await self._ws.send_prepared(lambda: prepare() or None)
 
     async def _flush_audio_resampler(self) -> None:
         await self._prepare_and_send_audio(self._audio_resampler.finish)
 
     async def _on_commit_segment(self) -> bool:
+        self._release_cut_off_partial(ends_turn=False)
         await self._flush_audio_resampler()
-        # Cartesia's client commands are raw *text* messages, not JSON
-        # envelopes: ``finalize`` flushes buffered audio mid-session and the
-        # server acks with ``{"type": "flush_done"}``.  A JSON
-        # ``{"type": "finalize"}`` frame is not that command, so the server
-        # never flushed while ``commit_segment()`` still reported success —
-        # mid-turn segment finalization was silently inert (gh 1065).
-        return await self._send_text_control("finalize", label="Cartesia finalize")
+        # Commands are plain text, not JSON. The server flushes and answers "flush_done".
+        self._finalize_pending = True
+        if not await self._send_text_control("finalize", label="Cartesia finalize"):
+            self._finalize_pending = False
+        return self._finalize_pending
 
     async def _on_end(self) -> None:
-        if self._ws is not None:
+        if self._ws is not None and not self._connection_is_lost:
             await self._flush_audio_resampler()
-            # Cartesia closes the session itself after acking ``close``, so
-            # declare that close expected before sending: ``recv_iter`` would
-            # otherwise read it as a transient drop, open a replacement socket
-            # and wait out the whole close timeout on every turn (gh 1066).
+            # The server flushes, answers "done" and hangs up.
             self._ws.expect_peer_close()
-            # ``close`` is the end-of-session command: it flushes the
-            # remaining audio, closes the session, and is acked with
-            # ``{"type": "done"}``.  ``done`` is the *server's* ack keyword
-            # and was never a valid client command, so the tail of the
-            # utterance went untranscribed and the drain waited out its whole
-            # timeout for an ack that could not arrive (gh 1065).
             await self._send_text_control("close", label="Cartesia close")
 
         await self._close_active_websocket()
@@ -200,11 +138,12 @@ class CartesiaSTT(WebSocketSTTBase):
         msg_type = msg.get("type", "")
         if msg_type == "transcript":
             self._handle_transcript(msg)
+        elif msg_type == "flush_done":
+            self._finalize_pending = False
         elif msg_type == "error":
-            self._emit_provider_error_from_message(msg, default_message="Cartesia STT error")
-        # ``flush_done`` / ``done`` and the ink-2 ``turn.*`` lifecycle are
-        # acks/signals — nothing to do; transcripts carry the text and the
-        # ``is_final`` flag that drive STT events.
+            self._emit_provider_error_from_message(msg)
+        # ``done`` and the ``turn.*`` events of ink-2 say nothing that the transcripts
+        # and their ``is_final`` flag do not.
 
     def _handle_transcript(self, msg: dict[str, Any]) -> None:
         text = msg.get("text", "")
@@ -212,20 +151,18 @@ class CartesiaSTT(WebSocketSTTBase):
             return
 
         is_final = bool(msg.get("is_final"))
-        word_timestamps = word_timestamps_from_words(msg.get("words"))
         event = STTEvent(
             type=STTEventType.FINAL if is_final else STTEventType.PARTIAL,
             text=text,
             confidence=msg.get("confidence"),
             language=msg.get("language") or self._config.language,
-            word_timestamps=word_timestamps,
+            word_timestamps=word_timestamps_from_words(msg.get("words")),
         )
         if is_final:
-            self._latest_partial = None
-            self._finalized_epoch = self._audio_epoch
+            self._finalize_pending = False
+            self._report_final(event)
         else:
-            self._latest_partial = event
-        self._emit_event(event)
+            self._report_partial(event)
 
     def _build_url(self) -> str:
         params = {
@@ -234,19 +171,15 @@ class CartesiaSTT(WebSocketSTTBase):
             "encoding": "pcm_s16le",
             "sample_rate": str(self._config.sample_rate),
         }
-        # ``min_volume`` / ``max_silence_duration_secs`` configure the
-        # volume-gate endpointing used by ink-whisper. ink-2 endpoints via
-        # native semantic turn detection and rejects these params, so they
-        # are only sent for the volume-gate models.
-        if self._config.uses_volume_gate:
+        if self._config.resolved_model == "ink-whisper":
             params["min_volume"] = str(self._config.min_volume)
             params["max_silence_duration_secs"] = str(self._config.max_silence_duration_secs)
         return f"{self._config.base_url}?{urlencode(params)}"
 
     def version_info(self) -> dict[str, str]:
-        return {
-            "provider": "cartesia",
-            "model": self._config.resolved_model,
-            "api_version": self._config.cartesia_version,
-            "sdk_version": get_package_version("websockets"),
-        }
+        return make_version_info(
+            "cartesia",
+            model=self._config.resolved_model,
+            api_version=self._config.cartesia_version,
+            package="websockets",
+        )

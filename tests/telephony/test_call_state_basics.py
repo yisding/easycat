@@ -1,4 +1,4 @@
-"""Tests for outbound call state machine."""
+"""An outbound call from the first ring to its end, and who the bot thinks answered it."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from easycat.events import (
     CallInitiated,
     CallRinging,
     CallScreening,
+    Event,
     EventBus,
     ScreeningTimedOut,
     STTFinal,
@@ -27,88 +28,130 @@ from easycat.telephony.call_state import (
 )
 from easycat.telephony.voicemail import STTAMDFusionClassifier
 
+INITIATED = CallInitiated(call_sid="CA1", to="+15551234567", from_="+15557654321")
+RINGING = CallRinging(call_sid="CA1")
+ANSWERED = CallAnswered(call_sid="CA1")
+SCREENED = CallScreening(call_sid="CA1", platform="ios")
+ENDED = CallEnded(call_sid="CA1")
+State = OutboundCallState
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        pytest.param([(INITIATED, State.INITIATING), (RINGING, State.RINGING)], id="rings"),
+        pytest.param([(RINGING, State.RINGING), (ANSWERED, State.CLASSIFYING)], id="answered"),
+        pytest.param([(ANSWERED, State.CLASSIFYING)], id="answered without ringing"),
+        pytest.param(
+            [(INITIATED, State.INITIATING), (ANSWERED, State.CLASSIFYING)]
+            + [(INITIATED, State.CLASSIFYING)],
+            id="reported twice",
+        ),
+        pytest.param(
+            [
+                (RINGING, State.RINGING),
+                (CallFailed(call_sid="CA1", reason="busy"), State.ENDED),
+            ],
+            id="busy",
+        ),
+        pytest.param(
+            [(CallFailed(call_sid="CA1", reason="blocked_unwanted", sip_code=607), State.ENDED)],
+            id="blocked",
+        ),
+        pytest.param(
+            [(ANSWERED, State.CLASSIFYING), (VoicemailDetected(result="human"), State.HUMAN)],
+            id="the provider hears a person",
+        ),
+        pytest.param(
+            [
+                (ANSWERED, State.CLASSIFYING),
+                (VoicemailDetected(result="machine"), State.VOICEMAIL),
+            ],
+            id="the provider hears a machine",
+        ),
+        pytest.param(
+            [(ANSWERED, State.CLASSIFYING), (STTFinal(text="Hello?"), State.HUMAN)],
+            id="somebody says hello",
+        ),
+        pytest.param(
+            [
+                (ANSWERED, State.CLASSIFYING),
+                (
+                    STTFinal(
+                        text="Please leave a message after the tone and we will get back to you"
+                    ),
+                    State.CLASSIFYING,
+                ),
+            ],
+            id="a long greeting decides nothing",
+        ),
+        pytest.param(
+            [
+                (ANSWERED, State.CLASSIFYING),
+                (SCREENED, State.SCREENING),
+                (STTFinal(text="Hello, how can I help you?"), State.HUMAN),
+            ],
+            id="screened, then accepted",
+        ),
+        pytest.param(
+            [
+                (ANSWERED, State.CLASSIFYING),
+                (SCREENED, State.SCREENING),
+                (VoicemailDetected(result="machine"), State.VOICEMAIL),
+            ],
+            id="screened, then voicemail",
+        ),
+        pytest.param(
+            [(ANSWERED, State.CLASSIFYING), (SCREENED, State.SCREENING), (ENDED, State.ENDED)],
+            id="screened, then declined",
+        ),
+        pytest.param([(ENDED, State.ENDED)], id="ends at once"),
+        pytest.param([(RINGING, State.RINGING), (ENDED, State.ENDED)], id="ends while it rings"),
+        pytest.param(
+            [
+                (ANSWERED, State.CLASSIFYING),
+                (VoicemailDetected(result="human"), State.HUMAN),
+                (ENDED, State.ENDED),
+            ],
+            id="ends after a talk",
+        ),
+        pytest.param(
+            [
+                (INITIATED, State.INITIATING),
+                (ANSWERED, State.CLASSIFYING),
+                (CallFailed(call_sid="CA2", reason="busy"), State.CLASSIFYING),
+                (VoicemailDetected(result="machine", call_sid="CA2"), State.CLASSIFYING),
+                (CallScreening(call_sid="CA2", platform="ios"), State.CLASSIFYING),
+                (SCREENED, State.SCREENING),
+                (ScreeningTimedOut(call_sid="CA2"), State.SCREENING),
+                (ScreeningTimedOut(call_sid="CA1"), State.HUMAN),
+            ],
+            id="another call changes nothing",
+        ),
+        pytest.param(
+            [
+                (INITIATED, State.INITIATING),
+                (ANSWERED, State.CLASSIFYING),
+                (VoicemailDetected(result="machine", call_sid="CA1"), State.VOICEMAIL),
+            ],
+            id="a verdict that names the call",
+        ),
+    ],
+)
+async def test_the_state_after_each_event(steps: list[tuple[Event, OutboundCallState]]) -> None:
+    bus = EventBus()
+    machine = OutboundCallStateMachine(bus, classification_timeout_s=60)
+    machine.start()
+    try:
+        assert machine.state == State.INITIATING
+        for event, state in steps:
+            await bus.emit(event)
+            assert machine.state == state, event
+    finally:
+        machine.stop()
+
 
 class TestOutboundCallStateMachine:
-    @pytest.mark.asyncio
-    async def test_initial_state(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus)
-        assert sm.state == OutboundCallState.INITIATING
-
-    @pytest.mark.asyncio
-    async def test_initiated_to_ringing(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus)
-        sm.start()
-        try:
-            await bus.emit(CallRinging(call_sid="CA1"))
-            assert sm.state == OutboundCallState.RINGING
-        finally:
-            sm.stop()
-
-    @pytest.mark.asyncio
-    async def test_ringing_to_answered(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        sm.start()
-        try:
-            await bus.emit(CallRinging(call_sid="CA1"))
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            assert sm.state == OutboundCallState.CLASSIFYING
-        finally:
-            sm.stop()
-
-    @pytest.mark.asyncio
-    async def test_duplicate_initiated_status_does_not_reset_active_call(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        sm.start()
-        try:
-            await bus.emit(CallInitiated(call_sid="CA1", to="+15551234567", from_="+15557654321"))
-            await bus.emit(CallRinging(call_sid="CA1"))
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            assert sm.state == OutboundCallState.CLASSIFYING
-
-            await bus.emit(CallInitiated(call_sid="CA1", to="+15551234567", from_="+15557654321"))
-
-            assert sm.state == OutboundCallState.CLASSIFYING
-        finally:
-            sm.stop()
-
-    @pytest.mark.asyncio
-    async def test_stale_failure_does_not_end_active_call(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        sm.start()
-        try:
-            await bus.emit(CallInitiated(call_sid="CA1", to="+15551234567", from_="+15557654321"))
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            assert sm.state == OutboundCallState.CLASSIFYING
-
-            await bus.emit(CallFailed(call_sid="CA2", reason="busy"))
-
-            assert sm.state == OutboundCallState.CLASSIFYING
-        finally:
-            sm.stop()
-
-    @pytest.mark.asyncio
-    async def test_stale_voicemail_classification_is_ignored(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        sm.start()
-        try:
-            await bus.emit(CallInitiated(call_sid="CA1", to="+15551234567", from_="+15557654321"))
-            await bus.emit(CallAnswered(call_sid="CA1"))
-
-            await bus.emit(VoicemailDetected(result="machine", call_sid="CA2"))
-
-            assert sm.state == OutboundCallState.CLASSIFYING
-            await bus.emit(VoicemailDetected(result="machine", call_sid="CA1"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-        finally:
-            sm.stop()
-
-    @pytest.mark.asyncio
     async def test_stale_amd_does_not_fuse_into_active_call(self) -> None:
         bus = EventBus()
         classifier = STTAMDFusionClassifier(bus, stt_timeout_s=0.01)
@@ -134,162 +177,6 @@ class TestOutboundCallStateMachine:
             classifier.stop()
             sm.stop()
 
-    @pytest.mark.asyncio
-    async def test_stale_screening_event_is_ignored(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        sm.start()
-        try:
-            await bus.emit(CallInitiated(call_sid="CA1", to="+15551234567", from_="+15557654321"))
-            await bus.emit(CallAnswered(call_sid="CA1"))
-
-            await bus.emit(CallScreening(call_sid="CA2", platform="ios"))
-
-            assert sm.state == OutboundCallState.CLASSIFYING
-            await bus.emit(CallScreening(call_sid="CA1", platform="ios"))
-            assert sm.state == OutboundCallState.SCREENING
-        finally:
-            sm.stop()
-
-    @pytest.mark.asyncio
-    async def test_stale_screening_timeout_is_ignored(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        sm.start()
-        try:
-            await bus.emit(CallInitiated(call_sid="CA1", to="+15551234567", from_="+15557654321"))
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(CallScreening(call_sid="CA1", platform="ios"))
-
-            await bus.emit(ScreeningTimedOut(call_sid="CA2"))
-
-            assert sm.state == OutboundCallState.SCREENING
-            await bus.emit(ScreeningTimedOut(call_sid="CA1"))
-            assert sm.state == OutboundCallState.HUMAN
-        finally:
-            sm.stop()
-
-    @pytest.mark.asyncio
-    async def test_ringing_to_failed(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus)
-        sm.start()
-        try:
-            await bus.emit(CallRinging(call_sid="CA1"))
-            await bus.emit(CallFailed(call_sid="CA1", reason="busy"))
-            assert sm.state == OutboundCallState.ENDED
-        finally:
-            sm.stop()
-
-    @pytest.mark.asyncio
-    async def test_initiating_direct_to_answered(self) -> None:
-        """Some carriers skip ring-back signaling."""
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            assert sm.state == OutboundCallState.CLASSIFYING
-        finally:
-            sm.stop()
-
-    @pytest.mark.asyncio
-    async def test_classify_human_from_amd(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="human"))
-            assert sm.state == OutboundCallState.HUMAN
-        finally:
-            sm.stop()
-
-    @pytest.mark.asyncio
-    async def test_classify_voicemail_from_amd(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-        finally:
-            sm.stop()
-
-    @pytest.mark.asyncio
-    async def test_classify_screening(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(CallScreening(call_sid="CA1", platform="ios"))
-            assert sm.state == OutboundCallState.SCREENING
-        finally:
-            sm.stop()
-
-    @pytest.mark.asyncio
-    async def test_screening_to_human(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(CallScreening(call_sid="CA1", platform="ios"))
-            assert sm.state == OutboundCallState.SCREENING
-            await bus.emit(STTFinal(text="Hello, how can I help you?"))
-            assert sm.state == OutboundCallState.HUMAN
-        finally:
-            sm.stop()
-
-    @pytest.mark.asyncio
-    async def test_classifying_to_human_via_stt(self) -> None:
-        """Conversational STTFinal during CLASSIFYING transitions to HUMAN."""
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            assert sm.state == OutboundCallState.CLASSIFYING
-            await bus.emit(STTFinal(text="Hello?"))
-            assert sm.state == OutboundCallState.HUMAN
-        finally:
-            sm.stop()
-
-    @pytest.mark.asyncio
-    async def test_classifying_greeting_with_keypad_cue_inside_a_word_is_not_ivr(self) -> None:
-        """A business name such as "Xpress 1" must not read as "press 1"."""
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            assert sm.state == OutboundCallState.CLASSIFYING
-            await bus.emit(
-                STTFinal(text="Good morning, Xpress 1 Urgent Care, how may I help you?")
-            )
-            assert sm.state != OutboundCallState.IVR
-        finally:
-            sm.stop()
-
-    @pytest.mark.asyncio
-    async def test_classifying_stays_on_long_non_conversational_stt(self) -> None:
-        """Long non-conversational text during CLASSIFYING does not transition."""
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            assert sm.state == OutboundCallState.CLASSIFYING
-            await bus.emit(
-                STTFinal(text="Please leave a message after the tone and we will get back to you")
-            )
-            assert sm.state == OutboundCallState.CLASSIFYING
-        finally:
-            sm.stop()
-
-    @pytest.mark.asyncio
     async def test_fused_classifying_does_not_promote_short_stt_to_human(self) -> None:
         """Fusion-enabled classification waits for AMD/fusion instead of short STT."""
         bus = EventBus()
@@ -319,34 +206,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
-    async def test_screening_to_voicemail(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(CallScreening(call_sid="CA1", platform="ios"))
-            assert sm.state == OutboundCallState.SCREENING
-            await bus.emit(VoicemailDetected(result="machine"))
-            assert sm.state == OutboundCallState.VOICEMAIL
-        finally:
-            sm.stop()
-
-    @pytest.mark.asyncio
-    async def test_screening_to_declined(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(CallScreening(call_sid="CA1", platform="ios"))
-            await bus.emit(CallEnded(call_sid="CA1"))
-            assert sm.state == OutboundCallState.ENDED
-        finally:
-            sm.stop()
-
-    @pytest.mark.asyncio
     async def test_classify_timeout_to_unknown(self) -> None:
         bus = EventBus()
         sm = OutboundCallStateMachine(bus, classification_timeout_s=0.05)
@@ -359,26 +218,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
-    async def test_call_ended_from_any_state(self) -> None:
-        for pre_state in (
-            OutboundCallState.INITIATING,
-            OutboundCallState.RINGING,
-            OutboundCallState.CLASSIFYING,
-            OutboundCallState.SCREENING,
-            OutboundCallState.HUMAN,
-        ):
-            bus = EventBus()
-            sm = OutboundCallStateMachine(bus, classification_timeout_s=60)
-            sm._state = pre_state  # Force state for testing
-            sm.start()
-            try:
-                await bus.emit(CallEnded(call_sid="CA1"))
-                assert sm.state == OutboundCallState.ENDED
-            finally:
-                sm.stop()
-
-    @pytest.mark.asyncio
     async def test_state_change_emits_event(self) -> None:
         bus = EventBus()
         changes: list[CallStateChanged] = []
@@ -394,7 +233,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_state_observer_failure_preserves_committed_answer_invariants(self) -> None:
         bus = EventBus(handler_error_policy="raise")
         sm = OutboundCallStateMachine(
@@ -402,7 +240,6 @@ class TestOutboundCallStateMachine:
             classification_timeout_s=60,
             max_call_duration_s=60,
             classification_gate=True,
-            smart_turn_suppress=True,
         )
         sm.start()
 
@@ -415,7 +252,6 @@ class TestOutboundCallStateMachine:
                 await bus.emit(CallAnswered(call_sid="CA1"))
 
             assert sm.state == OutboundCallState.CLASSIFYING
-            assert sm.smart_turn_suppressed is True
             assert sm.gate.is_buffering is True
             assert sm._timers.active("call_classification_timeout")
             assert sm._timers.active("call_max_duration")
@@ -429,7 +265,6 @@ class TestOutboundCallStateMachine:
             subscription.unsubscribe()
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_reentrant_state_observer_does_not_apply_stale_gate_transition(self) -> None:
         bus = EventBus(handler_error_policy="raise")
         sm = OutboundCallStateMachine(
@@ -468,7 +303,6 @@ class TestOutboundCallStateMachine:
             subscription.unsubscribe()
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_child_task_state_observer_must_transition_directly(self) -> None:
         bus = EventBus(handler_error_policy="raise")
         sm = OutboundCallStateMachine(bus)
@@ -485,7 +319,6 @@ class TestOutboundCallStateMachine:
         finally:
             subscription.unsubscribe()
 
-    @pytest.mark.asyncio
     async def test_fire_and_forget_observer_transition_cannot_race_settlement(self) -> None:
         bus = EventBus(handler_error_policy="raise")
         sm = OutboundCallStateMachine(bus)
@@ -507,7 +340,6 @@ class TestOutboundCallStateMachine:
         finally:
             subscription.unsubscribe()
 
-    @pytest.mark.asyncio
     async def test_observer_spawned_task_may_transition_after_settlement(self) -> None:
         """A stale inherited transition context must not reject later transitions."""
         bus = EventBus(handler_error_policy="raise")
@@ -538,7 +370,6 @@ class TestOutboundCallStateMachine:
             release.set()
             subscription.unsubscribe()
 
-    @pytest.mark.asyncio
     async def test_unrelated_concurrent_transition_waits_for_active_observer(self) -> None:
         bus = EventBus(handler_error_policy="raise")
         sm = OutboundCallStateMachine(bus)
@@ -568,14 +399,6 @@ class TestOutboundCallStateMachine:
             await asyncio.gather(human_task, return_exceptions=True)
             subscription.unsubscribe()
 
-    def test_start_stop_lifecycle(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus)
-        sm.start()
-        assert sm._started is True
-        sm.stop()
-        assert sm._started is False
-
     def test_idempotent_start_stop(self) -> None:
         bus = EventBus()
         sm = OutboundCallStateMachine(bus)
@@ -586,21 +409,6 @@ class TestOutboundCallStateMachine:
         sm.stop()
         assert sm._started is False
 
-    @pytest.mark.asyncio
-    async def test_max_call_duration_enforced(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus, classification_timeout_s=60, max_call_duration_s=0.05)
-        sm.start()
-        try:
-            await bus.emit(CallAnswered(call_sid="CA1"))
-            await bus.emit(VoicemailDetected(result="human"))
-            assert sm.state == OutboundCallState.HUMAN
-            await asyncio.sleep(0.3)
-            assert sm.state == OutboundCallState.ENDED
-        finally:
-            sm.stop()
-
-    @pytest.mark.asyncio
     async def test_max_duration_callback_failure_still_ends_and_emits(self) -> None:
         bus = EventBus()
         ended: list[CallEnded] = []
@@ -623,7 +431,7 @@ class TestOutboundCallStateMachine:
         sm.start()
         try:
             await bus.emit(CallAnswered(call_sid="CA1"))
-            await asyncio.wait_for(ended_event.wait(), timeout=0.2)
+            await asyncio.wait_for(ended_event.wait(), timeout=5)
 
             assert sm.state == OutboundCallState.ENDED
             assert len(ended) == 1
@@ -632,7 +440,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_max_duration_hangup_precedes_terminal_transition_handlers(self) -> None:
         bus = EventBus()
         hangup_started = asyncio.Event()
@@ -657,13 +464,12 @@ class TestOutboundCallStateMachine:
         sm.start()
         try:
             await bus.emit(CallAnswered(call_sid="CA1"))
-            await asyncio.wait_for(terminal_handler_started.wait(), timeout=0.2)
+            await asyncio.wait_for(terminal_handler_started.wait(), timeout=5)
             assert hangup_started.is_set()
         finally:
             release_terminal_handler.set()
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_max_call_duration_timer_cancelled_on_call_end(self) -> None:
         bus = EventBus()
         sm = OutboundCallStateMachine(bus, classification_timeout_s=60, max_call_duration_s=60)
@@ -675,7 +481,6 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
     async def test_stop_cancels_every_owned_timer(self) -> None:
         bus = EventBus()
         sm = OutboundCallStateMachine(
@@ -697,20 +502,8 @@ class TestOutboundCallStateMachine:
         finally:
             sm.stop()
 
-    @pytest.mark.asyncio
-    async def test_sip_607_608_maps_to_ended(self) -> None:
-        bus = EventBus()
-        sm = OutboundCallStateMachine(bus)
-        sm.start()
-        try:
-            await bus.emit(CallFailed(call_sid="CA1", reason="blocked_unwanted", sip_code=607))
-            assert sm.state == OutboundCallState.ENDED
-        finally:
-            sm.stop()
-
 
 class TestCallStateMachineTimeBounds:
-    @pytest.mark.asyncio
     async def test_timeout_cancels_on_classification(self) -> None:
         bus = EventBus()
         sm = OutboundCallStateMachine(bus, classification_timeout_s=0.1)

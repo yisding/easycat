@@ -7,9 +7,7 @@ driven through a scripted session.
 
 `tests/contracts/` owns provider protocol contracts. These tests stay offline
 by default and cover normalized provider behavior, protocol cassette replay,
-and bridge event grammar. A provider surface must
-have a row in [`provider_surface_matrix.py`](provider_surface_matrix.py) or an
-explicit exclusion with a reason before it can be considered covered.
+and bridge event grammar.
 
 The protocol-semantics assertions themselves ship in the installable contract
 kit (`src/easycat/testing/`): each per-surface contract file here subclasses
@@ -20,10 +18,10 @@ contract tests cannot drift. The kit's own machinery tests live in
 
 When adding or changing provider behavior:
 
-1. Update the relevant row in
-   [`provider_surface_matrix.py`](provider_surface_matrix.py), including the
-   surface, adapter, protocol, required extra, credential env var, cassette
-   status, and contract path.
+1. For a new VAD, transport or agent framework, add a row with its adapter and its
+   extra to [`provider_surface_matrix.py`](provider_surface_matrix.py). The nightly
+   job uses it to import the adapter with only that extra installed. STT and TTS
+   providers come from their catalogs.
 2. Update the focused contract file for the changed surface:
    [`test_stt_provider_contracts.py`](test_stt_provider_contracts.py),
    [`test_tts_provider_contracts.py`](test_tts_provider_contracts.py),

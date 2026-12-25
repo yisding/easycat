@@ -1,47 +1,31 @@
-"""Inject a custom STT provider via EasyConfig.
+"""Hear with a speech-to-text provider of your own.
 
-``EasyConfig`` covers the common path: pick a registered provider by
-name or config dataclass.  When you have your own provider -- an in-house
-ASR, a wrapper that adds logging, a tee that mirrors audio to a recorder
--- pass the provider instance as ``EasyConfig.mic(stt=...)``.
-
-This example wraps the built-in OpenAI realtime STT with a tiny
-``LoggingSTT`` shim that prints every provider event, then wires it
-into the standard mic session alongside the default OpenAI TTS provider.
+A provider is a class with these five methods, and no base class. This one passes everything to
+the OpenAI provider and prints what comes back. Yours could call a server in your own network.
+``docs/extending/stt.md`` explains each method. A text-to-speech provider or a voice activity
+detector works the same way: pass it as ``tts=`` or ``vad=``.
 
 Setup:
-  export OPENAI_API_KEY="..."
   uv sync --extra quickstart --group dev
-  uv run easycat doctor
-  uv run easycat doctor --env-file .env  # if keys live in .env
-  uv run easycat doctor --env-file .env --json  # for parseable checks
+  export OPENAI_API_KEY="..."
+Run:
   uv run python examples/custom_stt_provider.py
-  uv run --env-file .env python examples/custom_stt_provider.py  # if keys live in .env
 """
-
-from __future__ import annotations
 
 from collections.abc import AsyncIterator
 
-from easycat import require_env
-from easycat.audio import AudioChunk
-from easycat.config import EasyConfig
+from agents import Agent
+
+from easycat import AudioChunk, VoiceApp
 from easycat.events import STTEvent
-from easycat.helpers import run
-from easycat.providers import STTProvider
-from easycat.stt.openai_realtime import OpenAIRealtimeSTT, OpenAIRealtimeSTTConfig
+from easycat.stt import create_stt
 
 
-class LoggingSTT:
-    """Wraps any ``STTProvider`` and prints each event on its way out.
+class PrintingSTT:
+    """Prints each transcript, also the unfinished ones."""
 
-    A realistic custom-provider shape: delegation + instrumentation.
-    Implements the ``STTProvider`` Protocol structurally — no base class
-    to inherit from.
-    """
-
-    def __init__(self, inner: STTProvider) -> None:
-        self._inner = inner
+    def __init__(self) -> None:
+        self._inner = create_stt("openai-realtime")
 
     async def start_stream(self) -> None:
         await self._inner.start_stream()
@@ -57,24 +41,13 @@ class LoggingSTT:
 
     async def events(self) -> AsyncIterator[STTEvent]:
         async for event in self._inner.events():
-            text = getattr(event, "text", "") or ""
-            print(f"[stt] {event.type.name:<8} {text[:80]}")
+            print(f"[{event.type.name.lower()}] {event.text}")
             yield event
 
 
-def main() -> None:
-    api_key = require_env("OPENAI_API_KEY")
-
-    from agents import Agent  # type: ignore[import-untyped]
-
-    stt = LoggingSTT(OpenAIRealtimeSTT(OpenAIRealtimeSTTConfig(api_key=api_key)))
-    run(
-        EasyConfig.mic(
-            stt=stt,
-            agent=Agent(name="assistant", instructions="You are a helpful voice assistant."),
-        )
-    )
-
+agent = Agent(name="assistant", instructions="You are a helpful voice assistant.")
+# Pass the class, so that each conversation gets a provider of its own.
+app = VoiceApp(agent, stt=PrintingSTT)
 
 if __name__ == "__main__":
-    main()
+    app.run()

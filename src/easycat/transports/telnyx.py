@@ -22,19 +22,17 @@ from typing import Any, ClassVar, Literal
 
 from websockets.asyncio.server import ServerConnection
 
+from easycat._internal.extras import make_version_info
 from easycat._internal.numeric import is_finite_number
 from easycat.audio.convert import resample
 from easycat.audio.format import PCM16_MONO_8K, PCM16_MONO_16K, AudioChunk, AudioFormat
-from easycat.audio.g711 import _mulaw_decode, pcm16_to_mulaw
+from easycat.audio.g711 import mulaw_to_pcm16, pcm16_to_mulaw
 from easycat.events import (
     DTMF,
     EventBus,
 )
-from easycat.telephony.stream_tokens import (
-    STREAM_TOKEN_PARAMETER,
-    StreamTokenContext,
-    StreamTokenStore,
-)
+from easycat.telephony.stream_tokens import STREAM_TOKEN_PARAMETER
+from easycat.telephony.telnyx_webhooks import decode_client_state
 from easycat.transports._telephony_lifecycle import (
     TelephonyConnectionTransportBase,
     TelephonyListenerTransportBase,
@@ -51,7 +49,6 @@ from easycat.transports._telephony_protocol import (
 from easycat.transports._telnyx_messages import (
     _accepted_telnyx_media,
     _codec_bytes_per_ms,
-    _decode_client_state,
     _is_active_telnyx_stream_event,
     _parse_telnyx_dtmf_digit,
     _parse_telnyx_start_identity,
@@ -61,17 +58,12 @@ from easycat.transports._telnyx_messages import (
     _TelnyxStreamDiagnostics,
     handshake_stream_token,
 )
-from easycat.transports.base import (
-    make_version_info,
-)
 from easycat.transports.limits import DEFAULT_INBOUND_AUDIO_MAX_BYTES
 
 logger = logging.getLogger(__name__)
 
 TelnyxCodec = Literal["L16", "PCMU"]
 TELNYX_PREFERRED_TTS_OUTPUT_FORMAT = PCM16_MONO_16K
-TelnyxStreamTokenStore = StreamTokenStore
-
 _DEGRADED_TELNYX_MEDIA_FORMAT = "telnyx_unsupported_media_format"
 _DEGRADED_TELNYX_ERROR = "telnyx_stream_error"
 
@@ -86,14 +78,10 @@ _PCMU_ENCODINGS = {"PCMU", "G711U", "MULAW"}
 
 @dataclass
 class TelnyxTransportConfig:
-    """Configuration for :class:`TelnyxTransport`.
+    """Settings for :class:`TelnyxTransport`.
 
-    The configured bidirectional codec defaults to L16 @ 16 kHz, which matches
-    EasyCat's internal ``PCM16_MONO_16K`` bus exactly — no companding, no
-    resampling. PCMU @ 8 kHz is a supported fallback. The ``start.media_format``
-    frame is authoritative and re-negotiates the decode path per call;
-    :attr:`preferred_tts_output_format` is derived per instance from this
-    config so TTS output needs only a trivial encode on send.
+    16 kHz PCM is what EasyCat uses inside, so the default codec needs no conversion. PCMU at
+    8 kHz works too. The ``start`` message of each call says what Telnyx really sends.
     """
 
     reports_call_answered: ClassVar[bool] = True
@@ -106,13 +94,13 @@ class TelnyxTransportConfig:
     send_silence_when_idle: bool = True
     audio_format: AudioFormat = field(default_factory=lambda: PCM16_MONO_16K)
     max_pending_chunks: int = 200
-    # Legacy validators receive the raw token string. Annotating the accepted
-    # parameter as StreamTokenContext explicitly opts into start-frame context.
     stream_token_validator: StreamTokenValidator | None = None
     stream_token_parameter: str = STREAM_TOKEN_PARAMETER
     stream_token_validation_timeout_s: float = 5.0
     unsafe_allow_no_auth: bool = False
     max_pending_bytes: int = DEFAULT_INBOUND_AUDIO_MAX_BYTES
+    # Lets the session end the call, also without ``TelephonyConfig(telnyx_actions=...)``.
+    telnyx_api_key: str = field(default="", repr=False)
 
     def __post_init__(self) -> None:
         if self.codec not in ("L16", "PCMU"):
@@ -183,6 +171,10 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
         self._coalescer = _TelnyxOutboundCoalescer(
             _codec_bytes_per_ms(self._negotiated_encoding, self._negotiated_sample_rate, 1)
         )
+
+    @property
+    def telnyx_api_key(self) -> str:
+        return self._config.telnyx_api_key
 
     @property
     def stream_id(self) -> str | None:
@@ -313,7 +305,7 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
         return _parse_telnyx_start_identity(
             start,
             self._call_control_id,
-            _decode_client_state(start.get("client_state")),
+            decode_client_state(start.get("client_state")),
         )
 
     # ── Outbound frames ───────────────────────────────────────────
@@ -345,7 +337,7 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
             return True
         return await self._send_frames("send audio", *map(self._media_frame, frames))
 
-    async def send_mark(self, name: str | None = None) -> str:
+    async def send_playback_mark(self, name: str | None = None) -> str:
         """Send a ``mark`` message so Telnyx acknowledges playback position.
 
         Any coalesced audio is flushed first so mark ordering matches the
@@ -359,8 +351,13 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
 
         tail = self._coalescer.flush()
         frames = [] if tail is None else [self._media_frame(tail)]
-        await self._send_mark_or_raise(*frames, {"event": "mark", "mark": {"name": name}})
+        # Telnyx can acknowledge the mark before the send returns.
         self._pending_marks[name] = None
+        try:
+            await self._send_mark_or_raise(*frames, {"event": "mark", "mark": {"name": name}})
+        except BaseException:
+            self._pending_marks.pop(name, None)
+            raise
         return name
 
     async def clear_audio(self) -> None:
@@ -383,7 +380,7 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
     def _decode_inbound_payload(self, payload: bytes) -> bytes | None:
         """Decode one inbound media payload into PCM16 at the negotiated rate."""
         if self._negotiated_encoding == "PCMU":
-            return _mulaw_decode(payload)
+            return mulaw_to_pcm16(payload, target_rate=8000)
         if len(payload) % 2 != 0:
             self._emit_degraded(_DEGRADED_TELNYX_ERROR, "dropped L16 frame with odd byte count")
             return None
@@ -401,7 +398,7 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
 
         try:
             payload = base64.b64decode(payload_text, validate=True)
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception:
             logger.warning("Ignoring Telnyx media frame with invalid base64 payload")
             self._emit_degraded(_DEGRADED_TELNYX_ERROR, "invalid base64 media payload")
             return
@@ -436,18 +433,18 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
         if not isinstance(mark_name, str) or not mark_name:
             logger.debug("Ignoring Telnyx mark with invalid name")
             return
-        self._pending_marks.pop(mark_name, None)
+        if mark_name not in self._pending_marks:
+            logger.debug("Ignoring Telnyx mark that is not outstanding: %s", mark_name)
+            return
+        del self._pending_marks[mark_name]
         logger.debug("Telnyx mark acknowledged: %s", mark_name)
         await self._emit_mark_ack(mark_name)
 
     async def _expire_pending_marks(self) -> None:
-        """Retire outstanding marks locally after a clear/stop/close.
+        """Give up on the marks that are still on their way.
 
-        Telnyx under-documents whether queued marks echo after ``clear``;
-        playback bookkeeping must not depend on it. Expiring locally keeps
-        barge-in tracking correct even if acks never arrive. Each expired mark
-        is emitted with ``retired=True``: no far-end response proves the audio
-        before it was played.
+        Telnyx does not say whether it reports marks after a ``clear``. ``retired=True`` tells the
+        session that nobody confirmed the audio before the mark.
         """
         if not self._pending_marks:
             return
@@ -498,23 +495,10 @@ class _TelnyxProtocolMixin(TelephonyProtocolMixin):
 
 
 class TelnyxTransport(_TelnyxProtocolMixin, TelephonyListenerTransportBase):
-    """Transport for Telnyx Call Control bidirectional media streaming.
+    """A media server for one Telnyx call at a time.
 
-    Implements the ``Transport`` protocol from :mod:`easycat.providers`.
-
-    Telnyx message types handled:
-      - ``connected`` — initial connection acknowledgement
-      - ``start``     — stream metadata (stream_id, call_control_id,
-                        authoritative ``media_format``, numbers, client_state)
-      - ``media``     — base64-encoded L16 / PCMU audio frames
-      - ``stop``      — stream ended
-      - ``mark``      — playback mark acknowledgement
-      - ``dtmf``      — DTMF digit pressed by caller
-      - ``error``     — protocol error (rate limiting is non-fatal)
-
-    A non-loopback bind requires a ``stream_token_validator`` (the one-time
-    token minted into the answer / dial ``stream_url``) unless
-    ``unsafe_allow_no_auth`` is set explicitly.
+    A server that other computers can reach needs a ``stream_token_validator``, or
+    ``unsafe_allow_no_auth=True``.
     """
 
     _transport_name = "Telnyx"
@@ -527,7 +511,7 @@ class TelnyxTransport(_TelnyxProtocolMixin, TelephonyListenerTransportBase):
         super().__init__(config or TelnyxTransportConfig(), event_bus)
 
     def version_info(self) -> dict[str, str]:
-        return make_version_info("telnyx", "websockets")
+        return make_version_info("telnyx", package="websockets")
 
 
 class TelnyxConnectionTransport(_TelnyxProtocolMixin, TelephonyConnectionTransportBase):
@@ -550,17 +534,13 @@ class TelnyxConnectionTransport(_TelnyxProtocolMixin, TelephonyConnectionTranspo
         super().__init__(ws, config=config or TelnyxTransportConfig(), event_bus=event_bus)
 
     def version_info(self) -> dict[str, str]:
-        return make_version_info("telnyx-connection", "websockets")
+        return make_version_info("telnyx-connection", package="websockets")
 
 
 __all__ = [
-    "STREAM_TOKEN_PARAMETER",
     "TELNYX_PREFERRED_TTS_OUTPUT_FORMAT",
-    "StreamTokenContext",
-    "StreamTokenStore",
     "TelnyxCodec",
     "TelnyxConnectionTransport",
-    "TelnyxStreamTokenStore",
     "TelnyxTransport",
     "TelnyxTransportConfig",
     "handshake_stream_token",

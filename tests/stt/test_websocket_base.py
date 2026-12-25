@@ -1,756 +1,454 @@
-"""Tests for the shared WebSocket STT base (``WebSocketSTTBase``)."""
+"""What the streaming speech-to-text providers share: the socket of a stream, and its audio.
+
+How errors get to the event bus is in ``tests/providers/test_provider_errors.py``.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import struct
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 import pytest
-import websockets
 
 from easycat._internal.concurrency import RuntimeSupervisor
 from easycat._internal.task_scope import RuntimeScope
-from easycat.audio.format import AudioChunk, AudioFormat
-from easycat.events import Error, ErrorStage, EventBus
+from easycat.audio.format import PCM16_MONO_16K, AudioChunk, AudioFormat
+from easycat.events import Error, ErrorStage, EventBus, ReconnectAttempt, ReconnectSuccess
 from easycat.reconnecting_ws import ReconnectConfig
-from easycat.stt._websocket_base import WebSocketSTTBase, _noop_reconnect
+from easycat.stt._websocket_base import WebSocketSTTBase
+from tests.stt._fake_socket import FakeServer, FakeSocket, until
+
+
+class _Socket:
+    """In place of ``ReconnectingWebSocket``. It gives *messages* and then waits to be closed."""
+
+    reconnect_exhaustion_reason = None
+
+    def __init__(
+        self,
+        *messages: str,
+        connects: bool = True,
+        failing_closes: int = 0,
+        lost_after: int | None = None,
+    ) -> None:
+        self.messages = messages
+        self.connecting = asyncio.Event()
+        self.closes = 0
+        self.died_abnormally = lost_after is not None
+        self.reconnect_attempts_exhausted = lost_after
+        self._connects = connects
+        self._failing_closes = failing_closes
+        self._closed = asyncio.Event()
+
+    async def connect(self) -> None:
+        self.connecting.set()
+        if not self._connects:
+            await asyncio.Event().wait()
+
+    async def recv_iter(self) -> AsyncIterator[str]:
+        for message in self.messages:
+            yield message
+        if not self.died_abnormally:
+            await self._closed.wait()
+
+    async def close(self) -> None:
+        self.closes += 1
+        if self.closes <= self._failing_closes:
+            raise RuntimeError("could not close")
+        self._closed.set()
 
 
 class _Probe(WebSocketSTTBase):
-    """Minimal concrete subclass for exercising base behavior."""
+    """A provider that connects at the start and closes at the end."""
 
-    def __init__(self) -> None:
-        super().__init__(provider_name="probe_stt", provider_error_name="probe")
+    _provider_error_name = "probe"
+    _provider_log_label = "Probe"
+    _provider_name = "probe_stt"
 
-    def _handle_json_message(self, msg: dict[str, Any]) -> None:  # pragma: no cover
-        pass
+    def __init__(self, server: Callable[..., Awaitable[Any]] | None = None) -> None:
+        super().__init__()
+        self._server = server
+        self.audio: list[AudioChunk] = []
+        self.received: list[str] = []
+        self.starts = self.ends = 0
 
+    async def connect(self) -> Any:
+        async def configure() -> None: ...
 
-class _RecordingBus:
-    def __init__(self) -> None:
-        self.events: list[Any] = []
+        return await self._connect_websocket(
+            url="wss://probe.invalid",
+            headers={},
+            connect_fn=self._server,
+            on_reconnect=configure,
+        )
 
-    async def emit(self, event: Any) -> None:
-        # Yield control so an un-referenced task could be GC'd before this
-        # resumes — the strong reference must keep it alive.
-        await asyncio.sleep(0)
-        self.events.append(event)
+    async def _on_start(self) -> None:
+        self.starts += 1
+        await self.connect()
 
+    async def _on_audio(self, chunk: AudioChunk) -> None:
+        self.audio.append(chunk)
 
-class _FakeAbnormalWS:
-    """Fake wrapper whose recv_iter ends after a terminal mid-stream death."""
+    async def _on_end(self) -> None:
+        self.ends += 1
+        await self._close_active_websocket(close_before_drain=True)
 
-    def __init__(self, died_abnormally: bool, *, attempts: int | None = None) -> None:
-        self.died_abnormally = died_abnormally
-        self.reconnect_attempts_exhausted = attempts
-
-    async def recv_iter(self):
-        # Terminal death mid-utterance: yield nothing then end cleanly (the
-        # reconnect budget was exhausted inside ReconnectingWebSocket).
-        return
-        yield  # pragma: no cover - makes this an async generator
-
-
-class _DroppingConnection:
-    close_code = None
-
-    def __aiter__(self):
-        return self._messages()
-
-    async def _messages(self):
-        close_frame = websockets.frames.Close(1006, "abnormal")
-        raise websockets.exceptions.ConnectionClosed(close_frame, None)
-        yield  # pragma: no cover - makes this an async generator
-
-    async def close(self) -> None:
-        return None
+    def _handle_json_message(self, msg: dict[str, Any]) -> None:
+        if "text" not in msg:
+            raise ValueError("invalid provider frame")
+        self.received.append(msg["text"])
 
 
-class _CleanConnection:
-    close_code = None
+@pytest.fixture
+def use_sockets(monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+    """The provider gets these instead of a real ``ReconnectingWebSocket``, one by one."""
 
-    def __init__(self) -> None:
-        self.started = asyncio.Event()
-        self.release = asyncio.Event()
+    def use(*sockets: _Socket) -> None:
+        remaining = iter(sockets)
+        monkeypatch.setattr(
+            "easycat.stt._websocket_base.ReconnectingWebSocket",
+            lambda *_args, **_settings: next(remaining),
+        )
 
-    def __aiter__(self):
-        return self._messages()
-
-    async def _messages(self):
-        self.started.set()
-        await self.release.wait()
-        yield  # pragma: no cover - makes this an async generator
-
-    async def close(self) -> None:
-        return None
+    return use
 
 
-@pytest.mark.asyncio
-async def test_failed_partial_connect_closes_published_socket_before_retry(monkeypatch):
-    class _FakeWrapper:
-        died_abnormally = False
-        reconnect_attempts_exhausted = None
-        reconnect_exhaustion_reason = None
+def _bus() -> tuple[EventBus, list[Any]]:
+    bus = EventBus()
+    events: list[Any] = []
+    for kind in (Error, ReconnectAttempt, ReconnectSuccess):
+        bus.subscribe(kind, events.append)
+    return bus, events
 
-        def __init__(self, *, block_connect: bool) -> None:
-            self.block_connect = block_connect
-            self.connect_entered = asyncio.Event()
-            self.closed = asyncio.Event()
-            self.close_calls = 0
 
-        async def connect(self) -> None:
-            self.connect_entered.set()
-            if self.block_connect:
-                await asyncio.Event().wait()
+# ── A start or an end that fails ─────────────────────────────────
 
-        async def recv_iter(self):
-            await self.closed.wait()
-            return
-            yield  # pragma: no cover
 
-        async def close(self) -> None:
-            self.close_calls += 1
-            self.closed.set()
-
-    first = _FakeWrapper(block_connect=True)
-    second = _FakeWrapper(block_connect=False)
-    wrappers = iter([first, second])
-    monkeypatch.setattr(
-        "easycat.stt._websocket_base.ReconnectingWebSocket",
-        lambda *args, **kwargs: next(wrappers),
-    )
-
-    class _ConnectingProbe(_Probe):
-        async def _on_start(self) -> None:
-            await self._connect_websocket(url="wss://probe.invalid", headers={})
-
-        async def _on_end(self) -> None:
-            await self._close_active_websocket(close_before_drain=True)
-
-    probe = _ConnectingProbe()
-    start = asyncio.create_task(probe.start_stream())
-    await first.connect_entered.wait()
-    start.cancel()
+async def test_a_start_that_is_cancelled_closes_its_socket(
+    use_sockets: Callable[..., None],
+) -> None:
+    hanging, working = _Socket(connects=False), _Socket()
+    use_sockets(hanging, working)
+    probe = _Probe()
+    starting = asyncio.create_task(probe.start_stream())
+    await hanging.connecting.wait()
+    starting.cancel()
     with pytest.raises(asyncio.CancelledError):
-        await start
+        await starting
 
-    assert first.close_calls >= 1
+    assert hanging.closes
     assert probe._ws is None
     assert probe._receive_task is None
 
     await probe.start_stream()
-    assert probe._ws is second
+    assert probe._ws is working
     await probe.end_stream()
-    assert second.close_calls >= 1
+    assert working.closes
 
 
-@pytest.mark.asyncio
-async def test_failed_start_retains_socket_when_close_fails_then_retries(monkeypatch):
-    class _FakeWrapper:
-        died_abnormally = False
-        reconnect_attempts_exhausted = None
-        reconnect_exhaustion_reason = None
-
-        def __init__(self, *, fail_first_close: bool = False) -> None:
-            self.fail_first_close = fail_first_close
-            self.closed = asyncio.Event()
-            self.close_calls = 0
-
-        async def connect(self) -> None:
-            return None
-
-        async def recv_iter(self):
-            await self.closed.wait()
-            return
-            yield  # pragma: no cover
-
-        async def close(self) -> None:
-            self.close_calls += 1
-            if self.fail_first_close and self.close_calls == 1:
-                raise RuntimeError("socket close failed")
-            self.closed.set()
-
-    first = _FakeWrapper(fail_first_close=True)
-    second = _FakeWrapper()
-    wrappers = iter([first, second])
-    monkeypatch.setattr(
-        "easycat.stt._websocket_base.ReconnectingWebSocket",
-        lambda *args, **kwargs: next(wrappers),
-    )
-
-    class _FailOnceAfterConnect(_Probe):
-        def __init__(self) -> None:
-            super().__init__()
-            self.start_calls = 0
-
+async def test_the_next_start_closes_the_socket_that_a_failed_start_could_not_close(
+    use_sockets: Callable[..., None],
+) -> None:
+    class FailsOnce(_Probe):
         async def _on_start(self) -> None:
-            self.start_calls += 1
-            await self._connect_websocket(url="wss://probe.invalid", headers={})
-            if self.start_calls == 1:
-                raise RuntimeError("provider startup failed")
+            await super()._on_start()
+            if self.starts == 1:
+                raise RuntimeError("the start failed")
+
+    stuck, working = _Socket(failing_closes=1), _Socket()
+    use_sockets(stuck, working)
+    probe = FailsOnce()
+
+    with pytest.raises(RuntimeError, match="the start failed") as failure:
+        await probe.start_stream()
+    assert str(failure.value.__cause__) == "could not close"
+    assert probe._ws is stuck
+    assert probe._receive_task is not None
+    assert probe._start_cleanup.pending is True
+
+    await probe.start_stream()
+    assert stuck.closes >= 2
+    assert probe._ws is working
+    assert probe._start_cleanup.pending is False
+    await probe.end_stream()
+
+
+async def test_the_next_start_closes_the_socket_that_a_failed_end_could_not_close(
+    use_sockets: Callable[..., None],
+) -> None:
+    """It only closes the socket. The turn has ended already."""
+    stuck, working = _Socket(failing_closes=1), _Socket()
+    use_sockets(stuck, working)
+    probe = _Probe()
+    await probe.start_stream()
+
+    with pytest.raises(RuntimeError, match="could not close"):
+        await probe.end_stream()
+    assert probe._ws is stuck
+    assert probe._end_cleanup.pending is True
+
+    await probe.start_stream()
+    assert stuck.closes >= 2
+    assert probe._ws is working
+    assert probe._end_cleanup.pending is False
+    assert probe.ends == 1
+    await probe.end_stream()
+
+
+@pytest.mark.parametrize("failing", ["start", "end"])
+async def test_who_hears_of_the_error_can_close_the_provider(failing: str) -> None:
+    """The subscriber runs while start or end still fails, and must not wait for itself."""
+
+    class Fails(_Probe):
+        async def _on_start(self) -> None:
+            self._ws = socket  # type: ignore[assignment]
+            if failing == "start":
+                self._fail()
 
         async def _on_end(self) -> None:
-            await self._close_active_websocket(close_before_drain=True)
+            self.ends += 1
+            self._fail()
 
-    probe = _FailOnceAfterConnect()
+        def _fail(self) -> None:
+            error = RuntimeError("it failed")
+            self._emit_provider_error(error)
+            raise error
 
-    with pytest.raises(RuntimeError, match="provider startup failed") as exc_info:
+    async def close_provider(_error: Error) -> None:
+        await probe.close()
+        closed.set()
+
+    socket, closed, bus = _Socket(), asyncio.Event(), EventBus()
+    bus.subscribe(Error, close_provider)
+    probe = Fails()
+    probe.set_event_bus(bus)
+    if failing == "end":
         await probe.start_stream()
 
-    assert str(exc_info.value.__cause__) == "socket close failed"
-    assert probe._ws is first
-    assert probe._receive_task is not None
-    assert probe._failed_start_cleanup_pending is True
+    with pytest.raises(RuntimeError, match="it failed"):
+        await asyncio.wait_for(getattr(probe, f"{failing}_stream")(), timeout=1)
 
-    await probe.start_stream()
-
-    assert first.close_calls >= 2
-    assert probe._ws is second
-    assert probe._failed_start_cleanup_pending is False
-    await probe.end_stream()
-
-
-@pytest.mark.asyncio
-async def test_failed_end_retains_exact_socket_and_retries_without_refinalizing(
-    monkeypatch,
-):
-    class _FakeWrapper:
-        died_abnormally = False
-        reconnect_attempts_exhausted = None
-        reconnect_exhaustion_reason = None
-
-        def __init__(self, *, fail_first_close: bool = False) -> None:
-            self.fail_first_close = fail_first_close
-            self.closed = asyncio.Event()
-            self.close_calls = 0
-
-        async def connect(self) -> None:
-            return None
-
-        async def recv_iter(self):
-            await self.closed.wait()
-            return
-            yield  # pragma: no cover
-
-        async def close(self) -> None:
-            self.close_calls += 1
-            if self.fail_first_close and self.close_calls == 1:
-                raise RuntimeError("socket close failed")
-            self.closed.set()
-
-    first = _FakeWrapper(fail_first_close=True)
-    second = _FakeWrapper()
-    wrappers = iter([first, second])
-    monkeypatch.setattr(
-        "easycat.stt._websocket_base.ReconnectingWebSocket",
-        lambda *args, **kwargs: next(wrappers),
-    )
-
-    class _EndCleanupProbe(_Probe):
-        def __init__(self) -> None:
-            super().__init__()
-            self.finalize_calls = 0
-
-        async def _on_start(self) -> None:
-            await self._connect_websocket(url="wss://probe.invalid", headers={})
-
-        async def _on_end(self) -> None:
-            self.finalize_calls += 1
-            await self._close_active_websocket(close_before_drain=True)
-
-    probe = _EndCleanupProbe()
-    await probe.start_stream()
-
-    with pytest.raises(RuntimeError, match="socket close failed"):
-        await probe.end_stream()
-
-    assert probe._ws is first
-    assert probe._failed_end_cleanup_pending is True
-    assert probe.finalize_calls == 1
-
-    await probe.start_stream()
-
-    # Retry closes once up front to wake the receiver and once again in the
-    # drain helper's finally block.
-    assert first.close_calls == 3
-    assert probe._ws is second
-    assert probe._failed_end_cleanup_pending is False
-    assert probe.finalize_calls == 1
-    await probe.end_stream()
-
-
-@pytest.mark.asyncio
-async def test_failed_start_error_observer_can_close_after_resource_cleanup() -> None:
-    startup_error = RuntimeError("provider startup failed")
-    observer_completed = asyncio.Event()
-    emitted: list[Error] = []
-
-    class _FakeWrapper:
-        def __init__(self) -> None:
-            self.close_calls = 0
-
-        async def close(self) -> None:
-            self.close_calls += 1
-
-    socket = _FakeWrapper()
-    bus = EventBus()
-
-    async def close_provider(event: Error) -> None:
-        emitted.append(event)
-        await probe.close()
-        observer_completed.set()
-
-    bus.subscribe(Error, close_provider)
-
-    class _FailedStartProbe(_Probe):
-        async def _on_start(self) -> None:
-            self._provider_event_bus = bus
-            self._ws = socket  # type: ignore[assignment]
-            self._emit_provider_error(startup_error)
-            raise startup_error
-
-    probe = _FailedStartProbe()
-
-    with pytest.raises(RuntimeError, match="provider startup failed") as exc_info:
-        await asyncio.wait_for(probe.start_stream(), timeout=1)
-
-    assert exc_info.value is startup_error
-    assert observer_completed.is_set()
-    assert len(emitted) == 1
-    assert emitted[0].exception is startup_error
-    assert socket.close_calls == 2
+    assert closed.is_set()
+    assert socket.closes
+    assert probe.ends == (1 if failing == "end" else 0)
     assert probe._ws is None
-    assert probe._failed_start_cleanup_pending is False
+    assert not probe._start_cleanup.pending
+    assert not probe._end_cleanup.pending
     assert not probe._event_tasks.tasks()
-    assert probe._lifecycle_lock.locked() is False
+    assert not probe._lifecycle_lock.locked()
 
 
-@pytest.mark.asyncio
-async def test_failed_end_error_observer_can_close_and_retry_exact_cleanup() -> None:
-    end_error = RuntimeError("socket close failed")
-    observer_completed = asyncio.Event()
+async def test_closing_does_not_wait_forever_for_the_receive_loop() -> None:
+    async def never_ends() -> None:
+        await asyncio.Event().wait()
 
-    class _FakeWrapper:
-        def __init__(self) -> None:
-            self.close_calls = 0
+    probe = _Probe()
+    probe._close_timeout = 0.01
+    probe._ws = socket = _Socket()  # type: ignore[assignment]
+    probe._receive_task = receiving = asyncio.create_task(never_ends())
 
-        async def close(self) -> None:
-            self.close_calls += 1
-            if self.close_calls == 1:
-                raise end_error
+    await asyncio.wait_for(probe._close_active_websocket(close_before_drain=True), timeout=1)
 
-    socket = _FakeWrapper()
-    bus = EventBus()
-
-    async def close_provider(_event: Error) -> None:
-        await probe.close()
-        observer_completed.set()
-
-    bus.subscribe(Error, close_provider)
-
-    class _FailedEndProbe(_Probe):
-        def __init__(self) -> None:
-            super().__init__()
-            self.finalize_calls = 0
-
-        async def _on_start(self) -> None:
-            self._provider_event_bus = bus
-            self._ws = socket  # type: ignore[assignment]
-
-        async def _on_end(self) -> None:
-            self.finalize_calls += 1
-            self._emit_provider_error(end_error)
-            await self._close_active_websocket(close_before_drain=True)
-
-    probe = _FailedEndProbe()
-    await probe.start_stream()
-
-    with pytest.raises(RuntimeError, match="socket close failed") as exc_info:
-        await asyncio.wait_for(probe.end_stream(), timeout=1)
-
-    assert exc_info.value is end_error
-    assert observer_completed.is_set()
-    assert socket.close_calls == 3
-    assert probe.finalize_calls == 1
+    assert receiving.cancelled()
+    assert socket.closes
     assert probe._ws is None
-    assert probe._failed_end_cleanup_pending is False
-    assert probe._failed_end_cleanup_error is None
-    assert not probe._event_tasks.tasks()
-    assert probe._lifecycle_lock.locked() is False
+    assert probe._receive_task is None
 
 
-@pytest.mark.asyncio
-async def test_streaming_audio_downmixes_stereo_pcm16_once() -> None:
-    class _AudioProbe(_Probe):
-        def __init__(self) -> None:
-            super().__init__()
-            self.audio: list[AudioChunk] = []
-
-        async def _on_audio(self, chunk: AudioChunk) -> None:
-            self.audio.append(chunk)
-
-    probe = _AudioProbe()
+async def test_closing_delivers_the_errors_first(use_sockets: Callable[..., None]) -> None:
+    use_sockets(_Socket())
+    bus, events = _bus()
+    probe = _Probe()
+    probe.set_event_bus(bus)
     await probe.start_stream()
-    stereo = AudioChunk(
-        data=struct.pack("<hhhh", 1200, -1200, -900, 900),
-        format=AudioFormat(sample_rate=16000, channels=2, sample_width=2),
-        timestamp=1.25,
+
+    probe._emit_provider_error(RuntimeError("the last one"))
+    assert events == []
+    await probe.close()
+
+    assert [str(error.exception) for error in events] == ["the last one"]
+    assert not probe._event_tasks.tasks()
+
+
+# ── Audio ────────────────────────────────────────────────────────
+
+_STEREO = AudioFormat(sample_rate=16000, channels=2, sample_width=2)
+
+
+def _samples(*values: int, timestamp: float = 0.0) -> AudioChunk:
+    return AudioChunk(
+        data=struct.pack(f"<{len(values)}h", *values), format=_STEREO, timestamp=timestamp
     )
 
-    await probe.send_audio(stereo)
 
-    assert len(probe.audio) == 1
-    normalized = probe.audio[0]
-    assert normalized.data == struct.pack("<hh", 0, 0)
-    assert normalized.format == AudioFormat(sample_rate=16000, channels=1, sample_width=2)
-    assert normalized.timestamp == 1.25
+@pytest.fixture
+async def probe(use_sockets: Callable[..., None]) -> AsyncIterator[_Probe]:
+    """A provider with an open stream."""
+    use_sockets(_Socket(), _Socket())
+    probe = _Probe()
+    await probe.start_stream()
+    yield probe
     await probe.end_stream()
 
 
-@pytest.mark.asyncio
-async def test_streaming_audio_carries_split_multichannel_frames_before_downmix() -> None:
-    class _AudioProbe(_Probe):
-        def __init__(self) -> None:
-            super().__init__()
-            self.audio: list[AudioChunk] = []
+async def test_a_provider_gets_mono_audio(probe: _Probe) -> None:
+    await probe.send_audio(_samples(1200, -1200, -900, 700, timestamp=1.25))
 
-        async def _on_audio(self, chunk: AudioChunk) -> None:
-            self.audio.append(chunk)
+    [chunk] = probe.audio
+    assert chunk.data == struct.pack("<2h", 0, -100)
+    assert chunk.format == PCM16_MONO_16K
+    assert chunk.timestamp == 1.25
 
-    probe = _AudioProbe()
-    await probe.start_stream()
-    stereo_format = AudioFormat(sample_rate=16000, channels=2, sample_width=2)
 
-    await probe.send_audio(
-        AudioChunk(
-            data=struct.pack("<3h", 100, 300, 1000),
-            format=stereo_format,
-        )
-    )
-    await probe.send_audio(
-        AudioChunk(
-            data=struct.pack("<3h", 2000, 3000, 4000),
-            format=stereo_format,
-        )
-    )
+async def test_a_chunk_can_end_between_the_two_channels(probe: _Probe) -> None:
+    await probe.send_audio(_samples(100, 300, 1000))
+    await probe.send_audio(_samples(2000, 3000, 4000))
 
     assert [chunk.data for chunk in probe.audio] == [
         struct.pack("<h", 200),
         struct.pack("<2h", 1500, 3500),
     ]
     assert probe._source_frame_carry == b""
-    await probe.end_stream()
 
 
-@pytest.mark.asyncio
-async def test_streaming_audio_discards_frame_carry_at_stream_boundary() -> None:
-    class _AudioProbe(_Probe):
-        def __init__(self) -> None:
-            super().__init__()
-            self.audio: list[AudioChunk] = []
-
-        async def _on_audio(self, chunk: AudioChunk) -> None:
-            self.audio.append(chunk)
-
-    probe = _AudioProbe()
-    stereo_format = AudioFormat(sample_rate=16000, channels=2, sample_width=2)
-    await probe.start_stream()
-    await probe.send_audio(AudioChunk(data=struct.pack("<h", 100), format=stereo_format))
+async def test_the_rest_of_a_chunk_does_not_get_into_the_next_stream(probe: _Probe) -> None:
+    await probe.send_audio(_samples(100))
     assert probe.audio == []
     await probe.end_stream()
-
     await probe.start_stream()
-    await probe.send_audio(AudioChunk(data=struct.pack("<2h", 300, 500), format=stereo_format))
+
+    await probe.send_audio(_samples(300, 500))
 
     assert [chunk.data for chunk in probe.audio] == [struct.pack("<h", 400)]
-    await probe.end_stream()
 
 
-@pytest.mark.asyncio
-async def test_streaming_audio_rejects_non_pcm16_sample_width() -> None:
-    probe = _Probe()
-    await probe.start_stream()
-    chunk = AudioChunk(
-        data=b"\x80",
-        format=AudioFormat(sample_rate=16000, channels=1, sample_width=1),
-    )
-
+async def test_only_pcm16_audio_is_accepted(probe: _Probe) -> None:
+    eight_bit = AudioFormat(sample_rate=16000, channels=1, sample_width=1)
     with pytest.raises(ValueError, match="PCM16"):
-        await probe.send_audio(chunk)
-
-    await probe.end_stream()
+        await probe.send_audio(AudioChunk(data=b"\x80", format=eight_bit))
 
 
-@pytest.mark.asyncio
-async def test_receive_loop_emits_error_on_abnormal_death():
-    """A terminal WS death surfaces an Error before the sentinel, not silence."""
-    from easycat.events import Error, ErrorStage
+# ── What the receive loop reports ────────────────────────────────
 
+
+@pytest.mark.parametrize("lost_after", [None, 3])
+async def test_a_lost_connection_is_an_error_and_a_regular_end_is_not(
+    lost_after: int | None,
+) -> None:
+    bus, events = _bus()
     probe = _Probe()
-    bus = _RecordingBus()
-    probe._provider_event_bus = bus
-    probe._ws = _FakeAbnormalWS(died_abnormally=True, attempts=3)  # type: ignore[assignment]
+    probe.set_event_bus(bus)
+    probe._ws = socket = _Socket(lost_after=lost_after)  # type: ignore[assignment]
+    await socket.close()
 
     await probe._receive_loop()
-    await asyncio.gather(*probe._event_tasks.tasks())
-
-    errors = [e for e in bus.events if isinstance(e, Error)]
-    assert errors, "expected an Error event on abnormal WS death"
-    assert errors[0].stage is ErrorStage.STT
-    assert errors[0].code == "EASYCAT_E305"
-    assert "after 3 attempt" in str(errors[0].exception)
-    # The None sentinel is still queued last so events() terminates cleanly.
-    assert probe._event_queue.get_nowait() is None
-
-
-@pytest.mark.asyncio
-async def test_connect_websocket_emits_e304_when_real_drop_reconnects():
-    """The production wrapper boundary reports a transient drop before recovery."""
-    from easycat.events import Error, ErrorStage, ReconnectAttempt, ReconnectSuccess
-
-    probe = _Probe()
-    root = RuntimeScope.create_root(
-        name="session",
-        root_id="session:test",
-        supervisor=RuntimeSupervisor(capacity=1),
-        survivor_capacity=1,
-    )
-    probe.set_runtime_scope(root, name="stt-provider-runtime")
-    bus = _RecordingBus()
-    resumed = _CleanConnection()
-    connections = iter([_DroppingConnection(), resumed])
-    connect_calls = 0
-
-    async def connect_fn(*args: Any, **kwargs: Any) -> Any:
-        nonlocal connect_calls
-        connect_calls += 1
-        return next(connections)
-
-    ws = await probe._connect_websocket(
-        url="wss://probe.invalid",
-        headers={},
-        event_bus=bus,
-        connect_fn=connect_fn,
-    )
-    assert probe._receive_task is not None
-    assert probe._receive_task in root.tasks("stt_receive_loop")
-    assert "stt-receive" in root.cohorts(force=False)
-    await resumed.started.wait()
-    await ws.close()
-    resumed.release.set()
-    await probe._receive_task
     await probe._drain_emit_tasks()
 
-    assert connect_calls == 2
-    errors = [e for e in bus.events if isinstance(e, Error)]
-    assert [error.code for error in errors] == ["EASYCAT_E304"]
-    assert errors[0].stage is ErrorStage.STT
-    assert "1006" in str(errors[0].exception)
-    assert "abnormal" in str(errors[0].exception)
-    assert [type(event) for event in bus.events] == [
-        ReconnectAttempt,
-        ReconnectSuccess,
-        Error,
-        ReconnectAttempt,
-        ReconnectSuccess,
-    ]
-    assert ws.died_abnormally is False
-    assert probe._event_queue.get_nowait() is None
-    await probe._close_active_websocket(close_before_drain=True)
-    assert root.tasks("stt_receive_loop") == ()
-    await root.close()
+    if lost_after is None:
+        assert events == []
+    else:
+        [error] = events
+        assert (error.stage, error.code) == (ErrorStage.STT, "EASYCAT_E305")
+        assert "after 3 attempt" in str(error.exception)
+    assert probe._event_queue.get_nowait() is None, "events() ends in both cases"
 
 
-@pytest.mark.asyncio
-async def test_connect_websocket_emits_e304_then_e305_when_retries_exhausted(monkeypatch):
-    """A real drop is recoverable E304 until reconnect attempts are exhausted."""
-    from easycat.events import Error
-
-    def reconnect_config(**kwargs: Any) -> ReconnectConfig:
-        return ReconnectConfig(
-            max_retries=1,
-            base_delay=0.001,
-            max_delay=0.001,
-            jitter_factor=0.0,
-            extra_headers=kwargs["extra_headers"],
-        )
-
-    monkeypatch.setattr("easycat.stt._websocket_base.ReconnectConfig", reconnect_config)
-
+async def test_a_receive_loop_that_ends_late_does_not_end_the_next_stream() -> None:
     probe = _Probe()
-    bus = _RecordingBus()
-    connect_calls = 0
+    probe._ws = socket = _Socket()  # type: ignore[assignment]
+    receiving = asyncio.create_task(probe._receive_loop())
+    await asyncio.sleep(0)
+    its_stream, next_stream = probe._event_queue, asyncio.Queue()
+    probe._event_queue = next_stream
 
-    async def connect_fn(*args: Any, **kwargs: Any) -> Any:
-        nonlocal connect_calls
-        connect_calls += 1
-        if connect_calls == 1:
-            return _DroppingConnection()
-        raise ConnectionError("provider unavailable")
+    await socket.close()
+    await receiving
 
-    ws = await probe._connect_websocket(
-        url="wss://probe.invalid",
-        headers={},
-        event_bus=bus,
-        connect_fn=connect_fn,
-    )
-    assert probe._receive_task is not None
-    await probe._receive_task
-    await probe._drain_emit_tasks()
-
-    errors = [event for event in bus.events if isinstance(event, Error)]
-    assert [error.code for error in errors] == ["EASYCAT_E304", "EASYCAT_E305"]
-    assert "after 2 attempt" in str(errors[1].exception)
-    assert ws.died_abnormally is True
-    assert ws.reconnect_attempts_exhausted == 2
-    assert ws.reconnect_exhaustion_reason == "failed reconnect attempts"
-    assert connect_calls == 3
-    assert probe._event_queue.get_nowait() is None
-    await ws.close()
+    assert its_stream.get_nowait() is None
+    assert next_stream.empty()
 
 
-@pytest.mark.asyncio
-async def test_receive_loop_no_error_on_clean_end():
-    """A graceful end-of-stream must not emit a spurious Error."""
+async def test_a_bad_message_is_an_error_and_the_next_ones_still_count() -> None:
+    bus, events = _bus()
     probe = _Probe()
-    bus = _RecordingBus()
-    probe._provider_event_bus = bus
-    probe._ws = _FakeAbnormalWS(died_abnormally=False)  # type: ignore[assignment]
-
-    await probe._receive_loop()
-    await asyncio.gather(*probe._event_tasks.tasks())
-
-    assert bus.events == []
-    assert probe._event_queue.get_nowait() is None
-
-
-@pytest.mark.asyncio
-async def test_receive_loop_reports_bad_frame_and_continues_to_later_messages():
-    """A provider schema error is visible without truncating the stream."""
-
-    class _MessageWS:
-        died_abnormally = False
-        reconnect_attempts_exhausted = None
-        reconnect_exhaustion_reason = None
-
-        async def recv_iter(self):
-            yield '{"bad": true}'
-            yield '{"text": "still received"}'
-
-    class _FailOneFrameProbe(_Probe):
-        def __init__(self) -> None:
-            super().__init__()
-            self.received: list[str] = []
-
-        def _handle_json_message(self, msg: dict[str, Any]) -> None:
-            if msg.get("bad"):
-                raise ValueError("invalid provider frame")
-            self.received.append(msg["text"])
-
-    probe = _FailOneFrameProbe()
-    bus = _RecordingBus()
-    probe._provider_event_bus = bus
-    probe._ws = _MessageWS()  # type: ignore[assignment]
+    probe.set_event_bus(bus)
+    socket = _Socket('{"bad": true}', '{"text": "still received"}')
+    probe._ws = socket  # type: ignore[assignment]
+    await socket.close()
 
     await probe._receive_loop()
     await probe._drain_emit_tasks()
 
     assert probe.received == ["still received"]
-    errors = [event for event in bus.events if isinstance(event, Error)]
-    assert len(errors) == 1
-    assert errors[0].stage is ErrorStage.STT
-    assert errors[0].provider == "probe"
-    assert str(errors[0].exception) == "invalid provider frame"
-    notes = getattr(errors[0].exception, "__notes__", [])
-    assert "phase=receive_frame" in notes
-    assert "frame_type=json" in notes
+    [error] = events
+    assert (error.stage, error.provider) == (ErrorStage.STT, "probe")
+    assert str(error.exception) == "invalid provider frame"
+    assert {"phase=receive_frame", "frame_type=json"} <= set(error.exception.__notes__)
+
+
+async def test_a_drop_is_reported_and_the_stream_goes_on() -> None:
+    session = RuntimeScope.create_root(
+        name="session",
+        root_id="session:test",
+        supervisor=RuntimeSupervisor(capacity=1),
+        survivor_capacity=1,
+    )
+    dropped, new = FakeSocket(), FakeSocket('{"text": "after the drop"}')
+    dropped.drop()
+    probe = _Probe(server := FakeServer(dropped, new))
+    probe.set_runtime_scope(session, name="stt-provider-runtime")
+    bus, events = _bus()
+    probe.set_event_bus(bus)
+
+    ws = await probe.connect()
+    assert probe._receive_task in session.tasks("stt_receive_loop")
+    assert "stt-receive" in session.cohorts(force=False)
+    await until(lambda: bool(probe.received))
+    await probe._drain_emit_tasks()
+
+    assert probe.received == ["after the drop"]
+    assert len(server.urls) == 2
+    connected = [ReconnectAttempt, ReconnectSuccess]
+    assert [type(event) for event in events] == [*connected, Error, *connected]
+    error = events[2]
+    assert (error.stage, error.code) == (ErrorStage.STT, "EASYCAT_E304")
+    assert "1006" in str(error.exception)
+    assert "abnormal" in str(error.exception)
+    assert ws.died_abnormally is False
+
+    await probe._close_active_websocket(close_before_drain=True)
+    assert session.tasks("stt_receive_loop") == ()
+    await session.close()
+
+
+async def test_a_drop_without_a_new_connection_ends_the_stream(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def one_quick_retry(**settings: Any) -> ReconnectConfig:
+        return ReconnectConfig(
+            max_retries=1, base_delay=0.001, max_delay=0.001, jitter_factor=0.0, **settings
+        )
+
+    monkeypatch.setattr("easycat.stt._websocket_base.ReconnectConfig", one_quick_retry)
+    dropped = FakeSocket()
+    dropped.drop()
+    probe = _Probe(server := FakeServer(dropped))
+    bus, events = _bus()
+    probe.set_event_bus(bus)
+
+    ws = await probe.connect()
+    assert probe._receive_task is not None
+    await probe._receive_task
+    await probe._drain_emit_tasks()
+
+    errors = [event for event in events if isinstance(event, Error)]
+    assert [error.code for error in errors] == ["EASYCAT_E304", "EASYCAT_E305"]
+    assert "after 2 attempt" in str(errors[1].exception)
+    assert ws.died_abnormally is True
+    assert ws.reconnect_attempts_exhausted == 2
+    assert ws.reconnect_exhaustion_reason == "no attempt succeeded"
+    assert len(server.urls) == 3
     assert probe._event_queue.get_nowait() is None
-
-
-@pytest.mark.asyncio
-async def test_connect_websocket_defaults_to_present_on_reconnect(monkeypatch):
-    """Query-param providers get a present on_reconnect so recv_iter reconnects."""
-    captured: dict[str, Any] = {}
-
-    class _FakeWS:
-        def __init__(self, *args, **kwargs):
-            captured["on_reconnect"] = kwargs.get("on_reconnect")
-            captured["on_disconnect"] = kwargs.get("on_disconnect")
-
-        async def connect(self) -> None:
-            pass
-
-    monkeypatch.setattr("easycat.stt._websocket_base.ReconnectingWebSocket", _FakeWS)
-
-    probe = _Probe()
-
-    async def _noop_loop() -> None:
-        pass
-
-    monkeypatch.setattr(probe, "_receive_loop", _noop_loop)
-
-    await probe._connect_websocket(url="wss://x", headers={})
-
-    assert captured["on_reconnect"] is _noop_reconnect
-    assert captured["on_disconnect"] == probe._on_websocket_disconnect
-
-
-@pytest.mark.asyncio
-async def test_emit_provider_error_tracks_task_until_complete():
-    """The fire-and-forget emit task is strongly referenced until it finishes."""
-    probe = _Probe()
-    bus = _RecordingBus()
-    probe._provider_event_bus = bus
-
-    probe._emit_provider_error(RuntimeError("boom"), code=42)
-
-    # Task is tracked while pending.
-    assert len(probe._event_tasks.tasks()) == 1
-    # Let it run to completion; the event must have been emitted.
-    await asyncio.gather(*probe._event_tasks.tasks())
-    assert len(bus.events) == 1
-    # Done-callback discards the finished task.
-    assert not probe._event_tasks.tasks()
-
-
-@pytest.mark.asyncio
-async def test_emit_provider_error_noop_without_bus():
-    probe = _Probe()
-    probe._provider_event_bus = None
-    probe._emit_provider_error(RuntimeError("boom"))
-    assert not probe._event_tasks.tasks()
-
-
-@pytest.mark.asyncio
-async def test_close_drains_pending_emit_tasks_after_websocket_cleanup():
-    """Public teardown awaits in-flight emits after releasing lifecycle ownership."""
-
-    class _FakeWS:
-        def __init__(self) -> None:
-            self.close_calls = 0
-
-        async def close(self) -> None:
-            self.close_calls += 1
-
-    class _ClosingProbe(_Probe):
-        async def _on_end(self) -> None:
-            await self._close_active_websocket()
-
-    probe = _ClosingProbe()
-    bus = _RecordingBus()
-    socket = _FakeWS()
-    await probe.start_stream()
-    probe._provider_event_bus = bus
-    probe._ws = socket  # type: ignore[assignment]
-    probe._receive_task = None
-
-    probe._emit_provider_error(RuntimeError("boom"), code=7)
-    assert len(probe._event_tasks.tasks()) == 1  # scheduled, not yet awaited
-
-    await probe.close()
-
-    # The emit task was awaited during teardown — nothing left pending.
-    assert not probe._event_tasks.tasks()
-    assert len(bus.events) == 1
-    assert socket.close_calls == 1
+    await ws.close()

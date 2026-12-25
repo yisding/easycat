@@ -1,29 +1,15 @@
-"""LangGraph bridge — wraps a ``CompiledStateGraph`` with checkpointer support.
+"""Run a compiled LangGraph graph as the agent of a call.
 
-A compiled LangGraph graph is itself a LangChain ``Runnable``, so the
-bridge drives it via ``graph.astream_events(input, version="v2")``
-exactly the way :class:`LangChainBridge` does.  The per-event
-``metadata`` dict carries ``langgraph_node``, ``langgraph_step``,
-``thread_id`` and ``checkpoint_id`` fields that we hoist into
-``workflow_node`` cursors and ``state_snapshot`` records.
+A graph is a LangChain ``Runnable``, so a turn is one ``astream_events(version="v2")``.
+Two things need more than that:
 
-Two LangGraph-specific signals are not visible through plain
-``astream_events`` events: ``get_stream_writer`` writes (consumed via
-``stream_mode="custom"``) and ``interrupt()`` payloads (consumed via
-``stream_mode="updates"`` as ``__interrupt__``).  Passing
-``stream_mode=["custom", "updates"]`` to ``astream_events`` causes
-LangGraph to fold both channels into top-level ``on_chain_stream``
-events as ``(mode_name, payload)`` chunks, so the bridge can surface
-``get_stream_writer`` writes via :func:`_custom_event_text` and fail
-loudly when a graph uses ``interrupt()`` (voice runtimes have no path
-to resume a paused graph — the human-in-the-loop *is* the caller).
-
-Interruption patches the last AI message via LangGraph's native
-``update_state``.  Because LangGraph's ``add_messages`` reducer dedupes
-by message ``id``, we re-send the edited message under the same id so
-it replaces instead of appending. State access is async-first; synchronous
-savers run in worker threads, while the bridge's synchronous history hooks
-stage their writes for an async flush before the next turn or bridge close.
+- ``get_stream_writer()`` output and ``interrupt()`` are not events of their own. With
+  ``stream_mode=["custom", "updates"]``, LangGraph puts both into ``on_chain_stream``
+  events of the graph, as ``(mode_name, payload)``.
+- The history lives in the checkpointer. To shorten a reply after a barge-in, the
+  bridge sends the changed message again under its id, and the ``add_messages``
+  reducer replaces it. The hooks that ask for this are synchronous, so they only stage
+  the write. The next turn or ``aclose()`` makes it.
 """
 
 from __future__ import annotations
@@ -31,24 +17,20 @@ from __future__ import annotations
 import asyncio
 import copy
 import functools
-import inspect
 import logging
-import time
 import uuid
-from collections.abc import AsyncIterator, Iterator, Sequence
-from dataclasses import dataclass, replace
+from collections.abc import AsyncIterator, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Any
 from uuid import uuid4
 
 from easycat._internal.concurrency import aclose_quietly
 from easycat.agents._context import normalize_context_messages
-from easycat.agents._helpers import truncated_reply
+from easycat.agents._helpers import merge_runnable_configs, truncated_reply
 from easycat.agents._interruption import InterruptionJournal
 from easycat.agents._langchain_events import (
-    _custom_event_text,
-    cancellation_drain_state,
-    close_top_ended_cursors,
-    route_tool_cancellation_events,
+    StreamState,
+    stream_event_object,
     translate_stream_event,
 )
 from easycat.agents._langchain_messages import (
@@ -56,6 +38,12 @@ from easycat.agents._langchain_messages import (
     message_summary,
     message_text,
     replace_message_text,
+)
+from easycat.agents._langgraph_events import (
+    graph_chunk_events,
+    graph_stream_chunk,
+    paused_graph_error,
+    track_open_units,
 )
 from easycat.agents._state_serialization import serialize_framework_state
 from easycat.agents.base import (
@@ -71,83 +59,22 @@ from easycat.agents.base import (
 from easycat.cancel import CancelToken
 from easycat.journal.records import ErrorInfo
 
-# ``stream_mode`` values whose payloads LangGraph folds into top-level
-# ``on_chain_stream`` events as ``(mode_name, payload)`` chunks when
-# ``stream_mode`` is passed to ``astream_events``.  Used to detect graph-
-# meta chunks so the translator's generic text-extraction path doesn't
-# narrate them as plain text.
-_GRAPH_STREAM_MODES: frozenset[str] = frozenset(
-    {"values", "updates", "messages", "custom", "debug"}
-)
-# stream_mode channels we ask LangGraph to surface: ``custom`` carries
-# ``get_stream_writer`` writes and ``updates`` carries ``__interrupt__``
-# markers for human-in-the-loop graphs.
 _DEFAULT_STREAM_MODES: tuple[str, ...] = ("custom", "updates")
 
 logger = logging.getLogger(__name__)
 
 
-def _stream_event_object(event: Any) -> dict[str, Any] | None:
-    """Return a stream event object, dropping malformed provider items."""
-    if not isinstance(event, dict):
-        logger.warning("Ignoring malformed LangGraph stream event: expected an object")
-        return None
-    parent_ids = event.get("parent_ids")
-    if parent_ids is not None and (
-        not isinstance(parent_ids, Sequence) or isinstance(parent_ids, (str, bytes, bytearray))
-    ):
-        logger.warning("Ignoring malformed LangGraph stream event: parent_ids must be an array")
-        return None
-    metadata = event.get("metadata")
-    checkpoint_ns = metadata.get("langgraph_checkpoint_ns") if isinstance(metadata, dict) else None
-    if checkpoint_ns is not None and not isinstance(checkpoint_ns, str):
-        logger.warning(
-            "Ignoring malformed LangGraph stream event: langgraph_checkpoint_ns must be a string"
-        )
-        return None
-    return event
-
-
-# No default ``include_types`` filter.  LangChain's ``astream_events``
-# filter keys ``on_custom_event`` on the *custom event's name* (not a
-# runnable ``run_type``), so any non-``None`` ``include_types`` silently
-# drops every ``dispatch_custom_event`` / ``adispatch_custom_event``
-# payload — breaking the speakable custom-event TTS path a graph node
-# can use for progress/status narration (see :func:`_custom_event_text`).
-# An unfiltered stream is a strict superset that still surfaces the
-# events the bridge depends on: ``on_chain_start`` / ``on_chain_end``
-# (workflow_node cursors), ``on_chat_model_*`` / ``on_tool_*`` (token +
-# tool visibility) and ``on_llm_*`` (without these a graph answering
-# from a non-chat ``BaseLLM`` completes with an empty ``done.text`` and
-# the voice goes silent).  ``translate_stream_event`` dispatches on the
-# event *type* string, so the extra unfiltered events are harmless
-# no-ops.  ``LangChainBridge`` makes the same tradeoff; callers that
-# need to narrow the surface for performance on a very chatty graph can
-# still opt in via ``include_types=``.
-_DEFAULT_INCLUDE_TYPES: tuple[str, ...] | None = None
-
-
 @dataclass
 class _LangGraphTurnAccumulator:
-    """Mutable per-turn streaming state shared across the invoke split.
-
-    :meth:`LangGraphBridge._drive_stream` writes the streamed text and
-    the "model tokens streamed" flag onto this holder so
-    :meth:`LangGraphBridge._finalize_done` can read them after the
-    stream generator returns (a generator's locals don't survive its
-    return, so the state has to live on a shared object instead).
-    """
+    """What :meth:`LangGraphBridge._drive_stream` learned, for the code that runs after it."""
 
     accumulated: str = ""
-    # Whether the *model/chain* path (``translate_stream_event``)
-    # streamed any text, tracked separately from ``get_stream_writer``
-    # custom-chunk text.  A graph can speak a progress chunk via
-    # ``get_stream_writer({"text": ...})`` and then write its real answer
-    # as a final ``AIMessage`` without streaming model tokens;
-    # ``accumulated`` would be non-empty (the progress text) so the
-    # final-message fallback would be skipped and the caller would only
-    # hear the progress narration.
+    state: StreamState = field(default_factory=StreamState)
+    # Text from ``get_stream_writer`` does not count. A graph can speak its progress and
+    # then answer with a final message, which nothing has spoken yet.
     model_text_streamed: bool = False
+    # The config that every state read after the stream uses.
+    config: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -164,29 +91,19 @@ class LangGraphBridge:
     Parameters
     ----------
     graph:
-        A LangGraph compiled graph (``langgraph.graph.state.
-        CompiledStateGraph``).  The graph **must** be compiled with a
-        checkpointer — without one, ``update_state`` / ``get_state`` are
-        unavailable and interruption patching cannot work.
+        The compiled graph. It needs a checkpointer, which holds the history.
     thread_id:
-        Optional existing thread id to resume an earlier conversation.
-        Defaults to a fresh UUID.
+        A thread to resume. By default the thread id bound with
+        ``graph.with_config(configurable={"thread_id": ...})``, or a new one.
     messages_key:
-        Key under which to inject the user's utterance into the graph's
-        initial input dict.  Defaults to ``"messages"``.  Set to
-        ``None`` to pass the text as a bare string input instead.
+        Where the graph's input takes the user's text, as a message. ``None``
+        passes the text itself as the input.
     display_name:
-        Optional label for the outer ``agent`` cursor (defaults to
-        ``type(graph).__name__``).
+        The name of the agent in the journal (by default the graph's class).
     include_types:
-        Optional ``astream_events(include_types=...)`` filter.  Defaults
-        to ``None`` (surface every event) — narrowing the filter drops
-        ``on_custom_event`` from ``dispatch_custom_event`` (LangChain
-        keys it on the event name, not a runnable type), silently
-        disabling the custom-event TTS path, and would also have to keep
-        ``chain`` / ``llm`` or workflow_node cursors and non-chat
-        ``BaseLLM`` nodes are lost.  Pass an explicit tuple only when
-        performance demands it for a very chatty graph.
+        A filter for ``astream_events``. LangChain compares it with the name of a
+        custom event, so any filter also drops the text of
+        ``dispatch_custom_event``. Use it only for a graph with very many events.
     """
 
     def __init__(
@@ -196,7 +113,7 @@ class LangGraphBridge:
         thread_id: str | None = None,
         messages_key: str | None = "messages",
         display_name: str | None = None,
-        include_types: Sequence[str] | None = _DEFAULT_INCLUDE_TYPES,
+        include_types: Sequence[str] | None = None,
     ) -> None:
         if graph is None:
             raise BridgeInputError("LangGraphBridge requires a non-None graph=")
@@ -206,23 +123,8 @@ class LangGraphBridge:
                 "astream_events() — got: " + type(graph).__name__
             )
         checkpointer = getattr(graph, "checkpointer", None)
-        # ``graph.compile(checkpointer=False)`` explicitly disables
-        # persistence (used for subgraphs): LangGraph sets
-        # ``graph.checkpointer`` to ``False``, not ``None``, but
-        # ``get_state()`` / ``update_state()`` still raise "No
-        # checkpointer set".  Treat ``False`` (and any other falsy
-        # value) the same as a missing checkpointer so the bridge fails
-        # loudly at construction instead of later producing empty
-        # ``done`` output and silently dropping interruption rewrites.
-        #
-        # ``graph.compile(checkpointer=True)`` is the *inherit-from-parent*
-        # sentinel: LangGraph stores the literal ``True`` (not a real
-        # checkpointer) so a subgraph reuses its parent's persistence.
-        # As a root graph it has no parent, so ``invoke()`` raises
-        # ``RuntimeError: checkpointer=True cannot be used for root
-        # graphs``.  ``not True`` is ``False``, so reject ``True``
-        # explicitly here with the same actionable error rather than
-        # letting the first turn blow up.
+        # ``compile(checkpointer=True)`` means "use the parent's", which a root graph does
+        # not have, so its first turn would fail.
         if not checkpointer or checkpointer is True:
             raise BridgeInputError(
                 "LangGraphBridge requires a graph compiled with a checkpointer. "
@@ -242,174 +144,64 @@ class LangGraphBridge:
                         "aget_tuple(); use a functional sync or async LangGraph checkpointer."
                     )
         except ImportError:
-            # Duck-typed tests and optional-SDK import surfaces are validated
-            # by the graph state-method probes below.
+            # A stand-in for a graph, without LangGraph installed.
             pass
         self._graph = graph
-        # An explicit ``thread_id=`` wins; otherwise fall back to a
-        # thread id the caller bound onto the graph via
-        # ``graph.with_config(configurable={"thread_id": ...})`` (a
-        # common resume pattern that ``auto_adapt_agent`` cannot
-        # otherwise carry through) before minting a fresh UUID.
-        bound_thread_id = _bound_thread_id(graph)
-        self._thread_id = thread_id or bound_thread_id or str(uuid.uuid4())
+        bound = _bound_config(graph)
+        resumed_thread_id = thread_id or _configurable(bound, "thread_id")
+        self._thread_id = resumed_thread_id or str(uuid.uuid4())
         self._messages_key = messages_key
         self._display_name = display_name or type(graph).__name__
         self._include_types = list(include_types) if include_types is not None else None
         self._last_output: Any = None
-        # Final checkpoint id captured at the end of the previous turn.
-        # Used as the pre-turn baseline for the post-turn checkpoint
-        # trail walk (see :meth:`_record_checkpoint_trail`) so prior
-        # turns aren't re-recorded — without an extra ``get_state``
-        # round-trip to the checkpointer at turn start.
+        # The checkpoint that the last turn ended with, where the walk through the next
+        # turn's checkpoints stops.
         self._last_checkpoint_id: str | None = None
         self._last_state_snapshot: Any = None
         self._pending_state_mutations: list[_PendingStateMutation] = []
-        # Real compiled graphs expose async state methods even when their
-        # saver is synchronous. Use that surface to keep sync protocol hooks
-        # I/O-free; duck-typed graphs without it retain their immediate
-        # in-memory behaviour for compatibility.
-        self._async_state_surface = callable(getattr(graph, "aget_state", None)) and callable(
-            getattr(graph, "aupdate_state", None)
-        )
-        # A caller can bind ``configurable.checkpoint_id`` onto the graph
-        # via ``graph.with_config(...)`` (a LangGraph resume / time-travel
-        # config: "run from this checkpoint").  It is a *one-shot* resume
-        # cursor: honoured for the construction-time baseline seed and the
-        # first turn's stream, then dropped.  Carrying it into every later
-        # ``invoke()`` / ``get_state()`` would make LangGraph keep forking
-        # from that original snapshot and read stale state, losing all
-        # conversation progress after the first resumed turn.  Cleared in
-        # :meth:`invoke` once consumed (and in :meth:`reset`).
-        self._resume_checkpoint_id: str | None = _bound_checkpoint_id(graph)
-        # Resuming an existing thread: the checkpointer may already hold
-        # an arbitrarily long history.  Seed the trail baseline from the
-        # thread's current checkpoint once before the first turn
-        # (construction-time only for sync-only duck-typed graphs; real
-        # compiled graphs seed asynchronously at invoke start)
-        # so the first turn's ``_record_checkpoint_trail`` walk stops at
-        # the already-persisted history instead of re-recording every
-        # prior checkpoint as if this turn created it (O(total history)
-        # work + duplicate snapshots on a persistent checkpointer).
-        # Best-effort: a transient/missing-thread checkpointer error just
-        # leaves the baseline ``None`` (degrades to the pre-fix
-        # behaviour, not a hard failure).  Skipped only for a genuinely
-        # fresh thread (no explicit *and* no graph-bound ``thread_id``) —
-        # there is no prior history, so ``None`` is already correct and
-        # the round-trip would be wasted.  A graph-bound thread id is a
-        # resume just like an explicit one, so seed its baseline too.
-        self._checkpoint_baseline_needs_seed = thread_id is not None or bound_thread_id is not None
-        if self._checkpoint_baseline_needs_seed and not self._async_state_surface:
-            try:
-                # Seed against the resume cursor (if any) so a time-travel
-                # resume baselines at the pinned checkpoint — otherwise the
-                # first turn's trail walk re-records the forked-from history.
-                existing_state = self._graph.get_state(self._resume_config())
-                self._last_checkpoint_id = _get_checkpoint_id(existing_state)
-                self._last_state_snapshot = existing_state
-                self._checkpoint_baseline_needs_seed = False
-            except Exception:
-                logger.debug(
-                    "Failed to seed checkpoint baseline for resumed thread",
-                    exc_info=True,
-                )
-        # Message ids of the transient per-turn context (caller-id /
-        # system-prefix) injected for the *current* turn.  Tracked so it
-        # can be deleted from checkpointed graph state once the turn
-        # ends — otherwise ``add_messages`` persists a fresh system
-        # message every turn and stale/duplicated context leaks forward.
+        # A bound ``checkpoint_id`` means "run from this checkpoint". It is for the first
+        # turn only: every later turn would fork from the same old state again.
+        self._resume_checkpoint_id = _configurable(bound, "checkpoint_id")
+        # A resumed thread may have a long history. The first turn finds out where it
+        # ends, so as not to record all of it as checkpoints of its own.
+        self._checkpoint_baseline_needs_seed = resumed_thread_id is not None
+        # The messages with this turn's context, such as the caller's number. They are
+        # deleted when the turn ends, or each turn would add another copy to the history.
         self._transient_context_ids: list[str] = []
-        # Set when the most recent turn ended having produced no
-        # assistant output at all (cancelled before its first token).
-        # The cancelled node never wrote an ``AIMessage`` and
-        # ``_commit_partial_assistant`` skips an empty commit, so the
-        # checkpoint holds no current-turn AI message — a follow-up
-        # ``apply_interruption`` rewrite must *not* walk back and
-        # truncate the *previous* turn's already-delivered reply.  Reset
-        # at each turn start; left ``False`` for a direct
-        # ``apply_interruption`` with no preceding turn so the
-        # standalone-call behaviour is preserved.
+        # The last turn was cancelled before its first token, so the last reply in the
+        # history belongs to an earlier turn, which an interruption must not shorten.
         self._turn_produced_no_assistant = False
 
     # ── AgentBridge interface ─────────────────────────────
 
     def _config(self) -> dict[str, Any]:
-        # Start from whatever the caller bound onto the graph via
-        # ``graph.with_config(...)`` — tags, recursion_limit, and *every*
-        # ``configurable`` key (tenant ids, auth tokens, feature flags
-        # consumed by nodes), not just the thread id.  ``astream_events``
-        # uses this supplied config *instead of* the graph's bound one,
-        # so rebuilding it with only ``thread_id`` would silently drop
-        # those values and make such graphs fail or run with defaults.
-        # Override only the thread id (already resolved with the correct
-        # explicit > bound > fresh-UUID precedence in ``__init__``) and
-        # neutralise any bound ``checkpoint_id``.
-        #
-        # A bound ``configurable.checkpoint_id`` is LangGraph's one-shot
-        # resume/time-travel cursor ("run from this checkpoint").  This is
-        # the *current-state* config used by every post-turn
-        # ``get_state`` / ``update_state`` / ``get_state_history`` read,
-        # which must always target the thread's *latest* checkpoint — pin
-        # it and later turns keep forking the original snapshot and
-        # ``get_state`` reads stale state, losing all conversation
-        # progress after the first resumed turn.  The resume cursor is
-        # applied (one-shot) only by :meth:`_resume_config` for the
-        # construction baseline seed and the first turn's stream.
-        #
-        # Set ``checkpoint_id`` to ``None`` rather than dropping the key:
-        # when the graph is a ``RunnableBinding`` wrapper its attribute
-        # proxy re-merges the wrapper's bound config (re-injecting the
-        # pinned id) for an *omitted* key, but an explicit ``None`` wins
-        # the merge and LangGraph treats it as "latest checkpoint".
+        """Return the config for the latest checkpoint of this bridge's thread.
+
+        ``astream_events`` uses it instead of the one bound to the graph, so it has to
+        hold everything that was bound.
+        """
         config = _bound_config(self._graph)
         configurable = dict(config.get("configurable") or {})
         configurable["thread_id"] = self._thread_id
+        # Not left out: a ``RunnableBinding`` would add its bound id again.
         configurable["checkpoint_id"] = None
         config["configurable"] = configurable
         return config
 
     def _resume_config(self) -> dict[str, Any]:
-        """:meth:`_config` plus the one-shot bound resume ``checkpoint_id``.
-
-        Used only for the construction-time baseline seed and the first
-        turn's ``astream_events`` input, so a resume/time-travel run forks
-        from the caller-pinned checkpoint.  Once :meth:`invoke` consumes
-        the cursor (clears ``self._resume_checkpoint_id``) this is
-        identical to :meth:`_config` (latest checkpoint).
-        """
+        """:meth:`_config`, but from the bound checkpoint until the first turn has used it."""
         config = self._config()
         if self._resume_checkpoint_id is not None:
-            configurable = dict(config.get("configurable") or {})
-            configurable["checkpoint_id"] = self._resume_checkpoint_id
-            config["configurable"] = configurable
+            config["configurable"]["checkpoint_id"] = self._resume_checkpoint_id
         return config
 
     def _messages_key_uses_add_messages(self) -> bool:
-        """Whether the messages channel uses LangGraph's ``add_messages``.
+        """Whether the graph's messages use the ``add_messages`` reducer.
 
-        The transient-context purge, the partial-turn commit and the
-        interruption rewrites all rely on ``add_messages`` *merge*
-        semantics: a ``RemoveMessage`` marker deletes the message with
-        that id and an id-keyed re-send replaces it in place.  Those
-        semantics are unique to ``add_messages``:
-
-        * A plain ``LastValue`` channel (``messages: list`` with no
-          ``Annotated[...]``) makes ``update_state`` *replace* the whole
-          list, so issuing those markers there wipes the conversation.
-        * A *generic* reducer (``Annotated[list, operator.add]`` or any
-          custom accumulator) only ever *appends* what it is given, so a
-          ``RemoveMessage`` marker / id-keyed re-send is appended as a
-          fresh list tail — polluting checkpointed history and possibly
-          leaving the marker itself as the final message (an empty
-          ``done.text``).
-
-        Only a positively identified ``add_messages`` channel may use
-        the machinery.  ``Annotated[list, add_messages]`` compiles to a
-        ``BinaryOperatorAggregate`` whose ``.operator`` *is* LangGraph's
-        ``add_messages`` reducer.  When the channel can't be introspected
-        (duck-typed test graphs, older/newer LangGraph internals) assume
-        ``add_messages`` so existing behaviour is preserved — only a
-        positively identified non-``add_messages`` channel disables it.
+        Only that reducer replaces and deletes messages by id. In a channel without a
+        reducer, ``update_state`` would replace the whole conversation, and another
+        reducer, such as ``operator.add``, would append the markers to it. A channel
+        that cannot be inspected counts as ``add_messages``.
         """
         key = self._messages_key or "messages"
         channels = getattr(self._graph, "channels", None)
@@ -420,10 +212,6 @@ class LangGraphBridge:
             return False
         operator = getattr(channel, "operator", None)
         if operator is None:
-            # No reducer operator and not a recognised ``LastValue`` —
-            # an opaque/duck-typed channel.  Assume ``add_messages`` so
-            # existing behaviour is preserved (only a positively
-            # identified non-``add_messages`` channel disables it).
             return True
         return _is_add_messages_reducer(operator)
 
@@ -440,51 +228,21 @@ class LangGraphBridge:
             unit_id=f"agent-{uuid4().hex[:8]}",
             unit_kind=UnitKind.AGENT,
             display_name=self._display_name,
-            entered_at=time.monotonic_ns(),
             committable=False,
         )
         recorder.record_unit_entered(agent_cursor)
 
-        # Drop the previous turn's captured tail.  ``_last_output`` is only
-        # re-set below when ``get_state()`` succeeds; clearing it here means
-        # a transient/custom checkpointer failure on this turn can't make
-        # ``done.text``/``structured_output`` (or the fallback that speaks
-        # the final ``AIMessage`` when nothing streamed) replay the prior
-        # turn's response — the fallback degrades to this turn's streamed
-        # text instead.
+        # Clear what the last turn left. If this turn cannot read its final state, it must
+        # not answer with the reply, or record the checkpoint, of the turn before.
         self._last_output = None
-        # ``snapshot_state`` / interruption serialization use this cache so
-        # synchronous protocol hooks never block on a remote checkpointer.
-        # Clear it with the output: a failed final-state read must not expose
-        # the previous turn's checkpoint as if it belonged to this turn.
         self._last_state_snapshot = None
-        # Cleared each turn; re-armed only if this turn ends before it
-        # produces any assistant output (see the cancel paths below).
         self._turn_produced_no_assistant = False
 
         acc = _LangGraphTurnAccumulator()
-        # Cursors open inside this turn, keyed by LangChain ``run_id``.
-        # Each node entry opens a workflow_node cursor; each chat_model
-        # call opens a model_node cursor.  Closing is driven by the
-        # matching ``_end`` event for the same run_id.
+        # The open cursors of the nodes and model calls, by LangChain ``run_id``.
         open_cursors: dict[str, ExecutionCursor] = {}
-        # Previously seen ``(node, langgraph_step)`` at each subgraph
-        # namespace, so we can emit handoff triples when a node changes
-        # at the same level *across* super-steps.  The step is tracked
-        # alongside the node so a fan-out's sibling nodes — which share a
-        # parent namespace within one super-step but have no edge between
-        # them — don't get an invented prev→sibling handoff.
+        # The last ``(node, step)`` in each subgraph, to notice a move from node to node.
         last_node_by_ns: dict[tuple[str, ...], tuple[str, Any]] = {}
-        # Checkpoint ids we've already emitted state_snapshot records
-        # for, so the post-turn history walk records each id once.
-        seen_checkpoints: set[str] = set()
-
-        config = self._config()
-        # Pre-turn baseline for the post-turn checkpoint trail: the
-        # checkpoint that already existed when this turn started (this
-        # bridge's prior-turn final, or ``None`` on the first turn).
-        # Read from instance state rather than a ``get_state`` probe so
-        # the turn doesn't pay an extra checkpointer round-trip.
         baseline_checkpoint_id = self._last_checkpoint_id
 
         drive = self._drive_stream(
@@ -500,45 +258,28 @@ class LangGraphBridge:
             async for bridge_event in drive:
                 yield bridge_event
         finally:
-            # An early consumer ``aclose()`` (barge-in) injects
-            # ``GeneratorExit`` at the ``yield`` above; ``async for`` does not
-            # forward it into ``_drive_stream``, so its ``BaseException``
-            # cleanup (which commits the partial turn) would only run on GC.
-            # Close it explicitly so the cleanup runs synchronously before a
-            # follow-up ``apply_interruption()``.  A no-op once exhausted.
+            # A barge-in closes this generator, not the one it reads from. Close that one now:
+            # its cleanup writes the partial reply, which ``apply_interruption()`` needs.
             await aclose_quietly(drive)
 
         for cursor in reversed(list(open_cursors.values())):
-            recorder.record_unit_exited(cursor.with_committable(True), reason=None)
+            recorder.record_unit_exited(cursor.as_committable(), reason=None)
         open_cursors.clear()
-        # Drop this turn's transient context from checkpointed state
-        # before the checkpoint trail is read so the recorded post-turn
-        # state (and every following turn) is free of the per-turn
-        # system prefix.
+        # Before the checkpoints are recorded, so that the recorded state is without it.
         await self._purge_transient_context(recorder)
 
-        # Record the real per-step checkpoint trail + capture the last
-        # message for ``structured_output``.  Best-effort: a graph
-        # compiled without a checkpointer would have been rejected at
-        # construction, but ``get_state`` can still fail on transient
-        # checkpointer errors.  Also belt-and-suspenders: if the graph
-        # paused on ``interrupt()`` in a path that didn't surface
-        # through the ``updates`` channel (custom checkpointers, older
-        # LangGraph versions), inspect ``state.tasks[i].interrupts`` and
-        # fail loudly so the voice doesn't go silently dead.
+        # The history is only for the journal here, so a failing checkpointer does not
+        # fail the turn. A pause that the stream did not report does.
         try:
-            final_state = await self._get_state(config)
+            final_state = await self._get_state(acc.config)
             self._last_state_snapshot = final_state
-            await self._record_checkpoint_trail(
-                config, baseline_checkpoint_id, recorder, seen_checkpoints
-            )
-            # Advance the baseline so the *next* turn's trail starts
-            # after this turn's last checkpoint.
+            await self._record_checkpoint_trail(acc.config, baseline_checkpoint_id, recorder)
             self._last_checkpoint_id = _get_checkpoint_id(final_state)
             self._last_output = _messages_tail(final_state, self._messages_key or "messages")
             pending = _pending_interrupts(final_state)
             if pending:
-                self._raise_hitl_unsupported(pending, agent_cursor, open_cursors, recorder)
+                recorder.safe_exit_cursor(agent_cursor)
+                raise paused_graph_error(pending)
         except BridgeInputError:
             await self._purge_transient_context(recorder)
             raise
@@ -563,88 +304,42 @@ class LangGraphBridge:
         open_cursors: dict[str, ExecutionCursor],
         last_node_by_ns: dict[tuple[str, ...], tuple[str, Any]],
     ) -> AsyncIterator[AgentBridgeEvent]:
-        """Drive ``astream_events`` for one turn, yielding bridge events.
+        """Stream the events of one turn, and clean up after a failure or a cancel.
 
-        Holds the streaming loop plus its ``except Exception`` /
-        ``except BaseException`` cleanup.  Accumulated text and the
-        "model tokens streamed" flag are written onto ``acc`` so the
-        post-stream finalize step (:meth:`_finalize_done`) can read them
-        after the generator returns; ``open_cursors`` is mutated in place
-        for the same reason.  Behaviour is identical to the inline loop —
-        the cancellation/commit ordering documented in the cancel-path
-        comments below is load-bearing and unchanged.
+        What the caller needs afterwards is in ``acc`` and ``open_cursors``.
         """
-        # Run ids whose ``_end`` event arrived while a sibling cursor
-        # was still on top of the recorder stack (parallel nodes / models
-        # running concurrently) — closed in LIFO order once the
-        # obstructing sibling(s) also end so the recorder's strict stack
-        # invariant holds.
+        # Runs that ended while a parallel one was open above them. The recorder closes
+        # units in the reverse order only, so they wait for it.
         ended_runs: set[str] = set()
-        # Shared state for tool-call deduplication and LCEL root-chain
-        # dedup — see :func:`translate_stream_event` for details.  Under
-        # LangGraph the outermost ``on_chain_start`` is the graph (not an
-        # LCEL root), so the translator instead treats each LangGraph
-        # *node entry* as root-equivalent: a plain ``RunnableLambda`` /
-        # LCEL node's own composed stream reaches the translator while
-        # the node's deeper LCEL children stay deduped (so a node that is
-        # ``RunnableLambda(f) | RunnableLambda(g)`` doesn't narrate its
-        # intermediate value).  Model double-speak is still handled by
-        # ``chains_with_chat_model_descendants``.
-        tool_state: dict[str, Any] = {}
-        cancelled = False
 
         async def commit_cancelled_turn() -> None:
             await self._commit_partial_assistant(acc.accumulated, recorder)
             if not acc.accumulated:
                 self._turn_produced_no_assistant = True
 
-        input_payload = self._build_input(turn_input.text, turn_input.context)
-        # Honour a caller-pinned resume/time-travel checkpoint for *this*
-        # turn's stream only, then consume the cursor: LangGraph treats
-        # ``configurable.checkpoint_id`` as "run from this checkpoint", so
-        # carrying it forward (or into this turn's post-stream
-        # ``get_state``) would keep forking the original snapshot and read
-        # stale state.  ``config`` (from ``_config()``, unpinned) is used
-        # for every post-turn read so they see the freshly forked head.
-        stream_config = self._resume_config()
-        self._resume_checkpoint_id = None
-        stream_kwargs: dict[str, Any] = {
-            "version": "v2",
-            "config": stream_config,
-            "stream_mode": list(_DEFAULT_STREAM_MODES),
-        }
-        if self._include_types is not None:
-            stream_kwargs["include_types"] = self._include_types
-
         stream: AsyncIterator[dict[str, Any]] | None = None
         try:
+            # A bound config of the wrong type fails here, inside the ``try``, so
+            # that the agent's unit is closed as after any other failure.
+            acc.config = self._config()
+            input_payload = self._build_input(turn_input.text, turn_input.context)
+            stream_config = self._resume_config()
+            self._resume_checkpoint_id = None
+            stream_kwargs: dict[str, Any] = {
+                "version": "v2",
+                "config": stream_config,
+                "stream_mode": list(_DEFAULT_STREAM_MODES),
+            }
+            if self._include_types is not None:
+                stream_kwargs["include_types"] = self._include_types
+
             stream = self._graph.astream_events(input_payload, **stream_kwargs)
             async for event in stream:
-                requested = bool(cancel_token and cancel_token.is_cancelled)
-                cancelled, stop_now = cancellation_drain_state(
-                    requested=requested,
-                    active=cancelled,
-                    state=tool_state,
-                    recorder=recorder,
-                )
-                if stop_now:
-                    # A cancel token set mid-stream (barge-in) breaks out
-                    # through the *normal* completion path below, not the
-                    # ``BaseException`` cleanup — so the cancelled node's
-                    # partial assistant text the caller already heard would
-                    # never be written to the checkpoint.  Commit it now
-                    # (before the post-loop transient-context purge and
-                    # checkpoint-trail walk, mirroring the BaseException
-                    # path) so a follow-up ``apply_interruption()``
-                    # truncates *this* turn's AI message instead of
-                    # rewriting the previous turn's and corrupting prior
-                    # LangGraph conversation state.
+                if acc.state.should_stop(cancel_token, recorder):
                     await commit_cancelled_turn()
                     break
 
-                # ``astream_events`` is a third-party streaming boundary;
-                # graph-chunk extraction and lifecycle helpers expect objects.
-                if (event := _stream_event_object(event)) is None:
+                if (event := stream_event_object(event, "LangGraph")) is None:
                     continue
 
                 bridge_events, stop_after_event = self._route_stream_event(
@@ -654,9 +349,7 @@ class LangGraphBridge:
                     open_cursors=open_cursors,
                     last_node_by_ns=last_node_by_ns,
                     ended_runs=ended_runs,
-                    tool_state=tool_state,
                     acc=acc,
-                    cancelled=cancelled,
                 )
                 for bridge_event in bridge_events:
                     yield bridge_event
@@ -671,39 +364,16 @@ class LangGraphBridge:
             await self._purge_transient_context(recorder)
             raise
         except BaseException:
-            # The default ``AgentRunner`` enforces its timeout by
-            # cancelling the pending ``__anext__()`` (and then calling
-            # ``aclose()``), injecting ``asyncio.CancelledError`` /
-            # ``GeneratorExit`` here.  Neither is an ``Exception`` so the
-            # block above is skipped and any open workflow/model/agent
-            # cursors would be left unexited (breaking the recorder's
-            # stack invariant) and this turn's transient context would
-            # leak into the checkpointed graph state.  Clean both up
-            # defensively before re-raising; no ``record_framework_error``
-            # since a cancelled turn isn't a framework fault.
+            # A timeout of the runner or a consumer that closed the stream. That is no error of
+            # the framework, so none is recorded.
             for cursor in reversed(list(open_cursors.values())):
                 recorder.safe_exit_cursor(cursor)
             recorder.safe_exit_cursor(agent_cursor)
-            # The cancelled node never returned, so its partial assistant
-            # output isn't in the checkpoint.  Commit it now (before the
-            # purge) so a follow-up ``apply_interruption()`` truncates
-            # *this* turn's AI message — without this the rewrite targets
-            # the previous turn's last AI message and barge-in corrupts
-            # prior conversation state.
-            await self._commit_partial_assistant(acc.accumulated, recorder)
-            if not acc.accumulated:
-                # Cancelled before the first token: nothing committed and
-                # the node never wrote an AIMessage, so a follow-up
-                # interruption rewrite must no-op (the only AI message in
-                # the checkpoint belongs to the *previous* turn).
-                self._turn_produced_no_assistant = True
+            await commit_cancelled_turn()
             await self._purge_transient_context(recorder)
             raise
         finally:
-            # Like LangChain, a consumer's ``aclose()`` only reaches this
-            # driver. Explicitly close the graph-owned iterator as well so
-            # its callback tasks and transports do not outlive the cancelled
-            # voice turn.
+            # The iterator belongs to the graph, whose tasks would otherwise outlive the turn.
             await aclose_quietly(stream)
 
     def _route_stream_event(
@@ -715,32 +385,21 @@ class LangGraphBridge:
         open_cursors: dict[str, ExecutionCursor],
         last_node_by_ns: dict[tuple[str, ...], tuple[str, Any]],
         ended_runs: set[str],
-        tool_state: dict[str, Any],
         acc: _LangGraphTurnAccumulator,
-        cancelled: bool,
-    ) -> tuple[tuple[AgentBridgeEvent, ...], bool]:
-        if graph_chunk := self._extract_graph_stream_chunk(event):
-            if cancelled:
-                return (), False
+    ) -> tuple[list[AgentBridgeEvent], bool]:
+        if graph_chunk := graph_stream_chunk(event):
+            if acc.state.cancelled:
+                return [], False
             mode_name, payload = graph_chunk
-            bridge_events = tuple(self._handle_graph_stream_chunk(mode_name, payload, recorder))
+            bridge_events = list(graph_chunk_events(mode_name, payload))
             for bridge_event in bridge_events:
                 if bridge_event.kind == "text_delta":
                     acc.accumulated += bridge_event.text
             return bridge_events, False
 
-        self._handle_cursor_lifecycle(
-            event,
-            recorder,
-            agent_cursor,
-            open_cursors,
-            last_node_by_ns,
-            ended_runs,
-        )
-        bridge_events, stop_after_event = route_tool_cancellation_events(
-            translate_stream_event(event, recorder, state=tool_state),
-            tool_state,
-            cancelled=cancelled,
+        track_open_units(event, recorder, agent_cursor, open_cursors, last_node_by_ns, ended_runs)
+        bridge_events, stop_after_event = acc.state.pass_on(
+            translate_stream_event(event, recorder, acc.state)
         )
         for bridge_event in bridge_events:
             if bridge_event.kind == "text_delta":
@@ -754,36 +413,16 @@ class LangGraphBridge:
         agent_cursor: ExecutionCursor,
         recorder: AgentRecorder,
     ) -> AsyncIterator[AgentBridgeEvent]:
-        """Decide the recorded ``done.text`` and emit the terminal event.
+        """Choose the text of the ``done`` event, and speak an answer that was not streamed.
 
-        Reads the streamed text / ``model_text_streamed`` flag off
-        ``acc`` and ``self._last_output`` (set by the post-stream
-        ``get_state``).  Three shapes:
-
-        * Chat-model tokens streamed.  Usually those *are* the answer,
-          but a node can stream a model call and then write a
-          *transformed* ``AIMessage`` to state
-          (``AIMessage(content=f"Final: {reply.content}")``).  When the
-          graph's final AI message differs from the raw streamed text
-          the streamed tokens were internal model output, so prefer the
-          final message — otherwise ``done.text``/``structured_output``
-          record the unmodified internal output instead of the graph's
-          actual reply.  (Live TTS already spoke the raw tokens; that
-          speculative-streaming gap is unavoidable without buffering
-          every node's output, and re-emitting here would double-speak,
-          so we only correct the recorded transcript.)
-        * Nothing streamed but a node wrote a final ``AIMessage``
-          (synchronous LLM, transformed output, plain
-          ``RunnableLambda``).  Fall back to that message's text — but
-          only when the tail is actually an AI message, else a graph
-          that completes without appending an assistant reply (a
-          conditional path returning ``{}``, an edge straight to END)
-          would surface the user's own utterance and TTS would repeat
-          the caller's voice back.
-        * Otherwise speak whatever streamed (custom chunks, or nothing).
-          Suppressed parented ``BaseLLM`` output is not used as a fallback:
-          downstream chains/nodes may have intentionally redacted, selected,
-          or dropped that raw text.
+        - The model's tokens were streamed. They are the answer, unless the graph's last
+          message differs: then a node changed the text, and the message is the reply that
+          the graph keeps. The tokens have been spoken already.
+        - A node wrote its answer without streaming it. The last message is the answer, but
+          only if it is the assistant's: a graph can also end without one, and the last
+          message is then what the user said.
+        - Otherwise, what was streamed. The output of a model inside a chain is not used
+          instead, since the chain may have dropped it on purpose.
         """
         accumulated = acc.accumulated
         if acc.model_text_streamed:
@@ -795,12 +434,7 @@ class LangGraphBridge:
         elif message_role(self._last_output) == "assistant":
             final_text = message_text(self._last_output)
             if accumulated:
-                # Custom progress chunks were already streamed/spoken but
-                # the model answer never streamed — emit the final AI
-                # text as a delta so the real answer is also spoken (the
-                # consumer only falls back to ``done.text`` when *nothing*
-                # streamed, so a non-empty ``done.text`` alone would be
-                # silently dropped here).
+                # The progress text was spoken, so ``done.text`` alone would not be.
                 if final_text:
                     yield AgentBridgeEvent(kind="text_delta", text=final_text)
                 spoken_text = accumulated + final_text
@@ -808,7 +442,7 @@ class LangGraphBridge:
                 spoken_text = final_text
         else:
             spoken_text = accumulated
-        recorder.record_unit_exited(agent_cursor.with_committable(True), reason=None)
+        recorder.record_unit_exited(agent_cursor.as_committable(), reason=None)
         yield AgentBridgeEvent(
             kind="done",
             text=spoken_text,
@@ -823,8 +457,6 @@ class LangGraphBridge:
         }
         try:
             state = self._last_state_snapshot
-            if state is None and not self._async_state_surface:
-                state = self._graph.get_state(self._config())
             if state is not None:
                 fields["checkpoint_id"] = _get_checkpoint_id(state)
                 next_nodes = getattr(state, "next", None)
@@ -865,12 +497,9 @@ class LangGraphBridge:
             # The rewrite is complete, or this turn has no assistant message.
             journal.succeeded(self._serialize_framework_state)
             return
-        # An async-only checkpointer makes the write later, when the pending
-        # writes are flushed. The success record has to wait for it.
-        #
-        # A failed write that carries a journal is not retried, because the
-        # journal already says that the interruption failed. Without a recorder
-        # nothing was announced, so the write stays an ordinary, retried one.
+        # The write is only staged, so the record of its success has to wait for it. If it
+        # fails, a write with a journal is not tried again: the journal says that the
+        # interruption failed. Without a recorder nothing was announced, and it is.
         if recorder is not None:
             self._pending_state_mutations[-1] = replace(
                 self._pending_state_mutations[-1], interruption=journal
@@ -878,127 +507,75 @@ class LangGraphBridge:
 
     def reset(self) -> None:
         self._thread_id = str(uuid.uuid4())
-        # New thread → the old thread's one-shot resume cursor must not
-        # apply (it would pin the fresh thread to a foreign checkpoint).
         self._resume_checkpoint_id = None
         self._last_output = None
         self._last_state_snapshot = None
-        # Pending async writes retain the old thread's captured config and must
-        # survive reset. The next invoke or aclose flushes them to that original
-        # thread before the bridge can be discarded.
+        # The staged writes stay. Each has the config of its thread.
         self._checkpoint_baseline_needs_seed = False
-        # New thread → no prior checkpoint, so the next turn's trail
-        # starts from scratch instead of stopping at a stale baseline.
         self._last_checkpoint_id = None
-        # Drop any not-yet-purged ids: they belonged to the old thread,
-        # and a later purge against the rotated thread_id would be wrong.
         self._transient_context_ids = []
 
     # ── History post-processing ───────────────────────────────────
 
     def replace_last_assistant_text(self, text: str) -> None:
         """Rewrite the last AI message in graph state to ``text``."""
-        if self._async_state_surface:
-            state = self._last_state_snapshot
-            if state is None:
-                self._pending_state_mutations.append(
-                    _PendingStateMutation("rewrite", text, self._config())
-                )
-                return
-            update = self._rewrite_update_for_state(state, text)
-            if update is not None:
-                self._pending_state_mutations.append(
-                    _PendingStateMutation("state_update", update, self._config())
-                )
-        else:
-            self._rewrite_last_ai_message(text)
+        state = self._last_state_snapshot
+        if state is None:
+            self._pending_state_mutations.append(
+                _PendingStateMutation("rewrite", text, self._config())
+            )
+            return
+        update = self._rewrite_update_for_state(state, text)
+        if update is not None:
+            self._pending_state_mutations.append(
+                _PendingStateMutation("state_update", update, self._config())
+            )
 
     def _append_note(self, note: str) -> None:
-        """Append an interruption note to graph history so the next turn sees it."""
-        # On a plain ``LastValue`` channel ``update_state`` would replace
-        # the whole messages list with just this note, dropping the
-        # conversation; only append when the channel accumulates.
+        """Append an interruption note to the graph's history, for the next turn."""
         if not self._messages_key_uses_add_messages():
             return
-        if self._async_state_surface:
-            self._pending_state_mutations.append(
-                _PendingStateMutation("append_note", note, self._config())
-            )
-            return
-        try:
-            from langchain_core.messages import SystemMessage
-
-            new_msg = SystemMessage(content=note)
-            updated = self._graph.update_state(
-                self._config(), {self._messages_key or "messages": [new_msg]}
-            )
-            self._advance_checkpoint_baseline(updated)
-        except ImportError:
-            # Fallback — use a plain dict message; LangGraph accepts these
-            # for the ``add_messages`` reducer too.
-            try:
-                updated = self._graph.update_state(
-                    self._config(),
-                    {self._messages_key or "messages": [{"role": "system", "content": note}]},
-                )
-                self._advance_checkpoint_baseline(updated)
-            except Exception:
-                logger.debug("Failed to append interruption note via update_state", exc_info=True)
-        except Exception:
-            logger.debug("Failed to append interruption note to LangGraph", exc_info=True)
+        self._pending_state_mutations.append(
+            _PendingStateMutation("append_note", note, self._config())
+        )
 
     async def aclose(self) -> None:
-        """Persist staged history mutations before bridge teardown."""
+        """Write the changes to the history that are still staged."""
         await self._flush_pending_state_mutations(NULL_RECORDER)
 
     # ── Internal ─────────────────────────────────────────────────
 
+    # A compiled graph always has the async state methods, but they raise
+    # NotImplementedError when its checkpointer is synchronous, as SqliteSaver is.
+
     async def _get_state(self, config: dict[str, Any]) -> Any:
-        async_get = getattr(self._graph, "aget_state", None)
-        if callable(async_get):
-            try:
-                result = async_get(config)
-                return await result if inspect.isawaitable(result) else result
-            except NotImplementedError:
-                pass
-        return await asyncio.to_thread(self._graph.get_state, config)
+        try:
+            return await self._graph.aget_state(config)
+        except NotImplementedError:
+            return await asyncio.to_thread(self._graph.get_state, config)
 
     async def _update_state(self, config: dict[str, Any], values: dict[str, Any]) -> Any:
-        async_update = getattr(self._graph, "aupdate_state", None)
-        if callable(async_update):
-            try:
-                result = async_update(config, values)
-                return await result if inspect.isawaitable(result) else result
-            except NotImplementedError:
-                pass
-        return await asyncio.to_thread(self._graph.update_state, config, values)
+        try:
+            return await self._graph.aupdate_state(config, values)
+        except NotImplementedError:
+            return await asyncio.to_thread(self._graph.update_state, config, values)
 
     async def _checkpoint_ids_since(
         self, config: dict[str, Any], baseline_checkpoint_id: str | None
     ) -> list[str]:
-        async_history = getattr(self._graph, "aget_state_history", None)
-        if callable(async_history):
-            turn_ids: list[str] = []
-            try:
-                result = async_history(config)
-                if inspect.isawaitable(result):
-                    result = await result
-                async for snapshot in result:
-                    checkpoint_id = _get_checkpoint_id(snapshot)
-                    if not checkpoint_id or checkpoint_id == baseline_checkpoint_id:
-                        break
-                    turn_ids.append(checkpoint_id)
-                return turn_ids
-            except NotImplementedError:
-                if turn_ids:
-                    raise
-
-        return await asyncio.to_thread(
-            _sync_checkpoint_ids_since,
-            self._graph,
-            config,
-            baseline_checkpoint_id,
-        )
+        """Read the history newest first, and stop at the baseline."""
+        turn_ids: list[str] = []
+        try:
+            async for snapshot in self._graph.aget_state_history(config):
+                checkpoint_id = _get_checkpoint_id(snapshot)
+                if not checkpoint_id or checkpoint_id == baseline_checkpoint_id:
+                    break
+                turn_ids.append(checkpoint_id)
+            return turn_ids
+        except NotImplementedError:
+            return await asyncio.to_thread(
+                _sync_checkpoint_ids_since, self._graph, config, baseline_checkpoint_id
+            )
 
     async def _seed_checkpoint_baseline(self, recorder: AgentRecorder) -> None:
         if not self._checkpoint_baseline_needs_seed:
@@ -1026,7 +603,7 @@ class LangGraphBridge:
             try:
                 if mutation.kind == "rewrite":
                     state = await self._get_state(mutation.config)
-                    if _config_thread_id(mutation.config) == self._thread_id:
+                    if _configurable(mutation.config, "thread_id") == self._thread_id:
                         self._last_state_snapshot = state
                     update = self._rewrite_update_for_state(state, str(mutation.payload))
                     if update is None:
@@ -1045,29 +622,23 @@ class LangGraphBridge:
                 updated = await self._update_state(mutation.config, update)
             except Exception as exc:
                 if mutation.interruption is not None:
-                    # This commit intent is now terminally paired with a
-                    # failure record. Do not later attach a success boundary
-                    # to the same intent via a blind retry; a caller may submit
-                    # a fresh interruption explicitly.
+                    # The journal already says that this interruption failed, so it is not
+                    # tried again.
                     mutation.interruption.failed(exc)
                     self._pending_state_mutations = (
                         pending[index + 1 :] + self._pending_state_mutations
                     )
                 else:
-                    # Preserve ordinary history rewrites and every later
-                    # operation for retry instead of silently discarding them.
                     self._pending_state_mutations = pending[index:] + self._pending_state_mutations
                 recorder.record_framework_error(ErrorInfo.from_exception(exc))
                 logger.exception("Failed to flush pending LangGraph state mutation")
                 raise
 
             try:
-                if _config_thread_id(mutation.config) == self._thread_id:
-                    await self._advance_checkpoint_baseline_async(updated)
+                if _configurable(mutation.config, "thread_id") == self._thread_id:
+                    await self._advance_checkpoint_baseline(updated)
             except Exception as exc:
-                # The state write already succeeded. Do not retry it (an
-                # append would duplicate); only the trail baseline is
-                # degraded, and the next final-state read can recover it.
+                # The write worked. A second one would append the note twice.
                 recorder.record_framework_error(ErrorInfo.from_exception(exc))
                 logger.warning(
                     "Failed to advance LangGraph checkpoint baseline after state write",
@@ -1078,7 +649,7 @@ class LangGraphBridge:
                 state = None
                 try:
                     state = await self._get_state(mutation.config)
-                    if _config_thread_id(mutation.config) == self._thread_id:
+                    if _configurable(mutation.config, "thread_id") == self._thread_id:
                         self._last_state_snapshot = state
                 except Exception as exc:
                     recorder.record_framework_error(ErrorInfo.from_exception(exc))
@@ -1091,13 +662,7 @@ class LangGraphBridge:
     def _interruption_note_update(self, note: str) -> dict[str, Any] | None:
         if not self._messages_key_uses_add_messages():
             return None
-        try:
-            from langchain_core.messages import SystemMessage
-
-            new_msg: Any = SystemMessage(content=note)
-        except ImportError:
-            new_msg = {"role": "system", "content": note}
-        return {self._messages_key or "messages": [new_msg]}
+        return {self._messages_key or "messages": [{"role": "system", "content": note}]}
 
     def _build_input(
         self,
@@ -1106,30 +671,11 @@ class LangGraphBridge:
     ) -> Any:
         if self._messages_key is None:
             return text
-        # Per-turn context (caller-id, system prefix, ``AgentTurnInput.context``)
-        # is forwarded as messages prefixed to the user turn so messages-state
-        # graphs see session-provided instructions.  The graph already owns
-        # conversation history via its checkpointer, so user/assistant items
-        # from the caller's context are filtered to avoid duplicating state
-        # that will land via ``add_messages`` anyway.
-        #
-        # This context is *transient* — it describes the current turn's
-        # environment, not durable history.  ``add_messages`` would
-        # checkpoint it permanently (and a fresh one would be appended
-        # every turn), so each injected message gets a stable id we track
-        # and delete from graph state once the turn ends (see
-        # :meth:`_purge_transient_context`).  ``add_messages`` preserves
-        # an explicit ``id`` on dict-form messages, which is what makes
-        # the later ``RemoveMessage`` removal possible.
+        # The graph has the history already, so only the instructions of this turn, such as
+        # the caller's number, go in front of what the user said. They have an id, by which
+        # :meth:`_purge_transient_context` deletes them after the turn.
         context_msgs = normalize_context_messages(context, own_history=True)
         self._transient_context_ids = []
-        # Only track ids for a later ``RemoveMessage`` purge when the
-        # channel actually accumulates via a reducer.  On a plain
-        # ``LastValue`` messages channel ``add_messages`` semantics don't
-        # apply (the graph manages/overwrites its own list and nothing
-        # leaks forward), and a ``RemoveMessage`` purge there would
-        # *replace* — wipe — the whole conversation.  Still forward the
-        # per-turn context for this turn, just untracked.
         track = self._messages_key_uses_add_messages()
         messages: list[Any] = []
         for item in context_msgs:
@@ -1139,47 +685,19 @@ class LangGraphBridge:
                 self._transient_context_ids.append(msg_id)
                 msg["id"] = msg_id
             messages.append(msg)
-        # Use a dict message rather than a ``("user", text)`` tuple so the
-        # user turn matches the dict-form context items above.  On a plain
-        # ``LastValue`` messages channel LangGraph stores the value
-        # verbatim (no ``add_messages`` normalization), so a raw tuple
-        # would crash nodes that read ``state["messages"][-1]["content"]``;
-        # a reducer channel normalizes a dict and a tuple identically.
+        # Not ``("user", text)``: without a reducer LangGraph stores the value as it is, and
+        # nodes that read ``message["content"]`` would fail.
         messages.append({"role": "user", "content": text})
         return {self._messages_key: messages}
 
     async def _purge_transient_context(self, recorder: AgentRecorder) -> None:
-        """Delete this turn's injected transient context from graph state.
-
-        The per-turn system/developer context forwarded by
-        :meth:`_build_input` would otherwise be checkpointed permanently
-        by ``add_messages``, so every turn would append another stale
-        copy.  LangGraph's reducer deletes a message when a
-        ``RemoveMessage`` carrying its id is applied, so we re-send one
-        per injected id.  Best-effort: a transient checkpointer error
-        must not fail an otherwise-successful turn.
-        """
+        """Delete the messages with this turn's context from the graph's history."""
         ids = self._transient_context_ids
         if not ids:
             return
         self._transient_context_ids = []
-        # Belt-and-suspenders: ids are only assigned when the channel has
-        # a reducer (see :meth:`_build_input`), but never issue a bare
-        # ``RemoveMessage`` list against a plain ``LastValue`` channel —
-        # ``update_state`` would replace the whole messages list with the
-        # markers and lose the checkpointed conversation.
-        if not self._messages_key_uses_add_messages():
-            return
-        try:
-            from langchain_core.messages import RemoveMessage
-
-            removals: list[Any] = [RemoveMessage(id=mid) for mid in ids]
-        except ImportError:
-            # ``langgraph`` always installs ``langchain-core``; this only
-            # trips under duck-typed tests, where the mock graph's
-            # ``update_state`` dedupes by id and the removal markers are
-            # still observable for assertions.
-            removals = [{"role": "system", "content": "", "id": mid} for mid in ids]
+        # ``add_messages`` turns the role "remove" into a ``RemoveMessage``.
+        removals = [{"role": "remove", "content": "", "id": mid} for mid in ids]
         try:
             await self._update_state(self._config(), {self._messages_key or "messages": removals})
         except Exception as exc:
@@ -1187,289 +705,33 @@ class LangGraphBridge:
             logger.warning("Failed to purge transient context from LangGraph", exc_info=True)
 
     async def _commit_partial_assistant(self, text: str, recorder: AgentRecorder) -> None:
-        """Append the cancelled turn's partial assistant text to state.
+        """Write the part of the reply that was streamed before a cancel.
 
-        A turn cancelled mid-stream never let its node return, so the
-        partial output the caller already heard isn't in the checkpoint.
-        Writing it as an ``AIMessage`` (with a stable id so the
-        ``add_messages`` reducer dedupe-replaces it) makes it the last AI
-        message, so a follow-up :meth:`apply_interruption` truncates
-        *this* turn rather than rewriting the previous turn's reply.
-
-        Skipped on a plain ``LastValue`` channel — ``update_state`` there
-        replaces the whole list, which would drop prior turns; and
-        best-effort, so a transient checkpointer error can't mask the
-        cancellation being propagated.
+        The cancelled node never returned, so its reply is not in the history. Without
+        it, :meth:`apply_interruption` would shorten the reply of the turn before.
         """
-        if not text:
+        if not text or not self._messages_key_uses_add_messages():
             return
-        if not self._messages_key_uses_add_messages():
-            return
-        msg_id = f"easycat-partial-{uuid4().hex}"
+        message = {
+            "role": "assistant",
+            "content": text,
+            "id": f"easycat-partial-{uuid4().hex}",
+        }
         try:
-            from langchain_core.messages import AIMessage
-
-            msg: Any = AIMessage(content=text, id=msg_id)
-        except ImportError:
-            msg = {"role": "assistant", "content": text, "id": msg_id}
-        try:
-            await self._update_state(self._config(), {self._messages_key or "messages": [msg]})
+            await self._update_state(self._config(), {self._messages_key or "messages": [message]})
         except Exception as exc:
             recorder.record_framework_error(ErrorInfo.from_exception(exc))
             logger.warning("Failed to commit partial LangGraph turn on cancel", exc_info=True)
 
-    def _extract_graph_stream_chunk(self, event: dict[str, Any]) -> tuple[str, Any] | None:
-        """Return ``(mode_name, payload)`` when ``event`` carries a graph-level
-        ``stream_mode`` chunk, else ``None``.
-
-        LangGraph wraps ``get_stream_writer`` writes and ``__interrupt__``
-        markers as ``(mode_name, payload)`` tuples on the top-level graph's
-        ``on_chain_stream`` events when ``stream_mode`` is passed to
-        ``astream_events``.  Node-level ``on_chain_stream`` events keep
-        their normal chunk shape so the regular translator still picks up
-        plain-text deltas from ``RunnableLambda`` nodes.
-        """
-        if event.get("event") != "on_chain_stream":
-            return None
-        data = event.get("data")
-        if not isinstance(data, dict):
-            return None
-        chunk = data.get("chunk")
-        if not isinstance(chunk, tuple) or len(chunk) != 2:
-            return None
-        mode_name, payload = chunk
-        if not isinstance(mode_name, str) or mode_name not in _GRAPH_STREAM_MODES:
-            return None
-        return mode_name, payload
-
-    def _handle_graph_stream_chunk(
-        self,
-        mode_name: str,
-        payload: Any,
-        recorder: AgentRecorder,
-    ) -> Iterator[AgentBridgeEvent]:
-        """Translate a ``(mode_name, payload)`` graph-level stream chunk.
-
-        ``custom`` payloads (``get_stream_writer`` writes) surface as
-        ``text_delta`` when they carry a ``text`` / ``speak`` / ``say``
-        field — unmarked telemetry payloads stay silent.  ``updates``
-        payloads carrying ``__interrupt__`` short-circuit into a loud
-        :class:`BridgeInputError` because voice runtimes cannot resume a
-        paused graph (no UI to collect the human response).
-        """
-        if mode_name == "custom":
-            text = _custom_event_text(payload)
-            if text:
-                yield AgentBridgeEvent(kind="text_delta", text=text)
-            return
-        if mode_name == "updates" and isinstance(payload, dict):
-            interrupts = payload.get("__interrupt__")
-            if interrupts:
-                self._raise_hitl_unsupported(interrupts)
-            return
-
-    def _raise_hitl_unsupported(
-        self,
-        interrupts: Any,
-        agent_cursor: ExecutionCursor | None = None,
-        open_cursors: dict[str, ExecutionCursor] | None = None,
-        recorder: AgentRecorder | None = None,
-    ) -> None:
-        """Raise a :class:`BridgeInputError` describing the HITL mismatch.
-
-        Closes any still-open cursors before raising so the recorder's
-        invariant ("every entered unit must be exited") is preserved when
-        the error propagates up through ``invoke()``.
-        """
-        if recorder is not None and open_cursors is not None:
-            for cursor in reversed(list(open_cursors.values())):
-                recorder.safe_exit_cursor(cursor)
-            open_cursors.clear()
-        if recorder is not None and agent_cursor is not None:
-            recorder.safe_exit_cursor(agent_cursor)
-        previews: list[str] = []
-        try:
-            for it in interrupts:
-                value = getattr(it, "value", it)
-                previews.append(repr(value)[:120])
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
-            previews = [repr(interrupts)[:200]]
-        raise BridgeInputError(
-            "LangGraph graph paused on interrupt() — voice runtimes cannot "
-            "resume human-in-the-loop graphs (no UI to collect the human "
-            "response).  Rework the graph to avoid interrupt() / "
-            "Command(resume=...) when running through LangGraphBridge, or "
-            "construct your own bridge that drives astream(stream_mode=[...]) "
-            "and surfaces interrupts to your application layer.  "
-            f"Pending interrupts: {previews}"
-        )
-
-    def _handle_cursor_lifecycle(
-        self,
-        event: dict[str, Any],
-        recorder: AgentRecorder,
-        agent_cursor: ExecutionCursor,
-        open_cursors: dict[str, ExecutionCursor],
-        last_node_by_ns: dict[tuple[str, ...], tuple[str, Any]],
-        ended_runs: set[str],
-    ) -> None:
-        """Open / close workflow_node + model_node cursors for one event.
-
-        Each node invocation in a LangGraph run appears as an
-        ``on_chain_start`` event whose ``metadata`` carries
-        ``langgraph_node``, ``langgraph_checkpoint_ns`` and
-        ``langgraph_step``.  We open a workflow_node cursor keyed by
-        ``run_id`` and record a framework handoff whenever the active node
-        at a given checkpoint_ns changes.
-
-        Chat-model calls open a ``model_node`` cursor nested inside the
-        enclosing workflow_node (or the outer agent_cursor for
-        plain-runnable events).  ``_end`` events close the matching
-        cursor by ``run_id`` — parallel branches whose ends arrive while
-        a sibling cursor is still the stack top are deferred via
-        ``ended_runs`` and flushed in LIFO order so the recorder's
-        strict stack invariant is preserved.  All transitions are journaled
-        via the recorder; this method yields no stream events.
-        """
-        event_type = event.get("event")
-        metadata_raw = event.get("metadata")
-        metadata = metadata_raw if isinstance(metadata_raw, dict) else {}
-        node_name = metadata.get("langgraph_node")
-        step = metadata.get("langgraph_step")
-        ns_raw = metadata.get("langgraph_checkpoint_ns", "")
-        # Each ``|``-separated segment in ``langgraph_checkpoint_ns`` looks like
-        # ``<node>:<run_uuid>``, so two sequential top-level nodes get distinct
-        # ns values.  Key handoff tracking by the *parent* namespace (i.e. drop
-        # the current node's own segment) so siblings under the same parent
-        # share a key and we can detect "previous sibling → next sibling".
-        ns: tuple[str, ...] = tuple(ns_raw.split("|")) if ns_raw else ()
-        parent_ns: tuple[str, ...] = ns[:-1] if ns else ()
-
-        if event_type == "on_chain_start":
-            # Only node-entry chain_starts have langgraph_node set AND a
-            # name that matches the node name (other chain_starts are
-            # internal runnables inside the node).
-            if (
-                isinstance(node_name, str)
-                and node_name
-                and event.get("name") == node_name
-                and node_name not in ("__start__", "__end__")
-            ):
-                run_id = str(event.get("run_id") or uuid4().hex[:8])
-                if run_id in open_cursors:
-                    return
-
-                prev_entry = last_node_by_ns.get(parent_ns)
-                if prev_entry is not None:
-                    prev_node, prev_step = prev_entry
-                    # A real LangGraph edge moves between super-steps.
-                    # Sibling nodes fanned out in the *same* super-step
-                    # share this parent namespace but have no edge
-                    # between them, so emitting prev→current there would
-                    # invent a handoff that never happened.  Suppress it
-                    # when both steps are known and equal; still emit
-                    # when the step advanced (a real edge) or when step
-                    # metadata is absent (preserve prior behaviour).
-                    same_step_sibling = (
-                        prev_step is not None and step is not None and prev_step == step
-                    )
-                    if prev_node != node_name and not same_step_sibling:
-                        recorder.record_framework_handoff(
-                            from_unit=prev_node,
-                            to_unit=node_name,
-                            reason="langgraph_edge",
-                        )
-
-                cursor = ExecutionCursor(
-                    unit_id=f"node-{run_id}",
-                    unit_kind=UnitKind.WORKFLOW_NODE,
-                    display_name=node_name,
-                    parent_unit_id=self._nearest_parent_id(
-                        open_cursors, event.get("parent_ids") or (), agent_cursor.unit_id
-                    ),
-                    entered_at=time.monotonic_ns(),
-                    committable=False,
-                )
-                recorder.record_unit_entered(cursor)
-                open_cursors[run_id] = cursor
-                last_node_by_ns[parent_ns] = (node_name, step)
-
-        elif event_type in ("on_chat_model_start", "on_llm_start"):
-            run_id = str(event.get("run_id") or uuid4().hex[:8])
-            if run_id in open_cursors:
-                return
-            cursor = ExecutionCursor(
-                unit_id=f"model-{run_id}",
-                unit_kind=UnitKind.MODEL_NODE,
-                display_name=str(event.get("name") or "model"),
-                parent_unit_id=self._nearest_parent_id(
-                    open_cursors, event.get("parent_ids") or (), agent_cursor.unit_id
-                ),
-                entered_at=time.monotonic_ns(),
-                committable=False,
-            )
-            recorder.record_unit_entered(cursor)
-            open_cursors[run_id] = cursor
-
-        elif event_type in ("on_chain_end", "on_chat_model_end", "on_llm_end"):
-            run_id = str(event.get("run_id") or "")
-            if run_id and run_id in open_cursors:
-                ended_runs.add(run_id)
-                close_top_ended_cursors(recorder, open_cursors, ended_runs)
-
-    def _nearest_parent_id(
-        self,
-        open_cursors: dict[str, ExecutionCursor],
-        parent_ids: Sequence[Any],
-        default: str,
-    ) -> str:
-        """Parent for a new cursor = the deepest ancestor with an open cursor.
-
-        LangChain/LangGraph events carry ``parent_ids`` ordered
-        root→leaf.  During a fan-out two sibling nodes (or a sibling
-        node and a model) can be open at the same time, so picking "the
-        most recent open workflow_node" would parent parallel top-level
-        siblings to *each other* and could attach a model run to the
-        wrong sibling.  ``open_cursors`` is keyed by LangChain
-        ``run_id``; walking ``parent_ids`` from the immediate parent
-        outward and matching against it picks the real enclosing node
-        (internal runnables aren't in ``open_cursors`` so they're
-        skipped), falling back to the agent cursor for top-level runs.
-        """
-        for pid in reversed(list(parent_ids or ())):
-            cursor = open_cursors.get(str(pid))
-            if cursor is not None:
-                return cursor.unit_id
-        return default
-
     async def _record_checkpoint_trail(
-        self,
-        config: dict[str, Any],
-        baseline_checkpoint_id: str | None,
-        recorder: AgentRecorder,
-        seen: set[str],
+        self, config: dict[str, Any], baseline_checkpoint_id: str | None, recorder: AgentRecorder
     ) -> None:
-        """Record a ``state_snapshot`` per real checkpoint created this turn.
+        """Record each checkpoint that this turn created, oldest first.
 
-        The locked LangGraph 1.1.x ``astream_events`` schema puts
-        ``langgraph_step`` / ``langgraph_checkpoint_ns`` on node-event
-        ``metadata`` but no ``checkpoint_id``, so per-step snapshots
-        cannot be derived from the event stream (the previous
-        event-metadata approach only ever recorded the final
-        ``get_state`` snapshot for multi-node graphs).  Instead we read
-        the checkpointer's real history: ``get_state_history`` yields
-        ``StateSnapshot`` objects newest→oldest, each carrying its real
-        ``checkpoint_id``.  We walk back only as far as the checkpoint
-        that already existed when the turn started so prior turns aren't
-        re-recorded, then emit this turn's checkpoints in chronological
-        order.  Dedupe via ``seen`` keeps each id to one record.
+        The events of the stream do not name them, so they come from the history of
+        the checkpointer. It is read only back to the baseline, since every checkpoint
+        may be a request to a remote store.
         """
-        # ``get_state_history`` yields newest→oldest and may be backed by
-        # a persistent/remote checkpointer that fetches each checkpoint
-        # lazily.  Iterate (don't ``list()``) and stop at the turn's
-        # baseline so a long or resumed thread doesn't pay O(total
-        # history) fetches and memory every turn — only this turn's new
-        # checkpoints are read.
         try:
             turn_ids = await self._checkpoint_ids_since(config, baseline_checkpoint_id)
         except Exception as exc:  # pragma: no cover — best-effort; remote checkpointer error.
@@ -1478,70 +740,15 @@ class LangGraphBridge:
                 "Checkpoint history walk failed; skipping checkpoint trail",
                 exc_info=True,
             )
-            turn_ids = []
-        for cid in reversed(turn_ids):  # chronological
-            if cid in seen:
-                continue
-            seen.add(cid)
-            recorder.record_state_snapshot(ref=f"langgraph:{cid}")
+            return
+        for checkpoint_id in dict.fromkeys(reversed(turn_ids)):
+            recorder.record_state_snapshot(ref=f"langgraph:{checkpoint_id}")
 
     def _serialize_framework_state(self) -> bytes:
         state = self._last_state_snapshot
-        if state is None and not self._async_state_surface:
-            try:
-                state = self._graph.get_state(self._config())
-            except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
-                return b"{}"
         if state is None:
             return b"{}"
         return _serialize_state_values(state)
-
-    def _rewrite_last_ai_message(self, replacement: str) -> None:
-        """Replace the last AI message in graph state with ``replacement``.
-
-        LangGraph's ``add_messages`` reducer dedupes by message ``id``,
-        so re-sending the same AI message with an edited ``content``
-        field replaces it in place instead of appending.  If no AI
-        message exists yet (e.g. the graph hasn't produced one), this
-        is a no-op.
-
-        Skipped on a plain ``LastValue`` channel: re-sending ``[msg]``
-        there would *replace* the whole messages list (dropping every
-        other turn) instead of dedupe-replacing by id.
-
-        Also skipped when the most recent turn produced no assistant
-        output at all (cancelled before its first token): the checkpoint
-        holds no current-turn AI message, so the backward walk below
-        would otherwise truncate the *previous* turn's already-delivered
-        reply and corrupt prior conversation state.
-
-        As a further guard the backward walk stops at the most recent
-        human message: a *successful* turn can also leave no AI message
-        in the checkpoint (a router branch that only emits custom
-        ``get_stream_writer`` text or returns ``{}``), which the
-        cancelled-turn flag above does not cover.  Bounding the scan at
-        the latest user turn keeps the rewrite from reaching back into a
-        prior turn's reply in that case too.
-        """
-        if self._turn_produced_no_assistant:
-            logger.debug(
-                "rewrite_last_ai: last turn produced no assistant output; "
-                "skipping so the prior turn's reply isn't corrupted"
-            )
-            return
-        if not self._messages_key_uses_add_messages():
-            logger.debug("rewrite_last_ai: messages channel has no reducer; skipping")
-            return
-        try:
-            state = self._graph.get_state(self._config())
-        except Exception:
-            logger.debug("rewrite_last_ai: get_state failed", exc_info=True)
-            return
-        update = self._rewrite_update_for_state(state, replacement)
-        if update is None:
-            return
-        updated = self._graph.update_state(self._config(), update)
-        self._advance_checkpoint_baseline(updated)
 
     def _rewrite_update_for_state(self, state: Any, replacement: str) -> dict[str, Any] | None:
         """Return a state update without mutating the cached snapshot."""
@@ -1563,13 +770,8 @@ class LangGraphBridge:
         for msg in reversed(messages):
             role = message_role(msg)
             if role == "user":
-                # Reached the latest user turn without finding an AI
-                # message after it: this turn appended no assistant
-                # message (e.g. a router branch that only emits custom
-                # ``get_stream_writer`` text or returns ``{}``).  The
-                # newest AI message belongs to a prior, already-delivered
-                # turn — rewriting it would corrupt checkpointed history
-                # that future turns condition on.  No-op instead.
+                # This turn wrote no reply. The next one back is the reply of an earlier
+                # turn, which the user heard.
                 logger.debug(
                     "rewrite_last_ai: no AI message after the latest user "
                     "message; skipping so prior history isn't corrupted"
@@ -1581,41 +783,13 @@ class LangGraphBridge:
                 return {key: [msg]}
         return None
 
-    def _advance_checkpoint_baseline(self, updated_config: Any) -> None:
-        """Move the checkpoint-trail baseline past a between-turn write.
+    async def _advance_checkpoint_baseline(self, updated_config: Any) -> None:
+        """Move the checkpoint-trail baseline past a write between turns.
 
-        ``replace_last_assistant_text`` and ``apply_interruption``
-        call ``update_state`` *between* turns, which creates a fresh
-        checkpoint.  ``_last_checkpoint_id`` still points at the prior
-        turn's final checkpoint, so the next turn's
-        :meth:`_record_checkpoint_trail` walk — which stops at that
-        baseline — would re-emit this rewrite/interruption checkpoint as
-        a ``state_snapshot`` belonging to the *following* user turn (and
-        the interruption already recorded its own snapshot via the
-        recorder, so it would be a duplicate).  Advancing the baseline to
-        the just-created checkpoint keeps the trail correctly attributed.
-
-        ``update_state`` returns the new ``RunnableConfig`` carrying the
-        new ``checkpoint_id``; prefer it to avoid an extra checkpointer
-        round-trip, fall back to a ``get_state`` probe for duck-typed
-        graphs, and leave the baseline untouched on any failure (degrades
-        to the pre-fix behaviour, never a hard error).
+        A history rewrite creates a checkpoint. Without this, the walk of
+        :meth:`_record_checkpoint_trail` would report it as part of the next turn.
         """
-        cid = _checkpoint_id_from_config(updated_config)
-        if cid is None:
-            try:
-                cid = _get_checkpoint_id(self._graph.get_state(self._config()))
-            except Exception:
-                logger.debug(
-                    "Failed to refresh checkpoint baseline after state write",
-                    exc_info=True,
-                )
-                return
-        if cid:
-            self._last_checkpoint_id = cid
-
-    async def _advance_checkpoint_baseline_async(self, updated_config: Any) -> None:
-        cid = _checkpoint_id_from_config(updated_config)
+        cid = _configurable(updated_config, "checkpoint_id")
         if cid is None:
             state = await self._get_state(self._config())
             self._last_state_snapshot = state
@@ -1649,34 +823,21 @@ def _sync_checkpoint_ids_since(
     return turn_ids
 
 
-def _checkpoint_id_from_config(config: Any) -> str | None:
-    if not isinstance(config, dict):
-        return None
-    configurable = config.get("configurable")
-    if not isinstance(configurable, dict):
-        return None
-    checkpoint_id = configurable.get("checkpoint_id")
-    return str(checkpoint_id) if checkpoint_id else None
+def _configurable(config: Any, key: str) -> str | None:
+    """Return a value of a config's ``configurable``, or ``None`` if it has none."""
+    configurable = config.get("configurable") if isinstance(config, dict) else None
+    value = configurable.get(key) if isinstance(configurable, dict) else None
+    return str(value) if value else None
+
+
+def _get_checkpoint_id(state: Any) -> str | None:
+    return _configurable(getattr(state, "config", None), "checkpoint_id")
 
 
 def _is_add_messages_reducer(operator: Any) -> bool:
     """Whether ``operator`` is LangGraph's ``add_messages`` reducer.
 
-    ``Annotated[list, add_messages]`` compiles to a channel whose
-    ``.operator`` is *identically* LangGraph's ``add_messages`` function
-    (``langgraph.graph.message``), so an identity check is exact for the
-    supported path.  Fall back to a module/name match so a re-exported
-    or lightly wrapped ``add_messages`` (and the duck-typed test
-    reducer) is still recognised, while a generic ``operator.add`` or a
-    custom accumulator is not — those only append, so the
-    ``RemoveMessage`` / id-keyed-replace machinery must stay off.
-
-    The documented ``Annotated[..., add_messages(format="langchain-openai")]``
-    form calls ``add_messages`` with only keyword args, which returns a
-    ``functools.partial(add_messages, ...)`` — still genuine
-    ``add_messages`` merge semantics — so unwrap the partial chain
-    before matching, otherwise a valid channel is misread as a generic
-    reducer and the machinery is wrongly disabled.
+    ``add_messages(format="langchain-openai")`` returns a ``functools.partial`` of it.
     """
     for _ in range(5):  # bounded unwrap of nested functools.partial wrappers
         if not isinstance(operator, functools.partial):
@@ -1687,7 +848,7 @@ def _is_add_messages_reducer(operator: Any) -> bool:
 
         if operator is add_messages:
             return True
-    except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+    except Exception:  # noqa: S110
         pass
     if getattr(operator, "__module__", "") == "langgraph.graph.message":
         return True
@@ -1697,128 +858,36 @@ def _is_add_messages_reducer(operator: Any) -> bool:
 
 
 def _pending_interrupts(state: Any) -> tuple[Any, ...]:
-    """Return any ``Interrupt`` objects on the graph state's tasks.
+    """Return the interrupts that a finished run waits for.
 
-    LangGraph surfaces pending HITL interrupts as ``state.tasks[i].interrupts``
-    after ``astream`` / ``astream_events`` completes.  Custom checkpointers
-    or older LangGraph versions may not fold ``__interrupt__`` into the
-    ``updates`` channel during streaming, so this post-stream sweep is the
-    belt-and-suspenders to the in-stream detection in
-    :meth:`LangGraphBridge._handle_graph_stream_chunk`.
+    A checkpointer that does not report them in the stream still has them here.
     """
-    tasks = getattr(state, "tasks", None)
-    if not tasks:
-        return ()
-    collected: list[Any] = []
     try:
-        for task in tasks:
-            for interrupt in getattr(task, "interrupts", ()) or ():
-                collected.append(interrupt)  # noqa: PERF402 flatten nested interrupt collections
-    except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        return tuple(
+            interrupt
+            for task in getattr(state, "tasks", None) or ()
+            for interrupt in getattr(task, "interrupts", None) or ()
+        )
+    except Exception:
         return ()
-    return tuple(collected)
-
-
-def _bound_thread_id(graph: Any) -> str | None:
-    """Thread id bound onto the graph via ``graph.with_config(...)``.
-
-    ``CompiledStateGraph.with_config(configurable={"thread_id": ...})``
-    returns a copy of the graph carrying the merged config on
-    ``graph.config``; LangChain's generic ``RunnableBinding`` wrapper
-    stores it the same way and nests the real graph under ``.bound``.
-    Resuming a conversation by binding the thread id this way is a
-    common LangGraph pattern and the *only* channel ``auto_adapt_agent``
-    has to carry a resume thread through — so honour it instead of
-    minting a fresh UUID and writing to an empty checkpoint.  Returns
-    ``None`` (fresh-thread behaviour) when nothing is bound.
-    """
-    obj = graph
-    for _ in range(5):  # bounded walk through nested RunnableBinding wrappers
-        if obj is None:
-            break
-        config = getattr(obj, "config", None)
-        if isinstance(config, dict):
-            configurable = config.get("configurable")
-            if isinstance(configurable, dict):
-                tid = configurable.get("thread_id")
-                if isinstance(tid, str) and tid:
-                    return tid
-        obj = getattr(obj, "bound", None)
-    return None
 
 
 def _bound_config(graph: Any) -> dict[str, Any]:
-    """Full config bound onto the graph via ``graph.with_config(...)``.
+    """Return everything that ``with_config()`` bound to the graph, as a fresh dict.
 
-    The sibling of :func:`_bound_thread_id`, but returns the *entire*
-    bound config (tags, recursion_limit, and every ``configurable`` key —
-    tenant ids, auth tokens, feature flags read by nodes) rather than
-    just the thread id.  Walks the same bounded ``RunnableBinding``
-    chain; configs are merged inner→outer so an outer wrapper's value
-    wins (matching the outer-first precedence of :func:`_bound_thread_id`
-    and LangChain ``with_config`` merge order), and the ``configurable``
-    sub-dicts are deep-merged rather than replaced.  Returns a fresh,
-    independently-mutable ``{}`` when nothing is bound.
+    That is more than the thread id: tags, ``recursion_limit``, and each
+    ``configurable`` key that the nodes read, such as a tenant id.
     """
     layers: list[dict[str, Any]] = []
     obj = graph
-    for _ in range(5):  # bounded walk through nested RunnableBinding wrappers
+    for _ in range(5):  # The wrappers can nest, and each keeps its own config.
         if obj is None:
             break
         config = getattr(obj, "config", None)
         if isinstance(config, dict):
             layers.append(config)
         obj = getattr(obj, "bound", None)
-    merged: dict[str, Any] = {}
-    configurable: dict[str, Any] = {}
-    # Innermost first so an outer wrapper's value overrides an inner one.
-    for config in reversed(layers):
-        for key, value in config.items():
-            if key == "configurable" and isinstance(value, dict):
-                configurable.update(value)
-            else:
-                merged[key] = value
-    if configurable:
-        merged["configurable"] = configurable
-    return merged
-
-
-def _config_thread_id(config: dict[str, Any]) -> str | None:
-    """Return the thread id captured in a pending mutation's config."""
-    configurable = config.get("configurable")
-    if not isinstance(configurable, dict):
-        return None
-    thread_id = configurable.get("thread_id")
-    return str(thread_id) if thread_id else None
-
-
-def _bound_checkpoint_id(graph: Any) -> str | None:
-    """``checkpoint_id`` bound onto the graph via ``graph.with_config(...)``.
-
-    A bound ``configurable.checkpoint_id`` is LangGraph's resume /
-    time-travel cursor.  Derived from :func:`_bound_config` so it is
-    found whether the caller bound it on the graph copy or on an
-    enclosing ``RunnableBinding`` wrapper.  Returns ``None`` (fresh-run
-    behaviour) when nothing is bound.  The bridge treats it as one-shot
-    (see :class:`LangGraphBridge` ``_resume_checkpoint_id``).
-    """
-    configurable = _bound_config(graph).get("configurable")
-    if isinstance(configurable, dict):
-        cp = configurable.get("checkpoint_id")
-        if cp:
-            return str(cp)
-    return None
-
-
-def _get_checkpoint_id(state: Any) -> str | None:
-    config = getattr(state, "config", None)
-    if not isinstance(config, dict):
-        return None
-    configurable = config.get("configurable")
-    if not isinstance(configurable, dict):
-        return None
-    cp = configurable.get("checkpoint_id")
-    return str(cp) if cp else None
+    return merge_runnable_configs(layers)
 
 
 def _messages_tail(state: Any, key: str = "messages") -> Any:

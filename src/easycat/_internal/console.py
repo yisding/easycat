@@ -1,43 +1,28 @@
-"""Shared color policy and stderr Rich console for the whole package.
-
-This is the single source of truth for whether ANSI color is allowed.  The
-policy honors ``NO_COLOR`` and ``CI`` (the widely-adopted disable conventions)
-and otherwise falls back to a stderr TTY check.  The CLI output module
-(:mod:`easycat.cli._output`), the console log handler
-(:mod:`easycat._internal.logging`), and the runtime feedback lines in
-:mod:`easycat.helpers` all route their color decisions through here so the
-behavior stays consistent — in particular so ``NO_COLOR``/``CI`` are honored
-everywhere, not just by the CLI.
-"""
+"""Where EasyCat writes for people, and when it uses color."""
 
 from __future__ import annotations
 
 import os
 import sys
+from typing import TextIO
 
 from rich.console import Console
 
+from easycat._internal.env import is_truthy
 
-def color_enabled() -> bool:
-    """Return whether ANSI color is allowed on stderr.
 
-    Honors ``NO_COLOR`` and ``CI=true`` (color off) before falling back to a
-    stderr TTY check.
-    """
-    if os.getenv("NO_COLOR"):
+def color_enabled(stream: TextIO) -> bool:
+    """Return whether ``stream`` gets color: only a terminal, and not with NO_COLOR or CI set."""
+    if os.getenv("NO_COLOR") or is_truthy(os.getenv("CI")):
         return False
-    if os.getenv("CI") == "true":
-        return False
-    return sys.stderr.isatty()
+    return stream.isatty()
 
 
-# Diagnostic/feedback console (stderr; never captured for JSON output).
-# The color decision is evaluated once at import time (Rich freezes it on the
-# Console). Tests/automation that toggle NO_COLOR/CI must do so before importing
-# easycat; mid-run env changes will not retroactively recolor this console.
-_feedback_color_enabled = color_enabled()
-feedback_console = Console(
-    stderr=True,
-    force_terminal=_feedback_color_enabled or None,
-    no_color=not _feedback_color_enabled,
-)
+def make_console(*, stderr: bool = False) -> Console:
+    """Make a console for stdout or stderr. It decides on color now, not at each line."""
+    color = color_enabled(sys.stderr if stderr else sys.stdout)
+    return Console(stderr=stderr, force_terminal=color, no_color=not color)
+
+
+# Messages to people go to stderr, so that stdout holds only what a script may capture.
+feedback_console = make_console(stderr=True)

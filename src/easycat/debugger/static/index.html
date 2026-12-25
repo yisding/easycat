@@ -1255,10 +1255,8 @@
 "use strict";
 
 // ── Pure DOM safety helpers ──────────────────────────────────────
-// Never touch innerHTML.  Build elements programmatically and set
-// textContent so escape rules are obvious.  ``href``/``src``/etc. go
-// through a scheme allowlist so a future caller can't accidentally
-// inject ``javascript:`` URLs from journal data.
+// Journal data is not trusted. It only goes into textContent, never into innerHTML, and a
+// URL must have one of the allowed schemes.
 const _UNSAFE_URL_ATTRS = new Set([
   "href", "src", "srcdoc", "xlink:href", "action", "formaction",
 ]);
@@ -1332,11 +1330,7 @@ function svg(tag, attrs, children) {
 const $ = sel => document.querySelector(sel);
 function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
 
-// Build a fragment that wraps every case-insensitive occurrence of the
-// current plain-text search query in <mark>, using textContent only so no
-// markup from journal data is ever interpreted.  Regex queries are not
-// highlighted (we only badge the matched fields) — the cell renders as
-// plain text.  Returns a single text node when there is nothing to mark.
+// Return the text with the search query in <mark>. What a regex matched is not marked.
 function _highlightText(text) {
   text = text == null ? "" : String(text);
   const query = state.filters.query;
@@ -1389,12 +1383,8 @@ const state = {
 };
 
 // ── Shareable deep-link (URL hash) ───────────────────────────────
-// The hash mirrors the minimal view state — active tab, the turn filter,
-// and the selected record sequence — so a URL can be copied and reopened
-// to land on the same record.  Decoded values only ever flow into ``state``
-// and into ``el()``/``textContent`` (never innerHTML or URL attributes), and
-// turn ids are validated against the SAME regex the server enforces
-// (server.py ``_TURN_ID_OK``) before they are trusted.
+// The hash has the tab, the turn and the selected record, so that a copied URL shows the
+// same place. A turn id must pass the rule of the server (``_TURN_ID_OK``).
 const _HASH_TURN_OK = /^[A-Za-z0-9_\-]{1,128}$/;
 // Guards the ``hashchange`` listener against the writes we make ourselves —
 // without it, every state change would re-fire the listener in a loop.
@@ -1482,7 +1472,7 @@ async function postJSON(url, body) {
     body: JSON.stringify(body || {}),
   });
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || `${url}: ${r.status}`);
+  if (!r.ok) throw new Error(data.message || `${url}: ${r.status}`);
   return data;
 }
 
@@ -1521,12 +1511,8 @@ async function refreshAll() {
 }
 
 // ── Dev mode: live session selector + cross-session overview ─────
-//
-// ``/api/dev/sessions`` only exists when the debugger was launched as a dev
-// registry (EASYCAT_DEV / app.run(dev=True)). A 404 means a plain
-// bundle/session source, so the selector + overview strip stay hidden. The
-// selector also updates live over the WebSocket (``{type:'sessions'}``) as
-// calls come and go, so it is never stale between manual refreshes.
+// Only dev mode has ``/api/dev/sessions``. For a recording or a single session it answers
+// 404, and the selector stays hidden. New calls arrive over the WebSocket.
 async function refreshDevSessions() {
   let data;
   try {
@@ -1542,7 +1528,7 @@ async function refreshDevSessions() {
 // Pure data-in -> DOM-out render of the selector. Reused by the GET path and
 // the WebSocket push so both stay in sync. Skips a rebuild while the developer
 // has the <select> focused (mid-interaction) so it never clobbers an open
-// dropdown; the filter box narrows the listed sessions by label/id substring.
+// dropdown; the filter box narrows the listed sessions by a part of the id.
 function renderDevSessions(data) {
   const picker = $("#dev-session-picker");
   const select = $("#dev-session-select");
@@ -1553,7 +1539,7 @@ function renderDevSessions(data) {
   if (state.devFollowNewest) _applyFollowNewest();
   const filter = (state.devSessionFilter || "").toLowerCase();
   const shown = state.devSessions.filter((s) =>
-    !filter || `${s.label} ${s.session_id}`.toLowerCase().includes(filter));
+    !filter || s.session_id.toLowerCase().includes(filter));
   clear(select);
   if (shown.length === 0) {
     const opt = el("option", { value: "" },
@@ -1567,7 +1553,7 @@ function renderDevSessions(data) {
     // ▶ active (turn in flight) · ● running idle · ○ stopped. Per-session error
     // counts live on the overview strip (the sessions payload stays lightweight).
     const mark = !s.is_running ? "○" : (s.activity === "active" ? "▶" : "●");
-    opt.textContent = `${mark} ${s.label}`;
+    opt.textContent = `${mark} ${s.session_id}`;
     if (s.registry_id === state.devActiveSession) opt.selected = true;
     select.appendChild(opt);
   }
@@ -1607,7 +1593,7 @@ function renderDevOverview(data) {
     const chip = el("span", { class: cls.join(" "), title: `${s.turn_count || 0} turns` });
     chip.appendChild(el("span", { class: "ov-dot" }));
     const errors = s.error_count ? ` ⚠${s.error_count}` : "";
-    chip.appendChild(el("span", {}, `${s.label}${errors}`));
+    chip.appendChild(el("span", {}, `${s.session_id}${errors}`));
     chip.addEventListener("click", () => selectDevSession(s.registry_id));
     strip.appendChild(chip);
   }
@@ -1645,12 +1631,8 @@ async function selectDevSession(registryId) {
 }
 
 async function loadAllSnapshots() {
-  // Cap the snapshot record fetch — the records table re-fetches with
-  // its own filters/limit when the user interacts.  This snapshot is
-  // only used for stage-filter population and pipeline counts.  The
-  // Live view has its own uncapped, name-filtered fetch so that
-  // chatty ``tts_audio`` / ``agent_delta`` records in long sessions
-  // don't push later VAD/ASR/agent events out of the 1000-record cap.
+  // These records are for the stage filter and the counts in the pipeline. The table and the
+  // Live view load their own.
   const [recsResp, turnsResp, timelineResp, transcriptResp, issuesResp] = await Promise.all([
     getJSON("/api/records?limit=1000"),
     getJSON("/api/turns"),
@@ -1840,9 +1822,7 @@ function renderOverviewView() {
           el("span", null, fmtMs(turn.wall_ms)),
         ]),
         el("div", { class: "meta" },
-          `vad→stt ${fmtMs(milestones.vad_endpoint_to_stt_final_ms)} · ` +
-          `stt→agent ${fmtMs(milestones.stt_final_to_agent_first_token_ms)} · ` +
-          `agent→tts ${fmtMs(milestones.agent_first_token_to_tts_first_byte_ms)}`),
+          CP_SEGMENTS.map((seg) => `${seg.label} ${fmtMs(milestones[seg.key])}`).join(" · ")),
       ]);
       card.addEventListener("click", () => filterRecordsByTurn(turn.turn_id));
       turnList.appendChild(card);
@@ -1854,29 +1834,17 @@ function renderOverviewView() {
   root.appendChild(columns);
 }
 
-// ── Timeline view ────────────────────────────────────────────────
 // ── Critical-path panel ──────────────────────────────────────────
-// One connected bar made of contiguous segments showing where a turn's
-// latency went, VAD endpoint → TTS first byte.  Each segment is a
-// milestone delta from ``turn.milestones`` (served by /api/timeline via
-// turn_waterfall).  Null deltas render as hatched .cp-gap placeholders so
-// the bar stays connected; the single biggest measured segment is marked
-// .dominant.  Built entirely with el() — no innerHTML.
-//
-// Ordered milestone segments. Two of them have a latency budget; a segment
-// with a null budget never colours amber/red.
+// One bar that shows where the time of a turn went, from the end of the caller's sentence to
+// the first sound of the answer. Its parts are the ``milestones`` of /api/timeline. One that
+// was not measured is hatched. The longest is marked, and two of them have a budget.
 const CP_SEGMENTS = [
   { key: "vad_endpoint_to_stt_final_ms", label: "vad→stt", budget: null },
   { key: "stt_final_to_agent_request_ms", label: "stt→request", budget: null },
   { key: "agent_request_to_first_token_ms", label: "request→token", budget: 2500 },
   { key: "agent_first_token_to_tts_first_byte_ms", label: "token→tts", budget: 1500 },
 ];
-// Per-segment budget thresholds; amber once a segment crosses the warn
-// fraction of its budget, red once it exceeds the budget outright.
-const CP_BUDGETS = {
-  agent_request_to_first_token_ms: 2500,
-  agent_first_token_to_tts_first_byte_ms: 1500,
-};
+// Amber above this fraction of the budget, red above the budget.
 const CP_WARN_FRACTION = 0.8;
 const CP_END_TO_END_KEY = "vad_endpoint_to_tts_first_byte_ms";
 
@@ -1894,7 +1862,7 @@ function renderCriticalPath(turn) {
   const segs = CP_SEGMENTS.map((spec) => ({
     label: spec.label,
     ms: typeof milestones[spec.key] === "number" ? milestones[spec.key] : null,
-    budget: CP_BUDGETS[spec.key] != null ? CP_BUDGETS[spec.key] : null,
+    budget: spec.budget,
   }));
   // Nothing to show if every segment is missing.
   if (!segs.some((s) => s.ms != null)) return null;
@@ -2060,11 +2028,8 @@ function renderTimelineView() {
 }
 
 // ── Live multi-track view ────────────────────────────────────────
-// Audacity-style timeline that buckets journal records into per-source
-// lanes.  Driven by ``state.liveRecords`` — a dedicated, uncapped,
-// name-filtered fetch so chatty per-chunk records (``tts_audio``,
-// ``agent_delta``) in long sessions don't push later events out of
-// the capped ``state.records`` snapshot.
+// One lane for each source of records. ``state.liveRecords`` is loaded for this view alone,
+// without the records of each audio chunk, so that a long call fits.
 const LIVE_LANES = [
   { id: "vad", label: "vad", names: ["vad_start_speaking", "vad_stop_speaking"] },
   { id: "asr", label: "asr", names: ["stt_partial", "stt_final"] },
@@ -2151,17 +2116,10 @@ function renderLiveView() {
       style: `width: ${trackWidth}px; --grid-size: ${_liveZoomPxPerSec}px;`,
     });
     const items = buckets[lane.id];
-    // Pair start/stop within a lane so VAD/playback/turn spans render
-    // as one rectangle instead of two points.  Each pair uses the
-    // correlation key that actually identifies the pair:
-    //   - VAD: nearest next stop (``vad_start_speaking`` is journaled
-    //     before a turn_id is assigned, so matching on turn_id drops
-    //     every VAD span back to a point).
-    //   - tools: ``data.call_id`` (one turn can fan out multiple tool
-    //     calls sharing the same turn_id; matching on turn_id can
-    //     attach a start to another call's result).
-    //   - playback / turn: ``turn_id`` — one pair per turn is the
-    //     right invariant here.
+    // Draw a start and its stop as one bar. They belong together
+    //   - for VAD, when the stop is the next one: the start has no turn yet;
+    //   - for tools, by ``data.call_id``: a turn can call several;
+    //   - for playback and turns, by ``turn_id``.
     const PAIR_RULES = {
       vad_start_speaking: {
         stop: "vad_stop_speaking",
@@ -2236,11 +2194,8 @@ function renderLiveView() {
   }
 }
 
-// Derive per-turn {turn_id, startMs, endMs, vad, interruptions} windows from
-// the live records, mapped onto the live ``t0`` origin so the waveform strip
-// lines up with the other lanes.  Turn bounds come from turn_started/_ended
-// (falling back to first/last record for the turn); VAD bands from
-// vad_start/stop pairs; interruption ticks from ``interruption`` events.
+// Return {turn_id, startMs, endMs, vad, interruptions} for each turn, measured from ``t0`` as
+// in the other lanes. A turn without turn_started or turn_ended uses its first or last record.
 function _liveTurnWindows(records, t0) {
   const byTurn = new Map();
   const msOf = (r) => (r.timing.mono_ns - t0) / 1e6;
@@ -2353,13 +2308,8 @@ function _shellQuoteArg(value) {
   return "'" + String(value).replace(/'/g, "'\\''") + "'";
 }
 
-// Build and copy an ``easycat replay … --turn <id>`` command for one turn so
-// a reviewer can reproduce it from the shell.  Bundles carry a file name in
-// the manifest; live sessions have no on-disk path yet, so we emit a
-// ``<bundle>`` placeholder for the reader to fill in.  Data-derived arguments
-// are shell-quoted because bundle names and turn ids can come from untrusted
-// debug data.  The string only ever reaches the clipboard or ``textContent``
-// (alert fallback) — never innerHTML or a URL attribute.
+// Copy the command that shows one turn in a terminal. A live session has no file yet, so the
+// command says ``<bundle>``. Names are quoted for the shell, because they are not trusted.
 function _copyReplayCommand(turnId) {
   const name = state.manifest && state.manifest.source === "bundle" && state.manifest.name
     ? state.manifest.name
@@ -2374,9 +2324,8 @@ function _copyReplayCommand(turnId) {
 }
 
 // ── Pipeline view ────────────────────────────────────────────────
-// Eight stages in the order audio + control flow through them.  The
-// ``turn`` stage runs SmartTurn endpointing between STT and Agent;
-// previously this list omitted it and the SVG hid SmartTurn entirely.
+// The stages in the order in which audio goes through them. ``turn`` decides that the
+// caller has finished, which is between STT and Agent.
 const PIPELINE_STAGES = [
   { id: "transport", x: 60, label: "Transport" },
   { id: "audio", x: 170, label: "Audio (NR/AEC)" },
@@ -2680,11 +2629,8 @@ function renderTranscriptView() {
   }
 }
 
-// Build the per-turn reviewer verdict row: pass/fail toggle, failure-type
-// select, a 1-5 score slider, and a free-text notes field.  Every value is
-// hydrated from ``state.annotations`` into form fields only (never
-// innerHTML), and a debounced/blur save POSTs to ``/api/annotate`` via
-// ``postJSON``.  The whole subtree is built with ``el()`` + textContent.
+// The form for what a person thinks of a turn: pass or fail, why, a score and a note. It
+// saves itself a moment after each change, with a POST to /api/annotate.
 function _annotationRow(turnId) {
   const current = (state.annotations && state.annotations[turnId]) || {};
   const row = el("div", { class: "annotation-row" });
@@ -3052,45 +2998,25 @@ function renderReplayError(err) {
     el("button", { onclick: () => { host.hidden = true; } }, "Dismiss")));
 }
 
+// Download a bundle of everything, or of one turn. A developer puts the latter in
+// tests/regressions/.
 async function exportBundle() {
-  try {
-    const r = await fetch("/api/export", { method: "POST" });
-    if (!r.ok) { alert(`Export failed: ${r.status}`); return; }
-    const blob = await r.blob();
-    const url = URL.createObjectURL(blob);
-    const a = el("a", { href: url, download: "session.zip" });
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-  } catch (e) { alert(`Export failed: ${e.message}`); }
+  await _downloadExport("/api/export", "session.zip", "Export");
 }
-
-// "Save as test case": POST /api/export?turn=<id> to download a single-turn,
-// replayable slice the developer can drop into tests/regressions/.  Reuses the
-// exportBundle blob-download flow; only live sessions support export, so the
-// button is wired wherever a turn is shown.  The download name and the query
-// value are the only places the turn id is used and both go through
-// encodeURIComponent / textContent — never innerHTML or a blessed URL attr.
 async function _saveTestCase(turnId) {
+  const query = `?turn=${encodeURIComponent(turnId)}`;
+  await _downloadExport(`/api/export${query}`, `turn-${turnId}.zip`, "Save as test case");
+}
+async function _downloadExport(path, name, action) {
   try {
-    const r = await fetch(`/api/export?turn=${encodeURIComponent(turnId)}`, { method: "POST" });
-    if (!r.ok) {
-      if (r.status === 405) {
-        alert("Save as test case only works on a live session.");
-      } else if (r.status === 404) {
-        alert(`No records for turn ${turnId}.`);
-      } else {
-        alert(`Save as test case failed: ${r.status}`);
-      }
-      return;
-    }
-    const blob = await r.blob();
-    const url = URL.createObjectURL(blob);
-    const a = el("a", { href: url, download: `turn-${turnId}.zip` });
+    const r = await fetch(path, { method: "POST" });
+    if (!r.ok) { alert(`${action} failed: ${r.status}`); return; }
+    const url = URL.createObjectURL(await r.blob());
+    const a = el("a", { href: url, download: name });
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-  } catch (e) { alert(`Save as test case failed: ${e.message}`); }
+  } catch (e) { alert(`${action} failed: ${e.message}`); }
 }
 
 // ── WebSocket live updates ───────────────────────────────────────
@@ -3160,11 +3086,8 @@ function connectWS() {
   });
 }
 
-// Append a capped, only-new ``{type:'records'}`` batch to the Live view's
-// dedicated record set.  Dedups by sequence so a snapshot-driven refetch
-// overlapping with a push can't double-render a record, then re-renders the
-// live timeline and (when follow-now is on and the Live tab is active)
-// scrolls the playhead to the right edge so the newest events stay visible.
+// Add the records of a ``{type:'records'}`` message to the Live view, each of them once. With
+// "follow" on, the view scrolls to the newest.
 function _appendLiveRecords(records) {
   if (!Array.isArray(records) || records.length === 0) return;
   const seen = new Set((state.liveRecords || []).map((r) => r.sequence));
@@ -3319,6 +3242,9 @@ const _bootTab = _applyHashToState() || "overview";
 state.activeTab = _bootTab;
 _suppressHashWrite = true;
 refreshAll().then(() => {
+  // A recording has no news.
+  if (state.manifest.is_live) connectWS();
+  else $("#ws-label").textContent = "recording";
   activateTab(_bootTab);
   if (Number.isInteger(state.selectedSeq)) {
     const seq = state.selectedSeq;
@@ -3331,7 +3257,6 @@ refreshAll().then(() => {
   _suppressHashWrite = false;
   _writeHash();
 });
-connectWS();
 </script>
 </body>
 </html>

@@ -94,9 +94,7 @@ class _FakeBinding(_FakeBindingBase):
 
 
 def test_auto_adapt_agent_returns_plain_run_agents_unchanged():
-    # Plain ``async run(text)`` agents are returned as-is so that
-    # ``create_session`` can apply ``config.agent_runner`` / ``wrap_agent``
-    # rather than being silently pre-wrapped with default config.
+    # The session wraps it, with the ``agent_runner`` settings of the app.
     agent = _CustomAgent()
     adapted = auto_adapt_agent(agent)
     assert adapted is agent
@@ -142,14 +140,14 @@ def test_auto_adapt_agent_consults_builtin_adapters_in_order(
     calls: list[str] = []
     adapted = object()
 
-    def miss(agent, model):
-        calls.append(f"miss:{model}")
+    def miss(agent):
+        calls.append("miss")
 
-    def match(agent, model):
-        calls.append(f"match:{model}")
+    def match(agent):
+        calls.append("match")
         return lambda: adapted
 
-    def should_not_run(agent, model):
+    def should_not_run(agent):
         calls.append("late")
 
     monkeypatch.setattr(
@@ -158,8 +156,8 @@ def test_auto_adapt_agent_consults_builtin_adapters_in_order(
         (miss, match, should_not_run),
     )
 
-    assert auto_adapt_agent(object(), model="voice-model") is adapted
-    assert calls == ["miss:voice-model", "match:voice-model"]
+    assert auto_adapt_agent(object()) is adapted
+    assert calls == ["miss", "match"]
 
 
 @pytest.mark.parametrize(

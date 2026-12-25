@@ -22,7 +22,7 @@ import websockets
 import easycat.transports.local as local_module
 from easycat import Session, TurnMode, TurnTakingConfig, VoiceApp
 from easycat._launch import runner, terminal
-from easycat.errors import EasyConfigError
+from easycat.errors import ConfigError
 from easycat.events import TurnStarted
 from easycat.providers import AudioChunk
 from easycat.server import WebSocketServerConfig
@@ -39,8 +39,6 @@ def _environment(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)
     for module in ("easycat.session._resolve", "easycat.telephony._voice_server"):
         monkeypatch.setattr(f"{module}.is_installed", lambda _name: True)
-    # The console output of run() would stay on for the tests after this one.
-    monkeypatch.setattr(terminal, "show_logs", lambda: None)
 
 
 class Microphone(FakeTransport):
@@ -141,6 +139,42 @@ def test_an_empty_line_ends_a_text_chat(
     assert capsys.readouterr().out.splitlines() == ["You said hello"]
 
 
+class _FailsOnce:
+    """An agent that cannot answer the first time."""
+
+    def __init__(self) -> None:
+        self.asked = 0
+
+    async def run(self, text: str) -> str:
+        self.asked += 1
+        if self.asked == 1:
+            raise RuntimeError("the API key is missing")
+        return f"You said {text}"
+
+
+def test_somebody_who_types_sees_why_an_answer_failed_and_can_go_on(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    _type(monkeypatch, "hello\nhello again\n")
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+
+    make_app(agent=_FailsOnce).run("text")
+
+    output = capsys.readouterr()
+    assert "The bot could not answer. RuntimeError: the API key is missing" in output.err
+    assert "bot: You said hello again" in output.out
+    assert [record for record in caplog.records if record.levelno >= logging.WARNING] == []
+
+
+def test_a_failed_answer_ends_a_script(monkeypatch: pytest.MonkeyPatch) -> None:
+    _type(monkeypatch, "hello\nhello again\n")
+
+    with pytest.raises(RuntimeError, match="the API key is missing"):
+        make_app(agent=_FailsOnce).run("text")
+
+
 async def test_push_to_talk_listens_to_the_keyboard(
     microphone: type[Microphone], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -201,7 +235,7 @@ async def test_per_session_that_returns_nothing_is_explained(
 
 
 async def test_a_text_chat_has_no_transport_to_give_per_session() -> None:
-    with pytest.raises(EasyConfigError, match="a text chat has none"):
+    with pytest.raises(ConfigError, match="a text chat has none"):
         await make_app().serve("text", per_session=lambda app, transport: app)
 
 
@@ -316,7 +350,7 @@ def test_run_raises_what_check_reports(where: Any, microphone: type[Microphone])
     app = make_app(None)
     problems = app.check(where).problems
 
-    with pytest.raises(EasyConfigError) as raised:
+    with pytest.raises(ConfigError) as raised:
         app.run(where)
 
     for problem in problems:
@@ -374,6 +408,30 @@ async def test_feedback_prints_the_conversation(
     assert "Listening" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    ("feedback", "at_a_terminal", "quiet", "expected"),
+    [
+        ("auto", True, "", True),
+        ("auto", False, "", False),
+        ("on", False, "", True),
+        ("off", True, "", False),
+        ("on", True, "1", False),
+    ],
+)
+def test_who_sees_the_conversation(
+    monkeypatch: pytest.MonkeyPatch,
+    feedback: terminal.Feedback,
+    at_a_terminal: bool,
+    quiet: str,
+    expected: bool,
+) -> None:
+    monkeypatch.delenv("PYTEST_CURRENT_TEST")
+    monkeypatch.setenv("EASYCAT_QUIET", quiet)
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: at_a_terminal)
+
+    assert terminal.wants_transcript(feedback) is expected
+
+
 async def test_an_unknown_feedback_is_an_error(microphone: type[Microphone]) -> None:
     with pytest.raises(ValueError, match="Unknown feedback mode"):
         await make_app().serve(feedback="loud")  # type: ignore[arg-type]
@@ -405,17 +463,35 @@ async def test_dev_opens_the_debugger_and_keeps_a_full_record(
     assert debug == ["full"]
 
 
-def test_the_logging_of_the_program_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.undo()
+@pytest.mark.parametrize(
+    ("setting", "level"),
+    [(None, logging.WARNING), ("Debug", logging.DEBUG), ("loud", logging.WARNING)],
+)
+def test_run_prints_the_logs_that_you_ask_for(
+    microphone: type[Microphone],
+    monkeypatch: pytest.MonkeyPatch,
+    setting: str | None,
+    level: int,
+) -> None:
+    monkeypatch.delenv("EASYCAT_LOG_LEVEL", raising=False)
+    if setting:
+        monkeypatch.setenv("EASYCAT_LOG_LEVEL", setting)
+
+    make_app().run()
+
+    assert logging.getLogger("easycat").level == level
+
+
+def test_the_logging_of_the_program_is_kept(
+    microphone: type[Microphone], monkeypatch: pytest.MonkeyPatch
+) -> None:
     package = logging.getLogger("easycat")
-    level, handlers = package.level, list(package.handlers)
+    handlers = list(package.handlers)
     monkeypatch.setattr(logging.getLogger(), "handlers", [logging.StreamHandler(io.StringIO())])
-    try:
-        terminal.show_logs()
-        assert package.handlers == handlers
-    finally:
-        package.setLevel(level)
-        package.handlers = handlers
+
+    make_app().run()
+
+    assert package.handlers == handlers
 
 
 # ── Ctrl+C ────────────────────────────────────────────────────────────

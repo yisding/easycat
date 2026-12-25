@@ -22,15 +22,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
-        with:
-          version: "0.13.15"
-          enable-cache: true
-          cache-dependency-glob: "**/uv.lock"
-          python-version: "3.12"
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3  # v4.0.0
-        with:
-          just-version: "1.59.0"
+      - uses: ./.github/actions/setup
       - run: uv sync --locked --group dev
       - name: Check that the tag matches the package version
         if: startsWith(github.ref, 'refs/tags/')
@@ -77,7 +69,7 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: >-
           "$RELEASE_VENV/bin/pytest" -q
-          tests/e2e/test_plan_7_latency_benchmark.py::test_latency_benchmark_by_pipeline_flags
+          tests/e2e/test_latency_benchmark.py::test_latency_benchmark_by_pipeline_flags
           -m integration_live --fail-on-skip --tb=short --show-capture=no
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

@@ -43,9 +43,9 @@ def _connection(
     protocol = _FakeQuicProtocol()
     transport = WebTransportConnectionTransport(
         config=config,
-        _h3=_FakeH3(),  # type: ignore[arg-type]
-        _quic_protocol=protocol,  # type: ignore[arg-type]
-        _session_id=0,
+        h3=_FakeH3(),  # type: ignore[arg-type]
+        quic_protocol=protocol,  # type: ignore[arg-type]
+        session_id=0,
     )
     return transport, protocol
 
@@ -461,8 +461,6 @@ class _WebTransportLifecycleDriver:
 class TestWebTransportLifecycleScenarios(TransportLifecycleScenarioSuite):
     pytestmark: ClassVar[list[Any]] = [
         pytest.mark.contract,
-        pytest.mark.surface_transport,
-        pytest.mark.provider("webtransport"),
     ]
     driver_factory = _WebTransportLifecycleDriver
     expected_degraded_event = NormalizedDegradedEvent(

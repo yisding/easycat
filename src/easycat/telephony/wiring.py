@@ -17,22 +17,22 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from easycat._internal.task_scope import BackgroundTaskScope
 from easycat.events import EventBus, EventSubscription, ScreeningResponse, TTSAudio
 from easycat.session.actions import SessionActionExecutor
+from easycat.telephony.config import TelephonyConfig
 
 if TYPE_CHECKING:
     from easycat.session._session import Session
     from easycat.telephony.call_state import OutboundCallStateMachine
     from easycat.telephony.compliance import DNCStore
-    from easycat.telephony.config import OutboundCallConfig, TelephonyConfig
+    from easycat.telephony.config import OutboundCallConfig
     from easycat.telephony.ivr import IVRDTMFSender
     from easycat.telephony.outbound import OutboundCallManager
     from easycat.telephony.screening import CallScreeningDetector
-    from easycat.telephony.voicemail import VoicemailDetector
 
 logger = logging.getLogger(__name__)
 _HOLD_AUDIO_MEMBER = "outbound_hold_audio"
@@ -51,7 +51,6 @@ class TelephonyHelpers:
     helpers: list[Any] = field(default_factory=list)
     state_machine: OutboundCallStateMachine | None = None
     screening_detector: CallScreeningDetector | None = None
-    voicemail_detector: VoicemailDetector | None = None
     ivr_delivery: IVRDTMFSender | None = None
     outbound: OutboundCallConfig | None = None
     #: Places the calls of this session. ``None`` when another part of the app does.
@@ -71,22 +70,22 @@ def create_telephony_helpers(
 
         result.helpers.append(DTMFAggregator(event_bus, config.dtmf_aggregator))
 
-    if config.enable_voicemail_detector:
-        from easycat.telephony.voicemail import VoicemailDetector
-
-        result.voicemail_detector = VoicemailDetector(event_bus, config.voicemail_detector)
-        result.helpers.append(result.voicemail_detector)
-
     if config.outbound is not None:
         _build_outbound_helpers(event_bus, config.outbound, result, dnc_list=config.dnc_list)
 
     return result
 
 
-def create_action_executors(config: TelephonyConfig | None) -> list[SessionActionExecutor]:
+def create_action_executors(
+    config: TelephonyConfig | None, *, telnyx_api_key: str = ""
+) -> list[SessionActionExecutor]:
+    """Return what carries out the actions of the agent on a call.
+
+    ``telnyx_api_key`` is the key of the server that answered the call. It is used when
+    ``config`` has none.
+    """
     executors: list[SessionActionExecutor] = []
-    if config is None:
-        return executors
+    config = config or TelephonyConfig()
     if config.twilio_actions is not None:
         from easycat.telephony.session_actions import TwilioSessionActionExecutor
 
@@ -101,6 +100,10 @@ def create_action_executors(config: TelephonyConfig | None) -> list[SessionActio
         telnyx = TelnyxSessionActionConfig(
             api_key=outbound.telnyx_api_key, connection_id=outbound.telnyx_connection_id
         )
+    if telnyx_api_key and (telnyx is None or not telnyx.api_key):
+        from easycat.telephony.session_actions import TelnyxSessionActionConfig
+
+        telnyx = replace(telnyx or TelnyxSessionActionConfig(), api_key=telnyx_api_key)
     if telnyx is not None:
         from easycat.telephony.session_actions import TelnyxSessionActionExecutor
 
@@ -131,10 +134,6 @@ def _build_outbound_helpers(
     result.ivr_delivery = built.ivr_delivery
     result.outbound = oc
     result.manager = built.manager
-    if result.voicemail_detector is not None:
-        result.voicemail_detector.set_call_boundary_acceptor(
-            built.state_machine.accepts_call_initiation
-        )
 
 
 class _OutboundPipelineWiring:
@@ -198,7 +197,7 @@ class _OutboundPipelineWiring:
                     current_task = asyncio.current_task()
                     if current_task is not None and current_task.cancelling():
                         raise
-                except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+                except Exception:  # noqa: S110
                     pass
                 if self._hold_audio_task is task:
                     self._hold_audio_task = None
@@ -322,14 +321,11 @@ def wire_outbound_pipeline(
     helpers: TelephonyHelpers,
     event_bus: EventBus,
 ) -> _OutboundPipelineWiring:
-    """Connect the outbound call state machine to the session pipeline.
+    """Connect the state machine of outbound calls to the session.
 
-    Wires the classification gate flush/hold callbacks, the screening response
-    handler and the answer to a voicemail, so that TTS audio is buffered, replayed,
-    and the bot responds to whatever picks up. Reads ``helpers.state_machine`` and
-    ``helpers.screening_detector`` directly — no ``isinstance`` re-scan. A
-    per-session in-band IVR sender (``helpers.ivr_delivery``) is bound to this
-    session's media output so IVR key presses play on its live stream.
+    It holds back the opener until EasyCat knows who answered, answers a screening assistant,
+    and leaves a message on a voicemail. An in-band key sender gets the audio of this
+    session.
     """
     sm = helpers.state_machine
     assert sm is not None  # only called when an outbound state machine exists

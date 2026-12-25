@@ -12,6 +12,7 @@ from easycat.agents.langchain import LangChainBridge
 from easycat.agents.langgraph import LangGraphBridge
 from easycat.cancel import CancelToken
 from easycat.testing import RecordingAgentRecorder
+from tests.agents._stream_events import stream_event
 
 from ._langchain_bridge_support import _content_of_history_item, _MockAIMessageChunk
 from ._langgraph_bridge_support import (
@@ -20,6 +21,8 @@ from ._langgraph_bridge_support import (
     _MockMessage,
     _MockState,
 )
+
+pytestmark = pytest.mark.usefixtures("langchain_messages")
 
 
 class _CloseAwareEvents:
@@ -62,38 +65,22 @@ class _ControlledGraph(_MockCompiledGraph):
 def _events(delivered_text: str) -> _CloseAwareEvents:
     return _CloseAwareEvents(
         [
-            {
-                "event": "on_chat_model_stream",
-                "name": "ChatModel",
-                "run_id": "model-1",
-                "parent_ids": [],
-                "data": {"chunk": _MockAIMessageChunk(content=delivered_text)},
-                "metadata": {},
-            },
-            {
-                "event": "on_tool_start",
-                "name": "lookup",
-                "run_id": "tool-1",
-                "parent_ids": [],
-                "data": {"input": {"id": "1"}},
-                "metadata": {},
-            },
-            {
-                "event": "on_tool_end",
-                "name": "lookup",
-                "run_id": "tool-1",
-                "parent_ids": [],
-                "data": {"output": "ok"},
-                "metadata": {},
-            },
-            {
-                "event": "on_chat_model_stream",
-                "name": "ChatModel",
-                "run_id": "model-1",
-                "parent_ids": [],
-                "data": {"chunk": _MockAIMessageChunk(content="must not be delivered")},
-                "metadata": {},
-            },
+            stream_event(
+                "chat_model_stream",
+                "ChatModel",
+                "model-1",
+                metadata={},
+                chunk=_MockAIMessageChunk(content=delivered_text),
+            ),
+            stream_event("tool_start", "lookup", "tool-1", metadata={}, input={"id": "1"}),
+            stream_event("tool_end", "lookup", "tool-1", metadata={}, output="ok"),
+            stream_event(
+                "chat_model_stream",
+                "ChatModel",
+                "model-1",
+                metadata={},
+                chunk=_MockAIMessageChunk(content="must not be delivered"),
+            ),
         ]
     )
 
@@ -115,7 +102,6 @@ async def _drive_cancel_after_tool_start(
     return kinds, recorder
 
 
-@pytest.mark.asyncio
 async def test_langchain_cancel_drains_pending_tool_result_before_done() -> None:
     delivered = "delivered partial"
     events = _events(delivered)
@@ -136,7 +122,6 @@ async def test_langchain_cancel_drains_pending_tool_result_before_done() -> None
     assert _content_of_history_item(bridge._message_history[-1]) == delivered + "..."
 
 
-@pytest.mark.asyncio
 async def test_langgraph_cancel_drains_pending_tool_result_before_done() -> None:
     delivered = "delivered partial"
     events = _events(delivered)
@@ -152,5 +137,6 @@ async def test_langgraph_cancel_drains_pending_tool_result_before_done() -> None
     assert events.closed
     assert _content(graph._state.values["messages"][-1]) == delivered
     bridge.apply_interruption(delivered)
+    await bridge.aclose()  # Writes the staged change.
     assert _content(prior) == "prior answer"
     assert _content(graph._state.values["messages"][-1]) == delivered + "..."

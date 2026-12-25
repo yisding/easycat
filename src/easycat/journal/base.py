@@ -1,27 +1,28 @@
-"""ExecutionJournal protocol and the read-only JournalView query surface.
+"""What a journal can do (:class:`ExecutionJournal`), and what an app sees of it.
 
-Backend implementations live in sibling modules:
-
-- :mod:`easycat.journal.memory` — ``InMemoryRingBuffer``
-- :mod:`easycat.journal.sqlite` — ``SqliteJournal``
-- :mod:`easycat.journal.views` — ``ReadonlySqliteJournal`` /
-  ``FrozenJournalSnapshot``
-- :mod:`easycat.journal.retention` — ``run_retention``
+An app reads ``Session.journal``, which is a :class:`JournalView`. The journals themselves are
+``InMemoryRingBuffer`` in ``memory``, ``SqliteJournal`` in ``sqlite``, and two that can only be
+read, in ``views``.
 """
 
 from __future__ import annotations
 
 import asyncio
 import collections
+import time
 from collections.abc import Iterable
 from typing import Any, Protocol, runtime_checkable
 
+from easycat._internal.telemetry import record_histogram
 from easycat.journal.records import (
     BufferOverflow,
     ErrorInfo,
     JournalRecord,
     JournalRecordKind,
+    TimingInfo,
 )
+from easycat.journal.sanitize import apply_write_filter
+from easycat.redaction import RedactionPolicy
 
 __all__ = [
     "ExecutionJournal",
@@ -53,32 +54,19 @@ def _slice_records(
     records: Iterable[JournalRecord],
     *,
     kind: JournalRecordKind | None = None,
-    session_id: str | None = None,
     turn_id: str | None = None,
-    name: str | None = None,
-    tags: frozenset[str] | None = None,
 ) -> list[JournalRecord]:
-    """Apply the in-memory journal filter contract to a record snapshot."""
-    out = list(records)
-    if kind is not None:
-        out = [record for record in out if record.kind == kind]
-    if session_id is not None:
-        out = [record for record in out if record.session_id == session_id]
-    if turn_id is not None:
-        out = [record for record in out if record.turn_id == turn_id]
-    if name is not None:
-        out = [record for record in out if record.name == name]
-    if tags:
-        out = [record for record in out if tags <= record.tags]
-    return out
-
-
-# ── Protocol ──────────────────────────────────────────────────────
+    """Return the records of *kind* and of the turn. None means all of them."""
+    return [
+        record
+        for record in records
+        if (kind is None or record.kind == kind) and (turn_id is None or record.turn_id == turn_id)
+    ]
 
 
 @runtime_checkable
 class ExecutionJournal(Protocol):
-    """Append-only structured journal for session records."""
+    """Stores the records of a session. A record is never changed once it is stored."""
 
     def append(
         self,
@@ -88,18 +76,14 @@ class ExecutionJournal(Protocol):
         turn_id: str | None = None,
         data: dict[str, Any] | None = None,
         error: ErrorInfo | None = None,
-        tags: frozenset[str] = frozenset(),
         input_ref: str | None = None,
         output_ref: str | None = None,
     ) -> int:
-        """Append a record. Returns the assigned sequence number.
+        """Store a record and return its number.
 
-        *input_ref* / *output_ref* are stable artifact-store refs (SHA-256
-        hex).  The caller must ensure the referenced artifact has been
-        committed **before** calling ``append`` — this is the atomicity
-        contract that guarantees no durable record carries a dangling ref.
-
-        Must never raise — failures trigger degraded mode.
+        Never raises. After a failure, ``degraded`` is True and the number is -1. Write the
+        artifacts that *input_ref* and *output_ref* name first, so that a record never names one
+        that does not exist.
         """
         ...
 
@@ -108,23 +92,9 @@ class ExecutionJournal(Protocol):
         ...
 
     def slice(
-        self,
-        *,
-        kind: JournalRecordKind | None = None,
-        session_id: str | None = None,
-        turn_id: str | None = None,
-        name: str | None = None,
-        tags: frozenset[str] | None = None,
+        self, *, kind: JournalRecordKind | None = None, turn_id: str | None = None
     ) -> list[JournalRecord]:
-        """Return records matching the given filters.
-
-        *kind*/*session_id*/*turn_id*/*name* are exact-match (indexed on the
-        SQL backends; ``turn_id`` is backed by ``idx_journal_turn_id``).
-        *tags* is a **subset** match — a record matches when every requested
-        tag is present in its tag set.  The live SQL backends resolve tags
-        through the indexed ``journal_tags`` junction table; the in-memory
-        backends do an exact subset test.
-        """
+        """Return the records of *kind* and of the turn. None means all of them."""
         ...
 
     def close(self) -> None: ...
@@ -132,13 +102,9 @@ class ExecutionJournal(Protocol):
     def flush(self) -> None: ...
 
     def finalize(self) -> None:
-        """Mark the session as cleanly closed without closing the backend.
+        """Note that the session has ended as it should, so that it does not count as crashed.
 
-        Writes the ``clean_close`` marker (for backends that support it)
-        so that a subsequent session with the same id is not treated as
-        crash recovery.  The backend remains readable — callers can still
-        query records after this call.  ``close()`` is still required to
-        release the underlying connection.
+        The records can still be read. Call ``close()`` as well.
         """
         ...
 
@@ -147,6 +113,78 @@ class ExecutionJournal(Protocol):
 
     @property
     def degraded(self) -> bool: ...
+
+
+class WritableJournal:
+    """The part of ``append`` that the backends share. A backend writes the record."""
+
+    _degraded: bool
+    _redaction: RedactionPolicy
+
+    def append(
+        self,
+        kind: JournalRecordKind,
+        name: str,
+        session_id: str,
+        turn_id: str | None = None,
+        data: dict[str, Any] | None = None,
+        error: ErrorInfo | None = None,
+        input_ref: str | None = None,
+        output_ref: str | None = None,
+    ) -> int:
+        started = time.perf_counter()
+        sequence = -1
+        try:
+            if not self._degraded:
+                record = JournalRecord(
+                    sequence=-1,
+                    session_id=session_id,
+                    kind=kind,
+                    name=name,
+                    timing=TimingInfo.now(),
+                    turn_id=turn_id,
+                    data=data or {},
+                    error=error,
+                    input_ref=input_ref,
+                    output_ref=output_ref,
+                )
+                sequence = self._do_append(apply_write_filter(record, redaction=self._redaction))
+        except Exception as exc:
+            self._enter_degraded(session_id, exc)
+        finally:
+            record_histogram(
+                "easycat.journal.append.latency",
+                time.perf_counter() - started,
+                {"easycat.result": "pass" if sequence >= 0 else "fail"},
+            )
+        return sequence
+
+    def _do_append(self, record: JournalRecord) -> int:
+        """Give the record its number and store it.
+
+        Returns the number, or -1 when the journal was closed or failed in the meantime.
+        """
+        raise NotImplementedError
+
+    def _enter_degraded(self, session_id: str, exc: Exception) -> None:
+        """Stop writing, and leave a note about *exc* if that is possible."""
+        raise NotImplementedError
+
+
+class ReadOnlyJournal:
+    """A journal that takes no more records."""
+
+    def append(self, *_args: Any, **_kwargs: Any) -> int:
+        return -1
+
+    def close(self) -> None:
+        pass
+
+    def flush(self) -> None:
+        pass
+
+    def finalize(self) -> None:
+        pass
 
 
 async def append_journal_record_async(
@@ -158,16 +196,13 @@ async def append_journal_record_async(
     turn_id: str | None = None,
     data: dict[str, Any] | None = None,
     error: ErrorInfo | None = None,
-    tags: frozenset[str] = frozenset(),
     input_ref: str | None = None,
     output_ref: str | None = None,
 ) -> int:
-    """Append without blocking the event loop for disk-backed journals.
+    """Store a record from async code.
 
-    Persistent/custom backends declare ``writes_block = True`` when their
-    synchronous ``append`` path can cross a syscall boundary. Those writes
-    run in the loop's worker pool; in-memory journals stay inline because a
-    thread hop costs more than their lock-and-deque append.
+    A journal with ``writes_block = True`` waits for a disk, so it gets a thread. For one in memory
+    the thread would cost more than the write.
     """
 
     def _append() -> int:
@@ -178,7 +213,6 @@ async def append_journal_record_async(
             turn_id=turn_id,
             data=data,
             error=error,
-            tags=tags,
             input_ref=input_ref,
             output_ref=output_ref,
         )
@@ -188,9 +222,8 @@ async def append_journal_record_async(
         try:
             return await asyncio.shield(worker)
         except asyncio.CancelledError:
-            # Cancelling an asyncio wrapper cannot stop a synchronous worker.
-            # Keep ownership until the append is finished so teardown cannot
-            # close the backend while an untracked write is still in flight.
+            # The thread cannot be stopped. Wait for it, or the journal could be closed while
+            # it still writes.
             while not worker.done():
                 try:
                     await asyncio.shield(worker)
@@ -198,19 +231,15 @@ async def append_journal_record_async(
                     continue
             try:
                 worker.result()
-            except BaseException:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
-                # Cancellation remains the caller-visible outcome; retrieving
-                # the result prevents a detached worker exception warning.
+            except BaseException:  # noqa: S110
+                # We are cancelled. Reading the result keeps asyncio from logging it.
                 pass
             raise
     return _append()
 
 
-# ── JournalView (read-only surface) ──────────────────────────────
-
-
 class JournalView:
-    """Read-only view exposed as ``Session.journal``."""
+    """What ``Session.journal`` lets you read."""
 
     def __init__(self, journal: ExecutionJournal) -> None:
         self._journal = journal
@@ -220,121 +249,51 @@ class JournalView:
         return self._journal.read(start=start, limit=limit)
 
     def slice(
-        self,
-        *,
-        kind: JournalRecordKind | None = None,
-        session_id: str | None = None,
-        turn_id: str | None = None,
-        name: str | None = None,
-        tags: frozenset[str] | None = None,
+        self, *, kind: JournalRecordKind | None = None, turn_id: str | None = None
     ) -> list[JournalRecord]:
-        return self._journal.slice(
-            kind=kind,
-            session_id=session_id,
-            turn_id=turn_id,
-            name=name,
-            tags=tags,
-        )
-
-    def filter_by_stage(self, stage_name: str) -> list[JournalRecord]:
-        """Return records whose ``data['stage']`` matches *stage_name*.
-
-        Mirrors :meth:`RunBundle.filter_by_stage`. A SQLite journal answers
-        from its indexed ``stage`` column through ``slice_by_stage``. A journal
-        without that method is scanned.
-        """
-        indexed = getattr(self._journal, "slice_by_stage", None)
-        if indexed is not None:
-            return indexed(stage_name)
-        return [r for r in self._journal.read() if r.data.get("stage") == stage_name]
+        """Return the records of *kind* and of the turn. None means all of them."""
+        return self._journal.slice(kind=kind, turn_id=turn_id)
 
     def filter_by_turn(self, turn_id: str) -> list[JournalRecord]:
-        """Return records whose ``turn_id`` matches.  Mirrors
-        :meth:`RunBundle.filter_by_turn`.
+        """Return the records of a turn, as :meth:`RunBundle.filter_by_turn` does."""
+        return self.slice(turn_id=turn_id)
 
-        Delegates to :meth:`slice`, so on the SQL backends this is an indexed
-        ``WHERE turn_id = ?`` lookup (``idx_journal_turn_id``) rather than a
-        deserialize-every-record scan."""
-        return self._journal.slice(turn_id=turn_id)
-
-    def lookup_by_sequence(self, seq: int) -> JournalRecord | None:
-        """Return the record with the given sequence number, or ``None``.
-        Mirrors :meth:`RunBundle.lookup_by_sequence`.
-
-        ``sequence`` is the primary key, so this is a bounded ``read(start, 1)``
-        lookup rather than a full-table scan."""
-        recs = self._journal.read(start=seq, limit=1)
-        return recs[0] if recs and recs[0].sequence == seq else None
-
-    async def follow(  # noqa: C901
+    async def follow(
         self,
         *,
         from_sequence: int | None = None,
         poll_interval: float = 0.05,
         stop: asyncio.Event | None = None,
     ) -> collections.abc.AsyncIterator[JournalRecord]:
-        """Yield new records as they are appended.
+        """Yield each record as it is written, until *stop* is set or you leave the loop.
 
-        *from_sequence* sets the starting cursor.  ``None`` (default) means
-        start after the current ``latest_sequence`` — i.e. only future records.
-        Pass ``0`` to replay the full history then live-tail.
+        It starts with the next record, or with number *from_sequence*. 0 gives you all of them.
 
-        Polls ``latest_sequence`` on *poll_interval* seconds.
-
-        **Lossiness on bounded buffers:** with the in-memory ring buffer,
-        records can be evicted (``deque`` ``maxlen``) before this loop observes
-        them if appends outpace *poll_interval*.  When the cursor falls behind
-        the oldest retained record, ``follow`` yields a synthetic
-        :class:`BufferOverflow` notice (``data['dropped_from'] == 'follow_gap'``
-        with ``data['gap']`` = number of skipped sequences) so the consumer has
-        an in-band signal that the sequence stream is non-contiguous.  A SQLite
-        journal retains every record, so no gap occurs there.
-
-        **Stopping:** the loop exits when *stop* (an :class:`asyncio.Event`) is
-        set, or when the caller closes the generator (``aclose()`` / breaking
-        out of ``async for``), which raises ``GeneratorExit`` at the next yield.
+        A journal in memory forgets its oldest records. When some are gone before you got them,
+        you get one :class:`BufferOverflow` for them, and its ``data["gap"]`` says how many.
         """
         if from_sequence is not None:
             cursor = from_sequence
         else:
-            # Read latest_sequence and compute cursor atomically — the
-            # property getter holds the backend lock, so no record can
-            # slip in between read and +1.
             cursor = self._journal.latest_sequence + 1
         while True:
             if stop is not None and stop.is_set():
                 return
-            # Fetch records from cursor onward.  read() is lock-protected
-            # in every backend, so we won't miss records that were appended
-            # between the previous iteration's yield and this call.
             records = self._journal.read(start=cursor)
-            # Real sequences start at 1 (the ring buffer's ``_seq`` and the
-            # SQLite counter both pre-increment from 0).  ``from_sequence=0`` is
-            # the documented "replay full history then live-tail" cursor — it
-            # points below the first real sequence, so first record at 1 is not
-            # a gap, but any first record >1 means history was evicted (gh 1046).
-            if records and records[0].sequence > cursor:
-                if cursor == 0:
-                    if records[0].sequence > 1:
-                        gap = records[0].sequence - 1
-                        yield BufferOverflow(
-                            sequence=1,
-                            session_id=records[0].session_id,
-                            timing=records[0].timing,
-                            data={"dropped_from": "follow_gap", "gap": gap},
-                        )
-                elif records[0].sequence > cursor:
-                    gap = records[0].sequence - cursor
-                    yield BufferOverflow(
-                        sequence=cursor,
-                        session_id=records[0].session_id,
-                        timing=records[0].timing,
-                        data={"dropped_from": "follow_gap", "gap": gap},
-                    )
+            # The first record has number 1, so a reader that starts at 0 has not missed anything.
+            expected = max(cursor, 1)
+            if records and records[0].sequence > expected:
+                yield BufferOverflow(
+                    sequence=expected,
+                    session_id=records[0].session_id,
+                    timing=records[0].timing,
+                    data={
+                        "dropped_from": "follow_gap",
+                        "gap": records[0].sequence - expected,
+                    },
+                )
             for rec in records:
                 yield rec
-                # Advance cursor past the yielded record so we never
-                # re-deliver it, even if the caller suspends mid-batch.
                 cursor = rec.sequence + 1
             if stop is not None and stop.is_set():
                 return
@@ -348,12 +307,7 @@ class JournalView:
 
     @property
     def latest_sequence(self) -> int:
-        """The highest sequence number appended so far (``0`` when empty).
-
-        Re-exposes the backend's O(1) counter so callers can cheaply detect
-        journal growth (e.g. a live-tail loop gating on append) without
-        re-reading or re-serializing the whole journal.
-        """
+        """The number of the last record, or 0. Asking for it is cheap."""
         return self._journal.latest_sequence
 
     @property

@@ -206,7 +206,7 @@ class _Call:
 
 async def _until(condition: Callable[[], object], timeout: float = 3.0) -> None:
     async with asyncio.timeout(timeout):
-        while not condition():  # noqa: ASYNC110 polls plain test state
+        while not condition():
             await asyncio.sleep(0.002)
 
 
@@ -224,6 +224,17 @@ async def test_bot_keeps_speaking_until_the_reply_has_been_heard() -> None:
 
         await _until(lambda: call.unheard_at[BotStoppedSpeaking])
         assert call.unheard_at[BotStoppedSpeaking] == [pytest.approx(0, abs=25)]
+
+
+async def test_a_turn_that_ends_during_a_segment_commit_gets_its_reply() -> None:
+    class CommittingSTT(_STT):
+        async def commit_segment(self) -> bool:
+            await asyncio.sleep(0.2)
+            return False
+
+    async with _Call(stt=CommittingSTT()) as call:
+        call.far_end.caller_speaks()
+        await call.reply_sent()
 
 
 async def test_speech_over_the_tail_interrupts_the_bot() -> None:
@@ -251,7 +262,7 @@ async def test_playback_acknowledgement_ends_the_wait_early() -> None:
         async def send_playback_mark(self, name: str | None = None) -> str:
             assert name is not None
             asyncio.get_running_loop().call_soon(
-                self.session._audio_router.on_playback_ack, PlaybackMarkAck(mark_name=name)
+                self.session._audio_output.on_playback_ack, PlaybackMarkAck(mark_name=name)
             )
             return name
 
@@ -267,7 +278,7 @@ async def test_playback_acknowledgement_ends_the_wait_early() -> None:
 async def test_transport_that_stops_accepting_audio_does_not_hold_the_turn(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("easycat.session._audio_router._AUDIO_DRAIN_TIMEOUT_S", 0.05)
+    monkeypatch.setattr("easycat.session._audio_output.SESSION_AUDIO_DRAIN_TIMEOUT_S", 0.05)
 
     class _StalledFarEnd(_BufferingFarEnd):
         async def send_audio(self, chunk: AudioChunk) -> bool:
@@ -375,7 +386,7 @@ async def test_pacing_resumes_when_playback_does(monkeypatch: pytest.MonkeyPatch
 async def test_playback_that_stops_does_not_hold_the_turn(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("easycat.transports.pacing.TRANSPORT_LEAD_MS", 100)
     monkeypatch.setattr("easycat.transports.pacing._STALL_TIMEOUT_S", 0.05)
-    monkeypatch.setattr("easycat.session._audio_router._PLAYOUT_STALL_S", 0.05)
+    monkeypatch.setattr("easycat.session._audio_output._PLAYOUT_STALL_S", 0.05)
 
     class _FrozenSpeaker(_BufferingFarEnd):
         def pending_playout_ms(self) -> float:
@@ -394,7 +405,7 @@ async def test_chunks_longer_than_the_stall_timeout_are_not_a_stall(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("easycat.transports.pacing.TRANSPORT_LEAD_MS", 100)
-    monkeypatch.setattr("easycat.session._audio_router._AUDIO_DRAIN_TIMEOUT_S", 0.06)
+    monkeypatch.setattr("easycat.session._audio_output.SESSION_AUDIO_DRAIN_TIMEOUT_S", 0.06)
 
     class _Speaker(_BufferingFarEnd):
         def pending_playout_ms(self) -> float:
@@ -449,7 +460,7 @@ async def test_dropping_a_reply_that_waits_for_room_releases_the_prompt(
 async def test_keypad_tones_count_as_audio_still_to_be_heard() -> None:
     async with _Call() as call:
         await call.session.play_dtmf_tones("55")
-        await call.session._audio_router.await_playout(None, still_wanted=lambda: True)
+        await call.session._audio_output.await_playout(None, still_wanted=lambda: True)
 
         assert call.far_end.sent
         assert call.far_end.unheard_ms == pytest.approx(0, abs=25)
@@ -463,7 +474,7 @@ async def test_tones_after_an_acknowledged_reply_are_still_to_be_heard() -> None
 
     async with _Call() as call:
         await call.session.play_dtmf_tones("55")
-        await call.session._audio_router.await_playout(
+        await call.session._audio_output.await_playout(
             turn, still_wanted=lambda: True, confirm=True
         )
 
@@ -478,7 +489,7 @@ async def test_audio_a_transport_cannot_clear_is_still_to_be_heard() -> None:
         call.far_end.caller_speaks()
         await call.reply_sent()
         await call.session.cancel_tts_playback()
-        await call.session._audio_router.await_playout(None, still_wanted=lambda: True)
+        await call.session._audio_output.await_playout(None, still_wanted=lambda: True)
 
         assert call.far_end.unheard_ms == pytest.approx(0, abs=25)
 
@@ -668,7 +679,7 @@ async def test_graceful_stop_notices_a_hang_up_behind_a_backlog_of_audio() -> No
 
 
 async def test_graceful_stop_wait_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("easycat.session._session.SESSION_GRACEFUL_SPOKEN_TURN_TIMEOUT_S", 0.05)
+    monkeypatch.setattr("easycat.session._lifecycle.SESSION_GRACEFUL_SPOKEN_TURN_TIMEOUT_S", 0.05)
     call = _Call(tts=_TTS(200, pace_s=0.02))
     await call.session.start()
     call.far_end.caller_speaks()

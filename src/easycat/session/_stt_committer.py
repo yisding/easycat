@@ -1,26 +1,9 @@
-"""Owns STT segment commit scheduling for a Session.
+"""Asks the STT provider for the transcript of a segment, and waits for it.
 
-A Session feeds audio to an STT provider; periodically (driven by
-VAD pause events or end-of-speech), the committer asks the provider
-to flush its buffered segment and resolves the resulting transcript
-future. The committer is the single owner of:
-
-- the "STT is currently consuming audio" flag (``_active``)
-- the in-flight segment commit task
-- the scheduled commit task (delayed after VAD pause)
-- the background STT event consumer task
-
-Session delegates to one ``STTCommitter`` instance per session.
-
-End-stream sequencing contract
-------------------------------
-
-``TurnRunner.handle_end_of_speech`` calls :meth:`end_stream` between two
-:meth:`await_pending` calls.  The first await blocks on segment commit;
-``end_stream`` may generate one more segment; the second await blocks on
-that.  Callers are responsible for preserving that ordering — the
-committer's :meth:`end_stream` only enqueues a future when there is
-uncommitted audio and then forwards the call to the provider.
+The provider finishes a segment when the caller pauses, and the rest when the
+turn ends. At the end of a turn the order is :meth:`~STTCommitter.await_pending`
+for the segments, :meth:`~STTCommitter.end_stream`, which may produce one more,
+and ``await_pending`` again for that one.
 """
 
 from __future__ import annotations
@@ -31,19 +14,14 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from easycat._internal.concurrency import RuntimeSupervisor, SurvivorCapacityError
-from easycat._internal.task_scope import (
-    RuntimeMemberPolicy,
-    RuntimeScope,
-    RuntimeTaskAction,
-    RuntimeTaskPolicy,
-)
+from easycat._internal.task_cohort import RuntimeMemberPolicy, RuntimeTaskAction, RuntimeTaskPolicy
+from easycat._internal.task_scope import RuntimeScope, journal_task
 from easycat.events import (
     Error,
     ErrorStage,
     STTEventType,
     STTFinal,
     STTPartial,
-    VADStartSpeaking,
     VADStopSpeaking,
 )
 from easycat.providers import PendingCommitReporter, STTProvider, close_if_supported
@@ -104,7 +82,6 @@ class STTCommitter:
         self._timeout_config = timeout_config
         self._segment_silence_ms = segment_silence_ms
         self._no_turn = no_turn
-        self._current_turn = wiring.current_turn
         self._capture_identity = wiring.capture_identity
         self._turn_manager = turn_manager
         self._emit = wiring.emit
@@ -114,12 +91,10 @@ class STTCommitter:
         self._segment_commit_policy = RuntimeTaskPolicy(
             graceful=RuntimeMemberPolicy(
                 cohort="stt-segment-commit",
-                signal_token=False,
                 task_action=RuntimeTaskAction.FINISH,
             ),
             force=RuntimeMemberPolicy(
                 cohort="stt-segment-commit",
-                signal_token=False,
                 task_action=RuntimeTaskAction.CANCEL,
                 hard_deadline=timeout_config.stt_timeout,
             ),
@@ -127,12 +102,10 @@ class STTCommitter:
         self._provider_end_policy = RuntimeTaskPolicy(
             graceful=RuntimeMemberPolicy(
                 cohort=self.PROVIDER_END_COHORT,
-                signal_token=False,
                 task_action=RuntimeTaskAction.FINISH,
             ),
             force=RuntimeMemberPolicy(
                 cohort=self.PROVIDER_END_COHORT,
-                signal_token=False,
                 task_action=RuntimeTaskAction.CANCEL,
                 hard_deadline=0.0,
             ),
@@ -140,12 +113,10 @@ class STTCommitter:
         self._provider_close_policy = RuntimeTaskPolicy(
             graceful=RuntimeMemberPolicy(
                 cohort=self.PROVIDER_CLOSE_COHORT,
-                signal_token=False,
                 task_action=RuntimeTaskAction.FINISH,
             ),
             force=RuntimeMemberPolicy(
                 cohort=self.PROVIDER_CLOSE_COHORT,
-                signal_token=False,
                 task_action=RuntimeTaskAction.CANCEL,
                 hard_deadline=0.0,
             ),
@@ -165,7 +136,6 @@ class STTCommitter:
         self._provider_end_scope_generation = 0
         self._provider_end_lock = asyncio.Lock()
         self._provider_close_pending = False
-        self._provider_close_error: Exception | None = None
         self._provider_close_scope: RuntimeScope | None = None
         self._provider_close_scope_retired = False
         self._provider_close_scope_generation = 0
@@ -182,16 +152,8 @@ class STTCommitter:
     # ── Track labelling ───────────────────────────────────────────
 
     def _resolve_track(self, event_track: str | None) -> str | None:
-        """Pick the track label to publish on STT events.
-
-        A provider-supplied track always wins.  When the provider leaves it
-        unset (the common case — most STT providers do not stamp a track), fall
-        back to the transport's declared inbound label (e.g. Twilio's
-        ``"inbound"``) so telephony classifiers receive the track they need.
-        """
-        if event_track is not None:
-            return event_track
-        return self._stt_track_label()
+        """The track of the provider, or else that of the transport ("inbound" for Twilio)."""
+        return self._stt_track_label() if event_track is None else event_track
 
     # ── Active-flag accessors ─────────────────────────────────────
 
@@ -201,26 +163,15 @@ class STTCommitter:
 
     @property
     def stt_task(self) -> asyncio.Task[None] | None:
-        """The background STT event-consumer task, if one is running.
-
-        Read-only handle used by teardown/diagnostics to confirm the
-        consumer has been cancelled (or was never started).
-        """
+        """The task that reads the events of the provider, if there is one."""
         return self._stt_task
 
     @property
     def requires_successor_handoff(self) -> bool:
-        """Whether a successor turn must finish the prior STT lifecycle first.
+        """Whether the provider still works on the last turn, so the next must wait.
 
-        A PROCESSING-state barge-in can cancel ``on_turn_ended`` while it is
-        still waiting for a delayed segment final.  At that point ``_active``
-        has already been cleared, but the provider stream and its event
-        consumer are still live.  Starting the successor stream directly would
-        race (or be rejected by) the same provider's open stream.
-
-        The committed-transcript fast path has the inverse shape: its event
-        consumer may already have completed while the scoped close task is
-        still releasing the provider.  Include both ownership signals.
+        An interruption can leave a stream open after ``is_active`` is off, and a
+        stream can still be closing after its last event was read.
         """
         event_task = self._stt_task
         return bool(
@@ -231,15 +182,9 @@ class STTCommitter:
             )
             or self._stream_end_pending
             or bool(self._runtime_scope.tasks(self.PROVIDER_END_TASK_NAME))
-            # ``schedule_turn_ended`` clears the cached task handle as soon
-            # as it requests cancellation. A cancellation-resistant provider
-            # commit remains owned by RuntimeScope, though, and can still hold
-            # the stream open. Include that authoritative task ledger before
-            # admitting a successor stream.
-            # A completed commit remains a handoff gate until cancel() drains
-            # its ledger entry and closes the provider stream. This matters
-            # after a prior bounded handoff timed out and returned without
-            # calling end_stream().
+            # Ask the scope and not ``_segment_commit_task``, which is cleared when
+            # the commit is cancelled. A finished commit counts too: ``cancel()``
+            # has yet to close the stream.
             or bool(self._runtime_scope.tasks(self.SEGMENT_COMMIT_TASK_NAME))
         )
 
@@ -263,11 +208,7 @@ class STTCommitter:
 
     # ── Scheduling API ────────────────────────────────────────────
 
-    def cancel_scheduled(
-        self,
-        _event: VADStartSpeaking | None = None,
-        turn: TurnContext | None = None,
-    ) -> None:
+    def cancel_scheduled(self) -> None:
         task = self._pause_commit_task
         if task is not None and not task.done():
             task.cancel()
@@ -288,26 +229,17 @@ class STTCommitter:
             if not future.done():
                 future.set_result(value)
 
-    def schedule(
-        self,
-        _event: VADStopSpeaking,
-        turn: TurnContext | None = None,
-    ) -> None:
+    def schedule(self, _event: VADStopSpeaking) -> None:
         """Finalize the current STT segment on a shorter pause than turn end."""
-        if turn is None:
-            turn = self._current_turn()
-        if not self._active or turn is None or self._auto_turn_from_stt_final():
+        identity = self._capture_identity()
+        if not self._active or identity.value is None or self._auto_turn_from_stt_final():
             return
         self.cancel_scheduled()
-        delay_s = self._segment_silence_ms / 1000.0
-        identity = self._capture_turn_identity(turn)
-        pause = self._turn_manager.capture_pause()
         self._pause_commit_task = self._runtime_scope.create_journaled_task(
             self._commit_segment_after(
-                delay_s,
-                turn=turn,
+                self._segment_silence_ms / 1000.0,
                 identity=identity,
-                pause=pause,
+                pause=self._turn_manager.capture_pause(),
             ),
             name="stt_pause_commit",
             journal_sink=self._journal_sink,
@@ -317,47 +249,38 @@ class STTCommitter:
     async def _commit_segment_after(
         self,
         delay_s: float,
-        turn: TurnContext | None,
         *,
-        identity: Lease[TurnContext | None] | None = None,
+        identity: Lease[TurnContext | None],
         pause: Lease[None],
     ) -> None:
         if delay_s > 0:
             await asyncio.sleep(delay_s)
         activity = self._turn_manager.capture_activity()
         if (
-            not self._identity_is_current(identity, turn)
-            or not self._activity_is_current(activity, TurnManagerState.USER_PAUSED)
+            not identity.guard()
+            or not activity.holds(TurnManagerState.USER_PAUSED)
             or not pause.guard()
         ):
             return
-        await self._start_segment_commit(
-            turn=turn,
-            pause=pause,
-            activity=activity,
-            identity=identity,
-        )
+        await self._start_segment_commit(identity, pause=pause, activity=activity)
 
     async def _start_segment_commit(
         self,
-        turn: TurnContext | None = None,
+        identity: Lease[TurnContext | None],
         *,
         pause: Lease[None] | None = None,
         activity: Lease[TurnManagerState] | None = None,
-        identity: Lease[TurnContext | None] | None = None,
     ) -> None:
+        turn = identity.value
         if (
             turn is None
             or turn is self._no_turn
-            or not self._identity_is_current(identity, turn)
+            or not identity.guard()
             or turn.cancel_token.is_cancelled
             or not self._active
             or not turn.stt_has_uncommitted_audio
             or (pause is not None and not pause.guard())
-            or (
-                activity is not None
-                and not self._activity_is_current(activity, TurnManagerState.USER_PAUSED)
-            )
+            or (activity is not None and not activity.holds(TurnManagerState.USER_PAUSED))
         ):
             return
         if self._segment_commit_task is not None and not self._segment_commit_task.done():
@@ -367,12 +290,7 @@ class STTCommitter:
         async def _commit() -> None:
             try:
                 await start_gate.wait()
-                await self.commit_now(
-                    turn=turn,
-                    pause=pause,
-                    activity=activity,
-                    identity=identity,
-                )
+                await self.commit_now(identity, pause=pause, activity=activity)
             finally:
                 await self._finish_transferred_provider_close()
 
@@ -383,74 +301,44 @@ class STTCommitter:
         )
         self._segment_commit_task = task
         try:
-            resolved_turn = self._journal_sink.current_turn_id(turn.id)
-            self._journal_sink.append_record(
-                name="task_scheduled",
-                turn_id=resolved_turn,
-                data={"task_name": self.SEGMENT_COMMIT_TASK_NAME},
+            journal_task(
+                task,
+                name=self.SEGMENT_COMMIT_TASK_NAME,
+                journal_sink=self._journal_sink,
+                turn_id=turn.id,
             )
         except BaseException:
             task.cancel()
             start_gate.set()
             task.add_done_callback(self._runtime_scope.log_task_exception)
             raise
-
-        def _journal_terminal(completed: asyncio.Task[None]) -> None:
-            if completed.cancelled():
-                record_name = "task_cancelled"
-                data = {"task_name": self.SEGMENT_COMMIT_TASK_NAME}
-            else:
-                try:
-                    exc = completed.exception()
-                except asyncio.CancelledError:
-                    record_name = "task_cancelled"
-                    data = {"task_name": self.SEGMENT_COMMIT_TASK_NAME}
-                else:
-                    record_name = "task_completed" if exc is None else "task_raised"
-                    data = {"task_name": self.SEGMENT_COMMIT_TASK_NAME}
-                    if exc is not None:
-                        data["exc_type"] = type(exc).__name__
-            self._journal_sink.append_record(
-                name=record_name,
-                turn_id=resolved_turn,
-                data=data,
-            )
-
-        task.add_done_callback(_journal_terminal)
         task.add_done_callback(self._runtime_scope.log_task_exception)
         start_gate.set()
 
     async def commit_now(
         self,
-        turn: TurnContext | None,
+        identity: Lease[TurnContext | None],
         *,
         pause: Lease[None] | None = None,
         activity: Lease[TurnManagerState] | None = None,
-        identity: Lease[TurnContext | None] | None = None,
     ) -> None:
+        turn = identity.value
         owner_task = asyncio.current_task()
         commit_segment = getattr(self._stt_getter(), "commit_segment", None)
         if (
             turn is None
             or turn is self._no_turn
-            or not self._identity_is_current(identity, turn)
+            or not identity.guard()
             or not callable(commit_segment)
             or turn.cancel_token.is_cancelled
             or not turn.stt_has_uncommitted_audio
             or (pause is not None and not pause.guard())
-            or (
-                activity is not None
-                and not self._activity_is_current(activity, TurnManagerState.USER_PAUSED)
-            )
+            or (activity is not None and not activity.holds(TurnManagerState.USER_PAUSED))
         ):
             return
 
         next_segment_index = len(turn.stt_segments) + 1
-        # Pull the provider's pending-commit byte count (if exposed)
-        # into the journal so bundles show *why* a commit was skipped
-        # or accepted.  ``OpenAIRealtimeSTT`` tracks this precisely;
-        # providers that cannot report it record None and the journal
-        # reader treats it as unknown.
+        # The journal shows with it why a commit was skipped.
         pending_bytes = _pending_commit_bytes(self._stt_getter())
         self._journal_sink.append_record(
             name="stt_segment_commit_requested",
@@ -487,11 +375,8 @@ class STTCommitter:
             )
             if not committed:
                 if (
-                    self._identity_is_current(identity, turn)
-                    and (
-                        activity is None
-                        or self._activity_is_current(activity, TurnManagerState.USER_PAUSED)
-                    )
+                    identity.guard()
+                    and (activity is None or activity.holds(TurnManagerState.USER_PAUSED))
                     and (pause is None or pause.guard())
                 ):
                     turn.stt_has_uncommitted_audio = True
@@ -502,38 +387,6 @@ class STTCommitter:
                     future.set_result("")
             if self._segment_commit_task is owner_task:
                 self._segment_commit_task = None
-
-    @staticmethod
-    def _activity_is_current(
-        activity: Lease[TurnManagerState],
-        state: TurnManagerState,
-    ) -> bool:
-        """Whether a delayed segment commit still owns the pause activity."""
-        return activity.value is state and activity.guard()
-
-    def _capture_turn_identity(
-        self,
-        turn: TurnContext | None,
-    ) -> Lease[TurnContext | None] | None:
-        """Capture identity when ``turn`` comes from live Session wiring.
-
-        Direct-construction compatibility harnesses historically pass detached
-        turns while their wiring has no Session identity owner. Those calls
-        retain their local-object semantics; production turns always match the
-        live pointer and therefore carry an exact lease.
-        """
-        identity = self._capture_identity()
-        if identity.value is turn:
-            return identity
-        return None
-
-    @staticmethod
-    def _identity_is_current(
-        identity: Lease[TurnContext | None] | None,
-        turn: TurnContext | None,
-    ) -> bool:
-        """Whether a Session-owned STT effect still belongs to ``turn``."""
-        return identity is None or (identity.value is turn and identity.guard())
 
     async def await_pending(self, turn: TurnContext | None) -> bool:
         if turn is None or turn is self._no_turn:
@@ -579,10 +432,8 @@ class STTCommitter:
     async def end_stream(self, turn: TurnContext | None) -> bool:
         """Finish the STT stream, enqueuing a future if uncommitted audio remains.
 
-        ``TurnRunner.handle_end_of_speech`` calls this between two
-        :meth:`await_pending` calls — the first await blocks on segment
-        commit; ``end_stream`` may generate one more segment; the second
-        await blocks on that.
+        ``TurnRunner`` awaits the pending segments before this and again after it,
+        because closing the stream can bring one more.
         """
         if turn is not None and turn is not self._no_turn and turn.stt_has_uncommitted_audio:
             turn.stt_has_uncommitted_audio = False
@@ -648,7 +499,7 @@ class STTCommitter:
                 )
             except asyncio.CancelledError:
                 raise
-            except Exception as exc:  # noqa: BLE001 - provider ownership boundary
+            except Exception as exc:
                 provider = self._stt_getter()
                 name = resolve_provider_name(provider, "stt")
                 self.resolve_pending(turn, "")
@@ -676,14 +527,7 @@ class STTCommitter:
     ) -> bool:
         """Wait one configured interval, then cancel and park unfinished work."""
         timeout = self._timeout_config.stt_timeout
-        done, _pending = await asyncio.wait({task}, timeout=timeout)
-        if task in done:
-            return await self._finish_owned_provider_operation(
-                task,
-                turn=turn,
-                timeout=timeout,
-            )
-        # Re-check: task may have completed between wait timeout and handler entry (gh 1039).
+        await asyncio.wait({task}, timeout=timeout)
         if task.done():
             return await self._finish_owned_provider_operation(
                 task,
@@ -792,13 +636,11 @@ class STTCommitter:
         policy = RuntimeTaskPolicy(
             graceful=RuntimeMemberPolicy(
                 cohort=cohort,
-                signal_token=False,
                 task_action=RuntimeTaskAction.FINISH,
                 hard_deadline=hard_deadline,
             ),
             force=RuntimeMemberPolicy(
                 cohort=cohort,
-                signal_token=False,
                 task_action=RuntimeTaskAction.CANCEL,
                 hard_deadline=hard_deadline,
             ),
@@ -860,22 +702,17 @@ class STTCommitter:
 
     # ── Background STT event consumer ─────────────────────────────
 
-    def start_event_loop(
-        self,
-        turn: TurnContext | None = None,
-        *,
-        identity: Lease[TurnContext | None] | None = None,
-    ) -> None:
+    def start_event_loop(self, identity: Lease[TurnContext | None]) -> None:
         """Start background consumption of provider-scoped STT events."""
+        turn = identity.value
         if self._stt_task and not self._stt_task.done():
             self._stt_task.cancel()
-        identity = identity or self._capture_turn_identity(turn)
 
         async def _consume() -> None:
             my_task = asyncio.current_task()
             try:
                 async for stt_event in self._stt_getter().events():
-                    if not self._identity_is_current(identity, turn):
+                    if not identity.guard():
                         break
                     if turn and turn.cancel_token.is_cancelled:
                         break
@@ -892,17 +729,13 @@ class STTCommitter:
                         if turn and turn is not self._no_turn:
                             if not turn.pending_stt_segment_futures:
                                 turn.stt_has_uncommitted_audio = False
-                            turn.append_stt_segment(stt_event.text, track=track)
+                            turn.append_stt_segment(stt_event.text)
                             data: dict[str, Any] = {
                                 "segment_index": len(turn.stt_segments),
                                 "text": stt_event.text,
                                 "track": track,
                                 "transcript_text": turn.transcript_text,
                             }
-                            # Provider-captured metadata reaches the journal —
-                            # the single source of truth for observability —
-                            # only when populated, so records stay lean for
-                            # providers that don't report it.
                             if stt_event.confidence is not None:
                                 data["confidence"] = stt_event.confidence
                             if stt_event.word_timestamps is not None:
@@ -916,7 +749,7 @@ class STTCommitter:
                                 data=data,
                             )
                         await self._deliver(STTFinal(text=stt_event.text, track=track))
-                        if not self._identity_is_current(identity, turn):
+                        if not identity.guard():
                             break
                         if turn and turn is not self._no_turn and turn.pending_stt_segment_futures:
                             future = turn.pending_stt_segment_futures.pop(0)
@@ -932,10 +765,8 @@ class STTCommitter:
                     timeout=self._timeout_config.stt_timeout,
                 )
             finally:
-                # A predecessor consumer canceled by ``start_event_loop()``
-                # must not clear futures that the successor has already
-                # enqueued for the new turn.  Only the current owner of
-                # self._stt_task is allowed to touch the shared list here.
+                # After ``start_event_loop()`` began the next one, the waiting
+                # futures are those of the next turn.
                 if self._stt_task is my_task:
                     self.resolve_pending(turn, "")
 
@@ -1030,9 +861,8 @@ class STTCommitter:
                     # fresh cancellation during close is reserved for loop /
                     # process shutdown and must still be allowed to unwind.
                     raise
-                except Exception as exc:
+                except Exception:
                     attempt += 1
-                    self._provider_close_error = exc
                     if attempt >= _PROVIDER_CLOSE_RETRY_ATTEMPTS:
                         logger.warning(
                             "Deferred STT provider close failed after %d attempts; "
@@ -1051,7 +881,6 @@ class STTCommitter:
                     )
                 else:
                     self._provider_close_pending = False
-                    self._provider_close_error = None
                     return
             await asyncio.sleep(retry_delay)
             retry_delay = min(retry_delay * 2, _PROVIDER_CLOSE_RETRY_MAX_S)
@@ -1114,10 +943,8 @@ class STTCommitter:
                 Error(exception=err, stage=ErrorStage.STT, provider=name),
                 timeout=timeout,
             )
-            # Leave the provider call owned and abort this cancellation pass.
-            # A normal successor publication is deferred; force teardown has
-            # already signalled the task's force cohort and will park it at
-            # that cohort's hard deadline.
+            # The scope keeps the call. A next turn waits for it, and stop()
+            # gives up on it when its own time is over.
             return False
         return True
 
@@ -1149,10 +976,8 @@ class STTCommitter:
             self._stt_task = None
             self.resolve_pending(turn, "")
             return False
-        # The committed-transcript fast path may still be closing the same
-        # provider in parallel with agent work. Drain it before invoking the
-        # provider teardown below so a barge-in cannot issue concurrent closes
-        # or let the old close race a successor stream.
+        # After an early final the provider is closed while the agent works. Let
+        # that finish, so that it is not closed twice or in the next turn.
         await self._runtime_scope.cancel_and_drain(self.FINAL_CLOSE_TASK_NAME)
         self._pause_commit_task = None
         self._segment_commit_task = None

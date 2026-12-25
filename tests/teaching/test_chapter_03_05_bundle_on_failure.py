@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import importlib.util
 import sys
-import types
 from pathlib import Path
 
 import pytest
 
 from easycat.testing.turns import load_bundle
+from tests.teaching._lessons import load_script
 
 ROOT = Path(__file__).resolve().parents[2]
 TEACHING = ROOT / "docs" / "teaching"
@@ -38,11 +37,7 @@ class BrokenTransport:
 async def test_failed_run_still_writes_a_bundle(
     script: str, monkeypatch, tmp_path: Path, capsys
 ) -> None:
-    monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(AsyncOpenAI=object))
-    spec = importlib.util.spec_from_file_location("teaching_failed_run", TEACHING / script)
-    assert spec is not None and spec.loader is not None
-    chapter = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(chapter)
+    chapter = load_script(TEACHING / script)
 
     monkeypatch.setattr(chapter, "LocalTransport", BrokenTransport)
     if hasattr(chapter, "create_stt"):
@@ -81,15 +76,8 @@ async def test_blocking_agent_closes_its_long_lived_providers(monkeypatch, tmp_p
         async def disconnect(self) -> None:
             closed.append("transport")
 
-    monkeypatch.setitem(
-        sys.modules, "openai", types.SimpleNamespace(AsyncOpenAI=lambda: Closable("llm"))
-    )
-    spec = importlib.util.spec_from_file_location(
-        "teaching_ch05_shutdown", TEACHING / "05-blocking-agent" / "main.py"
-    )
-    assert spec is not None and spec.loader is not None
-    chapter = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(chapter)
+    chapter = load_script(TEACHING / "05-blocking-agent" / "main.py")
+    monkeypatch.setattr(chapter, "AsyncOpenAI", lambda: Closable("llm"))
 
     async def failing_turns(*_args) -> None:
         raise RuntimeError("the model is unavailable")

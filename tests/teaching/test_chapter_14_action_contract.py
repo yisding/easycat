@@ -8,8 +8,8 @@ from typing import Any
 
 import pytest
 
-from easycat.config import EasyConfig
-from easycat.session.actions import CustomAction, SessionActionResult, SessionActions
+from easycat import SessionActions, VoiceApp
+from easycat.session.actions import CustomAction, SessionActionResult
 
 ROOT = Path(__file__).resolve().parents[2]
 EXERCISES = ROOT / "docs" / "teaching" / "14-bring-your-own-agent" / "EXERCISES.md"
@@ -32,19 +32,17 @@ def _custom_action_example() -> dict[str, Any]:
 @pytest.mark.asyncio
 async def test_custom_action_example_uses_the_live_executor_contract(
     capsys: pytest.CaptureFixture[str],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("OPENAI_API_KEY", "teaching-contract-test-key")
     example = _custom_action_example()
 
-    config = example["config"]
-    assert isinstance(config, EasyConfig)
-    assert isinstance(config.session_actions, SessionActions)
-    action = config.session_actions.drain()[0]
+    app = example["app"]
+    assert isinstance(app, VoiceApp)
+    assert isinstance(app.session_actions, SessionActions)
+    action = app.session_actions.drain()[0]
     assert isinstance(action, CustomAction)
     assert action.payload == {"freq": 440}
 
-    executor = config.action_executors[0]
+    executor = app.action_executors[0]
     assert executor.supports(action)
     result = await executor.execute(object(), action)
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import json
 import sys
 import types
@@ -12,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from tests.teaching import _script_runner as script_runner
+from tests.teaching._lessons import load_script
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "08-smart-turn"
@@ -26,19 +26,6 @@ def _run(*args: str) -> str:
         capture_output=True,
         text=True,
     ).stdout
-
-
-def _load(name: str, monkeypatch):
-    """Load a script that imports its sibling ``main.py``, leaving no trace behind."""
-    monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(AsyncOpenAI=object))
-    monkeypatch.syspath_prepend(str(CHAPTER))
-    sys.modules.pop("main", None)
-    spec = importlib.util.spec_from_file_location(f"teaching_08_{name}", CHAPTER / f"{name}.py")
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    sys.modules.pop("main", None)
-    return module
 
 
 def test_probe_decomposes_the_three_ways_a_turn_ends() -> None:
@@ -91,8 +78,8 @@ def test_table_shows_the_models_own_mistakes() -> None:
     assert rows["I think so"].endswith("800 ms      1040 ms")
 
 
-def test_fallback_deadline_starts_after_the_verdict(monkeypatch) -> None:
-    probe = _load("endpoint_wait_probe", monkeypatch)
+def test_fallback_deadline_starts_after_the_verdict() -> None:
+    probe = load_script(CHAPTER / "endpoint_wait_probe.py")
     sample = {"user_was_done": True, "pause_ms": None, "probability": 0.1}
 
     result = asyncio.run(probe.run_case(sample, silence_ms=200, smart=True, inference_ms=120))
@@ -104,10 +91,10 @@ def test_fallback_deadline_starts_after_the_verdict(monkeypatch) -> None:
 
 @pytest.mark.parametrize(("pause_ms", "cut_off"), [(780, False), (820, True)])
 def test_resumed_speech_has_to_be_confirmed_before_the_fallback(
-    pause_ms: int, cut_off: bool, monkeypatch
+    pause_ms: int, cut_off: bool
 ) -> None:
     """The VAD needs 260 ms of speech, so 1,040 ms of patience forgives a 780 ms pause."""
-    probe = _load("endpoint_wait_probe", monkeypatch)
+    probe = load_script(CHAPTER / "endpoint_wait_probe.py")
     sample = {"user_was_done": False, "pause_ms": pause_ms, "probability": 0.1}
 
     result = asyncio.run(probe.run_case(sample, silence_ms=200, smart=True))
@@ -116,7 +103,7 @@ def test_resumed_speech_has_to_be_confirmed_before_the_fallback(
 
 
 async def test_listen_prints_verdicts_and_turn_ends(monkeypatch, capsys) -> None:
-    listen = _load("listen", monkeypatch)
+    listen = load_script(CHAPTER / "listen.py")
 
     class Detector:
         async def frames(self, _audio):

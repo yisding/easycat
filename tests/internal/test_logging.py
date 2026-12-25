@@ -1,10 +1,4 @@
-"""Tests for the ``easycat`` logging surface.
-
-Covers library hygiene (NullHandler / no ``basicConfig`` on import),
-correlation-id enrichment, the opt-in JSON formatter, console-handler
-ownership/idempotency, and the degraded-journal WARNING path — all via real
-``caplog`` records rather than mocks.
-"""
+"""What a user sees of the logs of ``easycat``: ids, JSON lines, handlers and one warning."""
 
 from __future__ import annotations
 
@@ -18,7 +12,6 @@ import pytest
 import websockets
 
 from easycat import Session
-from easycat._internal.console import color_enabled
 from easycat._internal.log_context import (
     CorrelationFilter,
     bind_session,
@@ -45,12 +38,7 @@ from tests._sessions import make_app
 
 @pytest.fixture
 def easycat_logger_state():
-    """Snapshot and restore the ``easycat`` logger's mutable state.
-
-    ``enable_console_logging`` attaches handlers and flips ``propagate``; without
-    restoring it, that state would leak into other tests (and break ``caplog``,
-    which relies on propagation reaching the root handler).
-    """
+    """Restore the handlers and the level of the ``easycat`` logger, which ``caplog`` needs."""
     logger = logging.getLogger("easycat")
     handlers = logger.handlers[:]
     level = logger.level
@@ -67,12 +55,7 @@ def easycat_logger_state():
 
 @pytest.fixture(autouse=True)
 def _reset_correlation_context():
-    """Ensure each test starts with unbound correlation ids.
-
-    Session/turn tests elsewhere bind ids into the module-level ``ContextVar``
-    slots and do not reset them; without this, collection order would leak a
-    stale id into the unbound-default assertions here.
-    """
+    """Unbind the session and turn ids that another test may have left."""
     bind_session(None)
     bind_turn(None)
     yield
@@ -175,7 +158,6 @@ class _ActiveTransport(NoopTransport):
     is_passthrough_provider = False
 
 
-@pytest.mark.asyncio
 async def test_session_stop_restores_session_log_context() -> None:
     import easycat._internal.log_context as ctx
 
@@ -201,16 +183,10 @@ async def test_session_stop_restores_session_log_context() -> None:
         reset_session(outer)
 
 
-@pytest.mark.asyncio
 async def test_session_stop_in_different_task_does_not_raise() -> None:
-    """Cross-task ``stop()`` must not break teardown.
+    """``stop()`` works in another task than ``start()``, as in ``SessionManager.stop_all()``.
 
-    Mirrors ``SessionManager.stop_all()``, which gathers each ``stop()`` as a
-    fresh task: ``start()`` binds the session-log token in one context, and the
-    gathered ``stop()`` runs in another, so ``ContextVar.reset(token)`` would
-    raise ``ValueError`` ("Token was created in a different Context"). The
-    guarded reset must swallow that so ``stop()`` completes and ``_stopping`` is
-    cleared.
+    A ``ContextVar`` token cannot be reset in another context, and that must not stop the teardown.
     """
     session = Session(
         SessionParts(
@@ -243,7 +219,6 @@ async def test_session_stop_in_different_task_does_not_raise() -> None:
             await session.stop(force=True)
 
 
-@pytest.mark.asyncio
 async def test_text_turn_restores_turn_log_context() -> None:
     import easycat._internal.log_context as ctx
 
@@ -430,7 +405,7 @@ def test_explicit_text_log_format_forces_plain_stream(
 ) -> None:
     monkeypatch.setenv("EASYCAT_LOG_FORMAT", "text")
     monkeypatch.setenv("EASYCAT_ENV", "dev")
-    monkeypatch.setattr("easycat._internal.console.color_enabled", lambda: True)
+    monkeypatch.setattr("easycat._internal.console.color_enabled", lambda _stream: True)
 
     handler = _make_handler()
 
@@ -449,7 +424,7 @@ def test_explicit_human_log_format_uses_rich_when_color_enabled(
 
     monkeypatch.setenv("EASYCAT_LOG_FORMAT", "human")
     monkeypatch.setenv("EASYCAT_ENV", "prod")
-    monkeypatch.setattr("easycat._internal.console.color_enabled", lambda: True)
+    monkeypatch.setattr("easycat._internal.console.color_enabled", lambda _stream: True)
 
     assert _resolve_log_format() == "human"
     assert isinstance(_make_handler(), RichHandler)
@@ -460,7 +435,7 @@ def test_make_handler_uses_rich_when_color_enabled(monkeypatch: pytest.MonkeyPat
 
     monkeypatch.delenv("EASYCAT_LOG_FORMAT", raising=False)
     monkeypatch.setenv("EASYCAT_ENV", "dev")
-    monkeypatch.setattr("easycat._internal.console.color_enabled", lambda: True)
+    monkeypatch.setattr("easycat._internal.console.color_enabled", lambda _stream: True)
     assert isinstance(_make_handler(), RichHandler)
 
 
@@ -468,7 +443,7 @@ def test_make_handler_rich_renders_correlation_ids(monkeypatch: pytest.MonkeyPat
     """The interactive (color) path must still surface session/turn ids."""
     monkeypatch.delenv("EASYCAT_LOG_FORMAT", raising=False)
     monkeypatch.setenv("EASYCAT_ENV", "dev")
-    monkeypatch.setattr("easycat._internal.console.color_enabled", lambda: True)
+    monkeypatch.setattr("easycat._internal.console.color_enabled", lambda _stream: True)
     handler = _make_handler()
     record = logging.LogRecord(
         name="easycat.test",
@@ -489,33 +464,10 @@ def test_make_handler_rich_renders_correlation_ids(monkeypatch: pytest.MonkeyPat
 def test_make_handler_plain_stream_when_color_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("EASYCAT_LOG_FORMAT", raising=False)
     monkeypatch.setenv("EASYCAT_ENV", "dev")
-    monkeypatch.setattr("easycat._internal.console.color_enabled", lambda: False)
+    monkeypatch.setattr("easycat._internal.console.color_enabled", lambda _stream: False)
     handler = _make_handler()
     assert isinstance(handler, logging.StreamHandler)
     assert not isinstance(handler.formatter, _JsonFormatter)
-
-
-def test_color_enabled_honors_no_color(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("NO_COLOR", "1")
-    assert color_enabled() is False
-
-
-def test_color_enabled_honors_ci(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("NO_COLOR", raising=False)
-    monkeypatch.setenv("CI", "true")
-    assert color_enabled() is False
-
-
-def test_color_enabled_true_on_tty(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("NO_COLOR", raising=False)
-    monkeypatch.delenv("CI", raising=False)
-
-    class _TTY:
-        def isatty(self) -> bool:
-            return True
-
-    monkeypatch.setattr("sys.stderr", _TTY())
-    assert color_enabled() is True
 
 
 # ── downstream safety + async correlation (T6 / A1) ───────────────────
@@ -544,7 +496,7 @@ def test_easycat_records_do_not_propagate_to_root_when_enabled(easycat_logger_st
 
 async def test_correlation_filter_enriches_record_bound_in_task(easycat_logger_state) -> None:
     """A record emitted inside a task that bound a turn id is enriched by the
-    handler-level filter — the mechanism the long-lived audio router relies on."""
+    handler-level filter — the mechanism the receive loop of a session relies on."""
     logger = easycat_logger_state
     logger.handlers[:] = []
     logger.setLevel(logging.DEBUG)
@@ -561,7 +513,7 @@ async def test_correlation_filter_enriches_record_bound_in_task(easycat_logger_s
     async def _emit_in_task() -> None:
         bind_session("sess-in-task")
         bind_turn("turn-in-task")
-        logging.getLogger("easycat.session._audio_router").debug("pipeline log")
+        logging.getLogger("easycat.session._audio_input").debug("pipeline log")
 
     await asyncio.create_task(_emit_in_task())
 

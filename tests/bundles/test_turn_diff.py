@@ -167,14 +167,7 @@ def test_diff_milestone_keys_are_dynamic() -> None:
 
 
 def test_diff_worst_regression_picks_largest_delta() -> None:
-    """Across multiple regressed milestones the summary names the largest delta.
-
-    B shifts only the first-token landmark 200 ms later (everything downstream
-    rides along), so the single-segment ``agent_request_to_first_token_ms``
-    regression (+200 ms) is the worst; the end-to-end ``vad->tts`` delta also
-    moves +200 ms but never more, so the per-segment headline wins the tie by
-    encounter order.
-    """
+    """Only the first token comes 200 ms later, so the step to it is the worst, not the total."""
     a = _chain("a0", base_seq=1, vad=0, stt=50, req=100, token=200, tts=300)
     # first token slips 200 ms; token->tts span is preserved (tts also +200).
     b = _chain("b0", base_seq=1, vad=0, stt=50, req=100, token=400, tts=500)

@@ -30,7 +30,7 @@ async def _shutdown_webtransport_sessions(
     primary_error: BaseException | None = None
     try:
         await server.stop()
-    except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+    except BaseException as exc:
         primary_error = exc
 
     try:

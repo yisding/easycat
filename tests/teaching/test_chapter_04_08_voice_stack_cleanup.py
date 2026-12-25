@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import importlib.util
-import sys
-import types
 from pathlib import Path
 
 import pytest
 
+from tests.teaching._lessons import load_script
 from tests.teaching._source_guards import assert_sources_match
 
 ROOT = Path(__file__).parents[2]
@@ -20,16 +18,6 @@ TURN_SCRIPTS = [
     TEACHING / "07-tools" / "main.py",
     TEACHING / "08-smart-turn" / "main.py",
 ]
-
-
-def load_script(path: Path, monkeypatch):
-    monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(AsyncOpenAI=object))
-    module_name = f"teaching_{path.parent.name}_{path.stem}"
-    spec = importlib.util.spec_from_file_location(module_name, path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 class FakeTransport:
@@ -96,7 +84,7 @@ def test_chapters_4_through_8_close_long_lived_resources() -> None:
 @pytest.mark.parametrize("path", TURN_SCRIPTS, ids=lambda path: path.parent.name + "-" + path.stem)
 @pytest.mark.asyncio
 async def test_turn_collectors_close_stt_after_normal_turn(path: Path, monkeypatch) -> None:
-    module = load_script(path, monkeypatch)
+    module = load_script(path)
     stt = FakeSTT()
 
     async def fake_run_turn(*_args, **_kwargs) -> None:
@@ -111,8 +99,8 @@ async def test_turn_collectors_close_stt_after_normal_turn(path: Path, monkeypat
 
 @pytest.mark.parametrize("path", TURN_SCRIPTS, ids=lambda path: path.parent.name + "-" + path.stem)
 @pytest.mark.asyncio
-async def test_turn_collectors_close_stt_when_cancelled(path: Path, monkeypatch) -> None:
-    module = load_script(path, monkeypatch)
+async def test_turn_collectors_close_stt_when_cancelled(path: Path) -> None:
+    module = load_script(path)
     stt = FakeSTT()
     args = [FakeTransport(), FakeDetector(pause_after_start=True), lambda: stt, None, None, None]
 

@@ -21,11 +21,9 @@ from dataclasses import dataclass, field
 
 import websockets
 
-from easycat import SessionActions
-from easycat.config import EasyConfig, create_session
+from easycat import SessionActions, TelephonyConfig, TurnTakingConfig, VoiceApp
 from easycat.events import AudioIn, VADStartSpeaking, VADStopSpeaking
-from easycat.session.turn_manager import TurnTakingConfig
-from easycat.telephony import TwilioSessionActionConfig, TwilioSessionActionExecutor
+from easycat.telephony import TwilioSessionActionConfig
 from easycat.testing.scripted import ScriptedSTT, ScriptedTTS, ScriptedVAD
 from easycat.transports import TwilioConnectionTransport, TwilioTransportConfig
 
@@ -115,21 +113,17 @@ async def answer_the_phone(socket, scene: str, speed: int | None, twilio: Twilio
     )
     await transport.wait_for_start(timeout_s=3)
     actions = SessionActions()
-    session = create_session(
-        EasyConfig.phone(
-            transport=transport,
-            agent=Desk(scene, actions),
-            stt=ScriptedSTT("hello"),
-            tts=Voice(FRAMES[scene], speed),
-            vad=Ears(),
-            turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
-            session_actions=actions,
-            action_executors=[
-                TwilioSessionActionExecutor(TwilioSessionActionConfig(client=twilio))
-            ],
-            debug="off",
-        )
+    app = VoiceApp(
+        Desk(scene, actions),
+        stt=ScriptedSTT("hello"),
+        tts=Voice(FRAMES[scene], speed),
+        vad=Ears(),
+        turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
+        session_actions=actions,
+        telephony=TelephonyConfig(twilio_actions=TwilioSessionActionConfig(client=twilio)),
+        debug="off",
     )
+    session = app.session(transport)
 
     def note_frame(event: AudioIn) -> None:
         twilio.frame_inside_easycat = max(twilio.frame_inside_easycat, len(event.chunk.data))

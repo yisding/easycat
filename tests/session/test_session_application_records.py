@@ -35,14 +35,13 @@ def _session_with_backend(backend: str, tmp_path) -> tuple[Session, ExecutionJou
     return session, journal
 
 
-def test_record_appends_namespaced_event_with_turn_and_tags() -> None:
+def test_record_appends_namespaced_event_with_its_turn() -> None:
     session, journal = _session_with_journal()
 
     session.record(
         "app.call_metadata",
         data={"arrival_channel": "forwarded"},
         turn_id="turn-app-1",
-        tags=frozenset({"tenant:a", "channel:phone"}),
     )
 
     [record] = journal.read()
@@ -51,7 +50,6 @@ def test_record_appends_namespaced_event_with_turn_and_tags() -> None:
     assert record.session_id == session.session_id
     assert record.turn_id == "turn-app-1"
     assert record.data == {"arrival_channel": "forwarded"}
-    assert record.tags == frozenset({"tenant:a", "channel:phone"})
 
 
 def test_record_uses_the_standard_journal_write_filter() -> None:
@@ -74,22 +72,6 @@ def test_record_snapshots_nested_data_at_write_time(backend: str, tmp_path) -> N
 
         [record] = journal.read()
         assert record.data == {"nested": {"items": [{"value": "before"}]}}
-    finally:
-        journal.close()
-
-
-@pytest.mark.parametrize("backend", ["memory", "sqlite"])
-def test_record_rejects_comma_delimited_tags_across_backends(backend: str, tmp_path) -> None:
-    session, journal = _session_with_backend(backend, tmp_path)
-    try:
-        with pytest.raises(ValueError, match="must not contain commas"):
-            session.record(
-                "app.invalid_tag",
-                data={},
-                tags=frozenset({"tenant,a"}),
-            )
-
-        assert journal.read() == []
     finally:
         journal.close()
 
@@ -119,25 +101,6 @@ def test_record_rejects_invalid_turn_id(turn_id) -> None:
 
     with pytest.raises(ValueError, match="turn_id"):
         session.record("app.invalid_turn", data={}, turn_id=turn_id)
-
-    assert journal.read() == []
-
-
-@pytest.mark.parametrize("tags", [{"tenant:a"}, ["tenant:a"], ("tenant:a",)])
-def test_record_canonicalizes_tag_iterables(tags) -> None:
-    session, journal = _session_with_journal()
-
-    session.record("app.tags", data={}, tags=tags)
-
-    assert journal.read()[0].tags == frozenset({"tenant:a"})
-
-
-@pytest.mark.parametrize("tags", ["tenant:a", None, [""]])
-def test_record_rejects_invalid_tag_collections(tags) -> None:
-    session, journal = _session_with_journal()
-
-    with pytest.raises(ValueError, match="tags"):
-        session.record("app.tags", data={}, tags=tags)
 
     assert journal.read() == []
 
@@ -206,13 +169,12 @@ def test_record_requires_nonempty_app_namespace(name: str) -> None:
     assert journal.read() == []
 
 
-@pytest.mark.asyncio
 async def test_record_rejects_writes_after_stop() -> None:
     session, journal = _session_with_journal()
     session.record("app.before_stop", data={"phase": "live"})
     await session.stop()
 
-    with pytest.raises(RuntimeError, match="stopping or has been stopped"):
+    with pytest.raises(RuntimeError, match="Session has been stopped"):
         session.record("app.after_stop", data={"phase": "postmortem"})
 
     assert [record.name for record in journal.read()] == ["app.before_stop"]

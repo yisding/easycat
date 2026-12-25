@@ -1,4 +1,4 @@
-"""Canonical Session owner for turn identity publication and clearing."""
+"""Which turn is the current one, and a way to notice that it no longer is."""
 
 from __future__ import annotations
 
@@ -9,11 +9,10 @@ __all__ = ["TurnLifecycle"]
 
 
 class TurnLifecycle:
-    """Own one Session's turn-identity epoch.
+    """The current turn of one session, in an :class:`~easycat._internal.epoch.Epoch`.
 
-    Session is the single logical writer. Readers may capture a lease from any
-    thread, but liveness-sensitive effects still guard it on the event loop as
-    required by :mod:`easycat._internal.epoch`.
+    Only the session changes it. Everybody else captures a lease, and checks the lease
+    before acting for the turn.
     """
 
     __slots__ = ("_identity",)
@@ -23,20 +22,20 @@ class TurnLifecycle:
 
     @property
     def current(self) -> TurnContext | None:
-        """Return the identity payload current at this point-in-time read."""
+        """The current turn at this moment, or ``None`` between turns."""
         return self._identity.capture().value
 
     @property
     def generation(self) -> int:
-        """Return the current identity generation."""
+        """How often the current turn has changed."""
         return self._identity.generation
 
     def capture_identity(self) -> Lease[TurnContext | None]:
-        """Capture the current identity generation and TurnContext atomically."""
+        """Return a lease on the current turn."""
         return self._identity.capture()
 
     def publish_identity(self, turn: TurnContext) -> Lease[TurnContext | None]:
-        """Install ``turn``, stamp its generation, and invalidate prior leases."""
+        """Make ``turn`` the current one, which ends all earlier leases."""
         next_generation = self._identity.generation + 1
         turn.generation = next_generation
         published_generation = self._identity.bump(turn)
@@ -49,7 +48,7 @@ class TurnLifecycle:
         return lease
 
     def clear_identity(self) -> Lease[TurnContext | None]:
-        """Clear the installed turn and invalidate every outstanding identity lease."""
+        """Leave no turn current, which ends all earlier leases."""
         cleared_generation = self._identity.bump(None)
         lease = self._identity.capture()
         if __debug__:

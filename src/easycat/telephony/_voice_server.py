@@ -17,14 +17,14 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self
 
 import websockets
 
-from easycat._internal.auth import BearerTokenAuth
-from easycat._internal.concurrency import RuntimeSupervisor
+from easycat._internal.auth import AuthPolicy, BearerTokenAuth
+from easycat._internal.env import is_truthy
 from easycat._internal.extras import is_installed
 from easycat._internal.logging import WEBSOCKET_SERVER_LOGGER
 from easycat._internal.net import is_loopback_host
 from easycat._internal.numeric import is_finite_number
 from easycat._internal.teardown_budgets import SERVER_DRAIN_TIMEOUT_S
-from easycat.errors import EASYCAT_E202, EasyConfigError
+from easycat.errors import EASYCAT_E202, ConfigError
 from easycat.server._open_session import open_session
 from easycat.server.config import ServerConfig, where_problem
 from easycat.server.health import OperationalEndpoints
@@ -136,13 +136,12 @@ class PhoneServerConfig(ServerConfig):
             "Set the public address of the webhook in the settings of your phone number."
         )
 
-    def metrics_auth(self) -> BearerTokenAuth | None:
-        """Return who may read ``GET /metrics`` next to the carrier's webhook.
+    def metrics_auth(self) -> AuthPolicy | None:
+        """Return who may read ``GET /metrics``.
 
-        The webhook listener has to be public and the carrier signs its requests, so
-        it needs no bearer token to start. The call counts are not public: without a
-        token they are readable on a loopback bind only (a blank token denies every
-        request).
+        The webhook server must be public, and it starts without a token because the provider
+        signs its requests. The numbers are not public. Without a token, a server that others
+        can reach refuses everybody: that is what a blank token does.
         """
         auth = self.auth()
         if auth is None and not is_loopback_host(self.host):
@@ -153,13 +152,13 @@ class PhoneServerConfig(ServerConfig):
 def _read_setting(variable: str, value: str, *, like: Any) -> Any:
     """Turn the text of an environment variable into the type of ``like``."""
     if isinstance(like, bool):
-        return value.lower() in ("1", "true", "yes", "on")
+        return is_truthy(value)
     if not isinstance(like, float):
         return value
     try:
         return float(value)
     except ValueError:
-        raise EasyConfigError(f"{variable} must be a number of seconds (got {value!r}).") from None
+        raise ConfigError(f"{variable} must be a number of seconds (got {value!r}).") from None
 
 
 async def serve_calls(
@@ -203,8 +202,6 @@ async def serve_calls(
     runtime: WebSocketSessionRuntime[ServerConnection, Session] = WebSocketSessionRuntime(
         manager=SessionManager[int](),
         max_sessions=config.max_sessions,
-        runtime_supervisor=RuntimeSupervisor(capacity=1),
-        runtime_id=f"{carrier.lower()}-media-server",
         session_factory=build_session,
         show_transcript=show_transcript,
         on_session=calls.track,
@@ -264,14 +261,10 @@ async def start_webhook_listener(
     media_server: Any,
     endpoints: OperationalEndpoints,
 ) -> tuple[Any, Any]:
-    """Start the aiohttp listener for the webhook and the operational endpoints.
+    """Start the HTTP server for the webhook and the health checks.
 
-    Returns ``(runner, site)``.
-
-    The media WebSocket listener is already bound by the time this runs. If HTTP
-    listener setup fails (for example because ``port`` is already in use),
-    close the media listener and tear down the partially set-up runner before
-    re-raising, so a startup failure does not leak the bound media port.
+    Returns ``(runner, site)``. If it cannot start, for example because the port is taken,
+    this closes the media server too, which is already running.
     """
     app = web.Application()
     app.router.add_post(webhook_path, handle_webhook)
@@ -342,7 +335,7 @@ async def shutdown_voice_app(
     async def guarded(stage: str, cleanup: Awaitable[Any]) -> None:
         try:
             await cleanup
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             record_listener_error(stage, exc)
 
     # Nest the stages so a cancellation during either listener await still runs
@@ -356,7 +349,7 @@ async def shutdown_voice_app(
         # skip the independent HTTP cleanup or the runtime's session drain.
         try:
             runtime.start_draining(media_server)
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             record_listener_error("media listener close", exc)
         await guarded("HTTP site stop", site.stop())
     finally:

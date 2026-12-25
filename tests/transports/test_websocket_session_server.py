@@ -1,3 +1,5 @@
+"""``WebSocketServerConfig``: one session for each client that connects."""
+
 from __future__ import annotations
 
 import asyncio
@@ -11,13 +13,10 @@ import websockets
 import easycat.server.websocket as websocket_module
 from easycat.app import VoiceApp
 from easycat.audio import PCM16_MONO_24K
-from easycat.config import servers as old_servers
 from easycat.server import WebSocketServerConfig
 from easycat.transports.limits import MAX_WEBSOCKET_MESSAGE_BYTES
 from easycat.transports.websocket import (
     WebSocketConnectionTransport,
-    WebSocketSessionServerConfig,
-    WebSocketTransportConfig,
 )
 
 
@@ -57,7 +56,6 @@ def _patch_serve_started(monkeypatch: pytest.MonkeyPatch) -> asyncio.Event:
     return server_started
 
 
-@pytest.mark.asyncio
 async def test_the_websocket_server_disables_compression(monkeypatch: pytest.MonkeyPatch):
     calls: list[dict[str, object]] = []
 
@@ -84,7 +82,6 @@ async def test_the_websocket_server_disables_compression(monkeypatch: pytest.Mon
     assert calls[0]["max_size"] == MAX_WEBSOCKET_MESSAGE_BYTES
 
 
-@pytest.mark.asyncio
 @pytest.mark.integration_socket
 async def test_the_websocket_server_manages_session_lifecycle(
     monkeypatch: pytest.MonkeyPatch,
@@ -112,7 +109,6 @@ async def test_the_websocket_server_manages_session_lifecycle(
         await asyncio.wait_for(task, timeout=1)
 
 
-@pytest.mark.asyncio
 @pytest.mark.integration_socket
 async def test_the_websocket_server_rejects_unauthorized_before_session_creation(
     monkeypatch: pytest.MonkeyPatch,
@@ -144,7 +140,6 @@ async def test_the_websocket_server_rejects_unauthorized_before_session_creation
         await asyncio.wait_for(task, timeout=1)
 
 
-@pytest.mark.asyncio
 @pytest.mark.integration_socket
 async def test_the_websocket_server_accepts_bearer_token(
     monkeypatch: pytest.MonkeyPatch,
@@ -177,7 +172,6 @@ async def test_the_websocket_server_accepts_bearer_token(
         await asyncio.wait_for(task, timeout=1)
 
 
-@pytest.mark.asyncio
 @pytest.mark.integration_socket
 async def test_the_websocket_server_rejects_duplicate_authorization_with_401(
     monkeypatch: pytest.MonkeyPatch,
@@ -222,7 +216,6 @@ async def test_the_websocket_server_rejects_duplicate_authorization_with_401(
         await asyncio.wait_for(task, timeout=1)
 
 
-@pytest.mark.asyncio
 @pytest.mark.integration_socket
 async def test_the_websocket_server_accepts_query_token_when_opted_in(
     monkeypatch: pytest.MonkeyPatch,
@@ -260,15 +253,12 @@ async def test_the_websocket_server_accepts_query_token_when_opted_in(
         await asyncio.wait_for(task, timeout=1)
 
 
-@pytest.mark.asyncio
 @pytest.mark.integration_socket
 async def test_the_websocket_server_rejects_query_token_by_default(
     monkeypatch: pytest.MonkeyPatch,
     unused_tcp_port_factory: Callable[[], int],
 ) -> None:
-    # Default-OFF (the documented breaking change): a ``?token=`` query value is
-    # NOT accepted, so the handshake is rejected with 401 even though the token
-    # value is correct. Only ``Authorization: Bearer`` authenticates by default.
+    # The token is right, but an address ends up in logs.
     port = unused_tcp_port_factory()
     stop_event = asyncio.Event()
     sessions: list[_FakeSession] = []
@@ -294,7 +284,6 @@ async def test_the_websocket_server_rejects_query_token_by_default(
         await asyncio.wait_for(task, timeout=1)
 
 
-@pytest.mark.asyncio
 @pytest.mark.integration_socket
 async def test_the_websocket_server_closes_extra_client_at_capacity(
     monkeypatch: pytest.MonkeyPatch,
@@ -329,7 +318,6 @@ async def test_the_websocket_server_closes_extra_client_at_capacity(
         await asyncio.wait_for(task, timeout=1)
 
 
-@pytest.mark.asyncio
 @pytest.mark.integration_socket
 async def test_per_session_gets_the_transport_of_the_client(
     monkeypatch: pytest.MonkeyPatch,
@@ -358,7 +346,6 @@ async def test_per_session_gets_the_transport_of_the_client(
         await asyncio.wait_for(task, timeout=1)
 
 
-@pytest.mark.asyncio
 async def test_the_websocket_server_non_loopback_requires_token() -> None:
     """A non-loopback bind without a token raises before opening a socket."""
     with pytest.raises(ValueError) as exc:
@@ -368,7 +355,6 @@ async def test_the_websocket_server_non_loopback_requires_token() -> None:
     assert "unsafe_allow_no_auth" in message
 
 
-@pytest.mark.asyncio
 async def test_the_websocket_server_non_loopback_unsafe_escape_hatch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -397,7 +383,6 @@ async def test_the_websocket_server_non_loopback_unsafe_escape_hatch(
     assert len(served) == 1
 
 
-@pytest.mark.asyncio
 async def test_the_websocket_server_loopback_no_token_is_allowed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -423,73 +408,3 @@ async def test_the_websocket_server_loopback_no_token_is_allowed(
     await _serve(lambda _ws: _FakeSession(), stop_event, host="127.0.0.1", serve_token=None)
 
     assert len(served) == 1
-
-
-def test_run_websocket_config_server_delegates_with_env_settings(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    calls: list[dict[str, object]] = []
-    transport_config = WebSocketTransportConfig(max_pending_chunks=7)
-
-    def config_factory(_transport: WebSocketConnectionTransport) -> dict[str, object]:
-        return {"agent": object()}
-
-    async def fake_serve_websocket_config_sessions(
-        config_factory_arg: Callable[[WebSocketConnectionTransport], object],
-        config_arg: WebSocketSessionServerConfig,
-        *,
-        transport_config: WebSocketTransportConfig | None = None,
-        runtime_feedback: bool = True,
-        announce: bool = True,
-        unsafe_allow_no_auth: bool = False,
-        allow_query_token: bool = False,
-    ) -> None:
-        calls.append(
-            {
-                "config_factory": config_factory_arg,
-                "config": config_arg,
-                "transport_config": transport_config,
-                "runtime_feedback": runtime_feedback,
-                "announce": announce,
-                "unsafe_allow_no_auth": unsafe_allow_no_auth,
-                "allow_query_token": allow_query_token,
-            }
-        )
-
-    monkeypatch.setenv("EASYCAT_WS_HOST", "0.0.0.0")
-    monkeypatch.setenv("EASYCAT_WS_PORT", "9876")
-    monkeypatch.setenv("EASYCAT_SERVE_TOKEN", "env-token")
-    monkeypatch.setenv("EASYCAT_WS_MAX_SESSIONS", "4")
-    monkeypatch.setenv("EASYCAT_WS_DRAIN_TIMEOUT_S", "12.5")
-    monkeypatch.setenv("EASYCAT_WS_FORCE_SHUTDOWN_TIMEOUT_S", "3.5")
-    monkeypatch.setattr(
-        old_servers,
-        "serve_websocket_config_sessions",
-        fake_serve_websocket_config_sessions,
-    )
-
-    old_servers.run_websocket_config_server(
-        config_factory,
-        transport_config=transport_config,
-        runtime_feedback=False,
-        announce=False,
-    )
-
-    assert calls == [
-        {
-            "config_factory": config_factory,
-            "config": WebSocketSessionServerConfig(
-                host="0.0.0.0",
-                port=9876,
-                auth_token="env-token",
-                max_sessions=4,
-                drain_timeout_s=12.5,
-                force_shutdown_timeout_s=3.5,
-            ),
-            "transport_config": transport_config,
-            "runtime_feedback": False,
-            "announce": False,
-            "unsafe_allow_no_auth": False,
-            "allow_query_token": False,
-        }
-    ]

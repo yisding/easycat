@@ -1,64 +1,39 @@
-# Writing a Custom VAD Provider
+# A voice detector of your own
 
-`VADProvider` (defined in `easycat.providers`) is the voice activity
-detection contract. The provider consumes `AudioChunk` objects and yields
-`VADStartSpeaking` / `VADStopSpeaking` events that drive the turn manager's
-state machine.
+A voice activity detector (VAD) says when speech begins and ends. EasyCat uses it to decide when a turn is over and when
+the caller interrupts. [Extending EasyCat](README.md) explains how to use, name and test it.
 
-Start an out-of-tree package with the compatibility-preserved VAD scaffold:
+## The methods
 
-```bash
-uv run easycat init my-vad --template provider
-```
+| Method | What it does |
+|---|---|
+| `process(chunk) -> AsyncIterator[Event]` | Yields `VADStartSpeaking` when speech begins and `VADStopSpeaking` when it ends, and nothing in between. |
+| `configure(*, min_speech_duration_ms, min_silence_duration_ms, sensitivity)` | Sets how careful it is. |
 
-Use `provider-stt` or `provider-tts` for those speech surfaces; `provider`
-intentionally remains the VAD starter so existing automation does not break.
+`process` runs for every chunk of sound of every caller, so it must be fast.
 
-## The surface
+## A complete example
 
-| Member | Purpose |
-| --- | --- |
-| `process(chunk) -> AsyncIterator[Event]` | Yield `VADStartSpeaking` / `VADStopSpeaking` as speech state changes. |
-| `configure(*, min_speech_duration_ms, min_silence_duration_ms, sensitivity)` | Adjust detection thresholds. |
-| `version_info() -> dict[str, str]` | Optional: `provider` / `model` / `api_version` / `sdk_version` for the journal. Without it, the journal shows the class name. |
-
-## A complete provider
-
-An RMS energy gate — no model download, fully offline, and the same shape the
-`provider` scaffold template generates:
+This one takes any loud sound for speech:
 
 ```python
 import math
 from array import array
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
 
-from easycat.audio import AudioChunk
+from easycat import AudioChunk, VoiceApp
 from easycat.events import Event, VADStartSpeaking, VADStopSpeaking
 
 
-@dataclass
-class EnergyVADConfig:
-    threshold: float = 500.0
-
-
 class EnergyVAD:
-    """Flags speech whenever PCM16 RMS energy crosses a threshold."""
-
-    def __init__(
-        self,
-        config: EnergyVADConfig | None = None,
-        *,
-        threshold: float | None = None,
-    ) -> None:
-        configured = config or EnergyVADConfig()
-        self._threshold = configured.threshold if threshold is None else threshold
+    def __init__(self, threshold: float = 500.0) -> None:
+        self._threshold = threshold
         self._speaking = False
 
     async def process(self, chunk: AudioChunk) -> AsyncIterator[Event]:
         samples = array("h", chunk.data)
-        rms = math.sqrt(sum(s * s for s in samples) / len(samples)) if samples else 0.0
-        loud = rms >= self._threshold
+        loudness = math.sqrt(sum(s * s for s in samples) / len(samples)) if samples else 0.0
+        loud = loudness >= self._threshold
         if loud and not self._speaking:
             self._speaking = True
             yield VADStartSpeaking()
@@ -70,95 +45,14 @@ class EnergyVAD:
         self,
         *,
         min_speech_duration_ms: int = 250,
-        min_silence_duration_ms: int = 150,
+        min_silence_duration_ms: int = 50,
         sensitivity: float = 0.5,
     ) -> None:
         self._threshold = 1000.0 * (1.0 - sensitivity)
+
+
+app = VoiceApp(agent, vad=EnergyVAD)
 ```
 
-A production VAD should also debounce with the configured
-`min_speech_duration_ms` / `min_silence_duration_ms` windows; the turn
-manager tolerates chatty VADs, but debouncing avoids spurious turn churn.
-
-## Injecting it directly
-
-```python
-from easycat.config import EasyConfig
-from easycat.helpers import run
-
-run(EasyConfig.mic(vad=EnergyVAD(), agent=my_agent))
-```
-
-See `examples/custom_vad_provider.py` for a runnable wrapper-style variant,
-and `examples/vad_backends.py` for pinning the built-in backends.
-
-If an injected VAD emits provider-scoped events beyond its returned
-start/stop iterator, implement synchronous `set_event_bus(event_bus)`. Session
-calls this public hook for VAD, noise-reduction, and echo-cancellation
-instances as well as STT, TTS, and transports.
-
-## Registering a named VAD
-
-Reusable packages can make a config selectable by shortcut from `EasyConfig`:
-
-```python
-from easycat.vad import register_vad_provider
-
-
-def register() -> None:
-    register_vad_provider(
-        "energy",
-        EnergyVAD,
-        EnergyVADConfig,
-        capabilities=frozenset({"offline"}),
-    )
-```
-
-The provider constructor receives the registered config. `EasyConfig(vad="energy")`
-resolves `EnergyVADConfig()`, and the session constructs `EnergyVAD(config)` when
-it starts. If the config declares a `model` field, `"energy/model-name"` fills it,
-using the same shortcut grammar as STT/TTS.
-
-For automatic discovery from an installed package, publish the zero-argument
-registrar under the `easycat.vad_providers` entry-point group:
-
-```toml
-[project.entry-points."easycat.vad_providers"]
-energy = "my_energy_vad:register"
-```
-
-EasyCat loads this group lazily on the first VAD lookup. Registration metadata
-also accepts `extra`, `probe_module`, `capabilities`, optional `env_var`,
-`api_domains`, and `probe_url`, matching the STT/TTS catalogs. Local VADs normally omit
-`env_var`; no dummy API key is required.
-
-## Verifying conformance
-
-```python
-from easycat.audio import PCM16_MONO_16K, AudioChunk
-from easycat.events import VADStartSpeaking
-from easycat.testing import VADProviderContractSuite
-
-
-class TestEnergyVAD(VADProviderContractSuite):
-    provider_factory = EnergyVAD
-
-
-async def test_energy_vad_detects_loud_audio() -> None:
-    vad = EnergyVAD(threshold=100.0)
-    loud = AudioChunk(data=b"\xe8\x03" * 160, format=PCM16_MONO_16K)  # 1000s
-    events = [event async for event in vad.process(loud)]
-    assert isinstance(events[0], VADStartSpeaking)
-```
-
-The suite verifies configuration, async event iteration, and balanced speech
-boundaries. `isinstance(provider, VADProvider)` checks member names only and
-is not a behavioral conformance test. The in-tree use of the same installable
-suite lives in
-[`tests/contracts/test_vad_provider_contracts.py`](../../tests/contracts/test_vad_provider_contracts.py).
-
-## Notes
-
-- `process()` is called on the hot audio path — keep per-chunk work bounded
-  and never block the event loop.
-- Yield events only on state *transitions*, not on every chunk.
+A real detector also waits: it reports speech after `min_speech_duration_ms` of it, and silence after
+`min_silence_duration_ms`. Without that, a cough interrupts the bot and a short breath ends a sentence.

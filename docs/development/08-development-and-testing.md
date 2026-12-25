@@ -21,22 +21,14 @@ just test-fast
 preferred command surface; their raw `uv run` equivalents are in
 [`CONTRIBUTING.md`](../../CONTRIBUTING.md#the-development-loop).
 
-Install only the optional extras relevant to the work while retaining dev
-tools:
+Install only the optional extras that the work needs. `--inexact` keeps the ones that you have:
 
 ```bash
-uv sync --group dev --extra openai
-uv sync --group dev --extra browser
-uv sync --group dev --extra twilio
+uv sync --inexact --extra browser --extra twilio
 ```
 
-Run `uv run easycat doctor` before credentialed examples. If keys are in a
-project `.env`, use (with `--json` for the parseable envelope):
-
-```bash
-uv run easycat doctor --env-file .env
-uv run easycat doctor --env-file .env --json
-```
+Run `uv run easycat doctor` before examples that need keys. It reads `.env` in the
+current directory.
 
 Never add credentials to tests, cassettes, examples, or committed environment
 files.
@@ -129,16 +121,15 @@ provides a similar product-level ladder:
 1. load a checked-in bundle and assert records;
 2. run an offline text turn;
 3. enforce latency or an LLM-judge rubric; and
-4. run live audio validation.
+4. talk to it, with real providers.
 
-## 8.5 Pytest Marker Taxonomy
+## 8.5 Pytest Markers
 
 Markers are strict and defined in
 [`pyproject.toml`](../../pyproject.toml). The main meanings are:
 
 | Marker | Use |
 | --- | --- |
-| `integration_local` | local integration without live services |
 | `integration_socket` | localhost bind/connect behavior |
 | `integration_live` | real provider endpoint and credentials |
 | `integration_external` | local external SDK/binary/service without live provider credentials |
@@ -146,11 +137,11 @@ Markers are strict and defined in
 | `contract` | provider/protocol/bridge contract |
 | `latency` | latency measurement/SLO |
 | `stress` | load, soak, saturation |
-| `slow` | intentionally long |
-| `allow_task_leak` | explicit exceptional async-task policy |
+| `slow` | intentionally long; `just test-fast` leaves it out |
 
-Give provider-scoped contract, live and latency tests both a provider marker
-and a surface marker. The nightly live jobs select tests by those markers.
+Give a live test of a provider its marker too, such as `provider_openai`. The
+nightly jobs select tests by it, so a live test without one runs only in
+`just test-live`.
 
 `integration_live`, `integration_external`, and `serial` are excluded from
 bare pytest. The full `just test` recipe adds the serial slice back without
@@ -188,23 +179,14 @@ Rules:
   child with `signal.alarm`, `select`, or an equivalent primitive.
 - Do not use untracked `asyncio.create_task()` in production or test helpers.
 - Await cancellation and inspect terminal exceptions.
-- Use `allow_task_leak` only when the unfinished task is the behavior under
-  test and the reason is documented.
-
-In the workspace sandbox, a focused async test that calls
-`asyncio.to_thread` may pass its assertions and then hang in
-`asyncio.Runner.close()` while the default executor shuts down. When the stack
-matches that exact pattern with an idle executor worker, rerun the prescribed
-focused `uv run pytest ...` command outside the sandbox before treating it as
-a product failure.
 
 ## 8.7 Common Command Sets
 
 During implementation:
 
 ```bash
-uv run pytest tests/session/test_audio_router.py
-uv run pytest tests/session/test_turn_manager.py::test_vad_stop_transitions_to_user_paused
+uv run pytest tests/session/test_audio_output.py
+uv run pytest tests/session/test_turn_manager.py::test_one_turn_goes_through_every_state
 uv run ruff check .
 uv run ruff format --check .
 ```
@@ -235,7 +217,7 @@ and direct-fork tests use the dedicated `serial` marker.
 | most code, docs, and the CLI | `just test-fast` |
 | WebSocket, WebRTC, and other local sockets | `just test-socket` |
 | provider/bridge protocols and cassettes | `just test-contracts` |
-| queues, saturation, reliability | `uv run pytest -m stress` |
+| queues, saturation, reliability | `uv run pytest -m "stress and not integration_live"` |
 | live provider behavior and timing | `just test-live` |
 
 CI runs the same recipes. `just check` runs everything that needs no
@@ -256,14 +238,14 @@ outputs in isolation.
 
 Top-level exports are one table in
 [`__init__.py`](../../src/easycat/__init__.py), loaded lazily, documented in
-[`docs/public-api.md`](../public-api.md), and snapshotted in
+[`docs/reference/voice-app.md`](../reference/voice-app.md#imports), and snapshotted in
 [`tests/test_public_api.py`](../../tests/test_public_api.py).
 
 ```mermaid
 flowchart LR
     REG["table in easycat/__init__.py"]
     INIT["easycat.__getattr__ / __all__"]
-    DOC["public API allowlist docs"]
+    DOC["Imports in voice-app.md"]
     TEST["snapshot + lazy-import tests"]
 
     REG --> INIT
@@ -271,10 +253,10 @@ flowchart LR
     REG --> TEST
 ```
 
-Adding an export is an intentional compatibility change. It must not make
-`import easycat` load optional provider/server/telephony SDKs. Removing an
-export requires deprecation and migration even before 1.0 under the accepted
-architecture policy.
+Adding an export is a decision about what every user has to learn. It must not
+make `import easycat` load optional provider/server/telephony SDKs. Until the
+first release, an export can be removed without a deprecation, together with
+every use of it.
 
 Submodule extension surfaces such as `easycat.transports`,
 `easycat.agents`, and `easycat.testing` are documented contracts
@@ -304,7 +286,7 @@ simple import smoke test will not prove.
 | Change | Focused evidence | Broader evidence |
 | --- | --- | --- |
 | turn timing/state | `tests/session/test_turn_manager.py`, committer/runner tests | `just test-fast`; stress if saturation-sensitive |
-| audio format/resampling/AEC | `tests/audio/`, router tests | `just test-fast`; relevant external/live tests |
+| audio format/resampling/AEC | `tests/audio/`, `tests/session/test_audio_output.py` | `just test-fast`; relevant external/live tests |
 | bridge behavior | bridge-specific tests + agent contract | `just test-contracts` |
 | provider adapter | unit + cassette + contract | `just test-contracts`; explicit live canary |
 | session lifecycle | lifecycle teardown + integration lifecycle | `just test-fast`; `just test-socket` if server-connected |
@@ -329,7 +311,7 @@ asserts before using it as evidence for a broader claim.
 - **Parallelizing fixed-port or module-shared async tests arbitrarily:** xdist
   exposes false races.
 - **Patching generated docs:** the next generator run removes the change.
-- **Updating code but not public/API/record docs:** contracts drift.
+- **Updating code but not its reference page:** contracts drift.
 - **Making optional imports eager:** base installs fail at import time.
 - **Treating a protocol check as behavioral proof:** use contract suites.
 - **Ignoring unrelated worktree changes:** contributors may have in-progress
@@ -339,7 +321,7 @@ asserts before using it as evidence for a broader claim.
 
 1. What three artifacts should you locate before editing?
 2. When is a live provider test warranted?
-3. Why does provider/surface marker pairing matter?
+3. Why does a live test need the marker of its provider?
 4. Why do `just test-fast` and `just test-socket` schedule tests differently?
 5. Which files must agree when adding a top-level import?
 6. Why is a green `just test-fast` insufficient for a socket-only bug?

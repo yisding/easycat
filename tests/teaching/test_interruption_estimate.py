@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import json
 import sys
 import types
@@ -13,26 +12,10 @@ import pytest
 
 from easycat.transports.local import LocalTransport, LocalTransportConfig
 from tests.teaching import _script_runner as script_runner
+from tests.teaching._lessons import load_script
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "09-interruption"
-
-
-@pytest.fixture
-def load(monkeypatch):
-    """Import a chapter script by name, and forget it again after the test."""
-    monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(AsyncOpenAI=object))
-    monkeypatch.syspath_prepend(str(CHAPTER))
-
-    def _load(stem: str) -> types.ModuleType:
-        spec = importlib.util.spec_from_file_location(stem, CHAPTER / f"{stem}.py")
-        assert spec and spec.loader
-        module = importlib.util.module_from_spec(spec)
-        monkeypatch.setitem(sys.modules, stem, module)
-        spec.loader.exec_module(module)
-        return module
-
-    return _load
 
 
 class FakeJournal:
@@ -71,8 +54,8 @@ async def drain(chapter, tts, transport, token, *sentences: str):
     return ledger, journal
 
 
-async def test_rejected_audio_does_not_enter_heard_text_estimate(load) -> None:
-    chapter = load("estimate")
+async def test_rejected_audio_does_not_enter_heard_text_estimate() -> None:
+    chapter = load_script(CHAPTER / "estimate.py")
 
     class Transport:
         results = iter((False, True))
@@ -97,8 +80,8 @@ async def test_rejected_audio_does_not_enter_heard_text_estimate(load) -> None:
     assert row["data"]["bytes_accepted_so_far"] == len(b"accepted")
 
 
-async def test_cancellation_stops_the_sentence_and_the_voice(load) -> None:
-    chapter = load("estimate")
+async def test_cancellation_stops_the_sentence_and_the_voice() -> None:
+    chapter = load_script(CHAPTER / "estimate.py")
     token = chapter.CancelToken()
 
     class Transport:
@@ -123,9 +106,9 @@ async def test_cancellation_stops_the_sentence_and_the_voice(load) -> None:
     assert not ledger.sentences[0].finished
 
 
-async def test_a_long_reply_reaches_the_speaker_whole(load, monkeypatch) -> None:
+async def test_a_long_reply_reaches_the_speaker_whole(monkeypatch) -> None:
     """Thirty seconds of audio into a transport that keeps ten."""
-    chapter = load("estimate")
+    chapter = load_script(CHAPTER / "estimate.py")
     monkeypatch.setattr(chapter, "PLAYOUT_POLL_S", 0)
     transport = LocalTransport(
         LocalTransportConfig(audio_format=chapter.PCM16_MONO_24K, output_preroll_frames=0)
@@ -158,7 +141,7 @@ async def test_a_long_reply_reaches_the_speaker_whole(load, monkeypatch) -> None
             ),
             timeout=30,
         )
-        while transport.pending_playout_ms() > 0:  # noqa: ASYNC110
+        while transport.pending_playout_ms() > 0:
             await asyncio.sleep(0)
     finally:
         speaker.cancel()
@@ -172,8 +155,8 @@ def sentence(chapter, text: str, seconds: float, *, finished: bool):
     return chapter.SpokenSentence(text, audio_bytes=size, finished=finished)
 
 
-def test_heard_text_subtracts_the_queue_and_goes_sentence_by_sentence(load) -> None:
-    chapter = load("estimate")
+def test_heard_text_subtracts_the_queue_and_goes_sentence_by_sentence() -> None:
+    chapter = load_script(CHAPTER / "estimate.py")
     second = chapter.BYTES_PER_SECOND
     # A slow voice: far fewer characters per second than the guess of 15.
     ledger = chapter.TurnLedger(
@@ -190,8 +173,8 @@ def test_heard_text_subtracts_the_queue_and_goes_sentence_by_sentence(load) -> N
     assert ledger.heard_text(unplayed_bytes=8 * second) == ""
 
 
-def test_heard_text_guesses_the_length_of_an_unfinished_sentence(load) -> None:
-    chapter = load("estimate")
+def test_heard_text_guesses_the_length_of_an_unfinished_sentence() -> None:
+    chapter = load_script(CHAPTER / "estimate.py")
     text = "A sentence of forty five characters, exactly."
     assert len(text) == 45  # three seconds at the guessed rate
     ledger = chapter.TurnLedger([sentence(chapter, text, 2.0, finished=False)])
@@ -200,8 +183,8 @@ def test_heard_text_guesses_the_length_of_an_unfinished_sentence(load) -> None:
     assert ledger.heard_text(unplayed_bytes=chapter.BYTES_PER_SECOND) == "A sentence of"
 
 
-def test_a_sentence_without_audio_was_not_heard(load) -> None:
-    chapter = load("estimate")
+def test_a_sentence_without_audio_was_not_heard() -> None:
+    chapter = load_script(CHAPTER / "estimate.py")
     ledger = chapter.TurnLedger(
         [
             sentence(chapter, "The voice failed here.", 0.0, finished=True),
@@ -215,8 +198,8 @@ def test_a_sentence_without_audio_was_not_heard(load) -> None:
     ("share", "expected"),
     [(0.0, ""), (0.2, ""), (0.5, "Hello"), (0.95, "Hello wide"), (1.0, "Hello wide world")],
 )
-def test_the_cut_falls_between_words(load, share: float, expected: str) -> None:
-    assert load("estimate").cut_at_word("Hello wide world", share) == expected
+def test_the_cut_falls_between_words(share: float, expected: str) -> None:
+    assert load_script(CHAPTER / "estimate.py").cut_at_word("Hello wide world", share) == expected
 
 
 def test_heard_probe_prints_the_example_from_the_chapter() -> None:
@@ -239,9 +222,8 @@ def test_heard_probe_prints_the_example_from_the_chapter() -> None:
     assert result["text_sent"] in readme
 
 
-def test_estimate_stays_within_a_word_or_two_of_the_truth(load) -> None:
-    load("estimate")
-    probe = load("heard_probe")
+def test_estimate_stays_within_a_word_or_two_of_the_truth() -> None:
+    probe = load_script(CHAPTER / "heard_probe.py")
 
     for tenths in range(1, 250, 7):
         result = probe.interrupt_at(tenths * 100)
@@ -252,11 +234,9 @@ def test_estimate_stays_within_a_word_or_two_of_the_truth(load) -> None:
 
 
 async def test_next_request_carries_the_whole_reply_or_only_what_was_heard(
-    load, monkeypatch, capsys
+    monkeypatch, capsys
 ) -> None:
-    for stem in ("estimate", "cancel", "heard_probe"):
-        load(stem)
-    probe = load("next_turn_probe")
+    probe = load_script(CHAPTER / "next_turn_probe.py")
     monkeypatch.setattr(probe, "INTERRUPT_AFTER_MS", 1_500)
 
     after_cancel, after_estimate = await asyncio.gather(

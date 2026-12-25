@@ -1,19 +1,13 @@
-"""Unit tests for the unified ``easycat._internal.auth`` layer.
-
-These exercise behavior (not call-spy assertions) for the bearer/query token
-policies, the structured non-loopback bind guard, the env helper, and the
-``RequestLike`` adapters for all three server request shapes.
-"""
+"""Who may connect: bearer tokens, the ``?token=`` option, and the guard on public addresses."""
 
 from __future__ import annotations
 
 import pytest
 
 from easycat._internal.auth import (
-    EASYCAT_SERVE_TOKEN_ENV,
     BearerTokenAuth,
     authorized_bind,
-    bearer_auth_from_env,
+    bearer_token_matches,
     enforce_bind_guard,
     from_aiohttp_request,
     from_h3_headers,
@@ -33,44 +27,62 @@ class _WsHeaders(dict):
     """Stand-in for a ``websockets`` ``Headers`` mapping (``.get`` is enough)."""
 
 
-# ── BearerTokenAuth: header ──────────────────────────────────────────
+# ── The Authorization header ─────────────────────────────────────────
+
+_BEARER_TABLE = [
+    # header, token of the server, answer
+    ("Bearer sekrit", "sekrit", "allowed"),
+    ("bearer sekrit", "sekrit", "allowed"),
+    ("Bearer wrong", "sekrit", "invalid"),
+    ("Basic sekrit", "sekrit", "missing"),
+    ("", "sekrit", "missing"),
+    (None, "sekrit", "missing"),
+    # RFC 9110 allows one or more spaces before the token, but no tab.
+    ("Bearer  sekrit", "sekrit", "allowed"),
+    ("Bearer   sekrit", "sekrit", "allowed"),
+    ("bearer  sekrit", "sekrit", "allowed"),
+    ("Bearer  wrong", "sekrit", "invalid"),
+    ("Bearer   wrong", "sekrit", "invalid"),
+    ("Bearer   ", "sekrit", "invalid"),
+    ("Bearer\tsekrit", "sekrit", "missing"),
+    # So a space at the start of the configured token cannot arrive, and does not count.
+    ("Bearer sekrit", " sekrit", "allowed"),
+    ("Bearer  sekrit", " sekrit", "allowed"),
+    # ``hmac.compare_digest`` raises TypeError on text that is not ASCII.
+    ("Bearer café", "sekrit", "invalid"),
+    ("Bearer sekrit", "café", "invalid"),
+    ("Bearer café", "café", "invalid"),
+    # A blank token is no secret: it lets nobody in, also not with a blank header.
+    ("Bearer", "", "missing"),
+    ("Bearer ", "", "missing"),
+    ("Bearer anything", "", "missing"),
+    ("", "", "missing"),
+    (None, "", "missing"),
+    ("Bearer   ", "   ", "missing"),
+    ("Bearer  x", "   ", "missing"),
+    ("Bearer \t", "\t", "missing"),
+]
 
 
-def test_bearer_accepts_correct_authorization_header() -> None:
-    auth = BearerTokenAuth(token="sekrit")
-    result = auth.authorize(
-        from_aiohttp_request(_AiohttpReq({"Authorization": "Bearer sekrit"}, {}))
-    )
-    assert result.allowed is True
-    assert result.reason == "allowed"
+@pytest.mark.parametrize(("header", "token", "reason"), _BEARER_TABLE)
+def test_every_server_reads_the_authorization_header_in_the_same_way(
+    header: str | None, token: str, reason: str
+) -> None:
+    text = {} if header is None else {"Authorization": header}
+    raw = [] if header is None else [(b"authorization", header.encode("latin-1"))]
+    auth = BearerTokenAuth(token)
+
+    for request in (
+        from_aiohttp_request(_AiohttpReq(text, {})),
+        from_websocket(_WsHeaders(text), "/ws"),
+        from_h3_headers(raw, "/wt"),
+    ):
+        result = auth.authorize(request)
+        assert (result.allowed, result.reason) == (reason == "allowed", reason)
+    assert bearer_token_matches(header, token) is (reason == "allowed")
 
 
-def test_bearer_rejects_wrong_header_token_as_invalid() -> None:
-    auth = BearerTokenAuth(token="sekrit")
-    result = auth.authorize(
-        from_aiohttp_request(_AiohttpReq({"Authorization": "Bearer wrong"}, {}))
-    )
-    assert result.allowed is False
-    assert result.reason == "invalid"
-
-
-def test_bearer_reports_missing_when_no_credential() -> None:
-    auth = BearerTokenAuth(token="sekrit")
-    result = auth.authorize(from_aiohttp_request(_AiohttpReq({}, {})))
-    assert result.allowed is False
-    assert result.reason == "missing"
-
-
-def test_bearer_ignores_non_bearer_scheme() -> None:
-    auth = BearerTokenAuth(token="sekrit")
-    result = auth.authorize(
-        from_aiohttp_request(_AiohttpReq({"Authorization": "Basic sekrit"}, {}))
-    )
-    assert result.allowed is False
-    assert result.reason == "missing"
-
-
-# ── BearerTokenAuth: query token (default OFF) ───────────────────────
+# ── The ?token= option ───────────────────────────────────────────────
 
 
 def test_query_token_rejected_when_not_opted_in() -> None:
@@ -104,59 +116,11 @@ def test_bearer_header_takes_precedence_over_query() -> None:
     assert result.allowed is True
 
 
-# ── BearerTokenAuth: non-ASCII credential → clean 401, never a TypeError ──
-
-
-def test_bearer_non_ascii_header_credential_is_invalid_not_typeerror() -> None:
-    # ``hmac.compare_digest`` raises TypeError on a non-ASCII str; an attacker
-    # could otherwise force a 500 on the (try-less) WebRTC auth check. A
-    # non-ASCII credential must resolve to a clean 401, never propagate.
-    auth = BearerTokenAuth(token="sekrit")
-    result = auth.authorize(
-        from_aiohttp_request(_AiohttpReq({"Authorization": "Bearer café"}, {}))
-    )
-    assert result.allowed is False
-    assert result.reason == "invalid"
-
-
 def test_bearer_non_ascii_query_credential_is_invalid_not_typeerror() -> None:
     auth = BearerTokenAuth(token="sekrit", allow_query_token=True)
     result = auth.authorize(from_aiohttp_request(_AiohttpReq({}, {"token": "café"})))
     assert result.allowed is False
     assert result.reason == "invalid"
-
-
-def test_bearer_non_ascii_configured_token_is_invalid_not_typeerror() -> None:
-    # The guard must be two-sided: a non-ASCII *configured* token (operator
-    # misconfiguration) would otherwise make compare_digest raise TypeError on
-    # every request carrying an ASCII credential — a 500 on each authorized
-    # endpoint instead of a clean deny.
-    auth = BearerTokenAuth(token="café-secret")
-    result = auth.authorize(
-        from_aiohttp_request(_AiohttpReq({"Authorization": "Bearer sekrit"}, {}))
-    )
-    assert result.allowed is False
-    assert result.reason == "invalid"
-    # Even a byte-identical credential is denied rather than risking the
-    # TypeError; a non-ASCII token is not a usable secret for this policy.
-    result = auth.authorize(
-        from_aiohttp_request(_AiohttpReq({"Authorization": "Bearer café-secret"}, {}))
-    )
-    assert result.allowed is False
-
-
-# ── BearerTokenAuth: a blank token never authorizes ──────────────────
-
-
-def test_blank_token_does_not_authorize_empty_credential() -> None:
-    # ``compare_digest("", "")`` is True, so a blank-token policy would otherwise
-    # accept an empty ``Authorization: Bearer `` credential. A blank token is not
-    # a usable secret and must never authorize.
-    auth = BearerTokenAuth(token="")
-    empty = auth.authorize(from_aiohttp_request(_AiohttpReq({"Authorization": "Bearer "}, {})))
-    assert empty.allowed is False
-    bare = auth.authorize(from_aiohttp_request(_AiohttpReq({"Authorization": "Bearer"}, {})))
-    assert bare.allowed is False
 
 
 def test_whitespace_token_does_not_authorize() -> None:
@@ -210,7 +174,6 @@ async def test_authorized_bind_rejects_before_constructing_binder() -> None:
     assert called is False
 
 
-@pytest.mark.asyncio
 async def test_authorized_bind_preserves_backend_result_and_error() -> None:
     result = object()
     bound_hosts: list[str] = []
@@ -230,40 +193,6 @@ async def test_authorized_bind_preserves_backend_result_and_error() -> None:
     with pytest.raises(RuntimeError) as exc_info:
         await authorized_bind("127.0.0.1", auth=None, binder=failing_binder)
     assert exc_info.value is error
-
-
-# ── bearer_auth_from_env ─────────────────────────────────────────────
-
-
-def test_bearer_auth_from_env_reads_serve_token(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert EASYCAT_SERVE_TOKEN_ENV == "EASYCAT_SERVE_TOKEN"
-    monkeypatch.setenv("EASYCAT_SERVE_TOKEN", "from-env")
-    auth = bearer_auth_from_env()
-    assert auth is not None
-    assert auth.token == "from-env"
-
-
-def test_bearer_auth_from_env_returns_none_when_unset(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("EASYCAT_SERVE_TOKEN", raising=False)
-    assert bearer_auth_from_env() is None
-
-
-def test_bearer_auth_from_env_treats_whitespace_as_unset(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setenv("EASYCAT_SERVE_TOKEN", " \t ")
-    assert bearer_auth_from_env() is None
-    with pytest.raises(ValueError, match="without a token"):
-        enforce_bind_guard("0.0.0.0", auth=bearer_auth_from_env())
-
-
-def test_bearer_auth_from_env_ignores_the_server_token_typo(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # The env var is EASYCAT_SERVE_TOKEN, NOT EASYCAT_SERVER_TOKEN.
-    monkeypatch.delenv("EASYCAT_SERVE_TOKEN", raising=False)
-    monkeypatch.setenv("EASYCAT_SERVER_TOKEN", "wrong-var")
-    assert bearer_auth_from_env() is None
 
 
 # ── RequestLike adapters ─────────────────────────────────────────────
@@ -293,12 +222,9 @@ def test_from_websocket_adapter_handles_missing_credentials() -> None:
 def test_from_websocket_rejects_duplicate_authorization_headers_as_invalid(
     values: list[str],
 ) -> None:
-    """A repeated ``Authorization`` header must yield a clean ``"invalid"``.
+    """Two tokens are refused, even when one of them is right.
 
-    ``websockets`` ``Headers.get`` raises ``MultipleValuesError`` on a repeated
-    header, which used to escape the adapter and turn the handshake into an
-    HTTP 500 / close 1011. Ambiguous credentials are denied even when one copy
-    carries the valid token.
+    ``Headers.get`` raises for a repeated header, which must not become an HTTP 500.
     """
     from websockets.datastructures import Headers
 
@@ -334,12 +260,7 @@ def test_from_websocket_treats_lookup_error_from_partial_mapping_as_invalid() ->
 
 @pytest.mark.parametrize("message_type", ["email", "http.client"])
 def test_from_websocket_accepts_stdlib_message_headers(message_type: str) -> None:
-    """Stdlib ``Message`` headers (``get_all`` returns ``None`` when absent) work.
-
-    ``http.server`` hands request headers over as ``http.client.HTTPMessage``;
-    an absent ``Authorization`` must stay a clean ``"missing"`` (with the query
-    fallback intact), and present or repeated values behave like ``Headers``.
-    """
+    """``http.client.HTTPMessage`` returns ``None`` for a missing header, not an empty list."""
     import email.message
     import http.client
 

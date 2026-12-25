@@ -106,7 +106,6 @@ def _assert_before(events: list[str], first: str, second: str) -> None:
     )
 
 
-@pytest.mark.asyncio
 async def test_force_stop_signals_entire_task_cohort_before_awaiting_a_member() -> None:
     """Force stop is a broadcast barrier, not cancel-one/await-one sequencing."""
     session = Session(_full_config())
@@ -135,9 +134,9 @@ async def test_force_stop_signals_entire_task_cohort_before_awaiting_a_member() 
         "stop_ordering_scope_member",
         cohort_member("scope"),
     )
-    session._audio_router._pipeline_task = members["pipeline"]
+    session._audio_input._task = members["pipeline"]
     session._tts_scheduler.active_turn_task = members["tts"]
-    session._audio_router._outbound_task = members["outbound"]
+    session._audio_output._outbound_task = members["outbound"]
     await asyncio.sleep(0)
 
     await session.stop(force=True)
@@ -148,9 +147,8 @@ async def test_force_stop_signals_entire_task_cohort_before_awaiting_a_member() 
     assert all(task.cancelled() for task in members.values())
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("force", [False, True])
-async def test_stop_preserves_reviewed_partial_order(  # noqa: C901, PLR0915
+async def test_stop_preserves_reviewed_partial_order(
     force: bool,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -233,8 +231,8 @@ async def test_stop_preserves_reviewed_partial_order(  # noqa: C901, PLR0915
         lambda: record_async("tts.cancel"),
     )
     monkeypatch.setattr(
-        session._audio_router,
-        "stop_ingress",
+        session._audio_input,
+        "stop",
         lambda: record_async("ingress.stop"),
     )
     expected_force = force
@@ -243,16 +241,12 @@ async def test_stop_preserves_reviewed_partial_order(  # noqa: C901, PLR0915
         assert force is expected_force
         await record_async("outbound.stop")
 
-    monkeypatch.setattr(
-        session._audio_router,
-        "stop_outbound",
-        stop_outbound,
-    )
+    monkeypatch.setattr(session._audio_output, "stop", stop_outbound)
 
-    original_helpers_stop = session._stop_helpers
+    original_helpers_stop = session._lifecycle._stop_helpers
     original_queue_close = session._outbound_queue.close
     original_manager_shutdown = session._turn_manager.shutdown
-    original_mark_closed = session._mark_closed
+    original_journal_close = journal.close
 
     def stop_helpers() -> None:
         record("helpers.stop")
@@ -266,18 +260,19 @@ async def test_stop_preserves_reviewed_partial_order(  # noqa: C901, PLR0915
         record("manager.shutdown")
         await original_manager_shutdown()
 
-    def mark_closed() -> None:
-        record("session.closed")
-        original_mark_closed()
+    def close_journal() -> None:
+        assert not session._closed
+        original_journal_close()
 
-    monkeypatch.setattr(session, "_stop_helpers", stop_helpers)
+    monkeypatch.setattr(session._lifecycle, "_stop_helpers", stop_helpers)
     monkeypatch.setattr(session._outbound_queue, "close", close_queue)
     monkeypatch.setattr(session._turn_manager, "shutdown", shutdown_manager)
-    monkeypatch.setattr(session, "_mark_closed", mark_closed)
+    monkeypatch.setattr(journal, "close", close_journal)
     session._turn_lifecycle = _OrderingTurnLifecycle(session._turn_lifecycle, record)  # type: ignore[assignment]
 
     await session.stop(force=force)
 
+    assert session._closed
     branch_edges: tuple[tuple[str, str], ...]
     helper_edges: tuple[tuple[str, str], ...]
     if force:
@@ -308,7 +303,6 @@ async def test_stop_preserves_reviewed_partial_order(  # noqa: C901, PLR0915
         ("manager.shutdown", "agent.close"),
         ("identity.clear", "journal.finalize"),
         ("journal.finalize", "journal.close"),
-        ("journal.close", "session.closed"),
     )
     for first, second in (*branch_edges, *helper_edges, *common_edges):
         _assert_before(events, first, second)
@@ -362,7 +356,6 @@ class _FailingCloseAgent:
         raise RuntimeError("agent close boom")
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("force", [False, True])
 async def test_stop_closes_an_action_executor_once(force: bool) -> None:
     executor = _RecordingExecutor(lambda name: None)
@@ -373,7 +366,6 @@ async def test_stop_closes_an_action_executor_once(force: bool) -> None:
     assert executor.close_count == 1
 
 
-@pytest.mark.asyncio
 async def test_agent_close_failure_does_not_skip_executor_close() -> None:
     executor = _RecordingExecutor(lambda name: None)
     session = Session(_full_config(agent=_FailingCloseAgent(), action_executors=[executor]))
@@ -384,7 +376,6 @@ async def test_agent_close_failure_does_not_skip_executor_close() -> None:
     assert executor.close_count == 1
 
 
-@pytest.mark.asyncio
 async def test_first_executor_close_failure_still_closes_remaining_executors() -> None:
     failing = _RecordingExecutor(lambda name: None, close_error=RuntimeError("boom"))
     healthy = _RecordingExecutor(lambda name: None)
@@ -397,7 +388,6 @@ async def test_first_executor_close_failure_still_closes_remaining_executors() -
     assert healthy.close_count == 1
 
 
-@pytest.mark.asyncio
 async def test_both_agent_and_executor_close_failures_are_preserved() -> None:
     failing = _RecordingExecutor(lambda name: None, close_error=RuntimeError("executor boom"))
     session = Session(_full_config(agent=_FailingCloseAgent(), action_executors=[failing]))

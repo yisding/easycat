@@ -2,7 +2,12 @@
 
 ``factory`` is the table of providers, and :func:`create_tts` builds one from a name
 such as ``"cartesia/sonic-3"`` or from a config. A provider takes text and returns audio
-chunks. :class:`TTSBase` in ``base`` is the class to start your own from.
+chunks. A new one starts from the class that fits its service:
+
+- ``_http_base``: one HTTP request for each sentence, as with OpenAI.
+- ``_websocket_base``: one socket that speaks one sentence at a time, as with Deepgram.
+- ``_multi_context_base``: one socket that many sentences share, as with Cartesia.
+- :class:`TTSBase` in ``base``: anything else, and every provider outside this package.
 
 A provider is imported only when it is accessed, so that ``import easycat.tts`` stays
 light.
@@ -20,6 +25,7 @@ if TYPE_CHECKING:
     from easycat.tts.cartesia import CartesiaTTSConfig as CartesiaTTSConfig
     from easycat.tts.deepgram import DeepgramTTS as DeepgramTTS
     from easycat.tts.deepgram import DeepgramTTSConfig as DeepgramTTSConfig
+    from easycat.tts.elevenlabs import ElevenLabsHTTPTTS as ElevenLabsHTTPTTS
     from easycat.tts.elevenlabs import ElevenLabsTTS as ElevenLabsTTS
     from easycat.tts.elevenlabs import ElevenLabsTTSConfig as ElevenLabsTTSConfig
     from easycat.tts.factory import available_tts_providers as available_tts_providers
@@ -35,6 +41,7 @@ else:
             "CartesiaTTSConfig": "easycat.tts.cartesia",
             "DeepgramTTS": "easycat.tts.deepgram",
             "DeepgramTTSConfig": "easycat.tts.deepgram",
+            "ElevenLabsHTTPTTS": "easycat.tts.elevenlabs",
             "ElevenLabsTTS": "easycat.tts.elevenlabs",
             "ElevenLabsTTSConfig": "easycat.tts.elevenlabs",
             "OpenAITTS": "easycat.tts.openai",

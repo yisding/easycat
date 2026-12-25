@@ -28,17 +28,10 @@ TURN_AUDIO_LOG_MAXLEN = 10_000
 
 @runtime_checkable
 class TurnHandle(Protocol):
-    """The contract between Session and turn-running collaborators.
-
-    Session is the single authority on the active turn.  Collaborators read
-    and write through this handle rather than holding ``Session`` refs.
-    """
+    """How the parts of a session read and change the current turn, which the session keeps."""
 
     @property
     def current(self) -> TurnContext | None: ...
-
-    @property
-    def no_turn(self) -> TurnContext: ...
 
     def begin(self, turn_id: str, cancel_token: CancelToken | None = None) -> TurnContext: ...
 
@@ -69,10 +62,8 @@ class TurnContext:
         "pending_stt_segment_futures",
         "playback_ack_log",
         "playback_mark_to_bytes",
-        "stt_final_time",
         "stt_has_uncommitted_audio",
         "stt_segments",
-        "stt_track",
     )
 
     def __init__(self, turn_id: str, cancel_token: CancelToken) -> None:
@@ -83,9 +74,7 @@ class TurnContext:
 
         # Timing markers (set as the turn progresses)
         self.end_time: float | None = None
-        self.stt_final_time: float | None = None
         self.stt_segments: list[str] = []
-        self.stt_track: str | None = None
         self.stt_has_uncommitted_audio = False
         self.first_agent_time: float | None = None
         self.first_tts_audio_time: float | None = None
@@ -112,12 +101,10 @@ class TurnContext:
     def record_barge_in(self) -> None:
         self.last_barge_in_time = time.monotonic()
 
-    def append_stt_segment(self, text: str, *, track: str | None = None) -> None:
+    def append_stt_segment(self, text: str) -> None:
         normalized = " ".join(text.split())
         if normalized:
             self.stt_segments.append(normalized)
-        if track is not None:
-            self.stt_track = track
 
     @property
     def transcript_text(self) -> str:

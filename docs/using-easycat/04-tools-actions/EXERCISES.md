@@ -37,8 +37,8 @@ Say goodbye and follow the request:
 agent tool -> SessionActions queue -> end of the turn -> goodbye plays -> session stops
 ```
 
-Now replace `session_actions=actions` with `session_actions=SessionActions()`. Predict
-what the bot says and what it does. Put it back afterwards.
+Now delete the line `session_actions=SessionActions,`. Predict what the bot says and what it
+does. Put it back afterwards.
 
 ## 5. Tool or action?
 
@@ -61,7 +61,7 @@ ask the bot who it knows.
 - Exercise 3: after the interruption there is no `[tool result]`, because the tool was
   cancelled while it waited. If it had already changed something, that change would
   still be there.
-- Exercise 4: the bot says goodbye and then stays on the line. The tool filled a queue
-  that the session does not read.
+- Exercise 4: the tool fails, because `ctx.context` is empty. The agent gets the error as the
+  tool's result. It may still say goodbye, and it stays on the line.
 - Exercise 5: a tool, an action, and a tool. The third needs the result, and actions do
   not report back to the agent.

@@ -1,9 +1,4 @@
-"""Tests for the test-support audio helpers in ``tests/e2e/_audio.py``.
-
-These helpers are used by the live-provider benchmarks; they need to
-be deterministic on their own so benchmark flakiness stays isolated
-to the network-facing parts.
-"""
+"""The audio helpers of the live tests, without a live provider."""
 
 from __future__ import annotations
 

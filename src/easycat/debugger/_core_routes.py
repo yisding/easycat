@@ -1,31 +1,22 @@
-"""Read-only debugger HTTP routes.
-
-This module deliberately receives aiohttp's ``web`` namespace from the app
-composer. Importing debugger helpers therefore remains safe when the optional
-debugger extra is not installed.
-"""
+"""The page, and the tables it shows."""
 
 from __future__ import annotations
 
 import asyncio
-import logging
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from easycat.bundles.issues import build_issues
-from easycat.bundles.turn_timeline import summarise_turns, turn_waterfall
-from easycat.debugger._route_group import RouteGroup
-from easycat.debugger._sources import _safe_ref
-from easycat.debugger.records import (
-    _UNSAFE_REGEX_MESSAGE,
-    _build_transcript,
-    _filter_and_paginate,
-    _filter_records,
-    _search_records,
+from easycat.bundles.turn_timeline import (
+    extract_turn_transcripts,
+    summarise_turns,
+    turn_waterfall,
 )
-
-logger = logging.getLogger(__name__)
+from easycat.debugger._route_group import RouteGroup
+from easycat.debugger.records import _search_records
+from easycat.journal.artifacts import is_artifact_ref
+from easycat.journal.record_fields import record_stage
 
 _STATIC_DIR = Path(__file__).parent / "static"
 
@@ -43,18 +34,30 @@ class _RecordsQuery:
     limit: int | None
     offset: int
 
+    def matches(self, record: dict[str, Any]) -> bool:
+        """Return whether the record passes all filters except the search."""
+        return (
+            (self.from_seq is None or record["sequence"] >= self.from_seq)
+            and (self.to_seq is None or record["sequence"] <= self.to_seq)
+            and (self.turn_id is None or record.get("turn_id") == self.turn_id)
+            and (not self.names or record.get("name") in self.names)
+            and (self.stage is None or record_stage(record) == self.stage)
+            and (not self.errors_only or bool(record.get("error")))
+        )
 
-def _parse_records_query(params: Any) -> _RecordsQuery:
+
+def _parse_records_query(params: Any, *, web: Any) -> _RecordsQuery:
+    """Return the filters that a request names, or answer 400."""
     try:
         from_seq = int(params["from"]) if "from" in params else None
         to_seq = int(params["to"]) if "to" in params else None
         limit = int(params["limit"]) if "limit" in params else None
         offset = int(params["offset"]) if "offset" in params else 0
-    except ValueError as exc:
-        raise ValueError("from/to/limit/offset must be integers") from exc
+    except ValueError:
+        raise web.HTTPBadRequest(text="from/to/limit/offset must be integers") from None
 
     if offset < 0 or (limit is not None and limit <= 0):
-        raise ValueError("invalid query parameters")
+        raise web.HTTPBadRequest(text="invalid query parameters")
 
     return _RecordsQuery(
         stage=params.get("stage") or None,
@@ -71,10 +74,8 @@ def _parse_records_query(params: Any) -> _RecordsQuery:
 
 
 class CoreRoutes(RouteGroup):
-    """The read-only source inspection API and the page that calls it."""
-
     def route_table(self) -> list[Any]:
-        routes = [
+        return [
             self.web.get("/", self.index),
             self.web.get("/api/manifest", self.manifest),
             self.web.get("/api/records", self.records),
@@ -83,10 +84,8 @@ class CoreRoutes(RouteGroup):
             self.web.get("/api/transcript", self.transcript),
             self.web.get("/api/issues", self.issues),
             self.web.get("/api/artifact/{ref}", self.artifact),
+            self.web.static("/static/", path=_STATIC_DIR),
         ]
-        if _STATIC_DIR.is_dir():
-            routes.append(self.web.static("/static/", path=_STATIC_DIR, show_index=False))
-        return routes
 
     async def index(self, _request: Any) -> Any:
         return self.web.FileResponse(_STATIC_DIR / "index.html")
@@ -95,62 +94,25 @@ class CoreRoutes(RouteGroup):
         return self.web.json_response(self.source.manifest())
 
     async def records(self, request: Any) -> Any:
-        try:
-            query = _parse_records_query(request.query)
-        except ValueError as exc:
-            logger.warning("Invalid records query: %s", exc)
-            return self.web.Response(status=400, text=str(exc))
-
+        query = _parse_records_query(request.query, web=self.web)
+        matches = [record for record in self.source.records() if query.matches(record)]
         scan_truncated = False
-        try:
-            if query.search is None:
-                page, total = _filter_and_paginate(
-                    self.source.records(),
-                    stage=query.stage,
-                    turn_id=query.turn_id,
-                    name=query.names or None,
-                    from_seq=query.from_seq,
-                    to_seq=query.to_seq,
-                    errors_only=query.errors_only,
-                    limit=query.limit,
-                    offset=query.offset,
+        if query.search is not None:
+            try:
+                # A long journal takes a while.
+                matches, scan_truncated = await asyncio.to_thread(
+                    _search_records, matches, query=query.search, use_regex=query.use_regex
                 )
-            else:
-                subset = _filter_records(
-                    self.source.records(),
-                    stage=query.stage,
-                    turn_id=query.turn_id,
-                    name=query.names or None,
-                    from_seq=query.from_seq,
-                    to_seq=query.to_seq,
-                    errors_only=query.errors_only,
-                    limit=None,
-                    offset=0,
+            except ValueError:
+                return self.web.Response(
+                    status=400,
+                    text="the search is too long, or its regular expression cannot be used",
                 )
-                matched, scan_truncated = await asyncio.to_thread(
-                    _search_records,
-                    subset,
-                    query=query.search,
-                    use_regex=query.use_regex,
-                )
-                total = len(matched)
-                page = matched[query.offset :]
-                if query.limit is not None:
-                    page = page[: query.limit]
-        except ValueError as exc:
-            logger.warning("Invalid records query: %s", exc)
-            if str(exc) in {"invalid regex", _UNSAFE_REGEX_MESSAGE}:
-                text = str(exc)
-            else:
-                text = "invalid query parameters"
-            return self.web.Response(status=400, text=text)
+        end = None if query.limit is None else query.offset + query.limit
         return self.web.json_response(
             {
-                "records": page,
-                "page_size": len(page),
-                "total": total,
-                "offset": query.offset,
-                "limit": query.limit,
+                "records": matches[query.offset : end],
+                "total": len(matches),
                 "scan_truncated": scan_truncated,
             }
         )
@@ -162,7 +124,9 @@ class CoreRoutes(RouteGroup):
         return self.web.json_response({"timeline": turn_waterfall(self.source.records())})
 
     async def transcript(self, _request: Any) -> Any:
-        return self.web.json_response({"transcripts": _build_transcript(self.source.records())})
+        return self.web.json_response(
+            {"transcripts": extract_turn_transcripts(self.source.records())}
+        )
 
     async def issues(self, _request: Any) -> Any:
         return self.web.json_response(
@@ -173,9 +137,8 @@ class CoreRoutes(RouteGroup):
         )
 
     async def artifact(self, request: Any) -> Any:
-        try:
-            ref = _safe_ref(request.match_info["ref"])
-        except ValueError:
+        ref = request.match_info["ref"]
+        if not is_artifact_ref(ref):
             return self.web.Response(status=400, text="invalid artifact ref")
         blob = self.source.artifact(ref)
         if blob is None:

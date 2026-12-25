@@ -26,6 +26,7 @@ import time
 from collections.abc import Mapping
 from typing import Any, Literal
 
+from easycat._internal.extras import install_hint
 from easycat.events import (
     CallAnswered,
     CallEnded,
@@ -36,7 +37,6 @@ from easycat.events import (
     TransportDegraded,
     VoicemailDetected,
 )
-from easycat.telephony._install import TELNYX_INSTALL_HINT
 from easycat.telephony.outbound import SIP_BLOCK_REASONS
 
 logger = logging.getLogger(__name__)
@@ -88,7 +88,10 @@ def _ed25519_public_key_type() -> Any:
     try:
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
     except ImportError as exc:  # pragma: no cover - exercised via hint text
-        raise ImportError(TELNYX_INSTALL_HINT) from exc
+        raise ImportError(
+            "The 'cryptography' package is required to check the signature of a Telnyx "
+            "webhook. " + install_hint("telnyx")
+        ) from exc
     return Ed25519PublicKey
 
 
@@ -140,7 +143,7 @@ def verify_telnyx_webhook_signature(
         key = Ed25519PublicKey.from_public_bytes(base64.b64decode(public_key, validate=True))
         provided_signature = base64.b64decode(signature.strip(), validate=True)
         key.verify(provided_signature, f"{timestamp}|".encode() + payload)
-    except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+    except Exception:
         return False
     return True
 
@@ -220,7 +223,7 @@ def decode_client_state(raw: Any) -> dict[str, Any]:
         return {}
     try:
         decoded = json.loads(base64.b64decode(raw, validate=True).decode("utf-8"))
-    except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+    except Exception:
         return {}
     return decoded if isinstance(decoded, dict) else {}
 
@@ -421,8 +424,9 @@ def call_left_behind(envelope: Mapping[str, Any]) -> str | None:
         return _call_sid_from(envelope, payload)
     if envelope.get("event_type") == "call.hangup":
         event = _parse_hangup_event(payload, envelope, session_id=None)
+        failed = isinstance(event, CallFailed) or payload.get("hangup_cause") == "unspecified"
         transferred = decode_client_state(payload.get("client_state")).get(_TRANSFERRED_CALL)
-        if isinstance(event, CallFailed) and isinstance(transferred, str) and transferred:
+        if failed and isinstance(transferred, str) and transferred:
             return transferred
     return None
 

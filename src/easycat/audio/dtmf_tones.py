@@ -1,21 +1,9 @@
-"""In-band DTMF tone synthesis (ITU-T Q.23) for telephony media streams.
+"""Key tones for a phone call, as audio at 8 kHz (ITU-T Q.23).
 
-A session renders key presses with it, and :mod:`easycat.telephony` exports its
-public names.
+A session sends them when the bot presses keys, and :mod:`easycat.telephony` exports the public
+names. The length of the audio is always exactly ``dtmf_sequence_duration_ms(...)``.
 
-The renderer produces 8 kHz little-endian PCM16 (or G.711 mu-law) with a
-lead-in, raised-cosine ramped dual tones, inter-key gaps, optional ``w``/``W``
-pauses and a tail. Every duration is a whole number of milliseconds, so the
-rendered length is always exactly ``dtmf_sequence_duration_ms(...) * 8``
-samples.
-
-Input is validated all-or-nothing against the same alphabet as
-``easycat.telephony.dtmf.VALID_DTMF_OUTPUT_CHARS``; error messages never echo
-the requested digits, which may be PINs or account numbers.
-
-:class:`DTMFTonePlayback` is the handle a transport-backed playback returns:
-it reports how many keys were rendered, how long the burst lasts and resolves
-to a :data:`DTMFPlaybackOutcome` once the far end has (or has not) played it.
+No error message repeats the digits, because they can be a PIN or an account number.
 """
 
 from __future__ import annotations
@@ -38,6 +26,8 @@ __all__ = [
     "DTMF_SAMPLE_RATE",
     "MAX_DTMF_DIGITS",
     "MAX_DTMF_INTER_DIGIT_DELAY_MS",
+    "VALID_DTMF_DIGITS",
+    "VALID_DTMF_OUTPUT_CHARS",
     "DTMFPlaybackCancelled",
     "DTMFPlaybackOutcome",
     "DTMFToneConfig",
@@ -69,10 +59,15 @@ DTMF_FREQUENCIES: Mapping[str, tuple[int, int]] = MappingProxyType(
 DTMF_PAUSES_MS: Mapping[str, int] = MappingProxyType({"w": 500, "W": 1000})
 """Pause markers (Twilio ``<Play digits>`` semantics): ``w`` = 0.5 s, ``W`` = 1 s."""
 
-# Mirrors ``easycat.session.actions`` (which mirrors the telephony limits) so
-# this module does not import either package. A test guards against drift.
+VALID_DTMF_DIGITS = frozenset(DTMF_FREQUENCIES)
+VALID_DTMF_OUTPUT_CHARS = VALID_DTMF_DIGITS | frozenset(DTMF_PAUSES_MS)
+"""What the bot may send: keys, and pauses between them."""
+
 MAX_DTMF_DIGITS = 128
 MAX_DTMF_INTER_DIGIT_DELAY_MS = 10_000
+
+#: Playback marks with this prefix belong to EasyCat: they report when tones were heard.
+DTMF_MARK_PREFIX = "easycat_dtmf_"
 
 # Peak amplitude of a 0 dBm0 sine in 16-bit linear PCM for G.711 mu-law.
 _ZERO_DBM0_PEAK = 22662.0
@@ -97,12 +92,10 @@ DTMFPlaybackOutcome = Literal["played", "timeout", "disconnected", "estimated"]
 
 
 class DTMFPlaybackCancelled(RuntimeError):
-    """An in-band DTMF burst was called off before its first frame was sent.
+    """The keys were called off before their first tone was sent.
 
-    Raised when the caller's ``should_continue`` predicate returns ``False``
-    while the burst waits for queued speech to drain or for the playout
-    fence. No tone frame was sent and no clear guard was armed. The message
-    never echoes the digits.
+    Raised when ``should_continue`` of the caller returns False while the tones wait for the
+    speech before them to end.
     """
 
 
@@ -133,27 +126,17 @@ def _dbm0_to_peak(level_dbm0: float) -> float:
 
 @dataclass(frozen=True)
 class DTMFToneConfig:
-    """Timing and level of synthesized in-band DTMF tones.
-
-    The defaults follow ITU-T Q.24 with comfortable margins: 100 ms tones and
-    gaps, the low group at -7 dBm0 and the high group at -5 dBm0 (+2 dB
-    forward twist), and 2 ms raised-cosine ramps so key edges do not splatter.
+    """Length and level of the tones. The defaults follow ITU-T Q.24, with some margin.
 
     Attributes:
-        tone_ms: Duration of each key's dual tone, 40-500 ms.
-        gap_ms: Minimum silence between consecutive keys, 40-10000 ms.
+        tone_ms: Length of each key, 40-500 ms.
+        gap_ms: Silence between two keys, at least 40-10000 ms.
         lead_in_ms: Silence before the first key, 0-1000 ms.
         tail_ms: Silence after the last key, 0-1000 ms.
-        low_level_dbm0: Low-group (row) level, -20 to -3 dBm0.
-        high_level_dbm0: High-group (column) level, -20 to -3 dBm0.
-        ramp_ms: Raised-cosine attack and release per tone, 0-10 ms.
-        max_total_ms: Upper bound on a rendered sequence, 100-600000 ms.
-            Rendering a longer sequence raises :class:`ValueError`.
-
-    Raises:
-        TypeError: A field has the wrong type (booleans are rejected).
-        ValueError: A field is out of range or not finite, or the combined
-            tone level would clip the mu-law encoder.
+        low_level_dbm0: Level of the lower of the two tones, -20 to -3 dBm0.
+        high_level_dbm0: Level of the higher one, -20 to -3 dBm0.
+        ramp_ms: How long a tone takes to get loud and quiet, 0-10 ms. A hard edge clicks.
+        max_total_ms: Longest sequence to render, 100-600000 ms.
     """
 
     tone_ms: int = 100
@@ -193,18 +176,12 @@ _DEFAULT_CONFIG = DTMFToneConfig()
 
 @dataclass(frozen=True, kw_only=True)
 class DTMFTonePlayback:
-    """Handle for one in-band DTMF burst handed to a transport.
-
-    Returned once the tone frames were accepted for sending. ``wait()``
-    resolves when the transport reports the far end played them (or that it
-    could not). Construct it with a future the delivery path resolves; the
-    future is never cancelled by waiting on the handle.
+    """What you get when keys were sent. :meth:`wait` tells whether they were played.
 
     Attributes:
-        key_count: Number of DTMF keys in the burst (pause markers excluded).
-        duration_ms: Nominal length of the rendered burst.
-        mark_name: Playback mark that confirms completion, when the transport
-            supports marks; ``None`` otherwise.
+        key_count: How many keys were sent, without the pauses.
+        duration_ms: How long the audio is.
+        mark_name: The mark that the phone provider confirms, or None when it has no marks.
         delivery: Always ``"in_band"``.
     """
 
@@ -219,13 +196,10 @@ class DTMFTonePlayback:
         return self._done.done()
 
     async def wait(self, timeout: float | None = None) -> DTMFPlaybackOutcome:
-        """Wait up to *timeout* seconds for the playback outcome.
+        """Wait until the keys were played, for at most *timeout* seconds.
 
-        Returns ``"timeout"`` when the outcome is still unknown at the
-        deadline; the underlying future keeps running, so a later ``wait()``
-        can still observe ``"played"``. A delivery future that was cancelled
-        or failed reports ``"disconnected"``. Cancelling the caller never
-        cancels the delivery.
+        After ``"timeout"`` you can call it again. ``"disconnected"`` means that nobody will ever
+        know. A cancelled wait does not stop the tones.
         """
         if timeout is not None:
             _require_float("timeout", timeout, 0.0, math.inf)
@@ -246,9 +220,8 @@ def _validate_digits(digits: object) -> str:
         raise ValueError("DTMF digits must not be empty")
     if len(digits) > MAX_DTMF_DIGITS:
         raise ValueError(f"DTMF digits must be {MAX_DTMF_DIGITS} characters or fewer")
-    for char in digits:
-        if char not in DTMF_FREQUENCIES and char not in DTMF_PAUSES_MS:
-            raise ValueError(_INVALID_DIGITS_MESSAGE)
+    if not VALID_DTMF_OUTPUT_CHARS.issuperset(digits):
+        raise ValueError(_INVALID_DIGITS_MESSAGE)
     return digits
 
 
@@ -299,12 +272,7 @@ def _layout(
 
 
 def count_dtmf_keys(digits: str) -> int:
-    """Return how many DTMF keys *digits* contains (pause markers excluded).
-
-    Raises:
-        TypeError: *digits* is not a string.
-        ValueError: *digits* is empty, too long or has unsupported characters.
-    """
+    """Return how many keys *digits* has, without the pauses ``w`` and ``W``."""
     return sum(1 for char in _validate_digits(digits) if char in DTMF_FREQUENCIES)
 
 
@@ -314,16 +282,7 @@ def dtmf_sequence_duration_ms(
     inter_digit_delay_ms: int = 0,
     config: DTMFToneConfig | None = None,
 ) -> int:
-    """Return the exact length in milliseconds of the rendered sequence.
-
-    Computed from the layout without synthesizing audio. Unlike the
-    renderers, this does not enforce ``config.max_total_ms``.
-
-    Raises:
-        TypeError: *digits* is not a string, *inter_digit_delay_ms* is not an
-            integer, or *config* has the wrong type.
-        ValueError: *digits* or *inter_digit_delay_ms* is invalid.
-    """
+    """Return how long the audio of *digits* is. ``config.max_total_ms`` is not checked."""
     _, segments = _layout(digits, inter_digit_delay_ms, config)
     return sum(duration for _, duration in segments)
 
@@ -368,22 +327,13 @@ def render_dtmf_pcm16(
     inter_digit_delay_ms: int = 0,
     config: DTMFToneConfig | None = None,
 ) -> bytes:
-    """Render *digits* as 8 kHz mono little-endian PCM16 DTMF audio.
+    """Return the tones for *digits* as mono PCM16 at 8 kHz.
 
-    Layout: ``lead_in_ms`` of silence, each key's ``tone_ms`` dual tone, and
-    ``max(gap_ms, inter_digit_delay_ms)`` of silence between consecutive keys
-    (the delay is clamped to 10000 ms). Each ``w``/``W`` adds 500/1000 ms of
-    silence on top. The sequence ends with ``tail_ms`` of silence.
+    Between two keys there is silence for ``gap_ms`` or ``inter_digit_delay_ms``, whichever is
+    longer. ``w`` adds 500 ms and ``W`` 1000 ms.
 
-    Validation is all-or-nothing: nothing is rendered if any character is
-    outside ``0-9 * # A-D w W``. Error messages never echo the digits.
-
-    Raises:
-        TypeError: *digits* is not a string, *inter_digit_delay_ms* is not an
-            integer, or *config* has the wrong type.
-        ValueError: *digits* is empty, longer than 128 characters or has an
-            unsupported character; *inter_digit_delay_ms* is negative; or the
-            sequence exceeds ``config.max_total_ms``.
+    Raises ``ValueError`` for a character other than ``0-9 * # A-D w W``, for more than 128
+    characters, and for a sequence longer than ``config.max_total_ms``.
     """
     return _render(digits, inter_digit_delay_ms, config)
 

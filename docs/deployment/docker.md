@@ -1,172 +1,90 @@
-# Running EasyCat in Docker
+# Docker
 
-This guide packages the WebSocket example (`examples/ws_server.py`) as a
-container.  Silero VAD and Smart-Turn ONNX models ship inside
-the `easycat` package, so they are embedded in the image — nothing is
-fetched at first-request time besides the calls to OpenAI.
+The image in [`docker/`](../../docker) runs [`examples/ws_server.py`](../../examples/ws_server.py): a bot behind a
+WebSocket, on port 8765. Use it as it is to try the image, and then [put your own bot in](#your-own-bot).
 
-## Quickstart
+## Start it
 
-```bash
-export OPENAI_API_KEY=sk-...
-export EASYCAT_SERVE_TOKEN=$(uv run python - <<'PY'
-import secrets
-print(secrets.token_urlsafe(32))
-PY
-)
-docker compose -f docker/compose.yaml up --build
-```
-
-The compose service publishes the container only on host loopback
-(`127.0.0.1:8765`) and requires the token above before it creates a
-provider-backed EasyCat session.  Non-browser clients should send
-`Authorization: Bearer $EASYCAT_SERVE_TOKEN`.
-Inside the container, Compose explicitly sets `EASYCAT_WS_HOST=0.0.0.0`
-so Docker's loopback-published host port can reach the process; keep the
-host-side bind on loopback or put equivalent ingress controls in front.
-Compose also sets `EASYCAT_WS_ALLOW_QUERY_TOKEN=1` for the bundled browser
-demo. This opt-in is appropriate only because the published host port remains
-loopback-only; production clients should keep it unset and use the bearer
-header.
-
-For the browser example, serve the static client from the repo in a
-second terminal:
+Write the two secrets into `docker/.env`. Git and the image leave that file out:
 
 ```bash
-python -m http.server 8080 --directory examples
-```
-
-Then open
-`http://localhost:8080/ws_browser_client.html?token=<EASYCAT_SERVE_TOKEN>`.
-The page derives the WebSocket host from `localhost` and connects to
-`ws://localhost:8765` automatically.
-
-Browsers cannot set headers on the WebSocket handshake, so
-`ws_browser_client.html` uses the token query parameter. The example server
-maps the explicit `EASYCAT_WS_ALLOW_QUERY_TOKEN=1` environment setting to
-`allow_query_token=True`; without that opt-in, query auth remains off. This
-keeps a direct `uv run python examples/ws_server.py` launch header-only unless
-the developer deliberately enables the local browser flow.
-The same browser limitation applies whenever a bundled-browser demo is
-token-protected: it needs the explicit query-token opt-in even on loopback.
-
-To stop:
-
-```bash
-docker compose -f docker/compose.yaml down
-```
-
-Press `Ctrl-C` in the static-client terminal if you started one.
-
-## Secrets: use a `.env` file, don't bake them in
-
-Prefer an env file passed to Compose over passing secrets as build args:
-
-```bash
-# docker/.env  — git-ignored, never copied into the image
 OPENAI_API_KEY=sk-...
-EASYCAT_SERVE_TOKEN=<random-long-token>
-# Optional: EASYCAT_WS_MAX_SESSIONS=10
+EASYCAT_SERVE_TOKEN=...   # a password for your clients, such as the output of: openssl rand -hex 24
 ```
-
-Then point Compose at that file explicitly:
 
 ```bash
 docker compose --env-file docker/.env -f docker/compose.yaml up --build
 ```
 
-The repo's `.dockerignore` excludes `.env` and `.env.*` files at any depth
-from the build context as a second line of defence while still allowing
-`.env.example` templates — if you fork the Dockerfile to use a wildcard
-`COPY . /app`, secrets still won't ship.
-It also excludes local TLS certificate and private-key files matching
-`**/*.pem` and `**/*.key`.
-It also excludes common local tool caches and coding-agent state such as
-`.hypothesis/`, `.mypy_cache/`, `.pytest_cache/`, `.ruff_cache/`,
-`.uv-cache/`, `.agents/`, `.codex`, `.codex/`, `.claude/`, and
-`.pipecat-bench/` so local generated state is not uploaded as part of
-`docker compose ... up --build`.
-Generated reports and docs sites such as `.coverage`, `.coverage.*`,
-`coverage.xml`, `htmlcov/`, and `site/` are excluded for the same reason.
-
-Never use `ARG OPENAI_API_KEY=...` in the Dockerfile: build args are
-recoverable from image history.
-
-## What the image contains
-
-- `python:3.14-slim-bookworm` runtime (the default `silero-vad` extra needs
-  onnxruntime, which has no Python 3.15 wheels yet)
-- EasyCat installed with the Dockerfile `EXTRAS` default: `openai`,
-  `openai-agents`, `silero-vad`, `rnnoise`
-- Bundled Silero VAD and Smart-Turn v3.2 ONNX models
-- Runs as a non-root `easycat` user (uid 1000)
-- Exposes TCP 8765 (WebSocket PCM16 audio); compose binds it to host loopback by default
-- `HEALTHCHECK` running `docker/healthcheck.py` every 30s (see
-  [Container health checks](#container-health-checks) below)
-- `VOLUME /app/.easycat`, pre-created and owned by the `easycat` user (see
-  [Persisting the journal across restarts](#persisting-the-journal-across-restarts))
-
-Final image size is roughly 450 MB on amd64.
-
-## Container health checks
-
-`docker compose ps` and an orchestrator should see real server state, not just
-"the process is still running". The image runs `docker/healthcheck.py` as its
-`HEALTHCHECK`. It asks the server's own `GET /health/live` on `EASYCAT_WS_HOST`
-(`0.0.0.0` is treated as loopback for the probe itself) and `EASYCAT_WS_PORT`,
-and requires a 2xx answer.
-
-If you swap the image's `CMD` for a server on another port, point the same
-script at it; no image rebuild is needed:
+To talk to it, serve the page from the examples in a second terminal, and open
+`http://localhost:8080/ws_browser_client.html?token=<EASYCAT_SERVE_TOKEN>`:
 
 ```bash
-docker run ... -e EASYCAT_HEALTH_URL=http://127.0.0.1:8080/health/live easycat:ws
+python -m http.server 8080 --directory examples
 ```
 
-The browser, WebSocket, Twilio, and Telnyx servers all answer it. A WebTransport
-server has no plain HTTP listener, so it needs a probe of your own.
+`docker compose -f docker/compose.yaml down` stops it.
 
-The container probe asks for liveness on purpose. Some orchestrators replace an
-unhealthy container, and a server that is only full or draining still has
-callers. Point your load balancer at `GET /health/ready` instead: it answers 503
-while the server is draining or at capacity, so new callers go elsewhere (see
-[Health and metrics](production-servers.md#health-and-metrics)).
+Only your own computer can connect, because `compose.yaml` publishes the port on `127.0.0.1`. It also sets
+`EASYCAT_WS_ALLOW_QUERY_TOKEN=1`, so that the page can send the token in its address. Remove that line before you let
+other machines connect, and see [Production servers](production-servers.md) for what else they need: HTTPS in front, and
+clients that send `Authorization: Bearer <token>`.
 
-Compose's `healthcheck:` block in `docker/compose.yaml` only overrides the timing
-(`interval`/`timeout`/`retries`/`start_period`).
+| Variable | Default | What it is |
+|---|---|---|
+| `EASYCAT_WS_HOST`, `EASYCAT_WS_PORT` | `0.0.0.0` in Compose, 8765 | where the server listens inside the container |
+| `EASYCAT_WS_MAX_SESSIONS` | 10 in Compose | callers at the same time |
+| `EASYCAT_DATA_DIR` | `.easycat` | where recordings go |
+
+Never pass a key as a build argument. Everybody who has the image can read it.
+
+## Your own bot
+
+Replace `examples/ws_server.py`, or copy your program into the image and change `CMD`. The providers need nothing but
+their keys, so `VoiceApp(agent, stt="deepgram/nova-3", tts="elevenlabs")` works in this image as soon as
+`DEEPGRAM_API_KEY` and `ELEVENLABS_API_KEY` are set.
+
+The image has the extras `openai`, `openai-agents` and `silero-vad`. Name the ones that you need when you build:
+
+```bash
+docker build -f docker/Dockerfile -t my-bot \
+  --build-arg EXTRAS="--extra pydantic-ai --extra silero-vad --extra rnnoise" .
+```
+
+It uses Python 3.14, because `silero-vad` needs a package that has no version for 3.15 yet. The program runs as the user
+`easycat` with the id 1000.
+
+**WebRTC and phone calls.** The page of `app.run("browser")` sends its sound over UDP, on ports that change with every
+call. Docker's own network does not let them through, so use `network_mode: host`. A phone server needs two published
+ports, 8000 and 8766.
+
+**Without a token**, a server that listens on `0.0.0.0` does not start. If a proxy in front checks who may connect, pass
+`unsafe_allow_no_auth=True` to `app.run`.
+
+## Is it healthy?
+
+Docker asks `GET /health/live` every 30 seconds and shows the answer in `docker compose ps`. If your bot listens
+elsewhere, set `EASYCAT_HEALTH_URL=http://127.0.0.1:8080/health/live`. A WebTransport server cannot answer, so turn
+the check off for it.
+
+Let a load balancer ask [`/health/ready`](production-servers.md#health-and-metrics) instead. That one says no when the
+server is full.
+
+Docker kills a container 10 seconds after it asked it to stop. A server wants up to 40 seconds to let the bot finish its
+sentences, so add `stop_grace_period: 45s` to the service in `compose.yaml`.
 
 ## Persisting the journal across restarts
 
-EasyCat's crash-durability promise (see
-[`src/easycat/journal/DURABILITY.md`](../../src/easycat/journal/DURABILITY.md))
-only holds if you opt into a durable journal *and* the journal directory
-survives container restarts and recreation. The `EasyConfig` default is
-`debug="light"` — an in-memory journal that writes nothing to disk — and the
-default `examples/ws_server.py` CMD (`EasyConfig(transport=..., agent=...)`,
-no `debug` argument) inherits it, so out of the box the container persists
-nothing and needs no mount.
-
-Set `debug="full"` (edit `examples/ws_server.py`, or point the CMD at your
-own config script) to turn on the crash-survivable journal: it writes every
-session's SQLite journal, artifacts, crash-dumps, and retention archive under
-`EASYCAT_DATA_DIR` (default `.easycat`, i.e. `/app/.easycat` given the image's
-`WORKDIR`). Once `debug="full"` is on, a container filesystem without a mount
-there is ephemeral: `docker compose down` (and any `docker rm`/redeploy)
-silently discards every journal, breaking that promise — mount a named volume
-or bind mount to preserve it.
-
-The Dockerfile declares `VOLUME ["/app/.easycat"]` and pre-creates that
-directory owned by the `easycat` user (uid 1000) so a bind mount or named
-volume dropped on top of it does not need a container-side `chown` step.
-`docker/compose.yaml` mounts a named volume there by default:
+EasyCat writes nothing to the disk unless you ask for it with `VoiceApp(agent, debug="full")`. Then each session leaves a
+[recording](../observability.md#files-and-space) in `/app/.easycat`, and `compose.yaml` keeps that directory in a volume:
 
 ```yaml
 volumes:
   - easycat-journal:/app/.easycat
 ```
 
-To use a host bind mount instead (for direct host-side backup tooling),
-override the volume line with a host path and `chown` it to uid 1000 once:
+Without a volume, the recordings go with the container. To have them in a directory of the host, create it for the user
+of the container and name it in `compose.yaml`:
 
 ```bash
 sudo mkdir -p /srv/easycat-journal && sudo chown 1000:1000 /srv/easycat-journal
@@ -177,39 +95,22 @@ volumes:
   - /srv/easycat-journal:/app/.easycat
 ```
 
-**Inspecting a persisted journal** from the host (no running container
-required — SQLite files are safe to read while the container is stopped, and
-`easycat` CLI commands work against the mounted path directly):
+The commands for recordings work on that directory:
 
 ```bash
-uv run easycat bundles show /srv/easycat-journal/journals/<session_id>.sqlite
-uv run easycat journal follow /srv/easycat-journal/journals/<session_id>.sqlite
+uv run easycat list --path /srv/easycat-journal
+uv run easycat show /srv/easycat-journal/journals/SESSION_ID.sqlite
 ```
 
-**Backup.** The simplest approach is periodic filesystem-level backup of the
-volume/bind mount (the SQLite files are WAL-mode; snapshot them with the
-container stopped, or use a filesystem/volume snapshot tool that supports
-consistent snapshots of open files). For continuous off-host replication
-instead of periodic snapshots, see Litestream below.
-
-The default `debug="light"` already keeps journals in memory only (no disk
-writes, no mount needed); set `debug="off"` on `EasyConfig` to disable recording entirely (e.g. a stateless demo). The entrypoint's
-writability check is a warning, not a hard failure, so neither mode blocks
-startup when nothing is mounted at `/app/.easycat`.
+To back it up, stop the container first, or take a snapshot of the whole volume. A file that is being written cannot
+simply be copied.
 
 ## Copying journals to object storage with Litestream
 
-A volume survives a container restart, not the loss of its disk. To keep a copy
-elsewhere, run [Litestream](https://litestream.io) as a sidecar container next
-to the app. It ships new journal data to object storage about every second, so
-losing the machine costs you about a second of records. EasyCat needs no setting
-for this. [DURABILITY.md](../../src/easycat/journal/DURABILITY.md) says what a
-crash can lose without a copy.
+A volume survives a restart, but not the loss of its disk. [Litestream](https://litestream.io) can run next to the bot and
+copy new records to object storage about once a second.
 
-EasyCat writes one SQLite file per session, at
-`/app/.easycat/journals/{session_id}.sqlite`, while `debug="full"` is set. Save
-this as `litestream.yml` next to `compose.yaml`. It tells Litestream to watch
-that directory:
+Save this as `litestream.yml` next to `compose.yaml`:
 
 ```yaml
 dbs:
@@ -220,7 +121,7 @@ dbs:
       url: s3://your-bucket/easycat-journals
 ```
 
-Then add the sidecar to `compose.yaml`, on the same volume as the app:
+Then add the service to `compose.yaml`, on the same volume as the bot:
 
 ```yaml
 services:
@@ -235,103 +136,13 @@ services:
       LITESTREAM_SECRET_ACCESS_KEY: ${LITESTREAM_SECRET_ACCESS_KEY}
 ```
 
-If you pin another release, choose one that has the
-[directory watcher](https://litestream.io/guides/directory-watcher/). The
-sidecar finds databases created after it started, and puts each one under its
-relative path in the bucket. Only the app's user (uid 1000) and root can read
-the journal files, so run the sidecar as one of the two.
+It finds the journal of each new session by itself, with its [directory
+watcher](https://litestream.io/guides/directory-watcher/). Only the user 1000 and root can read the journals, so run it as
+one of the two. Keep its credentials in `docker/.env`, and do not give them to the bot.
 
-Litestream copies the journal files only. The recorded audio in
-`/app/.easycat/artifacts` needs its own backup if you want to keep it.
+Litestream copies the journals and not the sound in `/app/.easycat/artifacts`. Back that up separately if you need it.
 
-The credentials above are for S3. Give them to the sidecar, not to the app, and
-keep them in `docker/.env`, never in an image.
+## How many callers fit
 
-## Scraping metrics
-
-- **`GET /metrics`** — the server's own counters as JSON, on the same port as
-  `/health/live`: calls in progress, the limit, whether it is draining, requests
-  answered, and callers turned away. It needs no OTel SDK and is stable to poll
-  directly (e.g. with a sidecar `curl` + your own metrics pipeline, or a
-  Prometheus `json_exporter`). Send the server's bearer token
-  (`EASYCAT_SERVE_TOKEN` for this image).
-- **OpenTelemetry (`easycat._internal.telemetry`)** — for histograms and traces
-  beyond the `/metrics` snapshot, install an OTel SDK and exporter
-  (`opentelemetry-sdk`, `opentelemetry-exporter-otlp`; EasyCat treats OTel as
-  fully optional and never pulls it in as a hard dependency — see
-  [observability.md](../observability.md#d-opentelemetry-facade)) and
-  initialize the SDK's `MeterProvider`/`TracerProvider` in your own `config()`
-  factory before creating sessions. Point the standard OTel SDK environment
-  variables at your collector — nothing container-specific:
-
-  ```bash
-  OTEL_SERVICE_NAME=easycat-ws
-  OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4317
-  OTEL_EXPORTER_OTLP_PROTOCOL=grpc
-  ```
-
-  A collector receiving OTLP push from the container is the usual pattern
-  for a pull-based Prometheus scrape target — EasyCat itself emits
-  `easycat.server.*` metrics (`requests.total`, `request.duration`,
-  `sessions.rejected.total`, `connections.active`, `draining`) plus the
-  pipeline-stage/turn-latency metrics documented in
-  [observability.md](../observability.md); it does not serve Prometheus text
-  exposition natively, so run the collector's `prometheus` exporter (or
-  `prometheusremotewrite`) alongside your `otlp` receiver to bridge the two.
-
-## Swapping STT / TTS providers
-
-Rebuild with a different set of extras:
-
-```bash
-# Deepgram STT + ElevenLabs TTS
-docker build \
-  --build-arg EXTRAS="--extra openai-agents --extra silero-vad --extra rnnoise --extra deepgram --extra elevenlabs" \
-  -f docker/Dockerfile -t easycat:dg-el .
-```
-
-Then edit `examples/ws_server.py` (or mount your own server script) to
-wire the providers into `EasyConfig`, and pass the relevant API keys
-as environment variables. Keep the WebSocket token gate, session cap, and
-loopback bind (or equivalent ingress controls) when deploying modified
-server scripts.
-
-The entrypoint fails fast when `EASYCAT_WS_HOST` is non-loopback and
-`EASYCAT_SERVE_TOKEN` is unset. If your mounted script deliberately serves
-without a token because authentication terminates at an ingress proxy
-(the `unsafe_allow_no_auth=True` pattern), set
-`EASYCAT_UNSAFE_ALLOW_NO_AUTH=1` so the entrypoint check passes, **and** update
-the mounted script to pass `unsafe_allow_no_auth=True` to its server helper.
-Both are required: the env var bypasses only the container preflight, while
-Python's bind guard rejects an unauthenticated non-loopback listener unless the
-server call itself enables that explicit escape hatch.
-
-## Latency notes
-
-Bridge networking is fine for this example: one TCP connection per
-session, PCM16 over WebSocket, no UDP media.
-
-If you extend the example to WebRTC or SIP telephony, switch to
-`network_mode: host`.  aiortc's ICE gathering and RTP media ports
-(49152-65535/udp) do not play well with Docker's default NAT.
-
-## Resource sizing
-
-- Idle session: ~150 MB RAM
-- Active session: ~250 MB RAM + short CPU bursts at each turn boundary
-  (VAD / Smart-Turn inference on CPU)
-- The example defaults to `EASYCAT_WS_MAX_SESSIONS=10`. One vCPU comfortably
-  handles ~10 concurrent WebSocket sessions as a starting point; measure with
-  `SessionManager` metrics before scaling up.
-
-## Not covered
-
-- **Multi-arch builds** — the Dockerfile runs on amd64 without
-  modification; arm64 requires verifying the onnxruntime wheel.
-- **Kubernetes manifests** — the compose file maps directly to a
-  Deployment + Service; see upstream `k8s` recipes rather than
-  reinventing them here.
-- **TLS termination and public ingress** — put nginx / Caddy / an ALB in front
-  for `wss://` in production. Require authentication / authorization at the
-  edge, preserve rate and session limits, and do not publish this example
-  directly on all host interfaces.
+Start with ten callers per CPU core, watch `GET /metrics` and the memory, and raise the limit step by step. Most of the
+work is telling speech from silence, and judging whether a turn is over.

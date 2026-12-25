@@ -1,4 +1,4 @@
-"""Shared RuntimeScope ownership for best-effort event tasks."""
+"""Background tasks of a part that runs alone or inside a session or a server."""
 
 from __future__ import annotations
 
@@ -7,14 +7,8 @@ import logging
 from collections.abc import Awaitable, Coroutine
 from typing import Any
 
-from easycat._internal.task_scope import (
-    BackgroundTaskScope,
-    RuntimeMemberPolicy,
-    RuntimeScope,
-    RuntimeScopeState,
-    RuntimeTaskAction,
-    RuntimeTaskPolicy,
-)
+from easycat._internal.task_cohort import RuntimeMemberPolicy, RuntimeTaskAction, RuntimeTaskPolicy
+from easycat._internal.task_scope import BackgroundTaskScope, RuntimeScope, RuntimeScopeState
 
 
 async def wait_for_owned_future(
@@ -70,12 +64,10 @@ class RuntimeTaskScope:
         self._policy = RuntimeTaskPolicy(
             graceful=RuntimeMemberPolicy(
                 cohort=cohort,
-                signal_token=False,
                 task_action=graceful_action,
             ),
             force=RuntimeMemberPolicy(
                 cohort=cohort,
-                signal_token=False,
                 task_action=force_action,
             ),
         )
@@ -95,11 +87,6 @@ class RuntimeTaskScope:
     def owns_root(self) -> bool:
         """Whether this owner lazily created its current standalone root."""
         return self._owns_root
-
-    @property
-    def member_name(self) -> str:
-        """Stable RuntimeScope member name shared by these event tasks."""
-        return self._member_name
 
     def tasks(self) -> tuple[asyncio.Task[Any], ...]:
         """Return currently owned event tasks."""

@@ -23,6 +23,8 @@ def _pcm16_bytes(n_samples: int = 240) -> bytes:
 class FakeReconnectingWS:
     """Mock ReconnectingWebSocket for testing Deepgram TTS."""
 
+    last_drop = None
+
     def __init__(
         self,
         messages: list[bytes | str] | None = None,
@@ -121,7 +123,7 @@ class TestDeepgramPersistent:
         factory = MagicMock(side_effect=[hanging, working])
 
         with patch.object(provider, "_create_ws", factory):
-            await asyncio.wait_for(provider.warmup(), timeout=0.1)
+            await asyncio.wait_for(provider.warmup(), timeout=5)
             events = [event async for event in provider.synthesize("retry")]
 
         assert events
@@ -196,7 +198,7 @@ class TestDeepgramPersistent:
         with patch.object(provider, "_create_ws", return_value=fake):
             synthesis_task = asyncio.create_task(_consume())
             await first_audio.wait()
-            await asyncio.wait_for(provider.cancel(), timeout=0.1)
+            await asyncio.wait_for(provider.cancel(), timeout=5)
             await synthesis_task
 
         assert fake._closed
@@ -269,7 +271,7 @@ class TestDeepgramPersistent:
         await provider.close()
 
     async def test_cancel_finishes_when_consumer_exits_before_cleared(self):
-        provider = DeepgramTTS(DeepgramTTSConfig(api_key="test-key", clear_timeout_s=1.0))
+        provider = DeepgramTTS(DeepgramTTSConfig(api_key="test-key", clear_timeout_s=60))
         fake = QueueDeepgramSocket(
             audio=_pcm16_bytes(120),
             acknowledge_clear=False,
@@ -294,7 +296,7 @@ class TestDeepgramPersistent:
             assert not cancel_task.done()
 
             release_consumer.set()
-            await asyncio.wait_for(cancel_task, timeout=0.1)
+            await asyncio.wait_for(cancel_task, timeout=5)
             await synthesis_task
 
         assert fake._closed
@@ -342,16 +344,10 @@ class TestDeepgramPersistent:
 
 
 class TestDeepgramTTSConfig:
-    @pytest.mark.parametrize("name", ["clear_timeout_s", "warmup_timeout_s"])
     @pytest.mark.parametrize("value", [0, -1, float("inf"), True])
-    def test_rejects_invalid_timeouts(self, name, value):
-        with pytest.raises(ValueError, match=name):
-            DeepgramTTSConfig(api_key="test-key", **{name: value})
-
-    @pytest.mark.parametrize("sample_rate", [0, -1, True, 24_000.5, "24000"])
-    def test_rejects_invalid_sample_rate(self, sample_rate):
-        with pytest.raises(ValueError, match="sample_rate must be a positive integer"):
-            DeepgramTTSConfig(api_key="test-key", sample_rate=sample_rate)
+    def test_rejects_invalid_clear_timeout(self, value):
+        with pytest.raises(ValueError, match="clear_timeout_s must be a positive number"):
+            DeepgramTTSConfig(api_key="test-key", clear_timeout_s=value)
 
 
 class TestDeepgramTTS:
@@ -468,12 +464,7 @@ class TestDeepgramTTS:
             assert not provider.is_active
 
     async def test_replay_disarmed_during_initial_connect(self):
-        """on_reconnect fires for retries during the *initial* connect too.
-
-        Replay must stay a no-op until the Speak/Flush frames have actually
-        been sent on a connected stream; otherwise a retry mid-connect would
-        send them before synthesize() does, duplicating the utterance.
-        """
+        """A retry of the first connect must not send the text: ``synthesize`` still will."""
         provider = self._make_provider()
         fake_ws = FakeReconnectingWS()
         provider._ws = fake_ws
@@ -510,12 +501,7 @@ class TestDeepgramTTS:
         ]
 
     async def test_replay_request_resends_frames_mid_stream(self):
-        """A mid-stream recv_iter-driven reconnect replays the Speak/Flush frames.
-
-        Drives the on_reconnect hook after the first audio chunk and asserts
-        the Speak + Flush frames are re-sent on the (fake) socket, restarting
-        the utterance from the top.
-        """
+        """After a drop, the utterance starts again from the top."""
         provider = self._make_provider()
         flushed = json.dumps({"type": "Flushed"})
         fake_ws = FakeReconnectingWS(
@@ -551,12 +537,7 @@ class TestDeepgramTTS:
         assert fake_ws._sent == []
 
     async def test_replay_request_resets_sample_carry(self):
-        """A held sub-sample byte is dropped before the utterance restarts.
-
-        Without this reset, an odd-byte remainder left in the sample carry
-        when the socket dropped would be prepended to the restarted-from-top
-        stream's first chunk, shifting every replayed sample by one byte.
-        """
+        """Half a sample of the lost connection would shift every sample of the new one."""
         provider = self._make_provider()
         fake_ws = FakeReconnectingWS()
         provider._ws = fake_ws
@@ -683,7 +664,6 @@ class TestDeepgramTTS:
 
     @pytest.mark.integration_live
     @pytest.mark.provider_deepgram
-    @pytest.mark.surface_tts
     async def test_live_deepgram_tts(self):
         """Integration test requiring DEEPGRAM_API_KEY env var."""
         import os

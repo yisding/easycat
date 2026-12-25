@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, Literal, get_args
 
+from easycat._internal.extras import install_hint
 from easycat._internal.numeric import is_finite_number, is_finite_real
 from easycat.audio.dtmf_tones import DTMFToneConfig, dtmf_sequence_duration_ms
 from easycat.session.actions import (
@@ -20,7 +21,6 @@ from easycat.session.actions import (
     SessionActionResult,
     TransferCallAction,
 )
-from easycat.telephony._install import TELEPHONY_INSTALL_HINT
 from easycat.telephony.telnyx_webhooks import transfer_client_state
 from easycat.telephony.twiml import twiml_dial_number, twiml_play_digits
 
@@ -49,15 +49,12 @@ TWILIO_DTMF_MODES: tuple[str, ...] = get_args(TwilioDTMFMode)
 
 @dataclass
 class TwilioSessionActionConfig:
-    """Configuration for Twilio-backed session action execution.
+    """How the agent's actions reach a Twilio call.
 
-    ``dtmf_mode`` selects how :class:`SendDTMFAction` reaches the far end (see
-    :data:`TwilioDTMFMode`). The remaining ``dtmf_*`` fields apply only to the
-    in-band path: ``dtmf_tones`` overrides the Q.23 tone timing and levels,
-    ``dtmf_wait_for_playback`` makes the action wait until Twilio acknowledges
-    that the tones played (bounded by the tone length plus
-    ``dtmf_playback_timeout_margin_s``), and ``dtmf_fence_timeout_s`` bounds the
-    wait for queued bot speech to finish before the tones start.
+    ``dtmf_mode`` says how keys are pressed (see :data:`TwilioDTMFMode`). The other ``dtmf_*``
+    fields are for tones on the live call: their timing and level, whether to wait until they
+    were heard, how much longer than the tones that may take, and how long to let the bot
+    finish speaking first.
     """
 
     account_sid: str = ""
@@ -88,18 +85,13 @@ class TwilioSessionActionConfig:
 
 
 class TwilioSessionActionExecutor(SessionActionExecutor):
-    """Execute session actions by updating the active Twilio call.
+    """Carry out the agent's actions on a Twilio call.
 
-    Hangup, transfer, SMS and REST-mode DTMF use the Twilio REST client, which
-    is built lazily on first use. In-band DTMF (``dtmf_mode="in_band"`` or
-    ``"auto"``) plays tones on the live media stream through the session and
-    needs neither the Twilio SDK nor credentials.
+    Tones on the live call go through the session. Everything else goes through the Twilio
+    REST client, which is made on first use, and needs the SDK and credentials.
 
-    ``SendDTMFAction`` defaults to ``dtmf_mode="rest"``: the ``<Play digits>``
-    call update replaces the call's ``<Connect><Stream>``, so the result
-    requests ``stop_session=True`` with ``media_stream_replaced: true``. In-band
-    results leave the session running (``stop_session=False``) and report
-    ``delivery: "in_band"`` with the playback outcome.
+    The default ``dtmf_mode="rest"`` ends the media stream when a key is pressed, so its
+    result asks for ``stop_session=True``. After ``"in_band"`` the session goes on.
     """
 
     def __init__(self, config: TwilioSessionActionConfig) -> None:
@@ -204,13 +196,8 @@ class TwilioSessionActionExecutor(SessionActionExecutor):
         call_sid: str,
         action: SendDTMFAction,
     ) -> SessionActionResult:
-        # Twilio cannot send outbound DTMF over a bidirectional Media Stream
-        # as RFC 2833 events, so this path plays the tones as a REST call
-        # update. That update *replaces* the call's executing TwiML, which ends
-        # this session's ``<Connect><Stream>``; once ``<Play digits>`` finishes
-        # the call has no further TwiML and Twilio hangs up. The session cannot
-        # keep talking on a stream that no longer exists, so request a stop the
-        # same way transfer does instead of leaving it on a dead transport.
+        # This replaces the TwiML of the call and so ends the media stream. Twilio hangs
+        # up after the keys, and the session has nobody left to talk to.
         client = self._get_client()
         digits = _apply_inter_digit_delay(action.digits, action.inter_digit_delay_ms)
         await self._update_call(client, call_sid, twiml=twiml_play_digits(digits))
@@ -277,7 +264,7 @@ class TwilioSessionActionExecutor(SessionActionExecutor):
         except ImportError as exc:  # pragma: no cover - exercised via config tests
             raise RuntimeError(
                 "The 'twilio' package is required for Twilio session actions. "
-                + TELEPHONY_INSTALL_HINT
+                + install_hint("twilio")
             ) from exc
         self._client = TwilioClient(self._config.account_sid, self._config.auth_token)
         return self._client
@@ -303,15 +290,9 @@ class TwilioSessionActionExecutor(SessionActionExecutor):
 
 
 def _tone_delay_ms(inter_digit_delay_ms: int) -> int:
-    """Round a numeric ``SendDTMFAction`` delay to the int the tone renderer takes.
+    """Round a delay as the REST path does; the tone renderer takes only integers.
 
-    ``SendDTMFAction`` checks only the delay's range, so ``1000.0`` is a valid
-    action that the REST path already rounds. Normalize it the same way for
-    the in-band path (and the ``auto`` length check) instead of letting the
-    renderer reject it. A finite :class:`~decimal.Decimal` (not a
-    :class:`numbers.Real`, but accepted by the action's range check) is
-    rounded too. Booleans and non-numbers pass through so the renderer still
-    rejects them.
+    What is not a number goes through unchanged, and the renderer rejects it.
     """
     if isinstance(inter_digit_delay_ms, Decimal) and inter_digit_delay_ms.is_finite():
         return int(inter_digit_delay_ms.to_integral_value())
@@ -340,20 +321,16 @@ class TelnyxSessionActionConfig:
 
 
 class TelnyxSessionActionExecutor(SessionActionExecutor):
-    """Execute session actions via native Telnyx Call Control commands.
+    """Carry out the agent's actions on a Telnyx call, with Call Control commands.
 
-    Transfer/DTMF/hangup map to the ``/actions/*`` command endpoints and SMS
-    to ``POST /v2/messages`` — no TwiML redirect round-trip.
-
-    The lazily created client owns an aiohttp session; call :meth:`close`
-    when the executor is no longer needed (e.g., on session teardown) to
-    release the connector.
+    Without ``client`` in the config, it makes one on first use, and :meth:`close` closes it.
     """
 
     def __init__(self, config: TelnyxSessionActionConfig) -> None:
         self._config = config
         self._client = config.client
         self._call_without_bot = ""
+        self._transfer: asyncio.Task[None] | None = None
 
     def supports(self, action: SessionAction) -> bool:
         return isinstance(
@@ -379,13 +356,11 @@ class TelnyxSessionActionExecutor(SessionActionExecutor):
             )
 
         if isinstance(action, TransferCallAction):
-            await client.transfer(
-                call_control_id,
-                action.target,
-                from_=action.plan.caller_id or None,
-                target_leg_client_state=transfer_client_state(call_control_id),
+            # A task of its own, because Telnyx carries out the request also after a cancel.
+            self._transfer = asyncio.create_task(
+                self._transfer_call(client, action, call_control_id)
             )
-            self._call_without_bot = call_control_id
+            await asyncio.shield(self._transfer)
             return SessionActionResult(
                 stop_session=True,
                 metadata={"call_control_id": call_control_id, "target": action.target},
@@ -416,12 +391,25 @@ class TelnyxSessionActionExecutor(SessionActionExecutor):
 
         raise RuntimeError(f"Unsupported Telnyx session action: {action.type}")
 
+    async def _transfer_call(
+        self, client: Any, action: TransferCallAction, call_control_id: str
+    ) -> None:
+        await client.transfer(
+            call_control_id,
+            action.target,
+            from_=action.plan.caller_id or None,
+            target_leg_client_state=transfer_client_state(call_control_id),
+        )
+        self._call_without_bot = call_control_id
+
     async def leave_call(self, session: Any) -> None:
         """Hang up when the session stops before the call does.
 
         Telnyx keeps a call open when its audio stream closes, so without this the other
         person hears silence and you pay for it. A call that was transferred goes on.
         """
+        if self._transfer is not None:
+            await asyncio.wait({self._transfer})
         call_control_id = _call_control_id_from(session) or _latest_call_id(session)
         if not call_control_id or call_control_id == self._call_without_bot:
             return
@@ -443,17 +431,15 @@ class TelnyxSessionActionExecutor(SessionActionExecutor):
         except ImportError as exc:  # pragma: no cover - exercised via config tests
             raise RuntimeError(
                 "The 'aiohttp' package is required for Telnyx session actions. "
-                + "Install with: uv add 'easycat[telnyx]'. From the EasyCat repo, "
-                "use: uv sync --extra telnyx --group dev."
+                + install_hint("telnyx")
             ) from exc
         self._client = TelnyxCallControlClient(self._config.api_key, base_url=TELNYX_API_BASE_URL)
         return self._client
 
     async def close(self) -> None:
-        """Release the underlying HTTP session, if one was created."""
-        client = self._client
-        self._client = None
-        if client is not None and hasattr(client, "close"):
+        """Close the client that this executor made. The one in the config belongs to the app."""
+        if self._client is not self._config.client:
+            client, self._client = self._client, None
             await client.close()
 
 

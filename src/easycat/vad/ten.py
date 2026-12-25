@@ -1,132 +1,57 @@
-"""TEN VAD backend (via the ``ten-vad`` PyPI package, optional extra)."""
+"""TEN VAD, from the ``ten-vad`` package.
+
+EasyCat does not ship the model, because its license does not allow that. Whoever accepts the
+license installs it with ``easycat[ten-vad]``.
+"""
 
 from __future__ import annotations
 
-import asyncio
 import logging
-from collections.abc import AsyncIterator
-from importlib.metadata import version
-from typing import Any
+from collections.abc import Iterator
+from fractions import Fraction
+from typing import TYPE_CHECKING
 
-from easycat._internal.extras import require_module
-from easycat.audio.convert import AudioFrameAligner, PCM16StreamResampler, to_mono_chunk
-from easycat.audio.format import AudioChunk
+from easycat._internal.extras import make_version_info, require_module
 from easycat.events import Event
 from easycat.vad.base import _VADBase
 
+if TYPE_CHECKING:
+    import numpy as np
+    import numpy.typing as npt
+
 logger = logging.getLogger(__name__)
 
-# TEN VAD expects 16 kHz audio and defaults to a hop size of 256 samples.
-_TEN_SAMPLE_RATE = 16000
 _TEN_HOP_SAMPLES = 256
-_TEN_DEFAULT_THRESHOLD = 0.6
-_TEN_DEFAULT_SENSITIVITY = 1.0 - _TEN_DEFAULT_THRESHOLD
+# TEN reports higher probabilities than the other models, so it needs a threshold of 0.6.
+TEN_DEFAULT_SENSITIVITY = 0.4
 
 
 class TenVAD(_VADBase):
-    """Voice activity detection using the ``ten-vad`` PyPI package.
-
-    TEN VAD consumes PCM16 int16 frames with a fixed hop size, and returns
-    a speech probability plus flags.  We do not vendor the upstream
-    binaries because the license is incompatible with this project's
-    redistribution terms — users who accept the TEN VAD license install
-    it themselves via the ``ten-vad`` optional extra.
-    """
+    """Voice activity detection with TEN VAD."""
 
     def __init__(self, hop_size: int = _TEN_HOP_SAMPLES) -> None:
         super().__init__()
-        self._hop_size = hop_size
-        self._buffer: bytes = b""
-        self._ten_vad: Any = None
-        self._numpy: Any = None
-        self._audio_resampler = PCM16StreamResampler(_TEN_SAMPLE_RATE)
-        self._source_frame_aligner = AudioFrameAligner()
-        self._initialize()
+        self._frame_samples = hop_size
+        self._load_model()
 
-    def _initialize(self) -> None:
+    def _load_model(self) -> None:
         try:
             ten_vad = require_module("ten_vad", extra="ten-vad", purpose="TEN VAD")
-            numpy = require_module("numpy", extra="ten-vad", purpose="TEN VAD")
         except ImportError as exc:
             raise RuntimeError(str(exc)) from exc
-
         try:
-            self._ten_vad = ten_vad.TenVad(hop_size=self._hop_size, threshold=0.5)
+            self._model = ten_vad.TenVad(hop_size=self._frame_samples, threshold=0.5)
         except Exception as exc:
             raise RuntimeError(
                 "If you are on macOS/Windows, install a recent ten-vad build "
-                "with ONNX support. Original error: "
-                f"{exc}"
+                f"with ONNX support. Original error: {exc}"
             ) from exc
-
-        self._numpy = numpy
         logger.info("TEN VAD initialized")
 
-    async def process(self, chunk: AudioChunk) -> AsyncIterator[Event]:
-        """Process an audio chunk and yield VAD events.
-
-        The chunk must be mono PCM16; the byte stream is decoded as a flat
-        int16 sequence. Interleaved multi-channel input is downmixed to mono
-        first so frame boundaries and resampling stay correct.
-        """
-        if self._ten_vad is None or self._numpy is None:
-            self._initialize()
-
-        chunk = self._source_frame_aligner.align(chunk)
-        if chunk.format.channels > 1:
-            chunk = to_mono_chunk(chunk)
-        # The buffer only ever holds 16 kHz model-rate PCM, so a source-rate
-        # switch must not clear it. The resampler flushes the old segment's
-        # interpolation tail ahead of the new chunk on any rate change,
-        # including a switch to native 16 kHz passthrough.
-        self._buffer += self._audio_resampler.process(
-            chunk.data,
-            chunk.format.sample_rate,
-        )
-        frame_bytes = self._hop_size * 2  # PCM16: 2 bytes per sample
-
-        while len(self._buffer) >= frame_bytes:
-            frame_data = self._buffer[:frame_bytes]
-            self._buffer = self._buffer[frame_bytes:]
-
-            frame = self._numpy.frombuffer(frame_data, dtype=self._numpy.int16).copy()
-            speech_prob, _ = self._ten_vad.process(frame)
-            audio_time = self._advance_audio_time(self._hop_size, _TEN_SAMPLE_RATE)
-            for event in self._evaluate_speech(float(speech_prob), audio_time):
-                yield event
-
-            # Buffered transports may deliver many model frames in one chunk.
-            # Yield between frames so cancellation and other pipeline work do
-            # not wait for a silent backlog to drain.
-            if len(self._buffer) >= frame_bytes:
-                await asyncio.sleep(0)
-
-    def reset(self) -> None:
-        """Reset VAD internal state."""
-        super().reset()
-        self._audio_resampler.reset()
-        self._source_frame_aligner.reset()
-        self._buffer = b""
-
-    def close(self) -> None:
-        """Release the native ``ten_vad`` handle."""
-        super().close()
-        self._audio_resampler.reset()
-        self._source_frame_aligner.reset()
-        self._ten_vad = None
-        self._buffer = b""
-
-    def __del__(self) -> None:
-        self.close()
+    def _detect(self, frame: npt.NDArray[np.int16], audio_time: Fraction) -> Iterator[Event]:
+        # A copy, because the package only takes an array that it could write to.
+        speech_prob, _ = self._model.process(frame.copy())
+        return self._evaluate_speech(float(speech_prob), audio_time)
 
     def version_info(self) -> dict[str, str]:
-        try:
-            sdk_ver = version("ten-vad")
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
-            sdk_ver = "unknown"
-        return {
-            "provider": "ten",
-            "model": "ten-vad",
-            "api_version": "unknown",
-            "sdk_version": sdk_ver,
-        }
+        return make_version_info("ten", model="ten-vad", package="ten-vad")

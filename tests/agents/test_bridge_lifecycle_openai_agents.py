@@ -21,6 +21,7 @@ from easycat.cancel import CancelToken
 from easycat.testing import RecordingAgentRecorder
 from tests._lifecycle.bridges import (
     BridgeLifecycleScenarioSuite,
+    ControlledEvents,
     HistoryIsolationObservation,
     NormalizedHistoryEntry,
     NormalizedLifecycleState,
@@ -31,54 +32,12 @@ from tests._lifecycle.bridges import (
 )
 from tests.agents._recorder_support import recorder_cursor_ids
 
-pytestmark = [
-    pytest.mark.agent_bridge,
-    pytest.mark.surface_agent,
-    pytest.mark.provider("openai-agents-lifecycle-driver"),
-]
-
 
 @pytest.fixture(autouse=True)
 def _restore_sdk_runner() -> Iterator[None]:
     original = openai_agents_module.Runner
     yield
     openai_agents_module.Runner = original
-
-
-class _ControlledSDKEvents:
-    def __init__(self, items: list[object]) -> None:
-        self._items = items
-        self._index = 0
-        self.started = False
-        self.exhausted = False
-        self.closed = False
-        self.waiting = asyncio.Event()
-        self.close_calls = 0
-        self.running_work_cancelled = False
-
-    def __aiter__(self) -> _ControlledSDKEvents:
-        return self
-
-    async def __anext__(self) -> Any:
-        self.started = True
-        while not self.closed and self._index < len(self._items):
-            item = self._items[self._index]
-            self._index += 1
-            if isinstance(item, asyncio.Event):
-                self.waiting.set()
-                await item.wait()
-                continue
-            return item
-        if not self.closed:
-            self.exhausted = True
-        raise StopAsyncIteration
-
-    async def aclose(self) -> None:
-        if self.closed:
-            return
-        self.closed = True
-        self.close_calls += 1
-        self.running_work_cancelled = not self.exhausted
 
 
 class _Agent:
@@ -93,7 +52,7 @@ class _ControlledRunResult:
         self,
         *,
         agent: _Agent,
-        source: _ControlledSDKEvents,
+        source: ControlledEvents,
         history: list[dict[str, Any]],
         response_id: str,
     ) -> None:
@@ -171,7 +130,7 @@ class _OpenAIAgentsLifecycleDriver:
         openai_agents_module.Runner = self.runner
         self.agent = _Agent()
         self.bridge = OpenAIAgentsBridge(self.agent)
-        self.source: _ControlledSDKEvents | None = None
+        self.source: ControlledEvents | None = None
         self.result: _ControlledRunResult | None = None
 
     def _configure(
@@ -180,8 +139,8 @@ class _OpenAIAgentsLifecycleDriver:
         *,
         history: list[dict[str, Any]],
         response_id: str,
-    ) -> _ControlledSDKEvents:
-        source = _ControlledSDKEvents(items)
+    ) -> ControlledEvents:
+        source = ControlledEvents(items)
         result = _ControlledRunResult(
             agent=self.agent,
             source=source,

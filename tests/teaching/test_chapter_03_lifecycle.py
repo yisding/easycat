@@ -3,26 +3,16 @@
 from __future__ import annotations
 
 import asyncio
-import importlib.util
-import sys
 from pathlib import Path
 
 import pytest
 
 from easycat.events import Error, ErrorStage, EventBus, STTEvent, STTEventType
 from easycat.journal import InMemoryRingBuffer
+from tests.teaching._lessons import load_script
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "03-parrot-naive"
-
-
-def _load_main():
-    spec = importlib.util.spec_from_file_location("teaching_ch03_lifecycle", CHAPTER / "main.py")
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 class ScriptedTransport:
@@ -167,7 +157,7 @@ def _root_message(exc: BaseException) -> str:
 async def test_run_parrot_releases_everything_it_acquired(
     fail: str, error: str | None, events: list[str]
 ) -> None:
-    chapter = _load_main()
+    chapter = load_script(CHAPTER / "main.py")
     log: list[str] = []
     provider_started = asyncio.Event()
     provider_errors: list[BaseException] = []
@@ -182,7 +172,7 @@ async def test_run_parrot_releases_everything_it_acquired(
             InMemoryRingBuffer(capacity=20),
             provider_errors,
         )
-    except Exception as exc:  # noqa: BLE001 - compare the root cause, whatever wraps it
+    except Exception as exc:  # compare the root cause, whatever wraps it
         seen = _root_message(exc)
 
     assert seen == error

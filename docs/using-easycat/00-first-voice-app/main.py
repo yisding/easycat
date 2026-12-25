@@ -4,12 +4,6 @@ Dependencies:
     uv sync --extra quickstart --group dev
     OPENAI_API_KEY
 
-Preflight:
-    uv run easycat doctor
-    uv run easycat doctor --json
-    uv run easycat doctor --env-file .env
-    uv run easycat doctor --env-file .env --json
-
 Run:
     uv run python docs/using-easycat/00-first-voice-app/main.py
     If the key lives in .env, add `--env-file .env` after `uv run`.
@@ -18,7 +12,7 @@ Run:
 from __future__ import annotations
 
 try:
-    from agents import Agent  # type: ignore[import-untyped]
+    from agents import Agent
 except ImportError as exc:
     raise SystemExit(
         "This chapter needs the quickstart dependencies. Run "

@@ -1,13 +1,10 @@
-"""Outbound call management: status callback parsing and call placement."""
+"""Places calls, and turns what the phone provider reports about them into events."""
 
 from __future__ import annotations
 
 __all__ = [
-    "OutboundCallClient",
     "OutboundCallManager",
     "OutboundCallManagerState",
-    "TelnyxOutboundClient",
-    "TwilioRestOutboundClient",
     "emit_call_status",
     "emit_telnyx_call_event",
     "parse_call_status_callback",
@@ -20,7 +17,7 @@ import math
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Protocol, cast, runtime_checkable
+from typing import TYPE_CHECKING, Any, cast
 
 from easycat._internal.concurrency import shielded_cleanup
 from easycat._internal.epoch import Epoch, Lease
@@ -36,8 +33,12 @@ from easycat.events import (
     EventSubscription,
     TransportDegraded,
 )
-from easycat.telephony._install import TELEPHONY_INSTALL_HINT
 from easycat.telephony.compliance import dnc_is_on_dnc
+from easycat.telephony.outbound_clients import (
+    AsyncClosableOutboundClient,
+    OutboundCallClient,
+    TwilioRestOutboundClient,
+)
 from easycat.telephony.voicemail import parse_twilio_amd_webhook
 
 if TYPE_CHECKING:
@@ -170,320 +171,24 @@ def parse_call_status_callback(
     return None
 
 
-async def emit_call_status(
-    params: dict[str, Any],
-    event_bus: EventBus,
-    *,
-    session_id: str | None = None,
-) -> Event | None:
+async def emit_call_status(params: dict[str, Any], event_bus: EventBus) -> Event | None:
     """Emit what Twilio reports about a call, and return the event.
 
     Give it every request to your ``status_callback_url``. Twilio sends two kinds there:
     the state of the call (``CallStatus``), and who answered (``AnsweredBy``).
     """
-    event = parse_call_status_callback(params, session_id=session_id)
+    event = parse_call_status_callback(params)
     if event is not None:
         await event_bus.emit(event)
     if "CallStatus" in params and not isinstance(event, CallAnswered):
         return event
-    answered_by = parse_twilio_amd_webhook(params, session_id=session_id)
+    answered_by = parse_twilio_amd_webhook(params)
     if answered_by is not None:
         await event_bus.emit(answered_by)
     return event or answered_by
 
 
-class OutboundCallManagerState(Enum):
-    IDLE = "idle"
-    ACTIVE = "active"
-
-
-# ── Outbound call client seam ────────────────────────────────────
-
-
-class OutboundCallUpdater(Protocol):
-    """Per-call resource the manager drives to complete a live call."""
-
-    def update(self, **kwargs: Any) -> Any: ...
-
-
-class OutboundCallsResource(Protocol):
-    """Provider calls collection: create a call, address one by SID."""
-
-    def create(self, **kwargs: Any) -> Any: ...
-
-    def __call__(self, call_sid: str) -> OutboundCallUpdater: ...
-
-
-@runtime_checkable
-class OutboundCallClient(Protocol):
-    """Provider boundary used by :class:`OutboundCallManager`.
-
-    Mirrors the Twilio SDK resource surface the manager offloads to worker
-    threads (``calls.create(...)`` / ``calls(sid).update(status=...)``).
-    Implementations adapt other providers (e.g. Telnyx Call Control v2) onto
-    this shape; ``create`` must return an object exposing ``sid``.
-    """
-
-    @property
-    def calls(self) -> OutboundCallsResource: ...
-
-
-@runtime_checkable
-class _AsyncClosableOutboundClient(Protocol):
-    """Optional cleanup hook for clients that own async resources."""
-
-    def close(self) -> Any: ...
-
-
-class TwilioRestOutboundClient:
-    """Default :class:`OutboundCallClient` backed by the Twilio REST SDK."""
-
-    def __init__(self, account_sid: str, auth_token: str) -> None:
-        try:
-            from twilio.rest import Client as TwilioClient
-        except ImportError:
-            raise ImportError(
-                "The 'twilio' package is required for OutboundCallManager. "
-                + TELEPHONY_INSTALL_HINT
-            ) from None
-        # Validate before handing the credentials to the SDK: an empty pair
-        # makes the Twilio client raise its own opaque error, which would mask
-        # the actionable message below.
-        if not account_sid or not auth_token:
-            raise ValueError(
-                "twilio_account_sid and twilio_auth_token are required for OutboundCallManager"
-            )
-        self._sdk_client = TwilioClient(account_sid, auth_token)
-
-    @property
-    def calls(self) -> Any:
-        return self._sdk_client.calls
-
-    async def close(self) -> None:
-        return None
-
-
-_TELNYX_AMD_BY_TWILIO_MODE = {
-    "DetectMessageEnd": "greeting_end",
-    "Enable": "detect",
-    "Disabled": "disabled",
-}
-
-_SHORTEST_TELNYX_LIMIT_S = 30
-
-_NATIVE_TELNYX_AMD_MODES = frozenset(
-    {"premium", "detect", "detect_beep", "detect_words", "greeting_end", "disabled"}
-)
-
-
-def telnyx_dial_payload_from_create_kwargs(
-    create_kwargs: dict[str, Any],
-    *,
-    connection_id: str,
-    stream_url: str,
-    webhook_url: str = "",
-) -> dict[str, Any]:
-    """Translate the manager's Twilio-shaped create kwargs to a Dial body.
-
-    Only what both providers have is translated; Twilio's own keys are ignored.
-    ``client_state`` comes back in the first message of the media stream, and tells the
-    transport that this call was placed and not received.
-    """
-    from easycat.telephony.telnyx_webhooks import build_stream_parameters
-
-    if not connection_id:
-        raise ValueError("connection_id must be non-empty")
-    if not stream_url:
-        raise ValueError("stream_url must be non-empty: without it a Telnyx call has no sound")
-    payload: dict[str, Any] = {
-        "to": create_kwargs["to"],
-        "from": create_kwargs["from_"],
-        "connection_id": connection_id,
-    }
-    machine_detection = str(create_kwargs.get("machine_detection", ""))
-    amd_mode = _TELNYX_AMD_BY_TWILIO_MODE.get(machine_detection)
-    if amd_mode is None and machine_detection.lower() in _NATIVE_TELNYX_AMD_MODES:
-        amd_mode = machine_detection.lower()
-    if amd_mode:
-        payload["answering_machine_detection"] = amd_mode
-    greeting_limit_s = create_kwargs.get("machine_detection_timeout")
-    if amd_mode == "greeting_end" and greeting_limit_s:
-        # Telnyx gives up on a greeting after 5 seconds unless told otherwise, and many
-        # are longer.
-        payload["answering_machine_detection_config"] = {
-            "greeting_total_analysis_time_millis": int(greeting_limit_s) * 1000
-        }
-    time_limit_s = create_kwargs.get("time_limit")
-    if time_limit_s is not None:
-        payload["time_limit_secs"] = max(int(time_limit_s), _SHORTEST_TELNYX_LIMIT_S)
-    payload.update(
-        build_stream_parameters(stream_url=stream_url, client_state={"direction": "outbound"})
-    )
-    effective_webhook_url = webhook_url or create_kwargs.get("status_callback")
-    if isinstance(effective_webhook_url, str) and effective_webhook_url:
-        payload["webhook_url"] = effective_webhook_url
-    return payload
-
-
-class _TelnyxCreatedCall:
-    """Minimal created-call carrier matching the Twilio SDK's ``sid`` shape."""
-
-    __slots__ = ("sid",)
-
-    def __init__(self, sid: str) -> None:
-        self.sid = sid
-
-
-class TelnyxOutboundClient:
-    """Places calls through Telnyx, for :class:`OutboundCallManager`.
-
-    ``stream_url`` is the public ``wss://`` address of your media server. Telnyx opens it
-    when the call is answered, and all sound of the call travels through it. Pass a
-    function that adds a token for each call, which proves that the connection is yours::
-
-        stream_url=lambda: stream_tokens.sign_url("wss://voice.example.com")
-
-    ``webhook_url`` receives the reports on the calls. Give each one to
-    :func:`emit_telnyx_call_event`.
-
-    The sync ``calls`` surface bridges into the async
-    :class:`~easycat.telephony.telnyx_client.TelnyxCallControlClient` because
-    the manager invokes it inside ``asyncio.to_thread`` workers with no running
-    loop; each command runs on a short-lived loop with a dedicated client so
-    no aiohttp session spans loops. Prefer the native ``dial``/``hangup``
-    coroutines when calling from async code directly.
-    """
-
-    def __init__(
-        self,
-        api_key: str,
-        *,
-        connection_id: str,
-        stream_url: str | Callable[[], str],
-        webhook_url: str = "",
-        base_url: str | None = None,
-        client_factory: Callable[[], Any] | None = None,
-    ) -> None:
-        self._api_key = api_key
-        self._connection_id = connection_id
-        self._stream_url = stream_url
-        self._webhook_url = webhook_url
-        self._base_url = base_url
-        self._client_factory = client_factory
-        self.calls: OutboundCallsResource = _TelnyxCallsResource(self)  # type: ignore[assignment]
-
-    def _fresh_client(self) -> Any:
-        if self._client_factory is not None:
-            return self._client_factory()
-        from easycat.telephony.telnyx_client import TELNYX_API_BASE_URL, TelnyxCallControlClient
-
-        return TelnyxCallControlClient(
-            self._api_key,
-            base_url=self._base_url or TELNYX_API_BASE_URL,
-        )
-
-    async def dial(self, payload: dict[str, Any]) -> dict[str, Any]:
-        client = self._fresh_client()
-        try:
-            return await client.dial(payload)
-        finally:
-            await client.close()
-
-    async def hangup(self, call_control_id: str) -> dict[str, Any]:
-        client = self._fresh_client()
-        try:
-            return await client.hangup(call_control_id)
-        finally:
-            await client.close()
-
-    async def close(self) -> None:
-        return None
-
-    async def _dial_translated(self, create_kwargs: dict[str, Any]) -> _TelnyxCreatedCall:
-        stream_url = self._stream_url if isinstance(self._stream_url, str) else self._stream_url()
-        payload = telnyx_dial_payload_from_create_kwargs(
-            create_kwargs,
-            connection_id=self._connection_id,
-            stream_url=stream_url,
-            webhook_url=self._webhook_url,
-        )
-        response = await self.dial(payload)
-        data = response.get("data") if isinstance(response, dict) else None
-        call_control_id = str(data.get("call_control_id", "")) if isinstance(data, dict) else ""
-        return _TelnyxCreatedCall(call_control_id)
-
-
-class _TelnyxCallsResource:
-    """Sync ``calls`` facade bridging into the async Telnyx control client.
-
-    These methods spin up a short-lived event loop per invocation because the
-    manager offloads to worker threads with no running loop. Calling them from
-    async code raises immediately with guidance rather than a cryptic
-    ``RuntimeError: asyncio.run() cannot be called from a running event loop``.
-    """
-
-    def __init__(self, owner: TelnyxOutboundClient) -> None:
-        self._owner = owner
-
-    def create(self, **kwargs: Any) -> _TelnyxCreatedCall:
-        if _in_running_loop():
-            raise RuntimeError(
-                "TelnyxOutboundClient.calls is the sync facade for thread workers; "
-                "call owner.dial()/owner.hangup() directly from async code instead."
-            )
-        return asyncio.run(self._owner._dial_translated(kwargs))
-
-    def __call__(self, call_control_id: str) -> _TelnyxCallUpdater:
-        return _TelnyxCallUpdater(self._owner, call_control_id)
-
-
-class _TelnyxCallUpdater:
-    """Adapt ``calls(sid).update(...)`` onto the Telnyx Call Control surface.
-
-    Only the subset the manager actually invokes is supported. Any other
-    keyword raises immediately so Twilio-shaped callers get a clear signal
-    rather than a silent no-op or unintended hangup.
-    """
-
-    def __init__(self, owner: TelnyxOutboundClient, call_control_id: str) -> None:
-        self._owner = owner
-        self._call_control_id = call_control_id
-
-    def update(self, **kwargs: Any) -> dict[str, Any]:
-        if _in_running_loop():
-            raise RuntimeError(
-                "TelnyxOutboundClient.calls().update() is the sync facade for thread "
-                "workers; call owner.hangup() directly from async code instead."
-            )
-        status = kwargs.pop("status", None)
-        if kwargs:
-            unsupported = ", ".join(sorted(kwargs))
-            raise TypeError(
-                f"Telnyx calls().update() does not support: {unsupported}. "
-                f"Only status='completed' is translated to a hangup command."
-            )
-        if status is not None and status != "completed":
-            raise ValueError(
-                f"Telnyx calls().update() only supports status='completed'; got {status!r}"
-            )
-        return asyncio.run(self._owner.hangup(self._call_control_id))
-
-
-def _in_running_loop() -> bool:
-    """Return True when called from within a running event loop."""
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        return False
-    return True
-
-
-async def emit_telnyx_call_event(
-    envelope: dict[str, Any],
-    event_bus: EventBus,
-    *,
-    session_id: str | None = None,
-) -> Event | None:
+async def emit_telnyx_call_event(envelope: dict[str, Any], event_bus: EventBus) -> Event | None:
     """Parse a Telnyx webhook envelope and emit the resulting neutral event.
 
     Returns the emitted event, or ``None`` when the envelope carries no
@@ -492,30 +197,22 @@ async def emit_telnyx_call_event(
     """
     from easycat.telephony.telnyx_webhooks import parse_telnyx_call_event
 
-    event = parse_telnyx_call_event(envelope, session_id=session_id)
+    event = parse_telnyx_call_event(envelope)
     if event is not None:
         await event_bus.emit(event)
     return event
 
 
+class OutboundCallManagerState(Enum):
+    IDLE = "idle"
+    ACTIVE = "active"
+
+
 class OutboundCallManager:
-    """Orchestrates placing outbound calls via the Twilio REST API.
+    """Places calls, one at a time, and hangs them up.
 
-    Requires the ``twilio`` Python package (``uv add 'easycat[twilio]'``;
-    from the EasyCat repo, use ``uv sync --extra twilio --group dev``).
-
-    Optional pre-call gates (plugged in after construction by
-    ``_create_outbound_helpers`` or the caller directly):
-
-    - ``dnc_list`` — a :class:`~easycat.telephony.compliance.DNCList`
-      that rejects numbers on the internal Do Not Call list.
-    - ``compliance_check`` — a callable ``(to) -> bool`` that returns
-      ``False`` when the call should be blocked (e.g. calling hours).
-    - ``session_is_over`` — a callable that returns ``True`` once the session that
-      talks on the calls has ended, so that no more of them are placed.
-    - ``retry_strategy`` — a :class:`~easycat.telephony.retry.RetryStrategy`
-      used by app code to decide whether to retry after a
-      :class:`CallFailed`.
+    It asks *dnc_list* and *compliance_check* before each call, and *session_is_over* so that
+    it places none after the session that talks on them has ended.
     """
 
     def __init__(
@@ -594,7 +291,7 @@ class OutboundCallManager:
         # it no longer exists before publishing its SID.
         self._lifecycle_epoch: Epoch[None] = Epoch(None)
         # Serialize the full eligibility -> REST create -> activation
-        # transaction.  ``place_call`` awaits both DNC storage and the Twilio
+        # transaction.  ``place_call`` awaits both DNC storage and the REST
         # thread offload, so a state check alone lets concurrent callers both
         # observe IDLE and originate separate billable calls before either one
         # records its SID.
@@ -603,7 +300,6 @@ class OutboundCallManager:
         # Optional plug-ins assigned after construction (see docstring).
         self.dnc_list: DNCStore | None = None
         self.compliance_check: Callable[[str], bool] | None = None
-        self.retry_strategy: Any | None = None
         self.session_is_over: Callable[[], bool] | None = None
         self._client_closed = False
 
@@ -659,13 +355,13 @@ class OutboundCallManager:
         if self._client_closed or not callable(getattr(self._client, "close", None)):
             return
         self._client_closed = True
-        client = cast(_AsyncClosableOutboundClient, self._client)
+        client = cast(AsyncClosableOutboundClient, self._client)
         result = client.close()
         if inspect.isawaitable(result):
             await result
 
     async def hangup_call(self, call_sid: str | None = None) -> None:
-        """Hang up an active Twilio call without making ``stop()`` block on REST I/O."""
+        """Hang up an active call without making ``stop()`` block on REST I/O."""
         target_call_sid = call_sid or self._active_call_sid
         if not target_call_sid:
             return
@@ -701,14 +397,11 @@ class OutboundCallManager:
         return call_sid in self._owned_call_sids or call_sid in self._pending_cleanup_call_sids
 
     async def place_call(self, to: str) -> str:
-        """Place an outbound call and return the call SID.
+        """Place a call and return its id.
 
-        Pre-call gates:
-
-        - Numbers on :attr:`dnc_list` raise ``ValueError`` immediately.
-        - ``compliance_check(to) is False`` raises ``ValueError``.  Use
-          this to wire :func:`~easycat.telephony.compliance.check_calling_hours`
-          or your own timezone / DNC-vendor lookup.
+        Raises :class:`ValueError` for a number on ``dnc_list``, and when ``compliance_check(to)``
+        returns ``False``. :func:`~easycat.telephony.compliance.check_calling_hours` makes a good
+        check.
         """
         async with self._place_call_lock:
             self._ended_while_dialling.clear()
@@ -757,7 +450,7 @@ class OutboundCallManager:
         await self._check_pre_call_gates(to)
         if not self._placement_is_current(placement):
             # A stop while awaiting a DNC store invalidates the transaction
-            # before it reaches Twilio, so no provider reconciliation is needed.
+            # before it reaches the provider, so no provider reconciliation is needed.
             # Keep this lifecycle error in the create_error tuple slot:
             # place_call must route it through _finish_call_placement instead
             # of the stale-call path, which requires a provider call SID.
@@ -775,7 +468,7 @@ class OutboundCallManager:
             call_sid = call.sid
             if not isinstance(call_sid, str) or not call_sid:
                 raise ValueError("The phone provider placed a call and did not say which")
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             return None, cancellation, exc, None, None, placement
 
         if call_sid in self._ended_while_dialling:
@@ -877,7 +570,7 @@ class OutboundCallManager:
     ) -> RuntimeError:
         message = "Outbound call placement was invalidated by a manager lifecycle change"
         if call_sid is not None:
-            message += f" after Twilio created call {call_sid}"
+            message += f" after the phone provider created call {call_sid}"
         if cleanup_error is not None:
             message += f"; immediate hangup failed: {cleanup_error}"
         return RuntimeError(message)
@@ -888,7 +581,10 @@ class OutboundCallManager:
         call_sid: str,
         cleanup_error: Exception | None = None,
     ) -> RuntimeError:
-        message = f"Outbound call placement was cancelled after Twilio created call {call_sid}"
+        message = (
+            "Outbound call placement was cancelled after the phone provider "
+            f"created call {call_sid}"
+        )
         if cleanup_error is not None:
             message += f"; immediate hangup failed: {cleanup_error}"
         return RuntimeError(message)
@@ -912,7 +608,7 @@ class OutboundCallManager:
         self,
         call_sid: str,
     ) -> tuple[Exception | None, asyncio.CancelledError | None]:
-        """Complete a Twilio call without abandoning its REST worker."""
+        """Complete a call without abandoning its REST worker."""
         settlement = await shielded_cleanup(
             lambda: asyncio.to_thread(
                 self._client.calls(call_sid).update,
@@ -945,7 +641,7 @@ class OutboundCallManager:
         self._synthetic_failure_event_ids.add(failure_event_id)
         try:
             await self._event_bus.emit(failure_event)
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             dispatch_error = exc
         finally:
             self._synthetic_failure_event_ids.discard(failure_event_id)
@@ -1013,7 +709,7 @@ class OutboundCallManager:
                 error=RuntimeError("CallInitiated dispatch was cancelled"),
                 cancellation=exc,
             )
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             return await self._finish_dispatch_failed_call(
                 call_sid=call_sid,
                 error=exc,
@@ -1032,14 +728,21 @@ class OutboundCallManager:
         if self.owns_call(call_sid) and call_sid not in self._answered_call_sids:
             self._stop_ringing()
             self._ringing_timer = asyncio.get_running_loop().call_later(
-                LONGEST_RINGING_S, self._take_for_unanswered, call_sid
+                LONGEST_RINGING_S,
+                lambda: self._tasks.create_task(
+                    "no answer", self._take_for_unanswered(call_sid), replace=True
+                ),
             )
         return call_sid
 
-    def _take_for_unanswered(self, call_sid: str) -> None:
+    async def _take_for_unanswered(self, call_sid: str) -> None:
         """Go on when the phone provider has reported nothing about a call."""
+        try:
+            await self.hangup_call(call_sid)
+        except Exception:
+            logger.exception("Could not end call %s, so it may still be open", call_sid)
         event = CallFailed(call_sid=call_sid, reason="no-answer", session_id=self._session_id)
-        self._tasks.create_task("no answer", self._event_bus.emit(event), replace=True)
+        await self._event_bus.emit(event)
 
     def _stop_ringing(self) -> None:
         if self._ringing_timer is not None:
@@ -1063,10 +766,10 @@ class OutboundCallManager:
             self._pending_cleanup_call_sids.add(call_sid)
 
         if cleanup_error is None:
-            failure_reason = f"{error}; Twilio call {call_sid} was completed"
+            failure_reason = f"{error}; call {call_sid} was completed"
         else:
             failure_reason = (
-                f"{error}; immediate hangup of Twilio call {call_sid} failed: {cleanup_error}"
+                f"{error}; immediate hangup of call {call_sid} failed: {cleanup_error}"
             )
         failure_event = CallFailed(
             call_sid=call_sid,
@@ -1078,7 +781,7 @@ class OutboundCallManager:
         secondary_dispatch_error: Exception | None = None
         try:
             await self._event_bus.emit(failure_event)
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             secondary_dispatch_error = exc
         finally:
             self._synthetic_failure_event_ids.discard(failure_event_id)

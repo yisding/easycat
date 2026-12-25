@@ -6,8 +6,8 @@
 * ``GET /metrics``: the server's counters as JSON.
 
 The health answers are open, because a probe carries no token, and they name
-nothing but the check that failed. ``/metrics`` needs the server's bearer token
-whenever the server has one.
+nothing but the check that failed. ``/metrics`` asks for what the server asks its
+callers for: its bearer token, whenever it has one.
 """
 
 from __future__ import annotations
@@ -95,8 +95,9 @@ class OperationalEndpoints:
             return HTTPStatus.SERVICE_UNAVAILABLE, {"status": "not_ready", "reasons": reasons}
         if path != "/metrics":
             return HTTPStatus.OK, {"status": "ok"}
-        if self._auth is not None and not self._auth.authorize(request).allowed:
-            return HTTPStatus.UNAUTHORIZED, {"error": "Missing or invalid bearer token"}
+        if self._auth is not None and not (result := self._auth.authorize(request)).allowed:
+            status_code, message = result.refusal
+            return status_code, {"error": message}
         return HTTPStatus.OK, {
             "active_sessions": self._gate.reserved_count,
             "max_sessions": self._gate.max_sessions,

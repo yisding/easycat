@@ -15,15 +15,10 @@ import asyncio
 import collections
 import contextlib
 import json
-import os
 from pathlib import Path
 
-# The start-up log line goes to stderr. Here only the journal should speak.
-os.environ.setdefault("EASYCAT_LOG_LEVEL", "warning")
-
-from easycat import AudioChunk
+from easycat import AudioChunk, VoiceApp
 from easycat.audio import PCM16_MONO_16K
-from easycat.config import EasyConfig, create_session
 from easycat.events import BotStoppedSpeaking, STTEvent, STTEventType, TTSEvent, TTSEventType
 from easycat.testing.scripted import ScriptedTransport, ScriptedTTS, ScriptedVAD
 
@@ -99,15 +94,13 @@ def played_everything(records: list) -> bool:
 
 async def record_one_turn(save_to: Path | None = None) -> list:
     """Run the session until the bot has finished, and return the journal's records."""
-    session = create_session(
-        EasyConfig(
-            transport=Line(),
-            vad=ScriptedVAD(start_chunk=13, stop_chunk=60),  # "speech" from 0.25 s to 1.2 s
-            stt=SlowSTT(),
-            agent=SlowAgent(),
-            tts=SlowTTS(),
-        )
+    app = VoiceApp(
+        SlowAgent(),
+        vad=ScriptedVAD(start_chunk=13, stop_chunk=60),  # "speech" from 0.25 s to 1.2 s
+        stt=SlowSTT(),
+        tts=SlowTTS(),
     )
+    session = app.session(Line())
     finished = asyncio.Event()
     session.on(BotStoppedSpeaking, lambda _event: finished.set())
     async with session:

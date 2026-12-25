@@ -56,11 +56,6 @@ class FakeTransport:
     async def clear_audio(self) -> None:
         self.clear_calls += 1
 
-    @property
-    def clear_count(self) -> int:
-        """Compatibility alias for older session-test assertions."""
-        return self.clear_calls
-
     def version_info(self) -> dict[str, str]:
         return {"provider": "fake-transport", "api_version": "test"}
 
@@ -82,7 +77,7 @@ class FakeVAD:
         self,
         *,
         min_speech_duration_ms: int = 250,
-        min_silence_duration_ms: int = 150,
+        min_silence_duration_ms: int = 50,
         sensitivity: float = 0.5,
     ) -> None:
         _ = min_speech_duration_ms, min_silence_duration_ms, sensitivity

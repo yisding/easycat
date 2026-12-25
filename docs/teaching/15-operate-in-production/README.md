@@ -46,11 +46,9 @@ The rest of this chapter follows from that list.
   percentiles.
 - `uv sync --extra quickstart --extra debugger --group dev`. The `debugger` extra is for the browser
   view of a recorded call.
-- `OPENAI_API_KEY`. Check it with `uv run easycat doctor`, or
-  `uv run easycat doctor --env-file .env` if it lives in `.env`; in that case also
-  add `--env-file .env` after `uv run` in the commands below.
-- Live runs may incur charges and send your audio and transcripts to OpenAI: review your billing and
-  usage limits and the provider data-handling policies, and use non-sensitive test content.
+- `OPENAI_API_KEY`. If it lives in `.env`, add `--env-file .env` after `uv run` in the commands
+  below.
+- Live runs cost money and send your voice to OpenAI, so say nothing private.
 
 Only `main.py` needs the key. The probes and the incident below run with `uv sync --group dev`
 alone.
@@ -76,40 +74,40 @@ to write that is a block:
 
 ```python
 async with session:
-    await wait_for_shutdown_signal(session)
+    await session.wait_ended()  # until the caller leaves, or the bot hangs up
 ```
 
 Whatever happens inside, an exception included, leaving the block stops the session, and it does so
-at once. That is the safety net. On Ctrl-C you will not notice it, because `wait_for_shutdown_signal`
-first calls the gentler `session.stop()` itself. The ways to end a call differ in what the caller still
-hears:
+at once. If your code has nothing else to do during the call, `await session.run()` does the same as
+the whole block, and it uses the gentler `session.stop()` at the end. The ways to end a call differ
+in what the caller still hears:
 
 | You write | A reply that is being spoken |
 |---|---|
 | `async with session:` or `await session.stop(force=True)` | is cut off |
-| `await session.stop()` | is finished, for up to ten seconds; the caller cannot interrupt it any more |
+| `await session.run()` or `await session.stop()` | is finished, for up to ten seconds; the caller cannot interrupt it any more |
 | `end_call()` in the agent ([chapter 14](../14-bring-your-own-agent/)) | is finished, however long it is |
 
 `stop()` has nothing to wait for if the bot has nothing to say, if the caller is speaking, or if the
 caller has hung up. Then it ends the session right away.
 
-A server has many of these blocks open at once and needs a list of them. That is `SessionManager`:
+A server has many calls open at once and needs a list of them. That is `SessionManager`:
 
 ```python
+app = VoiceApp(agent)  # one description of the bot
 manager = SessionManager()
 
 
-async def handle_call(call_id, connection):
-    session = build_session(connection)
-    async with manager.connection(call_id, session):
-        await connection.wait_closed()
+async def handle_call(transport):
+    session = app.session(transport)  # one session per caller
+    await manager.run(session)
 ```
 
-The manager starts the session, keeps it under its key while the call lasts, and calls
-`session.stop()` at the end. If the start fails, the session is stopped and the key is free
-again. If a *stop* fails, the key stays taken, so that you can see the session and try again. At
-shutdown, `stop_all()` stops everyone and reports which ones failed. When your server has nothing to do during a call but wait for its end,
-`await manager.run(session)` replaces the whole block, with the session's own id as the key.
+`manager.run()` is `session.run()`, and it keeps the session in the list under its `session_id`
+while the call lasts. If the start fails, the session is stopped and its place in the list is free
+again. If a *stop* fails, the place stays taken, so that you can see the session and try again. At
+shutdown, `stop_all()` stops everyone and reports which ones failed. A server that has something of
+its own to do during a call writes `async with manager.connection(key, session):` instead.
 
 ## Everyone shares one loop
 
@@ -177,7 +175,7 @@ and no proof.
 
 Each call costs some processor time, memory and an open connection to every provider. Above some
 number, all calls get worse together. Where that is depends on your providers and your tools. The
-[Docker guide](../../deployment/docker.md) starts with about ten sessions per vCPU and tells you to
+[Docker guide](../../deployment/docker.md) starts with ten callers per CPU core and tells you to
 measure.
 
 What do you do with caller number eleven? A web server would let the request wait. A caller who
@@ -224,7 +222,7 @@ How much a journal keeps is up to `debug`, and you have to choose before the inc
 | `"full"` | everything, with audio, on disk | still there |
 
 When a session stops normally, its journal stays readable in both cases, although the sockets and
-providers are gone. That is how `main.py` can export its bundle after the call. Exercise 4 looks at
+providers are gone. That is how `main.py` can count events and save its bundle after the call. Exercise 4 looks at
 the difference after a crash.
 
 ## One incident, from complaint to cause
@@ -257,13 +255,14 @@ investigations end there.
 heartbeat can tell the two apart. This command searches for a lag of 100 ms or more:
 
 ```bash
-uv run easycat journal grep docs/teaching/15-operate-in-production/runs/incident/caller-a.bundle \
+uv run easycat grep docs/teaching/15-operate-in-production/runs/incident/caller-a.bundle \
   --regex --query 'loop_lag_ms\D+\d{3}' --json
 ```
 
 ```text
-"turn_id": "turn-0002-972be49d",
 "name": "pipeline_heartbeat",
+"turn_id": "turn-0002-972be49d",
+"wall_ns": 1798179576066740833,
 "data": {"loop_lag_ms": 554.104, ...}
 ```
 
@@ -271,20 +270,19 @@ One match, in just that turn. The model is innocent. Even if its answer had arri
 to read it.
 
 **Who stopped the loop?** Nothing in caller A's journal can say, because caller A did nothing wrong.
-So look at who else was in the process at the time. The output above shows no clock, but every record
-carries one, `timing.wall_ns` ([chapter 11](../11-journal/)). On a busy server you would compare it across
-all the calls, with `load_bundle(path).records()` in Python. Here only one other call was running, so the
-search is short:
+So look at who else was in the process at the time. `wall_ns` is the time of day when the record was
+written ([chapter 11](../11-journal/)). On a busy server you would compare it across all the calls. Here
+only one other call was running, so the search is short:
 
 ```bash
-uv run easycat journal grep docs/teaching/15-operate-in-production/runs/incident/caller-b.bundle \
+uv run easycat grep docs/teaching/15-operate-in-production/runs/incident/caller-b.bundle \
   --query look_up_order
 ```
 
 ```text
- seq  turn       name                detail
-  73  turn-0002  tool_phase_changed  tool_name=look_up_order; call_id=lookup-1; phase=start
-  74  turn-0002  tool_phase_changed  tool_name=look_up_order; call_id=lookup-1; phase=result
+ seq  turn       name                found in  detail
+  73  turn-0002  tool_phase_changed  data      tool_name=look_up_order; call_id=lookup-1; phase=start
+  74  turn-0002  tool_phase_changed  data      tool_name=look_up_order; call_id=lookup-1; phase=result
 ```
 
 Caller B asked about an order. The lookup is a blocking call, which you find by reading `ShopAgent`
@@ -334,13 +332,13 @@ together with whoever is responsible for privacy where you work:
 
 - **Do callers know?** Many places require you to tell them that they are recorded, or that they
   talk to a machine.
-- **What do you store?** `journal_redaction="secrets"`, the default, removes API keys and keeps the
-  transcripts. `"pii"` also removes transcripts, prompts, phone numbers and links, and they cannot
-  be brought back. `capture_audio=False` never stores sound.
+- **What do you store?** `DebugConfig(redaction="secrets")`, the default, removes API keys and keeps
+  the transcripts. `"pii"` also removes transcripts, prompts, phone numbers and links, and they
+  cannot be brought back. `DebugConfig(capture_audio=False)` never stores sound.
 - **For how long?** By default old journals are packed into an archive folder.
-  `journal_retention="delete"` removes them.
+  `DebugConfig(retention="delete")` removes them.
 - **Who can open it?** The debugger has no login and belongs on `127.0.0.1`. For a colleague or a
-  coding agent, make a redacted copy with `uv run easycat bundles export PATH`.
+  coding agent, make a redacted copy with `uv run easycat export PATH`.
 
 ## How EasyCat does it
 
@@ -364,9 +362,8 @@ load balancer, wait until `/metrics` counts no `active_sessions`, and send the s
 The [multi-caller chapter](../../using-easycat/09-multi-caller/) shows the code, and
 [production operations](../../using-easycat/11-production-ops/) and
 [running production servers](../../deployment/production-servers.md) cover the deployment. For phone
-calls, start from [`examples/twilio_app.py`](../../../examples/twilio_app.py). If you build your own
-server, [`examples/ws_supervisor_server.py`](../../../examples/ws_supervisor_server.py) uses
-`manager.connection(...)` as shown above.
+calls, start with [`app.run("twilio")`](../../reference/telephony.md). If you build your own server,
+[`examples/ws_supervisor_server.py`](../../../examples/ws_supervisor_server.py) shows a complete one.
 
 ## The `easycat` CLI
 
@@ -376,119 +373,14 @@ You have used several commands so far. These are the questions you will ask most
 |---|---|
 | Is this computer set up? | `uv run easycat doctor` |
 | Which turn was slow, and where? | `uv run easycat latency PATH` |
-| What happened in this call? | `uv run easycat inspect PATH` |
-| Where is this word, tool or error? | `uv run easycat journal grep PATH --query TEXT` |
+| What happened in this call? | `uv run easycat show PATH` |
+| Where is this word, tool or error? | `uv run easycat grep PATH --query TEXT` |
 | Is the new version better? | `uv run easycat diff OLD NEW` |
-| Can I listen to it? | `uv run easycat debugger serve PATH` |
+| Can I listen to it? | `uv run easycat debug PATH` |
 | What does this error code mean? | `uv run easycat explain CODE` |
 | Something is wrong. Where do I start? | `uv run easycat explain troubleshooting` |
 
-<details markdown="1">
-<summary>Every command, with a sentence on each</summary>
-
-From this repo, run CLI commands through `uv run` so they use the
-checked-out EasyCat package and virtualenv. In an installed app
-environment, drop the `uv run` prefix.
-
-```bash
-$ uv run easycat
-EasyCat — voice bot framework
-
-  Scaffold
-    console     Try the keyless offline console (--live explicitly enables a provider)
-    init        Scaffold a new project from a template
-    doctor      Check local readiness, configured credentials, and provider network liveness
-    serve       Run the VoiceApp in a Python file or module
-
-  Debug with the journal
-    bundles     List captured debug bundles and crash dumps
-    debugger    Open the browser debugger for a captured call
-    inspect     Summarise a debug bundle or SQLite journal
-    replay      Read a recording back in order; runs no provider, model, or tool
-    latency     Summarise critical-path latency percentiles for a bundle
-    diff        Diff two bundles turn-by-turn for milestone regressions
-    journal     Search and tail captured journals and crash dumps
-    tail        Live-tail a SQLite journal as it grows
-    explain     Route a call problem by symptom, or look up an error code
-
-Run easycat <command> --help for command-specific options.
-Run easycat explain <code> for errors.
-Run easycat explain json-schema for CLI JSON.
-Docs: https://yisding.github.io/easycat/
-```
-
-- **`uv run easycat console`** — tries EasyCat in your terminal with no API
-  keys (`src/easycat/cli/console.py`): a keyless interactive text loop with
-  an echo agent that ignores ambient provider credentials, always ending with
-  an exported debug bundle path and a replay hint. Add `--voice-demo`
-  (`uv run easycat console --voice-demo`) to run one scripted no-key turn
-  through the full audio pipeline. Live OpenAI traffic is an explicit opt-in:
-  `--live` uses voice when a microphone works and otherwise falls back to a
-  live text session.
-- **`uv run easycat init my-agent`** — scaffolds a new project from a template
-  (`src/easycat/cli/scaffold/`). The fastest path from empty dir
-  to a running session. Run `uv run easycat init --list-templates` first when
-  you need to compare transports and agent frameworks; the list includes
-  base `easycat[...]` package requirements and extras, required environment
-  variables, optional environment knobs, generated files, and copyable
-  create/preflight/check/fix/json-schema/run commands for each template
-  (`uv run easycat init --list-templates --json` emits the
-  same template catalog and post-scaffold command previews).
-- **`uv run easycat doctor`** — reports Python/EasyCat versions, provider
-  credentials and reachability, optional `onnxruntime`, the dev-profile microphone, journal writability, and disk space
-  (`src/easycat/cli/diagnose/doctor.py`). Use
-  `--environment production` to omit the local-microphone probe and
-  `--provider <name>` to require and probe one provider. If a scaffolded app
-  stores keys in `.env`, run `uv run easycat doctor --env-file .env`; add `--json`
-  (`uv run easycat doctor --json`,
-  `uv run easycat doctor --env-file .env --json`) for parseable first-run
-  environment checks.
-- **`uv run easycat serve examples/voice_app.py`** — runs the `VoiceApp` in a
-  file or module on localhost (`src/easycat/cli/serve.py`): one command that
-  serves it with the bundled WebRTC client and prints an
-  `Open http://localhost:8080` URL, with live transcript, interruption
-  indicator, and per-turn latency readout in the page. Add `local`,
-  `websocket`, `webtransport`, `twilio` or `telnyx` to run the same app
-  somewhere else. A non-loopback `--host` requires `EASYCAT_SERVE_TOKEN`;
-  put a remote browser server behind TLS.
-- **`uv run easycat explain <code>`** — looks up an error code in the
-  registry (`src/easycat/cli/diagnose/explain.py`). When
-  `EasyCatError` raises with `code="EASYCAT_E203"`, this is where
-  you find out what that means. `uv run easycat explain json-schema`
-  documents the standard `--json` envelope and command-specific success and
-  error fields.
-- **`uv run easycat bundles list`** / **`uv run easycat bundles show <path>`** —
-  list captured bundles and crash dumps, then summarize a debug bundle or
-  SQLite journal from the shell.
-- **`uv run easycat debugger serve <path>`** — open the browser debugging UI
-  for a captured bundle or SQLite journal.
-- **`uv run easycat bundles export <path>`** — write a redacted context pack
-  that a coding agent can read without copying raw journal payloads.
-- **`uv run easycat inspect <path>`** — friendly alias for
-  `uv run easycat bundles show <path>` for bundles and SQLite journals.
-- **`uv run easycat replay <path>`** — read a debug bundle or SQLite
-  journal back in order and count its records. It runs nothing: no provider,
-  model, or tool is called.
-- **`uv run easycat latency <path>`** — summarise critical-path latency
-  percentiles (p50/p90/p95/p99) for a bundle or SQLite journal, splitting the
-  pipeline dispatch wait from the model's first-token time so you can tell a
-  slow pipeline from a slow model.
-- **`uv run easycat diff <path-a> <path-b>`** — diff two bundles turn by turn,
-  surfacing milestone and transcript deltas so you can see which segment
-  regressed between a baseline ("before") and a comparison ("after") run.
-- **`uv run easycat journal grep <path> --query TEXT`** / **`uv run easycat journal
-  follow <path>`** / **`uv run easycat journal promote <path> TURN_ID --out FILE`** —
-  full-text search a journal or bundle, live-tail a SQLite journal as it grows,
-  or promote a single turn from either source into a self-contained
-  regression bundle. Every emitted line is redacted.
-- **`uv run easycat tail <path>`** — live-tail a SQLite journal as it grows; a
-  short alias for `uv run easycat journal follow <path>`.
-
-`easycat debugger serve` is the offline operator surface for captured
-bundles and SQLite journals. Use `serve_session(...)` from Python when
-the debugger must stay attached to a live in-process `Session`.
-
-</details>
+The [CLI page](../../cli.md) lists every command.
 
 ## Try breaking it
 
@@ -498,7 +390,7 @@ the debugger must stay attached to a live in-process `Session`.
    one, and what would happen to the first caller if it replaced the session instead?
 3. With a key and a microphone: run `main.py`, ask for a story and press Ctrl-C while the bot is
    telling it. Which row of the table under "One session per call" did you get? Look up
-   `wait_for_shutdown_signal` in `src/easycat/helpers.py` to see why.
+   `SessionManager.run` in `src/easycat/server/session_manager.py` to see why.
 
 <!-- BEGIN auto:practice-handoff -->
 ## Practice
@@ -530,10 +422,11 @@ Compared with chapter 14's `main.py`:
 
 - The custom agent, the actions and the output processors are gone. This chapter is about what
   surrounds the agent.
-- `build_session()` makes a fresh session, so that a server could call it once for each caller.
-- `SessionManager.connection(key, session)` replaces `async with session:`.
-- After the call, the script reads the stopped session's journal and counts the events.
-- It prints one more command, which opens the bundle in the browser debugger.
+- `app.session("local")` makes one session, and `manager.run(session)` serves it. `app.serve("local")`
+  did both.
+- Two event handlers print what is said, which `app.serve()` did as well.
+- After the call, the script reads the stopped session's journal and counts the events. Then it
+  writes the bundle itself, and prints the command that opens it in the browser debugger.
 
 <!-- BEGIN auto:diff prev=14-bring-your-own-agent src=main.py trim_blank_context=true -->
 <details markdown="1">
@@ -556,32 +449,37 @@ Compared with chapter 14's `main.py`:
 -Three output processors also adjust each piece of text just before the TTS reads it.
 -
 -    uv run python docs/teaching/14-bring-your-own-agent/main.py
-+Run one live call the way a server runs many: a ``SessionManager`` starts the session,
-+holds it under a key while the call lasts, and stops it when the call ends. Afterwards the
-+journal can still be read, so the script counts what happened, saves a bundle, and prints
-+the commands that open it.
++Run one live call the way a server runs many: one `VoiceApp` describes the bot, each call
++gets a session of its own, and a `SessionManager` holds the sessions while the calls last.
++Afterwards the journal can still be read, so the script counts what happened, saves a
++bundle, and prints the commands that open it.
 
  Dependencies:
      uv sync --extra quickstart --group dev
-@@ -26,24 +20,15 @@
+@@ -19,169 +13,76 @@
+ from __future__ import annotations
+
+ import asyncio
++import collections
+ import contextlib
  import os
  import shlex
- import time
 -from collections.abc import AsyncIterator
  from pathlib import Path
 -from typing import TYPE_CHECKING
 
+-from easycat import SessionActions, VoiceApp
 -from easycat.agents.base import AgentRecorder
-+from easycat import SessionManager
- from easycat.bundles import export_debug_bundle
 -from easycat.cancel import CancelToken
- from easycat.config import EasyConfig, create_session
- from easycat.helpers import attach_runtime_feedback, wait_for_shutdown_signal
--from easycat.session.actions import EndCallAction, SessionActions
--from easycat.text import MarkdownStripProcessor, default_pronunciation_processors
--from easycat.text.processors import LLMOutputProcessor
+-from easycat.session.actions import EndCallAction
+-from easycat.text import (
+-    LLMOutputProcessor,
+-    MarkdownStripProcessor,
+-    default_pronunciation_processors,
+-)
++from easycat import Session, SessionManager, VoiceApp
++from easycat.events import AgentFinal, STTFinal
 +from easycat.journal import JournalRecordKind
- from easycat.transports import LocalTransportConfig
 
 -if TYPE_CHECKING:
 -    from openai import AsyncOpenAI
@@ -590,55 +488,41 @@ Compared with chapter 14's `main.py`:
  RUNS_DIR = Path(__file__).parent / "runs"
 
 
-@@ -63,170 +48,83 @@
-     )
-
-
--def pronunciation_command(path: Path) -> str:
--    """List the exact text that was handed to the TTS."""
-+def debugger_command(path: Path, *, port: int = 8765) -> str:
-+    """The command that opens this recording in the browser debugger."""
-     return shlex.join(
-         [
-             "uv",
-             "run",
-             "easycat",
--            "journal",
--            "grep",
-+            "debugger",
-+            "serve",
-             str(_display_path(path)),
--            "--query",
--            "tts_payload_prepared",
--            "--json",
-+            "--port",
-+            str(port),
-         ]
-     )
+-def measurement_command(recordings: Path) -> str | None:
+-    """The `easycat latency` command for the newest recording in a directory."""
+-    newest = max(recordings.glob("*.zip"), key=lambda path: path.stat().st_mtime, default=None)
+-    if newest is None:
+-        return None
+-    if newest.is_relative_to(Path.cwd()):
+-        newest = newest.relative_to(Path.cwd())
+-    return shlex.join(["uv", "run", "easycat", "latency", str(newest)])
++def _display_path(path: Path) -> Path:
++    return path.relative_to(Path.cwd()) if path.is_relative_to(Path.cwd()) else path
 
 
 -def build_output_processors() -> list[LLMOutputProcessor]:
 -    """Turn text written for a screen into text written for a voice."""
--    return [
++def reading_commands(bundle: Path) -> list[str]:
++    """How to measure this recording, and how to open it in the browser debugger."""
++    easycat = ["uv", "run", "easycat"]
++    path = str(_display_path(bundle))
+     return [
 -        MarkdownStripProcessor(),
 -        *default_pronunciation_processors(
 -            name_pronunciations={"easycat": "ee zee cat"},
 -            phone_ellipsis_count=1,
-+def build_session():
-+    """Build a fresh session. A server calls this once per call and never reuses one."""
-+    from agents import Agent  # type: ignore[import-untyped]
-+
-+    config = EasyConfig(
-+        agent=Agent(
-+            name="assistant",
-+            instructions="You are a helpful voice assistant. Keep replies brief.",
-         ),
--    ]
--
--
+-        ),
++        shlex.join([*easycat, "latency", path]),
++        shlex.join([*easycat, "debug", path]),
+     ]
+
+
 -class MyWorkflow:
 -    """An agent with no framework: a message list and the OpenAI chat API."""
--
++def build_app() -> VoiceApp:
++    """Describe the bot. A server does this once, when it starts."""
++    from agents import Agent
+
 -    def __init__(self, client: AsyncOpenAI, actions: SessionActions) -> None:
 -        self._client = client
 -        self._actions = actions
@@ -727,95 +611,64 @@ Compared with chapter 14's `main.py`:
 -            "last_assistant_chars": len(last_assistant),
 -            "session_action_pending": self._actions.has_pending,
 -        }
-+        transport=LocalTransportConfig(),
-+        stt="openai-realtime",
-+        tts="openai",
-+        debug="light",  # "full" writes the journal to disk, so it survives a crash
++    agent = Agent(
++        name="assistant",
++        instructions="You are a helpful voice assistant. Keep replies brief.",
 +    )
-+    return create_session(config)
++    # debug="full" would write the journal to disk, so that it survives a crash.
++    return VoiceApp(agent, debug="light")
 
 
- async def main() -> None:
+-async def talk() -> None:
 -    from openai import AsyncOpenAI
--
-     if not os.getenv("OPENAI_API_KEY"):
-         raise SystemExit("Set OPENAI_API_KEY.")
++async def take_call(app: VoiceApp, manager: SessionManager) -> Session:
++    """Serve one caller. A server does this for each of them, with a fresh session."""
++    session = app.session("local")
++    session.on(STTFinal, lambda event: print(f"You: {event.text}"))
++    session.on(AgentFinal, lambda event: print(f"Bot: {event.text}"))
++    print(f"Session {session.session_id} starts. Talk, and press Ctrl-C to stop.\n")
++    with contextlib.suppress(asyncio.CancelledError):  # Ctrl-C
++        await manager.run(session)
++    return session
 
 -    # This script created the client, so this script closes it, after the session.
 -    async with AsyncOpenAI() as client:
 -        actions = SessionActions()  # the workflow adds requests, the session runs them
--        workflow = MyWorkflow(client, actions)
-+    # A server has one manager and many connections. Here there is one microphone, so
-+    # there is one key.
-+    manager: SessionManager[str] = SessionManager()
-+    session = build_session()
-+    attach_runtime_feedback(session)
-
--        config = EasyConfig(
--            agent=workflow,  # EasyCat finds on_user_turn and wraps it in a bridge
--            transport=LocalTransportConfig(),
--            stt="openai-realtime",
--            tts="openai",
--            on_agent_failure="Sorry, I lost my train of thought. Could you say that again?",
--            output_processors=build_output_processors(),
+-        app = VoiceApp(
+-            MyWorkflow(client, actions),  # EasyCat finds on_user_turn and wraps it in a bridge
 -            session_actions=actions,
--            debug="light",
+-            output_processors=build_output_processors(),
+-            on_agent_failure="Sorry, I lost my train of thought. Could you say that again?",
+-            record_to=RUNS_DIR,
 -        )
--        session = create_session(config)
--        attach_runtime_feedback(session)
-+    session_key = f"local-{int(time.time())}"
-+    async with manager.connection(session_key, session):
-+        print(f"Session {session_key!r} started via SessionManager.")
-+        print("Talk. Ctrl-C to stop.\n")
-+        try:
-+            await wait_for_shutdown_signal(session)
-+        except (KeyboardInterrupt, asyncio.CancelledError):
-+            pass
-+    # Leaving the block stopped the session and freed its key.
-+    print("Session stopped; manager released the slot.")
-
--        try:
--            async with session:
--                print("Talk to your custom agent. Say 'goodbye' to have it hang up.\n")
--                await wait_for_shutdown_signal(session)
--        finally:
--            # The session has stopped by now, but its journal can still be read.
--            RUNS_DIR.mkdir(exist_ok=True)
--            path = RUNS_DIR / f"ch14-bridge-{int(time.time())}.bundle"
--            try:
--                export_debug_bundle(session, path, overwrite=True)
--                print(f"Wrote bundle → {_display_path(path)}")
--                human_command, json_command = measurement_commands(path)
--                print("Measure it with:")
--                print(f"  {human_command}")
--                print(f"  {json_command}")
--                print("See the exact text the TTS was given with:")
--                print(f"  {pronunciation_command(path)}")
--            except Exception as exc:  # noqa: BLE001 — teaching script
--                print(f"(no bundle written: {exc})")
-+    # The live resources are closed, but the journal stays readable.
-+    assert session.journal is not None
-+    records = session.journal.read()
-+    counts: dict[str, int] = {}
-+    for rec in records:
-+        if rec.kind is not JournalRecordKind.EVENT:
-+            continue
-+        counts[rec.name] = counts.get(rec.name, 0) + 1
-+    print("\nPost-stop event counts (top 5):")
-+    for name, n in sorted(counts.items(), key=lambda kv: -kv[1])[:5]:
-+        print(f"  {n:>4}  {name}")
+-        print("Talk to your custom agent. Say 'goodbye' to have it hang up.\n")
+-        # app.run() does the same with an event loop of its own. This one is running already.
+-        await app.serve("local")
 +
++def report(session: Session) -> None:
++    """Read the journal of a session that has stopped, and save it."""
++    counts = collections.Counter(
++        record.name for record in session.journal.read() if record.kind is JournalRecordKind.EVENT
++    )
++    print("\nThe call is over. Its most frequent events:")
++    for name, count in counts.most_common(5):
++        print(f"  {count:>4}  {name}")
++
++    bundle = RUNS_DIR / f"ch15-{session.session_id}.bundle"
 +    RUNS_DIR.mkdir(exist_ok=True)
-+    bundle_path = RUNS_DIR / f"ch15-{session_key}.bundle"
-+    export_debug_bundle(session, bundle_path, overwrite=True)
-+    print(f"\nWrote bundle → {_display_path(bundle_path)}")
-+    human_command, json_command = measurement_commands(bundle_path)
-+    print("Measure it with:")
-+    print(f"  {human_command}")
-+    print(f"  {json_command}")
-+
-+    print("\nOpen the debugger UI on this bundle:")
-+    print(f"  {debugger_command(bundle_path)}")
++    session.export_debug_bundle(bundle)
++    print(f"\nWrote {_display_path(bundle)}. Measure it, and look at it, with:")
++    print(*(f"  {command}" for command in reading_commands(bundle)), sep="\n")
+
+
+ def main() -> None:
+     if not os.getenv("OPENAI_API_KEY"):
+         raise SystemExit("Set OPENAI_API_KEY.")
+-    with contextlib.suppress(KeyboardInterrupt):
+-        asyncio.run(talk())
+-    if command := measurement_command(RUNS_DIR):
+-        print(f"Measure the last call with:\n  {command}")
++    report(asyncio.run(take_call(build_app(), SessionManager())))
 
 
  if __name__ == "__main__":

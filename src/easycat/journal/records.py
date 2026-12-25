@@ -1,20 +1,15 @@
-"""Structured record types for the ExecutionJournal.
-
-All record dataclasses are frozen.
-"""
+"""What a journal record looks like, and the names that more than one module reads."""
 
 from __future__ import annotations
 
 import enum
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
-# ── Record-name constants ────────────────────────────────────────
-# These names are consumed by replay, debugger, and bundle rollups as well as
-# their live-path producers. Keep shared names here so those readers cannot
-# silently drift from the persisted journal vocabulary.
+# The names of records that the debugger or the reports look for.
 STAGE_START_RECORD_NAME = "stage_start"
 STAGE_COMPLETE_RECORD_NAME = "stage_complete"
 STT_FINAL_RECORD_NAME = "stt_final"
@@ -29,22 +24,17 @@ PLAYBACK_MARK_ACK_RECORD_NAME = "playback_mark_ack"
 INTERRUPTION_RECORD_NAME = "interruption"
 CALL_ENDED_RECORD_NAME = "call_ended"
 
-# ``turn_id`` of records written while no turn is open, such as idle VAD frames
-# and the greeting. It is a bucket that spans the session, not a turn.
+# The ``turn_id`` of records outside of any turn, such as those of the greeting.
 NO_TURN_ID = "no-turn"
 
-# The AEC far-end reference frame is the bot playback fed into the echo
-# canceller. Capturing it lets the debugger align mic-in / reference /
-# post-AEC into one view and compute ERLE.
+# What the bot played, as the echo canceller got it.
 AEC_REFERENCE_FRAME_NAME = "aec_reference_frame"
 
 
 class JournalRecordKind(enum.Enum):
-    """Discriminator for journal record filtering."""
+    """What sort of record it is."""
 
     EVENT = "event"
-    SPAN_START = "span_start"
-    SPAN_END = "span_end"
     METRIC = "metric"
     CONTROL = "control"  # what bent the normal flow (interruption, degraded transport, ...)
     FRAMEWORK_TRANSITION = "framework_transition"  # agent bridge boundaries
@@ -54,16 +44,24 @@ class JournalRecordKind(enum.Enum):
 
 @dataclass(frozen=True)
 class TimingInfo:
-    """Dual-clock timestamp captured at record creation."""
+    """When a record was made, on three clocks."""
 
     wall_ns: int = 0  # time.time_ns()
     mono_ns: int = 0  # time.monotonic_ns()
     cpu_ns: int = 0  # time.process_time_ns() — CPU time spent in process
 
+    @staticmethod
+    def now() -> TimingInfo:
+        return TimingInfo(
+            wall_ns=time.time_ns(),
+            mono_ns=time.monotonic_ns(),
+            cpu_ns=time.process_time_ns(),
+        )
+
 
 @dataclass(frozen=True)
 class ErrorInfo:
-    """Structured error snapshot attached to a journal record."""
+    """What a record keeps of an exception."""
 
     type: str = ""
     message: str = ""
@@ -73,14 +71,10 @@ class ErrorInfo:
 
     @staticmethod
     def from_exception(exc: BaseException, *, notes: str | None = None) -> ErrorInfo:
-        """Capture an ``ErrorInfo`` from a live exception.
+        """Copy what matters from *exc*.
 
-        Runs of consecutive third-party frames (site-packages, excluding
-        EasyCat's own package so a wheel install still names the module that
-        raised) are collapsed to a single ``...N third-party frame(s)...`` line
-        to keep journal records readable.  PEP 678 notes attached to the
-        exception are preserved in the structured ``notes`` field for journal
-        filters and bundle export.
+        Frames of other packages become one line that says how many there were, except those of
+        EasyCat. ``notes`` also gets the notes of the exception itself.
         """
         import traceback as tb_mod
 
@@ -96,26 +90,15 @@ class ErrorInfo:
         )
 
 
-# ``traceback.format_exception`` renders one frame as several physical lines: the
-# ``File "...", line N, in f`` header, the source line beneath it, and any PEP 657
-# caret annotation.  Only the header carries the file path, so frame ownership is
-# decided from the header and the more-indented continuation lines underneath it
-# are folded into the same run.  ``BaseExceptionGroup`` output additionally
-# prefixes every line with a ``| `` gutter and marks each sub-exception with a
-# ``+---`` separator; the gutter is stripped before the indent comparison and
-# ``+`` lines never count as continuations, so group structure survives intact.
+# One frame is several lines: ``File "...", line N, in f``, and below it the source, further to
+# the right. For an exception group, each line also starts with ``| ``.
 _TRACEBACK_GUTTER = re.compile(r"[ \t]*\|[ \t]?")
 _TRACEBACK_FILE_HEADER = re.compile(r'File "(?P<path>.*)", line \d+')
-# Group output always delimits its sub-exceptions with a ``+---`` separator.  A
-# flat traceback never contains one, and that is how a genuine gutter is told
-# apart from a source line that merely starts with ``|`` — a leading-operator
-# union continuation such as ``| None``, which would otherwise be mistaken for a
-# gutter and split the very run this helper exists to join.
+# Only the traceback of an exception group has such a line. Without one, a ``|`` at the start of
+# a line is source code, such as ``| None``.
 _TRACEBACK_GROUP_SEPARATOR = re.compile(r"^[ \t]*\+-+", re.MULTILINE)
 
-# EasyCat ships as a wheel and therefore normally lives in ``site-packages`` too.
-# A bare ``"site-packages" in path`` test would consequently collapse EasyCat's
-# own frames and hide which module raised, so the package root is excluded.
+# An installed EasyCat is in ``site-packages`` too, but its frames must stay.
 _EASYCAT_PACKAGE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -210,12 +193,7 @@ def _exception_children(exc: BaseException) -> tuple[ErrorInfo, ...]:
 
 @dataclass(frozen=True)
 class JournalRecord:
-    """Base record appended to the ExecutionJournal.
-
-    ``sequence`` and ``session_id`` are always present and have no defaults.
-    Every other field carries a default so record subclasses remain
-    forward-compatible when new fields are introduced.
-    """
+    """One thing that happened in a session."""
 
     sequence: int
     session_id: str
@@ -227,22 +205,13 @@ class JournalRecord:
     error: ErrorInfo | None = None
     input_ref: str | None = None
     output_ref: str | None = None
-    tags: frozenset[str] = frozenset()
-
-
-# ── Recovery and health markers ─────────────────────────────────
 
 
 @dataclass(frozen=True)
 class RecoveredSessionMarker(JournalRecord):
-    """Emitted at sequence=0 when a journal is opened from a prior unclean shutdown.
+    """Number 0 in the journal of a session whose earlier run crashed.
 
-    The post-open journal still starts at sequence=1, so strict monotonicity
-    holds for real records.
-
-    On SQLite persistence the typed fields below are mirrored into the base
-    ``data`` dict (the journal table has no dedicated columns for them) and
-    rehydrated by ``codec._row_to_record`` on read.
+    The two fields are also in ``data``, because the database has no columns for them.
     """
 
     kind: JournalRecordKind = JournalRecordKind.RECOVERY
@@ -253,7 +222,7 @@ class RecoveredSessionMarker(JournalRecord):
 
 @dataclass(frozen=True)
 class BufferOverflow(JournalRecord):
-    """Sentinel emitted when the in-memory ring buffer drops records."""
+    """Stands for records that a journal in memory has dropped."""
 
     kind: JournalRecordKind = JournalRecordKind.CONTROL
     name: str = "buffer_overflow"
@@ -261,7 +230,22 @@ class BufferOverflow(JournalRecord):
 
 @dataclass(frozen=True)
 class JournalDegraded(JournalRecord):
-    """Sentinel emitted (once per session) when a backend write fails."""
+    """Says that records are missing, because one could not be written."""
 
     kind: JournalRecordKind = JournalRecordKind.DEGRADED
     name: str = "journal_degraded"
+
+    @classmethod
+    def from_exception(cls, session_id: str, exc: Exception) -> JournalDegraded:
+        """Return the marker for a write that failed with *exc*.
+
+        Its number is -1, so it uses up no number of a real record. ``read()`` and ``follow()``
+        start at 0 and do not return it: readers ask ``degraded``, and ``read(start=-1)`` shows
+        why.
+        """
+        return cls(
+            sequence=-1,
+            session_id=session_id,
+            timing=TimingInfo.now(),
+            data={"error_type": type(exc).__name__, "error_message": str(exc)},
+        )

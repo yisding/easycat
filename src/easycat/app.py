@@ -114,13 +114,15 @@ class VoiceApp:
     #: Addresses of MCP servers whose tools the agent may use: ``"stdio://..."``,
     #: ``"http://..."``, ``"https://..."`` or ``"sse://..."``.
     mcp_servers: Sequence[str] = ()
-    #: How much of the conversation an agent without a memory of its own gets to see.
+    #: A time limit for the agent alone, and whether an agent with ``run(text)`` may start
+    #: before the caller's turn has surely ended.
     agent_runner: AgentRunnerConfig | None = None
     #: Lets the agent end or transfer the call: its tools call ``ctx.context.end_call()``,
     #: or ``ctx.deps.end_call()`` with PydanticAI. Pass the class ``SessionActions`` itself,
     #: and each call gets its own.
     session_actions: SessionActions | Callable[[], SessionActions] | None = None
-    #: Carry out actions that you defined yourself.
+    #: Carry out actions that you defined yourself. All callers of a server use the same
+    #: objects, so make one that keeps the state of a call in ``per_session``.
     action_executors: Sequence[SessionActionExecutor] = ()
     telephony: TelephonyConfig | None = None
 

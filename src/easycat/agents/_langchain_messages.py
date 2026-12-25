@@ -2,8 +2,7 @@
 
 The LangChain and LangGraph bridges receive messages as typed
 ``langchain_core`` objects, as ``{"role", "content"}`` dicts, and as
-duck-typed stand-ins from custom providers. These helpers accept all three, so
-neither bridge needs ``langchain_core`` to be importable.
+duck-typed stand-ins from custom providers. These helpers accept all three.
 """
 
 from __future__ import annotations
@@ -92,30 +91,13 @@ def message_summary(msg: Any) -> dict[str, Any]:
     return {"role": message_role(msg), "content": message_content(msg)}
 
 
-def context_to_message(item: dict[str, str]) -> Any:
-    """Convert a normalized ``{"role", "content"}`` dict to a LangChain message.
+def make_message(role: str, content: str) -> Any:
+    """Return a typed LangChain message. An unknown role becomes a system message."""
+    from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
-    Falls back to the dict itself when ``langchain_core`` is not
-    importable — LangChain prompt templates accept both shapes for the
-    placeholder-history pattern, and tests run without ``langchain_core``
-    installed.
-    """
-    role = item.get("role", "system")
-    content = item.get("content", "")
-    try:
-        from langchain_core.messages import (
-            AIMessage,
-            HumanMessage,
-            SystemMessage,
-            ToolMessage,
-        )
-    except ImportError:
-        return {"role": role, "content": content}
-    if role == "system" or role == "developer":
-        return SystemMessage(content=content)
-    if role == "user" or role == "human":
+    if role in ("user", "human"):
         return HumanMessage(content=content)
-    if role == "assistant" or role == "ai":
+    if role in ("assistant", "ai"):
         return AIMessage(content=content)
     if role == "tool":
         return ToolMessage(content=content, tool_call_id="")

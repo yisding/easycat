@@ -204,9 +204,6 @@ class WindowDetector(object):
             return AudioChangeState.kChangeStateSpeech2Speech
         return AudioChangeState.kChangeStateInvalid
 
-    def FrameSizeMs(self) -> int:
-        return int(self.frame_size_ms)
-
 
 class E2EVadModel:
     """
@@ -466,9 +463,6 @@ class E2EVadModel:
         if is_final_frame:
             self.OnVoiceEnd(cur_frm_idx, False, True)
             self.vad_state_machine = VadStateMachine.kVadInStateEndPointDetected
-
-    def GetLatency(self) -> int:
-        return int(self.LatencyFrmNumAtStartPoint() * self.vad_opts.frame_in_ms)
 
     def LatencyFrmNumAtStartPoint(self) -> int:
         vad_latency = self.windows_detector.GetWinSize()

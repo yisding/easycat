@@ -255,7 +255,7 @@ async def test_easycat_timed_span_covers_end_of_speech_transition(
 
     Guards the boundary the cross-framework comparison depends on: the span
     timed by ``_sample_easycat`` enters through ``end_turn()`` into
-    ``TurnRunner.handle_end_of_speech`` (not a direct ``run_streaming_agent``
+    ``TurnRunner.handle_end_of_speech`` (not a direct ``SpokenReply.run``
     call), and the AgentRequestStarted event-bus dispatch lands inside the
     timed span, before first audio.
     """

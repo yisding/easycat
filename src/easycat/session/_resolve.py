@@ -7,7 +7,7 @@ the bot there. :func:`easycat.session._build.build` turns the result into a sess
 Deciding has no side effects: no provider is built, no factory is called, no optional
 package is imported, no socket or device is opened, and neither the app nor the
 environment is changed. A value that is wrong on every machine raises a
-``ValueError``, most often an ``EasyConfigError``. Something this machine lacks, such
+``ValueError``, most often an ``ConfigError``. Something this machine lacks, such
 as a key, is a :class:`Problem` instead, so that a caller can show them all at once.
 """
 
@@ -23,9 +23,10 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from easycat._internal.credentials import has_usable_credential
 from easycat._internal.env import is_truthy
-from easycat._internal.extras import is_installed
-from easycat._internal.net import is_loopback_host, normalize_auth_token
+from easycat._internal.extras import install_hint, is_installed
+from easycat._internal.net import is_loopback_host
 from easycat._internal.provider_catalog import ProviderCatalog
 from easycat.agents.factory import is_reusable_agent_spec, why_not_an_agent
 from easycat.agents.runner import AgentRunnerConfig
@@ -34,7 +35,7 @@ from easycat.audio.echo_cancellation import EchoCancellationConfig
 from easycat.audio.format import AudioFormat
 from easycat.audio.noise_reduction import _CATALOG as NOISE_REDUCERS
 from easycat.audio.noise_reduction import NoiseReducerConfig
-from easycat.errors import EASYCAT_E202, EasyCatError, EasyConfigError
+from easycat.errors import EASYCAT_E202, ConfigError, EasyCatError
 from easycat.providers import (
     default_echo_cancellation_enabled,
     is_active_provider,
@@ -113,14 +114,14 @@ def raise_problems(problems: Iterable[Problem], headline: str) -> None:
     """Raise what stops the bot, if anything does. Warnings do not.
 
     One problem raises its own error, so that its code can be looked up. Several raise
-    one ``EasyConfigError`` that lists them under ``headline``.
+    one ``ConfigError`` that lists them under ``headline``.
     """
     problems = [problem for problem in problems if not problem.is_warning]
     errors = {str(problem): problem.error for problem in problems}
     if len(errors) == 1:
         raise next(iter(errors.values())).with_traceback(None)  # Not where it was found.
     if errors:
-        raise EasyConfigError("\n".join([headline, *problem_lines(problems)]))
+        raise ConfigError("\n".join([headline, *problem_lines(problems)]))
 
 
 def problem_lines(problems: Iterable[Problem]) -> list[str]:
@@ -136,16 +137,12 @@ def problem_lines(problems: Iterable[Problem]) -> list[str]:
             extras[extra] = None
             continue
         lines[f"  - {problem}"] = None
-        fix = None if isinstance(problem.error, EasyConfigError) else problem.error.rendered_fix()
+        fix = None if isinstance(problem.error, ConfigError) else problem.error.rendered_fix()
         if fix is not None:
             lines[f"    {fix}"] = None
     if extras:
         lines[f"  - Missing extras: {', '.join(extras)}"] = None
-        options = " ".join(f"--extra {extra}" for extra in extras)
-        lines[
-            f"    Install them: `uv add 'easycat[{','.join(extras)}]'`. "
-            f"From the EasyCat repo, use `uv sync {options} --group dev`."
-        ] = None
+        lines[f"    {install_hint(*extras)}"] = None
     return list(lines)
 
 
@@ -193,17 +190,6 @@ class Resolved:
 
     problems: tuple[Problem, ...] = ()
 
-    # Only EasyConfig and TextSessionConfig set these.
-    agent_model: str | None = None
-    remote_agent_api_key: str | None = field(default=None, repr=False)
-    wrap_agent: bool = True
-
-    def raise_first(self, *kinds: ProblemKind) -> None:
-        """Raise the first problem of these kinds that is not just a warning."""
-        for problem in self.problems:
-            if problem.kind in kinds and not problem.is_warning:
-                raise problem.error
-
 
 # ── The checklist ────────────────────────────────────────────────────
 
@@ -230,9 +216,9 @@ def resolve(
         timeouts=_timeouts(bot.timeouts),
         on_agent_failure=_on_agent_failure(bot.on_agent_failure),
         strip_markdown=bot.strip_markdown,
-        output_processors=tuple(bot.output_processors),
+        output_processors=_objects("output_processors", bot.output_processors, "process"),
         session_actions=_session_actions(bot.session_actions),
-        action_executors=tuple(bot.action_executors),
+        action_executors=_objects("action_executors", bot.action_executors, "execute"),
         greeting=_greeting(bot.greeting),
         greet_on_start=_greet_on_start(bot.telephony, where),
         telephony=_telephony(bot.telephony),
@@ -262,7 +248,7 @@ def _with_audio(
     tts = _with_key(TTS_PROVIDERS, "tts", bot.tts, env, problems)
     smart_turn = _smart_turn(bot.smart_turn, where, stt)
     turn_taking = _turn_taking(bot.turn_taking, smart_turn, problems)
-    stt_ends_turns = _stt_ends_turns(stt, turn_taking, smart_turn, resolved.telephony)
+    stt_ends_turns = _stt_ends_turns(stt, turn_taking, smart_turn)
     return replace(
         resolved,
         stt=stt,
@@ -297,7 +283,7 @@ def _with_key(
     """
     known = isinstance(given, (str, *_OTHER_VALUES[setting])) or is_factory(given)
     if not (known or catalog.can_create(given)):
-        raise EasyConfigError(
+        raise ConfigError(
             f"{setting} cannot be of type {type(given).__name__}. Pass the name of a provider, "
             "its config, or the provider itself."
         )
@@ -391,7 +377,7 @@ def _smart_turn(given: Any, where: Any, stt: Any) -> SmartTurnConfig:
     if isinstance(given, bool):
         return SmartTurnConfig(enabled=given)
     if not isinstance(given, SmartTurnConfig):
-        raise EasyConfigError("smart_turn must be a bool or SmartTurnConfig.")
+        raise ConfigError("smart_turn must be a bool or SmartTurnConfig.")
     return given
 
 
@@ -400,7 +386,7 @@ def _turn_taking(
 ) -> TurnTakingConfig:
     """Use the smart-turn threshold, unless ``turn_taking`` sets its own."""
     if not isinstance(given, TurnTakingConfig):
-        raise EasyConfigError("turn_taking must be a TurnTakingConfig instance.")
+        raise ConfigError("turn_taking must be a TurnTakingConfig instance.")
     turn_taking = copy.copy(given)
     turn_taking.validate()
     if not smart_turn.enabled or not smart_turn.model_path:
@@ -424,18 +410,13 @@ def _stt_ends_turns(
     stt: Any,
     turn_taking: TurnTakingConfig,
     smart_turn: SmartTurnConfig,
-    telephony: TelephonyConfig | None,
 ) -> bool:
     """Let an STT that can end turns do it, unless the bot's author chose another way.
 
-    Only one side may end a turn, or the bot answers twice. Push-to-talk, smart turn
-    and voicemail detection each need EasyCat's own turn-taking.
+    Only one side may end a turn, or the bot answers twice. Push-to-talk and smart turn
+    each need EasyCat's own turn-taking.
     """
-    chose_another_way = (
-        turn_taking.mode is TurnMode.PUSH_TO_TALK
-        or smart_turn.enabled
-        or (telephony is not None and telephony.enable_voicemail_detector)
-    )
+    chose_another_way = turn_taking.mode is TurnMode.PUSH_TO_TALK or smart_turn.enabled
     return _ends_turns_itself(stt) and not chose_another_way
 
 
@@ -446,21 +427,21 @@ def _mcp_servers(given: Sequence[str] | None) -> tuple[str, ...]:
     if given is None:
         return ()
     if isinstance(given, (str, bytes)):
-        raise EasyConfigError(
+        raise ConfigError(
             f"Invalid mcp_servers={given!r}. Must be a list of URI strings, "
             "not a single string; wrap it in a list."
         )
     try:
         uris = tuple(given)
     except TypeError:
-        raise EasyConfigError(
+        raise ConfigError(
             f"Invalid mcp_servers={given!r}. Must be a list of URI strings."
         ) from None
     for uri in uris:
         if not isinstance(uri, str):
-            raise EasyConfigError(f"Invalid MCP server URI: {uri!r}. Must be a string.")
+            raise ConfigError(f"Invalid MCP server URI: {uri!r}. Must be a string.")
         if not uri.startswith(MCP_SCHEMES):
-            raise EasyConfigError(
+            raise ConfigError(
                 f"Invalid MCP server URI: {uri!r}. Must start with one of {', '.join(MCP_SCHEMES)}"
             )
     return uris
@@ -468,7 +449,7 @@ def _mcp_servers(given: Sequence[str] | None) -> tuple[str, ...]:
 
 def _timeouts(given: Any) -> TimeoutConfig:
     if not isinstance(given, TimeoutConfig):
-        raise EasyConfigError("timeouts must be a TimeoutConfig instance.")
+        raise ConfigError("timeouts must be a TimeoutConfig instance.")
     timeouts = copy.copy(given)
     timeouts.validate()
     return timeouts
@@ -476,28 +457,37 @@ def _timeouts(given: Any) -> TimeoutConfig:
 
 def _agent_runner(given: Any) -> AgentRunnerConfig | None:
     if given is not None and not isinstance(given, AgentRunnerConfig):
-        raise EasyConfigError("agent_runner must be an AgentRunnerConfig or None.")
+        raise ConfigError("agent_runner must be an AgentRunnerConfig or None.")
     return given
 
 
 def _greeting(given: Any) -> str | None:
     if given is not None and not isinstance(given, str):
-        raise EasyConfigError("greeting must be text or None.")
+        raise ConfigError("greeting must be text or None.")
     return given
 
 
 def _on_agent_failure(given: Any) -> Any:
     if given is not None and not isinstance(given, str) and not callable(given):
-        raise EasyConfigError("on_agent_failure must be text, a callable, or None")
+        raise ConfigError("on_agent_failure must be text, a callable, or None")
     if isinstance(given, str) and not given.strip():
-        raise EasyConfigError("on_agent_failure text must not be empty")
+        raise ConfigError("on_agent_failure text must not be empty")
     return given
+
+
+def _objects(setting: str, given: Any, method: str) -> tuple[Any, ...]:
+    """Refuse a function or a class in the list, which would fail in each conversation."""
+    if not isinstance(given, Sequence) or not all(
+        callable(getattr(one, method, None)) and not inspect.isclass(one) for one in given
+    ):
+        raise ConfigError(f"{setting} must be a list of objects that have {method}().")
+    return tuple(given)
 
 
 def _session_actions(given: Any) -> Any:
     if given is None or isinstance(given, SessionActions) or is_factory(given):
         return given
-    raise EasyConfigError("session_actions must be a SessionActions, or the class itself.")
+    raise ConfigError("session_actions must be a SessionActions, or the class itself.")
 
 
 def _telephony(given: Any) -> TelephonyConfig | None:
@@ -505,15 +495,13 @@ def _telephony(given: Any) -> TelephonyConfig | None:
     if given is None:
         return None
     if not isinstance(given, TelephonyConfig):
-        raise EasyConfigError("telephony must be a TelephonyConfig instance or None.")
+        raise ConfigError("telephony must be a TelephonyConfig instance or None.")
     given.validate()
     telephony = copy.copy(given)
     telephony.dtmf_aggregator = copy.copy(given.dtmf_aggregator)
-    telephony.voicemail_detector = copy.copy(given.voicemail_detector)
     if given.outbound is not None:
         telephony.outbound = outbound = copy.copy(given.outbound)
         outbound.voicemail_detection = copy.copy(outbound.voicemail_detection)
-        outbound.retry_strategy = copy.copy(outbound.retry_strategy)
     return telephony
 
 
@@ -550,7 +538,7 @@ def _unusable_agent(agent: Any, *, shared: bool) -> Iterator[Problem]:
     if agent is None:
         message = "A bot needs an agent. Pass agent= to VoiceApp"
         message += ", or add one for each caller in per_session." if shared else "."
-        yield Problem("missing-agent", "agent", EasyConfigError(message))
+        yield Problem("missing-agent", "agent", ConfigError(message))
     elif isinstance(agent, str):
         yield _wrong_value(
             "agent",
@@ -657,7 +645,7 @@ def _unsafe_bind(where: Any) -> Iterator[Problem]:
     """Report a server that strangers can reach and that asks for no token."""
     host = getattr(where, "host", None)
     has_token = (
-        normalize_auth_token(getattr(where, "auth_token", None)) is not None
+        has_usable_credential(getattr(where, "auth_token", None))
         or getattr(where, "stream_token_validator", None) is not None
     )
     if (
@@ -669,7 +657,7 @@ def _unsafe_bind(where: Any) -> Iterator[Problem]:
         yield Problem(
             "unsafe-bind",
             "where",
-            EasyConfigError(
+            ConfigError(
                 f"{type(where).__name__} listens on {host!r}, which other machines can "
                 "reach, and accepts callers without a token. Set a token, or listen on "
                 "127.0.0.1."
@@ -724,7 +712,7 @@ def _not_shareable(bot: VoiceApp, setting: str) -> Problem:
     return Problem(
         "not-shareable",
         setting,
-        EasyConfigError(
+        ConfigError(
             f"{setting} is one {name}, and the callers of a server cannot share it, because it "
             f"belongs to one conversation. Pass {instead}, so that each caller gets their own, "
             "or make it in per_session."
@@ -733,11 +721,11 @@ def _not_shareable(bot: VoiceApp, setting: str) -> Problem:
 
 
 def _wrong_value(setting: str, message: str) -> Problem:
-    return Problem("settings", setting, EasyConfigError(message))
+    return Problem("settings", setting, ConfigError(message))
 
 
 def _settings_warning(setting: str, message: str) -> Problem:
-    return Problem("settings", setting, EasyConfigError(message), is_warning=True)
+    return Problem("settings", setting, ConfigError(message), is_warning=True)
 
 
 # ── What to tell the user ────────────────────────────────────────────

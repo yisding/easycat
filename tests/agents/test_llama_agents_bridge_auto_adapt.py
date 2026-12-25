@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from ._llama_agents_bridge_support import (
-    LlamaAgentsBridge,
-    _LocalWorkflow,
-)
+from easycat.agents.llama_agents import LlamaAgentsBridge
+
+from ._llama_agents_bridge_support import _LocalWorkflow
 
 
 class TestAutoAdapt:

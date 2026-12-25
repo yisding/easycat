@@ -1,297 +1,155 @@
-"""Echo cancellation tests: LiveKitAEC, PassthroughAEC, and factory behavior."""
+"""Echo cancellation, with a stand-in for LiveKit's audio module."""
+
+from __future__ import annotations
 
 import struct
-from unittest.mock import MagicMock, patch
+from types import SimpleNamespace
 
 import pytest
 
+from easycat.audio import echo_cancellation
 from easycat.audio.echo_cancellation import (
     EchoCancellationConfig,
     LiveKitAEC,
     PassthroughAEC,
-    _frame_samples_for_rate,
     create_echo_canceller,
 )
 from easycat.audio.format import PCM16_MONO_16K, PCM16_MONO_48K, AudioChunk, AudioFormat
 
-
-def test_frame_samples_common_rates():
-    """frame_samples_for_rate returns correct 10ms frame sizes."""
-    assert _frame_samples_for_rate(8000) == 80
-    assert _frame_samples_for_rate(16000) == 160
-    assert _frame_samples_for_rate(24000) == 240
-    assert _frame_samples_for_rate(48000) == 480
+_STEREO_16K = AudioFormat(sample_rate=16000, channels=2, sample_width=2)
 
 
-def test_frame_samples_uncommon_rate_rejected():
-    """frame_samples_for_rate rejects rates WebRTC AEC does not support."""
-    with pytest.raises(ValueError, match="Unsupported sample rate 44100"):
-        _frame_samples_for_rate(44100)
+class _FakeModule:
+    """Keeps the frames of both streams. Its result is the frame with 1 added to each byte."""
+
+    def __init__(self, *, echo_cancellation: bool) -> None:
+        assert echo_cancellation
+        self.near: list[bytes] = []
+        self.far: list[bytes] = []
+
+    def process_stream(self, frame: SimpleNamespace) -> None:
+        self.near.append(bytes(frame.data))
+        # The real module also writes its result into the frame.
+        frame.data = bytes((byte + 1) % 256 for byte in frame.data)
+
+    def process_reverse_stream(self, frame: SimpleNamespace) -> None:
+        self.far.append(bytes(frame.data))
 
 
-# ── LiveKitAEC tests ──────────────────────────────────────────────
+def _audio_frame(
+    *, data: bytes, sample_rate: int, num_channels: int, samples_per_channel: int
+) -> SimpleNamespace:
+    assert samples_per_channel == sample_rate // 100
+    assert len(data) == samples_per_channel * num_channels * 2
+    return SimpleNamespace(data=data)
 
 
-def test_livekit_aec_fails_without_library():
-    """LiveKitAEC should raise ImportError if livekit is missing."""
-    with (
-        patch(
-            "easycat.audio.echo_cancellation.require_module",
-            side_effect=ImportError("livekit unavailable"),
-        ),
-        pytest.raises(ImportError, match="livekit"),
-    ):
-        LiveKitAEC()
+@pytest.fixture
+def livekit(monkeypatch: pytest.MonkeyPatch) -> None:
+    rtc = SimpleNamespace(AudioProcessingModule=_FakeModule, AudioFrame=_audio_frame)
+    monkeypatch.setattr(echo_cancellation, "require_module", lambda *_args, **_kwargs: rtc)
 
 
-def _fake_audio_frame(data: bytes, **_kwargs: object) -> MagicMock:
-    """Return a mock AudioFrame whose .data holds the raw bytes."""
-    frame = MagicMock()
-    frame.data = bytearray(data)
-    return frame
+@pytest.fixture
+def no_livekit(monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail(*_args: object, **_kwargs: object) -> None:
+        raise ImportError("livekit unavailable")
+
+    monkeypatch.setattr(echo_cancellation, "require_module", fail)
 
 
-@pytest.mark.asyncio
-async def test_livekit_aec_process_mocked():
-    """LiveKitAEC.process with mocked APM should process and reassemble frames."""
-    mock_rtc = MagicMock()
-    mock_apm = MagicMock()
-
-    def mock_process_stream(frame_data: bytes) -> bytes:
-        # Return the frame unchanged.
-        return frame_data
-
-    mock_apm.process_stream.side_effect = mock_process_stream
-    mock_rtc.AudioProcessingModule.return_value = mock_apm
-    mock_rtc.AudioFrame.side_effect = _fake_audio_frame
-
-    with patch("easycat.audio.echo_cancellation.require_module", return_value=mock_rtc):
-        aec = LiveKitAEC()
-
-    # 20ms at 16kHz = 320 samples = 640 bytes
-    samples = [100] * 320
-    data = struct.pack(f"<{len(samples)}h", *samples)
-    chunk = AudioChunk(data=data, format=PCM16_MONO_16K)
-
-    result = await aec.process(chunk)
-
-    assert result.format == PCM16_MONO_16K
-    assert len(result.data) == len(data)
-    # 20ms = 2 frames of 10ms each
-    assert mock_apm.process_stream.call_count == 2
+def _chunk(value: int, n_samples: int, fmt: AudioFormat = PCM16_MONO_16K) -> AudioChunk:
+    return AudioChunk(data=struct.pack("<h", value) * n_samples, format=fmt, timestamp=1.5)
 
 
-@pytest.mark.asyncio
-async def test_livekit_aec_process_buffers_subframe_remainder():
-    """A sub-frame remainder is buffered rather than zero-padded mid-stream.
-
-    AEC3 advances its adaptive filter a whole 10 ms frame at a time, so a
-    chunk that is not an exact multiple of a frame must only submit its whole
-    frames and carry the sub-frame tail forward to the next call.
-    """
-    mock_rtc = MagicMock()
-    mock_apm = MagicMock()
-
-    def mock_process_stream(frame_data: bytes) -> bytes:
-        return frame_data
-
-    mock_apm.process_stream.side_effect = mock_process_stream
-    mock_rtc.AudioProcessingModule.return_value = mock_apm
-    mock_rtc.AudioFrame.side_effect = _fake_audio_frame
-
-    with patch("easycat.audio.echo_cancellation.require_module", return_value=mock_rtc):
-        aec = LiveKitAEC()
-
-    # 15ms at 16kHz = 240 samples = 480 bytes; frame = 10ms = 160 samples = 320 bytes.
-    # Only one whole frame (320 bytes) is processed; the remaining 160 bytes is buffered.
-    samples = [200] * 240
-    data = struct.pack(f"<{len(samples)}h", *samples)
-    chunk = AudioChunk(data=data, format=PCM16_MONO_16K)
-
-    result = await aec.process(chunk)
-
-    assert mock_apm.process_stream.call_count == 1  # one whole 320-byte frame
-    assert len(result.data) == 320  # no mid-stream zero-padding
-    assert len(aec._near_buffer) == 160  # sub-frame remainder carried forward
-
-    # A follow-up chunk of 80 samples (160 bytes) completes the buffered frame,
-    # flushing exactly one more whole frame without padding.
-    more = struct.pack("<80h", *([200] * 80))
-    result2 = await aec.process(AudioChunk(data=more, format=PCM16_MONO_16K))
-
-    assert mock_apm.process_stream.call_count == 2
-    assert len(result2.data) == 320
-    assert aec._near_buffer == b""
+# ── LiveKitAEC ───────────────────────────────────────────────────────
 
 
-_PCM16_STEREO_16K = AudioFormat(sample_rate=16000, channels=2, sample_width=2)
+async def test_the_result_of_the_module_comes_back(livekit: None) -> None:
+    aec = LiveKitAEC()
+
+    # 20 ms at 16 kHz is two frames.
+    result = await aec.process(_chunk(0x0101, 320))
+
+    assert result == _chunk(0x0202, 320)
+    assert len(aec._apm.near) == 2
 
 
-def _passthrough_aec() -> tuple[LiveKitAEC, MagicMock]:
-    mock_rtc = MagicMock()
-    mock_apm = MagicMock()
-    mock_rtc.AudioProcessingModule.return_value = mock_apm
-    mock_rtc.AudioFrame.side_effect = _fake_audio_frame
-    with patch("easycat.audio.echo_cancellation.require_module", return_value=mock_rtc):
-        aec = LiveKitAEC()
-    return aec, mock_apm
+@pytest.mark.parametrize("sample_rate", [8000, 16000, 24000, 48000])
+def test_the_reference_goes_in_as_10_ms_frames(livekit: None, sample_rate: int) -> None:
+    aec = LiveKitAEC()
+    fmt = AudioFormat(sample_rate=sample_rate, channels=1, sample_width=2)
+
+    aec.feed_reference(_chunk(75, sample_rate * 30 // 1000, fmt))
+
+    assert len(aec._apm.far) == 3
 
 
-@pytest.mark.asyncio
-async def test_livekit_aec_process_drops_remainder_on_channel_change():
-    """A mono sub-frame remainder must not shift a later stereo stream's channels."""
-    aec, _ = _passthrough_aec()
+async def test_a_partial_frame_waits_for_the_next_chunk(livekit: None) -> None:
+    """Silence in its place would go into the filter and move the two streams apart."""
+    aec = LiveKitAEC()
 
-    await aec.process(AudioChunk(data=struct.pack("<161h", *([7] * 161)), format=PCM16_MONO_16K))
-    assert len(aec._near_buffer) == 2
+    first = await aec.process(_chunk(200, 240))
+    second = await aec.process(_chunk(200, 80))
+    for n_samples in (240, 80):
+        aec.feed_reference(_chunk(200, n_samples))
 
-    stereo = struct.pack("<640h", *([1000, -1000] * 320))
-    result = await aec.process(AudioChunk(data=stereo, format=_PCM16_STEREO_16K))
-
-    assert result.format == _PCM16_STEREO_16K
-    assert result.data == stereo
-    assert aec._near_buffer == b""
+    assert [len(first.data), len(second.data)] == [320, 320]
+    assert aec._apm.near == aec._apm.far == [_chunk(200, 160).data] * 2
 
 
-def test_livekit_aec_feed_reference_drops_remainder_on_channel_change():
-    """The far-end remainder is dropped when the reference format changes."""
-    aec, mock_apm = _passthrough_aec()
+async def test_a_partial_frame_of_another_format_is_dropped(livekit: None) -> None:
+    """One mono sample too many would swap the left and right channels of all that follows."""
+    aec = LiveKitAEC()
+    stereo = AudioChunk(struct.pack("<2h", 1000, -1000) * 320, _STEREO_16K)
 
-    aec.feed_reference(AudioChunk(data=struct.pack("<161h", *([7] * 161)), format=PCM16_MONO_16K))
-    stereo = struct.pack("<640h", *([1000, -1000] * 320))
-    aec.feed_reference(AudioChunk(data=stereo, format=_PCM16_STEREO_16K))
+    await aec.process(_chunk(7, 161))
+    await aec.process(stereo)
+    aec.feed_reference(_chunk(7, 161))
+    aec.feed_reference(stereo)
 
-    frames = [bytes(call.args[0].data) for call in mock_apm.process_reverse_stream.call_args_list]
-    assert frames[1:] == [stereo[:640], stereo[640:]]
-    assert aec._far_buffer == b""
-
-
-def test_livekit_aec_feed_reference_mocked():
-    """LiveKitAEC.feed_reference with mocked APM should call process_reverse_stream."""
-    mock_rtc = MagicMock()
-    mock_apm = MagicMock()
-    mock_rtc.AudioProcessingModule.return_value = mock_apm
-    mock_rtc.AudioFrame.side_effect = _fake_audio_frame
-
-    with patch("easycat.audio.echo_cancellation.require_module", return_value=mock_rtc):
-        aec = LiveKitAEC()
-
-    # 10ms at 16kHz = 160 samples = 320 bytes (exactly 1 frame)
-    samples = [50] * 160
-    data = struct.pack(f"<{len(samples)}h", *samples)
-    chunk = AudioChunk(data=data, format=PCM16_MONO_16K)
-
-    aec.feed_reference(chunk)
-
-    assert mock_apm.process_reverse_stream.call_count == 1
+    assert aec._apm.near[1:] == aec._apm.far[1:] == [stereo.data[:640], stereo.data[640:]]
 
 
-def test_livekit_aec_feed_reference_multiple_frames():
-    """LiveKitAEC.feed_reference splits multi-frame chunks correctly."""
-    mock_rtc = MagicMock()
-    mock_apm = MagicMock()
-    mock_rtc.AudioProcessingModule.return_value = mock_apm
-    mock_rtc.AudioFrame.side_effect = _fake_audio_frame
+async def test_both_streams_need_the_same_rate(livekit: None) -> None:
+    aec = LiveKitAEC()
+    await aec.process(_chunk(0, 160))
 
-    with patch("easycat.audio.echo_cancellation.require_module", return_value=mock_rtc):
-        aec = LiveKitAEC()
-
-    # 30ms at 48kHz = 1440 samples = 2880 bytes -> 3 frames of 480 samples
-    samples = [75] * 1440
-    data = struct.pack(f"<{len(samples)}h", *samples)
-    chunk = AudioChunk(data=data, format=PCM16_MONO_48K)
-
-    aec.feed_reference(chunk)
-
-    assert mock_apm.process_reverse_stream.call_count == 3
-
-
-@pytest.mark.asyncio
-async def test_livekit_aec_rejects_mismatched_near_far_rates():
-    """AEC should reject far-end reference at a different rate than near-end."""
-    mock_rtc = MagicMock()
-    mock_apm = MagicMock()
-    mock_rtc.AudioProcessingModule.return_value = mock_apm
-    mock_rtc.AudioFrame.side_effect = _fake_audio_frame
-
-    with patch("easycat.audio.echo_cancellation.require_module", return_value=mock_rtc):
-        aec = LiveKitAEC()
-
-    near = AudioChunk(data=b"\x00\x00" * 160, format=PCM16_MONO_16K)
-    await aec.process(near)
-
-    far = AudioChunk(data=b"\x00\x00" * 480, format=PCM16_MONO_48K)
     with pytest.raises(ValueError, match="sample rates must match"):
-        aec.feed_reference(far)
+        aec.feed_reference(_chunk(0, 480, PCM16_MONO_48K))
 
 
-# ── PassthroughAEC tests ─────────────────────────────────────────
+async def test_a_rate_that_webrtc_does_not_support_is_an_error(livekit: None) -> None:
+    fmt = AudioFormat(sample_rate=44_100, channels=1, sample_width=2)
+
+    with pytest.raises(ValueError, match="Unsupported sample rate 44100"):
+        await LiveKitAEC().process(_chunk(0, 441, fmt))
 
 
-@pytest.mark.asyncio
-async def test_passthrough_returns_unchanged():
-    """PassthroughAEC should return the chunk unchanged."""
-    aec = PassthroughAEC()
-    chunk = AudioChunk(data=b"\x01\x02" * 80, format=PCM16_MONO_16K)
-    result = await aec.process(chunk)
-    assert result is chunk
+# ── create_echo_canceller ────────────────────────────────────────────
 
 
-def test_passthrough_feed_reference_noop():
-    """PassthroughAEC.feed_reference should accept a chunk without error."""
-    aec = PassthroughAEC()
-    chunk = AudioChunk(data=b"\x00\x00" * 160, format=PCM16_MONO_16K)
-    aec.feed_reference(chunk)  # should not raise
+async def test_nothing_is_cancelled_unless_asked_for(livekit: None) -> None:
+    for config in (None, "passthrough", EchoCancellationConfig(enabled=False)):
+        aec = create_echo_canceller(config)
+        assert isinstance(aec, PassthroughAEC)
+
+    chunk = _chunk(1, 80)
+    aec.feed_reference(chunk)
+    assert await aec.process(chunk) is chunk
 
 
-# ── Factory tests ────────────────────────────────────────────────
+def test_an_enabled_config_builds_the_real_one(livekit: None) -> None:
+    assert isinstance(create_echo_canceller(EchoCancellationConfig()), LiveKitAEC)
+    assert isinstance(create_echo_canceller("livekit"), LiveKitAEC)
 
 
-def test_factory_disabled_returns_passthrough():
-    """Factory with enabled=False returns PassthroughAEC."""
-    result = create_echo_canceller(EchoCancellationConfig(enabled=False))
-    assert isinstance(result, PassthroughAEC)
+def test_without_livekit_the_policy_decides(no_livekit: None) -> None:
+    assert isinstance(create_echo_canceller(EchoCancellationConfig()), PassthroughAEC)
+    with pytest.raises(RuntimeError, match="LiveKit AEC is unavailable"):
+        create_echo_canceller(EchoCancellationConfig(fallback_policy="error"))
 
 
-def test_factory_default_returns_passthrough():
-    """Factory with default config returns PassthroughAEC (disabled by default)."""
-    result = create_echo_canceller()
-    assert isinstance(result, PassthroughAEC)
-
-
-def test_factory_enabled_without_livekit_falls_back():
-    """Factory with enabled=True but no livekit falls back to passthrough."""
-    with patch(
-        "easycat.audio.echo_cancellation.require_module",
-        side_effect=ImportError("livekit unavailable"),
-    ):
-        result = create_echo_canceller(EchoCancellationConfig(enabled=True))
-        assert isinstance(result, PassthroughAEC)
-
-
-def test_factory_enabled_without_livekit_strict_fails():
-    """Strict fallback policy should fail when enabled AEC cannot be loaded."""
-    with (
-        patch(
-            "easycat.audio.echo_cancellation.require_module",
-            side_effect=ImportError("livekit unavailable"),
-        ),
-        pytest.raises(RuntimeError, match="LiveKit AEC is unavailable"),
-    ):
-        create_echo_canceller(EchoCancellationConfig(enabled=True, fallback_policy="error"))
-
-
-def test_echo_cancellation_config_rejects_unknown_fallback_policy():
-    """EchoCancellationConfig should reject unknown fallback policies."""
-    with pytest.raises(ValueError, match="Unknown echo cancellation fallback_policy 'silent'"):
-        EchoCancellationConfig(enabled=True, fallback_policy="silent")  # type: ignore[arg-type]
-
-
-def test_factory_enabled_with_livekit():
-    """Factory with enabled=True and livekit available returns LiveKitAEC."""
-    mock_rtc = MagicMock()
-    mock_rtc.AudioProcessingModule.return_value = MagicMock()
-
-    with patch("easycat.audio.echo_cancellation.require_module", return_value=mock_rtc):
-        result = create_echo_canceller(EchoCancellationConfig(enabled=True))
-        assert isinstance(result, LiveKitAEC)
+def test_the_config_rejects_an_unknown_policy() -> None:
+    with pytest.raises(ValueError, match="fallback_policy must be one of .*, not 'silent'"):
+        EchoCancellationConfig(fallback_policy="silent")  # type: ignore[arg-type]

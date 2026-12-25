@@ -1,6 +1,8 @@
-"""A deterministic, offline EasyCat STT provider authoring skeleton."""
+"""A speech recognizer to start from: it answers any sound with the same text.
 
-from __future__ import annotations
+EasyCat asks for these methods, not for a base class. The LIVE TODO comments mark where
+your service comes in.
+"""
 
 import asyncio
 from collections.abc import AsyncIterator
@@ -13,15 +15,15 @@ from easycat.stt import register_stt_provider
 
 @dataclass(slots=True)
 class ScriptedSTTConfig:
-    """Config created by ``stt="scripted/model"`` shortcut resolution."""
+    """The settings of a :class:`ScriptedSTT`. ``stt="scripted/NAME"`` sets ``model``."""
 
     model: str = "scripted-v1"
-    transcript: str = "This is a scaffolded transcript."
-    # LIVE TODO: add ``api_key: str | None = None`` for a credentialed backend.
+    transcript: str = "Hello."
+    # LIVE TODO: add `api_key: str | None = None`. EasyCat fills it in from env_var below.
 
 
 class ScriptedSTT:
-    """Emit one deterministic final transcript for each committed segment."""
+    """Hears the same words in every turn."""
 
     def __init__(self, config: ScriptedSTTConfig | None = None) -> None:
         self.config = config or ScriptedSTTConfig()
@@ -38,7 +40,7 @@ class ScriptedSTT:
         if not self._running:
             raise RuntimeError("stream is not started")
         self._has_audio = self._has_audio or bool(chunk.data)
-        # LIVE TODO: stream ``chunk`` to your SDK without blocking the event loop.
+        # LIVE TODO: send the chunk to your service, without blocking the event loop.
 
     async def commit_segment(self) -> bool:
         if not self._running or not self._has_audio:
@@ -61,11 +63,10 @@ class ScriptedSTT:
 
 
 def register() -> None:
-    """Make ``stt="scripted"`` available to ``create_stt`` and every config."""
+    """Make ``VoiceApp(agent, stt="scripted")`` work."""
     register_stt_provider(
         "scripted",
         ScriptedSTT,
         ScriptedSTTConfig,
-        capabilities=frozenset({"offline"}),
-        # LIVE TODO: add env_var, probe_module, and api_domains for your SDK.
+        # LIVE TODO: add env_var, the name of the variable that holds your API key.
     )

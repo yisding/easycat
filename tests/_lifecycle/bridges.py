@@ -8,6 +8,7 @@ normalized observations asserted here.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections import Counter
 from collections.abc import Callable
@@ -36,6 +37,44 @@ ALL_BRIDGE_LIFECYCLE_SCENARIOS: frozenset[BridgeLifecycleScenario] = frozenset(
         "unknown_event_tolerance",
     }
 )
+
+
+class ControlledEvents:
+    """The event stream of a framework: it waits at each ``asyncio.Event`` among the items."""
+
+    def __init__(self, items: list[object]) -> None:
+        self._items = items
+        self._index = 0
+        self.started = False
+        self.exhausted = False
+        self.closed = False
+        self.waiting = asyncio.Event()
+        self.close_calls = 0
+        self.running_work_cancelled = False
+
+    def __aiter__(self) -> ControlledEvents:
+        return self
+
+    async def __anext__(self) -> Any:
+        self.started = True
+        while not self.closed and self._index < len(self._items):
+            item = self._items[self._index]
+            self._index += 1
+            if isinstance(item, asyncio.Event):
+                self.waiting.set()
+                await item.wait()
+                continue
+            return item
+        if not self.closed:
+            self.exhausted = True
+        raise StopAsyncIteration
+
+    async def aclose(self) -> None:
+        if self.closed:
+            return
+        self.closed = True
+        self.close_calls += 1
+        self.running_work_cancelled = not self.exhausted
 
 
 @dataclass(frozen=True)

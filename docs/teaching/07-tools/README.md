@@ -70,14 +70,10 @@ The tool is only half of it. If the weather service answered instantly, the user
 ## Prerequisites
 
 - [Chapter 6](../06-streaming-agent/), for the queue between the model and the voice.
-- `uv sync --extra quickstart --extra deepgram --group dev`
-- `OPENAI_API_KEY` and `DEEPGRAM_API_KEY`. Check them with `uv run easycat doctor`, or
-  `uv run easycat doctor --env-file .env` if they live in `.env`; in that case also
-  add `--env-file .env` after `uv run` in the commands below. A script can read the
-  result of `uv run easycat doctor --env-file .env --json`.
-- Live runs may incur charges and send your audio and transcripts to those providers:
-  review your billing and usage limits and their provider data-handling policies, and use
-  non-sensitive test content.
+- `uv sync --extra quickstart --group dev`
+- `OPENAI_API_KEY` and `DEEPGRAM_API_KEY`. If they live in `.env`, add `--env-file .env`
+  after `uv run` in the commands below.
+- Live runs cost money and send your voice to these providers, so say nothing private.
 
 ## Run it
 
@@ -233,7 +229,7 @@ get_weather    {"     city     ":      "     Tokyo     "}
 ```
 
 You cannot run the tool halfway through, because `{"city": "To` is not valid JSON and Tokyo might
-still turn into Toronto. So <!-- auto:linkhash src=main.py symbol=stream_one_pass -->[`stream_one_pass`](./main.py#L166-L198)
+still turn into Toronto. So <!-- auto:linkhash src=main.py symbol=stream_one_pass -->[`stream_one_pass`](./main.py#L163-L195)
 collects the pieces until the stream ends:
 
 ```python
@@ -254,7 +250,7 @@ call, so the text has to be spoken even though a tool call follows.
 
 After the tools have run, the model is asked again, and it may ask for another tool. "Set a timer
 for as many minutes as it is degrees in Tokyo" needs the weather before it can set the timer. That
-is why <!-- auto:linkhash src=main.py symbol=run_agent_streaming -->[`run_agent_streaming`](./main.py#L265-L315)
+is why <!-- auto:linkhash src=main.py symbol=run_agent_streaming -->[`run_agent_streaming`](./main.py#L262-L312)
 is a loop, which ends when the model answers without asking for a tool:
 
 ```python
@@ -273,7 +269,7 @@ three rounds the script sends `tool_choice="none"`, which leaves the model no ch
 Weather services go down. In a text program you would raise an exception and look at the traceback.
 In a call, an exception that nobody catches means that the bot falls silent and stays silent.
 
-So <!-- auto:linkhash src=main.py symbol=call_tool -->[`call_tool`](./main.py#L201-L240) never raises. If
+So <!-- auto:linkhash src=main.py symbol=call_tool -->[`call_tool`](./main.py#L198-L237) never raises. If
 the tool crashes, does not exist, gets arguments that make no sense, or takes longer than 8 seconds,
 the model receives this as the result:
 
@@ -332,7 +328,7 @@ message needs a phone provider connected to it.
 | text and tool pieces kept apart by hand | the bridge labels every event, and only text goes to the voice (`session/_streaming.py`) | JSON read out loud |
 | `tool.call.started` and `tool.call.result` in the journal | `tool_call_started` and `tool_call_result` in the journal, and `session.on(ToolCallStarted, ...)` and `session.on(ToolCallResult, ...)` for your own code | a slow turn that nobody can explain |
 | 8 seconds for each tool | 30 seconds for the whole agent run, by default (`TimeoutConfig.agent_timeout`). A limit for a single tool is up to you | a caller waiting on a stuck service |
-| a failed tool becomes text for the model | agent frameworks do much the same. If the agent itself fails, `EasyConfig(on_agent_failure="Sorry, ...")` says a line of your choice | a crash that the caller hears as silence |
+| a failed tool becomes text for the model | agent frameworks do much the same. If the agent itself fails, `VoiceApp(agent, on_agent_failure="Sorry, ...")` says a line of your choice | a crash that the caller hears as silence |
 | a filler after 300 ms | **EasyCat has none.** The user hears what the agent writes, and nothing else | nothing: this one is yours to add |
 
 The last row deserves a plain warning. When you move an agent from a chat window to EasyCat, its
@@ -418,8 +414,8 @@ make sure that you are done. [Chapter 8](../08-smart-turn/) replaces part of tha
 +``tool_timeline_probe.py --draw`` shows the same turns without a key or microphone.
 
  Dependencies:
-     uv sync --extra quickstart --extra deepgram --group dev
-@@ -23,11 +26,15 @@
+     uv sync --extra quickstart --group dev
+@@ -20,11 +23,15 @@
 
  import asyncio
  import collections
@@ -435,7 +431,7 @@ make sure that you are done. [Chapter 8](../08-smart-turn/) replaces part of tha
 
  from openai import AsyncOpenAI
 
-@@ -56,7 +63,63 @@
+@@ -53,7 +60,63 @@
  PREROLL_FRAMES = 23  # 23 x 20 ms = 460 ms of audio kept from *before* VAD fires
  MODEL = "gpt-5.6-luna"
  RUNS_DIR = Path(__file__).parent / "runs"
@@ -500,7 +496,7 @@ make sure that you are done. [Chapter 8](../08-smart-turn/) replaces part of tha
 
 
  class MiniTurnDetector:
-@@ -93,99 +156,202 @@
+@@ -90,99 +153,202 @@
                  self._preroll.append(chunk)
 
 
@@ -627,7 +623,7 @@ make sure that you are done. [Chapter 8](../08-smart-turn/) replaces part of tha
 +        arguments = json.loads(call["arguments"] or "{}")
 +        async with asyncio.timeout(TOOL_TIMEOUT_S):
 +            result = str(await TOOL_IMPLS[call["name"]](**arguments))
-+    except Exception as exc:  # noqa: BLE001 - unknown tool, bad arguments, crash, timeout
++    except Exception as exc:  # unknown tool, bad arguments, crash, timeout
 +        error = f"{type(exc).__name__}: {exc}"
 +        result = "This tool did not work. Tell the user you could not do it."
 +    elapsed_ms = (time.monotonic() - started_t) * 1000
@@ -770,7 +766,7 @@ make sure that you are done. [Chapter 8](../08-smart-turn/) replaces part of tha
                  else:
                      rejected_chunks += 1
                      sentence_rejected += 1
-@@ -195,21 +361,25 @@
+@@ -192,21 +358,25 @@
              session_id=SESSION_ID,
              data={
                  "stage": "tts",
@@ -800,7 +796,7 @@ make sure that you are done. [Chapter 8](../08-smart-turn/) replaces part of tha
      # A turn can yield several FINAL segments; join them (as chapter 4
      # does) and stamp the gap start at the last one.
      finals: list[str] = []
-@@ -231,17 +401,18 @@
+@@ -228,17 +398,18 @@
          data={"stage": "stt", "text": final_text, "t_ms": stt_final_t * 1000},
      )
      print(f"  user: {final_text!r}")
@@ -827,7 +823,7 @@ make sure that you are done. [Chapter 8](../08-smart-turn/) replaces part of tha
      speech_end_to_stt_final = (
          None if estimated_speech_end_t is None else (stt_final_t - estimated_speech_end_t) * 1000
      )
-@@ -257,6 +428,7 @@
+@@ -254,6 +425,7 @@
          data={
              "stage": "turn",
              "total_gap_ms": total_gap,
@@ -835,7 +831,7 @@ make sure that you are done. [Chapter 8](../08-smart-turn/) replaces part of tha
              "estimated_speech_end_to_first_audio_ms": v2v_gap,
              "estimated_speech_end_to_stt_final_ms": speech_end_to_stt_final,
              "reply_enqueue_gap_ms": reply_enqueue_gap,
-@@ -276,6 +448,8 @@
+@@ -273,6 +445,8 @@
              print("  (turn gap unavailable — TTS produced no audio)")
      else:
          print(f"  (turn gap: {total_gap:.0f} ms — STT final → first audio accepted)")
@@ -844,7 +840,7 @@ make sure that you are done. [Chapter 8](../08-smart-turn/) replaces part of tha
          if v2v_gap is not None:
              print(f"  (voice-to-voice gap: {v2v_gap:.0f} ms — your last sound → first audio)")
 
-@@ -351,7 +525,7 @@
+@@ -348,7 +522,7 @@
              tts = create_tts("openai")
              resources.push_async_callback(close_if_supported, tts)
 

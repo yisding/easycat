@@ -1,10 +1,25 @@
 #!/usr/bin/env python3
-"""Compare framework scheduling from accepted transcript to first audio.
+"""Compare how fast EasyCat, LiveKit Agents and Pipecat turn a transcript into sound.
 
-EasyCat runs in the current project environment. LiveKit Agents and Pipecat
-run in isolated, version-pinned ``uv`` environments. Persistent workers let
-the orchestrator randomize framework order for every warmup and measured
-round without including process or environment startup in the metric.
+The clock starts when the framework accepts the text of a turn, and stops when its
+transport accepts the first audio frame. The same LLM and TTS stand-ins, with a fixed
+delay, serve all three. So the numbers show what each framework adds, and how well it
+overlaps its own work with that of the providers. They say nothing about real providers,
+or about the time from a microphone to a speaker.
+
+Run:
+  uv run python perf/bench_framework_latency.py
+
+EasyCat runs from this checkout. The other two run in their own environments, which
+``uv`` installs from the lock files in ``framework_environments/``, with the same Python.
+Each framework keeps one process for all rounds, and their order is random in each round,
+so the time to install and start them does not count. A sample counts only when the TTS
+stand-in received the expected text and audio came out.
+
+The JSON result ranks the frameworks by the raw latency (P50, P95 and P99). It also has
+the raw latency less the time that the stand-ins took. That is a hint and not a ranking: a
+framework that works while a provider does would look better than it is.
+``--require-easycat-fastest`` fails unless EasyCat wins at both P50 and P95.
 """
 
 from __future__ import annotations
@@ -428,7 +443,7 @@ def run_benchmark(  # noqa: C901, PLR0912 - orchestration keeps cleanup and orde
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--iterations", type=int, default=30)
     parser.add_argument("--warmups", type=int, default=5)
     parser.add_argument("--llm-delay-ms", type=float, default=20.0)

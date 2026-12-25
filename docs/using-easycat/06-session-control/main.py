@@ -8,12 +8,6 @@ Dependencies:
     uv sync --extra quickstart --group dev
     OPENAI_API_KEY (voice mode only, for STT and TTS)
 
-Preflight:
-    uv run easycat doctor
-    uv run easycat doctor --json
-    uv run easycat doctor --env-file .env
-    uv run easycat doctor --env-file .env --json
-
 Run:
     uv run python docs/using-easycat/06-session-control/main.py text
     uv run python docs/using-easycat/06-session-control/main.py turn
@@ -29,8 +23,7 @@ import contextlib
 import time
 from typing import Literal, cast
 
-from easycat import AudioChunk, Session, SessionActions, require_env
-from easycat.config import EasyConfig, create_session, create_text_session
+from easycat import AudioChunk, Session, SessionActions, TurnTakingConfig, VoiceApp, require_env
 from easycat.events import (
     AgentDelta,
     AgentFinal,
@@ -46,13 +39,12 @@ from easycat.events import (
     VADStartSpeaking,
     VADStopSpeaking,
 )
-from easycat.helpers import run_session
-from easycat.session.turn_manager import TurnTakingConfig
+from easycat.providers import Transport
+from easycat.testing import scripted_session
 from easycat.testing.scripted import (
     ScriptedTransport,
     ScriptedTTS,
     ScriptedVAD,
-    scripted_turn_config,
     silent_pcm16_chunk,
 )
 
@@ -129,7 +121,7 @@ def parse_mode() -> Mode:
 
 
 async def run_text_demo() -> None:
-    session = create_text_session(agent=CounterWorkflow(), debug="off")
+    session = VoiceApp(CounterWorkflow(), debug="off").session("text")
     session.on(TurnStarted, lambda _event: print("[event] turn started"))
     session.on(AgentFinal, lambda event: print(f"[event] agent: {event.text}"))
     session.on(TurnEnded, lambda _event: print("[event] turn ended"))
@@ -154,15 +146,17 @@ def build_scripted_call(*, hang_up: bool = False) -> tuple[Session, PhoneLine]:
     """Build a real Session whose providers are scripted stand-ins."""
     actions = SessionActions()
     line = PhoneLine()
-    config = scripted_turn_config(
-        agent=SupportDesk(actions, hang_up=hang_up), transcript="when are you open", debug="off"
+    session = scripted_session(
+        SupportDesk(actions, hang_up=hang_up),
+        transcript="when are you open",
+        transport=line,
+        vad=ScriptedVAD(start_chunk=1, stop_chunk=QUESTION_FRAMES),
+        tts=ScriptedTTS(REPLY_FRAMES),
+        turn_taking=TurnTakingConfig(),  # the normal wait: 500 ms of silence
+        session_actions=actions,
+        debug="off",
     )
-    config.transport = line
-    config.vad = ScriptedVAD(start_chunk=1, stop_chunk=QUESTION_FRAMES)
-    config.turn_taking = TurnTakingConfig()  # the normal wait: 500 ms of silence
-    config.tts = ScriptedTTS(REPLY_FRAMES)
-    config.session_actions = actions
-    return create_session(config), line
+    return session, line
 
 
 async def print_one_turn() -> bool:
@@ -220,15 +214,21 @@ async def run_turn_demo() -> None:
         await end_while_speaking(label)
 
 
-def run_voice_demo() -> None:
-    require_env("OPENAI_API_KEY")
-    session = create_session(EasyConfig.mic(agent=CounterWorkflow()))
+def open_session(app: VoiceApp, transport: Transport) -> Session:
+    """Called for each conversation, before it starts. Subscribe here."""
+    session = app.session(transport)
     session.on(STTFinal, lambda event: print(f"you: {event.text}"))
     session.on(AgentFinal, lambda event: print(f"bot: {event.text}"))
     session.on(Interruption, lambda _event: print("(you interrupted the bot)"))
     session.on(Error, lambda event: print(f"{event.stage.value} failed: {event.exception}"))
+    return session
+
+
+def run_voice_demo() -> None:
+    require_env("OPENAI_API_KEY")
     print("Speak now. Press Ctrl+C to finish.")
-    run_session(session, feedback="off")  # we print the conversation ourselves
+    # feedback="off" because open_session() prints the conversation itself
+    VoiceApp(CounterWorkflow()).run("local", per_session=open_session, feedback="off")
 
 
 def main() -> None:

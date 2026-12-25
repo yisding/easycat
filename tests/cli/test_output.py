@@ -1,57 +1,35 @@
-"""Shared CLI output helper behavior."""
+"""Messages go to stderr as they are, whatever is in them."""
 
 from __future__ import annotations
 
 from io import StringIO
 
+import pytest
 from rich.console import Console
 
-from easycat.cli import _output as output_module
+from easycat.cli import _output
 
 
-def _plain_console() -> tuple[StringIO, Console]:
+@pytest.fixture
+def printed(monkeypatch: pytest.MonkeyPatch) -> StringIO:
     stream = StringIO()
-    return stream, Console(file=stream, force_terminal=False, no_color=True, width=120)
+    console = Console(file=stream, force_terminal=False, no_color=True, width=40)
+    monkeypatch.setattr(_output, "stderr_console", console)
+    return stream
 
 
-def test_status_helpers_render_message_text_literally(monkeypatch) -> None:
-    stream, console = _plain_console()
-    monkeypatch.setattr(output_module, "stderr_console", console)
+@pytest.mark.parametrize("say", [_output.info, _output.success, _output.warn, _output.error])
+def test_square_brackets_are_not_markup_and_lines_are_not_cut(say, printed: StringIO) -> None:
+    message = "install easycat[openai-agents] in demo[red], [/] and not in demo[blue]"
 
-    output_module.info("using easycat[openai-agents]")
-    output_module.success("created demo[red]")
-    output_module.warn("skipped [/]")
+    say(message)
 
-    text = stream.getvalue()
-    assert "using easycat[openai-agents]" in text
-    assert "created demo[red]" in text
-    assert "skipped [/]" in text
+    assert message in printed.getvalue()
 
 
-def test_error_helper_renders_message_and_fix_text_literally(monkeypatch) -> None:
-    stream, console = _plain_console()
-    monkeypatch.setattr(output_module, "stderr_console", console)
+def test_an_error_with_a_code_says_how_to_fix_it(printed: StringIO) -> None:
+    _output.error("No SDK", code="EASYCAT_E202", fix="uv add 'easycat[openai-agents]'")
 
-    output_module.error(
-        "EASYCAT_E202",
-        "Missing optional extra: easycat[openai-agents]",
-        fix="uv add 'easycat[openai-agents]'",
-    )
-
-    text = stream.getvalue()
-    assert "Missing optional extra: easycat[openai-agents]" in text
-    assert "uv add 'easycat[openai-agents]'" in text
-    assert "easycat explain E202" in text
-
-
-def test_emit_command_error_renders_message_text_literally() -> None:
-    stream, console = _plain_console()
-
-    output_module.emit_command_error(
-        "init",
-        "Unknown template: demo[red]",
-        json_output=False,
-        human_console=console,
-    )
-
-    assert "Unknown template: demo[red]" in stream.getvalue()
+    assert "EASYCAT_E202: No SDK" in printed.getvalue()
+    assert "Fix: uv add 'easycat[openai-agents]'" in printed.getvalue()
+    assert "easycat explain E202" in printed.getvalue()

@@ -1,10 +1,7 @@
-"""Tests for the browser server's signaling routes.
+"""The HTTP routes of the browser server.
 
-The first half checks the config, stats, CORS and root handlers of
-:class:`WebRTCRoutes` on an in-process aiohttp app; they run without any
-:class:`WebRTCTransport`. The second half posts offers to a running browser server
-with a faked aiortc layer: one isolated session per offer, token checks, capacity,
-draining and shutdown.
+First the config, statistics, CORS and root handlers on their own, then offers to a
+running server with a fake ``aiortc``.
 """
 
 from __future__ import annotations
@@ -13,13 +10,14 @@ import asyncio
 import importlib.util
 import json
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 import pytest
 
 from easycat.server import BearerTokenAuth, CapacityGate
 from easycat.server.browser import WebRTCRoutes
 from easycat.server.session_manager import SessionManager
-from easycat.transports.webrtc import ICEServer, WebRTCTransportConfig
+from easycat.transports.webrtc import ICEServer, WebRTCTransport, WebRTCTransportConfig
 from tests.server._running_server import FakeSession, running_server, wait_until
 from tests.transports._webrtc_fakes import _install_fake_webrtc_modules
 
@@ -106,50 +104,12 @@ async def test_config_handler_runs_without_a_transport_instance() -> None:
     assert data["iceServers"] == [{"urls": ["stun:stun.example.com:3478"]}]
 
 
-def test_public_ice_config_filters_incomplete_turn_but_server_config_keeps_it() -> None:
-    routes = _make_routes(
-        WebRTCTransportConfig(
-            static_dir=None,
-            ice_servers=[
-                ICEServer(urls="turn:missing-user.example.com", credential="pass"),
-                ICEServer(urls="turns:missing-credential.example.com", username="user"),
-                ICEServer(
-                    urls=["stun:stun.example.com", "turn:turn.example.com"],
-                    username="user",
-                    credential="pass",
-                ),
-            ],
-        )
-    )
-
-    signaling = routes._signaling()
-    assert signaling.ice_servers_as_dicts(include_credentials=True) == [
-        {"urls": ["turn:missing-user.example.com"], "credential": "pass"},
-        {"urls": ["turns:missing-credential.example.com"], "username": "user"},
-        {
-            "urls": ["stun:stun.example.com", "turn:turn.example.com"],
-            "username": "user",
-            "credential": "pass",
-        },
-    ]
-    assert signaling.ice_servers_as_dicts(
-        include_credentials=True,
-        browser_safe=True,
-    ) == [
-        {
-            "urls": ["stun:stun.example.com", "turn:turn.example.com"],
-            "username": "user",
-            "credential": "pass",
-        },
-    ]
-
-
 @pytest.mark.integration_socket
-async def test_stats_handler_sanitizes_without_a_transport_instance(tmp_path: object) -> None:
+async def test_stats_handler_sanitizes_without_a_transport_instance(tmp_path: Path) -> None:
     from aiohttp.test_utils import TestClient, TestServer
 
-    stats_path = f"{tmp_path}/webrtc-stats.jsonl"
-    routes = _make_routes(WebRTCTransportConfig(static_dir=None, stats_path=stats_path))
+    stats_path = tmp_path / "webrtc-stats.jsonl"
+    routes = _make_routes(WebRTCTransportConfig(static_dir=None, stats_path=str(stats_path)))
     app = await _aiohttp_app_with_routes(routes)
     async with TestClient(TestServer(app)) as client:
         # Same-origin loopback validation request authorizes the unauthenticated
@@ -171,9 +131,7 @@ async def test_stats_handler_sanitizes_without_a_transport_instance(tmp_path: ob
             headers={"Origin": f"http://{host}:{port}"},
         )
         assert resp.status == 200
-    from pathlib import Path
-
-    line = Path(stats_path).read_text(encoding="utf-8").strip()
+    line = await asyncio.to_thread(stats_path.read_text, encoding="utf-8")
     payload = json.loads(line)
     assert payload["label"] == "first_received_audio"
     assert payload["candidate_pair"] == {
@@ -360,6 +318,69 @@ async def test_an_offer_over_the_limit_is_refused(
             assert resp.status == 503
             assert "session limit" in (await resp.json())["error"]
         assert server.gate.rejected_total == 1
+
+
+@pytest.mark.integration_socket
+async def test_a_wrong_offer_starts_no_session_and_takes_no_place(
+    fake_webrtc: None, client: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with (
+        running_server("browser", monkeypatch) as server,
+        client.post(f"{server.http_url}/offer", json={"sdp": "", "type": "offer"}) as resp,
+    ):
+        assert resp.status == 400
+        assert server.sessions == []
+        assert server.gate.reserved_count == 0
+
+
+@pytest.mark.integration_socket
+async def test_a_session_ends_when_the_server_cannot_keep_it(
+    fake_webrtc: None, client: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(_transport: object) -> None:
+        raise RuntimeError("no forwarder")
+
+    monkeypatch.setattr(WebRTCTransport, "_ensure_browser_event_forwarder", fail)
+    async with (
+        running_server("browser", monkeypatch) as server,
+        client.post(f"{server.http_url}/offer", json=_OFFER_BODY) as resp,
+    ):
+        assert resp.status == 500
+        [session] = server.sessions
+        assert session.stopped.is_set()
+        assert server.gate.reserved_count == 0
+        assert server.gate.active_keys() == ()
+
+
+@pytest.mark.integration_socket
+async def test_health_reports_the_capacity(
+    client: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with (
+        running_server("browser", monkeypatch, max_sessions=7) as server,
+        client.get(f"{server.http_url}/health") as resp,
+    ):
+        assert resp.status == 200
+        assert await resp.json() == {"status": "ok", "active_sessions": 0, "max_sessions": 7}
+
+
+@pytest.mark.integration_socket
+async def test_a_page_of_an_allowed_origin_may_send_the_token(
+    client: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    origin = "https://app.example.com"
+    async with (
+        running_server(
+            "browser", monkeypatch, token="sekrit", cors_allowed_origins=(origin,)
+        ) as server,
+        client.options(
+            f"{server.http_url}/config",
+            headers={"Origin": origin, "Access-Control-Request-Headers": "authorization"},
+        ) as resp,
+    ):
+        assert resp.status == 200
+        assert resp.headers["Access-Control-Allow-Origin"] == origin
+        assert "authorization" in resp.headers["Access-Control-Allow-Headers"].lower()
 
 
 @pytest.mark.integration_socket

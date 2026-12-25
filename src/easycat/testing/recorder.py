@@ -1,16 +1,7 @@
-"""In-memory :class:`AgentRecorder` double for agent-bridge contract tests.
-
-Bridges journal their execution (unit cursors, tool calls, handoffs, state
-snapshots, interruption boundaries) through the ``AgentRecorder`` protocol.
-:class:`RecordingAgentRecorder` captures every write as a plain tuple so a
-contract test can assert *what* a bridge journaled without standing up the
-real :mod:`easycat.journal` journal.
-"""
+"""A recorder that keeps what an agent bridge writes, so that a test can look at it."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
 from typing import Any
 
 from easycat.agents.base import (
@@ -54,36 +45,20 @@ class RecordingAgentRecorder(TurnCursorMixin):
     def safe_exit_cursor(self, cursor: ExecutionCursor, reason: str | None = "error") -> None:
         try:
             self.record_unit_exited(cursor, reason=reason)
-        except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+        except Exception:  # noqa: S110
             pass
-
-    @contextmanager
-    def unit(
-        self,
-        cursor: ExecutionCursor,
-        *,
-        commit_on_exit: bool = True,
-    ) -> Iterator[ExecutionCursor]:
-        del commit_on_exit
-        self.record_unit_entered(cursor)
-        try:
-            yield cursor
-        finally:
-            self.record_unit_exited(cursor)
 
     def record_tool_call(
         self,
         phase: str,
         name: str,
-        args_ref: str | None = None,
-        result_ref: str | None = None,
         call_id: str | None = None,
     ) -> None:
         self.records.append(
             (
                 "tool_call",
                 (phase, name),
-                {"args_ref": args_ref, "result_ref": result_ref, "call_id": call_id},
+                {"call_id": call_id},
             )
         )
 

@@ -66,7 +66,7 @@ At 1,500 ms all 21 words are written, and the history ends in the middle of "Wed
 Not every action is a hang-up. Suppose a chime should sound when the call ends. In the keyword
 branch of `MyWorkflow`, queue a `CustomAction(name="play_chime", payload={"freq": 440})` just before
 the hang-up. Write an executor that prints the frequency instead of playing it, and give it to the
-config in `goodbye_probe.py`.
+session in `goodbye_probe.py`.
 
 Before you run the probe: which lines of the output are new, and will the caller hear the chime
 before or after the word "Goodbye"? What happens if you queue the action and forget the executor?
@@ -79,19 +79,15 @@ Try it first, then open one hint at a time.
 <details markdown="1">
 <summary>Hint 1 of 4</summary>
 
-This is a complete executor, with the two config fields it needs. In `goodbye_probe.py` the config exists
-   already, so there you only add `config.action_executors = (ChimeExecutor(),)`.
+This is a complete executor, with the two settings it needs. `goodbye_probe.py` passes `session_actions`
+   already, so there you only add `action_executors=[ChimeExecutor()]` to `scripted_session(...)`.
 
    ```python
    from typing import Any
 
-   from easycat.config import EasyConfig
-   from easycat.session.actions import (
-       CustomAction,
-       SessionAction,
-       SessionActionResult,
-       SessionActions,
-   )
+   from easycat import SessionActions, VoiceApp
+   from easycat.session.actions import CustomAction, SessionAction, SessionActionResult
+   from easycat.testing import ScriptedAgent
 
 
    class ChimeExecutor:
@@ -107,9 +103,10 @@ This is a complete executor, with the two config fields it needs. In `goodbye_pr
 
    actions = SessionActions()
    actions.enqueue(CustomAction(name="play_chime", payload={"freq": 440}))
-   config = EasyConfig(
+   app = VoiceApp(
+       ScriptedAgent("Goodbye."),
        session_actions=actions,
-       action_executors=(ChimeExecutor(),),
+       action_executors=[ChimeExecutor()],
    )
    ```
 

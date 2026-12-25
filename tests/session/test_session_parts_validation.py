@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from easycat.errors import EasyCatError, EasyConfigError
+from easycat.errors import ConfigError, EasyCatError
 from easycat.session._types import SessionParts
 from easycat.telephony.call_identity import CallIdentity
+from tests.session._session_core_helpers import _full_config
 
 
 @pytest.mark.parametrize(
@@ -33,13 +34,18 @@ def test_call_identity_rejects_invalid_direction() -> None:
 
 
 def test_session_parts_reject_missing_collaborators_before_session_wiring() -> None:
-    with pytest.raises(EasyConfigError, match="requires: agent, stt, tts, transport, vad") as exc:
+    with pytest.raises(ConfigError, match="requires: agent, stt, tts, transport, vad") as exc:
         SessionParts()
 
     assert isinstance(exc.value, EasyCatError)
     assert isinstance(exc.value, ValueError)
     assert exc.value.code == "EASYCAT_E105"
     assert "VoiceApp(agent).session(" in str(exc.value)
+
+
+def test_session_parts_name_the_one_collaborator_that_is_missing() -> None:
+    with pytest.raises(ConfigError, match=r"requires: agent\."):
+        _full_config(agent=None)
 
 
 def test_text_session_parts_allow_a_noop_agent_for_recording_only_uses() -> None:

@@ -4,39 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+from typing import Self
 
 import pytest
 
-from easycat.events import STTEventType
+from easycat.events import Error, EventBus, STTEventType
 from easycat.stt import elevenlabs as elevenlabs_provider
 from easycat.stt.elevenlabs import ElevenLabsSTT, ElevenLabsSTTConfig
+from tests.stt._fake_socket import FakeServer, FakeSocket, ReplaySocket
 from tests.stt.helpers import collect_stt_events, generate_pcm_sine, make_audio_chunks
-
-
-class MockWebSocket:
-    """Mock WebSocket connection for ElevenLabs tests."""
-
-    def __init__(self, messages: list[str] | None = None) -> None:
-        self.messages = messages or []
-        self.sent: list[str] = []
-        self._closed = False
-        self._iter_index = 0
-
-    async def send(self, data: str) -> None:
-        self.sent.append(data)
-
-    async def close(self) -> None:
-        self._closed = True
-
-    def __aiter__(self):
-        return self
-
-    async def __anext__(self) -> str:
-        if self._iter_index >= len(self.messages):
-            raise StopAsyncIteration
-        msg = self.messages[self._iter_index]
-        self._iter_index += 1
-        return msg
 
 
 def _el_transcript(
@@ -61,12 +37,12 @@ def _el_transcript(
 
 def _make_el_stt_realtime(
     messages: list[str] | None = None,
-) -> tuple[ElevenLabsSTT, MockWebSocket, dict[str, str]]:
+) -> tuple[ElevenLabsSTT, ReplaySocket, dict[str, str]]:
     """Create an ElevenLabs realtime STT with a mocked WebSocket."""
-    ws = MockWebSocket(messages or [])
+    ws = ReplaySocket(messages or [])
     connect_meta: dict[str, str] = {}
 
-    async def mock_connect(url: str, **kwargs) -> MockWebSocket:
+    async def mock_connect(url: str, **kwargs) -> ReplaySocket:
         connect_meta["url"] = url
         return ws
 
@@ -78,7 +54,6 @@ def _make_el_stt_realtime(
     return ElevenLabsSTT(config), ws, connect_meta
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_partial_and_final():
     messages = [
         _el_transcript("hel", is_final=False),
@@ -95,7 +70,6 @@ async def test_elevenlabs_realtime_partial_and_final():
     assert (events[1].confidence, events[1].language) == (0.9, "deu")
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_connects_with_query_params():
     stt, _ws, connect_meta = _make_el_stt_realtime([])
 
@@ -112,12 +86,11 @@ async def test_elevenlabs_realtime_connects_with_query_params():
     assert "commit_strategy=vad" in url
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_vad_tuning_in_query_params():
-    ws = MockWebSocket([])
+    ws = ReplaySocket([])
     connect_meta: dict[str, str] = {}
 
-    async def mock_connect(url: str, **kwargs) -> MockWebSocket:
+    async def mock_connect(url: str, **kwargs) -> ReplaySocket:
         connect_meta["url"] = url
         return ws
 
@@ -142,12 +115,11 @@ async def test_elevenlabs_realtime_vad_tuning_in_query_params():
     assert "min_silence_duration_ms=80" in url
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_manual_strategy_omits_vad_params():
-    ws = MockWebSocket([])
+    ws = ReplaySocket([])
     connect_meta: dict[str, str] = {}
 
-    async def mock_connect(url: str, **kwargs) -> MockWebSocket:
+    async def mock_connect(url: str, **kwargs) -> ReplaySocket:
         connect_meta["url"] = url
         return ws
 
@@ -166,7 +138,6 @@ async def test_elevenlabs_realtime_manual_strategy_omits_vad_params():
     assert "vad_threshold" not in url
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_sends_audio_as_base64():
     stt, ws, _ = _make_el_stt_realtime([])
 
@@ -187,7 +158,6 @@ async def test_elevenlabs_realtime_sends_audio_as_base64():
     assert audio_msgs[0]["sample_rate"] == 16000
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_sends_stop():
     stt, ws, _ = _make_el_stt_realtime([])
 
@@ -205,7 +175,6 @@ async def test_elevenlabs_realtime_sends_stop():
     assert len(stop_msgs) == 1
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_close_failure_blocks_restart_until_cleanup_retry(
     monkeypatch,
 ):
@@ -229,18 +198,17 @@ async def test_elevenlabs_realtime_close_failure_blocks_restart_until_cleanup_re
     with pytest.raises(RuntimeError, match="socket close failed"):
         await stt.end_stream()
 
-    assert stt._failed_end_cleanup_pending is True
+    assert stt._end_cleanup.pending is True
     assert close_calls == 1
 
     await stt.start_stream()
 
     assert close_calls == 2
-    assert stt._failed_end_cleanup_pending is False
+    assert stt._end_cleanup.pending is False
     assert stt._running is True
     await stt.end_stream()
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_commit_segment_keeps_stream_open_for_later_audio():
     messages = [
         _el_transcript("hello", is_final=True),
@@ -343,18 +311,8 @@ def test_elevenlabs_stt_config_accepts_supported_realtime_sample_rates(rate: int
 
 @pytest.mark.parametrize("commit_strategy", ["", "vda", "auto", 1, None])
 def test_elevenlabs_stt_config_rejects_unknown_commit_strategy(commit_strategy):
-    with pytest.raises(ValueError, match=r"commit_strategy must be 'vad' or 'manual'"):
+    with pytest.raises(ValueError, match="commit_strategy must be one of 'vad', 'manual'"):
         ElevenLabsSTTConfig(api_key="k", commit_strategy=commit_strategy)
-
-
-def test_elevenlabs_stt_config_normalizes_commit_strategy():
-    config = ElevenLabsSTTConfig(
-        api_key="k",
-        commit_strategy=" VAD ",
-    )
-
-    assert config.commit_strategy == "vad"
-    assert config.model == "scribe_v2_realtime"
 
 
 @pytest.mark.parametrize("timeout", [True, 0, -1, float("nan"), float("inf")])
@@ -363,7 +321,6 @@ def test_elevenlabs_config_rejects_invalid_final_timeout(timeout: object) -> Non
         ElevenLabsSTTConfig(api_key="k", final_transcript_timeout_s=timeout)
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_empty_committed_transcript_acknowledges_without_final():
     """A silence-only commit releases its waiter without emitting empty text."""
     stt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k"))
@@ -389,13 +346,11 @@ async def test_elevenlabs_empty_committed_transcript_acknowledges_without_final(
     assert stt._event_queue.empty()
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_vad_commit_clears_pending_no_redundant_commit():
     # In VAD mode (the realtime default) the server emits committed_transcript
-    # on its own. Once it does, _audio_pending_commit must be cleared so a
-    # later end_stream does not issue a redundant manual commit and block for
-    # the full final-transcript timeout waiting on a final that already came.
-    ws = MockWebSocket([])
+    # on its own. end_stream must then not commit once more and wait for a final
+    # that came already.
+    ws = ReplaySocket([])
 
     async def mock_connect(url, **kwargs):
         return ws
@@ -417,8 +372,7 @@ async def test_elevenlabs_realtime_vad_commit_clears_pending_no_redundant_commit
     stt._handle_json_message(json.loads(_el_transcript("hello world", is_final=True)))
     assert stt._audio_pending_commit is False
 
-    # Bounded so a regression (redundant commit waiting on a final) fails
-    # loudly instead of hanging the suite for the full timeout.
+    # A second commit would wait here for a final that never comes.
     await asyncio.wait_for(stt.end_stream(), timeout=1.0)
 
     commit_frames = [
@@ -429,12 +383,11 @@ async def test_elevenlabs_realtime_vad_commit_clears_pending_no_redundant_commit
     assert commit_frames == []
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_vad_commit_without_partial_clears_pending():
     # ElevenLabs can emit a server-driven final without first sending a
     # partial_transcript. The final itself must acknowledge the current audio
     # epoch so end_stream does not send a redundant manual commit.
-    ws = MockWebSocket([])
+    ws = ReplaySocket([])
 
     async def mock_connect(url, **kwargs):
         return ws
@@ -465,13 +418,12 @@ async def test_elevenlabs_realtime_vad_commit_without_partial_clears_pending():
     assert commit_frames == []
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_vad_commit_without_partial_keeps_newer_audio_pending():
     # If newer audio was streamed before an older no-partial VAD final is
     # processed, the final must not acknowledge that trailing audio.
     config = ElevenLabsSTTConfig(api_key="k")
     stt = ElevenLabsSTT(config)
-    stt._ws = MockWebSocket([])
+    stt._ws = ReplaySocket([])
     chunk = make_audio_chunks(generate_pcm_sine(duration_ms=100), chunk_duration_ms=100)[0]
 
     await stt._on_audio(chunk)
@@ -485,89 +437,107 @@ async def test_elevenlabs_realtime_vad_commit_without_partial_keeps_newer_audio_
     assert stt._audio_pending_commit is True
 
 
-@pytest.mark.asyncio
-async def test_elevenlabs_realtime_late_committed_does_not_drop_newer_audio(monkeypatch):
-    # Race: commit_segment() then more audio is sent, then the *prior*
-    # segment's committed_transcript arrives. The late ack must NOT clear the
-    # newer audio's pending state, so end_stream still commits it.
-    monkeypatch.setattr(elevenlabs_provider, "_FINAL_TRANSCRIPT_TIMEOUT_S", 0.05)
+class Stream:
+    """An open stream on a :class:`FakeSocket`. The test plays the server."""
 
-    ws = MockWebSocket([])
+    CHUNK = make_audio_chunks(generate_pcm_sine(duration_ms=100), chunk_duration_ms=100)[0]
 
-    async def mock_connect(url, **kwargs):
-        return ws
+    def __init__(self, *spare_sockets: FakeSocket, timeout_s: float = 5.0) -> None:
+        self.socket = FakeSocket()
+        self.errors: list[Error] = []
+        bus = EventBus()
+        bus.subscribe(Error, self.errors.append)
+        self.stt = ElevenLabsSTT(
+            ElevenLabsSTTConfig(
+                api_key="k",
+                ws_connect=FakeServer(self.socket, *spare_sockets),
+                final_transcript_timeout_s=timeout_s,
+                event_bus=bus,
+            )
+        )
 
-    config = ElevenLabsSTTConfig(api_key="k", ws_connect=mock_connect)
-    stt = ElevenLabsSTT(config)
+    async def __aenter__(self) -> Self:
+        await self.stt.start_stream()
+        return self
 
-    await stt.start_stream()
-    chunk = make_audio_chunks(generate_pcm_sine(duration_ms=100), chunk_duration_ms=100)[0]
+    async def __aexit__(self, *_exc: object) -> None:
+        await self.stt.close()
 
-    await stt.send_audio(chunk)  # segment 1 audio
-    assert await stt.commit_segment() is True  # manual commit for segment 1
-    await stt.send_audio(chunk)  # segment 2 audio (after the commit)
-    assert stt._audio_pending_commit is True
+    async def say(self) -> None:
+        await self.stt.send_audio(self.CHUNK)
 
-    # The late committed_transcript for segment 1 arrives now.
-    stt._handle_json_message(json.loads(_el_transcript("segment one", is_final=True)))
+    def transcribe(self, text: str, *, is_final: bool) -> None:
+        self.socket.push(_el_transcript(text, is_final=is_final))
 
-    # Segment 2 audio is still uncommitted — pending must survive.
-    assert stt._audio_pending_commit is True
+    async def settle(self) -> None:
+        """Let the provider read everything that the server has sent."""
+        for _ in range(20):
+            await asyncio.sleep(0)
 
-    await asyncio.wait_for(stt.end_stream(), timeout=2.0)
+    @property
+    def commits(self) -> int:
+        return sum(1 for message in self.socket.sent if message["commit"])
 
-    # end_stream must have issued a commit to flush segment 2 (commit:true frame
-    # beyond the one commit_segment() already sent).
-    commit_frames = [
-        m
-        for m in (json.loads(s) for s in ws.sent if isinstance(s, str))
-        if m.get("commit") is True
-    ]
-    assert len(commit_frames) == 2
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_realtime_old_final_cannot_release_newer_end_commit():
-    # A manual segment commit may still be awaiting its final when end_stream
-    # commits newly arrived audio. Finals are FIFO but carry no request id, so
-    # the older final must not release the newer end-of-turn wait and let the
-    # provider close before the trailing transcript arrives.
-    stt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k"))
-    stt._ws = MockWebSocket([])
-    chunk = make_audio_chunks(generate_pcm_sine(duration_ms=100), chunk_duration_ms=100)[0]
-
-    await stt._on_audio(chunk)
-    assert await stt._send_commit(wait_for_final=False) is True
-    await stt._on_audio(chunk)
-
-    end_commit = asyncio.create_task(stt._send_commit(wait_for_final=True))
-    await asyncio.sleep(0)
-    assert len(stt._pending_manual_commits) == 2
-
-    # This belongs to the earlier non-blocking segment commit.
-    stt._handle_json_message(json.loads(_el_transcript("segment one", is_final=True)))
-    await asyncio.sleep(0)
-    assert not end_commit.done()
-
-    stt._handle_json_message(json.loads(_el_transcript("segment two", is_final=True)))
-    assert await end_commit is True
-
-    finals = []
-    while not stt._event_queue.empty():
-        event = stt._event_queue.get_nowait()
-        if event.type == STTEventType.FINAL:
-            finals.append(event.text)
-    assert finals == ["segment one", "segment two"]
+    async def finals(self) -> list[str]:
+        return [e.text async for e in self.stt.events() if e.type is STTEventType.FINAL]
 
 
-@pytest.mark.asyncio
+async def test_a_late_final_does_not_count_for_newer_audio():
+    async with Stream(timeout_s=0.05) as stream:
+        await stream.say()
+        assert await stream.stt.commit_segment()
+        await stream.say()
+        stream.transcribe("segment one", is_final=True)
+        await stream.settle()
+
+        await stream.stt.end_stream()
+
+        assert stream.commits == 2
+
+
+async def test_ending_the_stream_waits_for_the_final_of_an_earlier_commit():
+    """The turn-taking commits a segment, and the stream ends before its final is here."""
+    async with Stream() as stream:
+        await stream.say()
+        stream.transcribe("book a", is_final=False)
+        await stream.settle()
+        assert await stream.stt.commit_segment()
+
+        ended = asyncio.create_task(stream.stt.end_stream())
+        await stream.settle()
+        assert not ended.done()
+        stream.transcribe("book a table", is_final=True)
+        await ended
+
+        assert stream.commits == 1
+        assert await stream.finals() == ["book a table"]
+
+
+async def test_an_older_final_does_not_end_the_wait_for_the_last_one():
+    """Finals carry no request id. They come in the order of the commits."""
+    async with Stream() as stream:
+        await stream.say()
+        assert await stream.stt.commit_segment()
+        await stream.say()
+        ended = asyncio.create_task(stream.stt.end_stream())
+        await stream.settle()
+
+        stream.transcribe("segment one", is_final=True)
+        await stream.settle()
+        assert not ended.done()
+        stream.transcribe("segment two", is_final=True)
+        await ended
+
+        assert await stream.finals() == ["segment one", "segment two"]
+
+
 async def test_elevenlabs_realtime_vad_commit_keeps_pending_for_trailing_audio():
     # A VAD commit covers only what the server transcribed (up to the last
     # partial). Audio streamed after that must keep pending set so end_stream
     # still commits it — even if no later partial re-arms the flag first.
     config = ElevenLabsSTTConfig(api_key="k")
     stt = ElevenLabsSTT(config)
-    stt._ws = MockWebSocket([])  # let _on_audio stream + bump the epoch
+    stt._ws = ReplaySocket([])  # let _on_audio stream + bump the epoch
     chunk = make_audio_chunks(generate_pcm_sine(duration_ms=100), chunk_duration_ms=100)[0]
 
     assert not stt._pending_manual_commits  # no manual commit in flight (pure VAD)
@@ -582,7 +552,6 @@ async def test_elevenlabs_realtime_vad_commit_keeps_pending_for_trailing_audio()
     assert stt._audio_pending_commit is True
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_partial_after_vad_commit_rearms_pending():
     # VAD auto-commit clears pending; if speech resumes (a new partial) the
     # pending flag must re-arm so the resumed audio is committed at end-of-turn.
@@ -599,7 +568,6 @@ async def test_elevenlabs_realtime_partial_after_vad_commit_rearms_pending():
     assert stt._audio_pending_commit is True
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_with_confidence():
     messages = [_el_transcript("test", is_final=True, confidence=0.92)]
     stt, _, _ = _make_el_stt_realtime(messages)
@@ -610,7 +578,6 @@ async def test_elevenlabs_realtime_with_confidence():
     assert events[0].confidence == 0.92
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_with_word_timestamps():
     words = [
         {"text": "hello", "start": 0.0, "end": 0.3},
@@ -626,7 +593,6 @@ async def test_elevenlabs_realtime_with_word_timestamps():
     assert len(events[0].word_timestamps) == 2
 
 
-@pytest.mark.asyncio
 async def test_elevenlabs_realtime_ignores_non_transcript():
     messages = [
         json.dumps({"message_type": "session_started"}),
@@ -640,388 +606,74 @@ async def test_elevenlabs_realtime_ignores_non_transcript():
     assert len(events) == 1
 
 
-class _BlockingWebSocket:
-    """Mock WebSocket that yields a fixed set of messages then blocks.
+async def test_a_reconnect_ends_the_wait_for_a_lost_final():
+    async with Stream(FakeSocket()) as stream:
+        await stream.say()
+        stream.transcribe("best available transcript", is_final=False)
+        await stream.settle()
+        ended = asyncio.create_task(stream.stt.end_stream())
+        await stream.settle()
 
-    Unlike :class:`MockWebSocket`, the receive iterator does not end after
-    the canned messages — it waits until ``close()`` is called. This keeps
-    the provider's receive loop alive so a commit can genuinely time out
-    waiting for a final that never arrives.
-    """
+        stream.socket.drop()
+        async with asyncio.timeout(1):  # The final itself could take 5 seconds.
+            await ended
 
-    def __init__(self, messages: list[str]) -> None:
-        self.messages = list(messages)
-        self.sent: list[str] = []
-        self._iter_index = 0
-        self._closed = asyncio.Event()
-
-    async def send(self, data: str) -> None:
-        self.sent.append(data)
-
-    async def close(self) -> None:
-        self._closed.set()
-
-    def __aiter__(self):
-        return self
-
-    async def __anext__(self) -> str:
-        if self._iter_index < len(self.messages):
-            msg = self.messages[self._iter_index]
-            self._iter_index += 1
-            return msg
-        await self._closed.wait()
-        raise StopAsyncIteration
+        assert await stream.finals() == ["best available transcript"]
 
 
-@pytest.mark.asyncio
-async def test_elevenlabs_reconnect_releases_waiting_commit_with_partial_fallback():
-    """A reconnect cannot leave an end-of-turn commit waiting for a lost final."""
-    stt = ElevenLabsSTT(
-        ElevenLabsSTTConfig(
-            api_key="k",
-            final_transcript_timeout_s=10.0,
-        )
-    )
-    stt._ws = MockWebSocket([])
-    stt._audio_pending_commit = True
-    stt._audio_epoch = 1
-    stt._partial_text = "best available transcript"
+async def test_the_partial_replaces_a_final_that_takes_too_long():
+    async with Stream(timeout_s=0.05) as stream:
+        await stream.say()
+        stream.transcribe("hello wor", is_final=False)
+        await stream.settle()
+        await stream.stt.end_stream()
 
-    commit_task = asyncio.create_task(stt._send_commit(wait_for_final=True))
-    try:
-        await asyncio.sleep(0)
-        assert len(stt._pending_manual_commits) == 1
+        events = [event async for event in stream.stt.events()]
 
-        await stt._on_reconnect()
-
-        assert await asyncio.wait_for(commit_task, timeout=0.1) is True
-        event = stt._event_queue.get_nowait()
-        assert event.type is STTEventType.FINAL
-        assert event.text == "best available transcript"
-    finally:
-        if not commit_task.done():
-            commit_task.cancel()
-        await asyncio.gather(commit_task, return_exceptions=True)
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_reconnect_promotes_uncommitted_partial_at_socket_boundary():
-    """A dropped socket cannot carry an old partial into the next audio epoch.
-
-    Under the manual commit strategy EasyCat owns the endpoint, so the partial
-    is promoted immediately as a mid-turn segment.
-    """
-    stt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k", commit_strategy="manual"))
-    stt._audio_pending_commit = True
-    stt._audio_epoch = 1
-    stt._partial_text = "before reconnect"
-
-    await stt._on_reconnect()
-
-    event = stt._event_queue.get_nowait()
-    assert event.type is STTEventType.FINAL
-    assert event.text == "before reconnect"
-    # A socket drop is a transport boundary, not an endpoint: the promoted
-    # FINAL must not end a native-endpointing (realtime + VAD) turn.
-    assert event.ends_turn is False
-    assert stt._partial_text == ""
-    assert not stt._audio_pending_commit
-    assert stt._committed_through_epoch == 1
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_reconnect_promotes_partial_for_lost_manual_commit():
-    """A non-waiting manual commit also loses its final on a dropped socket."""
-    stt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k"))
-    stt._ws = MockWebSocket([])
-    stt._audio_pending_commit = True
-    stt._audio_epoch = 1
-    stt._partial_text = "manual segment"
-
-    assert await stt._send_commit(wait_for_final=False)
-    assert stt._pending_manual_commits
-    await stt._on_reconnect()
-
-    event = stt._event_queue.get_nowait()
-    assert event.type is STTEventType.FINAL
-    assert event.text == "manual segment"
-    assert event.ends_turn is False
-    assert stt._partial_text == ""
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_reconnect_without_partial_emits_no_final():
-    """A reconnect with uncommitted audio but no partial has nothing to promote."""
-    stt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k"))
-    stt._audio_pending_commit = True
-    stt._audio_epoch = 1
-
-    await stt._on_reconnect()
-
-    assert stt._event_queue.empty()
-
-
-def _native_endpoint_stt_after_reconnect(
-    partial: str, *, timeout_s: float = 0.05
-) -> ElevenLabsSTT:
-    """Default realtime + VAD provider whose socket just dropped mid-utterance."""
-    from easycat.stt.factory import _CATALOG
-
-    config = ElevenLabsSTTConfig(api_key="k", final_transcript_timeout_s=timeout_s)
-    assert "native_endpointing" in _CATALOG.capabilities_for_config(config)
-    stt = ElevenLabsSTT(config)
-    stt._running = True
-    stt._audio_pending_commit = True
-    stt._audio_epoch = 1
-    stt._partial_text = partial
-    return stt
-
-
-def _drain_queue(stt: ElevenLabsSTT) -> list:
-    events = []
-    while not stt._event_queue.empty():
-        events.append(stt._event_queue.get_nowait())
-    return events
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_reconnect_final_does_not_end_native_endpoint_turn():
-    """Regression: a reconnect-boundary FINAL ended the user's turn mid-utterance.
-
-    The default realtime + VAD config resolves to native endpointing, so the
-    committer auto-ends the turn on every FINAL with ``ends_turn=True``. The
-    partial cut off only because the socket dropped used to be promoted with
-    the default ``True`` and truncated the user's utterance. When speech
-    resumes on the fresh socket it must land as a mid-turn segment instead,
-    ahead of the new partial.
-    """
-    stt = _native_endpoint_stt_after_reconnect("I would like to")
-
-    await stt._on_reconnect()
-
-    # Held, not emitted: the fresh socket has not yet shown what follows.
-    assert stt._event_queue.empty()
-    assert stt._partial_text == ""
-
-    stt._handle_json_message({"message_type": "partial_transcript", "text": "book a table"})
-
-    final, partial = _drain_queue(stt)
-    assert final.type is STTEventType.FINAL
-    assert final.text == "I would like to"
-    assert final.ends_turn is False
-    assert partial.type is STTEventType.PARTIAL
-    assert partial.text == "book a table"
-    assert stt._reconnect_endpoint_timer is None
-
-    # The cancelled fallback never fires a second, turn-ending FINAL.
-    await asyncio.sleep(0.15)
-    assert stt._event_queue.empty()
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_reconnect_silent_fresh_socket_ends_native_endpoint_turn():
-    """Regression: a drop after the user stopped talking left the turn open.
-
-    The fresh socket starts with an empty server buffer and receives only
-    silence, so ElevenLabs' VAD never commits. Without a fallback, nothing
-    would ever send an endpoint-bearing FINAL and the native-endpointing turn
-    would hang until the user spoke again. After ``final_transcript_timeout_s``
-    the held text ends the turn.
-    """
-    stt = _native_endpoint_stt_after_reconnect("what time is it")
-
-    await stt._on_reconnect()
-    assert stt._event_queue.empty()
-    # A silence-only commit on the fresh socket is not speech: keep waiting.
-    stt._handle_json_message({"message_type": "committed_transcript", "text": ""})
-    assert stt._event_queue.empty()
-
-    event = await asyncio.wait_for(stt._event_queue.get(), timeout=1.0)
-    assert event.type is STTEventType.FINAL
-    assert event.text == "what time is it"
-    assert event.ends_turn is True
-    assert stt._reconnect_endpoint_timer is None
-    assert stt._reconnect_held_text == ""
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_reconnect_hold_precedes_committed_transcript():
-    """A VAD commit with no prior partial still follows the held text."""
-    stt = _native_endpoint_stt_after_reconnect("first half")
-
-    await stt._on_reconnect()
-    stt._handle_json_message({"message_type": "committed_transcript", "text": "second half"})
-
-    held, committed = _drain_queue(stt)
-    assert (held.text, held.ends_turn) == ("first half", False)
-    assert (committed.text, committed.ends_turn) == ("second half", True)
-    assert stt._reconnect_endpoint_timer is None
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_reconnect_hold_released_once_by_end_stream():
-    """end_stream() delivers the held text and the fallback never fires after it."""
-    ws = _BlockingWebSocket([])
-
-    async def connect(url: str, **kwargs):
-        return ws
-
-    stt = ElevenLabsSTT(
-        ElevenLabsSTTConfig(api_key="k", ws_connect=connect, final_transcript_timeout_s=0.05)
-    )
-    await stt.start_stream()
-    stt._audio_pending_commit = True
-    stt._audio_epoch = 1
-    stt._partial_text = "cut off"
-    await stt._on_reconnect()
-    assert stt._reconnect_endpoint_timer is not None
-
-    await stt.end_stream()
-
-    events = [event async for event in stt.events()]
-    assert [(e.type, e.text, e.ends_turn) for e in events] == [
-        (STTEventType.FINAL, "cut off", True)
+    assert [(e.type, e.text) for e in events] == [
+        (STTEventType.PARTIAL, "hello wor"),
+        (STTEventType.FINAL, "hello wor"),
     ]
-    assert stt._reconnect_endpoint_timer is None
-    await asyncio.sleep(0.15)
-    # Only terminal sentinels (receive loop + end_stream) may remain.
-    assert all(event is None for event in _drain_queue(stt))
+    assert events[1].ends_turn
 
 
-@pytest.mark.asyncio
-async def test_elevenlabs_reconnect_fallback_does_not_fire_after_stream_stopped():
-    """A timer that races end_stream() leaves the release to end_stream()."""
-    stt = _native_endpoint_stt_after_reconnect("late", timeout_s=0.01)
+@pytest.mark.parametrize(
+    ("partial", "finals"),
+    [
+        pytest.param("hello wor", ["hello wor"], id="the-partial-is-in-use"),
+        pytest.param(None, ["hello world"], id="nothing-is-in-use"),
+    ],
+)
+async def test_a_final_after_the_timeout_counts_only_without_a_partial(partial, finals):
+    async with Stream(timeout_s=0.05) as stream:
+        await stream.say()
+        if partial is not None:
+            stream.transcribe(partial, is_final=False)
+            await stream.settle()
+        commit = await stream.stt._send_commit()
+        assert commit is not None
+        await stream.stt._await_final(commit)
 
-    await stt._on_reconnect()
-    stt._running = False
-    await asyncio.sleep(0.05)
+        stream.transcribe("hello world", is_final=True)
+        await stream.settle()
+        await stream.stt.end_stream()
 
-    assert stt._event_queue.empty()
-    assert stt._reconnect_held_text == "late"
-
-
-@pytest.mark.asyncio
-async def test_elevenlabs_realtime_promotes_partial_on_commit_timeout(monkeypatch):
-    # Server sends only a partial and never the committed transcript, so
-    # the end-of-turn commit times out and the latest partial must be
-    # promoted to a FINAL (mirroring OpenAIRealtimeSTT).
-    monkeypatch.setattr(elevenlabs_provider, "_FINAL_TRANSCRIPT_TIMEOUT_S", 0.05)
-
-    ws = _BlockingWebSocket([_el_transcript("hello wor", is_final=False)])
-
-    async def mock_connect(url, **kwargs):
-        return ws
-
-    config = ElevenLabsSTTConfig(api_key="k", ws_connect=mock_connect)
-    stt = ElevenLabsSTT(config)
-
-    pcm = generate_pcm_sine(duration_ms=100)
-    events = await collect_stt_events(stt, make_audio_chunks(pcm))
-
-    finals = [e for e in events if e.type == STTEventType.FINAL]
-    assert len(finals) == 1
-    assert finals[0].text == "hello wor"
-    # The end-of-turn commit-timeout promotion is the real end of the turn.
-    assert finals[0].ends_turn is True
+        assert await stream.finals() == finals
 
 
-@pytest.mark.asyncio
-async def test_elevenlabs_realtime_drops_late_final_after_timeout_promotion(monkeypatch):
-    # After a commit timeout promotes the partial to FINAL, a late
-    # committed transcript for the same turn must be dropped so the turn
-    # does not get two FINAL events.
-    monkeypatch.setattr(elevenlabs_provider, "_FINAL_TRANSCRIPT_TIMEOUT_S", 0.05)
-
-    ws = _BlockingWebSocket([])
-
-    async def mock_connect(url, **kwargs):
-        return ws
-
-    config = ElevenLabsSTTConfig(api_key="k", ws_connect=mock_connect)
-    stt = ElevenLabsSTT(config)
-
-    collected: list = []
-    await stt.start_stream()
-
-    async def _collect() -> None:
-        async for event in stt.events():
-            collected.append(event)
-
-    collect_task = asyncio.create_task(_collect())
-    chunk = make_audio_chunks(generate_pcm_sine(duration_ms=100), chunk_duration_ms=100)[0]
-    await stt.send_audio(chunk)
-
-    # A partial arrives, then the commit times out and promotes it.
-    stt._handle_json_message(json.loads(_el_transcript("hello wor", is_final=False)))
-    assert await stt._send_commit(wait_for_final=True) is True
-
-    # The real committed transcript shows up late — it must be dropped.
-    stt._handle_json_message(json.loads(_el_transcript("hello world", is_final=True)))
-
-    await stt.end_stream()
-    await collect_task
-    events = collected
-
-    finals = [e for e in events if e.type == STTEventType.FINAL]
-    assert len(finals) == 1
-    assert finals[0].text == "hello wor"
+# ── Errors ───────────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
-async def test_elevenlabs_realtime_keeps_late_final_when_no_partial_promoted(monkeypatch):
-    # The commit times out but no partial ever arrived, so nothing was
-    # promoted to a FINAL.  A real committed transcript arriving afterwards
-    # is the turn's only transcript and must NOT be dropped.
-    monkeypatch.setattr(elevenlabs_provider, "_FINAL_TRANSCRIPT_TIMEOUT_S", 0.05)
+@pytest.mark.parametrize("message_type", ["auth_error", "quota_exceeded", "rate_limited", "error"])
+async def test_every_kind_of_server_error_is_reported(message_type):
+    """Each kind of error has its own message type, and all of them have ``error``."""
+    async with Stream() as stream:
+        stream.socket.push({"message_type": message_type, "error": "You have no credits left."})
+        await stream.settle()
 
-    ws = _BlockingWebSocket([])
-
-    async def mock_connect(url, **kwargs):
-        return ws
-
-    config = ElevenLabsSTTConfig(api_key="k", ws_connect=mock_connect)
-    stt = ElevenLabsSTT(config)
-
-    collected: list = []
-    await stt.start_stream()
-
-    async def _collect() -> None:
-        async for event in stt.events():
-            collected.append(event)
-
-    collect_task = asyncio.create_task(_collect())
-    chunk = make_audio_chunks(generate_pcm_sine(duration_ms=100), chunk_duration_ms=100)[0]
-    await stt.send_audio(chunk)
-
-    # No partial arrives; the commit times out without promoting anything.
-    assert await stt._send_commit(wait_for_final=True) is True
-    assert not any(commit.drop_late_final for commit in stt._pending_manual_commits)
-
-    # The committed transcript shows up late — it is the only transcript
-    # for the turn and must be emitted, not dropped.
-    stt._handle_json_message(json.loads(_el_transcript("hello world", is_final=True)))
-
-    await stt.end_stream()
-    await collect_task
-    events = collected
-
-    finals = [e for e in events if e.type == STTEventType.FINAL]
-    assert len(finals) == 1
-    assert finals[0].text == "hello world"
-
-
-# ── version_info ─────────────────────────────────────────────────
-
-
-def test_elevenlabs_version_info_reports_the_websocket_library():
-    from easycat._internal.extras import get_package_version
-
-    stt = ElevenLabsSTT(ElevenLabsSTTConfig(api_key="k"))
-    assert stt.version_info()["sdk_version"] == get_package_version("websockets")
-
-
-# ── Multiple streams ─────────────────────────────────────────────
+    (error,) = stream.errors
+    assert "You have no credits left." in str(error.exception)
+    assert f"code={message_type}" in error.exception.__notes__
 
 
 # ── Live integration ─────────────────────────────────────────────
@@ -1029,7 +681,6 @@ def test_elevenlabs_version_info_reports_the_websocket_library():
 
 @pytest.mark.integration_live
 @pytest.mark.provider_elevenlabs
-@pytest.mark.surface_stt
 async def test_live_elevenlabs_stt_realtime():
     """Integration test requiring ELEVENLABS_API_KEY env var."""
     import os

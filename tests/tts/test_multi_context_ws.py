@@ -25,6 +25,8 @@ class FakeMultiContextWS:
     manager's hook) is fired after ``reconnect_after`` frames when set.
     """
 
+    last_drop = None
+
     def __init__(
         self,
         script=None,
@@ -1155,7 +1157,6 @@ class TestMultiContextWSManager:
         assert ctx.error is None
 
 
-@pytest.mark.asyncio
 async def test_open_context_after_aclose_raises():
     ws = FakeMultiContextWS()
     mgr = MultiContextWSManager(_make_adapter(ws))

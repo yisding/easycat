@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import json
 import sys
 import textwrap
@@ -15,6 +14,7 @@ import pytest
 from easycat.events import STTEvent, STTEventType
 from easycat.journal import InMemoryRingBuffer
 from tests.teaching import _script_runner as script_runner
+from tests.teaching._lessons import load_script
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "06-streaming-agent"
@@ -63,12 +63,8 @@ def test_chapter_shows_the_timelines_the_probe_draws() -> None:
         assert textwrap.dedent(timeline).strip() in readme
 
 
-async def test_failed_model_stream_ends_the_turn_and_the_drain(monkeypatch) -> None:
-    monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(AsyncOpenAI=object))
-    spec = importlib.util.spec_from_file_location("teaching_06_failure", CHAPTER / "main.py")
-    assert spec and spec.loader
-    chapter = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(chapter)
+async def test_failed_model_stream_ends_the_turn_and_the_drain() -> None:
+    chapter = load_script(CHAPTER / "main.py")
 
     class STT:
         async def events(self):
@@ -93,11 +89,7 @@ async def test_failed_model_stream_ends_the_turn_and_the_drain(monkeypatch) -> N
 
 
 async def test_turn_gap_reports_the_wait_since_the_last_sound(monkeypatch, capsys) -> None:
-    monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(AsyncOpenAI=object))
-    spec = importlib.util.spec_from_file_location("teaching_06_v2v", CHAPTER / "main.py")
-    assert spec and spec.loader
-    chapter = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(chapter)
+    chapter = load_script(CHAPTER / "main.py")
     monkeypatch.setattr(chapter, "time", types.SimpleNamespace(monotonic=lambda: 5.0))
 
     class STT:

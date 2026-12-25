@@ -21,19 +21,12 @@ def require_env(name: str) -> str:
     # and ``VoiceApp``; a usable value is returned unchanged.
     if not has_usable_credential(value):
         err = SystemExit(
-            f"{name} is required. Set it before running, for example: "
-            f"export {name}=...; verify provider keys with `uv run easycat doctor`. "
-            "With a project `.env`, run commands as `uv run --env-file .env ...` "
-            "and verify with `uv run easycat doctor --env-file .env`."
+            f"{name} is required. Set it with `export {name}=...`, or keep it in `.env` and run "
+            "your script with `uv run --env-file .env ...`. `uv run easycat doctor` checks "
+            "your keys."
         )
-        # NOT ``errors._attach_error_code``: that assigns ``exc.code``, which on
-        # a SystemExit is the EXIT PAYLOAD the interpreter prints and exits with
-        # — overwriting it would print "EASYCAT_E203" instead of the actionable
-        # hint and lose the message a scaffolded phone server's operator sees.
-        # The code goes under its own attribute (the one place in the tree where
-        # the attached-code convention differs) plus a note, leaving
-        # ``args``/``code`` intact. Both imports are inside this failure branch,
-        # so a successful ``require_env`` never triggers entry-point discovery.
+        # The code gets an attribute of its own, because ``SystemExit.code`` is the message that
+        # the interpreter prints. The imports are here to keep a good start fast.
         from easycat._provider_registry import credential_env_vars
         from easycat.errors import EASYCAT_E203, EASYCAT_E210
 

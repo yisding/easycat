@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from easycat._internal.numeric import is_finite_number
-from easycat.errors import EasyConfigError
+from easycat.errors import ConfigError
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -23,7 +23,8 @@ class DebugConfig:
     #: How many records ``"light"`` keeps.
     journal_capacity: int = 10_000
     redaction: Literal["secrets", "pii"] = "secrets"
-    #: What happens to a ``"full"`` journal once the session ends.
+    #: What happens to old ``"full"`` journals, once there are too many of them or they take
+    #: too much space.
     retention: Literal["archive", "delete"] = "archive"
     #: Whether to record audio. A callable is asked again for every chunk.
     capture_audio: bool | Callable[[], bool] = True
@@ -32,7 +33,8 @@ class DebugConfig:
     capture_aec_reference: bool = False
     #: Write a bundle when the process dies. ``EASYCAT_EMERGENCY_EXPORT`` turns it on too.
     emergency_export: bool = False
-    #: Warn when an event handler blocks the loop for longer than this. ``None`` never warns.
+    #: Warn when an event handler takes longer than this: the call waits for it. ``None``
+    #: never warns.
     slow_handler_threshold_s: float | None = 0.005
     handler_error_policy: Literal["continue", "raise"] = "continue"
 
@@ -40,13 +42,13 @@ class DebugConfig:
         _one_of("debug", self.level, ("full", "light", "off"))
         threshold = self.slow_handler_threshold_s
         if threshold is not None and (not is_finite_number(threshold) or threshold < 0):
-            raise EasyConfigError("slow_handler_threshold_s must be non-negative and finite")
+            raise ConfigError("slow_handler_threshold_s must be non-negative and finite")
         _one_of("handler_error_policy", self.handler_error_policy, ("continue", "raise"))
         capacity = self.journal_capacity
         if not isinstance(capacity, int) or isinstance(capacity, bool) or capacity <= 0:
-            raise EasyConfigError("journal_capacity must be a positive integer")
-        _one_of("journal_redaction", self.redaction, ("pii", "secrets"))
-        _one_of("journal_retention", self.retention, ("archive", "delete"))
+            raise ConfigError("journal_capacity must be a positive integer")
+        _one_of("redaction", self.redaction, ("pii", "secrets"))
+        _one_of("retention", self.retention, ("archive", "delete"))
         self._check_capture_audio()
 
     def _check_capture_audio(self) -> None:
@@ -54,11 +56,11 @@ class DebugConfig:
         if isinstance(policy, bool):
             return
         if not callable(policy):
-            raise EasyConfigError("capture_audio must be a bool or zero-argument callable")
+            raise ConfigError("capture_audio must be a bool or zero-argument callable")
         if any(inspect.iscoroutinefunction(call) for call in (policy, type(policy).__call__)):
-            raise EasyConfigError("capture_audio predicate must be synchronous")
+            raise ConfigError("capture_audio predicate must be synchronous")
 
 
 def _one_of(name: str, value: object, allowed: tuple[str, ...]) -> None:
     if not isinstance(value, str) or value not in allowed:
-        raise EasyConfigError(f"Invalid {name}={value!r}. Must be one of {list(allowed)}.")
+        raise ConfigError(f"Invalid {name}={value!r}. Must be one of {list(allowed)}.")

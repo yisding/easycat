@@ -67,14 +67,16 @@ pipeline:
 
 ```bash
 uv sync --group dev
-uv run easycat console --voice-demo
+uv run easycat demo
 ```
 
 ```text
 Running one scripted turn through the full audio pipeline — no API keys.
 you (scripted): Hello, EasyCat!
 bot: You said: Hello, EasyCat! That was one scripted turn — no API keys.
-  Journal captured 43 records.
+
+Recorded in .easycat/recordings/demo-session-....zip
+See where the time went: easycat show .easycat/recordings/demo-session-....zip
 ```
 
 `uv run python docs/teaching/one_turn.py` goes further. It prints a time next to every
@@ -100,12 +102,12 @@ the mechanism.
 | 3 | [`03-conversation-controls`](./03-conversation-controls/) | VAD, smart turn, interruption, push-to-talk, noise reduction, and AEC, with a table from symptom to setting |
 | 4 | [`04-tools-actions`](./04-tools-actions/) | Agent tools, tool events, session actions, pronunciation, and what to say when the agent fails |
 | 5 | [`05-agent-bridges`](./05-agent-bridges/) | Streaming agents; OpenAI Agents, PydanticAI, LangChain, LangGraph, LlamaAgents, the Remote Responses API, and custom bridges |
-| 6 | [`06-session-control`](./06-session-control/) | `EasyConfig`, `Session`, events, text turns, and lifecycle |
-| 7 | [`07-observability`](./07-observability/) | Journals, bundles, inspect, replay, diff, and the debugger |
+| 6 | [`06-session-control`](./06-session-control/) | `Session`: events, text turns, and three ways to end a call |
+| 7 | [`07-observability`](./07-observability/) | Journals, bundles, replay, diff, and the debugger |
 | 8 | [`08-testing-evals`](./08-testing-evals/) | Offline turns, assertions, evals, and latency budgets |
 | 9 | [`09-multi-caller`](./09-multi-caller/) | Per-connection factories, authentication, limits, and supervision |
 | 10 | [`10-telephony`](./10-telephony/) | Twilio streams, outbound calls, screening, IVR, and call control |
-| 11 | [`11-production-ops`](./11-production-ops/) | Validation, deployment, durability, metrics, and production teardown |
+| 11 | [`11-production-ops`](./11-production-ops/) | Checks before a release, deployment, durability, metrics, and production teardown |
 
 Every chapter folder has a `README.md`, a runnable `main.py`, and exercises. Read them
 in order, or jump to the feature you need.
@@ -113,14 +115,12 @@ in order, or jump to the feature you need.
 ## Prerequisites
 
 - Python 3.11+.
-- `uv sync --extra quickstart --group dev` from the repository root. `uv sync` removes
-  every extra that you do not name, so when a chapter adds one, name `quickstart` again.
-- `OPENAI_API_KEY` for the default OpenAI STT, TTS, and example agent. Check it with
-  `uv run easycat doctor`, or `uv run easycat doctor --env-file .env` if it lives in a
-  project `.env`.
+- `uv sync --extra quickstart --group dev` from the repository root. When a chapter
+  needs one more extra, add it with `uv sync --inexact --extra NAME`, which keeps the others.
+- `OPENAI_API_KEY` for the default OpenAI STT, TTS, and example agent.
 - A microphone and headphones for chapter 0.
-- In a script, `uv run easycat doctor --json` or
-  `uv run easycat doctor --env-file .env --json` prints the same checks as JSON.
+- `uv run easycat doctor` checks all of this. It also reads a `.env` file in the current
+  directory.
 
 Then, from the repository root:
 
@@ -128,11 +128,8 @@ Then, from the repository root:
 uv run python docs/using-easycat/00-first-voice-app/main.py
 ```
 
-If the key is in `.env`, add `--env-file .env` after `uv run`:
-
-```bash
-uv run --env-file .env python docs/using-easycat/00-first-voice-app/main.py
-```
+The scripts do not read `.env`. If your key is there, add `--env-file .env` after `uv run`
+in this command and in those of the other chapters.
 
 Later chapters list any extra packages and keys they need. Most have a command that runs
 without a key or a microphone; live runs send audio to your providers and may cost

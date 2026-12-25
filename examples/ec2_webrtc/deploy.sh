@@ -128,7 +128,6 @@ if [ -d "$REPO_ROOT/src/easycat" ]; then
         --exclude='./.git' \
         --exclude='./.hypothesis' \
         --exclude='./.mypy_cache' \
-        --exclude='./.pipecat-bench' \
         --exclude='./.pytest_cache' \
         --exclude='./.ruff_cache' \
         --exclude='./.uv-cache' \
@@ -152,7 +151,7 @@ echo "[4/6] Creating Python venv..."
 
 sudo python3.11 -m venv "$INSTALL_DIR/.venv"
 sudo "$INSTALL_DIR/.venv/bin/pip" install --upgrade pip
-sudo "$INSTALL_DIR/.venv/bin/pip" install "$INSTALL_DIR[browser,openai-agents,openai]"
+sudo "$INSTALL_DIR/.venv/bin/pip" install "$INSTALL_DIR[aec,browser,openai,openai-agents,silero-vad]"
 
 # ── 5. Environment file ──────────────────────────────────────────
 

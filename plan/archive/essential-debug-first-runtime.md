@@ -10,7 +10,7 @@
 > maintained elsewhere: the "Chained Only: Why Voice-to-Voice Is Out of Scope"
 > reasoning now lives in `docs/architecture.md`, and the non-negotiable
 > deployment constraints now live in
-> [../peripherals/peripheral-deployment.md](../peripherals/peripheral-deployment.md).
+> [peripheral-deployment.md](peripheral-deployment.md).
 > Known drift beyond the file's own caveat: `InterruptionController` and
 > `VoiceDeliveryLedger` never landed and return no hits in `src/`. Other
 > retired plans cite this file in backticked prose; those citations are

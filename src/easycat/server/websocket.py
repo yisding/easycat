@@ -4,16 +4,13 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from http import HTTPStatus
 from typing import TYPE_CHECKING
 
 import websockets
 from websockets.asyncio.server import ServerConnection
-from websockets.datastructures import Headers
 from websockets.http11 import Request, Response
 
 from easycat._internal.auth import authorized_bind, from_websocket
-from easycat._internal.concurrency import RuntimeSupervisor
 from easycat._internal.logging import WEBSOCKET_SERVER_LOGGER
 from easycat.server._open_session import open_session
 from easycat.server.health import OperationalEndpoints
@@ -26,21 +23,6 @@ from easycat.transports.websocket import WebSocketConnectionTransport
 if TYPE_CHECKING:
     from easycat.app import PerSession, VoiceApp
     from easycat.server.config import WebSocketServerConfig
-
-
-def _plain_response(status: HTTPStatus, body: str) -> Response:
-    payload = body.encode()
-    return Response(
-        status.value,
-        status.phrase,
-        Headers(
-            [
-                ("Content-Type", "text/plain; charset=utf-8"),
-                ("Content-Length", str(len(payload))),
-            ]
-        ),
-        payload,
-    )
 
 
 async def serve(
@@ -66,23 +48,20 @@ async def serve(
     runtime = WebSocketSessionRuntime[ServerConnection, Session](
         manager=SessionManager[int](),
         max_sessions=config.max_sessions,
-        runtime_supervisor=RuntimeSupervisor(capacity=1),
-        runtime_id="standalone-websocket-server",
         session_factory=build_session,
         show_transcript=show_transcript,
     )
     endpoints = OperationalEndpoints(runtime.gate, auth=auth)
 
-    def process_request(_ws: ServerConnection, request: Request) -> Response | None:
+    def process_request(ws: ServerConnection, request: Request) -> Response | None:
         if (answer := endpoints.answer_handshake(request)) is not None:
             return answer
         if auth is not None:
             result = auth.authorize(from_websocket(request.headers, request.path))
             if not result.allowed:
                 runtime.gate.reject(result.reason)
-                return _plain_response(
-                    HTTPStatus.UNAUTHORIZED, "Missing or invalid bearer token.\n"
-                )
+                status, message = result.refusal
+                return ws.respond(status, f"{message}.\n")
         return None
 
     server = await authorized_bind(

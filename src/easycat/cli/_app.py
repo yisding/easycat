@@ -1,284 +1,88 @@
-"""Typer application construction and top-level ``main`` entry point.
-
-Commands are grouped into the Scaffold and Debug with the journal sections for a
-journey-ordered bare ``easycat`` menu.
-Typer does not offer first-class command grouping, so we render our own menu
-on the bare ``easycat`` invocation via a no-argument callback.
-"""
+"""The ``easycat`` command: one flat list of commands."""
 
 from __future__ import annotations
 
-import sys
-from importlib.metadata import PackageNotFoundError, version
-from typing import NamedTuple
+from collections.abc import Callable
+from importlib.metadata import version
+from typing import Annotated
 
 import typer
-from rich.markup import escape
 
-from easycat.cli._errors import handle_easycat_error
-from easycat.cli._output import (
-    stderr_console,
-    stdout_console,
-)
-from easycat.errors import EasyCatError
-
-
-def _easycat_version() -> str:
-    try:
-        return version("easycat")
-    except PackageNotFoundError:
-        return "unknown"
-
-
-_CLI_HINTS: tuple[tuple[str, str], ...] = (
-    ("easycat <command> --help", "command-specific options."),
-    ("easycat explain <code>", "errors."),
-    ("easycat explain json-schema", "CLI JSON."),
-)
-_DOCS_URL = "https://yisding.github.io/easycat/"
-
-
-def _plain_cli_hint(command: str, purpose: str) -> str:
-    return f"Run {command} for {purpose}"
-
-
-def _rich_cli_hint(command: str, purpose: str) -> str:
-    return f"Run [cyan]{escape(command)}[/] for {purpose}"
-
-
-_APP_HELP = "EasyCat — voice bot framework.\n\n" + "\n".join(
-    _plain_cli_hint(command, purpose) for command, purpose in _CLI_HINTS[1:]
-)
-_APP_HELP += f"\n\nDocs: {_DOCS_URL}"
+from easycat.cli._docs import SITE
+from easycat.cli._errors import report_errors
+from easycat.cli._output import stdout_console
 
 app = typer.Typer(
     name="easycat",
-    help=_APP_HELP,
-    no_args_is_help=False,
+    help=f"Make a voice bot, run it, and look at its calls.\n\nDocs: {SITE}",
+    epilog="Start with 'easycat demo'. 'easycat COMMAND --help' shows examples and options.",
     add_completion=False,
+    # An unexpected error is mostly in the bot's own code. Python shows that in fewer lines.
+    pretty_exceptions_enable=False,
     context_settings={"help_option_names": ["-h", "--help"]},
 )
 
 
-class _CommandText(NamedTuple):
-    help: str
-    journey: str
-    # ``None`` lets Click derive the one-line Commands-table entry from ``help``.
-    # Set it whenever ``help`` grows past one sentence, so ``easycat --help``
-    # keeps a single line per command.
-    short_help: str | None = None
-
-
-_COMMAND_TEXT: dict[str, _CommandText] = {
-    "console": _CommandText(
-        help="Try the keyless offline console; use --live to opt into provider traffic.",
-        journey="Try the keyless offline console (--live explicitly enables a provider)",
-    ),
-    "init": _CommandText(
-        help="Scaffold a new project from a template.",
-        journey="Scaffold a new project from a template",
-    ),
-    "doctor": _CommandText(
-        help=(
-            "Check local readiness, configured credentials, and provider "
-            "network liveness.\n\n"
-            "Static checks read declared metadata, environment variables, "
-            "and module availability. Probes import optional modules, touch "
-            "local disk or audio hardware, or make one bounded (2s) "
-            "unauthenticated network request per configured provider; every "
-            "row reports its `probe` class in --json. Your application is "
-            "imported only when you name it, and never run.\n\n"
-            "easycat doctor                   what this machine has\n\n"
-            "easycat doctor bot.py            what bot.py needs in the browser\n\n"
-            "easycat doctor bot.py twilio     what it needs on the phone"
-        ),
-        journey="Check local readiness, configured credentials, and provider network liveness",
-        short_help=(
-            "Check local readiness, configured credentials, and provider network liveness."
-        ),
-    ),
-    "serve": _CommandText(
-        help=(
-            "Run the VoiceApp in a Python file or module.\n\n"
-            "easycat serve bot.py            in the browser\n\n"
-            "easycat serve bot.py local      on this computer's microphone\n\n"
-            "easycat serve bot.py text       as a chat in the terminal\n\n"
-            "easycat serve bot.py twilio     on the phone\n\n"
-            'Keep app.run(...) under `if __name__ == "__main__":` so importing the '
-            "file does not start it."
-        ),
-        journey="Run the VoiceApp in a Python file or module",
-        short_help="Run the VoiceApp in a Python file or module.",
-    ),
-    "explain": _CommandText(
-        help="Look up errors and CLI schema topics.",
-        journey="Route a call problem by symptom, or look up an error code",
-    ),
-    "bundles": _CommandText(
-        help="Inspect captured debug bundles and crash dumps.",
-        journey="List captured debug bundles and crash dumps",
-    ),
-    "debugger": _CommandText(
-        help="Open the browser debugging UI for bundles and journals.",
-        journey="Open the browser debugger for a captured call",
-    ),
-    "inspect": _CommandText(
-        help="Inspect a debug bundle or SQLite journal.",
-        journey="Summarise a debug bundle or SQLite journal",
-    ),
-    "replay": _CommandText(
-        help="Read a recording back in order and count its records. Runs nothing.",
-        journey="Read a recording back in order; runs no provider, model, or tool",
-    ),
-    "latency": _CommandText(
-        help="Summarise critical-path latency percentiles for a bundle.",
-        journey="Summarise critical-path latency percentiles for a bundle",
-    ),
-    "diff": _CommandText(
-        help="Diff two bundles turn-by-turn: milestone and transcript deltas.",
-        journey="Diff two bundles turn-by-turn for milestone regressions",
-    ),
-    "journal": _CommandText(
-        help="Search and tail captured journals and crash dumps.",
-        journey="Search and tail captured journals and crash dumps",
-    ),
-    "tail": _CommandText(
-        help="Live-tail a SQLite journal as it grows.",
-        journey="Live-tail a SQLite journal as it grows",
-    ),
-}
-
-_JOURNEY_SECTIONS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Scaffold", ("console", "init", "doctor", "serve")),
-    (
-        "Debug with the journal",
-        (
-            "bundles",
-            "debugger",
-            "inspect",
-            "replay",
-            "latency",
-            "diff",
-            "journal",
-            "tail",
-            "explain",
-        ),
-    ),
-)
-
-_JOURNEY_FOOTER = (
-    *(_rich_cli_hint(command, purpose) for command, purpose in _CLI_HINTS),
-    f"Docs: {_DOCS_URL}",
-)
-
-
-def _format_journey_menu() -> str:
-    """Render the bare ``easycat`` menu from the command text table."""
-    lines = ["[bold]EasyCat[/] — voice bot framework", ""]
-    command_width = 12
-    for section, command_names in _JOURNEY_SECTIONS:
-        lines.append(f"  [cyan]{section}[/]")
-        for command_name in command_names:
-            text = _COMMAND_TEXT[command_name].journey
-            padding = " " * (command_width - len(command_name))
-            lines.append(f"    [green]{command_name}[/]{padding}{text}")
-        lines.append("")
-    lines.extend(_JOURNEY_FOOTER)
-    return "\n".join(lines) + "\n"
-
-
-_JOURNEY_MENU = _format_journey_menu()
-
-
-def _print_journey_menu() -> None:
-    """Render the top-level menu on bare ``easycat`` invocation."""
-    stdout_console.print(_JOURNEY_MENU)
-
-
 @app.callback(invoke_without_command=True)
 def _root(
-    ctx: typer.Context,
-    show_version: bool = typer.Option(
-        False,
-        "--version",
-        "-V",
-        help="Print the EasyCat version and exit.",
-        is_eager=True,
-    ),
+    context: typer.Context,
+    show_version: Annotated[
+        bool, typer.Option("--version", "-V", help="Print the version of EasyCat.")
+    ] = False,
 ) -> None:
-    """Entry callback — handles bare ``easycat`` and ``--version``."""
     if show_version:
-        stdout_console.print(f"easycat {_easycat_version()}")
-        raise typer.Exit(0)
-    if ctx.invoked_subcommand is None:
-        _print_journey_menu()
-
-
-# ── Command registrations ──────────────────────────────────────────
-#
-# Commands are imported lazily inside ``main()`` so bare ``easycat
-# --version`` and ``--help`` stay under the 300ms cold-import budget.
-
-
-_COMMANDS_REGISTERED = False
+        stdout_console.print(f"easycat {version('easycat')}", highlight=False)
+    elif context.invoked_subcommand is None:
+        context.get_help()
 
 
 def _register_commands() -> None:
-    global _COMMANDS_REGISTERED
-
-    if _COMMANDS_REGISTERED:
+    """Add every command to ``app``, in the order of ``easycat --help``."""
+    if app.registered_commands:
         return
+    from easycat.cli.demo import demo
+    from easycat.cli.diagnose.doctor import doctor
+    from easycat.cli.diagnose.explain import explain
+    from easycat.cli.recordings.debug import debug
+    from easycat.cli.recordings.diff import diff
+    from easycat.cli.recordings.export import export
+    from easycat.cli.recordings.grep import grep
+    from easycat.cli.recordings.latency import latency
+    from easycat.cli.recordings.list import list_recordings
+    from easycat.cli.recordings.promote import promote
+    from easycat.cli.recordings.replay import replay
+    from easycat.cli.recordings.show import show
+    from easycat.cli.recordings.tail import tail
+    from easycat.cli.scaffold.init import init
+    from easycat.cli.serve import serve
 
-    from easycat.cli.console import console as console_cmd
-    from easycat.cli.debug.bundles import (
-        bundles_app,
-        debugger_app,
-        diff_command,
-        follow_journal,
-        inspect_bundle,
-        journal_app,
-        latency_command,
-        replay_bundle,
-    )
-    from easycat.cli.diagnose.doctor import doctor as doctor_cmd
-    from easycat.cli.diagnose.explain import explain as explain_cmd
-    from easycat.cli.scaffold.init import init as init_cmd
-    from easycat.cli.serve import serve as serve_cmd
-
-    app.command(name="console", help=_COMMAND_TEXT["console"].help)(console_cmd)
-    app.command(name="init", help=_COMMAND_TEXT["init"].help)(init_cmd)
-    app.command(
-        name="doctor",
-        help=_COMMAND_TEXT["doctor"].help,
-        short_help=_COMMAND_TEXT["doctor"].short_help,
-    )(doctor_cmd)
-    app.command(
-        name="serve",
-        help=_COMMAND_TEXT["serve"].help,
-        short_help=_COMMAND_TEXT["serve"].short_help,
-    )(serve_cmd)
-    app.command(name="explain", help=_COMMAND_TEXT["explain"].help)(explain_cmd)
-    app.command(name="inspect", help=_COMMAND_TEXT["inspect"].help)(inspect_bundle)
-    app.command(name="replay", help=_COMMAND_TEXT["replay"].help)(replay_bundle)
-    app.command(name="latency", help=_COMMAND_TEXT["latency"].help)(latency_command)
-    app.command(name="diff", help=_COMMAND_TEXT["diff"].help)(diff_command)
-    app.command(name="tail", help=_COMMAND_TEXT["tail"].help)(follow_journal)
-    app.add_typer(bundles_app, name="bundles", help=_COMMAND_TEXT["bundles"].help)
-    app.add_typer(debugger_app, name="debugger", help=_COMMAND_TEXT["debugger"].help)
-    app.add_typer(journal_app, name="journal", help=_COMMAND_TEXT["journal"].help)
-    _COMMANDS_REGISTERED = True
+    panels: dict[str, dict[str, Callable[..., None]]] = {
+        "Make and run a bot": {
+            "demo": demo,
+            "init": init,
+            "doctor": doctor,
+            "serve": serve,
+            "explain": explain,
+        },
+        "Look at recorded calls": {
+            "list": list_recordings,
+            "show": show,
+            "debug": debug,
+            "latency": latency,
+            "diff": diff,
+            "grep": grep,
+            "tail": tail,
+            "replay": replay,
+            "export": export,
+            "promote": promote,
+        },
+    }
+    for panel, commands in panels.items():
+        for name, function in commands.items():
+            app.command(name, rich_help_panel=panel)(report_errors(name, function))
 
 
 def main() -> None:
-    """CLI entry point registered as ``[project.scripts] easycat``."""
+    """Run the ``easycat`` command."""
     _register_commands()
-    try:
-        app()
-    except EasyCatError as err:
-        exit_code = handle_easycat_error(err)
-        sys.exit(exit_code)
-    except (SystemExit, typer.Exit):
-        raise
-    except KeyboardInterrupt:
-        stderr_console.print()  # newline after ^C
-        sys.exit(130)
+    app()

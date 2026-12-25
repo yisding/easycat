@@ -4,27 +4,18 @@ from __future__ import annotations
 
 import asyncio
 
-import pytest
-
-from easycat import Session
-from easycat.config import create_session
 from easycat.events import AgentFinal, PlaybackMarkAck
-from easycat.session._types import SessionParts
 from easycat.session.turn_manager import TurnTakingConfig
 
 from .harness import (
     EventCollector,
-    IdentityNoiseReducer,
     QueuePlaybackTransport,
     RecordingTTS,
     ScriptedSTT,
     ScriptedVAD,
     make_chunk,
-    make_test_config,
-    patch_provider_factories,
+    voice_session,
 )
-
-pytestmark = pytest.mark.integration_local
 
 FAST_TURN = TurnTakingConfig(end_of_turn_silence_ms=1)
 
@@ -40,8 +31,7 @@ class UpperAgent:
 # ── Tests ────────────────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
-async def test_playback_transport_full_turn(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_playback_transport_full_turn() -> None:
     """QueuePlaybackTransport should work as a drop-in transport for a full turn.
 
     Since it extends QueueTransport and adds send_playback_mark, the session
@@ -52,9 +42,7 @@ async def test_playback_transport_full_turn(monkeypatch: pytest.MonkeyPatch) -> 
     tts = RecordingTTS(chunk_sizes=(640, 640))
     vad = ScriptedVAD(["start", "stop"])
 
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
-    config = make_test_config(transport=transport, agent=UpperAgent(), turn_taking=FAST_TURN)
-    session = create_session(config)
+    session = voice_session(transport, UpperAgent(), stt=stt, tts=tts, vad=vad)
 
     collector = EventCollector(session.event_bus)
     collector.subscribe(AgentFinal)
@@ -67,70 +55,12 @@ async def test_playback_transport_full_turn(monkeypatch: pytest.MonkeyPatch) -> 
         assert agent_final.text == "HELLO"
 
         # The session should have detected the transport's send_playback_mark capability.
-        assert session._audio_router._playback_ack_transport is transport
+        assert session._audio_output._playback_ack_transport is transport
     finally:
         await transport.finish_input()
         await session.stop()
 
 
-@pytest.mark.asyncio
-async def test_replay_gated_audio_enqueues_chunks() -> None:
-    """replay_gated_audio should enqueue buffered TTS chunks to the transport.
-
-    Constructs a Session directly via SessionParts with an audio gate that
-    initially buffers, then replays the gated audio.
-    """
-    from easycat.events import TTSAudio
-
-    transport = QueuePlaybackTransport()
-    stt = ScriptedSTT(["hello"])
-    tts = RecordingTTS(chunk_sizes=(640,))
-    vad = ScriptedVAD(["start", "stop"])
-
-    gate_open = False
-
-    def audio_gate() -> bool:
-        return not gate_open
-
-    session = Session(
-        SessionParts(
-            stt=stt,
-            tts=tts,
-            vad=vad,
-            noise_reducer=IdentityNoiseReducer(),
-            transport=transport,
-            agent=UpperAgent(),
-            turn_taking=FAST_TURN,
-            audio_gate=audio_gate,
-        )
-    )
-
-    await session.start()
-    try:
-        # Push audio to trigger a turn.
-        await transport.push_audio(make_chunk(), make_chunk())
-
-        # Wait for the agent to produce output (TTS chunks get gated).
-        await asyncio.sleep(0.5)
-
-        # No audio should have been sent to transport because the gate is closed.
-        sent_before = len(transport.sent)
-
-        # Open the gate and replay the buffered audio.
-        gate_open = True
-        gated_events = [TTSAudio(chunk=make_chunk(640)), TTSAudio(chunk=make_chunk(640))]
-        await session.replay_gated_audio(gated_events)
-
-        # Give the outbound drainer time to send the replayed chunks.
-        await asyncio.sleep(0.3)
-
-        assert len(transport.sent) > sent_before
-    finally:
-        await transport.finish_input()
-        await session.stop()
-
-
-@pytest.mark.asyncio
 async def test_queue_playback_transport_records_marks() -> None:
     """QueuePlaybackTransport.send_playback_mark should record marks sequentially."""
     transport = QueuePlaybackTransport()
@@ -151,17 +81,14 @@ async def test_queue_playback_transport_records_marks() -> None:
     assert transport.playback_marks == ["mark_1", "mark_2", "custom_mark"]
 
 
-@pytest.mark.asyncio
-async def test_playback_mark_ack_event_received(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_playback_mark_ack_event_received() -> None:
     """PlaybackMarkAck emitted on the event bus should be processed by the session handler."""
     transport = QueuePlaybackTransport()
     stt = ScriptedSTT(["hello"])
     tts = RecordingTTS(chunk_sizes=(640,))
     vad = ScriptedVAD(["start", "stop"])
 
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
-    config = make_test_config(transport=transport, agent=UpperAgent(), turn_taking=FAST_TURN)
-    session = create_session(config)
+    session = voice_session(transport, UpperAgent(), stt=stt, tts=tts, vad=vad)
 
     ack_events: list[PlaybackMarkAck] = []
     session.event_bus.subscribe(PlaybackMarkAck, lambda e: ack_events.append(e))

@@ -34,13 +34,13 @@ def _cgroup_path(value: str) -> Path | None:
 
 
 def _current_cgroup_paths(cgroup_file: Path) -> tuple[Path | None, tuple[str, Path] | None]:
-    """Read the process's unified and legacy CPU controller paths."""
+    """Return where this process is limited, for cgroups version 2 and version 1."""
     unified: Path | None = None
-    legacy_cpu: tuple[str, Path] | None = None
+    v1_cpu: tuple[str, Path] | None = None
     try:
         lines = cgroup_file.read_text().splitlines()
     except OSError:
-        return unified, legacy_cpu
+        return unified, v1_cpu
 
     for line in lines:
         try:
@@ -54,8 +54,8 @@ def _current_cgroup_paths(cgroup_file: Path) -> tuple[Path | None, tuple[str, Pa
         if not controllers:
             unified = path
         elif "cpu" in controllers:
-            legacy_cpu = controllers_value, path
-    return unified, legacy_cpu
+            v1_cpu = controllers_value, path
+    return unified, v1_cpu
 
 
 def _cgroup_ancestors(root: Path, relative: Path | None) -> list[Path]:
@@ -89,7 +89,7 @@ def _cgroup_cpu_count(
     cgroup_file: Path = _SELF_CGROUP,
 ) -> int | None:
     """Read the process's effective cgroup v2 or v1 CPU bandwidth limit."""
-    unified, legacy_cpu = _current_cgroup_paths(cgroup_file)
+    unified, v1_cpu = _current_cgroup_paths(cgroup_file)
 
     v2_limits: list[int] = []
     for path in _cgroup_ancestors(root, unified):
@@ -103,14 +103,14 @@ def _cgroup_cpu_count(
     if v2_limits:
         return min(v2_limits)
 
-    controller_name, legacy_path = legacy_cpu or ("cpu", None)
+    controller_name, v1_path = v1_cpu or ("cpu", None)
     controller_roots = (root / controller_name, root / "cpu", root)
     v1_limits = [
         limit
         for controller_root in dict.fromkeys(controller_roots)
         if (
             limit := _quota_from_paths(
-                _cgroup_ancestors(controller_root, legacy_path),
+                _cgroup_ancestors(controller_root, v1_path),
                 "cpu.cfs_quota_us",
                 "cpu.cfs_period_us",
             )
@@ -121,13 +121,10 @@ def _cgroup_cpu_count(
 
 
 def _intra_op_thread_count() -> int:
-    """Size ONNX's inference pool to the worker's available CPU set.
+    """Return how many threads ONNX Runtime gets: at most four, and no more than our CPUs.
 
-    ONNX Runtime's automatic pool can oversubscribe constrained containers,
-    producing large endpointing-latency spikes.  Four threads is the measured
-    latency optimum for the bundled model; smaller workers use only the CPUs
-    available through their affinity mask (or ``os.cpu_count`` off Linux) and
-    cgroup CPU bandwidth quota.
+    By itself it takes one per core of the machine, also in a container that may use only one,
+    and then some answers take very long. For this model, more than four do not help.
     """
     get_affinity = getattr(os, "sched_getaffinity", None)
     if get_affinity is not None:

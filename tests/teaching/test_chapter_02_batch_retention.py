@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import sys
 import types
@@ -11,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from easycat.testing.turns import load_bundle
+from tests.teaching._lessons import load_script
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "02-transcribe"
@@ -20,12 +20,7 @@ def _load_batch(monkeypatch: pytest.MonkeyPatch):
     sounddevice = types.ModuleType("sounddevice")
     monkeypatch.setitem(sys.modules, "sounddevice", sounddevice)
 
-    path = CHAPTER / "batch.py"
-    spec = importlib.util.spec_from_file_location("teaching_ch02_batch", path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load_script(CHAPTER / "batch.py")
 
 
 @pytest.mark.asyncio

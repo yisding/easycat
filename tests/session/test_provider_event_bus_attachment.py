@@ -1,4 +1,4 @@
-"""Public EventBus attachment contracts for injected and configured providers."""
+"""What a session gives its providers: its event bus, its id, and a place for their tasks."""
 
 from __future__ import annotations
 
@@ -8,18 +8,19 @@ from types import SimpleNamespace
 
 import pytest
 
-from easycat.events import EventBus
+from easycat._internal.provider_errors import ProviderErrorEmitter
+from easycat._internal.task_scope import RuntimeScope
+from easycat.events import ErrorStage, EventBus
 from easycat.providers import EventBusBindable
 from easycat.session._session import Session
 from easycat.session._types import SessionParts
-from tests.config._helpers import _IdentitySinkTransport
+from easycat.stt.base import STTBase
+from tests._fakes import FakeTransport, FakeTTS
 
 
 class _PublicHookProvider:
     def __init__(self) -> None:
         self.received_bus: EventBus | None = None
-        self._event_bus: EventBus | None = None
-        self._config = SimpleNamespace(event_bus=None)
 
     def set_event_bus(self, event_bus: EventBus) -> None:
         self.received_bus = event_bus
@@ -53,9 +54,6 @@ def test_session_attaches_public_event_bus_hook_to_every_audio_stage() -> None:
 
     assert all(isinstance(provider, EventBusBindable) for provider in providers)
     assert all(provider.received_bus is bus for provider in providers)
-    # The public hook wins; private-name fallbacks are not touched.
-    assert all(provider._event_bus is None for provider in providers)
-    assert all(provider._config.event_bus is None for provider in providers)
 
 
 def test_session_binds_correlation_id_to_transport_and_telephony_producers() -> None:
@@ -75,64 +73,62 @@ def test_session_binds_correlation_id_to_transport_and_telephony_producers() -> 
     assert helper.received_session_id == "session-owned-events"
 
 
-def test_failed_public_hook_uses_legacy_event_bus_fallback(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    class BrokenPublicHook:
+def _raise(_event_bus: EventBus) -> None:
+    raise RuntimeError("not ready")
+
+
+async def _asynchronous(_event_bus: EventBus) -> None:
+    raise AssertionError("nobody awaits this")
+
+
+async def test_the_tasks_of_a_provider_belong_to_the_session() -> None:
+    class ScopedTransport(FakeTransport):
+        runtime_scope: RuntimeScope | None = None
+
+        def set_runtime_scope(self, parent: RuntimeScope, *, name: str) -> None:
+            self.runtime_scope = parent.create_child(name)
+
+    class ScopedTTS(FakeTTS):
+        runtime_scope: RuntimeScope | None = None
+
+        def set_runtime_scope(self, parent: RuntimeScope, *, name: str) -> None:
+            self.runtime_scope = parent.create_child(name)
+
+    class ErrorEmittingSTT(ProviderErrorEmitter, STTBase):
+        _error_stage = ErrorStage.STT
+        _provider_error_name = "fake-stt"
+
         def __init__(self) -> None:
-            self._event_bus: EventBus | None = None
+            super().__init__()
+            self._init_emit_tasks()
 
-        def set_event_bus(self, event_bus: EventBus) -> None:
-            del event_bus
-            raise RuntimeError("not ready")
+    stt, tts, transport = ErrorEmittingSTT(), ScopedTTS(), ScopedTransport()
+    session = Session(
+        SessionParts(runtime_mode="text_session", stt=stt, tts=tts, transport=transport)
+    )
 
-    bus = EventBus()
-    provider = BrokenPublicHook()
-    session = object.__new__(Session)
-    session.event_bus = bus
+    scopes = {
+        "stt-provider-runtime": stt._runtime_scope,
+        "stt-provider-events": stt._event_tasks.scope,
+        "tts-provider-runtime": tts.runtime_scope,
+        "transport-runtime": transport.runtime_scope,
+    }
+    for name, scope in scopes.items():
+        assert scope is not None
+        assert (scope.name, scope.parent) == (name, session._runtime_scope)
+    await session.stop(force=True)
+
+
+@pytest.mark.parametrize("hook", [_raise, _asynchronous])
+def test_a_provider_that_refuses_the_bus_costs_a_warning(
+    hook: object, caplog: pytest.LogCaptureFixture
+) -> None:
+    provider = SimpleNamespace(set_event_bus=hook)
 
     with caplog.at_level("WARNING", logger="easycat.session"):
-        session._maybe_attach_event_bus(provider)
+        Session(SessionParts(runtime_mode="text_session", stt=provider))
 
-    assert provider._event_bus is bus
     assert "rejected set_event_bus" in caplog.text
-
-
-def test_async_public_hook_is_rejected_and_uses_legacy_fallback(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    class AsyncPublicHook:
-        def __init__(self) -> None:
-            self._event_bus: EventBus | None = None
-
-        async def set_event_bus(self, event_bus: EventBus) -> None:
-            self._event_bus = event_bus
-
-    bus = EventBus()
-    provider = AsyncPublicHook()
-    session = object.__new__(Session)
-    session.event_bus = bus
-
-    with caplog.at_level("WARNING", logger="easycat.session"):
-        session._maybe_attach_event_bus(provider)
-
-    assert provider._event_bus is bus
-    assert "set_event_bus() must be synchronous" in caplog.text
-
-
-def test_legacy_config_fallback_remains_compatible_and_preserves_explicit_bus() -> None:
-    session_bus = EventBus()
-    explicit_bus = EventBus()
-    unset = SimpleNamespace(_config=SimpleNamespace(event_bus=None))
-    configured = SimpleNamespace(_config=SimpleNamespace(event_bus=explicit_bus))
-    session = object.__new__(Session)
-    session.event_bus = session_bus
-
-    session._maybe_attach_event_bus(unset)
-    session._maybe_attach_event_bus(configured)
-
-    assert unset._config.event_bus is session_bus
-    assert configured._config.event_bus is explicit_bus
 
 
 @dataclass(frozen=True)
@@ -180,7 +176,7 @@ def test_build_injects_bus_into_registered_stage_configs(
             noise_reduction=stage,
             echo_cancellation=stage,
             stt_ends_turns=False,
-            where=_IdentitySinkTransport(),
+            where=FakeTransport(),
         )
         with ExitStack() as rollback:
             return _build._providers(bot, bus, rollback)

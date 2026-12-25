@@ -1,201 +1,91 @@
-"""Lazy NumPy-compatible Whisper feature extraction for Smart Turn."""
+"""The input of the smart-turn model: a Whisper log-mel spectrogram.
+
+A port to NumPy of what Smart Turn needs from HuggingFace Transformers (``audio_utils.py`` and
+Whisper's ``feature_extraction_whisper.py``, Apache 2.0), without PyTorch. See
+LICENSE.transformers in this package. Import this module only when the model loads, because
+it needs NumPy right away.
+"""
 
 from __future__ import annotations
 
-from typing import Any
+import numpy as np
+import numpy.typing as npt
 
-# These helpers and ``_WhisperFeatureExtractorNP`` are NumPy ports derived
-# from HuggingFace Transformers (audio_utils.py and Whisper's
-# feature_extraction_whisper.py), Apache 2.0 licensed. Modified to drop
-# PyTorch and keep only the single-waveform, 16 kHz code path Smart Turn
-# needs. See LICENSE.transformers in this package.
+SAMPLE_RATE = 16_000
+#: The model looks at exactly 8 seconds.
+WINDOW_SAMPLES = 8 * SAMPLE_RATE
 
+_FFT_SAMPLES = 400
+_HOP_SAMPLES = 160
+_MEL_BANDS = 80
+_MAX_FREQUENCY = 8000.0
 
-def _hertz_to_mel(freq: Any, *, np: Any, mel_scale: str = "slaney") -> Any:
-    if mel_scale != "slaney":
-        raise ValueError(f"Unsupported mel scale: {mel_scale}")
-
-    min_log_hertz = 1000.0
-    min_log_mel = 15.0
-    logstep = 27.0 / np.log(6.4)
-    mels = 3.0 * freq / 200.0
-
-    if isinstance(freq, np.ndarray):
-        log_region = freq >= min_log_hertz
-        mels[log_region] = min_log_mel + np.log(freq[log_region] / min_log_hertz) * logstep
-    elif freq >= min_log_hertz:
-        mels = min_log_mel + np.log(freq / min_log_hertz) * logstep
-
-    return mels
+# The mel scale is linear up to 1000 Hz, which is 15 mel, and logarithmic above it.
+_LINEAR_HZ_PER_MEL = 200.0 / 3.0
+_LOG_START_HZ = 1000.0
+_LOG_START_MEL = 15.0
+_LOG_STEP = np.log(6.4) / 27.0
 
 
-def _mel_to_hertz(mels: Any, *, np: Any, mel_scale: str = "slaney") -> Any:
-    if mel_scale != "slaney":
-        raise ValueError(f"Unsupported mel scale: {mel_scale}")
-
-    min_log_hertz = 1000.0
-    min_log_mel = 15.0
-    logstep = np.log(6.4) / 27.0
-    freq = 200.0 * mels / 3.0
-
-    if isinstance(mels, np.ndarray):
-        log_region = mels >= min_log_mel
-        freq[log_region] = min_log_hertz * np.exp(logstep * (mels[log_region] - min_log_mel))
-    elif mels >= min_log_mel:
-        freq = min_log_hertz * np.exp(logstep * (mels - min_log_mel))
-
-    return freq
+def _hertz_to_mel(hertz: float) -> float:
+    if hertz < _LOG_START_HZ:
+        return hertz / _LINEAR_HZ_PER_MEL
+    return float(_LOG_START_MEL + np.log(hertz / _LOG_START_HZ) / _LOG_STEP)
 
 
-def _create_triangular_filter_bank(fft_freqs: Any, filter_freqs: Any, *, np: Any) -> Any:
-    filter_diff = np.diff(filter_freqs)
-    slopes = np.expand_dims(filter_freqs, 0) - np.expand_dims(fft_freqs, 1)
-    down_slopes = -slopes[:, :-2] / filter_diff[:-1]
-    up_slopes = slopes[:, 2:] / filter_diff[1:]
-    return np.maximum(np.zeros(1), np.minimum(down_slopes, up_slopes))
-
-
-def _mel_filter_bank(
-    *,
-    np: Any,
-    num_frequency_bins: int,
-    num_mel_filters: int,
-    min_frequency: float,
-    max_frequency: float,
-    sampling_rate: int,
-) -> Any:
-    mel_min = _hertz_to_mel(min_frequency, np=np)
-    mel_max = _hertz_to_mel(max_frequency, np=np)
-    mel_freqs = np.linspace(mel_min, mel_max, num_mel_filters + 2)
-    filter_freqs = _mel_to_hertz(mel_freqs, np=np)
-    fft_freqs = np.linspace(0, sampling_rate // 2, num_frequency_bins)
-    mel_filters = _create_triangular_filter_bank(fft_freqs, filter_freqs, np=np)
-
-    enorm = 2.0 / (filter_freqs[2 : num_mel_filters + 2] - filter_freqs[:num_mel_filters])
-    mel_filters *= np.expand_dims(enorm, 0)
-    return mel_filters
-
-
-def _window_function(window_length: int, *, np: Any) -> Any:
-    return np.hanning(window_length + 1)[:-1]
-
-
-def _spectrogram(
-    waveform: Any,
-    *,
-    np: Any,
-    window: Any,
-    frame_length: int,
-    hop_length: int,
-    mel_filters: Any,
-) -> Any:
-    if waveform.size < 2:
-        pad_mode = "edge"
-    else:
-        pad_mode = "reflect"
-    waveform = np.pad(waveform, (frame_length // 2, frame_length // 2), mode=pad_mode)
-    waveform = waveform.astype(np.float64)
-    window = window.astype(np.float64)
-
-    num_frames = int(1 + np.floor((waveform.size - frame_length) / hop_length))
-    frames = np.lib.stride_tricks.sliding_window_view(waveform, frame_length)[::hop_length]
-    frames = frames[:num_frames]
-    # Batch all ~800 windows into one NumPy FFT call.  Keep the explicit
-    # complex64 cast from the former per-frame output buffer so this is a
-    # scheduling optimization, not a feature-precision/model-input change.
-    spec = np.fft.rfft(frames * window, axis=1).astype(np.complex64, copy=False)
-
-    spec = (np.abs(spec, dtype=np.float64) ** 2.0).T
-    # This is a small, fixed-shape contraction (80 x 201 x ~800).  ``np.dot``
-    # delegates it to the process-wide BLAS pool, whose auto-sized worker team
-    # can contend with the ONNX pool that runs immediately afterward.  The
-    # explicit non-optimizing einsum stays single-threaded, is numerically
-    # equivalent at float32 precision, and removes the endpoint-latency spikes
-    # without mutating host-wide BLAS environment settings.
-    spec = np.maximum(
-        1e-10,
-        np.einsum("ij,jk->ik", mel_filters.T, spec, optimize=False),
+def _mel_to_hertz(mels: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:
+    return np.where(
+        mels < _LOG_START_MEL,
+        mels * _LINEAR_HZ_PER_MEL,
+        _LOG_START_HZ * np.exp(_LOG_STEP * (mels - _LOG_START_MEL)),
     )
-    spec = np.log10(spec)
-    return spec.astype(np.float32)
 
 
-class _WhisperFeatureExtractorNP:
-    """Whisper-compatible log-mel frontend for the bundled ONNX model.
+def _mel_filter_bank(*, bins: int, bands: int) -> npt.NDArray[np.float64]:
+    """Return the weight of every FFT bin in every mel band, as ``(bins, bands)``."""
+    # Each band is a triangle from the center of the band before to that of the next one.
+    centers = _mel_to_hertz(np.linspace(0.0, _hertz_to_mel(_MAX_FREQUENCY), bands + 2))
+    slopes = centers[np.newaxis, :] - np.linspace(0, _MAX_FREQUENCY, bins)[:, np.newaxis]
+    widths = np.diff(centers)
+    down = -slopes[:, :-2] / widths[:-1]
+    up = slopes[:, 2:] / widths[1:]
+    triangles = np.maximum(0.0, np.minimum(down, up))
+    # A wide band must not weigh more than a narrow one.
+    return triangles * (2.0 / (centers[2:] - centers[:-2]))
 
-    This is a narrow, torch-free subset of Hugging Face's Whisper feature
-    extraction logic. It only implements the path Smart Turn needs:
-    single-waveform, CPU, NumPy output.
-    """
 
-    def __init__(
-        self,
-        *,
-        np: Any,
-        feature_size: int = 80,
-        sampling_rate: int = 16000,
-        hop_length: int = 160,
-        chunk_length: int = 8,
-        n_fft: int = 400,
-        padding_value: float = 0.0,
-    ) -> None:
-        self._np = np
-        self.feature_size = feature_size
-        self.sampling_rate = sampling_rate
-        self.hop_length = hop_length
-        self.chunk_length = chunk_length
-        self.n_fft = n_fft
-        self.padding_value = padding_value
-        self.n_samples = chunk_length * sampling_rate
-        self.window = _window_function(n_fft, np=np)
-        self.mel_filters = _mel_filter_bank(
-            np=np,
-            num_frequency_bins=1 + n_fft // 2,
-            num_mel_filters=feature_size,
-            min_frequency=0.0,
-            max_frequency=8000.0,
-            sampling_rate=sampling_rate,
-        )
+def _log_mel_spectrogram(
+    audio: npt.NDArray[np.float32],
+    *,
+    window: npt.NDArray[np.float64],
+    hop_samples: int,
+    mel_filters: npt.NDArray[np.float64],
+) -> npt.NDArray[np.float32]:
+    """Return the base-10 log energy of every mel band over time, as ``(bands, frames)``."""
+    frame_samples = len(window)
+    padded = np.pad(audio, frame_samples // 2, mode="reflect").astype(np.float64)
+    frames = np.lib.stride_tricks.sliding_window_view(padded, frame_samples)[::hop_samples]
+    # Whisper computed this in single precision, and the model learned from that.
+    spectrum = np.fft.rfft(frames * window, axis=1).astype(np.complex64, copy=False)
+    power = np.abs(spectrum, dtype=np.float64) ** 2.0
+    # ``np.dot`` would use a pool of BLAS threads, which then competes with the threads of the
+    # model. That makes some decisions slow, and this einsum runs in one thread.
+    mel = np.einsum("ij,jk->ik", mel_filters.T, power.T, optimize=False)
+    return np.log10(np.maximum(1e-10, mel)).astype(np.float32)
 
-    def __call__(
-        self,
-        raw_speech: Any,
-        *,
-        sampling_rate: int,
-        do_normalize: bool = True,
-    ) -> Any:
-        np = self._np
-        if sampling_rate != self.sampling_rate:
-            raise ValueError(f"expected sampling_rate={self.sampling_rate}, got {sampling_rate}")
 
-        audio = np.asarray(raw_speech, dtype=np.float32)
-        if audio.ndim != 1:
-            raise ValueError(f"expected mono waveform, got shape={audio.shape}")
-        if audio.size == 0:
-            return np.zeros(
-                (1, self.feature_size, self.n_samples // self.hop_length), dtype=np.float32
-            )
+class WhisperFeatures:
+    """Turns one window of audio into the input of the model."""
 
-        audio = audio[-self.n_samples :]
-        valid_length = audio.shape[0]
+    def __init__(self) -> None:
+        self._window = np.hanning(_FFT_SAMPLES + 1)[:-1]
+        self._mel_filters = _mel_filter_bank(bins=1 + _FFT_SAMPLES // 2, bands=_MEL_BANDS)
 
-        if do_normalize:
-            audio = (audio - audio.mean()) / np.sqrt(audio.var() + 1e-7)
-
-        if valid_length < self.n_samples:
-            padded = np.full((self.n_samples,), self.padding_value, dtype=np.float32)
-            padded[:valid_length] = audio
-            audio = padded
-
-        log_spec = _spectrogram(
-            audio,
-            np=np,
-            window=self.window,
-            frame_length=self.n_fft,
-            hop_length=self.hop_length,
-            mel_filters=self.mel_filters,
-        )
-        log_spec = log_spec[:, :-1]
-        log_spec = np.maximum(log_spec, log_spec.max() - 8.0)
-        log_spec = (log_spec + 4.0) / 4.0
-        return np.expand_dims(log_spec.astype(np.float32), axis=0)
+    def __call__(self, audio: npt.NDArray[np.float32]) -> npt.NDArray[np.float32]:
+        """Take :data:`WINDOW_SAMPLES` samples, and return an array of ``(1, 80, 800)``."""
+        audio = (audio - audio.mean()) / np.sqrt(audio.var() + 1e-7)
+        log_mel = _log_mel_spectrogram(
+            audio, window=self._window, hop_samples=_HOP_SAMPLES, mel_filters=self._mel_filters
+        )[:, :-1]
+        log_mel = np.maximum(log_mel, log_mel.max() - 8.0)
+        return ((log_mel + 4.0) / 4.0).astype(np.float32)[np.newaxis, :, :]

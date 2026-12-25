@@ -1,465 +1,184 @@
-"""Source adaptation for the debugger UI.
-
-Pure, aiohttp-free adapters split out of :mod:`easycat.debugger.server`
-(QS3): the :class:`DebuggerSource` façade over a bundle-on-disk, an in-memory
-:class:`RunBundle`, or a live ``Session``, plus the artifact-ref / turn-id
-validators and the replay-kwargs normaliser the routes lean on.
-
-"""
+"""What the debugger shows: a recording, or a session that is running."""
 
 from __future__ import annotations
 
-import logging
-import re
-from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from easycat.bundles.audio_health import AUDIO_ANALYSIS_BYTE_CAP
 from easycat.bundles.bundle import RunBundle
+from easycat.bundles.export import export_debug_bundle, slice_bundle_by_turn
+from easycat.bundles.replay import ReplayFrame
 from easycat.bundles.serialize import record_to_dict, safe_config_snapshot_from_session
-from easycat.debugger._audio import _serialize_frame
 
-_SHA256_REF = re.compile(r"^[a-f0-9]{64}$")
-_TURN_ID_OK = re.compile(r"^[A-Za-z0-9_\-]{1,128}$")
+if TYPE_CHECKING:
+    from easycat.session import Session
 
-# Hard cap on frames returned in /api/replay so a 50k-record bundle can't
-# blow the response past sane sizes. The cap is generous: typical voice
-# bundles run a few thousand records, and a per-frame `data` dict is
-# small. UI surfaces `frames_truncated` + `total_frames` when this fires.
+# The most frames in one answer of /api/replay. A typical call has a few thousand records.
+# The page says when it does not show all of them.
 _REPLAY_FRAME_LIMIT = 5000
 
-logger = logging.getLogger(__name__)
 
-
-def _safe_ref(ref: str) -> str:
-    """Reject anything that isn't a SHA-256 hex digest before any I/O.
-
-    Without this guard, the ``{ref}`` route matcher would happily accept
-    URL-encoded path traversal sequences and pass them straight to the
-    filesystem artifact store.
-    """
-    if not _SHA256_REF.match(ref):
-        raise ValueError(f"invalid artifact ref: {ref!r}")
-    return ref
-
-
-def _safe_turn_id(turn_id: str) -> str:
-    if not _TURN_ID_OK.match(turn_id):
-        raise ValueError(f"invalid turn_id: {turn_id!r}")
-    return turn_id
-
-
-@dataclass
 class DebuggerSource:
-    """Adapts heterogeneous data sources into one interface for the UI.
+    """What the page reads. This one has nothing in it, like dev mode before the first call."""
 
-    ``records`` returns the latest snapshot of journal records.  Bundle
-    sources cache because bundles are immutable; live sources re-snapshot
-    every call so WebSocket polling surfaces new events.
-
-    ``artifact`` resolves a content-addressed ref to bytes.  ``manifest``
-    returns a small dict the UI shows in the header — the path field is
-    stripped to a basename to avoid leaking absolute paths into the
-    browser.
-    """
-
-    label: str
-    _records_fn: Any = field(repr=False)
-    _artifact_fn: Any = field(repr=False)
-    _manifest_fn: Any = field(repr=False)
-    _artifact_analysis_fn: Any | None = field(default=None, repr=False)
-    _bundle_fn: Any | None = field(default=None, repr=False)
-    _replay_fn: Any | None = field(default=None, repr=False)
-    _export_fn: Callable[[], Path | None] | None = field(default=None, repr=False)
-    _export_turn_fn: Callable[[str], Path | None] | None = field(default=None, repr=False)
-    _progress_fn: Any | None = field(default=None, repr=False)
-    # Bounded tail fetch used by the live WS loop: returns up to ``cap`` records
-    # with ``sequence > after_seq`` *without* materializing the whole journal.
-    # Live sources push this filter down to the journal's bounded
-    # ``read(start=..., limit=...)``; when absent, ``records_since`` falls back to
-    # slicing the (immutable, in-memory) ``records()`` list — correct for bundle
-    # and static sources where the full list is already cached.
-    _records_since_fn: Any | None = field(default=None, repr=False)
-    # On-disk bundle path used to read/write the annotation sidecar.  Set only
-    # for bundle sources and never surfaced in ``manifest()`` — the browser
-    # learns it can annotate via the ``supports_annotate`` flag, never the path.
-    _annotate_path: Path | None = field(default=None, repr=False)
-    # Monotonic "which session is selected" counter for dev-registry sources.
-    # The live WS loop reads it each tick and, when it advances, resets its
-    # follow-cursor and tells the UI to clear — so switching to a session whose
-    # journal sequence is *lower* than the prior one re-snapshots cleanly
-    # instead of stalling. ``None`` (every non-dev source) reads as a constant 0.
-    _selection_epoch_fn: Any | None = field(default=None, repr=False)
-    is_live: bool = False
-
-    def records(self) -> list[dict[str, Any]]:
-        return list(self._records_fn())
-
-    def records_since(self, after_seq: int, cap: int) -> list[dict[str, Any]]:
-        """Return up to *cap* records with ``sequence > after_seq`` (ascending).
-
-        Live sources push the bound down to the journal's
-        ``read(start=after_seq + 1, limit=cap)`` so an idle/caught-up WS tick
-        never re-reads or re-serializes the whole journal.  Sources without a
-        bounded fetch (bundles, static in-memory lists) fall back to slicing the
-        already-cached ``records()`` list — cheap because that list is immutable
-        and never re-decoded.
-        """
-        if cap <= 0:
-            return []
-        if self._records_since_fn is not None:
-            return list(self._records_since_fn(after_seq, cap))
-        out: list[dict[str, Any]] = []
-        for r in self.records():
-            seq = r.get("sequence")
-            if isinstance(seq, int) and seq > after_seq:
-                out.append(r)
-                if len(out) >= cap:
-                    break
-        return out
-
-    def progress(self) -> tuple[int, int]:
-        """Cheap ``(latest_sequence, record_count)`` without serializing.
-
-        Used by the live WebSocket loop to detect journal growth in O(1)
-        instead of re-reading and re-serializing every record each tick.
-        ``latest_sequence`` is the monotonic change-detection key; the
-        count is the value shown in the UI header.  Falls back to the
-        ``records()`` length when a source has no cheap accessor (so the
-        contract holds for every source).
-        """
-        if self._progress_fn is not None:
-            return self._progress_fn()
-        n = len(self.records())
-        return (n, n)
-
-    def selection_epoch(self) -> int:
-        """Return the dev-registry selection counter (0 for non-dev sources)."""
-        if self._selection_epoch_fn is not None:
-            return int(self._selection_epoch_fn())
-        return 0
-
-    def artifact(self, ref: str) -> bytes | None:
-        return self._artifact_fn(ref)
-
-    def artifact_for_analysis(self, ref: str) -> bytes | None:
-        if self._artifact_analysis_fn is not None:
-            return self._artifact_analysis_fn(ref)
-        return self.artifact(ref)
+    label = "no session"
+    #: Whether more can be recorded. Then the page follows ``latest_sequence``.
+    is_live = False
+    #: The bundle file. The verdicts of a reviewer are saved next to it.
+    annotate_path: Path | None = None
 
     def manifest(self) -> dict[str, Any]:
-        return dict(self._manifest_fn())
-
-    def bundle(self) -> RunBundle | None:
-        return self._bundle_fn() if self._bundle_fn is not None else None
-
-    def replay(self, **kwargs: Any) -> Any:
-        if self._replay_fn is None:
-            raise RuntimeError("This source does not support replay.")
-        return self._replay_fn(**kwargs)
-
-    @property
-    def can_export(self) -> bool:
-        """Whether a whole-source export callback is bound."""
-        return self._export_fn is not None
-
-    @property
-    def can_export_turn(self) -> bool:
-        """Whether a single-turn export callback is bound."""
-        return self._export_turn_fn is not None
-
-    def export(self) -> Path | None:
-        """Export the whole source through its explicitly bound callback."""
-        if self._export_fn is None:
-            raise RuntimeError("No export function is bound.")
-        return self._export_fn()
-
-    def export_turn(self, turn_id: str) -> Path | None:
-        """Export one turn through its explicitly bound callback."""
-        if self._export_turn_fn is None:
-            raise RuntimeError("No turn-export function is bound.")
-        return self._export_turn_fn(turn_id)
-
-
-def _validated_replay_kwargs(payload: dict[str, Any]) -> dict[str, Any]:
-    """Check the sequence range and stage names of a replay request.
-
-    Raises :class:`ValueError` on bad input so the handler maps it to a
-    400 with a structured ``BAD_REQUEST`` error_code.  Unknown stage
-    names are rejected here rather than silently ignored — a typo in a
-    UI checkbox should surface, not produce surprising frame slices.
-    """
-    from easycat.bundles.replay import STAGE_NAMES
-
-    out: dict[str, Any] = {}
-    for key in ("from_sequence", "to_sequence"):
-        value = payload.get(key)
-        if value is not None:
-            if not isinstance(value, int) or isinstance(value, bool):
-                raise ValueError(f"{key} must be an integer")
-            out[key] = value
-    value = payload.get("stage_filter")
-    if value is not None:
-        if not isinstance(value, list) or not all(isinstance(s, str) for s in value):
-            raise ValueError("stage_filter must be a list of strings")
-        unknown = [s for s in value if s not in STAGE_NAMES]
-        if unknown:
-            raise ValueError(f"unknown stage(s) in stage_filter: {sorted(unknown)}")
-        out["stages"] = value
-    return out
-
-
-def _run_bundle_source(
-    bundle: RunBundle, *, label: str, annotate_path: Path | None = None
-) -> DebuggerSource:
-    """Build an immutable bundle-backed source from an already loaded bundle.
-
-    ``annotate_path`` is the real on-disk bundle path used for the reviewer
-    annotation sidecar; pass ``None`` for path-less bundles (e.g. a journal
-    loaded in-memory), which disables the annotation controls.
-    """
-    cached_records = list(bundle.records())
-
-    def _replay(**kwargs: Any) -> Any:
-        frames = bundle.replay(**kwargs)
-        kept = frames[:_REPLAY_FRAME_LIMIT]
+        """Return what the page says about the source, and which buttons it shows."""
         return {
-            "frame_count": len(kept),
-            "total_frames": len(frames),
-            "frames_truncated": len(frames) > len(kept),
-            "frames": [_serialize_frame(f) for f in kept],
+            "source": "session",
+            "session_id": "",
+            "is_live": self.is_live,
+            "supports_replay": False,
+            "supports_export": False,
+            "supports_annotate": self.annotate_path is not None,
         }
 
-    return DebuggerSource(
-        label=label,
-        _records_fn=lambda: cached_records,
-        # Bundles are immutable, so the count is fixed.  Use it as both the
-        # change-detection key and the displayed count — the WS loop emits a
-        # single snapshot and stops (bundles are not live).
-        _progress_fn=lambda: (len(cached_records), len(cached_records)),
-        _artifact_fn=lambda ref: bundle.artifact_blobs.get(ref),
-        _manifest_fn=lambda: {
+    def records(self) -> list[dict[str, Any]]:
+        return []
+
+    def latest_sequence(self) -> int:
+        """Return the number of the last record, without reading the journal."""
+        return 0
+
+    def records_after(self, sequence: int, limit: int) -> list[dict[str, Any]]:
+        """Return the next *limit* records, without reading the others."""
+        return []
+
+    def artifact(self, ref: str) -> bytes | None:
+        return None
+
+    def artifact_for_analysis(self, ref: str) -> bytes | None:
+        """Return the start and the end of an artifact that is too long to check as a whole."""
+        return self.artifact(ref)
+
+    def replay(self, **options: Any) -> dict[str, Any]:
+        """Return the frames of :meth:`RunBundle.replay` as JSON."""
+        raise NotImplementedError
+
+    def export(self, path: Path, turn_id: str | None = None) -> None:
+        """Write a bundle of everything, or of one turn. An unknown turn is a ValueError."""
+        raise NotImplementedError
+
+
+class RecordingSource(DebuggerSource):
+    """A recording, which does not change."""
+
+    def __init__(self, bundle: RunBundle, *, label: str, annotate_path: Path | None = None):
+        self.label = label
+        self.annotate_path = annotate_path
+        self._bundle = bundle
+        self._records = list(bundle.records())
+
+    def manifest(self) -> dict[str, Any]:
+        bundle = self._bundle
+        return {
+            **super().manifest(),
             "source": "bundle",
-            "name": label,
+            "name": self.label,
             "format_version": bundle.format_version,
             "provider_versions": bundle.manifest.provider_versions,
             "config_snapshot": bundle.manifest.config_snapshot,
             "journal_dropped_records": bundle.manifest.journal_dropped_records,
             "sharing_banner": bundle.sharing_banner,
-            "record_count": len(cached_records),
+            "record_count": len(self._records),
             "artifact_count": len(bundle.artifact_blobs),
             "supports_replay": True,
-            "supports_export": False,
-            # Bundles are read-only, so reviewer verdicts land in a sidecar
-            # next to the bundle rather than the journal.  The SPA shows the
-            # per-turn annotation controls only when we have a real on-disk
-            # path to write that sidecar to.
-            "supports_annotate": annotate_path is not None,
-            "is_live": False,
-        },
-        _bundle_fn=lambda: bundle,
-        _replay_fn=_replay,
-        # Real on-disk path for the annotation sidecar; kept off the manifest
-        # so it never leaks into the browser.
-        _annotate_path=annotate_path,
-        is_live=False,
-    )
+            "supports_export": True,
+        }
+
+    def records(self) -> list[dict[str, Any]]:
+        return self._records
+
+    def artifact(self, ref: str) -> bytes | None:
+        return self._bundle.artifact_blobs.get(ref)
+
+    def replay(self, **options: Any) -> dict[str, Any]:
+        frames = self._bundle.replay(**options)
+        shown = frames[:_REPLAY_FRAME_LIMIT]
+        return {
+            "frame_count": len(shown),
+            "total_frames": len(frames),
+            "frames_truncated": len(frames) > len(shown),
+            "frames": [_frame_to_json(frame) for frame in shown],
+        }
+
+    def export(self, path: Path, turn_id: str | None = None) -> None:
+        bundle = self._bundle
+        if turn_id is not None:
+            bundle = slice_bundle_by_turn(bundle, turn_id)
+        bundle.save(path)
 
 
-def _bundle_source(bundle_path: str | Path) -> DebuggerSource:
-    """Build an immutable bundle-backed source with cached lookups.
+class SessionSource(DebuggerSource):
+    """A session that is running. Everything is read from it when the page asks."""
 
-    Bundles never change after load, so we cache the records list and
-    artifact-blob view once.  Subsequent ``records()`` calls return the
-    same list without re-decoding NDJSON, which matters when the UI
-    polls and bundles run into the tens of thousands of records.
-    """
-    return _run_bundle_source(
-        RunBundle.load(bundle_path),
-        label=Path(str(bundle_path)).name,
-        annotate_path=Path(str(bundle_path)),
-    )
+    is_live = True
 
+    def __init__(self, session: Session) -> None:
+        self.label = f"session {session.session_id}"
+        self._session = session
 
-def _session_records(session: Any) -> Iterable[dict[str, Any]]:
-    journal = getattr(session, "journal", None)
-    if journal is None:
-        return []
-    return [record_to_dict(r) for r in journal.read()]
+    def manifest(self) -> dict[str, Any]:
+        session = self._session
+        return {
+            **super().manifest(),
+            "session_id": session.session_id,
+            "is_running": session.is_running,
+            "turn_state": str(session.turn_state),
+            "config_snapshot": safe_config_snapshot_from_session(session),
+            "journal_dropped_records": getattr(session._journal, "dropped_records", 0),
+            "supports_export": session.journal is not None,
+        }
 
+    def records(self) -> list[dict[str, Any]]:
+        return self._read()
 
-def _session_records_since(session: Any, after_seq: int, cap: int) -> list[dict[str, Any]]:
-    # Push the tail bound down to the journal: ``read(start=after_seq + 1,
-    # limit=cap)`` returns only records with ``sequence > after_seq`` (the
-    # backend filters/limits in SQL or on the ring buffer), so a live WS
-    # tick serializes at most ``cap`` records instead of the whole journal.
-    journal = getattr(session, "journal", None)
-    if journal is None:
-        return []
-    return [record_to_dict(r) for r in journal.read(start=after_seq + 1, limit=cap)]
+    def records_after(self, sequence: int, limit: int) -> list[dict[str, Any]]:
+        return self._read(start=sequence + 1, limit=limit)
 
+    def _read(self, **part: int) -> list[dict[str, Any]]:
+        journal = self._session.journal
+        return [record_to_dict(r) for r in journal.read(**part)] if journal else []
 
-def _session_progress(session: Any) -> tuple[int, int]:
-    # O(1) growth probe: the backend keeps ``latest_sequence`` as an
-    # in-memory counter, so this never re-reads or re-serializes the
-    # journal.  Sequence is monotonic (the WS change-detection key);
-    # we surface it as the displayed count too — it equals the record
-    # count on persistent backends, which are the ones that grow
-    # unboundedly and the only ones the WS poll needs to track.
-    journal = getattr(session, "journal", None)
-    if journal is None:
-        return (0, 0)
-    seq = getattr(journal, "latest_sequence", None)
-    if seq is None:
-        n = len(list(journal.read()))
-        return (n, n)
-    return (int(seq), int(seq))
+    def latest_sequence(self) -> int:
+        journal = self._session.journal
+        return journal.latest_sequence if journal else 0
 
+    def artifact(self, ref: str) -> bytes | None:
+        store = self._session._artifact_store
+        return store.get(ref) if store else None
 
-def _session_artifact(session: Any, ref: str) -> bytes | None:
-    store = getattr(session, "_artifact_store", None)
-    if store is None:
-        return None
-    return store.get(ref)
+    def artifact_for_analysis(self, ref: str) -> bytes | None:
+        store = self._session._artifact_store
+        if store is None:
+            return None
+        # Both parts start on a whole 16-bit sample.
+        return store.get_head_tail(ref, byte_cap=AUDIO_ANALYSIS_BYTE_CAP, align=2)
+
+    def export(self, path: Path, turn_id: str | None = None) -> None:
+        export_debug_bundle(self._session, path, overwrite=True)
+        if turn_id is not None:
+            slice_bundle_by_turn(RunBundle.load(path), turn_id).save(path)
 
 
-def _session_artifact_for_analysis(session: Any, ref: str) -> bytes | None:
-    store = getattr(session, "_artifact_store", None)
-    if store is None:
-        return None
-    bounded = getattr(store, "get_head_tail", None)
-    if callable(bounded):
-        # Mono 16-bit PCM: keep the tail window on the sample grid.
-        return bounded(ref, byte_cap=AUDIO_ANALYSIS_BYTE_CAP, align=2)
-    return store.get(ref)
-
-
-def _session_manifest(session: Any) -> dict[str, Any]:
-    journal = getattr(session, "_journal", None)
-    dropped_records = getattr(journal, "dropped_records", 0)
-    if not isinstance(dropped_records, int) or isinstance(dropped_records, bool):
-        dropped_records = 0
+def _frame_to_json(frame: ReplayFrame) -> dict[str, Any]:
+    """Return a frame with the size of its audio. The page loads the audio when it needs it."""
     return {
-        "source": "session",
-        "session_id": getattr(session, "session_id", ""),
-        "config_snapshot": safe_config_snapshot_from_session(session),
-        "journal_dropped_records": max(0, dropped_records),
-        "is_running": bool(getattr(session, "is_running", False)),
-        "turn_state": str(getattr(session, "turn_state", "")),
-        "supports_replay": False,
-        "supports_export": True,
-        # Live sessions don't carry a stable on-disk bundle to sidecar
-        # against; verdicts are recorded after capture, on a bundle.
-        "supports_annotate": False,
-        "is_live": True,
+        "sequence": frame.sequence,
+        "stage": frame.stage,
+        "kind": frame.kind,
+        "name": frame.name,
+        "turn_id": frame.turn_id,
+        "data": frame.data,
+        "input_ref": frame.input_ref,
+        "output_ref": frame.output_ref,
+        "input_blob_size": len(frame.input_blob or b""),
+        "output_blob_size": len(frame.output_blob or b""),
+        "error": frame.error,
     }
-
-
-def _session_source(
-    session: Any,
-    *,
-    export_fn: Callable[[], Path | None] | None = None,
-    export_turn_fn: Callable[[str], Path | None] | None = None,
-) -> DebuggerSource:
-    """Adapt a live ``Session`` so the UI can poll while it's running.
-
-    Reads from ``session.journal`` (a JournalView) and pulls artifact
-    bytes from ``session._artifact_store`` if one is attached.  No
-    side-effecting hooks into Session — purely observational.
-    """
-    return DebuggerSource(
-        label=f"session-{getattr(session, 'session_id', 'unknown')}",
-        _records_fn=lambda: _session_records(session),
-        _progress_fn=lambda: _session_progress(session),
-        _records_since_fn=lambda after_seq, cap: _session_records_since(session, after_seq, cap),
-        _artifact_fn=lambda ref: _session_artifact(session, ref),
-        _manifest_fn=lambda: _session_manifest(session),
-        _artifact_analysis_fn=lambda ref: _session_artifact_for_analysis(session, ref),
-        _bundle_fn=None,
-        _replay_fn=None,
-        _export_fn=export_fn,
-        _export_turn_fn=export_turn_fn,
-        is_live=True,
-    )
-
-
-def _safe_unlink(path: Any) -> None:
-    """Best-effort delete; never raises so the event-loop callback is safe."""
-    try:
-        Path(path).unlink(missing_ok=True)
-    except OSError:  # pragma: no cover - filesystem race
-        logger.debug("Failed to clean up debugger temp file %s", path, exc_info=True)
-
-
-def _bundle_zip_from_session(session: Any) -> Path | None:
-    """Build a bundle-shaped ZIP for a live session and return its path.
-
-    The HTTP export route uses :class:`aiohttp.web.FileResponse` to
-    stream the file, then schedules a delayed unlink so we don't have
-    to hold the bundle bytes in memory.  Returns ``None`` when the
-    session has no journal (debug='off').
-    """
-    journal = getattr(session, "journal", None) or getattr(session, "_journal", None)
-    if journal is None:
-        return None
-    import tempfile
-
-    from easycat.bundles.export import export_debug_bundle
-
-    with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
-        tmp_path = Path(tmp.name)
-    try:
-        export_debug_bundle(session, tmp_path, overwrite=True)
-    except Exception:
-        # Clean up before propagating so callers don't see a half-written
-        # tempfile linger in /tmp.
-        _safe_unlink(tmp_path)
-        raise
-    return tmp_path
-
-
-def _turn_bundle_zip_from_session(session: Any, turn_id: str) -> Path | None:
-    """Build a single-turn slice ZIP for a live session and return its path.
-
-    Exports the full session bundle to a temp file, reloads it, and writes a
-    self-contained slice for *turn_id* via
-    :func:`easycat.bundles.export.export_turn_bundle`.  Loopback-only, so no
-    redaction is applied — the slice carries raw transcripts/audio exactly
-    like the full export.  Returns ``None`` when the session has no journal
-    (debug='off'); raises :class:`ValueError` when the turn is absent so the
-    handler can map it to a 404.
-    """
-    import tempfile
-
-    from easycat.bundles.export import export_turn_bundle
-
-    full_path = _bundle_zip_from_session(session)
-    if full_path is None:
-        return None
-    try:
-        bundle = RunBundle.load(full_path)
-    finally:
-        _safe_unlink(full_path)
-
-    with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tmp:
-        tmp_path = Path(tmp.name)
-    try:
-        export_turn_bundle(bundle, turn_id, tmp_path)
-    except Exception:
-        _safe_unlink(tmp_path)
-        raise
-    return tmp_path
-
-
-def _exportable_session_source(session: Any) -> DebuggerSource:
-    """Adapt a live session whose journal the debugger UI may also export.
-
-    The debugger is loopback-only, so the exports carry raw audio unredacted.
-    """
-    return _session_source(
-        session,
-        export_fn=lambda: _bundle_zip_from_session(session),
-        export_turn_fn=lambda turn_id: _turn_bundle_zip_from_session(session, turn_id),
-    )

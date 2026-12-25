@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator
+from typing import Any
+
+import pytest
+
+from easycat.agents.base import AgentTurnInput
+from easycat.agents.langgraph import LangGraphBridge
+from easycat.agents.runner import AgentRunner, AgentRunnerConfig
+from easycat.timeouts import AgentTimeoutError
 from tests.agents._recorder_support import make_recorder
+from tests.agents._stream_events import stream_event
 
 from ._langgraph_bridge_support import (
-    AgentRunner,
-    AgentRunnerConfig,
-    AgentTimeoutError,
-    AgentTurnInput,
-    Any,
-    AsyncIterator,
-    LangGraphBridge,
     _CancelAfter,
     _content,
     _MockCompiledGraph,
@@ -20,19 +24,24 @@ from ._langgraph_bridge_support import (
     _model_stream,
     _node_end,
     _node_start,
-    asyncio,
-    pytest,
 )
 
 
-class TestLangGraphBridgePartialTurnOnCancel:
-    """A turn cancelled mid-stream (timeout / barge-in ``aclose()``)
-    never lets its node return, so the partial assistant output the
-    caller already heard is missing from the checkpoint.  The bridge
-    must commit it so a follow-up ``apply_interruption()`` truncates
-    *this* turn rather than corrupting the previous one."""
+class _SilentGraph(_MockCompiledGraph):
+    """Starts to answer, and never says a word."""
 
-    @pytest.mark.asyncio
+    async def astream_events(self, input: Any, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
+        yield _node_start("answer", "n1")
+        await asyncio.Event().wait()
+
+
+class TestLangGraphBridgePartialTurnOnCancel:
+    """The part of a reply that the caller heard goes into the checkpoint when a turn is closed.
+
+    The node never returned, so the graph has not saved it. ``apply_interruption()`` would
+    otherwise cut the reply of the turn before.
+    """
+
     async def test_partial_committed_then_interruption_truncates_this_turn(self):
         class _HangingGraph(_MockCompiledGraph):
             def astream_events(self, input: Any, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
@@ -62,22 +71,13 @@ class TestLangGraphBridgePartialTurnOnCancel:
         # The interruption rewrite now targets *this* turn, not the
         # previous one.
         bridge.apply_interruption("partial reply")
+        await bridge.aclose()  # Writes the staged change.
         msgs = graph._state.values["messages"]
         assert _content(msgs[-1]) == "partial reply..."
         assert _content(msgs[0]) == "previous turn"  # prior turn untouched
 
-    @pytest.mark.asyncio
     async def test_no_partial_commit_when_nothing_streamed(self):
-        class _HangingGraph(_MockCompiledGraph):
-            def astream_events(self, input: Any, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
-                async def _gen() -> AsyncIterator[dict[str, Any]]:
-                    yield _node_start("answer", "n1")
-                    await asyncio.Event().wait()
-                    yield _node_end("answer", "n1")  # pragma: no cover
-
-                return _gen()
-
-        graph = _HangingGraph(state=_MockState(values={"messages": []}))
+        graph = _SilentGraph(state=_MockState(values={"messages": []}))
         bridge = LangGraphBridge(graph)
         runner = AgentRunner(bridge, AgentRunnerConfig(timeout=0.05))
 
@@ -89,24 +89,13 @@ class TestLangGraphBridgePartialTurnOnCancel:
         assert graph._state.values["messages"] == []
         assert graph.update_state_calls == []
 
-    @pytest.mark.asyncio
     async def test_early_cancel_does_not_rewrite_prior_turn(self):
         """Cancelled before the first token with a prior turn already in
         the checkpoint: nothing is committed for this turn, so a
         follow-up ``apply_interruption("")`` must no-op rather than walk
         back and truncate the *previous* turn's AI message."""
-
-        class _HangingGraph(_MockCompiledGraph):
-            def astream_events(self, input: Any, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
-                async def _gen() -> AsyncIterator[dict[str, Any]]:
-                    yield _node_start("answer", "n1")
-                    await asyncio.Event().wait()
-                    yield _node_end("answer", "n1")  # pragma: no cover
-
-                return _gen()
-
         prior_ai = _MockMessage("assistant", "previous turn", message_id="prev")
-        graph = _HangingGraph(state=_MockState(values={"messages": [prior_ai]}))
+        graph = _SilentGraph(state=_MockState(values={"messages": [prior_ai]}))
         bridge = LangGraphBridge(graph)
         runner = AgentRunner(bridge, AgentRunnerConfig(timeout=0.05))
 
@@ -115,6 +104,7 @@ class TestLangGraphBridgePartialTurnOnCancel:
                 pass
 
         bridge.apply_interruption("")
+        await bridge.aclose()  # Writes the staged change.
 
         # The prior turn's reply is untouched and no rewrite was issued.
         assert _content(graph._state.values["messages"][-1]) == "previous turn"
@@ -122,13 +112,8 @@ class TestLangGraphBridgePartialTurnOnCancel:
 
 
 class TestLangGraphBridgePartialCommitOnCancelToken:
-    """A cancel token tripped mid-stream breaks out through the *normal*
-    completion path (not the ``BaseException`` cleanup), so the partial
-    assistant text must still be committed to the checkpoint there — or a
-    follow-up ``apply_interruption()`` rewrites the *previous* turn's AI
-    message and corrupts prior LangGraph conversation state."""
+    """A turn that a cancel token ends is saved in the checkpoint too, though it is not closed."""
 
-    @pytest.mark.asyncio
     async def test_partial_committed_so_interruption_targets_this_turn(self):
         prior_ai = _MockMessage("assistant", "prior reply", message_id="m-prev")
         state = _MockState(values={"messages": [_MockMessage("user", "q1"), prior_ai]})
@@ -153,17 +138,13 @@ class TestLangGraphBridgePartialCommitOnCancelToken:
         # apply_interruption() therefore truncates *this* turn; the
         # previous turn's AI message stays intact.
         bridge.apply_interruption("Hello partial")
+        await bridge.aclose()  # Writes the staged change.
         assert _content(graph._state.values["messages"][-1]) == "Hello partial..."
         assert _content(prior_ai) == "prior reply"
 
 
 class TestLangGraphBridgeNoAiMessageThisTurn:
-    """A *successful* turn can leave the checkpoint ending at the user's
-    message — a router branch that only narrates via
-    ``get_stream_writer`` or returns ``{}`` appends no ``AIMessage``.
-    The cancelled-turn flag does not cover this, so the history rewrite
-    must bound its backward scan at the latest user turn and no-op
-    rather than reach back and corrupt the *previous* turn's reply."""
+    """A turn can succeed and leave no message. The reply of the turn before stays as it is."""
 
     def _custom_only_turn_state(self) -> tuple[_MockCompiledGraph, _MockMessage]:
         prior_ai = _MockMessage("assistant", "prior reply", message_id="m-prev")
@@ -178,13 +159,13 @@ class TestLangGraphBridgeNoAiMessageThisTurn:
                 ]
             }
         )
-        custom_chunk = {
-            "event": "on_chain_stream",
-            "name": "LangGraph",
-            "run_id": "g1",
-            "data": {"chunk": ("custom", {"text": "**progress**"})},
-            "metadata": {},
-        }
+        custom_chunk = stream_event(
+            "chain_stream",
+            "LangGraph",
+            "g1",
+            metadata={},
+            chunk=("custom", {"text": "**progress**"}),
+        )
         scripted = [
             _node_start("route", "n1"),
             custom_chunk,
@@ -192,7 +173,6 @@ class TestLangGraphBridgeNoAiMessageThisTurn:
         ]
         return _MockCompiledGraph(scripted, state=state), prior_ai
 
-    @pytest.mark.asyncio
     async def test_replace_last_assistant_text_does_not_touch_prior_turn(self):
         graph, prior_ai = self._custom_only_turn_state()
         bridge = LangGraphBridge(graph)
@@ -203,12 +183,12 @@ class TestLangGraphBridgeNoAiMessageThisTurn:
         assert [e.text for e in events if e.kind == "text_delta"] == ["**progress**"]
 
         bridge.replace_last_assistant_text("progress")
+        await bridge.aclose()  # Writes the staged change.
 
         # Prior turn's reply is untouched and no rewrite was issued.
         assert _content(prior_ai) == "prior reply"
         assert graph.update_state_calls == []
 
-    @pytest.mark.asyncio
     async def test_apply_interruption_does_not_touch_prior_turn(self):
         graph, prior_ai = self._custom_only_turn_state()
         bridge = LangGraphBridge(graph)
@@ -217,6 +197,7 @@ class TestLangGraphBridgeNoAiMessageThisTurn:
             pass
 
         bridge.apply_interruption("**progress**")
+        await bridge.aclose()  # Writes the staged change.
 
         assert _content(prior_ai) == "prior reply"
         assert graph.update_state_calls == []

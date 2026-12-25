@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib.util
 import json
 import re
 import sys
@@ -10,32 +9,12 @@ from pathlib import Path
 import pytest
 
 from tests.teaching import _script_runner as script_runner
+from tests.teaching._lessons import load_script
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "04-vad-preroll"
 SMART_CHAPTER = ROOT / "docs" / "teaching" / "08-smart-turn"
 TEACHING_DIR = ROOT / "docs" / "teaching"
-
-
-def _load_chapter():
-    spec = importlib.util.spec_from_file_location("teaching_04_vad_preroll", CHAPTER / "main.py")
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def _load_smart_chapter(monkeypatch):
-    openai = types.ModuleType("openai")
-    openai.AsyncOpenAI = object
-    monkeypatch.setitem(sys.modules, "openai", openai)
-    spec = importlib.util.spec_from_file_location(
-        "teaching_08_smart_turn", SMART_CHAPTER / "main.py"
-    )
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 class FakeVAD:
@@ -62,7 +41,7 @@ async def _audio(*chunks):
 
 
 async def test_no_preroll_still_starts_turn_before_first_live_frame(monkeypatch) -> None:
-    chapter = _load_chapter()
+    chapter = load_script(CHAPTER / "main.py")
     monkeypatch.setattr(chapter, "time", types.SimpleNamespace(monotonic=lambda: 100.0))
     vad = FakeVAD(
         [
@@ -84,7 +63,7 @@ async def test_no_preroll_still_starts_turn_before_first_live_frame(monkeypatch)
 
 
 async def test_preroll_frames_follow_single_start_event_in_order(monkeypatch) -> None:
-    chapter = _load_chapter()
+    chapter = load_script(CHAPTER / "main.py")
     monkeypatch.setattr(chapter, "time", types.SimpleNamespace(monotonic=lambda: 100.0))
     vad = FakeVAD(
         [
@@ -105,8 +84,8 @@ async def test_preroll_frames_follow_single_start_event_in_order(monkeypatch) ->
     ]
 
 
-async def test_smart_turn_pending_frames_stay_on_open_stt_stream(monkeypatch) -> None:
-    chapter = _load_smart_chapter(monkeypatch)
+async def test_smart_turn_pending_frames_stay_on_open_stt_stream() -> None:
+    chapter = load_script(SMART_CHAPTER / "main.py")
     vad = FakeVAD(
         [
             [chapter.VADStartSpeaking()],
@@ -237,7 +216,7 @@ def test_vad_trace_shows_that_preroll_restores_the_front_of_the_word() -> None:
 
 
 def test_chapter_defaults_wait_long_enough_for_a_thinking_pause() -> None:
-    chapter = _load_chapter()
+    chapter = load_script(CHAPTER / "main.py")
 
     assert chapter.END_SILENCE_MS == 500
     assert chapter.PREROLL_FRAMES * 20 >= 250 + 150

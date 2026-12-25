@@ -1,9 +1,6 @@
-"""Tests for the opt-in emergency debug-bundle export hook.
+"""A process that ends with a session still open exports its debug bundle, when asked to.
 
-Covers the process-wide registry behind a single shared ``sys.excepthook`` +
-``atexit`` hook: arming exports on an uncaught exception, chaining multiple
-sessions keeps the excepthook chain restorable, unregister is idempotent, and
-the default (no opt-in) installs nothing.
+All sessions share one ``sys.excepthook`` and one ``atexit`` hook.
 """
 
 from __future__ import annotations
@@ -14,8 +11,9 @@ from typing import Any
 
 import pytest
 
-from easycat.config import create_text_session
+from easycat import DebugConfig
 from easycat.session import _emergency_export
+from tests._sessions import make_text_session
 
 
 class _FakeSession:
@@ -64,10 +62,10 @@ def _isolate_export_registry(monkeypatch: pytest.MonkeyPatch):
 
 
 def test_default_no_opt_in_installs_nothing(monkeypatch: pytest.MonkeyPatch):
-    """Without the env var or config knob, nothing is armed."""
+    """Without the env var or setting, nothing is armed."""
     monkeypatch.delenv("EASYCAT_EMERGENCY_EXPORT", raising=False)
 
-    session = create_text_session()
+    session = make_text_session()
     try:
         assert id(session) not in _emergency_export._EXPORT_REGISTRY
     finally:
@@ -80,7 +78,7 @@ def test_default_no_opt_in_installs_nothing(monkeypatch: pytest.MonkeyPatch):
 def test_opt_in_enabled_by_env(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setenv("EASYCAT_EMERGENCY_EXPORT", "1")
 
-    session = create_text_session()
+    session = make_text_session()
     try:
         assert id(session) in _emergency_export._EXPORT_REGISTRY
     finally:
@@ -88,10 +86,10 @@ def test_opt_in_enabled_by_env(monkeypatch: pytest.MonkeyPatch):
         session._journal.close()
 
 
-def test_opt_in_enabled_by_config_knob(monkeypatch: pytest.MonkeyPatch):
+def test_opt_in_enabled_by_setting(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("EASYCAT_EMERGENCY_EXPORT", raising=False)
 
-    session = create_text_session(emergency_export=True)
+    session = make_text_session(debug=DebugConfig(emergency_export=True))
     try:
         assert id(session) in _emergency_export._EXPORT_REGISTRY
     finally:
@@ -106,11 +104,7 @@ def test_text_session_emergency_export_uses_configured_data_dir(
     configured = tmp_path / "configured"
     environment = tmp_path / "environment"
     monkeypatch.setenv("EASYCAT_DATA_DIR", str(environment))
-    session = create_text_session(
-        debug="light",
-        data_dir=configured,
-        emergency_export=True,
-    )
+    session = make_text_session(debug=DebugConfig(data_dir=configured, emergency_export=True))
     try:
         assert id(session) in _emergency_export._EXPORT_REGISTRY
 
@@ -158,6 +152,18 @@ def test_export_skipped_for_cleanly_closed_session(tmp_path: Path):
 
     assert session.exported_to == []
     # And the closed session's exporter self-drops so the registry drains.
+    assert _emergency_export._EXPORT_REGISTRY == {}
+    assert _emergency_export._EXPORT_INSTALLED is False
+
+
+async def test_a_session_that_stops_takes_its_exporter_with_it() -> None:
+    """The exporter holds the session, which would otherwise live as long as the process."""
+    session = make_text_session()
+    _emergency_export.install_emergency_export(session)
+
+    async with session:
+        assert id(session) in _emergency_export._EXPORT_REGISTRY
+
     assert _emergency_export._EXPORT_REGISTRY == {}
     assert _emergency_export._EXPORT_INSTALLED is False
 

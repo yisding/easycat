@@ -4,7 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="referrer" content="no-referrer">
-  <title>EasyCat WebRTC Voice Chat</title>
+  <link rel="icon" href="data:,">
+  <title>Talk to your EasyCat bot</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -56,13 +57,13 @@
     }
     #latency { font-variant-numeric: tabular-nums; }
     #interruption {
+      visibility: hidden;
       padding: 2px 10px;
       border-radius: 12px;
-      background: #e0e0e0;
-      color: #999;
-      transition: background 0.2s, color 0.2s;
+      background: #f8d7da;
+      color: #721c24;
     }
-    #interruption.active { background: #f8d7da; color: #721c24; }
+    #interruption.active { visibility: visible; }
     #transcript {
       text-align: left;
       max-height: 240px;
@@ -85,9 +86,6 @@
     .line-bot::before { content: "Bot: "; font-weight: 600; color: #1565c0; }
     .line-partial { color: #888; font-style: italic; }
     .line-interrupted::after { content: " (interrupted)"; color: #c62828; font-size: 12px; }
-    .links { margin-top: 14px; font-size: 12px; }
-    .links a { color: #1565c0; text-decoration: none; }
-    .links a:hover { text-decoration: underline; }
     button {
       padding: 12px 36px;
       font-size: 16px;
@@ -105,18 +103,9 @@
       font-size: 12px;
       color: #999;
     }
-    .config-row {
-      margin-bottom: 12px;
-      text-align: left;
-    }
-    .config-row label {
-      display: block;
-      font-size: 13px;
-      color: #555;
-      margin-bottom: 4px;
-    }
-    .config-row input {
+    #signalingUrl {
       width: 100%;
+      margin-top: 8px;
       padding: 8px 12px;
       border: 1px solid #ddd;
       border-radius: 6px;
@@ -126,19 +115,14 @@
 </head>
 <body>
   <div class="container">
-    <h1>EasyCat WebRTC</h1>
-    <p class="subtitle">Real-time voice chat over WebRTC</p>
-
-    <div class="config-row">
-      <label for="signalingUrl">Signaling URL</label>
-      <input id="signalingUrl" type="text" placeholder="http://localhost:8080">
-    </div>
+    <h1>Talk to your bot</h1>
+    <p class="subtitle">Press Start, allow the microphone, and say hello.</p>
 
     <div><span id="status" class="status-idle">Ready</span></div>
     <div class="level-bar"><div class="level-fill" id="levelFill"></div></div>
     <div class="readouts">
       <span id="latency" title="Final transcript to first bot audio">Latency: &mdash;</span>
-      <span id="interruption" title="Lights up when you barge in over the bot">Interrupted</span>
+      <span id="interruption" title="You spoke over the bot, and it stopped">Interrupted</span>
     </div>
     <div id="transcript" aria-live="polite"></div>
     <div>
@@ -146,12 +130,10 @@
       <button id="stopBtn" disabled>Stop</button>
     </div>
     <p class="info" id="connInfo"></p>
-    <p class="links">
-      <a id="debuggerLink" href="http://localhost:8765" target="_blank" rel="noopener"
-         title="Run serve_session(session) from easycat.debugger (uv sync --extra debugger --group dev)">
-        Open the EasyCat debugger UI</a>
-      to replay this session from its journal.
-    </p>
+    <details class="info">
+      <summary>Server</summary>
+      <input id="signalingUrl" type="text" aria-label="Address of the EasyCat server">
+    </details>
   </div>
 
 <script>
@@ -167,9 +149,8 @@ var statsSequence = 0;
 var firstReceivedAudioStatsSent = false;
 var eventsChannel = null;
 
-// Optional shared secret: easycat serve puts it in the URL fragment so it is
-// never sent in the initial HTTP request. Query-token bootstraps are ignored
-// because they can leak through request logs; scrub a legacy query if present.
+// The optional shared secret comes in the URL fragment, which a browser never sends.
+// A token in the query is ignored and removed, because addresses end up in logs.
 function readBootstrapToken() {
   var current = new URL(location.href);
   var fragment = new URLSearchParams(current.hash.replace(/^#/, ""));
@@ -294,9 +275,7 @@ function resetConversationUI() {
   botLineText = "";
 }
 
-// JSON event messages from the server (see docs/browser-playground.md):
-// stt_partial / stt_final / agent_delta / agent_final / turn_started /
-// interruption / turn_latency.
+// JSON messages from the server, listed in docs/reference/browser-protocol.md.
 function handleServerEvent(raw) {
   var event;
   try { event = JSON.parse(raw); } catch (err) { return; }
@@ -471,23 +450,26 @@ async function postStatsSnapshot(label, peer) {
 }
 
 // ── WebRTC negotiation ───────────────────────────────────────────
+// The offer carries the addresses of this browser. Where the STUN server does not answer,
+// as behind some firewalls, the search for more of them does not end. What the browser has
+// after two seconds is enough on this machine and on the same network.
+var ICE_GATHERING_LIMIT_MS = 2000;
+
+function iceGathered(peer) {
+  return new Promise(function(resolve) {
+    if (peer.iceGatheringState === "complete") return resolve();
+    peer.addEventListener("icegatheringstatechange", function() {
+      if (peer.iceGatheringState === "complete") resolve();
+    });
+    setTimeout(resolve, ICE_GATHERING_LIMIT_MS);
+  });
+}
+
 async function negotiate(offerUrl) {
   var offer = await pc.createOffer();
   await pc.setLocalDescription(offer);
 
-  // Wait for ICE gathering to complete.
-  await new Promise(function(resolve) {
-    if (pc.iceGatheringState === "complete") {
-      resolve();
-    } else {
-      pc.addEventListener("icegatheringstatechange", function check() {
-        if (pc.iceGatheringState === "complete") {
-          pc.removeEventListener("icegatheringstatechange", check);
-          resolve();
-        }
-      });
-    }
-  });
+  await iceGathered(pc);
 
   var response = await fetch(offerUrl + WEBRTC_BASE + "/offer", {
     method: "POST",
@@ -499,7 +481,8 @@ async function negotiate(offerUrl) {
   });
 
   if (!response.ok) {
-    throw new Error("Signaling server returned " + response.status);
+    var refusal = await response.json().catch(function() { return {}; });
+    throw new Error(refusal.error || "Signaling server returned " + response.status);
   }
 
   var answer = await response.json();

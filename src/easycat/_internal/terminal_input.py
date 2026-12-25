@@ -50,21 +50,10 @@ def _find_line_end(buffer: bytes) -> int:
 
 
 def _adopt_buffered_text(stream: TextIO, fd: int) -> bytes:
-    """Take input an earlier buffered read already pulled off *fd*.
+    """The input that *stream* already holds, because the application read from it before.
 
-    A ``TextIOWrapper`` that has been read before (an application calling
-    ``input()`` or ``readline()`` ahead of push-to-talk) can hold decoded
-    characters that ``os.read`` will never see: those bytes already left the
-    kernel and sit in the wrapper.  Claim them once, at construction, so the
-    reader starts with the complete picture and owns the fd from there.
-
-    A terminal is skipped on purpose.  Canonical-mode reads never cross a line
-    boundary, so a TTY wrapper cannot be holding a pending line, and flipping
-    ``O_NONBLOCK`` on a descriptor shared with the parent shell is a hazard
-    worth not taking for a case that cannot arise.
-
-    Best-effort throughout: any failure leaves the reader to start from an
-    empty buffer, which is exactly the pre-existing behaviour.
+    Not for a terminal: it gives out one line at a time, so nothing is left over,
+    and ``O_NONBLOCK`` would also apply to the shell that shares it.
     """
     try:
         if os.isatty(fd):
@@ -78,10 +67,6 @@ def _adopt_buffered_text(stream: TextIO, fd: int) -> bytes:
     chunks: list[str] = []
     try:
         fcntl.fcntl(fd, fcntl.F_SETFL, flags | os.O_NONBLOCK)
-        # Drained to exhaustion on purpose: stopping at a cap would leave text
-        # in the wrapper that ``os.read`` can never reach, which is the very
-        # bug this helper exists to prevent.  The reads are non-blocking, so
-        # the loop ends the moment nothing more is immediately available.
         while True:
             chunk = stream.read(_READ_SIZE)
             if not chunk:
@@ -102,19 +87,10 @@ def _adopt_buffered_text(stream: TextIO, fd: int) -> bytes:
 
 
 class SelectorLineReader:
-    """Read selectable stdin without blocking the event-loop thread.
+    """Read lines from stdin without blocking the loop.
 
-    Reads raw bytes with :func:`os.read` and splits lines itself rather than
-    calling ``stream.readline()``.  A buffered ``TextIOWrapper`` slurps every
-    readable byte into its own userspace buffer, so type-ahead (two quick
-    Enters) left the second line invisible to ``add_reader``: the fd reported
-    no data, the callback never fired again, and every later toggle lagged a
-    keypress (gh 1006).  Owning the buffer keeps kernel readiness and pending
-    bytes in sync.
-
-    Anything the stream had buffered before construction is adopted first, so
-    switching to fd reads cannot strand input an earlier read had already
-    pulled out of the kernel.
+    Reads the descriptor itself: a ``TextIOWrapper`` would buffer a second quick
+    Enter where ``add_reader`` cannot see it.
     """
 
     _READ_SIZE = _READ_SIZE
@@ -131,8 +107,7 @@ class SelectorLineReader:
         self._pending: deque[str | Exception | None] = deque()
         self._ready = asyncio.Event()
         self._registered = False
-        # A CR ended the previous chunk: a single LF opening the next one is
-        # the other half of that terminator, not an empty line.
+        # The last read ended in CR. An LF at the start of the next one belongs to it.
         self._skip_lf = False
         self._buffer = _adopt_buffered_text(stream, fd)
         self._publish_complete_lines()
@@ -140,17 +115,10 @@ class SelectorLineReader:
         self._registered = True
 
     def _publish_complete_lines(self) -> None:
-        """Report one line per universal-newline terminator in the buffer.
+        """Report the lines in the buffer, which may end in LF, CR or both.
 
-        ``TextIOWrapper`` translated bare ``\r`` and ``\r\n`` into ``\n``, so
-        splitting bytes on ``\n`` alone would strand CR-terminated input (a tty
-        with ``ICRNL`` off sends ``\r`` for Enter) and never toggle.
-
-        A CR at the end of the buffer is reported immediately and its LF half,
-        should one follow, is swallowed on the next read -- the same carry an
-        incremental newline decoder keeps.  Holding the CR back until the next
-        byte disambiguated it would instead make every CR-only keypress lag by
-        one, which is the very bug this reader exists to fix.
+        A terminal with ``ICRNL`` off sends CR for Enter. That is a line at once:
+        waiting for an LF would make every Enter count one too late.
         """
         while self._buffer:
             if self._skip_lf:
@@ -176,16 +144,14 @@ class SelectorLineReader:
         try:
             data = os.read(self._fd, self._READ_SIZE)
         except (BlockingIOError, InterruptedError):
-            # Spurious readability on a non-blocking fd, or a signal raced the
-            # read; the reader stays armed for the next callback.
+            # Nothing to read after all. The loop calls again.
             return
-        except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception as exc:
             self.close()
             self._publish(exc)
             return
         if not data:
-            # EOF. A trailing unterminated line is still a line, matching
-            # ``readline()``'s behaviour, and is reported before the close.
+            # The end. What is left is a line too, as for ``readline()``.
             self.close()
             if self._buffer:
                 self._publish(self._decode(self._buffer))
@@ -245,7 +211,7 @@ class ThreadLineReader:
             try:
                 text = self._stream.readline()
                 result = text.rstrip("\r\n") if text else None
-            except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+            except Exception as exc:
                 try:
                     self._loop.call_soon_threadsafe(_fail, exc)
                 except RuntimeError:

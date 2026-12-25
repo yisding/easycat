@@ -1,57 +1,30 @@
-#!/usr/bin/env python3
-"""Demo: run one no-key scripted turn and dump journal records.
+"""Print the journal of one conversation: everything that happened in it, in order.
 
-No API keys required. The scripted providers drive one local turn with
-silent PCM audio so you can inspect the journal without live services.
+This needs no API key and no microphone, because a script plays the caller and the providers.
 
 Setup:
-    uv sync --group dev
-
+  uv sync --group dev
 Run:
-    uv run python examples/journal_demo.py
+  uv run python examples/journal_demo.py
 """
 
-from __future__ import annotations
-
 import asyncio
-from collections import Counter
 
-from easycat import TurnTakingConfig
-from easycat.config import EasyConfig, create_session
-from easycat.testing.scripted import scripted_turn_providers
+from easycat.events import BotStoppedSpeaking
+from easycat.testing import scripted_session
 
 
 async def main() -> None:
-    providers = scripted_turn_providers(
-        transcript="Hello, how are you?",
-        reply=lambda text: f"I'm doing great! You said: {text}",
-    )
-    config = EasyConfig.mic(
-        transport=providers.transport,
-        vad=providers.vad,
-        stt=providers.stt,
-        agent=providers.agent,
-        tts=providers.tts,
-        turn_taking=TurnTakingConfig(end_of_turn_silence_ms=1),
-        debug="light",
-    )
-    async with create_session(config) as session:
-        await asyncio.sleep(0.5)
+    session = scripted_session(transcript="Hello, how are you?")
+    answered = asyncio.Event()
+    session.on(BotStoppedSpeaking, lambda _event: answered.set())
+    async with session:
+        await answered.wait()
 
-    assert session.journal is not None
-    records = session.journal.read()
-
-    print(f"{'seq':>4}  {'kind':<24} {'name':<28} data")
-    print("-" * 90)
-    for r in records:
-        data_summary = str(r.data)[:40] if r.data else ""
-        print(f"{r.sequence:>4}  {r.kind.value:<24} {r.name:<28} {data_summary}")
-
-    print("\n--- Summary ---")
-    by_kind = Counter(r.kind.value for r in records)
-    for kind, count in sorted(by_kind.items()):
-        print(f"  {kind}: {count} records")
-    print(f"  total: {len(records)} records")
+    assert session.journal is not None  # Only a bot with debug="off" has none.
+    for record in session.journal.read():
+        data = str(record.data)[:60]
+        print(f"{record.sequence:>4}  {record.kind.value:<20} {record.name:<28} {data}")
 
 
 if __name__ == "__main__":

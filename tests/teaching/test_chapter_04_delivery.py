@@ -2,22 +2,14 @@
 
 from __future__ import annotations
 
-import importlib.util
 from pathlib import Path
 
 from easycat.events import STTEvent, STTEventType
 from easycat.journal import InMemoryRingBuffer
+from tests.teaching._lessons import load_script
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "04-vad-preroll"
-
-
-def _load_main():
-    spec = importlib.util.spec_from_file_location("teaching_ch04_delivery", CHAPTER / "main.py")
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 class ScriptedTransport:
@@ -56,7 +48,7 @@ class TwoFinalsSTT:
 
 
 async def test_parrot_joins_finals_and_says_them_once(monkeypatch) -> None:
-    chapter = _load_main()
+    chapter = load_script(CHAPTER / "main.py")
     log: list[str] = []
     journal = InMemoryRingBuffer(capacity=10)
 

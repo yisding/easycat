@@ -2,15 +2,18 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from typing import Any
+
+import pytest
+
+from easycat.agents.base import AgentTurnInput, BridgeInputError
+from easycat.agents.langgraph import LangGraphBridge
+from easycat.journal import InMemoryRingBuffer
 from tests.agents._recorder_support import make_recorder
+from tests.agents._stream_events import stream_event
 
 from ._langgraph_bridge_support import (
-    AgentTurnInput,
-    Any,
-    AsyncIterator,
-    BridgeInputError,
-    InMemoryRingBuffer,
-    LangGraphBridge,
     _MockAIMessageChunk,
     _MockCompiledGraph,
     _MockMessage,
@@ -18,37 +21,40 @@ from ._langgraph_bridge_support import (
     _model_stream,
     _node_end,
     _node_start,
-    pytest,
 )
 
 
 class TestLangGraphBridgeState:
-    def test_snapshot_includes_checkpoint_id(self):
+    async def test_snapshot_includes_checkpoint_id(self):
         graph = _MockCompiledGraph(state=_MockState(checkpoint_id="cp-snap"))
         bridge = LangGraphBridge(graph)
+        async for _ in bridge.invoke(AgentTurnInput.from_text("hi"), make_recorder()):
+            pass
         snap = bridge.snapshot_state()
         assert snap.fields["framework"] == "langgraph"
         assert snap.fields["checkpoint_id"] == "cp-snap"
         assert snap.fields["thread_id"] == bridge._thread_id
 
-    def test_apply_interruption_rewrites_last_ai_via_update_state(self):
+    async def test_apply_interruption_rewrites_last_ai_via_update_state(self):
         ai_msg = _MockMessage("assistant", "the full reply", message_id="m-ai-1")
         state = _MockState(values={"messages": [_MockMessage("user", "hi"), ai_msg]})
         graph = _MockCompiledGraph(state=state)
         bridge = LangGraphBridge(graph)
 
         bridge.apply_interruption("the full")
+        await bridge.aclose()  # Writes the staged change.
         assert graph.update_state_calls
         _cfg, values = graph.update_state_calls[0]
         assert "messages" in values
         # Last AI message in state now truncated.
         assert state.values["messages"][-1].content == "the full..."
 
-    def test_apply_interruption_no_ai_message_is_noop(self):
+    async def test_apply_interruption_no_ai_message_is_noop(self):
         state = _MockState(values={"messages": [_MockMessage("user", "hi")]})
         graph = _MockCompiledGraph(state=state)
         bridge = LangGraphBridge(graph)
         bridge.apply_interruption("something")
+        await bridge.aclose()  # Writes the staged change.
         assert not graph.update_state_calls
 
     def test_reset_rotates_thread_id(self):
@@ -58,39 +64,31 @@ class TestLangGraphBridgeState:
         bridge.reset()
         assert bridge._thread_id != "original"
 
-    def test_interruption_note(self):
+    async def test_interruption_note(self):
         graph = _MockCompiledGraph(state=_MockState(values={"messages": []}))
         bridge = LangGraphBridge(graph)
         bridge.apply_interruption("", note="user interrupted")
+        await bridge.aclose()  # Writes the staged change.
         assert graph.update_state_calls
 
-    @pytest.mark.asyncio
     async def test_get_stream_writer_custom_event_yields_text_delta(self):
         """``get_stream_writer`` writes land as ``("custom", payload)``
         tuples on the top-level graph's ``on_chain_stream``.  Payloads
         with a ``text`` field should drive TTS; opaque telemetry and
         bare debug/progress strings should stay silent."""
-        graph_chunk_text = {
-            "event": "on_chain_stream",
-            "name": "LangGraph",
-            "run_id": "g1",
-            "data": {"chunk": ("custom", {"text": "Looking that up..."})},
-            "metadata": {},
-        }
-        graph_chunk_telemetry = {
-            "event": "on_chain_stream",
-            "name": "LangGraph",
-            "run_id": "g1",
-            "data": {"chunk": ("custom", {"progress": 0.5})},
-            "metadata": {},
-        }
-        graph_chunk_plain_string = {
-            "event": "on_chain_stream",
-            "name": "LangGraph",
-            "run_id": "g1",
-            "data": {"chunk": ("custom", "plain status")},
-            "metadata": {},
-        }
+        graph_chunk_text = stream_event(
+            "chain_stream",
+            "LangGraph",
+            "g1",
+            metadata={},
+            chunk=("custom", {"text": "Looking that up..."}),
+        )
+        graph_chunk_telemetry = stream_event(
+            "chain_stream", "LangGraph", "g1", metadata={}, chunk=("custom", {"progress": 0.5})
+        )
+        graph_chunk_plain_string = stream_event(
+            "chain_stream", "LangGraph", "g1", metadata={}, chunk=("custom", "plain status")
+        )
         scripted = [
             _node_start("planner", "n1"),
             graph_chunk_text,
@@ -108,7 +106,6 @@ class TestLangGraphBridgeState:
         text_deltas = [e.text for e in events if e.kind == "text_delta"]
         assert text_deltas == ["Looking that up..."]
 
-    @pytest.mark.asyncio
     async def test_interrupt_via_updates_channel_raises(self):
         """``interrupt()`` lands as ``("updates", {"__interrupt__": (...)})``
         on the top-level graph's ``on_chain_stream`` when
@@ -120,18 +117,16 @@ class TestLangGraphBridgeState:
                 self.value = value
                 self.id = "irq-1"
 
-        graph_chunk = {
-            "event": "on_chain_stream",
-            "name": "LangGraph",
-            "run_id": "g1",
-            "data": {
-                "chunk": (
-                    "updates",
-                    {"__interrupt__": (_MockInterrupt("approve?"),)},
-                )
-            },
-            "metadata": {},
-        }
+        graph_chunk = stream_event(
+            "chain_stream",
+            "LangGraph",
+            "g1",
+            metadata={},
+            chunk=(
+                "updates",
+                {"__interrupt__": (_MockInterrupt("approve?"),)},
+            ),
+        )
         scripted = [_node_start("planner", "n1"), graph_chunk]
         graph = _MockCompiledGraph(scripted)
         bridge = LangGraphBridge(graph)
@@ -140,7 +135,6 @@ class TestLangGraphBridgeState:
             async for _ in bridge.invoke(AgentTurnInput.from_text("x"), make_recorder()):
                 pass
 
-    @pytest.mark.asyncio
     async def test_post_stream_pending_interrupt_raises(self):
         """If a graph stops with pending interrupts but the ``updates``
         channel didn't surface them (older LangGraph, custom checkpointer),
@@ -164,7 +158,6 @@ class TestLangGraphBridgeState:
             async for _ in bridge.invoke(AgentTurnInput.from_text("x"), make_recorder()):
                 pass
 
-    @pytest.mark.asyncio
     async def test_custom_messages_key_surfaces_final_output(self):
         """When the graph's state schema uses a non-default messages key,
         the end-of-turn ``done.structured_output`` must still be the last
@@ -189,13 +182,8 @@ class TestLangGraphBridgeState:
         done = [e for e in events if e.kind == "done"]
         assert done and done[0].structured_output is ai_msg
 
-    @pytest.mark.asyncio
     async def test_non_streaming_node_text_falls_back_to_final_message(self):
-        """A node that writes a final ``AIMessage`` to state without
-        streaming chat-model tokens (synchronous LLM call, transformed
-        model output, plain ``RunnableLambda`` node) leaves
-        ``accumulated`` empty.  ``done.text`` must fall back to the
-        final message's text so Session can still speak the reply."""
+        """A node that streams nothing is heard through the final message of the graph."""
         ai_msg = _MockMessage("assistant", "the actual reply", message_id="m-1")
         state = _MockState(
             values={"messages": [_MockMessage("user", "hi"), ai_msg]},
@@ -218,118 +206,43 @@ class TestLangGraphBridgeState:
         assert done and done[0].text == "the actual reply"
         assert done[0].structured_output is ai_msg
 
-    @pytest.mark.asyncio
-    async def test_plain_runnable_node_chain_stream_reaches_translator(self):
-        """A LangGraph node that is a plain ``RunnableLambda`` (no chat
-        model) surfaces its text only through node-level
-        ``on_chain_stream``.  Under LangGraph the outermost
-        ``on_chain_start`` is the graph itself, so the translator's
-        LangChain root-chain dedup must NOT drop the node stream just
-        because its run id differs from the graph's."""
-        scripted = [
-            # The graph's outermost chain start (no parent) — without the
-            # LangGraph special-casing this becomes the dedup's root run id.
-            {
-                "event": "on_chain_start",
-                "name": "LangGraph",
-                "run_id": "graph",
-                "parent_ids": [],
-                "data": {},
-                "metadata": {},
-            },
-            {
-                "event": "on_chain_start",
-                "name": "echo",
-                "run_id": "n1",
-                "parent_ids": ["graph"],
-                "data": {},
-                "metadata": {"langgraph_node": "echo", "langgraph_step": 1},
-            },
-            {
-                "event": "on_chain_stream",
-                "name": "echo",
-                "run_id": "n1",
-                "parent_ids": ["graph"],
-                "data": {"chunk": "hello from node"},
-                "metadata": {"langgraph_node": "echo"},
-            },
-            {
-                "event": "on_chain_end",
-                "name": "echo",
-                "run_id": "n1",
-                "parent_ids": ["graph"],
-                "data": {},
-                "metadata": {"langgraph_node": "echo"},
-            },
-        ]
-        graph = _MockCompiledGraph(scripted)
-        bridge = LangGraphBridge(graph)
-
-        events = []
-        async for ev in bridge.invoke(AgentTurnInput.from_text("x"), make_recorder()):
-            events.append(ev)
-
-        text_deltas = [e.text for e in events if e.kind == "text_delta"]
-        assert text_deltas == ["hello from node"]
-
-    @pytest.mark.asyncio
     async def test_nested_lcel_node_intermediate_not_spoken(self):
-        """A node that is itself an LCEL sequence
-        (``RunnableLambda(f) | RunnableLambda(g)``) emits a child
-        ``on_chain_stream`` for ``f``'s intermediate value and a
-        node-entry ``on_chain_stream`` for the composed result.  Only
-        the node entry is root-equivalent, so the intermediate must be
-        deduped — otherwise the caller hears the intermediate rather
-        than the final node response."""
+        """A node that is a chain streams each of its steps, and then its result.
+
+        Only the stream of the node itself is spoken. The run the graph started first is the
+        graph, not the node, so a node must not be taken for a step of it."""
         scripted = [
-            {  # graph root (no parent) → LCEL root run id
-                "event": "on_chain_start",
-                "name": "LangGraph",
-                "run_id": "graph",
-                "parent_ids": [],
-                "data": {},
-                "metadata": {},
-            },
-            {  # node entry: name == langgraph_node → node root
-                "event": "on_chain_start",
-                "name": "answer",
-                "run_id": "n1",
-                "parent_ids": ["graph"],
-                "data": {},
-                "metadata": {"langgraph_node": "answer", "langgraph_step": 1},
-            },
-            {  # inner child runnable ``f`` (not the node entry)
-                "event": "on_chain_start",
-                "name": "f",
-                "run_id": "c1",
-                "parent_ids": ["graph", "n1"],
-                "data": {},
-                "metadata": {"langgraph_node": "answer"},
-            },
-            {  # f's intermediate value — must be deduped
-                "event": "on_chain_stream",
-                "name": "f",
-                "run_id": "c1",
-                "parent_ids": ["graph", "n1"],
-                "data": {"chunk": "INTERMEDIATE"},
-                "metadata": {"langgraph_node": "answer"},
-            },
-            {  # node-entry composed output — forwarded
-                "event": "on_chain_stream",
-                "name": "answer",
-                "run_id": "n1",
-                "parent_ids": ["graph"],
-                "data": {"chunk": "the real answer"},
-                "metadata": {"langgraph_node": "answer"},
-            },
-            {
-                "event": "on_chain_end",
-                "name": "answer",
-                "run_id": "n1",
-                "parent_ids": ["graph"],
-                "data": {},
-                "metadata": {"langgraph_node": "answer"},
-            },
+            stream_event("chain_start", "LangGraph", "graph", metadata={}),
+            stream_event(
+                "chain_start",
+                "answer",
+                "n1",
+                "graph",
+                metadata={"langgraph_node": "answer", "langgraph_step": 1},
+            ),
+            stream_event(
+                "chain_start", "f", "c1", "graph", "n1", metadata={"langgraph_node": "answer"}
+            ),
+            stream_event(
+                "chain_stream",
+                "f",
+                "c1",
+                "graph",
+                "n1",
+                metadata={"langgraph_node": "answer"},
+                chunk="INTERMEDIATE",
+            ),
+            stream_event(
+                "chain_stream",
+                "answer",
+                "n1",
+                "graph",
+                metadata={"langgraph_node": "answer"},
+                chunk="the real answer",
+            ),
+            stream_event(
+                "chain_end", "answer", "n1", "graph", metadata={"langgraph_node": "answer"}
+            ),
         ]
         graph = _MockCompiledGraph(scripted)
         bridge = LangGraphBridge(graph)
@@ -340,17 +253,12 @@ class TestLangGraphBridgeState:
 
         text_deltas = [e.text for e in events if e.kind == "text_delta"]
         assert text_deltas == ["the real answer"]
-        assert "INTERMEDIATE" not in "".join(text_deltas)
 
-    @pytest.mark.asyncio
     async def test_transformed_final_message_overrides_streamed_model_text(self):
-        """A node may stream a child model call and then write a
-        *transformed* ``AIMessage`` to state
-        (``AIMessage(content=f"Final: {reply.content}")``).  The raw
-        model tokens still stream live (speculative streaming can't be
-        un-spoken), but ``done.text``/``structured_output`` must record
-        the graph's actual final message, not the internal model
-        output."""
+        """The final message of the graph is the answer, even if a node changed the model's words.
+
+        The caller has already heard those: what was streamed cannot be unsaid.
+        """
         final_msg = _MockMessage("assistant", "Final: Hello world", message_id="m-1")
         state = _MockState(
             values={"messages": [_MockMessage("user", "hi"), final_msg]},
@@ -378,13 +286,8 @@ class TestLangGraphBridgeState:
         assert done and done[0].text == "Final: Hello world"
         assert done[0].structured_output is final_msg
 
-    @pytest.mark.asyncio
     async def test_done_text_is_empty_when_tail_is_not_ai_message(self):
-        """A graph that completes without appending an assistant
-        message — e.g. a conditional path returning ``{}`` or an edge
-        straight to END — leaves the user's own HumanMessage as the
-        messages tail.  ``done.text`` must stay empty so TTS doesn't
-        parrot the caller back at them."""
+        """A graph that adds no reply says nothing. The last message is the caller's own."""
         user_msg = _MockMessage("user", "what time is it?")
         state = _MockState(values={"messages": [user_msg]}, checkpoint_id="cp-final")
         scripted = [
@@ -408,25 +311,20 @@ class TestLangGraphBridgeState:
         # introspecting the raw graph state aren't surprised.
         assert done[0].structured_output is user_msg
 
-    @pytest.mark.asyncio
     async def test_custom_chunk_then_final_ai_message_both_spoken(self):
-        """A graph that narrates progress via ``get_stream_writer({"text":
-        ...})`` and then writes its real answer as a final ``AIMessage``
-        without streaming model tokens must speak *both*: the progress
-        chunk leaves ``accumulated`` non-empty, but the final answer must
-        still be emitted (not dropped because ``accumulated`` is truthy)."""
+        """A progress note does not stand in for the answer that comes after it."""
         ai_msg = _MockMessage("assistant", "Here is the answer.", message_id="m-1")
         state = _MockState(
             values={"messages": [_MockMessage("user", "hi"), ai_msg]},
             checkpoint_id="cp-final",
         )
-        custom_chunk = {
-            "event": "on_chain_stream",
-            "name": "LangGraph",
-            "run_id": "g1",
-            "data": {"chunk": ("custom", {"text": "Looking that up... "})},
-            "metadata": {},
-        }
+        custom_chunk = stream_event(
+            "chain_stream",
+            "LangGraph",
+            "g1",
+            metadata={},
+            chunk=("custom", {"text": "Looking that up... "}),
+        )
         scripted = [
             _node_start("plan", "n1"),
             custom_chunk,
@@ -445,23 +343,13 @@ class TestLangGraphBridgeState:
         assert done and done[0].text == "Looking that up... Here is the answer."
         assert done[0].structured_output is ai_msg
 
-    @pytest.mark.asyncio
     async def test_default_include_types_surface_non_chat_llm(self):
-        """A node that calls a non-chat ``BaseLLM`` only emits
-        ``on_llm_*`` events.  The default (no ``include_types`` filter)
-        must surface those so the answer isn't filtered out before
-        translation — otherwise the turn ends silent with an empty
-        ``done.text``.  A narrow tuple must not be silently re-added:
-        LangChain keys ``on_custom_event`` on the event name, so any
-        ``include_types`` would also drop the custom-event TTS path.
+        """A model that is no chat model is heard without any setting.
 
-        The realistic ``on_llm_start`` event precedes the stream here —
-        omitting it would mask the parented-LLM-redaction regression,
-        since the redaction set is only populated on ``on_llm_start``.
-        A LangGraph node that directly invokes a ``BaseLLM`` parents the
-        run on the node root, whose own ``on_chain_stream`` carries a
-        state dict that ``_dict_output_text`` filters out, so suppressing
-        the raw ``on_llm_*`` tokens here would leave the node silent."""
+        It only sends ``on_llm_*`` events, and the node around it streams a dict that says nothing.
+        The test needs ``on_llm_start``: without it the bridge would not weigh dropping the tokens.
+        A narrower ``include_types`` would lose the custom events, which LangChain types by name.
+        """
 
         class _GenerationChunk:
             def __init__(self, text: str) -> None:
@@ -476,22 +364,21 @@ class TestLangGraphBridgeState:
 
         scripted = [
             _node_start("answer", "n1"),
-            {
-                "event": "on_llm_start",
-                "name": "OpenAI",
-                "run_id": "l1",
-                "parent_ids": ["n1"],
-                "data": {},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
-            {
-                "event": "on_llm_stream",
-                "name": "OpenAI",
-                "run_id": "l1",
-                "parent_ids": ["n1"],
-                "data": {"chunk": _GenerationChunk("completion text")},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
+            stream_event(
+                "llm_start",
+                "OpenAI",
+                "l1",
+                "n1",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+            ),
+            stream_event(
+                "llm_stream",
+                "OpenAI",
+                "l1",
+                "n1",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+                chunk=_GenerationChunk("completion text"),
+            ),
             _node_end("answer", "n1"),
         ]
         graph = _CapturingGraph(scripted)
@@ -507,17 +394,11 @@ class TestLangGraphBridgeState:
         done = [e for e in events if e.kind == "done"]
         assert done and done[0].text == "completion text"
 
-    @pytest.mark.asyncio
     async def test_node_direct_non_chat_llm_to_plain_state_field_is_audible(self):
-        """Scenario B: a node directly invokes a non-chat ``BaseLLM`` and
-        writes its output to a plain (non-``messages``) state field.  The
-        node's own ``on_chain_stream`` carries a state dict that
-        ``_dict_output_text`` filters out, and the final messages tail is
-        not an AI message — so the only audible text source is the raw
-        ``on_llm_*`` stream.  It must NOT be redacted as a parented LCEL
-        run, or the turn ends silent.  Asserts a non-empty ``done.text``
-        end to end (driven by the streamed LLM tokens, since the messages
-        tail stays the user's own turn)."""
+        """A model that is no chat model is heard when its text ends in a field of the state.
+
+        Its tokens are the only text there is: the last message of the graph is still the user's.
+        """
 
         class _GenerationChunk:
             def __init__(self, text: str) -> None:
@@ -533,32 +414,30 @@ class TestLangGraphBridgeState:
         )
         scripted = [
             _node_start("answer", "n1"),
-            {
-                "event": "on_llm_start",
-                "name": "OpenAI",
-                "run_id": "l1",
-                "parent_ids": ["n1"],
-                "data": {},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
-            {
-                "event": "on_llm_stream",
-                "name": "OpenAI",
-                "run_id": "l1",
-                "parent_ids": ["n1"],
-                "data": {"chunk": _GenerationChunk("completion text")},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
+            stream_event(
+                "llm_start",
+                "OpenAI",
+                "l1",
+                "n1",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+            ),
+            stream_event(
+                "llm_stream",
+                "OpenAI",
+                "l1",
+                "n1",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+                chunk=_GenerationChunk("completion text"),
+            ),
             # The node's composed state output — a dict that
             # ``_dict_output_text`` filters out (no conventional key).
-            {
-                "event": "on_chain_stream",
-                "name": "answer",
-                "run_id": "n1",
-                "parent_ids": [],
-                "data": {"chunk": {"draft": "completion text"}},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
+            stream_event(
+                "chain_stream",
+                "answer",
+                "n1",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+                chunk={"draft": "completion text"},
+            ),
             _node_end("answer", "n1"),
         ]
         graph = _MockCompiledGraph(scripted, state=state)
@@ -573,13 +452,11 @@ class TestLangGraphBridgeState:
         assert text == "completion text"
         assert done and done[0].text == "completion text"
 
-    @pytest.mark.asyncio
     async def test_nested_lcel_llm_under_node_uses_redacted_node_stream(self):
-        """A BaseLLM nested inside an LCEL chain under a LangGraph node must
-        not be treated as node-direct just because the node run id appears
-        somewhere in LangChain v2's full ancestor chain.  Its raw tokens
-        stay suppressed so the node's composed/redacted output is the only
-        public text."""
+        """A model in a chain inside a node is not heard: the chain decides what is said.
+
+        The node is among the ancestors of the model here, but it is not its parent.
+        """
 
         class _GenerationChunk:
             def __init__(self, text: str) -> None:
@@ -592,38 +469,37 @@ class TestLangGraphBridgeState:
         )
         scripted = [
             _node_start("answer", "n1"),
-            {
-                "event": "on_chain_start",
-                "name": "RunnableSequence",
-                "run_id": "seq",
-                "parent_ids": ["n1"],
-                "data": {},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
-            {
-                "event": "on_llm_start",
-                "name": "FakeStreamingListLLM",
-                "run_id": "l1",
-                "parent_ids": ["n1", "seq"],
-                "data": {},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
-            {
-                "event": "on_llm_stream",
-                "name": "FakeStreamingListLLM",
-                "run_id": "l1",
-                "parent_ids": ["n1", "seq"],
-                "data": {"chunk": _GenerationChunk("SECRET_TOKEN=abc123")},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
-            {
-                "event": "on_chain_stream",
-                "name": "answer",
-                "run_id": "n1",
-                "parent_ids": [],
-                "data": {"chunk": {"output": "[REDACTED]"}},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
+            stream_event(
+                "chain_start",
+                "RunnableSequence",
+                "seq",
+                "n1",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+            ),
+            stream_event(
+                "llm_start",
+                "FakeStreamingListLLM",
+                "l1",
+                "n1",
+                "seq",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+            ),
+            stream_event(
+                "llm_stream",
+                "FakeStreamingListLLM",
+                "l1",
+                "n1",
+                "seq",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+                chunk=_GenerationChunk("SECRET_TOKEN=abc123"),
+            ),
+            stream_event(
+                "chain_stream",
+                "answer",
+                "n1",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+                chunk={"output": "[REDACTED]"},
+            ),
             _node_end("answer", "n1"),
         ]
         graph = _MockCompiledGraph(scripted, state=state)
@@ -639,15 +515,10 @@ class TestLangGraphBridgeState:
         assert "SECRET_TOKEN" not in text
         assert done and done[0].text == "[REDACTED]"
 
-    @pytest.mark.asyncio
     async def test_suppressed_parented_llm_without_public_output_stays_silent(self):
-        """Suppressed parented non-chat LLM output must not become a raw
-        fallback when the surrounding chain/node emits no public text.
+        """The raw output of a model inside a chain is not spoken when the chain says nothing.
 
-        Downstream LCEL components may redact, select, or intentionally
-        drop the raw model output. If the final messages tail is not an
-        AI message and no composed public text streams, the bridge should
-        finish silently rather than speaking the suppressed raw result.
+        A later step of the chain may have redacted or dropped it on purpose.
         """
 
         user_msg = _MockMessage("user", "hi")
@@ -657,40 +528,39 @@ class TestLangGraphBridgeState:
         )
         scripted = [
             _node_start("answer", "n1"),
-            {
-                "event": "on_chain_start",
-                "name": "RunnableSequence",
-                "run_id": "seq",
-                "parent_ids": ["n1"],
-                "data": {},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
-            {
-                "event": "on_llm_start",
-                "name": "OpenAI",
-                "run_id": "l1",
-                "parent_ids": ["n1", "seq"],
-                "data": {},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
-            {
-                "event": "on_llm_end",
-                "name": "OpenAI",
-                "run_id": "l1",
-                "parent_ids": ["n1", "seq"],
-                "data": {"output": {"generations": [[{"text": "SECRET_TOKEN=abc123"}]]}},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
+            stream_event(
+                "chain_start",
+                "RunnableSequence",
+                "seq",
+                "n1",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+            ),
+            stream_event(
+                "llm_start",
+                "OpenAI",
+                "l1",
+                "n1",
+                "seq",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+            ),
+            stream_event(
+                "llm_end",
+                "OpenAI",
+                "l1",
+                "n1",
+                "seq",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+                output={"generations": [[{"text": "SECRET_TOKEN=abc123"}]]},
+            ),
             # The node's composed state output is intentionally not
             # speakable (no conventional public text key).
-            {
-                "event": "on_chain_stream",
-                "name": "answer",
-                "run_id": "n1",
-                "parent_ids": [],
-                "data": {"chunk": {"internal": "dropped"}},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
+            stream_event(
+                "chain_stream",
+                "answer",
+                "n1",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+                chunk={"internal": "dropped"},
+            ),
             _node_end("answer", "n1"),
         ]
         graph = _MockCompiledGraph(scripted, state=state)
@@ -706,13 +576,8 @@ class TestLangGraphBridgeState:
         assert done and done[0].text == ""
         assert all("SECRET_TOKEN" not in (e.text or "") for e in events)
 
-    @pytest.mark.asyncio
     async def test_dispatch_custom_event_drives_text_delta_by_default(self):
-        """A graph node using LangChain's ``dispatch_custom_event`` emits
-        ``on_custom_event`` through ``astream_events``.  LangChain keys
-        that event on its *name* (not a runnable type), so a non-``None``
-        ``include_types`` would silently drop it.  Under the default
-        (unfiltered) the speakable payload must reach the translator."""
+        """A custom event is spoken. LangChain filters it by name, so any filter would drop it."""
 
         captured: dict[str, Any] = {}
 
@@ -723,14 +588,14 @@ class TestLangGraphBridgeState:
 
         scripted = [
             _node_start("answer", "n1"),
-            {
-                "event": "on_custom_event",
-                "name": "status",
-                "run_id": "c1",
-                "parent_ids": ["n1"],
-                "data": {"text": "thinking..."},
-                "metadata": {"langgraph_node": "answer", "checkpoint_id": "cp-1"},
-            },
+            stream_event(
+                "custom_event",
+                "status",
+                "c1",
+                "n1",
+                metadata={"langgraph_node": "answer", "checkpoint_id": "cp-1"},
+                text="thinking...",
+            ),
             _node_end("answer", "n1"),
         ]
         graph = _CapturingGraph(scripted)
@@ -746,32 +611,29 @@ class TestLangGraphBridgeState:
         text_events = [e for e in events if e.kind == "text_delta"]
         assert text_events and text_events[0].text == "thinking..."
 
-    @pytest.mark.asyncio
     async def test_parallel_siblings_parented_to_agent_not_each_other(self):
-        """During a fan-out two top-level sibling nodes are open at once.
-        Each must be parented to the agent cursor (not to the previously
-        opened sibling), and a model running inside one sibling must be
-        parented to *that* sibling — driven by the event ``parent_ids``,
-        not the open-cursor stack top."""
+        """Two nodes that run at once are both children of the agent, and a model that of its node.
+
+        The parents come from the events, because the last unit opened may be the other node.
+        """
         scripted = [
             _node_start("research", "n-a"),  # parent_ids=[]
             _node_start("write", "n-b"),  # parent_ids=[] (sibling, still open)
-            {
-                "event": "on_chat_model_start",
-                "name": "ChatOpenAI",
-                "run_id": "m-b",
-                "parent_ids": ["n-b"],
-                "data": {},
-                "metadata": {"langgraph_node": "write", "checkpoint_id": "cp-1"},
-            },
-            {
-                "event": "on_chat_model_end",
-                "name": "ChatOpenAI",
-                "run_id": "m-b",
-                "parent_ids": ["n-b"],
-                "data": {"output": _MockAIMessageChunk(content="W")},
-                "metadata": {"langgraph_node": "write", "checkpoint_id": "cp-1"},
-            },
+            stream_event(
+                "chat_model_start",
+                "ChatOpenAI",
+                "m-b",
+                "n-b",
+                metadata={"langgraph_node": "write", "checkpoint_id": "cp-1"},
+            ),
+            stream_event(
+                "chat_model_end",
+                "ChatOpenAI",
+                "m-b",
+                "n-b",
+                metadata={"langgraph_node": "write", "checkpoint_id": "cp-1"},
+                output=_MockAIMessageChunk(content="W"),
+            ),
             _node_end("write", "n-b"),
             _node_end("research", "n-a"),
         ]

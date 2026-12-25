@@ -4,12 +4,6 @@ Dependencies:
     uv sync --extra quickstart --group dev
     OPENAI_API_KEY (not needed for timeline)
 
-Preflight:
-    uv run easycat doctor
-    uv run easycat doctor --json
-    uv run easycat doctor --env-file .env
-    uv run easycat doctor --env-file .env --json
-
 Run:
     uv run python docs/using-easycat/03-conversation-controls/main.py timeline
     uv run python docs/using-easycat/03-conversation-controls/main.py balanced
@@ -86,7 +80,7 @@ def profile_config(profile: Profile) -> tuple[dict[str, Any], TurnTakingConfig]:
 
 def build_app(profile: Profile) -> VoiceApp:
     try:
-        from agents import Agent  # type: ignore[import-untyped]
+        from agents import Agent
     except ImportError as exc:
         raise SystemExit(
             "This chapter needs the quickstart dependencies. Run "

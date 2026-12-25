@@ -72,11 +72,6 @@ def analyze_records(records: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
         trigger_offset = _offset_ms(trigger) if trigger is not None else None
         next_offset = _offset_ms(next_partial) if next_partial is not None else None
         ingress_offset = _offset_ms(next_partial_ingress)
-        if ingress_offset is None:
-            ingress_offset = _data_number(next_partial, "received_offset_ms")
-        consumer_backlog_ms = _data_number(next_partial, "consumer_lag_ms")
-        if consumer_backlog_ms is None and next_offset is not None and ingress_offset is not None:
-            consumer_backlog_ms = next_offset - ingress_offset
         timeout_s = (fire.get("data") or {}).get("silence_timeout_s")
         timeout_ms = float(timeout_s) * 1000 if isinstance(timeout_s, (int, float)) else None
         observed_silence_ms = (
@@ -108,7 +103,7 @@ def analyze_records(records: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
                     if ingress_offset is not None and fire_offset is not None
                     else None
                 ),
-                "consumer_backlog_ms": consumer_backlog_ms,
+                "consumer_backlog_ms": _data_number(next_partial, "consumer_lag_ms"),
             }
         )
 

@@ -48,6 +48,8 @@ class FakeTelnyx:
         self._calls_placed = 0
         #: What the app asked Telnyx to do with a call after that.
         self.commands: list[str] = []
+        #: What it asked when the call was over, which Telnyx refuses.
+        self.refused_commands: list[str] = []
         #: The sound that the other person has heard.
         self.heard = b""
         self.call_is_over = False
@@ -78,6 +80,7 @@ class FakeTelnyx:
 
     async def _command(self, request: web.Request) -> web.Response:
         if request.match_info["call"] == CALL and self.call_is_over:
+            self.refused_commands.append(request.match_info["command"])
             error = {"code": "90018", "title": "Call has already ended"}
             return web.json_response({"errors": [error]}, status=422)
         self.commands.append(request.match_info["command"])

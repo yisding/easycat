@@ -75,13 +75,8 @@ _CAMEL_ACRONYM_BOUNDARY_RE = re.compile(r"(?<=[A-Z])(?=[A-Z][a-z])")
 _CAMEL_WORD_BOUNDARY_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
 _URL_RE = re.compile(r"(?:https?|wss?|ws)://[^\s\"')\]}]+", re.IGNORECASE)
-# The password half of ``scheme://user:password@host`` for any RFC 3986 scheme
-# (``sftp``/``s3``/``abs`` backup targets, ``postgres``, ``redis``...), not
-# only web URLs. The user may be empty (``redis://:password@host``). The scheme
-# must start at a non-scheme character so ``x-sftp://`` is matched whole.
-# Userinfo ends before the first ``/``, ``?`` or ``#`` (RFC 3986), so an ``@``
-# in a path, query or fragment (``redis://host:6379?contact=ops@x``) is not
-# mistaken for the end of a password.
+# The password in ``scheme://user:password@host``, for any scheme and also without a user.
+# It ends before the first ``/``, ``?`` or ``#``, so an ``@`` in a path or query is no password.
 _URL_USERINFO_SECRET_RE = re.compile(
     r"(?i)((?<![a-z0-9+.-])[a-z][a-z0-9+.-]*://[^/?#\s:@]*:)[^/?#\s@]+(@)"
 )
@@ -91,49 +86,30 @@ _URL_QUERY_SECRET_RE = re.compile(
     r"password|signature|credential)[^&=#\s]*|key|sig"
     r")=)[^&#\s]+"
 )
-# Bare provider keys: hyphenated prefixes (OpenAI ``sk-...``) and underscore
-# ``sk_`` keys (ElevenLabs ``sk_<hex>``, Cartesia ``sk_car_<token>``). An
-# ``sk_`` key needs one random-looking run of 20+ alphanumerics holding a digit
-# or an uppercase letter, so snake_case identifiers (``sk_learn_model_config``,
-# ``sk_internationalization``) are not mistaken for keys.
+# Keys on their own: ``sk-...`` of OpenAI, ``sk_<hex>`` of ElevenLabs, ``sk_car_<token>`` of
+# Cartesia. After ``sk_``, 20 characters with a digit or a capital letter must follow, because
+# ``sk_learn_model_config`` is no key.
 _SECRET_RE = re.compile(
     r"\b(?:(?:sk|sess|key|tok)-[A-Za-z0-9_-]{12,}|"
     r"sk_(?:[a-z]{2,8}_)?(?=[a-z0-9]*[0-9A-Z])[A-Za-z0-9]{20,}(?:[_-][A-Za-z0-9]+)*)\b"
 )
 _JWT_RE = re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b")
-# A keyword may be followed by the closing quote of a JSON/Python-style key
-# (``"api_key": ...``), optionally backslash-escaped when that JSON is itself
-# embedded in a serialized string (``\"api_key\": ...``), and by horizontal
-# whitespace before the ``:`` separator.
+# The end of a quoted key such as ``"api_key": ...``, also when the JSON is inside a string.
 _KEY_CLOSING_QUOTE = r"""(?:\\?["'])?[ \t]*"""
-# A quoted value is consumed up to its matching closing quote so the whole
-# value (including spaces or commas) is redacted and the quotes stay balanced;
-# anything else falls back to the historical unquoted ``[^\s;,]+`` value. An
-# empty quoted value (``"api_key": ""``) carries no secret and is left alone.
+# A value in quotes goes with all its spaces and commas, and one without ends at the first of
+# them. An empty value (``"api_key": ""``) is no secret.
 _SECRET_VALUE = (
     r"""(?!""|''|\\"\\")"""
     r"""(?:(?P<quote>\\?["'])(?:\\.|(?!(?P=quote))[^\\\n])+(?P=quote)|"""
 )
-# Authorization schemes other than ``Bearer`` whose credential follows the
-# scheme word (``Authorization: Basic <base64(user:pass)>``). The scheme word is
-# kept so the redacted header stays readable; ``Bearer`` keeps its historical
-# behavior of being redacted together with its token. Only a known scheme word
-# is skipped: a generic "first word" rule would leak bare tokens followed by
-# trailing text (``Authorization: <token> (from env)``).
-#
-# Single-token schemes carry one credential token, so the historical unquoted
-# ``[^\s;,]+`` value applies and trailing ``; next`` text survives.
+# The word before the token stays readable (``Authorization: Basic [REDACTED_SECRET]``). Only
+# known words do, or a token that comes first would stay readable too.
 _AUTH_TOKEN_SCHEME = (
     r"(?P<scheme>(?:basic|token|negotiate|ntlm|dpop|concealed|privatetoken|vapid|"
     r"apikey|api-key)[ \t]+)"
 )
-# Parameter-list schemes carry a comma-separated list of ``name=value`` pairs
-# (``Digest username="u", response="<hash>"``, OAuth 1.0 ``oauth_signature=``,
-# HTTP ``Signature keyId=..., signature=...``, ``AWS4-HMAC-SHA256 Credential=...,
-# Signature=...``, ``Hawk id=..., mac=...``). Any of those pairs may be the
-# credential, so the whole unquoted remainder of the line is redacted. That may
-# over-redact trailing text on the same line, which is the safe direction; a
-# quoted value is already consumed whole by ``_SECRET_VALUE``.
+# Here a list of ``name=value`` pairs follows, and any of them can be the secret. So the rest
+# of the line is hidden, although that can be too much.
 _AUTH_PARAMS_SCHEME = (
     r"(?P<param_scheme>(?:digest|oauth|signature|hawk|aws4-hmac-sha256|"
     r"scram-sha-1|scram-sha-256|mutual|hoba|gnap)[ \t]+)"
@@ -155,9 +131,8 @@ _KEY_VALUE_SECRET_RE = re.compile(
     r"(?i)((?:--(?:api[-_]?key|token|secret|password|access[-_]?token|client[-_]?secret)"
     r"\s+)|"
     r"(?:(?:--)?(?:api[-_]?key|token|secret|password|access[-_]?token|client[-_]?secret)"
-    # Bare ``key = value`` stays unmatched, because it is mostly source code
-    # (``token = os.environ["NAME"]``); spacing around ``=`` is tolerated only
-    # after a quoted key.
+    # ``token = os.environ["NAME"]`` is source code. With spaces around it, ``=`` counts
+    # only after a quoted key.
     + r"""(?:\\?["'][ \t]*=[ \t]*|=))|"""
     r"(?:(?:api[-_]?key|x[-_]?api[-_]?key|xi[-_]?api[-_]?key|token|secret|password|"
     r"access[-_]?token|refresh[-_]?token|client[-_]?secret|signed[-_]?url|signature)"
@@ -166,13 +141,9 @@ _KEY_VALUE_SECRET_RE = re.compile(
     + _SECRET_VALUE
     + r"[^\s;,]+)"
 )
-# A name ending in a secret key (``AWS_SECRET_ACCESS_KEY=``, ``SECRET_KEY=``,
-# ``private_key=``) or a plural secret keyword (``API_KEYS=``, ``passwords=``),
-# which ``redact_value`` already masks as a mapping key; ``_KEY_VALUE_SECRET_RE``
-# only knows singular keywords. A bare ``_key`` suffix is not enough
-# (``record_key=cp_42`` names a lookup key), and a name that only starts with a
-# keyword (``token_count``) is left alone. Only the unspaced ``NAME=`` form and
-# a quoted ``"NAME": ...`` key are matched, for the reason given above.
+# A longer name that ends in one of the keywords: ``AWS_SECRET_ACCESS_KEY=``, ``API_KEYS=``.
+# ``_key`` alone is not enough (``record_key=cp_42``), and neither is a keyword at the start
+# (``token_count``).
 _COMPOUND_SECRET_NAME_RE = re.compile(
     r"(?i)((?<![\w.-])(?:--)?(?:[a-z0-9]+[_.-])*"
     r"(?:(?:secret|private|access|signing|encryption)[-_.]?keys?|"
@@ -181,23 +152,13 @@ _COMPOUND_SECRET_NAME_RE = re.compile(
     r"""(?:=|\\?["'][ \t]*[:=][ \t]*))""" + _SECRET_VALUE + r"[^\s;,]+)"
 )
 _REQUEST_ID_RE = re.compile(r"\b(?:req|request|resp|response)_[A-Za-z0-9_-]{6,}\b")
-# An extension attached without a space (``415-555-2671x22``) is part of the
-# number; a spaced one (``... x22``) is left as trailing text.
-#
-# A log-style timestamp is not a phone number.  ``2026-11-05 12`` and the
-# fractional seconds of ``12:30:00.123456`` both have the bare digit-run shape,
-# so a match may neither start on a full ``YYYY-MM-DD HH:MM`` timestamp, which
-# no phone number contains, nor directly after a ``<digit>:`` time field or the
-# ``HH:MM:SS.`` of a fractional second (nanosecond fractions are nine digits
-# long).  A plain ``<digit>.`` is not excluded: ``ext1.415.555.2671`` must
-# still lose its number.
+# An extension without a space belongs to the number (``415-555-2671x22``). The first lookarounds
+# keep dates and times out: ``2026-11-05 12:30``, and the digits after ``12:30:00.``.
 _PHONE_RE = re.compile(
     r"(?<!\w)(?<!\d:)(?<!\d\d:\d\d:\d\d\.)(?!\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2})"
     r"(?:\+?\d[\d\s().-]{7,}\d)(?:(?i:x|ext\.?)\d+)?(?!\w)"
 )
-# The path may follow any delimiter (``(``, a backtick, ``[``, ``,``, ``>``...);
-# only a preceding path or name character rules it out, so ``/srv/home/x`` and
-# ``example.com/home/x`` are not mistaken for a home directory.
+# Not after a name or a path: ``/srv/home/x`` and ``example.com/home/x`` are no home folders.
 _HOME_PATH_RE = re.compile(r"(?<![\w/.~-])(?:/home|/Users)/[^/\s:]+")
 
 
@@ -235,12 +196,8 @@ _PII_TEXT_REDACTIONS: tuple[tuple[re.Pattern[str], _TextReplacement], ...] = (
     (_PHONE_RE, REDACTED_PHONE),
     (_HOME_PATH_RE, _redacted_home_path),
 )
-# Every text-redaction pattern above requires at least one of these trigger
-# characters, except the standalone ``Bearer <value>`` and phone-number forms.
-# The latter is included with its complete shape so an isolated digit does not
-# force numbered transcripts through all nine substitution regexes.  Checking
-# this superset first keeps that work off common hot-path values.  False
-# positives are harmless: they merely fall through to the complete policy.
+# A quick look before the patterns above: without one of these, none of them can match. When
+# this matches and they do not, nothing is lost but time.
 _PII_TEXT_REDACTION_TRIGGER_RE = re.compile(
     rf"[:/=_\-.]|bearer\s|{_PHONE_RE.pattern}",
     re.IGNORECASE,
@@ -266,11 +223,10 @@ def validate_redaction_policy(policy: str) -> RedactionPolicy:
 
 
 def redact_text(value: str, *, policy: RedactionPolicy = "pii") -> str:
-    """Redact sensitive substrings from free-form text.
+    """Hide what must not be shown in *value*.
 
-    ``policy="secrets"`` preserves replay-relevant customer content such as
-    phone numbers, URLs, request IDs, and filesystem paths while still
-    scrubbing credentials. ``policy="pii"`` applies the complete policy.
+    ``"secrets"`` hides keys, tokens and passwords. ``"pii"`` also hides phone numbers, URLs,
+    request ids and home folders.
     """
     if policy == "secrets":
         redactions = _SECRET_TEXT_REDACTIONS
@@ -340,12 +296,7 @@ def contains_unredacted_sensitive_text(value: str) -> bool:
 
 
 def _has_unredacted_auth_params(match: re.Match[str]) -> bool:
-    """Return whether a parameter-list ``Authorization`` value is only partly redacted.
-
-    ``redact_text`` replaces the whole parameter list with one placeholder, so
-    any other text after the scheme word (``Digest [REDACTED_SECRET],
-    response="..."``) means a credential parameter may still be visible.
-    """
+    """Whether something is left beside the placeholder of an ``Authorization`` list."""
     param_value = match.groupdict().get("param_value")
     return param_value is not None and param_value != REDACTED_SECRET
 
@@ -412,12 +363,7 @@ def _normalize_key_name(key: str | None) -> str | None:
 
 @functools.lru_cache(maxsize=256)
 def _is_secret_value_key(key: str | None) -> bool:
-    """Classify repeated schema keys without rerunning the policy regex.
-
-    Journal records repeatedly use a small vocabulary of field
-    names.  The bound prevents arbitrary input keys from growing process memory
-    while keeping those common names on the constant-time path.
-    """
+    """Remember the answer for each key, because records use few names over and over."""
     if not key or key in _SAFE_SECRET_NAME_FIELDS:
         return False
     return bool(_SECRET_KEY_RE.search(key))

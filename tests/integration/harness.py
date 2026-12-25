@@ -7,14 +7,18 @@ import json
 from collections.abc import AsyncIterator, Callable, Iterable, Sequence
 from typing import Any
 
+from easycat import Session, TurnTakingConfig, VoiceApp
 from easycat.audio.echo_cancellation import PassthroughAEC
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
-from easycat.config import EasyConfig, create_session
-from easycat.events import AgentFinal, STTEvent, STTEventType, TTSEvent, TTSEventType
-from easycat.session.turn_manager import TurnTakingConfig
-from easycat.stt.openai import OpenAISTTConfig
+from easycat.events import (
+    STTEvent,
+    STTEventType,
+    TTSEvent,
+    TTSEventType,
+    VADStartSpeaking,
+    VADStopSpeaking,
+)
 from easycat.tts.input import TTSInput, coerce_tts_input
-from easycat.tts.openai import OpenAITTSConfig
 
 FAST_TURN_CONFIG = TurnTakingConfig(end_of_turn_silence_ms=1)
 
@@ -24,13 +28,9 @@ def make_chunk(n_bytes: int = 640) -> AudioChunk:
 
 
 async def recv_ws_json(ws: Any, expected_type: str, *, timeout: float = 3.0) -> dict[str, Any]:
-    """Receive WS text frames until one with ``type == expected_type`` arrives.
+    """Receive JSON frames until one of the type arrives; frames of a session come in any order.
 
-    The WS wire protocol interleaves session event frames (``turn_started``,
-    ``stt_final``, ``turn_latency``, …) with control frames on the same
-    socket, so readers must dispatch by ``type`` instead of assuming order.
-    Fails if a binary frame arrives first — ``audio_format`` is guaranteed to
-    precede audio.
+    Fails when a binary frame comes first, because ``audio_format`` must precede the audio.
     """
     loop = asyncio.get_running_loop()
     deadline = loop.time() + timeout
@@ -134,7 +134,6 @@ class QueueTransport:
         self,
         *,
         fail_on_send: Exception | None = None,
-        fail_after_n_sends: int | None = None,
     ) -> None:
         self._incoming: asyncio.Queue[AudioChunk | None] = asyncio.Queue()
         self.sent: list[AudioChunk] = []
@@ -142,10 +141,7 @@ class QueueTransport:
         self.connected = False
         self.disconnected = False
         self._fail_on_send = fail_on_send
-        self._fail_after_n_sends = fail_after_n_sends
-        self._send_count = 0
         self._sent_changed = asyncio.Event()
-        self._clear_changed = asyncio.Event()
 
     async def connect(self) -> None:
         self.connected = True
@@ -164,17 +160,13 @@ class QueueTransport:
             yield chunk
 
     async def send_audio(self, chunk: AudioChunk) -> None:
-        if self._fail_on_send is not None:  # noqa: SIM102 nested branches preserve decision context
-            if self._fail_after_n_sends is None or self._send_count >= self._fail_after_n_sends:
-                self._send_count += 1
-                raise self._fail_on_send
-        self._send_count += 1
+        if self._fail_on_send is not None:
+            raise self._fail_on_send
         self.sent.append(chunk)
         self._sent_changed.set()
 
     async def clear_audio(self) -> None:
         self.clear_calls += 1
-        self._clear_changed.set()
 
     def version_info(self) -> dict[str, str]:
         return {
@@ -199,14 +191,6 @@ class QueueTransport:
             message=f"timed out waiting for {count} sent audio chunks",
         )
 
-    async def wait_for_clear_count(self, count: int, *, timeout: float = 2.0) -> None:
-        await _wait_for_change(
-            lambda: self.clear_calls >= count,
-            self._clear_changed,
-            timeout=timeout,
-            message=f"timed out waiting for {count} clear_audio calls",
-        )
-
 
 class ScriptedVAD:
     def __init__(
@@ -214,20 +198,18 @@ class ScriptedVAD:
         script: Sequence[str | Sequence[str]],
         *,
         fail_on_chunk: int | None = None,
-        fail_with: Exception | None = None,
     ) -> None:
         self._script = list(script)
         self._index = 0
         self._chunk_count = 0
         self._fail_on_chunk = fail_on_chunk
-        self._fail_with = fail_with or RuntimeError("scripted VAD failure")
 
     async def process(self, chunk: AudioChunk) -> AsyncIterator[Any]:
         current_chunk = self._chunk_count
         self._chunk_count += 1
 
         if self._fail_on_chunk is not None and current_chunk == self._fail_on_chunk:
-            raise self._fail_with
+            raise RuntimeError("scripted VAD failure")
 
         if self._index >= len(self._script):
             return
@@ -238,12 +220,8 @@ class ScriptedVAD:
 
         for action in actions:
             if action == "start":
-                from easycat.events import VADStartSpeaking
-
                 yield VADStartSpeaking()
             elif action == "stop":
-                from easycat.events import VADStopSpeaking
-
                 yield VADStopSpeaking()
 
     def configure(self, **kwargs: object) -> None:
@@ -285,6 +263,9 @@ class ScriptedSTT:
     async def send_audio(self, chunk: AudioChunk) -> None:
         self.sent_audio.append(chunk)
 
+    async def commit_segment(self) -> bool:
+        return False
+
     async def end_stream(self) -> None:
         self.end_calls += 1
         turn_idx = self.end_calls - 1
@@ -310,20 +291,16 @@ class RecordingTTS:
         *,
         chunk_sizes: Sequence[int] = (640,),
         chunk_delay_s: float = 0.0,
-        fail_on_synthesize: Exception | None = None,
         fail_on_cancel: Exception | None = None,
     ) -> None:
         self.chunk_sizes = tuple(chunk_sizes)
         self.chunk_delay_s = chunk_delay_s
         self.payloads: list[TTSInput] = []
-        self._fail_on_synthesize = fail_on_synthesize
         self._fail_on_cancel = fail_on_cancel
 
     async def synthesize(self, payload: TTSInput | str) -> AsyncIterator[TTSEvent]:
         coerced = coerce_tts_input(payload)
         self.payloads.append(coerced)
-        if self._fail_on_synthesize is not None:
-            raise self._fail_on_synthesize
         for size in self.chunk_sizes:
             if self.chunk_delay_s > 0:
                 await asyncio.sleep(self.chunk_delay_s)
@@ -343,15 +320,15 @@ class IdentityNoiseReducer:
 
 
 class FailingNoiseReducer:
-    def __init__(self, fail_on_chunk: int = 0) -> None:
-        self._fail_on_chunk = fail_on_chunk
-        self._call_count = 0
+    """Fails on its first chunk."""
+
+    def __init__(self) -> None:
+        self._failed = False
 
     async def process(self, chunk: AudioChunk) -> AudioChunk:
-        if self._call_count == self._fail_on_chunk:
-            self._call_count += 1
+        if not self._failed:
+            self._failed = True
             raise RuntimeError("noise reduction failed")
-        self._call_count += 1
         return chunk
 
 
@@ -404,43 +381,15 @@ def patch_provider_factories(
     )
 
 
-def make_test_config(
-    *,
-    transport: Any,
-    agent: Any,
-    telephony: Any | None = None,
-    turn_taking: TurnTakingConfig | None = None,
-) -> EasyConfig:
-    return EasyConfig(
-        stt=OpenAISTTConfig(api_key="test-key"),
-        tts=OpenAITTSConfig(api_key="test-key"),
-        transport=transport,
-        agent=agent,
-        telephony=telephony,
-        turn_taking=turn_taking or FAST_TURN_CONFIG,
-    )
+def voice_session(transport: Any, agent: Any, **settings: Any) -> Session:
+    """Make a session of the given fakes, in which a turn ends as soon as the caller is silent."""
+    settings = {"turn_taking": FAST_TURN_CONFIG, **settings}
+    return VoiceApp(agent, **settings).session(transport)
 
 
 class UpperAgent:
     async def run(self, text: str) -> str:
         return text.upper()
-
-
-async def reply_once(transport: Any, reply: asyncio.Future[str]) -> None:
-    """Run an :class:`UpperAgent` session until its first reply, resolving *reply*."""
-    session = create_session(make_test_config(transport=transport, agent=UpperAgent()))
-    collector = EventCollector(session.event_bus)
-    collector.subscribe(AgentFinal)
-    await session.start()
-    try:
-        final = await collector.wait_for(AgentFinal, timeout=3.0)
-        if not reply.done():
-            reply.set_result(final.text)
-    except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
-        if not reply.done():
-            reply.set_exception(exc)
-    finally:
-        await session.stop()
 
 
 def twilio_start_message(stream_sid: str = "MZ123", call_sid: str = "CA456") -> str:

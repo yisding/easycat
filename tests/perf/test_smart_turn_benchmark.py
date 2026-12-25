@@ -8,9 +8,19 @@ from pathlib import Path
 
 import pytest
 
-from easycat.bundles.percentiles import LatencyPercentileStats
 from perf import bench_smart_turn
 from perf.bench_smart_turn import _run_worker, compare_results, summarize_samples
+
+
+def test_measures_the_bundled_model(capsys: pytest.CaptureFixture[str]) -> None:
+    pytest.importorskip("numpy")
+    pytest.importorskip("onnxruntime")
+
+    assert bench_smart_turn.main(["--runs", "1", "--warmup", "0"]) == 0
+
+    result = json.loads(capsys.readouterr().out)
+    assert result["easycat"]["runs"] == 1
+    assert result["easycat"]["p50_ms"] > 0
 
 
 def test_summarize_samples_reports_latency_distribution() -> None:
@@ -30,20 +40,6 @@ def test_summarize_samples_reports_latency_distribution() -> None:
 def test_summarize_samples_rejects_empty_input() -> None:
     with pytest.raises(ValueError, match="at least one"):
         summarize_samples([])
-
-
-def test_summarize_samples_uses_canonical_latency_percentiles() -> None:
-    samples = [float(value) for value in range(1, 11)]
-    expected = LatencyPercentileStats.from_values(samples)
-    assert expected.p50 is not None
-    assert expected.p90 is not None
-    assert expected.p99 is not None
-
-    summary = summarize_samples(samples)
-
-    assert summary["p50_ms"] == round(expected.p50, 3)
-    assert summary["p90_ms"] == round(expected.p90, 3)
-    assert summary["p99_ms"] == round(expected.p99, 3)
 
 
 def test_compare_results_requires_identical_model_and_both_percentiles() -> None:

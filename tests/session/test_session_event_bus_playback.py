@@ -35,7 +35,6 @@ from tests.session._session_core_helpers import (
 )
 
 
-@pytest.mark.asyncio
 async def test_session_event_bus_accessible():
     session = Session(_full_config())
     assert session.event_bus is not None
@@ -49,7 +48,6 @@ async def test_session_event_bus_accessible():
     assert len(received) == 1
 
 
-@pytest.mark.asyncio
 async def test_session_on_accepts_a_tuple_of_event_types() -> None:
     session = Session(_full_config())
     received: list[Event] = []
@@ -71,7 +69,6 @@ async def test_session_on_accepts_a_tuple_of_event_types() -> None:
     assert subscription.active is False
 
 
-@pytest.mark.asyncio
 async def test_session_events_include_correlation_ids():
     session = Session(_full_config())
     seen: list[TurnStarted | Interruption] = []
@@ -114,7 +111,6 @@ def test_failed_session_construction_leaves_the_bus_free() -> None:
     assert session.event_bus is bus
 
 
-@pytest.mark.asyncio
 async def test_hand_built_turn_started_installs_identity_before_public_observation() -> None:
     bus = EventBus(handler_error_policy="raise")
     observed_turn_ids: list[tuple[str, str | None]] = []
@@ -142,7 +138,6 @@ async def test_hand_built_turn_started_installs_identity_before_public_observati
         await session.stop(force=True)
 
 
-@pytest.mark.asyncio
 async def test_internal_voice_publication_precedes_existing_public_observers() -> None:
     bus = EventBus(handler_error_policy="raise")
     observations: list[tuple[str, str | None, bool]] = []
@@ -185,7 +180,6 @@ async def test_internal_voice_publication_precedes_existing_public_observers() -
         await session.stop(force=True)
 
 
-@pytest.mark.asyncio
 async def test_session_stop_releases_only_session_owned_event_handlers() -> None:
     bus = EventBus(handler_error_policy="raise")
     observed: list[TurnStarted] = []
@@ -224,7 +218,6 @@ async def test_session_stop_releases_only_session_owned_event_handlers() -> None
     assert observed == [event]
 
 
-@pytest.mark.asyncio
 async def test_failed_session_stop_releases_owned_event_handlers() -> None:
     class FailingDisconnectTransport(ReportingTransport):
         async def disconnect(self) -> None:
@@ -270,20 +263,17 @@ def test_begin_turn_installs_the_turn_and_rejects_a_blank_id() -> None:
         session._begin_turn("  ")
 
 
-@pytest.mark.asyncio
 async def test_playback_mark_ack_scoped_to_current_turn():
     """Playback marks are scoped to the current TurnContext.
     Each new turn has its own playback_mark_to_bytes map, so marks
     from a previous turn are naturally absent from the current turn's map."""
     transport = FakePlaybackAckTransport()
     session = Session(_full_config(transport=transport))
-    # Use a small interval so a single test chunk triggers a mark.
-    session._playback_mark_bytes_interval = 1
 
     # ── First turn ──
     first_turn = session._begin_turn("turn-first")
     await session._outbound_queue.put(_make_chunk())
-    await session._audio_router._drain_outbound_audio()
+    await session._audio_output._drain_outbound_audio()
     first_turn_marks = list(first_turn.playback_mark_to_bytes)
     assert len(first_turn_marks) == 1
 
@@ -291,17 +281,16 @@ async def test_playback_mark_ack_scoped_to_current_turn():
     second_turn = session._begin_turn("turn-second")
 
     await session._outbound_queue.put(_make_chunk())
-    await session._audio_router._drain_outbound_audio()
+    await session._audio_output._drain_outbound_audio()
     second_turn_marks = list(second_turn.playback_mark_to_bytes)
     assert len(second_turn_marks) == 1
 
     # Ack for the second turn's mark works.
-    session._audio_router.on_playback_ack(PlaybackMarkAck(mark_name=second_turn_marks[0]))
+    session._audio_output.on_playback_ack(PlaybackMarkAck(mark_name=second_turn_marks[0]))
     assert len(second_turn.playback_ack_log) == 1
     assert second_turn.playback_ack_log[0][1] == 320
 
 
-@pytest.mark.asyncio
 async def test_playback_mark_ack_tracks_transport_confirmed_name():
     class CanonicalizingPlaybackAckTransport(FakePlaybackAckTransport):
         async def send_playback_mark(self, name: str | None = None) -> str:
@@ -312,24 +301,21 @@ async def test_playback_mark_ack_tracks_transport_confirmed_name():
 
     transport = CanonicalizingPlaybackAckTransport()
     session = Session(_full_config(transport=transport))
-    session._playback_mark_bytes_interval = 1
     turn = session._begin_turn("test-turn")
 
     await session._outbound_queue.put(_make_chunk())
-    await session._audio_router._drain_outbound_audio()
+    await session._audio_output._drain_outbound_audio()
 
     canonical_mark = transport.playback_marks[-1]
-    session._audio_router.on_playback_ack(PlaybackMarkAck(mark_name=canonical_mark))
+    session._audio_output.on_playback_ack(PlaybackMarkAck(mark_name=canonical_mark))
 
     assert len(turn.playback_ack_log) == 1
     assert turn.playback_ack_log[0][1] == 320
 
 
-@pytest.mark.asyncio
 async def test_trailing_playback_mark_emitted_while_session_running():
     transport = FakePlaybackAckTransport()
     session = Session(_full_config(transport=transport))
-    session._playback_mark_bytes_interval = 10_000
 
     await session.start()
     try:
@@ -343,11 +329,9 @@ async def test_trailing_playback_mark_emitted_while_session_running():
         await session.stop()
 
 
-@pytest.mark.asyncio
 async def test_trailing_playback_mark_flushed_after_speaking_turn_already_drained():
     transport = FakePlaybackAckTransport()
     session = Session(_full_config(transport=transport))
-    session._audio_router._playback_mark_bytes_interval = 10_000
 
     await session.start()
     try:
@@ -359,7 +343,7 @@ async def test_trailing_playback_mark_flushed_after_speaking_turn_already_draine
             return (
                 turn.bytes_since_last_mark > 0
                 and session._outbound_queue.empty()
-                and session._audio_router._outbound_in_flight == 0
+                and session._audio_output._outbound_in_flight == 0
             )
 
         for _ in range(100):
@@ -379,11 +363,9 @@ async def test_trailing_playback_mark_flushed_after_speaking_turn_already_draine
         await session.stop()
 
 
-@pytest.mark.asyncio
 async def test_trailing_playback_mark_not_flushed_for_replaced_turn():
     transport = FakePlaybackAckTransport()
     session = Session(_full_config(transport=transport))
-    session._audio_router._playback_mark_bytes_interval = 10_000
 
     await session.start()
     try:
@@ -395,7 +377,7 @@ async def test_trailing_playback_mark_not_flushed_for_replaced_turn():
             return (
                 old_turn.bytes_since_last_mark > 0
                 and session._outbound_queue.empty()
-                and session._audio_router._outbound_in_flight == 0
+                and session._audio_output._outbound_in_flight == 0
             )
 
         for _ in range(100):
@@ -417,7 +399,6 @@ async def test_trailing_playback_mark_not_flushed_for_replaced_turn():
         await session.stop()
 
 
-@pytest.mark.asyncio
 async def test_buffered_transport_delivery_is_counted_only_after_report() -> None:
     transport = ReportingTransport()
     session = Session(_full_config(transport=transport))
@@ -427,7 +408,7 @@ async def test_buffered_transport_delivery_is_counted_only_after_report() -> Non
 
     chunk = _make_chunk()
     await session._outbound_queue.put(chunk)
-    await session._audio_router._drain_outbound_audio()
+    await session._audio_output._drain_outbound_audio()
 
     assert transport.sent == [chunk]
     assert turn.audio_bytes_sent == 0
@@ -447,7 +428,6 @@ async def test_buffered_transport_delivery_is_counted_only_after_report() -> Non
     assert seen[0].turn_id == "test-turn"
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize("stamped", [False, True])
 async def test_buffered_transport_delivery_reaches_audio_out_with_its_session(
     stamped: bool,
@@ -473,13 +453,9 @@ async def test_buffered_transport_delivery_reaches_audio_out_with_its_session(
     ]
 
 
-@pytest.mark.asyncio
 async def test_buffered_transport_delivery_unscoped_falls_back_to_active_turn() -> None:
-    # A custom reporting transport on a private (single-session) bus may emit
-    # a bare TransportAudioDelivered with no session_id/turn_id/turn_ref. That
-    # fully-unscoped callback must still count bytes against the active turn
-    # and emit exactly one AudioOut — otherwise older reporting transports
-    # regress to silently dropping buffered-playback accounting.
+    # A transport with a bus of its own need not say which session or turn it means. Its report
+    # counts for the active turn.
     session = Session(_full_config(transport=ReportingTransport()))
     turn = session._begin_turn("test-turn")
 
@@ -495,7 +471,6 @@ async def test_buffered_transport_delivery_unscoped_falls_back_to_active_turn() 
     assert seen[0].turn_id == "test-turn"
 
 
-@pytest.mark.asyncio
 async def test_buffered_audio_of_an_earlier_turn_does_not_count_for_the_current_one() -> None:
     session = Session(_full_config(transport=ReportingTransport()))
     current = session._begin_turn("current")
@@ -512,7 +487,6 @@ async def test_buffered_audio_of_an_earlier_turn_does_not_count_for_the_current_
     assert [event.turn_id for event in seen] == ["earlier"]
 
 
-@pytest.mark.asyncio
 async def test_buffered_transport_delivery_unscoped_idle_session_is_dropped() -> None:
     session = Session(_full_config(transport=ReportingTransport()))
 
@@ -524,7 +498,6 @@ async def test_buffered_transport_delivery_unscoped_idle_session_is_dropped() ->
     assert seen == []
 
 
-@pytest.mark.asyncio
 async def test_failed_send_does_not_emit_audio_out_or_count_bytes() -> None:
     class RejectingTransport(FakePlaybackAckTransport):
         async def send_audio(self, chunk: AudioChunk) -> bool:
@@ -532,13 +505,12 @@ async def test_failed_send_does_not_emit_audio_out_or_count_bytes() -> None:
 
     transport = RejectingTransport()
     session = Session(_full_config(transport=transport))
-    session._playback_mark_bytes_interval = 1
     turn = session._begin_turn("test-turn")
     seen: list[AudioOut] = []
     session.event_bus.subscribe(AudioOut, lambda event: seen.append(event))
 
     await session._outbound_queue.put(_make_chunk())
-    await session._audio_router._drain_outbound_audio()
+    await session._audio_output._drain_outbound_audio()
 
     assert turn.audio_bytes_sent == 0
     assert turn.bytes_since_last_mark == 0

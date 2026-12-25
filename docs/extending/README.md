@@ -1,140 +1,132 @@
 # Extending EasyCat
 
-EasyCat providers are duck-typed: every pluggable stage is defined as a
-`typing.Protocol` in `easycat.providers`, so an out-of-tree provider is just a
-class with the right methods — no base class and no fork of this repository.
-Live-instance injection is always available; reusable packages can additionally
-register named configs and entry points. This directory teaches those paths,
-one page per protocol:
+Every part of the pipeline can be your own. EasyCat looks for methods, not for a base class, so a provider is a class
+with the right ones:
 
-- [stt.md](stt.md) — speech-to-text (`STTProvider`)
-- [tts.md](tts.md) — text-to-speech (`TTSProvider`)
-- [vad.md](vad.md) — voice activity detection (`VADProvider`)
-- [transport.md](transport.md) — audio transports (`Transport`), including the
-  public `easycat.transports` base classes
-- [agent-bridge.md](agent-bridge.md) — agent frameworks (`AgentBridge`)
+| Part | Page | Protocol |
+|---|---|---|
+| Speech to text | [stt.md](stt.md) | `STTProvider` |
+| Text to speech | [tts.md](tts.md) | `TTSProvider` |
+| Voice activity detection | [vad.md](vad.md) | `VADProvider` |
+| A connection to the caller | [transport.md](transport.md) | `Transport` |
+| An agent framework | [agent-bridge.md](agent-bridge.md) | `AgentBridge` |
 
-## The baseline: plain instance injection
+The protocols are in `easycat.providers`, and `AgentBridge` is in `easycat.agents`. Noise reduction and echo cancellation
+work the same way, with `NoiseReducer` and `EchoCanceller`: one `async process(chunk)` that returns the cleaned chunk.
 
-You never need a registry to use a custom provider. Construct the instance
-yourself and pass it to `EasyConfig` (or `Session.from_providers`) — this
-works today for every stage:
+Each page has a complete example. What they share is here.
+
+## Use it
+
+Pass your class to the app:
 
 ```python
-from easycat.config import EasyConfig
-from easycat.helpers import run
+from easycat import VoiceApp
 
-from my_provider_pkg import MySTT, MyTTS, MyVAD
-
-run(
-    EasyConfig.mic(
-        stt=MySTT(),
-        tts=MyTTS(),
-        vad=MyVAD(),
-        agent=my_agent,
-    )
-)
+VoiceApp(agent, stt=MySTT).run("browser")
 ```
 
-`EasyConfig` accepts provider *instances* anywhere it accepts a provider
-shortcut string or config dataclass: `stt=`, `tts=`, `vad=`,
-`noise_reduction=`, `echo_cancellation=`, `transport=`, and `agent=`.
+EasyCat makes one provider for each caller and closes it afterwards. An object, `stt=MySTT(url="...")`, also works, for
+one conversation. If your class needs arguments, pass a function that makes the object, such as
+`lambda: MySTT(url="...")`, or [give it a name](#give-it-a-name).
 
-An instance that emits provider-scoped events implements synchronous
-`set_event_bus(event_bus)`. Session calls that public hook for every audio
-stage before work starts; providers no longer need to expose a guessed private
-attribute name. Registered config dataclasses can instead declare an optional
-`event_bus` field, which session construction fills when unset.
+## Start from a project
 
-Reusable STT, TTS, VAD, noise-reducer, and echo-canceller packages can register
-a provider/config pair. Registration adds shortcut parsing, credential
-checks in `easycat doctor`, and lazy package discovery while preserving direct
-injection:
+```bash
+uv run easycat init my-stt --template provider-stt
+```
 
-- `register_stt_provider` / entry-point group `easycat.stt_providers`
-- `register_tts_provider` / entry-point group `easycat.tts_providers`
-- `register_vad_provider` / entry-point group `easycat.vad_providers`
-- `easycat.audio.noise_reduction.register_noise_reducer_provider` /
-  entry-point group `easycat.noise_reducer_providers`
-- `easycat.audio.echo_cancellation.register_echo_canceller_provider` /
-  entry-point group `easycat.echo_canceller_providers`
+`provider-stt`, `provider-tts` and `provider-vad` each make a package with a provider that works offline, its name, its
+tests, and comments where your service goes.
 
-## Verifying conformance
+## Give it a name
 
-Subclass the installable behavioral contract kit in your provider package:
+A name makes `stt="acme/large"` work, and lets `easycat doctor` check the key. EasyCat then makes the provider from a
+config:
+
+```python
+from dataclasses import dataclass, field
+
+from easycat.stt import register_stt_provider
+
+
+@dataclass
+class AcmeSTTConfig:
+    model: str = "small"
+    api_key: str = field(default="", repr=False)
+
+
+class AcmeSTT:
+    def __init__(self, config: AcmeSTTConfig) -> None:
+        self._config = config
+
+    ...  # the methods of the protocol
+
+
+def register() -> None:
+    register_stt_provider(
+        "acme",
+        AcmeSTT,
+        AcmeSTTConfig,
+        env_var="ACME_API_KEY",
+        api_domains=("acme.example.com",),
+    )
+```
+
+The part after the slash goes into `model`, and the value of `env_var` into `api_key`. Leave out `env_var` and `api_key`
+if there is no key. If the config has a field `event_bus: EventBus | None = None`, it gets the event bus of the session.
+
+| Function | Module | Entry point group |
+|---|---|---|
+| `register_stt_provider` | `easycat.stt` | `easycat.stt_providers` |
+| `register_tts_provider` | `easycat.tts` | `easycat.tts_providers` |
+| `register_vad_provider` | `easycat.vad` | `easycat.vad_providers` |
+| `register_noise_reducer_provider` | `easycat.audio.noise_reduction` | `easycat.noise_reducer_providers` |
+| `register_echo_canceller_provider` | `easycat.audio.echo_cancellation` | `easycat.echo_canceller_providers` |
+
+They all take these, and none is required:
+
+| Argument | What it is for |
+|---|---|
+| `env_var` | the key, for `"acme"` as a name and for `easycat doctor` |
+| `api_domains` | hosts whose addresses are removed from recordings |
+| `probe_url` | an address that `easycat doctor` tries to reach |
+| `extra` with `probe_module` | an extra of EasyCat and the module that it installs, for the providers in this repository |
+| `capabilities`, `capability_resolver` | what a [speech recognizer](stt.md#recognizers-that-decide-when-the-turn-ends) does itself |
+
+Call `register()` before you use the name. Or let EasyCat find it: a package that names the function in its
+`pyproject.toml` works as soon as it is installed.
+
+```toml
+[project.entry-points."easycat.stt_providers"]
+acme = "easycat_acme:register"
+```
+
+## Test it
+
+`easycat.testing` has a suite of tests for each protocol. Subclass it, and pytest runs them all, without a network:
 
 ```python
 from easycat.testing import STTProviderContractSuite
 
 
-class TestMySTT(STTProviderContractSuite):
-    provider_factory = MySTT
+class TestAcmeSTT(STTProviderContractSuite):
+    provider_factory = AcmeSTT
 ```
 
-The suite exercises the async signatures and lifecycle semantics Session
-actually relies on. The `@runtime_checkable` protocols in
-`easycat.providers` remain useful for dispatch, but `isinstance()` checks only
-member names—not callability, async behavior, signatures, or return types—so
-do not use it as a provider acceptance test. Each extending page shows the
-matching suite and any surface-specific knobs.
-EasyCat's installed pytest plugin registers the suite's `contract` marker, so
-external projects can keep `strict_markers = true` without duplicating marker
-configuration.
+`provider_factory` is anything that returns a provider when it is called without arguments. For a second class that calls
+the real service, set `live = True` and `credential_env_var = "ACME_API_KEY"`. It is skipped when the key is missing.
 
-## Scaffolding an external provider package
+`isinstance(provider, STTProvider)` only compares method names. It does not replace these tests.
 
-`easycat init` ships one focused package starter per speech surface. Every
-starter generates `pyproject.toml`, a typed config, a structural provider,
-the matching lazy-discovery entry point, declared capabilities, an offline
-contract suite, and an opt-in live-test checklist:
+## What every provider should do
 
-| Surface | Template | Entry-point group | Offline example |
-| --- | --- | --- | --- |
-| STT | `provider-stt` | `easycat.stt_providers` | deterministic final transcript |
-| TTS | `provider-tts` | `easycat.tts_providers` | deterministic PCM16 tone |
-| VAD | `provider` | `easycat.vad_providers` | RMS energy gate |
+- **Never block.** The methods run on the event loop that moves the sound of all callers.
+- **Stop quickly.** The caller interrupts, and `cancel()` or `stop()` must take effect at once, without raising.
+- **Clean up.** If you hold a socket or an HTTP client, have an `async def aclose(self)`. The session calls it.
+- **Report trouble.** Raise an exception and the session sends an `Error` event. To send events yourself, have a method
+  `set_event_bus(event_bus)`. The session calls it before any work starts.
+- **Say who you are.** An optional `version_info()` returns the strings `provider`, `model`, `api_version` and
+  `sdk_version`, and recordings then show them. Never put a key in it.
 
-`provider` remains the VAD template name for compatibility. Choose the
-surface explicitly for new STT/TTS packages:
-
-```bash
-uv run easycat init my-stt --template provider-stt
-uv run easycat init my-tts --template provider-tts
-uv run easycat init my-vad --template provider
-```
-
-Compare it with the other starting points via
-`uv run easycat init --list-templates`, or
-`uv run easycat init --list-templates --json` when automation needs the
-catalog.
-
-## Commands
-
-```bash
-uv run easycat init my-stt --template provider-stt         # external STT package
-uv run easycat init my-tts --template provider-tts         # external TTS package
-uv run easycat init my-vad --template provider             # external VAD package
-uv run python examples/custom_transport.py                 # runnable custom transport
-uv run pytest tests/test_public_api.py                     # guard the public surfaces
-uv run pytest tests/contracts                              # offline protocol contracts
-```
-
-## Ground rules for every provider
-
-- **Async-first** — all I/O methods are `async`; streaming output is an
-  async iterator.
-- **Optional `version_info()`** — return a `dict[str, str]` with `provider`,
-  `model`, `api_version`, and `sdk_version` keys, and the journal records it
-  for postmortems. Without it, the journal records the class name. Never put
-  credentials in it.
-- **Cooperative cancellation** — react to `stop()` / `cancel()` /
-  `CancelToken` promptly instead of raising.
-- **Optional teardown** — implement `async def aclose(self)` (or `close`)
-  when you hold sockets or HTTP clients; Session calls it during `stop()`.
-- **Events stay provider-scoped** — STT/TTS providers yield `STTEvent` /
-  `TTSEvent` objects; Session maps them to EasyCat-level events. Never emit
-  `STTFinal` / `TTSAudio` yourself.
-- **Failures stay observable** — attach the injected config `event_bus` and
-  publish provider failures as `Error` events before re-raising. Use the
-  stable factories in `easycat.errors` when an EasyCat code applies (for
-  example `EASYCAT_E304` for a mid-call provider disconnect).
+`async def warmup(self)` is optional too. It runs before the conversation, for connections that take a while to open.

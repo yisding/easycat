@@ -17,7 +17,7 @@ import pytest
 
 from easycat import Session
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
-from easycat.errors import EasyConfigError
+from easycat.errors import ConfigError
 from easycat.events import (
     CallAnswered,
     CallEnded,
@@ -27,6 +27,8 @@ from easycat.events import (
     STTPartial,
     TTSEvent,
     TTSEventType,
+    VADStartSpeaking,
+    VADStopSpeaking,
 )
 from easycat.telephony import (
     LeaveMessage,
@@ -162,7 +164,7 @@ class Call:
 
     async def until(self, condition: Any) -> None:
         async with asyncio.timeout(5):
-            while not condition():  # noqa: ASYNC110 - looks at state that has no event
+            while not condition():
                 await asyncio.sleep(0.005)
 
     async def nothing_more_happens(self) -> None:
@@ -247,6 +249,21 @@ async def test_without_a_report_a_quiet_line_ends_the_greeting(answered: Any) ->
     assert call.said == [MESSAGE]
 
 
+async def test_a_machine_that_is_still_speaking_is_heard_out(answered: Any) -> None:
+    call = await answered(on_voicemail=LeaveMessage(MESSAGE))
+    await call.session.event_bus.emit(VADStartSpeaking())
+
+    await call.hears(GREETING)
+    for _ in range(4):
+        await call.nothing_more_happens()
+    assert call.said == []
+
+    await call.session.event_bus.emit(VADStopSpeaking())
+
+    await call.until(lambda: call.is_over)
+    assert call.said == [MESSAGE]
+
+
 async def test_a_beep_is_enough_when_the_words_say_nothing(answered: Any) -> None:
     call = await answered(on_voicemail=LeaveMessage(MESSAGE))
 
@@ -308,12 +325,12 @@ async def test_the_message_is_played_on_a_twilio_stream() -> None:
         machine = session.telephony.get(OutboundCallStateMachine)
         assert machine is not None
         async with asyncio.timeout(5):
-            while machine.state is not OutboundCallState.CLASSIFYING:  # noqa: ASYNC110
+            while machine.state is not OutboundCallState.CLASSIFYING:
                 await asyncio.sleep(0.005)
             await emit_call_status(
                 {"CallSid": CALL, "AnsweredBy": "machine_end_beep"}, session.event_bus
             )
-            while not phone.closed:  # noqa: ASYNC110
+            while not phone.closed:
                 await asyncio.sleep(0.005)
 
     half_a_second_at_8_khz = 8_000
@@ -530,7 +547,7 @@ async def test_telnyx_reports(event_type: str, result: str, expected: Any) -> No
 
 
 def test_telnyx_listens_to_a_long_greeting_until_its_end() -> None:
-    from easycat.telephony.outbound import telnyx_dial_payload_from_create_kwargs
+    from easycat.telephony.outbound_clients import telnyx_dial_payload_from_create_kwargs
 
     dial = telnyx_dial_payload_from_create_kwargs(
         {
@@ -692,10 +709,10 @@ async def test_a_call_that_seems_to_come_in_is_explained(
 
 @pytest.mark.parametrize("wrong", ["leave_message", "", 5, "Hi, please call back."])
 def test_a_wrong_setting_is_refused(wrong: Any) -> None:
-    with pytest.raises(EasyConfigError, match="on_voicemail"):
+    with pytest.raises(ConfigError, match="on_voicemail"):
         OutboundCallConfig(from_number="+15550001111", on_voicemail=wrong)
 
 
 def test_an_empty_message_is_refused() -> None:
-    with pytest.raises(EasyConfigError, match="text to speak"):
+    with pytest.raises(ConfigError, match="text to speak"):
         LeaveMessage("  ")

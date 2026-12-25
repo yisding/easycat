@@ -17,11 +17,12 @@ import runpy
 import subprocess as _subprocess
 import sys
 import traceback
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from importlib.machinery import ExtensionFileLoader
 from pathlib import Path
+from types import ModuleType
 from typing import Any, TypeAlias, cast
 
 CompletedProcess = _subprocess.CompletedProcess
@@ -74,6 +75,35 @@ def _native_packages(names: Iterable[str]) -> set[str]:
     }
 
 
+def _is_package(module: object) -> bool:
+    return isinstance(module, ModuleType) and "__path__" in vars(module)
+
+
+@contextmanager
+def _modules_restored() -> Iterator[None]:
+    """Unload what the script imports, and bring back what it replaced.
+
+    Scripts install fakes of optional packages such as ``openai``, and a later test must not
+    find them. Packages with compiled code are real, and must stay loaded.
+    """
+    before = sys.modules.copy()
+    names = {name: set(vars(module)) for name, module in before.items() if _is_package(module)}
+    try:
+        yield
+    finally:
+        added = sys.modules.keys() - before.keys()
+        keep = _native_packages(added)
+        for name in added:
+            if name.partition(".")[0] not in keep:
+                sys.modules.pop(name, None)
+        sys.modules.update(before)
+        # A package also remembers its modules, and what it took from them, as attributes.
+        for name, known in names.items():
+            if name.partition(".")[0] not in keep:
+                for attribute in vars(before[name]).keys() - known:
+                    delattr(before[name], attribute)
+
+
 def _execute_script(
     command: list[str],
     *,
@@ -86,7 +116,6 @@ def _execute_script(
     old_cwd = Path.cwd()
     old_environ = os.environ.copy()
     old_path = sys.path[:]
-    old_modules = sys.modules.copy()
 
     workdir = Path(cwd).resolve() if cwd is not None else old_cwd
     script = Path(command[1])
@@ -101,12 +130,12 @@ def _execute_script(
         os.chdir(workdir)
         sys.argv = [str(script), *command[2:]]
         sys.path.insert(0, str(script.parent))
-        with redirect_stdout(stdout), redirect_stderr(stderr):
+        with _modules_restored(), redirect_stdout(stdout), redirect_stderr(stderr):
             try:
                 runpy.run_path(str(script), run_name="__main__")
             except SystemExit as exc:
                 returncode = _system_exit_code(exc, stderr)
-            except BaseException:  # noqa: BLE001 intentional boundary or best-effort cleanup
+            except BaseException:
                 traceback.print_exc(file=stderr)
                 returncode = 1
             else:
@@ -117,18 +146,6 @@ def _execute_script(
         os.environ.clear()
         os.environ.update(old_environ)
         sys.path[:] = old_path
-        # Probe scripts deliberately install fake optional dependencies such as
-        # ``openai``. Restore every added or replaced module so one in-process
-        # probe cannot change import/skip decisions in a later test. Packages
-        # with compiled code are real, not fakes, and must stay loaded.
-        added = sys.modules.keys() - old_modules.keys()
-        keep = _native_packages(added)
-        for name in added:
-            if name.partition(".")[0] not in keep:
-                sys.modules.pop(name, None)
-        for name, module in old_modules.items():
-            if sys.modules.get(name) is not module:
-                sys.modules[name] = module
 
     return returncode, stdout.getvalue(), stderr.getvalue()
 

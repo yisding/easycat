@@ -5,29 +5,9 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlsplit
 
-from easycat._internal.net import is_loopback_host
+from easycat._internal.net import is_loopback_host, is_loopback_origin
 
 _STATE_CHANGING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
-
-
-def _origin_is_safe(origin: str) -> bool:
-    if not origin:
-        return False
-    try:
-        parsed = urlsplit(origin)
-        port = parsed.port
-    except ValueError:
-        return False
-    return not (
-        parsed.scheme not in {"http", "https"}
-        or not is_loopback_host(parsed.hostname)
-        or parsed.username is not None
-        or parsed.password is not None
-        or parsed.path not in {"", "/"}
-        or parsed.query
-        or parsed.fragment
-        or port == 0
-    )
 
 
 def _host_is_safe(host: str) -> bool:
@@ -51,7 +31,7 @@ def _host_is_safe(host: str) -> bool:
 
 def _origin_matches_request(origin: str, *, scheme: str, host: str) -> bool:
     """Return whether an Origin is the request's exact normalized origin."""
-    if not _origin_is_safe(origin) or scheme not in {"http", "https"}:
+    if not is_loopback_origin(origin) or scheme not in {"http", "https"}:
         return False
     try:
         parsed_origin = urlsplit(origin)
@@ -68,25 +48,17 @@ def _origin_matches_request(origin: str, *, scheme: str, host: str) -> bool:
 
 
 def make_origin_guard(web: Any, *, allow_remote: bool) -> Any:
-    """Build the aiohttp middleware that refuses cross-origin requests.
+    """Return the middleware that lets only our own page, on this computer, ask for anything.
 
-    Four checks layered for defense-in-depth:
+    A page on another site can send requests to this server through the browser of the user. So
 
-    1. ``Host`` must be an exact loopback hostname/address, blocking
-       DNS-rebinding hostnames such as ``localhost.attacker.example``.
-    2. ``Origin`` header, when present, must match the request's exact
-       scheme, hostname, and effective port. Browsers always send Origin
-       on cross-origin fetches, ws upgrades, and POST.
-    3. ``Sec-Fetch-Site`` (set by all modern browsers) must be
-       ``same-origin``, ``same-site``, or ``none`` (top-level nav).
-       Any cross-site value is refused regardless of Origin.
-    4. State-changing methods (POST/PUT/PATCH/DELETE) require an
-       ``application/json`` content type and a present, safe
-       Origin — kills the simple-form-POST CSRF vector that
-       browsers wave through without preflight.
+    1. ``Host`` must be this computer, or a foreign name could point here (DNS rebinding);
+    2. ``Origin``, when the browser sends it, must be exactly this server;
+    3. ``Sec-Fetch-Site`` must not say that the request comes from another site;
+    4. a request that changes something must be JSON and have an ``Origin``, because a plain HTML
+       form can be neither.
 
-    ``allow_remote=True`` disables all four: callers who want
-    network exposure are on their own.
+    ``allow_remote=True`` turns all of this off.
     """
 
     @web.middleware
@@ -112,10 +84,6 @@ def make_origin_guard(web: Any, *, allow_remote: bool) -> Any:
                 return web.Response(
                     status=415, text="state-changing requests must use application/json"
                 )
-            # On state-changing requests, a missing Origin from a
-            # browser is suspicious — refuse rather than trust the
-            # caller blindly.  Server-to-server clients can pass an
-            # explicit same-origin value or use ``allow_remote``.
             if not origin:
                 return web.Response(
                     status=403, text="state-changing requests require an Origin header"

@@ -1,28 +1,17 @@
 from __future__ import annotations
 
 import asyncio
-import importlib.util
-import sys
 import types
 from pathlib import Path
+
+from tests.teaching._lessons import load_script
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "06-streaming-agent"
 
 
-def _load_chapter(monkeypatch):
-    monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(AsyncOpenAI=object))
-    spec = importlib.util.spec_from_file_location(
-        "teaching_06_streaming_agent", CHAPTER / "main.py"
-    )
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 async def test_first_audio_is_recorded_after_transport_accepts_chunk(monkeypatch) -> None:
-    chapter = _load_chapter(monkeypatch)
+    chapter = load_script(CHAPTER / "main.py")
     clock = {"now": 1.0}
     rows: list[dict] = []
     order: list[str] = []
@@ -64,10 +53,8 @@ async def test_first_audio_is_recorded_after_transport_accepts_chunk(monkeypatch
     assert order == ["rejected", "accepted", "first_audio", "accepted"]
 
 
-async def test_first_audio_is_not_recorded_when_transport_rejects_every_chunk(
-    monkeypatch,
-) -> None:
-    chapter = _load_chapter(monkeypatch)
+async def test_first_audio_is_not_recorded_when_transport_rejects_every_chunk() -> None:
+    chapter = load_script(CHAPTER / "main.py")
     rows: list[dict] = []
 
     class FakeJournal:

@@ -49,13 +49,10 @@ Chapters 6 to 9 each remove one piece of what you find here.
 ## Prerequisites
 
 - [Chapter 4](../04-vad-preroll/), for the detector that decides when your turn is over.
-- `uv sync --extra quickstart --extra deepgram --group dev`
-- `OPENAI_API_KEY` and `DEEPGRAM_API_KEY`. Check them with `uv run easycat doctor`, or
-  `uv run easycat doctor --env-file .env` if they live in `.env`; in that case also
-  add `--env-file .env` after `uv run` in the commands below.
-- Live runs may incur charges and send your audio and transcripts to those providers: review your
-  billing and usage limits and their provider data-handling policies, and use non-sensitive test
-  content.
+- `uv sync --extra quickstart --group dev`
+- `OPENAI_API_KEY` and `DEEPGRAM_API_KEY`. If they live in `.env`, add `--env-file .env`
+  after `uv run` in the commands below.
+- Live runs cost money and send your voice to these providers, so say nothing private.
 
 ## Run it
 
@@ -223,7 +220,7 @@ Exercise 1 has you measure the difference.
 ## Deaf while it thinks
 
 There is a second problem that the waterfall does not show. Look at who is waiting. The loop in
-<!-- auto:linkhash src=main.py symbol=collect_turns -->[`collect_turns`](./main.py#L264-L296) reads
+<!-- auto:linkhash src=main.py symbol=collect_turns -->[`collect_turns`](./main.py#L260-L292) reads
 the microphone, and in the middle of that loop it calls `await run_turn(...)`. Until the reply has
 been written and turned into sound, nobody reads the microphone. On a long reply that takes most of
 the playback too: `speak()` stays at most about 5 seconds ahead of the speaker, so it returns only
@@ -260,11 +257,11 @@ own once users interrupt. [Chapter 14](../14-bring-your-own-agent/) is about who
 
 | This chapter | EasyCat | What that prevents |
 |---|---|---|
-| waits for the whole answer | reads the agent's text as it is written and sends it on sentence by sentence (`session/_turn_runner.py`, `session/_tts_scheduler.py`) | seconds of silence that grow with the answer |
-| one loop does everything | the microphone has its own task for the whole call (`session/_audio_router.py`) | a bot that is deaf while it thinks |
+| waits for the whole answer | reads the agent's text as it is written and sends it on sentence by sentence (`session/_spoken_reply.py`, `session/_tts_scheduler.py`) | seconds of silence that grow with the answer |
+| one loop does everything | the microphone has its own task for the whole call (`session/_audio_input.py`) | a bot that is deaf while it thinks |
 | waits for the LLM as long as it takes | gives up after `TimeoutConfig.agent_timeout`, 30 seconds by default (`timeouts.py`) | a call that hangs on a stuck request |
 | no memory | the agent framework keeps the conversation, and EasyCat corrects it after an interruption | "How many people live where?" |
-| prints its own waterfall | `uv run easycat bundles show PATH` prints one per turn | guessing which step is slow |
+| prints its own waterfall | `uv run easycat show PATH` prints one per turn | guessing which step is slow |
 
 One warning. If the agent you give EasyCat is a plain function that returns a finished string,
 EasyCat gets the text all at once and has nothing to send early. You are back in this chapter. To
@@ -316,7 +313,7 @@ Chapter 6 comes first because it removes the biggest bar.
 ```diff
 --- docs/teaching/04-vad-preroll/main.py
 +++ docs/teaching/05-blocking-agent/main.py
-@@ -1,19 +1,17 @@
+@@ -1,25 +1,22 @@
 -"""Chapter 4 — VAD + pre-roll.
 -
 -The same parrot as chapter 3, but it listens to the microphone instead of
@@ -339,15 +336,13 @@ Chapter 6 comes first because it removes the biggest bar.
 +``gap_decomposition_probe.py`` shows the same drawing without a key or microphone.
  
  Dependencies:
-     uv sync --extra quickstart --extra deepgram --group dev
+     uv sync --extra quickstart --group dev
 -    export OPENAI_API_KEY=...      # OpenAI TTS
 -    export DEEPGRAM_API_KEY=...    # Streaming STT
 +    export OPENAI_API_KEY=...
 +    export DEEPGRAM_API_KEY=...
-     uv run easycat doctor
-     uv run easycat doctor --env-file .env         # if keys live in .env
-     uv run easycat doctor --env-file .env --json  # for parseable checks
-@@ -22,7 +20,6 @@
+     If the keys live in `.env`, add `--env-file .env` after `uv run`.
+ """
  
  from __future__ import annotations
  
@@ -355,7 +350,7 @@ Chapter 6 comes first because it removes the biggest bar.
  import asyncio
  import collections
  import os
-@@ -31,33 +28,35 @@
+@@ -28,33 +25,35 @@
  from contextlib import AsyncExitStack
  from pathlib import Path
  
@@ -401,7 +396,7 @@ Chapter 6 comes first because it removes the biggest bar.
  
      def __init__(
          self,
-@@ -90,100 +89,205 @@
+@@ -87,100 +86,204 @@
                  self._preroll.append(chunk)
  
  
@@ -423,10 +418,9 @@ Chapter 6 comes first because it removes the biggest bar.
 +
 +    async def send_audio(self, chunk: AudioChunk) -> bool:
 +        accepted = await self._transport.send_audio(chunk)
-+        normalized = accepted is None or bool(accepted)
-+        if normalized and self.first_audio_at is None:
++        if accepted and self.first_audio_at is None:
 +            self.first_audio_at = time.monotonic()
-+        return normalized
++        return accepted
 +
 +    def pending_playout_ms(self) -> float:
 +        """How much sound the speaker still has to play. ``speak`` asks before each chunk."""
@@ -679,7 +673,7 @@ Chapter 6 comes first because it removes the biggest bar.
      finally:
          if stt is not None:
              try:
-@@ -201,27 +305,8 @@
+@@ -198,27 +301,8 @@
  
  
  async def main() -> None:
@@ -709,7 +703,7 @@ Chapter 6 comes first because it removes the biggest bar.
  
      journal = InMemoryRingBuffer(capacity=10_000)
      transport = LocalTransport(LocalTransportConfig(audio_format=PCM16_MONO_24K))
-@@ -229,24 +314,31 @@
+@@ -226,24 +310,31 @@
      def stt_factory():
          return create_stt("deepgram", sample_rate=24000, event_bus=EventBus())
  

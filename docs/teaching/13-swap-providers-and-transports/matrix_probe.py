@@ -1,8 +1,8 @@
 """Chapter 13 — see what each provider and transport choice really configures.
 
-`main.py` changes one or two arguments per combination. This probe builds the same
-`EasyConfig` objects and prints the settings that EasyCat picked for you as a result.
-The API keys it uses are placeholders: nothing connects to a provider.
+`main.py` changes one or two words per combination. This probe builds the same apps and
+prints the settings that EasyCat picks for them as a result. The API keys it uses are
+placeholders: nothing connects to a provider.
 
     uv run python docs/teaching/13-swap-providers-and-transports/matrix_probe.py
 """
@@ -10,12 +10,14 @@ The API keys it uses are placeholders: nothing connects to a provider.
 from __future__ import annotations
 
 import json
-import os
-from unittest.mock import patch
 
 import main as chapter
 
-from easycat.config import EasyConfig
+from easycat import VoiceApp
+from easycat.server import BrowserServerConfig, TwilioServerConfig
+from easycat.session._resolve import resolve
+from easycat.testing import ScriptedAgent
+from easycat.transports import LocalTransportConfig
 
 PLACEHOLDER_KEYS = {
     "OPENAI_API_KEY": "placeholder",
@@ -23,14 +25,19 @@ PLACEHOLDER_KEYS = {
     "ELEVENLABS_API_KEY": "placeholder",
 }
 PROVIDER_MIXES = ("openai", "deepgram-eleven")
-TRANSPORTS = ("local", "webrtc", "twilio")
+#: What connects one caller in each place.
+TRANSPORTS = {
+    "local": LocalTransportConfig(),
+    "browser": BrowserServerConfig().transport_config(),
+    "twilio": TwilioServerConfig().transport_config(),
+}
 
 
-def describe(config: EasyConfig) -> dict[str, object]:
+def describe(mix: dict[str, str], transport: object) -> dict[str, object]:
     """Pick out the settings that change how a turn feels."""
-    # Making every choice is a step of its own, before EasyCat builds anything.
-    chosen = config._resolve()
-    speech_format = getattr(chosen.tts, "audio_format", None) or chosen.tts.output_format
+    app = VoiceApp(ScriptedAgent(), **mix)
+    # Every session starts with this step: make each choice, before anything is built.
+    chosen = resolve(app, transport, PLACEHOLDER_KEYS)
     return {
         "stt": type(chosen.stt).__name__,
         "tts": type(chosen.tts).__name__,
@@ -38,30 +45,18 @@ def describe(config: EasyConfig) -> dict[str, object]:
         "vad_used_for": "barge-in only" if chosen.stt_ends_turns else "turns and barge-in",
         "smart_turn": chosen.smart_turn.enabled,
         "echo_cancellation": chosen.echo_cancellation.enabled,
-        "speech_sent_at_hz": speech_format.sample_rate,
+        "speech_sent_at_hz": chosen.tts.output_format.sample_rate,
     }
 
 
 def probe() -> dict[str, object]:
-    with patch.dict(os.environ, PLACEHOLDER_KEYS):
-        cells = {
-            f"{mix}-{transport}": describe(
-                EasyConfig(
-                    agent=object(),
-                    transport=chapter.transport_config(transport),
-                    **chapter.provider_mix(mix),
-                )
-            )
-            for mix in PROVIDER_MIXES
-            for transport in TRANSPORTS
-        }
-        flux = EasyConfig(
-            agent=object(),
-            transport=chapter.transport_config("local"),
-            stt="deepgram/flux",
-            tts="elevenlabs",
-        )
-    return {"cells": cells, "stt_that_ends_turns_itself": {"deepgram/flux-local": describe(flux)}}
+    cells = {
+        f"{mix}-{name}": describe(chapter.PROVIDER_MIXES[mix], transport)
+        for mix in PROVIDER_MIXES
+        for name, transport in TRANSPORTS.items()
+    }
+    flux = describe({"stt": "deepgram/flux", "tts": "elevenlabs"}, TRANSPORTS["local"])
+    return {"cells": cells, "stt_that_ends_turns_itself": {"deepgram/flux-local": flux}}
 
 
 if __name__ == "__main__":

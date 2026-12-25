@@ -1,12 +1,10 @@
 "use strict";
 // EasyCat debugger AEC view — classic (non-module) script.
 //
-// Exposes ``window.EasyCatAec = { renderAecView }``, extracted verbatim from
-// the host SPA's inline script so ``index.html`` stays lean.  The host page
-// loads this before its inline script (see the ``<script src>`` in <head>);
-// the render functions resolve the host helpers (``el``, ``$``, ``clear``,
-// ``getJSON``, ``postJSON``, ``state``) from the shared classic-script global
-// scope at call time — exactly as they did inline.
+// Exposes ``window.EasyCatAec = { renderAecView }``.  ``index.html`` loads
+// this file before its inline script; the render functions look up the host
+// helpers (``el``, ``$``, ``clear``, ``getJSON``, ``postJSON``, ``state``) in
+// the shared global scope when they run.
 //
 // SECURITY: this file shares the host SPA's NO-innerHTML invariant.  Every
 // node is built with the host's ``el()`` helper (textContent + URL-sanitised
@@ -15,8 +13,7 @@
 // content is drawn into a ``<canvas>`` 2D context or set as element styles.
 (function (global) {
   // ── AEC view styles ──────────────────────────────────────────────
-  // Extracted out of index.html's inline <style>.  Injected once via a
-  // <style> element whose ``textContent`` carries the rules — NOT innerHTML,
+  // Injected once via a <style> element whose ``textContent`` carries the rules — NOT innerHTML,
   // so the NO-innerHTML invariant holds.  The rules reference the host's
   // ``:root`` CSS variables (``--mono``/``--text``/…), which resolve at paint
   // time regardless of where the <style> node is appended.
@@ -201,19 +198,10 @@
     });
   }
 
-  // Read a record's monotonic timestamp in nanoseconds.  Mirrors the
-  // Python ``record_mono_ns`` helper: exported bundles nest it under
-  // ``timing.mono_ns``, while crash-dump SQLite journals served raw by
-  // ``/api/records`` keep it at the top level.  Nested wins; non-numbers
-  // (including booleans) are ignored; a missing timestamp reads as 0.
+  // The monotonic time of a record in nanoseconds, or 0 when it has none.
   function _aecRecordMonoNs(r) {
-    if (!r) return 0;
-    const timing = r.timing;
-    if (timing && typeof timing === "object" && Number.isFinite(timing.mono_ns)) {
-      return timing.mono_ns;
-    }
-    if (Number.isFinite(r.mono_ns)) return r.mono_ns;
-    return 0;
+    const mono = r && r.timing && r.timing.mono_ns;
+    return Number.isFinite(mono) ? mono : 0;
   }
 
   // Build the turn FSM swimlane from ``turn_state_changed`` records, mapping
@@ -341,19 +329,15 @@
       }
       node.appendChild(header);
 
-      // Three aligned strips when a reference was captured (mic-in /
-      // reference / post-AEC), two otherwise — never claim a strip the
-      // journal can't back.  ``has_reference`` mirrors a non-empty
-      // ``tracks.reference`` frame count from /api/aec.
-      const refFrames =
-        (diag && diag.tracks && diag.tracks.reference &&
-          diag.tracks.reference.frame_count) || 0;
+      // A strip for each track that the recording has.
       node.appendChild(el("div", { class: "aec-section-label" }, "aligned tracks"));
-      node.appendChild(_aecTrackStrip(turnId, "mic-in", "mic", width));
-      if (refFrames > 0) {
-        node.appendChild(_aecTrackStrip(turnId, "reference", "reference", width));
-      }
-      node.appendChild(_aecTrackStrip(turnId, "post-AEC", "tts", width));
+      const tracks = (diag && diag.tracks) || {};
+      [["mic-in", "raw_mic"], ["reference", "reference"], ["post-AEC", "post_aec"]].forEach(
+        ([label, track]) => {
+          if (tracks[track] && tracks[track].frame_count > 0) {
+            node.appendChild(_aecTrackStrip(turnId, label, track, width));
+          }
+        });
 
       if (diag && diag.has_reference) {
         node.appendChild(el("div", { class: "aec-section-label" },

@@ -15,8 +15,6 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# setup-uv exports the requested version as UV_PYTHON, so a plain `uv run` and
-# the `just` recipes use it.
 jobs:
   lint:
     name: Lint (pre-commit)
@@ -26,12 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
-        with:
-          version: "0.13.15"
-          enable-cache: true
-          cache-dependency-glob: "**/uv.lock"
-          python-version: "3.12"
+      - uses: ./.github/actions/setup
       - run: uv sync --locked --group dev
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
@@ -47,22 +40,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
-        with:
-          version: "0.13.15"
-          enable-cache: true
-          cache-dependency-glob: "**/uv.lock"
-          python-version: "3.12"
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3  # v4.0.0
-        with:
-          just-version: "1.59.0"
+      - uses: ./.github/actions/setup
       - run: uv sync --locked --group dev
       - run: just typecheck
       - name: Check the public types from a consumer's side
         run: uv run pytest -q tests/typecheck/test_consumer_contracts.py
 
-  # The oldest and newest supported Python. The coverage job runs the same tests
-  # on 3.12, and nightly-validation.yml runs the whole suite on every supported version.
+  # The oldest and the newest supported Python, and coverage with the one between.
+  # nightly-validation.yml runs the whole suite on every supported version.
   test:
     name: Test (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
@@ -70,51 +55,30 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.15"]
+        include:
+          - python-version: "3.11"
+            recipe: test-fast
+          - python-version: "3.12"
+            recipe: coverage
+          - python-version: "3.15"
+            recipe: test-fast
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+      - uses: ./.github/actions/setup
         with:
-          version: "0.13.15"
-          enable-cache: true
-          cache-dependency-glob: "**/uv.lock"
           python-version: ${{ matrix.python-version }}
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3  # v4.0.0
-        with:
-          just-version: "1.59.0"
       - run: uv sync --locked --group dev
-      - run: just test-fast
+      - run: just ${{ matrix.recipe }}
       - run: just test-serial
-
-  coverage:
-    name: Test with coverage (Python 3.12)
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
-        with:
-          version: "0.13.15"
-          enable-cache: true
-          cache-dependency-glob: "**/uv.lock"
-          python-version: "3.12"
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3  # v4.0.0
-        with:
-          just-version: "1.59.0"
-      - run: uv sync --locked --group dev
-      - run: just coverage
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
-        if: always()
+        if: ${{ !cancelled() && matrix.recipe == 'coverage' }}
         with:
           name: coverage-${{ github.run_id }}-${{ github.run_attempt }}
           path: coverage.xml
 
-  # The browser and phone servers need these extras. Without them most of the
-  # socket tests skip.
+  # Without these extras most of the socket tests skip, and so do the examples.
   integration:
     name: Socket and contract tests
     runs-on: ubuntu-latest
@@ -126,23 +90,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
-        with:
-          version: "0.13.15"
-          enable-cache: true
-          cache-dependency-glob: "**/uv.lock"
-          python-version: "3.12"
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3  # v4.0.0
-        with:
-          just-version: "1.59.0"
+      - uses: ./.github/actions/setup
       - run: >-
           uv sync --locked --group dev
           --extra browser --extra twilio --extra telnyx
+          --extra openai-agents --extra langchain --extra langgraph
       - run: just test-socket
       - run: just test-contracts
-      - name: Test who the FastAPI phone examples let in
-        run: >-
-          uv run pytest -q tests/examples/test_fastapi_phone_examples.py --fail-on-skip
+      - name: Run the examples
+        run: uv run pytest -q tests/examples --fail-on-skip
 
   minimum-dependencies:
     name: Minimum direct dependencies
@@ -156,15 +112,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
-        with:
-          version: "0.13.15"
-          enable-cache: true
-          cache-dependency-glob: "**/uv.lock"
-          python-version: "3.12"
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3  # v4.0.0
-        with:
-          just-version: "1.59.0"
+      - uses: ./.github/actions/setup
       - name: Resolve the oldest allowed version of every direct dependency
         run: >-
           uv sync --resolution lowest-direct --upgrade --group dev
@@ -184,6 +132,7 @@ jobs:
           tests/agents/test_langchain_bridge_stream_config.py
           tests/agents/test_langchain_bridge_interruption.py
           tests/agents/test_langchain_bridge_invoke.py
+          tests/transports/test_websocket_connection.py
           tests/transports/test_websocket_transport.py
           tests/core/test_reconnecting_ws.py
           tests/stt/test_stt_openai.py
@@ -206,11 +155,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
-        with:
-          version: "0.13.15"
-          enable-cache: true
-          python-version: "3.12"
+      - uses: ./.github/actions/setup
       # A pip-style install, because this checks what a user gets from the extra
       # rather than what the lock pins.
       - run: uv venv .venv-langchain
@@ -229,12 +174,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
-        with:
-          version: "0.13.15"
-          enable-cache: true
-          cache-dependency-glob: "**/uv.lock"
-          python-version: "3.12"
+      - uses: ./.github/actions/setup
       - run: uv build
       - name: Enforce the 13 MiB wheel limit
         run: python scripts/check_wheel_size.py dist/*.whl
@@ -251,12 +191,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
-        with:
-          version: "0.13.15"
-          enable-cache: true
-          cache-dependency-glob: "**/uv.lock"
-          python-version: "3.12"
+      - uses: ./.github/actions/setup
       - run: uv sync --locked --group dev
       - run: >-
           uv run pytest -q tests/cli/e2e/test_generated_project_wheel.py

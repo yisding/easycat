@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
-import sys
 from pathlib import Path
 
 from easycat.audio.format import PCM16_MONO_24K, AudioChunk
@@ -11,19 +9,10 @@ from easycat.events import TTSEvent, TTSEventType
 from easycat.journal import InMemoryRingBuffer
 from easycat.recipes import speak
 from easycat.tts.input import TTSInput
+from tests.teaching._lessons import load_script
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "03-parrot-naive"
-
-
-def _load_main():
-    path = CHAPTER / "main.py"
-    spec = importlib.util.spec_from_file_location("teaching_ch03_delivery", path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 class ThreeChunkTTS:
@@ -56,7 +45,7 @@ async def test_speak_counts_accepted_and_rejected_chunks() -> None:
 
 
 def test_parrot_delivery_record_preserves_rejections(capsys) -> None:
-    chapter = _load_main()
+    chapter = load_script(CHAPTER / "main.py")
     journal = InMemoryRingBuffer(capacity=10)
 
     chapter.record_delivery(

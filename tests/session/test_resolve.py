@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import textwrap
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -15,9 +16,9 @@ import pytest
 
 from easycat.app import VoiceApp
 from easycat.audio.echo_cancellation import EchoCancellationConfig, PassthroughAEC
-from easycat.audio.format import PCM16_MONO_8K, PCM16_MONO_16K
+from easycat.audio.format import PCM16_MONO_8K, PCM16_MONO_16K, AudioFormat
 from easycat.audio.noise_reduction import NoiseReducerConfig, PassthroughNoiseReducer
-from easycat.errors import EasyCatError, EasyConfigError
+from easycat.errors import ConfigError, EasyCatError
 from easycat.session import _resolve
 from easycat.session._resolve import (
     Problem,
@@ -28,23 +29,33 @@ from easycat.session._resolve import (
     unshareable_settings,
 )
 from easycat.session._silent import NoopSTT, NoopTTS, NoopVAD
-from easycat.session.actions import SessionActions
+from easycat.session.actions import CoreSessionActionExecutor, SessionActions
 from easycat.session.debug import DebugConfig
 from easycat.session.turn_manager import TurnMode, TurnTakingConfig
 from easycat.smart_turn import SmartTurnConfig
+from easycat.stt.cartesia import CartesiaSTTConfig
 from easycat.stt.deepgram import DeepgramSTTConfig
+from easycat.stt.elevenlabs import ElevenLabsSTTConfig
 from easycat.stt.openai_realtime import OpenAIRealtimeSTTConfig
-from easycat.telephony.config import OutboundCallConfig, TelephonyConfig
-from easycat.telephony.retry import RetryStrategyConfig
+from easycat.telephony.config import (
+    OutboundCallConfig,
+    TelephonyConfig,
+    VoicemailDetectionConfig,
+)
+from easycat.text.processors import MarkdownStripProcessor
 from easycat.timeouts import TimeoutConfig
 from easycat.transports.local import LocalTransportConfig
 from easycat.transports.telnyx import TelnyxTransportConfig
-from easycat.transports.twilio import TwilioTransportConfig
+from easycat.transports.twilio import TwilioConnectionTransport, TwilioTransportConfig
 from easycat.transports.webrtc_config import WebRTCTransportConfig
 from easycat.transports.websocket import WebSocketTransportConfig
 from easycat.transports.webtransport_config import WebTransportTransportConfig
+from easycat.tts.cartesia import CartesiaTTSConfig
+from easycat.tts.deepgram import DeepgramTTSConfig
+from easycat.tts.elevenlabs import ElevenLabsTTSConfig
 from easycat.tts.openai import OpenAITTSConfig
 from easycat.vad import VADConfig
+from tests._fakes import FakeTransport
 
 KEYS = {"OPENAI_API_KEY": "openai-key", "DEEPGRAM_API_KEY": "deepgram-key"}
 
@@ -148,7 +159,7 @@ def test_resolving_needs_no_optional_package_no_network_and_no_device() -> None:
 
 
 def _logging_state() -> list[tuple[str, int, bool, tuple[int, ...]]]:
-    loggers = [logging.getLogger(), *map(logging.getLogger, ("easycat", "easycat.config"))]
+    loggers = [logging.getLogger(), *map(logging.getLogger, ("easycat", "easycat.session"))]
     return [(log.name, log.level, log.propagate, tuple(map(id, log.handlers))) for log in loggers]
 
 
@@ -227,6 +238,22 @@ def test_an_unknown_provider_name_raises() -> None:
         resolve(_bot(stt="nobody"), SOCKET, KEYS)
 
 
+def test_an_error_that_a_provider_explains_itself_is_not_wrapped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    explained = ConfigError("choose a model that speaks French")
+
+    def config_cls(**_options: object) -> DeepgramSTTConfig:
+        raise explained
+
+    specs = _resolve.STT_PROVIDERS.specs
+    monkeypatch.setitem(specs, "deepgram", replace(specs["deepgram"], config_cls=config_cls))
+
+    with pytest.raises(ConfigError) as raised:
+        resolve(_bot(stt="deepgram"), SOCKET, KEYS)
+    assert raised.value is explained
+
+
 def test_providers_the_caller_built_pass_through() -> None:
     providers = {
         "stt": NoopSTT(),
@@ -259,11 +286,49 @@ def test_the_transport_decides_about_echo(where: Any, cancels: bool) -> None:
         assert chosen.enabled is given
 
 
-def test_the_tts_speaks_the_format_the_transport_plays() -> None:
-    assert resolve(_bot(), TWILIO, KEYS).tts.output_format == PCM16_MONO_8K
-    assert resolve(_bot(), SOCKET, KEYS).tts.output_format == PCM16_MONO_16K
+class _SpeakerPhone(FakeTransport):
+    default_echo_cancellation_enabled = True
 
-    chosen = OpenAITTSConfig(output_format=PCM16_MONO_16K)
+
+def test_a_transport_of_your_own_can_ask_for_echo_cancellation() -> None:
+    assert resolve(_bot(), _SpeakerPhone(), KEYS).echo_cancellation.enabled is True
+    assert resolve(_bot(), FakeTransport(), KEYS).echo_cancellation.enabled is False
+
+
+@pytest.mark.parametrize(
+    ("where", "tts", "sample_rate", "output_format"),
+    [
+        (SOCKET, "openai", 24_000, PCM16_MONO_16K),
+        (SOCKET, "deepgram", 16_000, PCM16_MONO_16K),
+        (SOCKET, "cartesia", 16_000, PCM16_MONO_16K),
+        (SOCKET, "elevenlabs", 16_000, PCM16_MONO_16K),
+        (TWILIO, "openai", 24_000, PCM16_MONO_8K),
+        (TWILIO, "deepgram", 8_000, PCM16_MONO_8K),
+        (TWILIO, "cartesia", 8_000, PCM16_MONO_8K),
+        # ElevenLabs has no 8 kHz PCM, so EasyCat resamples.
+        (TWILIO, "elevenlabs", 16_000, PCM16_MONO_8K),
+        (TwilioConnectionTransport(None), "deepgram", 8_000, PCM16_MONO_8K),
+    ],
+    ids=lambda value: (
+        type(value).__name__ if hasattr(value, "preferred_tts_output_format") else None
+    ),
+)
+def test_the_tts_speaks_the_format_the_transport_plays(
+    where: Any, tts: str, sample_rate: int, output_format: AudioFormat
+) -> None:
+    resolved = resolve(_bot(tts=tts), where, {}).tts
+
+    # OpenAI always answers with 24 kHz, so its config has no rate to choose.
+    assert getattr(resolved, "sample_rate", 24_000) == sample_rate
+    assert resolved.output_format == output_format
+
+
+@pytest.mark.parametrize(
+    "config_class", [OpenAITTSConfig, DeepgramTTSConfig, CartesiaTTSConfig, ElevenLabsTTSConfig]
+)
+def test_the_tts_keeps_a_format_its_author_chose(config_class: Any) -> None:
+    chosen = config_class(output_format=PCM16_MONO_16K)
+
     assert resolve(_bot(tts=chosen), TWILIO, KEYS).tts.output_format == PCM16_MONO_16K
 
 
@@ -295,15 +360,33 @@ def test_smart_turn_is_on_by_default_only_for_a_microphone(
         ({"stt": "openai-realtime"}, False),
         ({"smart_turn": True}, False),
         ({"turn_taking": TurnTakingConfig(mode=TurnMode.PUSH_TO_TALK)}, False),
-        ({"telephony": TelephonyConfig(enable_voicemail_detector=True)}, False),
         ({"telephony": TelephonyConfig()}, True),
     ],
-    ids=["native", "not-native", "smart-turn", "push-to-talk", "voicemail", "plain-phone"],
+    ids=["native", "not-native", "smart-turn", "push-to-talk", "plain-phone"],
 )
 def test_an_stt_that_can_end_turns_does_so(settings: dict[str, Any], expected: bool) -> None:
     resolved = resolve(_bot(**{"stt": FLUX, **settings}), SOCKET, KEYS)
 
     assert resolved.stt_ends_turns is expected
+
+
+@pytest.mark.parametrize(
+    ("stt", "ends_turns"),
+    [
+        ("deepgram/flux", True),
+        ("deepgram/nova-3", False),
+        ("cartesia", True),
+        ("cartesia/ink-2", True),
+        ("cartesia/ink-whisper", False),
+        # ink-2 speaks only English, so another language gets ink-whisper.
+        (CartesiaSTTConfig(language="fr"), False),
+        ("elevenlabs", True),
+        (ElevenLabsSTTConfig(commit_strategy="manual"), False),
+        ("openai", False),
+    ],
+)
+def test_which_stt_models_end_turns(stt: Any, ends_turns: bool) -> None:
+    assert resolve(_bot(stt=stt), MIC, {}).stt_ends_turns is ends_turns
 
 
 def test_the_choice_does_not_wait_for_the_key() -> None:
@@ -314,7 +397,7 @@ def test_the_choice_does_not_wait_for_the_key() -> None:
 
 
 def test_smart_turn_must_be_a_switch_or_settings() -> None:
-    with pytest.raises(EasyConfigError, match="smart_turn must be a bool or SmartTurnConfig"):
+    with pytest.raises(ConfigError, match="smart_turn must be a bool or SmartTurnConfig"):
         resolve(_bot(smart_turn="yes"), SOCKET, KEYS)
 
 
@@ -335,8 +418,7 @@ def test_the_smart_turn_threshold_reaches_turn_taking_unless_that_sets_one() -> 
 
 
 def test_a_later_change_does_not_reach_the_resolved_settings() -> None:
-    retry = RetryStrategyConfig(max_retries=4)
-    outbound = OutboundCallConfig(from_number="+15551234567", retry_strategy=retry)
+    outbound = OutboundCallConfig(from_number="+15551234567")
     turn_taking, timeouts, servers = (
         TurnTakingConfig(),
         TimeoutConfig(),
@@ -353,17 +435,30 @@ def test_a_later_change_does_not_reach_the_resolved_settings() -> None:
         KEYS,
     )
 
-    retry.max_retries = 1
     outbound.from_number = "+15550000000"
     turn_taking.pre_roll_ms = 1
     timeouts.agent_timeout = 1.0
     servers.clear()
 
-    assert resolved.telephony.outbound.retry_strategy.max_retries == 4
     assert resolved.telephony.outbound.from_number == "+15551234567"
     assert resolved.turn_taking.pre_roll_ms == TurnTakingConfig().pre_roll_ms
     assert resolved.timeouts.agent_timeout == TimeoutConfig().agent_timeout
     assert resolved.mcp_servers == ("https://tools.example",)
+
+
+def test_the_copies_keep_the_class_of_the_phone_settings() -> None:
+    class Phone(TelephonyConfig):
+        pass
+
+    class Outbound(OutboundCallConfig):
+        pass
+
+    phone = Phone(outbound=Outbound(from_number="+15551234567"))
+
+    telephony = resolve(_bot(telephony=phone), SOCKET, KEYS).telephony
+
+    assert telephony is not phone
+    assert (type(telephony), type(telephony.outbound)) == (Phone, Outbound)
 
 
 # ── What a session records ───────────────────────────────────────────
@@ -400,7 +495,7 @@ def test_the_environment_wins_about_recording_the_echo_reference(
 
 def test_a_debug_level_is_short_for_debug_settings() -> None:
     assert resolve(_bot(debug="full"), "text", {}).debug == DebugConfig(level="full")
-    with pytest.raises(EasyConfigError, match="Invalid debug='loud'"):
+    with pytest.raises(ConfigError, match="Invalid debug='loud'"):
         resolve(_bot(debug="loud"), "text", {})
 
 
@@ -425,6 +520,11 @@ class _SyncAgent:
         return text
 
 
+class _YieldingAgent:
+    async def run(self, text: str) -> AsyncIterator[str]:
+        yield text
+
+
 class _TenantWorkflow:
     async def on_user_turn(self, text: str, tenant: str) -> str:
         return text
@@ -435,9 +535,10 @@ class _TenantWorkflow:
     [
         (3, "int is not an agent. Pass an agent of"),
         (_SyncAgent(), "_SyncAgent.run must be async"),
+        (_YieldingAgent(), "_YieldingAgent.run yields its answer. Return the whole text"),
         (_TenantWorkflow(), "2 required positional parameters"),
     ],
-    ids=["int", "sync", "workflow"],
+    ids=["int", "sync", "yields", "workflow"],
 )
 @pytest.mark.parametrize("shared", [False, True])
 def test_an_object_that_cannot_answer_is_a_problem(agent: Any, message: str, shared: bool) -> None:
@@ -490,7 +591,7 @@ def test_one_problem_raises_its_own_error() -> None:
 def test_several_problems_are_listed_together(installed: set[str]) -> None:
     problems = resolve(_bot(smart_turn=True), SOCKET, {}).problems
 
-    with pytest.raises(EasyConfigError) as raised:
+    with pytest.raises(ConfigError) as raised:
         raise_problems(problems, "Not yet:")
 
     headline, *lines = raised.value.message.splitlines()
@@ -589,6 +690,15 @@ def test_a_pre_roll_shorter_than_the_speech_onset_is_a_warning() -> None:
 
     button = TurnTakingConfig(pre_roll_ms=200, mode=TurnMode.PUSH_TO_TALK)
     assert _found(resolve(_bot(vad=vad, turn_taking=button), SOCKET, KEYS), "settings") == {}
+    assert _found(resolve(_bot(), SOCKET, KEYS), "settings") == {}
+
+
+def test_the_pre_roll_matters_to_barge_in_too() -> None:
+    """The VAD still hears the caller interrupt when the STT ends the turns."""
+    short = TurnTakingConfig(pre_roll_ms=0)
+    bot = _bot(stt=FLUX, turn_taking=short)
+
+    assert "turn_taking" in _found(resolve(bot, SOCKET, KEYS), "settings")
 
 
 def test_objects_that_belong_to_one_call_cannot_be_shared() -> None:
@@ -615,46 +725,67 @@ def test_a_value_for_another_setting_is_not_shareable(setting: str, value: Any) 
     assert unshareable_settings(_bot(**{"agent": None, setting: value})) == [setting]
 
 
-def test_raise_first_skips_warnings_and_other_kinds() -> None:
-    keyless = resolve(_bot(), SOCKET, {})
-
-    keyless.raise_first("missing-agent", "settings")
-    with pytest.raises(EasyCatError, match="OPENAI_API_KEY"):
-        keyless.raise_first("missing-agent", "missing-key")
-
-    short = _bot(turn_taking=TurnTakingConfig(pre_roll_ms=1))
-    resolve(short, SOCKET, KEYS).raise_first("settings")
-
-
 # ── Values that are wrong everywhere ─────────────────────────────────
 
 
-def _changed_later(**settings: Any) -> TelephonyConfig:
-    """Phone settings that were valid when they were made."""
-    telephony = TelephonyConfig()
-    for name, value in settings.items():
-        setattr(telephony, name, value)
-    return telephony
+def _changed_later(settings: Any, **changes: Any) -> Any:
+    """Settings that were valid when they were made."""
+    for name, value in changes.items():
+        setattr(settings, name, value)
+    return settings
+
+
+def _phone(**changes: Any) -> dict[str, TelephonyConfig]:
+    return {"telephony": _changed_later(TelephonyConfig(), **changes)}
+
+
+def _outbound(**changes: Any) -> dict[str, TelephonyConfig]:
+    outbound = _changed_later(OutboundCallConfig(from_number="+15551234567"), **changes)
+    return _phone(outbound=outbound)
 
 
 @pytest.mark.parametrize(
     ("settings", "message"),
     [
         ({"mcp_servers": "https://tools.example"}, "wrap it in a list"),
+        ({"mcp_servers": b"https://tools.example"}, "wrap it in a list"),
+        ({"mcp_servers": 42}, "Must be a list of URI strings"),
+        ({"mcp_servers": [None]}, "Must be a string"),
         ({"mcp_servers": ["ftp://tools.example"]}, "Must start with one of"),
         ({"timeouts": 60}, "timeouts must be a TimeoutConfig"),
-        ({"telephony": {}}, "telephony must be a TelephonyConfig"),
         ({"on_agent_failure": " "}, "must not be empty"),
+        ({"on_agent_failure": 42}, "on_agent_failure must be text, a callable, or None"),
         ({"greeting": 3}, "greeting must be text"),
         ({"agent_runner": 30}, "agent_runner must be an AgentRunnerConfig"),
-        ({"telephony": _changed_later(caller_id_exposure="everyone")}, "caller_id_exposure"),
         ({"session_actions": "end_call"}, "session_actions must be a SessionActions"),
+        ({"output_processors": MarkdownStripProcessor()}, "a list of objects that have process"),
+        ({"output_processors": [str.upper]}, "a list of objects that have process"),
+        ({"action_executors": [CoreSessionActionExecutor]}, "a list of objects that have execute"),
+        ({"telephony": {}}, "telephony must be a TelephonyConfig"),
+        (_phone(caller_id_exposure="everyone"), "caller_id_exposure"),
+        (_phone(enable_dtmf_aggregator="false"), "enable_dtmf_aggregator must be a boolean"),
+        (_phone(outbound=object()), "telephony.outbound must be an OutboundCallConfig"),
+        (_outbound(max_call_duration_s=0), "max_call_duration_s must be positive"),
+        (_outbound(classification_gate="false"), "classification_gate must be a boolean"),
+        (
+            _outbound(
+                voicemail_detection=_changed_later(VoicemailDetectionConfig(), mode="detect_end")
+            ),
+            "voicemail_detection.mode",
+        ),
     ],
 )
 @pytest.mark.parametrize("where", ["text", SOCKET], ids=["text", "audio"])
 def test_a_wrong_value_raises(where: Any, settings: dict[str, Any], message: str) -> None:
-    with pytest.raises(EasyConfigError, match=message):
+    with pytest.raises(ConfigError, match=message):
         resolve(_bot(**settings), where, KEYS)
+
+
+def test_a_timeout_that_was_changed_to_a_wrong_value_raises() -> None:
+    timeouts = _changed_later(TimeoutConfig(), agent_timeout=0.0)
+
+    with pytest.raises(ValueError, match="agent_timeout must be a finite positive number"):
+        resolve(_bot(timeouts=timeouts), SOCKET, KEYS)
 
 
 @pytest.mark.parametrize(
@@ -668,7 +799,7 @@ def test_a_wrong_value_raises(where: Any, settings: dict[str, Any], message: str
     ],
 )
 def test_a_wrong_value_raises_where_there_is_audio(settings: Any, message: str) -> None:
-    with pytest.raises(EasyConfigError, match=message):
+    with pytest.raises(ConfigError, match=message):
         resolve(_bot(**settings), SOCKET, KEYS)
 
 

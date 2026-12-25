@@ -1,4 +1,4 @@
-"""Keep latency-sensitive teaching and CLI examples on one current model tier."""
+"""Keep latency-sensitive teaching examples on one current model tier."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ import ast
 import inspect
 from pathlib import Path
 
-from easycat.cli import console
 from easycat.testing.turns import assert_llm_judge
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -41,7 +40,6 @@ def _model_assignments(path: Path) -> set[str]:
 
 
 def test_latency_sensitive_agent_defaults_share_current_model_tier() -> None:
-    assert console._LIVE_AGENT_MODEL == EXPECTED_MODEL
     assert inspect.signature(assert_llm_judge).parameters["model"].default == EXPECTED_MODEL
 
     for relative_path in TEACHING_MODEL_SOURCES:

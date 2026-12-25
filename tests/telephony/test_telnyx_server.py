@@ -1,11 +1,4 @@
-"""Telnyx voice-app server: webhook auth, token minting, media lifecycle.
-
-All tests are offline: the aiohttp/websockets seams are monkeypatched (or
-driven with fakes from ``tests/transports/test_telnyx_transport.py``) so no
-real socket is opened, and ``per_session`` returns a fake session in the
-media-lifecycle tests. The Ed25519 signatures use freshly generated
-keys; the answer command is captured through a fake Call Control client.
-"""
+"""The Telnyx server without a network: signed webhooks, stream tokens and media."""
 
 from __future__ import annotations
 
@@ -51,10 +44,8 @@ from tests.telephony._voice_server_harness import (
     capture_serve,
     install_every_extra,
 )
-from tests.transports.test_telnyx_transport import (
-    _ScriptedTelnyxWebSocket,
-    _start_msg,
-)
+from tests.transports._sockets import FakeSocket
+from tests.transports.test_telnyx_transport import _start_msg
 
 
 @pytest.fixture(autouse=True)
@@ -71,9 +62,6 @@ def _clear_telnyx_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "TELNYX_STREAM_URL",
         "TELNYX_API_KEY",
         "TELNYX_PUBLIC_KEY",
-        "TELNYX_CONNECTION_ID",
-        "TELNYX_WS_PORT",
-        "TELNYX_MAX_SESSIONS",
         "TELNYX_START_TIMEOUT_S",
         "TELNYX_DRAIN_TIMEOUT_S",
         "TELNYX_FORCE_SHUTDOWN_TIMEOUT_S",
@@ -114,11 +102,7 @@ def signed_request(
     signature: str | None = None,
     omit_signature: bool = False,
 ) -> Any:
-    """Build a fake aiohttp request carrying Telnyx signature headers.
-
-    Signs ``{timestamp}|{body}`` with the current clock unless *signature* is
-    given verbatim or *omit_signature* drops the header entirely.
-    """
+    """Build a webhook request, signed now unless an argument says otherwise."""
     resolved_timestamp = timestamp if timestamp is not None else str(int(time.time()))
     headers = {TELNYX_WEBHOOK_TIMESTAMP_HEADER: resolved_timestamp}
     if not omit_signature:
@@ -348,7 +332,7 @@ def test_nonfinite_start_timeout_raises_value_error(start_timeout_s: float) -> N
 @pytest.mark.parametrize("field", ["drain_timeout_s", "force_shutdown_timeout_s"])
 @pytest.mark.parametrize("bad_value", [float("nan"), float("inf"), -1.0])
 def test_invalid_shutdown_timeouts_raise_value_error(field: str, bad_value: float) -> None:
-    """Shutdown timeouts are validated before any listener binds (gh 1259)."""
+    """Shutdown timeouts are validated before any listener binds."""
     with pytest.raises(ValueError, match=field):
         default_config(**{field: bad_value})
 
@@ -670,7 +654,7 @@ def test_answer_command_failure_returns_502(
 # ── Media lifecycle (scripted socket end-to-end) ──────────────────
 
 
-class _ScriptedServerSocket(_ScriptedTelnyxWebSocket):
+class _ScriptedServerSocket(FakeSocket):
     """Adds the ``wait_closed`` seam the session runtime awaits."""
 
     async def wait_closed(self) -> None:
@@ -732,34 +716,6 @@ def test_media_listener_accepts_token_bound_socket_end_to_end(
     assert len(created) == 1
     assert events == ["start", "stop"]
     assert harness.media_server.closed is True
-
-
-def test_each_session_can_end_its_call(
-    monkeypatch: pytest.MonkeyPatch, answered: list[tuple[str, dict[str, Any]]]
-) -> None:
-    """Telnyx keeps a call open when the audio stream closes."""
-    api_keys: list[str] = []
-
-    def per_session(app: VoiceApp, _transport: Any) -> _FakeSession:
-        assert app.telephony is not None and app.telephony.telnyx_actions is not None
-        api_keys.append(app.telephony.telnyx_actions.api_key)
-        return _FakeSession([])
-
-    harness = _harness(monkeypatch)
-
-    async def _body(h: ServerHarness) -> None:
-        request = signed_request(Ed25519PrivateKey.generate(), call_initiated_body("CC1"))
-        await h.web.routes["/telnyx"](request)
-        token = parse_qs(urlsplit(answered[0][1]["stream_url"]).query)["EasyCatStreamToken"][0]
-        ws = _ScriptedServerSocket(
-            _start_msg(call_control_id="CC1"), path=f"/?EasyCatStreamToken={token}"
-        )
-        ws.release.set()
-        await h.media_handler(ws)
-
-    asyncio.run(harness.run(default_config(), _body, per_session))
-
-    assert api_keys == ["telnyx-key"]
 
 
 def test_stream_token_is_single_use_and_call_bound(

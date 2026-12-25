@@ -1,27 +1,9 @@
-"""Typed late-binding wiring between a Session and its collaborators.
+"""What the parts of a session can ask the session for.
 
-The Session collaborators (AudioRouter, STTCommitter, TTSScheduler,
-TurnRunner) need to read live Session state —
-the active turn, the running flag, the enable_* knobs, the provider
-getters, ``emit`` and so on.  Rather than passing each
-collaborator its own pile of bare ``Callable[[], Any]`` lambdas
-(re-derived inline in the constructor, in an order that was enforced
-only by comments), Session builds a single :class:`SessionWiringContext`
-once and hands the same typed object to every collaborator.
-
-Two wins:
-
-- The dependency surface is one named, type-checkable object instead of
-  ~40 scattered lambdas, so a newcomer can read the wiring in one place.
-- There is no construction-order footgun: the context holds *getters*
-  that resolve live state when called, so a collaborator can reference
-  (say) ``current_turn()`` before another collaborator that also reads
-  the turn pointer has been constructed.
-
-This module also holds :class:`_SessionTurnHandle`, the tiny
-:class:`~easycat.session._turn_context.TurnHandle` adapter that forwards the
-turn pointer reads-and-writes onto Session — it is wiring glue, not
-Session core.
+``AudioInput``, ``STTCommitter``, ``TTSScheduler`` and the others read the active turn,
+the running flag, the providers and so on from one :class:`SessionWiringContext`. It
+holds functions and not values, so a part always gets the current value, and can be
+constructed before the part that answers.
 """
 
 from __future__ import annotations
@@ -41,12 +23,7 @@ if TYPE_CHECKING:
 
 
 class _SessionTurnHandle:
-    """Tiny adapter exposing :class:`TurnHandle` on a Session.
-
-    Session is the single authority on the active turn; this adapter forwards
-    :class:`TurnHandle` reads/writes onto the Session attributes so TurnRunner
-    can use the protocol without holding a Session reference directly.
-    """
+    """The active turn of a session, for the parts that may read and change it."""
 
     __slots__ = ("_session",)
 
@@ -56,10 +33,6 @@ class _SessionTurnHandle:
     @property
     def current(self) -> TurnContext | None:
         return self._session._turn
-
-    @property
-    def no_turn(self) -> TurnContext:
-        return self._session._no_turn
 
     def begin(
         self,
@@ -80,13 +53,7 @@ class _SessionTurnHandle:
 
 @dataclass(frozen=True)
 class SessionWiringContext:
-    """Typed late-binding accessors collaborators read off the live Session.
-
-    Built once from a Session and passed to every collaborator
-    constructor in place of the per-collaborator lambdas.  Every field is
-    a getter/setter/callback that resolves live state when called, so the
-    object can be constructed before all collaborators exist.
-    """
+    """Functions that read a session, or ask it to do something."""
 
     # ── Turn pointer / correlation ───────────────────────────────
     current_turn: Callable[[], TurnContext | None]
@@ -112,19 +79,13 @@ class SessionWiringContext:
     stt: Callable[[], STTProvider]
     tts: Callable[[], TTSProvider]
 
-    # Inbound STT track label declared by the transport (e.g. Twilio's
-    # ``"inbound"``), or ``None`` for transports that do not guarantee
-    # inbound-only capture.  The committer stamps it onto STTFinal/STTPartial
-    # events the provider leaves unlabeled so telephony classifiers can trust
-    # the track in production.
+    # The track that the transport promises to carry only the caller (Twilio's
+    # ``"inbound"``), or None. It labels transcripts for the telephony classifiers.
     stt_track_label: Callable[[], str | None]
 
     # ── Session-owned services ───────────────────────────────────
     session_actions: Callable[[], SessionActions | None]
     drain_session_actions: Callable[[], Awaitable[bool]]
-    #: Discard a cancelled turn's queued actions, emitting one
-    #: ``SessionActionFailed`` per dropped action and clearing the barge-in
-    #: guard (gh 1099).
     fence_session_actions: Callable[[str], Awaitable[None]]
     caller_id_system_message: Callable[[], str | None]
 
@@ -134,29 +95,19 @@ class SessionWiringContext:
 
     # ── Lifecycle verbs ──────────────────────────────────────────
     cancel_turn: Callable[..., Awaitable[None]]
-    cut_off_tts_for_text_replacement: Callable[[], Awaitable[None]]
+    cancel_tts_playback: Callable[[], Awaitable[None]]
     stop: Callable[[], Awaitable[None]]
 
 
 def _coerce_track_label(value: Any) -> str | None:
-    """Return a non-empty string track label, else ``None``.
-
-    Guards against a transport declaring a non-string or empty
-    ``inbound_stt_track`` so the committer never stamps a bogus track.
-    """
+    """Return a non-empty string track label, else ``None``."""
     if isinstance(value, str) and value:
         return value
     return None
 
 
 def build_wiring(session: Session) -> SessionWiringContext:
-    """Capture the live late-binding accessors off ``session``.
-
-    The getters close over ``session`` so each call resolves the current
-    value — the running flag, the active turn, the swapped-in agent, etc.
-    ``stop`` is re-read each call so test patches via
-    ``session.stop = AsyncMock(...)`` stay observable to the runner.
-    """
+    """Return the wiring of ``session``."""
 
     def _clear_turn() -> None:
         session._turn_lifecycle.clear_identity()
@@ -171,7 +122,7 @@ def build_wiring(session: Session) -> SessionWiringContext:
         with_correlation=session._with_correlation,
         emit=session._emit,
         is_running=lambda: session._is_running,
-        input_ended=session._on_input_ended,
+        input_ended=session._lifecycle.input_ended,
         is_gated=lambda: session._is_gated,
         agent_on_hold=lambda: session.agent_on_hold,
         is_stt_active=lambda: session._stt_committer.is_active,
@@ -185,13 +136,13 @@ def build_wiring(session: Session) -> SessionWiringContext:
             getattr(session.transport, "inbound_stt_track", None)
         ),
         session_actions=lambda: session._session_actions,
-        drain_session_actions=session._drain_session_actions,
-        fence_session_actions=session._fence_session_actions,
+        drain_session_actions=session._action_runner.drain,
+        fence_session_actions=session._action_runner.fence,
         caller_id_system_message=session._caller_id.system_message,
         clear_turn=_clear_turn,
-        reset_turn_state=session._reset_turn_state,
+        reset_turn_state=session._cancellation.reset_turn_state,
         cancel_turn=session.cancel_turn,
-        cut_off_tts_for_text_replacement=session._cut_off_tts_for_text_replacement,
+        cancel_tts_playback=session._cancellation.cancel_tts_playback,
         stop=lambda: session.stop(),
     )
 

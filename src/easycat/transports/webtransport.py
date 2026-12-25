@@ -1,97 +1,32 @@
-"""WebTransport (HTTP/3 over QUIC) transport.
+"""WebTransport: the same conversation as over a WebSocket, on HTTP/3.
 
-Sits between :class:`~easycat.transports.websocket.WebSocketTransport` and
-:class:`~easycat.transports.webrtc.WebRTCTransport`:
+Against a WebSocket, a lost packet of audio does not hold up the control messages, and a
+caller stays connected when their address changes. Against WebRTC, the browser side is
+much smaller, and the audio stays PCM16.
 
-* vs. WebSocket: no cross-stream head-of-line blocking, faster handshake,
-  connection migration when the client's IP changes.
-* vs. WebRTC: a much smaller browser API (no SDP/ICE) and we keep PCM16
-  end-to-end.
+:class:`WebTransportServer` gives each caller a :class:`WebTransportConnectionTransport`.
+:class:`WebTransportTransport` serves one caller, like ``WebSocketTransport``. It needs
+the ``webtransport`` extra.
 
-Public entry points:
+Streams
+-------
+Each side opens two bidirectional QUIC streams of its own and writes on those only. The
+first byte says what a stream carries:
 
-* :class:`WebTransportServer` — multi-client aioquic server.  Pass a
-  ``session_handler`` coroutine and one is invoked per client with a
-  fully-wired :class:`WebTransportConnectionTransport` ready to plug into
-  ``app.session(...)``.  Use this lower-level form when you need custom
-  per-client orchestration beyond the config helper.
-* :class:`WebTransportTransport` — single-client server.  Implements the
-  :class:`~easycat.providers.Transport` protocol directly, mirroring
-  :class:`~easycat.transports.websocket.WebSocketTransport`'s ergonomics for
-  one-shot deployments.  Under the hood it just spins up a
-  :class:`WebTransportServer` with a one-session handler.
-* :class:`WebTransportConnectionTransport` — per-session
-  :class:`~easycat.providers.Transport`.  Yielded by the server to your
-  handler; you normally don't construct this yourself.
+* ``0x01``, audio: ``[4-byte big-endian sample rate][PCM16...]``. Another sample rate
+  takes a new stream. The rate travels with the audio because QUIC does not order one
+  stream against another: in a control message it could arrive after the sound.
+* ``0x02``, control: repeated ``[4-byte big-endian length][UTF-8 JSON]``. The server sends
+  ``{"type": "ready"}``. The client sends ``{"type": "start"}`` and ``{"type": "stop"}``.
 
-Wire protocol
--------------
-Each peer opens its **own** bidirectional QUIC streams; we never share a
-stream's two halves between application directions.  The first byte on every
-stream is a 1-byte tag that identifies its purpose:
+Limits
+------
+``max_concurrent_sessions`` counts accepted sessions. A QUIC connection that never asks
+for a session holds nothing but itself, until ``_IDLE_TIMEOUT_SEC`` ends it.
 
-``0x01`` — **audio stream**
-
-  * server→client: ``[1-byte 0x01][4-byte BE sample-rate][raw PCM16…]``.  The
-    rate is **inline** (not a separate control message) so the client can
-    never play TTS at the wrong rate by racing a cross-stream
-    ``audio_format`` against the audio bytes.  The rate is constant for a
-    stream's lifetime; a TTS sample-rate change FINs the current stream and
-    opens a fresh one whose header carries the new rate.
-  * client→server: ``[1-byte 0x01][4-byte BE sample-rate][raw PCM16…]``.
-    Symmetric with server→client: the mic rate is **inline**, not a separate
-    ``config`` control message, so it can never race the audio bytes on an
-    independent QUIC stream and have early mic PCM wrapped at the wrong rate.
-    The rate is constant for a stream's lifetime; a re-opened audio stream
-    re-reads its own header.
-
-``0x02`` — **control stream** — repeated ``[4-byte BE length][UTF-8 JSON]`` frames.
-
-The client opens two streams (audio + control) and writes mic PCM /
-client-side control messages there.  The server, in turn, opens its own audio
-and control streams via :meth:`H3Connection.create_webtransport_stream` and
-writes TTS audio / server-side control messages there.  The browser
-demultiplexes server-opened streams via ``incomingBidirectionalStreams`` and
-reads the tag byte to dispatch.  Control message shapes mirror
-:class:`~easycat.transports.websocket.WebSocketTransport`:
-
-* server→client: ``{"type":"ready"}`` (the outbound sample rate travels
-  inline on the audio stream, see above — there is no ``audio_format``
-  control message)
-* client→server: ``{"type":"start"}``, ``{"type":"stop"}``.  A
-  ``{"type":"config","sample_rate":N}`` frame is still accepted for
-  backward tolerance but is informational only — the mic rate travels
-  inline on the audio stream (see above), not via this frame.
-
-Loss behaviour (v1)
--------------------
-All-reliable streams, no datagrams, no application NACK.  Within a single
-stream, a packet loss costs ~1 RTT to recover (typically 30-100 ms), which is
-what an application-level NACK round-trip would cost anyway.  The win over
-WebSocket is that audio and control are independent QUIC streams: control
-traffic never stalls audio (or vice versa), and each direction of a
-bidirectional stream has independent flow control.  The flip side of
-independent streams is that there is **no cross-stream ordering**, which is
-why the sample rate is carried inline on the audio stream — in *both*
-directions — rather than as a separate control frame.
-
-Connection bounding
--------------------
-``max_concurrent_sessions`` bounds accepted WebTransport *sessions* (each
-backed by a handler task + queues).  A QUIC connection that completes the
-TLS/QUIC handshake but never sends a valid CONNECT (or targets a wrong
-``:path`` and gets a 404/503) holds no session resources and is torn down by
-QUIC's ``idle_timeout`` (``_IDLE_TIMEOUT_SEC``); that timeout is the only
-bound on such lingering connections.
-
-Authentication and bind safety
-------------------------------
-The default bind is loopback-only. A non-loopback bind requires
-``auth_token`` unless ``unsafe_allow_no_auth=True`` is set explicitly.
-Token-bearing servers authorize the HTTP/3 CONNECT request before allocating a
-session. ``Authorization: Bearer`` is the default credential path;
-``?token=`` is accepted only with ``allow_query_token=True`` for browser
-clients that cannot set arbitrary CONNECT headers.
+A server that other computers can reach needs ``auth_token``, which is checked before the
+session is accepted. A browser cannot send the header, so ``allow_query_token=True``
+accepts ``?token=`` as well.
 """
 
 from __future__ import annotations
@@ -102,10 +37,10 @@ from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
+from easycat._internal.auth import auth_for, authorized_bind, enforce_bind_guard
 from easycat._internal.concurrency import LifecycleGate
 from easycat._internal.event_tasks import RuntimeTaskScope
-from easycat._internal.extras import require_module
-from easycat._internal.net import normalize_auth_token
+from easycat._internal.extras import make_version_info, require_module
 from easycat._internal.task_scope import RuntimeScope
 from easycat.audio.format import AudioChunk, AudioFormat
 from easycat.transports._webtransport_connection import WebTransportConnectionTransport
@@ -114,8 +49,8 @@ from easycat.transports._webtransport_h3 import (
     _protocol_factory,
 )
 from easycat.transports.base import (
+    _DEGRADED_EXTRA_CLIENT_REJECTED,
     AudioQueueMixin,
-    make_version_info,
 )
 from easycat.transports.webtransport_config import (
     WebTransportTransportConfig,
@@ -124,8 +59,6 @@ from easycat.transports.webtransport_config import (
 
 if TYPE_CHECKING:
     from aioquic.asyncio.server import QuicServer
-
-    from easycat._internal.auth import AuthPolicy
 
 logger = logging.getLogger(__name__)
 
@@ -174,23 +107,15 @@ _SessionHandler = Callable[["WebTransportConnectionTransport"], Awaitable[None]]
 
 
 class WebTransportServer:
-    """Multi-client WebTransport server.
-
-    Wraps :func:`aioquic.asyncio.serve` and dispatches each accepted
-    WebTransport session to ``session_handler``.  Each handler invocation
-    receives a fresh :class:`WebTransportConnectionTransport` ready to be
-    passed to :meth:`VoiceApp.session <easycat.app.VoiceApp.session>`.
+    """Give each caller a transport, and run ``session_handler`` with it.
 
     Example::
 
         async def handle(transport: WebTransportConnectionTransport) -> None:
-            session = app.session(transport)
-            async with manager.connection(id(transport), session, show_transcript=True):
-                await transport.wait_closed()
+            await manager.run(app.session(transport))
 
         server = WebTransportServer(
-            WebTransportTransportConfig(certfile="cert.pem", keyfile="key.pem"),
-            handle,
+            WebTransportTransportConfig(certfile="cert.pem", keyfile="key.pem"), handle
         )
         await server.start()
         await stop_event.wait()
@@ -244,22 +169,19 @@ class WebTransportServer:
         self._accepting_sessions = False
         self._lifecycle = LifecycleGate(type(self).__name__)
         self._cleanup_error: Exception | None = None
-        token = normalize_auth_token(config.auth_token)
-        if token is None:
-            self._auth_policy: AuthPolicy | None = None
-        else:
-            from easycat._internal.auth import BearerTokenAuth
-
-            self._auth_policy = BearerTokenAuth(
-                token=token,
-                allow_query_token=config.allow_query_token,
-            )
+        self._auth_policy = auth_for(
+            config.auth_token,
+            allow_query_token=config.allow_query_token,
+            unsafe_allow_no_auth=config.unsafe_allow_no_auth,
+        )
+        # Called for each client that is turned away because the server is full.
+        self._on_client_refused: Callable[[], None] | None = None
         # Per-session transports need media settings, never the server secret.
         self._session_config = replace(config, auth_token=None)
 
     @property
     def _handler_tasks(self) -> set[asyncio.Task[Any]]:
-        """Compatibility view of currently owned session-handler tasks."""
+        """The handlers that have not finished."""
         return set(self._handler_task_scope.tasks())
 
     def set_runtime_scope(self, parent: RuntimeScope, *, name: str) -> None:
@@ -294,31 +216,22 @@ class WebTransportServer:
             < self._config.max_concurrent_sessions
         )
 
-    def _dispatch_session(self, transport: WebTransportConnectionTransport) -> None:
-        """Accept a new session or reject it when the concurrency cap is hit.
+    def _admit_session(self) -> bool:
+        """Answer the protocol's question, and report a client that is turned away."""
+        admitted = self._can_accept_session()
+        if not admitted and self._on_client_refused is not None:
+            self._on_client_refused()
+        return admitted
 
-        Invoked synchronously from the aioquic protocol when a CONNECT-
-        webtransport handshake completes.  The protocol already gates on
-        :meth:`_can_accept_session` *before* the 200, so a healthy path never
-        reaches the cap branch below — it is kept purely as defense-in-depth
-        (and for the direct unit test) in case this is ever driven without
-        the pre-200 check.
+    def _dispatch_session(self, transport: WebTransportConnectionTransport) -> None:
+        """Start the handler of a client whose CONNECT request was accepted.
+
+        The protocol asked :meth:`_can_accept_session` before it answered 200. The server
+        can stop in between, and nothing else would close the connection then.
         """
-        if not self._started or not self._accepting_sessions:
+        if not self._can_accept_session():
             logger.warning("Rejecting WebTransport session — server is not accepting sessions")
             transport.force_close(reason="server not accepting sessions")
-            return
-        owned_sessions = len(self._handler_tasks) + len(self._pending_transport_cleanup)
-        if owned_sessions >= self._config.max_concurrent_sessions:
-            logger.warning(
-                "Rejecting WebTransport session — %d concurrent cap reached",
-                self._config.max_concurrent_sessions,
-            )
-            # ``disconnect()`` is a no-op pre-``connect()`` (it early-returns
-            # on ``_connected is False``), so it would leave the over-cap
-            # connection alive until idle timeout.  Force a CONNECTION_CLOSE
-            # now so the cap is actually enforced.
-            transport.force_close(reason="session cap reached")
             return
         task = self._handler_task_scope.create_task(
             self._run_handler(transport),
@@ -352,8 +265,6 @@ class WebTransportServer:
                 "remain; call stop() again to retry cleanup"
             )
         self._accepting_sessions = False
-        from easycat._internal.auth import authorized_bind, enforce_bind_guard
-
         enforce_bind_guard(
             self._config.host,
             auth=self._auth_policy,
@@ -365,7 +276,7 @@ class WebTransportServer:
         factory = _protocol_factory(
             accept_path=self._config.path,
             on_session=self._dispatch_session,
-            can_accept=self._can_accept_session,
+            can_accept=self._admit_session,
             session_config=self._session_config,
             auth_policy=self._auth_policy,
         )
@@ -406,7 +317,7 @@ class WebTransportServer:
             except asyncio.CancelledError as exc:
                 self._record_handler_cleanup_failure(transport, exc)
                 raise
-            except Exception as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+            except Exception as exc:
                 self._record_handler_cleanup_failure(transport, exc)
 
     def _record_handler_cleanup_failure(
@@ -506,7 +417,7 @@ class WebTransportServer:
             if not task.cancelled():
                 try:
                     task.result()
-                except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+                except Exception:  # noqa: S110
                     # The preceding stop already surfaced this listener
                     # failure. It is now safe to make one fresh retry because
                     # the old waiter is complete, not concurrent.
@@ -602,36 +513,20 @@ class WebTransportServer:
             raise cleanup_errors[0]
         await self._release_standalone_task_scopes()
 
-    async def serve_forever(self) -> None:
-        """Convenience: start the server and block until cancelled."""
-        await self.start()
-        try:
-            await asyncio.Event().wait()
-        finally:
-            await self.stop()
-
 
 # ── Single-client convenience wrapper ─────────────────────────────
 
 
 class WebTransportTransport(AudioQueueMixin):
-    """Single-client server :class:`~easycat.providers.Transport`.
+    """A WebTransport server for one client at a time.
 
-    Parallels :class:`~easycat.transports.websocket.WebSocketTransport`'s
-    shape: implements the Transport protocol directly, accepts at most one
-    client.  Internally hosts a :class:`WebTransportServer` with a one-shot
-    handler; once a client connects, ``send_audio`` / ``clear_audio`` /
-    ``receive_audio`` delegate straight to the per-session
-    :class:`WebTransportConnectionTransport` — no extra buffering between
-    this outer transport and the inner session.
-
-    For multi-client deployments, prefer ``app.serve("webtransport", ...)``; drop to
-    :class:`WebTransportServer` only when you need custom per-client
-    orchestration.
+    For many callers, use ``app.serve("webtransport", ...)``.
     """
 
     transport_kind = "webtransport"
-    default_echo_cancellation_enabled = False
+    default_echo_cancellation_enabled = (
+        WebTransportTransportConfig.default_echo_cancellation_enabled
+    )
 
     def __init__(self, config: WebTransportTransportConfig | None = None) -> None:
         self._config = config or WebTransportTransportConfig()
@@ -647,18 +542,17 @@ class WebTransportTransport(AudioQueueMixin):
         self._server_runtime_scope: RuntimeScope | None = None
         self._active: WebTransportConnectionTransport | None = None
         self._lifecycle = LifecycleGate(type(self).__name__)
-        # ``_event_bus`` comes from ``AudioQueueMixin`` (``_init_audio_queue``
-        # above).  Session attaches it post-construction
-        # (``_maybe_attach_event_bus``); ``connect``'s ``handle`` closure
-        # forwards it to the inner per-session transport so degraded events
-        # still reach the journal in the single-client path.
 
     @property
     def audio_format(self) -> AudioFormat:
         return self._audio_format
 
-    def _bind_connection_runtime(self, transport: WebTransportConnectionTransport) -> None:
-        """Attach an accepted connection to this wrapper's transport child."""
+    def _adopt_connection(self, transport: WebTransportConnectionTransport) -> None:
+        """Let what an accepted client reports reach the session of this wrapper."""
+        if self._event_bus is not None:
+            transport.set_event_bus(self._event_bus)
+        if self._easycat_session_id is not None:
+            transport.set_session_id(self._easycat_session_id)
         scope = self._emit_scope
         if scope is not None:
             transport._bind_runtime_scope(scope)
@@ -700,29 +594,15 @@ class WebTransportTransport(AudioQueueMixin):
         self._client_connected.clear()
 
         async def handle(transport: WebTransportConnectionTransport) -> None:
-            if self._active is not None:
-                logger.warning(
-                    "Rejecting additional WebTransport client (only one session supported)"
-                )
-                return
-            self._bind_connection_runtime(transport)
+            self._adopt_connection(transport)
             self._active = transport
-            # Forward the (late-attached) session bus so the inner session's
-            # drop/poison/abort conditions are journaled in this path too.
-            transport._event_bus = self._event_bus
             self._client_connected.set()
             try:
                 await transport.wait_closed()
             finally:
                 self._active = None
-                # The client went away while we're still serving. Reset
-                # the "client connected" signal so a later
-                # ``wait_for_client()`` blocks for the *next* client and
-                # ``receive_audio()`` doesn't wake up to a cleared
-                # ``_active`` and return early. Skip this when
-                # ``disconnect()`` is tearing us down: it deliberately
-                # sets the event (with ``_connected`` already False) to
-                # release waiters, and clearing it here would re-block them.
+                # Wait for the next client. ``disconnect()`` clears ``_connected``
+                # and sets this event to release waiters, so leave it set then.
                 if self._connected:
                     self._client_connected.clear()
 
@@ -731,6 +611,7 @@ class WebTransportTransport(AudioQueueMixin):
         # lingering behind the one-session ``handle`` closure above.
         single_client_config = replace(self._config, max_concurrent_sessions=1)
         server = WebTransportServer(single_client_config, handle)
+        server._on_client_refused = self._report_extra_client
         self._bind_server_runtime(server)
         self._server = server
         try:
@@ -747,6 +628,12 @@ class WebTransportTransport(AudioQueueMixin):
         if self._server is not server:
             raise RuntimeError("WebTransport server ownership changed during connect")
         self._connected = True
+
+    def _report_extra_client(self) -> None:
+        self._emit_degraded(
+            _DEGRADED_EXTRA_CLIENT_REJECTED,
+            "rejected additional client; one session at a time",
+        )
 
     async def disconnect(self) -> None:
         async with self._lifecycle.enter("disconnect") as entered:
@@ -796,4 +683,4 @@ class WebTransportTransport(AudioQueueMixin):
             yield chunk
 
     def version_info(self) -> dict[str, str]:
-        return make_version_info("webtransport", "aioquic", api_version="h3")
+        return make_version_info("webtransport", package="aioquic", api_version="h3")

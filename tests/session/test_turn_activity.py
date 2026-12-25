@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import pytest
-
 from easycat.cancel import CancelToken
 from easycat.events import EventBus
 from easycat.session.turn_manager import TurnManager, TurnManagerState
@@ -38,7 +36,6 @@ def test_reset_invalidates_activity_even_when_manager_is_already_idle() -> None:
     assert second_reset.generation == 2
 
 
-@pytest.mark.asyncio
 async def test_bot_stopped_idle_transition_invalidates_bot_activity() -> None:
     manager = TurnManager(EventBus())
     manager._transition(TurnManagerState.BOT_SPEAKING, reason="test", observe=False)

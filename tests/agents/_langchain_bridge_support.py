@@ -2,58 +2,11 @@
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any
 
-import pytest
-
-from easycat.agents._langchain_events import translate_stream_event
-from easycat.agents.base import (
-    NULL_RECORDER,
-    AgentTurnInput,
-    BridgeInputError,
-    RecorderContext,
-    UnitKind,
-)
-from easycat.agents.langchain import LangChainBridge
-from easycat.agents.recorder import JournalAgentRecorder
-from easycat.agents.runner import AgentRunner, AgentRunnerConfig
-from easycat.cancel import CancelToken
-from easycat.journal import InMemoryRingBuffer
-from easycat.timeouts import AgentTimeoutError
-
-__all__ = [
-    "NULL_RECORDER",
-    "AgentRunner",
-    "AgentRunnerConfig",
-    "AgentTimeoutError",
-    "AgentTurnInput",
-    "Any",
-    "AsyncIterator",
-    "BridgeInputError",
-    "CancelToken",
-    "InMemoryRingBuffer",
-    "JournalAgentRecorder",
-    "LangChainBridge",
-    "RecorderContext",
-    "SimpleNamespace",
-    "UnitKind",
-    "_CopyReturningStore",
-    "_CopyStoreHistoryRunnable",
-    "_CustomKeyHistoryRunnable",
-    "_FakeHistoryRunnable",
-    "_InMemoryStore",
-    "_MockAIMessageChunk",
-    "_MockRunnable",
-    "_SingleCustomKeyHistoryRunnable",
-    "_content_of_history_item",
-    "_role_of_msg",
-    "asyncio",
-    "pytest",
-    "translate_stream_event",
-]
+from tests.agents._stream_events import stream_event
 
 
 class _MockAIMessageChunk:
@@ -117,11 +70,10 @@ class _InMemoryStore:
 
 
 class _FakeHistoryRunnable:
-    """Duck-types ``RunnableWithMessageHistory``: each turn persists the
-    user input + model output into a per-session store and (the real
-    wrapper) rebuilds the prompt history from it, *overwriting* the
-    bridge's ``history`` key.  So shadow-list-only edits are invisible
-    to the next turn unless mirrored into this store."""
+    """Stands in for ``RunnableWithMessageHistory``, which keeps the messages in a store.
+
+    It builds every prompt from that store, and ignores the ``history`` that the bridge sends.
+    """
 
     def __init__(self, reply: str) -> None:
         self._reply = reply
@@ -135,24 +87,19 @@ class _FakeHistoryRunnable:
         sid = kwargs["config"]["configurable"]["session_id"]
         store = self.get_session_history(sid)
         store.add_message({"role": "user", "content": "q"})
-        yield {
-            "event": "on_chat_model_stream",
-            "name": "ChatOpenAI",
-            "run_id": "m",
-            "parent_ids": [],
-            "data": {"chunk": _MockAIMessageChunk(content=self._reply)},
-        }
+        yield stream_event(
+            "chat_model_stream", "ChatOpenAI", "m", chunk=_MockAIMessageChunk(content=self._reply)
+        )
         store.add_message({"role": "assistant", "content": self._reply})
 
     async def ainvoke(self, *args: Any, **kwargs: Any) -> Any: ...
 
 
 class _CopyReturningStore:
-    """Duck-types a backend-backed ``BaseChatMessageHistory`` (SQL /
-    Redis / file): ``.messages`` rebuilds a *fresh copy* (new list, new
-    dict objects) from the backend on every access, so an in-place edit
-    of the returned list never reaches the backend.  Only ``clear()`` +
-    ``add_messages()`` mutate the backend."""
+    """A history in a database: ``messages`` is a new copy each time, so editing it does nothing.
+
+    Only ``clear()`` and ``add_messages()`` change the database.
+    """
 
     def __init__(self) -> None:
         self._backend: list[Any] = []
@@ -188,13 +135,9 @@ class _CopyStoreHistoryRunnable:
         sid = kwargs["config"]["configurable"]["session_id"]
         store = self.get_session_history(sid)
         store.add_message({"role": "user", "content": "q"})
-        yield {
-            "event": "on_chat_model_stream",
-            "name": "ChatOpenAI",
-            "run_id": "m",
-            "parent_ids": [],
-            "data": {"chunk": _MockAIMessageChunk(content=self._reply)},
-        }
+        yield stream_event(
+            "chat_model_stream", "ChatOpenAI", "m", chunk=_MockAIMessageChunk(content=self._reply)
+        )
         store.add_message({"role": "assistant", "content": self._reply})
 
     async def ainvoke(self, *args: Any, **kwargs: Any) -> Any: ...
@@ -223,25 +166,19 @@ class _CustomKeyHistoryRunnable:
             user_id=cfg["user_id"], conversation_id=cfg["conversation_id"]
         )
         store.add_message({"role": "user", "content": "q"})
-        yield {
-            "event": "on_chat_model_stream",
-            "name": "ChatOpenAI",
-            "run_id": "m",
-            "parent_ids": [],
-            "data": {"chunk": _MockAIMessageChunk(content=self._reply)},
-        }
+        yield stream_event(
+            "chat_model_stream", "ChatOpenAI", "m", chunk=_MockAIMessageChunk(content=self._reply)
+        )
         store.add_message({"role": "assistant", "content": self._reply})
 
     async def ainvoke(self, *args: Any, **kwargs: Any) -> Any: ...
 
 
 class _SingleCustomKeyHistoryRunnable:
-    """Duck-types ``RunnableWithMessageHistory`` wrapped with a *single*
-    custom ``history_factory_config`` key (``conversation_id``).  Like
-    real LangChain, the store is keyed by that key's *value* and the
-    factory takes one positional arg — so probing it with the
-    synthesized ``session_id`` (the pre-fix behaviour) succeeds without
-    a ``TypeError`` and silently resolves a *different* store."""
+    """Finds its store by a key of its own, ``conversation_id``, and never by ``session_id``.
+
+    Its factory takes one argument, and makes a new store for any value.
+    """
 
     def __init__(self, reply: str) -> None:
         self._reply = reply
@@ -255,13 +192,9 @@ class _SingleCustomKeyHistoryRunnable:
         cfg = kwargs["config"]["configurable"]
         store = self.get_session_history(cfg["conversation_id"])
         store.add_message({"role": "user", "content": "q"})
-        yield {
-            "event": "on_chat_model_stream",
-            "name": "ChatOpenAI",
-            "run_id": "m",
-            "parent_ids": [],
-            "data": {"chunk": _MockAIMessageChunk(content=self._reply)},
-        }
+        yield stream_event(
+            "chat_model_stream", "ChatOpenAI", "m", chunk=_MockAIMessageChunk(content=self._reply)
+        )
         store.add_message({"role": "assistant", "content": self._reply})
 
     async def ainvoke(self, *args: Any, **kwargs: Any) -> Any: ...

@@ -169,7 +169,7 @@ class OutboundAudioSource:
 
     @property
     def _emit_tasks(self) -> set[asyncio.Task[Any]]:
-        """Compatibility inspection of scope-owned delivery workers."""
+        """The deliveries that have not finished."""
         return set(self._event_tasks.tasks())
 
     def _bind_event_scope(self, scope: RuntimeScope) -> None:
@@ -312,7 +312,7 @@ class OutboundAudioSource:
         )
         if delivered_data and self._aec_reference_enabled:
             # Keep the bytes and their true pre-resample format together.  A
-            # bare-byte queue forced AudioRouter to guess the format from the
+            # bare-byte queue forced the session to guess the format from the
             # near-end mic chunk, silently defeating AEC's rate-mismatch guard
             # whenever advanced callers disabled TTS/transport alignment.
             self._aec_ref_queue.append(delivered_chunk)
@@ -438,7 +438,7 @@ class OutboundAudioSource:
                 if not task.cancelled():
                     try:
                         task.exception()
-                    except Exception:  # noqa: BLE001, S110  # pragma: no cover - defensive teardown
+                    except Exception:  # noqa: S110  # pragma: no cover - defensive teardown
                         pass
         self._emit_queue.clear()
         await self._event_tasks.release_standalone_if_empty()

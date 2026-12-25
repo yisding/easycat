@@ -31,7 +31,7 @@ MESSAGE = "Hi, this is the clinic. Please call us back."
 
 async def until(condition: Callable[[], object]) -> None:
     async with asyncio.timeout(5):
-        while not condition():  # noqa: ASYNC110 - looks at state that has no event
+        while not condition():
             await asyncio.sleep(0.005)
 
 
@@ -239,7 +239,7 @@ async def test_the_next_call_can_follow_one_that_nobody_answered(
 
 
 async def test_a_call_that_nobody_reports_on_counts_as_unanswered(
-    dial: Any, monkeypatch: pytest.MonkeyPatch
+    telnyx: FakeTelnyx, dial: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("easycat.telephony.outbound.LONGEST_RINGING_S", 0.05)
     session = await dial()
@@ -249,6 +249,8 @@ async def test_a_call_that_nobody_reports_on_counts_as_unanswered(
     await until(lambda: failed)
 
     assert (failed[0].call_sid, failed[0].reason) == (CALL, "no-answer")
+    # Somebody may have answered, and wait for a bot that never got the news.
+    assert telnyx.commands == ["hangup"]
 
 
 async def test_a_session_that_is_over_places_no_more_calls(telnyx: FakeTelnyx, dial: Any) -> None:
@@ -303,8 +305,23 @@ async def test_a_transferred_call_goes_on(telnyx: FakeTelnyx, dial: Any) -> None
     await telnyx.person_answers()
     await until(lambda: session.transport.call_control_id)
 
-    await session._execute_session_action(TransferCallAction(target="+15559990000"))
+    await session._action_runner.execute(TransferCallAction(target="+15559990000"))
     await session.stop()
+
+    assert telnyx.commands == ["transfer"]
+
+
+async def test_a_transfer_that_has_begun_is_not_cut_off(telnyx: FakeTelnyx, dial: Any) -> None:
+    telnyx.answers_a_command_after_s = 0.2
+    session = await dial()
+    await telnyx.person_answers()
+    await until(lambda: session.transport.call_control_id)
+    action = TransferCallAction(target="+15559990000")
+    transferring = asyncio.create_task(session._action_runner.execute(action))
+    await until(lambda: telnyx.commands)
+
+    transferring.cancel()  # as a forced stop does with the reply in progress
+    await session.stop(force=True)
 
     assert telnyx.commands == ["transfer"]
 
@@ -329,7 +346,7 @@ async def test_the_code_in_the_setup_guide_places_a_call(
 ) -> None:
     if not somebody_answers:
         monkeypatch.setattr("easycat.telephony.outbound.LONGEST_RINGING_S", 0.05)
-    guide = (Path(__file__).parents[2] / "docs/reference/telnyx-setup.md").read_text()
+    guide = (Path(__file__).parents[2] / "docs/reference/telephony.md").read_text()
     [_, code] = guide.split("## Place a call")[1].split("```python\n", 1)
     monkeypatch.setenv("TELNYX_VOICE_FROM", US)
     monkeypatch.setenv("TELNYX_API_KEY", "KEY")

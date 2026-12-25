@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import inspect
 import logging
+import sqlite3
 from collections.abc import Callable, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, is_dataclass, replace
@@ -33,7 +34,7 @@ from easycat.agents.factory import auto_adapt_agent, why_not_an_agent
 from easycat.agents.runner import AgentRunner, AgentRunnerConfig, inject_agent_runtime
 from easycat.audio.echo_cancellation import create_echo_canceller
 from easycat.audio.noise_reduction import create_noise_reducer
-from easycat.errors import EasyCatError, EasyConfigError
+from easycat.errors import ConfigError, EasyCatError
 from easycat.events import CallInitiated, EventBus
 from easycat.journal.artifacts import FilesystemArtifactStore, InMemoryArtifactStore
 from easycat.journal.memory import InMemoryRingBuffer
@@ -106,8 +107,16 @@ def build(bot: Resolved, *, session_id: str | None = None) -> Session:
     debug = bot.debug
     is_text = bot.where == "text"
     with ExitStack() as rollback:
-        artifact_store = _close_on_failure(rollback, _artifact_store(debug, session_id))
-        journal = _close_on_failure(rollback, _journal(debug, session_id, artifact_store))
+        try:
+            artifact_store, journal = _open_recording(rollback, debug, session_id)
+        except (OSError, sqlite3.Error):
+            logger.exception(
+                "Session %s cannot be recorded on disk, so only its last records are kept, in "
+                "memory. Run 'easycat doctor' to check the directory",
+                session_id,
+            )
+            debug = replace(debug, level="light")
+            artifact_store, journal = _open_recording(rollback, debug, session_id)
         bus = EventBus(
             slow_handler_threshold_s=debug.slow_handler_threshold_s,
             handler_error_policy=debug.handler_error_policy,
@@ -159,8 +168,6 @@ def build(bot: Resolved, *, session_id: str | None = None) -> Session:
         )
         session._easycat_config = _settings_for_bundles(bot)
         session._data_dir = debug.data_dir
-        session._agent_model = bot.agent_model
-        session._remote_agent_api_key = bot.remote_agent_api_key
         if not is_text:
             _connect_call(session, providers.transport, helpers, bus)
             if bot.show_in_debugger:
@@ -197,6 +204,15 @@ def _close_quietly(part: Any, close: Callable[[], object]) -> None:
 
 
 # ── Journal ──────────────────────────────────────────────────────────
+
+
+def _open_recording(
+    rollback: ExitStack, debug: DebugConfig, session_id: str
+) -> tuple[Any, InMemoryRingBuffer | SqliteJournal | None]:
+    """Open the places for the audio and for the records of the session."""
+    artifact_store = _close_on_failure(rollback, _artifact_store(debug, session_id))
+    journal = _close_on_failure(rollback, _journal(debug, session_id, artifact_store))
+    return artifact_store, journal
 
 
 def _artifact_store(
@@ -375,19 +391,17 @@ def _agent(bot: Resolved) -> Any:
     """Give the agent the interface the session calls, with a timeout and a history."""
     agent = bot.agent
     if agent is not None:
-        agent = auto_adapt_agent(agent, model=bot.agent_model)
+        agent = auto_adapt_agent(agent)
         inject_agent_runtime(
             agent,
             mcp_servers=bot.mcp_servers,
-            agent_model=bot.agent_model,
-            remote_agent_api_key=bot.remote_agent_api_key,
             session_actions=bot.session_actions,
         )
-        if bot.wrap_agent and (reason := why_not_an_agent(agent)):
-            raise EasyConfigError(reason)
+        if reason := why_not_an_agent(agent):
+            raise ConfigError(reason)
     elif bot.where == "text":
         agent = NoopAgent()
-    if agent is None or not bot.wrap_agent or isinstance(agent, AgentRunner):
+    if agent is None or isinstance(agent, AgentRunner):
         return agent
     return AgentRunner(agent, bot.agent_runner or AgentRunnerConfig())
 
@@ -406,7 +420,9 @@ def _telephony_helpers(bot: Resolved, bus: EventBus) -> TelephonyHelpers | None:
 def _phone_action_executors(bot: Resolved) -> Sequence[Any]:
     from easycat.telephony.wiring import create_action_executors
 
-    executors = create_action_executors(bot.telephony)
+    executors = create_action_executors(
+        bot.telephony, telnyx_api_key=getattr(bot.where, "telnyx_api_key", "")
+    )
     if getattr(bot.where, "call_outlives_stream", False) and not any(
         executor.supports(EndCallAction()) for executor in (*bot.action_executors, *executors)
     ):

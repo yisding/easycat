@@ -1,413 +1,91 @@
-"""``easycat explain`` — lookup flows, --list, meta topics, fuzzy match."""
+"""``easycat explain`` prints what is known about an error code or a topic."""
 
 from __future__ import annotations
 
 import json
 import re
-import zipfile
-from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
-from easycat.bundles.bundle import FORMAT_VERSION
 from easycat.cli._app import app
-from easycat.cli.diagnose._codes import META_ENTRIES
-from easycat.cli.scaffold._schema import SCHEMA_V1_KEYS, available_templates
-from easycat.errors import REGISTRY, register
+from easycat.cli._errors import _EXIT_CODES
+from easycat.cli.diagnose._topics import TOPICS
+from easycat.cli.scaffold._schema import CONFIG_KEYS, parse_config
+from easycat.errors import REGISTRY, all_codes
 
 
-def _json_schema_catalog_block(body: str) -> str:
-    return body.split("catalog entries include", 1)[1].split("; `command_note`", 1)[0]
+def _explain(cli: CliRunner, subject: str) -> str:
+    result = cli.invoke(app, ["explain", subject])
+    assert result.exit_code == 0, result.output
+    return result.stdout
 
 
-def _catalog_entry_keys_from_cli(cli: CliRunner) -> set[str]:
-    result = cli.invoke(app, ["init", "--list-templates", "--json"])
-    assert result.exit_code == 0
-    payload = json.loads(result.stdout)
-    return set(payload["catalog"][0])
+@pytest.mark.parametrize("name", ["E202", "e202", "EASYCAT_E202"])
+def test_a_code(name: str, cli: CliRunner) -> None:
+    shown = _explain(cli, name)
+
+    assert "EASYCAT_E202" in shown
+    assert "Cause" in shown
+    assert "uv add 'easycat[openai-agents]'" in shown
 
 
-def _doctor_keys_from_cli(
-    cli: CliRunner,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> set[str]:
-    doctor_cwd = tmp_path / "doctor-json-schema"
-    doctor_cwd.mkdir()
+def test_every_code_and_topic_is_listed_and_can_be_looked_up(cli: CliRunner) -> None:
+    listed = cli.invoke(app, ["explain"])
+    assert listed.exit_code == 0
 
-    with monkeypatch.context() as patched:
-        patched.chdir(doctor_cwd)
-        for var in ("OPENAI_API_KEY", "DEEPGRAM_API_KEY", "ELEVENLABS_API_KEY"):
-            patched.delenv(var, raising=False)
-        result = cli.invoke(app, ["doctor", "--provider", "deepgram", "--json"])
-
-    assert result.exit_code == 1
-    payload = json.loads(result.stdout)
-    assert payload["command"] == "doctor"
-    assert payload["status"] == "error"
-    assert isinstance(payload["checks"], list)
-    assert payload["checks"]
-    assert {"name", "status", "detail"} <= set(payload["checks"][0])
-    return set(payload) - {"schema_version", "command", "status"}
+    for name in [*all_codes(), *TOPICS]:
+        assert name in listed.stdout
+        assert name in _explain(cli, name)
 
 
-def _make_bundle(path: Path) -> None:
-    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr(
-            "manifest.json",
-            json.dumps(
-                {
-                    "format_version": FORMAT_VERSION,
-                    "provider_versions": {"stt": "openai-realtime-1.0"},
-                }
-            ),
-        )
-        records = [
-            {
-                "sequence": 1,
-                "kind": "event",
-                "name": "stage_start",
-                "turn_id": "t1",
-                "session_id": "sess-xyz",
-                "data": {"stage": "stt"},
-            },
-            {
-                "sequence": 2,
-                "kind": "event",
-                "name": "stage_end",
-                "turn_id": "t1",
-                "session_id": "sess-xyz",
-                "data": {"stage": "stt"},
-            },
-        ]
-        zf.writestr("journal.ndjson", "\n".join(json.dumps(record) for record in records))
+def test_no_text_shows_how_its_values_are_formatted(cli: CliRunner) -> None:
+    """``{timeout:.1f}`` means nothing to a reader. ``<timeout>`` does."""
+    texts = [
+        text
+        for entry in REGISTRY.values()
+        for text in (entry.readable().headline, entry.readable().fix)
+    ]
+
+    assert [text for text in texts if re.search(r"\{\w+[!:}]", text)] == []
+    assert "<timeout>" in _explain(cli, "E301")
 
 
-def _debug_command_success_keys_from_cli(cli: CliRunner, tmp_path: Path) -> set[str]:
-    bundle = tmp_path / "demo.zip"
-    _make_bundle(bundle)
-    commands = (
-        ["bundles", "list", "--path", str(tmp_path), "--json"],
-        ["bundles", "show", str(bundle), "--json"],
-        ["bundles", "export", str(bundle), "--output", str(tmp_path / "pack"), "--json"],
-        ["replay", str(bundle), "--json"],
-    )
-    keys: set[str] = set()
+def test_a_code_that_does_not_exist(cli: CliRunner) -> None:
+    result = cli.invoke(app, ["explain", "E20"])
 
-    for args in commands:
-        result = cli.invoke(app, args)
-        assert result.exit_code == 0, result.stderr
-        payload = json.loads(result.stdout)
-        keys.update(set(payload) - {"schema_version", "command", "status"})
-
-    return keys
-
-
-def test_explain_help_names_meta_topics(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["explain", "--help"])
-
-    assert result.exit_code == 0
-    assert "Look up errors and CLI schema topics" in result.stdout
-    assert "init-schema" in result.stdout
-    assert "json-schema" in result.stdout
-    assert "--list" in result.stdout
-
-
-def test_explain_known_code(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["explain", "E101"])
-    assert result.exit_code == 0, result.stderr
-    assert "EASYCAT_E101" in result.stdout
-    assert "Cause" in result.stdout
-    assert "Fix" in result.stdout
-
-
-def test_explain_preserves_bracketed_extra_install_hints(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["explain", "E202"])
-
-    assert result.exit_code == 0, result.stderr
-    assert "uv add 'easycat[openai-agents]'" in result.stdout
-    assert "uv add 'easycat'  # or" not in result.stdout
-
-
-def test_explain_preserves_bracketed_provider_extra_hint(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["explain", "E104"])
-    stdout = " ".join(result.stdout.split())
-
-    assert result.exit_code == 0, result.stderr
-    assert "uv add 'easycat[deepgram]'" in stdout
-    assert "uv add 'easycat'" not in stdout
-
-
-def test_explain_accepts_full_prefix(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["explain", "EASYCAT_E101"])
-    assert result.exit_code == 0
-    assert "EASYCAT_E101" in result.stdout
-
-
-def test_explain_case_insensitive(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["explain", "e101"])
-    assert result.exit_code == 0
-    assert "EASYCAT_E101" in result.stdout
-
-
-def test_explain_unknown_suggests(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["explain", "E999"])
     assert result.exit_code == 2
     assert "EASYCAT_E501" in result.stderr
     assert "Did you mean" in result.stderr
 
 
-def test_explain_list(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["explain", "--list"])
-    assert result.exit_code == 0
-    assert "EASYCAT_E101" in result.stdout
-    assert "EASYCAT_E501" in result.stdout
-    assert "Meta topics" in result.stdout
+def test_the_exit_codes_that_the_commands_use_are_explained() -> None:
+    explained = set(re.findall(r"^\d+", TOPICS["exit-codes"].body, re.MULTILINE))
+
+    assert explained == {str(code) for code in {0, 1, 5, 6, 101, 130, *_EXIT_CODES.values()}}
 
 
-def test_explain_list_preserves_bracketed_headlines(cli: CliRunner) -> None:
-    code = "EASYCAT_TEST_LIST"
-    register(code, "Install easycat[openai-agents] for {extra}", cause="c", fix="f")
-    try:
-        result = cli.invoke(app, ["explain", "--list"])
-    finally:
-        REGISTRY.pop(code, None)
+def test_the_init_schema_topic_shows_every_key_with_a_value_that_works() -> None:
+    body = TOPICS["init-schema"].body
+    example = re.sub(r"  //.*", "", body[body.index("{") : body.index("}") + 1])
 
-    assert result.exit_code == 0
-    assert "Install easycat[openai-agents] for <extra>" in result.stdout
-    assert "Install easycat for <extra>" not in result.stdout
+    config = json.loads(example)
+
+    assert list(config) == list(CONFIG_KEYS)
+    assert parse_config(json.dumps(config)).stt == "deepgram/flux"
 
 
-def test_explain_meta_exit_codes(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["explain", "exit-codes"])
-    assert result.exit_code == 0
-    assert "Exit codes form a stable contract" in result.stdout
+def _commands_in(topic: str) -> list[list[str]]:
+    """Return the arguments of each ``easycat`` command that a topic tells you to run."""
+    lines = re.findall(r"easycat ([\w-]+(?: [\w.-]+)*)", TOPICS[topic].body)
+    return [line.split() for line in lines]
 
 
-def test_explain_concept_topics_render_summary_and_docs_route(cli: CliRunner) -> None:
-    expected = {
-        "events": ("Provider-scoped events", "docs/reference/events.md"),
-        "turn-taking": ("IDLE -> USER_SPEAKING", "docs/architecture.md"),
-        "journal": ("single source of truth", "docs/reference/session-lifecycle.md"),
-    }
+def test_troubleshooting_names_commands_and_options_that_exist(cli: CliRunner) -> None:
+    commands = _commands_in("troubleshooting")
+    assert ["grep", "PATH", "--errors"] in commands
 
-    for slug, (summary_fragment, docs_route) in expected.items():
-        result = cli.invoke(app, ["explain", slug])
-        assert result.exit_code == 0, result.stderr
-        assert summary_fragment in result.stdout, slug
-        assert docs_route in result.stdout, slug
-
-
-def test_explain_list_includes_concept_topics(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["explain", "--list"])
-
-    assert result.exit_code == 0
-    for slug in ("events", "turn-taking", "barge-in", "journal", "troubleshooting"):
-        assert slug in result.stdout
-
-
-def test_explain_troubleshooting_routes_every_symptom(cli: CliRunner) -> None:
-    """The symptom-first router lists all five symptoms + routed commands."""
-    result = cli.invoke(app, ["explain", "troubleshooting"])
-    assert result.exit_code == 0, result.stderr
-    stdout = result.stdout
-    for symptom in ("didnt-hear-me", "cut-me-off", "too-slow", "said-wrong", "crashed"):
-        assert symptom in stdout, symptom
-    # Each symptom routes to a concrete command.
-    for command in (
-        "easycat inspect PATH",
-        "easycat explain barge-in",
-        "easycat latency PATH",
-        "easycat bundles show PATH",
-        "easycat replay PATH --turn",
-        "easycat journal promote",
-    ):
-        assert command in stdout, command
-    # And to a doc/topic.
-    for route in (
-        "docs/latency.md",
-        "docs/teaching/09-interruption/",
-        "docs/testing-and-evals.md",
-        "docs/observability.md",
-    ):
-        assert route in stdout, route
-
-
-def _troubleshooting_commands() -> list[list[str]]:
-    """Extract every ``easycat …`` command referenced by the router body.
-
-    Pulls the command fragments out of the ``Run:``/``Read:``/``Topic:`` lines
-    (and any indented continuation lines), cutting at the first inline note
-    (``(`` or backtick) so only the runnable token sequence remains.  Returns
-    each as an arg list with the ``easycat`` prog name dropped, ready to feed
-    a :class:`CliRunner` with ``--help`` appended.
-    """
-    body = META_ENTRIES["troubleshooting"].body
-    commands: list[list[str]] = []
-    for line in body.splitlines():
-        stripped = line.strip()
-        if not (stripped.startswith(("Run:", "Read:", "Topic:", "easycat"))):
-            continue
-        for match in re.finditer(r"easycat [^(`\n]*", line):
-            fragment = match.group(0).strip()
-            args = fragment.split()[1:]  # drop the ``easycat`` prog name
-            if args:
-                commands.append(args)
-    return commands
-
-
-def test_explain_troubleshooting_commands_parse(cli: CliRunner) -> None:
-    """Every command the router suggests must parse against the real CLI.
-
-    Substring assertions cannot tell a real flag from a bogus one, so this
-    executes each suggested command with ``--help`` appended.  Typer/Click
-    short-circuits on ``--help`` with exit 0 only when every preceding option
-    is real — an unknown flag (the original ``easycat inspect PATH --errors``)
-    fails parsing with exit 2, so this catches a hallucinated flag.
-    """
-    commands = _troubleshooting_commands()
-    # Sanity-guard the extractor itself: the body must yield the routed
-    # commands, including the corrected crashed/promote routes.
-    assert ["inspect", "PATH", "--issues"] in commands
-    assert ["journal", "grep", "PATH", "--query", ".", "--regex", "--errors"] in commands
-    assert ["journal", "promote", "PATH", "TURN_ID", "--out", "regression.zip"] in commands
-
-    for args in commands:
-        result = cli.invoke(app, [*args, "--help"])
-        assert result.exit_code == 0, f"{' '.join(args)} failed to parse: {result.output}"
-
-
-def test_explain_troubleshooting_commands_parse_catches_bogus_flag(cli: CliRunner) -> None:
-    """Guard the guard: a hallucinated flag must fail the executable check.
-
-    This pins the failure mode the executable test relies on — an unknown
-    option like ``--errors`` on ``easycat inspect`` (which has only ``--issues``
-    and ``--json``) is rejected by Click before ``--help`` is honoured.
-    """
-    result = cli.invoke(app, ["inspect", "PATH", "--json", "--errors", "--help"])
-    assert result.exit_code == 2
-
-
-def test_explain_barge_in_cross_links_turn_taking(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["explain", "barge-in"])
-    assert result.exit_code == 0, result.stderr
-    stdout = result.stdout
-    assert "interruption" in stdout.lower()
-    assert "easycat explain turn-taking" in stdout
-    assert "docs/teaching/09-interruption/" in stdout
-
-
-def test_explain_meta_init_schema(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["explain", "init-schema"])
-    stdout = re.sub(r"\s+", " ", result.stdout)
-    assert result.exit_code == 0
-    assert "schema_version" in result.stdout
-    assert "template" in result.stdout
-    assert '"transport": "local" | "webrtc" | "twilio"' in result.stdout
-    assert "stdio://" in result.stdout
-    assert "filesystem" in result.stdout
-    assert "easycat init --list-templates --json" in result.stdout
-    assert "`create_command`" in result.stdout
-    assert "`repo_create_command`" in result.stdout
-    assert "`best_for`" in result.stdout
-    assert "`base_extras`" in result.stdout
-    assert "`base_requirement`" in result.stdout
-    assert "`required_env`" in result.stdout
-    assert "`optional_env`" in result.stdout
-    assert "`files`" in result.stdout
-    assert "top-level `command_note`" in result.stdout
-    assert "repository root" in stdout
-    assert "post-scaffold command context" in stdout
-    assert "`next_step_commands`" in result.stdout
-    init_sequence = "copy/sync/doctor/check/fix/json-schema/run"
-    assert init_sequence in stdout
-    assert "`run_command`" in result.stdout
-    assert "`check_command`" in result.stdout
-    assert "`fix_command`" in result.stdout
-    assert "accepted `--config` input shape" in stdout
-    assert "EASYCAT_E102" in result.stdout
-    assert "agent.py" in result.stdout
-
-    body = META_ENTRIES["init-schema"].body
-    template_block = body.split('"template": ', 1)[1].split('"stt"', 1)[0]
-    documented_templates = set(re.findall(r'"([a-z0-9-]+)"', template_block))
-    assert documented_templates == set(available_templates())
-
-    documented_keys = set(re.findall(r'^\s+"(?P<key>[a-z_]+)":', body, flags=re.MULTILINE))
-    assert documented_keys == SCHEMA_V1_KEYS
-
-
-def test_explain_meta_json_schema_documents_error_fix(
-    cli: CliRunner,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    result = cli.invoke(app, ["explain", "json-schema"])
-    stdout = re.sub(r"\s+", " ", result.stdout)
-    assert result.exit_code == 0
-    assert "Successful commands may add command-specific fields" in result.stdout
-    assert "`templates`, `catalog`, `command_note`" in result.stdout
-    assert "easycat init --list-templates --json" in result.stdout
-    assert "catalog entries include" in result.stdout
-    catalog_block = _json_schema_catalog_block(result.stdout)
-    for key in _catalog_entry_keys_from_cli(cli):
-        assert f"`{key}`" in catalog_block
-    assert "`name`" in stdout
-    assert "`mode`" in stdout
-    assert "`transport`" in stdout
-    assert "`framework`" in stdout
-    assert "`best_for`" in stdout
-    assert "`description`" in stdout
-    assert "`base_extras`" in stdout
-    assert "`base_requirement`" in stdout
-    assert "`required_env`" in stdout
-    assert "`optional_env`" in stdout
-    assert "`files`" in stdout
-    assert "`create_command`" in stdout
-    assert "`repo_create_command`" in stdout
-    assert "repo-root creation" in stdout
-    assert "`path`, `template`, `pyproject_name`, `files`, `agent_lines`, `git`" in result.stdout
-    assert "`run_command`" in result.stdout
-    assert "`check_command`" in result.stdout
-    assert "`fix_command`" in result.stdout
-    assert "`next_step_commands`" in result.stdout
-    for key in _doctor_keys_from_cli(cli, tmp_path, monkeypatch):
-        assert f"`{key}`" in result.stdout
-    assert "easycat doctor --json" in result.stdout
-    assert "`name`, `status`, and `detail`" in stdout
-    assert "`code` and `fix` when the check fails" in stdout
-    for key in _debug_command_success_keys_from_cli(cli, tmp_path):
-        assert f"`{key}`" in result.stdout
-    assert "easycat bundles list --json" in result.stdout
-    assert "easycat bundles show PATH --json" in result.stdout
-    assert "easycat inspect PATH --json" in result.stdout
-    assert "easycat bundles export PATH --output DIR --json" in result.stdout
-    assert "easycat replay PATH --json" in result.stdout
-    assert "post-scaffold command context" in stdout
-    assert "easycat init NAME --json" in result.stdout
-    assert "`fix`, `context`, and `exit_code`" in result.stdout
-    assert "without inventing a fake" in result.stdout
-    assert "`path`" in result.stdout
-    assert "`output_path`" in result.stdout
-    assert "bundles show PATH --json" in result.stdout
-    assert "bundles export PATH --output DIR --json" in result.stdout
-    assert "branch on `command`" in result.stdout
-    assert "`status`, and `exit_code`" in result.stdout
-
-
-def test_explain_no_arg_is_error(cli: CliRunner) -> None:
-    result = cli.invoke(app, ["explain"])
-    assert result.exit_code == 2
-    assert "Pass an error code" in result.stderr
-
-
-def test_every_registered_code_renders(cli: CliRunner) -> None:
-    """Smoke test: every code in the registry renders without crashing.
-
-    Catches regressions where a new error code's headline template has
-    placeholders the explain rendering path can't handle.
-    """
-    for code in REGISTRY:
-        result = cli.invoke(app, ["explain", code])
-        assert result.exit_code == 0, f"{code} rendering failed: {result.stderr}"
+    for arguments in commands:
+        # Typer reads the options in front of --help, so a wrong one is an error.
+        result = cli.invoke(app, [*arguments, "--help"])
+        assert result.exit_code == 0, f"easycat {' '.join(arguments)}: {result.output}"

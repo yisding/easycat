@@ -1,12 +1,4 @@
-"""Regression tests for the shared env-flag truthiness helper.
-
-All boolean opt-in env flags route their parse through
-:func:`easycat._internal.env.is_truthy` so ``"0"``/``"false"``/``"no"``/``"off"`` are
-consistently falsy and any other non-empty value is truthy. This asserts each
-independent reader agrees with the shared helper for the canonical value set —
-in particular ``EASYCAT_EMERGENCY_EXPORT``, which previously armed only on the
-exact string ``"1"`` and silently ignored ``"true"``/``"yes"``.
-"""
+"""Every on/off environment variable is read by one rule."""
 
 from __future__ import annotations
 
@@ -18,14 +10,19 @@ from easycat._internal.env import is_truthy
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
-        ("0", False),
-        ("false", False),
         ("1", True),
         ("true", True),
-        ("yes", True),
+        (" Yes ", True),
+        ("on", True),
+        ("", False),
+        ("0", False),
+        ("false", False),
+        ("off", False),
+        ("2", False),
+        ("ture", False),
     ],
 )
-def test_is_truthy_matches_across_flag_readers(
+def test_the_readers_of_on_off_variables_agree(
     value: str, expected: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     assert is_truthy(value) is expected
@@ -39,3 +36,7 @@ def test_is_truthy_matches_across_flag_readers(
 
     environ = {"EASYCAT_EMERGENCY_EXPORT": value}
     assert resolve(VoiceApp(None), "text", environ).debug.emergency_export is expected
+
+
+def test_an_unset_variable_is_off() -> None:
+    assert is_truthy(None) is False

@@ -9,16 +9,10 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 
+from easycat._internal.extras import make_version_info
 from easycat.audio.format import AudioChunk
 from easycat.events import Event, STTEvent, TTSEvent
 from easycat.tts.input import TTSInput, coerce_tts_input
-
-_NOOP_VERSION = {
-    "provider": "noop",
-    "model": "unknown",
-    "api_version": "unknown",
-    "sdk_version": "unknown",
-}
 
 
 class NoopSTT:
@@ -43,7 +37,7 @@ class NoopSTT:
         yield  # make this an async generator
 
     def version_info(self) -> dict[str, str]:
-        return {**_NOOP_VERSION, "provider": "noop-stt"}
+        return make_version_info("noop-stt")
 
 
 class NoopTTS:
@@ -63,7 +57,7 @@ class NoopTTS:
         pass
 
     def version_info(self) -> dict[str, str]:
-        return {**_NOOP_VERSION, "provider": "noop-tts"}
+        return make_version_info("noop-tts")
 
 
 class NoopVAD:
@@ -79,13 +73,13 @@ class NoopVAD:
         self,
         *,
         min_speech_duration_ms: int = 250,
-        min_silence_duration_ms: int = 150,
+        min_silence_duration_ms: int = 50,
         sensitivity: float = 0.5,
     ) -> None:
         pass
 
     def version_info(self) -> dict[str, str]:
-        return {**_NOOP_VERSION, "provider": "noop-vad"}
+        return make_version_info("noop-vad")
 
 
 class NoopTransport:
@@ -111,7 +105,7 @@ class NoopTransport:
         pass
 
     def version_info(self) -> dict[str, str]:
-        return {**_NOOP_VERSION, "provider": "noop-transport"}
+        return make_version_info("noop-transport")
 
 
 class NoopAgent:

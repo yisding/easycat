@@ -1,23 +1,14 @@
 from __future__ import annotations
 
-import importlib.util
-import sys
 import types
 from pathlib import Path
 
 import pytest
 
+from tests.teaching._lessons import load_script
+
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "08-smart-turn"
-
-
-def _load_chapter(monkeypatch):
-    monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(AsyncOpenAI=object))
-    spec = importlib.util.spec_from_file_location("teaching_08_smart_turn", CHAPTER / "main.py")
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
 
 
 class FakeJournal:
@@ -34,7 +25,7 @@ async def _audio(*chunks):
 
 
 async def test_vad_baseline_reports_configured_endpoint_wait(monkeypatch) -> None:
-    chapter = _load_chapter(monkeypatch)
+    chapter = load_script(CHAPTER / "main.py")
     clock = {"now": 0.0}
     journal = FakeJournal()
 
@@ -66,7 +57,7 @@ async def test_vad_baseline_reports_configured_endpoint_wait(monkeypatch) -> Non
 
 
 async def test_smart_turn_endpoint_wait_includes_classifier_time(monkeypatch) -> None:
-    chapter = _load_chapter(monkeypatch)
+    chapter = load_script(CHAPTER / "main.py")
     clock = {"now": 0.0}
     journal = FakeJournal()
 
@@ -106,8 +97,8 @@ async def test_smart_turn_endpoint_wait_includes_classifier_time(monkeypatch) ->
     assert endpoint["endpoint_wait_ms"] == pytest.approx(240.0)
 
 
-async def test_smart_turn_chapter_uses_runtime_strict_threshold(monkeypatch) -> None:
-    chapter = _load_chapter(monkeypatch)
+async def test_smart_turn_chapter_uses_runtime_strict_threshold() -> None:
+    chapter = load_script(CHAPTER / "main.py")
     journal = FakeJournal()
 
     class FakeSmartTurn:
@@ -130,7 +121,7 @@ async def test_smart_turn_chapter_uses_runtime_strict_threshold(monkeypatch) -> 
 async def test_turn_gap_keeps_post_stt_and_endpoint_intervals_separate(
     monkeypatch, capsys
 ) -> None:
-    chapter = _load_chapter(monkeypatch)
+    chapter = load_script(CHAPTER / "main.py")
     clock = {"now": 1.0}
     journal = FakeJournal()
 
@@ -165,7 +156,7 @@ async def test_turn_gap_keeps_post_stt_and_endpoint_intervals_separate(
 async def test_turn_gap_keeps_nullable_audio_intervals_when_no_audio_is_accepted(
     monkeypatch, capsys
 ) -> None:
-    chapter = _load_chapter(monkeypatch)
+    chapter = load_script(CHAPTER / "main.py")
     clock = {"now": 1.0}
     journal = FakeJournal()
 
@@ -199,7 +190,7 @@ async def test_turn_gap_keeps_nullable_audio_intervals_when_no_audio_is_accepted
 
 async def test_speech_during_pending_continues_the_same_turn(monkeypatch) -> None:
     """A "not done" verdict followed by more speech must not open a second turn."""
-    chapter = _load_chapter(monkeypatch)
+    chapter = load_script(CHAPTER / "main.py")
     clock = {"now": 0.0}
     script = iter(
         [chapter.VADStartSpeaking, chapter.VADStopSpeaking, chapter.VADStartSpeaking]
@@ -232,7 +223,7 @@ async def test_speech_during_pending_continues_the_same_turn(monkeypatch) -> Non
 
 
 async def test_model_is_warmed_up_before_it_is_used(monkeypatch) -> None:
-    chapter = _load_chapter(monkeypatch)
+    chapter = load_script(CHAPTER / "main.py")
     calls: list[str] = []
 
     class FakeSmartTurn:

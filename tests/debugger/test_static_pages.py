@@ -12,6 +12,7 @@ import pytest
 
 from easycat.bundles.annotations import FAILURE_TYPES
 from easycat.bundles.replay import STAGE_NAMES
+from easycat.bundles.turn_timeline import turn_waterfall
 
 _STATIC = Path(__file__).resolve().parents[2] / "src/easycat/debugger/static"
 _PAGE = (_STATIC / "index.html").read_text(encoding="utf-8")
@@ -57,6 +58,22 @@ def test_page_lists_match_python() -> None:
     assert re.findall(r'"(\w+)"', failures) == list(FAILURE_TYPES)
     assert set(re.findall(r'"(\w+)"', replay)) == set(STAGE_NAMES)
     assert set(re.findall(r'id: "(\w+)"', pipeline)) == set(STAGE_NAMES)
+
+
+def test_every_milestone_on_the_page_exists() -> None:
+    [turn] = turn_waterfall([{"turn_id": "t1", "timing": {"wall_ns": 1}}])
+    shown = set(re.findall(r"\w+_to_\w+_ms", _PAGE))
+
+    assert len(shown) == 5
+    assert shown <= set(turn["milestones"])
+
+
+def test_the_page_follows_only_a_running_session() -> None:
+    """A recording has no feed. To ask again and again would load every table each time."""
+    assert re.findall(r"^ *(.*)\bconnectWS\(\);", _PAGE, re.MULTILINE) == [
+        'if (document.visibilityState === "visible") ',
+        "if (state.manifest.is_live) ",
+    ]
 
 
 def test_live_sessions_get_no_annotation_controls() -> None:

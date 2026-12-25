@@ -1,14 +1,16 @@
-"""CI guard: every provider class must have a working version_info() method."""
+"""What each built-in provider reports about itself in ``version_info()``."""
 
 from __future__ import annotations
 
-from easycat._internal.extras import get_package_version
-from easycat.stt.base import STTBase
-from easycat.stt.deepgram import DeepgramSTT, DeepgramSTTConfig
-from easycat.stt.elevenlabs import ElevenLabsSTT, ElevenLabsSTTConfig
-from easycat.stt.openai import OpenAISTT, OpenAISTTConfig
-from easycat.stt.openai_realtime import OpenAIRealtimeSTT, OpenAIRealtimeSTTConfig
-from easycat.transports.base import AudioQueueMixin, make_version_info
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+
+from easycat._internal.extras import get_package_version, make_version_info
+from easycat.audio.echo_cancellation import LiveKitAEC, PassthroughAEC
+from easycat.audio.noise_reduction import PassthroughNoiseReducer, RNNoiseReducer
+from easycat.stt import create_stt
 from easycat.transports.local import LocalTransport
 from easycat.transports.telnyx import TelnyxConnectionTransport, TelnyxTransport
 from easycat.transports.twilio import TwilioConnectionTransport, TwilioTransport
@@ -18,182 +20,116 @@ from easycat.transports.webtransport import (
     WebTransportConnectionTransport,
     WebTransportTransport,
 )
-from easycat.tts.base import TTSBase
-from easycat.tts.deepgram import DeepgramTTS, DeepgramTTSConfig
-from easycat.tts.elevenlabs import ElevenLabsTTS, ElevenLabsTTSConfig
-from easycat.tts.openai import OpenAITTS, OpenAITTSConfig
-
-EXPECTED_KEYS = {"provider", "model", "api_version", "sdk_version"}
+from easycat.tts import create_tts
+from easycat.vad import FunASROnnxVAD, SileroVAD, TenVAD
 
 
-class TestBaseClassesHaveVersionInfo:
-    def test_stt_base(self):
-        info = STTBase().version_info()
-        assert set(info.keys()) == EXPECTED_KEYS
-        assert info["provider"] == "STTBase"
-
-    def test_tts_base(self):
-        info = TTSBase().version_info()
-        assert set(info.keys()) == EXPECTED_KEYS
-        assert info["provider"] == "TTSBase"
-
-    def test_transport_base(self):
-        # AudioQueueMixin isn't instantiated directly, but check the method exists.
-        assert hasattr(AudioQueueMixin, "version_info")
+def _stt(spec: str) -> Callable[[], Any]:
+    return lambda: create_stt(spec, api_key="test")
 
 
-class TestSTTProviderVersionInfo:
-    """Each STT provider returns stable-shape version_info."""
-
-    def test_openai_stt(self):
-        config = OpenAISTTConfig(api_key="test")
-        info = OpenAISTT(config).version_info()
-        assert set(info.keys()) == EXPECTED_KEYS
-        assert info["provider"] == "openai"
-        assert info["model"] == "gpt-4o-transcribe"
-
-    def test_openai_realtime_stt(self):
-        config = OpenAIRealtimeSTTConfig(api_key="test")
-        info = OpenAIRealtimeSTT(config).version_info()
-        assert set(info.keys()) == EXPECTED_KEYS
-        assert info["provider"] == "openai-realtime"
-        assert info["model"] == "gpt-realtime-whisper"
-
-    def test_deepgram_stt(self):
-        config = DeepgramSTTConfig(api_key="test")
-        info = DeepgramSTT(config).version_info()
-        assert set(info.keys()) == EXPECTED_KEYS
-        assert info["provider"] == "deepgram"
-        assert info["model"] == "nova-2"
-
-    def test_elevenlabs_stt(self):
-        config = ElevenLabsSTTConfig(api_key="test")
-        info = ElevenLabsSTT(config).version_info()
-        assert set(info.keys()) == EXPECTED_KEYS
-        assert info["provider"] == "elevenlabs"
+def _tts(spec: str) -> Callable[[], Any]:
+    return lambda: create_tts(spec, api_key="test")
 
 
-class TestTTSProviderVersionInfo:
-    """Each TTS provider returns stable-shape version_info."""
+def _unbuilt(provider_class: type) -> Callable[[], Any]:
+    """Return the provider without running ``__init__``, which needs an extra or a socket.
 
-    def test_openai_tts(self):
-        config = OpenAITTSConfig(api_key="test")
-        info = OpenAITTS(config).version_info()
-        assert set(info.keys()) == EXPECTED_KEYS
-        assert info["provider"] == "openai"
-        assert info["model"] == "gpt-4o-mini-tts"
-
-    def test_deepgram_tts(self):
-        config = DeepgramTTSConfig(api_key="test")
-        info = DeepgramTTS(config).version_info()
-        assert set(info.keys()) == EXPECTED_KEYS
-        assert info["provider"] == "deepgram"
-
-    def test_elevenlabs_tts(self):
-        config = ElevenLabsTTSConfig(api_key="test")
-        info = ElevenLabsTTS(config).version_info()
-        assert set(info.keys()) == EXPECTED_KEYS
-        assert info["provider"] == "elevenlabs"
+    ``__del__`` goes too: RNNoise frees there what ``__init__`` made.
+    """
+    bare = type(provider_class.__name__, (provider_class,), {"__del__": lambda self: None})
+    return lambda: bare.__new__(bare)
 
 
-class TestTransportVersionInfo:
-    """Each transport returns stable-shape version_info."""
-
-    def test_local_transport(self):
-        info = LocalTransport().version_info()
-        assert set(info.keys()) == EXPECTED_KEYS
-        assert info["provider"] == "local"
-
-    def test_websocket_transport(self):
-        info = WebSocketTransport().version_info()
-        assert set(info.keys()) == EXPECTED_KEYS
-        assert info["provider"] == "websocket"
-
-    def test_webrtc_transport(self):
-        info = WebRTCTransport().version_info()
-        assert set(info.keys()) == EXPECTED_KEYS
-        assert info["provider"] == "webrtc"
-
-    def test_twilio_transport(self):
-        # version_info() does not touch instance state; invoke unbound.
-        info = TwilioTransport.version_info(None)
-        assert set(info.keys()) == EXPECTED_KEYS
-        assert info["provider"] == "twilio"
-
-    def test_telnyx_transport(self):
-        info = TelnyxTransport.version_info(None)
-        assert set(info.keys()) == EXPECTED_KEYS
-        assert info["provider"] == "telnyx"
-
-    def test_telnyx_connection_transport(self):
-        info = TelnyxConnectionTransport.version_info(None)
-        assert set(info.keys()) == EXPECTED_KEYS
-        assert info["provider"] == "telnyx-connection"
-
-    def test_twilio_connection_transport(self):
-        info = TwilioConnectionTransport.version_info(None)
-        assert set(info.keys()) == EXPECTED_KEYS
-        assert info["provider"] == "twilio-connection"
-
-    def test_websocket_connection_transport(self):
-        info = WebSocketConnectionTransport.version_info(None)
-        assert set(info.keys()) == EXPECTED_KEYS
-        assert info["provider"] == "websocket-connection"
-
-    def test_webtransport_transport(self):
-        info = WebTransportTransport.version_info(None)
-        assert set(info.keys()) == EXPECTED_KEYS
-        assert info["provider"] == "webtransport"
-        assert info["api_version"] == "h3"
-
-    def test_webtransport_connection_transport(self):
-        info = WebTransportConnectionTransport.version_info(None)
-        assert set(info.keys()) == EXPECTED_KEYS
-        assert info["provider"] == "webtransport-connection"
-        assert info["api_version"] == "h3"
+_WEBSOCKETS = get_package_version("websockets")
+_HTTPX = get_package_version("httpx")
 
 
-class TestVersionInfoHelpers:
-    """Unit coverage for the shared ``base`` version helpers."""
+@pytest.mark.parametrize(
+    ("build", "provider", "model", "api_version", "sdk_version"),
+    [
+        (_stt("openai"), "openai", "gpt-4o-transcribe", "v1", _HTTPX),
+        (_stt("openai-realtime"), "openai-realtime", "gpt-realtime-whisper", "v1", _WEBSOCKETS),
+        (_stt("deepgram"), "deepgram", "nova-2", "v1", _WEBSOCKETS),
+        (_stt("deepgram/flux-general-en"), "deepgram", "flux-general-en", "v2", _WEBSOCKETS),
+        (_stt("elevenlabs"), "elevenlabs", "scribe_v2_realtime", "v1", _WEBSOCKETS),
+        (_stt("cartesia"), "cartesia", "ink-2", "2026-03-01", _WEBSOCKETS),
+        (_tts("openai"), "openai", "gpt-4o-mini-tts", "v1", _HTTPX),
+        (_tts("deepgram"), "deepgram", "aura-asteria-en", "v1", _WEBSOCKETS),
+        (_tts("elevenlabs"), "elevenlabs", "eleven_flash_v2_5", "v1", _WEBSOCKETS),
+        (_tts("elevenlabs/eleven_v3"), "elevenlabs", "eleven_v3", "v1", _HTTPX),
+        (_tts("cartesia"), "cartesia", "sonic-3", "2026-03-01", _WEBSOCKETS),
+        (PassthroughAEC, "passthrough", "unknown", "unknown", "unknown"),
+        (PassthroughNoiseReducer, "passthrough", "unknown", "unknown", "unknown"),
+        (WebSocketTransport, "websocket", "unknown", "unknown", _WEBSOCKETS),
+        (
+            _unbuilt(WebSocketConnectionTransport),
+            "websocket-connection",
+            "unknown",
+            "unknown",
+            _WEBSOCKETS,
+        ),
+        (_unbuilt(TwilioTransport), "twilio", "unknown", "unknown", _WEBSOCKETS),
+        (
+            _unbuilt(TwilioConnectionTransport),
+            "twilio-connection",
+            "unknown",
+            "unknown",
+            _WEBSOCKETS,
+        ),
+        (_unbuilt(TelnyxTransport), "telnyx", "unknown", "unknown", _WEBSOCKETS),
+        (
+            _unbuilt(TelnyxConnectionTransport),
+            "telnyx-connection",
+            "unknown",
+            "unknown",
+            _WEBSOCKETS,
+        ),
+    ],
+)
+def test_a_provider_names_its_backend(
+    build: Callable[[], Any], provider: str, model: str, api_version: str, sdk_version: str
+) -> None:
+    assert build().version_info() == {
+        "provider": provider,
+        "model": model,
+        "api_version": api_version,
+        "sdk_version": sdk_version,
+    }
 
-    def test_sdk_version_unknown_for_missing_package(self):
-        assert get_package_version("definitely-not-a-real-pkg") == "unknown"
 
-    def test_make_version_info_shape_and_api_version(self):
-        info = make_version_info("x", "definitely-not-a-real-pkg", api_version="h3")
-        assert set(info.keys()) == EXPECTED_KEYS
-        assert info["provider"] == "x"
-        assert info["model"] == "unknown"
-        assert info["api_version"] == "h3"
-        assert info["sdk_version"] == "unknown"
+@pytest.mark.parametrize(
+    ("provider_class", "provider"),
+    [
+        (SileroVAD, "silero"),
+        (TenVAD, "ten"),
+        (LiveKitAEC, "livekit"),
+        (RNNoiseReducer, "rnnoise"),
+        (LocalTransport, "local"),
+        (WebRTCTransport, "webrtc"),
+        (WebTransportTransport, "webtransport"),
+        (WebTransportConnectionTransport, "webtransport-connection"),
+    ],
+)
+def test_a_provider_works_without_its_extra(provider_class: type, provider: str) -> None:
+    """The package behind it is often not installed here, so its version is not checked."""
+    info = _unbuilt(provider_class)().version_info()
 
-    def test_make_version_info_default_api_version(self):
-        info = make_version_info("y", "definitely-not-a-real-pkg")
-        assert info["api_version"] == "unknown"
+    assert info["provider"] == provider
+    assert set(info) == {"provider", "model", "api_version", "sdk_version"}
+    assert all(info.values())
 
 
-class TestVersionInfoShapeInvariant:
-    """All values must be strings and no key may be missing."""
+def test_a_custom_funasr_model_is_named() -> None:
+    vad = FunASROnnxVAD.__new__(FunASROnnxVAD)
+    vad._model_dir = "/models/my-vad"
+    assert vad.version_info()["model"] == "/models/my-vad"
 
-    def _check(self, info: dict[str, str]) -> None:
-        assert set(info.keys()) == EXPECTED_KEYS
-        for k, v in info.items():
-            assert isinstance(v, str), f"{k} should be str, got {type(v)}"
-            assert v != "", f"{k} should not be empty"
 
-    def test_all_stt(self):
-        for cfg_cls, prov_cls in [
-            (OpenAISTTConfig, OpenAISTT),
-            (OpenAIRealtimeSTTConfig, OpenAIRealtimeSTT),
-            (DeepgramSTTConfig, DeepgramSTT),
-            (ElevenLabsSTTConfig, ElevenLabsSTT),
-        ]:
-            self._check(prov_cls(cfg_cls(api_key="test")).version_info())
-
-    def test_all_tts(self):
-        for cfg_cls, prov_cls in [
-            (OpenAITTSConfig, OpenAITTS),
-            (DeepgramTTSConfig, DeepgramTTS),
-            (ElevenLabsTTSConfig, ElevenLabsTTS),
-        ]:
-            self._check(prov_cls(cfg_cls(api_key="test")).version_info())
+def test_what_is_not_known_is_said_so() -> None:
+    assert make_version_info("x", package="definitely-not-a-real-pkg") == {
+        "provider": "x",
+        "model": "unknown",
+        "api_version": "unknown",
+        "sdk_version": "unknown",
+    }

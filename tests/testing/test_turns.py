@@ -14,7 +14,6 @@ import pytest
 
 from easycat import DebugConfig, VoiceApp
 from easycat.bundles.bundle import FORMAT_VERSION, RunBundle
-from easycat.config import TextSessionConfig, create_text_session
 from easycat.testing.turns import (
     JUDGE_RUBRIC,
     TurnResult,
@@ -36,6 +35,7 @@ from easycat.testing.turns import (
     run_text_turns,
     turn_records,
 )
+from tests._sessions import make_text_session
 
 
 def _make_bundle(tmp_path: Path, records: list[dict]) -> Path:
@@ -86,15 +86,6 @@ def test_assert_exact_match_fails(tmp_path: Path):
     bundle = load_bundle(_make_bundle(tmp_path, records))
     with pytest.raises(AssertionError, match="text mismatch"):
         assert_exact_match(bundle, expected="Goodbye")
-
-
-def test_assert_exact_match_reads_top_level_text(tmp_path: Path):
-    """Some bundle variants stash the reply text on the record root rather than under ``data``."""
-    records = [
-        {"sequence": 1, "name": "agent_final", "text": "Hello from root!"},
-    ]
-    bundle = load_bundle(_make_bundle(tmp_path, records))
-    assert_exact_match(bundle, expected="Hello from root!")
 
 
 def test_assert_regex_matches(tmp_path: Path):
@@ -212,33 +203,8 @@ async def test_run_text_turn_result_works_with_bundle_assert_helpers():
     assert_regex(result, pattern=r"^echo: ")
 
 
-async def test_run_text_turn_with_text_session_config():
-    cfg = TextSessionConfig(agent=_EchoAgent())  # debug defaults to "light"
-
-    result = await run_text_turn(cfg, "config path")
-
-    assert result.response == "echo: config path"
-    assert_turn_completed(result, result.turn_id)
-    # The caller's config must not be mutated to get a journal; the default
-    # debug="light" already journals, so run_text_turn uses it as-is.
-    assert cfg.debug == "light"
-
-
-async def test_run_text_turn_with_debug_off_config_upgrades_without_mutation():
-    # When the caller explicitly opted out (debug="off"), run_text_turn must
-    # upgrade a *copy* to "light" so the TurnResult is assertable, leaving the
-    # caller's config untouched.
-    cfg = TextSessionConfig(agent=_EchoAgent(), debug="off")
-
-    result = await run_text_turn(cfg, "off path")
-
-    assert result.response == "echo: off path"
-    assert_turn_completed(result, result.turn_id)
-    assert cfg.debug == "off"
-
-
 async def test_run_text_turn_with_caller_owned_session_runs_many_turns():
-    session = create_text_session(agent=_EchoAgent(), debug="light")
+    session = make_text_session(_EchoAgent())
     async with session:
         first = await run_text_turn(session, "one")
         second = await run_text_turn(session, "two")
@@ -277,7 +243,7 @@ def test_a_bundle_needs_to_know_which_turn(tmp_path: Path):
 
 
 async def test_run_text_turn_rejects_session_without_journal():
-    session = create_text_session(agent=_EchoAgent(), debug="off")
+    session = make_text_session(_EchoAgent(), debug="off")
     async with session:
         with pytest.raises(RuntimeError, match='debug="light"'):
             await run_text_turn(session, "hi")
@@ -320,7 +286,7 @@ async def test_run_text_turns_runs_every_turn_on_one_session():
 async def test_run_text_turns_scopes_records_after_ring_buffer_wraps():
     # A small ring buffer wraps within a few turns; each result must still
     # carry its own turn's records rather than an empty or stale tail.
-    session = create_text_session(agent=_EchoAgent(), debug="light", journal_capacity=30)
+    session = make_text_session(_EchoAgent(), debug=DebugConfig(journal_capacity=30))
     async with session:
         results = await run_text_turns(session, [f"hi {i}" for i in range(6)])
 
@@ -336,7 +302,7 @@ async def test_run_text_turns_scopes_records_after_ring_buffer_wraps():
 
 
 async def test_run_text_turns_with_caller_owned_session_keeps_it_open():
-    session = create_text_session(agent=_EchoAgent(), debug="light")
+    session = make_text_session(_EchoAgent())
     async with session:
         await run_text_turns(session, ["a", "b"])
         # The helper never stops a session it does not own.
@@ -350,12 +316,7 @@ async def test_run_text_turns_rejects_a_bare_string():
         await run_text_turns(_EchoAgent(), "hi")
 
 
-async def test_run_text_turns_rejects_empty_inputs(monkeypatch: pytest.MonkeyPatch):
-    def _boom(bot):  # pragma: no cover - must never be reached
-        raise AssertionError("run_text_turns() built a session for zero work")
-
-    monkeypatch.setattr("easycat.testing.turns._text_session", _boom)
-
+async def test_run_text_turns_rejects_empty_inputs():
     with pytest.raises(ValueError, match="at least one"):
         await run_text_turns(_EchoAgent(), [])
 
@@ -408,12 +369,7 @@ async def test_run_scripted_audio_turn_leaves_no_owned_tasks_behind():
 async def test_run_scripted_audio_turn_fallback_latency_times_the_turn_only(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The wall-clock fallback must not bill session setup, drain or teardown.
-
-    A run whose journal carries no latency metric (an agent that replies but
-    whose TTS emits nothing) would otherwise report the whole session lifetime
-    as the turn latency, which then feeds a user's ``assert_latency``.
-    """
+    """Without a metric in the journal the clock decides, and it must not count the setup."""
     from easycat.testing import turns as testing_module
 
     seen: list[float] = []
@@ -497,7 +453,7 @@ def test_extract_transcript_reads_session_sink_names(tmp_path: Path):
 
 
 def test_extract_transcript_falls_back_to_stage_names(tmp_path: Path):
-    """Teaching chapter 12 bundles use stage-level names (stt.final / stage.tts.execute)."""
+    """The journal of the teaching chapters uses these names."""
     records = [
         {"sequence": 1, "name": "stt.final", "data": {"text": "hi"}},
         {"sequence": 2, "name": "stage.tts.execute", "data": {"text": "Hi there."}},

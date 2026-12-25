@@ -1,4 +1,4 @@
-"""Tests for TTSInput compatibility helpers."""
+"""``TTSInput`` and ``TTSInputPolicy``."""
 
 import pytest
 

@@ -1,9 +1,8 @@
-"""Session-owned journal sink.
+"""Writes the events of a session to its journal.
 
-Translates session events and explicit observability calls into execution
-journal records.  The sink is intentionally small: Session still owns runtime
-lifecycle and public debug surfaces, while this component owns journal writes
-and event-bus subscription handlers.
+``_SIMPLE_EVENT_RECORDS`` names the events that become a record with the same fields.
+The others have a handler of their own in :class:`SessionJournalSink`, which the parts of
+a session also call directly for what is not an event.
 """
 
 from __future__ import annotations
@@ -60,45 +59,17 @@ from easycat.journal.record_contracts import validate_builtin_record
 from easycat.journal.records import ErrorInfo, JournalRecordKind
 from easycat.journal.sanitize import truncate_with_count
 from easycat.redaction import RedactionPolicy, redact_value
+from easycat.session.turn_manager import TurnManagerState
 
 logger = logging.getLogger(__name__)
-_JOURNAL_ATTRS = (
-    "text",
-    "track",
-    "result",
-    "action",
-    "executor",
-    "provider",
-    "tool_name",
-    "call_id",
-    "attempt",
-    "call_sid",
-    "answered_by",
-    "platform",
-    "sip_code",
-    "duration_s",
-    "disposition",
-    "number",
-    "delta",
-    "listener_id",
-    "queue_size",
-    "dropped_frames",
-    "mark_name",
-    "reason",
-    "error",
-    "part_index",
-    "replacement",
-    "structured_output",
-)
 
-# ``Any``-typed event fields that may carry Pydantic models / dataclasses /
-# other non-JSON-native objects.  Persistent backends serialize ``data`` with
-# ``json.dumps(..., default=str)``, which would silently repr-stringify these
-# (discarding the model's fields), while the in-memory backend keeps them live
-# — the same record would round-trip to a different shape per backend.  We
-# normalize them once here so all backends store identical JSON-native shapes.
+# ``session_id``, ``turn_id`` and ``timestamp``. A record has a place of its own for them.
+_BASE_FIELDS = frozenset(item.name for item in dataclasses.fields(Event))
+
+# Event fields that can hold a Pydantic model or a dataclass. They become plain JSON values here,
+# so that every backend stores the same. SQLite alone would store their ``repr``.
 _JSONABLE_ATTRS = frozenset({"structured_output", "result", "action"})
-_NONEMPTY_ATTRS = frozenset({"provider", "replacement"})
+_NONEMPTY_ATTRS = frozenset({"provider", "replacement", "retired"})
 _MAX_TRANSPORT_DEGRADED_DETAIL_CHARS = 512
 _REDACTED_SESSION_ACTION_VALUE = "[REDACTED_SESSION_ACTION_VALUE]"
 _REDACTED_SESSION_ACTION_PAYLOAD = "[REDACTED_SESSION_ACTION_PAYLOAD]"
@@ -168,16 +139,6 @@ _SIMPLE_EVENT_RECORDS = (
     _EventRecordSpec(PlaybackMarkAck, JournalRecordKind.EVENT, "playback_mark_ack"),
 )
 
-_ERROR_NONEMPTY_ATTRS = (
-    ("provider", "provider"),
-    ("code", "code"),
-    ("record_key", "record_ref"),
-)
-_ERROR_OPTIONAL_ATTRS = (
-    ("elapsed_ms", "elapsed_ms"),
-    ("sequence", "sequence"),
-)
-
 
 @dataclass(frozen=True, slots=True)
 class _JournalEventProjection:
@@ -186,15 +147,9 @@ class _JournalEventProjection:
 
 
 def _coerce_json_native(value: Any) -> Any:
-    """Recursively coerce *value* to a JSON-native structure.
+    """*value* as JSON holds it, so that the journal in memory and that on disk agree.
 
-    ``dataclasses.asdict`` / ``model_dump`` only rebuild the container tree;
-    non-JSON-native leaves (a ``set`` / ``bytes`` / ``datetime`` inside a
-    ``CustomAction.payload`` dict, say) survive as live Python objects.  The
-    persistent backend then ``json.dumps(default=str)``-stringifies them while
-    the in-memory backend keeps them live, so the same record would round-trip
-    to a different shape per backend.  Round-tripping through ``json`` here
-    forces an identical JSON-native shape for every backend.
+    Only the one on disk would otherwise turn a ``set`` or a ``datetime`` into text.
     """
     try:
         return json.loads(json.dumps(value, default=str))
@@ -221,14 +176,14 @@ def _to_jsonable(value: Any) -> Any:
         except TypeError:
             try:
                 return _coerce_json_native(dump())
-            except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+            except Exception:
                 return value
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception:
             return value
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         try:
             data = dataclasses.asdict(value)
-        except Exception:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except Exception:
             return value
         action_type = getattr(value, "type", None)
         if action_type is not None:
@@ -278,27 +233,26 @@ def _journal_attr_value(attr: str, value: Any, *, policy: RedactionPolicy) -> An
 
 
 def _event_attributes(event: Event, *, policy: RedactionPolicy) -> dict[str, Any]:
+    """Every field of the event that is set, so a new one needs no change here."""
     data: dict[str, Any] = {}
-    for attr in _JOURNAL_ATTRS:
-        value = getattr(event, attr, None)
-        if value is not None and (attr not in _NONEMPTY_ATTRS or value):
-            data[attr] = _journal_attr_value(attr, value, policy=policy)
+    for item in dataclasses.fields(event):
+        value = getattr(event, item.name)
+        if item.name in _BASE_FIELDS or value is None:
+            continue
+        if value or item.name not in _NONEMPTY_ATTRS:
+            data[item.name] = _journal_attr_value(item.name, value, policy=policy)
     return data
 
 
-def _exception_attributes(event: Event) -> dict[str, Any]:
-    data: dict[str, Any] = {}
-    stage = getattr(event, "stage", None)
-    if stage is not None and hasattr(stage, "value"):
-        data["stage"] = stage.value
-    for source, target in _ERROR_NONEMPTY_ATTRS:
-        value = getattr(event, source, None)
-        if value:
-            data[target] = value
-    for source, target in _ERROR_OPTIONAL_ATTRS:
-        value = getattr(event, source, None)
-        if value is not None:
-            data[target] = value
+def _error_attributes(event: Error) -> dict[str, Any]:
+    names = {"provider": event.provider, "stage": event.stage.value, "code": event.code}
+    data: dict[str, Any] = {name: value for name, value in names.items() if value}
+    if event.elapsed_ms is not None:
+        data["elapsed_ms"] = event.elapsed_ms
+    if event.sequence is not None:
+        data["sequence"] = event.sequence
+    if event.record_key:
+        data["record_ref"] = event.record_key
     return data
 
 
@@ -307,15 +261,12 @@ def _project_journal_event(
     *,
     policy: RedactionPolicy = "secrets",
 ) -> _JournalEventProjection:
+    if isinstance(event, Error):
+        return _JournalEventProjection(
+            data=_error_attributes(event), error=ErrorInfo.from_exception(event.exception)
+        )
     data = _event_attributes(event, policy=policy)
-    exception = getattr(event, "exception", None)
-    if exception is None:
-        return _JournalEventProjection(data=data or None, error=None)
-    data.update(_exception_attributes(event))
-    return _JournalEventProjection(
-        data=data or None,
-        error=ErrorInfo.from_exception(exception),
-    )
+    return _JournalEventProjection(data=data or None, error=None)
 
 
 class TurnIdResolver(Protocol):
@@ -366,7 +317,6 @@ class SessionJournalSink:
         kind: JournalRecordKind = JournalRecordKind.EVENT,
         turn_id: str | None = None,
         data: dict[str, Any] | None = None,
-        tags: frozenset[str] = frozenset(),
         inherit_turn_id: bool = True,
     ) -> int | None:
         if self.journal is None:
@@ -378,7 +328,6 @@ class SessionJournalSink:
             session_id=self.session_id,
             turn_id=self.current_turn_id(turn_id) if inherit_turn_id else turn_id,
             data=data,
-            tags=tags,
         )
 
     async def append_record_async(
@@ -388,7 +337,6 @@ class SessionJournalSink:
         kind: JournalRecordKind = JournalRecordKind.EVENT,
         turn_id: str | None = None,
         data: dict[str, Any] | None = None,
-        tags: frozenset[str] = frozenset(),
     ) -> None:
         """Async event-bus write path for persistent journal backends."""
         if self.journal is None:
@@ -401,7 +349,55 @@ class SessionJournalSink:
             session_id=self.session_id,
             turn_id=self.current_turn_id(turn_id),
             data=data,
-            tags=tags,
+        )
+
+    def record_turn_state(
+        self,
+        from_state: TurnManagerState,
+        to_state: TurnManagerState,
+        reason: str,
+        turn_id: str | None,
+    ) -> None:
+        """Journal a change of the turn manager's state."""
+        self.append_record(
+            name="turn_state_changed",
+            turn_id=turn_id,
+            data={"from": from_state.value, "to": to_state.value, "reason": reason},
+        )
+
+    def record_interruption(
+        self,
+        *,
+        source: str,
+        mode: str,
+        text_spoken: str,
+        notified: bool,
+        turn_id: str | None = None,
+    ) -> None:
+        """Journal how much of a cut-off reply the caller heard, and whether the agent knows."""
+        self.append_record(
+            name="assistant_interruption_notified",
+            turn_id=turn_id,
+            data={
+                "source": source,
+                "mode": mode,
+                "text_spoken": text_spoken,
+                "notified": notified,
+            },
+        )
+
+    def record_queue_drop(
+        self, queue_name: str, kind: str, queue_len: int, total_drops: int
+    ) -> None:
+        """Journal one chunk that a full audio queue dropped, so that a gap can be explained."""
+        self.append_record(
+            name="audio_queue_drop",
+            data={
+                "queue": queue_name,
+                "kind": kind,
+                "queue_len": queue_len,
+                "total_drops": total_drops,
+            },
         )
 
     def _subscribe(self, event_type: type[Event], handler: EventHandler) -> None:

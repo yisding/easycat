@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator
+from typing import Any
+
+import pytest
+
+from easycat.agents.base import AgentTurnInput, BridgeInputError
+from easycat.agents.langgraph import LangGraphBridge
+from easycat.agents.runner import AgentRunner, AgentRunnerConfig
+from easycat.cancel import CancelToken
+from easycat.journal import InMemoryRingBuffer
+from easycat.timeouts import AgentTimeoutError
 from tests.agents._recorder_support import make_recorder
+from tests.agents._stream_events import stream_event
 
 from ._langgraph_bridge_support import (
-    AgentRunner,
-    AgentRunnerConfig,
-    AgentTimeoutError,
-    AgentTurnInput,
-    Any,
-    AsyncIterator,
-    BridgeInputError,
-    CancelToken,
-    InMemoryRingBuffer,
-    LangGraphBridge,
     _MockAIMessageChunk,
     _MockCompiledGraph,
     _MockMessage,
@@ -22,8 +25,6 @@ from ._langgraph_bridge_support import (
     _model_stream,
     _node_end,
     _node_start,
-    asyncio,
-    pytest,
 )
 
 
@@ -65,12 +66,7 @@ class TestLangGraphBridgeConstruction:
             LangGraphBridge(GraphFalseCP())
 
     def test_rejects_graph_with_true_checkpointer(self):
-        """``graph.compile(checkpointer=True)`` is the inherit-from-parent
-        sentinel: ``graph.checkpointer`` is the literal ``True`` (no real
-        checkpointer).  ``not True`` is ``False`` so a naive falsy check
-        accepts it, but the first ``invoke()`` raises ``RuntimeError:
-        checkpointer=True cannot be used for root graphs``.  The bridge
-        must reject it at construction with its actionable error."""
+        """``checkpointer=True`` is that of the parent graph, and a root graph has no parent."""
 
         class GraphTrueCP:
             checkpointer = True
@@ -83,7 +79,6 @@ class TestLangGraphBridgeConstruction:
 
 
 class TestLangGraphBridgeInvoke:
-    @pytest.mark.asyncio
     async def test_nodes_produce_workflow_node_cursors_and_handoff(self):
         scripted = [
             _node_start("research", "n1"),
@@ -126,7 +121,6 @@ class TestLangGraphBridgeInvoke:
         ]
         assert {r.data["display_name"] for r in workflow_nodes} == {"research", "write"}
 
-    @pytest.mark.asyncio
     async def test_ignores_non_mapping_stream_events(self):
         """A malformed provider event must not abort a later valid response."""
         graph = _MockCompiledGraph(
@@ -145,7 +139,24 @@ class TestLangGraphBridgeInvoke:
         assert text == "still works"
         assert [event.kind for event in events][-1] == "done"
 
-    @pytest.mark.asyncio
+    async def test_a_turn_that_cannot_be_set_up_closes_the_agent_unit(self):
+        graph = _MockCompiledGraph()
+        graph.config = {"configurable": 1}
+        journal = InMemoryRingBuffer(capacity=1000)
+        recorder = make_recorder(journal)
+
+        with pytest.raises(TypeError):
+            async for _ in LangGraphBridge(graph).invoke(AgentTurnInput.from_text("x"), recorder):
+                pass
+
+        records = journal.read()
+        assert [record.name for record in records] == [
+            "unit_entered",
+            "framework_error",
+            "unit_exited",
+        ]
+        assert records[2].data["exit_reason"] == "error"
+
     async def test_ignores_stream_events_with_invalid_nested_fields(self):
         graph = _MockCompiledGraph(
             [
@@ -157,17 +168,15 @@ class TestLangGraphBridgeInvoke:
                     "data": {},
                     "metadata": {},
                 },
-                {
-                    "event": "on_chain_start",
-                    "name": "research",
-                    "run_id": "bad-namespace",
-                    "parent_ids": [],
-                    "data": {},
-                    "metadata": {
+                stream_event(
+                    "chain_start",
+                    "research",
+                    "bad-namespace",
+                    metadata={
                         "langgraph_node": "research",
                         "langgraph_checkpoint_ns": [],
                     },
-                },
+                ),
                 _model_stream("still works"),
             ]
         )
@@ -181,28 +190,23 @@ class TestLangGraphBridgeInvoke:
         assert text == "still works"
         assert [event.kind for event in events][-1] == "done"
 
-    @pytest.mark.asyncio
     async def test_agent_runner_timeout_closes_open_cursors(self):
-        """The default ``AgentRunner`` enforces its timeout by
-        cancelling the bridge's pending ``__anext__``
-        (``asyncio.CancelledError``) and then ``aclose()``-ing it
-        (``GeneratorExit``).  Neither is an ``Exception``, so the
-        ``except Exception`` cleanup is skipped — open workflow/model
-        and agent cursors must still get ``unit_exited`` records so the
-        recorder's stack invariant holds."""
+        """A timeout ends every unit that is open.
+
+        The bridge sees it as ``CancelledError`` and ``GeneratorExit``, which are no ``Exception``.
+        """
 
         class _HangingGraph(_MockCompiledGraph):
             def astream_events(self, input: Any, **kwargs: Any) -> AsyncIterator[dict[str, Any]]:
                 async def _gen() -> AsyncIterator[dict[str, Any]]:
                     yield _node_start("research", "n1")
-                    yield {
-                        "event": "on_chat_model_start",
-                        "name": "ChatOpenAI",
-                        "run_id": "m1",
-                        "parent_ids": ["n1"],
-                        "data": {},
-                        "metadata": {"langgraph_node": "research", "checkpoint_id": "cp-1"},
-                    }
+                    yield stream_event(
+                        "chat_model_start",
+                        "ChatOpenAI",
+                        "m1",
+                        "n1",
+                        metadata={"langgraph_node": "research", "checkpoint_id": "cp-1"},
+                    )
                     yield _model_stream("partial ", run_id="m1", parent="n1", node="research")
                     await asyncio.Event().wait()
                     yield _node_end("research", "n1")  # pragma: no cover
@@ -223,55 +227,50 @@ class TestLangGraphBridgeInvoke:
         # agent + research workflow_node + model cursors, all paired.
         assert names.count("unit_entered") == names.count("unit_exited") == 3
 
-    @pytest.mark.asyncio
     async def test_parallel_nodes_do_not_violate_recorder_stack(self):
-        """A ``StateGraph`` fan-out can start two parallel nodes (each
-        invoking a model) before either finishes, so ``on_chain_end`` /
-        ``on_chat_model_end`` events can arrive while a sibling cursor
-        is still on the recorder's stack top.  The bridge defers each
-        non-top close until the obstructing sibling(s) end so the
-        recorder's strict LIFO invariant is preserved."""
+        """Nodes that run at once may end in any order, and the recorder wants the last one first.
+
+        The bridge holds back the end of a unit until those above it have ended.
+        """
         scripted = [
             _node_start("research", "n-a"),
             _node_start("write", "n-b"),
-            {
-                "event": "on_chat_model_start",
-                "name": "ChatOpenAI",
-                "run_id": "m-a",
-                "parent_ids": ["n-a"],
-                "data": {},
-                "metadata": {"langgraph_node": "research", "checkpoint_id": "cp-1"},
-            },
-            {
-                "event": "on_chat_model_start",
-                "name": "ChatOpenAI",
-                "run_id": "m-b",
-                "parent_ids": ["n-b"],
-                "data": {},
-                "metadata": {"langgraph_node": "write", "checkpoint_id": "cp-1"},
-            },
+            stream_event(
+                "chat_model_start",
+                "ChatOpenAI",
+                "m-a",
+                "n-a",
+                metadata={"langgraph_node": "research", "checkpoint_id": "cp-1"},
+            ),
+            stream_event(
+                "chat_model_start",
+                "ChatOpenAI",
+                "m-b",
+                "n-b",
+                metadata={"langgraph_node": "write", "checkpoint_id": "cp-1"},
+            ),
             _model_stream("A", run_id="m-a", parent="n-a", node="research"),
             _model_stream("B", run_id="m-b", parent="n-b", node="write"),
             # ``m-a`` and ``n-a`` end first, while ``n-b`` / ``m-b`` are
             # still on the stack — naive close would raise
             # ``RecorderInvariantError``.
-            {
-                "event": "on_chat_model_end",
-                "name": "ChatOpenAI",
-                "run_id": "m-a",
-                "parent_ids": ["n-a"],
-                "data": {"output": _MockAIMessageChunk(content="A")},
-                "metadata": {"langgraph_node": "research", "checkpoint_id": "cp-1"},
-            },
+            stream_event(
+                "chat_model_end",
+                "ChatOpenAI",
+                "m-a",
+                "n-a",
+                metadata={"langgraph_node": "research", "checkpoint_id": "cp-1"},
+                output=_MockAIMessageChunk(content="A"),
+            ),
             _node_end("research", "n-a"),
-            {
-                "event": "on_chat_model_end",
-                "name": "ChatOpenAI",
-                "run_id": "m-b",
-                "parent_ids": ["n-b"],
-                "data": {"output": _MockAIMessageChunk(content="B")},
-                "metadata": {"langgraph_node": "write", "checkpoint_id": "cp-1"},
-            },
+            stream_event(
+                "chat_model_end",
+                "ChatOpenAI",
+                "m-b",
+                "n-b",
+                metadata={"langgraph_node": "write", "checkpoint_id": "cp-1"},
+                output=_MockAIMessageChunk(content="B"),
+            ),
             _node_end("write", "n-b"),
         ]
         graph = _MockCompiledGraph(scripted)
@@ -295,7 +294,6 @@ class TestLangGraphBridgeInvoke:
         # no ``research → write`` handoff must be invented.
         assert [r for r in records if r.name == "framework_handoff"] == []
 
-    @pytest.mark.asyncio
     async def test_fanout_join_records_step_crossing_handoffs_only(self):
         """A fan-out (``a`` → parallel ``b``, ``c``) followed by a join
         (``d``) must not invent a ``b → c`` handoff between the parallel
@@ -337,7 +335,6 @@ class TestLangGraphBridgeInvoke:
         # events.
         assert not any(e.kind == "handoff" for e in events)
 
-    @pytest.mark.asyncio
     async def test_cancel_token_short_circuits(self):
         scripted = [_model_stream("suppressed", run_id="m")]
         graph = _MockCompiledGraph(scripted)
@@ -356,16 +353,12 @@ class TestLangGraphBridgeInvoke:
         records = journal.read()
         assert any(r.name == "cancellation_boundary" for r in records)
 
-    @pytest.mark.asyncio
     async def test_checkpoint_trail_recorded_from_real_history(self):
-        """LangGraph 1.1.x node events carry ``langgraph_step`` but no
-        ``checkpoint_id``, so the per-step trail is reconstructed from
-        the checkpointer's real ``get_state_history`` after the turn.
-        Across turns the bridge remembers its prior-turn final
-        checkpoint and walks history back only to that boundary, so
-        each turn records exactly its own checkpoints — once, in
-        chronological order — without re-recording earlier turns or
-        paying an extra pre-turn ``get_state`` round-trip."""
+        """Each turn records its own checkpoints once, in the order they were made.
+
+        LangGraph's events do not name them, so the bridge reads the checkpointer's history after
+        the turn, back to the last checkpoint of the turn before.
+        """
         scripted = [_node_start("planner", "n1"), _node_end("planner", "n1")]
         graph = _MockCompiledGraph(
             scripted,
@@ -399,23 +392,15 @@ class TestLangGraphBridgeInvoke:
         refs2 = [r.data["state_ref"] for r in j2.read() if r.name == "state_snapshot"]
         assert refs2 == ["langgraph:cp-mid", "langgraph:cp-final"]
 
-    @pytest.mark.asyncio
     async def test_checkpoint_trail_iterates_history_lazily(self):
-        """``get_state_history`` may be backed by a persistent/remote
-        checkpointer that fetches each checkpoint lazily.  The trail walk
-        must stop at the prior-turn baseline instead of materializing the
-        whole thread, so a long/resumed thread pays O(this turn) — not
-        O(total history) — fetches and memory every turn."""
+        """The history is read back to the last turn only. A thread can be long, and remote."""
         consumed: list[str] = []
 
         class _LazyHistoryGraph(_MockCompiledGraph):
-            def get_state_history(self, config: dict[str, Any]) -> Any:
-                def _gen() -> Any:
-                    for st in self.state_history or []:
-                        consumed.append(st.config["configurable"]["checkpoint_id"])
-                        yield st
-
-                return _gen()
+            async def aget_state_history(self, config: dict[str, Any]) -> AsyncIterator[Any]:
+                for st in self.state_history or []:
+                    consumed.append(st.config["configurable"]["checkpoint_id"])
+                    yield st
 
         # newest → oldest: this turn's 2 new checkpoints, the prior-turn
         # baseline, then a long tail that must never be fetched.
@@ -443,15 +428,12 @@ class TestLangGraphBridgeInvoke:
         # the lazy iterator; the 1000-entry tail behind it was not.
         assert consumed == ["cp-final", "cp-mid", "cp-prev"]
 
-    @pytest.mark.asyncio
     async def test_turn_context_prepended_to_messages_input(self):
-        """Per-turn system/developer context must be forwarded into the
-        graph's ``messages`` input so messages-state graphs see
-        session-provided instructions (caller-id, system prefix, etc.).
-        Filtering out user/assistant items avoids duplicating state that
-        the graph's checkpointer already owns.  The injected context
-        carries a stable ``id`` so it can be removed afterwards (see
-        ``test_transient_context_purged_after_turn``)."""
+        """The system messages of a turn come before the user's, and nothing else of the context.
+
+        The checkpointer already has the conversation. The messages have an id, so that they can be
+        taken out after the turn.
+        """
 
         captured: dict[str, Any] = {}
 
@@ -485,7 +467,6 @@ class TestLangGraphBridgeInvoke:
         assert ctx_msg["id"].startswith("easycat-ctx-")
         assert messages[1] == {"role": "user", "content": "ping"}
 
-    @pytest.mark.asyncio
     async def test_transient_context_purged_after_turn(self):
         """The per-turn system/developer context is *transient* — leaving
         it in the ``messages`` state would let ``add_messages`` checkpoint
@@ -518,25 +499,7 @@ class TestLangGraphBridgeInvoke:
         _cfg, values = graph.update_state_calls[-1]
         removals = values["messages"]
 
-        def _id_of(m: Any) -> Any:
-            return getattr(m, "id", None) or (m.get("id") if isinstance(m, dict) else None)
-
-        assert [_id_of(m) for m in removals] == [injected_id]
-        # ``_purge_transient_context`` emits ``RemoveMessage`` when
-        # ``langchain-core`` is importable and id-bearing dict markers
-        # otherwise.  The ``dev`` group omits ``langchain-core`` (the
-        # rest of this suite is duck-typed and runs after a bare
-        # ``uv sync --group dev``), so assert whichever shape this
-        # environment produced rather than hard-importing.
-        try:
-            from langchain_core.messages import RemoveMessage
-        except ImportError:
-            assert all(
-                isinstance(m, dict) and m.get("role") == "system" and not m.get("content")
-                for m in removals
-            )
-        else:
-            assert all(isinstance(m, RemoveMessage) for m in removals)
+        assert removals == [{"role": "remove", "content": "", "id": injected_id}]
         # No context to forward → nothing to purge → no update_state call.
         graph2 = _MockCompiledGraph([_node_start("p", "n1"), _node_end("p", "n1")])
         bridge2 = LangGraphBridge(graph2)
@@ -544,20 +507,14 @@ class TestLangGraphBridgeInvoke:
             pass
         assert graph2.update_state_calls == []
 
-    @pytest.mark.asyncio
     async def test_non_node_chain_events_ignored(self):
         """``on_chain_start`` without a matching ``langgraph_node`` (e.g.
         internal runnables inside a node) shouldn't open a cursor."""
         scripted = [
             # Internal RunnableSequence inside a node — name ≠ langgraph_node.
-            {
-                "event": "on_chain_start",
-                "name": "RunnableSequence",
-                "run_id": "r1",
-                "parent_ids": [],
-                "data": {},
-                "metadata": {"langgraph_node": "planner"},
-            },
+            stream_event(
+                "chain_start", "RunnableSequence", "r1", metadata={"langgraph_node": "planner"}
+            ),
             _node_start("planner", "n1"),
             _node_end("planner", "n1"),
         ]
@@ -577,21 +534,15 @@ class TestLangGraphBridgeInvoke:
         assert len(workflow_nodes) == 1
         assert workflow_nodes[0].data["display_name"] == "planner"
 
-    @pytest.mark.asyncio
     async def test_state_fetch_failure_does_not_replay_previous_turn(self):
-        """A non-streaming graph whose ``get_state()`` fails on a later
-        turn (transient/custom checkpointer error) must not surface the
-        *previous* turn's final ``AIMessage`` as this turn's
-        ``done.text``/``structured_output``.  The stale tail is cleared
-        at turn start, so the fallback degrades to this turn's output
-        instead of speaking the prior reply again."""
+        """A turn whose state cannot be read must not repeat the reply of the turn before."""
 
         class _FlakyGraph(_MockCompiledGraph):
             def __init__(self, scripted: list[dict[str, Any]], *, state: _MockState) -> None:
                 super().__init__(scripted, state=state)
                 self._get_state_calls = 0
 
-            def get_state(self, config: dict[str, Any]) -> _MockState:
+            async def aget_state(self, config: dict[str, Any]) -> _MockState:
                 self._get_state_calls += 1
                 if self._get_state_calls >= 2:
                     raise RuntimeError("checkpointer unavailable")

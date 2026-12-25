@@ -8,7 +8,7 @@ from easycat.audio.format import PCM16_MONO_16K, AudioChunk
 from easycat.events import Event, VADStartSpeaking, VADStopSpeaking
 from easycat.testing import VADProviderContractSuite
 
-pytestmark = [pytest.mark.contract, pytest.mark.surface_vad, pytest.mark.provider("offline-fake")]
+pytestmark = pytest.mark.contract
 
 
 class _ContractVAD:
@@ -26,7 +26,7 @@ class _ContractVAD:
         self,
         *,
         min_speech_duration_ms: int = 250,
-        min_silence_duration_ms: int = 150,
+        min_silence_duration_ms: int = 50,
         sensitivity: float = 0.5,
     ) -> None:
         self.configured = {
@@ -45,13 +45,7 @@ class _ContractVAD:
 
 
 class TestVADContractSuite(VADProviderContractSuite):
-    """Run the shipped provider-author kit suite against the offline fake.
-
-    The protocol-semantics assertions live in
-    :class:`easycat.testing.VADProviderContractSuite` so this file and the
-    installable kit cannot drift; only fake-specific bookkeeping checks are
-    added below.
-    """
+    """The suite that ``easycat.testing`` ships, and the calls that the fake counts."""
 
     provider_factory = _ContractVAD
 

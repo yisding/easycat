@@ -1,16 +1,10 @@
-"""Direct unit tests for :meth:`CapacityGate.drain`.
-
-These exercise the drain collaborator in isolation (no sockets) and pin the
-review-fix contract: the drain OWNS the single graceful stop, escalates to force
-on timeout, and — critically — does NOT deadlock against a session that
-replicates the real ``Session._stopping`` idempotency guard (where a
-``stop(force=True)`` after an in-progress graceful stop is a no-op).
-"""
+"""How a server stops its sessions: gracefully, and by force when the time is up."""
 
 from __future__ import annotations
 
 import asyncio
 import gc
+from unittest.mock import Mock
 
 import pytest
 
@@ -53,12 +47,7 @@ class _HangUntilForceSession:
 
 
 class _GuardedSession:
-    """Replicates the real ``Session._stopping`` guard.
-
-    A graceful stop sets ``_stopping`` and hangs forever; a concurrent
-    ``stop(force=True)`` is a NO-OP (the real early-return). The drain must
-    cancel and reap the graceful task before it can enter the force path.
-    """
+    """A graceful stop hangs, and ``stop(force=True)`` does nothing while it runs."""
 
     def __init__(self) -> None:
         self.graceful_started = asyncio.Event()
@@ -83,12 +72,7 @@ class _GuardedSession:
 
 
 class _HangEvenInForceSession:
-    """A session whose graceful AND forced stop both hang forever.
-
-    The drain's ``force_timeout_s`` must bound the FORCED phase so even this
-    pathological session cannot block the caller past the timeout (the task is
-    cancelled / abandoned rather than awaited forever).
-    """
+    """A session that cannot be stopped at all."""
 
     def __init__(self) -> None:
         self.graceful_started = asyncio.Event()
@@ -350,9 +334,7 @@ async def test_drain_force_escalates_hung_session_after_timeout() -> None:
 
 
 async def test_drain_does_not_deadlock_against_real_stopping_guard() -> None:
-    # The regression: a session that mirrors the real guard. The drain starts the
-    # single graceful stop (hangs), times out, cancels it so the guard clears,
-    # and then enters the force path.
+    # The graceful stop hangs. It must be cancelled before the forced one can do anything.
     s = _GuardedSession()
     sessions: dict[int, object] = {1: s}
     gate = _make_gate(sessions)
@@ -525,7 +507,7 @@ async def test_cancelled_webrtc_offer_disconnects_and_releases_capacity(
         gate=gate,
         manager=SessionManager(),
     )
-    routes._web = object()
+    routes.register(Mock(), web=object())
 
     with pytest.raises(asyncio.CancelledError):
         await routes.handle_offer(object())
@@ -583,9 +565,7 @@ async def test_webrtc_offer_crossing_drain_during_negotiation_is_rejected(
         gate=gate,
         manager=manager,
     )
-    routes._web = _Web()
-    routes._auth_reason = lambda _request: "allowed"  # type: ignore[method-assign]
-    routes._cors_headers = lambda _request: {}  # type: ignore[method-assign]
+    routes.register(Mock(), web=_Web())
 
     offer = asyncio.create_task(routes.handle_offer(object()))
     await negotiation_started.wait()
@@ -661,9 +641,7 @@ async def test_webrtc_offer_crossing_drain_during_session_start_is_rolled_back(
         gate=gate,
         manager=manager,
     )
-    routes._web = _Web()
-    routes._auth_reason = lambda _request: "allowed"  # type: ignore[method-assign]
-    routes._cors_headers = lambda _request: {}  # type: ignore[method-assign]
+    routes.register(Mock(), web=_Web())
 
     offer = asyncio.create_task(routes.handle_offer(object()))
     await session_started.wait()

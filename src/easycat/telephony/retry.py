@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 import random
-import time
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -24,7 +23,6 @@ class RetryState:
 
     number: str
     attempts: int = 0
-    last_attempt_time: float = 0.0
     last_reason: str = ""
     exhausted: bool = False
 
@@ -80,18 +78,13 @@ class RetryStrategy:
         return self._states[number]
 
     def record_attempt(self, number: str, reason: str) -> RetryDecision:
-        """Record a failed call attempt and return the retry decision.
+        """Record a failed call, and decide what to do next.
 
-        Returns:
-            ``NO_RETRY`` for permanently non-retryable reasons.
-            ``SMS_FALLBACK`` once ``sms_fallback_after`` attempts are reached
-            (check ``state.exhausted`` to distinguish "retry with SMS" from
-            "exhausted, send SMS instead").
-            ``RETRY`` when a retry is allowed.
+        After ``sms_fallback_after`` attempts the answer is ``SMS_FALLBACK``; ``state.exhausted``
+        then says whether to call again as well.
         """
         state = self.get_state(number)
         state.attempts += 1
-        state.last_attempt_time = time.monotonic()
         state.last_reason = reason
 
         # No retry for certain reasons.

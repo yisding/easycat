@@ -50,6 +50,12 @@ def require_positive_number(name: str, value: object) -> None:
         raise ValueError(f"{name} must be a positive number")
 
 
+def require_non_negative_int(name: str, value: object) -> None:
+    """Raise :class:`ValueError` unless *value* is an integer of at least zero."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{name} must be a non-negative integer")
+
+
 def require_non_negative_number(name: str, value: object) -> None:
     """Raise :class:`ValueError` unless *value* is a finite number of at least zero."""
     if not is_finite_number(value) or value < 0:

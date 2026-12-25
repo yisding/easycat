@@ -2,41 +2,35 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator
+from typing import Any
+
+from easycat.agents.langgraph import LangGraphBridge
+from easycat.agents.runner import AgentRunner, AgentRunnerConfig
 from easycat.cancel import CancelToken
+from easycat.journal import InMemoryRingBuffer
 from easycat.session._run_context import RunContext
 from easycat.session._stages.agent import AgentStage
 from easycat.session._turn_context import TurnContext
 
 from ._langgraph_bridge_support import (
-    AgentRunner,
-    AgentRunnerConfig,
-    Any,
-    AsyncIterator,
-    InMemoryRingBuffer,
-    LangGraphBridge,
     _content,
     _MockCompiledGraph,
     _MockMessage,
     _MockState,
     _model_stream,
     _node_start,
-    asyncio,
-    pytest,
 )
 
 
 class TestLangGraphBridgeAclosePropagation:
-    """A barge-in ``aclose()`` on the consumer side must propagate down
-    the ``AgentStage → AgentRunner → LangGraphBridge`` generator chain so
-    ``LangGraphBridge._drive_stream``'s ``BaseException`` cleanup commits
-    the *partial* turn synchronously — before the follow-up
-    ``apply_interruption()``.  ``invoke()`` yields *from* ``_drive_stream``
-    via ``async for``, which does not forward the injected ``GeneratorExit``
-    into it, so without an explicit ``aclose()`` the inner generator is only
-    GC-finalized later and ``apply_interruption()`` runs first, rewriting
-    the *previous* turn's assistant message instead of this one."""
+    """Closing the stage closes the bridge at once, which then keeps the partial turn.
 
-    @pytest.mark.asyncio
+    ``apply_interruption()`` comes next. Were the bridge closed later, by the garbage collector,
+    it would rewrite the reply of the turn before. ``async for`` does not close what it iterates.
+    """
+
     async def test_consumer_aclose_propagates_to_drive_stream_cleanup(self):
         class _CloseAwareEvents:
             def __init__(self) -> None:
@@ -112,6 +106,7 @@ class TestLangGraphBridgeAclosePropagation:
 
         # apply_interruption truncates *this* turn; the prior turn is intact.
         bridge.apply_interruption("Hello world")
+        await bridge.aclose()  # Writes the staged change.
         msgs = graph._state.values["messages"]
         assert _content(msgs[-1]) == "Hello world..."
         assert _content(msgs[0]) == "previous turn"

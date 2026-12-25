@@ -69,8 +69,8 @@ def record_session_rejected(
 ) -> None:
     """Record one conversation turned away.
 
-    ``auth_result`` says why authorization failed (``missing`` or ``invalid``);
-    it is ``None`` when the server was full or draining.
+    ``auth_result`` says why authorization failed (``missing``, ``invalid`` or
+    ``foreign_page``); it is ``None`` when the server was full or draining.
     """
     from easycat._internal import telemetry
 

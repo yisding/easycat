@@ -4,12 +4,6 @@ Dependencies:
     uv sync --extra quickstart --group dev
     OPENAI_API_KEY (run mode only, for STT and TTS)
 
-Preflight:
-    uv run easycat doctor
-    uv run easycat doctor --json
-    uv run easycat doctor --env-file .env
-    uv run easycat doctor --env-file .env --json
-
 Run:
     uv run python docs/using-easycat/05-agent-bridges/main.py latency
     uv run python docs/using-easycat/05-agent-bridges/main.py matrix
@@ -27,9 +21,8 @@ from typing import Literal, cast
 
 from easycat import VoiceApp
 from easycat.agents import AgentRunner, GenericWorkflowBridge, auto_adapt_agent
-from easycat.config import create_session
 from easycat.events import AgentFinal, AgentRequestStarted, BotStoppedSpeaking, Event, TTSAudio
-from easycat.testing.scripted import scripted_turn_config
+from easycat.testing import scripted_session
 
 Mode = Literal["latency", "matrix", "run"]
 
@@ -38,7 +31,7 @@ Mode = Literal["latency", "matrix", "run"]
 class BridgeChoice:
     input_surface: str
     adapter: str
-    install: str
+    extra: str
 
 
 BRIDGE_CHOICES = (
@@ -47,9 +40,9 @@ BRIDGE_CHOICES = (
     BridgeChoice("LangChain Runnable", "LangChainBridge", "langchain + model package"),
     BridgeChoice("compiled LangGraph", "LangGraphBridge", "langgraph + model package"),
     BridgeChoice("LlamaIndex Workflow", "LlamaAgentsBridge", "llama-agents"),
-    BridgeChoice("Responses API URL", "RemoteResponsesAPIBridge", "core HTTP client"),
-    BridgeChoice("on_user_turn workflow", "GenericWorkflowBridge", "no framework extra"),
-    BridgeChoice("async run agent", "AgentRunner", "no framework extra"),
+    BridgeChoice("agent server at a URL", "RemoteResponsesAPIBridge, made by you", "none"),
+    BridgeChoice("on_user_turn workflow", "GenericWorkflowBridge", "none"),
+    BridgeChoice("async run agent", "AgentRunner", "none"),
 )
 
 
@@ -112,9 +105,9 @@ def parse_mode() -> Mode:
 
 
 def print_matrix() -> None:
-    print("Agent input -> EasyCat adapter [install]")
+    print("Agent input -> EasyCat adapter [extra]")
     for choice in BRIDGE_CHOICES:
-        print(f"- {choice.input_surface} -> {choice.adapter} [{choice.install}]")
+        print(f"- {choice.input_surface} -> {choice.adapter} [{choice.extra}]")
 
     workflow = SupportWorkflow()
     adapted_workflow = auto_adapt_agent(workflow)
@@ -133,7 +126,7 @@ async def time_one_answer(workflow: object) -> tuple[int, int]:
     """Return (first audio, answer complete) in ms after EasyCat calls the agent."""
     # A real Session. Only the ends are scripted: one spoken question comes in,
     # and the TTS stand-in answers at once, so the wait measured is the agent's.
-    session = create_session(scripted_turn_config(agent=workflow, debug="off"))
+    session = scripted_session(workflow, debug="off")
     seen: dict[type, float] = {}
     finished = asyncio.Event()
 

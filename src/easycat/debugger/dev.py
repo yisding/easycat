@@ -1,24 +1,11 @@
-"""Dev debugger mode — the always-available local timeline.
+"""Dev mode: the debugger page opens by itself and shows every session of this process.
 
-Activated by ``EASYCAT_DEV=1 easycat serve bot.py`` or programmatically with
-``app.run(dev=True)``. Dev mode is a developer convenience that
-makes the journal/timeline debugger the default local feedback loop:
+``EASYCAT_DEV=1`` or ``app.run(dev=True)`` turns it on. Without it nothing opens, also not
+with ``debug="full"``.
 
-- it defaults to durable debugging when no explicit debug config was supplied,
-- it registers every live session in the process-local
-  :mod:`~easycat.debugger.session_registry`,
-- it launches ONE loopback debugger UI per process (a session selector lets the
-  developer switch between concurrently running sessions).
-
-Dev mode is the only thing that opens the UI on its own. ``debug="full"``
-records to disk but binds no port and opens no browser tab, so a server with
-many sessions never has them race for one port. :func:`maybe_launch_dev_registry_ui`
-is the one place that opens it.
-
-The UI binds loopback only and never starts in CI, under pytest, or without an
-interactive terminal. ``EASYCAT_DEBUGGER_DISABLE=1`` keeps it off and
-``EASYCAT_DEBUGGER_OPEN_BROWSER=0`` starts it without a browser tab. It needs
-the optional ``easycat[debugger]`` extra and is skipped when aiohttp is absent.
+The page is only for this computer. It does not open in CI, under pytest or without a terminal.
+``EASYCAT_DEBUGGER_DISABLE=1`` keeps it closed, and ``EASYCAT_DEBUGGER_OPEN_BROWSER=0`` serves
+it without a browser tab. It needs the extra ``easycat[debugger]``.
 """
 
 from __future__ import annotations
@@ -26,268 +13,101 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-import socket
 import threading
 from typing import TYPE_CHECKING
 
 from easycat._internal.env import is_interactive_terminal, is_truthy
-from easycat.debugger._install_hint import DEBUGGER_INSTALL_HINT
-from easycat.debugger.session_registry import (
-    get_registry,
-    register_session,
-    unregister_session_obj,
-)
+from easycat.debugger.server import port_is_free, serve_live_sessions
+from easycat.debugger.session_registry import live_sessions
 
 if TYPE_CHECKING:
     from easycat.session import Session
 
-logger = logging.getLogger("easycat.debugger.dev")
+logger = logging.getLogger(__name__)
 
-# The dev debugger UI binds loopback-only and is launched at most once per
-# process.
-_DEV_ENV = "EASYCAT_DEV"
-_DEV_DISABLE_ENV = "EASYCAT_DEBUGGER_DISABLE"
-_DEV_PORT_ENV = "EASYCAT_DEV_DEBUGGER_PORT"
-_DEFAULT_DEV_PORT = 8765
-_MIN_TCP_PORT = 1
-_MAX_TCP_PORT = 65535
-# How many consecutive loopback ports to try when the default is taken, so a
-# second dev process (or anything sitting on 8765) gets the next free port
-# instead of permanently suppressing the UI.
-_DEV_PORT_SCAN_SPAN = 11
-_DEV_WATCHER_MEMBER_PREFIX = "debugger_dev_watcher"
+_HOST = "127.0.0.1"
+# A second bot on this computer takes the next free port.
+_PORTS = range(8765, 8776)
 
-# Process-wide "launched once" latch. The dev opt-in fires per session start,
-# but the UI must bind a single port exactly once; subsequent sessions only
-# register into the already-running registry.
-_LAUNCH_LOCK = threading.Lock()
-_LAUNCHED = False
-
-# Separate, process-wide latch for SESSION REGISTRATION. Registration is
-# decoupled from UI launch: the UI launch is gated by the interactive/CI
-# guards (a browser tab must never open in CI), but registration must still
-# populate the registry headless and under test so the per-connection sessions
-# of server modes — built for each caller — show up in the
-# selector. Armed whenever dev mode is opted in (env or ``dev=True``).
-_DEV_REGISTRATION_ARMED = False
+_lock = threading.Lock()
+# Whether new sessions go into the list, and whether the page was opened. ``app.run(dev=True)``
+# has no environment variable that says so later.
+_listing = False
+_opened = False
 
 
-def dev_mode_opted_in(*, dev: bool = False) -> bool:
-    """Whether dev debugger mode was explicitly requested.
-
-    Opt-in only: armed when the ``EASYCAT_DEV`` env var is truthy, or the caller
-    passes ``dev=True`` (from ``app.run(dev=True)``). ``debug="full"``
-    alone never arms it.
-    """
-    if dev:
-        return True
-    return is_truthy(os.getenv(_DEV_ENV))
+def dev_mode_opted_in() -> bool:
+    return is_truthy(os.getenv("EASYCAT_DEV"))
 
 
-def _registration_armed() -> bool:
-    """Whether sessions should auto-register into the dev registry.
-
-    True when ``EASYCAT_DEV`` is set OR a launch hook armed it for this process
-    (so ``app.run(dev=True)`` without the env var still populates the registry).
-    Unlike the UI launch, this is NOT gated by the interactive/CI/pytest guards:
-    the registry must reflect every live session even headless or under test.
-    """
-    return is_truthy(os.getenv(_DEV_ENV)) or _DEV_REGISTRATION_ARMED
-
-
-def _arm_registration() -> None:
-    """Latch on session auto-registration for the rest of the process."""
-    global _DEV_REGISTRATION_ARMED
-    with _LAUNCH_LOCK:
-        _DEV_REGISTRATION_ARMED = True
-
-
-def _reset_launched_latch() -> None:
-    """Roll back the launch-once latch so a later session can retry the bind."""
-    global _LAUNCHED
-    with _LAUNCH_LOCK:
-        _LAUNCHED = False
-
-
-def reset_launch_state() -> None:
-    """Reset the once-per-process launch + registration latches (test-only)."""
-    global _LAUNCHED, _DEV_REGISTRATION_ARMED
-    with _LAUNCH_LOCK:
-        _LAUNCHED = False
-        _DEV_REGISTRATION_ARMED = False
-
-
-def arm_dev_session(session: Session) -> str | None:
-    """Register *session* in the dev registry and watch it unregister on close.
-
-    Called for every session that is built, so EVERY mode — local plus
-    the per-connection server modes (browser/websocket/twilio/webrtc) whose
-    sessions are built downstream — populates the selector uniformly. A no-op
-    (returns ``None``) unless dev registration is armed.
-
-    When an event loop is running (true in every server-mode accept handler) a
-    tiny watcher task unregisters the session the moment it closes, so the
-    selector reflects reality without leaking dead entries. With no running loop
-    (a synchronous local build) registration still happens and the registry's
-    weakref pruning drops the entry once the caller releases the session.
-
-    Returns the registry id when the session was registered, else ``None``.
-    """
-    if not _registration_armed():
-        return None
-    registry_id = register_session(session)
+def arm_dev_session(session: Session) -> None:
+    """Put a new session in the list of the page until it ends, in dev mode."""
+    if not (_listing or dev_mode_opted_in()):
+        return
+    registry_id = live_sessions.register(session)
     try:
         asyncio.get_running_loop()
     except RuntimeError:
-        return registry_id
+        return  # It leaves the list when the program lets go of it.
     scope = session._runtime_scope
-    member_name = f"{_DEV_WATCHER_MEMBER_PREFIX}:{registry_id}"
-    if scope.tasks(member_name):
-        return registry_id
-    try:
-        task = scope.create_task(
-            member_name,
-            _unregister_on_close(session),
-            task_name=member_name,
-        )
-        task.add_done_callback(scope.discard)
-    except RuntimeError:
-        # A Session whose root has already closed cannot become live in the
-        # debugger registry again. Match the watcher's eventual cleanup now.
-        unregister_session_obj(session)
-        logger.debug("dev session runtime is closed; registration removed")
-    return registry_id
+    task = scope.create_task("debugger_dev_watcher", _forget_at_the_end(session, registry_id))
+    task.add_done_callback(scope.discard)
 
 
-async def _unregister_on_close(session: Session) -> None:
-    """Await the end of *session*, then drop it from the dev registry."""
-    waiter = getattr(session, "wait_ended", None)
+async def _forget_at_the_end(session: Session, registry_id: str) -> None:
     try:
-        if callable(waiter):
-            await waiter()
-    except Exception:
-        logger.debug("dev session wait_ended failed; unregistering anyway", exc_info=True)
+        await session.wait_ended()
     finally:
-        unregister_session_obj(session)
+        live_sessions.unregister(registry_id)
 
 
-def _launch_dev_ui(*, port: int) -> None:
-    """Spin up the registry-backed dev debugger UI on a background thread.
+def maybe_launch_dev_registry_ui(*, dev: bool = False) -> None:
+    """Open the page, once in this process, when *dev* or ``EASYCAT_DEV`` asks for it.
 
-    Probes for aiohttp first (the debugger is an optional extra) so a missing
-    dependency degrades to a logged skip rather than crashing the live session.
-    Binds loopback-only; the registry-backed app serves a session selector over
-    every session the process registers.
+    It opens before the first session exists. Where it stays closed, the sessions are still
+    listed.
     """
-    try:
-        import aiohttp  # noqa: F401
-    except ImportError:
-        logger.info(
-            "EASYCAT_DEV requested but %s Skipping dev debugger UI.", DEBUGGER_INSTALL_HINT
-        )
+    global _listing, _opened
+    if not (dev or dev_mode_opted_in()):
         return
-
-    try:
-        from easycat.debugger.server import serve_dev_registry
-    except ImportError:
-        logger.info("EASYCAT_DEV requested but the debugger module is unavailable; skipping.")
+    _listing = True
+    if (
+        os.getenv("PYTEST_CURRENT_TEST")
+        or is_truthy(os.getenv("EASYCAT_DEBUGGER_DISABLE"))
+        or not is_interactive_terminal()
+    ):
         return
-
-    try:
-        serve_dev_registry(
-            get_registry(),
-            host="127.0.0.1",
-            port=port,
-            open_browser=os.getenv("EASYCAT_DEBUGGER_OPEN_BROWSER", "1") != "0",
-            in_thread=True,
-        )
-    except OSError as exc:
-        logger.warning("Could not start dev debugger UI on port %s: %s", port, exc)
-    except Exception:
-        logger.exception("Dev debugger UI failed to start; continuing without it.")
-
-
-def maybe_launch_dev_registry_ui(*, dev: bool = False, launch_ui: bool = True) -> bool:
-    """Launch the dev debugger UI once per process, when dev mode is opted in.
-
-    It opens before the first session exists: the selector fills in as sessions
-    register themselves (:func:`arm_dev_session`). In CI, under pytest, and without a
-    terminal only the UI is left out, and the sessions still register.
-
-    Returns ``True`` when the launch hook fired this call (the once-per-process
-    latch flips), else ``False``. ``launch_ui=False`` arms the latch without
-    binding a port (used by tests that mock the launch).
-    """
-    global _LAUNCHED
-    if not dev_mode_opted_in(dev=dev):
-        return False
-    # Arm registration up front so per-connection sessions register as they are
-    # built downstream, even though the UI launch below is gated by CI/TTY.
-    _arm_registration()
-    if os.getenv("PYTEST_CURRENT_TEST") or is_truthy(os.getenv(_DEV_DISABLE_ENV)):
-        return False
-    if not is_interactive_terminal():
-        return False
-    with _LAUNCH_LOCK:
-        already_launched = _LAUNCHED
-        _LAUNCHED = True
-    if already_launched:
-        return False
-    if not launch_ui:
-        return True
-    port = _dev_port()
-    if port is None:
-        _reset_launched_latch()
-        logger.warning(
-            "No free dev debugger port in %d..%d; skipping UI.",
-            _DEFAULT_DEV_PORT,
-            _DEFAULT_DEV_PORT + _DEV_PORT_SCAN_SPAN - 1,
-        )
-        return False
+    with _lock:
+        if _opened:
+            return
+        port = _dev_port()
+        if port is None:
+            logger.warning(
+                "The debugger did not open: ports %d to %d are taken", _PORTS[0], _PORTS[-1]
+            )
+            return
+        _opened = True
     _launch_dev_ui(port=port)
-    return True
-
-
-def _port_is_free(host: str, port: int) -> bool:
-    """Whether ``(host, port)`` can be bound right now (loopback probe)."""
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    try:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        sock.bind((host, port))
-        return True
-    except OSError:
-        return False
-    finally:
-        sock.close()
-
-
-def _find_free_dev_port(host: str, start: int, span: int) -> int | None:
-    """Return the first free loopback port in ``[start, start+span)``, else None."""
-    for port in range(start, start + span):
-        if _port_is_free(host, port):
-            return port
-    return None
 
 
 def _dev_port() -> int | None:
-    """Resolve the port for the dev debugger UI.
+    """Return the port of ``EASYCAT_DEV_DEBUGGER_PORT``, or else the first free one."""
+    wanted = os.getenv("EASYCAT_DEV_DEBUGGER_PORT", "")
+    if wanted.isdecimal() and 1 <= int(wanted) <= 65535:
+        return int(wanted)
+    return next((port for port in _PORTS if port_is_free(_HOST, port)), None)
 
-    An explicit, valid ``EASYCAT_DEV_DEBUGGER_PORT`` is honored verbatim (no
-    scan) so a developer can pin a port. Invalid overrides fall back to the
-    normal scan: port ``0`` would bind an ephemeral server port while the
-    browser opens ``:0``, and out-of-range values fail later in the bind path.
-    Otherwise scan a small loopback range from the default so a second dev
-    process — or anything already on 8765 — lands on the next free port instead
-    of silently never showing a UI. Returns ``None`` when the whole range is
-    occupied (the caller leaves the launch latch un-consumed so a later session
-    can retry).
-    """
-    override = os.getenv(_DEV_PORT_ENV)
-    if override is not None:
-        try:
-            port = int(override)
-        except ValueError:
-            port = 0
-        if _MIN_TCP_PORT <= port <= _MAX_TCP_PORT:
-            return port
-    return _find_free_dev_port("127.0.0.1", _DEFAULT_DEV_PORT, _DEV_PORT_SCAN_SPAN)
+
+def _launch_dev_ui(*, port: int) -> None:
+    """Serve the page on another thread. The bot runs on when that fails."""
+    try:
+        serve_live_sessions(
+            live_sessions,
+            host=_HOST,
+            port=port,
+            open_browser=is_truthy(os.getenv("EASYCAT_DEBUGGER_OPEN_BROWSER") or "1"),
+        )
+    except (OSError, RuntimeError) as error:
+        logger.warning("The debugger did not open: %s", error)
+    except Exception:
+        logger.exception("The debugger did not open")

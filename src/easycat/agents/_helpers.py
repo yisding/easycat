@@ -21,6 +21,25 @@ from easycat.agents.base import AgentRecorder, BridgeConfigurationError
 logger = logging.getLogger(__name__)
 
 
+def merge_runnable_configs(layers: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """Merge the configs of nested LangChain wrappers, given from the outside in.
+
+    An outer value wins, as with LangChain's own ``with_config()``. The
+    ``configurable`` dicts are merged key by key.
+    """
+    merged: dict[str, Any] = {}
+    configurable: dict[str, Any] = {}
+    for layer in reversed(layers):
+        for key, value in layer.items():
+            if key == "configurable" and isinstance(value, dict):
+                configurable.update(value)
+            else:
+                merged[key] = value
+    if configurable:
+        merged["configurable"] = configurable
+    return merged
+
+
 def truncated_reply(delivered_text: str) -> str:
     """Return the assistant message for a reply that was cut off after ``delivered_text``."""
     return f"{delivered_text}..." if delivered_text else ""

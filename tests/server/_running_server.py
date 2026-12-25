@@ -97,6 +97,7 @@ def _config(kind: str, port: int, **settings: Any) -> ServerConfig:
     }
     if kind == "twilio":
         return TwilioServerConfig(**settings)
+    pytest.importorskip("cryptography")
     return TelnyxServerConfig(telnyx_api_key="KEY-test", **settings)
 
 

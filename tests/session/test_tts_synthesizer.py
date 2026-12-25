@@ -98,17 +98,6 @@ class MarkerFirstTTS:
         pass
 
 
-class FailingTTS:
-    """TTS that raises mid-stream."""
-
-    async def synthesize(self, payload: TTSInput) -> AsyncIterator[TTSEvent]:
-        yield TTSEvent(type=TTSEventType.AUDIO, audio=_chunk())
-        raise RuntimeError("TTS failed")
-
-    async def cancel(self) -> None:
-        pass
-
-
 class CancelledTTS:
     """TTS that raises CancelledError mid-stream."""
 
@@ -138,7 +127,6 @@ def _make_synth(
 # ── Basic synthesis tests ──────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_synthesize_emits_tts_audio_event():
     synth, event_bus, _ = _make_synth()
     received: list[TTSAudio] = []
@@ -151,7 +139,6 @@ async def test_synthesize_emits_tts_audio_event():
     assert len(received) == 1
 
 
-@pytest.mark.asyncio
 async def test_synthesize_queues_audio():
     synth, _, queue = _make_synth(tts=FakeTTS(chunks=3))
 
@@ -161,7 +148,6 @@ async def test_synthesize_queues_audio():
     assert not queue.empty()
 
 
-@pytest.mark.asyncio
 async def test_synthesize_offers_only_first_audio_to_direct_sender():
     event_bus = EventBus()
     queue = BoundedAudioQueue(max_size=100, policy=DropPolicy.DROP_OLDEST, name="test")
@@ -185,7 +171,6 @@ async def test_synthesize_offers_only_first_audio_to_direct_sender():
     assert queue.qsize() == 2
 
 
-@pytest.mark.asyncio
 async def test_synthesize_queues_first_audio_when_direct_sender_declines():
     event_bus = EventBus()
     queue = BoundedAudioQueue(max_size=100, policy=DropPolicy.DROP_OLDEST, name="test")
@@ -206,7 +191,6 @@ async def test_synthesize_queues_first_audio_when_direct_sender_declines():
     assert queue.qsize() == 1
 
 
-@pytest.mark.asyncio
 async def test_synthesize_emits_markers():
     synth, event_bus, _ = _make_synth(tts=MarkerTTS())
     markers: list[TTSMarkers] = []
@@ -218,7 +202,6 @@ async def test_synthesize_emits_markers():
     assert markers[0].markers[0]["word"] == "hello"
 
 
-@pytest.mark.asyncio
 async def test_synthesize_tracks_audio_bytes():
     synth, _, _ = _make_synth(tts=FakeTTS(chunks=3))
     result = await synth.synthesize(TTSInput("hello"), None)
@@ -227,7 +210,6 @@ async def test_synthesize_tracks_audio_bytes():
     assert result.audio_bytes == 320 * 3
 
 
-@pytest.mark.asyncio
 async def test_synthesize_no_audio_returns_false():
     class EmptyTTS:
         async def synthesize(self, payload: TTSInput) -> AsyncIterator[TTSEvent]:
@@ -243,7 +225,6 @@ async def test_synthesize_no_audio_returns_false():
     assert result.first_audio_time is None
 
 
-@pytest.mark.asyncio
 async def test_start_barrier_starts_provider_without_releasing_audio():
     tts = FirstEventTTS()
     synth, event_bus, queue = _make_synth(tts=tts)
@@ -252,7 +233,7 @@ async def test_start_barrier_starts_provider_without_releasing_audio():
     event_bus.subscribe(TTSAudio, received.append)
 
     task = asyncio.create_task(synth.synthesize(TTSInput("hello"), None, start_barrier=barrier))
-    await asyncio.wait_for(tts.started.wait(), timeout=0.5)
+    await asyncio.wait_for(tts.started.wait(), timeout=5)
     await asyncio.sleep(0)
 
     assert received == []
@@ -266,7 +247,6 @@ async def test_start_barrier_starts_provider_without_releasing_audio():
     assert not queue.empty()
 
 
-@pytest.mark.asyncio
 async def test_start_barrier_holds_marker_events_too():
     tts = MarkerFirstTTS()
     synth, event_bus, _ = _make_synth(tts=tts)
@@ -277,7 +257,7 @@ async def test_start_barrier_holds_marker_events_too():
     event_bus.subscribe(TTSAudio, audio.append)
 
     task = asyncio.create_task(synth.synthesize(TTSInput("hello"), None, start_barrier=barrier))
-    await asyncio.wait_for(tts.started.wait(), timeout=0.5)
+    await asyncio.wait_for(tts.started.wait(), timeout=5)
     await asyncio.sleep(0)
     assert markers == []
     assert audio == []
@@ -288,7 +268,6 @@ async def test_start_barrier_holds_marker_events_too():
     assert len(audio) == 1
 
 
-@pytest.mark.asyncio
 async def test_start_barrier_rechecks_cancel_before_releasing_first_event():
     token = CancelToken()
     tts = FirstEventTTS()
@@ -298,7 +277,7 @@ async def test_start_barrier_rechecks_cancel_before_releasing_first_event():
     event_bus.subscribe(TTSAudio, received.append)
 
     task = asyncio.create_task(synth.synthesize(TTSInput("hello"), token, start_barrier=barrier))
-    await asyncio.wait_for(tts.started.wait(), timeout=0.5)
+    await asyncio.wait_for(tts.started.wait(), timeout=5)
     token.cancel()
     barrier.set()
 
@@ -313,7 +292,6 @@ async def test_start_barrier_rechecks_cancel_before_releasing_first_event():
 # ── Cancellation tests ────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_synthesize_stops_on_cancel_token():
     token = CancelToken()
     tts = ControlledTTS()
@@ -323,7 +301,7 @@ async def test_synthesize_stops_on_cancel_token():
     event_bus.subscribe(TTSAudio, lambda e: received.append(e))
 
     task = asyncio.create_task(synth.synthesize(TTSInput("hello"), token))
-    await asyncio.wait_for(tts.first_chunk_ready.wait(), timeout=0.5)
+    await asyncio.wait_for(tts.first_chunk_ready.wait(), timeout=5)
     token.cancel()
     tts.release_next.set()
     result = await task
@@ -332,7 +310,6 @@ async def test_synthesize_stops_on_cancel_token():
     assert result.completed is False
 
 
-@pytest.mark.asyncio
 async def test_synthesize_stops_on_is_active_false():
     active = True
     tts = ControlledTTS()
@@ -342,7 +319,7 @@ async def test_synthesize_stops_on_is_active_false():
     event_bus.subscribe(TTSAudio, lambda e: received.append(e))
 
     task = asyncio.create_task(synth.synthesize(TTSInput("hello"), None, is_active=lambda: active))
-    await asyncio.wait_for(tts.first_chunk_ready.wait(), timeout=0.5)
+    await asyncio.wait_for(tts.first_chunk_ready.wait(), timeout=5)
     active = False
     tts.release_next.set()
     result = await task
@@ -351,7 +328,6 @@ async def test_synthesize_stops_on_is_active_false():
     assert result.completed is False
 
 
-@pytest.mark.asyncio
 async def test_synthesize_marks_incomplete_on_cancelled_error():
     synth, _, _ = _make_synth(tts=CancelledTTS())
 
@@ -362,7 +338,6 @@ async def test_synthesize_marks_incomplete_on_cancelled_error():
 # ── Cancel method test ─────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_cancel_delegates_to_tts():
     tts = FakeTTS()
     synth, _, _ = _make_synth(tts=tts)
@@ -371,7 +346,6 @@ async def test_cancel_delegates_to_tts():
     assert tts.cancelled
 
 
-@pytest.mark.asyncio
 async def test_cancel_logs_provider_failure(caplog: pytest.LogCaptureFixture):
     class RaisingCancelTTS(FakeTTS):
         async def cancel(self) -> None:

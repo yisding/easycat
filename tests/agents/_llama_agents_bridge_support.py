@@ -3,76 +3,15 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
-import gc
-import sys
-import types
 from collections.abc import AsyncIterator
 from typing import Any
-
-import pytest
-
-from easycat.agents.base import (
-    AgentTurnInput,
-    BridgeInputError,
-    RecorderContext,
-)
-from easycat.agents.llama_agents import LlamaAgentsBridge
-from easycat.agents.recorder import JournalAgentRecorder
-from easycat.cancel import CancelToken
-from easycat.journal import InMemoryRingBuffer
-from easycat.journal.artifacts import InMemoryArtifactStore
-
-__all__ = [
-    "AgentTurnInput",
-    "Any",
-    "AsyncIterator",
-    "BridgeInputError",
-    "CancelToken",
-    "InMemoryArtifactStore",
-    "InMemoryRingBuffer",
-    "JournalAgentRecorder",
-    "LlamaAgentsBridge",
-    "RecorderContext",
-    "_AdvanceThenBlockStream",
-    "_BlockingHandler",
-    "_BlockingRemoteStream",
-    "_BlockingWorkflow",
-    "_CancelTrackingHitlHandler",
-    "_CancelTrackingHitlWorkflow",
-    "_FakeContext",
-    "_FakeHandler",
-    "_FakeWorkflowBase",
-    "_HandlerData",
-    "_HitlHandler",
-    "_HitlWorkflow",
-    "_HumanResponseEvent",
-    "_InputRequiredEvent",
-    "_LocalWorkflow",
-    "_RawStream",
-    "_RemoteClient",
-    "_RemoteEnvelope",
-    "_RemoteHitlClient",
-    "_RemoteStream",
-    "_SecretContext",
-    "_StartEvent",
-    "_StopEvent",
-    "_TextEvent",
-    "_TrackingSource",
-    "asyncio",
-    "contextlib",
-    "gc",
-    "pytest",
-    "sys",
-    "types",
-]
 
 
 class _FakeWorkflowBase:
     pass
 
 
-class _StartEvent:
+class StartEvent:
     def __init__(self, **kwargs: Any) -> None:
         self.kwargs = kwargs
         for key, value in kwargs.items():
@@ -82,17 +21,17 @@ class _StartEvent:
         return dict(self.kwargs)
 
 
-class _StopEvent:
+class StopEvent:
     def __init__(self, result: Any = None) -> None:
         self.result = result
 
 
-class _InputRequiredEvent:
+class InputRequiredEvent:
     def __init__(self, prefix: str) -> None:
         self.prefix = prefix
 
 
-class _HumanResponseEvent:
+class HumanResponseEvent:
     def __init__(self, response: str) -> None:
         self.response = response
 
@@ -141,7 +80,7 @@ class _FakeHandler:
 
         return _result().__await__()
 
-    async def stream_events(self) -> AsyncIterator[Any]:
+    async def stream_events(self, *, expose_internal: bool = False) -> AsyncIterator[Any]:
         for event in self._events:
             yield event
 
@@ -195,11 +134,11 @@ class _BlockingHandler:
 
         return _result().__await__()
 
-    async def stream_events(self) -> AsyncIterator[Any]:
+    async def stream_events(self, *, expose_internal: bool = False) -> AsyncIterator[Any]:
         yield _TextEvent("partial ")
         self.streaming_blocked.set()
         await self._never.wait()
-        yield _StopEvent("done")
+        yield StopEvent("done")
 
     async def cancel_run(self) -> None:
         self.cancelled = True
@@ -232,17 +171,14 @@ class _HitlHandler:
         return _result().__await__()
 
     async def stream_events(self, expose_internal: bool = False) -> AsyncIterator[Any]:
-        # A real WorkflowHandler exposes a single live event stream: it
-        # yields the prompt, stays suspended until ctx.send_event() delivers
-        # the human response, then yields the post-response events. It does
-        # NOT restart from the prompt on a second stream_events() call, so
-        # the bridge must resume this same cursor rather than re-stream.
+        # The one stream of a workflow: the question, then nothing until ``send_event()`` brings
+        # the answer, then the rest. A second ``stream_events()`` does not start over.
         self.stream_calls += 1
-        yield _InputRequiredEvent(prefix="What is your name?")
+        yield InputRequiredEvent(prefix="What is your name?")
         await self._response_ready.wait()
         yield _TextEvent("Thanks ")
         yield _TextEvent(self.sent_events[-1].response)
-        yield _StopEvent("done")
+        yield StopEvent("done")
 
     def send_event(self, event: Any, step: str | None = None) -> None:
         self.sent_events.append(event)
@@ -355,7 +291,7 @@ class _BlockingRemoteStream:
         yield _RemoteEnvelope(_TextEvent("remote partial"))
         self.streaming_blocked.set()
         await self._never.wait()
-        yield _RemoteEnvelope(_StopEvent("done"))
+        yield _RemoteEnvelope(StopEvent("done"))
 
     async def aclose(self) -> None:
         self.closed = True
@@ -363,13 +299,9 @@ class _BlockingRemoteStream:
 
 
 class _AdvanceThenBlockStream:
-    """Delivers event 0, then advances ``last_sequence`` to 1 and blocks
-    *before* yielding event 1.
+    """Yields one event, then counts the next one in ``last_sequence`` and blocks before it.
 
-    A barge-in during the block drops the undelivered event 1 even though
-    ``last_sequence`` has already moved past it -- mirroring the
-    ``_aiter_with_cancellation`` race where the loop body never runs for an
-    event whose sequence the stream already counted.
+    A barge-in there loses an event that the stream has already counted.
     """
 
     def __init__(self) -> None:
@@ -407,7 +339,7 @@ class _RemoteClient:
 
     def get_workflow_events(self, handler_id: str, **kwargs: Any) -> _RemoteStream:
         self.stream_calls.append({"handler_id": handler_id, **kwargs})
-        return _RemoteStream([_TextEvent("remote "), _TextEvent("text"), _StopEvent("done")])
+        return _RemoteStream([_TextEvent("remote "), _TextEvent("text"), StopEvent("done")])
 
     async def get_handler(self, handler_id: str) -> _HandlerData:
         return _HandlerData(handler_id, result="remote text", context={"saved": True})
@@ -423,42 +355,8 @@ class _RemoteHitlClient(_RemoteClient):
     def get_workflow_events(self, handler_id: str, **kwargs: Any) -> _RemoteStream:
         self.stream_calls.append({"handler_id": handler_id, **kwargs})
         if len(self.stream_calls) == 1:
-            return _RemoteStream([_InputRequiredEvent(prefix="Remote prompt")])
-        return _RemoteStream([_TextEvent("Remote "), _TextEvent("done"), _StopEvent("done")])
+            return _RemoteStream([InputRequiredEvent(prefix="Remote prompt")])
+        return _RemoteStream([_TextEvent("Remote "), _TextEvent("done"), StopEvent("done")])
 
     async def get_handler(self, handler_id: str) -> _HandlerData:
         return _HandlerData(handler_id, result="Remote done", context={"saved": True})
-
-
-class _TrackingSource:
-    """Async iterator whose generator runs a ``finally`` only when closed.
-
-    Mirrors a local workflow ``stream_events()`` generator: it yields one
-    item, then blocks idle waiting for the next step (so it is never
-    naturally drained). ``closed`` flips True only if the generator's
-    cleanup actually runs -- i.e. only if the wrapper closed the iterator.
-    """
-
-    def __init__(self) -> None:
-        self.closed = False
-        self.exhausted = False
-        self.read_task_names: list[str] = []
-        self._never = asyncio.Event()
-
-    def __aiter__(self) -> AsyncIterator[Any]:
-        return self._iterate()
-
-    async def _iterate(self) -> AsyncIterator[Any]:
-        try:
-            task = asyncio.current_task()
-            assert task is not None
-            self.read_task_names.append(task.get_name())
-            yield "first"
-            task = asyncio.current_task()
-            assert task is not None
-            self.read_task_names.append(task.get_name())
-            await self._never.wait()
-            yield "second"
-            self.exhausted = True
-        finally:
-            self.closed = True

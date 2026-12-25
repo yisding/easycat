@@ -13,32 +13,28 @@ Three output processors also adjust each piece of text just before the TTS reads
 
 Dependencies:
     uv sync --extra quickstart --group dev
-    export OPENAI_API_KEY=...
-    uv run easycat doctor
-    uv run easycat doctor --env-file .env         # if keys live in .env
-    uv run easycat doctor --env-file .env --json  # for parseable checks
-    Add `--env-file .env` after `uv run` on script commands if keys live in `.env`.
+    export OPENAI_API_KEY=...    # or add `--env-file .env` after `uv run`
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import shlex
-import time
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from easycat import SessionActions, VoiceApp
 from easycat.agents.base import AgentRecorder
-from easycat.bundles import export_debug_bundle
 from easycat.cancel import CancelToken
-from easycat.config import EasyConfig, create_session
-from easycat.helpers import attach_runtime_feedback, wait_for_shutdown_signal
-from easycat.session.actions import EndCallAction, SessionActions
-from easycat.text import MarkdownStripProcessor, default_pronunciation_processors
-from easycat.text.processors import LLMOutputProcessor
-from easycat.transports import LocalTransportConfig
+from easycat.session.actions import EndCallAction
+from easycat.text import (
+    LLMOutputProcessor,
+    MarkdownStripProcessor,
+    default_pronunciation_processors,
+)
 
 if TYPE_CHECKING:
     from openai import AsyncOpenAI
@@ -47,37 +43,14 @@ MODEL = "gpt-5.6-luna"
 RUNS_DIR = Path(__file__).parent / "runs"
 
 
-def _display_path(path: Path) -> Path:
-    try:
-        return path.relative_to(Path.cwd())
-    except ValueError:
-        return path
-
-
-def measurement_commands(path: Path) -> tuple[str, str]:
-    """The two `easycat latency` commands that read this recording."""
-    base = ["uv", "run", "easycat", "latency", str(_display_path(path))]
-    return (
-        shlex.join(base),
-        shlex.join([*base, "--json"]),
-    )
-
-
-def pronunciation_command(path: Path) -> str:
-    """List the exact text that was handed to the TTS."""
-    return shlex.join(
-        [
-            "uv",
-            "run",
-            "easycat",
-            "journal",
-            "grep",
-            str(_display_path(path)),
-            "--query",
-            "tts_payload_prepared",
-            "--json",
-        ]
-    )
+def measurement_command(recordings: Path) -> str | None:
+    """The `easycat latency` command for the newest recording in a directory."""
+    newest = max(recordings.glob("*.zip"), key=lambda path: path.stat().st_mtime, default=None)
+    if newest is None:
+        return None
+    if newest.is_relative_to(Path.cwd()):
+        newest = newest.relative_to(Path.cwd())
+    return shlex.join(["uv", "run", "easycat", "latency", str(newest)])
 
 
 def build_output_processors() -> list[LLMOutputProcessor]:
@@ -184,53 +157,32 @@ class MyWorkflow:
         }
 
 
-async def main() -> None:
+async def talk() -> None:
     from openai import AsyncOpenAI
-
-    if not os.getenv("OPENAI_API_KEY"):
-        raise SystemExit("Set OPENAI_API_KEY.")
 
     # This script created the client, so this script closes it, after the session.
     async with AsyncOpenAI() as client:
         actions = SessionActions()  # the workflow adds requests, the session runs them
-        workflow = MyWorkflow(client, actions)
-
-        config = EasyConfig(
-            agent=workflow,  # EasyCat finds on_user_turn and wraps it in a bridge
-            transport=LocalTransportConfig(),
-            stt="openai-realtime",
-            tts="openai",
-            on_agent_failure="Sorry, I lost my train of thought. Could you say that again?",
-            output_processors=build_output_processors(),
+        app = VoiceApp(
+            MyWorkflow(client, actions),  # EasyCat finds on_user_turn and wraps it in a bridge
             session_actions=actions,
-            debug="light",
+            output_processors=build_output_processors(),
+            on_agent_failure="Sorry, I lost my train of thought. Could you say that again?",
+            record_to=RUNS_DIR,
         )
-        session = create_session(config)
-        attach_runtime_feedback(session)
+        print("Talk to your custom agent. Say 'goodbye' to have it hang up.\n")
+        # app.run() does the same with an event loop of its own. This one is running already.
+        await app.serve("local")
 
-        try:
-            async with session:
-                print("Talk to your custom agent. Say 'goodbye' to have it hang up.\n")
-                await wait_for_shutdown_signal(session)
-        finally:
-            # The session has stopped by now, but its journal can still be read.
-            RUNS_DIR.mkdir(exist_ok=True)
-            path = RUNS_DIR / f"ch14-bridge-{int(time.time())}.bundle"
-            try:
-                export_debug_bundle(session, path, overwrite=True)
-                print(f"Wrote bundle → {_display_path(path)}")
-                human_command, json_command = measurement_commands(path)
-                print("Measure it with:")
-                print(f"  {human_command}")
-                print(f"  {json_command}")
-                print("See the exact text the TTS was given with:")
-                print(f"  {pronunciation_command(path)}")
-            except Exception as exc:  # noqa: BLE001 — teaching script
-                print(f"(no bundle written: {exc})")
+
+def main() -> None:
+    if not os.getenv("OPENAI_API_KEY"):
+        raise SystemExit("Set OPENAI_API_KEY.")
+    with contextlib.suppress(KeyboardInterrupt):
+        asyncio.run(talk())
+    if command := measurement_command(RUNS_DIR):
+        print(f"Measure the last call with:\n  {command}")
 
 
 if __name__ == "__main__":
-    try:
-        asyncio.run(main())
-    except KeyboardInterrupt:
-        pass
+    main()

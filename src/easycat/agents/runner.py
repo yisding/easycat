@@ -13,7 +13,6 @@ history list and yields a single ``text_delta`` + ``done`` pair from
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 import time
 from collections import Counter
@@ -74,25 +73,32 @@ def _bridge_event_text(event: Any, kind: Any) -> str:
     )
 
 
-async def _await_with_timeout(awaitable: Awaitable[_T], timeout: float | None) -> _T:
-    """Await in the caller task while enforcing an optional deadline.
+class _OutOfTime(Exception):
+    """The time of the runner is over. A ``TimeoutError`` can also come from the agent's code."""
 
-    ``asyncio.wait_for`` schedules a coroutine as a child task even when it
-    completes immediately. Agent streaming invokes this guard for every
-    provider event, so that task hand-off becomes framework-owned latency on
-    the path to first text. ``asyncio.timeout`` enforces the same cancellation
-    deadline on the current task without adding a scheduler round trip.
+
+async def _await_with_timeout(awaitable: Awaitable[_T], timeout: float | None) -> _T:
+    """Await in the caller task, for at most *timeout* seconds.
+
+    Not ``asyncio.wait_for``: it can make a task for each event of a streaming agent, and
+    that delays the first words.
     """
     if timeout is None:
         return await awaitable
     if timeout <= 0:
-        # Preserve ``wait_for``'s established zero/negative-timeout behavior:
-        # a newly-created coroutine is cancelled before it gets a loop turn.
-        # ``asyncio.timeout(0)`` instead lets a coroutine that never suspends
-        # complete successfully, which changes the public timeout contract.
-        return await asyncio.wait_for(awaitable, timeout=timeout)
-    async with asyncio.timeout(timeout):
-        return await awaitable
+        # ``asyncio.timeout(0)`` would let a call without a suspension succeed.
+        close = getattr(awaitable, "close", None)
+        if close is not None:
+            close()
+        raise _OutOfTime
+    deadline = asyncio.timeout(timeout)
+    try:
+        async with deadline:
+            return await awaitable
+    except TimeoutError:
+        if deadline.expired():
+            raise _OutOfTime from None
+        raise
 
 
 async def close_stream_after_done(stream: AsyncIterator[Any]) -> None:
@@ -116,13 +122,10 @@ async def close_stream_after_done(stream: AsyncIterator[Any]) -> None:
         pass
     except asyncio.CancelledError:
         raise
-    except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+    except Exception:  # noqa: S110
         pass
 
-    aclose = getattr(stream, "aclose", None)
-    if aclose is not None:
-        with contextlib.suppress(Exception):
-            await aclose()
+    await aclose_quietly(stream)
 
 
 @dataclass
@@ -166,19 +169,13 @@ async def _next_bridge_event(
     inner_iter: AsyncIterator[AgentBridgeEvent],
     *,
     deadline: float | None,
-    timeout: float | None,
     cancel_token: CancelToken | None,
     tool_drain: _BridgeToolDrain,
 ) -> tuple[AgentBridgeEvent | None, bool]:
     """Read the next deliverable event, draining pre-cancel tool lifecycles."""
     while True:
-        if deadline is not None:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise AgentTimeoutError(timeout or 0)
-            event = await _await_with_timeout(inner_iter.__anext__(), remaining)
-        else:
-            event = await inner_iter.__anext__()
+        remaining = None if deadline is None else deadline - time.monotonic()
+        event = await _await_with_timeout(inner_iter.__anext__(), remaining)
         decision = tool_drain.route(
             event,
             cancelled=bool(cancel_token and cancel_token.is_cancelled),
@@ -216,13 +213,11 @@ class AgentRunnerConfig:
     """
 
     timeout: float | None = _DefaultTimeout(30.0)
-    # Start simple ``run(text) -> str`` agents as soon as STT produces a
-    # final segment, overlapping model latency with endpoint confirmation.
-    # Stateful AgentBridge implementations are excluded because the
-    # bridge contract does not provide transactional rollback.
+    # Start an agent with ``run(text) -> str`` at each final transcript, before it is
+    # certain that the user has finished. A bridge is not started early, since it cannot
+    # take back what it did for a turn that is not used.
     preemptive_generation: bool = False
-    # Bound restarts when a paused user resumes and produces a longer final
-    # transcript before the endpoint is confirmed.
+    # How often to start again when the user goes on speaking.
     preemptive_max_retries: int = 3
 
     def __post_init__(self) -> None:
@@ -250,7 +245,6 @@ class PreparedAgentResponse:
 
     input_text: str
     response: str
-    started_at_ns: int = 0
     committed: bool = False
 
 
@@ -283,11 +277,8 @@ class AgentRunner:
         self._session_timeout: float | None = None
         self._history: list[dict[str, str]] = []
         self._is_bridge = isinstance(agent, AgentBridge)
-        # Whether the turn currently in flight has been mirrored into
-        # ``_history``.  A wrapped bridge is only mirrored after its ``done``
-        # event, so a mid-stream barge-in leaves ``_history`` ending at the
-        # *previous* turn — and an unguarded interruption rewrite would then
-        # corrupt that turn's delivered reply (gh 1100).
+        # Whether ``_history`` has the current turn. A bridge's turn is added when it is
+        # done, so until then the last reply there belongs to the turn before.
         self._current_turn_mirrored = False
 
     # ── Properties ─────────────────────────────────────────────
@@ -313,11 +304,6 @@ class AgentRunner:
     def follow_session_timeout(self, timeout: float) -> None:
         """Use the session's ``agent_timeout`` unless the config chose its own."""
         self._session_timeout = timeout
-
-    @property
-    def is_passthrough_provider(self) -> bool:
-        """Whether the wrapped agent explicitly marks itself as passthrough."""
-        return bool(getattr(self._agent, "is_passthrough_provider", False))
 
     @property
     def supports_preemptive_generation(self) -> bool:
@@ -364,24 +350,16 @@ class AgentRunner:
             raise RuntimeError("agent does not support preemptive generation")
         self._validate_plain_turn_input(turn_input)
 
-        started_at_ns = time.monotonic_ns()
         timeout = self._timeout
         try:
-            if timeout is not None:
-                response = await asyncio.wait_for(
-                    self._agent.run(turn_input.text),
-                    timeout=timeout,
-                )
-            else:
-                response = await self._agent.run(turn_input.text)
-        except TimeoutError:
+            response = await _await_with_timeout(self._agent.run(turn_input.text), timeout)
+        except _OutOfTime:
             raise AgentTimeoutError(timeout or 0) from None
         response = _require_agent_text(response, source="plain agent response")
 
         return PreparedAgentResponse(
             input_text=turn_input.text,
             response=response,
-            started_at_ns=started_at_ns,
         )
 
     async def invoke_prepared(
@@ -407,7 +385,6 @@ class AgentRunner:
             unit_id=f"runner-{uuid4().hex[:8]}",
             unit_kind=UnitKind.AGENT,
             display_name=type(self._agent).__name__,
-            entered_at=prepared.started_at_ns or time.monotonic_ns(),
             committable=False,
         )
         recorder.record_unit_entered(cursor)
@@ -415,7 +392,7 @@ class AgentRunner:
         self._history.append({"role": "user", "content": prepared.input_text})
         self._history.append({"role": "assistant", "content": response})
         self._current_turn_mirrored = True
-        recorder.record_unit_exited(cursor.with_committable(True), reason=None)
+        recorder.record_unit_exited(cursor.as_committable(), reason=None)
 
         yield AgentBridgeEvent(kind="text_delta", text=response)
         yield AgentBridgeEvent(kind="done", text=response)
@@ -446,10 +423,8 @@ class AgentRunner:
             async for event in stream:
                 yield event
         finally:
-            # ``async for`` does not forward an early consumer ``aclose()`` into
-            # the selected child generator. Close it explicitly so bridge
-            # cancellation cleanup and simple-agent cursor rollback finish
-            # before a follow-up interruption mutates state.
+            # A barge-in closes this generator, not the one it reads from. Close that one now,
+            # so that its cleanup has run before the interruption changes the history.
             await aclose_quietly(stream)
 
     async def _invoke_bridge(
@@ -460,19 +435,9 @@ class AgentRunner:
         commit_guard: Callable[[], bool] | None,
     ) -> AsyncIterator[AgentBridgeEvent]:
         """Drive a wrapped stateful bridge and mirror only completed turns."""
-        # Forward runner-managed history so stateless multi-turn bridges that
-        # rely on turn_input.context stay stateful across turns.  Any context
-        # the caller already set takes precedence, while bridges that own a
-        # durable conversation chain can opt out via the optional
-        # ``MANAGES_CONVERSATION_HISTORY`` capability.
-        #
-        # The inner bridge owns the authoritative turn state: it records
-        # the user message and any partial assistant output into its own
-        # durable store (e.g. checkpointer / message history) and keeps
-        # that partial state intentionally on cancel/timeout.  We cannot
-        # roll the inner bridge back, so we only mirror a turn into the
-        # runner's *advisory* shadow ``_history`` after the inner turn has
-        # completed successfully.
+        # A bridge that keeps no history gets the runner's as context. The runner adds a turn
+        # only when it has completed: what a bridge keeps of an interrupted one is its own
+        # decision, which the runner cannot see.
         bridge_input = turn_input
         manages_conversation_history = bool(
             getattr(self._agent, "MANAGES_CONVERSATION_HISTORY", False)
@@ -495,7 +460,6 @@ class AgentRunner:
                     event, stop_after = await _next_bridge_event(
                         inner_iter,
                         deadline=deadline,
-                        timeout=timeout,
                         cancel_token=cancel_token,
                         tool_drain=tool_drain,
                     )
@@ -503,7 +467,7 @@ class AgentRunner:
                     error = RuntimeError("Agent bridge ended before a terminal done event")
                     recorder.record_framework_error(ErrorInfo.from_exception(error))
                     raise error from exc
-                except TimeoutError:
+                except _OutOfTime:
                     # Let the inner bridge keep its own partial state; the
                     # runner never recorded this turn, so its shadow history
                     # stays in sync without a manual rollback.
@@ -560,7 +524,6 @@ class AgentRunner:
                 unit_id=f"runner-{uuid4().hex[:8]}",
                 unit_kind=UnitKind.AGENT,
                 display_name=type(self._agent).__name__,
-                entered_at=time.monotonic_ns(),
                 committable=False,
             )
             recorder.record_unit_entered(cursor)
@@ -571,22 +534,16 @@ class AgentRunner:
         try:
             response = await _await_with_timeout(self._agent.run(turn_input.text), timeout)
             response = _require_agent_text(response, source="plain agent response")
-        except TimeoutError:
+        except _OutOfTime:
             self._history.pop()
             self._close_simple_cursor(recorder, cursor, reason="timeout")
-            raise AgentTimeoutError(timeout or 0)
+            raise AgentTimeoutError(timeout or 0) from None
         except Exception:
             self._history.pop()
             self._close_simple_cursor(recorder, cursor, reason="error")
             raise
         except BaseException:
-            # A parent ``aclose()`` (barge-in) injects ``GeneratorExit`` /
-            # ``CancelledError`` while ``run()`` is awaited; neither is an
-            # ``Exception`` so the blocks above are skipped and the
-            # still-open agent cursor would be left without a
-            # ``unit_exited`` record, breaking the recorder's strict stack
-            # invariant for the postmortem journal.  Close it defensively
-            # before re-raising.
+            # The consumer closed this turn, or its task was cancelled.
             self._history.pop()
             self._close_simple_cursor(recorder, cursor, safe=True)
             raise
@@ -600,10 +557,8 @@ class AgentRunner:
         self._close_simple_cursor(recorder, cursor, committable=True)
 
         if cancel_token and cancel_token.is_cancelled:
-            # User barged in while run() was executing — history already
-            # reflects the full response so apply_interruption can truncate
-            # it later based on audio actually heard.  Skip event emission
-            # so downstream TTS doesn't get text the user already cut off.
+            # The user interrupted before a word was spoken. The history has the reply, which
+            # ``apply_interruption`` shortens.
             return
 
         yield AgentBridgeEvent(kind="text_delta", text=response)
@@ -624,7 +579,7 @@ class AgentRunner:
         if safe:
             recorder.safe_exit_cursor(cursor)
             return
-        final_cursor = cursor.with_committable(True) if committable else cursor
+        final_cursor = cursor.as_committable() if committable else cursor
         recorder.record_unit_exited(final_cursor, reason=reason)
 
     def snapshot_state(self) -> FrameworkStateSnapshot:
@@ -653,22 +608,10 @@ class AgentRunner:
             self._agent.apply_interruption(delivered_text, note=note, recorder=recorder)
 
     def _rewrite_current_turn_assistant(self, replacement: str) -> str | None:
-        """Rewrite the in-flight turn's assistant entry, if it has one.
+        """Replace this turn's reply in the history, and return the old text.
 
-        Two guards, because the shadow history is only *advisory* and lags the
-        wrapped bridge.  A bridge turn is mirrored after its ``done`` event, so
-        a barge-in that interrupts the stream leaves ``_history`` ending at the
-        previous turn: without ``_current_turn_mirrored`` the backward scan
-        rewrote turn N-1's fully delivered reply with turn N's partial text —
-        or with ``""``, the common pre-audio barge-in case (gh 1100).
-
-        The ``user`` stop mirrors what every real bridge already does
-        (``openai_agents.py``, ``langchain.py``, ``langgraph.py``,
-        ``pydantic_ai.py``): reaching the turn boundary without an assistant
-        reply means this turn produced no rewritable output, so the prior turn
-        must remain intact.
-
-        Returns the replaced content, or ``None`` when nothing was rewritten.
+        Returns ``None`` if the turn has no reply there. The reply of an earlier turn, which
+        the user heard, stays as it is.
         """
         if not self._current_turn_mirrored:
             return None
@@ -718,14 +661,7 @@ class AgentRunner:
     # ── Lifecycle ──────────────────────────────────────────────
 
     async def warmup(self) -> None:
-        """Delegate warmup to the wrapped agent when it supports it.
-
-        ``AgentRunner`` is the default wrapper Session builds around every
-        agent, so without this method ``warmupable(AgentRunner)`` is ``None``
-        and the inner bridge never gets a chance to prime its connection
-        pool.  Forwards to the wrapped agent's ``warmup`` only when present;
-        the bridge owns its own swallow-all contract.
-        """
+        """Warm up the wrapped agent, if it can be."""
         fn = getattr(self._agent, "warmup", None)
         if fn is not None:
             await fn()
@@ -747,32 +683,20 @@ def inject_agent_runtime(
     agent: Any,
     *,
     mcp_servers: tuple[str, ...] | list[str] = (),
-    agent_model: str | None = None,
-    remote_agent_api_key: str | None = None,
     session_actions: Any = None,
 ) -> None:
-    """Push session-level MCP/model/key settings and actions into the bridge.
+    """Give a bridge the MCP servers and the actions of its session.
 
-    Unwraps an ``AgentRunner`` to reach the inner bridge.  Does not
-    return a new agent — applies settings to the bridge in place.
-
-    A bridge opts in by defining the optional ``configure_runtime`` and
-    ``use_session_actions`` methods; a bridge without them ignores these settings.
+    A bridge that wants them has ``configure_runtime`` and ``use_session_actions``.
     """
     inner = agent._agent if isinstance(agent, AgentRunner) else agent
 
     configure = getattr(inner, "configure_runtime", None)
     if callable(configure):
-        # Always pass mcp_servers (even empty) so a bridge reused across
-        # sessions doesn't leak a previous MCP list.
-        configure(
-            mcp_servers=list(mcp_servers),
-            model=agent_model or None,
-            api_key=remote_agent_api_key or None,
-        )
+        # Also when there are none, so that a reused bridge forgets an earlier session's.
+        configure(mcp_servers=list(mcp_servers))
     use_session_actions = getattr(inner, "use_session_actions", None)
     if callable(use_session_actions):
-        # Also when there are none, so that a reused bridge forgets an earlier session's.
         use_session_actions(session_actions)
 
 

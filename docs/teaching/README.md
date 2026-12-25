@@ -109,21 +109,19 @@ transcripts and audio.
   ```
 
 - From chapter 2 on, use `uv sync --extra quickstart --group dev`. It brings microphone and speaker
-  access, the OpenAI providers and Agents SDK, the VAD runtime and echo cancellation. Chapters 3 to 10
-  add `--extra deepgram`, and chapter 10 also `--extra rnnoise`. Chapter 13's optional
-  provider and transport mixes add `--extra elevenlabs`, `--extra browser` or `--extra twilio`.
-  `uv sync` removes extras you leave out, so name all the ones you still want.
+  access, the OpenAI providers and Agents SDK, the VAD runtime and echo cancellation. Chapter 10 adds
+  `--extra rnnoise`, and the browser and the phone in chapter 13 need `--extra browser` or
+  `--extra twilio`. `uv sync` removes extras you leave out. `uv sync --inexact --extra rnnoise` adds one
+  and keeps the rest.
 - API keys, set as environment variables:
   - `OPENAI_API_KEY`: speech to text, agent and voice.
   - `DEEPGRAM_API_KEY`: streaming speech to text in chapters 3 to 10, and optional in 2 and 13.
   - `ELEVENLABS_API_KEY`: optional, for one provider mix in chapter 13.
-- Then check the setup with `uv run easycat doctor`. If your keys live in a `.env` file, run
-  `uv run easycat doctor --env-file .env`, and add `--env-file .env` after `uv run` in the chapter
-  commands too. Add `--json` for output a script can read: `uv run easycat doctor --json` or
-  `uv run easycat doctor --env-file .env --json`.
-- Live chapters call paid services and may incur charges, so review your billing and usage limits. They
-  send your audio and text to those services: use non-sensitive test content and read the provider
-  data-handling policies first.
+- Then check the setup with `uv run easycat doctor`. It also reads a `.env` file in the current
+  directory. The scripts do not, so if your keys live there, add `--env-file .env` after `uv run` in
+  the chapter commands.
+- Live chapters call paid services and send them your audio and text. Look at your spending limits
+  first, and say nothing private.
 - Headphones. Until chapter 10 nothing removes the bot's voice from the microphone.
 
 Each chapter repeats what it needs.

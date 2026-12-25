@@ -56,17 +56,11 @@ easycat = "easycat.testing._pytest_plugin"
 
 [project.optional-dependencies]
 openai-agents = ["openai-agents>=0.19.4"]
-# Compatibility schedule: retain the PydanticAI v1 extra through 2027-07-31.
-# In the next breaking EasyCat release after that date, ``pydantic-ai`` can
-# move to the supported 2.x range, the transitional ``pydantic-ai-v2`` alias
-# can be removed, and the [tool.uv].conflicts entry below can be collapsed.
+# EasyCat supports both major versions of PydanticAI, and both of LangChain.
 pydantic-ai = ["pydantic-ai>=1.99.0,<2.0.0"]
 pydantic-ai-v2 = ["pydantic-ai>=2.24.0,<3.0.0"]
-# LangChain 0.3 and 1.x are separate, equally supported compatibility lines.
-# Keep each extra self-contained so examples and downstream apps cannot combine
-# a full LangChain package from one major with langchain-core from the other.
-# The 1.5.3 core floor also includes the prompt-validation fixes covered by
-# GHSA-c67j-w6g6-q2cm, GHSA-qh6h-p6c9-ff54, and GHSA-926x-3r5x-gfhw.
+# langchain-core 1.5.3 has the fixes for GHSA-c67j-w6g6-q2cm, GHSA-qh6h-p6c9-ff54 and
+# GHSA-926x-3r5x-gfhw.
 langchain = [
     "langchain>=1.3.14,<2.0.0",
     "langchain-core>=1.5.3,<2.0.0",
@@ -80,18 +74,9 @@ langchain-v0 = [
 langgraph = ["langchain-core>=1.5.3,<2.0.0", "langgraph>=1.2.10"]
 llama-agents = ["llama-index-workflows>=2.23.0,<3.0.0", "llama-agents-client>=0.3.11,<1.0.0"]
 openai = ["openai>=2.53.0"]
-# Deepgram, ElevenLabs, and Cartesia STT/TTS talk directly to their
-# provider WebSocket/HTTP APIs via the core ``websockets`` / ``httpx``
-# dependencies — no vendor SDK install is required. These marker extras
-# exist so downstream tooling (e.g. ``easycat doctor``) can enumerate
-# the provider surface uniformly with the other ``[stt]`` / ``[tts]``
-# extras.
-deepgram = []
-elevenlabs = []
-cartesia = []
 # Each phone extra covers both ways to take calls: ``VoiceApp.run("twilio")``,
-# which needs only aiohttp, and a FastAPI app of your own, which is what
-# ``easycat init`` generates. phonenumberslite puts dialed numbers in E.164 form.
+# which needs only aiohttp, and a FastAPI app of your own.
+# phonenumberslite puts dialed numbers in E.164 form.
 twilio = [
     # 3.13.3 fixes the request parsing and resource-exhaustion advisories
     # published for every aiohttp release through 3.13.2.
@@ -113,39 +98,25 @@ telnyx = [
     "uvicorn>=0.52.1",
 ]
 aec = ["livekit>=1.1.14"]
-local = ["sounddevice>=0.4.6", "numpy>=1.24.0"]
-rnnoise = ["pyrnnoise>=0.3.0", "requests>=2.33.0"]
-# TEN VAD has a non-permissive license, so we do not vendor its
-# binaries.  Users who accept the license can opt in here.
-ten-vad = ["numpy>=1.24.0", "onnxruntime>=1.28.0", "ten-vad>=1.0.6.8"]
-silero-vad = ["numpy>=1.24.0", "onnxruntime>=1.28.0"]
-funasr-vad = [
-    "kaldi-native-fbank>=1.22.3",
-    "numpy>=1.24.0",
-    "onnxruntime>=1.28.0",
-]
-smart-turn = ["numpy>=1.24.0", "onnxruntime>=1.28.0"]
-# Interactive debugger UI.
-debugger = [
-    "aiohttp>=3.13.3",
-]
+local = ["sounddevice>=0.4.6"]
+rnnoise = ["pyrnnoise>=0.3.0"]
+# TEN VAD has a license that restricts how you may use it.
+ten-vad = ["onnxruntime>=1.28.0", "ten-vad>=1.0.6.8"]
+silero-vad = ["onnxruntime>=1.28.0"]
+funasr-vad = ["kaldi-native-fbank>=1.22.3", "onnxruntime>=1.28.0"]
+smart-turn = ["onnxruntime>=1.28.0"]
+debugger = ["aiohttp>=3.13.3"]
 browser = ["aiortc>=1.15.0", "aiohttp>=3.13.3"]
 webtransport = ["aioquic>=1.3.0,<2"]
 quickstart = [
     "sounddevice>=0.4.6",
     "openai>=2.53.0",
     "openai-agents>=0.19.4",
-    "numpy>=1.24.0",
     "onnxruntime>=1.28.0",
     "livekit>=1.1.14",
 ]
-# ``all`` is the union of every extra EXCEPT four deliberate exclusions:
-#   - ten-vad: non-permissive license (binaries not vendored)
-#   - pydantic-ai / pydantic-ai-v2: mutually exclusive; see
-#     [tool.uv].conflicts below
-#   - langchain-v0: conflicts with the LangChain 1.x / LangGraph packages in
-#     this broad install; select it separately instead
-# tests/test_dependency_policy.py enforces this union invariant.
+# Every extra above except ten-vad, for its license, and pydantic-ai, pydantic-ai-v2 and
+# langchain-v0, which exclude another one.
 all = [
     "aioquic>=1.3.0,<2",
     "aiortc>=1.15.0",
@@ -165,11 +136,9 @@ all = [
     "python-multipart>=0.0.29",
     "sounddevice>=0.4.6",
     "pyrnnoise>=0.3.0",
-    "requests>=2.33.0",
     "twilio>=9.0.0",
     "uvicorn>=0.52.1",
     "kaldi-native-fbank>=1.22.3",
-    "numpy>=1.24.0",
     "onnxruntime>=1.28.0",
 ]
 
@@ -178,68 +147,20 @@ requires = ["uv_build>=0.13.15,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.uv.build-backend]
+# The sdist and the wheel hold src/easycat only. These files may turn up in there.
 source-exclude = [
-    "__pycache__",
-    "*.pyc",
-    "*.pyo",
     "*.key",
     "*.pem",
     "*.egg-info",
     "*.egg-info/**",
-    ".agents",
-    ".agents/**",
-    ".claude",
-    ".claude/**",
-    ".codex",
-    ".codex/**",
-    ".coverage",
-    ".coverage.*",
+    ".*_cache",
+    ".*_cache/**",
     ".easycat",
     ".easycat/**",
-    ".git",
-    ".git/**",
-    ".github",
-    ".github/**",
-    ".hypothesis",
-    ".hypothesis/**",
-    ".mypy_cache",
-    ".mypy_cache/**",
-    ".pipecat-bench",
-    ".pipecat-bench/**",
-    ".pytest_cache",
-    ".pytest_cache/**",
-    ".ruff_cache",
-    ".ruff_cache/**",
-    ".uv-cache",
-    ".uv-cache/**",
-    ".venv",
-    ".venv/**",
-    "build",
-    "build/**",
-    "coverage.xml",
-    "dist",
-    "dist/**",
-    "docs",
-    "docs/**",
-    "htmlcov",
-    "htmlcov/**",
-    "plan",
-    "plan/**",
-    "runs",
-    "runs/**",
-    "site",
-    "site/**",
-    # Anchored: only the repo-root test suite. Scaffold templates ship a
-    # nested ``tests/`` directory that must reach the sdist/wheel.
-    "/tests",
-    "/tests/**",
 ]
 
 [tool.uv]
-# Local contributors may use compatible patch releases. CI reads the exact
-# tool pin from each setup-uv step so lock generation remains reproducible;
-# --locked independently rejects dependency drift. Review both deliberately
-# before a uv minor-version upgrade.
+# CI uses the exact version in .github/actions/setup/action.yml.
 required-version = ">=0.12.0,<0.14.0"
 exclude-newer = "3 days"
 conflicts = [
@@ -263,10 +184,7 @@ conflicts = [
 
 [dependency-groups]
 docs = [
-    # Keep the Pages toolchain explicit and reproducible in uv.lock. These
-    # packages have had compatibility-sensitive releases in the past, so bump
-    # them deliberately and verify ``uv run --group docs mkdocs build --strict``
-    # after each change.
+    # Exact versions, because updates have broken the site before.
     "mkdocs==1.6.1",
     "mkdocs-material==9.8.2",
     "pygments==2.21.0",
@@ -276,9 +194,8 @@ dev = [
     "hypothesis>=6.165.2",
     "import-linter>=2",
     "mypy>=2.3.0",
-    # NumPy 2.5+ requires Python 3.12 and uses 3.12-only syntax in its stubs.
-    # Keep the dev environment compatible with mypy's Python 3.11 target. NumPy
-    # 2.4 ships no Python 3.15 wheels, so 3.15 takes 2.5+ (run mypy on <=3.14).
+    # The type hints of NumPy 2.5 need Python 3.12, and mypy checks for 3.11. NumPy 2.4 has
+    # no wheels for Python 3.15.
     "numpy<2.5; python_version < '3.15'",
     "numpy>=2.5; python_version >= '3.15'",
     "pre-commit>=4.6.1",
@@ -297,12 +214,8 @@ required-version = ">=0.16.1"
 extend-exclude = ["src/easycat/cli/scaffold/templates"]
 
 [tool.ruff.lint]
-# Keep Ruff 0.16+'s curated default rule set and layer repository-specific
-# policy on top. Using ``select`` here would replace the defaults entirely.
-# C901 (mccabe complexity) and PLR0912/PLR0915 (branch/statement counts) keep
-# new code out of the >10-complexity territory the M4 refactor cleaned up in
-# the streaming/bridge hot spots.  Existing offenders are enumerated in
-# per-file-ignores below — shrink that list, never grow it.
+# Ruff's own default rules, and these. A file that breaks a complexity rule is listed under
+# per-file-ignores: make that list shorter, never longer.
 extend-select = [
     "E",
     "F",
@@ -316,7 +229,6 @@ extend-select = [
     "B",
     "RUF006",
     "T201",
-    # High-signal extensions beyond Ruff's curated defaults.
     "A001",
     "A003",
     "LOG",
@@ -324,219 +236,106 @@ extend-select = [
     "PERF403",
     "TID251",
 ]
-# ASYNC109 (explicit async timeout params) is deliberate public API here (incl.
-# timeouts.py) — permanent.
-ignore = ["ASYNC109"]
+# Async functions here take a timeout on purpose. Code that runs yours, or cleans up, has to
+# catch every exception.
+ignore = ["ASYNC109", "BLE001"]
 
 [tool.ruff.lint.flake8-bugbear]
-# typer.Option / typer.Argument defaults are the documented Typer idiom, not B008
-# bugs (kills all 19 false positives).
+# This is how Typer declares a command.
 extend-immutable-calls = ["typer.Option", "typer.Argument"]
 
 [tool.ruff.lint.flake8-tidy-imports.banned-api]
 "asyncio.Task.uncancel" = { msg = "Use easycat._internal.concurrency cancellation accounting instead." }
 
 [tool.ruff.lint.per-file-ignores]
-"__init__.py" = ["F401"]
-# Executable teaching material, examples, maintenance scripts, benchmarks,
-# and tests intentionally write human-facing output.
+# These write to the terminal. Tests also poll and read files, and a long scenario is easier
+# to read in one piece.
 "docs/**/*.py" = ["T201"]
 "examples/**/*.py" = ["T201"]
 "perf/**/*.py" = ["T201"]
 "scripts/**/*.py" = ["T201"]
-"tests/**/*.py" = ["T201"]
-# These production entry points intentionally own terminal output. Library
-# modules outside this list must route diagnostics through logging.
-"src/easycat/cli/__init__.py" = ["T201"]
-"src/easycat/helpers.py" = ["T201"]
-"src/easycat/config/servers.py" = ["T201"]
+"tests/**/*.py" = ["T201", "C901", "PLR0912", "PLR0915", "ASYNC110", "ASYNC240"]
 "src/easycat/_launch/terminal.py" = ["T201"]
-# ── Complexity-lint grandfather list (M4) ─────────────────────────
-# Pre-existing C901/PLR0912/PLR0915 offenders at the time the rules were
-# enabled.  Fix a file → delete its line.  Do not add new entries.
-"examples/reconnecting_ws_client.py" = ["C901"]
+# The routes of a FastAPI app are functions inside one function.
 "examples/twilio_app.py" = ["C901", "PLR0915"]
 "examples/telnyx_app.py" = ["C901", "PLR0915"]
-# Landed in concurrent wave-4 items, grandfathered at integration time.
-"scripts/extras_smoke.py" = ["C901", "PLR0912"]
-"src/easycat/cli/debug/diff.py" = ["B904"]
-"src/easycat/cli/scaffold/init.py" = ["C901", "PLR0912", "PLR0915"]
-# Landed in a concurrent wave-4 item, grandfathered at integration time.
-"src/easycat/bundles/turn_timeline.py" = ["C901", "PLR0912", "PLR0915", "B007"]
-"src/easycat/debugger/records.py" = ["C901", "PLR0912"]
-"src/easycat/agents/runner.py" = ["B904"]
-"src/easycat/agents/workflow.py" = ["C901"]
-"src/easycat/agents/langchain.py" = ["C901", "PLR0912"]
+# These functions are too long, or have too many branches.
+"src/easycat/bundles/turn_timeline.py" = ["C901", "PLR0912"]
+"src/easycat/debugger/records.py" = ["C901"]
+"src/easycat/agents/langchain.py" = ["C901"]
 "src/easycat/agents/langgraph.py" = ["C901", "PLR0912"]
 "src/easycat/agents/llama_agents.py" = ["C901", "PLR0912", "PLR0915"]
 "src/easycat/agents/openai_agents.py" = ["C901", "PLR0912", "PLR0915", "B905"]
 "src/easycat/agents/pydantic_ai.py" = ["C901", "PLR0912", "PLR0915", "B905"]
 "src/easycat/agents/responses_api.py" = ["C901", "PLR0912", "PLR0915"]
-"src/easycat/session/_audio_router.py" = ["C901"]
-"src/easycat/session/_session.py" = ["C901", "PLR0912", "PLR0915"]
+"src/easycat/session/_lifecycle.py" = ["C901", "PLR0912", "PLR0915"]
+"src/easycat/session/_session.py" = ["PLR0915"]
 "src/easycat/session/_stt_committer.py" = ["C901", "PLR0912"]
-"src/easycat/smart_turn/onnx.py" = ["C901"]
 "src/easycat/session/_stages/agent.py" = ["C901", "PLR0912", "PLR0915"]
-"src/easycat/stt/openai_realtime.py" = ["C901", "PLR0912"]
+"src/easycat/stt/openai_realtime.py" = ["C901"]
 "src/easycat/text/open_markdown.py" = ["C901", "PLR0912"]
-"src/easycat/transports/webrtc.py" = ["C901", "PLR0915"]
-"tests/cli/test_explain.py" = ["PLR0915"]
-"tests/cli/test_templates.py" = ["C901", "PLR0912"]
-"tests/e2e/test_plan_1_baseline_voice_roundtrip.py" = ["PLR0915"]
-"tests/e2e/test_plan_7_latency_benchmark.py" = ["C901", "PLR0912", "PLR0915", "ASYNC240"]
-"tests/integration/test_session_pipeline.py" = ["C901"]
-"tests/integration/test_twilio_session_integration.py" = ["PLR0915"]
-"tests/integration/test_twilio_transport_e2e.py" = ["PLR0915"]
-"tests/integration/test_ws_transport_e2e.py" = ["PLR0915"]
-"tests/session/test_session_smoke.py" = ["PLR0915"]
-"tests/teaching/test_diagrams.py" = ["C901", "PLR0912"]
-# ── flake8-async / flake8-bugbear grandfather list (QW9) ──────────
-# Pre-existing ASYNC/B offenders at the time ASYNC/B/RUF006 were enabled.
-# Fix a file → delete its line; never add. RUF006 and B023 have zero hits
-# (free forward guards, no seeding needed).
-"src/easycat/bundles/issues.py" = ["B007"]
-"tests/audio/test_noise_reduction.py" = ["B905"]
-"tests/agents/examples/test_example_pydantic_ai_agent.py" = ["B904"]
-"tests/agents/examples/test_example_pydantic_ai_graph.py" = ["B904"]
-"tests/agents/test_bridge_transitions.py" = ["B904"]
-"tests/agents/test_responses_api_bridge.py" = ["B007"]
-"tests/integration/test_session_lifecycle_e2e.py" = ["ASYNC110"]
-"tests/internal/test_task_scope.py" = ["ASYNC110"]
-"tests/server/test_webrtc_routes.py" = ["ASYNC240"]
-"tests/stt/test_stt_openai_realtime.py" = ["ASYNC110"]
-"tests/transports/test_twilio_transport.py" = ["B905"]
-"tests/tts/test_tts_cancellation.py" = ["B007"]
-"tests/tts/test_tts_elevenlabs.py" = ["B017"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-# Surface the slowest tests so regressions in test latency stay visible
-# (core pytest CLI flags, so strict_config=true is unaffected).
+asyncio_default_fixture_loop_scope = "function"
+# A test that calls a provider, needs other software or forks the process runs only when you
+# select it, so a plain `pytest` never costs money.
 #
-# --max-worker-restart=1 is load-bearing, not tuning. `timeout_method =
-# "thread"` force-exits the whole worker PROCESS when a test blocks past
-# `timeout` below, and xdist's default policy is to spawn a replacement
-# worker. The crashing test is reported failed and its remaining queue is
-# redistributed, but xdist's default restart budget is 4x the node count. A
-# run with repeated worker crashes can therefore burn many full `timeout`
-# intervals before it stops. Allow one replacement so a single crashed
-# worker does not abort the rest of the suite, while a second crash ends the
-# run instead of starting a long replacement cycle.
-# Tests that call live provider APIs, provision external services, or fork the
-# current pytest process run only when explicitly selected. This keeps bare
-# pytest non-billable and avoids forking pytest's own helper threads.
+# A test that takes longer than `timeout` ends its whole xdist worker. By default xdist would
+# start four new ones for each worker, and each could wait that long again.
 addopts = '--durations=15 --durations-min=1.0 --max-worker-restart=1 -m "not integration_live and not integration_external and not serial"'
 testpaths = ["tests"]
 strict_markers = true
 strict_config = true
-# Safety net: no single test should run for minutes. A hung test
-# (e.g. an await on an event/future that never fires) is force-failed
-# by pytest-timeout instead of blocking the whole suite indefinitely,
-# and faulthandler dumps the stuck stack just before the timeout fires.
+# A test that hangs fails after a minute. Shortly before, faulthandler prints where it is.
 timeout = 60
 timeout_method = "thread"
 faulthandler_timeout = 55
 markers = [
-    "integration_local: local integration tests with no live services; may use subprocesses/filesystem",
     "integration_socket: tests requiring localhost socket bind/connect permissions",
     "integration_live: tests requiring live provider/API endpoints, API keys, and optional provider extras",
     "integration_external: tests requiring external local binaries, SDKs, or services without live provider API credentials",
     "serial: tests that must not run inside an xdist worker, such as direct os.fork coverage",
-    "slow: long-running end-to-end tests; opt in with '-m slow'",
+    "slow: long-running end-to-end tests; `just test-fast` leaves them out",
     "contract: provider, protocol, or bridge contract tests",
     "latency: latency measurement or latency SLO tests",
     "stress: load, soak, or high-volume tests",
-    "allow_task_leak: async test intentionally leaves background tasks beyond the test body",
     "provider_openai: OpenAI provider coverage",
     "provider_deepgram: Deepgram provider coverage",
     "provider_elevenlabs: ElevenLabs provider coverage",
     "provider_cartesia: Cartesia provider coverage",
-    "surface_stt: STT surface coverage",
-    "surface_tts: TTS surface coverage",
-    "surface_agent: agent bridge surface coverage",
-    "surface_transport: transport surface coverage",
-    "surface_vad: VAD surface coverage",
-    "agent_bridge: agent bridge contract or live coverage",
-    "provider(name): generic provider metadata for custom provider filtering",
 ]
 
 [tool.mypy]
 python_version = "3.11"
-# Never fail on missing optional-dependency stubs (onnxruntime /
-# openai-agents / livekit etc. may not be installed in the lint env).
+# The environment that runs mypy has none of the optional packages.
 ignore_missing_imports = true
-namespace_packages = true
-explicit_package_bases = true
 mypy_path = "src"
-# cli/scaffold/templates contain duplicate top-level module names
-# (e.g. `agent`: openai-agents/agent.py, text-chat/agent.py,
-# pydantic-ai/agent.py) which crash mypy with exit code 2
-# ("Duplicate module named 'agent'"); mirror the ruff extend-exclude.
-exclude = [
-    "src/easycat/cli/scaffold/templates/",
-]
-# The whole-repo pass is the CI gate (`just typecheck`); the strict-core
-# override below layers check_untyped_defs/warn_unused_ignores on top and
-# is ratcheted package-by-package.
-warn_unused_ignores = false
+check_untyped_defs = true
 warn_redundant_casts = true
+warn_unused_ignores = true
+# The templates have several modules with the same name.
+exclude = ["src/easycat/cli/scaffold/templates/"]
 
-# Vendored FunASR VAD runtime: numeric code adapted from upstream FunASR.
-# Hand-annotating vendored code is churn without value; keep it out of the
-# whole-repo error count.
+# This code comes from FunASR.
 [[tool.mypy.overrides]]
 module = ["easycat.vad._funasr_runtime.*"]
 ignore_errors = true
 
-# --- Strict core: every module listed here is additionally clean under
-# --- check_untyped_defs / warn_unused_ignores. The whole-repo pass gates CI
-# --- (`just typecheck`); grow this list as packages are ratcheted stricter.
-# --- NOTE: deliberately NOT enabling warn_return_any here - it surfaces
-# --- a no-any-return error in bundles/bundle.py and would turn the
-# --- gate RED. Add it (and fix the return) in a later ratchet.
-[[tool.mypy.overrides]]
-module = [
-    "easycat._internal.*",
-    "easycat.agents.*",
-    "easycat.audio.*",
-    "easycat.bundles.*",
-    "easycat.journal.*",
-    "easycat.session.*",
-    "easycat.testing.*",
-    "easycat.text.*",
-    "easycat.debugger.records.*",
-    "easycat.debugger._sources.*",
-    "easycat.debugger._aec_routes.*",
-    "easycat.debugger._core_routes.*",
-]
-disallow_untyped_defs = false
-check_untyped_defs = true
-warn_unused_ignores = true
-
 [tool.coverage.run]
 source = ["src/easycat"]
 branch = true
-# coverage.py reads these tables, not pytest, so strict_config is unaffected.
 omit = [
-    "src/easycat/session/_silent.py",
-    "src/easycat/testing/scripted.py",
     "src/easycat/__main__.py",
-    "src/easycat/cli/__main__.py",
     "src/easycat/cli/scaffold/templates/*",
 ]
 
 [tool.coverage.report]
 show_missing = true
 skip_covered = true
-exclude_lines = [
-    "pragma: no cover",
-    "if TYPE_CHECKING:",
-    "if typing.TYPE_CHECKING:",
-    "@(typing\\.)?overload",
-    "raise NotImplementedError",
-    "\\.\\.\\.",
-    "if __name__ == .__main__.:",
-]
+# Added to the defaults of coverage.py, which know `...`, TYPE_CHECKING and overloads. Do not
+# add a pattern for `...`: it would hide every function whose signature has `tuple[Any, ...]`.
+exclude_also = ["raise NotImplementedError", "if __name__ == .__main__.:"]
 
 # Import Linter (`uv run lint-imports`) checks the direction of imports. `just
 # lint` and a repo-local pre-commit hook run it. Imports made only for type
@@ -550,7 +349,6 @@ exclude_type_checking_imports = true
 #
 # telephony/ is left out on purpose. Its voice servers sit above server/, while
 # its wire helpers (stream tokens, DTMF, call identity) sit below transports/.
-# config/ is left out because EasyConfig names every package.
 [[tool.importlinter.contracts]]
 name = "Imports point down: server, session, providers, audio, plumbing"
 type = "layers"

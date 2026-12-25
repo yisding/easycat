@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import subprocess
@@ -15,19 +14,11 @@ from easycat.audio.format import PCM16_MONO_24K, AudioChunk
 from easycat.transports import LocalTransportConfig
 from easycat.transports.local import LocalTransport
 from tests.teaching import _script_runner as script_runner
+from tests.teaching._lessons import load_script
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "01-echo"
 CHUNK = AudioChunk(data=b"\x01\x01" * 480, format=PCM16_MONO_24K)  # 20 ms
-
-
-def _load(name: str):
-    spec = importlib.util.spec_from_file_location(f"teaching_ch01_{name}", CHAPTER / f"{name}.py")
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 class FakeTransport:
@@ -49,7 +40,7 @@ class FakeTransport:
 async def test_echo_counts_transport_acceptance() -> None:
     transport = FakeTransport(("first", "rejected", "last"), (True, False, True))
 
-    assert await _load("main").echo(transport) == (2, 1)
+    assert await load_script(CHAPTER / "main.py").echo(transport) == (2, 1)
     assert transport.sent == ["first", "rejected", "last"]
 
 
@@ -61,7 +52,7 @@ async def test_echo_delay_holds_back_exactly_that_much_audio() -> None:
     transport = FakeTransport(frames, [True] * 10)
 
     # 100 ms is five chunks: the first one leaves when the sixth arrives.
-    assert await _load("main").echo(transport, delay_ms=100) == (5, 0)
+    assert await load_script(CHAPTER / "main.py").echo(transport, delay_ms=100) == (5, 0)
     assert transport.sent == frames[:5]
 
 
@@ -141,7 +132,7 @@ def test_echo_script_shows_the_queue_warning_the_chapter_quotes(tmp_path: Path) 
 @pytest.mark.parametrize("wait_for", [1, 2, 3, 6])
 async def test_probe_speaker_behaves_like_the_real_local_transport(wait_for: int) -> None:
     np = pytest.importorskip("numpy")
-    probe = _load("buffer_probe")
+    probe = load_script(CHAPTER / "buffer_probe.py")
     transport = LocalTransport(LocalTransportConfig(output_preroll_frames=wait_for))
     transport._connected = True  # the device callbacks are driven by hand below
     arrivals = probe.arrival_times()
@@ -162,7 +153,7 @@ async def test_probe_speaker_behaves_like_the_real_local_transport(wait_for: int
 
 @pytest.mark.asyncio
 async def test_probe_queue_limits_match_the_real_local_transport() -> None:
-    probe = _load("buffer_probe")
+    probe = load_script(CHAPTER / "buffer_probe.py")
 
     transport = LocalTransport()
     transport._connected = True

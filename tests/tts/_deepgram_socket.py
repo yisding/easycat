@@ -10,6 +10,8 @@ from collections.abc import AsyncIterator, Iterable
 class QueueDeepgramSocket:
     """Model sequential Speak/Flush/Clear cycles without network I/O."""
 
+    last_drop = None
+
     def __init__(
         self,
         messages: Iterable[bytes | str] = (),

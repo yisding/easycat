@@ -102,9 +102,7 @@ telling these situations apart.
 
 ## 3. Ask noise reduction to do the wrong job
 
-**Task.** Install noise reduction with
-`uv sync --extra quickstart --extra deepgram --extra rnnoise --group dev`. (Deepgram is in the list
-because task 4 needs it, and `uv sync` removes what you do not name.) Predict when
+**Task.** Install noise reduction with `uv sync --inexact --extra rnnoise`. Predict when
 the VAD first hears someone if you clean the recording with noise reduction only, then with both.
 
 ```bash

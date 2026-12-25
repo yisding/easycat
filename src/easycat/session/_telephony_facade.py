@@ -1,9 +1,9 @@
 """Telephony helper facade exposed as ``session.telephony``.
 
-Telephony features (outbound call manager, call-state machine, number
-health monitor, disposition tracker, DTMF/voicemail detectors) are
-:class:`SessionHelper` objects, which the Session starts and stops.
-``session.telephony.get(NumberHealthMonitor)`` finds one by its type.
+Telephony features (outbound call manager, call-state machine, key presses,
+voicemail and screening detection) are :class:`SessionHelper` objects, which
+the Session starts and stops. ``session.telephony.get(OutboundCallManager)``
+finds one by its type.
 """
 
 from __future__ import annotations

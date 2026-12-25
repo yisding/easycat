@@ -35,7 +35,7 @@ Run it explicitly (it places one short call per tone variant)::
     EASYCAT_DTMF_LOOPBACK_FROM=+1555... EASYCAT_DTMF_LOOPBACK_TO=+1555... \\
     EASYCAT_DTMF_LOOPBACK_PUBLIC_URL=https://example.ngrok.app \\
     uv run pytest tests/telephony/test_twilio_inband_dtmf_live.py \\
-        -m "integration_live and provider and surface_transport" -v
+        -m integration_live -v
 
 The live test is skipped when any variable is missing or the ``twilio`` SDK
 is not installed. The offline checks at the end of this module (no marks, no
@@ -66,8 +66,9 @@ from easycat.session import Session
 from easycat.session._silent import NoopAgent
 from easycat.session._types import SessionParts
 from easycat.telephony import DTMFToneConfig
+from easycat.telephony.stream_tokens import StreamTokenStore
 from easycat.telephony.twiml import validate_twilio_webhook_signature
-from easycat.transports import TwilioStreamTokenStore, TwilioTransportConfig
+from easycat.transports import TwilioTransportConfig
 from easycat.transports.twilio import (
     TwilioConnectionTransport,
     twiml_connect_stream,
@@ -149,12 +150,7 @@ def _loopback_env() -> _LoopbackEnv:
 
 
 def _loopback_session_config(transport: Transport) -> SessionParts:
-    """An audio-mode session that only plays tones.
-
-    ``Session`` rejects passthrough STT/TTS (and VAD when enabled) in audio
-    mode, so this uses the shared non-passthrough fakes and turns VAD off: the
-    loopback never needs a caller turn, only the outbound media path.
-    """
+    """A session that plays tones, and never listens."""
     return SessionParts(
         transport=transport,
         stt=FakeSTT(transcript=""),
@@ -241,7 +237,7 @@ def _process_request(
 
 @contextlib.asynccontextmanager
 async def _loopback_server(env: _LoopbackEnv, state: _LoopbackState) -> AsyncIterator[Any]:
-    tokens = TwilioStreamTokenStore()
+    tokens = StreamTokenStore()
 
     async def handle(ws: ServerConnection) -> None:
         transport = TwilioConnectionTransport(
@@ -318,7 +314,7 @@ async def _loopback_voice_url(client: Any, env: _LoopbackEnv) -> AsyncIterator[N
     except BaseException as exc:
         try:
             await restore()
-        except Exception as restore_exc:  # noqa: BLE001 keep the original error primary
+        except Exception as restore_exc:  # keep the original error primary
             exc.add_note(
                 f"Restoring the voice URL of {number.sid} also failed "
                 f"({type(restore_exc).__name__}); restore its voice URL and method by hand."
@@ -328,8 +324,6 @@ async def _loopback_voice_url(client: Any, env: _LoopbackEnv) -> AsyncIterator[N
 
 
 @pytest.mark.integration_live
-@pytest.mark.provider("twilio")
-@pytest.mark.surface_transport
 # One real PSTN loopback call per variant: ringing, answer and two gathers take
 # far longer than the suite's 60 s default.
 @pytest.mark.timeout(240)

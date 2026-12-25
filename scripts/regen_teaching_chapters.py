@@ -325,14 +325,6 @@ EXERCISE_HINTS_RE = re.compile(
     r"(?P<end><!-- END auto:exercise-hints -->)",
     re.DOTALL,
 )
-LEGACY_EXERCISE_HINTS_RE = re.compile(
-    r"<details(?: markdown=\"1\")?>\n"
-    r"<summary>[^\n]*</summary>\n\n"
-    r"\*\*Hints\*\*\n\n"
-    r"(?P<body>.*?)\n\n?"
-    r"</details>",
-    re.DOTALL,
-)
 HINT_DISCLOSURE_RE = re.compile(
     r"<details markdown=\"1\">\n"
     r"<summary>Hint (?P<number>\d+) of (?P<total>\d+)</summary>\n\n"
@@ -663,8 +655,6 @@ def _split_numbered_hints(body: str) -> list[str]:
 
 def _exercise_hint_source(rendered_body: str) -> str:
     rendered_body = rendered_body.strip()
-    if legacy := LEGACY_EXERCISE_HINTS_RE.fullmatch(rendered_body):
-        return legacy.group("body").strip()
     disclosures = list(HINT_DISCLOSURE_RE.finditer(rendered_body))
     if disclosures:
         hints = []
@@ -691,33 +681,6 @@ def _progress_item(label: str, content: str) -> str:
         subsequent_indent="  ",
         break_long_words=False,
         break_on_hyphens=False,
-    )
-
-
-def _progress_command_item(
-    label: str,
-    command: object,
-    *,
-    prefix: str = "",
-    suffix: str = ".",
-) -> str:
-    head = f"- [ ] **{label}:** {prefix}`{command}`"
-    if len(head) + len(suffix) <= 99:
-        return f"{head}{suffix}"
-    # The command stays on one line: it has to remain copy-pasteable, and the
-    # worksheet guard matches it verbatim. Only the trailing prose wraps, as a
-    # lazy list continuation.
-    return (
-        head
-        + "\n"
-        + textwrap.fill(
-            suffix.strip(),
-            width=99,
-            initial_indent="  ",
-            subsequent_indent="  ",
-            break_long_words=False,
-            break_on_hyphens=False,
-        )
     )
 
 
@@ -833,7 +796,8 @@ def render_progress_worksheet() -> str:
         sections.extend(
             [
                 _progress_item("Predict", str(checkpoint["prediction"])),
-                _progress_command_item("Check", checkpoint["command"]),
+                # Never wrapped: a reader copies the command as it stands.
+                f"- [ ] **Check:** `{checkpoint['command']}`",
                 _progress_item("Explain", f"{checkpoint['reflection']}."),
                 _progress_item(
                     "Practice",

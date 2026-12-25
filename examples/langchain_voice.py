@@ -1,32 +1,20 @@
-"""Local voice bot demo using a LangChain 1.x LCEL chain.
+"""Talk to a LangChain chain through your microphone.
 
-Wraps any LangChain ``Runnable`` (an LCEL chain, a
-``RunnableWithMessageHistory``, a LangChain ``AgentExecutor``, etc.) in
-``LangChainBridge`` so the voice pipeline can stream text deltas, tool
-calls, and cursor transitions into the EasyCat journal.
+A chain, a ``RunnableWithMessageHistory`` or an ``AgentExecutor`` all work. EasyCat calls it with
+what the caller said as ``input``, and with the conversation so far as ``history``.
+``langgraph_voice.py`` shows an agent with tools.
 
-For stateful multi-node agent workflows see ``langgraph_voice.py``.
-
-Setup: export OPENAI_API_KEY=...; uv sync --extra quickstart --extra langchain --group dev
-       uv run easycat doctor
-       uv run easycat doctor --env-file .env  # if keys live in .env
-       uv run easycat doctor --env-file .env --json  # for parseable checks
-Run:   uv run python examples/langchain_voice.py
-       uv run --env-file .env python examples/langchain_voice.py  # if keys live in .env
+Setup:
+  uv sync --extra quickstart --extra langchain --group dev
+  export OPENAI_API_KEY="..."
+Run:
+  uv run python examples/langchain_voice.py
 """
 
-try:
-    from langchain_core.prompts import ChatPromptTemplate
-    from langchain_openai import ChatOpenAI
-except ImportError as exc:
-    raise SystemExit(
-        "LangChain 1.x is required. For an app, run: "
-        "uv add 'easycat[quickstart,langchain]'. In this repo, run: "
-        "uv sync --extra quickstart --extra langchain --group dev"
-    ) from exc
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_openai import ChatOpenAI
 
-from easycat.config import EasyConfig
-from easycat.helpers import run
+from easycat import VoiceApp
 
 prompt = ChatPromptTemplate.from_messages(
     [
@@ -35,6 +23,7 @@ prompt = ChatPromptTemplate.from_messages(
         ("user", "{input}"),
     ]
 )
-chain = prompt | ChatOpenAI(model="gpt-5.5")
+app = VoiceApp(prompt | ChatOpenAI(model="gpt-5.5"))
 
-run(EasyConfig.mic(agent=chain))
+if __name__ == "__main__":
+    app.run()

@@ -5,12 +5,6 @@ Dependencies:
     OPENAI_API_KEY (not needed for inspect)
     TWILIO_STREAM_URL and TWILIO_AUTH_TOKEN (twilio mode only)
 
-Preflight:
-    uv run easycat doctor
-    uv run easycat doctor --json
-    uv run easycat doctor --env-file .env
-    uv run easycat doctor --env-file .env --json
-
 Run:
     uv run python docs/using-easycat/01-runtime-modes/main.py inspect
     uv run python docs/using-easycat/01-runtime-modes/main.py local
@@ -40,7 +34,7 @@ def parse_command() -> Command:
 
 def build_app() -> VoiceApp:
     try:
-        from agents import Agent  # type: ignore[import-untyped]
+        from agents import Agent
     except ImportError as exc:
         raise SystemExit(
             "This chapter needs the quickstart dependencies. Run "

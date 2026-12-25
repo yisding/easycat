@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 import json
 from collections.abc import AsyncIterator
 from typing import Any
@@ -17,11 +16,11 @@ from easycat.tts.elevenlabs import ElevenLabsTTS, ElevenLabsTTSConfig
 from easycat.tts.factory import _CATALOG as _TTS_CATALOG
 from easycat.tts.input import TTSInput, coerce_tts_input
 from easycat.tts.openai import OpenAITTS, OpenAITTSConfig
-from tests.tts._harness import ScriptedContextSocket
+from tests.tts._context_socket import CARTESIA, ELEVENLABS, ContextSocket
 
-pytestmark = [pytest.mark.contract, pytest.mark.surface_tts, pytest.mark.provider("matrix")]
+pytestmark = pytest.mark.contract
 
-_SILENCE_B64 = base64.b64encode(b"\0" * 960).decode("ascii")
+_SILENCE = b"\0" * 960
 
 
 class _ContractTTS:
@@ -107,24 +106,20 @@ class _OfflineDeepgramTTS(DeepgramTTS):
     def _create_ws(self) -> Any:
         return _ScriptedTTSWebSocket(
             [
-                b"\0" * 960,
+                _SILENCE,
                 json.dumps({"type": "Flushed"}),
             ]
         )
 
 
 class _OfflineCartesiaTTS(CartesiaTTS):
-    def _build_multi_ws(self, on_reconnect: Any) -> Any:
-        chunk = {"type": "chunk", "data": _SILENCE_B64, "done": True}
-        return ScriptedContextSocket([json.dumps(chunk)]).attach(on_reconnect)
+    def _build_multi_ws(self, _on_reconnect: Any) -> Any:
+        return ContextSocket(CARTESIA, [CARTESIA.audio(_SILENCE), CARTESIA.done])
 
 
 class _OfflineElevenLabsTTS(ElevenLabsTTS):
-    def _build_multi_ws(self, on_reconnect: Any) -> Any:
-        chunk = {"audio": _SILENCE_B64, "isFinal": True}
-        return ScriptedContextSocket([json.dumps(chunk)], context_key="contextId").attach(
-            on_reconnect
-        )
+    def _build_multi_ws(self, _on_reconnect: Any) -> Any:
+        return ContextSocket(ELEVENLABS, [ELEVENLABS.audio(_SILENCE), ELEVENLABS.done])
 
 
 async def _openai_tts() -> OpenAITTS:
@@ -162,13 +157,7 @@ def test_real_tts_contract_factories_cover_catalog() -> None:
 
 
 class TestTTSContractSuite(TTSProviderContractSuite):
-    """Run the shipped provider-author kit suite against the offline fake.
-
-    The protocol-semantics assertions live in
-    :class:`easycat.testing.TTSProviderContractSuite` so this file and the
-    installable kit cannot drift; only fake-specific bookkeeping checks are
-    added below.
-    """
+    """The suite that ``easycat.testing`` ships, and the calls that the fake counts."""
 
     provider_factory = _ContractTTS
 

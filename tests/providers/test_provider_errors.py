@@ -1,11 +1,4 @@
-"""Tests for the shared :class:`ProviderErrorEmitter` mixin.
-
-The STT WebSocket base, the TTS WebSocket base, and the OpenAI HTTP TTS
-provider all delegate their fire-and-forget ``Error``-emit path to this one
-mixin. The per-base/per-provider tests assert each end-to-end; these tests pin
-the shared mechanism directly so a regression in the single copy is caught even
-if a downstream test drifts.
-"""
+"""How every provider puts its errors on the event bus."""
 
 from __future__ import annotations
 
@@ -51,21 +44,6 @@ class _ConfigProbe(ProviderErrorEmitter):
         self._init_emit_tasks()
 
 
-class _PerConnectionProbe(ProviderErrorEmitter):
-    """Resolves the bus from a per-connection reference (the STT pattern)."""
-
-    _error_stage = ErrorStage.STT
-    _provider_error_name = "probe-stt"
-
-    def __init__(self) -> None:
-        self._provider_event_bus: object | None = None
-        self._init_emit_tasks()
-
-    def _resolve_event_bus(self) -> Any | None:
-        return self._provider_event_bus
-
-
-@pytest.mark.asyncio
 async def test_emit_uses_config_bus_and_tts_stage():
     bus = _RecordingBus()
     probe = _ConfigProbe(_Config(event_bus=bus))
@@ -85,29 +63,35 @@ async def test_emit_uses_config_bus_and_tts_stage():
     assert not probe._event_tasks.tasks()  # done-callback discards the task
 
 
-@pytest.mark.asyncio
-async def test_resolve_event_bus_override_and_stt_stage():
+async def test_the_bus_of_the_session_counts_when_the_config_names_none():
     bus = _RecordingBus()
-    probe = _PerConnectionProbe()
-    probe._provider_event_bus = bus
+    config = _Config()
+    probe = _ConfigProbe(config)
+    probe.set_event_bus(bus)
 
     probe._emit_provider_error(RuntimeError("boom"))
     await asyncio.gather(*probe._event_tasks.tasks())
 
     assert len(bus.events) == 1
-    assert bus.events[0].stage is ErrorStage.STT
-    assert bus.events[0].provider == "probe-stt"
+    assert config.event_bus is None  # Another session can use the same config.
 
 
-@pytest.mark.asyncio
+async def test_the_bus_of_the_config_wins():
+    own, sessions = _RecordingBus(), _RecordingBus()
+    probe = _ConfigProbe(_Config(event_bus=own))
+    probe.set_event_bus(sessions)
+
+    probe._emit_provider_error(RuntimeError("boom"))
+    await asyncio.gather(*probe._event_tasks.tasks())
+
+    assert len(own.events) == 1
+    assert sessions.events == []
+
+
 async def test_emit_is_noop_without_bus():
     probe = _ConfigProbe(_Config(event_bus=None))
     probe._emit_provider_error(RuntimeError("boom"))
     assert not probe._event_tasks.tasks()
-
-    per_conn = _PerConnectionProbe()  # _provider_event_bus left None
-    per_conn._emit_provider_error(RuntimeError("boom"))
-    assert not per_conn._event_tasks.tasks()
 
 
 def test_emit_with_bus_outside_running_loop_does_not_leak_a_coroutine(
@@ -123,7 +107,6 @@ def test_emit_with_bus_outside_running_loop_does_not_leak_a_coroutine(
     assert not [warning for warning in recwarn if issubclass(warning.category, RuntimeWarning)]
 
 
-@pytest.mark.asyncio
 async def test_none_context_values_are_skipped():
     bus = _RecordingBus()
     probe = _ConfigProbe(_Config(event_bus=bus))
@@ -136,7 +119,6 @@ async def test_none_context_values_are_skipped():
     assert not any(n.startswith("code=") for n in notes)
 
 
-@pytest.mark.asyncio
 async def test_drain_awaits_pending_tasks():
     bus = _RecordingBus()
     probe = _ConfigProbe(_Config(event_bus=bus))
@@ -150,7 +132,6 @@ async def test_drain_awaits_pending_tasks():
     assert len(bus.events) == 1
 
 
-@pytest.mark.asyncio
 async def test_standalone_drain_closes_and_releases_the_emitter_root():
     bus = _RecordingBus()
     probe = _ConfigProbe(_Config(event_bus=bus))
@@ -165,7 +146,6 @@ async def test_standalone_drain_closes_and_releases_the_emitter_root():
     assert probe._event_tasks.scope is None
 
 
-@pytest.mark.asyncio
 async def test_attached_emitter_uses_parent_tree_and_stays_reusable_after_drain():
     root = RuntimeScope.create_root(
         name="session",
@@ -192,7 +172,6 @@ async def test_attached_emitter_uses_parent_tree_and_stays_reusable_after_drain(
     await root.close()
 
 
-@pytest.mark.asyncio
 async def test_emit_is_a_quiet_noop_after_attached_scope_closes(
     recwarn: pytest.WarningsRecorder,
 ) -> None:
@@ -215,7 +194,6 @@ async def test_emit_is_a_quiet_noop_after_attached_scope_closes(
     assert not [warning for warning in recwarn if issubclass(warning.category, RuntimeWarning)]
 
 
-@pytest.mark.asyncio
 async def test_drain_preserves_log_and_drop_policy_for_emitter_failure():
     class _FailingBus:
         async def emit(self, _event: Any) -> None:
@@ -229,13 +207,12 @@ async def test_drain_preserves_log_and_drop_policy_for_emitter_failure():
     assert not probe._event_tasks.tasks()
 
 
-@pytest.mark.asyncio
 async def test_drain_does_not_await_the_current_error_handler_task():
     probe = _ConfigProbe(_Config())
     current = asyncio.current_task()
     assert current is not None
     sibling = asyncio.create_task(asyncio.Event().wait())
-    scope = probe._ensure_emit_scope()
+    scope = probe._event_tasks.ensure_scope()
     scope.add_task("provider_error_emit", current)
     scope.add_task("provider_error_emit", sibling)
     try:

@@ -10,7 +10,7 @@ from easycat._internal.concurrency import aclose_quietly
 from easycat.audio.convert import AudioFrameAligner, to_mono_chunk
 from easycat.audio.format import AudioChunk
 from easycat.session._run_context import RunContext
-from easycat.session._stages.provider_stage import DecisionStage
+from easycat.session._stages.provider_stage import ProviderStage
 from easycat.session._turn_context import TurnContext
 
 logger = logging.getLogger(__name__)
@@ -29,7 +29,7 @@ def _serialize_event(event: Any) -> dict[str, Any]:
     return descriptor
 
 
-class VADStage(DecisionStage):
+class VADStage(ProviderStage):
     """Stage wrapper around a :class:`VADProvider`.
 
     ``execute`` runs the provider on a single chunk, captures the raw
@@ -71,8 +71,6 @@ class VADStage(DecisionStage):
             finally:
                 # ``async for`` does not close the provider's generator on ``break``.
                 await aclose_quietly(stream)
-            if events:
-                self._last_decision = type(events[-1]).__name__
             call.fields = {"events": [_serialize_event(event) for event in events]}
         return events
 

@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from re import sub
 
-from easycat.journal.artifacts import ArtifactStore, SnapshotArtifactStore
+from easycat.journal.artifacts import ArtifactStore, InMemoryArtifactStore
 from easycat.journal.base import ExecutionJournal, JournalView
 from easycat.journal.memory import InMemoryRingBuffer
 from easycat.journal.views import ReadonlySqliteJournal
@@ -69,8 +69,7 @@ class SessionDebugBackends:
             live_journal.close()
             self._journal = replacement
             if self._journal_view is not None:
-                # Keep previously-cached ``session.journal`` views useful
-                # after the live backend has been closed.
+                # The application may still hold this view.
                 self._journal_view._journal = replacement
 
         if self._artifact_store is not None:
@@ -94,9 +93,8 @@ def _preserve_journal_after_destroy(journal: ExecutionJournal) -> ExecutionJourn
 
 
 def _preserve_artifacts_after_destroy(artifact_store: ArtifactStore) -> ArtifactStore:
-    store = getattr(artifact_store, "_store", None)
-    if isinstance(store, dict):
-        return SnapshotArtifactStore(store)
+    if isinstance(artifact_store, InMemoryArtifactStore):
+        return artifact_store.snapshot()
     return artifact_store
 
 

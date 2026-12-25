@@ -235,8 +235,7 @@ class _WebRTCLifecycleDriver:
         self._replace_transport()
         site = _LifecycleSite()
         runner = _LifecycleRunner()
-        self.transport._web = _FakeWeb
-        self.transport._connected = True
+        self.transport._prepare_external_signaling(_FakeWeb)
         self.transport._site = site
         self.transport._runner = runner
         body_read_started = asyncio.Event()
@@ -464,8 +463,6 @@ class _WebRTCLifecycleDriver:
 class TestWebRTCTransportLifecycleScenarios(TransportLifecycleScenarioSuite):
     pytestmark: ClassVar[list[Any]] = [
         pytest.mark.contract,
-        pytest.mark.surface_transport,
-        pytest.mark.provider("webrtc"),
     ]
     driver_factory = _WebRTCLifecycleDriver
     expected_degraded_event = NormalizedDegradedEvent(

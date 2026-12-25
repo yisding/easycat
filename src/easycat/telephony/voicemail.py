@@ -1,20 +1,17 @@
-"""Voicemail / answering machine detection for EasyCat telephony."""
+"""Work out who or what answered a call: a person, a machine, or no way to tell.
+
+The phone provider sends its own verdict (``parse_twilio_amd_webhook``, and
+``telnyx_webhooks`` for Telnyx). ``classify_greeting`` judges the words of the greeting.
+``STTAMDFusionClassifier`` weighs the two against each other.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import logging
-import math
-import struct
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable
 from typing import Any, Literal
 
-from easycat._internal.numeric import (
-    require_non_negative_number,
-    require_positive_int,
-    require_positive_number,
-)
 from easycat._internal.task_scope import BackgroundTaskScope
 from easycat.events import (
     CallAnswered,
@@ -23,8 +20,6 @@ from easycat.events import (
     EventBus,
     EventSubscription,
     STTFinal,
-    VADStartSpeaking,
-    VADStopSpeaking,
     VoicemailDetected,
 )
 
@@ -33,32 +28,6 @@ _POST_SCREENING_TIMER_MEMBER = "post_screening_voicemail_timeout"
 _STT_AMD_TIMEOUT_TASK = "stt_amd_timeout"
 # Once the greeting is over, its last words are a moment away.
 _LAST_WORDS_TIMEOUT_S = 1.5
-_CallBoundaryAcceptor = Callable[[str, str], bool]
-
-
-# ── Shared audio analysis helpers ────────────────────────────────
-
-
-def _unpack_pcm16(data: bytes) -> tuple[int, ...]:
-    """Decode raw PCM16 (signed 16-bit LE) bytes into a tuple of samples."""
-    n = len(data) // 2
-    return struct.unpack(f"<{n}h", data[: n * 2])
-
-
-def _pcm16_rms(samples: Sequence[int]) -> float:
-    """Compute RMS energy from raw PCM16 samples, normalized to [0, 1]."""
-    if not samples:
-        return 0.0
-    return math.sqrt(sum(s * s for s in samples) / len(samples)) / 32768.0
-
-
-def _zero_crossing_freq(samples: Sequence[int], sample_rate: int) -> float:
-    """Estimate dominant frequency via zero-crossing rate."""
-    n = len(samples)
-    if n < 2:
-        return 0.0
-    crossings = sum(1 for i in range(1, n) if (samples[i] >= 0) != (samples[i - 1] >= 0))
-    return crossings * sample_rate / (2 * n)
 
 
 VoicemailResult = Literal["human", "machine", "unknown"]
@@ -71,21 +40,6 @@ TWILIO_AMD_MAP: dict[str, VoicemailResult] = {
     "machine_end_silence": "machine",
     "machine_end_other": "machine",
     "fax": "machine",
-    "unknown": "unknown",
-}
-
-# Telnyx answering_machine_detection result tokens -> EasyCat result mapping
-TELNYX_AMD_MAP: dict[str, VoicemailResult] = {
-    "human": "human",
-    "human_residence": "human",
-    "human_business": "human",
-    "machine": "machine",
-    "machine_greeting": "machine",
-    "machine_beep": "machine",
-    "machine_silence": "machine",
-    "fax": "machine",
-    "fax_detected": "machine",
-    "beep": "machine",
     "unknown": "unknown",
 }
 
@@ -113,205 +67,6 @@ def parse_twilio_amd_webhook(
         greeting_ended=verdict.startswith("machine_end_"),
         session_id=session_id,
     )
-
-
-@dataclass
-class BeepDetectorConfig:
-    """Configuration for beep (tone) detection."""
-
-    min_frequency_hz: float = 800.0
-    """Lower bound of expected beep frequency."""
-
-    max_frequency_hz: float = 1200.0
-    """Upper bound of expected beep frequency."""
-
-    min_duration_ms: int = 300
-    """Minimum duration of a sustained tone to qualify as a beep."""
-
-    energy_threshold: float = 0.02
-    """Minimum RMS energy to consider a chunk as containing a tone."""
-
-    sample_rate: int = 16000
-    """Expected sample rate of input audio."""
-
-    def __post_init__(self) -> None:
-        require_positive_number("min_frequency_hz", self.min_frequency_hz)
-        require_positive_number("max_frequency_hz", self.max_frequency_hz)
-        if self.min_frequency_hz > self.max_frequency_hz:
-            raise ValueError("min_frequency_hz must not exceed max_frequency_hz")
-        require_positive_int("min_duration_ms", self.min_duration_ms)
-        require_non_negative_number("energy_threshold", self.energy_threshold)
-        if self.energy_threshold > 1.0:
-            raise ValueError("energy_threshold must be between 0 and 1")
-        require_positive_int("sample_rate", self.sample_rate)
-
-
-@dataclass
-class VoicemailDetectorConfig:
-    """Configuration for heuristic voicemail detection."""
-
-    monologue_threshold_s: float = 8.0
-    """Continuous speech duration (seconds) that suggests a recorded greeting."""
-
-    beep: BeepDetectorConfig = field(default_factory=BeepDetectorConfig)
-    """Beep detection configuration."""
-
-    def __post_init__(self) -> None:
-        require_positive_number("monologue_threshold_s", self.monologue_threshold_s)
-        if not isinstance(self.beep, BeepDetectorConfig):
-            raise ValueError("beep must be a BeepDetectorConfig")  # noqa: TRY004 domain-specific validation error
-
-
-class VoicemailDetector:
-    """Heuristic voicemail detector using VAD events and audio analysis.
-
-    Subscribes to ``VADStartSpeaking`` / ``VADStopSpeaking`` events to track
-    speech duration. If continuous speech exceeds the monologue threshold, it
-    emits ``VoicemailDetected(result="machine")``.
-
-    It also subscribes to :class:`CallInitiated` / :class:`CallAnswered` so
-    that, like its peer detectors (``STTAMDFusionClassifier``,
-    ``CallScreeningDetector``), it resets its per-call state for each new
-    outbound call in a multi-call session and stamps emitted events with the
-    active ``call_sid`` (so the state machine can enforce its stale-event guard).
-
-    Also provides :meth:`process_audio` for beep detection on raw audio chunks.
-    """
-
-    def __init__(
-        self,
-        event_bus: EventBus,
-        config: VoicemailDetectorConfig | None = None,
-    ) -> None:
-        self._event_bus = event_bus
-        self._config = config or VoicemailDetectorConfig()
-        self._speech_start: float | None = None
-        self._has_emitted = False
-        self._started = False
-        self._subscriptions: list[EventSubscription] = []
-        self._call_sid: str = ""
-        self._call_boundary_acceptor: _CallBoundaryAcceptor | None = None
-
-        # Beep detection state — tracks cumulative tone duration in seconds
-        self._tone_duration_s: float = 0.0
-        self._beep_detected = False
-
-    @property
-    def has_emitted(self) -> bool:
-        """Whether a voicemail detection event has been emitted."""
-        return self._has_emitted
-
-    def start(self) -> None:
-        """Subscribe to VAD and call lifecycle events for monologue detection."""
-        if not self._started:
-            self._subscriptions = [
-                self._event_bus.subscribe(CallInitiated, self._on_call_initiated),
-                self._event_bus.subscribe(CallAnswered, self._on_call_answered),
-                self._event_bus.subscribe(VADStartSpeaking, self._on_speech_start),
-                self._event_bus.subscribe(VADStopSpeaking, self._on_speech_stop),
-            ]
-            self._started = True
-
-    def stop(self) -> None:
-        """Unsubscribe and reset state."""
-        if self._started:
-            for subscription in self._subscriptions:
-                subscription.unsubscribe()
-            self._started = False
-        self.reset()
-        self._call_sid = ""
-
-    def reset(self) -> None:
-        """Reset detection state without unsubscribing."""
-        self._speech_start = None
-        self._has_emitted = False
-        self._tone_duration_s = 0.0
-        self._beep_detected = False
-
-    def set_call_boundary_acceptor(self, acceptor: _CallBoundaryAcceptor) -> None:
-        """Use the outbound state machine as the active-call authority."""
-        self._call_boundary_acceptor = acceptor
-
-    async def _on_call_initiated(self, event: CallInitiated) -> None:
-        """Reset detection state for a new outbound call."""
-        if not event.call_sid or event.call_sid == self._call_sid:
-            return
-        if self._call_boundary_acceptor is not None and not self._call_boundary_acceptor(
-            event.call_sid, self._call_sid
-        ):
-            return
-        self.reset()
-        self._call_sid = event.call_sid
-
-    async def _on_call_answered(self, event: CallAnswered) -> None:
-        """Track the active call_sid so emitted events can be stamped."""
-        if self._call_sid and event.call_sid != self._call_sid:
-            return
-        if event.call_sid:
-            self._call_sid = event.call_sid
-
-    async def _on_speech_start(self, event: VADStartSpeaking) -> None:
-        """Track start of speech for monologue detection."""
-        self._speech_start = event.timestamp
-
-    async def _on_speech_stop(self, event: VADStopSpeaking) -> None:
-        """Check if speech duration exceeds monologue threshold."""
-        if self._has_emitted or self._speech_start is None:
-            return
-
-        duration = event.timestamp - self._speech_start
-        self._speech_start = None
-
-        if duration >= self._config.monologue_threshold_s:
-            self._has_emitted = True
-            await self._event_bus.emit(
-                VoicemailDetected(result="machine", source="detector", call_sid=self._call_sid)
-            )
-
-    async def process_audio(self, pcm16_data: bytes, sample_rate: int | None = None) -> bool:
-        """Analyze a PCM16 audio chunk for beep detection.
-
-        Args:
-            pcm16_data: Raw PCM16 (signed 16-bit little-endian) audio bytes.
-            sample_rate: Sample rate in Hz. Defaults to config value.
-
-        Returns:
-            ``True`` if a beep was detected in this chunk.
-        """
-        if self._beep_detected or self._has_emitted:
-            return False
-
-        sr = sample_rate or self._config.beep.sample_rate
-        cfg = self._config.beep
-
-        samples = _unpack_pcm16(pcm16_data)
-        if not samples:
-            return False
-
-        rms = _pcm16_rms(samples)
-        chunk_duration_s = len(samples) / sr
-
-        if rms < cfg.energy_threshold:
-            self._tone_duration_s = 0.0
-            return False
-
-        estimated_freq = _zero_crossing_freq(samples, sr)
-
-        in_freq_range = cfg.min_frequency_hz <= estimated_freq <= cfg.max_frequency_hz
-
-        if in_freq_range:
-            self._tone_duration_s += chunk_duration_s
-            if self._tone_duration_s * 1000 >= cfg.min_duration_ms:
-                self._beep_detected = True
-                self._has_emitted = True
-                await self._event_bus.emit(
-                    VoicemailDetected(result="machine", source="detector", call_sid=self._call_sid)
-                )
-                return True
-        else:
-            self._tone_duration_s = 0.0
-
-        return False
 
 
 # ── STT-based greeting classification ──────────────────────────────
@@ -363,9 +118,7 @@ _HUMAN_PHRASES: list[str] = [
     "yeah?",
 ]
 
-# Smart-formatting STT can emit a typographic apostrophe in contractions
-# ("You\u2019ve reached"); fold the variants onto the ASCII apostrophe the
-# phrase lists use (gh 1362).
+# STT can write "You\u2019ve reached" with a typographic apostrophe.
 _APOSTROPHE_VARIANTS = str.maketrans(dict.fromkeys("\u2018\u2019\u02bc", "'"))
 
 
@@ -404,157 +157,19 @@ def classify_greeting(text: str) -> Literal["human", "machine", "unknown"]:
     return "unknown"
 
 
-# ── SIT tone detection ─────────────────────────────────────────────
-
-# ITU-T E.180 Special Information Tones use three tones in sequence:
-# 950 Hz, 1400 Hz, 1800 Hz, typically for call-progress failures.
-
-_SIT_FREQUENCIES: tuple[tuple[float, float], ...] = (
-    (900.0, 1000.0),  # ~950 Hz
-    (1350.0, 1450.0),  # ~1400 Hz
-    (1750.0, 1850.0),  # ~1800 Hz
-)
-_SIT_WINDOW_DURATION_MS = 50
-
-
-def _sit_frequency_index(
-    samples: Sequence[int],
-    sample_rate: int,
-    energy_threshold: float,
-) -> int | None:
-    """Classify one analysis window into a tolerated SIT frequency band."""
-    if _pcm16_rms(samples) < energy_threshold:
-        return None
-    frequency = _zero_crossing_freq(samples, sample_rate)
-    return next(
-        (
-            index
-            for index, (lower, upper) in enumerate(_SIT_FREQUENCIES)
-            if lower <= frequency <= upper
-        ),
-        None,
-    )
-
-
-@dataclass
-class _SITSequenceTracker:
-    """Track duration-qualified SIT bands in their required ascending order.
-
-    A qualified tone advances the sequence when it is the next expected band.
-    A repeat of the most recently committed band is tolerated (a tone split
-    into two qualified runs by a brief energy dropout). Any other qualified
-    band before the sequence completes marks the ordering invalid. Once the
-    full 950→1400→1800 sequence has been detected, later in-band audio (a
-    ~1000 Hz voicemail beep, a looped SIT recording) can never un-detect it.
-    """
-
-    min_windows: int
-    detected_tones: list[int] = field(default_factory=list)
-    current_tone: int | None = None
-    current_windows: int = 0
-    invalid_order: bool = False
-
-    def observe(self, tone: int | None) -> None:
-        if tone is not None and tone == self.current_tone:
-            self.current_windows += 1
-            return
-
-        self._commit_current()
-        self.current_tone = tone
-        self.current_windows = 1 if tone is not None else 0
-
-    def complete(self) -> bool:
-        self._commit_current()
-        return self._sequence_detected()
-
-    def _sequence_detected(self) -> bool:
-        return self.detected_tones == list(range(len(_SIT_FREQUENCIES)))
-
-    def _commit_current(self) -> None:
-        if self.current_tone is None or self.current_windows < self.min_windows:
-            return
-        if self._sequence_detected():
-            return
-        if self.invalid_order:
-            return
-        if self.current_tone == len(self.detected_tones):
-            self.detected_tones.append(self.current_tone)
-            return
-        if self.detected_tones and self.current_tone == self.detected_tones[-1]:
-            return
-        self.invalid_order = True
-
-
-def detect_sit_tones(
-    pcm16_data: bytes,
-    sample_rate: int = 16000,
-    *,
-    energy_threshold: float = 0.02,
-    min_tone_duration_ms: int = 200,
-) -> bool:
-    """Detect SIT (Special Information Tones) in PCM16 audio.
-
-    Returns True if the three-tone SIT sequence (950→1400→1800 Hz) is detected.
-    """
-    if len(pcm16_data) < 4:
-        return False
-
-    samples = _unpack_pcm16(pcm16_data)
-
-    # Divide audio into 50ms windows and analyze each.
-    window_size = sample_rate * _SIT_WINDOW_DURATION_MS // 1000
-    if window_size < 2:
-        return False
-
-    tracker = _SITSequenceTracker(
-        min_windows=max(1, math.ceil(min_tone_duration_ms / _SIT_WINDOW_DURATION_MS))
-    )
-
-    for start in range(0, len(samples) - window_size + 1, window_size):
-        window = samples[start : start + window_size]
-        tracker.observe(_sit_frequency_index(window, sample_rate, energy_threshold))
-
-    return tracker.complete()
-
-
-# ── Enhanced voicemail: CNG (Comfort Noise) detection ──────────────
-
-
-def is_comfort_noise(
-    pcm16_data: bytes,
-    sample_rate: int = 16000,
-    *,
-    max_rms: float = 0.005,
-) -> bool:
-    """Detect comfort noise generation in PCM16 audio.
-
-    CNG has very low amplitude and flat spectral characteristics.
-    Returns True if the audio is likely CNG (should be treated as silence).
-    """
-    if len(pcm16_data) < 4:
-        return False
-
-    samples = _unpack_pcm16(pcm16_data)
-    if not samples:
-        return False
-
-    return _pcm16_rms(samples) < max_rms
+def starts_new_call(call_sid: str, current_call_sid: str) -> bool:
+    """Whether a helper that follows ``current_call_sid`` starts over for ``call_sid``."""
+    return bool(call_sid) and call_sid != current_call_sid
 
 
 # ── Post-screening voicemail detection ────────────────────────────
 
 
 class PostScreeningVoicemailDetector:
-    """Detects voicemail after call screening completes.
+    """Find out who picks up after the call was screened.
 
-    When screening is detected, the initial voicemail/AMD classification
-    may have already fired for the screening prompt. This detector watches
-    for a subsequent greeting after screening and applies the greeting
-    classifier to determine whether it went to voicemail or a human picked up.
-
-    Subscribes to ``STTFinal`` events. After activation (by screening),
-    classifies the next greeting-length utterance. Falls back to ``"unknown"``
-    if no decisive classification is made within ``timeout_s``.
+    The first verdict was about the screening assistant. This one listens to the next
+    greeting, and says ``"unknown"`` if it cannot tell within ``timeout_s``.
     """
 
     def __init__(
@@ -562,7 +177,7 @@ class PostScreeningVoicemailDetector:
         event_bus: EventBus,
         *,
         timeout_s: float = 15.0,
-        call_boundary_acceptor: _CallBoundaryAcceptor | None = None,
+        call_boundary_acceptor: Callable[[str, str], bool] = starts_new_call,
     ) -> None:
         self._event_bus = event_bus
         self._timeout_s = timeout_s
@@ -573,7 +188,6 @@ class PostScreeningVoicemailDetector:
         self._subscriptions: list[EventSubscription] = []
         self._classified = False
         self._timer_tasks = BackgroundTaskScope(name="post-screening-voicemail")
-        self._timeout_task: asyncio.Task[None] | None = None
 
     @property
     def active(self) -> bool:
@@ -593,34 +207,16 @@ class PostScreeningVoicemailDetector:
         if self._started:
             for subscription in self._subscriptions:
                 subscription.unsubscribe()
-        self._cancel_timeout()
+        self._timer_tasks.cancel()
         self._started = False
         self._call_sid = ""
         self._active = False
         self._classified = False
 
-    def _cancel_timeout(self) -> None:
-        task = self._timeout_task
-        if task is None:
-            return
-        self._timer_tasks.cancel(_POST_SCREENING_TIMER_MEMBER)
-        try:
-            current = asyncio.current_task()
-        except RuntimeError:
-            current = None
-        if task is not current and not task.done():
-            task.cancel()
-        if task is not current:
-            self._timeout_task = None
-
     async def _on_call_initiated(self, event: CallInitiated) -> None:
-        if not event.call_sid or event.call_sid == self._call_sid:
+        if not self._call_boundary_acceptor(event.call_sid, self._call_sid):
             return
-        if self._call_boundary_acceptor is not None and not self._call_boundary_acceptor(
-            event.call_sid, self._call_sid
-        ):
-            return
-        self._cancel_timeout()
+        self._timer_tasks.cancel()
         self._call_sid = event.call_sid
         self._active = False
         self._classified = False
@@ -636,38 +232,23 @@ class PostScreeningVoicemailDetector:
             self._call_sid = call_sid
         self._active = True
         self._classified = False
-        self._cancel_timeout()
-        self._start_timeout()
-
-    def _start_timeout(self) -> None:
         try:
             asyncio.get_running_loop()
         except RuntimeError:
             return
-        self._timeout_task = self._timer_tasks.create_task(
-            _POST_SCREENING_TIMER_MEMBER,
-            self._timeout_coro(),
-            replace=True,
-        )
+        self._timer_tasks.cancel()
+        self._timer_tasks.create_task(_POST_SCREENING_TIMER_MEMBER, self._timeout_coro())
 
     async def _timeout_coro(self) -> None:
         """Fall back to 'unknown' if no decisive classification within timeout."""
-        try:
-            await asyncio.sleep(self._timeout_s)
-            if self._active and not self._classified:
-                self._classified = True
-                self._active = False
-                logger.info("PostScreeningVoicemailDetector timed out — emitting unknown")
-                await self._event_bus.emit(
-                    VoicemailDetected(
-                        result="unknown",
-                        source="fusion",
-                        call_sid=self._call_sid,
-                    )
-                )
-        finally:
-            if self._timeout_task is asyncio.current_task():
-                self._timeout_task = None
+        await asyncio.sleep(self._timeout_s)
+        if self._active and not self._classified:
+            self._classified = True
+            self._active = False
+            logger.info("PostScreeningVoicemailDetector timed out — emitting unknown")
+            await self._event_bus.emit(
+                VoicemailDetected(result="unknown", source="fusion", call_sid=self._call_sid)
+            )
 
     async def _on_stt_final(self, event: STTFinal) -> None:
         if not self._active or self._classified:
@@ -683,10 +264,9 @@ class PostScreeningVoicemailDetector:
 
         self._classified = True
         self._active = False
-        self._cancel_timeout()
-        # Emit with source="fusion" so downstream consumers that filter on
-        # expect_fused (OutboundCallStateMachine)
-        # accept the event without waiting for the AMD fallback timer.
+        self._timer_tasks.cancel()
+        # The outbound state machine takes a "fusion" verdict at once. It waits for
+        # one after every other verdict.
         await self._event_bus.emit(
             VoicemailDetected(result=result, source="fusion", call_sid=self._call_sid)
         )
@@ -710,7 +290,7 @@ class STTAMDFusionClassifier:
         *,
         prefer_stt: bool = True,
         stt_timeout_s: float = 5.0,
-        call_boundary_acceptor: _CallBoundaryAcceptor | None = None,
+        call_boundary_acceptor: Callable[[str, str], bool] = starts_new_call,
     ) -> None:
         self._event_bus = event_bus
         self._prefer_stt = prefer_stt
@@ -728,14 +308,6 @@ class STTAMDFusionClassifier:
         self._screening_active = False
         self._tasks = BackgroundTaskScope()
         self._timeout_task: asyncio.Task[None] | None = None
-
-    @property
-    def amd_result(self) -> str | None:
-        return self._amd_result
-
-    @property
-    def stt_result(self) -> str | None:
-        return self._stt_result
 
     def start(self) -> None:
         if self._started:
@@ -765,11 +337,7 @@ class STTAMDFusionClassifier:
 
     async def _on_call_initiated(self, event: CallInitiated) -> None:
         """Reset classification state for a new outbound call."""
-        if not event.call_sid or event.call_sid == self._call_sid:
-            return
-        if self._call_boundary_acceptor is not None and not self._call_boundary_acceptor(
-            event.call_sid, self._call_sid
-        ):
+        if not self._call_boundary_acceptor(event.call_sid, self._call_sid):
             return
         self._cancel_timeout(detach_current=True)
         self._amd_result = None
@@ -862,31 +430,14 @@ class STTAMDFusionClassifier:
         if self._emitted:
             return
 
-        # If both signals available, fuse them.
-        if self._amd_result is not None and self._stt_result is not None:
-            # Agreement — easy.
-            if self._amd_result == self._stt_result:
-                await self._emit(self._amd_result)
-            elif self._amd_result == "unknown":
-                # A signal that could not classify never wins over one that
-                # could, whatever the configured preference.
-                await self._emit(self._stt_result)
-            else:
-                # Disagreement — use preference.
-                winner = self._stt_result if self._prefer_stt else self._amd_result
-                await self._emit(winner)
-            return
-
-        # With only AMD, wait for STT and use AMD after the timeout (gh 997).
-        if self._amd_result is not None:
-            if self._stt_result is None and not self._tasks.active(_STT_AMD_TIMEOUT_TASK):
-                # Start timeout to wait for STT.
+        if self._stt_result is None:
+            if self._amd_result is not None and not self._tasks.active(_STT_AMD_TIMEOUT_TASK):
                 self._start_timeout()
             return
-
-        if self._stt_result is not None:
-            # STT classified before AMD arrived — emit immediately.
+        if self._prefer_stt or self._amd_result in (None, "unknown"):
             await self._emit(self._stt_result)
+        else:
+            await self._emit(self._amd_result)
 
     async def _emit(self, result: VoicemailResult, *, latch: bool = True) -> None:
         if self._emitted:

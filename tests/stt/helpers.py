@@ -25,32 +25,6 @@ def generate_pcm_sine(
     return b"".join(samples)
 
 
-def generate_pcm_silence(
-    duration_ms: int = 500,
-    sample_rate: int = 16000,
-) -> bytes:
-    """Generate silent PCM16 mono audio."""
-    num_samples = int(sample_rate * duration_ms / 1000)
-    return b"\x00\x00" * num_samples
-
-
-def generate_pcm_noise(
-    duration_ms: int = 500,
-    sample_rate: int = 16000,
-    seed: int = 42,
-) -> bytes:
-    """Generate pseudo-random noise PCM16 mono audio."""
-    import random
-
-    rng = random.Random(seed)
-    num_samples = int(sample_rate * duration_ms / 1000)
-    samples = []
-    for _ in range(num_samples):
-        value = rng.randint(-8000, 8000)
-        samples.append(struct.pack("<h", value))
-    return b"".join(samples)
-
-
 def make_audio_chunks(
     pcm_data: bytes,
     fmt: AudioFormat = PCM16_MONO_16K,
@@ -95,11 +69,11 @@ async def collect_stt_events(
         collect_task.cancel()
         try:
             await collect_task
-        except BaseException:  # noqa: BLE001, S110
+        except BaseException:  # noqa: S110
             pass
         try:
             await provider.close()  # type: ignore[union-attr]
-        except BaseException:  # noqa: BLE001, S110
+        except BaseException:  # noqa: S110
             pass
         raise
 

@@ -11,26 +11,35 @@ is about what you can do with one between start and stop.
 - Complete [chapter 5](../05-agent-bridges/), or know which agent object you will pass to EasyCat.
 - Run `uv sync --extra quickstart --group dev` from the repository root.
 - The `text` and `turn` modes need nothing else: no key, microphone or speaker.
-- The live `voice` mode needs `OPENAI_API_KEY`, a microphone and headphones. Run
-  `uv run easycat doctor` after exporting the key. If the key lives in `.env`, run
-  `uv run easycat doctor --env-file .env`, and add `--env-file .env` after `uv run` in the voice
-  command. For output that a script can read, use `uv run easycat doctor --json` or
-  `uv run easycat doctor --env-file .env --json`.
+- The live `voice` mode needs `OPENAI_API_KEY`, a microphone and headphones. If the key lives in
+  `.env`, add `--env-file .env` after `uv run`.
 
-## From config to session
+## From app to session
 
 ```text
-EasyConfig --create_session--> Session --start--> running --stop--> stopped
+VoiceApp --app.session(...)--> Session --start--> running --stop--> stopped
                                attach your        turns and         read the record,
                                callbacks here     events            nothing else
 ```
 
-`EasyConfig` describes what you want. `create_session(config)` builds it and hands you a `Session`
-that has not started, which is the moment to attach callbacks, before the first word can be missed.
-A session runs once: after `stop()` you make a new one.
+`VoiceApp` describes the bot. A `Session` is one conversation with one person. `app.run(...)` makes a
+session for each conversation, and lets you have it before the first word:
 
-A `Session` is one conversation with one person. Your laptop needs one. A web or phone server needs
-one per caller, and its server helper creates them for you ([chapter 9](../09-multi-caller/)).
+```python
+def open_session(app, transport):
+    session = app.session(transport)
+    session.on(STTFinal, lambda event: print(f"you: {event.text}"))
+    return session
+
+
+app.run("local", per_session=open_session)
+```
+
+The session you return has not started, which is the moment to attach callbacks. It runs once: the next
+conversation gets a new one. On a web or phone server the same function is called for every caller
+([chapter 9](../09-multi-caller/)).
+
+`app.session("local")`, or `"text"`, makes one without `run`. Then starting and stopping it is up to you.
 
 ## Watch one voice turn go by
 
@@ -106,10 +115,10 @@ with `debug="off"`, so neither message reaches you then. For slow work, put the 
 uv run python docs/using-easycat/06-session-control/main.py text
 ```
 
-`create_text_session(agent=...)` builds a session with no audio parts. You supply the user's words
-with `await session.send_text("...")` and get the reply back. Your agent runs through the same
-adapter, timeouts, tool events and recording as in a call, which makes this good for a chat window
-and for tests ([chapter 8](../08-testing-evals/)). The script sends two messages, resets, and sends a
+`app.session("text")` is a session with no audio parts. You supply the user's words with
+`await session.send_text("...")` and get the reply back. Your agent runs through the same adapter,
+timeouts, tool events and recording as in a call, which makes this good for a chat window and for tests
+([chapter 8](../08-testing-evals/)). The script sends two messages, resets, and sends a
 third:
 
 ```text
@@ -189,11 +198,11 @@ played. EasyCat includes that wait when it decides that a reply has been heard.
 
 ### Who calls stop?
 
-In a script, `run_session(session)` starts the session, waits until the conversation is over or you
-press Ctrl+C, and then ends it at once. In your own async code, one line does it all:
+`app.run(...)` does it for you, when the conversation is over or you press Ctrl+C. In your own async
+code, one line does it all:
 
 ```python
-session = create_session(config)
+session = app.session("local")
 await session.run()
 ```
 
@@ -220,12 +229,6 @@ Try it live, with headphones on:
 uv run python docs/using-easycat/06-session-control/main.py voice
 ```
 
-If the key is in `.env`:
-
-```bash
-uv run --env-file .env python docs/using-easycat/06-session-control/main.py voice
-```
-
 ## Stopped does not mean uninspectable
 
 A stopped session cannot take another turn, and it still has its record. As long as `debug` was not
@@ -234,10 +237,10 @@ it to a file. Chapter 7 uses both to find out why a call went wrong.
 
 ## What you should be able to answer now
 
-> When should I use `create_session` instead of `VoiceApp.run`?
+> When should I use `app.session(...)` instead of `app.run(...)`?
 
-When your code needs the session itself: to attach callbacks, speak first, reset, or decide when to
-end.
+When the call is a part of your own async program: to speak first, reset, or decide when to end. To
+attach callbacks, `per_session=` is enough.
 
 > Why did my "bot is speaking" light go out too early?
 

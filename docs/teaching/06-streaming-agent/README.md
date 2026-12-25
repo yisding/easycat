@@ -74,14 +74,10 @@ and sentence 3 is on its way, so you hear no gap between them.
 ## Prerequisites
 
 - [Chapter 5](../05-blocking-agent/), for the waterfall and for how a model spends its time.
-- `uv sync --extra quickstart --extra deepgram --group dev`
-- `OPENAI_API_KEY` and `DEEPGRAM_API_KEY`. Check them with `uv run easycat doctor`, or
-  `uv run easycat doctor --env-file .env` if they live in `.env`; in that case also
-  add `--env-file .env` after `uv run` in the commands below. A script can read the
-  result of `uv run easycat doctor --env-file .env --json`.
-- Live runs may incur charges and send your audio and transcripts to those providers:
-  review your billing and usage limits and their provider data-handling policies, and use
-  non-sensitive test content.
+- `uv sync --extra quickstart --group dev`
+- `OPENAI_API_KEY` and `DEEPGRAM_API_KEY`. If they live in `.env`, add `--env-file .env`
+  after `uv run` in the commands below.
+- Live runs cost money and send your voice to these providers, so say nothing private.
 
 ## Run it
 
@@ -236,7 +232,7 @@ that run at the same time. The writer reads the model's stream and puts sentence
 drain takes sentences out of the queue and speaks them.
 
 This is the core of the writer,
-<!-- auto:linkhash src=main.py symbol=stream_sentences_to_tts -->[`stream_sentences_to_tts`](./main.py#L96-L154),
+<!-- auto:linkhash src=main.py symbol=stream_sentences_to_tts -->[`stream_sentences_to_tts`](./main.py#L93-L151),
 without its journal records:
 
 ```python
@@ -254,7 +250,7 @@ await sentence_queue.put(None)  # nothing more to say
 The `if` after the loop is easy to forget. Without it, a reply that ends in "see you at 7" loses its
 last sentence, because the splitter is still waiting to see what follows.
 
-The drain, <!-- auto:linkhash src=main.py symbol=drain_sentences_to_speaker -->[`drain_sentences_to_speaker`](./main.py#L157-L206),
+The drain, <!-- auto:linkhash src=main.py symbol=drain_sentences_to_speaker -->[`drain_sentences_to_speaker`](./main.py#L154-L203),
 speaks one sentence at a time and in order. `transport.send_audio` puts a chunk of sound into the
 speaker's queue and returns at once, without waiting for it to be played. That is why the drain can
 make sentence 2 while you are still listening to sentence 1.
@@ -312,11 +308,11 @@ and compare the middle values.
 
 | This chapter | EasyCat | What that prevents |
 |---|---|---|
-| two tasks with a queue between them | the same two tasks, started by `TurnRunner.run_streaming_agent` in `session/_turn_runner.py`. Its queue holds at most 64 pieces | a model that writes far ahead of the voice and fills up memory |
+| two tasks with a queue between them | the same two tasks, started by `SpokenReply.run` in `session/_spoken_reply.py`. Its queue holds at most 64 pieces | a model that writes far ahead of the voice and fills up memory |
 | every piece is a full sentence | the first piece may end at a comma, semicolon or colon once it has 12 characters (`split_first_clause` in `text/sentences.py`) | a long first sentence that delays the first word |
 | a sentence without any comma is waited for | the first piece is also cut at a space after about 48 characters | the same, when there is no punctuation at all |
 | markdown is stripped piece by piece | with `strip_markdown=True`, a piece is held back until an open `**` has been closed | asterisks that get read out loud |
-| the drain sends sound as fast as it is made | on a microphone or WebRTC session, sound goes out at most about 5 seconds ahead of playback, and the rest waits in the session's own queue (`session/_audio_router.py`) | a long story with pieces missing |
+| the drain sends sound as fast as it is made | on a microphone or WebRTC session, sound goes out at most about 5 seconds ahead of playback, and the rest waits in the session's own queue (`session/_audio_output.py`) | a long story with pieces missing |
 
 The second row is worth a number. The long sentence about Paris takes 1,130 ms to first audio in
 this chapter, because it has to be written to its end. EasyCat sends "The capital of France is
@@ -402,8 +398,8 @@ After that, [chapter 8](../08-smart-turn/) shortens the wait before the transcri
 +``measure_start.py`` measures it in the bundle this script saves.
 
  Dependencies:
-     uv sync --extra quickstart --extra deepgram --group dev
-@@ -35,16 +36,19 @@
+     uv sync --extra quickstart --group dev
+@@ -32,16 +33,19 @@
  from easycat.events import (
      EventBus,
      STTEventType,
@@ -424,7 +420,7 @@ After that, [chapter 8](../08-smart-turn/) shortens the wait before the transcri
  from easycat.vad import VADConfig
  from easycat.vad.factory import create_vad
 
-@@ -52,7 +56,7 @@
+@@ -49,7 +53,7 @@
  PREROLL_FRAMES = 23  # 23 x 20 ms = 460 ms of audio kept from *before* VAD fires
  MODEL = "gpt-5.6-luna"
  RUNS_DIR = Path(__file__).parent / "runs"
@@ -433,7 +429,7 @@ After that, [chapter 8](../08-smart-turn/) shortens the wait before the transcri
 
 
  class MiniTurnDetector:
-@@ -89,76 +93,123 @@
+@@ -86,75 +90,123 @@
                  self._preroll.append(chunk)
 
 
@@ -446,10 +442,9 @@ After that, [chapter 8](../08-smart-turn/) shortens the wait before the transcri
 -
 -    async def send_audio(self, chunk: AudioChunk) -> bool:
 -        accepted = await self._transport.send_audio(chunk)
--        normalized = accepted is None or bool(accepted)
--        if normalized and self.first_audio_at is None:
+-        if accepted and self.first_audio_at is None:
 -            self.first_audio_at = time.monotonic()
--        return normalized
+-        return accepted
 -
 -    def pending_playout_ms(self) -> float:
 -        """How much sound the speaker still has to play. ``speak`` asks before each chunk."""
@@ -616,7 +611,7 @@ After that, [chapter 8](../08-smart-turn/) shortens the wait before the transcri
      # A turn can yield several FINAL segments; join them (as chapter 4
      # does) and stamp the gap start at the last one.
      finals: list[str] = []
-@@ -173,50 +224,23 @@
+@@ -169,50 +221,23 @@
      if not final_text.strip() or stt_final_t is None:
          return
 
@@ -683,7 +678,7 @@ After that, [chapter 8](../08-smart-turn/) shortens the wait before the transcri
      total_gap = None if first_audio_t is None else (first_audio_t - stt_final_t) * 1000
      speech_end_to_stt_final = (
          None if estimated_speech_end_t is None else (stt_final_t - estimated_speech_end_t) * 1000
-@@ -235,30 +259,25 @@
+@@ -231,30 +256,25 @@
              "total_gap_ms": total_gap,
              "estimated_speech_end_to_first_audio_ms": v2v_gap,
              "estimated_speech_end_to_stt_final_ms": speech_end_to_stt_final,
@@ -728,7 +723,7 @@ After that, [chapter 8](../08-smart-turn/) shortens the wait before the transcri
 
 
  async def collect_turns(transport, detector, stt_factory, client, tts, journal) -> None:
-@@ -332,7 +351,7 @@
+@@ -328,7 +348,7 @@
              tts = create_tts("openai")
              resources.push_async_callback(close_if_supported, tts)
 

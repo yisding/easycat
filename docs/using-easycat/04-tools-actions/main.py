@@ -4,12 +4,6 @@ Dependencies:
     uv sync --extra quickstart --group dev
     OPENAI_API_KEY (run mode only)
 
-Preflight:
-    uv run easycat doctor
-    uv run easycat doctor --json
-    uv run easycat doctor --env-file .env
-    uv run easycat doctor --env-file .env --json
-
 Run:
     uv run python docs/using-easycat/04-tools-actions/main.py preview
     uv run python docs/using-easycat/04-tools-actions/main.py run
@@ -22,9 +16,8 @@ import asyncio
 from collections.abc import Sequence
 
 from easycat import Session, SessionActions, VoiceApp, require_env
-from easycat.agents import OpenAIAgentsBridge
 from easycat.events import ToolCallResult, ToolCallStarted
-from easycat.helpers import run_session
+from easycat.providers import Transport
 from easycat.text import PauseProcessor, default_pronunciation_processors
 from easycat.text.processors import LLMOutputProcessor
 from easycat.tts.input import TTSInput
@@ -79,9 +72,9 @@ def preview() -> None:
     print("Careless rule:", spoken_text("Updated 2026-12-24.", CARELESS_PROCESSORS))
 
 
-def build_live_session(tool_delay: float = 0.0) -> Session:
+def build_app(tool_delay: float = 0.0) -> VoiceApp:
     try:
-        from agents import Agent, RunContextWrapper, function_tool  # type: ignore[import-untyped]
+        from agents import Agent, RunContextWrapper, function_tool
     except ImportError as exc:
         raise SystemExit(
             "This chapter needs the quickstart dependencies. Run "
@@ -89,7 +82,6 @@ def build_live_session(tool_delay: float = 0.0) -> Session:
         ) from exc
 
     require_env("OPENAI_API_KEY")
-    actions = SessionActions()
 
     @function_tool
     async def lookup_contact(name: str) -> str:
@@ -108,25 +100,25 @@ def build_live_session(tool_delay: float = 0.0) -> Session:
         ctx.context.end_call(reason=reason or "user said goodbye")
         return "I'll end our conversation after this response."
 
-    bridge = OpenAIAgentsBridge(
-        agent=Agent(
-            name="contact-guide",
-            instructions=(
-                "You are a concise voice assistant for a fictional contact directory. "
-                "Use lookup_contact for contact questions. Open the answer with the short "
-                "sentence 'I found that contact.' When the user says goodbye, "
-                "use finish_conversation. Do not invent contacts or phone numbers."
-            ),
-            tools=[lookup_contact, finish_conversation],
+    agent = Agent(
+        name="contact-guide",
+        instructions=(
+            "You are a concise voice assistant for a fictional contact directory. "
+            "Use lookup_contact for contact questions. Open the answer with the short "
+            "sentence 'I found that contact.' When the user says goodbye, "
+            "use finish_conversation. Do not invent contacts or phone numbers."
         ),
-        context=actions,
+        tools=[lookup_contact, finish_conversation],
     )
-    app = VoiceApp(
-        bridge,
-        session_actions=actions,
+    return VoiceApp(
+        agent,
+        session_actions=SessionActions,
         output_processors=build_output_processors(),
     )
-    session = app.session("local")
+
+
+def print_tool_calls(app: VoiceApp, transport: Transport) -> Session:
+    session = app.session(transport)
     session.on(ToolCallStarted, lambda e: print(f"[tool started] {e.tool_name} ({e.call_id})"))
     session.on(ToolCallResult, lambda e: print(f"[tool result] {e.call_id}: {e.result}"))
     return session
@@ -137,7 +129,7 @@ def main() -> None:
     if args.mode == "preview":
         preview()
         return
-    run_session(build_live_session(args.tool_delay))
+    build_app(args.tool_delay).run("local", per_session=print_tool_calls)
 
 
 if __name__ == "__main__":

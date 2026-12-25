@@ -1,0 +1,35 @@
+[project]
+name = "$PYPROJECT_NAME"
+version = "0.1.0"
+description = "Voice activity detection for EasyCat."
+# onnxruntime, which finds the speech in the sound, has no wheels for Python 3.15 yet.
+requires-python = ">=3.11,<3.15"
+dependencies = ["$REQUIREMENT"]
+
+[project.entry-points."easycat.vad_providers"]
+energy = "custom_vad:register"
+
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+py-modules = ["custom_vad"]
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=1", "ruff>=0.9"]
+
+# What `easycat doctor` and `easycat serve` use when you do not name a file.
+[tool.easycat]
+app = "agent.py"
+where = "$WHERE"
+required_env = $REQUIRED_ENV
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+line-length = 99
+$EASYCAT_SOURCE

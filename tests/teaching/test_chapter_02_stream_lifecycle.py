@@ -7,8 +7,6 @@ which order when a different step fails.
 from __future__ import annotations
 
 import asyncio
-import importlib.util
-import sys
 from pathlib import Path
 
 import pytest
@@ -16,22 +14,12 @@ import pytest
 from easycat.audio.format import PCM16_MONO_24K, AudioChunk
 from easycat.events import STTEvent, STTEventType
 from easycat.journal import InMemoryRingBuffer
+from tests.teaching._lessons import load_script
 
 pytest.importorskip("numpy")
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = ROOT / "docs" / "teaching" / "02-transcribe"
-
-
-def _load_streaming():
-    spec = importlib.util.spec_from_file_location(
-        "teaching_ch02_streaming_lifecycle", CHAPTER / "streaming.py"
-    )
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 class ScriptedTransport:
@@ -166,14 +154,14 @@ async def test_streaming_cleans_up_in_order_whichever_step_fails(fail_at: str | 
 
     error = None
     try:
-        await _load_streaming().run_streaming(
+        await load_script(CHAPTER / "streaming.py").run_streaming(
             ScriptedSTT(log, fail_at),
             ScriptedTransport(log, fail_at),
             InMemoryRingBuffer(capacity=20),
             "ch02-lifecycle",
             duration_s=0,
         )
-    except Exception as exc:  # noqa: BLE001 - each case checks the failure it caused
+    except Exception as exc:  # each case checks the failure it caused
         error = _root_message(exc)
 
     assert error == expected_error

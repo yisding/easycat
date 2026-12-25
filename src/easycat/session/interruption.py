@@ -85,13 +85,7 @@ class RewrittenTTSInput(TTSInput):
 
 
 class TtsChunk(NamedTuple):
-    """A sentence-level TTS call's contribution to the playback timeline.
-
-    Shared shape consumed by both :func:`_estimate_text_spoken` and
-    :func:`_all_tts_audio_delivered`.  Producers (``TurnRunner._process_tts``)
-    construct these explicitly; being a :class:`NamedTuple` it also stays
-    tuple-compatible, so positional unpacking below keeps working.
-    """
+    """The audio that one TTS call made, and the text it says."""
 
     text: str
     audio_bytes: int

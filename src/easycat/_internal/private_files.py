@@ -5,7 +5,9 @@ from __future__ import annotations
 import os
 import stat
 import tarfile
-from collections.abc import Callable
+import tempfile
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 PRIVATE_DIR_MODE = 0o700
@@ -42,6 +44,12 @@ def _open_checked_path(
         if path.is_symlink():
             raise _symlink_error(path) from exc
         raise
+    _check_opened_path(path, fd, expected_type)
+    return fd
+
+
+def _check_opened_path(path: Path, fd: int, expected_type: Callable[[int], bool]) -> None:
+    """Close *fd* and raise when *path* is not the file that it has opened."""
     try:
         named = os.lstat(path)
         opened = os.fstat(fd)
@@ -54,7 +62,6 @@ def _open_checked_path(
     except BaseException:
         os.close(fd)
         raise
-    return fd
 
 
 def _chmod_fd(fd: int, mode: int) -> None:
@@ -255,18 +262,7 @@ def touch_private_file(path: Path) -> None:
     except FileExistsError:
         fd = _open_checked_path(path, os.O_RDONLY, expected_type=stat.S_ISREG)
     else:
-        try:
-            named = os.lstat(path)
-            opened = os.fstat(fd)
-            if (
-                not stat.S_ISREG(named.st_mode)
-                or not stat.S_ISREG(opened.st_mode)
-                or (named.st_dev, named.st_ino) != (opened.st_dev, opened.st_ino)
-            ):
-                raise _symlink_error(path)
-        except BaseException:
-            os.close(fd)
-            raise
+        _check_opened_path(path, fd, stat.S_ISREG)
     _chmod_open_path(fd, PRIVATE_FILE_MODE)
 
 
@@ -277,6 +273,25 @@ def chmod_private_file(path: Path) -> None:
     except FileNotFoundError:
         return
     _chmod_open_path(fd, PRIVATE_FILE_MODE)
+
+
+@contextmanager
+def replace_file(path: Path) -> Iterator[Path]:
+    """Write a file in one step: fill the path you get, and then it takes the place of *path*.
+
+    When the block raises, *path* stays as it was. Only the owner can read the new file.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    os.close(fd)
+    temporary = Path(name)
+    try:
+        yield temporary
+        # Not ``rename``, which fails on Windows when *path* exists.
+        temporary.replace(path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def harden_sqlite_files(db_path: Path) -> None:

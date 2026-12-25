@@ -2,45 +2,33 @@
 
 from __future__ import annotations
 
-from tests.agents._recorder_support import make_recorder
+import pytest
 
-from ._langchain_bridge_support import (
-    NULL_RECORDER,
-    AgentTurnInput,
-    InMemoryRingBuffer,
-    JournalAgentRecorder,
-    LangChainBridge,
-    RecorderContext,
-    _MockAIMessageChunk,
-    _MockRunnable,
-    pytest,
-)
+from easycat.agents.base import NULL_RECORDER, AgentTurnInput, RecorderContext
+from easycat.agents.langchain import LangChainBridge
+from easycat.agents.recorder import JournalAgentRecorder
+from easycat.journal import InMemoryRingBuffer
+from tests.agents._recorder_support import make_recorder
+from tests.agents._stream_events import stream_event
+
+from ._langchain_bridge_support import _MockAIMessageChunk, _MockRunnable
+
+pytestmark = pytest.mark.usefixtures("langchain_messages")
 
 
 class TestLangChainBridgeStreamConfig:
-    """``astream_events`` must carry ``configurable.session_id``.
-
-    ``RunnableWithMessageHistory`` (called out as a supported runnable)
-    requires it on *every* invoke/stream — without a config the first
-    turn raises ``ValueError: Missing keys ['session_id']`` before any
-    event is produced.  Plain runnables ignore the unknown key.
-    """
+    """Every turn sends a ``session_id``. ``RunnableWithMessageHistory`` raises without one."""
 
     @staticmethod
     def _runnable() -> _MockRunnable:
         return _MockRunnable(
             [
-                {
-                    "event": "on_chat_model_stream",
-                    "name": "ChatOpenAI",
-                    "run_id": "m",
-                    "parent_ids": [],
-                    "data": {"chunk": _MockAIMessageChunk(content="hi")},
-                }
+                stream_event(
+                    "chat_model_stream", "ChatOpenAI", "m", chunk=_MockAIMessageChunk(content="hi")
+                )
             ]
         )
 
-    @pytest.mark.asyncio
     async def test_default_threads_recorder_session_id(self):
         runnable = self._runnable()
         bridge = LangChainBridge(runnable)
@@ -50,7 +38,6 @@ class TestLangChainBridgeStreamConfig:
         # ``make_recorder()`` builds RecorderContext(session_id="s1").
         assert config["configurable"]["session_id"] == "s1"
 
-    @pytest.mark.asyncio
     async def test_explicit_session_id_overrides_recorder(self):
         runnable = self._runnable()
         bridge = LangChainBridge(runnable, session_id="explicit-sid")
@@ -59,7 +46,6 @@ class TestLangChainBridgeStreamConfig:
         config = runnable.invoked_with[1]["config"]
         assert config["configurable"]["session_id"] == "explicit-sid"
 
-    @pytest.mark.asyncio
     async def test_base_config_keys_preserved_and_session_id_not_clobbered(self):
         """Caller ``config=`` is the merge base; a caller-supplied
         ``configurable.session_id`` (custom ``history_factory_config``)
@@ -79,7 +65,6 @@ class TestLangChainBridgeStreamConfig:
         assert config["configurable"]["user_id"] == "u1"
         assert config["tags"] == ["voice"]
 
-    @pytest.mark.asyncio
     async def test_malformed_configurable_records_error_exit_and_closes_cursor(self):
         runnable = self._runnable()
         bridge = LangChainBridge(
@@ -104,7 +89,6 @@ class TestLangChainBridgeStreamConfig:
         assert records[2].data["exit_reason"] == "error"
         assert recorder._open_cursors == []
 
-    @pytest.mark.asyncio
     async def test_fallback_session_id_stable_across_turns_without_journal(self):
         """Driven via NULL_RECORDER (session_id="") the bridge must still
         thread a *stable* id so a wrapped history runnable accumulates
@@ -119,13 +103,11 @@ class TestLangChainBridgeStreamConfig:
         second = runnable.invoked_with[1]["config"]["configurable"]["session_id"]
         assert first and first == second
 
-    @pytest.mark.asyncio
     async def test_rotating_run_id_does_not_rekey_history(self):
-        """``AgentStage`` mints a fresh ``run-<hex>`` every turn and, used
-        directly, leaves ``session_id`` empty.  The resolved id must stay
-        the stable per-bridge fallback across turns — not the rotating
-        ``run_id`` — or a wrapped ``RunnableWithMessageHistory`` would be
-        re-keyed each turn and drop prior conversation."""
+        """Without a session id the bridge makes one up, and keeps it for every turn.
+
+        The run id would not do: it is new in each.
+        """
         runnable = self._runnable()
         bridge = LangChainBridge(runnable)
 
@@ -145,7 +127,6 @@ class TestLangChainBridgeStreamConfig:
         assert first == second == bridge._fallback_session_id
         assert first not in ("run-a", "run-b")
 
-    @pytest.mark.asyncio
     async def test_independent_bridges_do_not_collide_without_session_id(self):
         """Two independent bridges driven via ``NULL_RECORDER`` (shared
         literal ``run_id="null"``) must resolve *distinct* ids so their
@@ -156,7 +137,7 @@ class TestLangChainBridgeStreamConfig:
             pass
         async for _ in bridge_b.invoke(AgentTurnInput.from_text("b"), NULL_RECORDER):
             pass
-        sid_a = bridge_a._resolved_session_id
-        sid_b = bridge_b._resolved_session_id
+        sid_a = bridge_a._resolved_configurable["session_id"]
+        sid_b = bridge_b._resolved_configurable["session_id"]
         assert sid_a and sid_b and sid_a != sid_b
         assert "null" not in (sid_a, sid_b)

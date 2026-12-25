@@ -1,95 +1,42 @@
-# Security Policy
+# Security
 
-EasyCat runs a live audio pipeline that holds provider credentials, accepts
-network connections, and writes conversation recordings to disk. Please treat
-findings in any of those areas as security-relevant.
+EasyCat holds the keys of your providers, accepts connections from the network, and writes down conversations. Problems in
+any of these are security problems.
 
-## Reporting a vulnerability
+## Report a problem
 
-**Do not open a public issue for a vulnerability.**
+**Please do not open a public issue.** Write a [private report on
+GitHub](https://github.com/yisding/easycat/security/advisories/new) with:
 
-Report privately through GitHub's private vulnerability reporting:
+- the commit, and the provider and server that you used;
+- what an attacker can do, and what they need first: the network address, a phone number, an account on the machine;
+- the smallest way to show it, such as a setting, a request or a failing test.
 
-1. Go to <https://github.com/yisding/easycat/security/advisories/new>.
-2. Describe the problem, the affected version or commit, and the impact.
-3. Include the smallest reproduction you have — a config, a request, or a
-   failing test is ideal.
+Remove your own keys first. `easycat export` makes a copy of a recording without private data.
 
-If private advisories are unavailable to you, open a normal issue that says
-only that you have a security report and asks for a private channel; do not
-include details there.
+If you cannot send a private report, open an issue that only says that you have one, and we will find another way. Please
+give us time to fix the problem before you publish it. There is no bounty.
 
-Please give us a chance to ship a fix before publishing. There is no bounty
-program.
+Leaving a key where it does not belong always counts: in a log line, a recording, the command line of a process or an error
+message. These do not count:
 
-### What to include
-
-- Affected version or commit, plus the provider/transport in play.
-- What an attacker can do, and what access they need first (network reachable,
-  local user on the host, valid caller, and so on).
-- A reproduction. Redact your own credentials before sending logs, journals,
-  or debug bundles — `easycat bundles export` writes a redacted context pack
-  and is usually the right thing to attach.
+- a mistake in a provider's own service, unless EasyCat uses it wrongly;
+- a setup that the documentation warns about, such as a public server with `unsafe_allow_no_auth=True`;
+- what the only user of a machine can do to that machine.
 
 ## Supported versions
 
-EasyCat is pre-release and is not published on PyPI. Only the latest `main` is
-supported: fixes land there, and there are no backports to older commits or
-tags. If you are running a pinned commit, expect to move forward to pick up a
-fix.
+There is no release yet. Fixes go to `main`, and nowhere else.
 
-| Version | Supported |
-| --- | --- |
-| `main` | ✅ |
-| anything older | ❌ — rebase onto `main` |
+## Before strangers can call your bot
 
-## Out of scope
+| Question | Answer |
+|---|---|
+| Who can connect, and how many at once? | [Production servers](docs/deployment/production-servers.md#who-may-connect) |
+| Is a webhook really from Twilio or Telnyx? Who may make the bot call somebody? | [Phone calls](docs/reference/telephony.md), and [chapter 10](docs/using-easycat/10-telephony/README.md) of the tutorial |
+| Can one caller see or slow down another? | [Chapter 9](docs/using-easycat/09-multi-caller/README.md) of the tutorial |
+| What is in a recording, and who can read it? | [Observability](docs/observability.md#what-a-recording-gives-away) |
+| Where do the keys go in a container? | [Docker](docs/deployment/docker.md) |
 
-- Vulnerabilities in a third-party provider's own service or SDK. Report those
-  to that provider; if EasyCat *misuses* their API in a way that weakens
-  security, that is in scope here.
-- Results that require a configuration the docs warn against — for example
-  binding a non-loopback host with authentication explicitly disabled, or
-  serving a debug bundle directory publicly.
-- Missing hardening on a single-user development machine where the reporter is
-  already the local user, unless it also affects a shared or production host.
-
-## Hardening guidance for deployers
-
-These pages carry the security-relevant configuration. They are the fastest
-way to check whether a deployment is exposed, and the right place for a
-reporter to confirm intended behaviour before filing.
-
-- **Network exposure, auth, and capacity** —
-  [`docs/deployment/production-servers.md`](docs/deployment/production-servers.md):
-  bearer-token auth (`BearerTokenAuth`, constant-time comparison, opt-in
-  `?token=` query auth), the guard that refuses a non-loopback bind without a
-  token, session capacity and draining, and readiness endpoints.
-- **Container and replica targets** —
-  [`docs/deployment/docker.md`](docs/deployment/docker.md): passing credentials
-  by environment rather than baking them into an image, and copying journals to
-  object storage with a Litestream sidecar.
-- **Multi-caller isolation** —
-  [`docs/using-easycat/09-multi-caller/README.md`](docs/using-easycat/09-multi-caller/README.md):
-  per-caller session isolation and bounded rejection under load.
-- **Telephony webhook trust** —
-  [`docs/using-easycat/10-telephony/README.md`](docs/using-easycat/10-telephony/README.md):
-  webhook signature validation, why a valid signature is not authorization for
-  an outbound-call endpoint, and the one-use media-stream token.
-- **Recording and redaction** —
-  [`docs/observability.md`](docs/observability.md) and
-  [`src/easycat/journal/DURABILITY.md`](src/easycat/journal/DURABILITY.md):
-  what the journal stores, `journal_redaction="secrets"` (the default) versus
-  the irreversible `"pii"` mode, and what a redacted export does and does not
-  remove.
-- **Error and diagnostic output** — [`docs/cli.md`](docs/cli.md): journal
-  search/follow output and `bundles export` context packs are redacted; raw
-  journals are not.
-
-## Credentials
-
-EasyCat reads provider credentials from the environment (or a `.env` you
-point it at) and never writes them to a journal or an exported bundle in
-plaintext. If you find a path that does leak a credential — a log line, a
-journal record, an exported bundle, a subprocess command line, an error
-message — that is a vulnerability worth reporting.
+EasyCat reads keys from environment variables or from a `.env` file, and removes them from what it records. The model
+sees what callers say, so give its tools no more power than you would give a stranger.

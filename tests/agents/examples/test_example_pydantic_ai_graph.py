@@ -1,10 +1,6 @@
-"""Example 2: PydanticAIBridge wrapping a pydantic_graph.Graph.
+"""A graph of two nodes that share a state, and that report through ``_easycat_event_handler``.
 
-Mirrors plan appendix Example 2 — two-node graph with shared state and
-the ``_easycat_event_handler`` convention for deep per-agent capture.
-Uses duck-typed mocks so ``pydantic_graph`` is not required.
-
-This fixture runs end-to-end using mock objects.
+The graph is a stand-in, so PydanticAI is not needed.
 """
 
 from __future__ import annotations
@@ -65,7 +61,7 @@ class _MockGraphRun:
         try:
             return next(self._iter)
         except StopIteration:
-            raise StopAsyncIteration
+            raise StopAsyncIteration from None
 
 
 class _MockGraph:

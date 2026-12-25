@@ -1,9 +1,4 @@
-"""Validated archive loading for :class:`easycat.bundles.bundle.RunBundle`.
-
-The loader is deliberately independent of the public bundle facade. It turns
-untrusted ZIP members into a typed result while keeping path validation,
-decompression budgets, manifest parsing, and journal checks in one boundary.
-"""
+"""Read a bundle that anybody could have made: check paths, sizes, manifest and journal."""
 
 from __future__ import annotations
 
@@ -17,7 +12,6 @@ from typing import Any
 
 from easycat.bundles._models import (
     _ARTIFACT_SIZE_CAP,
-    _SHA256_REF,
     FORMAT_VERSION,
     ArtifactEntry,
     BundleValidationError,
@@ -25,6 +19,7 @@ from easycat.bundles._models import (
     Manifest,
 )
 from easycat.errors import EASYCAT_E402, _attach_error_code
+from easycat.journal.artifacts import is_artifact_ref
 
 # Room for a large config snapshot, far below what would strain memory.
 _MANIFEST_SIZE_CAP = 10_000_000
@@ -52,7 +47,7 @@ class _ArtifactAccumulator:
             )
 
     def add(self, ref: str, data: bytes) -> None:
-        if not _SHA256_REF.fullmatch(ref):
+        if not is_artifact_ref(ref):
             raise BundleValidationError(
                 f"Invalid artifact ref: {ref!r}",
                 reason_code="INVALID_REF",
@@ -102,7 +97,7 @@ def _read_zip_member(
         )
     try:
         data = archive.read(info)
-    except zipfile.BadZipFile as exc:
+    except Exception as exc:  # each kind of damage has its own: zlib.error, RuntimeError, ...
         raise BundleValidationError(
             f"Invalid bundle member {name!r}: {exc}",
             reason_code="BAD_ZIP",
@@ -135,10 +130,7 @@ def _read_manifest(archive: zipfile.ZipFile) -> Manifest:
     try:
         raw = json.loads(encoded)
     except (RecursionError, ValueError) as exc:
-        # In addition to malformed syntax, CPython's JSON parser raises
-        # ``ValueError`` for an integer over its digit limit and
-        # ``RecursionError`` for deeply nested input.  They are both invalid
-        # untrusted manifest input, not public loader implementation details.
+        # Too many digits in a number and too deep nesting also end up here.
         raise BundleValidationError(
             "Bundle manifest is not valid JSON",
             reason_code="INVALID_MANIFEST_JSON",
@@ -210,9 +202,7 @@ def _validate_member_names(archive: zipfile.ZipFile) -> None:
     for info in archive.infolist():
         _reject_traversal(info.filename)
         if info.filename in seen_names:
-            # ``ZipFile.getinfo(name)`` resolves duplicates to the last entry
-            # while a sequential reader can see an earlier one.  Reject them
-            # so every bundle consumer observes one canonical archive view.
+            # Which of the two a reader gets depends on how it reads.
             raise BundleValidationError(
                 f"Bundle contains duplicate member {info.filename!r}",
                 reason_code="DUPLICATE_MEMBER",
@@ -231,7 +221,7 @@ def _read_file_artifacts(
         ref = name.removeprefix("artifacts/").removesuffix(".bin")
         if not ref:
             continue
-        if not _SHA256_REF.fullmatch(ref):
+        if not is_artifact_ref(ref):
             raise BundleValidationError(
                 f"Invalid artifact ref: {ref!r}",
                 reason_code="INVALID_REF",
@@ -251,11 +241,9 @@ def _read_file_artifacts(
 
 
 def _iter_journal_records(journal_ndjson: bytes) -> Iterator[dict[str, Any]]:
-    """Yield validated object records from a journal NDJSON payload.
+    """Yield the records of a journal. A damaged line is an error that names it.
 
-    Bundle journals are replay inputs, so dropping an undecodable or malformed
-    line would silently change the recorded execution.  Fail closed with the
-    line/byte location instead.
+    To leave it out would silently change what the recording says.
     """
     try:
         journal_text = journal_ndjson.decode("utf-8")
@@ -325,7 +313,7 @@ def _validate_journal_metadata(
             ref = record.get(key)
             if ref is None:
                 continue
-            if not isinstance(ref, str) or not _SHA256_REF.fullmatch(ref):
+            if not is_artifact_ref(ref):
                 raise BundleValidationError(
                     f"Bundle journal sequence {record['sequence']} {key} must be "
                     "a SHA-256 artifact ref or null",
@@ -340,7 +328,6 @@ def _validate_journal_metadata(
 
 
 def load_bundle(path: str | Path) -> LoadedBundle:
-    """Read and validate a bundle archive without constructing its facade."""
     bundle_path = Path(path)
     try:
         return _load_bundle(bundle_path)
@@ -358,9 +345,9 @@ def _load_bundle(bundle_path: Path) -> LoadedBundle:
 
     try:
         archive = zipfile.ZipFile(bundle_path, "r")
-    except zipfile.BadZipFile as exc:
+    except Exception as exc:
         raise BundleValidationError(
-            f"Invalid bundle archive: {bundle_path}",
+            f"Invalid bundle archive: {bundle_path}: {exc}",
             reason_code="BAD_ZIP",
         ) from exc
 

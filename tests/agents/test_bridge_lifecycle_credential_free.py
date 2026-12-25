@@ -10,8 +10,6 @@ from dataclasses import dataclass
 from types import TracebackType
 from typing import Any, Self
 
-import pytest
-
 from easycat.agents.base import (
     AgentBridgeEvent,
     AgentRecorder,
@@ -35,12 +33,6 @@ from tests._lifecycle.bridges import (
     ToolCancellationObservation,
     UnknownEventObservation,
 )
-
-pytestmark = [
-    pytest.mark.agent_bridge,
-    pytest.mark.surface_agent,
-    pytest.mark.provider("credential-free-lifecycle-driver"),
-]
 
 GENERIC_WORKFLOW_SCENARIOS: frozenset[BridgeLifecycleScenario] = frozenset(
     {
@@ -98,7 +90,6 @@ class _GenericLifecycleWorkflow:
                 recorder.record_tool_call(
                     "result",
                     "lookup",
-                    result_ref="result-ref",
                     call_id="call-1",
                 )
                 yield "must not be delivered"
@@ -110,7 +101,7 @@ class _GenericLifecycleWorkflow:
             elif self.mode == "recorder_cleanup":
                 nested_cursor = ExecutionCursor(
                     unit_id="generic-nested",
-                    unit_kind=UnitKind.TOOL_CALL,
+                    unit_kind=UnitKind.WORKFLOW_NODE,
                 )
                 recorder.record_unit_entered(nested_cursor)
                 self.transient_items.add(nested_cursor.unit_id)

@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+from easycat.agents.base import AgentTurnInput
+from easycat.agents.langgraph import LangGraphBridge
 from tests.agents._recorder_support import make_recorder
 
 from ._langgraph_bridge_support import (
-    AgentTurnInput,
-    LangGraphBridge,
     LastValue,
     _content,
     _FormattedAddMessagesChannel,
@@ -17,16 +17,14 @@ from ._langgraph_bridge_support import (
     _node_end,
     _node_start,
     _ReducerChannel,
-    pytest,
 )
 
 
 class TestLangGraphBridgeReducerGuard:
-    """``RemoveMessage`` purges and id-keyed rewrites only *merge* into
-    an ``add_messages`` reducer channel.  On a plain ``LastValue``
-    channel ``update_state`` *replaces* the whole list, so the
-    transient-context purge there would wipe the checkpointed
-    conversation — the bridge must skip the machinery."""
+    """``RemoveMessage`` works only where the channel has the ``add_messages`` reducer.
+
+    An update of any other channel replaces the whole conversation, so the bridge leaves it alone.
+    """
 
     def test_messages_key_add_messages_detection(self):
         graph = _MockCompiledGraph()
@@ -46,7 +44,6 @@ class TestLangGraphBridgeReducerGuard:
         graph.channels = {"messages": LastValue()}
         assert bridge._messages_key_uses_add_messages() is False
 
-    @pytest.mark.asyncio
     async def test_plain_list_channel_skips_destructive_purge(self):
         graph = _MockCompiledGraph([_node_start("p", "n1"), _node_end("p", "n1")])
         graph.channels = {"messages": LastValue()}
@@ -65,7 +62,6 @@ class TestLangGraphBridgeReducerGuard:
         # Context was still forwarded for the turn, just untracked.
         assert bridge._transient_context_ids == []
 
-    @pytest.mark.asyncio
     async def test_reducer_channel_still_purges(self):
         graph = _MockCompiledGraph([_node_start("p", "n1"), _node_end("p", "n1")])
         graph.channels = {"messages": _ReducerChannel()}
@@ -83,13 +79,8 @@ class TestLangGraphBridgeReducerGuard:
         assert values["messages"]
         assert all(_id_of(m) for m in values["messages"])
 
-    @pytest.mark.asyncio
     async def test_generic_reducer_channel_skips_destructive_purge(self):
-        # ``Annotated[list, operator.add]`` only appends, so a
-        # ``RemoveMessage`` marker would be appended as a fresh tail
-        # (polluting checkpointed history / emptying ``done.text``)
-        # rather than removing the injected context — the bridge must
-        # treat it like a no-reducer channel and skip the purge.
+        # ``operator.add`` only appends, and would append the ``RemoveMessage`` as well.
         graph = _MockCompiledGraph([_node_start("p", "n1"), _node_end("p", "n1")])
         graph.channels = {"messages": _GenericReducerChannel()}
         graph._state.values["messages"] = [_MockMessage("assistant", "kept")]

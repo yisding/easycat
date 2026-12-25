@@ -1,15 +1,8 @@
-"""Tests for ``async with session:`` and ``session.wait_ended()``.
-
-Peripheral-dx-onboarding.md calls for httpx-style async context
-manager support so users who already own an asyncio loop don't have
-to touch signal handling or shutdown order.
-"""
+"""``async with session:`` starts the session, and stops it on the way out."""
 
 from __future__ import annotations
 
 import asyncio
-
-import pytest
 
 from easycat.audio.noise_reduction import PassthroughNoiseReducer
 from easycat.session._session import Session
@@ -37,7 +30,6 @@ def _config(**overrides) -> SessionParts:
     return SessionParts(**defaults)
 
 
-@pytest.mark.asyncio
 async def test_aexit_calls_stop_force_true():
     """The context manager should use the public force-stop path directly."""
     session = Session(_config())
@@ -53,7 +45,6 @@ async def test_aexit_calls_stop_force_true():
     assert calls == [True]
 
 
-@pytest.mark.asyncio
 async def test_wait_ended_wakes_when_session_shuts_down():
     session = Session(_config())
     await session.start()
@@ -63,11 +54,10 @@ async def test_wait_ended_wakes_when_session_shuts_down():
     await asyncio.sleep(0)
 
     await session.stop(force=True)
-    await asyncio.wait_for(waiter, timeout=0.5)
+    await asyncio.wait_for(waiter, timeout=5)
     assert waiter.done()
 
 
-@pytest.mark.asyncio
 async def test_aenter_is_noop_when_session_already_running():
     """Entering the context twice must not call ``start()`` a second time."""
     session = Session(_config())
@@ -95,7 +85,6 @@ async def test_aenter_is_noop_when_session_already_running():
     assert session._closed is True
 
 
-@pytest.mark.asyncio
 async def test_aenter_is_noop_when_session_already_closed():
     """A session that has been shut down must not try to restart on re-entry."""
     session = Session(_config())

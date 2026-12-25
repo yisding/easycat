@@ -1,77 +1,84 @@
-"""Smoke the documented examples and bridge runtime for one LangChain line."""
+"""Check that EasyCat talks to the agents of one LangChain generation.
+
+CI installs ``easycat[langchain-v0]`` or ``easycat[langchain]`` like a user would, and then
+runs this. A model with prepared answers takes the place of OpenAI.
+"""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
-import os
 import runpy
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
-from langchain_core.runnables import RunnableLambda
+import langchain_openai
+from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
+from langchain_core.messages import AIMessage
+from langchain_core.prompts import ChatPromptTemplate
+from langchain_core.tools import tool
 
-from easycat import helpers
-from easycat.agents import LangChainBridge, auto_adapt_agent
-from easycat.agents.base import NULL_RECORDER, AgentTurnInput
-from easycat.config import EasyConfig
+from easycat.testing import assert_tool_called, run_text_turn
 
-EXAMPLES_BY_LINE = {
-    "v0": ("function_tools_langchain.py", "session_actions_langchain.py"),
-    "v1": ("langchain_voice.py",),
-}
+ANSWER = "It is noon."
 
 
-async def _smoke_bridge_runtime(line: str) -> None:
-    expected = f"LangChain {line} bridge runtime"
-    bridge = LangChainBridge(RunnableLambda(lambda _payload: expected))
-    events = [
-        event async for event in bridge.invoke(AgentTurnInput.from_text("ping"), NULL_RECORDER)
-    ]
-    text = "".join(event.text for event in events if event.kind == "text_delta")
-    done = [event for event in events if event.kind == "done"]
-    if text != expected or len(done) != 1 or done[0].text != expected:
-        raise RuntimeError(f"Unexpected LangChain {line} bridge events: {events!r}")
+class PreparedModel(FakeMessagesListChatModel):
+    def bind_tools(self, tools: Any, **_options: Any) -> Any:
+        return self
 
 
-def _assert_installed_line(line: str) -> None:
-    installed = version("langchain")
-    major = installed.partition(".")[0]
-    expected_major = {"v0": "0", "v1": "1"}[line]
-    if major != expected_major:
-        raise RuntimeError(f"Expected LangChain {line}, found langchain=={installed}")
+@tool
+def current_time() -> str:
+    """Tell the time."""
+    return "12:00"
 
 
-def main(argv: list[str] | None = None) -> None:
+def check_v0() -> None:
+    """Run an ``AgentExecutor`` with a tool. LangChain 1.x has no such thing."""
+    from langchain.agents import AgentExecutor, create_tool_calling_agent
+
+    model = PreparedModel(
+        responses=[
+            AIMessage("", tool_calls=[{"name": "current_time", "args": {}, "id": "1"}]),
+            AIMessage(ANSWER),
+        ]
+    )
+    prompt = ChatPromptTemplate.from_messages(
+        [
+            ("system", "You tell the time."),
+            ("user", "{input}"),
+            ("placeholder", "{agent_scratchpad}"),
+        ]
+    )
+    agent = create_tool_calling_agent(model, [current_time], prompt)
+    turn = asyncio.run(run_text_turn(AgentExecutor(agent=agent, tools=[current_time]), "Time?"))
+    assert_tool_called(turn, tool_name="current_time")
+    assert turn.response == ANSWER, turn.response
+
+
+def check_v1() -> None:
+    """Run the bot of ``examples/langchain_voice.py``."""
+    langchain_openai.ChatOpenAI = lambda **_options: PreparedModel(responses=[AIMessage(ANSWER)])
+    example = Path(__file__).resolve().parents[1] / "examples" / "langchain_voice.py"
+    turn = asyncio.run(run_text_turn(runpy.run_path(str(example))["app"], "Time?"))
+    assert turn.response == ANSWER, turn.response
+
+
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--line", choices=sorted(EXAMPLES_BY_LINE), required=True)
-    args = parser.parse_args(argv)
+    parser.add_argument("--line", choices=["v0", "v1"], required=True)
+    line = parser.parse_args().line
 
-    _assert_installed_line(args.line)
-    os.environ.setdefault("OPENAI_API_KEY", f"langchain-{args.line}-smoke")
-    captured: list[EasyConfig] = []
-
-    def capture(config: EasyConfig, *, feedback: Any = "auto") -> None:
-        del feedback
-        adapted = auto_adapt_agent(config.agent)
-        if not isinstance(adapted, LangChainBridge):
-            raise TypeError(
-                f"Expected LangChainBridge for LangChain {args.line}, got {type(adapted).__name__}"
-            )
-        captured.append(config)
-
-    helpers.run = capture
-
-    repo_root = Path(__file__).resolve().parents[1]
-    examples = EXAMPLES_BY_LINE[args.line]
-    for name in examples:
-        runpy.run_path(str(repo_root / "examples" / name), run_name=f"{args.line}_{name[:-3]}")
-
-    if len(captured) != len(examples):
-        raise RuntimeError(f"Expected {len(examples)} example configs, captured {len(captured)}")
-    asyncio.run(_smoke_bridge_runtime(args.line))
-    print(f"LangChain {args.line} examples and bridge loaded successfully")
+    installed = version("langchain")
+    if f"v{installed.partition('.')[0]}" != line:
+        raise SystemExit(f"Expected LangChain {line}, but {installed} is installed.")
+    if line == "v0":
+        check_v0()
+    else:
+        check_v1()
+    print(f"EasyCat talks to LangChain {installed}.")
 
 
 if __name__ == "__main__":

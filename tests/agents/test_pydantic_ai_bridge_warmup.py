@@ -51,7 +51,6 @@ class _BlockingEnterAgent(_FakeAgent):
         return self
 
 
-@pytest.mark.asyncio
 async def test_warmup_resolves_and_reuses_the_agent_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -73,7 +72,6 @@ async def test_warmup_resolves_and_reuses_the_agent_model(
     assert agent.exited == 1
 
 
-@pytest.mark.asyncio
 async def test_graph_warmup_enters_and_closes_each_static_agent() -> None:
     first = _FakeAgent(_FakeModel())
     second = _FakeAgent(_FakeModel())
@@ -94,7 +92,6 @@ async def test_graph_warmup_enters_and_closes_each_static_agent() -> None:
     assert second.model.client.models.retrieved == ["model-1"]
 
 
-@pytest.mark.asyncio
 async def test_warmup_bounds_and_rolls_back_blocked_context_entry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -112,7 +109,6 @@ async def test_warmup_bounds_and_rolls_back_blocked_context_entry(
     assert agent.exited == 1
 
 
-@pytest.mark.asyncio
 async def test_concurrent_warmups_enter_agent_once() -> None:
     agent = _BlockingEnterAgent()
     bridge = PydanticAIBridge(agent=agent)
@@ -132,7 +128,6 @@ async def test_concurrent_warmups_enter_agent_once() -> None:
     assert agent.exited == 1
 
 
-@pytest.mark.asyncio
 async def test_close_overlapping_warmup_leaves_no_entered_context() -> None:
     agent = _BlockingEnterAgent()
     bridge = PydanticAIBridge(agent=agent)
@@ -152,7 +147,6 @@ async def test_close_overlapping_warmup_leaves_no_entered_context() -> None:
     assert agent.entered == 1
 
 
-@pytest.mark.asyncio
 async def test_startup_rollback_closes_context_but_allows_warmup_retry() -> None:
     agent = _FakeAgent(_FakeModel())
     bridge = PydanticAIBridge(agent=agent)

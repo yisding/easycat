@@ -17,10 +17,10 @@ from typing import Any, cast
 
 import websockets
 from websockets.asyncio.server import Server, ServerConnection
+from websockets.http11 import Request, Response
 
 from easycat._internal import telemetry
 from easycat._internal.event_tasks import RuntimeEventTaskScope, RuntimeTaskScope
-from easycat._internal.extras import get_package_version
 from easycat._internal.logging import WEBSOCKET_SERVER_LOGGER
 from easycat._internal.task_scope import RuntimeScope
 from easycat.audio.format import AudioChunk, AudioFormat
@@ -34,11 +34,12 @@ from easycat.transports.limits import (
 
 logger = logging.getLogger(__name__)
 
-# Canonical cross-transport ``TransportDegraded.reason`` code.  The inbound
-# queue-full drop is shared by every ``AudioQueueMixin`` user (WebSocket /
-# WebRTC / WebTransport), so it lives here rather than in any one transport.
-# Transport-specific codes stay in their own modules.
+# ``TransportDegraded`` reasons that more than one transport reports.
 _DEGRADED_INBOUND_QUEUE_FULL = "inbound_queue_full"
+_DEGRADED_OUTBOUND_QUEUE_FULL = "outbound_queue_full"
+_DEGRADED_EXTRA_CLIENT_REJECTED = "extra_client_rejected"
+_DEGRADED_CONTROL_DECODE_FAILED = "control_decode_failed"
+_DEGRADED_INVALID_SAMPLE_RATE = "invalid_sample_rate"
 _DEGRADED_EMIT_MIN_INTERVAL_SECONDS = 1.0
 _DEGRADED_MAX_PENDING_TASKS = 64
 _DEGRADED_MAX_DETAIL_CHARS = 256
@@ -55,17 +56,6 @@ def _require_positive_int(value: int, *, name: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise ValueError(f"{name} must be an integer >= 1")
     return value
-
-
-def _remember_rollback_cancellation(
-    retained: asyncio.CancelledError | None,
-    current: asyncio.CancelledError,
-    startup_error: BaseException,
-) -> asyncio.CancelledError | None:
-    """Retain the first new caller cancellation during owned rollback."""
-    if retained is None and not isinstance(startup_error, asyncio.CancelledError):
-        return current
-    return retained
 
 
 def _raise_rollback_cancellation(
@@ -102,11 +92,6 @@ class _InboundAudioQueue(asyncio.Queue[AudioChunk | None]):
         """Number of audio payload bytes currently retained."""
         return self._pending_bytes
 
-    @property
-    def max_pending_bytes(self) -> int:
-        """Maximum retained audio payload bytes."""
-        return self._max_pending_bytes
-
     def put_nowait(self, item: AudioChunk | None) -> None:
         item_bytes = len(item.data) if item is not None else 0
         if item_bytes > self._max_pending_bytes - self._pending_bytes:
@@ -121,6 +106,17 @@ class _InboundAudioQueue(asyncio.Queue[AudioChunk | None]):
         return item
 
 
+def _put_sentinel(queue: asyncio.Queue[Any]) -> None:
+    """End a stream of audio with ``None``, which stops the task that reads ``queue``.
+
+    Losing the signal would leave that task waiting forever, so a full queue gives up
+    its oldest item instead.
+    """
+    if queue.full():
+        queue.get_nowait()
+    queue.put_nowait(None)
+
+
 def _enqueue_inbound_chunk(
     queue: asyncio.Queue[AudioChunk | None],
     chunk: AudioChunk,
@@ -128,25 +124,9 @@ def _enqueue_inbound_chunk(
     emit_degraded: Callable[..., None],
     context: str,
 ) -> None:
-    """Best-effort enqueue for inbound audio, dropping + degrading when full.
+    """Queue inbound audio, or drop the frame and report it when the queue is full.
 
-    The single definition of the inbound queue-full drop path, shared by every
-    transport.  ``AudioQueueMixin._enqueue_chunk`` delegates here, and
-    standalone session helpers that hold an injected queue + emitter (e.g.
-    WebTransport's per-session helper) call it directly so the drop message,
-    degraded code, and logging stay in lock-step.
-
-    Parameters
-    ----------
-    queue:
-        The inbound audio queue.
-    chunk:
-        The audio chunk to enqueue.
-    emit_degraded:
-        Callable matching ``_emit_degraded(reason, detail, *, fatal=False)``
-        used to surface the drop on the session event bus.
-    context:
-        Log-friendly transport/context name used when the queue is full.
+    ``context`` names the transport in the log.
     """
     try:
         queue.put_nowait(chunk)
@@ -158,37 +138,35 @@ def _enqueue_inbound_chunk(
         )
 
 
-def make_version_info(
-    provider: str, sdk_package: str, *, api_version: str = "unknown"
-) -> dict[str, str]:
-    """Stable-shape transport version dict (provider/model/api_version/sdk_version)."""
-    return {
-        "provider": provider,
-        "model": "unknown",
-        "api_version": api_version,
-        "sdk_version": get_package_version(sdk_package),
-    }
+async def _cancel_receive_task(task: asyncio.Task[None] | None, *, transport: str) -> None:
+    """Cancel a receive loop and wait for it. Only a cancellation of the caller is raised."""
+    current = asyncio.current_task()
+    if task is None or task is current:
+        return
+    cancellation_count = current.cancelling() if current is not None else 0
+    if not task.done():
+        task.cancel()
+    try:
+        await task
+    except asyncio.CancelledError:
+        if current is not None and current.cancelling() > cancellation_count:
+            raise
+    except Exception:
+        logger.debug("%s receive loop failed during disconnect", transport, exc_info=True)
+    if current is not None and current.cancelling() > cancellation_count:
+        raise asyncio.CancelledError
 
 
 # ── Shared queue / receive_audio logic ────────────────────────────
 
 
 class AudioQueueMixin:
-    """Mixin that provides the inbound audio queue and ``receive_audio`` iterator.
+    """The queue of incoming audio, for a transport that is fed from outside.
 
-    Transports that accept audio chunks from an external source can inherit
-    this mixin to get the queue management, sentinel-based shutdown, and
-    ``receive_audio()`` async iterator for free.
-
-    Also provides a ``_client_connected`` :class:`asyncio.Event` and a
-    ``wait_for_client`` helper so that server-style transports can signal
-    when a remote peer has connected.
-
-    Users must:
-      - Call ``_init_audio_queue(max_pending_chunks, max_pending_bytes)`` during
-        ``__init__``.
-      - Set ``self._connected`` to ``True``/``False`` in ``connect``/``disconnect``.
-      - Call ``_enqueue_sentinel()`` during ``disconnect`` to signal end-of-stream.
+    Call :meth:`_init_audio_queue` in ``__init__``, set ``_connected`` in ``connect`` and
+    ``disconnect``, and call :meth:`_enqueue_sentinel` in ``disconnect`` to end
+    :meth:`receive_audio`. ``_client_connected`` and :meth:`wait_for_client` are for a server
+    that waits for its client.
     """
 
     _connected: bool
@@ -266,21 +244,13 @@ class AudioQueueMixin:
 
     @property
     def _emit_scope(self) -> RuntimeScope | None:
-        """Compatibility inspection of the transport event scope."""
+        """The scope that owns event emission, or ``None`` while nothing needs one."""
         return self._event_tasks.scope
 
     @property
-    def _owns_emit_root(self) -> bool:
-        """Compatibility inspection of standalone transport ownership."""
-        return self._event_tasks.owns_root
-
-    @property
     def _emit_tasks(self) -> set[asyncio.Task[Any]]:
-        """Compatibility inspection of transport events owned by the scope."""
+        """The event emissions that have not finished."""
         return set(self._event_tasks.tasks())
-
-    def _ensure_emit_scope(self) -> RuntimeScope:
-        return self._event_tasks.ensure_scope()
 
     def _create_emit_task(
         self,
@@ -291,22 +261,11 @@ class AudioQueueMixin:
         """Create one scope-owned, self-pruning best-effort event task."""
         return self._event_tasks.create_task(coro, task_name=task_name)
 
-    def _track_emit_task(self, task: asyncio.Task[Any]) -> asyncio.Task[Any]:
-        """Adopt an existing event task for re-entrant lifecycle helpers."""
-        return self._event_tasks.adopt_task(task)
-
     def _record_transport_disconnect(self, reason: str) -> None:
-        """Count one abnormal transport disconnect (a drop, not a clean close).
+        """Count a connection that dropped, and not one that somebody closed.
 
-        Clean, application-initiated teardown (``disconnect()``, a client's
-        normal WebSocket close, a Twilio ``stop`` frame) is expected and is
-        *not* counted here. Only abnormal drops — a ``ConnectionClosedError``,
-        an ICE ``failed``/``disconnected`` transition, or a fatal protocol
-        violation that forces the session down — increment the counter, so the
-        metric tracks reliability problems rather than ordinary hang-ups. The
-        low-cardinality ``easycat.transport`` label carries the transport kind;
-        ``reason`` stays in logs/journal and is intentionally not a metric
-        attribute (it can be high-cardinality / attacker-influenced).
+        *reason* is only logged: it can come from the client, so it must not become a label of
+        the metric.
         """
         telemetry.increment_counter(
             "easycat.transport.disconnects.total",
@@ -315,18 +274,11 @@ class AudioQueueMixin:
         logger.debug("Recorded abnormal transport disconnect: %s", reason)
 
     def _emit_degraded(self, reason: str, detail: str = "", *, fatal: bool = False) -> None:
-        """Publish a :class:`TransportDegraded` on the session event bus.
+        """Publish a :class:`TransportDegraded` event, without waiting for its subscribers.
 
-        Scheduled, never awaited: called from synchronous callbacks and audio
-        hot paths where blocking on handler dispatch would stall the
-        transport.  A no-op until Session attaches the bus
-        (:meth:`Session._maybe_attach_event_bus`) and whenever there is no
-        running loop (e.g. a unit test driving the transport synchronously) —
-        observability is never load-bearing.
-
-        A ``fatal`` degradation forces the session down (protocol violation,
-        rejected-stream flood, poisoned control codec), so it also counts as
-        an abnormal transport disconnect.
+        Synchronous callbacks and the audio path call this, so it does nothing without a bus or a
+        running loop. A ``fatal`` problem ends the session, and also counts as a dropped
+        connection.
         """
         if fatal:
             self._record_transport_disconnect(reason)
@@ -377,15 +329,10 @@ class AudioQueueMixin:
         *,
         exclude_task: asyncio.Task[Any] | None = None,
     ) -> None:
-        """Await any in-flight fire-and-forget ``_emit_degraded`` tasks.
+        """Wait for the events that :meth:`_emit_degraded` started, so that none is left over.
 
-        Called from ``disconnect`` so a transport torn down with emit tasks
-        still pending does not leave them dangling into interpreter shutdown
-        ("Task was destroyed but it is pending"). Late emits are already safe
-        (the journal sink no-ops after Session finalization), so this is
-        lifecycle tidiness, not correctness. ``exclude_task`` lets a child
-        cleanup transaction avoid waiting on the event-emitter task that
-        initiated its parent teardown.
+        A subscriber can be what calls ``disconnect``: *exclude_task* is that task, which must not
+        wait for itself.
         """
         scope = self._event_tasks.scope
         if scope is None or not scope.tasks(_TRANSPORT_EVENT_TASK_NAME):
@@ -408,11 +355,7 @@ class AudioQueueMixin:
 
     # ── Browser event channel ─────────────────────────────────────
     #
-    # Browser-facing transports (WebSocket / WebRTC) forward session events
-    # (transcripts, interruptions, per-turn latency) to the connected client
-    # as JSON messages; see ``transports/_browser_events.py`` for the wire
-    # format. Transports opt in by implementing ``_send_client_event`` and
-    # calling the ensure/close pair from ``connect``/``disconnect``.
+    # For a transport with a ``_send_client_event`` method, see ``_browser_events.py``.
 
     def _ensure_browser_event_forwarder(self) -> None:
         """Start forwarding session events to the browser when a bus is attached."""
@@ -454,35 +397,13 @@ class AudioQueueMixin:
             drained += 1
 
     def _enqueue_sentinel(self) -> None:
-        """Put ``None`` on the queue to signal end-of-stream.
-
-        The sentinel is critical for unblocking ``receive_audio()``, so if the
-        queue is full we drain one item to make room rather than silently
-        dropping the signal.
-        """
-        try:
-            self._in_queue.put_nowait(None)
-        except asyncio.QueueFull:
-            # Drop one audio chunk to make room — shutdown signals must not
-            # be silently lost.
-            try:
-                self._in_queue.get_nowait()
-            except asyncio.QueueEmpty:
-                pass
-            try:
-                self._in_queue.put_nowait(None)
-            except asyncio.QueueFull:
-                logger.debug("Input queue full when enqueueing sentinel; ignoring")
+        """Signal end-of-stream to ``receive_audio()``."""
+        _put_sentinel(self._in_queue)
 
     def _enqueue_chunk(self, chunk: AudioChunk, *, context: str) -> None:
-        """Best-effort enqueue for inbound audio data.
+        """Queue inbound audio, or drop the frame and report it when the queue is full.
 
-        Parameters
-        ----------
-        chunk:
-            The audio chunk to enqueue.
-        context:
-            Log-friendly transport/context name used when the queue is full.
+        ``context`` names the transport in the log.
         """
         _enqueue_inbound_chunk(
             self._in_queue,
@@ -554,12 +475,8 @@ class ServerTransportBase(AudioQueueMixin):
         self._ws: ServerConnection | None = None
         self._pending_client_close: ServerConnection | None = None
         self._client_close_error: Exception | None = None
-        # A disconnect is a retained transaction spanning the accepted client,
-        # listener shutdown, sentinel publication, and diagnostic-task drain.
-        # ``_connected`` is cleared before its first await, while this ledger
-        # remains set until every exact cleanup owner has completed. A later
-        # disconnect retries the unfinished steps; connect must never treat the
-        # stale pre-disconnect ``_connected`` value as a live listener.
+        # True until every step of a disconnect is done, so that a later one can finish
+        # what a cancelled one left. ``_connected`` is False from the first step on.
         self._disconnect_cleanup_pending = False
         self._disconnect_cleanup_error: Exception | None = None
         self._server_wait_task: asyncio.Task[Any] | None = None
@@ -611,6 +528,7 @@ class ServerTransportBase(AudioQueueMixin):
                 self._serve_connection,
                 self._host,
                 self._port,
+                process_request=self._refuse_handshake,
                 compression=None,
                 max_size=MAX_WEBSOCKET_MESSAGE_BYTES,
                 logger=WEBSOCKET_SERVER_LOGGER,
@@ -622,6 +540,10 @@ class ServerTransportBase(AudioQueueMixin):
                 self._host,
                 self._port,
             )
+
+    def _refuse_handshake(self, ws: ServerConnection, request: Request) -> Response | None:
+        """Return the answer for a client that may not connect. The base lets everybody in."""
+        return None
 
     async def _serve_connection(self, ws: ServerConnection) -> None:
         this_task = cast("asyncio.Task[Any]", asyncio.current_task())
@@ -808,12 +730,8 @@ class ServerTransportBase(AudioQueueMixin):
     ) -> None:
         caller = asyncio.current_task()
         if caller is not None and caller in self._emit_tasks:
-            # Diagnostic emitters execute application subscribers. More than
-            # one subscriber can concurrently request disconnect: the first
-            # owns ``_lifecycle_lock`` while a sibling waits for it. Awaiting
-            # that sibling here would form caller -> sibling -> lifecycle-lock
-            # cycle. Diagnostic draining is lifecycle tidiness only; once this
-            # disconnect releases the lock, every emitter can finish normally.
+            # A subscriber called this, and another one can be waiting for the lock that
+            # this disconnect holds. Waiting for that one here would never end.
             return
         emit_cleanup_task = self._disconnect_emit_cleanup_task
         if emit_cleanup_task is None:

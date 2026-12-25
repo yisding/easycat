@@ -28,12 +28,6 @@ from tests._lifecycle.bridges import (
 )
 from tests.agents._recorder_support import recorder_cursor_ids
 
-pytestmark = [
-    pytest.mark.agent_bridge,
-    pytest.mark.surface_agent,
-    pytest.mark.provider("llama-agents-lifecycle-driver"),
-]
-
 LLAMA_AGENTS_SCENARIOS: frozenset[BridgeLifecycleScenario] = frozenset(
     {
         "recorder_transient_cleanup",
@@ -147,7 +141,7 @@ class _ControlledHandler:
 
         return _result().__await__()
 
-    def stream_events(self) -> _ControlledWorkflowStream:
+    def stream_events(self, *, expose_internal: bool = False) -> _ControlledWorkflowStream:
         return self.source
 
     async def cancel_run(self) -> None:
@@ -323,7 +317,6 @@ class _LlamaAgentsLifecycleDriver:
 
     def _transient_items(self) -> int:
         values = (
-            self.bridge._active_handler,
             self.bridge._active_handler_id,
             self.bridge._pending_local_handler,
             self.bridge._pending_local_stream,
@@ -336,7 +329,7 @@ class _LlamaAgentsLifecycleDriver:
     def normalized_state(self) -> NormalizedLifecycleState:
         return NormalizedLifecycleState(
             history=tuple(self.workflow.history),
-            active_streams=int(bool(self.bridge._active_handler)),
+            active_streams=int(self.bridge._active_handler_id is not None),
             transient_items=self._transient_items(),
         )
 

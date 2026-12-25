@@ -2,8 +2,11 @@
 
 ``factory`` is the table of providers, and :func:`create_stt` builds one from a name
 such as ``"deepgram/flux"`` or from a config. A provider takes audio chunks and emits
-partial and final transcripts. :class:`STTBase` in ``base`` is the class to start your
-own from.
+partial and final transcripts. A new one starts from the class that fits its service:
+
+- ``_websocket_base``: a socket for each stream, as with ElevenLabs.
+- ``_persistent_base``: one socket for the whole call, as with Deepgram.
+- :class:`STTBase` in ``base``: anything else, and every provider outside this package.
 
 A provider is imported only when it is accessed, so that ``import easycat.stt`` stays
 light.

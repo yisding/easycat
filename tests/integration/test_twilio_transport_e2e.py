@@ -1,12 +1,4 @@
-"""End-to-end tests for the Twilio transport layer.
-
-Consolidates all Twilio-specific transport tests covering:
-- Full turn E2E with mulaw conversion
-- Media handling edge cases (outbound track filtering, invalid base64)
-- Mark auto-naming and DTMF interleaving
-- Barge-in with clear message
-- Disconnect and lifecycle (stop, multiple starts, send before/after stop)
-"""
+"""A Twilio media stream over a real socket: turns, marks, barge-in and the end of the call."""
 
 from __future__ import annotations
 
@@ -18,7 +10,7 @@ from collections.abc import Callable
 import pytest
 import websockets
 
-from easycat.config import create_session
+from easycat.audio.g711 import pcm16_to_mulaw
 from easycat.events import (
     DTMF,
     AgentFinal,
@@ -28,7 +20,6 @@ from easycat.events import (
 )
 from easycat.transports.twilio import (
     TwilioConnectionTransport,
-    pcm16_to_mulaw,
 )
 
 from .harness import (
@@ -37,12 +28,11 @@ from .harness import (
     ScriptedSTT,
     ScriptedVAD,
     UpperAgent,
-    make_test_config,
-    patch_provider_factories,
     twilio_dtmf_message,
     twilio_media_message,
     twilio_start_message,
     twilio_stop_message,
+    voice_session,
 )
 
 pytestmark = pytest.mark.integration_socket
@@ -76,30 +66,19 @@ def make_silence_mulaw(n_samples: int = 160) -> str:
 # ── Full turn E2E ──────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
-async def test_twilio_full_turn_e2e(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_twilio_full_turn_e2e() -> None:
     """Full turn through Twilio transport with mulaw conversion."""
     stt = ScriptedSTT(["hello twilio"])
     tts = RecordingTTS(chunk_sizes=(640,))
     vad = ScriptedVAD(["start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
     port = _unused_port()
     result_future: asyncio.Future[dict] = asyncio.get_running_loop().create_future()
 
     async def handler(ws) -> None:
         transport = TwilioConnectionTransport(ws)
-        from easycat.session.turn_manager import TurnTakingConfig
 
-        session = create_session(
-            make_test_config(
-                transport=transport,
-                agent=UpperAgent(),
-                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
-            )
-        )
+        session = voice_session(transport, UpperAgent(), stt=stt, tts=tts, vad=vad)
         collector = EventCollector(session.event_bus)
         collector.subscribe(AgentFinal, STTFinal)
 
@@ -108,7 +87,7 @@ async def test_twilio_full_turn_e2e(
             final = await collector.wait_for(AgentFinal, timeout=3.0)
             if not result_future.done():
                 result_future.set_result({"text": final.text})
-        except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except BaseException as exc:
             if not result_future.done():
                 result_future.set_exception(exc)
         finally:
@@ -145,15 +124,11 @@ async def test_twilio_full_turn_e2e(
 # ── Mark and DTMF ─────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
-async def test_twilio_dtmf_during_session(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_twilio_dtmf_during_session() -> None:
     """DTMF events should be emitted even while audio is being processed."""
     stt = ScriptedSTT(["hello twilio"])
     tts = RecordingTTS(chunk_sizes=(640,))
     vad = ScriptedVAD(["start", "stop"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
     port = _unused_port()
     dtmf_digits: list[str] = []
@@ -161,15 +136,8 @@ async def test_twilio_dtmf_during_session(
 
     async def handler(ws) -> None:
         transport = TwilioConnectionTransport(ws)
-        from easycat.session.turn_manager import TurnTakingConfig
 
-        session = create_session(
-            make_test_config(
-                transport=transport,
-                agent=UpperAgent(),
-                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
-            )
-        )
+        session = voice_session(transport, UpperAgent(), stt=stt, tts=tts, vad=vad)
 
         def on_dtmf(event: DTMF) -> None:
             dtmf_digits.append(event.digit)
@@ -185,7 +153,7 @@ async def test_twilio_dtmf_during_session(
             await collector.wait_for_count(DTMF, 2, timeout=2.0)
             if not result_future.done():
                 result_future.set_result({"text": final.text, "digits": list(dtmf_digits)})
-        except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except BaseException as exc:
             if not result_future.done():
                 result_future.set_exception(exc)
         finally:
@@ -226,15 +194,11 @@ async def test_twilio_dtmf_during_session(
 # ── Barge-in ───────────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
-async def test_twilio_barge_in_sends_clear(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_twilio_barge_in_sends_clear() -> None:
     """Barge-in through Twilio should send a clear message to discard server-side audio."""
     stt = ScriptedSTT(["initial"])
     tts = RecordingTTS(chunk_sizes=(640, 640, 640, 640), chunk_delay_s=0.1)
     vad = ScriptedVAD(["start", "stop", "start"])
-    patch_provider_factories(monkeypatch, stt=stt, tts=tts, vad=vad)
 
     port = _unused_port()
     bot_speaking = asyncio.Event()
@@ -242,15 +206,8 @@ async def test_twilio_barge_in_sends_clear(
 
     async def handler(ws) -> None:
         transport = TwilioConnectionTransport(ws)
-        from easycat.session.turn_manager import TurnTakingConfig
 
-        session = create_session(
-            make_test_config(
-                transport=transport,
-                agent=UpperAgent(),
-                turn_taking=TurnTakingConfig(end_of_turn_silence_ms=FAST_TURN_MS),
-            )
-        )
+        session = voice_session(transport, UpperAgent(), stt=stt, tts=tts, vad=vad)
         session.event_bus.subscribe(BotStartedSpeaking, lambda _e: bot_speaking.set())
 
         collector = EventCollector(session.event_bus)
@@ -261,7 +218,7 @@ async def test_twilio_barge_in_sends_clear(
             interruption = await collector.wait_for(Interruption, timeout=5.0)
             if not result_future.done():
                 result_future.set_result(interruption is not None)
-        except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+        except BaseException as exc:
             if not result_future.done():
                 result_future.set_exception(exc)
         finally:

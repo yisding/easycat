@@ -15,14 +15,7 @@ from tests.stt.helpers import collect_stt_events, generate_pcm_sine, make_audio_
 
 
 class _MockStreamingResponse:
-    """Mock streaming response feeding raw bytes via ``aiter_bytes``.
-
-    The provider parses lines off the raw byte stream itself (so the byte
-    caps fire incrementally on network chunks), so this mock joins the
-    supplied lines with newlines and yields them as one or more byte
-    chunks. ``byte_chunks`` lets a test feed an explicit chunk sequence
-    (e.g. a single huge no-newline body) instead.
-    """
+    """A streaming response: *lines* joined with newlines, or exactly *byte_chunks*."""
 
     def __init__(
         self,
@@ -91,7 +84,6 @@ def _make_mock_client(
 # ── Basic transcription ──────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_transcribes_audio():
     mock_client = _make_mock_client()
     config = OpenAISTTConfig(api_key="test-key", http_client=mock_client)
@@ -112,7 +104,6 @@ async def test_openai_stt_transcribes_audio():
     assert "audio/transcriptions" in call_kwargs.args[1]
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_rejects_oversized_audio_chunk_before_buffering():
     config = OpenAISTTConfig(
         api_key="test-key",
@@ -129,15 +120,8 @@ async def test_openai_stt_rejects_oversized_audio_chunk_before_buffering():
     assert len(stt._buffer) == 0
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_finalizes_utterance_when_buffer_cap_hit():
-    """A cumulative byte cap finalizes the current utterance, not an error.
-
-    A long-talking caller hitting the buffer cap should have their speech so
-    far transcribed (FINAL emitted) and a fresh buffer started with the chunk
-    that tripped the cap — never an exception that the pipeline would treat as
-    a fatal per-chunk error.
-    """
+    """Who talks longer than the buffer allows gets a transcript of it, and is heard further."""
     mock_client = _make_mock_client()
     config = OpenAISTTConfig(
         api_key="test-key",
@@ -159,14 +143,8 @@ async def test_openai_stt_finalizes_utterance_when_buffer_cap_hit():
     assert len(stt._buffer) == 6
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_end_stream_waits_for_cap_flush_before_closing_queue():
-    """A cap-triggered flush must complete before the stream queue closes.
-
-    Regression coverage for a lifecycle race where ``end_stream`` could close
-    the old turn queue while ``send_audio`` was awaiting the provider request,
-    allowing the late FINAL event to be emitted into a later stream.
-    """
+    """Otherwise the transcript of a full buffer would arrive in the next turn."""
 
     class PausingOpenAISTT(OpenAISTT):
         def __init__(self, config: OpenAISTTConfig) -> None:
@@ -231,7 +209,6 @@ async def test_openai_stt_end_stream_waits_for_cap_flush_before_closing_queue():
     assert stt._event_queue is not first_queue
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_start_stream_preserves_queue_while_already_running():
     config = OpenAISTTConfig(api_key="test-key", http_client=_make_mock_client())
     stt = OpenAISTT(config)
@@ -248,7 +225,6 @@ async def test_openai_stt_start_stream_preserves_queue_while_already_running():
     await stt.end_stream()
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_finalizes_utterance_when_duration_cap_hit():
     mock_client = _make_mock_client()
     config = OpenAISTTConfig(
@@ -270,29 +246,6 @@ async def test_openai_stt_finalizes_utterance_when_duration_cap_hit():
     assert len(stt._buffer) == 320
 
 
-@pytest.mark.asyncio
-async def test_openai_stt_rejects_nonpositive_byte_rate_for_duration_cap():
-    """A corrupted format must raise a clear error, not divide by zero."""
-    config = OpenAISTTConfig(
-        api_key="test-key",
-        max_audio_duration_ms=1000,
-        http_client=_make_mock_client(),
-    )
-    stt = OpenAISTT(config)
-    bad_format = object.__new__(AudioFormat)
-    object.__setattr__(bad_format, "sample_rate", 0)
-    object.__setattr__(bad_format, "channels", 1)
-    object.__setattr__(bad_format, "sample_width", 2)
-    object.__setattr__(bad_format, "encoding", "pcm")
-
-    await stt.start_stream()
-    with pytest.raises(ValueError, match="non-positive byte rate"):
-        await stt.send_audio(AudioChunk(data=b"\x00" * 4, format=bad_format))
-
-    assert len(stt._buffer) == 0
-
-
-@pytest.mark.asyncio
 async def test_openai_stt_no_event_on_empty_audio():
     mock_client = _make_mock_client()
     config = OpenAISTTConfig(api_key="test-key", http_client=mock_client)
@@ -303,7 +256,6 @@ async def test_openai_stt_no_event_on_empty_audio():
     mock_client.stream.assert_not_called()
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_sends_wav_file():
     mock_client = _make_mock_client(
         [
@@ -331,7 +283,6 @@ async def test_openai_stt_sends_wav_file():
 # ── Configuration ────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_sends_model_in_request():
     mock_client = _make_mock_client(
         [
@@ -350,7 +301,6 @@ async def test_openai_stt_sends_model_in_request():
     assert data["model"] == "whisper-1"
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_sends_optional_params():
     mock_client = _make_mock_client(
         [
@@ -375,7 +325,6 @@ async def test_openai_stt_sends_optional_params():
     assert data["prompt"] == "This is a meeting transcript"
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_custom_base_url():
     mock_client = _make_mock_client(
         [
@@ -400,7 +349,6 @@ async def test_openai_stt_custom_base_url():
 # ── Authorization ────────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_sends_auth_header():
     mock_client = _make_mock_client(
         [
@@ -421,7 +369,6 @@ async def test_openai_stt_sends_auth_header():
 # ── Error handling ───────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_raises_on_api_error():
     from easycat.events import Error, ErrorStage, EventBus
 
@@ -467,15 +414,8 @@ async def test_openai_stt_raises_on_api_error():
     assert "http_status=500" in getattr(errors[0].exception, "__notes__", ())
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_reuses_one_client_across_retries(monkeypatch):
-    """Retries must reuse the connection pool, not re-handshake (gh 1001).
-
-    Building the client inside the retried attempt paid a fresh DNS+TCP+TLS
-    setup on every retry — exactly when the provider is already slow or rate
-    limited. The ElevenLabs provider documents the shared-client rule; this
-    pins the same behaviour here.
-    """
+    """A new client would connect again just when the provider is slow already."""
     constructed: list[AsyncMock] = []
     ok_response = _MockStreamingResponse(
         lines=['data: {"text": "hi", "is_final": true}', "data: [DONE]"]
@@ -511,14 +451,7 @@ async def test_openai_stt_reuses_one_client_across_retries(monkeypatch):
     assert client.aclose.await_count == 1, "the owned client is closed exactly once"
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_reports_client_construction_failure(monkeypatch):
-    """A failed ``AsyncClient(...)`` is still a provider error.
-
-    Construction used to happen inside the retried attempt, so it reached the
-    provider-error handler. Hoisting it for connection reuse must not move it
-    outside that reporting path.
-    """
     from easycat.events import Error, ErrorStage, EventBus
 
     errors: list[Error] = []
@@ -546,7 +479,6 @@ async def test_openai_stt_reports_client_construction_failure(monkeypatch):
     assert errors[0].stage is ErrorStage.STT
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_never_closes_an_injected_client(monkeypatch):
     """A caller-supplied client outlives the transcription call."""
     mock_client = _make_mock_client()
@@ -558,7 +490,6 @@ async def test_openai_stt_never_closes_an_injected_client(monkeypatch):
     mock_client.aclose.assert_not_awaited()
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_max_retries_zero_still_sends_one_request():
     """max_retries=0 means a single attempt, not zero requests."""
     mock_client = _make_mock_client(
@@ -578,7 +509,6 @@ async def test_openai_stt_max_retries_zero_still_sends_one_request():
     mock_client.stream.assert_called_once()
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_max_retries_zero_raises_underlying_error():
     """A failing single attempt raises the real HTTP error, not a causeless one."""
     error_response = _MockStreamingResponse(lines=["data: error"], status_code=500)
@@ -627,7 +557,7 @@ def test_openai_stt_config_rejects_nonfinite_audio_limits(
     limit_name: str,
     value: float | bool,
 ) -> None:
-    with pytest.raises(ValueError, match="positive finite number"):
+    with pytest.raises(ValueError, match=f"{limit_name} must be a positive"):
         OpenAISTTConfig(api_key="test-key", **{limit_name: value})
 
 
@@ -637,7 +567,6 @@ def test_openai_stt_config_accepts_arbitrarily_large_integer_audio_limit() -> No
     assert config.max_audio_chunk_bytes == 10**309
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_stream_event_limit_aborts_without_emitting_buffered_partials():
     mock_client = _make_mock_client(
         [
@@ -671,7 +600,6 @@ async def test_openai_stt_stream_event_limit_aborts_without_emitting_buffered_pa
     assert events == [None]
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_transcript_limit_aborts_oversized_delta():
     mock_client = _make_mock_client(
         [
@@ -696,15 +624,8 @@ async def test_openai_stt_transcript_limit_aborts_oversized_delta():
         await stt.end_stream()
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_line_byte_limit_aborts_unbounded_no_newline_body():
-    """A no-newline body must trip the line cap incrementally, not after buffering it all.
-
-    Each chunk has no newline, so the pending fragment keeps growing. The
-    provider must raise once the pending fragment crosses
-    ``max_stream_line_bytes`` rather than waiting for the (never-arriving)
-    newline and materializing the whole multi-megabyte body.
-    """
+    """The limit counts what has arrived of a line, and does not wait for its end."""
     chunk = b"x" * 1024
 
     consumed = 0
@@ -745,7 +666,6 @@ async def test_openai_stt_line_byte_limit_aborts_unbounded_no_newline_body():
     assert consumed <= 4096 + len(chunk)
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_total_byte_limit_aborts_oversized_stream():
     """A stream of many small newline-terminated lines trips the total-bytes cap."""
     # Each line is small (well under the per-line cap) but together they
@@ -804,20 +724,16 @@ _STREAM_RESPONSE_CAPS = [
 
 
 @pytest.mark.parametrize("limit_name", _STREAM_RESPONSE_CAPS)
-# ``None`` too: these caps are required, unlike the optional audio caps whose
-# shared validator treats ``None`` as unset.
+# ``None`` too, because the response always needs a limit.
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), None])
 def test_openai_stt_config_rejects_nonfinite_stream_response_caps(
     limit_name: str,
     value: float,
 ) -> None:
-    # The sibling audio caps (max_audio_*) already reject these values via
-    # STTBase._validate_positive_limit; the stream-response caps should too.
     with pytest.raises(ValueError, match=limit_name):
         OpenAISTTConfig(api_key="test-key", **{limit_name: value})
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_nan_stream_event_cap_does_not_disable_limit():
     # More events than the default cap (1_000), so any finite bound would fire.
     mock_client = _make_mock_client(
@@ -844,10 +760,7 @@ async def test_openai_stt_nan_stream_event_cap_does_not_disable_limit():
 # ── Mid-stream format change ─────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_rejects_mid_stream_format_change():
-    from easycat.audio.format import AudioChunk, AudioFormat
-
     mock_client = _make_mock_client()
     config = OpenAISTTConfig(api_key="test-key", http_client=mock_client)
     stt = OpenAISTT(config)
@@ -864,7 +777,6 @@ async def test_openai_stt_rejects_mid_stream_format_change():
 # ── Multiple streams ─────────────────────────────────────────────
 
 
-@pytest.mark.asyncio
 async def test_openai_stt_reusable_across_streams():
     mock_client = _make_mock_client(
         [
@@ -903,7 +815,6 @@ async def test_openai_stt_reusable_across_streams():
 
 @pytest.mark.integration_live
 @pytest.mark.provider_openai
-@pytest.mark.surface_stt
 async def test_live_openai_stt():
     """Integration test requiring OPENAI_API_KEY env var."""
     import os

@@ -15,12 +15,9 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-import json
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import replace
 from functools import partial
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from easycat._internal.auth import authorized_bind, enforce_bind_guard
@@ -28,7 +25,7 @@ from easycat._internal.event_tasks import RuntimeTaskScope, wait_for_owned_futur
 from easycat._internal.extras import require_module
 from easycat._launch.terminal import print_transcript
 from easycat.server._open_session import open_session
-from easycat.server.capacity import CapacityGate
+from easycat.server.capacity import SESSION_LIMIT_MESSAGE, CapacityGate
 from easycat.server.health import OperationalEndpoints
 from easycat.server.session_manager import (
     SessionManager,
@@ -37,7 +34,6 @@ from easycat.server.session_manager import (
 )
 from easycat.transports.webrtc_config import WebRTCTransportConfig
 from easycat.transports.webrtc_signaling import WebRTCSignalingHandlers
-from easycat.transports.webrtc_stats import WebRTCStatsState
 
 if TYPE_CHECKING:
     from easycat._internal.auth import AuthPolicy
@@ -125,12 +121,9 @@ class WebRTCRoutes:
         self._manager = manager
         self._show_transcript = show_transcript
         self._active_session_objs = active_session_objs
-        # The rate limit and the record count of /stats hold for the whole server,
-        # so every handlers object that ``_signaling`` builds shares them.
-        self._stats_state = WebRTCStatsState()
-        # Set by ``register`` when a bundled client is served so ``handle_root``
-        # redirects to it (mirrors ``WebRTCTransport._has_bundled_client``).
-        self._has_bundled_client = False
+        # Set by register().
+        self._web: Any = None
+        self._signaling: WebRTCSignalingHandlers
         # Owns per-offer transport cleanup tasks so ``stop`` can cancel them.
         self._cleanup_task_scope = RuntimeTaskScope(
             owner_label="webrtc-routes",
@@ -152,111 +145,49 @@ class WebRTCRoutes:
         )
         self._cleanup_task_keys: dict[asyncio.Task[Any], int] = {}
         self._released_cleanup_keys: set[int] = set()
-        # aiohttp.web, resolved lazily inside ``register``.
-        self._web: Any = None
 
     # ── Registration ─────────────────────────────────────────────────
 
     def register(self, app: Any, *, web: Any) -> None:
         """Add the signaling routes, the root and the static client to ``app``."""
         self._web = web
-        app.router.add_post("/offer", self.handle_offer)
-        app.router.add_post("/stats", self.handle_stats)
-        app.router.add_get("/config", self.handle_config)
-        app.router.add_get("/health", self.handle_health)
-        app.router.add_options("/offer", self.handle_cors_preflight)
-        app.router.add_options("/stats", self.handle_cors_preflight)
-        app.router.add_options("/config", self.handle_cors_preflight)
-        # The root redirect comes before the catch-all static mount.
-        app.router.add_get("/", self.handle_root)
-        self._add_static_client(app)
-
-    def _add_static_client(self, app: Any) -> None:
-        """Serve ``static_dir``, or the bundled browser client, from ``/``."""
-        static_dir = self._config.static_dir
-        if static_dir == WebRTCTransportConfig._USE_BUNDLED:
-            static_dir = WebRTCTransportConfig._BUNDLED_STATIC_DIR
-        if static_dir is None:
-            return
-        static_path = Path(static_dir)
-        if not static_path.is_dir():
-            logger.warning(
-                "Configured static_dir '%s' does not exist or is not a directory; "
-                "static file serving is disabled",
-                static_path,
-            )
-            return
-        self._has_bundled_client = (static_path / "webrtc_client.html").is_file()
-        app.router.add_static("/", static_path)
-        logger.info("Serving static files from %s", static_path)
-
-    # ── Shared stateless signaling surface ───────────────────────────
-
-    def _signaling(self) -> WebRTCSignalingHandlers:
-        """Build the shared stateless signaling surface from current state.
-
-        The config / stats / health / root / cors handlers and their CORS / auth
-        / stats helpers live ONCE in
-        :class:`~easycat.transports.webrtc_signaling.WebRTCSignalingHandlers`; this
-        builds it fresh from the live ``_web`` / ``_has_bundled_client`` (set in
-        :meth:`register`). The per-server rate-limit / record state persists
-        across calls via the shared ``self._stats_state``.
-        """
-        return WebRTCSignalingHandlers(
-            self._config,
-            web=self._web,
-            auth=self._auth,
-            stats=self._stats_state,
-            has_bundled_client=self._has_bundled_client,
-            health_payload=self._build_health_payload,
+        self._signaling = WebRTCSignalingHandlers(
+            self._config, web=web, auth=self._auth, health_payload=self._health_payload
         )
+        self._signaling.register(app, offer=self.handle_offer)
 
-    def _build_health_payload(self) -> dict[str, Any]:
-        """Capacity JSON spanning the shared gate (the routes' ``/health`` body)."""
+    def _health_payload(self) -> dict[str, Any]:
         return {
             "status": "draining" if self._gate.is_draining else "ok",
             "active_sessions": self._gate.active_count,
             "max_sessions": self._config.max_sessions,
         }
 
-    def _cors_headers(self, request: Any) -> dict[str, str]:
-        """Build CORS headers for ``request`` via the shared signaling surface."""
-        return self._signaling().cors_headers(request)
-
-    def _unauthorized_response(self, request: Any) -> Any:
-        return self._signaling().unauthorized_response(request)
-
     # ── Offer (genuinely per-peer) ───────────────────────────────────
 
     async def handle_offer(self, request: Any) -> Any:
         """Reserve capacity, negotiate a real per-offer peer, build a session.
 
-        Rejects with 401 without a valid token and with 503 while draining or at
-        capacity. Each accepted offer gets an ISOLATED :class:`WebRTCTransport`
-        (the genuine peer connection); the session is tracked on the gate, the
-        manager and the active-session map so the drain step can force-stop it.
+        Rejects with 401 without a valid token, with 403 for a page that may not
+        connect, and with 503 while draining or at capacity. Each accepted offer gets
+        an ISOLATED :class:`WebRTCTransport` (the genuine peer connection); the session
+        is tracked on the gate, the manager and the active-session map so the drain
+        step can force-stop it.
         """
         from easycat.transports.webrtc import WebRTCTransport
 
-        web = self._web
-        auth_reason = self._signaling().auth_reason(request)
-        if auth_reason != "allowed":
-            self._gate.reject(auth_reason)
-            return self._unauthorized_response(request)
+        if (refused := self._signaling.refusal(request)) is not None:
+            self._gate.reject(refused.reason)
+            return self._signaling.refusal_response(request, refused)
         if not self._gate.try_acquire():
             if self._gate.is_draining:
-                return self._draining_response(request)
-            return web.Response(
-                status=503,
-                text=json.dumps({"error": "Server is at the configured session limit"}),
-                content_type="application/json",
-                headers=self._cors_headers(request),
+                return self._shutting_down(request)
+            return self._signaling.json_response(
+                request, {"error": SESSION_LIMIT_MESSAGE}, status=503
             )
 
-        # The per-offer transport authorizes nothing itself (auth already ran at
-        # this unified layer): drop the token + the static dir from its config.
-        transport = WebRTCTransport(replace(self._config, static_dir=None, auth_token=None))
-        transport._prepare_external_signaling(web)
+        transport = WebRTCTransport(self._config)
+        transport._prepare_external_signaling(self._web)
         key = id(transport)
         session_started = False
         try:
@@ -324,12 +255,8 @@ class WebRTCRoutes:
             # aiohttp runner cleanup) past the server shutdown deadline.
             await self._manager.remove(key, force=True)
             return False
-        # ``manager.add`` already STARTED the session. ``handle_offer``'s except
-        # only runs its unregister when ``session_started`` is True, and that flag
-        # is set by the caller AFTER this method returns — so any failure wiring up
-        # the remaining bookkeeping below (forwarder / cleanup task) would otherwise
-        # leave the started session registered forever (never stopped) with its gate
-        # slot orphaned. Unwind it here so a partial registration cannot leak.
+        # The session runs already, but ``handle_offer`` counts it as started only when
+        # this method returns. So a failure here must stop it, or it would never end.
         try:
             self._gate.track(key)
             if self._active_session_objs is not None:
@@ -345,13 +272,9 @@ class WebRTCRoutes:
             await self._unregister_session(key)
             raise
 
-    def _draining_response(self, request: Any) -> Any:
-        """Build the standard 503 response for an offer crossing shutdown."""
-        return self._web.Response(
-            status=503,
-            text=json.dumps({"error": "Server is shutting down"}),
-            content_type="application/json",
-            headers=self._cors_headers(request),
+    def _shutting_down(self, request: Any) -> Any:
+        return self._signaling.json_response(
+            request, {"error": "Server is shutting down"}, status=503
         )
 
     async def _reject_draining_offer(self, request: Any, transport: WebRTCTransport) -> Any:
@@ -359,7 +282,7 @@ class WebRTCRoutes:
         self._gate.reject()
         await transport.disconnect()
         self._gate.release()
-        return self._draining_response(request)
+        return self._shutting_down(request)
 
     async def _unregister_session(self, key: int) -> None:
         """Untrack a session that failed after being registered."""
@@ -484,27 +407,6 @@ class WebRTCRoutes:
         """Route drain teardown through the manager's keyed stop ownership."""
         await self._manager.remove(key, force=force)
 
-    # ── Config / stats / health / root / cors (shared, stateless) ─────
-
-    async def handle_config(self, request: Any) -> Any:
-        """``GET /config`` — STUN-only unless complete TURN auth is opted in."""
-        return await self._signaling().handle_config(request)
-
-    async def handle_stats(self, request: Any) -> Any:
-        """``POST /stats`` — sanitize + (optionally) persist a stats snapshot."""
-        return await self._signaling().handle_stats(request)
-
-    async def handle_health(self, request: Any) -> Any:
-        """``GET /health`` — capacity JSON spanning the shared gate."""
-        return await self._signaling().handle_health(request)
-
-    async def handle_root(self, request: Any) -> Any:
-        """``GET /`` — redirect to the bundled client, else a JSON endpoint hint."""
-        return await self._signaling().handle_root(request)
-
-    async def handle_cors_preflight(self, request: Any) -> Any:
-        return await self._signaling().handle_cors_preflight(request)
-
 
 async def _shutdown_standalone_webrtc(  # noqa: C901 - independent cleanup stages
     *,
@@ -535,11 +437,11 @@ async def _shutdown_standalone_webrtc(  # noqa: C901 - independent cleanup stage
 
     try:
         await site.stop()
-    except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+    except BaseException as exc:
         record_error(exc)
     try:
         await runner.cleanup()
-    except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+    except BaseException as exc:
         record_error(exc)
     try:
         await gate.drain(
@@ -549,12 +451,12 @@ async def _shutdown_standalone_webrtc(  # noqa: C901 - independent cleanup stage
             force_timeout_s=max(force_shutdown_timeout_s, 0.0),
             stop_for_key=routes._stop_managed_session,
         )
-    except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+    except BaseException as exc:
         if body_error is None:
             body_error = exc
     try:
         await routes.cancel_cleanup_tasks(timeout_s=max(force_shutdown_timeout_s, 0.0))
-    except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+    except BaseException as exc:
         if body_error is None:
             body_error = exc
     sweep_scope = RuntimeTaskScope(
@@ -585,7 +487,7 @@ async def _shutdown_standalone_webrtc(  # noqa: C901 - independent cleanup stage
             body_error = body_error or report_error
         finally:
             await sweep_scope.release_standalone_if_empty()
-    except BaseException as exc:  # noqa: BLE001 intentional boundary or best-effort cleanup
+    except BaseException as exc:
         if body_error is None:
             body_error = exc
 

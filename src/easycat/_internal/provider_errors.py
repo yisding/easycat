@@ -33,17 +33,15 @@ class ProviderErrorEmitter:
       tagged with (``STT`` or ``TTS``).
     - ``_provider_error_name`` — the ``provider`` string attached to the event.
 
-    and may override :meth:`_resolve_event_bus` to change where the bus comes
-    from (the default reads ``self._config.event_bus``; the STT base reads a
-    per-connection ``self._provider_event_bus`` instead).
-
-    With no event bus wired this is a no-op (the surrounding stage still records
-    a ``stage_error`` for any propagated exception).
+    The bus is the ``event_bus`` of ``self._config``, or else the one that the session
+    hands over with :meth:`set_event_bus`. Without any this is a no-op (the surrounding
+    stage still records a ``stage_error`` for any propagated exception).
     """
 
     # Subclasses set these. Defaults keep the mixin importable on its own.
     _error_stage: ErrorStage
     _provider_error_name: str = "unknown"
+    _session_event_bus: Any | None = None
 
     def _init_emit_tasks(self) -> None:
         """Initialize the lazily attached provider-event scope.
@@ -65,16 +63,17 @@ class ProviderErrorEmitter:
         """Attach provider-event work to its owning application lifecycle."""
         self._event_tasks.attach(parent, name=name)
 
-    def _ensure_emit_scope(self) -> RuntimeScope:
-        return self._event_tasks.ensure_scope()
+    def set_event_bus(self, event_bus: Any) -> None:
+        """Report errors on *event_bus*, unless the config names another one.
+
+        The config itself stays as it is, because its owner may share it between sessions.
+        """
+        self._session_event_bus = event_bus
 
     def _resolve_event_bus(self) -> Any | None:
-        """Return the event bus to emit on, or ``None`` to skip emission.
-
-        Default: the ``event_bus`` attribute of ``self._config``. The STT
-        WebSocket base overrides this to use a per-connection bus reference.
-        """
-        return getattr(getattr(self, "_config", None), "event_bus", None)
+        """Return the event bus to emit on, or ``None`` to skip emission."""
+        configured = getattr(getattr(self, "_config", None), "event_bus", None)
+        return configured if configured is not None else self._session_event_bus
 
     def _emit_provider_error(self, exc: BaseException, **context: Any) -> None:
         """Post a journal-visible ``Error`` event, with provider context.
@@ -118,10 +117,9 @@ class ProviderErrorEmitter:
             return
         current = asyncio.current_task()
         if current in scope.tasks(_PROVIDER_EVENT_TASK_NAME):
-            # An Error subscriber may initiate provider/session teardown from
-            # inside the tracked emit task. Do not await sibling emit tasks
-            # here either: another subscriber can be joining this same
-            # teardown, which would otherwise create a cross-task cycle.
+            # An ``Error`` handler may tear the provider down, and it runs in one of these tasks.
+            # Waiting for the others here could be a cycle: another handler may wait for this
+            # one.
             return
         await scope.drain(_PROVIDER_EVENT_TASK_NAME, suppress_errors=True)
         await self._event_tasks.release_standalone_if_empty()

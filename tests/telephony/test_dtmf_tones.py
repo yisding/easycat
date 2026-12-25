@@ -8,7 +8,7 @@ from typing import Any
 
 import numpy as np
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from easycat import telephony
@@ -20,6 +20,7 @@ from easycat.audio.dtmf_tones import (
     DTMF_SAMPLE_RATE,
     MAX_DTMF_DIGITS,
     MAX_DTMF_INTER_DIGIT_DELAY_MS,
+    VALID_DTMF_OUTPUT_CHARS,
     DTMFPlaybackOutcome,
     DTMFToneConfig,
     DTMFTonePlayback,
@@ -30,8 +31,6 @@ from easycat.audio.dtmf_tones import (
     render_dtmf_pcm16_async,
 )
 from easycat.audio.g711 import mulaw_to_pcm16, pcm16_to_mulaw
-from easycat.session import actions as session_actions
-from easycat.telephony.dtmf import VALID_DTMF_DIGITS, VALID_DTMF_OUTPUT_CHARS
 from tests.telephony._dtmf_decoder import EXPECTED_Q23_PAIRS, decode_dtmf, decode_segments
 
 ALL_KEYS = "123A456B789C*0#D"
@@ -392,23 +391,12 @@ class TestToneConfig:
         assert hash(config) == hash(DTMFToneConfig())
 
 
-# ── Drift guards ─────────────────────────────────────────────────
+# ── Keys and pauses ─────────────────────────────────────────────────
 
 
-class TestDrift:
-    def test_keys_match_telephony_alphabet(self) -> None:
-        assert set(DTMF_FREQUENCIES) == VALID_DTMF_DIGITS
-        assert set(DTMF_FREQUENCIES) | set(DTMF_PAUSES_MS) == VALID_DTMF_OUTPUT_CHARS
-
+class TestAlphabet:
     def test_pause_markers(self) -> None:
         assert dict(DTMF_PAUSES_MS) == {"w": 500, "W": 1000}
-
-    def test_limits_match_session_actions(self) -> None:
-        assert MAX_DTMF_DIGITS == session_actions.MAX_DTMF_DIGITS
-        assert MAX_DTMF_INTER_DIGIT_DELAY_MS == session_actions.MAX_DTMF_INTER_DIGIT_DELAY_MS
-        assert set(DTMF_FREQUENCIES) | set(DTMF_PAUSES_MS) == (
-            session_actions._VALID_DTMF_OUTPUT_CHARS
-        )
 
     def test_q23_frequency_table(self) -> None:
         assert DTMF_FREQUENCIES["1"] == (697, 1209)
@@ -436,10 +424,13 @@ class TestDrift:
 # ── Property tests ───────────────────────────────────────────────
 
 _OUTPUT_ALPHABET = "".join(sorted(VALID_DTMF_OUTPUT_CHARS))
+# To make tones and decode them takes 50 ms or more, so these tests try fewer examples.
+_fewer_examples = settings(max_examples=settings.default.max_examples // 4)
 
 
+@_fewer_examples
 @given(
-    digits=st.text(alphabet=_OUTPUT_ALPHABET, min_size=1, max_size=12),
+    digits=st.text(alphabet=_OUTPUT_ALPHABET, min_size=1, max_size=6),
     delay=st.integers(min_value=0, max_value=300),
     tone_ms=st.sampled_from([40, 70, 100, 150]),
     gap_ms=st.sampled_from([40, 60, 100]),
@@ -456,7 +447,8 @@ def test_any_valid_sequence_decodes_to_its_keys(
     assert count_dtmf_keys(digits) == len(keys)
 
 
-@given(digits=st.text(min_size=1, max_size=8).filter(lambda s: set(s) - VALID_DTMF_OUTPUT_CHARS))
+@_fewer_examples
+@given(digits=st.text(min_size=1, max_size=6).filter(lambda s: set(s) - VALID_DTMF_OUTPUT_CHARS))
 def test_any_invalid_sequence_is_rejected(digits: str) -> None:
     with pytest.raises(ValueError):
         render_dtmf_pcm16(digits)

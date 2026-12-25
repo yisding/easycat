@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import sys
-import types
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +11,7 @@ import pytest
 
 from easycat.testing.turns import load_bundle
 from tests.teaching import _script_runner as script_runner
+from tests.teaching._lessons import load_script
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CHAPTER = REPO_ROOT / "docs" / "teaching" / "12-evals-and-latency"
@@ -29,29 +27,12 @@ WAITS = {
 }
 
 
-@pytest.fixture(autouse=True)
-def _chapter_siblings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    monkeypatch.syspath_prepend(str(CHAPTER))
-    yield
-    sys.modules.pop("latency_budget", None)
-
-
-def _load_chapter_module(filename: str) -> types.ModuleType:
-    path = CHAPTER / filename
-    spec = importlib.util.spec_from_file_location(f"teaching_ch12_{path.stem}", path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
 def _records(name: str) -> list[dict[str, Any]]:
     return list(load_bundle(CHAPTER / "bundles" / f"{name}.bundle").records())
 
 
 def test_every_fixture_splits_into_the_three_parts_of_the_wait() -> None:
-    budget = _load_chapter_module("latency_budget.py")
+    budget = load_script(CHAPTER / "latency_budget.py")
 
     assert {path.stem for path in (CHAPTER / "bundles").glob("*.bundle")} == set(WAITS)
     for name, expected in WAITS.items():
@@ -59,7 +40,7 @@ def test_every_fixture_splits_into_the_three_parts_of_the_wait() -> None:
 
 
 def test_turn_total_latency_leaves_out_the_end_of_turn_wait() -> None:
-    budget = _load_chapter_module("latency_budget.py")
+    budget = load_script(CHAPTER / "latency_budget.py")
     for name in WAITS:
         records = _records(name)
         recorded = [r["data"]["value"] for r in records if r["name"] == "turn_total_latency_ms"]
@@ -69,7 +50,7 @@ def test_turn_total_latency_leaves_out_the_end_of_turn_wait() -> None:
 
 
 def test_split_the_wait_keeps_the_last_pause_and_refuses_silent_turns() -> None:
-    split = _load_chapter_module("latency_budget.py").split_the_wait
+    split = load_script(CHAPTER / "latency_budget.py").split_the_wait
 
     def record(ms: int, name: str) -> dict[str, Any]:
         return {"name": name, "timing": {"mono_ns": ms * 1_000_000}}
@@ -90,7 +71,7 @@ def test_split_the_wait_keeps_the_last_pause_and_refuses_silent_turns() -> None:
 
 
 def test_budget_names_the_slow_part_and_not_the_length_of_the_reply(capsys) -> None:
-    budget = _load_chapter_module("latency_budget.py")
+    budget = load_script(CHAPTER / "latency_budget.py")
 
     budget.show(CHAPTER / "bundles" / "turn_02_slow_agent.bundle")
     output = capsys.readouterr().out

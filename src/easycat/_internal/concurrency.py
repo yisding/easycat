@@ -1,9 +1,9 @@
-"""Leaf concurrency primitives with explicit survivor ownership.
+"""Limited waits for tasks, and a place for the tasks that do not end in time.
 
-This module intentionally has no intra-package imports. It is the low-level
-home for cancellation bookkeeping and for work that may outlive a bounded
-teardown wait. Higher-level lifecycle scopes add policy; these types only
-provide ownership, admission, and settlement mechanics.
+A provider's cleanup can ignore its cancellation. The waits here give up at a deadline
+and *park* such a task: a registry keeps a reference to it until it ends, and allows only
+so many of them. :mod:`easycat._internal.task_scope` builds on this and decides who waits
+for how long. This module imports nothing from the rest of the package.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import asyncio
 import contextlib
 import inspect
 import logging
-from collections.abc import AsyncIterator, Callable, Coroutine, Mapping
+from collections.abc import AsyncIterator, Callable, Coroutine
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Generic, TypeVar, cast
@@ -23,7 +23,6 @@ __all__ = [
     "HardTimeoutStatus",
     "LifecycleGate",
     "OwnedTask",
-    "OwnedTaskMetadata",
     "OwnerState",
     "ReservationState",
     "RuntimeSupervisor",
@@ -32,7 +31,6 @@ __all__ = [
     "aclose_quietly",
     "checkpoint_pending_cancellation",
     "hard_timeout",
-    "reap",
     "shielded_cleanup",
     "start_owned",
 ]
@@ -40,7 +38,6 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
-JournalCallback = Callable[[str, Mapping[str, object]], None]
 
 
 class ReservationState(StrEnum):
@@ -77,27 +74,12 @@ class SurvivorCapacityError(RuntimeError):
 
 
 @dataclass(frozen=True, slots=True)
-class OwnedTaskMetadata:
-    """Stable, owner-object-free metadata retained by a runtime supervisor."""
-
-    reservation_id: int
-    root_id: str
-    owner_id: str
-    task_name: str
-    state: ReservationState
-
-
-@dataclass(frozen=True, slots=True)
 class CleanupSettlement(Generic[_T]):
     """Result of cleanup joined despite caller cancellation requests."""
 
     result: _T | None
     error: BaseException | None
     cancellation_requests: int
-
-    @property
-    def succeeded(self) -> bool:
-        return self.error is None
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,10 +88,6 @@ class HardTimeoutOutcome:
 
     status: HardTimeoutStatus
     error: BaseException | None = None
-
-    @property
-    def completed(self) -> bool:
-        return self.status is HardTimeoutStatus.COMPLETED
 
 
 @dataclass(slots=True)
@@ -120,15 +98,6 @@ class _Reservation:
     task_name: str
     state: ReservationState = ReservationState.RESERVED
     task: asyncio.Task[Any] | None = None
-
-    def metadata(self) -> OwnedTaskMetadata:
-        return OwnedTaskMetadata(
-            reservation_id=self.reservation_id,
-            root_id=self.root_id,
-            owner_id=self.owner_id,
-            task_name=self.task_name,
-            state=self.state,
-        )
 
 
 async def checkpoint_pending_cancellation(task: asyncio.Task[Any] | None = None) -> None:
@@ -147,16 +116,10 @@ class RuntimeSupervisor:
     string metadata, never lifecycle owner objects.
     """
 
-    def __init__(
-        self,
-        *,
-        capacity: int,
-        journal: JournalCallback | None = None,
-    ) -> None:
+    def __init__(self, *, capacity: int) -> None:
         if capacity < 1:
             raise ValueError("RuntimeSupervisor capacity must be positive")
         self.capacity = capacity
-        self._journal = journal
         self._reservations: dict[int, _Reservation] = {}
         self._next_reservation_id = 1
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -167,41 +130,11 @@ class RuntimeSupervisor:
 
     @property
     def survivor_count(self) -> int:
-        return sum(
-            reservation.state is ReservationState.PARKED
-            for reservation in self._reservations.values()
-        )
-
-    def reservations(self) -> tuple[OwnedTaskMetadata, ...]:
-        """Return stable metadata for all charged reservations."""
-        return tuple(item.metadata() for item in self._reservations.values())
-
-    def survivors(self) -> tuple[OwnedTaskMetadata, ...]:
-        """Return stable metadata for parked survivors."""
-        return tuple(
-            item.metadata()
-            for item in self._reservations.values()
-            if item.state is ReservationState.PARKED
-        )
-
-    def tasks(self) -> tuple[asyncio.Task[Any], ...]:
-        """Return the tasks strongly anchored by this runtime."""
-        return tuple(
-            reservation.task
-            for reservation in self._reservations.values()
-            if reservation.task is not None
-        )
+        return sum(r.state is ReservationState.PARKED for r in self._reservations.values())
 
     def _reserve(self, *, root_id: str, owner_id: str, task_name: str) -> _Reservation:
         self._bind_running_loop()
         if self.active_count >= self.capacity:
-            self._emit(
-                "owned_task_rejected",
-                root_id=root_id,
-                owner_id=owner_id,
-                task_name=task_name,
-                quota="runtime",
-            )
             raise SurvivorCapacityError("runtime", self.capacity)
         reservation = _Reservation(
             reservation_id=self._next_reservation_id,
@@ -211,26 +144,22 @@ class RuntimeSupervisor:
         )
         self._next_reservation_id += 1
         self._reservations[reservation.reservation_id] = reservation
-        self._emit_transition(reservation)
         return reservation
 
     def _activate(self, reservation: _Reservation, task: asyncio.Task[Any]) -> None:
         self._require_state(reservation, ReservationState.RESERVED)
         reservation.task = task
         reservation.state = ReservationState.ACTIVE
-        self._emit_transition(reservation)
 
     def _park(self, reservation: _Reservation) -> None:
         self._require_state(reservation, ReservationState.ACTIVE)
         reservation.state = ReservationState.PARKED
-        self._emit_transition(reservation)
 
-    def _release(self, reservation: _Reservation, *, reason: str) -> None:
+    def _release(self, reservation: _Reservation) -> None:
         if reservation.state is ReservationState.RELEASED:
             return
         reservation.state = ReservationState.RELEASED
         self._reservations.pop(reservation.reservation_id, None)
-        self._emit_transition(reservation, reason=reason)
 
     def _bind_running_loop(self) -> None:
         loop = asyncio.get_running_loop()
@@ -238,28 +167,6 @@ class RuntimeSupervisor:
             self._loop = loop
         elif self._loop is not loop:
             raise RuntimeError("RuntimeSupervisor cannot span event loops")
-
-    def _emit_transition(self, reservation: _Reservation, *, reason: str | None = None) -> None:
-        data: dict[str, object] = {
-            "reservation_id": reservation.reservation_id,
-            "root_id": reservation.root_id,
-            "owner_id": reservation.owner_id,
-            "task_name": reservation.task_name,
-            "state": reservation.state.value,
-        }
-        if reason is not None:
-            data["reason"] = reason
-        self._emit("owned_task_transition", **data)
-
-    def _emit(self, event: str, **data: object) -> None:
-        if self._journal is None:
-            return
-        try:
-            self._journal(event, data)
-        except asyncio.CancelledError:
-            logger.exception("Concurrency journal callback raised cancellation for %s", event)
-        except Exception:
-            logger.exception("Concurrency journal callback failed for %s", event)
 
     @staticmethod
     def _require_state(reservation: _Reservation, expected: ReservationState) -> None:
@@ -295,14 +202,6 @@ class SurvivorRegistry:
     def active_count(self) -> int:
         return len(self._reservations)
 
-    @property
-    def drained(self) -> bool:
-        return not self._reservations
-
-    def for_child(self) -> SurvivorRegistry:
-        """Return the registry child lifecycle scopes must share."""
-        return self
-
     def owner_state(self, owner_id: str) -> OwnerState:
         return self._owner_states.get(owner_id, OwnerState.OPEN)
 
@@ -312,12 +211,6 @@ class SurvivorRegistry:
         has_work = any(item.owner_id == owner_id for item in self._reservations.values())
         state = OwnerState.CLOSED_WITH_SURVIVORS if has_work else OwnerState.CLOSED
         self._owner_states[owner_id] = state
-        self.supervisor._emit(
-            "owned_task_owner_closed",
-            root_id=self.root_id,
-            owner_id=owner_id,
-            state=state.value,
-        )
         return state
 
     def forget_closed_owner(self, owner_id: str) -> bool:
@@ -330,19 +223,11 @@ class SurvivorRegistry:
         self._owner_states.pop(owner_id, None)
         return True
 
-    def reservations(self, owner_id: str | None = None) -> tuple[OwnedTaskMetadata, ...]:
-        return tuple(
-            item.metadata()
+    def has_survivors(self, owner_id: str) -> bool:
+        """Whether *owner_id* still has a task parked past its deadline."""
+        return any(
+            item.state is ReservationState.PARKED and item.owner_id == owner_id
             for item in self._reservations.values()
-            if owner_id is None or item.owner_id == owner_id
-        )
-
-    def survivors(self, owner_id: str | None = None) -> tuple[OwnedTaskMetadata, ...]:
-        return tuple(
-            item.metadata()
-            for item in self._reservations.values()
-            if item.state is ReservationState.PARKED
-            and (owner_id is None or item.owner_id == owner_id)
         )
 
     def owned_tasks(self, owner_id: str | None = None) -> tuple[OwnedTask[Any], ...]:
@@ -358,14 +243,10 @@ class SurvivorRegistry:
         self._validate_label("task_name", task_name)
         if self.owner_state(owner_id) is not OwnerState.OPEN:
             raise RuntimeError(f"Lifecycle owner {owner_id!r} is closed")
+        # A task can be done before its callback gave the reservation back.
+        for owned in self.owned_tasks():
+            owned._settle()
         if self.active_count >= self.capacity:
-            self.supervisor._emit(
-                "owned_task_rejected",
-                root_id=self.root_id,
-                owner_id=owner_id,
-                task_name=task_name,
-                quota="root",
-            )
             raise SurvivorCapacityError("root", self.capacity)
         reservation = self.supervisor._reserve(
             root_id=self.root_id,
@@ -383,23 +264,17 @@ class SurvivorRegistry:
         self.supervisor._park(reservation)
         self._owner_states[reservation.owner_id] = OwnerState.CLOSED_WITH_SURVIVORS
 
-    def _release(self, reservation: _Reservation, *, reason: str) -> None:
+    def _release(self, reservation: _Reservation) -> None:
         if reservation.state is ReservationState.RELEASED:
             return
         owner_id = reservation.owner_id
         self._reservations.pop(reservation.reservation_id, None)
         self._owned.pop(reservation.reservation_id, None)
-        self.supervisor._release(reservation, reason=reason)
+        self.supervisor._release(reservation)
         if self.owner_state(owner_id) is OwnerState.CLOSED_WITH_SURVIVORS and not any(
             item.owner_id == owner_id for item in self._reservations.values()
         ):
             self._owner_states[owner_id] = OwnerState.CLOSED
-            self.supervisor._emit(
-                "owned_task_owner_closed",
-                root_id=self.root_id,
-                owner_id=owner_id,
-                state=OwnerState.CLOSED.value,
-            )
 
     @staticmethod
     def _validate_label(label: str, value: str) -> None:
@@ -433,10 +308,6 @@ class OwnedTask(Generic[_T]):
     def task_name(self) -> str:
         return self._reservation.task_name
 
-    @property
-    def metadata(self) -> OwnedTaskMetadata:
-        return self._reservation.metadata()
-
     def cancel(self) -> bool:
         return self.task.cancel()
 
@@ -459,8 +330,7 @@ class OwnedTask(Generic[_T]):
         if self.state is ReservationState.RELEASED or not self.task.done():
             return
         _task_exception(self.task)
-        prior_state = self.state
-        self.registry._release(self._reservation, reason=f"{prior_state.value}_settled")
+        self.registry._release(self._reservation)
 
 
 class LifecycleGate:
@@ -517,10 +387,6 @@ async def start_owned(
     await checkpoint_pending_cancellation(current)
     reservation = registry._reserve(owner_id=owner_id, task_name=task_name)
     try:
-        # The injected journal hook may synchronously request caller
-        # cancellation while recording ``reserved``. Deliver that request
-        # before the factory can acquire resources.
-        await checkpoint_pending_cancellation(current)
         coroutine = factory()
         if isinstance(coroutine, asyncio.Future):
             raise TypeError("start_owned cannot adopt an already-running task or future")
@@ -532,7 +398,7 @@ async def start_owned(
             coroutine.close()
             raise
     except BaseException:
-        registry._release(reservation, reason="factory_failed")
+        registry._release(reservation)
         raise
 
     owned = OwnedTask(task, registry=registry, reservation=reservation)
@@ -548,39 +414,6 @@ async def start_owned(
         owned.park()
         raise
     return owned
-
-
-async def reap(owned: OwnedTask[Any], *, timeout: float | None = None) -> BaseException | None:
-    """Cancel and await a child while preserving the caller's cancellation."""
-    current = await _checkpoint_or_park_on_cancel(owned)
-    cancellation_requests = current.cancelling() if current is not None else 0
-    child_error: BaseException | None = None
-
-    if not owned.task.done():
-        owned.task.cancel()
-    try:
-        if timeout is None:
-            await asyncio.shield(owned.task)
-        else:
-            done, _pending = await asyncio.wait({owned.task}, timeout=max(timeout, 0.0))
-            if owned.task not in done:
-                owned.park()
-                child_error = TimeoutError(f"Timed out reaping task {owned.task_name!r}")
-    except asyncio.CancelledError as exc:
-        if current is not None and current.cancelling() > cancellation_requests:
-            owned.park()
-            raise
-        child_error = exc
-    except BaseException as exc:  # noqa: BLE001 - caller chooses child-exception policy
-        child_error = exc
-
-    if owned.task.done():
-        owned._settle()
-        if child_error is None:
-            child_error = _task_exception(owned.task)
-
-    await _checkpoint_or_park_on_cancel(owned, current=current)
-    return child_error
 
 
 async def hard_timeout(owned: OwnedTask[Any], deadline: float) -> HardTimeoutOutcome:
@@ -636,7 +469,7 @@ async def shielded_cleanup(  # noqa: C901 - cancellation loop is intentionally e
         except BaseException:
             coroutine.close()
             raise
-    except BaseException as exc:  # noqa: BLE001 - settlement carries cancellation too
+    except BaseException as exc:  # settlement carries cancellation too
         return CleanupSettlement(result=None, error=exc, cancellation_requests=0)
 
     current = asyncio.current_task()
@@ -657,7 +490,7 @@ async def shielded_cleanup(  # noqa: C901 - cancellation loop is intentionally e
                 break
             cancellation_requests += count - last_seen
             last_seen = count
-        except BaseException:  # noqa: BLE001 - inspect the task after the join loop
+        except BaseException:  # inspect the task after the join loop
             break
 
     try:

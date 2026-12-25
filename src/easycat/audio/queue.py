@@ -1,8 +1,4 @@
-"""Bounded audio queues with configurable drop policies.
-
-Provides BoundedAudioQueue for both inbound (mic -> processing) and
-outbound (TTS -> playback) audio, preventing unbounded memory growth.
-"""
+"""A queue of audio that cannot grow without limit, for both directions of a call."""
 
 from __future__ import annotations
 
@@ -13,7 +9,7 @@ from collections import deque
 from collections.abc import Callable
 
 from easycat._internal import telemetry
-from easycat._internal.numeric import is_finite_number
+from easycat._internal.numeric import require_non_negative_number, require_positive_int
 from easycat.audio.format import AudioChunk
 
 logger = logging.getLogger(__name__)
@@ -29,12 +25,7 @@ class DropPolicy(enum.Enum):
 
 
 class BoundedAudioQueue:
-    """Bounded queue for audio chunks with configurable overflow policy.
-
-    Used for both inbound (mic -> processing) and outbound (TTS -> playback)
-    audio. Prevents unbounded memory growth during slow consumers or fast
-    producers.
-    """
+    """A queue of audio chunks that drops or waits when it is full (see :class:`DropPolicy`)."""
 
     def __init__(
         self,
@@ -44,12 +35,10 @@ class BoundedAudioQueue:
         name: str = "audio_queue",
         on_drop: DropCallback | None = None,
     ) -> None:
-        if isinstance(max_size, bool) or not isinstance(max_size, int) or max_size <= 0:
-            raise ValueError("max_size must be a positive integer")
+        require_positive_int("max_size", max_size)
         if not isinstance(policy, DropPolicy):
             raise ValueError("policy must be a DropPolicy")  # noqa: TRY004 domain-specific validation error
-        if not is_finite_number(block_timeout) or block_timeout < 0:
-            raise ValueError("block_timeout must be a finite non-negative number")
+        require_non_negative_number("block_timeout", block_timeout)
         self._max_size = max_size
         self._policy = policy
         self._block_timeout = block_timeout
@@ -62,10 +51,7 @@ class BoundedAudioQueue:
         self._closed = False
         self._drops = 0
         self._turn_id: int = 0
-        # ``on_drop(name, kind, queue_len, total_drops)`` is called when
-        # a chunk is dropped so Session can journal backpressure events
-        # without polling ``drops`` — useful for bundle readers that
-        # need to correlate audio gaps to queue pressure.
+        # Called as ``on_drop(name, kind, queue_len, total_drops)``. The session records it.
         self._on_drop = on_drop
 
     def _note_drop(self, kind: str) -> None:
@@ -171,9 +157,7 @@ class BoundedAudioQueue:
             except TimeoutError:
                 return self._reject("block_timeout", "block timed out, dropping")
 
-            # A get wakes every producer. Serialize the re-check so only one
-            # claims each newly available slot; a producer that loses this
-            # race waits again for the remainder of its original budget.
+            # Each ``get`` wakes everybody who waits, but there is room for one.
             async with self._put_lock:
                 if self._closed:
                     return False

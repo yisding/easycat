@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pytest
 
-from easycat.agents import journal_interruption
 from easycat.agents.base import (
     AgentBridgeEvent,
     AgentRecorder,
@@ -18,12 +17,7 @@ from easycat.agents.base import (
 from easycat.testing import AgentBridgeContractSuite, RecordingAgentRecorder
 from tests.contracts.provider_surface_matrix import PROVIDER_SURFACE_CONTRACTS
 
-pytestmark = [
-    pytest.mark.contract,
-    pytest.mark.agent_bridge,
-    pytest.mark.surface_agent,
-    pytest.mark.provider("offline-fake"),
-]
+pytestmark = pytest.mark.contract
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -42,16 +36,14 @@ class _ContractBridge:
         cursor = ExecutionCursor(unit_id="agent-1", unit_kind=UnitKind.AGENT)
         tool_cursor = ExecutionCursor(
             unit_id="tool-1",
-            unit_kind=UnitKind.TOOL_CALL,
+            unit_kind=UnitKind.WORKFLOW_NODE,
             parent_unit_id="agent-1",
         )
         recorder.record_unit_entered(cursor)
         recorder.record_unit_entered(tool_cursor)
         try:
             recorder.record_tool_call("start", "lookup", call_id="call-1")
-            recorder.record_tool_call(
-                "result", "lookup", result_ref="result-ref", call_id="call-1"
-            )
+            recorder.record_tool_call("result", "lookup", call_id="call-1")
             recorder.record_framework_handoff("agent-1", "agent-2", reason="handoff")
             recorder.record_state_snapshot("snapshot-ref", payload=b'{"history_len":0}')
             self.history.append(turn_input.text)
@@ -68,8 +60,8 @@ class _ContractBridge:
             )
             yield AgentBridgeEvent(kind="done", text="hello")
         finally:
-            recorder.record_unit_exited(tool_cursor.with_committable(True), reason=None)
-            recorder.record_unit_exited(cursor.with_committable(True), reason=None)
+            recorder.record_unit_exited(tool_cursor.as_committable(), reason=None)
+            recorder.record_unit_exited(cursor.as_committable(), reason=None)
 
     def snapshot_state(self) -> FrameworkStateSnapshot:
         return FrameworkStateSnapshot(fields={"history": list(self.history)}, kind="fake")
@@ -160,19 +152,12 @@ def test_agent_bridge_contract_matrix_adapters_are_importable_or_expected_skip()
             module = importlib.import_module(module_name)
         except ImportError:
             assert row.required_extra
-            assert row.expected_skip_reason
             continue
         assert getattr(module, class_name)
 
 
 class TestAgentBridgeContractSuite(AgentBridgeContractSuite):
-    """Run the shipped bridge-author kit suite against the offline fake.
-
-    The event-grammar and journal-protocol assertions live in
-    :class:`easycat.testing.AgentBridgeContractSuite` so this file and the
-    installable kit cannot drift; only fake-specific exact-sequence checks
-    are added below.
-    """
+    """The suite that ``easycat.testing`` ships, and the exact order of the events."""
 
     provider_factory = _ContractBridge
 
@@ -234,67 +219,3 @@ class TestDeferredIdentityAgentBridgeContractSuite(AgentBridgeContractSuite):
 
     async def settle_interruption(self, provider: _DeferredIdentityContractBridge) -> None:
         await provider.aclose()
-
-
-def test_journal_interruption_swallows_a_failure_after_the_change() -> None:
-    """A journal failure after the change must not escape or undo it.
-
-    Once ``record_state_committed`` has succeeded and the mutation has been
-    applied, a degraded journal raising on the post-snapshot /
-    ``record_cancellation_boundary`` write must be logged and swallowed —
-    the mutation already stands, so re-raising would surface a spurious
-    error for a barge-in that actually completed.
-    """
-
-    class _FailingBoundaryRecorder(RecordingAgentRecorder):
-        def record_cancellation_boundary(self, reason: str | None = None) -> None:
-            raise RuntimeError("journal degraded")
-
-    recorder = _FailingBoundaryRecorder()
-    applied: list[bool] = []
-
-    # Must not raise even though record_cancellation_boundary blows up.
-    changed = journal_interruption(
-        recorder,
-        kind="interrupt_truncate",
-        state_ref="contract",
-        serialize_state=lambda: b"{}",
-        change=lambda: applied.append(True),
-    )
-
-    # The mutation applied and the commit was journaled before the failure.
-    assert changed is True
-    assert applied == [True]
-    record_kinds = recorder.kinds()
-    assert "state_committed" in record_kinds
-    # The post-mutation snapshot write precedes the failing boundary write,
-    # so it is recorded; the boundary write raised and was swallowed.
-    assert record_kinds == ["state_snapshot", "state_committed", "state_snapshot"]
-
-
-def test_journal_interruption_skips_the_change_when_the_commit_fails() -> None:
-    """A degraded journal at the commit step skips the mutation entirely."""
-
-    class _FailingCommitRecorder(RecordingAgentRecorder):
-        def record_state_committed(
-            self,
-            mutation_kind: str,
-            pre_state_ref: str | None = None,
-            post_state_ref: str | None = None,
-        ) -> None:
-            raise RuntimeError("journal degraded")
-
-    recorder = _FailingCommitRecorder()
-    applied: list[bool] = []
-
-    changed = journal_interruption(
-        recorder,
-        kind="interrupt_truncate",
-        state_ref="contract",
-        serialize_state=lambda: b"{}",
-        change=lambda: applied.append(True),
-    )
-
-    # Commit failed → mutation must not have been applied.
-    assert changed is False
-    assert applied == []

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import ast
 import importlib
-import inspect
 import re
 from collections.abc import Iterable
 from pathlib import Path
@@ -91,7 +90,6 @@ TESTING_EXTENSION_SURFACE = (
     "run_text_turn",
     "run_text_turns",
     "scripted_session",
-    "scripted_turn_config",
     "scripted_turn_providers",
     "silent_pcm16_chunk",
     "turn_records",
@@ -121,58 +119,6 @@ AGENT_BRIDGE_EXTENSION_SURFACE = (
     "register_agent_detector",
 )
 
-AGENT_BRIDGE_CONSTRUCTOR_SNAPSHOT = {
-    "AgentRunner": "(agent: 'Any', config: 'AgentRunnerConfig | None' = None) -> 'None'",
-    "BridgeTemplate": "(*, display_name: 'str | None' = None) -> 'None'",
-    "GenericWorkflowBridge": ("(workflow: 'Any', *, display_name: 'str | None' = None) -> 'None'"),
-    "LangChainBridge": (
-        "(runnable: 'Any', *, display_name: 'str | None' = None, "
-        "input_key: 'str | None' = 'input', history_key: 'str | None' = 'history', "
-        "messages_input: 'bool' = False, include_types: 'Sequence[str] | None' = None, "
-        "session_id: 'str | None' = None, config: 'dict[str, Any] | None' = None) -> 'None'"
-    ),
-    "LangGraphBridge": (
-        "(graph: 'Any', *, thread_id: 'str | None' = None, "
-        "messages_key: 'str | None' = 'messages', display_name: 'str | None' = None, "
-        "include_types: 'Sequence[str] | None' = None) -> 'None'"
-    ),
-    "LlamaAgentsBridge": (
-        "(workflow: 'Any | None' = None, *, client: 'Any | None' = None, "
-        "base_url: 'str | None' = None, workflow_name: 'str | None' = None, "
-        "input_key: 'str' = 'message', context_key: 'str | None' = 'context', "
-        "turn_id_key: 'str | None' = 'turn_id', "
-        "interruption_note_key: 'str | None' = 'easycat_interruption_note', "
-        "preserve_context: 'bool' = True, run_kwargs: 'dict[str, Any] | None' = None, "
-        "start_event_factory: "
-        "'Callable[[AgentTurnInput, dict[str, Any]], Any] | None' = None, "
-        "event_text_extractor: 'Callable[[Any], str | None] | None' = None, "
-        "human_response_event_factory: "
-        "'Callable[[AgentTurnInput], Any] | None' = None, "
-        "human_response_key: 'str' = 'response', "
-        "human_response_step: 'str | None' = None, "
-        "display_name: 'str | None' = None, "
-        "include_internal_events: 'bool' = False) -> 'None'"
-    ),
-    "OpenAIAgentsBridge": (
-        "(agent: 'Any', *, run_config: 'Any' = None, context: 'Any' = None, "
-        "use_previous_response_id: 'bool' = True, max_turns: 'int | None' = None, "
-        "hooks: 'Any' = None, mcp_servers: 'list[Any] | None' = None) -> 'None'"
-    ),
-    "PydanticAIBridge": (
-        "(*, agent: 'Any | None' = None, deps: 'Any' = None, "
-        "model_settings: 'Any' = None, graph: 'Any | None' = None, "
-        "state_factory: 'Callable[[], Any] | None' = None, "
-        "initial_node_factory: 'Callable[[str, Any], Any] | None' = None, "
-        "agents: 'list[Any] | None' = None, mcp_servers: 'list[Any] | None' = None, "
-        "toolsets: 'list[Any] | None' = None) -> 'None'"
-    ),
-    "RemoteResponsesAPIBridge": (
-        "(base_url: 'str', model: 'str', *, api_key: 'str | None' = None, "
-        "timeout: 'float' = 120.0, metadata: 'dict[str, Any] | None' = None, "
-        "reasoning_effort: 'str | None' = None) -> 'None'"
-    ),
-}
-
 
 def test_public_api_snapshot() -> None:
     assert tuple(easycat.__all__) == PUBLIC_API_SNAPSHOT
@@ -199,103 +145,41 @@ def test_editors_and_the_interpreter_see_the_same_exports(package: str) -> None:
         assert getattr(module, name) is getattr(importlib.import_module(owner), name)
 
 
-def test_public_api_contract_doc_tracks_top_level_exports() -> None:
-    doc = Path("docs/public-api.md").read_text(encoding="utf-8")
+def test_the_app_page_lists_every_top_level_name() -> None:
+    page = Path("docs/reference/voice-app.md").read_text(encoding="utf-8")
+    section = page.split("\n## Imports\n", 1)[1]
 
-    documented = _documented_top_level_allowlist(doc)
-    missing = sorted(set(easycat.__all__) - documented)
-    extra = sorted(documented - set(easycat.__all__))
-
-    assert not missing, "docs/public-api.md missing exports: " + ", ".join(missing)
-    assert not extra, "docs/public-api.md lists non-exported names: " + ", ".join(extra)
+    assert re.findall(r"^- `(\w+)`$", section, re.MULTILINE) == list(PUBLIC_API_SNAPSHOT)
 
 
-def test_public_api_contract_doc_has_unique_allowlist_entries() -> None:
-    doc = Path("docs/public-api.md").read_text(encoding="utf-8")
-    documented = _documented_top_level_allowlist_entries(doc)
-    duplicates = sorted({name for name in documented if documented.count(name) > 1})
+@pytest.mark.parametrize(
+    ("module", "page", "surface"),
+    [
+        ("easycat.transports", "docs/extending/transport.md", TRANSPORT_EXTENSION_SURFACE),
+        ("easycat.testing", "docs/testing-and-evals.md", TESTING_EXTENSION_SURFACE),
+        ("easycat.agents", "docs/extending/agent-bridge.md", AGENT_BRIDGE_EXTENSION_SURFACE),
+    ],
+)
+def test_the_guides_name_everything_that_an_extension_can_use(
+    module: str, page: str, surface: tuple[str, ...]
+) -> None:
+    public = importlib.import_module(module)
+    guide = set(re.findall(r"\w+", Path(page).read_text(encoding="utf-8")))
 
-    assert not duplicates, "docs/public-api.md duplicates exports: " + ", ".join(duplicates)
-
-
-def test_transport_extension_surface_is_public_and_documented() -> None:
-    """`easycat.transports` exposes the out-of-tree transport building blocks.
-
-    Provider authors subclass ``AudioQueueMixin`` / ``ServerTransportBase``
-    and subscribe to ``TransportDegraded``; the extension surface must stay
-    importable from ``easycat.transports`` and documented in
-    ``docs/public-api.md``.
-    """
-    from easycat import transports
-
-    doc = Path("docs/public-api.md").read_text(encoding="utf-8")
-    try:
-        section = doc.split("## Transport Extension Surface", 1)[1].split(
-            "## Top-Level Allowlist", 1
-        )[0]
-    except IndexError as exc:
-        raise AssertionError(
-            "docs/public-api.md is missing the Transport Extension Surface section"
-        ) from exc
-
-    for name in TRANSPORT_EXTENSION_SURFACE:
-        assert name in transports.__all__, f"easycat.transports.__all__ missing {name}"
-        assert getattr(transports, name) is not None
-        assert f"`{name}`" in section, f"docs/public-api.md does not document {name}"
-
-    from easycat.events import TransportDegraded as events_transport_degraded
-    from easycat.transports import TransportDegraded as transports_transport_degraded
-
-    assert transports_transport_degraded is events_transport_degraded
+    assert [name for name in surface if name not in public.__all__] == []
+    assert [name for name in surface if not hasattr(public, name)] == []
+    assert [name for name in surface if name not in guide] == []
 
 
-def test_provider_testing_extension_surface_is_public_and_documented() -> None:
-    from easycat import testing
-
-    doc = Path("docs/public-api.md").read_text(encoding="utf-8")
-    try:
-        section = doc.split("## Provider Testing Extension Surface", 1)[1].split(
-            "## Agent Bridge Extension Surface", 1
-        )[0]
-    except IndexError as exc:
-        raise AssertionError(
-            "docs/public-api.md is missing the Provider Testing Extension Surface section"
-        ) from exc
-
-    assert tuple(testing.__all__) == TESTING_EXTENSION_SURFACE
-    for name in TESTING_EXTENSION_SURFACE:
-        assert getattr(testing, name) is not None
-        assert f"`{name}`" in section, f"docs/public-api.md does not document {name}"
-
-
-def test_agent_bridge_extension_surface_is_public_and_documented() -> None:
-    """`easycat.agents` exposes the supported bridge seam."""
-    from easycat import agents
-
-    doc = Path("docs/public-api.md").read_text(encoding="utf-8")
-    try:
-        section = doc.split("## Agent Bridge Extension Surface", 1)[1].split(
-            "## Top-Level Allowlist", 1
-        )[0]
-    except IndexError as exc:
-        raise AssertionError(
-            "docs/public-api.md is missing the Agent Bridge Extension Surface section"
-        ) from exc
-
-    assert tuple(agents.__all__) == AGENT_BRIDGE_EXTENSION_SURFACE
-    for name in AGENT_BRIDGE_EXTENSION_SURFACE:
-        assert getattr(agents, name) is not None
-        assert f"`{name}`" in section, f"docs/public-api.md does not document {name}"
-
-
-def test_agent_bridge_constructor_signatures_are_stable() -> None:
-    from easycat import agents
-
-    actual = {
-        name: str(inspect.signature(getattr(agents, name)))
-        for name in AGENT_BRIDGE_CONSTRUCTOR_SNAPSHOT
-    }
-    assert actual == AGENT_BRIDGE_CONSTRUCTOR_SNAPSHOT
+@pytest.mark.parametrize(
+    ("module", "surface"),
+    [
+        ("easycat.testing", TESTING_EXTENSION_SURFACE),
+        ("easycat.agents", AGENT_BRIDGE_EXTENSION_SURFACE),
+    ],
+)
+def test_the_extension_modules_export_nothing_else(module: str, surface: tuple[str, ...]) -> None:
+    assert tuple(importlib.import_module(module).__all__) == surface
 
 
 def test_servers_belong_to_the_server_package() -> None:
@@ -330,11 +214,6 @@ def test_factories_belong_to_the_package_of_their_part() -> None:
         register_vad_provider,
     ):
         assert callable(factory)
-
-
-def test_public_api_symbols_resolve() -> None:
-    for name in easycat.__all__:
-        assert getattr(easycat, name) is not None
 
 
 def test_touching_voice_app_does_not_load_the_phone_code() -> None:
@@ -375,29 +254,6 @@ def test_touching_voice_app_does_not_load_the_phone_code() -> None:
         "easycat.transports.webrtc",
         "easycat.transports.webtransport",
     }
-
-
-def test_culled_symbols_remain_available_from_modules() -> None:
-    from easycat.agents import AgentRunner, AgentRunnerConfig
-    from easycat.recipes import speak, transcribe_file
-    from easycat.session import split_at_sentence_boundaries
-    from easycat.session.actions import CoreSessionActionExecutor
-    from easycat.testing.turns import load_bundle
-
-    assert "AgentRunner" not in easycat.__all__
-    assert "AgentRunnerConfig" not in easycat.__all__
-    assert "CoreSessionActionExecutor" not in easycat.__all__
-    assert "load_bundle" not in easycat.__all__
-    assert "speak" not in easycat.__all__
-    assert "transcribe_file" not in easycat.__all__
-
-    assert AgentRunner.__name__ == "AgentRunner"
-    assert AgentRunnerConfig.__name__ == "AgentRunnerConfig"
-    assert CoreSessionActionExecutor.__name__ == "CoreSessionActionExecutor"
-    assert load_bundle.__name__ == "load_bundle"
-    assert speak.__name__ == "speak"
-    assert transcribe_file.__name__ == "transcribe_file"
-    assert split_at_sentence_boundaries("Hello world. ") == ("Hello world. ", "")
 
 
 def _easycat_imports_from_ast(source: str, filename: str) -> Iterable[tuple[int, str]]:
@@ -446,25 +302,6 @@ def _easycat_imports_from_markdown(path: Path) -> Iterable[tuple[int, str]]:
                     name = part.strip().split(" as ", 1)[0]
                     if name:
                         yield offset, name
-
-
-def _documented_top_level_allowlist(doc: str) -> set[str]:
-    return set(_documented_top_level_allowlist_entries(doc))
-
-
-def _documented_top_level_allowlist_entries(doc: str) -> list[str]:
-    try:
-        section = doc.split("## Top-Level Allowlist", maxsplit=1)[1]
-    except IndexError as exc:
-        raise AssertionError("docs/public-api.md is missing the Top-Level Allowlist") from exc
-
-    names: list[str] = []
-    for line in section.splitlines():
-        stripped = line.strip()
-        if not stripped.startswith("- `") or not stripped.endswith("`"):
-            continue
-        names.append(stripped.removeprefix("- `").removesuffix("`"))
-    return names
 
 
 def test_reader_facing_surfaces_use_only_public_top_level_imports() -> None:

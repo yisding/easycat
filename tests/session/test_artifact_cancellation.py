@@ -158,7 +158,6 @@ def _context(store: Any) -> RunContext:
     )
 
 
-@pytest.mark.asyncio
 async def test_cancelled_blocking_put_remains_owned_until_new_ref_is_deleted() -> None:
     payload = b"new artifact"
     store = _BlockingArtifactStore(payload)
@@ -181,7 +180,6 @@ async def test_cancelled_blocking_put_remains_owned_until_new_ref_is_deleted() -
         store.delete_release.set()
 
 
-@pytest.mark.asyncio
 async def test_cancelled_same_payload_writer_cannot_delete_successful_ref() -> None:
     payload = b"concurrent artifact"
     store = _BlockingArtifactStore(payload, order_puts=True)
@@ -203,7 +201,6 @@ async def test_cancelled_same_payload_writer_cannot_delete_successful_ref() -> N
         store.delete_release.set()
 
 
-@pytest.mark.asyncio
 async def test_revoked_same_payload_writer_cannot_delete_successful_ref() -> None:
     payload = b"concurrent revoked artifact"
     store = _BlockingArtifactStore(payload, order_puts=True)
@@ -235,7 +232,6 @@ async def test_revoked_same_payload_writer_cannot_delete_successful_ref() -> Non
         store.delete_release.set()
 
 
-@pytest.mark.asyncio
 async def test_cleanup_cannot_starve_behind_competing_default_executor_put(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -271,7 +267,6 @@ async def test_cleanup_cannot_starve_behind_competing_default_executor_put(
         executor.shutdown(wait=True)
 
 
-@pytest.mark.asyncio
 async def test_sync_same_payload_writer_cannot_block_receipt_settlement() -> None:
     payload = b"sync producer artifact"
     store = _BlockingArtifactStore(payload)
@@ -299,7 +294,6 @@ async def test_sync_same_payload_writer_cannot_block_receipt_settlement() -> Non
         store.delete_release.set()
 
 
-@pytest.mark.asyncio
 async def test_cancelled_untracked_custom_store_retains_possible_orphan() -> None:
     payload = b"custom-store artifact"
     store = _UntrackedBlockingArtifactStore(payload)
@@ -318,7 +312,6 @@ async def test_cancelled_untracked_custom_store_retains_possible_orphan() -> Non
         store.put_release.set()
 
 
-@pytest.mark.asyncio
 async def test_token_aware_store_must_return_artifact_write_receipt() -> None:
     with pytest.raises(
         TypeError,
@@ -330,7 +323,6 @@ async def test_token_aware_store_must_return_artifact_write_receipt() -> None:
         )
 
 
-@pytest.mark.asyncio
 async def test_blocking_store_failure_degrades_to_missing_artifact(caplog) -> None:
     with caplog.at_level("WARNING", logger="easycat.session._stages.capture"):
         ref = await put_artifact_async(
@@ -342,7 +334,6 @@ async def test_blocking_store_failure_degrades_to_missing_artifact(caplog) -> No
     assert "Artifact write failed" in caplog.text
 
 
-@pytest.mark.asyncio
 async def test_cancelled_blocking_put_preserves_preexisting_ref() -> None:
     payload = b"shared artifact"
     store = _BlockingArtifactStore(payload, preexisting=True)
@@ -362,7 +353,6 @@ async def test_cancelled_blocking_put_preserves_preexisting_ref() -> None:
         store.delete_release.set()
 
 
-@pytest.mark.asyncio
 async def test_repeated_cancellation_waits_for_blocking_cleanup() -> None:
     payload = b"repeated cancellation"
     store = _BlockingArtifactStore(payload, block_delete=True)
@@ -388,7 +378,6 @@ async def test_repeated_cancellation_waits_for_blocking_cleanup() -> None:
         store.delete_release.set()
 
 
-@pytest.mark.asyncio
 async def test_cancelled_write_then_record_leaves_neither_ref_nor_record() -> None:
     payload = b"paired stage artifact"
     store = _BlockingArtifactStore(payload)

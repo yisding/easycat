@@ -19,8 +19,8 @@ from typing import Any, Self
 
 import pytest
 
+from easycat import DebugConfig, VoiceApp
 from easycat.audio.format import PCM16_MONO_16K, AudioChunk
-from easycat.config import EasyConfig, create_session
 from easycat.events import (
     AgentFinal,
     AudioOut,
@@ -237,17 +237,15 @@ class _Call:
 @pytest.fixture
 def start_call(native_stt_registered: None) -> Callable[..., _Call]:
     def start(*, vad: Any = None, agent: Any = None, tts: Any = None, **overrides: Any) -> _Call:
-        session = create_session(
-            EasyConfig(
-                stt=_NativeSTTConfig(),
-                tts=tts or _LongReplyTTS(),
-                vad=vad or _VAD(),
-                agent=agent or _Agent(),
-                transport=_Mic(),
-                enable_echo_cancellation=False,
-                **{"debug": "off", **overrides},
-            )
+        app = VoiceApp(
+            agent or _Agent(),
+            stt=_NativeSTTConfig(),
+            tts=tts or _LongReplyTTS(),
+            vad=vad or _VAD(),
+            echo_cancellation=False,
+            **{"debug": "off", **overrides},
         )
+        session = app.session(_Mic())
         assert session._auto_turn_from_stt_final is True
         return _Call(session)
 
@@ -257,7 +255,7 @@ def start_call(native_stt_registered: None) -> Callable[..., _Call]:
 async def test_speech_over_the_bot_interrupts_it_and_the_next_turn_completes(
     start_call, tmp_path
 ) -> None:
-    async with start_call(debug="light", data_dir=tmp_path) as call:
+    async with start_call(debug=DebugConfig(data_dir=tmp_path)) as call:
         await call.reach_bot_speaking()
 
         await call.mic.say(ONSET, CONFIRMED)

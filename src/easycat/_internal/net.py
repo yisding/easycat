@@ -1,15 +1,23 @@
-"""Which hosts are loopback, and how access tokens are cleaned and compared.
+"""Which hosts and web pages are of this computer, and how access tokens are compared.
 
-The transports, the servers, the token checks in :mod:`easycat._internal.auth`
-and the debugger's origin guard use these.
+The transports, the servers, the checks in :mod:`easycat._internal.auth` and the
+debugger's origin guard use these.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from hmac import compare_digest
 from ipaddress import ip_address
+from urllib.parse import urlsplit
 
-__all__ = ["constant_time_strings_equal", "is_loopback_host", "normalize_auth_token"]
+__all__ = [
+    "constant_time_strings_equal",
+    "is_loopback_host",
+    "is_loopback_origin",
+    "normalize_auth_token",
+    "origin_names",
+]
 
 
 def constant_time_strings_equal(candidate: str, expected: str) -> bool:
@@ -52,3 +60,29 @@ def is_loopback_host(host: str | None) -> bool:
     if mapped is not None:
         return mapped.is_loopback
     return addr.is_loopback
+
+
+def is_loopback_origin(origin: str) -> bool:
+    """Whether a web page with this ``Origin`` was served by this computer."""
+    try:
+        parsed = urlsplit(origin)
+        port = parsed.port
+    except ValueError:
+        return False
+    return not (
+        parsed.scheme not in {"http", "https"}
+        or not is_loopback_host(parsed.hostname)
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.path not in {"", "/"}
+        or parsed.query
+        or parsed.fragment
+        or port == 0
+    )
+
+
+def origin_names(origins: str | Iterable[str]) -> tuple[str, ...]:
+    """Return a setting with one origin or several as browsers write them, without a slash."""
+    return tuple(
+        origin.rstrip("/") for origin in ((origins,) if isinstance(origins, str) else origins)
+    )

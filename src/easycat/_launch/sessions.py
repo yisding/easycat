@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 from easycat._internal.logging import warn_once
 from easycat._internal.session_id import validate_session_id
-from easycat.errors import EasyConfigError
+from easycat.errors import ConfigError
 from easycat.session._build import build
 from easycat.session._resolve import (
     Problem,
@@ -34,7 +34,7 @@ def new_session(app: VoiceApp, where: Any, *, session_id: str | None = None) -> 
         try:
             validate_session_id(session_id)
         except ValueError as error:
-            raise EasyConfigError(str(error)) from error
+            raise ConfigError(str(error)) from error
     resolved = resolve(with_parts(app, where), where)
     raise_problems(resolved.problems, "This bot cannot start:")
     log_warnings(resolved.problems)

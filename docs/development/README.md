@@ -1,7 +1,7 @@
 # Developing EasyCat: A Maintainer's Textbook
 
 EasyCat is small at its public entrance and deliberately layered underneath.
-That is excellent for application authors, but it means a new maintainer can
+That is good for application authors, but it means a new maintainer can
 run a three-line voice app long before they know where a frame, turn, task, or
 journal record is owned. This textbook closes that gap.
 
@@ -14,8 +14,8 @@ Use this book with three other kinds of documentation:
 
 - [Architecture](../architecture.md) is the compact, authoritative architecture
   and accepted-decisions reference.
-- [Contributing](../../CONTRIBUTING.md) is the command, marker, validation, and
-  pull-request reference.
+- [Contributing](../../CONTRIBUTING.md) is the reference for commands, test markers,
+  and pull requests.
 - The [teaching ladder](../teaching/) builds a voice pipeline from first
   principles; the [feature ladder](../using-easycat/) teaches EasyCat as an
   application product. This book instead teaches how the repository is
@@ -76,7 +76,7 @@ cancelling model generation has already stopped audible playback.
 | [1. System map](01-system-map.md) | What product and package am I looking at? | [`src/easycat`](../../src/easycat), [`app.py`](../../src/easycat/app.py) |
 | [2. Session construction and lifecycle](02-session-lifecycle.md) | Who builds and owns the runtime? | [`session/_resolve.py`](../../src/easycat/session/_resolve.py), [`session/_build.py`](../../src/easycat/session/_build.py), [`session/`](../../src/easycat/session) |
 | [3. Audio and turn-taking](03-audio-and-turns.md) | How does a frame become a user turn? | [`audio/format.py`](../../src/easycat/audio/format.py), [`session/turn_manager.py`](../../src/easycat/session/turn_manager.py) |
-| [4. Agents, streaming, and interruption](04-agents-and-interruption.md) | How does a transcript become interruptible speech? | [`agents/`](../../src/easycat/agents), [`session/_turn_runner.py`](../../src/easycat/session/_turn_runner.py) |
+| [4. Agents, streaming, and interruption](04-agents-and-interruption.md) | How does a transcript become interruptible speech? | [`agents/`](../../src/easycat/agents), [`session/_spoken_reply.py`](../../src/easycat/session/_spoken_reply.py) |
 | [5. Providers, stages, and extensions](05-providers-and-extensions.md) | How do integrations plug in without hard coupling? | [`providers.py`](../../src/easycat/providers.py), [`session/_stages/`](../../src/easycat/session/_stages), [`_internal/provider_catalog.py`](../../src/easycat/_internal/provider_catalog.py) |
 | [6. Runtime, journals, and debugging](06-runtime-and-debugging.md) | What evidence exists after a failure? | [`journal/`](../../src/easycat/journal), [`bundles/`](../../src/easycat/bundles), [`debugger/`](../../src/easycat/debugger) |
 | [7. Transports and production servers](07-transports-and-production.md) | How does one session become a service? | [`transports/`](../../src/easycat/transports), [`server/`](../../src/easycat/server), [`telephony/`](../../src/easycat/telephony) |
@@ -104,8 +104,8 @@ For each chapter:
 Useful read-only commands include:
 
 ```bash
-rg "class Session|def create_session" src/easycat tests
-uv run pytest tests/session/test_session_lifecycle_teardown.py
+rg "class Session|class VoiceApp" src/easycat
+uv run pytest tests/session/test_session_stop.py
 ```
 
 If a named test file changes, use `rg` to find its current focused successor.

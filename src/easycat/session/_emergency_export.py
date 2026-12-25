@@ -4,22 +4,17 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from pathlib import Path
 from typing import Any
 
+from easycat._internal.env import data_root
 from easycat.session._session import Session
 
 logger = logging.getLogger(__name__)
 
 
-# Module-level registry shared by every armed session. Chaining many
-# sessions through per-session ``sys.excepthook`` closures was un-restorable:
-# the second armed session orphaned the first's hook forever. Instead we keep
-# ONE installed excepthook + atexit hook for the whole process and fan out to
-# the registered exporters; arming adds an exporter and disarming removes just
-# that one, restoring the original ``sys.excepthook``/atexit state only when
-# the registry drains. ``_EXPORT_REGISTRY`` preserves insertion order so
-# exporters fire oldest-first on a crash.
+# All armed sessions share one ``sys.excepthook`` and one ``atexit`` hook. If each session had
+# its own, the second would hold the first's for good. The hooks go away with the last exporter.
+# A crash runs the exporters in the order they were added.
 _EXPORT_REGISTRY: dict[int, Callable[[], None]] = {}
 _EXPORT_INSTALLED = False
 _EXPORT_PREVIOUS_EXCEPTHOOK: Callable[..., None] | None = None
@@ -80,7 +75,7 @@ def _uninstall_shared_hooks() -> None:
         return
     try:
         atexit.unregister(_run_all_exporters)
-    except Exception:  # noqa: BLE001, S110 intentional boundary or best-effort cleanup
+    except Exception:  # noqa: S110
         pass
     if sys.excepthook is _EXPORT_EXCEPTHOOK:
         sys.excepthook = _EXPORT_PREVIOUS_EXCEPTHOOK or sys.__excepthook__
@@ -90,25 +85,12 @@ def _uninstall_shared_hooks() -> None:
 
 
 def install_emergency_export(session: Session) -> Callable[[], None]:
-    """Arm a best-effort debug-bundle export for an abnormal process exit.
+    """Save a bundle of ``session`` if the process dies before the session is stopped.
 
-    Adds this session's exporter to a process-wide registry behind a SINGLE
-    installed ``sys.excepthook`` + ``atexit`` hook shared across every armed
-    session, so a crash (unhandled exception) or an unexpected interpreter
-    shutdown flushes a redacted debug bundle next to the session's data dir
-    before the process dies.
-
-    Returns an idempotent *unregister* callable that removes only this
-    session's exporter; the shared hook is uninstalled and the original
-    ``sys.excepthook``/atexit state restored only once the registry drains.
-    The unregister is also stored on ``session._emergency_export_unregister``
-    and invoked directly by :meth:`Session.stop` after clean teardown; the
-    export body retains a stopped-session fallback for defensive cleanup.
-
-    A session asks for this with ``DebugConfig.emergency_export``. Never raises; the
-    export is wrapped best-effort.
+    ``DebugConfig.emergency_export`` asks for it. Returns what takes the session out
+    again, which its ``stop()`` calls. All sessions share one ``sys.excepthook``,
+    and the last to go puts the original back.
     """
-    import os
     from datetime import UTC, datetime
 
     key = id(session)
@@ -117,18 +99,13 @@ def install_emergency_export(session: Session) -> Callable[[], None]:
     def _export() -> None:
         if state["done"]:
             return
-        # If the session already stopped cleanly, the normal teardown path
-        # (record_to / explicit export) owns the bundle — stay out of it and
-        # drop this exporter so the registry can eventually drain.
+        # A stopped session has saved its own bundle.
         if getattr(session, "_closed", False):
             _unregister()
             return
         state["done"] = True
         try:
-            data_dir = getattr(session, "_data_dir", None) or os.environ.get(
-                "EASYCAT_DATA_DIR", ".easycat"
-            )
-            crash_dir = Path(data_dir) / "crash-dumps"
+            crash_dir = data_root(getattr(session, "_data_dir", None)) / "crash-dumps"
             crash_dir.mkdir(parents=True, exist_ok=True)
             stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
             path = crash_dir / f"{session.session_id}-emergency-{stamp}.zip"

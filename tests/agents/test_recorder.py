@@ -1,4 +1,4 @@
-"""AC2.13b, AC2.13c: AgentRecorder invariants, unit() context manager, journal writes."""
+"""What a recorder writes to the journal, and the misuse it refuses."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from easycat.agents.base import (
 )
 from easycat.agents.recorder import JournalAgentRecorder
 from easycat.journal import InMemoryRingBuffer
-from easycat.journal.records import ErrorInfo
+from easycat.journal.records import ErrorInfo, JournalRecordKind
 
 
 @pytest.fixture
@@ -114,6 +114,51 @@ class TestRecorderLifecycle:
         assert len(records) == 1
         assert records[0].data["state_ref"] == "abc123"
 
+    def test_state_committed_recorded(self, recorder, journal):
+        recorder.record_state_committed(
+            mutation_kind="interrupt_truncate", pre_state_ref="pre-ref", post_state_ref="post-ref"
+        )
+
+        [record] = journal.read()
+        assert record.name == "state_committed"
+        assert record.data["mutation_kind"] == "interrupt_truncate"
+        assert record.data["pre_state_ref"] == "pre-ref"
+        assert record.data["post_state_ref"] == "post-ref"
+
+    def test_interruption_apply_failed_recorded(self, recorder, journal):
+        recorder.record_interruption_apply_failed(
+            mutation_kind="interrupt_truncate",
+            pre_state_ref="pre-ref",
+            post_state_ref="post-ref",
+            failure_error=ErrorInfo(type="TestError", message="boom"),
+        )
+
+        [record] = journal.read()
+        assert record.name == "interruption_apply_failed"
+        assert record.data["mutation_kind"] == "interrupt_truncate"
+        assert record.error is not None
+        assert record.error.type == "TestError"
+
+    def test_fields_with_a_secret_name_are_not_recorded(self, recorder, journal):
+        secrets = [
+            "api_key",
+            "auth_header",
+            "my_secret",
+            "access_token",
+            "db_password",
+            "credential_file",
+        ]
+
+        recorder._append(
+            kind=JournalRecordKind.FRAMEWORK_TRANSITION,
+            name="state_snapshot",
+            data={**dict.fromkeys(secrets, "hidden"), "state_ref": "s", "display_name": "visible"},
+        )
+
+        [record] = journal.read()
+        assert record.data["display_name"] == "visible"
+        assert record.data.keys().isdisjoint(secrets)
+
 
 class TestRecorderNoop:
     """Recorder with journal=None should silently no-op."""
@@ -129,7 +174,8 @@ class TestRecorderNoop:
         rec.record_unit_exited(c)
         rec.record_tool_call(phase="start", name="tool")
         rec.record_framework_handoff(from_unit="A", to_unit="B")
-        # No exception — all calls are no-ops.
+        rec.record_state_committed(mutation_kind="test")
+        rec.record_interruption_apply_failed(mutation_kind="test")
 
     def test_null_recorder_preserves_supplied_context(self):
         context = RecorderContext(
@@ -145,8 +191,6 @@ class TestRecorderNoop:
 
 
 class TestRecorderContext:
-    """AC2.13a — context is accessible and frozen."""
-
     def test_context_accessible(self, recorder):
         ctx = recorder.context
         assert ctx.run_id == "r1"
@@ -161,37 +205,6 @@ class TestRecorderContext:
 
     def test_mcp_servers_default_empty(self, recorder):
         assert recorder.context.mcp_servers == ()
-
-
-class TestUnitContextManager:
-    """AC2.13b — unit() guarantees paired enter/exit."""
-
-    def test_normal_exit(self, recorder, journal):
-        c = _cursor()
-        with recorder.unit(c) as yielded:
-            assert yielded.unit_id == "u1"
-        records = journal.read()
-        assert records[0].name == "unit_entered"
-        assert records[1].name == "unit_exited"
-        # Exit should have committable=True (commit_on_exit default).
-        assert records[1].data["committable"] is True
-
-    def test_exception_exit(self, recorder, journal):
-        c = _cursor()
-        with pytest.raises(ValueError), recorder.unit(c):
-            raise ValueError("boom")
-
-        records = journal.read()
-        assert len(records) == 2
-        assert records[1].name == "unit_exited"
-        assert records[1].data["exit_reason"] == "exception:ValueError"
-
-    def test_no_commit_on_exit(self, recorder, journal):
-        c = _cursor()
-        with recorder.unit(c, commit_on_exit=False):
-            pass
-        records = journal.read()
-        assert records[1].data["committable"] is False
 
 
 class TestSafeExitCursor:
@@ -215,7 +228,7 @@ class TestSafeExitCursor:
     def test_honors_explicit_reason(self, recorder, journal):
         c = _cursor()
         recorder.record_unit_entered(c)
-        recorder.safe_exit_cursor(c.with_committable(True), reason=None)
+        recorder.safe_exit_cursor(c.as_committable(), reason=None)
         records = journal.read()
         assert records[1].data["exit_reason"] is None
         assert records[1].data["committable"] is True
@@ -280,8 +293,6 @@ class TestTurnCursorContextManager:
 
 
 class TestRecorderInvariantEnforcement:
-    """AC2.13c — catches deep-mode misuse."""
-
     def test_exit_without_enter_raises(self, recorder):
         c = _cursor()
         with pytest.raises(RecorderInvariantError, match="without a matching"):

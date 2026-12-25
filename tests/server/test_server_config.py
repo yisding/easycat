@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from easycat.errors import EasyConfigError
+from easycat.errors import ConfigError
 from easycat.server import (
     BrowserServerConfig,
     TelnyxServerConfig,
@@ -16,6 +16,7 @@ from easycat.server import (
     WebSocketServerConfig,
     WebTransportServerConfig,
 )
+from easycat.transports import ICEServer
 
 EVERY_SERVER = [
     BrowserServerConfig,
@@ -80,6 +81,15 @@ def test_the_token_comes_from_the_environment_when_it_is_not_set(
     assert _messages(config(host="0.0.0.0"), "unsafe-bind") == []
 
 
+@pytest.mark.parametrize("config", TOKEN_SERVERS)
+@pytest.mark.parametrize("host", ["127.0.0.1", "0.0.0.0"])
+def test_a_token_from_an_example_is_reported(config: Callable[..., Any], host: str) -> None:
+    """No caller gets in with it, not even with the right one."""
+    (message,) = _messages(config(host=host, serve_token="change-me"), "missing-key")
+
+    assert "still the value from an example" in message
+
+
 def test_a_blank_or_misspelled_variable_does_not_count_as_a_token(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -111,12 +121,12 @@ def test_the_token_stays_out_of_the_repr(config: Callable[..., Any]) -> None:
 def test_a_wrong_value_is_refused_where_it_is_written(
     config: Callable[..., Any], name: str, value: Any
 ) -> None:
-    with pytest.raises(EasyConfigError, match=rf"{name} must be"):
+    with pytest.raises(ConfigError, match=rf"{name} must be"):
         config(**{name: value})
 
 
 def test_a_phone_server_listens_on_two_ports() -> None:
-    with pytest.raises(EasyConfigError, match="media_port must be another port than port=8000"):
+    with pytest.raises(ConfigError, match="media_port must be another port than port=8000"):
         TwilioServerConfig(media_port=8000)
 
 
@@ -145,6 +155,34 @@ def test_the_browser_settings_reach_the_signaling_routes() -> None:
     assert (routes.auth_token, routes.allow_query_token) == ("secret", True)
     assert routes.cors_allowed_origins == ("https://app.example.com",)
     assert routes.static_dir is None
+
+
+def test_the_browser_server_uses_the_turn_server_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TURN_SERVER_URL", "turn:turn.example.com:3478")
+    monkeypatch.setenv("TURN_USERNAME", "user")
+    monkeypatch.setenv("TURN_CREDENTIAL", "password")
+    monkeypatch.setenv("WEBRTC_EXPOSE_ICE_CREDENTIALS", "yes")
+
+    routes = BrowserServerConfig().signaling_config()
+    stun, turn = BrowserServerConfig().transport_config().ice_servers
+
+    assert routes.ice_servers == [stun, turn]
+    assert routes.expose_ice_credentials is True
+    assert stun.urls == ["stun:stun.l.google.com:19302"]
+    assert turn == ICEServer("turn:turn.example.com:3478", "user", "password")
+
+    in_code = BrowserServerConfig(ice_servers=[], expose_ice_credentials=False).signaling_config()
+    assert (in_code.ice_servers, in_code.expose_ice_credentials) == ([], False)
+
+
+@pytest.mark.parametrize("typo", ["", "2", "no", "ture"])
+def test_only_a_clear_yes_sends_the_turn_password_to_the_page(
+    typo: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("WEBRTC_EXPOSE_ICE_CREDENTIALS", typo)
+    assert BrowserServerConfig().signaling_config().expose_ice_credentials is False
 
 
 def test_a_caller_never_carries_the_token_of_the_server() -> None:

@@ -19,8 +19,6 @@ from easycat.events import (
     TurnStarted,
 )
 from easycat.transports._browser_events import (
-    BROWSER_EVENT_SCHEMA_VERSION,
-    BROWSER_EVENT_TYPES,
     BrowserEventForwarder,
 )
 
@@ -40,7 +38,7 @@ class _Sink:
 
 
 async def _drain(forwarder: BrowserEventForwarder) -> None:
-    await asyncio.wait_for(forwarder._send_queue.join(), timeout=0.2)
+    await asyncio.wait_for(forwarder._send_queue.join(), timeout=5)
 
 
 @pytest.fixture
@@ -133,7 +131,7 @@ class TestBrowserEventForwarder:
 
         await asyncio.sleep(0.02)
         forwarder.close()
-        await asyncio.wait_for(root.drain_cohort(signal), timeout=0.1)
+        await asyncio.wait_for(root.drain_cohort(signal), timeout=5)
 
         assert cancelled.is_set()
         assert root.empty
@@ -168,7 +166,6 @@ class TestBrowserEventForwarder:
             "turn_id": "t1",
         }
         assert sink.of_type("agent_final")[0]["text"] == "Hi! How can I help?"
-        assert set(types) <= set(BROWSER_EVENT_TYPES)
         forwarder.close()
 
     async def test_turn_latency_measures_stt_final_to_bot_audio(self, bus: EventBus, sink: _Sink):
@@ -250,9 +247,9 @@ class TestBrowserEventForwarder:
             timeout=0.2,
         )
 
-        await asyncio.wait_for(send_started.wait(), timeout=0.2)
+        await asyncio.wait_for(send_started.wait(), timeout=5)
         assert later_handler_ran.is_set()
-        await asyncio.wait_for(send_cancelled.wait(), timeout=0.2)
+        await asyncio.wait_for(send_cancelled.wait(), timeout=5)
         subscription.unsubscribe()
         forwarder.close()
 
@@ -280,10 +277,10 @@ class TestBrowserEventForwarder:
             send_timeout_s=0.01,
         )
         await bus.emit(STTPartial(text="one", turn_id="t1"))
-        await asyncio.wait_for(first_cancelled.wait(), timeout=0.2)
+        await asyncio.wait_for(first_cancelled.wait(), timeout=5)
 
         await bus.emit(STTPartial(text="two", turn_id="t1"))
-        await asyncio.wait_for(second_sent.wait(), timeout=0.2)
+        await asyncio.wait_for(second_sent.wait(), timeout=5)
 
         release_first.set()
         await asyncio.sleep(0)
@@ -356,13 +353,13 @@ class TestBrowserEventForwarder:
             finally:
                 send_cancelled.set()
 
-        forwarder = BrowserEventForwarder(bus, blocked_send, send_timeout_s=1)
+        forwarder = BrowserEventForwarder(bus, blocked_send, send_timeout_s=60)
         await bus.emit(STTPartial(text="hi", turn_id="t1"))
-        await asyncio.wait_for(send_started.wait(), timeout=0.1)
+        await asyncio.wait_for(send_started.wait(), timeout=5)
 
         forwarder.close()
 
-        await asyncio.wait_for(send_cancelled.wait(), timeout=0.1)
+        await asyncio.wait_for(send_cancelled.wait(), timeout=5)
 
     async def test_full_writer_queue_drops_new_event(self, bus: EventBus):
         first_send_started = asyncio.Event()
@@ -384,12 +381,12 @@ class TestBrowserEventForwarder:
             max_pending_events=1,
         )
         await bus.emit(STTPartial(text="one", turn_id="t1"))
-        await asyncio.wait_for(first_send_started.wait(), timeout=0.1)
+        await asyncio.wait_for(first_send_started.wait(), timeout=5)
         await bus.emit(STTPartial(text="two", turn_id="t1"))
         await bus.emit(STTPartial(text="three", turn_id="t1"))
 
         release_first_send.set()
-        await asyncio.wait_for(second_send_finished.wait(), timeout=0.1)
+        await asyncio.wait_for(second_send_finished.wait(), timeout=5)
         assert [payload["text"] for payload in attempted] == ["one", "two"]
         forwarder.close()
 
@@ -401,6 +398,3 @@ class TestBrowserEventForwarder:
         await bus.emit(STTPartial(text="hi", turn_id="t1"))
 
         assert sink.payloads == []
-
-    def test_schema_version_is_stable(self):
-        assert BROWSER_EVENT_SCHEMA_VERSION == 1

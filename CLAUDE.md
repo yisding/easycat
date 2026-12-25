@@ -32,10 +32,9 @@ just test-fast                   # Quick tests
 uv run pytest                    # Credential-free suite (live/external/serial excluded)
 uv run pytest tests/stt/test_stt_openai.py              # Run one test file
 uv run easycat doctor --json     # Parseable first-run environment checks
-uv run easycat doctor --env-file .env --json  # Parseable checks with project .env loaded
 uv run easycat explain json-schema  # CLI JSON envelope and field contract
-uv run easycat bundles show PATH --json  # Parseable bundle/journal summary
-uv run easycat bundles export PATH --output DIR --json  # Redacted context pack metadata
+uv run easycat show PATH --json  # Parseable summary of a recorded call
+uv run easycat export PATH --output DIR --json  # The same without private data, to share
 uv run easycat replay PATH --json  # Parseable replay summary
 uv run ruff check .              # Lint
 uv run ruff format .             # Format
@@ -45,7 +44,7 @@ uv run python examples/ws_server.py  # Run an example
 
 ## Architecture
 
-**Pipeline flow:** Transport (audio in) → EchoCanceller → NoiseReducer → VAD → STT → [SmartTurn] → Agent → TTS → Transport (audio out). AEC runs on the raw mic signal *before* NoiseReducer because NR's nonlinear processing breaks AEC convergence. The `EchoCanceller` also consumes transport-accepted bot playback as reference audio (fed in by `session/_audio_router.py`) so it can subtract the bot's own playback from the captured mic signal. The reference is playback accepted at the transport boundary, not raw TTS provider output — feeding generated audio would teach the canceller about sound the listener may never receive.
+**Pipeline flow:** Transport (audio in) → EchoCanceller → NoiseReducer → VAD → STT → [SmartTurn] → Agent → TTS → Transport (audio out). AEC runs on the raw mic signal *before* NoiseReducer because NR's nonlinear processing breaks AEC convergence. The `EchoCanceller` also consumes transport-accepted bot playback as reference audio (fed in by `session/_echo_reference.py`) so it can subtract the bot's own playback from the captured mic signal. The reference is playback accepted at the transport boundary, not raw TTS provider output — feeding generated audio would teach the canceller about sound the listener may never receive.
 
 The full architecture explanation — the `session/` collaborator map
 (`session/_components.py`, `session/_wiring.py`, `session/_turn_runner.py`, …),
@@ -61,7 +60,6 @@ test, decision, and pitfall tour.
 - `app.py` — `VoiceApp`: a frozen description of a bot, and the way in for users. `run`, `serve`, `session`, `check` and `replace`. Read this file first.
 - `_launch/` — what `VoiceApp` does when it runs: the words for each place (`places.py`), what is missing (`check.py`), the sessions of a server (`sessions.py`), and signals, banner and terminal (`runner.py`, `terminal.py`).
 - `session/_resolve.py` decides every choice an app leaves open, without opening anything, and `session/_build.py` builds the `Session` from it.
-- `config/` and `helpers.py` — the old way in (`EasyConfig`, `create_session`), which is about to be removed. Do not use it in new code.
 - `events.py` — `EventBus` pub/sub. Two event layers: provider-scoped (`STTEvent`, `TTSEvent`) emitted by providers, mapped to EasyCat-level events (`STTFinal`, `TTSAudio`, `TurnStarted`, etc.) by Session. Catalog: [docs/reference/events.md](docs/reference/events.md).
 - `providers.py` — `@runtime_checkable` Protocol definitions for all provider interfaces. Providers use duck typing, not inheritance.
 - `session/turn_manager.py` — 5-state turn FSM with pre-roll buffering and interruption detection; `smart_turn/` — optional ONNX endpoint detection.
@@ -78,13 +76,13 @@ test, decision, and pitfall tour.
 - **Async-first** — all I/O is async; providers are async iterators
 - **Cooperative cancellation** — `CancelToken` (not exceptions) for turn/TTS cancellation
 - **Describe, then build** — `VoiceApp(...)` holds names, configs, live parts or factories. `app.session(...)` builds a `Session`. `create_stt()`, `create_tts()`, `create_vad()` and `create_noise_reducer()` build one part
-- **Provider registries** — `stt/factory.py` and `tts/factory.py` each build a `ProviderCatalog` (`_internal/provider_catalog.py`) from one `ProviderSpec` per backend. Construction, doctor, scaffolding, and redaction all read that spec. To add a built-in provider, write its module and add one spec.
-- **Event bus injection** — a provider config that declares optional `event_bus` receives the session bus when unset; no provider requires it. Injected STT/TTS/VAD/noise/AEC/transport instances that emit provider-scoped events expose synchronous `set_event_bus(bus)`; private attribute probes are compatibility-only.
+- **Provider registries** — `stt/factory.py` and `tts/factory.py` each build a `ProviderCatalog` (`_internal/provider_catalog.py`) from one `ProviderSpec` per backend. Construction, doctor, scaffolding, and redaction all read that spec. To add a built-in provider, write its module, add one spec and follow the short list in [`CONTRIBUTING.md`](CONTRIBUTING.md).
+- **Event bus injection** — a provider config that declares optional `event_bus` receives the session bus when unset; no provider requires it. An injected instance that sends events has a synchronous `set_event_bus(event_bus)`, which the session calls before any work starts.
 - **Silent stand-ins** (`session/_silent.py`) — `NoopSTT`, `NoopTTS`, `NoopVAD`, `NoopTransport` fill the parts a session was built without; **scripted providers** (`testing/scripted.py`) play one voice turn in tests and demos
 
 ## Session Lifecycle
 
-Reader-facing reference: [docs/reference/session-lifecycle.md](docs/reference/session-lifecycle.md).
+Reader-facing reference: [docs/reference/session.md](docs/reference/session.md).
 
 - `await session.stop()` is the single public teardown verb: `force=False` (default) drains in-flight work gracefully, while `force=True` cancels it first. `async with session:` is the preferred scoped idiom and calls `stop(force=True)` on exit
 - Backend teardown (SQLite/artifact stores), the journal clean-close marker, and the preserved read-only postmortem view are handled internally by `stop()`
@@ -101,7 +99,7 @@ Reader-facing reference: [docs/reference/session-lifecycle.md](docs/reference/se
 
 - pytest with pytest-asyncio (`asyncio_mode = auto`)
 - `@pytest.mark.integration_live` for live API tests (skipped without credentials);
-  pair live/contract/latency tests with provider and surface markers
+  pair it with the marker of the provider, such as `provider_openai`
 - `@pytest.mark.integration_external` for external local binaries, SDKs, or
   services that do not use live provider API credentials
 - Tests mirror source structure: `tests/stt/`, `tests/tts/`, `tests/vad/`, `tests/session/`, `tests/transports/`, `tests/cli/`, `tests/debugger/`, etc.

@@ -32,6 +32,21 @@ def _make_loud_chunk(n_samples: int = 160, amplitude: int = 6000) -> AudioChunk:
     return AudioChunk(data=sample * n_samples, format=PCM16_MONO_16K)
 
 
+class Gate:
+    """Holds the code under test at one place, until the test opens it."""
+
+    def __init__(self) -> None:
+        self.reached = asyncio.Event()
+        self._open = asyncio.Event()
+
+    async def wait(self) -> None:
+        self.reached.set()
+        await self._open.wait()
+
+    def open(self) -> None:
+        self._open.set()
+
+
 class WarmupTransport(FakeTransport):
     def __init__(self, calls: list[str]) -> None:
         super().__init__()
@@ -175,7 +190,6 @@ class TrackingJournal:
         turn_id: str | None = None,
         data: dict[str, object] | None = None,
         error: object | None = None,
-        tags: frozenset[str] = frozenset(),
         input_ref: str | None = None,
         output_ref: str | None = None,
     ) -> int:
@@ -188,7 +202,7 @@ class TrackingJournal:
         self,
         *,
         kind: JournalRecordKind | None = None,
-        session_id: str | None = None,
+        turn_id: str | None = None,
     ) -> list[object]:
         return []
 

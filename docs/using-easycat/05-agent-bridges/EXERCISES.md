@@ -77,8 +77,9 @@ class Planner:
   2130, the same as the other row. The words arrive one by one, but EasyCat gets no
   chance to do anything with them until the model has finished. In a live call it would
   not read the microphone in that time either.
-- Exercise 4: 1 and 3 need a constructed bridge, for the context and the dependency. 2
-  can be passed directly. 4 can be passed directly if it has `on_user_turn`. Only plain
+- Exercise 4: only 3 needs a constructed bridge, for the dependency. 1 can be passed
+  directly, because `VoiceApp(agent, session_actions=SessionActions)` gives the tools their
+  context. 2 can be passed directly, and 4 too if it has `on_user_turn`. Only plain
   framework objects can be shared. Constructed bridges and your own class need a new one
   for each caller.
 - Exercise 5: it will believe that it mentioned Friday's payment. It needs
